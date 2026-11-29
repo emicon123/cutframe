@@ -12,14 +12,15 @@ See "Agent orchestration" and "Task workflow" below.
 
 ## What this is
 
-A CapCut-style desktop video editor, working codename **Cutframe**. Shipped product: **Windows 10/11
+**Cutframe** is a free, open-source (GPL-3.0-or-later, ADR-0007) CapCut-style desktop video editor. Shipped product: **Windows 10/11
 x64** with an easy NSIS installer (no admin rights) and automatic updates. Development happens on
 Windows only (decision of 2026-11-22): Linux and the Raspberry Pi are no longer development or CI
 platforms (ADR-0001 and ADR-0005 amendments). The legacy Linux code paths (`frames` preview mode)
 are still in the code but unmaintained.
 
-**Purpose: private, hobby use.** Cutframe is built for one person's own hobby video editing (e.g.
-YouTube videos and Shorts), not as a commercial or publicly distributed product. Judge every feature
+**Purpose: hobby use, developed in the open.** Cutframe is built for one person's own hobby video
+editing (e.g. YouTube videos and Shorts), not as a commercial product. The source is public and
+GPL-licensed so others can use and improve it, but the feature scope is still the author's. Judge every feature
 against that goal: keep what helps cut, polish and export a YouTube video quickly; drop professional
 post-production workflows (interchange with other NLEs, broadcast/delivery formats, pro grading
 suites), features that exist only for a public product (licensed content libraries, paid code
@@ -41,8 +42,10 @@ prompts, commit messages, UI strings) is in **English**. Polish can be added lat
   licence policy).
 - No CapCut names, logos or assets anywhere in the product.
 - The installer must not need admin rights (NSIS `currentUser`) and the app must update itself.
-- "Cutframe" (`app.cutframe.editor`) is a working codename; the final name must be chosen before the
-  first public release, because changing the identifier later breaks updates and app-data paths.
+- "Cutframe" (`app.cutframe.editor`) is the product name (confirmed 2026-11-29). Never change the
+  identifier: that breaks updates and app-data paths.
+- Our own code is GPL-3.0-or-later (`LICENSE`, ADR-0007); dependencies stay permissive or LGPL-dynamic
+  as above, so the licence choice never limits which libraries we may use.
 
 ## Stack (details and rationale: `docs/adr/0001-tech-stack.md`)
 
