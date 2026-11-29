@@ -2,7 +2,8 @@
 
 - **Status:** Accepted (2026-11-22, after the spike results below), amended 2026-11-22 (the Linux
   `frames` mode is legacy, see "Amendment 2026-11-22" at the end) and 2026-11-22 (render on change,
-  preview resolution, full screen, see "Amendment 2026-11-22: render graph and playback")
+  preview resolution, full screen, see "Amendment 2026-11-22: render graph and playback") and
+  2026-11-29 (pointer input over the preview, see "Amendment 2026-11-29: pointer input")
 - **Date:** 2026-11-21
 
 ## Context
@@ -60,6 +61,7 @@ recorded in "Spike results (2026-11-22)" below.
 child window returns `HTTRANSPARENT`. The design doc for on-canvas transforms decides between (a) the
 child window's window procedure forwarding pointer events to the engine, which hit-tests them and
 issues edits, and (b) the UI receiving them over a transparent region. It must work with rule 4.
+*(Decided 2026-11-29: option (b), see "Amendment 2026-11-29: pointer input".)*
 
 ## Spike results (2026-11-22)
 
@@ -178,3 +180,35 @@ Accepted for task 0310. Details are in `docs/design/render-graph.md` §7–§8 a
    the 0330 budget in `docs/design/playback.md` §11, including 4K HEVC 10-bit HLG on the iGPU.
 7. The pointer-input open question above is unchanged; task 0360 decides it.
 
+## Amendment 2026-11-29: pointer input
+
+Accepted for task 0360. Details are in `docs/design/preview-manipulation.md`. Rules 1-6 and the
+earlier amendments stand; this answers the open question above.
+
+1. **Pointer input goes to the webview (option (b)).** The child window keeps answering
+   `WM_NCHITTEST` with `HTTRANSPARENT`, so presses, moves, the wheel and the CSS cursor over the
+   preview belong to the DOM element under it (the preview slot). The UI owns the interaction and
+   the gesture lifecycle (`gesture.ts`, ADR-0006), as on the timeline. The child window never
+   handles input and the engine never issues edits.
+2. **Geometry comes from the engine.** The render thread publishes the layout of the frame on
+   screen (`preview-layout`: per layer the visible quad's corners and the pivot in window pixels,
+   the canvas rectangle, the handle positions). The UI hit-tests it and turns pointer travel into
+   absolute `position` / `scale` / `rotation` values with view math only; the transform
+   composition stays in `build_plan`.
+3. **Handles and guides are engine overlays** (amendment 2026-11-22 §4): the UI sends the selection
+   and the guides (`set_preview_overlay`), the present pass draws them after the shared graph, and
+   only while paused. Rule 4 is unchanged: nothing in the DOM draws over the preview.
+4. **Risk and fallback.** `HTTRANSPARENT` forwards input only to windows of the same thread. The
+   WebView2 host window under the main window belongs to the main thread, so this is expected to
+   work (0340's pan and Ctrl+wheel zoom already rely on it), but it has not been checked on
+   hardware yet; the first step of task 0360 is that check in `pnpm dev`. If it fails, the
+   fallback is decided in a new amendment along these lines: the child window answers `HTCLIENT`,
+   its window procedure captures the mouse on a press and forwards button, move (coalesced to one
+   per frame) and wheel messages with modifiers and window-pixel coordinates to the shell, which
+   emits them as a `preview-pointer` event; the cursor is set by a `set_preview_cursor` command.
+   The UI's state machine takes window-pixel input, not DOM events, so only its input adapter
+   changes; the engine still issues no edits.
+
+Rejected: option (a), the engine hit-testing and issuing edits from the window procedure. It would
+add a second gesture driver next to `gesture.ts` (breaking its single ordered queue), native cursor
+and capture handling, and an awaited round trip for every hover.
