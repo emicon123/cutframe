@@ -1,0 +1,457 @@
+/**
+ * Pointer input over the preview picture (F1.62, F1.64-F1.66; preview-manipulation.md §2, §10.2).
+ * The native preview lets pointer input through to the webview (`HTTRANSPARENT`), so the DOM
+ * element under it gets presses, moves, the wheel and the CSS cursor.
+ *
+ * - While paused, a press on a layer selects its clip (link group; a selected layer under the
+ *   pointer wins over the top-most one); a press on no layer clears the selection.
+ * - Past `DRAG_THRESHOLD` a press on a layer moves it, on a corner handle scales it about the
+ *   pivot, on the rotation handle rotates it: one `setClipProperty` gesture (ADR-0006), `update`
+ *   at most once per frame through `beginGesture`, `commit` on release, cancelled by Escape (which
+ *   then does nothing else, e.g. full screen stays), window blur and lost capture. Locked layers
+ *   can be selected, not dragged.
+ * - Ctrl+wheel zooms (not during a manipulation); while zoomed, a left drag that hits no layer
+ *   and any middle drag pan.
+ * - A press while playing only pauses: the layout is not published during playback.
+ *
+ * The values come from the pure functions of `manipulate.ts`; stores and IPC come in as `deps`.
+ */
+import {
+  type ClipId,
+  commands,
+  type EditPhase,
+  type PreviewGuide_Deserialize,
+  type PropertyValue,
+} from "@/bindings";
+import { DRAG_THRESHOLD } from "@/features/timeline/hitTest";
+import { withLinked } from "@/features/timeline/selection";
+import { beginGesture, type Gesture } from "@/ipc/gesture";
+import { playheadStore } from "@/stores/playheadStore";
+import { useProjectStore } from "@/stores/projectStore";
+import { clearSelection, selectionStore, setSelection } from "@/stores/selectionStore";
+
+import {
+  angleAround,
+  boundsOf,
+  cornerCursor,
+  freeScale,
+  hitHandle,
+  hitLayer,
+  lockAxis,
+  movedPosition,
+  type Point,
+  rotatedValue,
+  type ScreenLayer,
+  type ScreenLayout,
+  SNAP_DISTANCE,
+  snapMove,
+  snapTargets,
+  toWindow,
+  uniformScale,
+  unwrapAngle,
+} from "./manipulate";
+import { setPreviewGuides } from "./overlaySync";
+import { dragPreviewPan, usePreviewStore, zoomPreview } from "./previewStore";
+import { type Pan } from "./previewView";
+import { pausePlayback } from "./transport";
+
+/** The values a drag starts from, as the model holds them. */
+export type StartValues = { position: Point; scale: Point; rotation: number };
+
+export type PreviewPointerDeps = {
+  layout: () => ScreenLayout;
+  dpr: () => number;
+  playing: () => boolean;
+  pause: () => void;
+  zoomed: () => boolean;
+  /** One zoom step around `offset` (physical pixels from the area's centre). */
+  zoom: (direction: -1 | 1, offset: Point) => void;
+  pan: () => Pan;
+  dragPan: (start: Pan, dx: number, dy: number) => void;
+  selection: () => readonly ClipId[];
+  /** Selects `clip` with its link group. */
+  select: (clip: ClipId) => void;
+  clear: () => void;
+  /** The clip's position, scale and rotation, or `null` when it has no visual properties. */
+  values: (clip: ClipId) => StartValues | null;
+  canvasSize: () => { width: number; height: number } | null;
+  setGuides: (guides: readonly PreviewGuide_Deserialize[]) => void;
+  send: (clip: ClipId, value: PropertyValue, phase: EditPhase) => Promise<unknown>;
+};
+
+function clipValues(clip: ClipId): StartValues | null {
+  for (const track of useProjectStore.getState().state?.project.tracks ?? [])
+    for (const c of track.clips) {
+      if (c.id !== clip) continue;
+      const visual = c.visual;
+      if (!visual) return null;
+      const { x: px, y: py } = visual.position.value;
+      const { x: sx, y: sy } = visual.scale.value;
+      return {
+        position: { x: px ?? 0, y: py ?? 0 },
+        scale: { x: sx ?? 1, y: sy ?? 1 },
+        rotation: visual.rotation.value ?? 0,
+      };
+    }
+  return null;
+}
+
+/** The stores and commands of the app. */
+export const appPointerDeps: PreviewPointerDeps = {
+  layout: () => usePreviewStore.getState().layout,
+  dpr: () => window.devicePixelRatio,
+  playing: () => {
+    const s = playheadStore.getState();
+    return (s.source?.state ?? s.state) === "playing";
+  },
+  pause: pausePlayback,
+  zoomed: () => usePreviewStore.getState().zoom.kind === "percent",
+  zoom: zoomPreview,
+  pan: () => usePreviewStore.getState().pan,
+  dragPan: dragPreviewPan,
+  selection: () => selectionStore.getState().clips,
+  select: (clip) => setSelection(withLinked(useProjectStore.getState().state?.project.tracks ?? [], [clip])),
+  clear: clearSelection,
+  values: clipValues,
+  canvasSize: () => {
+    const settings = useProjectStore.getState().state?.project.settings;
+    return settings ? { width: settings.width, height: settings.height } : null;
+  },
+  setGuides: setPreviewGuides,
+  send: (clip, value, phase) => commands.setClipProperty([clip], value, phase),
+};
+
+/** Ctrl+wheel travel (CSS px of `deltaY`) per zoom step; one mouse notch is about 100. */
+const WHEEL_STEP = 50;
+
+/** A clockwise arrow for the rotation handle, with `grab` where SVG cursors are not supported. */
+const ROTATE_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" ' +
+    'stroke-linecap="round" stroke-linejoin="round"><g stroke="black" stroke-width="4">' +
+    '<path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></g><g stroke="white" stroke-width="2">' +
+    '<path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></g></svg>',
+)}") 12 12, grab`;
+
+type Target =
+  | { kind: "move"; layer: ScreenLayer }
+  | { kind: "corner"; layer: ScreenLayer; index: 0 | 1 | 2 | 3 }
+  | { kind: "rotate"; layer: ScreenLayer };
+
+type Drag = {
+  pointerId: number;
+  gesture: Gesture<PropertyValue>;
+  valueAt: (event: PointerEvent) => PropertyValue;
+  /** The last value sent, as JSON: an unchanged value is not sent again. */
+  last: string | null;
+  move: boolean;
+};
+
+type State =
+  | { mode: "idle" }
+  /** A press on a layer or handle, before the drag threshold. */
+  | {
+      mode: "pressed";
+      pointerId: number;
+      client: Point;
+      p0: Point;
+      layout: ScreenLayout;
+      target: Target;
+    }
+  | { mode: "drag"; drag: Drag }
+  | { mode: "pan"; pointerId: number; client: Point; pan: Pan }
+  /** A drag Escape or blur cancelled: ignore the pointer until it is released. */
+  | { mode: "done"; pointerId: number };
+
+export function attachPreviewPointer(
+  element: HTMLElement,
+  deps: PreviewPointerDeps = appPointerDeps,
+): () => void {
+  let state: State = { mode: "idle" };
+  let wheel = 0;
+
+  const here = (event: { clientX: number; clientY: number }) =>
+    toWindow(event, element.getBoundingClientRect(), deps.dpr());
+  const setCursor = (cursor: string) => {
+    if (element.style.cursor !== cursor) element.style.cursor = cursor;
+  };
+  const idleCursor = () => (deps.zoomed() ? "grab" : "");
+
+  const targetAt = (layout: ScreenLayout, p: Point): Target | null => {
+    const handle = hitHandle(layout, p, deps.dpr());
+    if (handle) return handle;
+    const layer = hitLayer(layout, p, deps.selection());
+    return layer ? { kind: "move", layer } : null;
+  };
+
+  const cursorFor = (target: Target): string => {
+    if (target.kind === "corner") return cornerCursor(target.layer, target.index);
+    if (target.kind === "rotate") return ROTATE_CURSOR;
+    return target.layer.locked ? "" : "move";
+  };
+
+  const hover = (event: PointerEvent) => {
+    if (deps.playing()) {
+      setCursor(idleCursor());
+      return;
+    }
+    const target = targetAt(deps.layout(), here(event));
+    setCursor(target ? cursorFor(target) || idleCursor() : idleCursor());
+  };
+
+  /** Ends a drag (a move's guides go away) and returns to `next`. */
+  const endDrag = (drag: Drag, next: State) => {
+    if (drag.move) deps.setGuides([]);
+    state = next;
+  };
+
+  const reset = () => {
+    state = { mode: "idle" };
+    setCursor(idleCursor());
+  };
+
+  /** A move: start + travel / canvas size, Shift on one axis, snapped unless Alt is held. */
+  const moveValue = (layout: ScreenLayout, layer: ScreenLayer, p0: Point, start: StartValues) => {
+    const box = boundsOf(layer.corners);
+    const targets = snapTargets(layout, layer.clip);
+    return (event: PointerEvent): PropertyValue => {
+      const p = here(event);
+      const raw = { x: p.x - p0.x, y: p.y - p0.y };
+      const horizontal = Math.abs(raw.x) >= Math.abs(raw.y);
+      const delta = event.shiftKey ? lockAxis(raw) : raw;
+      const free = event.shiftKey ? { x: horizontal, y: !horizontal } : { x: true, y: true };
+      const canvas = deps.canvasSize();
+      let moved = delta;
+      let guides: PreviewGuide_Deserialize[] = [];
+      if (!event.altKey && canvas) {
+        const distance = SNAP_DISTANCE * deps.dpr();
+        ({ delta: moved, guides } = snapMove(box, delta, targets, distance, free, layout.canvasRect, canvas));
+      }
+      deps.setGuides(guides);
+      return { property: "position", value: movedPosition(start.position, moved, layout.canvasRect) };
+    };
+  };
+
+  /** A corner: uniform by distance from the pivot, Shift free along the layer's axes. */
+  const scaleValue =
+    (layer: ScreenLayer, p0: Point, start: StartValues) =>
+    (event: PointerEvent): PropertyValue => {
+      const p = here(event);
+      const value = event.shiftKey
+        ? freeScale(start.scale, layer, p0, p)
+        : uniformScale(start.scale, layer.pivot, p0, p);
+      return { property: "scale", value };
+    };
+
+  /** The rotation handle: the unwrapped angle around the pivot, Shift in 15° steps. */
+  const rotateValue = (layer: ScreenLayer, p0: Point, start: StartValues) => {
+    const a0 = angleAround(layer.pivot, p0);
+    let turned = 0;
+    return (event: PointerEvent): PropertyValue => {
+      turned = unwrapAngle(turned, angleAround(layer.pivot, here(event)) - a0);
+      return { property: "rotation", value: rotatedValue(start.rotation, turned, event.shiftKey) };
+    };
+  };
+
+  const startDrag = (s: Extract<State, { mode: "pressed" }>): State => {
+    const { target, p0, layout } = s;
+    const { layer } = target;
+    const start = deps.values(layer.clip);
+    if (!start) return { mode: "done", pointerId: s.pointerId };
+    const valueAt =
+      target.kind === "move"
+        ? moveValue(layout, layer, p0, start)
+        : target.kind === "corner"
+          ? scaleValue(layer, p0, start)
+          : rotateValue(layer, p0, start);
+    const clip = layer.clip;
+    const drag: Drag = {
+      pointerId: s.pointerId,
+      gesture: beginGesture<PropertyValue>((value, phase) => deps.send(clip, value, phase)),
+      valueAt,
+      last: null,
+      move: target.kind === "move",
+    };
+    setCursor(cursorFor(target));
+    return { mode: "drag", drag };
+  };
+
+  const updateDrag = (drag: Drag, event: PointerEvent) => {
+    const value = drag.valueAt(event);
+    const key = JSON.stringify(value);
+    if (key === drag.last) return;
+    drag.last = key;
+    drag.gesture.update(value);
+  };
+
+  /** Escape, blur, lost capture: the gesture is cancelled and the clip returns. */
+  const cancelDrag = (next: State) => {
+    if (state.mode !== "drag") return;
+    const { drag } = state;
+    void drag.gesture.cancel();
+    endDrag(drag, next);
+    setCursor(next.mode === "idle" ? idleCursor() : "");
+  };
+
+  const onPointerDown = (event: PointerEvent) => {
+    if (state.mode !== "idle") return;
+    if (event.button === 1) {
+      // The middle button would start the WebView's auto-scroll.
+      event.preventDefault();
+      if (!deps.zoomed()) return;
+      startPan(event);
+      return;
+    }
+    if (event.button !== 0) return;
+    if (deps.playing()) {
+      deps.pause();
+      return;
+    }
+    const layout = deps.layout();
+    const p0 = here(event);
+    const target = targetAt(layout, p0);
+    if (!target) {
+      deps.clear();
+      if (deps.zoomed()) startPan(event);
+      return;
+    }
+    if (!deps.selection().includes(target.layer.clip)) deps.select(target.layer.clip);
+    element.setPointerCapture(event.pointerId);
+    state = {
+      mode: "pressed",
+      pointerId: event.pointerId,
+      client: { x: event.clientX, y: event.clientY },
+      p0,
+      layout,
+      target,
+    };
+  };
+
+  const startPan = (event: PointerEvent) => {
+    element.setPointerCapture(event.pointerId);
+    state = {
+      mode: "pan",
+      pointerId: event.pointerId,
+      client: { x: event.clientX, y: event.clientY },
+      pan: deps.pan(),
+    };
+    setCursor("grabbing");
+  };
+
+  const onPointerMove = (event: PointerEvent) => {
+    const s = state;
+    switch (s.mode) {
+      case "idle":
+        hover(event);
+        return;
+      case "pressed": {
+        if (event.pointerId !== s.pointerId) return;
+        const travel = Math.hypot(event.clientX - s.client.x, event.clientY - s.client.y);
+        if (travel <= DRAG_THRESHOLD) return;
+        if (s.target.layer.locked) {
+          setCursor("not-allowed");
+          return;
+        }
+        state = startDrag(s);
+        onPointerMove(event);
+        return;
+      }
+      case "drag":
+        if (event.pointerId !== s.drag.pointerId) return;
+        if (!s.drag.gesture.active) {
+          endDrag(s.drag, { mode: "done", pointerId: s.drag.pointerId });
+          setCursor("");
+          return;
+        }
+        updateDrag(s.drag, event);
+        return;
+      case "pan": {
+        if (event.pointerId !== s.pointerId) return;
+        const dpr = deps.dpr();
+        deps.dragPan(s.pan, (event.clientX - s.client.x) * dpr, (event.clientY - s.client.y) * dpr);
+        return;
+      }
+      default:
+        return;
+    }
+  };
+
+  const ownPointer = (event: PointerEvent) => {
+    const s = state;
+    if (s.mode === "idle") return false;
+    return event.pointerId === (s.mode === "drag" ? s.drag.pointerId : s.pointerId);
+  };
+
+  const onPointerUp = (event: PointerEvent) => {
+    if (!ownPointer(event)) return;
+    const s = state;
+    if (s.mode === "drag") {
+      const { drag } = s;
+      if (drag.gesture.active) void drag.gesture.commit(drag.valueAt(event));
+      endDrag(drag, { mode: "idle" });
+    }
+    reset();
+    if (element.hasPointerCapture(event.pointerId)) element.releasePointerCapture(event.pointerId);
+  };
+
+  const onLost = (event: PointerEvent) => {
+    if (!ownPointer(event)) return;
+    cancelDrag({ mode: "idle" });
+    reset();
+  };
+
+  // Capture phase: before the gesture's own Escape handler and the shortcut registry, so the
+  // drag ends here and Escape does nothing else (full screen stays).
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || state.mode !== "drag") return;
+    event.preventDefault();
+    cancelDrag({ mode: "done", pointerId: state.drag.pointerId });
+  };
+  const onBlur = () => {
+    if (state.mode === "drag") cancelDrag({ mode: "done", pointerId: state.drag.pointerId });
+  };
+
+  const onWheel = (event: WheelEvent) => {
+    if (!event.ctrlKey) return;
+    // No page zoom, ever.
+    event.preventDefault();
+    if (state.mode === "drag" || state.mode === "pressed") return;
+    wheel += event.deltaY;
+    if (Math.abs(wheel) < WHEEL_STEP) return;
+    const direction = wheel < 0 ? 1 : -1;
+    wheel = 0;
+    const box = element.getBoundingClientRect();
+    const dpr = deps.dpr();
+    deps.zoom(direction, {
+      x: (event.clientX - box.left - box.width / 2) * dpr,
+      y: (event.clientY - box.top - box.height / 2) * dpr,
+    });
+  };
+
+  setCursor(idleCursor());
+  // The cursor follows zoom changes (`grab` while zoomed) when nothing is pressed.
+  const unsubscribe = usePreviewStore.subscribe((s, before) => {
+    if (s.zoom !== before.zoom && state.mode === "idle") setCursor(idleCursor());
+  });
+
+  element.addEventListener("wheel", onWheel, { passive: false });
+  element.addEventListener("pointerdown", onPointerDown);
+  element.addEventListener("pointermove", onPointerMove);
+  element.addEventListener("pointerup", onPointerUp);
+  element.addEventListener("pointercancel", onLost);
+  element.addEventListener("lostpointercapture", onLost);
+  window.addEventListener("keydown", onKeyDown, true);
+  window.addEventListener("blur", onBlur);
+  return () => {
+    cancelDrag({ mode: "idle" });
+    state = { mode: "idle" };
+    unsubscribe();
+    element.removeEventListener("wheel", onWheel);
+    element.removeEventListener("pointerdown", onPointerDown);
+    element.removeEventListener("pointermove", onPointerMove);
+    element.removeEventListener("pointerup", onPointerUp);
+    element.removeEventListener("pointercancel", onLost);
+    element.removeEventListener("lostpointercapture", onLost);
+    window.removeEventListener("keydown", onKeyDown, true);
+    window.removeEventListener("blur", onBlur);
+  };
+}

@@ -32,22 +32,18 @@ import { playheadStore } from "@/stores/playheadStore";
 import { useProjectStore } from "@/stores/projectStore";
 
 import { usePreviewOccluder } from "./occlusion";
+import { attachPreviewPointer } from "./pointer";
 import {
-  dragPreviewPan,
   QUALITIES,
   reportPreviewAreaSize,
   setPreviewQuality,
   setPreviewZoom,
   usePreviewStore,
-  zoomPreview,
 } from "./previewStore";
-import { FIT, type Pan, ZOOM_LEVELS } from "./previewView";
+import { FIT, ZOOM_LEVELS } from "./previewView";
 
 /** Frames mode only: upper bound on how often the UI pulls a frame. */
 const FRAME_INTERVAL_MS = 1000 / 30;
-
-/** Ctrl+wheel travel (CSS px of `deltaY`) per zoom step; one mouse notch is about 100. */
-const WHEEL_STEP = 50;
 
 /**
  * The preview panel: the picture, a source-preview bar and the transport bar. In full screen
@@ -59,7 +55,7 @@ export function PreviewArea() {
   const mode = useAppStore((s) => s.info?.previewMode);
   const fullScreen = usePreviewStore((s) => s.fullScreen);
   const pictureRef = useRef<HTMLDivElement>(null);
-  usePreviewViewInput(pictureRef);
+  usePreviewPointer(pictureRef);
 
   return (
     <div
@@ -84,74 +80,14 @@ function PreviewMessage({ text }: { text: string }) {
 }
 
 /**
- * F1.62: Ctrl+wheel over the picture zooms one step per notch around the pointer; dragging
- * (left or middle button) pans while zoomed in. The native preview lets pointer input through to
- * the webview (`HTTRANSPARENT`), so the DOM under it receives these events.
+ * Pointer input over the picture (`pointer.ts`): select, move, scale and rotate layers while
+ * paused, Ctrl+wheel zoom and drag-to-pan while zoomed. The native preview lets pointer input
+ * through to the webview (`HTTRANSPARENT`), so the DOM under it receives these events.
  */
-function usePreviewViewInput(ref: RefObject<HTMLDivElement | null>) {
+function usePreviewPointer(ref: RefObject<HTMLDivElement | null>) {
   useEffect(() => {
     const element = ref.current;
-    if (!element) return;
-    let wheel = 0;
-    let drag: { id: number; x: number; y: number; pan: Pan } | null = null;
-
-    const zoomed = () => usePreviewStore.getState().zoom.kind === "percent";
-    const setCursor = (cursor: string) => {
-      if (element.style.cursor !== cursor) element.style.cursor = cursor;
-    };
-    setCursor(zoomed() ? "grab" : "");
-    const unsubscribe = usePreviewStore.subscribe((s) => {
-      if (!drag) setCursor(s.zoom.kind === "percent" ? "grab" : "");
-    });
-
-    const onWheel = (event: WheelEvent) => {
-      if (!event.ctrlKey) return;
-      event.preventDefault();
-      wheel += event.deltaY;
-      if (Math.abs(wheel) < WHEEL_STEP) return;
-      const direction = wheel < 0 ? 1 : -1;
-      wheel = 0;
-      const box = element.getBoundingClientRect();
-      const dpr = window.devicePixelRatio;
-      zoomPreview(direction, {
-        x: (event.clientX - box.left - box.width / 2) * dpr,
-        y: (event.clientY - box.top - box.height / 2) * dpr,
-      });
-    };
-    const onPointerDown = (event: PointerEvent) => {
-      if ((event.button !== 0 && event.button !== 1) || !zoomed() || drag) return;
-      // The middle button would start the WebView's auto-scroll.
-      event.preventDefault();
-      element.setPointerCapture(event.pointerId);
-      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, pan: usePreviewStore.getState().pan };
-      setCursor("grabbing");
-    };
-    const onPointerMove = (event: PointerEvent) => {
-      if (!drag || event.pointerId !== drag.id) return;
-      const dpr = window.devicePixelRatio;
-      dragPreviewPan(drag.pan, (event.clientX - drag.x) * dpr, (event.clientY - drag.y) * dpr);
-    };
-    const onPointerEnd = (event: PointerEvent) => {
-      if (!drag || event.pointerId !== drag.id) return;
-      drag = null;
-      setCursor(zoomed() ? "grab" : "");
-    };
-
-    element.addEventListener("wheel", onWheel, { passive: false });
-    element.addEventListener("pointerdown", onPointerDown);
-    element.addEventListener("pointermove", onPointerMove);
-    element.addEventListener("pointerup", onPointerEnd);
-    element.addEventListener("pointercancel", onPointerEnd);
-    element.addEventListener("lostpointercapture", onPointerEnd);
-    return () => {
-      unsubscribe();
-      element.removeEventListener("wheel", onWheel);
-      element.removeEventListener("pointerdown", onPointerDown);
-      element.removeEventListener("pointermove", onPointerMove);
-      element.removeEventListener("pointerup", onPointerEnd);
-      element.removeEventListener("pointercancel", onPointerEnd);
-      element.removeEventListener("lostpointercapture", onPointerEnd);
-    };
+    return element ? attachPreviewPointer(element) : undefined;
   }, [ref]);
 }
 

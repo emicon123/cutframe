@@ -1,0 +1,313 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { type ClipId, mockCommands, type PreviewGuide_Deserialize } from "@/bindings";
+
+import type { Point, ScreenLayer, ScreenLayout } from "./manipulate";
+import { attachPreviewPointer, type PreviewPointerDeps } from "./pointer";
+import type { Pan } from "./previewView";
+
+/** An upright layer centred on `pivot`, `w` x `h` window pixels. */
+const rect = (clip: ClipId, pivot: Point, w: number, h: number, locked = false): ScreenLayer => ({
+  clip,
+  corners: [
+    { x: pivot.x - w / 2, y: pivot.y - h / 2 },
+    { x: pivot.x + w / 2, y: pivot.y - h / 2 },
+    { x: pivot.x + w / 2, y: pivot.y + h / 2 },
+    { x: pivot.x - w / 2, y: pivot.y + h / 2 },
+  ],
+  pivot,
+  locked,
+});
+
+// A 1000 x 500 canvas drawn 1:1 at the origin; the area's top left is at client (0, 0).
+const canvasRect = { x: 0, y: 0, width: 1000, height: 500 };
+const bg = rect("bg", { x: 500, y: 250 }, 1000, 500);
+const logo = rect("logo", { x: 200, y: 100 }, 100, 50);
+const lockedLayer = rect("locked", { x: 800, y: 400 }, 100, 50, true);
+
+let frames: FrameRequestCallback[];
+const nextFrame = () => {
+  const due = frames;
+  frames = [];
+  for (const callback of due) callback(0);
+};
+
+let log: string[];
+let guides: (readonly PreviewGuide_Deserialize[])[];
+let layout: ScreenLayout;
+let selection: ClipId[];
+let playing: boolean;
+let zoomed: boolean;
+let element: HTMLDivElement;
+let detach: () => void;
+
+const deps: PreviewPointerDeps = {
+  layout: () => layout,
+  dpr: () => 1,
+  playing: () => playing,
+  pause: () => log.push("pause"),
+  zoomed: () => zoomed,
+  zoom: (direction) => log.push(`zoom ${direction}`),
+  pan: (): Pan => ({ x: 0.1, y: 0 }),
+  dragPan: (start, dx, dy) => log.push(`pan ${start.x} ${dx} ${dy}`),
+  selection: () => selection,
+  select: (clip) => {
+    selection = [clip, `${clip}-audio`];
+    log.push(`select ${clip}`);
+  },
+  clear: () => {
+    selection = [];
+    log.push("clear");
+  },
+  values: (clip) =>
+    clip === "logo" ? { position: { x: -0.3, y: -0.3 }, scale: { x: 1, y: 1 }, rotation: 10 } : null,
+  canvasSize: () => ({ width: 2000, height: 1000 }),
+  setGuides: (next) => guides.push(next),
+  send: (clip, value, phase) => {
+    // Rounded, so float noise (-0.24999999999999997) does not matter.
+    const text = JSON.stringify(value.value, (_, v: unknown) =>
+      typeof v === "number" ? Math.round(v * 1e4) / 1e4 : v,
+    );
+    log.push(`${phase} ${clip} ${value.property} ${text}`);
+    return Promise.resolve(null);
+  },
+};
+
+const pointer = (type: string, x: number, y: number, init: PointerEventInit = {}) => {
+  const event = new PointerEvent(type, {
+    pointerId: 1,
+    clientX: x,
+    clientY: y,
+    button: 0,
+    cancelable: true,
+    ...init,
+  });
+  element.dispatchEvent(event);
+  return event;
+};
+
+/** Press at `from`, drag to `to` (past the threshold), one animation frame. */
+const drag = (from: Point, to: Point, init: PointerEventInit = {}) => {
+  pointer("pointerdown", from.x, from.y, init);
+  pointer("pointermove", to.x, to.y, init);
+  nextFrame();
+};
+
+beforeEach(() => {
+  log = [];
+  guides = [];
+  frames = [];
+  layout = { canvasRect, layers: [bg, logo, lockedLayer], handles: null };
+  selection = [];
+  playing = false;
+  zoomed = false;
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => frames.push(callback));
+  vi.stubGlobal("cancelAnimationFrame", () => undefined);
+  mockCommands({
+    cancelGesture: () => {
+      log.push("cancel");
+      return null;
+    },
+  });
+  element = document.createElement("div");
+  let captured = false;
+  element.setPointerCapture = () => (captured = true);
+  element.releasePointerCapture = () => (captured = false);
+  element.hasPointerCapture = () => captured;
+  detach = attachPreviewPointer(element, deps);
+});
+
+afterEach(() => {
+  detach();
+  vi.unstubAllGlobals();
+});
+
+describe("preview pointer: selection", () => {
+  it("selects the top-most layer on press, without a gesture", () => {
+    pointer("pointerdown", 210, 110);
+    pointer("pointerup", 210, 110);
+    expect(log).toEqual(["select logo"]);
+    expect(selection).toEqual(["logo", "logo-audio"]);
+  });
+
+  it("acts on the selected layer even under another one", () => {
+    selection = ["bg"];
+    pointer("pointerdown", 210, 110);
+    pointer("pointerup", 210, 110);
+    expect(log).toEqual([]);
+  });
+
+  it("clears the selection on a press on no layer and does not pan at fit", () => {
+    layout = { canvasRect, layers: [logo], handles: null };
+    selection = ["logo"];
+    pointer("pointerdown", 600, 300);
+    pointer("pointermove", 650, 300);
+    pointer("pointerup", 650, 300);
+    expect(log).toEqual(["clear"]);
+  });
+
+  it("only pauses on a press while playing", () => {
+    playing = true;
+    pointer("pointerdown", 210, 110);
+    pointer("pointermove", 260, 110);
+    nextFrame();
+    pointer("pointerup", 260, 110);
+    expect(log).toEqual(["pause"]);
+  });
+});
+
+describe("preview pointer: gestures", () => {
+  it("moves a layer as one gesture: an update per frame, one commit, guides cleared", async () => {
+    selection = ["logo"];
+    pointer("pointerdown", 200, 100);
+    pointer("pointermove", 202, 100); // within the threshold: no gesture
+    nextFrame();
+    expect(log).toEqual([]);
+    pointer("pointermove", 230, 100, { altKey: true });
+    pointer("pointermove", 250, 140, { altKey: true });
+    nextFrame();
+    await vi.waitFor(() => expect(log).toEqual(['update logo position {"x":-0.25,"y":-0.22}']));
+    pointer("pointerup", 300, 150, { altKey: true });
+    await vi.waitFor(() => expect(log).toHaveLength(2));
+    expect(log[1]).toBe('commit logo position {"x":-0.2,"y":-0.2}');
+    expect(guides.at(-1)).toEqual([]);
+  });
+
+  it("snaps a move to the canvas centre and sends the guides; Alt turns snapping off", async () => {
+    selection = ["logo"];
+    // The logo's centre (200, 100) dragged by (297, 148) is 3 px from the canvas centre (500, 250).
+    drag({ x: 200, y: 100 }, { x: 497, y: 248 });
+    await vi.waitFor(() => expect(log).toEqual(['update logo position {"x":0,"y":0}']));
+    expect(guides.at(-1)).toEqual([
+      { axis: "vertical", x: 1000 },
+      { axis: "horizontal", y: 500 },
+    ]);
+    pointer("pointermove", 497, 248, { altKey: true });
+    nextFrame();
+    await vi.waitFor(() => expect(log).toHaveLength(2));
+    expect(log[1]).toBe('update logo position {"x":-0.003,"y":-0.004}');
+    expect(guides.at(-1)).toEqual([]);
+  });
+
+  it("keeps a move on one axis with Shift", async () => {
+    selection = ["logo"];
+    drag({ x: 200, y: 100 }, { x: 300, y: 120 }, { shiftKey: true, altKey: true });
+    await vi.waitFor(() => expect(log).toEqual(['update logo position {"x":-0.2,"y":-0.3}']));
+  });
+
+  it("scales from a corner handle about the pivot", async () => {
+    selection = ["logo"];
+    layout = { ...layout, handles: { clip: "logo", rotate: { x: 200, y: 51 } } };
+    // Bottom right corner (250, 125) dragged to twice its distance from the pivot.
+    drag({ x: 250, y: 125 }, { x: 300, y: 150 });
+    await vi.waitFor(() => expect(log).toEqual(['update logo scale {"x":2,"y":2}']));
+    pointer("pointerup", 300, 150, { shiftKey: true });
+    await vi.waitFor(() => expect(log).toHaveLength(2));
+    // Shift: each axis on its own (x: 100 / 50, y: 50 / 25).
+    expect(log[1]).toBe('commit logo scale {"x":2,"y":2}');
+  });
+
+  it("rotates from the rotation handle, in 15° steps with Shift", async () => {
+    selection = ["logo"];
+    layout = { ...layout, handles: { clip: "logo", rotate: { x: 200, y: 51 } } };
+    // From straight above the pivot to straight right of it: a quarter turn clockwise.
+    drag({ x: 200, y: 51 }, { x: 260, y: 100 });
+    await vi.waitFor(() => expect(log).toEqual(["update logo rotation 100"]));
+    pointer("pointermove", 260, 95, { shiftKey: true });
+    nextFrame();
+    await vi.waitFor(() => expect(log).toHaveLength(2));
+    expect(log[1]).toBe("update logo rotation 90");
+  });
+
+  it("cancels on Escape, which does nothing else, and ignores the rest of the drag", async () => {
+    selection = ["logo"];
+    drag({ x: 200, y: 100 }, { x: 240, y: 100 });
+    await vi.waitFor(() => expect(log).toHaveLength(1));
+    const escape = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+    window.dispatchEvent(escape);
+    expect(escape.defaultPrevented).toBe(true);
+    pointer("pointermove", 260, 100);
+    pointer("pointerup", 260, 100);
+    nextFrame();
+    await vi.waitFor(() => expect(log.at(-1)).toBe("cancel"));
+    expect(log).toHaveLength(2);
+    expect(guides.at(-1)).toEqual([]);
+  });
+
+  it("cancels when the pointer capture is lost", async () => {
+    selection = ["logo"];
+    drag({ x: 200, y: 100 }, { x: 240, y: 100 });
+    await vi.waitFor(() => expect(log).toHaveLength(1));
+    pointer("lostpointercapture", 240, 100);
+    await vi.waitFor(() => expect(log.at(-1)).toBe("cancel"));
+  });
+
+  it("selects a locked layer but refuses to drag it", () => {
+    pointer("pointerdown", 800, 400);
+    pointer("pointermove", 850, 400);
+    nextFrame();
+    expect(element.style.cursor).toBe("not-allowed");
+    pointer("pointerup", 850, 400);
+    expect(log).toEqual(["select locked"]);
+  });
+});
+
+describe("preview pointer: zoom and pan", () => {
+  it("pans a zoomed preview from a press on no layer, and moves a layer instead of panning", async () => {
+    zoomed = true;
+    layout = { canvasRect, layers: [logo], handles: null };
+    pointer("pointerdown", 600, 300);
+    pointer("pointermove", 620, 310);
+    pointer("pointerup", 620, 310);
+    expect(log).toEqual(["clear", "pan 0.1 20 10"]);
+
+    log = [];
+    drag({ x: 200, y: 100 }, { x: 260, y: 100 }, { altKey: true });
+    await vi.waitFor(() => expect(log).toEqual(["select logo", 'update logo position {"x":-0.24,"y":-0.3}']));
+  });
+
+  it("pans with the middle button over a layer when zoomed, never at fit", () => {
+    const down = pointer("pointerdown", 200, 100, { button: 1 });
+    expect(down.defaultPrevented).toBe(true);
+    pointer("pointermove", 230, 100);
+    pointer("pointerup", 230, 100, { button: 1 });
+    expect(log).toEqual([]);
+
+    zoomed = true;
+    pointer("pointerdown", 200, 100, { button: 1 });
+    pointer("pointermove", 230, 100);
+    pointer("pointerup", 230, 100, { button: 1 });
+    expect(log).toEqual(["pan 0.1 30 0"]);
+  });
+
+  it("zooms with Ctrl+wheel, except during a manipulation", () => {
+    const wheel = () =>
+      element.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, ctrlKey: true, cancelable: true }));
+    expect(wheel()).toBe(false);
+    expect(log).toEqual(["zoom 1"]);
+    selection = ["logo"];
+    drag({ x: 200, y: 100 }, { x: 240, y: 100 }, { altKey: true });
+    log = [];
+    expect(wheel()).toBe(false);
+    expect(log).toEqual([]);
+  });
+});
+
+describe("preview pointer: cursors", () => {
+  it("shows move over a layer, resize on corners and rotate on the rotation handle", () => {
+    selection = ["logo"];
+    layout = { ...layout, handles: { clip: "logo", rotate: { x: 200, y: 51 } } };
+    const at = (x: number, y: number) => {
+      pointer("pointermove", x, y);
+      return element.style.cursor;
+    };
+    expect(at(220, 110)).toBe("move");
+    expect(at(150, 75)).toBe("nwse-resize");
+    expect(at(250, 75)).toBe("nesw-resize");
+    expect(at(200, 51)).toContain("grab");
+    expect(at(800, 400)).toBe("");
+    zoomed = true;
+    layout = { canvasRect, layers: [], handles: null };
+    expect(at(10, 10)).toBe("grab");
+  });
+});

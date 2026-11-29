@@ -7,11 +7,13 @@
  * - Zoom and pan last for the session; `fit` drops the pan.
  * - Full screen is the main window in full-screen mode with the preview area over the whole
  *   webview (ADR-0005 amendment §5); the native preview follows the reported rectangle.
+ * - The layout of the paused frame on screen (`previewLayout`, preview-manipulation.md §4) for
+ *   hit-testing and drag math in `pointer.ts`; fed by `overlaySync.ts`.
  */
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { create } from "zustand";
 
-import { commands, type PreviewQuality, type PreviewZoom } from "@/bindings";
+import { commands, type PreviewLayout, type PreviewQuality, type PreviewZoom } from "@/bindings";
 import { logError } from "@/ipc/errors";
 import { logTransportError } from "@/stores/playheadStore";
 import { useProjectStore } from "@/stores/projectStore";
@@ -28,6 +30,7 @@ import {
   type Size,
   stepZoom,
 } from "./previewView";
+import { EMPTY_LAYOUT, normalizeLayout, type ScreenLayout } from "./manipulate";
 
 export const QUALITIES: readonly PreviewQuality[] = ["full", "half", "quarter"];
 
@@ -56,6 +59,8 @@ type PreviewStore = {
   /** Canvas fractions from the centre; always zero at `fit`. */
   pan: Pan;
   fullScreen: boolean;
+  /** The last `previewLayout` from the engine, with non-finite coordinates dropped. */
+  layout: ScreenLayout;
 };
 
 export const usePreviewStore = create<PreviewStore>()(() => ({
@@ -63,7 +68,13 @@ export const usePreviewStore = create<PreviewStore>()(() => ({
   zoom: FIT,
   pan: NO_PAN,
   fullScreen: false,
+  layout: EMPTY_LAYOUT,
 }));
+
+/** A `previewLayout` event or the `getPreviewLayout` answer. */
+export function setPreviewLayout(layout: PreviewLayout): void {
+  usePreviewStore.setState({ layout: normalizeLayout(layout) });
+}
 
 /** Size of the preview area in physical pixels, as last reported with `setPreviewRect`. */
 let areaSize: Size | null = null;

@@ -12,6 +12,7 @@ import { ErrorDialog } from "@/features/notifications/ErrorDialog";
 import { Toaster } from "@/features/notifications/Toaster";
 import { PreferencesDialog } from "@/features/preferences/PreferencesDialog";
 import { loadPreferences } from "@/features/preferences/preferencesStore";
+import { startPreviewSync } from "@/features/preview/overlaySync";
 import { syncPreviewSettings } from "@/features/preview/previewStore";
 import { ProjectSettingsDialog } from "@/features/project/ProjectSettingsDialog";
 import { RecoveryDialog } from "@/features/project/RecoveryDialog";
@@ -31,6 +32,8 @@ export function App() {
   useEffect(() => void loadPreferences(), []);
   // The preview quality preference and the view: Rust does not keep them (render-graph.md §8).
   useEffect(() => syncPreviewSettings(), []);
+  // The selection overlay and the layout of the paused frame (preview-manipulation.md §6).
+  useEffect(() => startPreviewSync(), []);
   useEffect(() => startUpdateSync(), []);
   useWindowTitle();
   const settingsOpen = useUiStore((s) => s.projectSettingsOpen);

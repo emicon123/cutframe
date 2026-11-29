@@ -73,7 +73,8 @@ flowchart LR
 - Preview controls (task 0340): `previewStore` (`features/preview/`) holds the quality (saved in
   `localStorage` as `preview.quality.v1`, sent with `setPreviewQuality` at start-up and on change),
   the zoom/pan view (`previewView.ts` math; `setPreviewView` at most once per frame; Ctrl+=/-/0,
-  Ctrl+wheel, drag to pan when zoomed) and full screen (`getCurrentWindow().setFullscreen`, the
+  Ctrl+wheel, drag to pan when zoomed: a left drag only off every layer, a middle drag always),
+  the layout of the paused frame (`layout`, from `previewLayout`, task 0360) and full screen (`getCurrentWindow().setFullscreen`, the
   preview area becomes `fixed inset-0` over the still-mounted panels, F toggles, Escape leaves).
   Hover skimming (`timeline/skimming.ts`) sends `setSkim` at most once per frame while paused and
   `null` on leave, press or blur; `uiStore.skimming` toggles it. Source preview (double-click,
@@ -319,8 +320,8 @@ whether the others differ, shown as "Mixed"); clips on a locked track disable th
   to every selected clip, so editing one axis of a vector property (position, scale, crop, flip)
   sends the first clip's other components. Each property row has a reset icon (enabled when some
   clip is off the default) sending `resetClipProperties(clips, [key])`; **Reset all** sends the
-  seven visual keys (`VISUAL_KEYS`), never the audio ones. Crop handles in the preview are task
-  0360.
+  seven visual keys (`VISUAL_KEYS`), never the audio ones. The preview moves, scales and rotates
+  with the same values (task 0360, below); crop stays an inspector feature.
 - **Canvas** (F1.76, `CanvasSection.tsx`): kind buttons Colour / Blur / Image (one
   `setCanvasBackground` commit each; switching starts from black, blur 50 % or the first image;
   Image is disabled without image media). Colour: a native `<input type="color">` driven by
@@ -339,6 +340,58 @@ a message by `previewMode`. The native slot reports its rectangle in physical pi
 place that calls `setPreviewVisible`. Dialogs and menus register with `usePreviewOccluder`, and the
 preview is hidden while any is open, because a native child window always sits above the DOM
 (ADR-0005).
+
+**Direct manipulation in the preview** (task 0360, `preview-manipulation.md`; F1.64-F1.66). The DOM
+under the native preview receives pointer input (`HTTRANSPARENT`, ADR-0005 amendment 2026-11-29);
+the engine draws the outlines, handles and guides, nothing is drawn in the DOM.
+
+| Module | Role |
+|---|---|
+| `manipulate.ts` (pure, tested) | `normalizeLayout` (drops non-finite points), `toWindow` (client → preview-window px: `(client − area) × dpr`), `hitLayer` (point in the convex quad, either winding; a selected layer under the pointer wins, else the top-most), `hitHandle` (rotation handle, then nearest corner, within 8 CSS px; never on a locked layer), `cornerCursor` (by the on-screen diagonal), the drag values (below) and move snapping |
+| `pointer.ts` | `attachPreviewPointer(element, deps)`: the state machine below, Ctrl+wheel zoom and panning; stores and IPC come in as `PreviewPointerDeps` (`appPointerDeps` in the app, fakes in tests). `PreviewArea`'s `usePreviewPointer` attaches it to the picture element |
+| `overlaySync.ts` | `startPreviewSync()` (from `App`): `previewLayout` → `previewStore.layout`, `getPreviewLayout` once unless an event came first; `setPreviewOverlay({ selected, guides, pixelRatio })` at start-up, on every selection change, on a `devicePixelRatio` change (window `resize`) and, through `setPreviewGuides`, on a guide change at most once per animation frame |
+
+Drag values, all from the press-time layout and the model's start values (`clip.visual.*.value`),
+so every update is absolute (ADR-0006):
+
+- move: `position = start + (dx / canvasRect.width, dy / canvasRect.height)`; Shift keeps the larger
+  axis only. Unless Alt is held, the dragged layer's press-time bounding box (left / centre / right,
+  top / middle / bottom) snaps per axis to the closest target within 6 CSS px: the canvas edges and
+  centre lines and every other layer's box. The touched targets go to the engine as guides in canvas
+  pixels; guides clear when the drag ends;
+- corner: uniform `scale = start × |p − pivot| / |p0 − pivot|`, the factor clamped so both axes stay
+  within `CLIP_SCALE_MIN..=CLIP_SCALE_MAX` (signs kept); Shift scales each axis along the layer's own
+  axes (`unit(c1 − c0)`, `unit(c3 − c0)`), so it works rotated and flipped, and a drag through the
+  pivot stops at the minimum (never flips);
+- rotation handle: `rotation = start + unwrapped(angle(p − pivot) − angle(p0 − pivot))`, clockwise
+  on screen like the model, continuing past ±180°; Shift rounds the result to 15°.
+
+```mermaid
+stateDiagram-v2
+  [*] --> idle
+  idle --> idle: press while playing (pausePlayback only) / press on no layer at fit (clear selection)
+  idle --> pressed: press on a layer or handle (selects its link group unless already selected)
+  idle --> pan: press on no layer when zoomed, or middle button when zoomed
+  pressed --> drag: past DRAG_THRESHOLD (not on a locked layer: cursor not-allowed)
+  pressed --> idle: release
+  drag --> idle: release (commit)
+  drag --> done: Escape / blur (cancel)
+  drag --> idle: lost capture / pointercancel (cancel)
+  done --> idle: release
+  pan --> idle: release
+```
+
+- One drag is one `setClipProperty([clip], position | scale | rotation, phase)` gesture through
+  `beginGesture`: `update` at most once per frame (an unchanged value is not sent again), `commit`
+  on release (history label `setClipProperty`); a click that only selects records nothing.
+- Escape is handled in a window capture-phase listener before the gesture's own and the shortcut
+  registry: the drag is cancelled, the event `defaultPrevented`, so full screen and the selection
+  stay. Ctrl+wheel is ignored while a layer is pressed or dragged.
+- Cursors on hover (paused): `move` over an unlocked layer, `nwse-resize` / `nesw-resize` on corners,
+  an inline-SVG rotate cursor (fallback `grab`) on the rotation handle, `grab` / `grabbing` for the
+  zoomed pan.
+- The layout is in window pixels for the current zoom, pan and full screen, so these need nothing
+  special. A source preview has no layers; nothing is selectable there.
 
 **Project dialogs** (`features/project/`): `fileActions` owns New / Open / Save / Save As / Home and
 the unsaved-changes prompt; a second file action while one runs is ignored. `useWindowTitle` keeps the
@@ -393,7 +446,7 @@ comes back from `set_preferences`.
 Vitest (`ui/`), colocated `*.test.ts(x)`:
 
 - pure modules are tested directly: geometry, hit testing, selection, snapping, drag planning, drop,
-  gap, navigation, zoom math, filmstrip/waveform mapping, the product cache, browse, skim, waveform drawing, import summaries, relink, layout storage, shortcuts, actions;
+  gap, navigation, zoom math, filmstrip/waveform mapping, the product cache, browse, skim, waveform drawing, import summaries, relink, layout storage, shortcuts, actions, preview manipulation (`manipulate.ts`), the preview pointer state machine (`pointer.ts`, with fake deps) and the overlay sync;
 - components are tested with Testing Library: `MediaBin`, `HomeScreen`, `PreviewArea`, the inspector
   sections (shell, Transform, Canvas, Audio, Speed, Duration), the dialogs,
   `StatusBar`, `MainMenu`, `HistoryPanel`, `Toaster`, `ErrorDialog`, `AboutDialog`; the toast queue,

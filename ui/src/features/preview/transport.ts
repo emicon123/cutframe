@@ -20,3 +20,8 @@ export function shuttle(key: ShuttleKey): void {
 export function toggleLoop(): void {
   commands.setLoop(!playheadStore.getState().looping).catch(logTransportError("setLoop"));
 }
+
+/** A press on the picture while playing (preview-manipulation.md §2): pause, nothing else. */
+export function pausePlayback(): void {
+  commands.pausePlayback().catch(logTransportError("pausePlayback"));
+}
