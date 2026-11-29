@@ -5,8 +5,10 @@ consumer editors such as CapCut, Clipchamp or Filmora: cut, polish and export Yo
 Shorts quickly, with no subscription, no watermark, no account and no telemetry. It is built with
 Rust, Tauri 2, React 19 and wgpu, and is licensed under the [GNU GPL v3.0 or later](LICENSE).
 
-Cutframe is an independent project and is not affiliated with or endorsed by the makers of the
-products named above; their names are used only to describe what Cutframe is for.
+Cutframe is an independent project. It is not affiliated with, endorsed by or sponsored by
+ByteDance, Microsoft, Wondershare or any other maker of the products named above, and it contains no
+code, assets or other material from them. Their names are used only to describe what Cutframe is
+for (see [Trademarks](#trademarks)).
 
 ## Goals
 
@@ -96,3 +98,10 @@ dynamically linked DLLs (`scripts/ffmpeg.json` pins the build and its source); a
 npm packages are under permissive licences (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0, MPL-2.0,
 OFL-1.1 for the Inter font), enforced by `deny.toml` and `scripts/gen-licenses.mjs`. The full list
 of notices is shown in the app's About dialog.
+
+## Trademarks
+
+CapCut, Clipchamp, Filmora, YouTube, Windows and other product names mentioned in this repository
+are trademarks or registered trademarks of their respective owners. They are used only to identify
+those products, and their use does not imply any affiliation with or endorsement by those owners.
+Cutframe's own name, logo and icons were made for this project.

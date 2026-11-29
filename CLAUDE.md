@@ -12,7 +12,8 @@ See "Agent orchestration" and "Task workflow" below.
 
 ## What this is
 
-**Cutframe** is a free, open-source (GPL-3.0-or-later, ADR-0007) CapCut-style desktop video editor. Shipped product: **Windows 10/11
+**Cutframe** is a free, open-source (GPL-3.0-or-later, ADR-0007) consumer-style desktop video editor: a free alternative to
+editors such as CapCut (nominative comparison only, see "Hard constraints"). Shipped product: **Windows 10/11
 x64** with an easy NSIS installer (no admin rights) and automatic updates. Development happens on
 Windows only (decision of 2026-11-22): Linux and the Raspberry Pi are no longer development or CI
 platforms (ADR-0001 and ADR-0005 amendments). The legacy Linux code paths (`frames` preview mode)

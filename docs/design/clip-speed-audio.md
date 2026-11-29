@@ -29,7 +29,7 @@
 | Reverse audio | Decode 1 s windows backwards, reverse each in place, then the same time stage | `areverse` (buffers the whole stream) |
 | Image duration change | The existing `TrimClip` (images have no source limit) plus a **Duration** field in the inspector for images, colour and freeze clips | A `SetClipDuration` command (duplicates trim) |
 | `SetClipProperty` | Built by **0370** (all `PropertyValue` kinds, visual ones included, as model command and IPC with gesture phases), because volume and fades are edited through it. 0350 keeps the render-graph use of `VisualProps`, `ResetClipProperties` and the Transform section (orchestrator decision, 2026-11-26) | Splitting the command between two tasks |
-| Inspector | A **selection-driven inspector shell** with sections; 0370 adds Audio, Speed and Duration, 0350 adds Transform | A separate speed dialog (CapCut-style panel is the same thing in the inspector) |
+| Inspector | A **selection-driven inspector shell** with sections; 0370 adds Audio, Speed and Duration, 0350 adds Transform | A separate speed dialog (a speed panel in the inspector is the same thing) |
 
 ## 1. Goal and non-goals
 

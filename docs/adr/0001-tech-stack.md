@@ -6,7 +6,8 @@
 
 ## Context
 
-We are building a CapCut-style desktop video editor. The target platform is **Windows 10/11 (x64)**.
+We are building an easy, consumer-style desktop video editor (in the spirit of editors such as
+CapCut, with our own design and no code or assets from them). The target platform is **Windows 10/11 (x64)**.
 Top-level requirements:
 
 1. The most modern technology stack available.
@@ -90,7 +91,7 @@ Principles:
 - **Easy installation:** Tauri produces a small NSIS installer (a few dozen MB including FFmpeg). It
   installs per user without admin rights and has a built-in auto-updater. WebView2 ships with
   Windows 10/11.
-- **UI velocity:** React/TS + shadcn/ui makes it fast to build a rich CapCut-style interface.
+- **UI velocity:** React/TS + shadcn/ui makes it fast to build a rich consumer-editor interface.
 - **Cross-platform (historical):** the same code builds on the Pi (Linux ARM64) for development and on
   Windows for release. Since 2026-11-22 this is no longer a requirement, and the decision rests on the
   reasons above.
