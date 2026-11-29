@@ -324,3 +324,302 @@ fn reset_is_one_history_entry() {
     assert!(doc.redo());
     assert_eq!(clip(doc.project(), v).visual, Some(VisualProps::default()));
 }
+
+/// `sample()` with the video and the colour card set apart in every visual property.
+fn differing() -> (Project, ClipId, ClipId, ClipId) {
+    use crate::props::{CropInsets, Flip, Vec2};
+    let (mut p, v, c, s) = sample();
+    let main = &mut p.tracks[MAIN].clips;
+    let video = main[0].visual.as_mut().unwrap();
+    video.position.value = Vec2 { x: 0.1, y: 0.2 };
+    video.scale.value = Vec2 { x: 2.0, y: 1.0 };
+    video.rotation.value = 30.0;
+    video.crop.value = CropInsets {
+        left: 0.1,
+        top: 0.2,
+        right: 0.3,
+        bottom: 0.0,
+    };
+    video.flip = Flip {
+        horizontal: false,
+        vertical: true,
+    };
+    let card = main[1].visual.as_mut().unwrap();
+    card.position.value = Vec2 { x: -0.4, y: 0.3 };
+    card.scale.value = Vec2 { x: -1.0, y: 0.5 };
+    card.rotation.value = 300.0;
+    card.crop.value = CropInsets {
+        left: 0.0,
+        top: 0.0,
+        right: 0.6,
+        bottom: 0.5,
+    };
+    assert_eq!(p.validate(), Ok(()));
+    (p, v, c, s)
+}
+
+fn visual(p: &Project, id: ClipId) -> VisualProps {
+    clip(p, id).visual.clone().unwrap()
+}
+
+#[test]
+fn a_position_axis_keeps_the_other_axis_of_each_clip() {
+    use crate::props::Vec2;
+    let (p, v, c, s) = differing();
+    let after = assert_reversible(&mut set(vec![v, c, s], PropertyValue::PositionX(0.5)), &p);
+    assert_eq!(visual(&after, v).position.value, Vec2 { x: 0.5, y: 0.2 });
+    assert_eq!(visual(&after, c).position.value, Vec2 { x: 0.5, y: 0.3 });
+    // Nothing else changed.
+    let mut expected = p.clone();
+    for clip in &mut expected.tracks[MAIN].clips {
+        clip.visual.as_mut().unwrap().position.value.x = 0.5;
+    }
+    assert_eq!(after, expected);
+
+    let after = assert_reversible(&mut set(vec![v, c], PropertyValue::PositionY(-0.25)), &p);
+    assert_eq!(visual(&after, v).position.value, Vec2 { x: 0.1, y: -0.25 });
+    assert_eq!(visual(&after, c).position.value, Vec2 { x: -0.4, y: -0.25 });
+    assert_eq!(
+        try_apply(&p, set(vec![v], PropertyValue::PositionX(f32::NAN))),
+        Err(CommandError::InvalidValue)
+    );
+}
+
+#[test]
+fn a_scale_axis_keeps_the_other_axis_or_the_ratio_of_each_clip() {
+    use crate::props::{MAX_SCALE, Vec2};
+    let (p, v, c, _) = differing();
+    let after = assert_reversible(&mut set(vec![v, c], PropertyValue::ScaleX(1.5)), &p);
+    assert_eq!(visual(&after, v).scale.value, Vec2 { x: 1.5, y: 1.0 });
+    // The given sign is set: the card's mirrored x is not mirrored any more.
+    assert_eq!(visual(&after, c).scale.value, Vec2 { x: 1.5, y: 0.5 });
+    let after = assert_reversible(&mut set(vec![v, c], PropertyValue::ScaleY(3.0)), &p);
+    assert_eq!(visual(&after, v).scale.value, Vec2 { x: 2.0, y: 3.0 });
+    assert_eq!(visual(&after, c).scale.value, Vec2 { x: -1.0, y: 3.0 });
+
+    // The aspect lock: each clip keeps its own ratio (and the mirroring of the other axis).
+    let after = assert_reversible(
+        &mut set(vec![v, c], PropertyValue::ScaleXKeepRatio(4.0)),
+        &p,
+    );
+    assert_eq!(visual(&after, v).scale.value, Vec2 { x: 4.0, y: 2.0 });
+    assert_eq!(visual(&after, c).scale.value, Vec2 { x: 4.0, y: -2.0 });
+    let after = assert_reversible(
+        &mut set(vec![v, c], PropertyValue::ScaleYKeepRatio(2.0)),
+        &p,
+    );
+    assert_eq!(visual(&after, v).scale.value, Vec2 { x: 4.0, y: 2.0 });
+    assert_eq!(visual(&after, c).scale.value, Vec2 { x: -4.0, y: 2.0 });
+    // The derived axis is clamped into the range; the given one is checked.
+    let after = try_apply(&p, set(vec![v], PropertyValue::ScaleYKeepRatio(80.0))).unwrap();
+    assert_eq!(
+        visual(&after, v).scale.value,
+        Vec2 {
+            x: MAX_SCALE,
+            y: 80.0
+        }
+    );
+    for value in [
+        PropertyValue::ScaleX(0.0),
+        PropertyValue::ScaleY(101.0),
+        PropertyValue::ScaleXKeepRatio(f32::NAN),
+        PropertyValue::ScaleYKeepRatio(0.001),
+    ] {
+        assert_eq!(
+            try_apply(&p, set(vec![v, c], value)),
+            Err(CommandError::InvalidValue),
+            "{value:?}"
+        );
+    }
+}
+
+#[test]
+fn rotate_by_adds_to_the_rotation_of_each_clip_and_wraps_whole_turns() {
+    let (p, v, c, s) = differing();
+    let after = assert_reversible(&mut set(vec![v, c, s], PropertyValue::RotateBy(90.0)), &p);
+    assert_eq!(visual(&after, v).rotation.value, 120.0);
+    // 300 + 90 = 390, one turn too many.
+    assert_eq!(visual(&after, c).rotation.value, 30.0);
+    let after = try_apply(&p, set(vec![c], PropertyValue::RotateBy(60.0))).unwrap();
+    assert_eq!(visual(&after, c).rotation.value, 360.0);
+    let after = try_apply(&p, set(vec![v], PropertyValue::RotateBy(-480.0))).unwrap();
+    assert_eq!(visual(&after, v).rotation.value, -90.0);
+    let after = try_apply(&p, set(vec![v], PropertyValue::RotateBy(690.0))).unwrap();
+    assert_eq!(visual(&after, v).rotation.value, 360.0);
+    assert_eq!(
+        try_apply(&p, set(vec![v], PropertyValue::RotateBy(f32::INFINITY))),
+        Err(CommandError::InvalidValue)
+    );
+    assert!(
+        !set(vec![v, c], PropertyValue::RotateBy(0.0))
+            .changes(&p)
+            .unwrap()
+    );
+    assert_eq!(
+        try_apply(&p, set(vec![s], PropertyValue::RotateBy(90.0))),
+        Err(CommandError::PropertyNotApplicable)
+    );
+}
+
+#[test]
+fn rotate_by_in_a_gesture_is_relative_to_the_base() {
+    let (p, v, c, _) = differing();
+    let mut doc = Document::new(p.clone());
+    let rotate = |by| Box::new(set(vec![v, c], PropertyValue::RotateBy(by)));
+    for by in [10.0, 20.0, 45.0] {
+        doc.edit(EditPhase::Update, rotate(by)).unwrap();
+        assert_eq!(visual(doc.project(), v).rotation.value, 30.0 + by);
+        assert_eq!(visual(doc.project(), c).rotation.value, 300.0 + by);
+    }
+    doc.edit(EditPhase::Commit, rotate(40.0)).unwrap();
+    assert_eq!(visual(doc.project(), v).rotation.value, 70.0);
+    assert_eq!(visual(doc.project(), c).rotation.value, 340.0);
+    assert_eq!(doc.history_len(), 1);
+    assert!(doc.undo());
+    assert_eq!(doc.project(), &p);
+}
+
+#[test]
+fn a_crop_edge_keeps_the_other_insets_and_clamps_per_clip() {
+    use crate::props::CropInsets;
+    let (p, v, c, _) = differing();
+    let after = assert_reversible(&mut set(vec![v, c], PropertyValue::CropLeft(0.5)), &p);
+    // The video has 0.3 on the right, so 0.5 fits; the card's 0.6 leaves room for 0.39.
+    assert_eq!(
+        visual(&after, v).crop.value,
+        CropInsets {
+            left: 0.5,
+            top: 0.2,
+            right: 0.3,
+            bottom: 0.0
+        }
+    );
+    let card = visual(&after, c).crop.value;
+    assert!((card.left - 0.39).abs() < 1e-6, "{card:?}");
+    assert_eq!((card.top, card.right, card.bottom), (0.0, 0.6, 0.5));
+    assert_eq!(after.validate(), Ok(()));
+
+    let after = assert_reversible(&mut set(vec![v, c], PropertyValue::CropTop(0.1)), &p);
+    assert_eq!(visual(&after, v).crop.value.top, 0.1);
+    assert_eq!(visual(&after, c).crop.value.top, 0.1);
+    assert_eq!(visual(&after, c).crop.value.bottom, 0.5);
+    let after = assert_reversible(&mut set(vec![v, c], PropertyValue::CropRight(2.0)), &p);
+    assert!((visual(&after, v).crop.value.right - 0.89).abs() < 1e-6);
+    assert!((visual(&after, c).crop.value.right - 0.99).abs() < 1e-6);
+    let after = assert_reversible(&mut set(vec![v, c], PropertyValue::CropBottom(0.25)), &p);
+    assert_eq!(visual(&after, v).crop.value.bottom, 0.25);
+    assert_eq!(visual(&after, c).crop.value.bottom, 0.25);
+    assert_eq!(visual(&after, c).crop.value.right, 0.6);
+
+    for value in [
+        PropertyValue::CropLeft(-0.1),
+        PropertyValue::CropTop(f32::NAN),
+        PropertyValue::CropRight(f32::INFINITY),
+        PropertyValue::CropBottom(-0.0001),
+    ] {
+        assert_eq!(
+            try_apply(&p, set(vec![v, c], value)),
+            Err(CommandError::InvalidValue),
+            "{value:?}"
+        );
+    }
+}
+
+#[test]
+fn a_flip_axis_keeps_the_other_axis_of_each_clip() {
+    use crate::props::Flip;
+    let (p, v, c, _) = differing();
+    let after = assert_reversible(
+        &mut set(vec![v, c], PropertyValue::FlipHorizontal(true)),
+        &p,
+    );
+    let both = Flip {
+        horizontal: true,
+        vertical: true,
+    };
+    let horizontal = Flip {
+        horizontal: true,
+        vertical: false,
+    };
+    assert_eq!(visual(&after, v).flip, both);
+    assert_eq!(visual(&after, c).flip, horizontal);
+    // Only the video is flipped vertically, so only it changes.
+    let mut command = set(vec![v, c], PropertyValue::FlipVertical(false));
+    let after = assert_reversible(&mut command, &p);
+    assert_eq!(visual(&after, v).flip, Flip::default());
+    assert_eq!(visual(&after, c).flip, Flip::default());
+    let mut command = set(vec![v, c], PropertyValue::FlipVertical(false));
+    command.apply(&mut p.clone()).unwrap();
+    assert_eq!(command.previous.len(), 1);
+}
+
+#[test]
+fn a_field_edit_on_many_clips_is_one_history_entry() {
+    let (p, v, c, _) = differing();
+    let mut doc = Document::new(p.clone());
+    for x in [0.2, 0.3, 0.4] {
+        doc.edit(
+            EditPhase::Update,
+            Box::new(set(vec![v, c], PropertyValue::PositionX(x))),
+        )
+        .unwrap();
+    }
+    doc.edit(
+        EditPhase::Commit,
+        Box::new(set(vec![v, c], PropertyValue::PositionX(0.45))),
+    )
+    .unwrap();
+    assert_eq!(visual(doc.project(), v).position.value.y, 0.2);
+    assert_eq!(visual(doc.project(), c).position.value.y, 0.3);
+    assert_eq!(doc.history_len(), 1);
+    assert_eq!(doc.undo_label(), Some(HistoryLabel::SetClipProperty));
+    assert!(doc.undo());
+    assert_eq!(doc.project(), &p);
+    assert!(doc.redo());
+    assert_eq!(visual(doc.project(), c).position.value.x, 0.45);
+}
+
+#[test]
+fn field_edits_check_locks_like_whole_values() {
+    let (mut p, v, c, s) = differing();
+    p.tracks[MAIN].locked = true;
+    let main = p.tracks[MAIN].id;
+    for value in [
+        PropertyValue::PositionX(0.0),
+        PropertyValue::ScaleXKeepRatio(1.0),
+        PropertyValue::RotateBy(90.0),
+        PropertyValue::CropLeft(0.0),
+        PropertyValue::FlipHorizontal(true),
+    ] {
+        assert_eq!(
+            try_apply(&p, set(vec![v, c], value)),
+            Err(CommandError::TrackLocked(main)),
+            "{value:?}"
+        );
+    }
+    // The sound has no picture, so the edit does not apply to it at all.
+    assert_eq!(
+        try_apply(&p, set(vec![s], PropertyValue::FlipVertical(true))),
+        Err(CommandError::PropertyNotApplicable)
+    );
+}
+
+#[test]
+fn field_variants_map_to_their_property_key_and_serialize_by_name() {
+    assert_eq!(PropertyValue::PositionY(0.0).key(), PropertyKey::Position);
+    assert_eq!(
+        PropertyValue::ScaleYKeepRatio(1.0).key(),
+        PropertyKey::Scale
+    );
+    assert_eq!(PropertyValue::RotateBy(90.0).key(), PropertyKey::Rotation);
+    assert_eq!(PropertyValue::CropBottom(0.0).key(), PropertyKey::Crop);
+    assert_eq!(PropertyValue::FlipVertical(true).key(), PropertyKey::Flip);
+    assert_eq!(
+        serde_json::to_value(PropertyValue::ScaleXKeepRatio(2.0)).unwrap(),
+        serde_json::json!({ "property": "scaleXKeepRatio", "value": 2.0 })
+    );
+    assert_eq!(
+        serde_json::to_value(PropertyValue::FlipHorizontal(true)).unwrap(),
+        serde_json::json!({ "property": "flipHorizontal", "value": true })
+    );
+}

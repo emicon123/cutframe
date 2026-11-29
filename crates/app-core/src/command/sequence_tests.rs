@@ -128,8 +128,12 @@ fn ms(ms: i64) -> Time {
 }
 
 /// Property values the sequences set, valid and not.
-const PROPERTY_VALUES: [PropertyValue; 7] = [
+const PROPERTY_VALUES: [PropertyValue; 11] = [
     PropertyValue::Volume(2.0),
+    PropertyValue::PositionX(0.25),
+    PropertyValue::ScaleXKeepRatio(3.0),
+    PropertyValue::RotateBy(90.0),
+    PropertyValue::CropLeft(0.995),
     PropertyValue::Volume(9.0),
     PropertyValue::FadeIn(Time(3 * S)),
     PropertyValue::FadeOut(Time(S / 2)),

@@ -20,7 +20,7 @@ Builder::<tauri::Wry>::new()
     .constant("FILMSTRIP_FRAME_HEIGHT", …)
     .constant("WAVEFORM_BUCKETS_PER_SECOND", …)
     .constant("POSTER_LONG_SIDE", …)
-    .constant("CLIP_SCALE_MIN", …)              // and CLIP_SCALE_MAX, PREVIEW_ZOOM_*
+    .constant("CLIP_SCALE_MIN", …)              // and CLIP_SCALE_MAX, CLIP_CROP_MIN_VISIBLE, PREVIEW_ZOOM_*
     .typ::<app_core::EditPhase>()
     .dangerously_cast_bigints_to_number()
     .mocks()
@@ -102,7 +102,7 @@ released, and `edit` only publishes when the closure reports a change (`state.rs
 | `cutClips` | `clips` | — | Copy + delete as one entry |
 | `pasteClips` | `at` | `ClipId[]` | |
 | `duplicateClips` | `clips` | `ClipId[]` | Paste after the selection |
-| `setClipProperty` | `clips`, `value: PropertyValue`, `phase` | — | Gesture for sliders; scale axes clamped by the UI to `CLIP_SCALE_MIN..=CLIP_SCALE_MAX` (0.01–100) in size |
+| `setClipProperty` | `clips`, `value: PropertyValue`, `phase` | — | Gesture for sliders; scale axes clamped by the UI to `CLIP_SCALE_MIN..=CLIP_SCALE_MAX` (0.01–100) in size. Field values (`positionX`/`Y`, `scaleX`/`Y`, `scaleXKeepRatio`/`scaleYKeepRatio`, `rotateBy`, `cropLeft`/`Top`/`Right`/`Bottom`, `flipHorizontal`/`Vertical`) change one field of each clip's own value; crop edges clamp per clip to leave `CLIP_CROP_MIN_VISIBLE`; any clip out of range fails the whole edit |
 | `resetClipProperties` | `clips`, `properties: ClipPropertyKey[] \| null` | — | Task 0350; `null` = every property, incl. `preservePitch`; one undo step |
 | `setCanvasBackground` | `background: CanvasBackground`, `phase` | — | Task 0350; gesture for the blur slider and colour picker; `invalidEdit` for blur outside 0..=1 or non-image media |
 | `removeTrack` | `id` | — | Refuses the main track |

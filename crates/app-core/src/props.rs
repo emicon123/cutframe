@@ -14,6 +14,9 @@ pub const MAX_VOLUME: f32 = 4.0;
 pub const MAX_SCALE: f32 = 100.0;
 /// Smallest absolute scale factor on either axis (1 %). A negative factor mirrors the picture.
 pub const MIN_SCALE: f32 = 0.01;
+/// The smallest part of the source, per axis, that a crop edge edit leaves visible (1 %): the
+/// `SetClipProperty` crop edge variants clamp to it. The invariant itself only needs `< 1`.
+pub const MIN_CROP_VISIBLE: f32 = 0.01;
 
 /// A property value that may be animated.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

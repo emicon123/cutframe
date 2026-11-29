@@ -7,26 +7,64 @@ use serde::{Deserialize, Serialize};
 
 use super::{Command, CommandError, HistoryLabel};
 use crate::model::{Clip, ClipId, Project};
-use crate::props::{AudioProps, CropInsets, FitMode, Flip, Vec2, VisualProps};
+use crate::props::{
+    AudioProps, CropInsets, FitMode, Flip, MAX_SCALE, MIN_CROP_VISIBLE, MIN_SCALE, Vec2,
+    VisualProps,
+};
 use crate::time::Time;
 
 /// One property and its new value. Animatable properties set `Animated.value`; tier 1 writes no
 /// keyframes (task 0520 defines "set at playhead" when keyframes exist).
+///
+/// Whole-value variants (`Position`, `Scale`, `Crop`, `Flip`, ...) give every clip the same value.
+/// Field variants (`PositionX`, `ScaleX`, `CropLeft`, `FlipHorizontal`, `RotateBy`, ...) change one
+/// field of each clip's own current value and keep its other fields, so one inspector field can be
+/// edited on a selection whose clips differ (timeline-editing §4.10, note of 2026-11-29).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "property", content = "value", rename_all = "camelCase")]
 pub enum PropertyValue {
     /// Offset of the clip's centre from the canvas centre, in canvas widths and heights.
     Position(Vec2),
+    /// Only the x of the position; each clip keeps its y. Finite.
+    PositionX(f32),
+    /// Only the y of the position; each clip keeps its x. Finite.
+    PositionY(f32),
     /// `MIN_SCALE <= |s| <= MAX_SCALE` (0.01..=100) on each axis; negative mirrors.
     Scale(Vec2),
+    /// Only the x scale (sign included); each clip keeps its y. Same range as `Scale`.
+    ScaleX(f32),
+    /// Only the y scale (sign included); each clip keeps its x. Same range as `Scale`.
+    ScaleY(f32),
+    /// The x scale (in `Scale`'s range), with each clip's y following so that the clip keeps its
+    /// own y/x ratio (the aspect lock). The derived y is clamped into the scale range, sign kept.
+    ScaleXKeepRatio(f32),
+    /// The y scale, with each clip's x following its own x/y ratio; as `ScaleXKeepRatio`.
+    ScaleYKeepRatio(f32),
     /// Degrees, clockwise, finite.
     Rotation(f32),
+    /// Degrees added to each clip's own rotation (Rotate 90°). Relative to the state before the
+    /// edit, also in a gesture (every update re-applies to the gesture's base). The result is
+    /// wrapped by whole turns into `-360..=360` when it leaves that range (450° becomes 90°).
+    RotateBy(f32),
     /// 0..=1.
     Opacity(f32),
     /// Each inset >= 0, left + right < 1, top + bottom < 1.
     Crop(CropInsets),
+    /// Only the left inset; each clip keeps the others. Finite and >= 0, clamped per clip so that
+    /// at least `MIN_CROP_VISIBLE` of the source stays visible next to that clip's right inset.
+    CropLeft(f32),
+    /// Only the top inset; as `CropLeft`, against each clip's bottom inset.
+    CropTop(f32),
+    /// Only the right inset; as `CropLeft`, against each clip's left inset.
+    CropRight(f32),
+    /// Only the bottom inset; as `CropLeft`, against each clip's top inset.
+    CropBottom(f32),
     Flip(Flip),
+    /// Only the horizontal flip; each clip keeps its vertical one.
+    FlipHorizontal(bool),
+    /// Only the vertical flip; each clip keeps its horizontal one.
+    FlipVertical(bool),
     Fit(FitMode),
     /// Linear gain, 0..=4.
     Volume(f32),
@@ -61,12 +99,24 @@ pub enum PropertyKey {
 impl PropertyValue {
     pub fn key(&self) -> PropertyKey {
         match self {
-            PropertyValue::Position(_) => PropertyKey::Position,
-            PropertyValue::Scale(_) => PropertyKey::Scale,
-            PropertyValue::Rotation(_) => PropertyKey::Rotation,
+            PropertyValue::Position(_)
+            | PropertyValue::PositionX(_)
+            | PropertyValue::PositionY(_) => PropertyKey::Position,
+            PropertyValue::Scale(_)
+            | PropertyValue::ScaleX(_)
+            | PropertyValue::ScaleY(_)
+            | PropertyValue::ScaleXKeepRatio(_)
+            | PropertyValue::ScaleYKeepRatio(_) => PropertyKey::Scale,
+            PropertyValue::Rotation(_) | PropertyValue::RotateBy(_) => PropertyKey::Rotation,
             PropertyValue::Opacity(_) => PropertyKey::Opacity,
-            PropertyValue::Crop(_) => PropertyKey::Crop,
-            PropertyValue::Flip(_) => PropertyKey::Flip,
+            PropertyValue::Crop(_)
+            | PropertyValue::CropLeft(_)
+            | PropertyValue::CropTop(_)
+            | PropertyValue::CropRight(_)
+            | PropertyValue::CropBottom(_) => PropertyKey::Crop,
+            PropertyValue::Flip(_)
+            | PropertyValue::FlipHorizontal(_)
+            | PropertyValue::FlipVertical(_) => PropertyKey::Flip,
             PropertyValue::Fit(_) => PropertyKey::Fit,
             PropertyValue::Volume(_) => PropertyKey::Volume,
             PropertyValue::FadeIn(_) => PropertyKey::FadeIn,
@@ -75,18 +125,60 @@ impl PropertyValue {
         }
     }
 
-    /// `visual` with this value set; `None` if it is not a visual property.
+    /// Whether the value itself is acceptable before it meets a clip: fades and crop insets must
+    /// not be negative (they are clamped from above only), crop insets must be finite.
+    fn is_valid_input(self) -> bool {
+        match self {
+            PropertyValue::FadeIn(f) | PropertyValue::FadeOut(f) => f >= Time::ZERO,
+            PropertyValue::CropLeft(i)
+            | PropertyValue::CropTop(i)
+            | PropertyValue::CropRight(i)
+            | PropertyValue::CropBottom(i) => i.is_finite() && i >= 0.0,
+            _ => true,
+        }
+    }
+
+    /// `visual` with this value set (field variants on top of its current value); `None` if it is
+    /// not a visual property.
     fn set_visual(self, visual: &VisualProps) -> Option<VisualProps> {
         let mut v = visual.clone();
+        let scale = &mut v.scale.value;
+        let crop = &mut v.crop.value;
         match self {
             PropertyValue::Position(p) => v.position.value = p,
-            PropertyValue::Scale(s) => v.scale.value = s,
+            PropertyValue::PositionX(x) => v.position.value.x = x,
+            PropertyValue::PositionY(y) => v.position.value.y = y,
+            PropertyValue::Scale(s) => *scale = s,
+            PropertyValue::ScaleX(x) => scale.x = x,
+            PropertyValue::ScaleY(y) => scale.y = y,
+            PropertyValue::ScaleXKeepRatio(x) => {
+                *scale = Vec2 {
+                    x,
+                    y: clamp_scale(x * (scale.y / scale.x)),
+                }
+            }
+            PropertyValue::ScaleYKeepRatio(y) => {
+                *scale = Vec2 {
+                    x: clamp_scale(y * (scale.x / scale.y)),
+                    y,
+                }
+            }
             PropertyValue::Rotation(r) => v.rotation.value = r,
+            PropertyValue::RotateBy(d) => v.rotation.value = wrap_turns(v.rotation.value + d),
             PropertyValue::Opacity(o) => v.opacity.value = o,
-            PropertyValue::Crop(c) => v.crop.value = c,
+            PropertyValue::Crop(c) => *crop = c,
+            PropertyValue::CropLeft(i) => crop.left = crop_inset(i, crop.right),
+            PropertyValue::CropTop(i) => crop.top = crop_inset(i, crop.bottom),
+            PropertyValue::CropRight(i) => crop.right = crop_inset(i, crop.left),
+            PropertyValue::CropBottom(i) => crop.bottom = crop_inset(i, crop.top),
             PropertyValue::Flip(f) => v.flip = f,
+            PropertyValue::FlipHorizontal(h) => v.flip.horizontal = h,
+            PropertyValue::FlipVertical(f) => v.flip.vertical = f,
             PropertyValue::Fit(f) => v.fit = f,
-            _ => return None,
+            PropertyValue::Volume(_)
+            | PropertyValue::FadeIn(_)
+            | PropertyValue::FadeOut(_)
+            | PropertyValue::PreservePitch(_) => return None,
         }
         Some(v)
     }
@@ -106,17 +198,49 @@ impl PropertyValue {
     }
 }
 
+/// A scale factor with its magnitude clamped into `MIN_SCALE..=MAX_SCALE`, sign kept; NaN stays
+/// NaN (and fails the range check).
+fn clamp_scale(s: f32) -> f32 {
+    s.abs().clamp(MIN_SCALE, MAX_SCALE).copysign(s)
+}
+
+/// `degrees` wrapped by whole turns into `-360..=360` when it is outside: 450 becomes 90, 720 a
+/// full turn (360), -450 becomes -90. Like the inspector's Rotate 90°, which never shows more
+/// than one turn.
+fn wrap_turns(degrees: f32) -> f32 {
+    if degrees.abs() <= 360.0 {
+        return degrees;
+    }
+    let rest = degrees % 360.0;
+    if rest == 0.0 {
+        360.0_f32.copysign(degrees)
+    } else {
+        rest
+    }
+}
+
+/// `inset` (finite, >= 0) clamped so that at least `MIN_CROP_VISIBLE` of the source stays visible
+/// next to the `opposite` inset.
+fn crop_inset(inset: f32, opposite: f32) -> f32 {
+    inset.min((1.0 - opposite - MIN_CROP_VISIBLE).max(0.0))
+}
+
 /// Sets one property on every listed clip that has it (`setClipProperty`, an ADR-0006 gesture
 /// for sliders; design `timeline-editing.md` §4.10).
 ///
 /// Visual properties apply to clips with `visual` (video and text tracks), audio properties to
-/// clips with `audio`; the others are skipped. No link expansion: props are per clip. Fades are
-/// clamped per clip to `0..=duration - the other fade`, so a drag stops at the limit.
+/// clips with `audio`; the others are skipped. No link expansion: props are per clip. Field
+/// variants ([`PropertyValue::PositionX`], ...) change one field of each clip's own value, and
+/// the result is range-checked per clip. Fades are clamped per clip to `0..=duration - the other
+/// fade`, the crop edge variants per clip to leave `MIN_CROP_VISIBLE` next to the opposite inset,
+/// so a drag stops at the limit. In a gesture every update applies to the gesture's base, so
+/// [`PropertyValue::RotateBy`] stays relative to the rotation before the drag.
 ///
 /// Fails, changing nothing, with [`CommandError::NothingToEdit`] (no clips),
 /// [`CommandError::ClipNotFound`], [`CommandError::PropertyNotApplicable`] (no listed clip has the
 /// property), [`CommandError::TrackLocked`] (a clip that has it is on a locked track) and
-/// [`CommandError::InvalidValue`] (a non-finite or out-of-range value, a negative fade). A value
+/// [`CommandError::InvalidValue`] (a non-finite or out-of-range value on any clip, a negative
+/// fade or crop inset; the whole edit fails then). A value
 /// every clip already has changes nothing ([`SetClipProperty::changes`]).
 #[derive(Debug)]
 pub struct SetClipProperty {
@@ -150,8 +274,7 @@ impl SetClipProperty {
 
     /// The new props of every clip whose props change.
     fn updates(&self, project: &Project) -> Result<Vec<Props>, CommandError> {
-        if matches!(self.value, PropertyValue::FadeIn(f) | PropertyValue::FadeOut(f) if f < Time::ZERO)
-        {
+        if !self.value.is_valid_input() {
             return Err(CommandError::InvalidValue);
         }
         updates(project, &self.clips, |clip| self.updated(clip))

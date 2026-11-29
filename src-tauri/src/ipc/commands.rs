@@ -508,15 +508,24 @@ pub fn replace_clip_media(
 /// `audio`; the others are skipped. Linked clips are not expanded (send the selection). Fades are
 /// clamped per clip to its duration minus the other fade, so a drag stops at the limit.
 ///
+/// Field values change one field of each clip's own value and keep the rest, for editing one
+/// inspector field on a selection whose clips differ: `positionX`/`positionY`, `scaleX`/`scaleY`
+/// (signed), `scaleXKeepRatio`/`scaleYKeepRatio` (the aspect lock: the other axis keeps each
+/// clip's own ratio, clamped into the scale range), `rotateBy` (degrees added to each clip's
+/// rotation, wrapped into -360..=360; relative to the rotation before a gesture, not cumulative),
+/// `cropLeft`/`cropTop`/`cropRight`/`cropBottom` (>= 0, clamped per clip to leave
+/// `CLIP_CROP_MIN_VISIBLE` next to the opposite inset), `flipHorizontal`/`flipVertical`.
+///
 /// Sliders are an ADR-0006 gesture (`update` per animation frame, `commit` on release,
 /// `cancelGesture` on Escape); typed values and toggles are one `commit`. A value every clip
 /// already has records nothing (no history entry; no event unless a gesture closes).
 ///
 /// Errors: `trackLocked` (a clip that has the property is on a locked track), `invalidEdit` (no
-/// listed clip has the property; a value out of range: volume 0..=4, opacity 0..=1, each scale
-/// axis 0.01..=100 in size (`CLIP_SCALE_MIN`, `CLIP_SCALE_MAX`), crop insets >= 0 with left +
-/// right and top + bottom < 1, finite numbers, fades >= 0; no clips, unknown clip, a time
-/// outside ±2^53 flicks). A failed `update` keeps the last valid value.
+/// listed clip has the property; a value out of range on any clip, which fails the whole edit:
+/// volume 0..=4, opacity 0..=1, each scale axis 0.01..=100 in size (`CLIP_SCALE_MIN`,
+/// `CLIP_SCALE_MAX`), crop insets >= 0 with left + right and top + bottom < 1, finite numbers,
+/// fades >= 0; no clips, unknown clip, a time outside ±2^53 flicks). A failed `update` keeps the
+/// last valid value.
 #[tauri::command]
 #[specta::specta]
 #[tracing::instrument(skip_all, err(Debug, level = "warn"))]

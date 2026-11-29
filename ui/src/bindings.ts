@@ -190,15 +190,24 @@ export const commands = {
 	 *  `audio`; the others are skipped. Linked clips are not expanded (send the selection). Fades are
 	 *  clamped per clip to its duration minus the other fade, so a drag stops at the limit.
 	 * 
+	 *  Field values change one field of each clip's own value and keep the rest, for editing one
+	 *  inspector field on a selection whose clips differ: `positionX`/`positionY`, `scaleX`/`scaleY`
+	 *  (signed), `scaleXKeepRatio`/`scaleYKeepRatio` (the aspect lock: the other axis keeps each
+	 *  clip's own ratio, clamped into the scale range), `rotateBy` (degrees added to each clip's
+	 *  rotation, wrapped into -360..=360; relative to the rotation before a gesture, not cumulative),
+	 *  `cropLeft`/`cropTop`/`cropRight`/`cropBottom` (>= 0, clamped per clip to leave
+	 *  `CLIP_CROP_MIN_VISIBLE` next to the opposite inset), `flipHorizontal`/`flipVertical`.
+	 * 
 	 *  Sliders are an ADR-0006 gesture (`update` per animation frame, `commit` on release,
 	 *  `cancelGesture` on Escape); typed values and toggles are one `commit`. A value every clip
 	 *  already has records nothing (no history entry; no event unless a gesture closes).
 	 * 
 	 *  Errors: `trackLocked` (a clip that has the property is on a locked track), `invalidEdit` (no
-	 *  listed clip has the property; a value out of range: volume 0..=4, opacity 0..=1, each scale
-	 *  axis 0.01..=100 in size (`CLIP_SCALE_MIN`, `CLIP_SCALE_MAX`), crop insets >= 0 with left +
-	 *  right and top + bottom < 1, finite numbers, fades >= 0; no clips, unknown clip, a time
-	 *  outside ±2^53 flicks). A failed `update` keeps the last valid value.
+	 *  listed clip has the property; a value out of range on any clip, which fails the whole edit:
+	 *  volume 0..=4, opacity 0..=1, each scale axis 0.01..=100 in size (`CLIP_SCALE_MIN`,
+	 *  `CLIP_SCALE_MAX`), crop insets >= 0 with left + right and top + bottom < 1, finite numbers,
+	 *  fades >= 0; no clips, unknown clip, a time outside ±2^53 flicks). A failed `update` keeps the
+	 *  last valid value.
 	 */
 	setClipProperty: (clips: ClipId[], value: PropertyValue, phase: EditPhase, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_clip_property", { clips, value, phase }, options),
 	/**
@@ -655,6 +664,8 @@ export const events = {
 };
 
 /* Constants */
+export const CLIP_CROP_MIN_VISIBLE = 0.01 as const;
+
 export const CLIP_SCALE_MAX = 100.0 as const;
 
 export const CLIP_SCALE_MIN = 0.01 as const;
@@ -2147,18 +2158,59 @@ export type ProjectView_Serialize = {
 /**
  *  One property and its new value. Animatable properties set `Animated.value`; tier 1 writes no
  *  keyframes (task 0520 defines "set at playhead" when keyframes exist).
+ * 
+ *  Whole-value variants (`Position`, `Scale`, `Crop`, `Flip`, ...) give every clip the same value.
+ *  Field variants (`PositionX`, `ScaleX`, `CropLeft`, `FlipHorizontal`, `RotateBy`, ...) change one
+ *  field of each clip's own current value and keep its other fields, so one inspector field can be
+ *  edited on a selection whose clips differ (timeline-editing §4.10, note of 2026-11-29).
  */
 export type PropertyValue = 
 /**  Offset of the clip's centre from the canvas centre, in canvas widths and heights. */
 { property: "position"; value: Vec2 } | 
+/**  Only the x of the position; each clip keeps its y. Finite. */
+{ property: "positionX"; value: number | null } | 
+/**  Only the y of the position; each clip keeps its x. Finite. */
+{ property: "positionY"; value: number | null } | 
 /**  `MIN_SCALE <= |s| <= MAX_SCALE` (0.01..=100) on each axis; negative mirrors. */
 { property: "scale"; value: Vec2 } | 
+/**  Only the x scale (sign included); each clip keeps its y. Same range as `Scale`. */
+{ property: "scaleX"; value: number | null } | 
+/**  Only the y scale (sign included); each clip keeps its x. Same range as `Scale`. */
+{ property: "scaleY"; value: number | null } | 
+/**
+ *  The x scale (in `Scale`'s range), with each clip's y following so that the clip keeps its
+ *  own y/x ratio (the aspect lock). The derived y is clamped into the scale range, sign kept.
+ */
+{ property: "scaleXKeepRatio"; value: number | null } | 
+/**  The y scale, with each clip's x following its own x/y ratio; as `ScaleXKeepRatio`. */
+{ property: "scaleYKeepRatio"; value: number | null } | 
 /**  Degrees, clockwise, finite. */
 { property: "rotation"; value: number | null } | 
+/**
+ *  Degrees added to each clip's own rotation (Rotate 90°). Relative to the state before the
+ *  edit, also in a gesture (every update re-applies to the gesture's base). The result is
+ *  wrapped by whole turns into `-360..=360` when it leaves that range (450° becomes 90°).
+ */
+{ property: "rotateBy"; value: number | null } | 
 /**  0..=1. */
 { property: "opacity"; value: number | null } | 
 /**  Each inset >= 0, left + right < 1, top + bottom < 1. */
-{ property: "crop"; value: CropInsets } | { property: "flip"; value: Flip } | { property: "fit"; value: FitMode } | 
+{ property: "crop"; value: CropInsets } | 
+/**
+ *  Only the left inset; each clip keeps the others. Finite and >= 0, clamped per clip so that
+ *  at least `MIN_CROP_VISIBLE` of the source stays visible next to that clip's right inset.
+ */
+{ property: "cropLeft"; value: number | null } | 
+/**  Only the top inset; as `CropLeft`, against each clip's bottom inset. */
+{ property: "cropTop"; value: number | null } | 
+/**  Only the right inset; as `CropLeft`, against each clip's left inset. */
+{ property: "cropRight"; value: number | null } | 
+/**  Only the bottom inset; as `CropLeft`, against each clip's top inset. */
+{ property: "cropBottom"; value: number | null } | { property: "flip"; value: Flip } | 
+/**  Only the horizontal flip; each clip keeps its vertical one. */
+{ property: "flipHorizontal"; value: boolean } | 
+/**  Only the vertical flip; each clip keeps its horizontal one. */
+{ property: "flipVertical"; value: boolean } | { property: "fit"; value: FitMode } | 
 /**  Linear gain, 0..=4. */
 { property: "volume"; value: number | null } | 
 /**  Fade-in length, >= 0; clamped per clip to its duration minus its fade-out. */

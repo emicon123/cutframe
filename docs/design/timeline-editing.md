@@ -522,6 +522,23 @@ key list; `PropertyNotApplicable` when no listed clip has any listed key; locks 
 for clips that have a key. Also from 0350: `|scale| >= 0.01` per axis (`MIN_SCALE`), so the
 range is `0.01..=100` instead of "non-zero".
 
+*(Added 2026-11-29, follow-up of task 0350: editing one inspector field on several clips sent the
+first clip's whole value to all of them.)* `PropertyValue` (4.10) also has **field variants**
+that change one field of each clip's own current value and keep its other fields, still one
+`SetClipProperty` and one history entry: `PositionX(f32)`, `PositionY(f32)`, `ScaleX(f32)`,
+`ScaleY(f32)` (signed: a negative value mirrors that axis on every clip), `ScaleXKeepRatio(f32)`
+/ `ScaleYKeepRatio(f32)` (the aspect lock: the other axis follows each clip's own ratio and is
+clamped into `MIN_SCALE..=MAX_SCALE`, sign kept), `RotateBy(f32)` (degrees added to each clip's
+rotation, the result wrapped by whole turns into `-360..=360` like the inspector's Rotate 90°),
+`CropLeft/CropTop/CropRight/CropBottom(f32)` and `FlipHorizontal(bool)` / `FlipVertical(bool)`.
+The whole-value variants stay. Validation is per clip after applying: any clip out of range fails
+the whole edit (`InvalidValue`), except that crop edges **clamp** per clip like fades, to leave
+`MIN_CROP_VISIBLE` (1 %, IPC constant `CLIP_CROP_MIN_VISIBLE`) next to that clip's opposite inset;
+a negative or non-finite inset is `InvalidValue`. In a gesture each update applies to the
+gesture's base, so `RotateBy` is relative to the rotation before the drag, never cumulative.
+Field variants map to their property's `PropertyKey` (`PositionX` to `Position`, ...);
+`PropertyNotApplicable`, lock checks and "unchanged records nothing" are as for whole values.
+
 ```rust
 pub enum TrackTarget { Existing(TrackId), New { index: u32 } }  // New: created at `index`, in a
                                                                 // section that fits the clip kind

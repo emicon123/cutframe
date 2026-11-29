@@ -181,6 +181,12 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
         // §3.6); the UI clamps scale drags and typed values to it.
         .constant("CLIP_SCALE_MIN", decimal(app_core::props::MIN_SCALE))
         .constant("CLIP_SCALE_MAX", decimal(app_core::props::MAX_SCALE))
+        // What the crop edge edits (`cropLeft`, ...) leave visible per axis; the UI clamps typed
+        // insets the same way.
+        .constant(
+            "CLIP_CROP_MIN_VISIBLE",
+            decimal(app_core::props::MIN_CROP_VISIBLE),
+        )
         // The phase argument of gesture-capable commands (ADR-0006 §4). Exported on its own so the
         // UI's gesture helper can use it before the first such command lands.
         .typ::<app_core::EditPhase>()

@@ -72,7 +72,7 @@ each one repeating the "apply to a draft" code.
 | `TrimToPlayhead` | `trimToPlayhead` | Q / W: cuts the part of clips left or right of the playhead | nothing changed, locked track |
 | `SetMagnetic` | `setMagnetic` | turns the magnetic main track on or off (on = repack) | — |
 | `PasteClips` | `pasteClips` / `duplicateClips` | paste at the playhead, or duplicate after the selection | empty clipboard, removed media |
-| `SetClipProperty` | `setClipProperty` | one inspector property (visual or audio) on every listed clip that has it; fades clamp per clip; a gesture for sliders | no clip has it, out-of-range value, locked track |
+| `SetClipProperty` | `setClipProperty` | one inspector property (visual or audio) on every listed clip that has it; whole values (`position`, `crop`, ...) or one field of each clip's own value (`positionX`, `scaleXKeepRatio`, `rotateBy`, `cropLeft`, `flipHorizontal`, ...) so a multi-clip edit keeps each clip's other fields; fades and crop edges clamp per clip; a gesture for sliders | no clip has it, out-of-range value, locked track |
 | `SetClipSpeed` | `setClipSpeed` | speed of video/audio clips and their links: start and used range stay, duration = range / speed, main track ripples, followers keep their content moment; a gesture for the slider | no video/audio clip, under one frame, overlap off the magnetic track, locked track |
 | `SetClipReverse` | `setClipReverse` | reverse on/off for video/audio clips and their links; nothing moves | no video/audio clip, locked track |
 | `InsertFreezeFrame` | `insertFreezeFrame` | splits a video clip at the playhead frame and inserts a `freeze` still of the shown frame; later clips ripple | no clip there, not a video clip, locked track, overlap |
@@ -97,8 +97,10 @@ A drag or a slider is one history entry but many visual states (ADR-0006 §4). T
 
 Rules that make this safe:
 
-- Every gesture command carries **absolute** values (new start, new edge time), never a delta,
-  because each update starts again from the base.
+- Every gesture command carries **absolute** values (new start, new edge time), never a delta
+  from the previous update, because each update starts again from the base. A delta from the
+  base is fine: `setClipProperty` with `rotateBy` adds its degrees to the rotation the clips had
+  when the gesture opened, not to the last update.
 - Updates and the commit must be the same kind of command (`CommandError::GestureMismatch`); a new
   gesture type cancels the open one first.
 - While a gesture is open `Document::execute` fails with `GestureInProgress`, so a keyboard command
