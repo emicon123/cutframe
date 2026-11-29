@@ -681,8 +681,13 @@ mod tests {
 
         fs::write(&path, &fixtures()[0].1).unwrap();
         let startup = read_startup(&path);
-        assert_eq!(startup.backup_of_version, None, "current version");
+        assert_eq!(startup.backup_of_version, Some(1), "older version");
         assert_eq!(startup.preferences.autosave_interval, Some(secs(120)));
+
+        fs::write(&path, &fixtures()[1].1).unwrap();
+        let startup = read_startup(&path);
+        assert_eq!(startup.backup_of_version, None, "current version");
+        assert_eq!(startup.preferences.autosave_interval, Some(secs(90)));
     }
 
     #[test]
