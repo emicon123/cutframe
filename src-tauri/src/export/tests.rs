@@ -407,8 +407,9 @@ fn a_cancelled_export_has_no_report_and_leaves_no_file() {
     let (host, rx) = FakeHost::new();
     let jobs = JobManager::with_workers(host.clone(), 1);
     let env = env(&jobs);
+    // Long enough that it cannot finish before the cancel, even on a fast machine.
     let prepared = prepare(
-        Arc::new(project(30)),
+        Arc::new(project(600)),
         &settings(&dir.path().join("long.mp4")),
         false,
         None,
@@ -416,11 +417,25 @@ fn a_cancelled_export_has_no_report_and_leaves_no_file() {
     )
     .unwrap();
     let id = start(&jobs, env.clone(), prepared).unwrap();
-    std::thread::sleep(Duration::from_millis(300));
+    // Cancel once encoding has really started (a fixed sleep raced the export under load).
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while !host.events().iter().any(|e| {
+        matches!(e, Recorded::Progress(p) if p.job_id == id && p.stage == JobStage::ExportEncoding)
+    }) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "encoding started in time"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
     env.slot.cancel(&jobs);
     while wait_finished(&rx) != id {}
     let events = host.events();
-    assert!(!events.iter().any(|e| matches!(e, Recorded::Export(_))));
+    let reports: Vec<_> = events
+        .iter()
+        .filter(|e| matches!(e, Recorded::Export(_)))
+        .collect();
+    assert!(reports.is_empty(), "no report for a cancel: {reports:?}");
     assert!(events.contains(&Recorded::Finished(JobFinished {
         job_id: id,
         result: Err(IpcError::Cancelled("export cancelled".into())),
