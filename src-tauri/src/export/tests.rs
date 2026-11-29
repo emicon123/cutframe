@@ -8,7 +8,10 @@ use engine::render::AdapterMode;
 
 use super::*;
 use crate::ipc::events::JobFinished;
-use crate::ipc::types::{EncoderKind as EncoderView, ExportQuality, ExportResolution, VideoCodec};
+use crate::ipc::types::{
+    AudioExportFormat, EncoderKind as EncoderView, ExportQuality, ExportResolution, StillFormat,
+    VideoCodec,
+};
 use crate::jobs::tests::{FakeHost, Recorded, wait_finished};
 
 fn warp() -> Arc<GpuContext> {
@@ -183,7 +186,9 @@ fn the_check_lists_every_issue() {
     let unavailable = check_of(&project(1), &dir.path().join("b.mp4"), Some(&none), &plenty);
     assert_eq!(unavailable.issues, [ExportIssue::CodecUnavailable]);
     let mut nvenc = settings(&dir.path().join("c.mp4"));
-    let ExportTarget::Video { settings: video } = &mut nvenc.target;
+    let ExportTarget::Video { settings: video } = &mut nvenc.target else {
+        unreachable!()
+    };
     video.encoder = Some(EncoderView::Nvenc);
     let checked = check(&project(1), &nvenc, ok, &plenty).unwrap().check;
     assert_eq!(checked.issues, [ExportIssue::CodecUnavailable]);
@@ -204,14 +209,18 @@ fn report_none() -> ProbeReport {
 fn bad_settings_are_invalid_edits() {
     let dir = tempfile::tempdir().unwrap();
     let mut odd_rate = settings(&dir.path().join("a.mp4"));
-    let ExportTarget::Video { settings: video } = &mut odd_rate.target;
+    let ExportTarget::Video { settings: video } = &mut odd_rate.target else {
+        unreachable!()
+    };
     video.frame_rate = Some(FrameRate::new(48, 1).unwrap());
     assert!(matches!(
         check(&project(1), &odd_rate, None, &plenty),
         Err(IpcError::InvalidEdit(_))
     ));
     let mut bitrate = settings(&dir.path().join("a.mp4"));
-    let ExportTarget::Video { settings: video } = &mut bitrate.target;
+    let ExportTarget::Video { settings: video } = &mut bitrate.target else {
+        unreachable!()
+    };
     video.quality = ExportQuality::Custom { kbps: 100 };
     assert!(matches!(
         prepare(Arc::new(project(1)), &bitrate, false, None, &plenty),
@@ -260,10 +269,11 @@ fn env(jobs: &JobManager) -> ExportEnv {
     let probe = Arc::new(EncoderProbe::with_runner(probe::tests::fake_runner));
     probe.report_or_start(jobs);
     ExportEnv {
-        gpu: warp(),
+        gpu: Some(warp()),
         probe,
         slot: Arc::default(),
         transport: None,
+        files: Arc::default(),
     }
 }
 
@@ -343,7 +353,7 @@ fn an_export_reports_its_stages_then_the_report_then_finishes_and_a_second_one_i
             Recorded::Finished(JobFinished { result: Ok(()), .. }),
         ) => {
             assert_eq!(*job_id, id);
-            assert_eq!(*encoder, EncoderView::OpenH264);
+            assert_eq!(*encoder, Some(EncoderView::OpenH264));
             assert!(bytes.parse::<u64>().unwrap() > 0);
             assert_eq!(Path::new(path), target);
         }
@@ -445,4 +455,356 @@ fn a_cancelled_export_has_no_report_and_leaves_no_file() {
         0,
         "no partial file"
     );
+}
+
+fn audio_settings(path: &Path, format: AudioExportFormat) -> ExportSettings {
+    ExportSettings {
+        path: path.to_string_lossy().into_owned(),
+        target: ExportTarget::Audio { format },
+    }
+}
+
+fn still_settings(path: &Path, format: StillFormat, time: Time) -> ExportSettings {
+    ExportSettings {
+        path: path.to_string_lossy().into_owned(),
+        target: ExportTarget::Still { format, time },
+    }
+}
+
+#[test]
+fn audio_checks_have_the_audio_summary_and_their_own_extensions() {
+    let dir = tempfile::tempdir().unwrap();
+    for (format, ext, kbps, bytes) in [
+        (AudioExportFormat::Wav, "wav", 1536, "384044"),
+        (AudioExportFormat::Mp3, "mp3", 320, "81600"),
+        (AudioExportFormat::Aac, "m4a", 256, "65280"),
+    ] {
+        let checked = check(
+            &project(2),
+            &audio_settings(&dir.path().join("Mix"), format),
+            None,
+            &plenty,
+        )
+        .unwrap();
+        let check = checked.check;
+        assert!(check.issues.is_empty(), "{format:?}: {:?}", check.issues);
+        assert!(check.can_start);
+        assert_eq!(
+            checked.path.unwrap(),
+            dir.path().join(format!("Mix.{ext}")),
+            "the extension is appended"
+        );
+        assert_eq!((check.width, check.height, check.frames), (0, 0, 0));
+        assert_eq!((check.video_kbps, check.audio_kbps), (0, kbps));
+        assert_eq!((check.sample_rate, check.duration), (48_000, seconds(2)));
+        assert_eq!(check.estimated_bytes, bytes, "{format:?}");
+        assert_eq!((check.encoder, check.still_time), (None, None));
+
+        // Another target's extension is an invalid path.
+        let mp4 = check_issues(
+            &project(2),
+            &audio_settings(&dir.path().join("Mix.mp4"), format),
+        );
+        assert_eq!(mp4, [ExportIssue::InvalidPath], "{format:?}");
+    }
+    assert_eq!(
+        check_issues(
+            &Project::new("Empty"),
+            &audio_settings(&dir.path().join("a.wav"), AudioExportFormat::Wav)
+        ),
+        [ExportIssue::EmptyTimeline]
+    );
+    // `.mp3` for the WAV format is refused too.
+    assert_eq!(
+        check_issues(
+            &project(1),
+            &audio_settings(&dir.path().join("a.mp3"), AudioExportFormat::Wav)
+        ),
+        [ExportIssue::InvalidPath]
+    );
+}
+
+fn check_issues(project: &Project, settings: &ExportSettings) -> Vec<ExportIssue> {
+    check(project, settings, None, &plenty)
+        .unwrap()
+        .check
+        .issues
+}
+
+#[test]
+fn still_checks_have_the_canvas_size_the_frame_time_and_the_offline_media_at_that_time() {
+    let dir = tempfile::tempdir().unwrap();
+    // 1 s colour clip, then a missing media file from 1 s to 2 s.
+    let mut with_media = project(1);
+    let offline = samples::video(4);
+    with_media.tracks[0].clips.push(Clip {
+        source: ClipSource::media_at(offline.id, Time::ZERO),
+        ..Clip::color("Media", seconds(1), seconds(1), Rgba8::BLACK)
+    });
+    with_media.media = vec![offline.clone()];
+    let frame = FrameRate::FPS_30.frame_duration();
+
+    let at = |time: Time, format: StillFormat, name: &str| {
+        check(
+            &with_media,
+            &still_settings(&dir.path().join(name), format, time),
+            None,
+            &plenty,
+        )
+        .unwrap()
+    };
+    let checked = at(Time(frame.0 * 10 + 5), StillFormat::Png, "Frame");
+    let summary = &checked.check;
+    assert!(summary.issues.is_empty(), "{:?}", summary.issues);
+    assert_eq!(
+        (summary.width, summary.height, summary.frames),
+        (160, 90, 1)
+    );
+    assert_eq!(summary.still_time, Some(Time(frame.0 * 10)), "frame 10");
+    assert_eq!(summary.duration, Time::ZERO);
+    assert_eq!(
+        checked.path.as_deref(),
+        Some(&*dir.path().join("Frame.png"))
+    );
+    let jpeg = at(seconds(5), StillFormat::Jpeg, "Frame");
+    assert_eq!(jpeg.path.as_deref(), Some(&*dir.path().join("Frame.jpg")));
+    // Past the end: the last frame, which shows the offline clip.
+    assert_eq!(jpeg.check.still_time, Some(Time(frame.0 * 59)));
+    assert_eq!(
+        jpeg.check.issues,
+        [ExportIssue::MediaOffline { media: offline.id }]
+    );
+    assert_eq!(
+        at(Time::ZERO, StillFormat::Jpeg, "a.png").check.issues,
+        [ExportIssue::InvalidPath]
+    );
+    assert!(matches!(
+        check(
+            &with_media,
+            &still_settings(&dir.path().join("a"), StillFormat::Png, Time(1 << 54)),
+            None,
+            &plenty
+        ),
+        Err(IpcError::InvalidEdit(_))
+    ));
+    assert_eq!(
+        check_issues(
+            &Project::new("Empty"),
+            &still_settings(&dir.path().join("a"), StillFormat::Png, Time::ZERO)
+        ),
+        [ExportIssue::EmptyTimeline]
+    );
+}
+
+/// Waits for the job `id` to finish and returns its export report.
+fn report_of(host: &FakeHost, rx: &std::sync::mpsc::Receiver<JobId>, id: JobId) -> ExportReport {
+    while wait_finished(rx) != id {}
+    host.events()
+        .into_iter()
+        .find_map(|e| match e {
+            Recorded::Export(r) if r.job_id == id => Some(r),
+            _ => None,
+        })
+        .expect("a report")
+}
+
+#[test]
+fn an_audio_export_needs_no_gpu_or_probe_takes_the_slot_and_registers_its_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (host, rx) = FakeHost::new();
+    let jobs = JobManager::with_workers(host.clone(), 1);
+    let env = ExportEnv {
+        gpu: None,
+        probe: Arc::new(EncoderProbe::with_runner(probe::tests::fake_runner)),
+        slot: Arc::default(),
+        transport: None,
+        files: Arc::default(),
+    };
+    let target = dir.path().join("mix.wav");
+    let prepared = prepare(
+        Arc::new(project(1)),
+        &audio_settings(&target, AudioExportFormat::Wav),
+        false,
+        None,
+        &plenty,
+    )
+    .unwrap();
+    // Not exported yet: reveal and open refuse it.
+    let (seen, opener) = recorder();
+    let raw = target.to_string_lossy().into_owned();
+    assert!(matches!(
+        env.files.open_with(&raw, &opener),
+        Err(IpcError::InvalidEdit(_))
+    ));
+
+    let id = start(&jobs, env.clone(), prepared.clone()).unwrap();
+    assert!(matches!(
+        start(&jobs, env.clone(), prepared),
+        Err(IpcError::Busy(_))
+    ));
+    match report_of(&host, &rx, id).outcome {
+        ExportOutcome::Done {
+            path,
+            bytes,
+            encoder,
+            ..
+        } => {
+            assert_eq!(Path::new(&path), target);
+            assert_eq!(encoder, None);
+            // 1 s at 48 kHz, 16-bit stereo, plus the header.
+            assert!(bytes.parse::<u64>().unwrap() >= 192_044, "{bytes}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(env.slot.running(), None);
+    let stages: Vec<JobStage> = host
+        .events()
+        .iter()
+        .filter_map(|e| match e {
+            Recorded::Progress(p) if p.job_id == id => Some(p.stage),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        stages.iter().all(|s| matches!(
+            s,
+            JobStage::ExportPreparing | JobStage::ExportEncoding | JobStage::ExportFinalizing
+        )),
+        "{stages:?}"
+    );
+    assert!(
+        !host
+            .events()
+            .iter()
+            .any(|e| matches!(e, Recorded::Capabilities(_))),
+        "no encoder probe for audio"
+    );
+    // The finished file is accepted now, and only it.
+    env.files.open_with(&raw, &opener).unwrap();
+    assert_eq!(*seen.lock().unwrap(), std::slice::from_ref(&target));
+    let other = dir.path().join("other.wav");
+    std::fs::write(&other, b"RIFF").unwrap();
+    assert!(matches!(
+        env.files.open_with(&other.to_string_lossy(), &opener),
+        Err(IpcError::InvalidEdit(_))
+    ));
+}
+
+#[test]
+fn video_and_stills_need_a_gpu() {
+    let dir = tempfile::tempdir().unwrap();
+    let (host, _rx) = FakeHost::new();
+    let jobs = JobManager::with_workers(host, 1);
+    let env = ExportEnv {
+        gpu: None,
+        ..env(&jobs)
+    };
+    for settings in [
+        settings(&dir.path().join("a.mp4")),
+        still_settings(&dir.path().join("a.png"), StillFormat::Png, Time::ZERO),
+    ] {
+        let prepared = prepare(Arc::new(project(1)), &settings, false, None, &plenty).unwrap();
+        assert!(matches!(
+            start(&jobs, env.clone(), prepared),
+            Err(IpcError::Unavailable(_))
+        ));
+    }
+}
+
+#[test]
+fn a_still_runs_on_the_pool_while_an_export_runs_and_reports_like_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let (host, rx) = FakeHost::new();
+    let jobs = JobManager::with_workers(host.clone(), 1);
+    let env = env(&jobs);
+    // A long video export holds the slot.
+    let long = prepare(
+        Arc::new(project(600)),
+        &settings(&dir.path().join("long.mp4")),
+        false,
+        None,
+        &plenty,
+    )
+    .unwrap();
+    let video = start(&jobs, env.clone(), long).unwrap();
+    let target = dir.path().join("frame.png");
+    let still = prepare(
+        Arc::new(project(2)),
+        &still_settings(&target, StillFormat::Png, seconds(1)),
+        false,
+        None,
+        &plenty,
+    )
+    .unwrap();
+    let id = start(&jobs, env.clone(), still).expect("no busy for a still");
+    assert_eq!(
+        env.slot.running(),
+        Some(video),
+        "the still does not take the slot"
+    );
+    match report_of(&host, &rx, id).outcome {
+        ExportOutcome::Done { path, encoder, .. } => {
+            assert_eq!(Path::new(&path), target);
+            assert_eq!(encoder, None);
+        }
+        other => panic!("{other:?}"),
+    }
+    let png = std::fs::read(&target).unwrap();
+    assert_eq!(png[..8], [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+    let (seen, opener) = recorder();
+    env.files
+        .open_with(&target.to_string_lossy(), &opener)
+        .unwrap();
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    env.slot.cancel(&jobs);
+    while wait_finished(&rx) != video {}
+}
+
+#[test]
+fn a_cancelled_audio_export_has_no_report_and_leaves_no_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (host, rx) = FakeHost::new();
+    let jobs = JobManager::with_workers(host.clone(), 1);
+    let env = env(&jobs);
+    let target = dir.path().join("long.m4a");
+    let prepared = prepare(
+        Arc::new(project(3600)),
+        &audio_settings(&target, AudioExportFormat::Aac),
+        false,
+        None,
+        &plenty,
+    )
+    .unwrap();
+    let id = start(&jobs, env.clone(), prepared).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while !host.events().iter().any(|e| {
+        matches!(e, Recorded::Progress(p) if p.job_id == id && p.stage == JobStage::ExportEncoding)
+    }) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "encoding started in time"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    env.slot.cancel(&jobs);
+    while wait_finished(&rx) != id {}
+    let events = host.events();
+    assert!(!events.iter().any(|e| matches!(e, Recorded::Export(_))));
+    assert!(events.contains(&Recorded::Finished(JobFinished {
+        job_id: id,
+        result: Err(IpcError::Cancelled("export cancelled".into())),
+    })));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    assert!(env.files.resolve(&target.to_string_lossy()).is_err());
+}
+
+/// An opener that records the paths it was given (instead of starting Explorer or a player).
+fn recorder() -> (Arc<std::sync::Mutex<Vec<PathBuf>>>, Box<files::Opener>) {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = Arc::clone(&seen);
+    let opener: Box<files::Opener> = Box::new(move |path: &Path| {
+        sink.lock().unwrap().push(path.to_path_buf());
+        Ok(())
+    });
+    (seen, opener)
 }

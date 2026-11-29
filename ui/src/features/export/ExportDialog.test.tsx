@@ -7,6 +7,7 @@ import {
   type ExportCheck_Serialize,
   type ExportIssue,
   type ExportSettings_Deserialize,
+  type ExportTarget_Deserialize,
   type IpcError,
   mockCommands,
   type MockCommandHandlers,
@@ -19,6 +20,10 @@ import { useProjectStore } from "@/stores/projectStore";
 
 import { ExportDialog } from "./ExportDialog";
 import { initialExportState, useExportStore } from "./exportStore";
+
+/** The video settings of an export target (`undefined` for audio and stills). */
+const videoOf = (target?: ExportTarget_Deserialize) =>
+  target?.kind === "video" ? target.settings : undefined;
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 vi.mock("@tauri-apps/api/path", () => ({ videoDir: () => Promise.resolve("C:\\Users\\me\\Videos") }));
@@ -45,6 +50,7 @@ function result(issues: ExportIssue[] = [], canStart = true): ExportCheck_Serial
     estimatedBytes: "16128000",
     freeBytes: null,
     encoder: "nvenc",
+    stillTime: null,
     issues,
     canStart,
   };
@@ -199,7 +205,7 @@ describe("ExportDialog", () => {
     fireEvent.change(screen.getByLabelText(t.export.frameRate), { target: { value: "60/1" } });
     expect(screen.getByLabelText(t.export.preset)).toHaveProperty("value", "custom");
     await waitFor(() =>
-      expect(calls.checks.at(-1)?.target.settings).toMatchObject({
+      expect(videoOf(calls.checks.at(-1)?.target)).toMatchObject({
         frameRate: { num: 60, den: 1 },
         quality: { kind: "custom", kbps: 20000 },
       }),
@@ -208,7 +214,7 @@ describe("ExportDialog", () => {
     // Picking a preset again resets the video fields.
     fireEvent.change(screen.getByLabelText(t.export.preset), { target: { value: "youtube4k" } });
     await waitFor(() =>
-      expect(calls.checks.at(-1)?.target.settings).toMatchObject({ resolution: "p2160", frameRate: null }),
+      expect(videoOf(calls.checks.at(-1)?.target)).toMatchObject({ resolution: "p2160", frameRate: null }),
     );
   });
 
@@ -252,7 +258,7 @@ describe("ExportDialog", () => {
   it("explains a custom bitrate Rust rejects", async () => {
     setup({
       checkExport: ({ settings }) => {
-        if (settings.target.settings.quality.kind === "custom") {
+        if (videoOf(settings.target)?.quality.kind === "custom") {
           return rejectWith("invalidEdit", "kbps");
         }
         return result();

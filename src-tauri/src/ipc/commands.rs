@@ -23,8 +23,8 @@ use super::IpcError;
 use super::events::{PlaybackTick, PreviewLayout};
 use super::types::{
     AboutInfo, AppInfo, BuildProfile, CacheInfo, ExportCapabilities, ExportCheck, ExportSettings,
-    JobId, PlaybackTarget, PreviewMode, PreviewOverlay, PreviewQuality, PreviewRect, PreviewView,
-    ProjectState, RecentProject, RecoveryEntry, SeekMode, ShuttleKey, UpdateInfo,
+    ExportTarget, JobId, PlaybackTarget, PreviewMode, PreviewOverlay, PreviewQuality, PreviewRect,
+    PreviewView, ProjectState, RecentProject, RecoveryEntry, SeekMode, ShuttleKey, UpdateInfo,
 };
 use crate::export;
 use crate::import;
@@ -1857,9 +1857,11 @@ pub fn get_export_capabilities(state: State<'_, AppState>) -> ExportCapabilities
 /// duration, frame count, bitrates, estimated size, free space, the encoder automatic selection
 /// tries first, and `issues` (blocking ones make `canStart` false; `fileExists` needs
 /// `overwrite`). Checks the file system off the main thread and never changes the project.
-/// Starts the session's encoder probe if `getExportCapabilities` did not; until it finished,
-/// `encoder` is `None` and `codecUnavailable` is not reported. Errors: `invalidEdit` for a frame
-/// rate or custom bitrate outside the allowed values.
+/// For a video, starts the session's encoder probe if `getExportCapabilities` did not; until it
+/// finished, `encoder` is `None` and `codecUnavailable` is not reported. Audio and stills need
+/// no probe; which fields apply per target is in `ExportCheck`'s table. Errors: `invalidEdit`
+/// for a frame rate or custom bitrate outside the allowed values, or a still time outside
+/// ±2^53 flicks.
 #[tauri::command]
 #[specta::specta]
 #[tracing::instrument(skip_all, err(Debug, level = "warn"))]
@@ -1868,7 +1870,9 @@ pub async fn check_export(
     settings: ExportSettings,
 ) -> Result<ExportCheck, IpcError> {
     let project = state.snapshot();
-    let report = state.encoder_probe.report_or_start(&state.jobs);
+    let report = matches!(settings.target, ExportTarget::Video { .. })
+        .then(|| state.encoder_probe.report_or_start(&state.jobs))
+        .flatten();
     tauri::async_runtime::spawn_blocking(move || {
         export::check(&project, &settings, report.as_deref(), &export::free_space)
             .map(|checked| checked.check)
@@ -1879,10 +1883,12 @@ pub async fn check_export(
 /// Starts exporting the current project with `settings` and returns the job id at once
 /// (export.md §5, §6). The export renders the snapshot of this moment: later edits do not
 /// change it. Progress arrives as `jobProgress` (stages `exportPreparing`, `exportEncoding` with
-/// progress = frames done / frames, `exportFinalizing`), then `exportReport` and `jobFinished`;
-/// `cancelJob` stops it and deletes the unfinished file. Errors: `busy` (an export is running),
-/// `fileExists` (the target exists and `overwrite` is false), `invalidEdit` (bad settings or a
-/// blocking issue of `checkExport`), `unavailable` (no GPU).
+/// progress = steps done / steps: video frames, audio encoder blocks, or 1 for a still,
+/// `exportFinalizing`), then `exportReport` and `jobFinished`; `cancelJob` stops it and deletes
+/// the unfinished file. A still is a short job that may run alongside a video or audio export.
+/// Errors: `busy` (a video or audio export is running; never for a still), `fileExists` (the
+/// target exists and `overwrite` is false), `invalidEdit` (bad settings or a blocking issue of
+/// `checkExport`), `unavailable` (no GPU, for video and stills).
 #[tauri::command]
 #[specta::specta]
 #[tracing::instrument(skip_all, err(Debug, level = "warn"))]
@@ -1891,19 +1897,20 @@ pub async fn start_export(
     settings: ExportSettings,
     overwrite: bool,
 ) -> Result<JobId, IpcError> {
-    if state.exports.running().is_some() {
+    let still = matches!(settings.target, ExportTarget::Still { .. });
+    if !still && state.exports.running().is_some() {
         return Err(IpcError::Busy("an export is running".into()));
     }
     let preview = state
         .preview
         .as_ref()
         .filter(|preview| preview.is_available());
-    let gpu = preview
-        .and_then(|preview| preview.gpu())
-        .ok_or_else(|| IpcError::Unavailable("no GPU for the export".into()))?;
+    let gpu = preview.and_then(|preview| preview.gpu());
     let transport = preview.map(|preview| std::sync::Arc::clone(preview.playback().shared()));
     let project = state.snapshot();
-    let report = state.encoder_probe.report_or_start(&state.jobs);
+    let report = matches!(settings.target, ExportTarget::Video { .. })
+        .then(|| state.encoder_probe.report_or_start(&state.jobs))
+        .flatten();
     let prepared = tauri::async_runtime::spawn_blocking(move || {
         export::prepare(
             project,
@@ -1919,6 +1926,39 @@ pub async fn start_export(
         probe: std::sync::Arc::clone(&state.encoder_probe),
         slot: std::sync::Arc::clone(&state.exports),
         transport,
+        files: std::sync::Arc::clone(&state.exported_files),
     };
     export::start(&state.jobs, env, prepared)
+}
+
+/// Opens Explorer at a file this session exported, with the file selected (the export done
+/// toast's *Show in folder*). `path` is `exportReport`'s `done.path`. Errors: `invalidEdit` when
+/// no export of this session produced `path` (the webview cannot reveal other files),
+/// `fileNotFound` when the file is gone, `unavailable` when the file manager cannot be started.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn reveal_exported_file(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<(), IpcError> {
+    let files = std::sync::Arc::clone(&state.exported_files);
+    tauri::async_runtime::spawn_blocking(move || {
+        files.open_with(&path, &export::files::reveal_in_folder)
+    })
+    .await?
+}
+
+/// Opens a file this session exported with the default app for its type (the export done
+/// toast's *Play*: the video or audio player, the image viewer). Errors as
+/// `revealExportedFile`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn open_exported_file(state: State<'_, AppState>, path: String) -> Result<(), IpcError> {
+    let files = std::sync::Arc::clone(&state.exported_files);
+    tauri::async_runtime::spawn_blocking(move || {
+        files.open_with(&path, &export::files::open_with_default_app)
+    })
+    .await?
 }

@@ -320,3 +320,81 @@ fn a_different_export_rate_uses_its_own_frame_grid() {
     assert_eq!(plan.frames, 60);
     assert_eq!(plan.video_kbps, 12_000);
 }
+
+#[test]
+fn audio_plans_cover_the_timeline_to_the_sample() {
+    // 10 s at 48 kHz: exactly 480,000 samples; one flick more adds the partly covered sample.
+    let ten = Time::from_seconds(10);
+    for (duration, rate, samples) in [
+        (ten, 48_000, 480_000),
+        (ten + Time(1), 48_000, 480_001),
+        (ten, 44_100, 441_000),
+        // 1001 frames at 29.97 fps are 33.4334 s: 1,603,201.6 samples.
+        (
+            Time::from_frames(1001, rate(30_000, 1001)),
+            48_000,
+            1_603_202,
+        ),
+    ] {
+        let p = project(1920, 1080, FrameRate::FPS_30, rate, duration);
+        let plan = plan_audio_export(&p, AudioFormat::Wav).unwrap();
+        assert_eq!(
+            (plan.sample_rate, plan.samples),
+            (rate, samples),
+            "{duration:?}"
+        );
+        assert!(plan.duration() >= duration);
+        assert_eq!(plan.estimated_bytes, 44 + 4 * samples);
+    }
+    let p = project(1920, 1080, FrameRate::FPS_30, 48_000, ten);
+    let wav = plan_audio_export(&p, AudioFormat::Wav).unwrap();
+    let mp3 = plan_audio_export(&p, AudioFormat::Mp3).unwrap();
+    let aac = plan_audio_export(&p, AudioFormat::Aac).unwrap();
+    assert_eq!((wav.kbps, mp3.kbps, aac.kbps), (1536, 320, 256));
+    // CBR x 10 s x 1.02.
+    assert_eq!(mp3.estimated_bytes, 408_000);
+    assert_eq!(aac.estimated_bytes, 326_400);
+    assert_eq!(
+        [AudioFormat::Wav, AudioFormat::Mp3, AudioFormat::Aac].map(AudioFormat::extension),
+        ["wav", "mp3", "m4a"]
+    );
+    assert_eq!(
+        plan_audio_export(
+            &project(16, 16, FrameRate::FPS_30, 48_000, Time::ZERO),
+            AudioFormat::Mp3
+        ),
+        Err(PlanError::EmptyTimeline)
+    );
+}
+
+#[test]
+fn still_plans_take_the_frame_under_the_time_clamped_to_the_timeline() {
+    let p = project(1080, 1920, FrameRate::FPS_30, 48_000, Time::from_seconds(2));
+    let frame = FrameRate::FPS_30.frame_duration();
+    for (time, expected) in [
+        (Time::ZERO, 0),
+        (frame - Time(1), 0),
+        (frame, 1),
+        (Time::from_seconds(1) + Time(5), 30),
+        (Time::from_seconds(2), 59),
+        (Time::from_seconds(60), 59),
+        (Time(-1), 0),
+    ] {
+        let plan = plan_still_export(&p, StillFormat::Jpeg, time).unwrap();
+        assert_eq!(plan.frame, expected, "{time:?}");
+        assert_eq!(plan.time, Time::from_frames(expected, FrameRate::FPS_30));
+        assert_eq!((plan.width, plan.height), (1080, 1920), "the canvas size");
+    }
+    assert_eq!(
+        [StillFormat::Png, StillFormat::Jpeg].map(StillFormat::extension),
+        ["png", "jpg"]
+    );
+    assert_eq!(
+        plan_still_export(
+            &project(16, 16, FrameRate::FPS_30, 48_000, Time::ZERO),
+            StillFormat::Png,
+            Time::ZERO
+        ),
+        Err(PlanError::EmptyTimeline)
+    );
+}

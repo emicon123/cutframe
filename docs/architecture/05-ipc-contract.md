@@ -173,39 +173,56 @@ Backend: `src-tauri/src/updater.rs` (`UpdateSlot`: idle → available → downlo
 installing; a failed download goes back to available, a failed install back to ready). The plugin's
 JS API has no capability; the endpoint and key are `plugins.updater` in `tauri.conf.json`.
 
-### 4.6 Export (task 0390, export.md §6)
+### 4.6 Export (tasks 0390 and 0400, export.md §6)
 
 | Command | Arguments | Returns | Notes |
 |---|---|---|---|
 | `getExportCapabilities` | — | `ExportCapabilities { probed, encoders: EncoderStatus[] }` | Never blocks. The first call of a session starts the encoder probe (a job with stage `probingEncoders`, about 1-3 s of test encodes) and returns `probed: false` with no encoders; `export-capabilities-changed` brings the result once; later calls return the cache |
-| `checkExport` | `settings: ExportSettings` | `ExportCheck` | Async, file-system queries on a blocking worker; never touches the `Document`. Starts the probe if needed; before it finished `encoder` is `null` and `codecUnavailable` is not reported. `invalidEdit` for a frame rate or custom bitrate outside the allowed values |
-| `startExport` | `settings: ExportSettings`, `overwrite: bool` | `JobId` | Async. Re-runs the check on the current snapshot and starts the export job at once. `busy` while one runs, `fileExists` when the target exists without `overwrite`, `invalidEdit` for bad settings or a blocking issue, `unavailable` without a GPU |
+| `checkExport` | `settings: ExportSettings` | `ExportCheck` | Async, file-system queries on a blocking worker; never touches the `Document`. For a video it starts the probe if needed; before it finished `encoder` is `null` and `codecUnavailable` is not reported (audio and stills need no probe). `invalidEdit` for a frame rate or custom bitrate outside the allowed values, or a still `time` outside ±2^53 flicks |
+| `startExport` | `settings: ExportSettings`, `overwrite: bool` | `JobId` | Async. Re-runs the check on the current snapshot and starts the export job at once. `busy` while a video or audio export runs (never for a still), `fileExists` when the target exists without `overwrite`, `invalidEdit` for bad settings or a blocking issue, `unavailable` without a GPU (video and stills; audio needs none) |
+| `revealExportedFile` | `path: string` | — | Async. Explorer at the file, selected (the same helper as `revealMedia`). Only for a path a finished export of this session produced (`exportReport`'s `done.path`; compared case-insensitively after `std::path::absolute`, or after `canonicalize`): otherwise `invalidEdit`; `fileNotFound` when it is gone, `unavailable` when the shell fails |
+| `openExportedFile` | `path: string` | — | Async. Opens the file with the default app for its type (player, image viewer) through the opener plugin's Rust API (the plugin is not registered for the webview). Same rule and errors as `revealExportedFile` |
 
 `EncoderStatus` is `{ codec: "h264" \| "hevc", encoder, hardware, available }`, one per candidate in
 priority order, H.264 first; `encoder` is `nvenc`, `qsv`, `amf`, `mfHardware`, `mfSoftware` or
 `openH264` (the same keys as `CUTFRAME_ENCODERS`).
 
-- **`ExportSettings`** is `{ path, target: { kind: "video", settings: VideoExportSettings } }`;
-  `path` is folder + name, `.mp4` is appended when the name has no extension.
+- **`ExportSettings`** is `{ path, target }`, with `target` one of
+  `{ kind: "video", settings: VideoExportSettings }`, `{ kind: "audio", format: "wav" | "mp3" |
+  "aac" }` (16-bit PCM WAV; MP3 320 kbps CBR; AAC-LC 256 kbps in `.m4a`; stereo at the project
+  sample rate, the whole timeline to the sample) or `{ kind: "still", format: "png" | "jpeg",
+  time }` (the canvas size; the frame that contains `time`, clamped to the timeline like the
+  preview's playhead). `path` is folder + name; the target's extension (`.mp4`; `.wav`, `.mp3`,
+  `.m4a`; `.png`, `.jpg`) is appended when the name has none, any other is `invalidPath`.
   `VideoExportSettings` is `{ codec, resolution: "project" | "p480" | ... | "p2160", frameRate?,
   quality: { kind: "low" | "recommended" | "high" } | { kind: "custom", kbps }, encoder? }`
   (`encoder: null` = automatic with fallback, a value = only that encoder).
 - **`ExportCheck`** is `{ width, height, frameRate, duration, frames, videoKbps, audioKbps,
-  sampleRate, estimatedBytes, freeBytes?, encoder?, issues, canStart }`; byte counts are decimal
-  strings. `issues` lists every `ExportIssue` at once: blocking `emptyTimeline`, `invalidPath`,
-  `folderMissing`, `outputIsSource { media }`, `mediaOffline { media }` (one per media),
-  `codecUnavailable`, `fileLocked`; non-blocking `fileExists` (start with `overwrite`) and
-  `lowDiskSpace` (free < 1.2 x estimate).
+  sampleRate, estimatedBytes, freeBytes?, encoder?, stillTime?, issues, canStart }`; byte counts
+  are decimal strings. Per target: audio has `width = height = frames = videoKbps = 0`,
+  `duration` to the sample, `audioKbps` 1536 (WAV at 48 kHz), 320 or 256 and an estimate (exact
+  for WAV); a still has the canvas `width`/`height`, `frames = 1`, `duration = 0`, `stillTime` =
+  start of the frame shown and an upper-bound `estimatedBytes` (raw RGB, for the disk check
+  only); `encoder` is `null` for both. `issues` lists every `ExportIssue` at once: blocking
+  `emptyTimeline`, `invalidPath`, `folderMissing`, `outputIsSource { media }`, `mediaOffline {
+  media }` (one per media; for a still only the clips at its time), `codecUnavailable` (video
+  only), `fileLocked`; non-blocking `fileExists` (start with `overwrite`) and `lowDiskSpace` (free
+  < 1.2 x estimate).
 - **The export job** reports `job-progress` with the stages `exportPreparing` (probe wait,
   encoder, muxer; `progress: null`), `exportEncoding` (`progress` = frames handed to the encoder /
-  frames; never goes back after an encoder fallback) and `exportFinalizing` (`null`). The ETA is
-  view math on that stream (export.md §5.1). It ends with `export-report` then `job-finished`
-  (below); `cancelJob` stops it within a frame and deletes the partial file (no report, result
-  `cancelled`). One export at a time (`ExportSlot`); it renders the snapshot taken by
-  `startExport`, so edits, undo and opening another project do not affect it.
+  frames, audio encoder blocks / blocks, or 0 → 1 for a still; never goes back after an encoder
+  fallback) and `exportFinalizing` (`null`). The ETA is view math on that stream (export.md
+  §5.1). It ends with `export-report` then `job-finished` (below); `cancelJob` stops it within a
+  frame (an audio block) and deletes the partial file (no report, result `cancelled`). One video
+  or audio export at a time (`ExportSlot`, dedicated `export` thread); a still is a short job on
+  the pool that does not take the slot, so it may run alongside one (route events by `jobId`) and
+  the quit guard's `exporting` ignores it. Every export renders the snapshot taken by
+  `startExport`, so edits, undo and opening another project do not affect it. A `done` export
+  registers its path for `revealExportedFile` / `openExportedFile` before its report.
 
 Backend: `src-tauri/src/export/` (`probe.rs`: `EncoderProbe`, cached in `AppState`; `mod.rs`:
-`check`, `prepare`, `start`, the job), `engine::export` ([06](06-media-pipeline.md) §11).
+`check`, `prepare`, `start`, the job; `files.rs`: `ExportedFiles`, the session's exported files),
+`engine::export` ([06](06-media-pipeline.md) §11).
 
 ### 4.7 Preview placement
 
@@ -302,7 +319,7 @@ jobs are logged in `JobHandle::finish` (`warn`; `cancelled` at `info`). Log file
 | `quit-requested` | `{ unsaved, exporting }` | Close was stopped because the project is dirty or an export runs |
 | `app-info-changed` | `AppInfo` | The GPU was lost/restarted or the preview gave up |
 | `export-capabilities-changed` | `ExportCapabilities` | Once per session, when the encoder probe started by the first `getExportCapabilities` finished (before its `job-finished`) |
-| `export-report` | `{ jobId, outcome }` | Once per export, just before its `job-finished`; not for a cancelled export. `outcome` is `{ kind: "done", path, bytes, encoder, elapsedMs }` or `{ kind: "failed", error: ExportErrorKind, media?, keptPath?, detail }` |
+| `export-report` | `{ jobId, outcome }` | Once per export, just before its `job-finished`; not for a cancelled export. `outcome` is `{ kind: "done", path, bytes, encoder?, elapsedMs }` (`encoder` is `null` for audio and stills) or `{ kind: "failed", error: ExportErrorKind, media?, keptPath?, detail }` |
 | `update-progress` | `{ state: "downloading", downloaded, total? }` \| `{ state: "ready" }` \| `{ state: "failed", error }` | During an `installUpdate` download, ≤ 10 Hz; byte counts are decimal strings; exactly one `ready` or `failed` per download |
 | `preview-layout` | `PreviewLayout { canvasRect, layers, handles }` (§4.7) | Task 0360. From the render thread, only while paused: after a present whose layout differs from the last one emitted (so at most once per composite, only on change), and again on the first paused frame after playback. Never during playback |
 | `playback-tick` | `PlaybackTick { time, state, rate, looping, seek, droppedFrames, target }` | From the render thread: at most 60 Hz while playing, and once after every play, pause, shuttle, seek, step, loop toggle, target change, preroll end, end of playback, project replacement and audio device loss (not after a skim change) |

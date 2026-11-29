@@ -21,9 +21,14 @@
 //! - **Sleep** (§4.7): `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)` on the export
 //!   thread for the duration of [`run_export`].
 //!
-//! Threading: [`run_export`] runs on the dedicated below-normal `export` thread (the caller sets
-//! the priority); it owns its renderer, readers, NV12 targets and encoders on the shared device
-//! and touches nothing the preview uses but the device and queue (ADR-0004 §6).
+//! **Audio only** (task 0400, [`run_audio_export`]): the same stages, files, cancel, disk floor and
+//! sleep prevention without video: the timeline mixed block by block into WAV, MP3 or M4A
+//! (progress: encoder blocks done). The still-frame export is in [`super::still`].
+//!
+//! Threading: [`run_export`] and [`run_audio_export`] run on the dedicated below-normal `export`
+//! thread (the caller sets the priority); they own their renderer, readers, NV12 targets and
+//! encoders on the shared device and touch nothing the preview uses but the device and queue
+//! (ADR-0004 §6).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -36,15 +41,15 @@ use rsmpeg::avutil::AVFrame;
 use rsmpeg::error::RsmpegError;
 use rsmpeg::ffi;
 
-use super::audio::AudioEncoder;
+use super::audio::{AudioCodec, AudioEncoder};
 use super::encoders::{
     ComGuard, EncoderCandidate, EncoderError, EncoderKind, EncoderSettings, OpenEncoder, OptionSet,
     open_encoder,
 };
-use super::mux::{MuxOptions, Muxer, StreamError, tag_frame};
+use super::mux::{AudioContainer, MuxOptions, Muxer, StreamError, tag_frame};
 use super::nv12::{Nv12Error, Nv12Frame, Nv12Pass, YuvLayout, alloc_video_frame};
 use super::output::{free_space, partial_path};
-use super::plan::ExportPlan;
+use super::plan::{AudioFormat, AudioPlan, ExportPlan};
 use crate::render::{
     GpuContext, OfflineOptions, OfflineRenderer, OutputFormat, RenderError, RenderedFrame,
 };
@@ -101,13 +106,27 @@ pub struct ExportRequest {
     pub overwrite: bool,
 }
 
+/// An audio-only export, everything decided before it starts.
+#[derive(Debug, Clone)]
+pub struct AudioExportRequest {
+    /// The snapshot taken at start.
+    pub project: Arc<Project>,
+    pub plan: AudioPlan,
+    /// The final path, validated (`output::validate_output_path`).
+    pub output: PathBuf,
+    /// Replace an existing file at `output`.
+    pub overwrite: bool,
+}
+
 /// A finished export.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExportSummary {
     pub path: PathBuf,
     pub bytes: u64,
-    pub encoder: EncoderKind,
-    pub options: OptionSet,
+    /// The video encoder that wrote the file (after any fallback); `None` for audio and stills.
+    pub encoder: Option<EncoderKind>,
+    pub options: Option<OptionSet>,
+    /// Video frames written: 0 for audio, 1 for a still.
     pub frames: u32,
     pub elapsed: Duration,
 }
@@ -139,7 +158,7 @@ pub struct ExportFailure {
 }
 
 impl ExportFailure {
-    fn new(kind: ExportErrorKind, detail: impl Into<String>) -> Self {
+    pub(super) fn new(kind: ExportErrorKind, detail: impl Into<String>) -> Self {
         Self {
             kind,
             media: None,
@@ -148,7 +167,7 @@ impl ExportFailure {
         }
     }
 
-    fn media(kind: ExportErrorKind, media: MediaId, detail: impl Into<String>) -> Self {
+    pub(super) fn media(kind: ExportErrorKind, media: MediaId, detail: impl Into<String>) -> Self {
         Self {
             media: Some(media),
             ..Self::new(kind, detail)
@@ -257,15 +276,7 @@ pub fn run_export_with(
     check_media(&project)?;
     let partial = partial_path(&req.output);
     remove_partial(&partial)?;
-    let folder = req
-        .output
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_default();
-    let disk = DiskCheck {
-        folder,
-        query: hooks.free_space.unwrap_or(&free_space),
-    };
+    let disk = DiskCheck::for_output(&req.output, hooks.free_space.unwrap_or(&free_space));
     disk.check()?;
 
     let mut renderer = OfflineRenderer::new(Arc::clone(&gpu), OfflineOptions::default());
@@ -296,7 +307,15 @@ pub fn run_export_with(
         };
         match outcome {
             Ok(written) => {
-                let summary = finish_file(&req, &written, started, candidate, job.plan.frames)?;
+                let bytes = finish_file(&req.output, req.overwrite, &written)?;
+                let summary = ExportSummary {
+                    path: req.output.clone(),
+                    bytes,
+                    encoder: Some(candidate.kind),
+                    options: Some(candidate.options),
+                    frames: job.plan.frames,
+                    elapsed: started.elapsed(),
+                };
                 job.stats.log(&summary);
                 return Ok(summary);
             }
@@ -349,6 +368,99 @@ fn with_frame_rate(project: &Arc<Project>, plan: &ExportPlan) -> Arc<Project> {
     Arc::new(copy)
 }
 
+/// Runs the audio-only export of `req` on the calling thread (task 0400): `Preparing` (media
+/// check, stale partial file, disk floor, encoder, muxer), `Encoding` (progress: encoder blocks,
+/// [`ExportObserver::set_total`] is the block count), `Finalizing` (flush, trailer with the
+/// faststart rewrite for M4A, rename). Blocks until it is done, failed or cancelled.
+pub fn run_audio_export(
+    req: AudioExportRequest,
+    obs: &dyn ExportObserver,
+) -> Result<ExportSummary, ExportError> {
+    let started = Instant::now();
+    let _awake = KeepAwake::new();
+    obs.stage(ExportStage::Preparing);
+    check_media(&req.project)?;
+    let partial = partial_path(&req.output);
+    remove_partial(&partial)?;
+    let disk = DiskCheck::for_output(&req.output, &free_space);
+    disk.check()?;
+    if let Err(err) = encode_audio_file(&req, &partial, obs, &disk) {
+        if let Err(cleanup) = remove_partial(&partial) {
+            tracing::warn!(%cleanup, "cannot delete the partial export file");
+        }
+        return Err(err);
+    }
+    let bytes = finish_file(&req.output, req.overwrite, &partial)?;
+    let summary = ExportSummary {
+        path: req.output.clone(),
+        bytes,
+        encoder: None,
+        options: None,
+        frames: 0,
+        elapsed: started.elapsed(),
+    };
+    tracing::info!(
+        format = ?req.plan.format,
+        samples = req.plan.samples,
+        elapsed_ms = summary.elapsed.as_millis(),
+        bytes,
+        "audio export finished"
+    );
+    Ok(summary)
+}
+
+/// Encodes the whole timeline of `req` into `partial`.
+fn encode_audio_file(
+    req: &AudioExportRequest,
+    partial: &Path,
+    obs: &dyn ExportObserver,
+    disk: &DiskCheck<'_>,
+) -> Result<(), ExportError> {
+    let plan = req.plan;
+    let bit_rate = i64::from(plan.kbps) * 1000;
+    let (codec, container) = match plan.format {
+        AudioFormat::Wav => (AudioCodec::PcmS16, AudioContainer::Wav),
+        AudioFormat::Mp3 => (AudioCodec::Mp3 { bit_rate }, AudioContainer::Mp3),
+        AudioFormat::Aac => (AudioCodec::Aac { bit_rate }, AudioContainer::M4a),
+    };
+    let mut audio = AudioEncoder::with_codec(
+        Arc::clone(&req.project),
+        plan.sample_rate,
+        plan.samples,
+        codec,
+    )
+    .map_err(stream_failure)?;
+    let mut muxer =
+        Muxer::create_audio(partial, container, audio.context()).map_err(stream_failure)?;
+
+    obs.stage(ExportStage::Encoding);
+    let blocks = plan.samples.div_ceil(audio.block_samples() as u64);
+    obs.set_total(u32::try_from(blocks).unwrap_or(u32::MAX));
+    let mut next_disk_check = Instant::now() + DISK_CHECK_INTERVAL;
+    loop {
+        if obs.cancelled() {
+            return Err(ExportError::Cancelled);
+        }
+        let more = audio
+            .encode_next(&mut |packet| muxer.write_audio(packet))
+            .map_err(stream_failure)?;
+        if !more {
+            break;
+        }
+        obs.frame_done();
+        if Instant::now() >= next_disk_check {
+            disk.check()?;
+            next_disk_check = Instant::now() + DISK_CHECK_INTERVAL;
+        }
+    }
+    obs.stage(ExportStage::Finalizing);
+    if obs.cancelled() {
+        return Err(ExportError::Cancelled);
+    }
+    muxer.finish().map_err(stream_failure)?;
+    Ok(())
+}
+
 /// Every media file a clip uses must be there (a file deleted after the dialog checked).
 fn check_media(project: &Project) -> Result<(), ExportFailure> {
     for media in project
@@ -375,7 +487,7 @@ fn check_media(project: &Project) -> Result<(), ExportFailure> {
 }
 
 /// Deletes the partial file if it exists.
-fn remove_partial(partial: &Path) -> Result<(), ExportFailure> {
+pub(super) fn remove_partial(partial: &Path) -> Result<(), ExportFailure> {
     match std::fs::remove_file(partial) {
         Ok(()) => Ok(()),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -386,27 +498,28 @@ fn remove_partial(partial: &Path) -> Result<(), ExportFailure> {
     }
 }
 
-/// Moves the finished partial file to the target (export.md §5.2).
-fn finish_file(
-    req: &ExportRequest,
+/// Moves the finished partial file `written` to `output` (export.md §5.2) and returns its size
+/// in bytes. Without `overwrite`, a target that appeared meanwhile is not replaced: the finished
+/// file is kept under the partial name (`WriteFailed` with `kept_path`), as when the rename
+/// fails for 2 s.
+pub(super) fn finish_file(
+    output: &Path,
+    overwrite: bool,
     written: &Path,
-    started: Instant,
-    candidate: EncoderCandidate,
-    frames: u32,
-) -> Result<ExportSummary, ExportFailure> {
+) -> Result<u64, ExportFailure> {
     let kept = |detail: String| ExportFailure {
         kept_path: Some(written.to_path_buf()),
         ..ExportFailure::new(ExportErrorKind::WriteFailed, detail)
     };
-    if !req.overwrite && req.output.exists() {
+    if !overwrite && output.exists() {
         return Err(kept(format!(
             "{} appeared during the export and may not be replaced",
-            req.output.display()
+            output.display()
         )));
     }
     let deadline = Instant::now() + RENAME_RETRY;
     loop {
-        match std::fs::rename(written, &req.output) {
+        match std::fs::rename(written, output) {
             Ok(()) => break,
             Err(err) if Instant::now() < deadline => {
                 tracing::debug!(%err, "rename of the finished export failed; retrying");
@@ -416,30 +529,30 @@ fn finish_file(
                 return Err(kept(format!(
                     "cannot rename {} to {}: {err}",
                     written.display(),
-                    req.output.display()
+                    output.display()
                 )));
             }
         }
     }
-    let bytes = std::fs::metadata(&req.output).map_or(0, |m| m.len());
-    Ok(ExportSummary {
-        path: req.output.clone(),
-        bytes,
-        encoder: candidate.kind,
-        options: candidate.options,
-        frames,
-        elapsed: started.elapsed(),
-    })
+    Ok(std::fs::metadata(output).map_or(0, |m| m.len()))
 }
 
 /// The free-space floor.
-struct DiskCheck<'a> {
+pub(super) struct DiskCheck<'a> {
     folder: PathBuf,
     query: &'a FreeSpace,
 }
 
-impl DiskCheck<'_> {
-    fn check(&self) -> Result<(), ExportFailure> {
+impl<'a> DiskCheck<'a> {
+    /// The floor on the volume that holds `output`.
+    pub(super) fn for_output(output: &Path, query: &'a FreeSpace) -> Self {
+        Self {
+            folder: output.parent().map(Path::to_path_buf).unwrap_or_default(),
+            query,
+        }
+    }
+
+    pub(super) fn check(&self) -> Result<(), ExportFailure> {
         match (self.query)(&self.folder) {
             Some(free) if free < DISK_FLOOR => Err(ExportFailure::new(
                 ExportErrorKind::DiskFull,
@@ -475,7 +588,7 @@ enum VideoFault {
     Stream(StreamError),
 }
 
-fn stream_failure(err: StreamError) -> ExportFailure {
+pub(super) fn stream_failure(err: StreamError) -> ExportFailure {
     let kind = match &err {
         StreamError::DiskFull(_) => ExportErrorKind::DiskFull,
         StreamError::WriteFailed(_) => ExportErrorKind::WriteFailed,
@@ -485,7 +598,7 @@ fn stream_failure(err: StreamError) -> ExportFailure {
     ExportFailure::new(kind, err.to_string())
 }
 
-fn render_failure(err: RenderError) -> ExportFailure {
+pub(super) fn render_failure(err: RenderError) -> ExportFailure {
     match err {
         RenderError::MediaOffline(media) => {
             ExportFailure::media(ExportErrorKind::MediaOffline, media, err.to_string())
@@ -801,12 +914,12 @@ fn drain(video: &mut dyn VideoEncoder, muxer: &mut Muxer) -> Result<bool, VideoF
 
 /// Keeps the machine from sleeping while it lives (`SetThreadExecutionState`, export.md §4.7).
 /// Thread-bound: dropped on the thread that created it (not `Send`).
-struct KeepAwake {
+pub(super) struct KeepAwake {
     _not_send: std::marker::PhantomData<*const ()>,
 }
 
 impl KeepAwake {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         #[cfg(windows)]
         {
             use windows::Win32::System::Power::{

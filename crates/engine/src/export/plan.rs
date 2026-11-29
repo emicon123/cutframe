@@ -283,5 +283,152 @@ fn same_rate(rate: FrameRate, num: u32, den: u32) -> bool {
     u64::from(rate.num()) * u64::from(den) == u64::from(num) * u64::from(rate.den())
 }
 
+/// The format of an audio-only export (task 0400): stereo at the project sample rate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AudioFormat {
+    /// `pcm_s16le` in WAV (`.wav`), lossless.
+    Wav,
+    /// `libmp3lame` at [`MP3_KBPS`] CBR (`.mp3`).
+    Mp3,
+    /// AAC-LC at [`M4A_KBPS`] in an iPod-style MP4 with `+faststart` (`.m4a`).
+    Aac,
+}
+
+impl AudioFormat {
+    /// The file extension, without the dot.
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Wav => "wav",
+            Self::Mp3 => "mp3",
+            Self::Aac => "m4a",
+        }
+    }
+
+    /// The bitrate in kbps: fixed for MP3 and AAC, `sample_rate x 2 x 16 / 1000` for WAV.
+    pub const fn kbps(self, sample_rate: u32) -> u32 {
+        match self {
+            Self::Wav => sample_rate * 2 * 16 / 1000,
+            Self::Mp3 => MP3_KBPS,
+            Self::Aac => M4A_KBPS,
+        }
+    }
+}
+
+/// MP3 bitrate (CBR) of an audio-only export.
+pub const MP3_KBPS: u32 = 320;
+
+/// AAC-LC bitrate of an audio-only `.m4a` export.
+pub const M4A_KBPS: u32 = 256;
+
+/// Everything an audio-only export derives from the project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AudioPlan {
+    pub format: AudioFormat,
+    pub sample_rate: u32,
+    /// Samples per channel: the timeline duration exactly, `samples_before(duration)` (the last
+    /// partly covered sample included).
+    pub samples: u64,
+    pub kbps: u32,
+    pub estimated_bytes: u64,
+}
+
+impl AudioPlan {
+    /// Length of the exported audio, `samples / sample_rate` (at or just past the timeline end).
+    pub fn duration(&self) -> Time {
+        crate::audio::sample_offset(
+            i64::try_from(self.samples).unwrap_or(i64::MAX),
+            self.sample_rate,
+        )
+    }
+}
+
+/// Derives the plan of an audio-only export of `project` in `format`.
+pub fn plan_audio_export(project: &Project, format: AudioFormat) -> Result<AudioPlan, PlanError> {
+    let duration = project.duration();
+    if duration <= Time::ZERO {
+        return Err(PlanError::EmptyTimeline);
+    }
+    let sample_rate = project.settings.sample_rate;
+    let samples = u64::try_from(crate::audio::samples_before(duration, sample_rate))
+        .map_err(|_| PlanError::TooLong)?;
+    let kbps = format.kbps(sample_rate);
+    let estimated_bytes = match format {
+        // Exact: the 44-byte header and 4 bytes per stereo sample.
+        AudioFormat::Wav => 44 + samples * 4,
+        // CBR plus about 2 % of headers and padding.
+        AudioFormat::Mp3 | AudioFormat::Aac => {
+            let bytes = u128::from(kbps) * 125 * u128::from(samples) * 102
+                / (100 * u128::from(sample_rate.max(1)));
+            u64::try_from(bytes).unwrap_or(u64::MAX)
+        }
+    };
+    Ok(AudioPlan {
+        format,
+        sample_rate,
+        samples,
+        kbps,
+        estimated_bytes,
+    })
+}
+
+/// The format of a still-frame export (task 0400).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StillFormat {
+    /// FFmpeg's `png` encoder, RGB24 (`.png`), lossless.
+    Png,
+    /// FFmpeg's `mjpeg` encoder, `yuvj444p` at quality about 95 (`.jpg`).
+    Jpeg,
+}
+
+impl StillFormat {
+    /// The file extension, without the dot.
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpeg => "jpg",
+        }
+    }
+}
+
+/// Everything a still-frame export derives from the project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StillPlan {
+    pub format: StillFormat,
+    /// The canvas size.
+    pub width: u32,
+    pub height: u32,
+    /// The project frame shown: the frame that contains the requested time, clamped to the
+    /// timeline like the preview's playhead (`0..=last frame`).
+    pub frame: i64,
+    /// Start of [`Self::frame`].
+    pub time: Time,
+    /// An upper bound for the disk check (uncompressed RGB); not a size to show.
+    pub estimated_bytes: u64,
+}
+
+/// Derives the plan of a still of `project` at `time` in `format`.
+pub fn plan_still_export(
+    project: &Project,
+    format: StillFormat,
+    time: Time,
+) -> Result<StillPlan, PlanError> {
+    let duration = project.duration();
+    if duration <= Time::ZERO {
+        return Err(PlanError::EmptyTimeline);
+    }
+    let rate = project.settings.frame_rate;
+    let last = (duration - Time(1)).to_frames(rate);
+    let frame = time.to_frames(rate).clamp(0, last);
+    let (width, height) = (project.settings.width, project.settings.height);
+    Ok(StillPlan {
+        format,
+        width,
+        height,
+        frame,
+        time: Time::from_frames(frame, rate),
+        estimated_bytes: u64::from(width) * u64::from(height) * 3,
+    })
+}
+
 #[cfg(test)]
 mod tests;

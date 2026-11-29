@@ -96,7 +96,9 @@ describe("buildRequest", () => {
       },
     };
     const request = buildRequest(custom);
-    expect(request.ok && request.settings.target.settings).toEqual({
+    expect(
+      request.ok && request.settings.target.kind === "video" && request.settings.target.settings,
+    ).toEqual({
       codec: "hevc",
       resolution: "p1440",
       frameRate: { num: 60, den: 1 },

@@ -144,6 +144,8 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::get_export_capabilities,
             commands::check_export,
             commands::start_export,
+            commands::reveal_exported_file,
+            commands::open_exported_file,
         ])
         .events(collect_events![
             ProjectChanged,

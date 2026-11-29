@@ -591,19 +591,74 @@ impl From<VideoExportSettings> for engine::export::plan::VideoExportSettings {
     }
 }
 
-/// What an export produces. Task 0400 adds audio-only and still-frame targets.
+/// The format of an audio-only export: stereo at the project sample rate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum AudioExportFormat {
+    /// 16-bit PCM WAV (`.wav`), lossless.
+    Wav,
+    /// MP3, 320 kbps CBR (`.mp3`).
+    Mp3,
+    /// AAC-LC, 256 kbps, in an MP4 audio file (`.m4a`).
+    Aac,
+}
+
+impl From<AudioExportFormat> for engine::export::plan::AudioFormat {
+    fn from(format: AudioExportFormat) -> Self {
+        match format {
+            AudioExportFormat::Wav => Self::Wav,
+            AudioExportFormat::Mp3 => Self::Mp3,
+            AudioExportFormat::Aac => Self::Aac,
+        }
+    }
+}
+
+/// The format of a still-frame export, at the canvas size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum StillFormat {
+    /// PNG (`.png`), lossless.
+    Png,
+    /// JPEG (`.jpg`), quality about 95, no chroma subsampling.
+    Jpeg,
+}
+
+impl From<StillFormat> for engine::export::plan::StillFormat {
+    fn from(format: StillFormat) -> Self {
+        match format {
+            StillFormat::Png => Self::Png,
+            StillFormat::Jpeg => Self::Jpeg,
+        }
+    }
+}
+
+/// What an export produces: a video (`.mp4`), the audio only (`.wav`, `.mp3`, `.m4a`) or one
+/// frame as an image (`.png`, `.jpg`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ExportTarget {
-    Video { settings: VideoExportSettings },
+    Video {
+        settings: VideoExportSettings,
+    },
+    /// The timeline's mix, the whole timeline to the sample.
+    Audio {
+        format: AudioExportFormat,
+    },
+    /// The frame that contains `time` (normally the playhead), clamped to the timeline like the
+    /// preview: the frame at `time` is exactly the frame the paused preview shows there.
+    Still {
+        format: StillFormat,
+        time: Time,
+    },
 }
 
 /// The settings of `checkExport` and `startExport`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportSettings {
-    /// Absolute path of the output file (folder + name); `.mp4` is appended when the name has no
-    /// extension. User data, not user-facing text.
+    /// Absolute path of the output file (folder + name). The target's extension is appended when
+    /// the name has none (`.mp4`; `.wav`, `.mp3` or `.m4a`; `.png` or `.jpg`), any other is
+    /// `invalidPath`. User data, not user-facing text.
     pub path: String,
     pub target: ExportTarget,
 }
@@ -614,14 +669,15 @@ pub struct ExportSettings {
 pub enum ExportIssue {
     /// Blocking: nothing on the timeline.
     EmptyTimeline,
-    /// Blocking: not an absolute path, a reserved name or character, another extension than
-    /// `.mp4`, or a folder.
+    /// Blocking: not an absolute path, a reserved name or character, another extension than the
+    /// target's (`.mp4`; `.wav` / `.mp3` / `.m4a` for the format; `.png` / `.jpg`), or a folder.
     InvalidPath,
     /// Blocking: the folder does not exist.
     FolderMissing,
     /// Blocking: the path is a media file of the project.
     OutputIsSource { media: MediaId },
-    /// Blocking, one per media: a file the timeline uses is missing (offer Relink).
+    /// Blocking, one per media: a file the timeline uses is missing (offer Relink). For a still
+    /// only the media of the clips at its time.
     MediaOffline { media: MediaId },
     /// Blocking (only after the probe): no available encoder for the codec, or the chosen
     /// encoder is not available.
@@ -641,14 +697,28 @@ impl ExportIssue {
     }
 }
 
-/// The plan and the issues of `checkExport`.
+/// The plan and the issues of `checkExport`. Which fields mean something depends on the target:
+///
+/// | Field | Video | Audio | Still |
+/// |---|---|---|---|
+/// | `width`, `height` | output size | 0 | canvas size |
+/// | `frameRate` | export rate | project rate | project rate |
+/// | `duration` | whole frames | the timeline to the sample | 0 |
+/// | `frames` | frame count | 0 | 1 |
+/// | `videoKbps` | video bitrate | 0 | 0 |
+/// | `audioKbps` | 384 | 1536 at 48 kHz WAV (1411 at 44.1 kHz), 320 MP3, 256 AAC | 0 |
+/// | `sampleRate` | project rate | project rate | project rate |
+/// | `estimatedBytes` | estimate | estimate (exact for WAV) | upper bound (raw RGB), do not show |
+/// | `encoder` | first candidate | `None` | `None` |
+/// | `stillTime` | `None` | `None` | start of the frame shown |
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportCheck {
     pub width: u32,
     pub height: u32,
     pub frame_rate: FrameRate,
-    /// Length of the exported video (the timeline rounded up to whole frames).
+    /// Length of the exported file: the video rounded up to whole frames, the audio rounded up
+    /// to whole samples; 0 for a still.
     pub duration: Time,
     pub frames: u32,
     pub video_kbps: u32,
@@ -660,8 +730,11 @@ pub struct ExportCheck {
     /// cannot be queried.
     pub free_bytes: Option<String>,
     /// The encoder automatic selection tries first (or the chosen one); `None` before the
-    /// session's probe finished or if none is available.
+    /// session's probe finished, if none is available, and for audio and stills.
     pub encoder: Option<EncoderKind>,
+    /// A still's frame: the start of the frame that contains the requested time, clamped to the
+    /// timeline. `None` for video and audio, and for an empty timeline.
+    pub still_time: Option<Time>,
     pub issues: Vec<ExportIssue>,
     /// No blocking issue: `startExport` accepts these settings now (with `overwrite` if
     /// `fileExists` is listed).
@@ -716,8 +789,9 @@ pub enum ExportOutcome {
         path: String,
         /// File size in bytes, decimal string.
         bytes: String,
-        /// The encoder that wrote the file (after any fallback).
-        encoder: EncoderKind,
+        /// The video encoder that wrote the file (after any fallback); `None` for audio and
+        /// stills.
+        encoder: Option<EncoderKind>,
         elapsed_ms: u32,
     },
     #[serde(rename_all = "camelCase")]

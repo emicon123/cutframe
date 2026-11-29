@@ -271,12 +271,14 @@ and then `job-finished`; relinking is one undo step.
 
 ## 11. Export encoders
 
-`engine::export` is the export pipeline (task 0390, [export design](../design/export.md)):
+`engine::export` is the export pipeline (tasks 0390 and 0400, [export design](../design/export.md)):
 `plan` (pure: output size, frame rate, frame and sample counts in flicks, YouTube bitrate table,
-size estimate), `output` (path rules, the `<stem>.cutframe-partial.mp4` name, the overwrite and
-lock check, free space), `encoders`, `nv12` (the canvas to BT.709 limited NV12 on the GPU and the
-3-slot staging ring), `audio` (AAC-LC from the shared `mix_block`), `mux` (MP4, `+faststart`,
-colour tags, `hvc1`) and `run` (the loop, below). Encoders:
+size estimate; the audio-only and still plans), `output` (path rules, the
+`<stem>.cutframe-partial.<ext>` name, the overwrite and lock check, free space), `encoders`,
+`nv12` (the canvas to BT.709 limited NV12 on the GPU and the 3-slot staging ring), `audio` (AAC-LC,
+MP3 or 16-bit PCM from the shared `mix_block`), `mux` (MP4, `+faststart`, colour tags, `hvc1`;
+WAV, MP3 and M4A for audio only), `run` (the loop, below, and the audio-only loop, §11.2) and
+`still` (§11.3). Encoders:
 
 - **Candidates**, best first: H.264 NVENC, Quick Sync, AMF, Media Foundation hardware MFT,
   Microsoft's Media Foundation software encoder, OpenH264; HEVC the first four. Each has a `Full`
@@ -339,6 +341,39 @@ H.264 main track, image overlay and music at 4.7x real time (QSV, iGPU render), 
 render), 3.0x (OpenH264) and 4.4x (Media Foundation software); a 4K30 HLG HEVC source to 4K H.264
 at 2.0x (NVENC) and 1.6x (QSV, iGPU); playback of 60 s 1080p30 on the iGPU while a 1080p export
 runs: 0 dropped frames.
+
+### 11.2 Audio-only export (`run_audio_export`, task 0400)
+
+The same job, stages, files, cancel, disk floor and sleep prevention as §11.1, without the GPU,
+the probe or the renderer, on the dedicated `export` thread (one video or audio export at a
+time):
+
+- **Plan:** `plan_audio_export` covers the timeline to the sample (`samples_before(duration)` at
+  the project rate, so the last partly covered sample is included); WAV size is exact (44-byte
+  header + 4 bytes per stereo sample), MP3 and AAC are CBR x 1.02.
+- **Encode:** `AudioEncoder::with_codec` mixes block by block with `mix_block` (block = the
+  encoder's frame: 1024 for AAC, 1152 for MP3, 1024 for PCM) and encodes stereo at the project
+  rate: `pcm_s16le` in `wav`; `libmp3lame` 320 kbps CBR in `mp3` (the Xing/LAME header carries the
+  encoder delay and padding, so decoders return the exact length); native `aac` AAC-LC 256 kbps in
+  `ipod` (`.m4a`) with `+faststart` (the priming delay is the edit list). Progress: blocks done /
+  blocks. Measured on the 0.9 s sine test: WAV and MP3 decode to the exact sample count, M4A within
+  one AAC frame (the end padding is not trimmed by FFmpeg's decoder).
+
+### 11.3 Still frame (`engine::export::still`, task 0400)
+
+`run_still_export` renders one frame (`plan_still_export`: the frame that contains the requested
+time, clamped to `0..=last frame` like the preview's playhead) with its own `OfflineRenderer`
+(`Exact`, `OutputFormat::Rgba8`, the canvas size) and encodes it with FFmpeg: `png` from RGB24
+(Paeth prediction) or `mjpeg` from full-range BT.601 `yuvj444p` (JFIF) at a fixed quantiser scale
+of 1 (`qmin = qmax = 1`), about libjpeg quality 95. The packet is written to the partial file and
+renamed over the target. It is a short job on the pool (`exportPreparing` → `exportEncoding`
+with total 1 → `exportFinalizing`) that does not take the export slot, so it may run while a
+video or audio export runs. The PNG of a golden scene equals its golden reference within the
+golden tolerance (`tests/golden.rs`); a JPEG of the alpha-over-colour scene is 47.7 dB PSNR
+against the render.
+
+Finished exports of every target are registered in `src-tauri/src/export/files.rs`
+(`ExportedFiles`) for `revealExportedFile` / `openExportedFile` ([05](05-ipc-contract.md) §4.6).
 
 ## 12. What is not here yet
 

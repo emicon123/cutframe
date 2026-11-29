@@ -14,7 +14,7 @@ use tauri::AppHandle;
 use tauri_specta::Event;
 
 use crate::autosave::{AutosaveHandle, Msg};
-use crate::export::{EncoderProbe, ExportSlot};
+use crate::export::{EncoderProbe, ExportSlot, ExportedFiles};
 use crate::ipc::IpcError;
 use crate::ipc::events::{PlaybackTick, PreviewLayout, ProjectChanged};
 use crate::ipc::types::ProjectState;
@@ -58,6 +58,8 @@ pub struct AppState {
     pub encoder_probe: Arc<EncoderProbe>,
     /// The running export (one at a time, export.md §5.1).
     pub exports: Arc<ExportSlot>,
+    /// The files this session's exports produced (`reveal_exported_file`, `open_exported_file`).
+    pub exported_files: Arc<ExportedFiles>,
 }
 
 /// The preferences in effect and where they live (design `preferences.md` §4).
@@ -204,6 +206,7 @@ impl AppState {
             media_check: Mutex::new(None),
             encoder_probe: Arc::default(),
             exports: Arc::default(),
+            exported_files: Arc::default(),
         }
     }
 

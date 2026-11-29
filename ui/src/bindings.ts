@@ -630,21 +630,38 @@ export const commands = {
 	 *  duration, frame count, bitrates, estimated size, free space, the encoder automatic selection
 	 *  tries first, and `issues` (blocking ones make `canStart` false; `fileExists` needs
 	 *  `overwrite`). Checks the file system off the main thread and never changes the project.
-	 *  Starts the session's encoder probe if `getExportCapabilities` did not; until it finished,
-	 *  `encoder` is `None` and `codecUnavailable` is not reported. Errors: `invalidEdit` for a frame
-	 *  rate or custom bitrate outside the allowed values.
+	 *  For a video, starts the session's encoder probe if `getExportCapabilities` did not; until it
+	 *  finished, `encoder` is `None` and `codecUnavailable` is not reported. Audio and stills need
+	 *  no probe; which fields apply per target is in `ExportCheck`'s table. Errors: `invalidEdit`
+	 *  for a frame rate or custom bitrate outside the allowed values, or a still time outside
+	 *  ±2^53 flicks.
 	 */
 	checkExport: (settings: ExportSettings_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ExportCheck_Serialize>("check_export", { settings }, options),
 	/**
 	 *  Starts exporting the current project with `settings` and returns the job id at once
 	 *  (export.md §5, §6). The export renders the snapshot of this moment: later edits do not
 	 *  change it. Progress arrives as `jobProgress` (stages `exportPreparing`, `exportEncoding` with
-	 *  progress = frames done / frames, `exportFinalizing`), then `exportReport` and `jobFinished`;
-	 *  `cancelJob` stops it and deletes the unfinished file. Errors: `busy` (an export is running),
-	 *  `fileExists` (the target exists and `overwrite` is false), `invalidEdit` (bad settings or a
-	 *  blocking issue of `checkExport`), `unavailable` (no GPU).
+	 *  progress = steps done / steps: video frames, audio encoder blocks, or 1 for a still,
+	 *  `exportFinalizing`), then `exportReport` and `jobFinished`; `cancelJob` stops it and deletes
+	 *  the unfinished file. A still is a short job that may run alongside a video or audio export.
+	 *  Errors: `busy` (a video or audio export is running; never for a still), `fileExists` (the
+	 *  target exists and `overwrite` is false), `invalidEdit` (bad settings or a blocking issue of
+	 *  `checkExport`), `unavailable` (no GPU, for video and stills).
 	 */
 	startExport: (settings: ExportSettings_Deserialize, overwrite: boolean, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_export", { settings, overwrite }, options),
+	/**
+	 *  Opens Explorer at a file this session exported, with the file selected (the export done
+	 *  toast's *Show in folder*). `path` is `exportReport`'s `done.path`. Errors: `invalidEdit` when
+	 *  no export of this session produced `path` (the webview cannot reveal other files),
+	 *  `fileNotFound` when the file is gone, `unavailable` when the file manager cannot be started.
+	 */
+	revealExportedFile: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("reveal_exported_file", { path }, options),
+	/**
+	 *  Opens a file this session exported with the default app for its type (the export done
+	 *  toast's *Play*: the video or audio player, the image viewer). Errors as
+	 *  `revealExportedFile`.
+	 */
+	openExportedFile: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_exported_file", { path }, options),
 };
 
 /** Events */
@@ -783,6 +800,15 @@ export type AppInfo_Serialize = {
 	/**  `unavailable` also after the preview gave up following repeated GPU losses. */
 	previewMode: PreviewMode,
 };
+
+/**  The format of an audio-only export: stereo at the project sample rate. */
+export type AudioExportFormat = 
+/**  16-bit PCM WAV (`.wav`), lossless. */
+"wav" | 
+/**  MP3, 320 kbps CBR (`.mp3`). */
+"mp3" | 
+/**  AAC-LC, 256 kbps, in an MP4 audio file (`.m4a`). */
+"aac";
 
 /**  Audio properties of a clip that makes sound. */
 export type AudioProps = AudioProps_Serialize | AudioProps_Deserialize;
@@ -998,15 +1024,48 @@ export type ExportCapabilities = {
  */
 export type ExportCapabilitiesChanged = ExportCapabilities;
 
-/**  The plan and the issues of `checkExport`. */
+/**
+ *  The plan and the issues of `checkExport`. Which fields mean something depends on the target:
+ * 
+ *  | Field | Video | Audio | Still |
+ *  |---|---|---|---|
+ *  | `width`, `height` | output size | 0 | canvas size |
+ *  | `frameRate` | export rate | project rate | project rate |
+ *  | `duration` | whole frames | the timeline to the sample | 0 |
+ *  | `frames` | frame count | 0 | 1 |
+ *  | `videoKbps` | video bitrate | 0 | 0 |
+ *  | `audioKbps` | 384 | 1536 at 48 kHz WAV (1411 at 44.1 kHz), 320 MP3, 256 AAC | 0 |
+ *  | `sampleRate` | project rate | project rate | project rate |
+ *  | `estimatedBytes` | estimate | estimate (exact for WAV) | upper bound (raw RGB), do not show |
+ *  | `encoder` | first candidate | `None` | `None` |
+ *  | `stillTime` | `None` | `None` | start of the frame shown |
+ */
 export type ExportCheck = ExportCheck_Serialize | ExportCheck_Deserialize;
 
-/**  The plan and the issues of `checkExport`. */
+/**
+ *  The plan and the issues of `checkExport`. Which fields mean something depends on the target:
+ * 
+ *  | Field | Video | Audio | Still |
+ *  |---|---|---|---|
+ *  | `width`, `height` | output size | 0 | canvas size |
+ *  | `frameRate` | export rate | project rate | project rate |
+ *  | `duration` | whole frames | the timeline to the sample | 0 |
+ *  | `frames` | frame count | 0 | 1 |
+ *  | `videoKbps` | video bitrate | 0 | 0 |
+ *  | `audioKbps` | 384 | 1536 at 48 kHz WAV (1411 at 44.1 kHz), 320 MP3, 256 AAC | 0 |
+ *  | `sampleRate` | project rate | project rate | project rate |
+ *  | `estimatedBytes` | estimate | estimate (exact for WAV) | upper bound (raw RGB), do not show |
+ *  | `encoder` | first candidate | `None` | `None` |
+ *  | `stillTime` | `None` | `None` | start of the frame shown |
+ */
 export type ExportCheck_Deserialize = {
 	width: number,
 	height: number,
 	frameRate: FrameRate,
-	/**  Length of the exported video (the timeline rounded up to whole frames). */
+	/**
+	 *  Length of the exported file: the video rounded up to whole frames, the audio rounded up
+	 *  to whole samples; 0 for a still.
+	 */
 	duration: Time,
 	frames: number,
 	videoKbps: number,
@@ -1021,9 +1080,14 @@ export type ExportCheck_Deserialize = {
 	freeBytes?: string | null,
 	/**
 	 *  The encoder automatic selection tries first (or the chosen one); `None` before the
-	 *  session's probe finished or if none is available.
+	 *  session's probe finished, if none is available, and for audio and stills.
 	 */
 	encoder?: EncoderKind | null,
+	/**
+	 *  A still's frame: the start of the frame that contains the requested time, clamped to the
+	 *  timeline. `None` for video and audio, and for an empty timeline.
+	 */
+	stillTime?: Time | null,
 	issues: ExportIssue[],
 	/**
 	 *  No blocking issue: `startExport` accepts these settings now (with `overwrite` if
@@ -1032,12 +1096,30 @@ export type ExportCheck_Deserialize = {
 	canStart: boolean,
 };
 
-/**  The plan and the issues of `checkExport`. */
+/**
+ *  The plan and the issues of `checkExport`. Which fields mean something depends on the target:
+ * 
+ *  | Field | Video | Audio | Still |
+ *  |---|---|---|---|
+ *  | `width`, `height` | output size | 0 | canvas size |
+ *  | `frameRate` | export rate | project rate | project rate |
+ *  | `duration` | whole frames | the timeline to the sample | 0 |
+ *  | `frames` | frame count | 0 | 1 |
+ *  | `videoKbps` | video bitrate | 0 | 0 |
+ *  | `audioKbps` | 384 | 1536 at 48 kHz WAV (1411 at 44.1 kHz), 320 MP3, 256 AAC | 0 |
+ *  | `sampleRate` | project rate | project rate | project rate |
+ *  | `estimatedBytes` | estimate | estimate (exact for WAV) | upper bound (raw RGB), do not show |
+ *  | `encoder` | first candidate | `None` | `None` |
+ *  | `stillTime` | `None` | `None` | start of the frame shown |
+ */
 export type ExportCheck_Serialize = {
 	width: number,
 	height: number,
 	frameRate: FrameRate,
-	/**  Length of the exported video (the timeline rounded up to whole frames). */
+	/**
+	 *  Length of the exported file: the video rounded up to whole frames, the audio rounded up
+	 *  to whole samples; 0 for a still.
+	 */
 	duration: Time,
 	frames: number,
 	videoKbps: number,
@@ -1052,9 +1134,14 @@ export type ExportCheck_Serialize = {
 	freeBytes: string | null,
 	/**
 	 *  The encoder automatic selection tries first (or the chosen one); `None` before the
-	 *  session's probe finished or if none is available.
+	 *  session's probe finished, if none is available, and for audio and stills.
 	 */
 	encoder: EncoderKind | null,
+	/**
+	 *  A still's frame: the start of the frame that contains the requested time, clamped to the
+	 *  timeline. `None` for video and audio, and for an empty timeline.
+	 */
+	stillTime: Time | null,
 	issues: ExportIssue[],
 	/**
 	 *  No blocking issue: `startExport` accepts these settings now (with `overwrite` if
@@ -1087,15 +1174,18 @@ export type ExportIssue =
 /**  Blocking: nothing on the timeline. */
 { kind: "emptyTimeline" } | 
 /**
- *  Blocking: not an absolute path, a reserved name or character, another extension than
- *  `.mp4`, or a folder.
+ *  Blocking: not an absolute path, a reserved name or character, another extension than the
+ *  target's (`.mp4`; `.wav` / `.mp3` / `.m4a` for the format; `.png` / `.jpg`), or a folder.
  */
 { kind: "invalidPath" } | 
 /**  Blocking: the folder does not exist. */
 { kind: "folderMissing" } | 
 /**  Blocking: the path is a media file of the project. */
 { kind: "outputIsSource"; media: MediaId } | 
-/**  Blocking, one per media: a file the timeline uses is missing (offer Relink). */
+/**
+ *  Blocking, one per media: a file the timeline uses is missing (offer Relink). For a still
+ *  only the media of the clips at its time.
+ */
 { kind: "mediaOffline"; media: MediaId } | 
 /**
  *  Blocking (only after the probe): no available encoder for the codec, or the chosen
@@ -1118,8 +1208,11 @@ export type ExportOutcome_Deserialize = { kind: "done";
 path: string; 
 /**  File size in bytes, decimal string. */
 bytes: string; 
-/**  The encoder that wrote the file (after any fallback). */
-encoder: EncoderKind; elapsedMs: number } | { kind: "failed"; error: ExportErrorKind; 
+/**
+ *  The video encoder that wrote the file (after any fallback); `None` for audio and
+ *  stills.
+ */
+encoder?: EncoderKind | null; elapsedMs: number } | { kind: "failed"; error: ExportErrorKind; 
 /**  The media of `mediaOffline` and `decodeFailed`. */
 media?: MediaId | null; 
 /**  A finished file kept under its partial name because the final rename failed. */
@@ -1133,8 +1226,11 @@ export type ExportOutcome_Serialize = { kind: "done";
 path: string; 
 /**  File size in bytes, decimal string. */
 bytes: string; 
-/**  The encoder that wrote the file (after any fallback). */
-encoder: EncoderKind; elapsedMs: number } | { kind: "failed"; error: ExportErrorKind; 
+/**
+ *  The video encoder that wrote the file (after any fallback); `None` for audio and
+ *  stills.
+ */
+encoder: EncoderKind | null; elapsedMs: number } | { kind: "failed"; error: ExportErrorKind; 
 /**  The media of `mediaOffline` and `decodeFailed`. */
 media: MediaId | null; 
 /**  A finished file kept under its partial name because the final rename failed. */
@@ -1181,8 +1277,9 @@ export type ExportSettings = ExportSettings_Serialize | ExportSettings_Deseriali
 /**  The settings of `checkExport` and `startExport`. */
 export type ExportSettings_Deserialize = {
 	/**
-	 *  Absolute path of the output file (folder + name); `.mp4` is appended when the name has no
-	 *  extension. User data, not user-facing text.
+	 *  Absolute path of the output file (folder + name). The target's extension is appended when
+	 *  the name has none (`.mp4`; `.wav`, `.mp3` or `.m4a`; `.png` or `.jpg`), any other is
+	 *  `invalidPath`. User data, not user-facing text.
 	 */
 	path: string,
 	target: ExportTarget_Deserialize,
@@ -1191,21 +1288,45 @@ export type ExportSettings_Deserialize = {
 /**  The settings of `checkExport` and `startExport`. */
 export type ExportSettings_Serialize = {
 	/**
-	 *  Absolute path of the output file (folder + name); `.mp4` is appended when the name has no
-	 *  extension. User data, not user-facing text.
+	 *  Absolute path of the output file (folder + name). The target's extension is appended when
+	 *  the name has none (`.mp4`; `.wav`, `.mp3` or `.m4a`; `.png` or `.jpg`), any other is
+	 *  `invalidPath`. User data, not user-facing text.
 	 */
 	path: string,
 	target: ExportTarget_Serialize,
 };
 
-/**  What an export produces. Task 0400 adds audio-only and still-frame targets. */
+/**
+ *  What an export produces: a video (`.mp4`), the audio only (`.wav`, `.mp3`, `.m4a`) or one
+ *  frame as an image (`.png`, `.jpg`).
+ */
 export type ExportTarget = ExportTarget_Serialize | ExportTarget_Deserialize;
 
-/**  What an export produces. Task 0400 adds audio-only and still-frame targets. */
-export type ExportTarget_Deserialize = { kind: "video"; settings: VideoExportSettings_Deserialize };
+/**
+ *  What an export produces: a video (`.mp4`), the audio only (`.wav`, `.mp3`, `.m4a`) or one
+ *  frame as an image (`.png`, `.jpg`).
+ */
+export type ExportTarget_Deserialize = { kind: "video"; settings: VideoExportSettings_Deserialize } | 
+/**  The timeline's mix, the whole timeline to the sample. */
+{ kind: "audio"; format: AudioExportFormat } | 
+/**
+ *  The frame that contains `time` (normally the playhead), clamped to the timeline like the
+ *  preview: the frame at `time` is exactly the frame the paused preview shows there.
+ */
+{ kind: "still"; format: StillFormat; time: Time };
 
-/**  What an export produces. Task 0400 adds audio-only and still-frame targets. */
-export type ExportTarget_Serialize = { kind: "video"; settings: VideoExportSettings_Serialize };
+/**
+ *  What an export produces: a video (`.mp4`), the audio only (`.wav`, `.mp3`, `.m4a`) or one
+ *  frame as an image (`.png`, `.jpg`).
+ */
+export type ExportTarget_Serialize = { kind: "video"; settings: VideoExportSettings_Serialize } | 
+/**  The timeline's mix, the whole timeline to the sample. */
+{ kind: "audio"; format: AudioExportFormat } | 
+/**
+ *  The frame that contains `time` (normally the playhead), clamped to the timeline like the
+ *  preview: the frame at `time` is exactly the frame the paused preview shows there.
+ */
+{ kind: "still"; format: StillFormat; time: Time };
 
 /**
  *  How a video's filmstrip is laid out: frame `i` shows media time `i * interval`, and tile `n`
@@ -2351,6 +2472,13 @@ export type Side =
  */
 export type Speed = number;
 
+/**  The format of a still-frame export, at the canvas size. */
+export type StillFormat = 
+/**  PNG (`.png`), lossless. */
+"png" | 
+/**  JPEG (`.jpg`), quality about 95, no chroma subsampling. */
+"jpeg";
+
 /**
  *  A point in time or a duration, in flicks.
  * 
@@ -2686,6 +2814,8 @@ export type MockCommandHandlers = {
     getExportCapabilities: () => ExportCapabilities | Promise<ExportCapabilities>,
     checkExport: (args: { settings: ExportSettings_Deserialize }) => ExportCheck_Serialize | Promise<ExportCheck_Serialize>,
     startExport: (args: { settings: ExportSettings_Deserialize; overwrite: boolean }) => JobId | Promise<JobId>,
+    revealExportedFile: (args: { path: string }) => null | Promise<null>,
+    openExportedFile: (args: { path: string }) => null | Promise<null>,
 };
 
 /**
@@ -2796,6 +2926,8 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "get_export_capabilities": return mockCommandHandler(mockHandlers.getExportCapabilities, "get_export_capabilities", args);
             case "check_export": return mockCommandHandler(mockHandlers.checkExport, "check_export", args);
             case "start_export": return mockCommandHandler(mockHandlers.startExport, "start_export", args);
+            case "reveal_exported_file": return mockCommandHandler(mockHandlers.revealExportedFile, "reveal_exported_file", args);
+            case "open_exported_file": return mockCommandHandler(mockHandlers.openExportedFile, "open_exported_file", args);
             default: throw new Error(`No mock handler registered for command '${cmd}'`);
         }
     }, { shouldMockEvents: true });

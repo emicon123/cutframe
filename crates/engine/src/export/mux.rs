@@ -4,6 +4,9 @@
 //! encoder time bases (video `1 / fps`, CFR, `pts = n`; audio `1 / sample_rate`) and written with
 //! `av_interleaved_write_frame`.
 //!
+//! Audio-only exports (task 0400) use the same muxer with one audio stream in a WAV, MP3 or
+//! iPod-style MP4 (`.m4a`, `+faststart`) container ([`AudioContainer`], [`Muxer::create_audio`]).
+//!
 //! [`StreamError`] is the error of the muxer and of the audio encoder ([`super::audio`]); the run
 //! loop maps it to its error kinds (`DiskFull`, `WriteFailed`, `EncoderFailed`, `Internal`).
 //!
@@ -102,6 +105,27 @@ impl Default for MuxOptions {
     }
 }
 
+/// The container of an audio-only export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioContainer {
+    /// `wav` (PCM).
+    Wav,
+    /// `mp3` (MP3, with the Xing/LAME header that carries the encoder delay).
+    Mp3,
+    /// `ipod`: MP4 for AAC audio (`.m4a`), with `+faststart`.
+    M4a,
+}
+
+impl AudioContainer {
+    fn format_name(self) -> &'static std::ffi::CStr {
+        match self {
+            Self::Wav => c"wav",
+            Self::Mp3 => c"mp3",
+            Self::M4a => c"ipod",
+        }
+    }
+}
+
 /// `MKTAG('h', 'v', 'c', '1')`.
 const HVC1: u32 = u32::from_le_bytes(*b"hvc1");
 
@@ -116,13 +140,15 @@ struct Track {
     packets: u64,
 }
 
-/// An MP4 file being written: one video and one audio stream. Created on the partial path by
-/// the run loop after both encoders are open; [`Self::finish`] writes the trailer and closes it.
-/// Dropping it without `finish` closes an unfinished file (the run loop deletes it).
+/// An output file being written: an MP4 with one video and one audio stream, or an audio-only
+/// file. Created on the partial path by the run loop after the encoders are open;
+/// [`Self::finish`] writes the trailer and closes it. Dropping it without `finish` closes an
+/// unfinished file (the run loop deletes it).
 pub struct Muxer {
     output: AVFormatContextOutput,
     path: PathBuf,
-    video: Track,
+    /// `None` in an audio-only file.
+    video: Option<Track>,
     audio: Track,
 }
 
@@ -156,6 +182,31 @@ impl Muxer {
         audio: &AVCodecContext,
         options: MuxOptions,
     ) -> Result<Self, StreamError> {
+        Self::open(path, c"mp4", Some(video), audio, options)
+    }
+
+    /// Creates `path` (an existing file is replaced) as an audio-only `container` with one
+    /// stream for the opened encoder `audio` and writes the header. AAC in [`AudioContainer::M4a`]
+    /// needs `AV_CODEC_FLAG_GLOBAL_HEADER` (set by `AudioCodec::Aac`) and gets `+faststart`.
+    pub fn create_audio(
+        path: &Path,
+        container: AudioContainer,
+        audio: &AVCodecContext,
+    ) -> Result<Self, StreamError> {
+        let options = MuxOptions {
+            faststart: container == AudioContainer::M4a,
+            write_limit: None,
+        };
+        Self::open(path, container.format_name(), None, audio, options)
+    }
+
+    fn open(
+        path: &Path,
+        format: &std::ffi::CStr,
+        video: Option<&AVCodecContext>,
+        audio: &AVCodecContext,
+        options: MuxOptions,
+    ) -> Result<Self, StreamError> {
         let name = path
             .to_str()
             .and_then(|p| CString::new(p).ok())
@@ -167,15 +218,17 @@ impl Muxer {
             None => None,
         };
         let mut output = AVFormatContextOutput::builder()
-            .format_name(c"mp4")
+            .format_name(format)
             .filename(&name)
             .maybe_io_context(io_context)
             .build()
             .map_err(|err| StreamError::write(&err, "create the output file"))?;
 
-        let video_track = add_stream(&mut output, video, true)?;
+        let video_track = video
+            .map(|video| add_stream(&mut output, video, true))
+            .transpose()?;
         let audio_track = add_stream(&mut output, audio, false)?;
-        {
+        if format == c"mp4" || format == c"ipod" {
             // SAFETY: `metadata` of a valid, exclusively borrowed output context; `av_dict_set`
             // allocates the dictionary when it is null and the context frees it.
             let raw = unsafe { output.deref_mut() };
@@ -198,12 +251,12 @@ impl Muxer {
             .then(|| AVDictionary::new(c"movflags", c"+faststart", 0));
         output
             .write_header(&mut header_options)
-            .map_err(|err| StreamError::write(&err, "write the MP4 header"))?;
+            .map_err(|err| StreamError::write(&err, "write the header"))?;
         let stream_tb = |track: &Track| output.streams()[track.index as usize].time_base;
-        let video = Track {
-            stream: stream_tb(&video_track),
-            ..video_track
-        };
+        let video = video_track.map(|track| Track {
+            stream: stream_tb(&track),
+            ..track
+        });
         let audio = Track {
             stream: stream_tb(&audio_track),
             ..audio_track
@@ -219,7 +272,7 @@ impl Muxer {
     /// Video packets written so far. Encoder fallback is allowed only while this is 0
     /// (export.md §4.4).
     pub fn video_packets(&self) -> u64 {
-        self.video.packets
+        self.video.map_or(0, |track| track.packets)
     }
 
     /// Audio packets written so far.
@@ -230,12 +283,18 @@ impl Muxer {
     /// Writes a packet from the video encoder (timestamps in its time base; CFR, so a packet
     /// without a duration lasts one frame).
     pub fn write_video(&mut self, mut packet: AVPacket) -> Result<(), StreamError> {
+        let Some(track) = self.video else {
+            return Err(StreamError::Internal(
+                "a video packet for an audio-only file".into(),
+            ));
+        };
         if packet.duration <= 0 {
             packet.set_duration(1);
         }
-        let track = self.video;
         self.write(&mut packet, track)?;
-        self.video.packets += 1;
+        if let Some(video) = &mut self.video {
+            video.packets += 1;
+        }
         Ok(())
     }
 
@@ -262,7 +321,7 @@ impl Muxer {
     pub fn finish(mut self) -> Result<PathBuf, StreamError> {
         self.output
             .write_trailer()
-            .map_err(|err| StreamError::write(&err, "write the MP4 trailer"))?;
+            .map_err(|err| StreamError::write(&err, "write the trailer"))?;
         let pb = self.output.pb;
         if !pb.is_null() {
             // SAFETY: `pb` is the output's open I/O context (set by the builder, freed only when

@@ -1,12 +1,16 @@
 //! Export audio (export.md §4.5): the timeline mixed by the shared [`mix_block`] at the project
-//! sample rate, in blocks of [`MIX_CHUNK_FRAMES`] (the AAC frame), encoded as AAC-LC stereo at
-//! [`AUDIO_BITRATE`] with FFmpeg's native `aac` encoder (LGPL).
+//! sample rate, in blocks of the encoder's frame size, encoded as stereo [`AudioCodec`]: AAC-LC
+//! at [`AUDIO_BITRATE`] with FFmpeg's native `aac` encoder (LGPL) in video exports, and for
+//! audio-only exports (task 0400) AAC-LC at 256 kbps, MP3 (`libmp3lame`, 320 kbps CBR) or
+//! 16-bit PCM.
 //!
-//! - **Timing.** Block `i` starts at sample `i x 1024`, converted to flicks exactly by
+//! - **Timing.** Block `i` starts at sample `i x block` (1024 for AAC and PCM, 1152 for MP3),
+//!   converted to flicks exactly by
 //!   [`sample_offset`], never accumulated; `pts` is the sample index (`1 / sample_rate`).
 //! - **Length.** Exactly `samples` samples (the plan's count, export.md §4.1, which ends with the
-//!   last video frame); the last block is short. The encoder's priming delay (1024 samples)
-//!   becomes the MP4 edit list (FFmpeg's default), so audio and video start together.
+//!   last video frame, or the timeline for audio-only exports); the last block is short. The
+//!   encoder's priming delay becomes the MP4 edit list (AAC) or the LAME header (MP3), FFmpeg's
+//!   defaults, so decoders trim it and audio starts with the timeline.
 //! - **Silent timelines** still produce an AAC track (of silence).
 //! - **Interleaving.** After video frame `k` the run loop calls
 //!   [`AudioEncoder::encode_until`] with `(k + 1) x F`; only whole blocks are encoded before
@@ -30,8 +34,42 @@ use super::mux::StreamError;
 use crate::audio::mix::MIX_CHUNK_FRAMES;
 use crate::audio::{AudioSources, mix_block, sample_offset, samples_before};
 
-/// AAC bit rate in bits per second (YouTube's recommendation for stereo).
+/// AAC bit rate of video exports in bits per second (YouTube's recommendation for stereo).
 pub const AUDIO_BITRATE: i64 = 384_000;
+
+/// The audio encoder of an export, always stereo at the project rate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioCodec {
+    /// FFmpeg's native `aac`, AAC-LC, `fltp`, at `bit_rate` bits per second. Opened with
+    /// `AV_CODEC_FLAG_GLOBAL_HEADER` (MP4 and M4A).
+    Aac { bit_rate: i64 },
+    /// `libmp3lame`, `fltp`, CBR at `bit_rate` bits per second.
+    Mp3 { bit_rate: i64 },
+    /// `pcm_s16le`, interleaved `s16` (WAV).
+    PcmS16,
+}
+
+impl AudioCodec {
+    /// The video exports' AAC track.
+    pub const VIDEO_AAC: Self = Self::Aac {
+        bit_rate: AUDIO_BITRATE,
+    };
+
+    fn encoder_name(self) -> &'static std::ffi::CStr {
+        match self {
+            Self::Aac { .. } => c"aac",
+            Self::Mp3 { .. } => c"libmp3lame",
+            Self::PcmS16 => c"pcm_s16le",
+        }
+    }
+
+    fn sample_format(self) -> ffi::AVSampleFormat {
+        match self {
+            Self::Aac { .. } | Self::Mp3 { .. } => ffi::AV_SAMPLE_FMT_FLTP,
+            Self::PcmS16 => ffi::AV_SAMPLE_FMT_S16,
+        }
+    }
+}
 
 /// The AAC encoder of one export with its own audio readers.
 pub struct AudioEncoder {
@@ -42,6 +80,9 @@ pub struct AudioEncoder {
     total: u64,
     /// The next sample to encode.
     next: u64,
+    /// Samples per channel of one encoder frame (the last one may be shorter).
+    block: usize,
+    sample_format: ffi::AVSampleFormat,
     context: AVCodecContext,
     frame: AVFrame,
     /// One block, stereo interleaved.
@@ -61,36 +102,60 @@ impl std::fmt::Debug for AudioEncoder {
 }
 
 impl AudioEncoder {
-    /// Opens the AAC encoder for `samples` samples of `project`'s timeline at `sample_rate`
-    /// (the project rate). The encoder has `AV_CODEC_FLAG_GLOBAL_HEADER` set (MP4).
+    /// Opens the AAC encoder of a video export for `samples` samples of `project`'s timeline
+    /// at `sample_rate` (the project rate). The encoder has `AV_CODEC_FLAG_GLOBAL_HEADER` set
+    /// (MP4).
     pub fn new(project: Arc<Project>, sample_rate: u32, samples: u64) -> Result<Self, StreamError> {
-        let codec = AVCodec::find_encoder_by_name(c"aac")
-            .ok_or_else(|| StreamError::Encoder("FFmpeg has no native aac encoder".into()))?;
+        Self::with_codec(project, sample_rate, samples, AudioCodec::VIDEO_AAC)
+    }
+
+    /// Opens `codec` for `samples` samples of `project`'s timeline at `sample_rate`.
+    pub fn with_codec(
+        project: Arc<Project>,
+        sample_rate: u32,
+        samples: u64,
+        codec: AudioCodec,
+    ) -> Result<Self, StreamError> {
+        let name = codec.encoder_name().to_string_lossy();
+        let encoder = AVCodec::find_encoder_by_name(codec.encoder_name())
+            .ok_or_else(|| StreamError::Encoder(format!("FFmpeg has no {name} encoder")))?;
         let rate = i32::try_from(sample_rate)
             .ok()
             .filter(|&r| r > 0)
             .ok_or_else(|| StreamError::Internal(format!("sample rate {sample_rate}")))?;
-        let mut context = AVCodecContext::new(&codec);
-        context.set_sample_fmt(ffi::AV_SAMPLE_FMT_FLTP);
+        let sample_format = codec.sample_format();
+        let mut context = AVCodecContext::new(&encoder);
+        context.set_sample_fmt(sample_format);
         context.set_sample_rate(rate);
         context.set_ch_layout(AVChannelLayout::from_nb_channels(2).into_inner());
-        context.set_bit_rate(AUDIO_BITRATE);
         context.set_time_base(ffi::AVRational { num: 1, den: rate });
-        context.set_flags(context.flags | ffi::AV_CODEC_FLAG_GLOBAL_HEADER as i32);
-        // SAFETY: plain field write on a valid, unopened codec context.
-        unsafe { context.deref_mut().profile = ffi::AV_PROFILE_AAC_LOW as i32 };
+        match codec {
+            AudioCodec::Aac { bit_rate } => {
+                context.set_bit_rate(bit_rate);
+                context.set_flags(context.flags | ffi::AV_CODEC_FLAG_GLOBAL_HEADER as i32);
+                // SAFETY: plain field write on a valid, unopened codec context.
+                unsafe { context.deref_mut().profile = ffi::AV_PROFILE_AAC_LOW as i32 };
+            }
+            // No `abr` and no `global_quality`: libmp3lame encodes CBR at `bit_rate`.
+            AudioCodec::Mp3 { bit_rate } => context.set_bit_rate(bit_rate),
+            AudioCodec::PcmS16 => {}
+        }
         context
             .open(None)
-            .map_err(|err| StreamError::Encoder(format!("open aac: {err}")))?;
-        if usize::try_from(context.frame_size).ok() != Some(MIX_CHUNK_FRAMES) {
+            .map_err(|err| StreamError::Encoder(format!("open {name}: {err}")))?;
+        // PCM takes any frame size (0); AAC wants 1024, MP3 1152.
+        let block = usize::try_from(context.frame_size)
+            .ok()
+            .filter(|&n| n > 0)
+            .unwrap_or(MIX_CHUNK_FRAMES);
+        if matches!(codec, AudioCodec::Aac { .. }) && block != MIX_CHUNK_FRAMES {
             return Err(StreamError::Encoder(format!(
-                "aac frame size is {}, not {MIX_CHUNK_FRAMES}",
-                context.frame_size
+                "aac frame size is {block}, not {MIX_CHUNK_FRAMES}"
             )));
         }
         let mut frame = AVFrame::new();
-        frame.set_format(ffi::AV_SAMPLE_FMT_FLTP);
-        frame.set_nb_samples(MIX_CHUNK_FRAMES as i32);
+        frame.set_format(sample_format);
+        frame.set_nb_samples(i32::try_from(block).unwrap_or(i32::MAX));
         frame.set_ch_layout(AVChannelLayout::from_nb_channels(2).into_inner());
         frame.set_sample_rate(rate);
         frame
@@ -102,9 +167,11 @@ impl AudioEncoder {
             sample_rate,
             total: samples,
             next: 0,
+            block,
+            sample_format,
             context,
             frame,
-            mix: vec![0.0; 2 * MIX_CHUNK_FRAMES],
+            mix: vec![0.0; 2 * block],
             flushed: false,
         })
     }
@@ -124,6 +191,27 @@ impl AudioEncoder {
         self.total
     }
 
+    /// Samples per channel of one encoder frame (the last one may be shorter).
+    pub fn block_samples(&self) -> usize {
+        self.block
+    }
+
+    /// Encodes the next block (shorter at the end) and hands its packets to `sink`; after the
+    /// last block it flushes the encoder. `false` once everything was encoded and flushed.
+    /// Audio-only exports call it in a loop and report progress per block.
+    pub fn encode_next(
+        &mut self,
+        sink: &mut dyn FnMut(AVPacket) -> Result<(), StreamError>,
+    ) -> Result<bool, StreamError> {
+        if self.next < self.total {
+            let n = (self.total - self.next).min(self.block as u64) as usize;
+            self.encode_block(n, sink)?;
+            return Ok(true);
+        }
+        self.finish(sink)?;
+        Ok(false)
+    }
+
     /// Encodes the whole blocks that end at or before timeline time `until` (and before the
     /// end of the export) and hands every packet the encoder returns to `sink` (normally
     /// [`super::mux::Muxer::write_audio`]).
@@ -135,8 +223,8 @@ impl AudioEncoder {
         let target = u64::try_from(samples_before(until, self.sample_rate))
             .unwrap_or(0)
             .min(self.total);
-        while self.next + MIX_CHUNK_FRAMES as u64 <= target {
-            self.encode_block(MIX_CHUNK_FRAMES, sink)?;
+        while self.next + self.block as u64 <= target {
+            self.encode_block(self.block, sink)?;
         }
         Ok(())
     }
@@ -151,7 +239,7 @@ impl AudioEncoder {
             return Ok(());
         }
         while self.next < self.total {
-            let n = (self.total - self.next).min(MIX_CHUNK_FRAMES as u64) as usize;
+            let n = (self.total - self.next).min(self.block as u64) as usize;
             self.encode_block(n, sink)?;
         }
         self.flushed = true;
@@ -179,18 +267,33 @@ impl AudioEncoder {
         self.frame.set_nb_samples(frames as i32);
         self.frame.set_pts(self.next as i64);
         let data = self.frame.data;
-        for (channel, plane) in data.iter().take(2).enumerate() {
-            // SAFETY: the frame is writable, `fltp` stereo, allocated for `MIX_CHUNK_FRAMES >=
-            // frames` samples per plane, so `data[0]` and `data[1]` hold `frames` aligned `f32`s
-            // each; the two planes do not overlap.
-            let out = unsafe { std::slice::from_raw_parts_mut(plane.cast::<f32>(), frames) };
-            for (sample, frame) in out.iter_mut().zip(self.mix.as_chunks::<2>().0) {
-                *sample = frame[channel];
+        let stereo = &self.mix.as_chunks::<2>().0[..frames];
+        if self.sample_format == ffi::AV_SAMPLE_FMT_S16 {
+            // SAFETY: the frame is writable, interleaved `s16` stereo, allocated for `block >=
+            // frames` samples, so `data[0]` holds `2 x frames` aligned `i16`s.
+            let out = unsafe { std::slice::from_raw_parts_mut(data[0].cast::<i16>(), 2 * frames) };
+            for (pair, frame) in out.as_chunks_mut::<2>().0.iter_mut().zip(stereo) {
+                *pair = [to_s16(frame[0]), to_s16(frame[1])];
+            }
+        } else {
+            for (channel, plane) in data.iter().take(2).enumerate() {
+                // SAFETY: the frame is writable, `fltp` stereo, allocated for `block >= frames`
+                // samples per plane, so `data[0]` and `data[1]` hold `frames` aligned `f32`s
+                // each; the two planes do not overlap.
+                let out = unsafe { std::slice::from_raw_parts_mut(plane.cast::<f32>(), frames) };
+                for (sample, frame) in out.iter_mut().zip(stereo) {
+                    *sample = frame[channel];
+                }
             }
         }
         self.next += frames as u64;
         send(&mut self.context, Some(&self.frame), sink)
     }
+}
+
+/// A mixed sample (`-1..=1`) as 16-bit PCM, rounded to nearest: 1.0 is 32767, -1.0 is -32767.
+fn to_s16(sample: f32) -> i16 {
+    (sample.clamp(-1.0, 1.0) * 32767.0).round() as i16
 }
 
 /// Sends `frame` (or the flush) to `context` and drains every packet into `sink`.
@@ -201,14 +304,14 @@ fn send(
 ) -> Result<(), StreamError> {
     context
         .send_frame(frame)
-        .map_err(|err| StreamError::Encoder(format!("aac send_frame: {err}")))?;
+        .map_err(|err| StreamError::Encoder(format!("audio send_frame: {err}")))?;
     loop {
         match context.receive_packet() {
             Ok(packet) => sink(packet)?,
             Err(RsmpegError::EncoderDrainError | RsmpegError::EncoderFlushedError) => {
                 return Ok(());
             }
-            Err(err) => return Err(StreamError::Encoder(format!("aac receive_packet: {err}"))),
+            Err(err) => return Err(StreamError::Encoder(format!("audio receive_packet: {err}"))),
         }
     }
 }

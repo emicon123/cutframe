@@ -17,6 +17,9 @@
 //! properties that do not depend on the references (exact colours, frame identities, the tone
 //! map's look).
 //!
+//! The PNG still export (task 0400) of a golden scene is checked against that scene's reference
+//! with the same tolerance (`a_png_still_export_matches_the_golden_frame`).
+//!
 //! The ignored test at the end runs on the hardware GPU (`--ignored`, local only).
 
 use std::fs::File;
@@ -1103,6 +1106,79 @@ fn one_renderer_renders_a_sequence() {
         let reused = render_with(&mut sequence, &project, n, WIDE);
         assert_eq!(reused, render(&project, n), "frame {n}");
     }
+}
+
+/// An observer of a still export that never cancels.
+struct StillObserver;
+
+impl engine::export::run::ExportObserver for StillObserver {
+    fn cancelled(&self) -> bool {
+        false
+    }
+    fn stage(&self, _: engine::export::run::ExportStage) {}
+    fn set_total(&self, _: u32) {}
+    fn frame_done(&self) {}
+    fn playback_active(&self) -> bool {
+        false
+    }
+}
+
+/// The PNG still export (task 0400) of a golden scene matches the scene's reference within the
+/// golden tolerance: same renderer path, RGB24 PNG, the frame that contains the requested time.
+#[test]
+fn a_png_still_export_matches_the_golden_frame() {
+    use engine::export::plan::{StillFormat, plan_still_export};
+    use engine::export::still::{StillExportRequest, run_still_export};
+
+    let _serial = serial();
+    let project = sdr_project();
+    // 345 ms is inside frame 10 (333.3 ... 366.7 ms at 30 fps).
+    let plan = plan_still_export(&project, StillFormat::Png, ms(345)).expect("a plan");
+    assert_eq!(plan.frame, 10);
+    let dir = std::env::temp_dir().join(format!("cutframe-golden-still-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let target = dir.join("frame.png");
+    let _ = std::fs::remove_file(&target);
+    let summary = run_still_export(
+        scene_gpu(),
+        StillExportRequest {
+            project: Arc::new(project),
+            plan,
+            output: target.clone(),
+            overwrite: false,
+        },
+        &StillObserver,
+    )
+    .expect("the still");
+    assert_eq!(summary.path, target);
+
+    let mut reader = png::Decoder::new(BufReader::new(File::open(&target).unwrap()))
+        .read_info()
+        .expect("PNG header");
+    let mut rgb = vec![0; reader.output_buffer_size().expect("PNG size")];
+    let info = reader.next_frame(&mut rgb).expect("PNG data");
+    assert_eq!(
+        (info.color_type, info.bit_depth),
+        (png::ColorType::Rgb, png::BitDepth::Eight),
+        "RGB24"
+    );
+    rgb.truncate(info.buffer_size());
+    drop(reader);
+    std::fs::remove_dir_all(&dir).ok();
+    let rgba = rgb
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .flat_map(|&[r, g, b]| [r, g, b, 255])
+        .collect();
+    let actual = Picture::new((info.width, info.height), rgba);
+    let reference = read_png(&manifest().join("tests/golden/sdr_h264_f10.png"));
+    assert_eq!(actual.size, reference.size);
+    let diff = Diff::of(&reference, &actual);
+    assert!(
+        diff.passes(),
+        "the still differs from sdr_h264_f10: {diff:?}"
+    );
 }
 
 /// Hardware decode (render-graph.md §12 "Hardware tests"), local only, on the hardware GPU

@@ -429,7 +429,7 @@ fn the_export_matches_the_offline_render_and_is_a_youtube_ready_mp4() {
     assert_eq!(obs.done.load(Ordering::SeqCst), 60);
     assert_eq!(dir.listing(), ["Golden export.mp4"]);
     assert_eq!(summary.path, target);
-    assert_eq!(summary.encoder, EncoderKind::OpenH264);
+    assert_eq!(summary.encoder, Some(EncoderKind::OpenH264));
     assert_eq!(summary.bytes, std::fs::metadata(&target).unwrap().len());
 
     // Container: faststart, H.264 High + AAC-LC stereo 48 kHz, CFR, 60 frames.
@@ -778,7 +778,7 @@ fn encoders_that_fail_before_the_first_packet_fall_back_to_the_next_one() {
         },
     )
     .expect("the export falls back to OpenH264");
-    assert_eq!(summary.encoder, EncoderKind::OpenH264);
+    assert_eq!(summary.encoder, Some(EncoderKind::OpenH264));
     // No partial file was left over when each candidate was opened.
     assert_eq!(*seen.lock().unwrap(), [false, false, false]);
     assert_eq!(obs.done.load(Ordering::SeqCst), 60, "frames counted once");

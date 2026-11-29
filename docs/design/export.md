@@ -5,7 +5,9 @@
   spec. **0390 implemented 2026-11-27** (backend steps 1-7 and the export dialog, progress card,
   error toasts and quit flow); measured budgets and deviations in §10.1. UI simplifications: only
   the last folder is remembered (not the last preset or custom fields); the custom bitrate range
-  is checked by `checkExport` with `invalidEdit` rather than an issue.
+  is checked by `checkExport` with `invalidEdit` rather than an issue. **0400 backend implemented
+  2026-11-29** (audio-only and still targets, `revealExportedFile` / `openExportedFile`); its
+  decisions and deviations are in §10.2. The 0400 UI follows.
 - **Date:** 2026-11-22
 - **Features:** prepares F1.86–F1.99, and F2.102 (estimated file size, shown in the dialog's
   summary line by 0390). Leaves F2.100 (range), F2.101 (saved presets), F2.104 beyond the Shorts
@@ -821,6 +823,38 @@ edits during an export, a 4K portrait export on the automatic list.
 - Tests not built: the VFR portrait source → CFR export, the snapshot-isolation test (the job
   only ever holds the `Arc<Project>` taken by `start_export`), the direct RGB comparison against
   the `Rgba8` golden PNG, and the per-encoder hardware PSNR test.
+
+### 10.2 Task 0400 as built (backend, 2026-11-29)
+
+- **`ExportTarget`** gains `Audio { format: "wav" | "mp3" | "aac" }` and `Still { format: "png" |
+  "jpeg", time }`; extensions `.wav`, `.mp3`, `.m4a`, `.png`, `.jpg` (appended when missing, any
+  other is `invalidPath`).
+- **Audio** runs on the dedicated `export` thread and takes the export slot (`busy` both ways
+  with a video export), but needs no GPU and no encoder probe. Its length is the timeline to the
+  sample (`samples_before(duration)`), not the video's whole frames. Progress is encoder blocks.
+- **Stills do not take the slot** (decision): a still is a sub-second job on the pool, so it may
+  run while a video or audio export runs (one more frame on the shared device), `startExport`
+  never returns `busy` for one, and the quit guard's `exporting` does not wait for it. The design's
+  "one export at a time" (§5.1) holds for video and audio. The UI routes events by `jobId`.
+- **JPEG quality:** `mjpeg` with a fixed quantiser scale of 1 (`qmin = qmax = 1`); FFmpeg's MJPEG
+  tables are the MPEG-1 intra matrix x qscale / 8, which at 1 matches libjpeg quality 95 within
+  one step (qscale 2 would be about 90). Full-range BT.601 `yuvj444p` (JFIF), no chroma
+  subsampling. PNG uses Paeth prediction.
+- **`ExportCheck`** keeps its flat shape: audio has `width = height = frames = videoKbps = 0`
+  and `audioKbps` 1536 / 320 / 256; a still has the canvas size, `frames = 1`, `duration = 0`, an
+  upper-bound `estimatedBytes` (raw RGB, for the disk check only) and the new `stillTime` (start
+  of the frame shown). `encoder` is `null` for both, and `ExportOutcome::Done.encoder` became
+  optional (`null` for audio and stills).
+- **Offline media for a still** are only those of the clips at its time; audio, like video, lists
+  every offline media file of the timeline.
+- **Reveal and open** accept only paths a finished export of this session registered (in memory,
+  case-insensitive after `std::path::absolute`, or after `canonicalize`); any other path is
+  `invalidEdit` (as `revealProjectFile` for a path that is not a recent project; there is no
+  `invalidPath` error kind), a registered file that is gone is `fileNotFound`, a shell failure
+  `unavailable`. Reveal uses `tauri_plugin_opener::reveal_item_in_dir` (as `revealMedia`), open
+  `tauri_plugin_opener::open_path`; tests inject the opener.
+- **M4A length:** decodes within one AAC frame of the plan (FFmpeg trims the priming via the edit
+  list but not the end padding); WAV and MP3 decode exactly.
 
 ## 11. Test plan
 
