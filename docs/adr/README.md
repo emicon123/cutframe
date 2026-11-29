@@ -17,3 +17,4 @@ Sections: Status, Date, Context, Decision, Rationale (incl. rejected options), C
 | [0006](0006-edit-transactions.md) | Edit transactions for gestures and compound edits | Accepted |
 | [0007](0007-project-licence.md) | Project licence: GPL-3.0-or-later | Accepted |
 | [0008](0008-effects-as-data.md) | Effects as data: packages, references and migrations | Accepted |
+| [0009](0009-text-rendering.md) | Text rendering: shaping, rasterisation and fonts | Accepted |

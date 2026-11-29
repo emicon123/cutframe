@@ -229,7 +229,9 @@ layer's rectangle (no text: Rust sends no user-facing text, and text rendering i
 - **Transitions** (0550): a pass that combines two layers' outputs; `build_plan` emits a
   transition layer while both clips are active.
 - **Blend modes** (0560): a per-layer blend enum; the layer pass picks a pipeline.
-- **Text** (0510): a layer content kind drawn by `glyphon` into its own texture.
+- **Text** (0510): a layer content kind drawn by `glyphon` into its own texture. *(Superseded
+  2026-11-29 by ADR-0009: CPU raster with cosmic-text + swash + tiny-skia, uploaded as a texture;
+  see `docs/design/text.md`.)*
 
 None of these change the contract of §4.1. *(Amended 2026-11-29 by task 0500: the detailed design
 is `docs/design/effects.md` §5. `build_plan` gains the effect catalog as an argument,

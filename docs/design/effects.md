@@ -454,6 +454,11 @@ same slots.
 
 ### 4.7 Text clips (0510) and caption tracks (0710)
 
+*(Note 2026-11-29, task 0510: the concrete `TextStyle`, commands, IPC and raster design are in
+`docs/design/text.md` and ADR-0009. Differences from the sketch below: sub-styles carry `enabled`
+instead of being `Option`, `box_width` became `wrap` + `wrap_width`, decoration lengths are in em,
+and adding text reuses `add_clips` with `NewClipSource::Text` and `Placement::Overlay`.)*
+
 Text is a clip kind, not a pipeline: a text clip has `visual` (transform, opacity, crop ignored,
 `fit` ignored) and may have effects, animations and keyframes like a video clip. 0510 fixes the
 `TextStyle` fields with its own short ADR (shaping and rasterisation stack, system fonts); the
@@ -639,6 +644,9 @@ left clip's reader keeps running into its handle). During a transition two reade
 are active, which counts against the reader limit like an overlay clip.
 
 ### 5.5 Text rendering
+
+*(Decided 2026-11-29 by ADR-0009 and `docs/design/text.md` §5: cosmic-text layout, CPU raster with
+swash + tiny-skia, no glyphon; `build_plan` gains a `&mut dyn TextMeasure` argument.)*
 
 0510's ADR chooses the shaping and rasterisation crates (render-graph §4.4 named `glyphon`; the
 ADR confirms or replaces it, permissive licences only, `deny.toml` applies). The rasteriser runs
