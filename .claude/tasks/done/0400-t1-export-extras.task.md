@@ -10,9 +10,9 @@ Small export variants users expect from day one.
 
 ## Features
 
-- [ ] `F1.96` Export audio only (WAV, MP3, AAC) — *missing*
-- [ ] `F1.97` Export the current frame as an image (PNG/JPG) — *missing*
-- [ ] `F1.98` Open the folder / play the file when the export finishes — *missing*
+- [ ] `F1.96` Export audio only (WAV, MP3, AAC) — *partial* (built and tested; not manually tested in `pnpm dev`)
+- [ ] `F1.97` Export the current frame as an image (PNG/JPG) — *partial* (built and tested; not manually tested in `pnpm dev`)
+- [ ] `F1.98` Open the folder / play the file when the export finishes — *partial* (built and tested; not manually tested in `pnpm dev`)
 
 ## Scope
 
@@ -44,3 +44,20 @@ rules of `docs/design/export.md` §5.2; no second job path.
 - each row above is updated in `docs/feature-catalog.md` (status + short evidence note); partial rows say what is missing
 - `pnpm check` passes; after any IPC change `pnpm bindings` is re-run and `ui/src/bindings.ts` committed
 - architecture rules in `CLAUDE.md` hold (model changes are undoable commands, no frames over JSON IPC, integer flicks, LGPL-only FFmpeg, no reference-product names or assets)
+
+## Status (2026-11-29, branch `claude/project-thread-z58xeb`)
+
+- [x] **All three work from the export dialog and are covered by tests:** WAV, MP3 and AAC decode
+  back with the right length (WAV/MP3 exact, M4A within one AAC frame) and the 1 kHz tone at 0.5;
+  the PNG still of a golden scene matches its golden reference; JPEG 47.7 dB against the render;
+  reveal/open reject a path no export produced (`crates/engine/tests/export_extras.rs`,
+  `golden.rs`, `src-tauri/src/export/files.rs`, Vitest for the dialog, routing and buttons).
+- [ ] **Every feature end-to-end in `pnpm dev`:** not manually tested (export each target, Show in
+  folder, Play/Open).
+- [x] **Catalog rows updated:** F1.96–F1.98 (partial: not manually tested).
+- [x] **`pnpm check` passes; `pnpm bindings` committed.**
+- [x] **Architecture rules:** same mixer and render graph as preview and video export; LGPL FFmpeg
+  encoders only (pcm_s16le, libmp3lame, aac, png, mjpeg); no frames over IPC.
+- Decisions: a still is a short pool job that may run beside a video/audio export (not in the
+  export slot); JPEG at mjpeg qscale 1 (about libjpeg quality 95); `.jpeg` typed names get `.jpg`
+  appended (Rust accepts `.jpg` only).
