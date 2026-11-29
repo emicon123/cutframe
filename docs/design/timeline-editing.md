@@ -511,6 +511,17 @@ track (`F`). Followers move in the same command, so in the same history entry an
 | 4.17 | `SetMagnetic` (`setMagnetic`) | | `on: bool` | `on` repacks the main track, `off` only clears the flag. It fails with `TrackLocked` if the repack would move a locked clip. | F |
 | 4.18 | `RemoveTrack` (existing) | | | Now fails with `MainTrack` for the main track. |  |
 
+*(Added 2026-11-29 by task 0350, which had no command for the canvas background:)*
+`SetCanvasBackground` (`setCanvasBackground`, G), parameter `background: CanvasBackground`.
+Replaces `Project.background`; a gesture for the blur slider and colour picker. Checks invariant
+7 (§3.4): `InvalidValue` for a blur amount outside `0..=1` or an `Image` whose media is not an
+image, `MediaNotFound` for unknown media. IPC `set_canvas_background(background, phase)`.
+`ResetClipProperties` (4.11) as built: `None` resets every visual and audio key including
+`preservePitch`; a reset property loses its keyframes; `NothingToEdit` for no clips or an empty
+key list; `PropertyNotApplicable` when no listed clip has any listed key; locks are checked only
+for clips that have a key. Also from 0350: `|scale| >= 0.01` per axis (`MIN_SCALE`), so the
+range is `0.01..=100` instead of "non-zero".
+
 ```rust
 pub enum TrackTarget { Existing(TrackId), New { index: u32 } }  // New: created at `index`, in a
                                                                 // section that fits the clip kind

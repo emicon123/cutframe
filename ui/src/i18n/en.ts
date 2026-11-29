@@ -508,6 +508,8 @@ export const en = {
       setClipSpeed: "Change Speed",
       setClipReverse: "Toggle Reverse",
       insertFreezeFrame: "Freeze Frame",
+      resetClipProperties: "Reset Properties",
+      setCanvasBackground: "Canvas Background",
     } satisfies Record<HistoryLabel, string>,
     /** Shown for a key this UI build does not know. */
     unknown: "Last Action",

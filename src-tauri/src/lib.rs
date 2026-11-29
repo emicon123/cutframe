@@ -49,6 +49,12 @@ pub const BINDINGS_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../ui/src/
 /// Label of the editor window in `tauri.conf.json`.
 const MAIN_WINDOW: &str = "main";
 
+/// `value` as the `f64` with the same shortest decimal form (0.01, not 0.009999999776...), for
+/// constants the UI compares typed values with. It narrows back to `value` exactly.
+fn decimal(value: f32) -> f64 {
+    value.to_string().parse().unwrap_or(f64::from(value))
+}
+
 /// The full IPC surface. Adding a command or event here is all it takes to expose it to the UI.
 pub fn ipc_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
@@ -72,6 +78,8 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::detach_audio,
             commands::replace_clip_media,
             commands::set_clip_property,
+            commands::reset_clip_properties,
+            commands::set_canvas_background,
             commands::set_clip_speed,
             commands::set_clip_reverse,
             commands::insert_freeze_frame,
@@ -165,6 +173,10 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
         // The range of `PreviewZoom::percent` (render-graph.md §8).
         .constant("PREVIEW_ZOOM_MIN_PERCENT", engine::render::MIN_ZOOM_PERCENT)
         .constant("PREVIEW_ZOOM_MAX_PERCENT", engine::render::MAX_ZOOM_PERCENT)
+        // The range of the absolute value of each `VisualProps::scale` axis (timeline-editing.md
+        // §3.6); the UI clamps scale drags and typed values to it.
+        .constant("CLIP_SCALE_MIN", decimal(app_core::props::MIN_SCALE))
+        .constant("CLIP_SCALE_MAX", decimal(app_core::props::MAX_SCALE))
         // The phase argument of gesture-capable commands (ADR-0006 §4). Exported on its own so the
         // UI's gesture helper can use it before the first such command lands.
         .typ::<app_core::EditPhase>()
@@ -391,6 +403,14 @@ mod tests {
     #[test]
     fn export_typescript_bindings() {
         super::export_bindings().expect("bindings export");
+    }
+
+    #[test]
+    fn float_constants_are_exported_in_their_shortest_decimal_form() {
+        let min = app_core::props::MIN_SCALE;
+        assert_eq!(super::decimal(min), 0.01);
+        assert_eq!(super::decimal(min) as f32, min);
+        assert_eq!(super::decimal(app_core::props::MAX_SCALE), 100.0);
     }
 
     /// The installer's file association must use the extension the app saves with

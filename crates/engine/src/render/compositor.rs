@@ -15,9 +15,15 @@
 //!    sampled through their plane views and released in the same encoder
 //!    (`GpuFrame::record_release`); their [`FrameRef`]s are held until that submission has
 //!    completed ([`Compositor::submitted`]).
-//! 4. **Layers** (§4.2 steps 1 and 3): one render pass that clears to the background and draws
-//!    each layer bottom to top as a quad (texture, solid colour or placeholder stripes), opacity
-//!    applied to the premultiplied colour, blended premultiplied-over.
+//! 4. **Background** (§4.2 step 1, task 0350). `Color` is the clear colour of the layer pass.
+//!    `Blur` draws the main-track layer's picture with fill into a quarter-size texture (over
+//!    black), blurs it with a separable Gaussian (two passes, `blur.wgsl`) and draws the result
+//!    over the whole canvas first; without a main-track layer the background is black. `Image`
+//!    draws the image with fill over black as the first quad of the layer pass.
+//! 5. **Layers** (§4.2 step 3): one render pass that clears and draws each layer bottom to top as
+//!    a quad (texture, solid colour or placeholder stripes) through its affine transform (so
+//!    rotated, mirrored and non-uniformly scaled quads are plain draws), showing the crop's UV
+//!    sub-rectangle, opacity applied to the premultiplied colour, blended premultiplied-over.
 //!
 //! **Caller contract.** Submit the encoder passed to `render` before the next `render` (the
 //! layer uniforms and the reused upload textures are written with `Queue::write_*`), then call
@@ -31,15 +37,23 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use app_core::MediaId;
+use app_core::props::CropInsets;
 use bytemuck::{Pod, Zeroable};
 
 use super::GpuContext;
 use super::convert::{CONVERT_FORMAT, ConvertParams, ConvertPass, SourceTextures, convert_size};
 use super::frames::{FetchPolicy, FrameId, FrameLookup, FrameProvider, FrameRef, PlaceholderKind};
-use super::plan::{Affine2, BackgroundPlan, LayerContent, LayerPlan, RenderPlan};
+use super::plan::{Affine2, BackgroundPlan, LayerContent, RenderPlan};
 use crate::media::FrameData;
 
 const SHADER: &str = include_str!("shaders/layer.wgsl");
+const BLUR_SHADER: &str = include_str!("shaders/blur.wgsl");
+
+/// Gaussian sigma of a blurred background at `amount` 1, as a fraction of the short side of the
+/// blur texture (a quarter of the render size): about 65 canvas pixels on a 1080p canvas.
+const BLUR_SIGMA_PER_SHORT_SIDE: f32 = 0.06;
+/// Most taps on each side of a blur kernel (the kernel is cut at 3 sigma, or here).
+const MAX_BLUR_RADIUS: f32 = 128.0;
 
 /// Format of the canvas and of every working texture (render-graph.md §5.1): premultiplied
 /// R'G'B'A, Rec.709 primaries, BT.1886 encoding.
@@ -529,6 +543,223 @@ impl LayerPass {
     }
 }
 
+/// Which texture a layer-pipeline draw samples.
+#[derive(Debug, Clone, Copy)]
+enum Bind {
+    /// The 1x1 blank texture (solid colour, stripes).
+    Solid,
+    /// A converted source in the cache.
+    Source(CacheKey),
+    /// The blurred background.
+    Blurred,
+}
+
+/// The shader's `Blur` uniform.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
+struct BlurUniforms {
+    step: [f32; 2],
+    sigma: f32,
+    radius: f32,
+}
+
+/// The two quarter-size textures of a blurred background and their bind groups.
+#[derive(Debug)]
+struct BlurTargets {
+    size: (u32, u32),
+    /// Holds the fill, then the result.
+    a: wgpu::TextureView,
+    /// Holds the horizontal pass.
+    b: wgpu::TextureView,
+    /// Blur pipeline: horizontal pass reads `a`, vertical pass reads `b`.
+    horizontal: wgpu::BindGroup,
+    vertical: wgpu::BindGroup,
+    /// Layer pipeline over `a`, for drawing the result onto the canvas; rebuilt when the layer
+    /// uniform buffer is replaced.
+    composite: Option<wgpu::BindGroup>,
+}
+
+/// The separable Gaussian of the `Blur` background (render-graph.md §4.2 step 1).
+#[derive(Debug)]
+struct BlurPass {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    horizontal: wgpu::Buffer,
+    vertical: wgpu::Buffer,
+    targets: Option<BlurTargets>,
+}
+
+impl BlurPass {
+    fn new(device: &wgpu::Device) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("blur"),
+            source: wgpu::ShaderSource::Wgsl(BLUR_SHADER.into()),
+        });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("blur.layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(
+                            std::mem::size_of::<BlurUniforms>() as u64,
+                        ),
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("blur.pipeline_layout"),
+            bind_group_layouts: &[Some(&layout)],
+            ..Default::default()
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("blur.pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: CANVAS_FORMAT,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("blur.sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
+            ..Default::default()
+        });
+        let buffer = |label| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: std::mem::size_of::<BlurUniforms>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        Self {
+            pipeline,
+            layout,
+            sampler,
+            horizontal: buffer("blur.horizontal"),
+            vertical: buffer("blur.vertical"),
+            targets: None,
+        }
+    }
+
+    /// Creates the targets of `size` when the size changes.
+    fn ensure_targets(&mut self, device: &wgpu::Device, size: (u32, u32)) {
+        if self.targets.as_ref().is_none_or(|t| t.size != size) {
+            let texture = |label| {
+                device
+                    .create_texture(&wgpu::TextureDescriptor {
+                        label: Some(label),
+                        size: wgpu::Extent3d {
+                            width: size.0,
+                            height: size.1,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: CANVAS_FORMAT,
+                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                            | wgpu::TextureUsages::TEXTURE_BINDING,
+                        view_formats: &[],
+                    })
+                    .create_view(&wgpu::TextureViewDescriptor::default())
+            };
+            let a = texture("blur.a");
+            let b = texture("blur.b");
+            let bind = |buffer: &wgpu::Buffer, view: &wgpu::TextureView| {
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("blur.bind_group"),
+                    layout: &self.layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: buffer.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Sampler(&self.sampler),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: wgpu::BindingResource::TextureView(view),
+                        },
+                    ],
+                })
+            };
+            let horizontal = bind(&self.horizontal, &a);
+            let vertical = bind(&self.vertical, &b);
+            self.targets = Some(BlurTargets {
+                size,
+                a,
+                b,
+                horizontal,
+                vertical,
+                composite: None,
+            });
+        }
+    }
+}
+
+/// The size of a blurred background's textures: a quarter of the render size, rounded up.
+fn blur_size(render_size: (u32, u32)) -> (u32, u32) {
+    (
+        render_size.0.div_ceil(4).max(1),
+        render_size.1.div_ceil(4).max(1),
+    )
+}
+
+/// The Gaussian sigma (in blur texels) and taps per side of a blurred background of `amount` in
+/// a blur texture of `size`: relative to the short side, so every render size looks alike.
+fn blur_kernel(amount: f32, size: (u32, u32)) -> (f32, f32) {
+    let short = size.0.min(size.1) as f32;
+    let sigma = amount.clamp(0.0, 1.0) * BLUR_SIGMA_PER_SHORT_SIDE * short;
+    let radius = (3.0 * sigma).ceil().min(MAX_BLUR_RADIUS);
+    (sigma, radius)
+}
+
 /// Frames sampled by one submission, dropped once it has completed.
 #[derive(Debug)]
 struct Hold {
@@ -551,6 +782,7 @@ pub struct Compositor {
     config: CompositorConfig,
     convert: ConvertPass,
     layers: LayerPass,
+    blur: BlurPass,
     cache: SourceCache,
     /// Upload textures of CPU frames, reused by later composites (never within one).
     spare_uploads: Vec<SourceTextures>,
@@ -563,10 +795,14 @@ pub struct Compositor {
     count: u64,
     // Per-composite scratch, reused.
     resolved: Vec<Resolved>,
+    /// The image of an `Image` background.
+    background: Option<Resolved>,
     keys: Vec<LayerKey>,
     targets: Vec<Target>,
-    /// (uniform offset, cache key) of each drawn layer.
-    draws: Vec<(u32, Option<CacheKey>)>,
+    /// (uniform offset, texture) of each draw of the canvas pass, bottom to top.
+    draws: Vec<(u32, Bind)>,
+    /// The fill draw into the blur texture of a `Blur` background.
+    blur_fill: Option<(u32, Bind)>,
 }
 
 impl Compositor {
@@ -580,6 +816,7 @@ impl Compositor {
             config,
             convert: ConvertPass::new(&gpu.device),
             layers: LayerPass::new(&gpu.device),
+            blur: BlurPass::new(&gpu.device),
             cache: SourceCache::new(config.budget),
             spare_uploads: Vec::new(),
             used_uploads: Vec::new(),
@@ -591,6 +828,8 @@ impl Compositor {
             keys: Vec::new(),
             targets: Vec::new(),
             draws: Vec::new(),
+            blur_fill: None,
+            background: None,
         }
     }
 
@@ -699,80 +938,110 @@ impl Compositor {
         self.last = None;
     }
 
-    /// Step 1: one lookup per layer into `resolved`, `keys` and `targets`.
+    /// Step 1: one lookup per layer (and for an `Image` background) into `resolved`,
+    /// `background`, `keys` and `targets`.
     fn fetch(&mut self, plan: &RenderPlan, frames: &mut dyn FrameProvider) -> RenderOutcome {
         self.resolved.clear();
+        self.background = None;
         self.keys.clear();
         self.targets.clear();
         let mut outcome = RenderOutcome::default();
-        let policy = self.config.policy;
         frames.begin_frame();
+        let scale = render_scale(plan.render_size, plan.canvas);
         for layer in &plan.layers {
-            let (lookup, params) = match &layer.content {
-                LayerContent::Video {
-                    media,
-                    sample_time,
-                    pace,
-                    convert,
-                } => (frames.video(*media, *sample_time, *pace, policy), *convert),
-                LayerContent::Image { media, convert } => (frames.image(*media, policy), *convert),
-                LayerContent::Color(color) => {
-                    self.resolved.push(Resolved::Solid(premultiplied(
-                        [color.r, color.g, color.b],
-                        color.a,
-                    )));
-                    self.keys.push(LayerKey::Plan);
-                    continue;
-                }
-                LayerContent::Placeholder(kind) => {
-                    self.resolved.push(Resolved::Stripes(*kind));
-                    self.keys.push(LayerKey::Plan);
-                    continue;
-                }
-            };
-            let frame = match lookup {
-                FrameLookup::Exact(frame) => frame,
-                FrameLookup::Stale(frame) => {
-                    outcome.stale_layers += 1;
-                    frame
-                }
-                FrameLookup::Missing => {
-                    outcome.missing_layers += 1;
-                    self.resolved.push(Resolved::Skip);
-                    self.keys.push(LayerKey::Missing);
-                    continue;
-                }
-                FrameLookup::Failed(kind) => {
-                    self.resolved.push(Resolved::Stripes(kind));
-                    self.keys.push(LayerKey::Failed(kind));
-                    continue;
-                }
-            };
-            self.keys.push(LayerKey::Frame(frame.id()));
-            let size = on_canvas_size(layer, plan);
-            let index = match self
-                .targets
-                .iter()
-                .position(|t| t.frame.id() == frame.id() && t.params == params)
-            {
-                Some(index) => {
-                    let target = &mut self.targets[index];
+            let size = on_canvas_size(layer.transform, layer.crop, scale);
+            let resolved = self.resolve(&layer.content, size, frames, &mut outcome);
+            self.resolved.push(resolved);
+        }
+        match &plan.background {
+            BackgroundPlan::Color(_) => {}
+            BackgroundPlan::Image { content, transform } => {
+                let size = on_canvas_size(*transform, CropInsets::default(), scale);
+                self.background = Some(self.resolve(content, size, frames, &mut outcome));
+            }
+            BackgroundPlan::Blur {
+                main: Some(main), ..
+            } => {
+                // The fill into the quarter-size texture may need more source pixels than the
+                // layer itself (a small or scaled-down main clip).
+                if let (Some(Resolved::Source(index)), Some(layer)) =
+                    (self.resolved.get(main.layer), plan.layers.get(main.layer))
+                {
+                    let blur_scale = render_scale(blur_size(plan.render_size), plan.canvas);
+                    let size = on_canvas_size(main.transform, layer.crop, blur_scale);
+                    let target = &mut self.targets[*index];
                     target.size = (target.size.0.max(size.0), target.size.1.max(size.1));
-                    index
                 }
-                None => {
-                    self.targets.push(Target {
-                        frame,
-                        params,
-                        size,
-                        key: None,
-                    });
-                    self.targets.len() - 1
-                }
-            };
-            self.resolved.push(Resolved::Source(index));
+            }
+            BackgroundPlan::Blur { main: None, .. } => {}
         }
         outcome
+    }
+
+    /// Looks up the frame of `content` drawn at `size` render pixels; pushes its key.
+    fn resolve(
+        &mut self,
+        content: &LayerContent,
+        size: (u32, u32),
+        frames: &mut dyn FrameProvider,
+        outcome: &mut RenderOutcome,
+    ) -> Resolved {
+        let policy = self.config.policy;
+        let (lookup, params) = match content {
+            LayerContent::Video {
+                media,
+                sample_time,
+                pace,
+                convert,
+            } => (frames.video(*media, *sample_time, *pace, policy), *convert),
+            LayerContent::Image { media, convert } => (frames.image(*media, policy), *convert),
+            LayerContent::Color(color) => {
+                self.keys.push(LayerKey::Plan);
+                return Resolved::Solid(premultiplied([color.r, color.g, color.b], color.a));
+            }
+            LayerContent::Placeholder(kind) => {
+                self.keys.push(LayerKey::Plan);
+                return Resolved::Stripes(*kind);
+            }
+        };
+        let frame = match lookup {
+            FrameLookup::Exact(frame) => frame,
+            FrameLookup::Stale(frame) => {
+                outcome.stale_layers += 1;
+                frame
+            }
+            FrameLookup::Missing => {
+                outcome.missing_layers += 1;
+                self.keys.push(LayerKey::Missing);
+                return Resolved::Skip;
+            }
+            FrameLookup::Failed(kind) => {
+                self.keys.push(LayerKey::Failed(kind));
+                return Resolved::Stripes(kind);
+            }
+        };
+        self.keys.push(LayerKey::Frame(frame.id()));
+        let index = match self
+            .targets
+            .iter()
+            .position(|t| t.frame.id() == frame.id() && t.params == params)
+        {
+            Some(index) => {
+                let target = &mut self.targets[index];
+                target.size = (target.size.0.max(size.0), target.size.1.max(size.1));
+                index
+            }
+            None => {
+                self.targets.push(Target {
+                    frame,
+                    params,
+                    size,
+                    key: None,
+                });
+                self.targets.len() - 1
+            }
+        };
+        Resolved::Source(index)
     }
 
     /// Step 3: converts every target that is not cached.
@@ -829,7 +1098,8 @@ impl Compositor {
         }
     }
 
-    /// Step 4: background and layers in one pass.
+    /// Steps 4 and 5: the background (with the blur passes of a `Blur` background) and the
+    /// layers.
     fn draw_layers(
         &mut self,
         gpu: &GpuContext,
@@ -838,62 +1108,102 @@ impl Compositor {
         canvas: &wgpu::TextureView,
     ) {
         let device = &gpu.device;
-        if self.layers.reserve(device, plan.layers.len()) {
+        // Every layer, the background image or blur composite, and the blur fill.
+        let slots = plan.layers.len() + 2;
+        if self.layers.reserve(device, slots) {
             self.cache.forget_bind_groups();
+            if let Some(targets) = self.blur.targets.as_mut() {
+                targets.composite = None;
+            }
         }
-        let render = (
-            plan.render_size.0.max(1) as f32,
-            plan.render_size.1.max(1) as f32,
-        );
-        let scale = (
-            render.0 / plan.canvas.0.max(1) as f32,
-            render.1 / plan.canvas.1.max(1) as f32,
-        );
+        let render = plan.render_size;
         let period = (plan.canvas.0.max(plan.canvas.1) as f32 / STRIPES_PER_LONG_SIDE)
             .round()
             .max(2.0);
         let stride = self.layers.stride as usize;
         self.layers.staging.clear();
-        self.layers
-            .staging
-            .resize(stride * plan.layers.len().max(1), 0);
+        self.layers.staging.resize(stride * slots, 0);
         self.draws.clear();
-        for (slot, (layer, resolved)) in plan.layers.iter().zip(&self.resolved).enumerate() {
-            let (mode, color, color2, key) = match resolved {
-                Resolved::Skip => continue,
-                Resolved::Solid(color) => (MODE_SOLID, *color, [0.0; 4], None),
-                Resolved::Stripes(kind) => {
-                    let [a, b] = stripes(*kind);
-                    (MODE_STRIPES, a, b, None)
-                }
-                Resolved::Source(index) => match self.targets[*index].key {
-                    Some(key) => (MODE_TEXTURE, [0.0; 4], [0.0; 4], Some(key)),
-                    None => {
-                        let [a, b] = stripes(PlaceholderKind::DecodeError);
-                        (MODE_STRIPES, a, b, None)
-                    }
-                },
-            };
-            let crop = layer.crop;
-            let uniforms = LayerUniforms {
-                row0: scaled_row(layer.transform, 0, scale.0),
-                row1: scaled_row(layer.transform, 1, scale.1),
-                dest: [render.0, render.1, scale.0, scale.1],
-                uv: [crop.left, crop.top, 1.0 - crop.right, 1.0 - crop.bottom],
-                color,
-                color2,
-                params: [layer.opacity.clamp(0.0, 1.0), period, 0.0, 0.0],
-                mode: [mode, 0, 0, 0],
-            };
+        self.blur_fill = None;
+        let mut slot = 0;
+        let mut put = |staging: &mut Vec<u8>, uniforms: &LayerUniforms| {
             let offset = slot * stride;
-            self.layers.staging[offset..offset + std::mem::size_of::<LayerUniforms>()]
-                .copy_from_slice(bytemuck::bytes_of(&uniforms));
-            self.draws.push(((slot * stride) as u32, key));
+            slot += 1;
+            staging[offset..offset + std::mem::size_of::<LayerUniforms>()]
+                .copy_from_slice(bytemuck::bytes_of(uniforms));
+            offset as u32
+        };
+
+        // The background.
+        let mut clear = [0.0, 0.0, 0.0, 1.0];
+        let mut blur = None;
+        match &plan.background {
+            BackgroundPlan::Color(color) => {
+                clear = premultiplied([color.r, color.g, color.b], color.a);
+            }
+            BackgroundPlan::Image { transform, .. } => {
+                if let Some(resolved) = &self.background
+                    && let Some((uniforms, bind)) = layer_uniforms(
+                        resolved,
+                        &self.targets,
+                        *transform,
+                        CropInsets::default(),
+                        1.0,
+                        render,
+                        plan.canvas,
+                        period,
+                    )
+                {
+                    let offset = put(&mut self.layers.staging, &uniforms);
+                    self.draws.push((offset, bind));
+                }
+            }
+            BackgroundPlan::Blur { amount, main } => {
+                let size = blur_size(render);
+                if let Some(main) = main
+                    && let (Some(resolved), Some(layer)) =
+                        (self.resolved.get(main.layer), plan.layers.get(main.layer))
+                    && let Some((uniforms, bind)) = layer_uniforms(
+                        resolved,
+                        &self.targets,
+                        main.transform,
+                        layer.crop,
+                        1.0,
+                        size,
+                        plan.canvas,
+                        period,
+                    )
+                {
+                    let offset = put(&mut self.layers.staging, &uniforms);
+                    self.blur_fill = Some((offset, bind));
+                    let whole = Affine2::rect(0.0, 0.0, plan.canvas.0 as f32, plan.canvas.1 as f32);
+                    let uniforms = texture_uniforms(whole, render, plan.canvas);
+                    let offset = put(&mut self.layers.staging, &uniforms);
+                    self.draws.push((offset, Bind::Blurred));
+                    blur = Some((size, blur_kernel(*amount, size)));
+                }
+            }
+        }
+
+        for (layer, resolved) in plan.layers.iter().zip(&self.resolved) {
+            if let Some((uniforms, bind)) = layer_uniforms(
+                resolved,
+                &self.targets,
+                layer.transform,
+                layer.crop,
+                layer.opacity,
+                render,
+                plan.canvas,
+                period,
+            ) {
+                let offset = put(&mut self.layers.staging, &uniforms);
+                self.draws.push((offset, bind));
+            }
         }
         gpu.queue
             .write_buffer(&self.layers.uniforms, 0, &self.layers.staging);
-        for (_, key) in &self.draws {
-            if let Some(key) = key
+        for (_, bind) in self.draws.iter().chain(&self.blur_fill) {
+            if let Bind::Source(key) = bind
                 && let Some(entry) = self.cache.entries.get_mut(key)
                 && entry.bind_group.is_none()
             {
@@ -901,35 +1211,173 @@ impl Compositor {
             }
         }
 
-        let BackgroundPlan::Color(background) = plan.background;
-        let [r, g, b, a] = premultiplied([background.r, background.g, background.b], background.a);
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("compositor.layers"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: canvas,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color {
-                        r: f64::from(r),
-                        g: f64::from(g),
-                        b: f64::from(b),
-                        a: f64::from(a),
-                    }),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            ..Default::default()
-        });
+        if let (Some((size, (sigma, radius))), Some((fill_offset, fill_bind))) =
+            (blur, self.blur_fill)
+        {
+            let texel = (1.0 / size.0 as f32, 1.0 / size.1 as f32);
+            for (buffer, step) in [
+                (&self.blur.horizontal, [texel.0, 0.0]),
+                (&self.blur.vertical, [0.0, texel.1]),
+            ] {
+                let uniforms = BlurUniforms {
+                    step,
+                    sigma,
+                    radius,
+                };
+                gpu.queue
+                    .write_buffer(buffer, 0, bytemuck::bytes_of(&uniforms));
+            }
+            let fill_group = bind_group_of(&self.cache, &self.layers, fill_bind);
+            self.blur.ensure_targets(device, size);
+            let targets = self
+                .blur
+                .targets
+                .as_mut()
+                .expect("ensure_targets made them");
+            if targets.composite.is_none() {
+                targets.composite = Some(self.layers.bind_group(device, &targets.a));
+            }
+            {
+                let mut pass = canvas_pass(encoder, "compositor.blur_fill", &targets.a, clear);
+                pass.set_pipeline(&self.layers.pipeline);
+                pass.set_bind_group(0, fill_group, &[fill_offset]);
+                pass.draw(0..6, 0..1);
+            }
+            for (label, target, group) in [
+                ("compositor.blur_h", &targets.b, &targets.horizontal),
+                ("compositor.blur_v", &targets.a, &targets.vertical),
+            ] {
+                let mut pass = canvas_pass(encoder, label, target, clear);
+                pass.set_pipeline(&self.blur.pipeline);
+                pass.set_bind_group(0, group, &[]);
+                pass.draw(0..3, 0..1);
+            }
+        }
+
+        let mut pass = canvas_pass(encoder, "compositor.layers", canvas, clear);
         pass.set_pipeline(&self.layers.pipeline);
-        for (offset, key) in &self.draws {
-            let bind_group = key
-                .and_then(|key| self.cache.entries.get(&key))
-                .and_then(|entry| entry.bind_group.as_ref())
-                .unwrap_or(&self.layers.solid);
-            pass.set_bind_group(0, bind_group, &[*offset]);
+        for &(offset, bind) in &self.draws {
+            let group = match bind {
+                Bind::Blurred => self
+                    .blur
+                    .targets
+                    .as_ref()
+                    .and_then(|t| t.composite.as_ref())
+                    .unwrap_or(&self.layers.solid),
+                other => bind_group_of(&self.cache, &self.layers, other),
+            };
+            pass.set_bind_group(0, group, &[offset]);
             pass.draw(0..6, 0..1);
         }
+    }
+}
+
+/// A render pass over `view` that clears it to the premultiplied colour `clear`.
+fn canvas_pass<'e>(
+    encoder: &'e mut wgpu::CommandEncoder,
+    label: &str,
+    view: &wgpu::TextureView,
+    [r, g, b, a]: [f32; 4],
+) -> wgpu::RenderPass<'e> {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some(label),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color {
+                    r: f64::from(r),
+                    g: f64::from(g),
+                    b: f64::from(b),
+                    a: f64::from(a),
+                }),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        ..Default::default()
+    })
+}
+
+/// The layer-pipeline bind group of a solid or cached-source draw.
+fn bind_group_of<'a>(
+    cache: &'a SourceCache,
+    layers: &'a LayerPass,
+    bind: Bind,
+) -> &'a wgpu::BindGroup {
+    match bind {
+        Bind::Source(key) => cache
+            .entries
+            .get(&key)
+            .and_then(|entry| entry.bind_group.as_ref())
+            .unwrap_or(&layers.solid),
+        Bind::Solid | Bind::Blurred => &layers.solid,
+    }
+}
+
+/// Render pixels per canvas pixel of a `size` target.
+fn render_scale(size: (u32, u32), canvas: (u32, u32)) -> (f32, f32) {
+    (
+        size.0 as f32 / canvas.0.max(1) as f32,
+        size.1 as f32 / canvas.1.max(1) as f32,
+    )
+}
+
+/// The uniforms of one layer-pipeline draw of `resolved` into a `target`-sized texture, or
+/// `None` when it draws nothing (its frame is missing).
+#[allow(clippy::too_many_arguments)]
+fn layer_uniforms(
+    resolved: &Resolved,
+    targets: &[Target],
+    transform: Affine2,
+    crop: CropInsets,
+    opacity: f32,
+    target: (u32, u32),
+    canvas: (u32, u32),
+    period: f32,
+) -> Option<(LayerUniforms, Bind)> {
+    let (mode, color, color2, bind) = match resolved {
+        Resolved::Skip => return None,
+        Resolved::Solid(color) => (MODE_SOLID, *color, [0.0; 4], Bind::Solid),
+        Resolved::Stripes(kind) => {
+            let [a, b] = stripes(*kind);
+            (MODE_STRIPES, a, b, Bind::Solid)
+        }
+        Resolved::Source(index) => match targets[*index].key {
+            Some(key) => (MODE_TEXTURE, [0.0; 4], [0.0; 4], Bind::Source(key)),
+            None => {
+                let [a, b] = stripes(PlaceholderKind::DecodeError);
+                (MODE_STRIPES, a, b, Bind::Solid)
+            }
+        },
+    };
+    let mut uniforms = texture_uniforms(transform, target, canvas);
+    uniforms.uv = [crop.left, crop.top, 1.0 - crop.right, 1.0 - crop.bottom];
+    uniforms.color = color;
+    uniforms.color2 = color2;
+    uniforms.params = [opacity.clamp(0.0, 1.0), period, 0.0, 0.0];
+    uniforms.mode = [mode, 0, 0, 0];
+    Some((uniforms, bind))
+}
+
+/// The uniforms of an opaque, uncropped texture draw of `transform` into a `target`-sized
+/// texture.
+fn texture_uniforms(transform: Affine2, target: (u32, u32), canvas: (u32, u32)) -> LayerUniforms {
+    let scale = render_scale(target, canvas);
+    LayerUniforms {
+        row0: scaled_row(transform, 0, scale.0),
+        row1: scaled_row(transform, 1, scale.1),
+        dest: [
+            target.0.max(1) as f32,
+            target.1.max(1) as f32,
+            scale.0,
+            scale.1,
+        ],
+        uv: [0.0, 0.0, 1.0, 1.0],
+        color: [0.0; 4],
+        color2: [0.0; 4],
+        params: [1.0, 2.0, 0.0, 0.0],
+        mode: [MODE_TEXTURE, 0, 0, 0],
     }
 }
 
@@ -968,15 +1416,14 @@ pub(crate) fn gpu_source(surface: &crate::media::GpuFrame) -> SourceTextures {
     )
 }
 
-/// The layer's size on the canvas in render pixels: the lengths of the transformed unit quad's
-/// edges, divided by the visible fraction after crop, rounded up.
-fn on_canvas_size(layer: &LayerPlan, plan: &RenderPlan) -> (u32, u32) {
-    let sx = plan.render_size.0 as f32 / plan.canvas.0.max(1) as f32;
-    let sy = plan.render_size.1 as f32 / plan.canvas.1.max(1) as f32;
-    let [x, y] = layer.transform.rows;
+/// The size on a target of a quad with `transform` (canvas pixels) and `crop`, in target
+/// pixels (`scale` per canvas pixel): the lengths of the transformed unit quad's edges, divided by
+/// the visible fraction after crop (so the whole source is converted at that resolution), rounded
+/// up. Rotation, flip and negative scale do not change it.
+fn on_canvas_size(transform: Affine2, crop: CropInsets, (sx, sy): (f32, f32)) -> (u32, u32) {
+    let [x, y] = transform.rows;
     let width = (x[0] * sx).hypot(y[0] * sy);
     let height = (x[1] * sx).hypot(y[1] * sy);
-    let crop = layer.crop;
     let visible_w = (1.0 - crop.left - crop.right).max(1e-3);
     let visible_h = (1.0 - crop.top - crop.bottom).max(1e-3);
     let side = |v: f32| v.ceil().clamp(1.0, 16384.0) as u32;
@@ -1008,7 +1455,7 @@ fn stripes(kind: PlaceholderKind) -> [[f32; 4]; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::plan::Affine2;
+    use crate::render::plan::{Affine2, LayerPlan};
 
     fn plan(canvas: (u32, u32), render: (u32, u32), transform: Affine2) -> (RenderPlan, LayerPlan) {
         let layer = LayerPlan {
@@ -1036,19 +1483,58 @@ mod tests {
             (960, 540),
             Affine2::rect(656.25, 0.0, 607.5, 1080.0),
         );
-        assert_eq!(on_canvas_size(&l, &p), (304, 540));
+        assert_eq!(
+            on_canvas_size(l.transform, l.crop, render_scale(p.render_size, p.canvas)),
+            (304, 540)
+        );
         let (p, l) = plan(
             (1920, 1080),
             (1920, 1080),
             Affine2::rect(0.0, 0.0, 1920.0, 1080.0),
         );
-        assert_eq!(on_canvas_size(&l, &p), (1920, 1080));
+        assert_eq!(
+            on_canvas_size(l.transform, l.crop, render_scale(p.render_size, p.canvas)),
+            (1920, 1080)
+        );
         // A quarter turn swaps nothing: the u edge is still the source's width.
         let rotated = Affine2 {
             rows: [[0.0, -100.0, 200.0], [50.0, 0.0, 0.0]],
         };
         let (p, l) = plan((400, 400), (400, 400), rotated);
-        assert_eq!(on_canvas_size(&l, &p), (50, 100));
+        assert_eq!(
+            on_canvas_size(l.transform, l.crop, render_scale(p.render_size, p.canvas)),
+            (50, 100)
+        );
+        // Mirrored: the same size. Cropped to the middle half: the whole source is converted at
+        // twice the on-canvas width.
+        let mirrored = Affine2 {
+            rows: [[-100.0, 0.0, 100.0], [0.0, 50.0, 0.0]],
+        };
+        assert_eq!(
+            on_canvas_size(mirrored, CropInsets::default(), (1.0, 1.0)),
+            (100, 50)
+        );
+        let crop = CropInsets {
+            left: 0.25,
+            right: 0.25,
+            ..CropInsets::default()
+        };
+        assert_eq!(on_canvas_size(mirrored, crop, (1.0, 1.0)), (200, 50));
+    }
+
+    #[test]
+    fn blur_textures_are_a_quarter_and_the_kernel_scales_with_them() {
+        assert_eq!(blur_size((1920, 1080)), (480, 270));
+        assert_eq!(blur_size((962, 541)), (241, 136));
+        assert_eq!(blur_size((2, 2)), (1, 1));
+        assert_eq!(blur_kernel(0.0, (480, 270)), (0.0, 0.0));
+        let (sigma, radius) = blur_kernel(1.0, (480, 270));
+        assert!((sigma - 16.2).abs() < 1e-4, "{sigma}");
+        assert_eq!(radius, 49.0);
+        // Half the render size: half the sigma in blur texels, the same look on the canvas.
+        let (half, _) = blur_kernel(1.0, (240, 135));
+        assert!((half * 2.0 - sigma).abs() < 1e-4);
+        assert_eq!(blur_kernel(1.0, (3840, 2160)).1, MAX_BLUR_RADIUS);
     }
 
     #[test]

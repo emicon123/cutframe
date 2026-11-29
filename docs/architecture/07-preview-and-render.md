@@ -225,11 +225,28 @@ record where 0320 differs. The parts that constrain every other document:
   sources (HLG, PQ, Dolby Vision 8.x base layer) are tone-mapped per source (BT.2390 EETF to 203
   nits, BT.2020 to BT.709) inside the convert pass; 10-bit stays 10-bit up to it. `engine::color`
   holds the reference functions the shader is tested against, and HDR posters use the same operator.
-- **Passes per frame:** background, then one convert pass per distinct source frame (YUV to R'G'B',
-  tone map, rotation, coded-padding exclusion, downscale; cached as `Rgba16Float` in an LRU keyed by
-  frame id, size and `ConvertParams`), then a layer pass per clip bottom to top (fit, opacity,
-  premultiplied over; colour clips; striped placeholders for offline and decode error), then the
-  present pass or the offline output pass.
+- **Passes per frame:** one convert pass per distinct source frame (YUV to R'G'B', tone map,
+  rotation, coded-padding exclusion, downscale; cached as `Rgba16Float` in an LRU keyed by frame id,
+  size and `ConvertParams`), the background, then a layer pass per clip bottom to top (affine quad,
+  crop UV sub-rectangle, opacity, premultiplied over; colour clips; striped placeholders for offline
+  and decode error), then the present pass or the offline output pass.
+- **Layer placement (task 0350, `render/plan.rs` module docs).** Every property is evaluated with
+  `Animated::at` at the clip-local time. Crop first: insets cut fractions of the display-oriented
+  source, and only the visible part is fitted (`fit` contain, `fill` cover, `stretch`), centred.
+  Then, about the layer's centre, `position + R · S · F · local`: flip mirrors in the layer's own
+  axes, non-uniform scale stretches along them, rotation turns clockwise (degrees, y down), and
+  the centre moves by `position` in canvas widths and heights. `LayerPlan.transform` maps the unit
+  quad to canvas pixels; `LayerPlan.crop` is the UV sub-rectangle it shows. Colour clips and plan
+  placeholders are canvas-sized and ignore crop. Pinned by the plan test
+  `placement_is_position_plus_rotation_scale_flip_of_local` and the `t5_transformed_blur` snapshot.
+- **Canvas background.** `Color` is the clear colour. `Blur { amount }`: the main-track layer
+  (`BackgroundPlan::Blur.main`: its index and its cropped, flipped picture placed with fill) is
+  drawn into a quarter-render-size texture over black and blurred by a separable Gaussian
+  (`shaders/blur.wgsl`, sigma = `amount` x 0.06 x the texture's short side, kernel cut at 3 sigma or
+  128 taps), then drawn over the whole canvas; no main-track layer (or its frame missing) gives
+  black. The fill can raise the main source's convert size. `Image { media }`: the image with fill
+  over black, the first quad of the layer pass; offline media shows the placeholder stripes (and
+  fails an export like any layer).
 - **Time and sampling.** `build_plan` quantises the playhead to the project frame grid and samples a
   video at the **centre** of that frame with sample-and-hold, so a 29.97 fps clip in a 30 fps
   project does not repeat frames. The mapping lives in `app-core`: `Clip::frame_sample_time(t_n,

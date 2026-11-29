@@ -195,12 +195,35 @@ export const commands = {
 	 *  already has records nothing (no history entry; no event unless a gesture closes).
 	 * 
 	 *  Errors: `trackLocked` (a clip that has the property is on a locked track), `invalidEdit` (no
-	 *  listed clip has the property; a value out of range: volume 0..=4, opacity 0..=1, scale non-zero
-	 *  and at most 100 in size, crop insets >= 0 with left + right and top + bottom < 1, finite
-	 *  numbers, fades >= 0; no clips, unknown clip, a time outside ±2^53 flicks). A failed `update`
-	 *  keeps the last valid value.
+	 *  listed clip has the property; a value out of range: volume 0..=4, opacity 0..=1, each scale
+	 *  axis 0.01..=100 in size (`CLIP_SCALE_MIN`, `CLIP_SCALE_MAX`), crop insets >= 0 with left +
+	 *  right and top + bottom < 1, finite numbers, fades >= 0; no clips, unknown clip, a time
+	 *  outside ±2^53 flicks). A failed `update` keeps the last valid value.
 	 */
 	setClipProperty: (clips: ClipId[], value: PropertyValue, phase: EditPhase, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_clip_property", { clips, value, phase }, options),
+	/**
+	 *  Puts clip properties back to their defaults as one undo step (`resetClipProperties`, F1.84):
+	 *  `properties: null` resets everything (position 0,0; scale 1,1; rotation 0; opacity 1; no
+	 *  crop; no flip; fit `fit`; volume 1; no fades; preserve pitch on), a list resets only those
+	 *  keys. Applies to every listed clip that has the property (visual keys: clips with `visual`,
+	 *  audio keys: clips with `audio`); keyframes of a reset property are dropped. Linked clips are
+	 *  not expanded. Clips already at the defaults record nothing.
+	 * 
+	 *  Errors: `trackLocked` (a clip that has a listed property is on a locked track), `invalidEdit`
+	 *  (no listed clip has any listed property, no clips, an empty list, unknown clip).
+	 */
+	resetClipProperties: (clips: ClipId[], properties: ClipPropertyKey[] | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("reset_clip_properties", { clips, properties }, options),
+	/**
+	 *  Sets what fills the canvas behind the main track (`setCanvasBackground`, F1.76): a `color`,
+	 *  `blur` (the main-track clip's own picture, blurred, `amount` 0..=1; black where no main clip
+	 *  is showing) or an `image` media item drawn with fill. The colour picker and the blur slider are
+	 *  ADR-0006 gestures (`update` per animation frame, `commit` on release, `cancelGesture` on
+	 *  Escape); a pick is one `commit`. The background the project already has records nothing.
+	 * 
+	 *  Errors: `invalidEdit` (a blur amount outside 0..=1, unknown media, media that is not an
+	 *  image). A failed `update` keeps the last valid background.
+	 */
+	setCanvasBackground: (background: CanvasBackground, phase: EditPhase, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_canvas_background", { background, phase }, options),
 	/**
 	 *  Sets the speed (in percent: 100 = 1x, 10..=10000) of clips and their linked members
 	 *  (`setClipSpeed`). Only video and audio media clips change; images, freeze frames, colour and
@@ -616,6 +639,10 @@ export const events = {
 };
 
 /* Constants */
+export const CLIP_SCALE_MAX = 100.0 as const;
+
+export const CLIP_SCALE_MIN = 0.01 as const;
+
 export const FILMSTRIP_FRAME_HEIGHT = 96 as const;
 
 export const MAX_IMPORT_FILES = 2000 as const;
@@ -790,6 +817,12 @@ export type CanvasBackground = { kind: "color"; color: Rgba8 } |
 
 /**  Identifies a clip within a project. */
 export type ClipId = string;
+
+/**
+ *  Names a property, e.g. for resetting it (task 0350). Exported to TypeScript as
+ *  `ClipPropertyKey`: `PropertyKey` is a built-in TypeScript type.
+ */
+export type ClipPropertyKey = "position" | "scale" | "rotation" | "opacity" | "crop" | "flip" | "fit" | "volume" | "fadeIn" | "fadeOut" | "preservePitch";
 
 /**  What a clip shows or plays. */
 export type ClipSource = 
@@ -1309,7 +1342,11 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 /**  Turning reverse playback of clips on or off. */
 "setClipReverse" | 
 /**  Inserting a freeze frame of the frame under the playhead. */
-"insertFreezeFrame";
+"insertFreezeFrame" | 
+/**  Putting clip properties back to their defaults (one property, or "reset all"). */
+"resetClipProperties" | 
+/**  Changing the canvas background (one pick, typed value or blur slider drag). */
+"setCanvasBackground";
 
 export type HistoryState = HistoryState_Serialize | HistoryState_Deserialize;
 
@@ -1920,7 +1957,7 @@ export type ProjectView_Serialize = {
 export type PropertyValue = 
 /**  Offset of the clip's centre from the canvas centre, in canvas widths and heights. */
 { property: "position"; value: Vec2 } | 
-/**  Non-zero, |s| <= 100 on each axis. */
+/**  `MIN_SCALE <= |s| <= MAX_SCALE` (0.01..=100) on each axis; negative mirrors. */
 { property: "scale"; value: Vec2 } | 
 /**  Degrees, clockwise, finite. */
 { property: "rotation"; value: number | null } | 
@@ -2252,7 +2289,10 @@ export type VisualProps_Deserialize = {
 	 *  (y, down). (0, 0) is centred.
 	 */
 	position: Animated_Deserialize<Vec2>,
-	/**  Multiplier of the fitted size; (1, 1) = as placed by `fit`. Non-zero, |s| <= 100. */
+	/**
+	 *  Multiplier of the fitted size along the layer's own axes; (1, 1) = as placed by `fit`.
+	 *  `MIN_SCALE <= |s| <= MAX_SCALE` (0.01..=100) on each axis; a negative factor mirrors.
+	 */
 	scale: Animated_Deserialize<Vec2>,
 	/**  Degrees, clockwise. Unbounded. */
 	rotation: Animated_Deserialize<number | null>,
@@ -2271,7 +2311,10 @@ export type VisualProps_Serialize = {
 	 *  (y, down). (0, 0) is centred.
 	 */
 	position: Animated_Serialize<Vec2>,
-	/**  Multiplier of the fitted size; (1, 1) = as placed by `fit`. Non-zero, |s| <= 100. */
+	/**
+	 *  Multiplier of the fitted size along the layer's own axes; (1, 1) = as placed by `fit`.
+	 *  `MIN_SCALE <= |s| <= MAX_SCALE` (0.01..=100) on each axis; a negative factor mirrors.
+	 */
 	scale: Animated_Serialize<Vec2>,
 	/**  Degrees, clockwise. Unbounded. */
 	rotation: Animated_Serialize<number | null>,
@@ -2332,6 +2375,8 @@ export type MockCommandHandlers = {
     detachAudio: (args: { clips: ClipId[] }) => ClipId[] | Promise<ClipId[]>,
     replaceClipMedia: (args: { clip: ClipId; media: MediaId }) => null | Promise<null>,
     setClipProperty: (args: { clips: ClipId[]; value: PropertyValue; phase: EditPhase }) => null | Promise<null>,
+    resetClipProperties: (args: { clips: ClipId[]; properties: ClipPropertyKey[] | null }) => null | Promise<null>,
+    setCanvasBackground: (args: { background: CanvasBackground; phase: EditPhase }) => null | Promise<null>,
     setClipSpeed: (args: { clips: ClipId[]; speed: Speed; phase: EditPhase }) => null | Promise<null>,
     setClipReverse: (args: { clips: ClipId[]; reverse: boolean }) => null | Promise<null>,
     insertFreezeFrame: (args: { clip: ClipId | null; at: Time }) => ClipId | Promise<ClipId>,
@@ -2438,6 +2483,8 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "detach_audio": return mockCommandHandler(mockHandlers.detachAudio, "detach_audio", args);
             case "replace_clip_media": return mockCommandHandler(mockHandlers.replaceClipMedia, "replace_clip_media", args);
             case "set_clip_property": return mockCommandHandler(mockHandlers.setClipProperty, "set_clip_property", args);
+            case "reset_clip_properties": return mockCommandHandler(mockHandlers.resetClipProperties, "reset_clip_properties", args);
+            case "set_canvas_background": return mockCommandHandler(mockHandlers.setCanvasBackground, "set_canvas_background", args);
             case "set_clip_speed": return mockCommandHandler(mockHandlers.setClipSpeed, "set_clip_speed", args);
             case "set_clip_reverse": return mockCommandHandler(mockHandlers.setClipReverse, "set_clip_reverse", args);
             case "insert_freeze_frame": return mockCommandHandler(mockHandlers.insertFreezeFrame, "insert_freeze_frame", args);

@@ -18,7 +18,7 @@ use crate::time::Time;
 pub enum PropertyValue {
     /// Offset of the clip's centre from the canvas centre, in canvas widths and heights.
     Position(Vec2),
-    /// Non-zero, |s| <= 100 on each axis.
+    /// `MIN_SCALE <= |s| <= MAX_SCALE` (0.01..=100) on each axis; negative mirrors.
     Scale(Vec2),
     /// Degrees, clockwise, finite.
     Rotation(f32),
@@ -38,10 +38,12 @@ pub enum PropertyValue {
     PreservePitch(bool),
 }
 
-/// Names a property, e.g. for resetting it (task 0350).
+/// Names a property, e.g. for resetting it (task 0350). Exported to TypeScript as
+/// `ClipPropertyKey`: `PropertyKey` is a built-in TypeScript type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
-#[serde(rename_all = "camelCase")]
+// The container name does not change the JSON of a unit-variant enum.
+#[serde(rename = "ClipPropertyKey", rename_all = "camelCase")]
 pub enum PropertyKey {
     Position,
     Scale,
@@ -148,37 +150,11 @@ impl SetClipProperty {
 
     /// The new props of every clip whose props change.
     fn updates(&self, project: &Project) -> Result<Vec<Props>, CommandError> {
-        if self.clips.is_empty() {
-            return Err(CommandError::NothingToEdit);
-        }
         if matches!(self.value, PropertyValue::FadeIn(f) | PropertyValue::FadeOut(f) if f < Time::ZERO)
         {
             return Err(CommandError::InvalidValue);
         }
-        let mut seen = HashSet::new();
-        let mut applicable = false;
-        let mut updates = Vec::new();
-        for &id in &self.clips {
-            if !seen.insert(id) {
-                continue;
-            }
-            let (track, clip) = project.clip(id).ok_or(CommandError::ClipNotFound(id))?;
-            let Some(update) = self.updated(clip)? else {
-                continue;
-            };
-            applicable = true;
-            let track = &project.tracks[track];
-            if track.locked {
-                return Err(CommandError::TrackLocked(track.id));
-            }
-            if update.visual != clip.visual || update.audio != clip.audio {
-                updates.push(update);
-            }
-        }
-        if !applicable {
-            return Err(CommandError::PropertyNotApplicable);
-        }
-        Ok(updates)
+        updates(project, &self.clips, |clip| self.updated(clip))
     }
 
     /// `clip`'s props with the value set and range-checked; `None` if it lacks the property.
@@ -216,34 +192,207 @@ impl Command for SetClipProperty {
 
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
         let updates = self.updates(project)?;
-        self.previous.clear();
-        for update in updates {
-            let clip = clip_mut(project, update.clip);
-            self.previous.push(Props {
-                clip: update.clip,
-                visual: std::mem::replace(&mut clip.visual, update.visual),
-                audio: std::mem::replace(&mut clip.audio, update.audio),
-            });
-        }
+        self.previous = swap_props(project, updates);
         Ok(())
     }
 
     fn revert(&mut self, project: &mut Project) {
-        for previous in self.previous.drain(..) {
-            let clip = clip_mut(project, previous.clip);
-            clip.visual = previous.visual;
-            clip.audio = previous.audio;
-        }
+        swap_props(project, std::mem::take(&mut self.previous));
     }
 }
 
-fn clip_mut(project: &mut Project, id: ClipId) -> &mut Clip {
-    project
-        .tracks
-        .iter_mut()
-        .flat_map(|t| t.clips.iter_mut())
-        .find(|c| c.id == id)
-        .expect("listed clip exists")
+/// Puts properties back to their defaults on every listed clip that has them
+/// (`resetClipProperties`, F1.84; design `timeline-editing.md` §4.11).
+///
+/// `None` resets every property: all visual ones (position, scale, rotation, opacity, crop, flip,
+/// fit) and all audio ones (volume, fades, preserve pitch), to [`VisualProps::default`] and
+/// [`AudioProps::default`]. `Some(keys)` resets only those. An animated property is reset as a
+/// whole: its value goes back to the default and its keyframes are dropped. Visual keys apply to
+/// clips with `visual`, audio keys to clips with `audio`; no link expansion.
+///
+/// Fails, changing nothing, with [`CommandError::NothingToEdit`] (no clips, or an empty key
+/// list), [`CommandError::ClipNotFound`], [`CommandError::PropertyNotApplicable`] (no listed clip
+/// has any of the keys) and [`CommandError::TrackLocked`] (a clip that has one is on a locked
+/// track). Clips already at the defaults change nothing ([`ResetClipProperties::changes`]).
+#[derive(Debug)]
+pub struct ResetClipProperties {
+    clips: Vec<ClipId>,
+    /// `None`: every property.
+    properties: Option<Vec<PropertyKey>>,
+    previous: Vec<Props>,
+}
+
+/// Every property key, for "reset all".
+const ALL_KEYS: [PropertyKey; 11] = [
+    PropertyKey::Position,
+    PropertyKey::Scale,
+    PropertyKey::Rotation,
+    PropertyKey::Opacity,
+    PropertyKey::Crop,
+    PropertyKey::Flip,
+    PropertyKey::Fit,
+    PropertyKey::Volume,
+    PropertyKey::FadeIn,
+    PropertyKey::FadeOut,
+    PropertyKey::PreservePitch,
+];
+
+impl ResetClipProperties {
+    pub fn new(clips: Vec<ClipId>, properties: Option<Vec<PropertyKey>>) -> Self {
+        Self {
+            clips,
+            properties,
+            previous: Vec::new(),
+        }
+    }
+
+    /// Whether applying to `project` would change anything. Fails as `apply` would.
+    pub fn changes(&self, project: &Project) -> Result<bool, CommandError> {
+        Ok(!self.updates(project)?.is_empty())
+    }
+
+    fn keys(&self) -> &[PropertyKey] {
+        self.properties.as_deref().unwrap_or(&ALL_KEYS)
+    }
+
+    fn updates(&self, project: &Project) -> Result<Vec<Props>, CommandError> {
+        if self.keys().is_empty() {
+            return Err(CommandError::NothingToEdit);
+        }
+        updates(project, &self.clips, |clip| Ok(self.reset(clip)))
+    }
+
+    /// `clip`'s props with the keys reset; `None` if it has none of them.
+    fn reset(&self, clip: &Clip) -> Option<Props> {
+        let mut props = Props {
+            clip: clip.id,
+            visual: clip.visual.clone(),
+            audio: clip.audio.clone(),
+        };
+        let mut applicable = false;
+        for &key in self.keys() {
+            if let Some(visual) = props.visual.as_mut() {
+                applicable |= reset_visual(visual, key);
+            }
+            if let Some(audio) = props.audio.as_mut() {
+                applicable |= reset_audio(audio, key);
+            }
+        }
+        applicable.then_some(props)
+    }
+}
+
+impl Command for ResetClipProperties {
+    fn label(&self) -> HistoryLabel {
+        HistoryLabel::ResetClipProperties
+    }
+
+    fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let updates = self.updates(project)?;
+        self.previous = swap_props(project, updates);
+        Ok(())
+    }
+
+    fn revert(&mut self, project: &mut Project) {
+        swap_props(project, std::mem::take(&mut self.previous));
+    }
+}
+
+/// Resets `key` of `visual` to its default; `false` if it is not a visual property.
+fn reset_visual(visual: &mut VisualProps, key: PropertyKey) -> bool {
+    let default = VisualProps::default();
+    match key {
+        PropertyKey::Position => visual.position = default.position,
+        PropertyKey::Scale => visual.scale = default.scale,
+        PropertyKey::Rotation => visual.rotation = default.rotation,
+        PropertyKey::Opacity => visual.opacity = default.opacity,
+        PropertyKey::Crop => visual.crop = default.crop,
+        PropertyKey::Flip => visual.flip = default.flip,
+        PropertyKey::Fit => visual.fit = default.fit,
+        PropertyKey::Volume
+        | PropertyKey::FadeIn
+        | PropertyKey::FadeOut
+        | PropertyKey::PreservePitch => return false,
+    }
+    true
+}
+
+/// Resets `key` of `audio` to its default; `false` if it is not an audio property.
+fn reset_audio(audio: &mut AudioProps, key: PropertyKey) -> bool {
+    let default = AudioProps::default();
+    match key {
+        PropertyKey::Volume => audio.volume = default.volume,
+        PropertyKey::FadeIn => audio.fade_in = default.fade_in,
+        PropertyKey::FadeOut => audio.fade_out = default.fade_out,
+        PropertyKey::PreservePitch => audio.preserve_pitch = default.preserve_pitch,
+        PropertyKey::Position
+        | PropertyKey::Scale
+        | PropertyKey::Rotation
+        | PropertyKey::Opacity
+        | PropertyKey::Crop
+        | PropertyKey::Flip
+        | PropertyKey::Fit => return false,
+    }
+    true
+}
+
+/// The new props of every listed clip (each id once) whose props change, from `updated`
+/// (`None`: the clip lacks the property). Fails with `NothingToEdit` for no clips,
+/// `ClipNotFound`, `TrackLocked` for a clip that has the property on a locked track, and
+/// `PropertyNotApplicable` when no clip has it.
+fn updates(
+    project: &Project,
+    clips: &[ClipId],
+    updated: impl Fn(&Clip) -> Result<Option<Props>, CommandError>,
+) -> Result<Vec<Props>, CommandError> {
+    if clips.is_empty() {
+        return Err(CommandError::NothingToEdit);
+    }
+    let mut seen = HashSet::new();
+    let mut applicable = false;
+    let mut updates = Vec::new();
+    for &id in clips {
+        if !seen.insert(id) {
+            continue;
+        }
+        let (track, clip) = project.clip(id).ok_or(CommandError::ClipNotFound(id))?;
+        let Some(update) = updated(clip)? else {
+            continue;
+        };
+        applicable = true;
+        let track = &project.tracks[track];
+        if track.locked {
+            return Err(CommandError::TrackLocked(track.id));
+        }
+        if update.visual != clip.visual || update.audio != clip.audio {
+            updates.push(update);
+        }
+    }
+    if !applicable {
+        return Err(CommandError::PropertyNotApplicable);
+    }
+    Ok(updates)
+}
+
+/// Swaps `props` into their clips; returns the props they replaced (for `revert`, which swaps
+/// them back).
+fn swap_props(project: &mut Project, props: Vec<Props>) -> Vec<Props> {
+    props
+        .into_iter()
+        .map(|update| {
+            let clip = project
+                .tracks
+                .iter_mut()
+                .flat_map(|t| t.clips.iter_mut())
+                .find(|c| c.id == update.clip)
+                .expect("listed clip exists");
+            Props {
+                clip: update.clip,
+                visual: std::mem::replace(&mut clip.visual, update.visual),
+                audio: std::mem::replace(&mut clip.audio, update.audio),
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]

@@ -10,8 +10,10 @@ use crate::time::Time;
 
 /// Highest linear audio gain (+12 dB).
 pub const MAX_VOLUME: f32 = 4.0;
-/// Largest absolute scale factor on either axis.
+/// Largest absolute scale factor on either axis (10,000 %).
 pub const MAX_SCALE: f32 = 100.0;
+/// Smallest absolute scale factor on either axis (1 %). A negative factor mirrors the picture.
+pub const MIN_SCALE: f32 = 0.01;
 
 /// A property value that may be animated.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -118,7 +120,8 @@ pub struct VisualProps {
     /// Offset of the clip's centre from the canvas centre, in canvas widths (x) and canvas heights
     /// (y, down). (0, 0) is centred.
     pub position: Animated<Vec2>,
-    /// Multiplier of the fitted size; (1, 1) = as placed by `fit`. Non-zero, |s| <= 100.
+    /// Multiplier of the fitted size along the layer's own axes; (1, 1) = as placed by `fit`.
+    /// `MIN_SCALE <= |s| <= MAX_SCALE` (0.01..=100) on each axis; a negative factor mirrors.
     pub scale: Animated<Vec2>,
     /// Degrees, clockwise. Unbounded.
     pub rotation: Animated<f32>,
@@ -199,7 +202,7 @@ impl VisualProps {
     /// out of range.
     pub fn check(&self, duration: Time) -> Result<(), PropertyName> {
         let finite = |v: &Vec2| v.x.is_finite() && v.y.is_finite();
-        let scale = |s: f32| s.is_finite() && s != 0.0 && s.abs() <= MAX_SCALE;
+        let scale = |s: f32| s.is_finite() && (MIN_SCALE..=MAX_SCALE).contains(&s.abs());
         check_animated(&self.position, duration, "position", finite)?;
         check_animated(&self.scale, duration, "scale", |v| scale(v.x) && scale(v.y))?;
         check_animated(&self.rotation, duration, "rotation", |r| r.is_finite())?;
@@ -285,6 +288,8 @@ mod tests {
         assert_eq!(with(|p| p.opacity.value = 1.5), Err("opacity"));
         assert_eq!(with(|p| p.opacity.value = f32::NAN), Err("opacity"));
         assert_eq!(with(|p| p.scale.value.x = 0.0), Err("scale"));
+        assert_eq!(with(|p| p.scale.value.x = 0.009), Err("scale"));
+        assert_eq!(with(|p| p.scale.value.x = -0.01), Ok(()));
         assert_eq!(with(|p| p.scale.value.y = -101.0), Err("scale"));
         assert_eq!(with(|p| p.scale.value.y = -100.0), Ok(()));
         assert_eq!(with(|p| p.rotation.value = f32::INFINITY), Err("rotation"));

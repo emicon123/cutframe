@@ -76,6 +76,8 @@ each one repeating the "apply to a draft" code.
 | `SetClipSpeed` | `setClipSpeed` | speed of video/audio clips and their links: start and used range stay, duration = range / speed, main track ripples, followers keep their content moment; a gesture for the slider | no video/audio clip, under one frame, overlap off the magnetic track, locked track |
 | `SetClipReverse` | `setClipReverse` | reverse on/off for video/audio clips and their links; nothing moves | no video/audio clip, locked track |
 | `InsertFreezeFrame` | `insertFreezeFrame` | splits a video clip at the playhead frame and inserts a `freeze` still of the shown frame; later clips ripple | no clip there, not a video clip, locked track, overlap |
+| `ResetClipProperties` | `resetClipProperties` | listed property keys (or all, incl. `preservePitch`) back to `VisualProps`/`AudioProps` defaults on every listed clip that has them; keyframes of a reset key are dropped | no clips or empty key list, no clip has a key, locked track |
+| `SetCanvasBackground` | `setCanvasBackground` | colour, blur (`amount` 0..=1) or image background; a gesture for the blur slider and colour picker | blur amount out of range, unknown media, media that is not an image |
 | `Batch` | chosen by caller | several edits as one entry (e.g. remove media + its clips) | first failing child |
 
 Selection is **not** in the model: the UI owns it and passes clip ids to every command. The clipboard

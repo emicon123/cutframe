@@ -9,13 +9,13 @@
 use std::sync::Arc;
 
 use app_core::media::MediaId;
-use app_core::{MediaAsset, Project, Time};
+use app_core::{CanvasBackground, MediaAsset, Project, Time};
 
 use super::GpuContext;
 use super::compositor::{Compositor, CompositorConfig, create_canvas};
 use super::frames::{FetchPolicy, FrameLookup, FrameProvider, Pace, PlaceholderKind};
 use super::offscreen::{OUTPUT_FORMAT, Readback};
-use super::plan::{LayerContent, RenderPlan, build_plan};
+use super::plan::{BackgroundPlan, LayerContent, RenderPlan, build_plan};
 use super::present::PresentPass;
 use crate::media::readers::{DecodePath, ReaderOptions, ReaderPool};
 
@@ -275,9 +275,18 @@ fn failure_error((media, kind): (MediaId, PlaceholderKind)) -> RenderError {
     }
 }
 
-/// The media of the first clip that the plan draws as a placeholder because its media id is not
-/// in the project (an invalid project; `Project::validate` rejects it).
+/// The media of the first clip (or of the image background) that the plan draws as a
+/// placeholder because its media id is not in the project (an invalid project;
+/// `Project::validate` rejects it).
 fn unknown_media(project: &Project, plan: &RenderPlan) -> Option<MediaId> {
+    if let BackgroundPlan::Image {
+        content: LayerContent::Placeholder(_),
+        ..
+    } = plan.background
+        && let CanvasBackground::Image { media } = project.background
+    {
+        return Some(media);
+    }
     plan.layers
         .iter()
         .filter(|layer| matches!(layer.content, LayerContent::Placeholder(_)))
@@ -325,5 +334,137 @@ impl FrameProvider for Recording<'_> {
     fn image(&mut self, media: MediaId, policy: FetchPolicy) -> FrameLookup {
         let lookup = self.inner.image(media, policy);
         self.record(media, lookup)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use app_core::media::MediaPath;
+    use app_core::props::{CropInsets, Vec2};
+    use app_core::{Clip, ClipSource, FrameRate, Rgba8, Track, TrackKind};
+
+    use super::*;
+    use crate::media::readers::ReaderOptions;
+    use crate::media::{fingerprint, probe};
+    use crate::render::compositor::MissingLayers;
+    use crate::render::{AdapterMode, Readback};
+
+    fn asset(name: &str) -> MediaAsset {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/media")
+            .join(name);
+        let probed = probe(&path).expect("probe");
+        MediaAsset {
+            id: MediaId::new(),
+            kind: probed.kind,
+            path: MediaPath::absolute(path.to_string_lossy()),
+            fingerprint: fingerprint(&path).expect("fingerprint"),
+            info: probed.info,
+        }
+    }
+
+    /// Every 0350 property and a blurred background: a cropped, flipped, rotated video on the
+    /// main track and a scaled, moved, half-transparent image above it.
+    fn scene() -> Project {
+        let video = asset("h264-aac.mp4");
+        let image = asset("image-alpha.png");
+        let mut main = Clip {
+            source: ClipSource::media_at(video.id, Time::ZERO),
+            ..Clip::color("V", Time::ZERO, Time::from_seconds(1), Rgba8::BLACK)
+        };
+        let visual = main.visual.as_mut().expect("visual");
+        visual.crop.value = CropInsets {
+            left: 0.1,
+            top: 0.0,
+            right: 0.2,
+            bottom: 0.1,
+        };
+        visual.flip.horizontal = true;
+        visual.rotation.value = 20.0;
+        let mut overlay = Clip {
+            source: ClipSource::media_at(image.id, Time::ZERO),
+            ..Clip::color("I", Time::ZERO, Time::from_seconds(1), Rgba8::BLACK)
+        };
+        let visual = overlay.visual.as_mut().expect("visual");
+        visual.scale.value = Vec2 { x: 0.6, y: 0.4 };
+        visual.position.value = Vec2 { x: 0.2, y: 0.25 };
+        visual.opacity.value = 0.5;
+        let mut project = Project::new("Parity");
+        project.settings.width = 128;
+        project.settings.height = 72;
+        project.settings.frame_rate = FrameRate::FPS_30;
+        project.background = CanvasBackground::Blur { amount: 0.8 };
+        project.media = vec![video, image];
+        project.tracks[0].clips = vec![main];
+        let mut track = Track::new(TrackKind::Video, "Overlay");
+        track.clips = vec![overlay];
+        project.tracks.insert(0, track);
+        project.validate().expect("valid");
+        project
+    }
+
+    /// Export equals the preview (render-graph.md §4.5 "Same pixels as the preview at full
+    /// quality"): the preview's compositor configuration (`BestAvailable`, waiting until no layer
+    /// is stale or missing) and its present pass give the offline renderer's pixels.
+    #[test]
+    fn the_preview_path_gives_the_offline_pixels() {
+        let gpu = Arc::new(GpuContext::new_with(AdapterMode::SoftwareOnly).expect("WARP"));
+        let project = scene();
+        let size = (128, 72);
+        let mut offline = OfflineRenderer::new(Arc::clone(&gpu), OfflineOptions::default());
+        let exported = match offline
+            .render_frame(&project, 10, size, OutputFormat::Rgba8)
+            .expect("render")
+        {
+            RenderedFrame::Rgba8(rgba) => rgba.to_vec(),
+            RenderedFrame::Gpu(_) => panic!("asked for Rgba8"),
+        };
+
+        let mut compositor = Compositor::new(&gpu);
+        let mut readers = ReaderPool::new(Some(Arc::clone(&gpu)), ReaderOptions::default(), |_| {});
+        readers.set_project(&project);
+        let plan = build_plan(
+            &project,
+            Time::from_frames(10, project.settings.frame_rate),
+            size,
+        );
+        let (_texture, canvas) = create_canvas(&gpu.device, size);
+        let mut output = PresentPass::new(&gpu.device, OUTPUT_FORMAT);
+        let mut readback = Readback::new(&gpu.device, size);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let previewed = loop {
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            compositor.invalidate();
+            let outcome = compositor.render_with(
+                &gpu,
+                &mut encoder,
+                &plan,
+                &mut readers,
+                &canvas,
+                MissingLayers::LeaveOut,
+            );
+            output.encode(
+                &gpu.device,
+                &gpu.queue,
+                &mut encoder,
+                &canvas,
+                size,
+                &readback.view,
+                size,
+            );
+            readback.encode_copy(&mut encoder);
+            let submission = gpu.queue.submit([encoder.finish()]);
+            compositor.submitted(&gpu);
+            let rgba = readback.read(&gpu, submission).expect("read-back").to_vec();
+            compositor.release_completed();
+            if outcome.stale_layers == 0 && outcome.missing_layers == 0 {
+                break rgba;
+            }
+            assert!(std::time::Instant::now() < deadline, "frames never arrived");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        assert!(previewed == exported, "the preview differs from the export");
     }
 }

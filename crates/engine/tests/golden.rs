@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use app_core::media::MediaPath;
+use app_core::props::{CropInsets, FitMode, Flip, Vec2, VisualProps};
 use app_core::{
     CanvasBackground, Clip, ClipSource, FrameRate, MediaAsset, MediaId, Project, Rgba8, Speed,
     Time, Track, TrackKind,
@@ -746,6 +747,286 @@ fn a_freeze_frame_holds_the_frame_under_the_playhead() {
             _ => n - 30,
         };
         assert_eq!(shown_frame(&picture), expected as u32, "frame {n}");
+    }
+}
+
+// ---- Clip properties and canvas backgrounds (task 0350) -------------------------------------
+
+const BACKGROUND: [u8; 4] = [0x20, 0x40, 0x60, 255];
+
+/// `clip` with `edit` applied to its visual props.
+fn with_visual(mut clip: Clip, edit: impl FnOnce(&mut VisualProps)) -> Clip {
+    edit(clip.visual.as_mut().expect("a visual clip"));
+    clip
+}
+
+/// The 64 x 64 SDR test pattern on the main track of a [`WIDE`] canvas, with `edit`.
+fn transformed(edit: impl FnOnce(&mut VisualProps)) -> Project {
+    let video = asset("h264-aac.mp4");
+    let clip = with_visual(media_clip(&video, Time::ZERO, ms(1000), Time::ZERO), edit);
+    project(WIDE, vec![video], vec![clip], Vec::new())
+}
+
+fn is_background(p: [u8; 4]) -> bool {
+    p == BACKGROUND
+}
+
+#[test]
+fn position_and_scale_move_and_resize_the_picture() {
+    let _serial = serial();
+    // Half size (36 x 36), centre moved by a quarter canvas width right and a fifth up:
+    // (64 + 32, 36 - 14.4) = (96, 21.6).
+    let project = transformed(|v| {
+        v.scale.value = Vec2 { x: 0.5, y: 0.5 };
+        v.position.value = Vec2 { x: 0.25, y: -0.2 };
+    });
+    let picture = golden("transform_position_scale", &project, 10);
+    assert!(!is_background(picture.pixel(96, 21)));
+    assert!(is_background(picture.pixel(64, 36)), "the old centre");
+    assert!(is_background(picture.pixel(76, 21)), "left of the picture");
+    assert!(is_background(picture.pixel(96, 42)), "below the picture");
+}
+
+#[test]
+fn rotation_turns_the_picture_clockwise_about_its_centre() {
+    let _serial = serial();
+    let picture = golden(
+        "transform_rotation_30",
+        &transformed(|v| v.rotation.value = 30.0),
+        10,
+    );
+    // The 72 x 72 square turned clockwise by 30 degrees has its vertices at (50.8, -13.2),
+    // (113.2, 22.8), (77.2, 85.2) and (14.8, 49.2).
+    for inside in [(28, 36), (100, 36), (64, 2), (108, 22)] {
+        assert!(
+            !is_background(picture.pixel(inside.0, inside.1)),
+            "{inside:?}"
+        );
+    }
+    // (108, 50) would be inside after a counter-clockwise turn.
+    for outside in [(20, 5), (120, 60), (108, 50)] {
+        assert!(
+            is_background(picture.pixel(outside.0, outside.1)),
+            "{outside:?}"
+        );
+    }
+    // A quarter turn of a square equals the source rotated, so it differs from the upright one.
+    let quarter = render(&transformed(|v| v.rotation.value = 90.0), 10);
+    assert_ne!(quarter, render(&sdr_project(), 10));
+}
+
+#[test]
+fn non_uniform_scale_stretches_one_axis() {
+    let _serial = serial();
+    // 1.5 x 0.5: 108 x 36, centred.
+    let picture = golden(
+        "transform_non_uniform_scale",
+        &transformed(|v| v.scale.value = Vec2 { x: 1.5, y: 0.5 }),
+        10,
+    );
+    assert!(!is_background(picture.pixel(12, 36)));
+    assert!(!is_background(picture.pixel(115, 36)));
+    assert!(is_background(picture.pixel(64, 10)));
+    assert!(is_background(picture.pixel(64, 62)));
+}
+
+/// `picture` mirrored left to right.
+fn mirrored(picture: &Picture) -> Picture {
+    let (w, h) = picture.size;
+    let rgba = (0..h)
+        .flat_map(|y| (0..w).rev().flat_map(move |x| picture.pixel(x, y)))
+        .collect();
+    Picture::new(picture.size, rgba)
+}
+
+#[test]
+fn flip_mirrors_the_picture() {
+    let _serial = serial();
+    let upright = Picture::new(WIDE, render(&sdr_project(), 10));
+    let flip = |horizontal, vertical| Flip {
+        horizontal,
+        vertical,
+    };
+    let horizontal = golden(
+        "transform_flip_horizontal",
+        &transformed(|v| v.flip = flip(true, false)),
+        10,
+    );
+    let diff = Diff::of(&mirrored(&upright), &horizontal);
+    assert!(
+        diff.max <= 1,
+        "a horizontal flip is the mirror image: {diff:?}"
+    );
+    let vertical = golden(
+        "transform_flip_vertical",
+        &transformed(|v| v.flip = flip(false, true)),
+        10,
+    );
+    assert_ne!(vertical, upright);
+    // Both flips are a half turn.
+    let both = render(&transformed(|v| v.flip = flip(true, true)), 10);
+    let half_turn = render(&transformed(|v| v.rotation.value = 180.0), 10);
+    let diff = Diff::of(&Picture::new(WIDE, both), &Picture::new(WIDE, half_turn));
+    assert!(diff.max <= 1, "{diff:?}");
+}
+
+#[test]
+fn crop_cuts_the_source_and_fits_what_is_left() {
+    let _serial = serial();
+    // The middle half (32 x 64) of the square, fitted: 36 x 72 at x = 46.
+    let project = transformed(|v| {
+        v.crop.value = CropInsets {
+            left: 0.25,
+            top: 0.0,
+            right: 0.25,
+            bottom: 0.0,
+        }
+    });
+    let picture = golden("transform_crop", &project, 10);
+    assert!(is_background(picture.pixel(44, 36)));
+    assert!(!is_background(picture.pixel(47, 36)));
+    assert!(!is_background(picture.pixel(80, 36)));
+    assert!(is_background(picture.pixel(83, 36)));
+    // The middle column of the source stays in the middle.
+    let upright = Picture::new(WIDE, render(&sdr_project(), 10));
+    let diff = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).map(|(x, y)| x.abs_diff(y)).max();
+    assert!(diff(picture.pixel(64, 36), upright.pixel(64, 36)) <= Some(24));
+}
+
+#[test]
+fn opacity_blends_the_picture_over_the_background() {
+    let _serial = serial();
+    let picture = golden(
+        "transform_opacity",
+        &transformed(|v| v.opacity.value = 0.25),
+        10,
+    );
+    let upright = Picture::new(WIDE, render(&sdr_project(), 10));
+    // A quarter of the picture plus three quarters of the background.
+    for (x, y) in [(40, 20), (64, 36), (90, 60)] {
+        let (p, q) = (picture.pixel(x, y), upright.pixel(x, y));
+        for c in 0..3 {
+            let expected = 0.25 * f64::from(q[c]) + 0.75 * f64::from(BACKGROUND[c]);
+            assert!(
+                (f64::from(p[c]) - expected).abs() <= 1.5,
+                "({x}, {y}): {p:?} against {expected}"
+            );
+        }
+    }
+}
+
+#[test]
+fn fill_and_stretch_cover_the_canvas() {
+    let _serial = serial();
+    for (name, fit) in [
+        ("fit_fill", FitMode::Fill),
+        ("fit_stretch", FitMode::Stretch),
+    ] {
+        let picture = golden(name, &transformed(|v| v.fit = fit), 10);
+        assert!(
+            picture.pixels().all(|p| !is_background(*p)),
+            "{name}: no pillarbox"
+        );
+    }
+}
+
+#[test]
+fn blur_background_fills_the_pillarbox_with_the_blurred_picture() {
+    let _serial = serial();
+    let mut project = sdr_project();
+    project.background = CanvasBackground::Blur { amount: 1.0 };
+    let picture = golden("background_blur", &project, 10);
+    // The picture itself is unchanged.
+    let upright = Picture::new(WIDE, render(&sdr_project(), 10));
+    assert_eq!(
+        picture.pixels_in(SQUARE_IN_WIDE).collect::<Vec<_>>(),
+        upright.pixels_in(SQUARE_IN_WIDE).collect::<Vec<_>>()
+    );
+    // The pillarbox shows coloured, smooth content: not the colour background, not black.
+    let pillar: Vec<[u8; 4]> = picture.pixels_in((0, 0, 28, 72)).collect();
+    assert!(
+        pillar
+            .iter()
+            .all(|&p| p != BACKGROUND && p != [0, 0, 0, 255])
+    );
+    let steps = (1..28)
+        .map(|x| luma(picture.pixel(x, 36)) - luma(picture.pixel(x - 1, 36)))
+        .fold(0.0_f64, |m, d| m.max(d.abs()));
+    assert!(steps < 0.15, "blurred: largest step {steps:.3}");
+    // A weaker blur is closer to the sharp fill.
+    project.background = CanvasBackground::Blur { amount: 0.2 };
+    golden("background_blur_weak", &project, 10);
+
+    // After the main clip ends, only an overlay: the blurred background is black.
+    let video = asset("h264-aac.mp4");
+    let mut project = project_with_overlay_after_main(&video);
+    project.background = CanvasBackground::Blur { amount: 1.0 };
+    let picture = Picture::new(WIDE, render(&project, 45));
+    assert!(
+        picture
+            .pixels_in((0, 0, 20, 72))
+            .all(|p| p == [0, 0, 0, 255])
+    );
+}
+
+/// The SDR clip for 1 s on the main track, a half-size colour overlay for 2 s above it.
+fn project_with_overlay_after_main(video: &MediaAsset) -> Project {
+    let overlay = with_visual(
+        color_clip(Time::ZERO, ms(2000), Rgba8::rgb(250, 250, 250)),
+        |v| v.scale.value = Vec2 { x: 0.5, y: 0.5 },
+    );
+    project(
+        WIDE,
+        vec![video.clone()],
+        vec![media_clip(video, Time::ZERO, ms(1000), Time::ZERO)],
+        vec![(vec![overlay], false)],
+    )
+}
+
+#[test]
+fn image_background_is_drawn_with_fill() {
+    let _serial = serial();
+    let video = asset("h264-aac.mp4");
+    let image = asset("image.png");
+    let mut project = project(
+        WIDE,
+        vec![video.clone(), image.clone()],
+        vec![media_clip(&video, Time::ZERO, ms(1000), Time::ZERO)],
+        Vec::new(),
+    );
+    project.background = CanvasBackground::Image { media: image.id };
+    project.validate().expect("valid");
+    let picture = golden("background_image", &project, 10);
+    let upright = Picture::new(WIDE, render(&sdr_project(), 10));
+    assert_eq!(
+        picture.pixels_in(SQUARE_IN_WIDE).collect::<Vec<_>>(),
+        upright.pixels_in(SQUARE_IN_WIDE).collect::<Vec<_>>()
+    );
+    assert!(
+        picture
+            .pixels_in((0, 0, 28, 72))
+            .all(|p| p != BACKGROUND && p != [0, 0, 0, 255])
+    );
+    // The image alone (main track empty) fills the canvas: 64 x 48 at 128 x 96, cut top and
+    // bottom.
+    project.tracks[0].clips.clear();
+    let alone = golden("background_image_alone", &project, 10);
+    assert!(alone.pixels().all(|p| !is_background(*p)));
+
+    // An offline background image: the placeholder in the preview and in golden tests, an
+    // error in export.
+    let offline = moved(&image, &fixture("does-not-exist.png"));
+    project.media.push(offline.clone());
+    project.background = CanvasBackground::Image { media: offline.id };
+    let stripes = Picture::new(WIDE, render(&project, 10));
+    let mut colours: Vec<[u8; 4]> = stripes.pixels().copied().collect();
+    colours.sort_unstable();
+    colours.dedup();
+    assert_eq!(colours.len(), 2, "two stripe colours");
+    let mut strict = renderer(scene_gpu(), FailedMedia::Error);
+    match strict.render_frame(&project, 10, WIDE, OutputFormat::Rgba8) {
+        Err(err) => assert_eq!(err, RenderError::MediaOffline(offline.id)),
+        Ok(_) => panic!("rendered without an error"),
     }
 }
 

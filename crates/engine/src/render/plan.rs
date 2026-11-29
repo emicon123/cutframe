@@ -4,13 +4,29 @@
 //! golden tests share it, and it is compared with the previous plan (`PartialEq`) to skip
 //! redundant work.
 //!
-//! What task 0320 fills in: the frame grid, layer order, layer content, the fit rectangle and the
-//! opacity. Crop, scale, rotation, position, flip and the `Blur` / `Image` canvas backgrounds are
-//! task 0350; until then the plan carries zero crop and a fit-only transform, and those
-//! backgrounds fall back to black (see [`BackgroundPlan`]).
+//! **Placement of a layer** (task 0350, timeline-editing.md §3.6 and §7: crop, fit, transform),
+//! with every animatable property evaluated by `Animated::at` at the clip-local time:
+//!
+//! 1. **Crop.** The insets cut fractions of the display-oriented source; the visible part is
+//!    `w x (1 - left - right)` by `h x (1 - top - bottom)`. Colour clips and placeholders ignore
+//!    crop (they have no source).
+//! 2. **Fit.** That visible part is sized into the canvas (`fit` contain, `fill` cover,
+//!    `stretch`) and centred: this is the layer's base size `(bw, bh)`.
+//! 3. **Transform** about the layer's centre, as `position + R · S · F · local`: in local
+//!    coordinates (the centred base rectangle, `x` right, `y` down) flip `F` mirrors first, then
+//!    the non-uniform scale `S` stretches along the layer's own axes, then `R` rotates clockwise
+//!    by `rotation` degrees, then the centre moves to the canvas centre plus `position` (in
+//!    canvas widths and heights, `y` down). Negative scale factors mirror like flip.
+//! 4. **Opacity** multiplies the premultiplied layer in the layer pass.
+//!
+//! The result is [`LayerPlan::transform`] (the unit quad to canvas pixels) and
+//! [`LayerPlan::crop`] (the source UV sub-rectangle the unit quad shows).
+//!
+//! **Canvas background** ([`BackgroundPlan`], §4.2 step 1): a colour, the main-track layer
+//! blurred with fill, or an image drawn with fill.
 
 use app_core::media::MediaKind;
-use app_core::props::CropInsets;
+use app_core::props::{CropInsets, Flip, Vec2, VisualProps};
 use app_core::{
     CanvasBackground, Clip, ClipId, ClipSource, FitMode, MediaId, Project, Rgba8, Time, Track,
     TrackKind,
@@ -40,11 +56,32 @@ pub struct RenderPlan {
 #[derive(Debug, Clone, PartialEq)]
 pub enum BackgroundPlan {
     /// Clear to this colour (taken as R'G'B', straight alpha).
-    ///
-    /// TODO(0350): `CanvasBackground::Blur` and `CanvasBackground::Image` get their own variants
-    /// (a blurred fill of the main-track layer, an image drawn with fill). Until then both are
-    /// planned as opaque black, the default background.
     Color(Rgba8),
+    /// The main-track layer's picture with fill, blurred (`CanvasBackground::Blur`). Black where
+    /// no main-track clip is drawn (`main` is `None`) or its frame is missing.
+    Blur {
+        /// 0..=1; the compositor turns it into a Gaussian sigma relative to the render size
+        /// (`compositor::blur_sigma`).
+        amount: f32,
+        main: Option<BlurSource>,
+    },
+    /// An image drawn with fill over black (`CanvasBackground::Image`). `content` is
+    /// [`LayerContent::Image`], or an offline placeholder when the media is not in the project.
+    Image {
+        content: LayerContent,
+        /// The image's fill rectangle in canvas pixels.
+        transform: Affine2,
+    },
+}
+
+/// What a blurred background shows: a layer of the plan, placed again with fill.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BlurSource {
+    /// Index of the main-track layer in [`RenderPlan::layers`] (its content and crop are used).
+    pub layer: usize,
+    /// The layer's cropped picture with `fill`, centred, flipped like the clip, in canvas pixels.
+    /// Scale, rotation, position and opacity are not applied.
+    pub transform: Affine2,
 }
 
 /// One clip drawn over the layers below it.
@@ -52,10 +89,11 @@ pub enum BackgroundPlan {
 pub struct LayerPlan {
     pub clip: ClipId,
     pub content: LayerContent,
-    /// Placement of the layer's unit quad in canvas pixels. In 0320 only the fit rectangle
-    /// (`VisualProps::fit`); 0350 adds crop, scale, rotation, position and flip.
+    /// Placement of the layer's unit quad in canvas pixels after crop, fit, flip, scale, rotation
+    /// and position (module docs).
     pub transform: Affine2,
-    /// Fractions of the upright source cut from each side. Always zero in 0320 (0350).
+    /// Fractions of the upright source cut from each side: the unit quad shows the source UV
+    /// rectangle `(left, top)..(1 - right, 1 - bottom)`. Zero for colour clips and placeholders.
     pub crop: CropInsets,
     /// 0..=1, `VisualProps::opacity` at the plan's time. Applied to the premultiplied layer.
     pub opacity: f32,
@@ -118,32 +156,43 @@ impl Affine2 {
 /// - Video layers sample the source at the centre of the project frame, mapped through the
 ///   clip's speed and direction ([`Clip::frame_sample_time`], `clip-speed-audio.md` §3.2);
 ///   freeze frames at their source time. Images have no time.
-/// - A media id that is not in `project.media` gives an `Offline` placeholder over the canvas.
-///   Media without a video stream (audio-only media, which `Project::validate` keeps off video
-///   tracks) draws nothing.
+/// - Each layer is placed by crop, fit, flip, scale, rotation and position (module docs).
+/// - A media id that is not in `project.media` gives an `Offline` placeholder placed like a
+///   colour clip. Media without a video stream (audio-only media, which `Project::validate`
+///   keeps off video tracks) draws nothing.
 pub fn build_plan(project: &Project, t: Time, render_size: (u32, u32)) -> RenderPlan {
     let rate = project.settings.frame_rate;
     let frame = t.to_frames(rate);
     let time = Time::from_frames(frame, rate);
     let frame_duration = rate.frame_duration();
     let canvas = (project.settings.width, project.settings.height);
+    let main = project.main_index();
     // The main track and everything above it; without a main track (a broken project) all tracks.
-    let drawn = project
-        .main_index()
-        .map_or(project.tracks.len(), |main| main + 1);
-    let layers = project.tracks[..drawn]
-        .iter()
-        .rev()
-        .filter(|track| track.kind == TrackKind::Video && !track.hidden)
-        .filter_map(|track| active_clip(track, time))
-        .filter_map(|clip| layer(project, clip, time, frame_duration, canvas))
-        .collect();
+    let drawn = main.map_or(project.tracks.len(), |main| main + 1);
+    let mut layers = Vec::with_capacity(drawn);
+    // The main-track layer's index and shape, for a blurred background.
+    let mut main_layer = None;
+    for (index, track) in project.tracks[..drawn].iter().enumerate().rev() {
+        if track.kind != TrackKind::Video || track.hidden {
+            continue;
+        }
+        let Some(clip) = active_clip(track, time) else {
+            continue;
+        };
+        let Some((layer, shape)) = layer(project, clip, time, frame_duration, canvas) else {
+            continue;
+        };
+        if Some(index) == main {
+            main_layer = Some((layers.len(), shape));
+        }
+        layers.push(layer);
+    }
     RenderPlan {
         frame,
         time,
         canvas,
         render_size,
-        background: background(&project.background),
+        background: background(project, canvas, main_layer),
         layers,
     }
 }
@@ -177,13 +226,21 @@ fn active_clip(track: &Track, t: Time) -> Option<&Clip> {
     track.clips[..started].last().filter(|c| t < c.end())
 }
 
+/// What a layer's picture is before the transform: its visible (cropped) size, whose aspect
+/// fit and fill use, and the clip's flip. A blurred background places it again with fill.
+#[derive(Debug, Clone, Copy)]
+struct Shape {
+    visible: (f64, f64),
+    flip: Flip,
+}
+
 fn layer(
     project: &Project,
     clip: &Clip,
     t: Time,
     frame_duration: Time,
     canvas: (u32, u32),
-) -> Option<LayerPlan> {
+) -> Option<(LayerPlan, Shape)> {
     let (content, source_size) = match &clip.source {
         ClipSource::Color { color } => (LayerContent::Color(*color), None),
         // TODO(0510): text layers.
@@ -223,48 +280,153 @@ fn layer(
             }
         },
     };
-    let visual = clip.visual.as_ref();
-    let fit = visual.map_or(FitMode::Fit, |v| v.fit);
-    // Colour cards and placeholders have no shape of their own: they cover the canvas.
-    let transform = fit_rect(source_size.unwrap_or(canvas), canvas, fit);
-    Some(LayerPlan {
+    let defaults = VisualProps::default();
+    let visual = clip.visual.as_ref().unwrap_or(&defaults);
+    let local = t - clip.start;
+    // Colour cards and placeholders have no source of their own: canvas-sized, never cropped.
+    let (size, crop) = match source_size {
+        Some(size) => (size, visual.crop.at(local)),
+        None => (canvas, CropInsets::default()),
+    };
+    let visible = (
+        f64::from(size.0) * f64::from(1.0 - crop.left - crop.right),
+        f64::from(size.1) * f64::from(1.0 - crop.top - crop.bottom),
+    );
+    let transform = place(
+        visible,
+        canvas,
+        visual.fit,
+        visual.scale.at(local),
+        visual.rotation.at(local),
+        visual.position.at(local),
+        visual.flip,
+    );
+    let plan = LayerPlan {
         clip: clip.id,
         content,
         transform,
-        crop: CropInsets::default(),
-        opacity: visual.map_or(1.0, |v| v.opacity.at(t - clip.start)),
-    })
-}
-
-/// The centred rectangle a `source`-sized picture occupies on the canvas under `fit`.
-fn fit_rect(source: (u32, u32), canvas: (u32, u32), fit: FitMode) -> Affine2 {
-    let (cw, ch) = (f64::from(canvas.0), f64::from(canvas.1));
-    let (sw, sh) = (f64::from(source.0), f64::from(source.1));
-    let (w, h) = if fit == FitMode::Stretch || sw == 0.0 || sh == 0.0 {
-        (cw, ch)
-    } else {
-        let (sx, sy) = (cw / sw, ch / sh);
-        let s = if fit == FitMode::Fit {
-            sx.min(sy)
-        } else {
-            sx.max(sy)
-        };
-        (sw * s, sh * s)
+        crop,
+        opacity: visual.opacity.at(local),
     };
-    Affine2::rect(
-        ((cw - w) / 2.0) as f32,
-        ((ch - h) / 2.0) as f32,
-        w as f32,
-        h as f32,
-    )
+    let shape = Shape {
+        visible,
+        flip: visual.flip,
+    };
+    Some((plan, shape))
 }
 
-fn background(background: &CanvasBackground) -> BackgroundPlan {
-    match background {
-        CanvasBackground::Color { color } => BackgroundPlan::Color(*color),
-        // TODO(0350): blurred main-track fill and image backgrounds.
-        CanvasBackground::Blur { .. } | CanvasBackground::Image { .. } => {
-            BackgroundPlan::Color(Rgba8::BLACK)
+/// The unit quad of a picture whose visible part is `visible` (only its aspect matters, except
+/// for `stretch`), placed on the canvas as `position + R · S · F · local` about the centre of its
+/// `fit` rectangle (module docs).
+fn place(
+    visible: (f64, f64),
+    canvas: (u32, u32),
+    fit: FitMode,
+    scale: Vec2,
+    rotation: f32,
+    position: Vec2,
+    flip: Flip,
+) -> Affine2 {
+    let (cw, ch) = (f64::from(canvas.0), f64::from(canvas.1));
+    let (w, h) = fit_size(visible, (cw, ch), fit);
+    let mirror = |flipped: bool| if flipped { -1.0 } else { 1.0 };
+    // The local edge vectors after F, then S: the unit quad's u edge along x, its v edge along y.
+    let ax = w * f64::from(scale.x) * mirror(flip.horizontal);
+    let ay = h * f64::from(scale.y) * mirror(flip.vertical);
+    let (sin, cos) = sin_cos_degrees(rotation);
+    let cx = cw / 2.0 + f64::from(position.x) * cw;
+    let cy = ch / 2.0 + f64::from(position.y) * ch;
+    // P(u, v) = C + R (ax (u - 1/2), ay (v - 1/2)) with R = [cos -sin; sin cos]: clockwise on a
+    // canvas whose y axis points down.
+    let (a, b) = (cos * ax, 0.0 - sin * ay);
+    let (c, d) = (sin * ax, cos * ay);
+    // `+ 0.0` turns -0.0 into 0.0, so equal placements print alike in snapshots.
+    let entry = |v: f64| (v + 0.0) as f32;
+    Affine2 {
+        rows: [
+            [entry(a), entry(b), entry(cx - (a + b) / 2.0)],
+            [entry(c), entry(d), entry(cy - (c + d) / 2.0)],
+        ],
+    }
+}
+
+/// The size a `visible`-sized picture gets in a `canvas`-sized frame under `fit`.
+fn fit_size(visible: (f64, f64), canvas: (f64, f64), fit: FitMode) -> (f64, f64) {
+    let ((sw, sh), (cw, ch)) = (visible, canvas);
+    if fit == FitMode::Stretch || sw <= 0.0 || sh <= 0.0 {
+        return (cw, ch);
+    }
+    let (sx, sy) = (cw / sw, ch / sh);
+    let s = if fit == FitMode::Fit {
+        sx.min(sy)
+    } else {
+        sx.max(sy)
+    };
+    (sw * s, sh * s)
+}
+
+/// `(sin, cos)` of `degrees`, exact for multiples of 90 so quarter turns stay axis-aligned.
+fn sin_cos_degrees(degrees: f32) -> (f64, f64) {
+    let turn = f64::from(degrees).rem_euclid(360.0);
+    if turn == 0.0 {
+        (0.0, 1.0)
+    } else if turn == 90.0 {
+        (1.0, 0.0)
+    } else if turn == 180.0 {
+        (0.0, -1.0)
+    } else if turn == 270.0 {
+        (-1.0, 0.0)
+    } else {
+        turn.to_radians().sin_cos()
+    }
+}
+
+fn background(
+    project: &Project,
+    canvas: (u32, u32),
+    main_layer: Option<(usize, Shape)>,
+) -> BackgroundPlan {
+    let fill = |visible, flip| {
+        place(
+            visible,
+            canvas,
+            FitMode::Fill,
+            Vec2::ONE,
+            0.0,
+            Vec2::ZERO,
+            flip,
+        )
+    };
+    match project.background {
+        CanvasBackground::Color { color } => BackgroundPlan::Color(color),
+        CanvasBackground::Blur { amount } => BackgroundPlan::Blur {
+            amount,
+            main: main_layer.map(|(layer, shape)| BlurSource {
+                layer,
+                transform: fill(shape.visible, shape.flip),
+            }),
+        },
+        CanvasBackground::Image { media } => {
+            let image = project
+                .media_asset(media)
+                .filter(|asset| asset.kind == MediaKind::Image)
+                .and_then(|asset| asset.info.video.as_ref());
+            match image {
+                Some(info) => {
+                    let (w, h) = info.display_size();
+                    BackgroundPlan::Image {
+                        content: LayerContent::Image {
+                            media,
+                            convert: ConvertParams::for_image(info),
+                        },
+                        transform: fill((f64::from(w), f64::from(h)), Flip::default()),
+                    }
+                }
+                None => BackgroundPlan::Image {
+                    content: LayerContent::Placeholder(PlaceholderKind::Offline),
+                    transform: Affine2::rect(0.0, 0.0, canvas.0 as f32, canvas.1 as f32),
+                },
+            }
         }
     }
 }
@@ -272,7 +434,7 @@ fn background(background: &CanvasBackground) -> BackgroundPlan {
 #[cfg(test)]
 mod tests {
     use app_core::media::{MediaAsset, Rotation, samples};
-    use app_core::props::VisualProps;
+    use app_core::props::{Flip, Vec2, VisualProps};
     use app_core::{FrameRate, LinkId, ProjectId, Rational, TrackId};
     use uuid::Uuid;
 
@@ -686,29 +848,333 @@ mod tests {
         assert_eq!(rect.apply((1.0, 1.0)), (1263.75, 1080.0));
     }
 
-    #[test]
-    fn opacity_is_read_and_crop_is_zero() {
-        let mut clip = color_clip(100, Time::ZERO, long(1), Rgba8::rgb(1, 2, 3));
-        let visual = clip.visual.as_mut().unwrap();
-        visual.opacity.value = 0.25;
-        visual.crop.value.left = 0.5;
-        let project = project(
+    /// A 1920x1080 project with `clip` alone on the main track and the sample video and photo.
+    fn single(clip: Clip) -> Project {
+        let mut project = project(
             Vec::new(),
             track(10, TrackKind::Video, vec![clip]),
             Vec::new(),
         );
-        let layer = &build_plan(&project, Time::ZERO, FULL_HD).layers[0];
-        assert_eq!(layer.opacity, 0.25);
-        assert_eq!(layer.crop, CropInsets::default(), "crop is task 0350");
-        assert_eq!(layer.content, LayerContent::Color(Rgba8::rgb(1, 2, 3)));
+        project.media = vec![
+            with_id(samples::video(1), 50),
+            with_id(samples::image(2), 51),
+        ];
+        project
+    }
+
+    const VIDEO: MediaId = MediaId(Uuid::from_u128(50));
+    const PHOTO: MediaId = MediaId(Uuid::from_u128(51));
+
+    /// A clip of the 1920x1080 sample video with `edit` applied to its visual props.
+    fn video_with(edit: impl FnOnce(&mut VisualProps)) -> Clip {
+        let mut clip = media_clip(100, Time::ZERO, long(1), VIDEO, Time::ZERO);
+        edit(clip.visual.as_mut().unwrap());
+        clip
+    }
+
+    fn colour_with(edit: impl FnOnce(&mut VisualProps)) -> Clip {
+        let mut clip = color_clip(100, Time::ZERO, long(1), Rgba8::rgb(1, 2, 3));
+        edit(clip.visual.as_mut().unwrap());
+        clip
+    }
+
+    fn first_layer(clip: Clip) -> LayerPlan {
+        build_plan(&single(clip), Time::ZERO, FULL_HD).layers[0].clone()
+    }
+
+    /// The canvas points of the unit quad's corners (0,0), (1,0), (1,1), (0,1).
+    fn corners(transform: Affine2) -> [(f32, f32); 4] {
+        [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|p| transform.apply(p))
+    }
+
+    fn assert_near(actual: [(f32, f32); 4], expected: [(f32, f32); 4]) {
+        for (a, e) in actual.iter().zip(&expected) {
+            assert!(
+                (a.0 - e.0).abs() < 1e-2 && (a.1 - e.1).abs() < 1e-2,
+                "{actual:?} against {expected:?}"
+            );
+        }
     }
 
     #[test]
-    fn blur_and_image_backgrounds_fall_back_to_black() {
+    fn opacity_is_read_and_colour_clips_ignore_crop() {
+        let layer = first_layer(colour_with(|v| {
+            v.opacity.value = 0.25;
+            v.crop.value.left = 0.5;
+        }));
+        assert_eq!(layer.opacity, 0.25);
+        assert_eq!(layer.crop, CropInsets::default());
+        assert_eq!(layer.content, LayerContent::Color(Rgba8::rgb(1, 2, 3)));
+        assert_eq!(layer.transform, Affine2::rect(0.0, 0.0, 1920.0, 1080.0));
+    }
+
+    #[test]
+    fn crop_cuts_the_source_before_fit() {
+        let crop = CropInsets {
+            left: 0.25,
+            top: 0.0,
+            right: 0.25,
+            bottom: 0.0,
+        };
+        // The middle half (960x1080) of the 1920x1080 source is fitted: full height, centred.
+        let layer = first_layer(video_with(|v| v.crop.value = crop));
+        assert_eq!(layer.crop, crop);
+        assert_eq!(layer.transform, Affine2::rect(480.0, 0.0, 960.0, 1080.0));
+        // With fill the visible part covers the canvas.
+        let layer = first_layer(video_with(|v| {
+            v.crop.value = crop;
+            v.fit = FitMode::Fill;
+        }));
+        assert_eq!(layer.transform, Affine2::rect(0.0, -540.0, 1920.0, 2160.0));
+        // A top/bottom crop of a 4:3 photo in a 16:9 canvas.
+        let mut clip = media_clip(100, Time::ZERO, long(1), PHOTO, Time::ZERO);
+        clip.visual.as_mut().unwrap().crop.value = CropInsets {
+            top: 0.125,
+            bottom: 0.125,
+            ..CropInsets::default()
+        };
+        // 4032 x 2268 visible = 16:9: it fills the canvas exactly.
+        assert_eq!(
+            first_layer(clip).transform,
+            Affine2::rect(0.0, 0.0, 1920.0, 1080.0)
+        );
+    }
+
+    #[test]
+    fn scale_is_non_uniform_about_the_centre() {
+        let layer = first_layer(colour_with(|v| v.scale.value = Vec2 { x: 0.5, y: 2.0 }));
+        assert_eq!(layer.transform, Affine2::rect(480.0, -540.0, 960.0, 2160.0));
+        // Scale multiplies the fitted size: a 4:3 photo is 1440 wide when fitted.
+        let mut clip = media_clip(100, Time::ZERO, long(1), PHOTO, Time::ZERO);
+        clip.visual.as_mut().unwrap().scale.value = Vec2 { x: 2.0, y: 1.0 };
+        assert_eq!(
+            first_layer(clip).transform,
+            Affine2::rect(-480.0, 0.0, 2880.0, 1080.0)
+        );
+    }
+
+    #[test]
+    fn position_moves_the_centre_in_canvas_widths_and_heights() {
+        let layer = first_layer(colour_with(|v| {
+            v.position.value = Vec2 { x: 0.25, y: -0.5 };
+            v.scale.value = Vec2 { x: 0.5, y: 0.5 };
+        }));
+        // Centre at (960 + 480, 540 - 540); 960 x 540.
+        assert_eq!(layer.transform, Affine2::rect(960.0, -270.0, 960.0, 540.0));
+    }
+
+    #[test]
+    fn rotation_is_clockwise_about_the_centre() {
+        let layer = first_layer(colour_with(|v| v.rotation.value = 90.0));
+        // The top-left corner goes to the top right; the quad is 1080 wide and 1920 tall.
+        assert_eq!(
+            corners(layer.transform),
+            [
+                (1500.0, -420.0),
+                (1500.0, 1500.0),
+                (420.0, 1500.0),
+                (420.0, -420.0)
+            ]
+        );
+        // -270 and 450 are the same quarter turn, exactly.
+        for degrees in [-270.0, 450.0] {
+            let other = first_layer(colour_with(|v| v.rotation.value = degrees));
+            assert_eq!(other.transform, layer.transform, "{degrees}");
+        }
+        // 45 degrees keeps the edge lengths and the centre.
+        let tilted = first_layer(colour_with(|v| v.rotation.value = 45.0)).transform;
+        let [a, b, c, _] = corners(tilted);
+        let length = |p: (f32, f32), q: (f32, f32)| (p.0 - q.0).hypot(p.1 - q.1);
+        assert!((length(a, b) - 1920.0).abs() < 1e-2);
+        assert!((length(b, c) - 1080.0).abs() < 1e-2);
+        assert_eq!(tilted.apply((0.5, 0.5)), (960.0, 540.0));
+        // Clockwise: the u edge points down-right.
+        assert!(b.0 > a.0 && b.1 > a.1);
+    }
+
+    #[test]
+    fn flip_mirrors_the_picture_in_its_own_frame() {
+        let flip = |horizontal, vertical| Flip {
+            horizontal,
+            vertical,
+        };
+        let h = first_layer(colour_with(|v| v.flip = flip(true, false))).transform;
+        // u = 0 (the source's left edge) is drawn on the right.
+        assert_eq!(h.apply((0.0, 0.0)), (1920.0, 0.0));
+        assert_eq!(h.apply((1.0, 1.0)), (0.0, 1080.0));
+        let v = first_layer(colour_with(|v| v.flip = flip(false, true))).transform;
+        assert_eq!(v.apply((0.0, 0.0)), (0.0, 1080.0));
+        // Flip horizontal, then a quarter turn clockwise: the source's top-left corner ends up at
+        // the bottom right of the turned picture, its top-right corner at the top right.
+        let turned = first_layer(colour_with(|v| {
+            v.flip = flip(true, false);
+            v.rotation.value = 90.0;
+        }))
+        .transform;
+        assert_eq!(turned.apply((0.0, 0.0)), (1500.0, 1500.0));
+        assert_eq!(turned.apply((1.0, 0.0)), (1500.0, -420.0));
+        // A mirrored layer keeps its crop: the UV sub-rectangle is the same, only drawn mirrored.
+        let crop = CropInsets {
+            left: 0.5,
+            ..CropInsets::default()
+        };
+        let layer = first_layer(video_with(|v| {
+            v.crop.value = crop;
+            v.flip = flip(true, false);
+        }));
+        assert_eq!(layer.crop, crop);
+        assert_eq!(layer.transform.apply((0.0, 0.5)), (1440.0, 540.0));
+    }
+
+    /// `position + R · S · F · local` about the layer centre, written out for the test.
+    fn reference(visual: &VisualProps, base: (f64, f64), canvas: (f64, f64)) -> Affine2 {
+        let f = |b: bool| if b { -1.0 } else { 1.0 };
+        let (s, p) = (visual.scale.value, visual.position.value);
+        let theta = f64::from(visual.rotation.value).to_radians();
+        let map = |u: f64, v: f64| {
+            // local, then F, then S, then R, then translate.
+            let (x, y) = ((u - 0.5) * base.0, (v - 0.5) * base.1);
+            let (x, y) = (x * f(visual.flip.horizontal), y * f(visual.flip.vertical));
+            let (x, y) = (x * f64::from(s.x), y * f64::from(s.y));
+            let (x, y) = (
+                x * theta.cos() - y * theta.sin(),
+                x * theta.sin() + y * theta.cos(),
+            );
+            (
+                x + canvas.0 / 2.0 + f64::from(p.x) * canvas.0,
+                y + canvas.1 / 2.0 + f64::from(p.y) * canvas.1,
+            )
+        };
+        let (o, ue, ve) = (map(0.0, 0.0), map(1.0, 0.0), map(0.0, 1.0));
+        Affine2 {
+            rows: [
+                [(ue.0 - o.0) as f32, (ve.0 - o.0) as f32, o.0 as f32],
+                [(ue.1 - o.1) as f32, (ve.1 - o.1) as f32, o.1 as f32],
+            ],
+        }
+    }
+
+    #[test]
+    fn placement_is_position_plus_rotation_scale_flip_of_local() {
+        let mut checked = 0;
+        for rotation in [0.0, 30.0, 90.0, 135.0, -60.0, 720.0 + 10.0] {
+            for scale in [(1.0, 1.0), (0.5, 2.0), (-1.5, 0.25)] {
+                for position in [(0.0, 0.0), (0.3, -0.2)] {
+                    for (horizontal, vertical) in [(false, false), (true, false), (true, true)] {
+                        let visual = VisualProps {
+                            rotation: app_core::props::Animated::constant(rotation),
+                            scale: app_core::props::Animated::constant(Vec2 {
+                                x: scale.0,
+                                y: scale.1,
+                            }),
+                            position: app_core::props::Animated::constant(Vec2 {
+                                x: position.0,
+                                y: position.1,
+                            }),
+                            flip: Flip {
+                                horizontal,
+                                vertical,
+                            },
+                            ..VisualProps::default()
+                        };
+                        let layer = first_layer(colour_with(|v| *v = visual.clone()));
+                        let expected = reference(&visual, (1920.0, 1080.0), (1920.0, 1080.0));
+                        assert_near(corners(layer.transform), corners(expected));
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(checked, 108);
+    }
+
+    #[test]
+    fn colour_clips_and_placeholders_take_the_transform() {
+        let mut clip = media_clip(
+            100,
+            Time::ZERO,
+            long(1),
+            MediaId(Uuid::from_u128(99)),
+            Time::ZERO,
+        );
+        clip.visual.as_mut().unwrap().scale.value = Vec2 { x: 0.5, y: 0.5 };
+        clip.visual.as_mut().unwrap().crop.value.left = 0.5;
+        let layer = first_layer(clip);
+        assert_eq!(
+            layer.content,
+            LayerContent::Placeholder(PlaceholderKind::Offline)
+        );
+        assert_eq!(layer.transform, Affine2::rect(480.0, 270.0, 960.0, 540.0));
+        assert_eq!(layer.crop, CropInsets::default(), "no source to crop");
+    }
+
+    #[test]
+    fn blur_backgrounds_refer_to_the_main_track_layer_with_fill() {
+        // A 4:3 photo on the main track, cropped on the left and flipped, a colour overlay above.
+        let mut main = media_clip(100, Time::ZERO, long(2), PHOTO, Time::ZERO);
+        let visual = main.visual.as_mut().unwrap();
+        visual.crop.value.left = 0.25;
+        visual.flip.horizontal = true;
+        visual.scale.value = Vec2 { x: 0.1, y: 0.1 };
         let mut project = project(
+            vec![track(
+                9,
+                TrackKind::Video,
+                vec![color_clip(101, Time::ZERO, long(4), Rgba8::BLACK)],
+            )],
+            track(10, TrackKind::Video, vec![main]),
             Vec::new(),
-            track(10, TrackKind::Video, Vec::new()),
-            Vec::new(),
+        );
+        project.media = vec![with_id(samples::image(2), 51)];
+        project.background = CanvasBackground::Blur { amount: 0.5 };
+        let plan = build_plan(&project, Time::ZERO, FULL_HD);
+        let BackgroundPlan::Blur { amount, main } = plan.background else {
+            panic!("{:?}", plan.background);
+        };
+        assert_eq!(amount, 0.5);
+        let main = main.expect("the main-track layer");
+        assert_eq!(main.layer, 0);
+        assert_eq!(plan.layers[main.layer].clip.0.as_u128(), 100);
+        // 3024 x 3024 visible: fill makes it 1920 square, mirrored, no scale.
+        assert_eq!(main.transform.apply((0.0, 0.0)), (1920.0, -420.0));
+        assert_eq!(main.transform.apply((1.0, 1.0)), (0.0, 1500.0));
+
+        // No main-track clip at 3 s (only the overlay), or a hidden main track: black.
+        let plan = build_plan(&project, long(3), FULL_HD);
+        assert_eq!(clip_ids(&plan), [101]);
+        assert!(matches!(
+            plan.background,
+            BackgroundPlan::Blur { main: None, .. }
+        ));
+        project.tracks[1].hidden = true;
+        let plan = build_plan(&project, Time::ZERO, FULL_HD);
+        assert!(matches!(
+            plan.background,
+            BackgroundPlan::Blur { main: None, .. }
+        ));
+    }
+
+    #[test]
+    fn image_backgrounds_are_drawn_with_fill() {
+        let mut project = single(colour_with(|_| {}));
+        project.background = CanvasBackground::Image { media: PHOTO };
+        let plan = build_plan(&project, Time::ZERO, FULL_HD);
+        let BackgroundPlan::Image { content, transform } = plan.background else {
+            panic!("{:?}", plan.background);
+        };
+        assert!(matches!(content, LayerContent::Image { media, .. } if media == PHOTO));
+        // 4032 x 3024 with fill in 1920 x 1080: 1920 x 1440, centred.
+        assert_eq!(transform, Affine2::rect(0.0, -180.0, 1920.0, 1440.0));
+        // Media that is not in the project (an invalid project): the offline placeholder.
+        project.background = CanvasBackground::Image {
+            media: MediaId(Uuid::from_u128(99)),
+        };
+        assert_eq!(
+            build_plan(&project, Time::ZERO, FULL_HD).background,
+            BackgroundPlan::Image {
+                content: LayerContent::Placeholder(PlaceholderKind::Offline),
+                transform: Affine2::rect(0.0, 0.0, 1920.0, 1080.0),
+            }
         );
         let white = Rgba8::rgb(255, 255, 255);
         project.background = CanvasBackground::Color { color: white };
@@ -716,18 +1182,6 @@ mod tests {
             build_plan(&project, Time::ZERO, FULL_HD).background,
             BackgroundPlan::Color(white)
         );
-        for background in [
-            CanvasBackground::Blur { amount: 0.5 },
-            CanvasBackground::Image {
-                media: MediaId(Uuid::from_u128(5)),
-            },
-        ] {
-            project.background = background;
-            assert_eq!(
-                build_plan(&project, Time::ZERO, FULL_HD).background,
-                BackgroundPlan::Color(Rgba8::BLACK)
-            );
-        }
     }
 
     #[test]
@@ -823,6 +1277,44 @@ mod tests {
         for (name, t) in times {
             insta::assert_debug_snapshot!(name, build_plan(&project, t, (960, 540)));
         }
+    }
+
+    /// The canonical project with every visual property in use and a blurred background: the
+    /// main video cropped, flipped and rotated, the portrait overlay scaled non-uniformly and
+    /// moved, the image at stretch.
+    #[test]
+    fn transformed_project_snapshot() {
+        let mut project = canonical();
+        project.background = CanvasBackground::Blur { amount: 0.75 };
+        let edit = |project: &mut Project, id: u128, edit: fn(&mut VisualProps)| {
+            let clip = project
+                .tracks
+                .iter_mut()
+                .flat_map(|t| t.clips.iter_mut())
+                .find(|c| c.id.0.as_u128() == id)
+                .expect("clip");
+            edit(clip.visual.as_mut().expect("visual"));
+        };
+        edit(&mut project, 0x104, |v| {
+            v.crop.value = CropInsets {
+                left: 0.1,
+                top: 0.05,
+                right: 0.2,
+                bottom: 0.0,
+            };
+            v.flip.horizontal = true;
+            v.rotation.value = 15.0;
+        });
+        edit(&mut project, 0x102, |v| {
+            v.scale.value = Vec2 { x: 0.5, y: 0.75 };
+            v.position.value = Vec2 { x: -0.25, y: 0.1 };
+            v.flip.vertical = true;
+        });
+        edit(&mut project, 0x103, |v| v.fit = FitMode::Stretch);
+        insta::assert_debug_snapshot!(
+            "t5_transformed_blur",
+            build_plan(&project, ms(1500), (960, 540))
+        );
     }
 
     /// Budget §13: `build_plan` for 1,000 clips on 20 tracks in at most 0.2 ms. Timing is only

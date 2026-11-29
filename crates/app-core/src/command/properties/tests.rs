@@ -181,3 +181,146 @@ fn a_slider_drag_is_one_history_entry() {
     assert!(doc.gesture_cancel());
     assert_eq!(doc.project(), &p);
 }
+
+/// `sample()` with every property of the video changed and the colour card rotated.
+fn edited() -> (Project, ClipId, ClipId, ClipId) {
+    use crate::props::{CropInsets, Easing, FitMode, Flip, Keyframe, Vec2};
+    let (mut p, v, c, s) = sample();
+    let main = &mut p.tracks[MAIN].clips;
+    let visual = main[0].visual.as_mut().unwrap();
+    visual.position.value = Vec2 { x: 0.25, y: -0.1 };
+    visual.scale.value = Vec2 { x: 2.0, y: 0.5 };
+    visual.rotation.value = 45.0;
+    visual.rotation.keyframes.push(Keyframe {
+        time: Time::ZERO,
+        value: 10.0,
+        easing: Easing::Linear,
+    });
+    visual.opacity.value = 0.5;
+    visual.crop.value = CropInsets {
+        left: 0.1,
+        top: 0.2,
+        right: 0.0,
+        bottom: 0.1,
+    };
+    visual.flip = Flip {
+        horizontal: true,
+        vertical: false,
+    };
+    visual.fit = FitMode::Fill;
+    let audio = main[0].audio.as_mut().unwrap();
+    audio.volume.value = 2.0;
+    audio.fade_in = t(1.0);
+    audio.fade_out = t(0.5);
+    audio.preserve_pitch = false;
+    main[1].visual.as_mut().unwrap().rotation.value = 90.0;
+    p.tracks[AUDIO].clips[0]
+        .audio
+        .as_mut()
+        .unwrap()
+        .volume
+        .value = 0.5;
+    assert_eq!(p.validate(), Ok(()));
+    (p, v, c, s)
+}
+
+fn reset(clips: Vec<ClipId>, keys: Option<Vec<PropertyKey>>) -> ResetClipProperties {
+    ResetClipProperties::new(clips, keys)
+}
+
+#[test]
+fn reset_all_restores_every_default_including_preserve_pitch() {
+    let (p, v, c, s) = edited();
+    let after = assert_reversible(&mut reset(vec![v, c, s], None), &p);
+    for id in [v, c] {
+        assert_eq!(clip(&after, id).visual, Some(VisualProps::default()));
+    }
+    for id in [v, s] {
+        assert_eq!(clip(&after, id).audio, Some(AudioProps::default()));
+    }
+    assert!(clip(&after, v).audio.as_ref().unwrap().preserve_pitch);
+    // Everything else stays.
+    assert_eq!(clip(&after, v).start, clip(&p, v).start);
+    assert_eq!(clip(&after, v).source, clip(&p, v).source);
+}
+
+#[test]
+fn reset_listed_keys_only_and_drops_keyframes() {
+    let (p, v, c, _) = edited();
+    let keys = vec![PropertyKey::Rotation, PropertyKey::Volume];
+    let after = assert_reversible(&mut reset(vec![v, c], Some(keys)), &p);
+    let visual = clip(&after, v).visual.clone().unwrap();
+    assert_eq!(visual.rotation, crate::props::Animated::constant(0.0));
+    assert_eq!(visual.scale, clip(&p, v).visual.as_ref().unwrap().scale);
+    assert_eq!(visual.fit, crate::props::FitMode::Fill);
+    let audio = clip(&after, v).audio.clone().unwrap();
+    assert_eq!(audio.volume.value, 1.0);
+    assert_eq!(audio.fade_in, t(1.0));
+    assert!(!audio.preserve_pitch);
+    assert_eq!(clip(&after, c).visual.as_ref().unwrap().rotation.value, 0.0);
+
+    let after = assert_reversible(
+        &mut reset(vec![v], Some(vec![PropertyKey::PreservePitch])),
+        &p,
+    );
+    assert!(clip(&after, v).audio.as_ref().unwrap().preserve_pitch);
+}
+
+#[test]
+fn reset_fails_when_nothing_applies_and_records_nothing_at_defaults() {
+    let (p, v, c, s) = edited();
+    assert_eq!(
+        try_apply(&p, reset(vec![c], Some(vec![PropertyKey::Volume]))),
+        Err(CommandError::PropertyNotApplicable)
+    );
+    assert_eq!(
+        try_apply(&p, reset(vec![s], Some(vec![PropertyKey::Crop]))),
+        Err(CommandError::PropertyNotApplicable)
+    );
+    assert_eq!(
+        try_apply(&p, reset(vec![], None)),
+        Err(CommandError::NothingToEdit)
+    );
+    assert_eq!(
+        try_apply(&p, reset(vec![v], Some(vec![]))),
+        Err(CommandError::NothingToEdit)
+    );
+    let missing = ClipId::new();
+    assert_eq!(
+        try_apply(&p, reset(vec![missing], None)),
+        Err(CommandError::ClipNotFound(missing))
+    );
+    // The untouched sample is at the defaults: nothing to change.
+    assert!(reset(vec![v], None).changes(&p).unwrap());
+    let (fresh, v, c, s) = sample();
+    assert!(!reset(vec![v, c, s], None).changes(&fresh).unwrap());
+}
+
+#[test]
+fn reset_checks_locks_of_clips_that_have_the_keys() {
+    let (mut p, v, _, s) = edited();
+    p.tracks[AUDIO].locked = true;
+    assert_eq!(
+        try_apply(&p, reset(vec![v, s], None)),
+        Err(CommandError::TrackLocked(p.tracks[AUDIO].id))
+    );
+    // The sound has no crop, so its lock does not matter.
+    let after = try_apply(&p, reset(vec![v, s], Some(vec![PropertyKey::Crop]))).unwrap();
+    assert_eq!(
+        clip(&after, v).visual.as_ref().unwrap().crop.value,
+        Default::default()
+    );
+}
+
+#[test]
+fn reset_is_one_history_entry() {
+    let (p, v, c, s) = edited();
+    let mut doc = Document::new(p.clone());
+    doc.execute(Box::new(reset(vec![v, c, s], None))).unwrap();
+    assert_eq!(doc.history_len(), 1);
+    assert_eq!(doc.undo_label(), Some(HistoryLabel::ResetClipProperties));
+    assert!(doc.undo());
+    assert_eq!(doc.project(), &p);
+    assert!(doc.redo());
+    assert_eq!(clip(doc.project(), v).visual, Some(VisualProps::default()));
+}

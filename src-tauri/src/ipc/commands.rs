@@ -5,15 +5,15 @@ use std::path::{Path, PathBuf};
 use app_core::command::{
     AddClips, AddTrack, Batch, Command, CommandError, DeleteClips, DeleteGap, DetachAudio, Edge,
     HistoryLabel, InsertFreezeFrame, LinkClips, MoveClips, MoveTrack, NewClipSource, PasteClips,
-    Placement, PropertyValue, RemoveClipsOfMedia, RemoveMedia, RemoveTrack, RenameProject,
-    RenameTrack, ReplaceClipMedia, SetClipProperty, SetClipReverse, SetClipSpeed, SetMagnetic,
-    SetProjectSettings, SetTrackFlag, Side, SplitClips, TrackFlag, TrackTarget, TrimClip,
-    TrimToPlayhead, UnlinkClips,
+    Placement, PropertyKey, PropertyValue, RemoveClipsOfMedia, RemoveMedia, RemoveTrack,
+    RenameProject, RenameTrack, ReplaceClipMedia, ResetClipProperties, SetCanvasBackground,
+    SetClipProperty, SetClipReverse, SetClipSpeed, SetMagnetic, SetProjectSettings, SetTrackFlag,
+    Side, SplitClips, TrackFlag, TrackTarget, TrimClip, TrimToPlayhead, UnlinkClips,
 };
 use app_core::serialization::{self, CURRENT_SCHEMA_VERSION};
 use app_core::{
-    ClipId, Document, EditPhase, FrameRate, MAX_IPC_FLICKS, MediaId, Project, ProjectSettings,
-    Speed, Time, TrackId, TrackKind,
+    CanvasBackground, ClipId, Document, EditPhase, FrameRate, MAX_IPC_FLICKS, MediaId, Project,
+    ProjectSettings, Speed, Time, TrackId, TrackKind,
 };
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -513,10 +513,10 @@ pub fn replace_clip_media(
 /// already has records nothing (no history entry; no event unless a gesture closes).
 ///
 /// Errors: `trackLocked` (a clip that has the property is on a locked track), `invalidEdit` (no
-/// listed clip has the property; a value out of range: volume 0..=4, opacity 0..=1, scale non-zero
-/// and at most 100 in size, crop insets >= 0 with left + right and top + bottom < 1, finite
-/// numbers, fades >= 0; no clips, unknown clip, a time outside ±2^53 flicks). A failed `update`
-/// keeps the last valid value.
+/// listed clip has the property; a value out of range: volume 0..=4, opacity 0..=1, each scale
+/// axis 0.01..=100 in size (`CLIP_SCALE_MIN`, `CLIP_SCALE_MAX`), crop insets >= 0 with left +
+/// right and top + bottom < 1, finite numbers, fades >= 0; no clips, unknown clip, a time
+/// outside ±2^53 flicks). A failed `update` keeps the last valid value.
 #[tauri::command]
 #[specta::specta]
 #[tracing::instrument(skip_all, err(Debug, level = "warn"))]
@@ -531,6 +531,57 @@ pub fn set_clip_property(
         ipc_time(time)?;
     }
     let command = SetClipProperty::new(clips, value);
+    state.edit(&app, |doc| {
+        let changes = command.changes(&doc.committed())?;
+        edit_if_changed(doc, phase, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
+/// Puts clip properties back to their defaults as one undo step (`resetClipProperties`, F1.84):
+/// `properties: null` resets everything (position 0,0; scale 1,1; rotation 0; opacity 1; no
+/// crop; no flip; fit `fit`; volume 1; no fades; preserve pitch on), a list resets only those
+/// keys. Applies to every listed clip that has the property (visual keys: clips with `visual`,
+/// audio keys: clips with `audio`); keyframes of a reset property are dropped. Linked clips are
+/// not expanded. Clips already at the defaults record nothing.
+///
+/// Errors: `trackLocked` (a clip that has a listed property is on a locked track), `invalidEdit`
+/// (no listed clip has any listed property, no clips, an empty list, unknown clip).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn reset_clip_properties(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clips: Vec<ClipId>,
+    properties: Option<Vec<PropertyKey>>,
+) -> Result<(), IpcError> {
+    let command = ResetClipProperties::new(clips, properties);
+    state.edit(&app, |doc| {
+        let changes = command.changes(doc.project())?;
+        edit_if_changed(doc, EditPhase::Commit, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
+/// Sets what fills the canvas behind the main track (`setCanvasBackground`, F1.76): a `color`,
+/// `blur` (the main-track clip's own picture, blurred, `amount` 0..=1; black where no main clip
+/// is showing) or an `image` media item drawn with fill. The colour picker and the blur slider are
+/// ADR-0006 gestures (`update` per animation frame, `commit` on release, `cancelGesture` on
+/// Escape); a pick is one `commit`. The background the project already has records nothing.
+///
+/// Errors: `invalidEdit` (a blur amount outside 0..=1, unknown media, media that is not an
+/// image). A failed `update` keeps the last valid background.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn set_canvas_background(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    background: CanvasBackground,
+    phase: EditPhase,
+) -> Result<(), IpcError> {
+    let command = SetCanvasBackground::new(background);
     state.edit(&app, |doc| {
         let changes = command.changes(&doc.committed())?;
         edit_if_changed(doc, phase, changes, Box::new(command))

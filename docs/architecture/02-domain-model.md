@@ -153,7 +153,7 @@ returns `value`; task 0520 replaces the body with interpolation.
 
 | Type | Fields | Range checked by `check(duration)` |
 |---|---|---|
-| `VisualProps` | `position`, `scale`, `rotation`, `opacity`, `crop`, `flip`, `fit` | finite position; scale non-zero and `abs <= 100`; opacity `0..=1`; crop insets `>= 0` with `left+right < 1`, `top+bottom < 1` |
+| `VisualProps` | `position`, `scale`, `rotation`, `opacity`, `crop`, `flip`, `fit` | finite position; scale `0.01 <= abs <= 100` per axis (`MIN_SCALE`, `MAX_SCALE`; negative mirrors); opacity `0..=1`; crop insets `>= 0` with `left+right < 1`, `top+bottom < 1` |
 | `AudioProps` | `volume`, `fade_in`, `fade_out`, `preserve_pitch` (time-stretch vs. tape-style resample off 1x, default true) | volume `0..=MAX_VOLUME` (4, i.e. +12 dB); fades `>= 0`, sum `<= duration` |
 
 Keyframes are sorted, unique in `time` and inside `0..=duration` — the same invariant is used when a

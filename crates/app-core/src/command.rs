@@ -1,6 +1,7 @@
 //! Edit commands. Every change to a [`Project`] is a command so it can be undone.
 
 mod arrange;
+mod background;
 mod clipboard;
 mod clips;
 mod cut;
@@ -15,6 +16,7 @@ mod test_support;
 mod tracks;
 
 pub use arrange::{Edge, MoveClips, TrimClip};
+pub use background::SetCanvasBackground;
 pub use clipboard::{ClipboardContent, ClipboardItem, PasteClips};
 pub use clips::{
     AddClips, NewClipSource, Placement, RemoveClipsOfMedia, ReplaceClipMedia, TrackTarget,
@@ -22,7 +24,7 @@ pub use clips::{
 pub use cut::{DeleteClips, DeleteGap, SetMagnetic, Side, SplitClips, TrimToPlayhead};
 pub use freeze::InsertFreezeFrame;
 pub use linking::{DetachAudio, LinkClips, UnlinkClips};
-pub use properties::{PropertyKey, PropertyValue, SetClipProperty};
+pub use properties::{PropertyKey, PropertyValue, ResetClipProperties, SetClipProperty};
 pub use speed::{SetClipReverse, SetClipSpeed};
 pub use tracks::{MoveTrack, SetTrackFlag, TrackFlag};
 
@@ -99,6 +101,10 @@ pub enum HistoryLabel {
     SetClipReverse,
     /// Inserting a freeze frame of the frame under the playhead.
     InsertFreezeFrame,
+    /// Putting clip properties back to their defaults (one property, or "reset all").
+    ResetClipProperties,
+    /// Changing the canvas background (one pick, typed value or blur slider drag).
+    SetCanvasBackground,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
