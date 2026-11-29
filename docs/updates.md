@@ -19,7 +19,7 @@ How the pieces fit:
 | Public key | `plugins.updater.pubkey` in `src-tauri/tauri.conf.json` (committed, not secret) |
 | Private key + password | GitHub Actions secrets `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (never in the repo) |
 | Updater artifacts | turned on only in CI: `release.yml` passes `--config src-tauri/tauri.updater.conf.json` (`bundle.createUpdaterArtifacts: true`), so a local `pnpm tauri build` works without the private key |
-| `latest.json` | written by `release.yml` and uploaded to the draft release next to `*-setup.exe` and `*-setup.exe.sig` |
+| `latest.json` | written by `release.yml` and uploaded to the release next to `*-setup.exe` and `*-setup.exe.sig` |
 
 ## One-time setup (the repository owner)
 
@@ -82,37 +82,38 @@ is missing or the public key is still the placeholder.
    ```
 
    The tag must match the `Cargo.toml` version, or the workflow fails.
-3. `.github/workflows/release.yml` builds on `windows-latest` and creates a **draft** release
-   "Cutframe v0.2.0" with `Cutframe_0.2.0_x64-setup.exe`, `Cutframe_0.2.0_x64-setup.exe.sig` and
-   `latest.json`.
-4. Optionally download the draft's `-setup.exe` and try it.
-5. **Publish the draft**: on GitHub open *Releases → the draft → Edit → Publish release* (or
-   `gh release edit v0.2.0 --draft=false`). Do not tick *Set as a pre-release*: GitHub's
-   `releases/latest` ignores drafts and pre-releases, so only a published, full release reaches
-   installed copies. From this moment every installed copy is offered the update.
+3. `.github/workflows/release.yml` builds on `windows-latest` into a **draft** release
+   "Cutframe v0.2.0", uploads `Cutframe_0.2.0_x64-setup.exe`, `Cutframe_0.2.0_x64-setup.exe.sig`
+   and `latest.json`, and then **publishes it as the latest release** (not a pre-release). From
+   that moment every installed copy is offered the update. Pushing the tag is therefore the
+   rollout step: there is no manual publish.
 
-### Why releases stay drafts
+### Why the release is published only at the end
 
-Publishing is what rolls an update out to every installed copy, and it cannot really be taken back
-(a bad update that is already installed has to be fixed by a newer one). Keeping the draft step
-gives you one look at the build before that happens, and costs one click. The workflow therefore
-never publishes on its own. If you later want one-step releases, `releaseDraft: false` on the
-tauri-action step in `release.yml` publishes directly, but the release would then become "latest"
-before `latest.json` is uploaded, so the upload step would have to move ahead of publishing.
+The installed app reads `releases/latest/download/latest.json`, and GitHub's `releases/latest`
+ignores drafts. Building into a draft and publishing in the last step means a release never
+becomes "latest" before its installer, signature and `latest.json` are all uploaded. If any step
+fails, the release stays a draft and installed copies see nothing; fix the cause and re-run the
+workflow (it reuses the draft) or delete the draft.
+
+Publishing cannot really be taken back: a bad update that is already installed has to be fixed by
+a newer one. To try a build before it rolls out, install the `-setup.exe` from a local
+`pnpm tauri build`, or temporarily remove the "Publish the release" step from `release.yml` and
+publish the draft by hand (`gh release edit vX.Y.Z --draft=false --latest`).
 
 `notes`, `version` and `pub_date` in `latest.json` are fixed at build time. Editing the release
-text on GitHub before publishing changes the release page, not the text in the app's prompt.
+text on GitHub afterwards changes the release page, not the text in the app's prompt.
 
 ## Testing an update end to end
 
 Needs two releases that both carry the real public key (step 3). Builds from before step 3 never
 check for updates.
 
-1. Release `vA` (e.g. `v0.2.0`) as above and publish it.
+1. Release `vA` (e.g. `v0.2.0`) as above.
 2. On a Windows 10/11 machine, as a normal (non-admin) user, download `Cutframe_A_x64-setup.exe`
    from the release page and install it. It installs into `%LOCALAPPDATA%\Cutframe` with no UAC
    prompt. Start the app and check that it reports no update.
-3. Bump the version, tag and release `vB` (e.g. `v0.2.1`), and publish the draft.
+3. Bump the version, tag and release `vB` (e.g. `v0.2.1`).
 4. Check that `https://github.com/emicon123/cutframe/releases/latest/download/latest.json` now shows
    `"version": "B"` and a `windows-x86_64` entry whose `url` downloads the B installer.
 5. Start (or restart) the installed A. It offers version B with the tag notes. Accept: it downloads
@@ -126,7 +127,7 @@ Things that can go wrong:
 | Symptom | Likely cause |
 |---|---|
 | Workflow fails in "Updater preflight" | a secret is missing, or `pubkey` is still the placeholder |
-| App never offers the update | the newer release is still a draft or a pre-release; the installed build has the placeholder key; or the version is not higher |
+| App never offers the update | the newer release is still a draft (the workflow failed before publishing) or a pre-release; the installed build has the placeholder key; or the version is not higher |
 | App reports a signature error | the public key in the installed build does not match the private key in the secrets (key replaced) |
 | Download fails with 404 | the repository is still private |
 

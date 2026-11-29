@@ -126,7 +126,8 @@ jobs:
 
       # latest.json for tauri-plugin-updater, uploaded to the same draft release. The installed app
       # reads https://github.com/<repo>/releases/latest/download/latest.json, which resolves only
-      # once a human publishes the draft (GitHub's "latest" ignores drafts and prereleases).
+      # once the draft is published (GitHub's "latest" ignores drafts and prereleases); the next
+      # step publishes it.
       - name: Write and upload latest.json
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -175,4 +176,18 @@ jobs:
           }
           Invoke-RestMethod -Method Post -Headers $headers -ContentType 'application/json' -InFile $file `
             -Uri "https://uploads.github.com/repos/$repo/releases/$env:RELEASE_ID/assets?name=latest.json" | Out-Null
-          Write-Host "Draft release ready. Publish it to roll the update out (docs/updates.md)."
+          Write-Host "Draft release complete: installer, signature and latest.json uploaded."
+
+      # Publish only now, with every asset in place: a published release is what installed copies
+      # update from (releases/latest), so it must never be visible without latest.json.
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ steps.tauri.outputs.releaseId }}
+        run: |
+          $repo = '${{ github.repository }}'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json'; 'X-GitHub-Api-Version' = '2022-11-28' }
+          $body = @{ draft = $false; prerelease = $false; make_latest = 'true' } | ConvertTo-Json
+          $release = Invoke-RestMethod -Method Patch -Headers $headers -ContentType 'application/json' -Body $body `
+            -Uri "https://api.github.com/repos/$repo/releases/$env:RELEASE_ID"
+          Write-Host "Published $($release.html_url); installed copies will offer the update."

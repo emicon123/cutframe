@@ -152,8 +152,8 @@ pnpm bindings                  # regenerate ui/src/bindings.ts after any IPC cha
 cargo test -p app-core         # fast model tests, no GPU needed
 ```
 
-Windows installers are built in CI; a `v*` tag triggers `.github/workflows/release.yml` (draft GitHub
-Release), and the tag must match the workspace version in `Cargo.toml`.
+Windows installers are built in CI; a `v*` tag triggers `.github/workflows/release.yml` (builds a draft GitHub
+Release and publishes it once all assets are uploaded), and the tag must match the workspace version in `Cargo.toml`.
 
 ## Git
 

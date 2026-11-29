@@ -200,8 +200,8 @@ present, `plugins.updater.pubkey` a real minisign key). It builds the NSIS insta
 `--config src-tauri/tauri.updater.conf.json` (`bundle.createUpdaterArtifacts: true`, CI only, so a
 local `tauri build` needs no private key), signs the updater artifact with
 `TAURI_SIGNING_PRIVATE_KEY`, and uploads `*-setup.exe`, `*-setup.exe.sig` and a `latest.json`
-(`windows-x86_64` entry with a `github.com/.../releases/download/<tag>/` URL) to a **draft** release.
-Installed copies see the update only after the draft is published. No Authenticode signing.
+(`windows-x86_64` entry with a `github.com/.../releases/download/<tag>/` URL) to a **draft** release,
+then publishes it as the latest release; installed copies see the update from then on. No Authenticode signing.
 User steps and the end-to-end test: `docs/updates.md`.
 
 ## 8. Packaging facts that constrain code
