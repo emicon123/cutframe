@@ -18,7 +18,7 @@ use serde_json::Value;
 
 use crate::project_file;
 
-pub const CURRENT_PREFERENCES_VERSION: u32 = 1;
+pub const CURRENT_PREFERENCES_VERSION: u32 = 2;
 
 /// File name inside the app config directory.
 pub const FILE_NAME: &str = "preferences.json";
@@ -49,12 +49,15 @@ pub struct Preferences {
     pub cache_dir: Option<String>,
 }
 
-/// UI language. The UI picks its translation table by this key.
+/// UI language. The UI picks its translation table by this key; `System` follows the Windows
+/// display language (Polish if it is Polish, otherwise English).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum UiLanguage {
     #[default]
+    System,
     En,
+    Pl,
 }
 
 impl Default for Preferences {
@@ -64,7 +67,7 @@ impl Default for Preferences {
             autosave_interval: Some(Time::from_seconds(DEFAULT_AUTOSAVE_SECONDS)),
             default_image_duration: Time::from_seconds(5),
             default_transition_duration: Time::from_flicks(FLICKS_PER_SECOND / 2),
-            language: UiLanguage::En,
+            language: UiLanguage::System,
             cache_dir: None,
         }
     }
@@ -251,8 +254,18 @@ pub fn load(text: &str) -> Result<Loaded, LoadError> {
 /// `schemaVersion`).
 type Step = fn(Value) -> Value;
 
-/// `MIGRATIONS[i]` upgrades version `i + 1` to `i + 2`. Empty at v1; v2 adds `v1_to_v2` here.
-const MIGRATIONS: [Step; CURRENT_PREFERENCES_VERSION as usize - 1] = [];
+/// `MIGRATIONS[i]` upgrades version `i + 1` to `i + 2`.
+const MIGRATIONS: [Step; CURRENT_PREFERENCES_VERSION as usize - 1] = [v1_to_v2];
+
+/// v2 adds `system` and `pl` to `language`. English was the only choice in v1, never a decision
+/// of the user, so a v1 `en` becomes `system` (the UI then follows the Windows language).
+fn v1_to_v2(mut value: Value) -> Value {
+    if value.get("language").and_then(Value::as_str) == Some("en") {
+        value["language"] = "system".into();
+    }
+    value["schemaVersion"] = 2.into();
+    value
+}
 
 /// Applies `steps` to a document of version `from` (1-based), in order.
 fn run_steps(mut value: Value, from: u32, steps: &[Step]) -> Value {
@@ -511,14 +524,49 @@ mod tests {
         assert_eq!(
             v1,
             Preferences {
-                schema_version: 1,
+                schema_version: CURRENT_PREFERENCES_VERSION,
                 autosave_interval: Some(secs(120)),
                 default_image_duration: secs(3),
                 default_transition_duration: Time::from_flicks(FLICKS_PER_SECOND),
-                language: UiLanguage::En,
+                // v1 knew only English: it now follows the system language.
+                language: UiLanguage::System,
                 cache_dir: None,
             }
         );
+        let v2 = load(&fixtures()[1].1).unwrap().preferences;
+        assert_eq!(
+            v2,
+            Preferences {
+                schema_version: CURRENT_PREFERENCES_VERSION,
+                autosave_interval: Some(secs(90)),
+                default_image_duration: secs(4),
+                default_transition_duration: Time::from_flicks(FLICKS_PER_SECOND),
+                language: UiLanguage::Pl,
+                cache_dir: None,
+            }
+        );
+    }
+
+    #[test]
+    fn v1_to_v2_only_rewrites_english() {
+        let migrated = v1_to_v2(serde_json::json!({ "schemaVersion": 1, "language": "en" }));
+        assert_eq!(
+            migrated,
+            serde_json::json!({ "schemaVersion": 2, "language": "system" })
+        );
+        let missing = v1_to_v2(serde_json::json!({ "schemaVersion": 1 }));
+        assert_eq!(missing, serde_json::json!({ "schemaVersion": 2 }));
+    }
+
+    #[test]
+    fn languages_serialize_as_camel_case_keys() {
+        for (language, key) in [
+            (UiLanguage::System, "system"),
+            (UiLanguage::En, "en"),
+            (UiLanguage::Pl, "pl"),
+        ] {
+            assert_eq!(serde_json::to_value(language).unwrap(), key);
+        }
     }
 
     #[test]
@@ -542,11 +590,11 @@ mod tests {
         assert_eq!(
             value,
             serde_json::json!({
-                "schemaVersion": 1,
+                "schemaVersion": 2,
                 "autosaveInterval": null,
                 "defaultImageDuration": 3_528_000_000_i64,
                 "defaultTransitionDuration": 352_800_000,
-                "language": "en",
+                "language": "system",
                 "cacheDir": null,
             })
         );
@@ -564,8 +612,8 @@ mod tests {
     #[test]
     fn rejects_newer_missing_and_broken_files() {
         assert!(matches!(
-            load(r#"{ "schemaVersion": 2 }"#),
-            Err(LoadError::TooNew { found: 2 })
+            load(r#"{ "schemaVersion": 3 }"#),
+            Err(LoadError::TooNew { found: 3 })
         ));
         for text in [
             "{}",
@@ -579,7 +627,7 @@ mod tests {
         }
         assert!(matches!(load("not json"), Err(LoadError::Json(_))));
         assert!(matches!(
-            load(r#"{ "schemaVersion": 1, "language": "xx" }"#),
+            load(r#"{ "schemaVersion": 2, "language": "xx" }"#),
             Err(LoadError::Json(_))
         ));
     }

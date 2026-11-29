@@ -16,7 +16,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { resetPanelLayout } from "@/features/editor/layout";
 import { usePreviewOccluder } from "@/features/preview/occlusion";
-import { t } from "@/i18n";
+import { LOCALES, locale, localeFor, t } from "@/i18n";
 import { describeError, logError } from "@/ipc/errors";
 import { useAppStore } from "@/stores/appStore";
 import { useUiStore } from "@/stores/uiStore";
@@ -56,7 +56,7 @@ const FIELD_TAB: Readonly<Record<FormField, TabId>> = {
   transitionSeconds: "editing",
 };
 
-const LANGUAGES: readonly UiLanguage[] = ["en"];
+const LANGUAGES: readonly UiLanguage[] = ["system", "en", "pl"];
 
 /**
  * Edit → Preferences… (design `preferences.md` §2). Save sends the whole preferences object; the
@@ -223,10 +223,17 @@ function GeneralTab(props: FormTabProps) {
         >
           {LANGUAGES.map((language) => (
             <option key={language} value={language}>
-              {t.preferences.general.languages[language]}
+              {language === "system"
+                ? t.preferences.general.systemLanguage(t.preferences.general.languages[localeFor("system")])
+                : t.preferences.general.languages[language]}
             </option>
           ))}
         </NativeSelect>
+        {localeFor(form.language) !== locale && (
+          <p className="text-xs text-muted-foreground">
+            {LOCALES[localeFor(form.language)].preferences.general.languageRestart}
+          </p>
+        )}
       </Field>
 
       <div className="grid gap-2">

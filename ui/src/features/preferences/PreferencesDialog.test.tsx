@@ -4,8 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { type CacheInfo, mockCommands, type MockCommandHandlers } from "@/bindings";
 import { t } from "@/i18n";
+import { pl } from "@/i18n/pl";
 import { FLICKS_PER_SECOND } from "@/lib/time";
 import { useAppStore } from "@/stores/appStore";
+import { useToastStore } from "@/stores/toastStore";
 import { useUiStore } from "@/stores/uiStore";
 
 import type { Preferences } from "./preferences";
@@ -15,7 +17,7 @@ import { usePreferencesStore } from "./preferencesStore";
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 
 const stored: Preferences = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   autosaveInterval: 60 * FLICKS_PER_SECOND,
   defaultImageDuration: 5 * FLICKS_PER_SECOND,
   defaultTransitionDuration: FLICKS_PER_SECOND / 2,
@@ -35,7 +37,7 @@ function setup(handlers: Partial<MockCommandHandlers> = {}) {
     getPreferences: () => stored,
     getCacheInfo: () => cache("1536", 2),
     setPreferences: ({ preferences }) => {
-      const full = { ...stored, ...preferences } as Preferences;
+      const full = { ...stored, ...preferences };
       sent.push(full);
       return full;
     },
@@ -87,6 +89,31 @@ describe("PreferencesDialog", () => {
       },
     ]);
     expect(usePreferencesStore.getState().preferences?.autosaveInterval).toBe(120 * FLICKS_PER_SECOND);
+  });
+
+  it("offers the system language, English and Polish, and says a new one needs a restart", async () => {
+    const sent = setup();
+    const select = await screen.findByLabelText(t.preferences.general.language);
+    expect([...(select as HTMLSelectElement).options].map((option) => option.value)).toEqual([
+      "system",
+      "en",
+      "pl",
+    ]);
+    expect(screen.getByRole("option", { name: "System language (English)" })).toBeDefined();
+    expect(screen.queryByText(pl.preferences.general.languageRestart)).toBeNull();
+
+    fireEvent.change(select, { target: { value: "pl" } });
+    // In the language picked, so it can be read by whoever picked it.
+    expect(screen.getByText(pl.preferences.general.languageRestart)).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: t.preferences.save }));
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]?.language).toBe("pl");
+    await waitFor(() =>
+      expect(useToastStore.getState().toasts.map((toast) => toast.text)).toContain(
+        pl.preferences.general.languageRestart,
+      ),
+    );
   });
 
   it("sends null when autosave is switched off", async () => {
