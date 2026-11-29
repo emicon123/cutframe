@@ -15,3 +15,4 @@ Sections: Status, Date, Context, Decision, Rationale (incl. rejected options), C
 | [0004](0004-threading-and-model-ownership.md) | Threading and model ownership | Accepted (amended 2026-11-22) |
 | [0005](0005-preview-presentation-per-platform.md) | Preview presentation per platform | Accepted (amended 2026-11-22, 2026-11-29) |
 | [0006](0006-edit-transactions.md) | Edit transactions for gestures and compound edits | Accepted |
+| [0007](0007-project-licence.md) | Project licence: GPL-3.0-or-later | Accepted |
