@@ -6,7 +6,7 @@ import { t } from "@/i18n";
 import { useAppStore } from "@/stores/appStore";
 import { useUiStore } from "@/stores/uiStore";
 
-import { AboutDialog } from "./AboutDialog";
+import { AboutDialog, GPL_URL, SOURCE_URL } from "./AboutDialog";
 import { LICENSE_PAGE_SIZE, type ThirdPartyLicenses, type ThirdPartyPackage } from "./licenses";
 
 const info: AboutInfo_Serialize = {
@@ -72,6 +72,15 @@ function setup(
 }
 
 describe("AboutDialog", () => {
+  it("shows Cutframe's own GPL notice with the source and licence links", async () => {
+    setup();
+    const dialog = await screen.findByRole("dialog", { name: t.about.title });
+    expect(await within(dialog).findByText(t.about.licence.notice)).toBeTruthy();
+    expect(within(dialog).getByText(t.about.licence.warranty)).toBeTruthy();
+    expect(within(dialog).getByText(SOURCE_URL)).toBeTruthy();
+    expect(within(dialog).getByText(GPL_URL)).toBeTruthy();
+  });
+
   it("shows version, build, commit, FFmpeg and the log folder and hides the preview", async () => {
     setup();
     const dialog = await screen.findByRole("dialog", { name: t.about.title });

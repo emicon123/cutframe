@@ -658,6 +658,14 @@ export const en = {
     copyPath: "Copy path",
     copied: "Copied to the clipboard",
     copyFailed: "Could not copy to the clipboard",
+    /** Cutframe's own licence notice (GPL-3.0-or-later, ADR-0007). */
+    licence: {
+      heading: "Licence",
+      notice: `${APP_NAME} is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.`,
+      warranty: `${APP_NAME} comes with ABSOLUTELY NO WARRANTY, to the extent permitted by applicable law.`,
+      sourceCode: "Source code",
+      licenceText: "Licence text",
+    },
     licenses: {
       missing: "Licence notices were not generated for this build. Run pnpm gen:licenses.",
       failed: "The licence notices could not be loaded",

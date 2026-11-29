@@ -281,7 +281,9 @@ WAV, MP3 and M4A for audio only), `run` (the loop, below, and the audio-only loo
 `still` (§11.3). Encoders:
 
 - **Candidates**, best first: H.264 NVENC, Quick Sync, AMF, Media Foundation hardware MFT,
-  Microsoft's Media Foundation software encoder, OpenH264; HEVC the first four. Each has a `Full`
+  Microsoft's Media Foundation software encoder, OpenH264; HEVC the first four. OpenH264 is
+  opt-in (`EncoderKind::is_opt_in`): `EncoderFilter::from_env` leaves it out unless
+  `CUTFRAME_ENCODERS` names it (export.md F28), so the app never picks it on its own. Each has a `Full`
   and, where it differs, a `Safe` option set (no B-frames, no multipass, faster preset). Private
   options are set one by one with `av_opt_set` on the unopened context, so an unknown name or value
   is an error; a test sets every one against the linked build. Frames go in as system-memory NV12

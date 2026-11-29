@@ -128,7 +128,7 @@ FFmpeg is LGPL, shared (DLLs) and never vendored as source. The pin is a single 
 
 Encoder policy is a second, independent guard: export only ever opens the encoders named in the
 closed candidate table of `engine::export::encoders` (NVENC, Quick Sync, AMF, Media Foundation,
-OpenH264 as the last resort for H.264, export.md decision F28), so a GPL encoder (`libx264`,
+OpenH264 for H.264 only when `CUTFRAME_ENCODERS` names it, export.md decision F28), so a GPL encoder (`libx264`,
 `libx265`, ...) is never used even if a linked FFmpeg offered it. Tests assert that the linked
 build has none of them and has every encoder and muxer export needs
 (`required_encoders_present`, also logged at startup by `ffmpeg_check.rs`).

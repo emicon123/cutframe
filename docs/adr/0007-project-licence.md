@@ -44,7 +44,8 @@ dependencies) are unchanged.
   dual-license or relicense open and keeps the FFmpeg source offer simple.
 - Releases must keep shipping third-party notices (About dialog, `pnpm gen:licenses`) and the
   FFmpeg source offer.
-- Follow-up outside docs: set `license = "GPL-3.0-or-later"` in the workspace `Cargo.toml` and the
-  root `package.json`, and show the licence in the About dialog.
+- Follow-up outside docs (done 2026-11-29): `license = "GPL-3.0-or-later"` in the workspace
+  `Cargo.toml` and both `package.json` files, and the licence notice in the About dialog.
 - The OpenH264 fallback note in `docs/feature-catalog.md` (F28: Cisco's patent licence covers only
-  Cisco's binaries) applies now that releases are public; it is tracked there, not decided here.
+  Cisco's binaries) applies now that releases are public; it is tracked there, not decided here
+  (2026-11-29: OpenH264 is opt-in only, export.md F28).

@@ -25,6 +25,19 @@ fn candidate_order_per_codec() {
 }
 
 #[test]
+fn the_app_default_leaves_out_only_openh264() {
+    let filter = EncoderFilter::app_default();
+    assert!(!filter.allows(OpenH264));
+    assert!(
+        EncoderKind::ALL
+            .into_iter()
+            .filter(|&k| k != OpenH264)
+            .all(|k| filter.allows(k))
+    );
+    assert!(EncoderFilter::only(&[OpenH264]).allows(OpenH264));
+}
+
+#[test]
 fn encoders_env_parsing() {
     assert_eq!(EncoderFilter::parse(""), (EncoderFilter::default(), vec![]));
     assert_eq!(
@@ -306,5 +319,6 @@ fn probe_this_machine() {
         );
     }
     println!("probe took {elapsed:?}");
+    // OpenH264 runs on the CPU, so the probe finds it on every machine (when not left out).
     assert!(report.is_available(OpenH264, H264));
 }

@@ -915,7 +915,7 @@ fn playback_throttles_the_export_to_20_frames_per_second() {
 }
 
 /// A 1-minute 1080p30 export of colour clips with an image overlay through the encoders of
-/// `CUTFRAME_ENCODERS` (default OpenH264) on the adapter of `CUTFRAME_GPU`; with
+/// `CUTFRAME_ENCODERS` (default: the app's candidates; `openH264` for OpenH264) on the adapter of `CUTFRAME_GPU`; with
 /// `CUTFRAME_EXPORT_BENCH_SOURCE=<video>` the main track is that video (cut every 3 s), and
 /// `CUTFRAME_EXPORT_BENCH_SIZE=4k` exports 2160p. Prints the frame rate (export.md §10).
 #[test]

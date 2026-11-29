@@ -113,7 +113,7 @@ Rejected:
 - *(Historical since 2026-11-22.)* The Pi 5 has hardware decode for HEVC only, so H.264 is decoded in
   software. Measure performance on Windows only.
 - **Licensing:** FFmpeg is used only as an LGPL build, dynamically linked (DLLs next to the `.exe`).
-  No x264/x265 (GPL). Encoding goes through NVENC/QSV/AMF, with OpenH264 as the fallback.
+  No x264/x265 (GPL). Encoding goes through NVENC/QSV/AMF and Media Foundation (OpenH264 opt-in only, F28).
 - **Branding:** use our own name and assets. No CapCut logos, names or materials in the product.
 - MSI (WiX) installers can only be built on Windows, so releases are built in CI on `windows-latest`.
 
@@ -149,8 +149,10 @@ Decided by the user on 2026-11-22.
 ## Amendment 2026-11-22: encoder chain (task 0380)
 
 - The H.264 encoder chain is NVENC → Quick Sync → AMF → Media Foundation (hardware, then
-  Microsoft's software encoder) → OpenH264; HEVC uses the hardware encoders only. Details, probing
+  Microsoft's software encoder); OpenH264 only when `CUTFRAME_ENCODERS` names it (amended
+  2026-11-29, below); HEVC uses the hardware encoders only. Details, probing
   and fallback rules: `docs/design/export.md`.
 - OpenH264 is compiled into the pinned LGPL FFmpeg build, so Cisco's patent licence does not cover
-  it. Accepted for private use (amendment above); review F28 must be reopened before any public
-  release.
+  it. Amendment 2026-11-29 (releases are public): the app no longer uses it on its own; it is
+  opt-in through `CUTFRAME_ENCODERS` for tests, CI and debugging (export.md decision F28). The code
+  still ships in `avcodec-61.dll`.

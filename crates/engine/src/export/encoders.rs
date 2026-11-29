@@ -2,8 +2,10 @@
 //! encoder at given settings, the session probe (real test encodes) and `CUTFRAME_ENCODERS`.
 //!
 //! Every encoder here is in the pinned LGPL FFmpeg build: GPU encoders (NVENC, Quick Sync, AMF),
-//! Media Foundation (a hardware MFT, or Microsoft's software H.264 encoder) and OpenH264 as the
-//! last resort (decision F28: kept for private use). Hardware encoders are compiled in whether
+//! Media Foundation (a hardware MFT, or Microsoft's software H.264 encoder) and OpenH264. The app
+//! never uses OpenH264 on its own (decision F28, revised for public releases): Cisco's patent
+//! licence covers only Cisco's own OpenH264 binaries, not the copy compiled into the FFmpeg build,
+//! so it is opt-in through `CUTFRAME_ENCODERS` (tests, CI, debugging). Hardware encoders are compiled in whether
 //! or not the machine has the GPU, so only a test encode says what works: [`ProbeReport::run`]
 //! opens each candidate at 1280 x 720 and turns 8 frames into packets, once per session.
 //!
@@ -55,6 +57,11 @@ impl EncoderKind {
         }
     }
 
+    /// Used only when `CUTFRAME_ENCODERS` names it, never by default (F28: OpenH264).
+    pub const fn is_opt_in(self) -> bool {
+        matches!(self, Self::OpenH264)
+    }
+
     /// Runs on a GPU's media engine (the Media Foundation hardware MFT included).
     pub const fn is_hardware(self) -> bool {
         matches!(self, Self::Nvenc | Self::Qsv | Self::Amf | Self::MfHardware)
@@ -87,7 +94,8 @@ impl EncoderKind {
 }
 
 /// The candidates for `codec`, best first: NVENC, Quick Sync, AMF, Media Foundation hardware,
-/// then (H.264 only) Microsoft's software encoder and OpenH264.
+/// then (H.264 only) Microsoft's software encoder and OpenH264 (opt-in only, see
+/// [`EncoderKind::is_opt_in`]).
 pub const fn candidates(codec: VideoCodec) -> &'static [EncoderKind] {
     use EncoderKind::*;
     match codec {
@@ -538,10 +546,12 @@ impl Drop for ComGuard {
 }
 
 /// `CUTFRAME_ENCODERS=<list>`: limits the candidates, e.g. `openH264` or `mfSoftware,openH264`
-/// (CI and debugging, like `CUTFRAME_HWDECODE`).
+/// (CI and debugging, like `CUTFRAME_HWDECODE`). It is the only way to enable an opt-in kind
+/// ([`EncoderKind::is_opt_in`]).
 pub const ENCODERS_ENV: &str = "CUTFRAME_ENCODERS";
 
-/// The candidate limit from [`ENCODERS_ENV`]. The default allows every kind.
+/// The candidate limit from [`ENCODERS_ENV`]. `Default` allows every kind (tests); the app uses
+/// [`EncoderFilter::from_env`], which leaves out the opt-in kinds unless the variable names them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EncoderFilter {
     only: Option<Vec<EncoderKind>>,
@@ -555,18 +565,28 @@ impl EncoderFilter {
         }
     }
 
-    /// Reads [`ENCODERS_ENV`]; unknown names are logged and ignored, and a value with no known
-    /// name limits nothing.
+    /// Every kind but the opt-in ones: what the app probes when `CUTFRAME_ENCODERS` is not set.
+    pub fn app_default() -> Self {
+        let kinds: Vec<_> = EncoderKind::ALL
+            .into_iter()
+            .filter(|k| !k.is_opt_in())
+            .collect();
+        Self::only(&kinds)
+    }
+
+    /// Reads [`ENCODERS_ENV`]; unknown names are logged and ignored. Unset, or with no known
+    /// name, it is [`EncoderFilter::app_default`].
     pub fn from_env() -> Self {
         let Ok(value) = std::env::var(ENCODERS_ENV) else {
-            return Self::default();
+            return Self::app_default();
         };
         let (filter, unknown) = Self::parse(&value);
         if !unknown.is_empty() {
             tracing::warn!(?unknown, "{ENCODERS_ENV}: unknown encoder names ignored");
         }
-        if let Some(only) = &filter.only {
-            tracing::info!(?only, "{ENCODERS_ENV} limits the export encoders");
+        match &filter.only {
+            Some(only) => tracing::info!(?only, "{ENCODERS_ENV} limits the export encoders"),
+            None => return Self::app_default(),
         }
         filter
     }

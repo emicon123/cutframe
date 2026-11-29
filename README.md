@@ -97,7 +97,9 @@ Third-party components keep their own licences. FFmpeg is used under the LGPL as
 dynamically linked DLLs (`scripts/ffmpeg.json` pins the build and its source); all Rust crates and
 npm packages are under permissive licences (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0, MPL-2.0,
 OFL-1.1 for the Inter font), enforced by `deny.toml` and `scripts/gen-licenses.mjs`. The full list
-of notices is shown in the app's About dialog.
+of notices is shown in the app's About dialog. The Claude Code skills in `.claude/skills/` are
+development tooling, not part of the app; some are third-party files under their own licences
+(`.claude/skills/THIRD-PARTY.md`).
 
 ## Trademarks
 

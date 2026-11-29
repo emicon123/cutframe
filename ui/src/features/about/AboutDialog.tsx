@@ -102,6 +102,24 @@ function LinkRow({ label, url }: { label: string; url: string }) {
   );
 }
 
+/** Cutframe's own source and licence (GPL-3.0-or-later, ADR-0007). */
+export const SOURCE_URL = "https://github.com/emicon123/cutframe";
+export const GPL_URL = "https://www.gnu.org/licenses/gpl-3.0.html";
+
+function LicenceNotice() {
+  return (
+    <section className="grid gap-2 text-sm" aria-labelledby="about-licence">
+      <h3 id="about-licence" className="font-medium">
+        {t.about.licence.heading}
+      </h3>
+      <p className="text-muted-foreground">{t.about.licence.notice}</p>
+      <p className="text-muted-foreground">{t.about.licence.warranty}</p>
+      <LinkRow label={t.about.licence.sourceCode} url={SOURCE_URL} />
+      <LinkRow label={t.about.licence.licenceText} url={GPL_URL} />
+    </section>
+  );
+}
+
 function AboutTab() {
   const [info, setInfo] = useState<AboutInfo_Serialize | null>(null);
 
@@ -157,6 +175,7 @@ function AboutTab() {
           {t.about.openLogs}
         </Button>
       )}
+      <LicenceNotice />
     </div>
   );
 }

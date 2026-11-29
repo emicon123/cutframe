@@ -145,10 +145,12 @@ pub(crate) mod tests {
         fake_runner(filter)
     }
 
-    /// OpenH264 only, after a short delay (so the probe is still running for a while).
-    pub(crate) fn fake_runner(filter: &EncoderFilter) -> ProbeReport {
+    /// OpenH264 only, after a short delay (so the probe is still running for a while). It ignores
+    /// the app's filter, which leaves OpenH264 out unless `CUTFRAME_ENCODERS` names it: the tests
+    /// export with it because it runs on every machine.
+    pub(crate) fn fake_runner(_filter: &EncoderFilter) -> ProbeReport {
         std::thread::sleep(Duration::from_millis(100));
-        ProbeReport::run_with(filter, |kind, _| match kind {
+        ProbeReport::run_with(&EncoderFilter::default(), |kind, _| match kind {
             EncoderKind::OpenH264 => Ok(OptionSet::Full),
             _ => Err(engine::export::encoders::EncoderError::NotInBuild("fake")),
         })
