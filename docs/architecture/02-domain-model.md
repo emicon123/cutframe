@@ -149,7 +149,9 @@ keyframe editing later needs no migration:
 ```
 
 `Animated::at(local)` is the single evaluation point (preview, export and tests share it). Today it
-returns `value`; task 0520 replaces the body with interpolation.
+returns `value`; task 0520 replaces the body with interpolation. **Target.** Interpolation and
+easing, effect stacks, transitions, animations, text style and caption words:
+[effects design](../design/effects.md) §4, [ADR-0008](../adr/0008-effects-as-data.md).
 
 | Type | Fields | Range checked by `check(duration)` |
 |---|---|---|

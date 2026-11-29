@@ -2,6 +2,7 @@
 
 **Tier:** 2 · **Agents:** `backend`, `frontend` · **Depends on:** `0520`, `0530`
 **Spec:** `docs/feature-catalog.md` (feature IDs below), `docs/adr/`, `docs/design/`, `CLAUDE.md`
+**Design:** `docs/design/effects.md` §4.6 (slots, modifiers on top of keyframed props, proportional scaling for short clips), §3.2 (`animation` manifests)
 
 ## Why
 
@@ -20,7 +21,7 @@ catalog, and drop anything already `done` from the scope.
 
 ## Scope
 
-- **backend:** animation presets as data (generated keyframes or animation effects per the design), Ken Burns for images.
+- **backend:** `Clip.animations` (in / out / combo slots, schema bump), animation packages as data (motion curves as modifiers, not generated keyframes), Ken Burns as a combo animation.
 - **frontend:** animation tab in the inspector with duration.
 
 ## Done when

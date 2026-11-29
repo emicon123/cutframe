@@ -2,6 +2,7 @@
 
 **Tier:** 2 · **Agents:** `backend`, `frontend` · **Depends on:** `0530`
 **Spec:** `docs/feature-catalog.md` (feature IDs below), `docs/adr/`, `docs/design/`, `CLAUDE.md`
+**Design:** `docs/design/effects.md` §4.2, §4.4, §5.1-5.3; effect segments are adjustment clips (§4.2). Shares the effect path with 0540 (first to land builds it)
 
 ## Why
 

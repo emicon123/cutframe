@@ -16,3 +16,4 @@ Sections: Status, Date, Context, Decision, Rationale (incl. rejected options), C
 | [0005](0005-preview-presentation-per-platform.md) | Preview presentation per platform | Accepted (amended 2026-11-22, 2026-11-29) |
 | [0006](0006-edit-transactions.md) | Edit transactions for gestures and compound edits | Accepted |
 | [0007](0007-project-licence.md) | Project licence: GPL-3.0-or-later | Accepted |
+| [0008](0008-effects-as-data.md) | Effects as data: packages, references and migrations | Accepted |

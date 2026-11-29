@@ -2,6 +2,7 @@
 
 **Tier:** 2 · **Agents:** `backend`, `frontend` · **Depends on:** `0510`, `0580`
 **Spec:** `docs/feature-catalog.md` (feature IDs below), `docs/adr/`, `docs/design/`, `CLAUDE.md`
+**Design:** `docs/design/effects.md` §4.7. The karaoke fill override of 0710 is the minimal per-word styling; F2.14 generalises it to stored per-range styles
 
 ## Why
 

@@ -2,6 +2,7 @@
 
 **Tier:** 2 · **Agents:** `backend`, `frontend` · **Depends on:** `0500`, `0350`
 **Spec:** `docs/feature-catalog.md` (feature IDs below), `docs/adr/`, `docs/design/`, `CLAUDE.md`
+**Design:** `docs/design/effects.md` §2 (keyframe UX), §4.3 (evaluation, easing, retime), §4.4 (commands), §5.6 (mixer), §6 (`evaluate_clip`, `set_clip_property` with `at`)
 
 ## Why
 
@@ -24,7 +25,7 @@ catalog, and drop anything already `done` from the scope.
 
 ## Scope
 
-- **backend:** keyframe commands (add/remove/move, easing), evaluation in the render graph and the mixer (volume).
+- **backend:** `Animated::at` interpolation with `Interpolate` and `Easing::Bezier` (schema bump), retime/split boundary keyframes and speed scaling, keyframe commands (`toggle_keyframe`, `move_keyframes`, `set_keyframe_easing`, `remove_keyframes`, `clear_animation`), `set_clip_property` gains `at`, `evaluate_clip` for the inspector, mixer cut points for keyframed volume.
 - **frontend:** keyframe toggle next to every animatable property, prev/next navigation, diamonds on clips with drag-to-retime, easing presets and a Bézier graph editor, motion path in the preview.
 - F2.55/F2.56 apply as filters and masks land (tasks 0540, 0560): the mechanism must make them work without extra model changes.
 

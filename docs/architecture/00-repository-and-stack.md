@@ -25,7 +25,7 @@ cutframe/
 │                                                                                       (no Tauri)
 ├─ src-tauri/                 `cutframe` crate: Tauri shell, IPC, preview window, media://
 ├─ ui/                        React 19 application (`@cutframe/ui`)
-├─ effects/                   **Target:** data-only effects, `effect.json` + `shader.wgsl`
+├─ effects/                   **Target:** data-only effects, `effect.json` + `shader.wgsl` (ADR-0008, design `effects.md`)
 ├─ scripts/                   `fetch-ffmpeg.ps1` + the FFmpeg pin
 └─ .github/workflows/         `ci.yml` (manual), `release.yml` (v* tag)
 ```

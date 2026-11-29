@@ -1,7 +1,8 @@
 # Task 0710: Auto captions and subtitle files
 
-**Tier:** 3 · **Agents:** `architect`, `backend`, `frontend` · **Depends on:** `0700`, `0590`
+**Tier:** 3 · **Agents:** `architect`, `backend`, `frontend` · **Depends on:** `0510` (job mechanism: the existing `JobManager`, no `0700`; per-word highlight: minimal version here, no `0590`)
 **Spec:** `docs/feature-catalog.md` (feature IDs below), `docs/adr/`, `docs/design/`, `CLAUDE.md`
+**Design:** `docs/design/effects.md` §4.7 (caption tracks, word timings, karaoke), §8, §12 and §12.1 (jobs)
 
 ## Why
 
@@ -22,8 +23,12 @@ catalog, and drop anything already `done` from the scope.
 ## Scope
 
 - **architect:** model ADR — local speech-to-text (e.g. whisper.cpp, MIT), model download vs bundle, size, CPU/GPU cost, languages incl. Polish, word timestamps.
-- **backend:** transcription job, caption track model, SRT/ASS/LRC import, SRT/TXT export, burn-in via the text renderer.
-- **frontend:** caption editor (list, edit, split/merge, timing), batch styling, karaoke word highlight.
+- **backend:**
+  - caption model per `effects.md` §4.7: `TrackKind::Caption` (overlay section), text clips with optional `words: Vec<CaptionWord>` (clip-local times, byte ranges), `TextStyle.highlight`; schema bump + fixture; word re-timing on text edit, split and merge in `app-core`.
+  - **minimal job subset (instead of 0700):** run transcription with the existing `JobManager::start_dedicated` (below-normal priority), the existing cancel flag and `job-progress` / `job-finished`; add `JobStage` keys `downloadingModel`, `extractingAudio`, `transcribing`; a single-slot guard (one transcription at a time, `busy` otherwise, like `ExportSlot`); apply the result through `JobHost::edit` as one `AddCaptions` command (one undo step). No priorities, per-kind limits or job list.
+  - **minimal karaoke (instead of 0590):** the plan picks the word active at the frame and passes its byte range + `highlight`; the 0510 text renderer applies a fill (and optional background rectangle) override to that range only, without reflow. No stored per-character styles.
+  - SRT/ASS/LRC import and SRT/TXT export as pure parsers/writers in `app-core` (file I/O in `src-tauri`, `spawn_blocking`); burn-in is the normal render of the caption track (hidden track = not burned in).
+- **frontend:** caption editor (list, edit, split/merge, timing), batch styling (one `set_text_style` over all clips of the track), a few caption style presets as `TextStyle` data in the UI (names in `ui/src/i18n`; 0590 moves presets to the library later), karaoke highlight toggle and colour.
 
 ## Done when
 

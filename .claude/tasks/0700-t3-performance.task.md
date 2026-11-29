@@ -21,6 +21,7 @@ catalog, and drop anything already `done` from the scope.
 ## Scope
 
 - **architect:** proxy and render-cache design (storage, invalidation, export always uses originals).
+- **note (task 0500, 2026-11-29):** transcription (0710) no longer waits for this task: it uses the existing `JobManager::start_dedicated` with a single-slot guard (`docs/design/effects.md` §12.1). F3.48 here generalises that (priorities, per-kind limits, job list) and should move 0710's transcription onto it without changing its IPC.
 - **backend:** proxy generation and toggle (hardware decode itself moved to Tier 1, task 0320, on 2026-11-22), render cache, priorities and per-kind limits on top of the job manager from 0220 (`docs/design/media-import.md` §6.1), memory/GPU budgets, benchmark with 1h / 500-clip project (review F41).
 - **frontend:** proxy toggle, job list, cache indicators on the timeline.
 - **backend (from 0320 measurements, `docs/design/render-graph.md` §13):** the 4K P010 convert with `f32` filtering takes 3.0 ms on the Iris Xe (budget 2 ms) and the offline 1080p frame with a CPU source 10.9 ms wall (budget 8 ms); decide whether to optimise (e.g. sampler filtering for 8-bit SDR sources, upload/read-back overlap) and add the `tracing` spans to the present-rate log.

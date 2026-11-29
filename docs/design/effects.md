@@ -1,0 +1,966 @@
+# Design: effects as data, keyframes, transitions and track segments
+
+- **Status:** Proposed (task 0500). Implemented by tasks 0510 (text clips), 0520 (keyframes),
+  0530 (library browser), 0540 (filters, adjustments, adjustment segments), 0550 (transitions),
+  0570 (video effects, effect segments), 0580 (clip animations) and 0710 (caption tracks). After
+  implementation this file is a record, not a spec.
+- **Date:** 2026-11-29
+- **Decision record:** ADR-0008 (packages, references by id + version, migrations, missing
+  effects, package text).
+- **Features:** none directly. Unblocks F2.01-F2.13 (text, 0510), F2.21-F2.27 (transitions),
+  F2.28-F2.43 (filters, adjustments, effects), F2.44-F2.47 (library), F2.48-F2.52 (animations),
+  F2.53-F2.61 (keyframes) and F3.01-F3.06 (captions, 0710).
+- **Builds on:** ADR-0002 §6, ADR-0003, ADR-0006, `render-graph.md` §4 (plan and compositor; §4.4
+  said where these features slot in), `timeline-editing.md` §3.6 (`Animated<T>`),
+  `clip-speed-audio.md` §3.2 (source mapping), `preview-manipulation.md` (handles on
+  `LayerPlan::visible_quad`), `playback.md` §6.3 and `09-audio-and-playback.md` (the mixer),
+  `export.md` (`OfflineRenderer`). Review finding F18.
+
+## Decisions
+
+| Topic | Decision | Rejected (why) |
+|---|---|---|
+| Package | `effects/<id>/effect.json` + optional `shader.wgsl` + `preview.png`, bundled as Tauri resources, loaded once into an immutable `EffectCatalog` (ADR-0008) | Effects in Rust code (breaks rule 5); user-installed packages (out of scope) |
+| Kinds | `filter` (a look, one per clip), `adjust` (the adjustment set, one per clip), `effect` (stackable), `transition`, `animation` (in / out / combo motion) | One generic kind (the library and the "one filter per clip" rule need the distinction) |
+| Shader contract | The package writes `fn fx_main(uv) -> vec4<f32>` (and optional extra pass functions); the engine prepends a generated prelude (bindings, `FxFrame`, generated `Params` struct, helpers) and supplies the vertex stage and the `mix` blend | Packages writing full pipelines (bindings would drift); a node-graph language (YAGNI) |
+| Units | Distances are fractions of the input height; time is clip-local seconds (`f32`, shader only); randomness only from `fx.seed` and `fx.frame` | Pixels (preview quality would change the look); wall-clock time (breaks export determinism) |
+| Clip effects | `Clip.effects: Vec<EffectInstance>` applied in source space, between source convert and the layer pass | Canvas-space clip effects (a shake or a mirror would not move with a scaled PiP) |
+| Segments | An **adjustment clip** (`ClipSource::Adjustment`) on a new `TrackKind::Adjustment` overlay track runs its stack over the canvas composited so far: it affects every track below it, for its duration. Filter segments and effect segments are both adjustment clips | Effects on the track header (no duration); adjustment clips on video tracks (mixed tracks confuse the UI and validation) |
+| Transitions | Stored on the left clip (`Clip.transition`), centred on the cut, using media beyond the cut (handles); where the media ends, the edge frame is held. The timeline does not change length | Overlapping clips (breaks the no-overlap invariant); shrinking to the available handle (a full-length phone clip would get no transition) |
+| Keyframes | The existing `Animated<T>` with `Keyframe { time, value, easing }`; `Animated::at` interpolates in `app-core`; the render plan and the mixer both call it | Keyframe evaluation in the engine or the UI (two implementations) |
+| Easing | `Linear`, `EaseIn`, `EaseOut`, `EaseInOut`, `Hold` (existing) + `Bezier { x1, y1, x2, y2 }` (F2.60); the named curves are the CSS cubic-bezier constants | Spring or bounce presets (an animation package can author them as keyframes) |
+| Animations | Per-clip slots `in`, `out`, `combo`, each an `animation` package + duration; package motion curves are **modifiers** applied on top of the clip's own (keyframed) properties | Writing generated keyframes into the clip (collides with the user's keyframes and with trims) |
+| Text | `ClipSource::Text { content, style }` on text tracks; drawn as a layer content kind, so effects, animations and keyframes apply unchanged | A text-specific pipeline |
+| Captions | `TrackKind::Caption` holding text clips with optional word timings; batch styling is one batch over the track's clips; karaoke is a per-word fill override in the text renderer | Track-level shared style (a second styling path); depending on rich text (0590) |
+
+## 1. Goal and non-goals
+
+Afterwards the user can drop a filter, effect, transition or animation from one library onto a
+clip, a cut or an empty track area; stack, reorder and disable effects; turn any animatable
+property (transform, opacity, crop, volume, effect parameters, filter intensity) into keyframes
+with easing; and put adjustment segments above tracks. Text clips and caption tracks use the same
+layer, effect, animation and keyframe machinery. Preview and export render the same pixels, and
+the mixer evaluates volume keyframes for playback and export alike.
+
+**Non-goals:** user-installed or downloadable effect packages; audio effects (EQ, noise reduction,
+0730: Rust DSP, not shaders); spatial Bézier motion paths (position interpolates per component;
+F2.61 draws the resulting path); audio crossfades under transitions; blend modes and masks
+(0560 adds them to the layer pass described here); per-character text styling and text templates
+(0590); linear-light compositing (0750); animated text style values (font size, colour) in
+0510; an effect node graph.
+
+## 2. User flow
+
+- **Library** (0530): one panel with tabs Filters, Adjust, Effects, Transitions, Animations (and
+  Text styles later). Each tab has categories, search, favourites; a tile shows the preview strip's
+  first frame and animates on hover. Drag targets: a clip (filter, effect, animation), a cut
+  between two adjacent clips (transition), empty space on a track or above the top track
+  (adjustment segment with that filter or effect). Clicking a tile with clips selected applies it
+  to the selection. One drop or click = one undo step.
+- **Inspector:** a clip's tabs gain Filter (one filter + intensity), Adjust (sliders of the
+  `adjust` package), Effects (the stack: reorder by drag, eye toggle, remove, parameters),
+  Animation (in / out / combo with duration) and, on a cut, Transition (duration, parameters,
+  "apply to all cuts"). Parameter widgets come from manifest UI hints. Sliders are gestures
+  (ADR-0006): one history entry per drag.
+- **Keyframes** (0520): a diamond button beside every animatable property. Off = static. Clicking
+  it at the playhead adds a keyframe with the current value; once a property has keyframes, any
+  change at the playhead writes a keyframe there (creating one if needed). The diamond is filled on
+  a keyframe, hollow between keyframes. Previous/next keyframe buttons and `Alt+[` / `Alt+]` move
+  the playhead to the selected clip's previous/next keyframe of any property. Diamonds on the
+  timeline clip can be dragged to retime (one gesture), right-click sets easing or deletes.
+  "Remove animation" on a property drops its keyframes and keeps the value at the playhead.
+- **Transition duration:** drag the transition's edges on the timeline (gesture). The part of the
+  window not covered by source media shows a hatched band (the held frame).
+- **Undo:** every action above is one history entry; label keys are in §4.4.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Static
+  Static --> Animated: toggle keyframe at playhead
+  Animated --> Animated: set value at playhead writes or updates a keyframe
+  Animated --> Animated: toggle at a keyframe removes it while others remain
+  Animated --> Static: remove the last keyframe or remove animation
+  Static --> Static: set value changes the static value
+```
+
+## 3. Packages and the catalog
+
+### 3.1 Layout and loading
+
+```
+effects/
+  cross-dissolve/  effect.json  shader.wgsl  preview.png
+  adjust/          effect.json  shader.wgsl  preview.png
+  zoom-in/         effect.json  preview.png            (animation without a shader)
+crates/engine/tests/golden/effects/<id>.png             (golden reference per package)
+```
+
+`src-tauri` resolves the resource directory (`BaseDirectory::Resource`, `effects/`), or the
+repository's `effects/` in dev and tests, reads every `<id>/effect.json` and `shader.wgsl` as text
+and calls `EffectCatalog::from_packages(Vec<PackageSource>)` once at start-up, before the first
+`get_project`. Reading 50-100 small files takes a few milliseconds during set-up, before the event loop
+runs; if it ever exceeds 20 ms it moves to a start-up thread that the first `list_effects` and the
+first project load wait for. The catalog is an
+`Arc<EffectCatalog>` in `AppState` and is handed to the engine with the `GpuContext`.
+
+### 3.2 `effect.json` schema
+
+```jsonc
+{
+  "id": "gaussian-blur",            // == folder name, kebab-case, never reused
+  "version": 2,                     // positive integer, ADR-0008 §5
+  "kind": "effect",                 // filter | adjust | effect | transition | animation
+  "category": "blur",               // fixed key per kind (§9.1)
+  "name": { "en": "Blur", "pl": "Rozmycie" },
+  "description": { "en": "Softens the picture." },   // optional
+  "tags": { "en": ["soft", "defocus"] },             // optional, search only
+  "hidden": false,                  // true: not listed in the library (e.g. internal helpers)
+  "pad": 0.0,                       // optional, 0..=0.5: may draw outside the input by this
+                                    // fraction of the input height on each side (glow, shadow)
+  "mix": true,                      // optional, default true: the engine blends output with input
+                                    // by the instance's mix (filter intensity); transitions ignore it
+  "passes": [                       // optional; default one pass "fx_main" at scale 1
+    { "entry": "blur_h", "scale": 0.5 },
+    { "entry": "blur_v", "scale": 0.5 },
+    { "entry": "fx_main" }
+  ],
+  "params": [
+    { "id": "radius", "type": "float", "default": 0.02, "min": 0.0, "max": 0.2,
+      "step": 0.001, "unit": "fraction", "ui": "slider",
+      "name": { "en": "Radius", "pl": "Promień" } },
+    { "id": "center", "type": "point", "default": { "x": 0.5, "y": 0.5 },
+      "name": { "en": "Centre" } },
+    { "id": "tint", "type": "color", "default": "#ffffffff", "name": { "en": "Tint" } },
+    { "id": "mode", "type": "choice", "default": "soft",
+      "options": [ { "id": "soft", "name": { "en": "Soft" } },
+                   { "id": "hard", "name": { "en": "Hard" } } ],
+      "name": { "en": "Mode" } },
+    { "id": "segments", "type": "int", "default": 6, "min": 2, "max": 16, "name": { "en": "Segments" } },
+    { "id": "invert", "type": "bool", "default": false, "name": { "en": "Invert" } }
+  ],
+  "migrations": [
+    { "from": 1, "rename": { "amount": "radius" }, "remove": ["quality"],
+      "setIfAbsent": { "radius": 0.05 } }           // v1 default was 0.05
+  ],
+  "transition": { "defaultDurationMs": 500 },        // kind transition only
+  "animation": {                                     // kind animation only
+    "slots": ["in"],                                 // subset of in | out | combo
+    "defaultDurationMs": 500,
+    "loop": false,                                   // combo only: repeat every duration
+    "motion": {                                      // all optional; progress p in 0..=1
+      "opacity":  [ { "p": 0, "v": 0 }, { "p": 1, "v": 1, "easing": "easeOut" } ],
+      "scale":    [ { "p": 0, "v": { "x": 0.8, "y": 0.8 } }, { "p": 1, "v": { "x": 1, "y": 1 }, "easing": "easeOut" } ],
+      "position": [ ... ],                           // added offset, canvas widths / heights
+      "rotation": [ ... ]                            // added degrees
+    }
+  }
+}
+```
+
+Rules (checked by `EffectManifest::parse`, which returns a typed error naming the field):
+
+- **Parameter types** and their stored value (`ParamValue`) and uniform type:
+
+  | `type` | Stored value | Animatable | WGSL in `Params` | Extra fields |
+  |---|---|---|---|---|
+  | `float` | number | yes | `f32` | `min`, `max`, `step?`, `unit?` (`none`, `fraction`, `percent`, `degrees`, `seconds`), `ui?` (`slider`, `angle`) |
+  | `int` | whole number | yes (rounded to nearest after interpolation) | `i32` | `min`, `max` |
+  | `bool` | boolean | no | `u32` (0 / 1) | |
+  | `choice` | option id (kebab-case string) | no | `u32` (option index) | `options` (1..=32) |
+  | `color` | `"#rrggbbaa"` (`Rgba8`, straight alpha) | yes (per channel) | `vec4<f32>` straight R'G'B'A 0..=1 | |
+  | `point` | `{ "x", "y" }` in input UV (0..=1, may leave it) | yes | `vec2<f32>` | |
+
+  The engine converts nothing else: `degrees` arrive as degrees, `percent` as the stored number.
+  `unit` is a display hint for the UI only.
+- Parameter ids are camelCase ASCII, unique, at most 32 params; `mix` and names starting with
+  `fx` are reserved. Defaults are inside the range.
+- `version` > 1 requires one migration step for every `from` in `1..version`. Steps apply in order:
+  `rename`, then `remove`, then `setIfAbsent`. A migrated value that no longer fits the manifest
+  makes the instance `missing` (ADR-0008 §6), never a load error.
+- A `filter`, `adjust`, `effect` or `transition` needs `shader.wgsl`; an `animation` may have one
+  (applied as the last clip effect while its window is active, `fx.progress` = p).
+- `passes`: 1..=4 entries, `scale` in `{1, 0.5, 0.25}`; the last pass is the output and is always
+  at scale 1.
+- Category keys are listed in §9.1; an unknown key makes the package fail to load (a test
+  catches it).
+
+### 3.3 `app-core` types
+
+```rust
+// crates/app-core/src/effects.rs (new). Pure: parse from &str, no I/O.
+
+/// Kebab-case id of a package, ≤ 64 bytes. Serialized as a string.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(try_from = "String", into = "String")]
+pub struct EffectId(String);
+
+/// What a project stores to name an effect (ADR-0002 §6).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct EffectRef { pub id: EffectId, pub version: u32 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum EffectKind { Filter, Adjust, Effect, Transition, Animation }
+
+/// A parameter value. Untagged; the manifest decides which variant is valid. Order matters for
+/// deserialization: choice ids are kebab-case and never parse as a colour.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(untagged)]
+pub enum ParamValue { Bool(bool), Number(f32), Color(Rgba8), Point(Vec2), Choice(String) }
+
+pub type LocalizedText = BTreeMap<String, String>; // "en" required
+
+pub struct EffectManifest { /* the parsed effect.json, with typed ParamSpec list */ }
+pub struct EffectCatalog { /* BTreeMap<EffectId, Package { manifest, shader: Option<Arc<str>> }> */ }
+
+impl EffectCatalog {
+    pub fn from_packages(sources: Vec<PackageSource>) -> (Self, Vec<PackageError>);
+    pub fn get(&self, id: &EffectId) -> Option<&EffectManifest>;
+    /// `Ok` when `instance` can be rendered as stored (known id, same version, values fit).
+    pub fn check(&self, effect: &EffectRef, params: &ParamMap) -> Result<(), EffectIssue>;
+    /// Runs the migration steps of every instance in `project` whose version is older than the
+    /// package's. Returns whether anything changed (for the backup rule, ADR-0008 §5).
+    pub fn migrate(&self, project: &mut Project) -> bool;
+}
+```
+
+`serialization::load_project(json)` stays catalog-free; `src-tauri` calls
+`catalog.migrate(&mut project)` right after it and before the project is shown, then validates
+again (structure only).
+
+## 4. Model changes (`app-core`)
+
+### 4.1 Overview
+
+```mermaid
+flowchart LR
+  track["Track: video, text, caption, adjustment, audio"] --> clip["Clip"]
+  clip --> source["ClipSource: media, freeze, color, text, adjustment"]
+  clip --> visual["VisualProps: Animated position, scale, rotation, opacity, crop"]
+  clip --> audio["AudioProps: Animated volume"]
+  clip --> stack["effects: Vec of EffectInstance"]
+  clip --> trans["transition: Option of Transition, into the next clip"]
+  clip --> anim["animations: in, out, combo"]
+  stack --> eref["EffectRef: id + version"]
+  trans --> eref
+  anim --> eref
+  stack --> params["params: name to Animated ParamValue, sparse"]
+  source --> style["Text: content + TextStyle + words"]
+```
+
+### 4.2 New and changed types
+
+```rust
+// model.rs
+pub enum TrackKind { Video, Audio, Text, Caption /* 0710 */, Adjustment /* 0540 or 0570 */ }
+
+pub enum ClipSource {
+    Media { .. }, Freeze { .. }, Color { .. },
+    /// 0510 adds `style` (default style by migration); 0710 adds `words`.
+    Text {
+        content: String,
+        style: TextStyle,
+        /// Caption tracks only; omitted when empty. Clip-local, sorted, non-overlapping,
+        /// inside 0..=duration; byte ranges on UTF-8 boundaries of `content`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        words: Vec<CaptionWord>,
+    },
+    /// An adjustment segment: draws nothing itself; its `effects` run over the canvas below.
+    Adjustment {},
+}
+
+pub struct Clip {
+    // existing fields ...
+    /// Applied in order, first to last. Allowed on clips with `visual` and on adjustment clips.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<EffectInstance>,
+    /// The transition from this clip into the next clip of the same track. Video-track clips only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transition: Option<Transition>,
+    /// Clips with `visual` only.
+    #[serde(default, skip_serializing_if = "ClipAnimations::is_empty")]
+    pub animations: ClipAnimations,
+}
+
+// effects.rs
+id_type!(EffectInstanceId);   // UUID v7, unique within the project (own namespace)
+
+pub struct EffectInstance {
+    pub id: EffectInstanceId,
+    pub effect: EffectRef,
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub enabled: bool,
+    /// 0..=1, how much of the effect's output replaces its input (filter intensity, F2.28).
+    pub mix: Animated<f32>,
+    /// Only the values that differ from the manifest default; absent = default.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: BTreeMap<String, Animated<ParamValue>>,
+}
+
+pub struct Transition {
+    pub effect: EffectRef,
+    /// Whole window, centred on the cut: `a = duration / 2` before it, `duration - a` after it.
+    pub duration: Time,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: BTreeMap<String, ParamValue>,   // not animatable: progress drives a transition
+}
+
+pub struct ClipAnimations {
+    pub r#in: Option<ClipAnimation>,
+    pub out: Option<ClipAnimation>,
+    pub combo: Option<ClipAnimation>,
+}
+pub struct ClipAnimation { pub effect: EffectRef, pub duration: Time }
+
+// props.rs (0520)
+pub enum Easing { Linear, EaseIn, EaseOut, EaseInOut, Hold,
+                  Bezier { x1: f32, y1: f32, x2: f32, y2: f32 } }
+```
+
+`Easing` stays externally tagged, so the existing unit variants keep their JSON (`"easeIn"`) and
+`Bezier` serializes as `{ "bezier": { "x1": .. } }`.
+
+**Invariants added to `Project::validate`** (structure only, no catalog):
+
+- `TrackKind::Adjustment` and `TrackKind::Caption` live in the overlay section; the main track
+  stays `Video`. Adjustment clips only on adjustment tracks and only there; text clips on text and
+  caption tracks; `words` non-empty only on caption tracks. Adjustment clips have
+  `visual: None, audio: None`.
+- Effect instance ids are unique in the project; `mix` values in `0..=1`; every number finite;
+  keyframe lists as today (sorted, unique, inside `0..=duration`).
+- `transition` only on clips of video tracks whose next clip on the track starts exactly at
+  `end()`; `duration >= 2` project frames; for each clip the halves of its incoming and outgoing
+  transitions fit: `in_after + out_before <= duration` (with `a`/`b` from the formula above).
+- `ClipAnimation.duration > 0`; `combo` excludes `in` and `out`.
+- `Easing::Bezier`: `x1`, `x2` in `0..=1`, `y1`, `y2` finite in `-1..=2`.
+
+### 4.3 Keyframe evaluation (0520)
+
+`Animated::at(local)` becomes the interpolation; it stays the single evaluation point:
+
+- No keyframes: `value`. Before the first keyframe: its value; after the last: its value.
+- Between `k[i]` and `k[i+1]`: `s = (local - t_i) / (t_{i+1} - t_i)` in `f64` from the integer
+  flicks, `e = ease(k[i].easing, s)`, result `lerp(v_i, v_{i+1}, e)`; `Hold` keeps `v_i` until
+  `t_{i+1}`. Lookup by binary search.
+- Named curves are cubic Béziers `(x1, y1, x2, y2)`: `EaseIn` (0.42, 0, 1, 1), `EaseOut`
+  (0, 0, 0.58, 1), `EaseInOut` (0.42, 0, 0.58, 1). `x(t) = s` is solved with 8 Newton steps and a
+  bisection fallback in `f64`, so every machine gets the same value.
+- `trait Interpolate: Clone { fn lerp(a: &Self, b: &Self, e: f64) -> Self }` for `f32`, `Vec2`,
+  `CropInsets` (per component), `Rgba8` (per channel, rounded) and `ParamValue` (same variant:
+  number, colour, point; anything else holds `a`). Rotation lerps raw degrees, so 0 to 720 spins
+  twice.
+- Overshooting curves can leave a property's range; consumers clamp: opacity and `mix` to
+  `0..=1`, scale to `MIN_SCALE..=MAX_SCALE` in magnitude keeping the sign, volume to
+  `0..=MAX_VOLUME`, effect numbers to the manifest range.
+- **Evaluation time:** the render plan evaluates at the frame start `t_n - clip.start` (as today);
+  the mixer at sample times (§5.6). Keyframe times written by commands are snapped to the project
+  frame grid of the timeline (`at` quantised down to a frame start, minus `clip.start`).
+- **Edits that retime** (`timeline::retime_keyframes`, extended to effect params and `mix`):
+  a trim shifts keyframes and, where it drops keyframes on one side, inserts a keyframe at the new
+  edge with the value `at` evaluated there, so the visible animation inside the clip is kept. A
+  split inserts that boundary keyframe on both halves. A speed change scales keyframe offsets by
+  `new_duration / old_duration` (rounded to flicks), keeping them on the same content.
+- Removing the last keyframe sets `value` to that keyframe's value, so nothing jumps.
+
+### 4.4 Commands
+
+All are ordinary `Command`s, one history entry each; gesture-capable ones (G) take absolute values
+(ADR-0006). `at` is a timeline time (the playhead). Every command fails on locked tracks with
+`TrackLocked` and validates its result. Commands that take an `EffectId` get the manifest from the
+catalog in the IPC handler and carry what they need (defaults, kind, animatable flags) so `apply`
+stays catalog-free.
+
+| Command | Label key | Task | G | Effect |
+|---|---|---|---|---|
+| `AddEffect { clips, effect, preset: Option<ParamMap>, index: Option<usize> }` | `addEffect` | 0540/0570 | | Appends (or inserts) a new instance on each clip that may hold effects. A `filter` or `adjust` replaces the clip's existing instance of that kind (one per clip) at its position. `preset` gives initial values (user presets F2.35, "apply to all" F2.33 copies the source instance's values). |
+| `RemoveEffects { refs }` | `removeEffects` | 0540/0570 | | Removes instances. |
+| `MoveEffect { clip, effect, index }` | `moveEffect` | 0570 | | Reorders within a stack (F2.41). |
+| `SetEffectEnabled { refs, enabled }` | `setEffectEnabled` | 0570 | | Eye toggle. |
+| `SetEffectParam { refs, param, value, at }` | `setEffectParam` | 0540/0570 | G | Sets a parameter (`param = "mix"` sets intensity). Static parameter: the value (stored sparse: setting the default removes the entry). Animated: writes the keyframe at `at`. Range-checked against the manifest by the handler. |
+| `ResetEffect { refs }` | `resetEffect` | 0540/0570 | | Clears `params`, sets `mix` to 1, drops their keyframes. |
+| `AddAdjustmentClip { track: Option<TrackId>, start, duration, effect, preset }` | `addAdjustmentClip` | 0540/0570 | | Creates an adjustment clip (on a new adjustment track at the top of the overlays when `track` is `None`) with one instance. Default duration `DEFAULT_COLOR_DURATION`. Moves, trims, splits, deletes and copies like any clip. |
+| `SetTransition { clips, effect: Option<EffectId>, duration: Option<Time> }` | `setTransition` | 0550 | | On each listed left clip with an adjacent next clip: sets, replaces (keeps the duration unless given) or removes (`None`) the transition. Default duration from the manifest, clamped (§4.5). "Apply to all cuts" (F2.25) passes every left clip of the track. |
+| `SetTransitionDuration { clip, duration }` | `setTransitionDuration` | 0550 | G | Edge drag; clamped to the allowed range, snapped to frames. |
+| `SetTransitionParam { clips, param, value }` | `setTransitionParam` | 0550 | G | |
+| `SetClipAnimation { clips, slot, effect: Option<EffectId>, duration: Option<Time> }` | `setClipAnimation` | 0580 | | Sets or clears one slot; setting `combo` clears `in`/`out` and vice versa. |
+| `SetClipAnimationDuration { clips, slot, duration }` | `setClipAnimationDuration` | 0580 | G | |
+| `ToggleKeyframe { targets, at }` | `toggleKeyframe` | 0520 | | Per target: removes the keyframe at the snapped `at`, or adds one with the value evaluated there. Fails when `at` is outside a clip. |
+| `MoveKeyframes { keys, offset }` | `moveKeyframes` | 0520 | G | Moves keyframes by `offset` from the gesture base, clamped into the clip; a collision with another keyframe of the same target fails (`InvalidEdit`, the UI keeps the last valid state). |
+| `SetKeyframeEasing { keys, easing }` | `setKeyframeEasing` | 0520 | | |
+| `RemoveKeyframes { keys }` | `removeKeyframes` | 0520 | | |
+| `ClearAnimation { targets, at }` | `clearAnimation` | 0520 | | Drops a target's keyframes; `value` becomes the value at `at`. |
+| `SetClipProperty` (changed) | `setClipProperty` | 0520 | G | Gains `at`: on a keyframed property it writes the keyframe at `at` (field variants such as `PositionX` change one field of the value evaluated there). Non-animatable keys (`flip`, `fit`, fades, `preservePitch`) ignore `at`. |
+| `ResetClipProperties` (unchanged) | | | | Already drops keyframes of reset keys. |
+
+Targets name what is animated:
+
+```rust
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum AnimTarget {
+    /// position, scale, rotation, opacity, crop or volume; other keys fail with InvalidEdit.
+    Clip { property: PropertyKey },
+    /// A parameter of an instance on that clip; "mix" is the intensity. Added by whichever of
+    /// 0540 / 0570 introduces `Clip.effects` (0520 may land first with `Clip` only).
+    Effect { effect: EffectInstanceId, param: String },
+}
+pub struct AnimRef { pub clip: ClipId, pub target: AnimTarget }
+pub struct KeyframeRef { pub clip: ClipId, pub target: AnimTarget, pub time: Time } // clip-local
+pub struct EffectInstanceRef { pub clip: ClipId, pub effect: EffectInstanceId }
+pub enum AnimationSlot { In, Out, Combo }
+```
+
+**Existing commands keep the new fields consistent** (done by the task that adds each field):
+split copies effects (new instance ids on the right half) and animations (`in` stays left, `out`
+goes right, `combo` on both), and gives the transition to the right half; paste and duplicate copy
+effects and animations with new instance ids; every command that changes track contents ends with
+`normalize_transitions`, which drops transitions whose cut no longer exists and shortens
+transitions that no longer fit (§4.5), the way `normalize_links` cleans link groups.
+
+### 4.5 Transition window and handles (F2.24)
+
+With cut `c = left.end()`, `a = duration / 2`, `b = duration - a`, the window is `[c - a, c + b)`.
+
+- **Allowed duration:** at least 2 project frames; at most what keeps both clips' halves inside
+  them: `a <= left.duration - left_incoming_b` and `b <= right.duration - right_outgoing_a`.
+  `SetTransition`, the duration gesture and `normalize_transitions` clamp to that; the default is
+  the manifest's `defaultDurationMs` snapped to frames, clamped.
+- **Handles:** inside the window the left clip continues past its end and the right clip starts
+  before its start, both mapped through their own speed and direction:
+  `Clip::handle_sample_time(t_n, frame)` extends `frame_sample_time` outside `start..end` and
+  clamps to the media's range. Where the media ends (no handle), the clamp holds the edge frame:
+  the transition still runs for its full duration, with a still for the missing part. Images,
+  colour, text and freeze clips always have handles. `Clip::extend_room` already gives the
+  available handle per edge; the timeline view gets it as `ClipView.handles` for the hatched band.
+- **Properties** of each side are evaluated at its local time clamped to `0..=duration`
+  (keyframes hold their edge values in the handle); animations do not run in the handle.
+- **Audio** is not affected: each clip sounds only inside its own range.
+- `progress = (t_n - (c - a)) / duration` in `0..1`, given to the shader as `fx.progress`.
+
+### 4.6 Animations (0580)
+
+For an animation of duration `d` in its slot: `in` runs over `[0, d_in)` of the clip, `out` over
+`[D - d_out, D)`, `combo` over the whole clip (or repeats every `d` with `loop`). When
+`d_in + d_out > D`, both are scaled by `D / (d_in + d_out)` at evaluation (validation never fails
+because of a trim). The package's motion curves (keyframes over `p`, interpolated with the same
+easing code as §4.3) give modifiers that compose with the clip's evaluated properties:
+`position += m.position`, `scale *= m.scale` (per axis), `rotation += m.rotation`,
+`opacity *= m.opacity`. An `out` animation is authored from "at rest" (`p = 0`) to "gone" (`p = 1`).
+Ken Burns (F2.52) is a `combo` animation (slow scale and position); text in/out (F2.18) uses the
+same slots.
+
+### 4.7 Text clips (0510) and caption tracks (0710)
+
+Text is a clip kind, not a pipeline: a text clip has `visual` (transform, opacity, crop ignored,
+`fit` ignored) and may have effects, animations and keyframes like a video clip. 0510 fixes the
+`TextStyle` fields with its own short ADR (shaping and rasterisation stack, system fonts); the
+frame it must fit:
+
+```rust
+pub struct TextStyle {            // plain values in 0510; not animatable (non-goal §1)
+    pub font: FontRef,            // family name + weight + italic; missing font -> fallback + badge
+    pub size: f32,                // fraction of the canvas height, resolution independent
+    pub fill: TextFill,           // Solid(Rgba8) | Gradient { from, to, angle } (F2.12)
+    pub underline: bool, pub case: TextCase,
+    pub align: TextAlign, pub letter_spacing: f32, pub line_spacing: f32,
+    pub box_width: Option<f32>,   // canvas widths; Some = wrap inside this width (F2.03)
+    pub stroke: Option<TextStroke>, pub shadow: Option<TextShadow>,
+    pub background: Option<TextBackground>, pub glow: Option<TextGlow>,
+    /// Caption tracks: style of the currently spoken word (F3.04). 0710 adds it.
+    pub highlight: Option<WordHighlight>,   // { fill: Rgba8, background: Option<Rgba8> }
+}
+```
+
+- **Layer:** the plan gets `LayerContent::Text(TextLayer)`; the engine shapes and rasterises the
+  text into a premultiplied texture at the layer's on-canvas size in render pixels, cached by
+  `(content, style, size, highlighted word)`. The layer's base rectangle is the laid-out text box
+  (fit is not applied), so preview hit-testing and handles (`visible_quad`) work unchanged.
+- **Inline editing (F2.02):** the DOM cannot draw over the native preview (ADR-0005). Double-click
+  on a text layer in the preview opens a text field docked directly below the preview, focused,
+  bound to the clip; typing is a gesture (`set_text` with `Update`, `Commit` on blur or Enter with
+  Ctrl). The engine draws a caret-free live result. 0510 records this as the inline editor.
+- **Caption tracks (0710):** `TrackKind::Caption` is an overlay track of text clips that may carry
+  `words`. It is drawn like a text track, is the track SRT export reads, and is what the caption
+  editor lists. Batch styling (F3.03) is one `set_text_style` call with every clip of the track
+  (one history entry); new captions (transcription, import, split) copy the style of the clip they
+  come from, or the style chosen in the caption dialog. Caption style presets in 0710 are a short
+  list of `TextStyle` values shipped as data in the UI (`ui/src/features/captions/presets.ts`,
+  values only, names in `ui/src/i18n`); 0590 later moves text presets into the library.
+- **Karaoke (F3.04), the minimal per-word styling:** at render time the plan finds the word whose
+  `start <= local < end` and passes its byte range with `highlight`. The text renderer applies a
+  fill override (and an optional background rectangle) to that range only. Glyph positions do not
+  change, so lines never reflow. No per-character style storage (that is 0590's F2.14).
+- **Word timings on edits:** editing a caption's text keeps word times when the word count is
+  unchanged (ranges recomputed), otherwise spreads the clip's duration over the new words by
+  character count. Split at a word boundary partitions words; merge concatenates them. All in
+  `app-core`.
+
+## 5. Engine impact
+
+### 5.1 Plan changes (`render/plan.rs`)
+
+```rust
+pub fn build_plan(project: &Project, catalog: &EffectCatalog, t: Time, render_size: (u32, u32))
+    -> RenderPlan;
+
+pub struct RenderPlan { /* unchanged fields */ pub items: Vec<PlanItem> /* replaces layers */ }
+
+pub enum PlanItem {
+    Layer(LayerPlan),
+    /// Both sides are drawn into their own canvas-sized textures, then combined.
+    Transition { from: LayerPlan, to: LayerPlan, pass: EffectPass },
+    /// Runs over the canvas composited so far (adjustment clip).
+    Adjustment { clip: ClipId, passes: Vec<EffectPass> },
+}
+
+pub struct LayerPlan {
+    // existing: clip, content, transform, crop, opacity (now including animation modifiers)
+    /// Enabled, available instances in stack order, then the animation shader if one is active.
+    pub effects: Vec<EffectPass>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct EffectPass {
+    pub effect: EffectRef,
+    /// The `Params` uniform bytes (§5.3), every value evaluated at the frame, defaults filled in.
+    pub params: Vec<u8>,
+    pub mix: f32,
+    pub time: f32,       // clip-local seconds at t_n
+    pub progress: f32,   // over the clip, the transition window or the animation window
+    pub seed: u32,       // from the instance id: stable across sessions and exports
+    pub frame: u32,      // project frames since the clip start
+}
+
+pub enum LayerContent { /* existing */ Text(TextLayer) /* 0510 */ }
+```
+
+`build_plan` stays pure and deterministic; missing or invalid instances are left out of
+`effects` (bypass). The plan comparison (render on change, render-graph §7) still works because
+`EffectPass` is plain data. `RenderPlan.layers` becoming `items` is an amendment of render-graph
+§4.1; the preview's hit-testing iterates the layers inside items (a transition exposes the side
+whose clip is selected).
+
+### 5.2 Passes per frame
+
+```mermaid
+flowchart LR
+  src["Source: convert pass, text raster or colour fill"] --> fx["Clip effect stack, in order, ping-pong textures at source size"]
+  fx --> anim["Animation shader, if its window is active"]
+  anim --> layer["Layer pass: crop, fit, transform with animation modifiers, opacity, premultiplied over"]
+  layer --> canvas["Canvas Rgba16Float"]
+  canvas --> adj["Adjustment item: copy canvas, run passes, write back"]
+  adj --> canvas
+  sideA["Transition side A to its own canvas-sized texture"] --> tr["Transition pass with fx.progress"]
+  sideB["Transition side B to its own canvas-sized texture"] --> tr
+  tr --> canvas
+```
+
+- **Clip effects** run in source space at the convert size (render-graph §4.2), so they move,
+  scale and rotate with the clip; `pad > 0` enlarges the effect textures and the layer quad by that
+  margin. Colour clips with effects are first filled into a texture of their on-canvas size.
+- **Adjustment items** run in canvas space at the render size, over everything already drawn
+  (background and the tracks below). A hidden adjustment track draws nothing.
+- **Transitions** draw both sides fully (effects, layer pass with their own transform) into two
+  transparent canvas-sized textures from the pool, then the transition shader writes the combined
+  premultiplied result over the canvas.
+- **Blurred background:** samples the main-track layer after its effect stack, so a filter on the
+  main clip carries into the background.
+- Textures come from a per-size pool; nothing new is cached across frames (the last-canvas cache
+  of render-graph §6 covers paused edits).
+
+### 5.3 WGSL contract
+
+The package's `shader.wgsl` contains functions only; the engine builds one module per pass from
+`prelude (generated) + package source + wrapper (generated)`:
+
+```wgsl
+// ---- prelude (generated by the engine; the package never declares bindings) ----
+struct FxFrame {
+  size: vec2<f32>,      // this pass's output size in pixels
+  texel: vec2<f32>,     // 1 / size
+  time: f32,            // seconds since the clip start (transitions: since the window start)
+  progress: f32,        // 0..1, see EffectPass
+  mix: f32,             // applied by the wrapper; read-only for the package
+  frame: u32,           // project frames since the clip start
+  seed: u32,            // stable per instance
+};
+@group(0) @binding(0) var<uniform> fx: FxFrame;
+@group(0) @binding(1) var fx_linear: sampler;          // linear, clamp to edge
+@group(1) @binding(0) var src: texture_2d<f32>;        // original input of the effect
+@group(1) @binding(1) var prev: texture_2d<f32>;       // output of the previous pass (= src first)
+@group(1) @binding(2) var src_b: texture_2d<f32>;      // transitions: side B (src is side A)
+// @group(1) @binding(3) reserved: texture_3d<f32> for LUT parameters (0540)
+struct Params { /* generated from effect.json in declared order, WGSL uniform alignment */ };
+@group(2) @binding(0) var<uniform> params: Params;
+fn fx_sample(t: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32>;   // premultiplied
+fn fx_luma(c: vec3<f32>) -> f32;                                 // Rec.709 weights on R'G'B'
+fn fx_unpremultiply(c: vec4<f32>) -> vec4<f32>;
+fn fx_premultiply(c: vec4<f32>) -> vec4<f32>;
+fn fx_hash(p: vec2<f32>, seed: u32) -> f32;                      // deterministic noise 0..1
+fn fx_height_px() -> f32;                                        // input height in pixels
+
+// ---- package source: shader.wgsl ----
+fn fx_main(uv: vec2<f32>) -> vec4<f32> { ... }   // required; extra pass entries as named in passes
+
+// ---- wrapper (generated): vertex stage + fragment that calls the pass entry; for the last pass
+// of a package with "mix": true, returns mix(fx_sample(src, uv), out, fx.mix) ----
+```
+
+Rules for package authors:
+
+- Inputs and the return value are **premultiplied** R'G'B'A in the working space (render-graph
+  §5.1, display-referred Rec.709); colour math that needs straight colour un-premultiplies first.
+- `uv` is `0..1` over the output; the input texel at `uv` is the same picture position (outside
+  `0..1` only with `pad`). Distances in parameters are fractions of the input height; convert with
+  `fx_height_px()` or `fx.texel`. This keeps preview quality and export resolution from changing
+  the look.
+- No other bindings, no storage textures, no compute, no `textureLoad` outside the input sizes, no
+  loops with more than 64 iterations unrolled per pixel per pass (blur uses passes at half scale).
+- Determinism: `fx.time`, `fx.frame`, `fx.progress` and `fx_hash` with `fx.seed` are the only
+  sources of variation.
+- `Params` layout: `f32`/`i32`/`u32` scalars take 4 bytes, `vec2<f32>` aligns to 8, `vec4<f32>`
+  to 16; the generator inserts padding fields `_padN` and the CPU side writes the same layout
+  (`EffectPass.params`). Maximum 256 bytes.
+
+Compilation: on first use the engine creates the shader module and pipeline per
+`(id, version, pass)` on the render (or export) thread and caches it; a compile error marks the
+effect broken for the session (bypass, one warning). The test suite guarantees bundled shaders
+compile (§10).
+
+### 5.4 Decode and cache
+
+Handles read media beyond the clip's range: readers must accept sample times up to
+`a` (resp. `b`) outside the used range. The reader rules of render-graph §5.3 already decode by
+time; `playback.md` §7's prefetch adds the right clip's reader before the window starts (the
+left clip's reader keeps running into its handle). During a transition two readers of one track
+are active, which counts against the reader limit like an overlay clip.
+
+### 5.5 Text rendering
+
+0510's ADR chooses the shaping and rasterisation crates (render-graph §4.4 named `glyphon`; the
+ADR confirms or replaces it, permissive licences only, `deny.toml` applies). The rasteriser runs
+on the render or export thread with the fonts loaded once; bundled fonts ship as resources like
+`effects/` (OFL is fine). Preview and export use the same code, so burn-in of captions (F3.06) is
+simply rendering the caption track.
+
+### 5.6 Mixer (volume keyframes)
+
+`Gain` in `engine/src/audio/mix.rs` (feeder and export threads, never the real-time callback)
+already evaluates `volume.at(local) x fades` at piece ends and ramps linearly. 0520 adds the
+keyframe times inside the block as extra cut points and, inside an eased (non-linear) segment,
+cuts every 64 frames (1.3 ms at 48 kHz) so the ramp follows the curve within 0.1 dB. The cut points
+are produced by an iterator over the sorted keyframes: no allocation in `mix_block`, as today.
+Playback and export call the same function, so audio parity holds.
+
+### 5.7 Export parity
+
+Export renders through `OfflineRenderer` → `Compositor::render` with the same plan
+(`FetchPolicy::Exact`), and mixes with `mix_block`. Effects, transitions, adjustment segments, text
+and captions therefore need no export-specific code; golden tests render through the offline path.
+
+## 6. IPC changes
+
+All commands follow ADR-0003: thin handlers, `Result<_, IpcError>`, keys not text, `Time` checked
+against ±2^53. No new events: everything arrives through `project-changed`.
+
+```rust
+// Catalog (0530: command, route and UI, with two sample packages)
+#[tauri::command] #[specta::specta]
+pub fn list_effects(state: State<AppState>) -> Vec<EffectInfo>;   // immutable per session
+
+pub struct EffectInfo {
+    pub id: EffectId, pub version: u32, pub kind: EffectKind,
+    pub category: String,                      // key, §9.1
+    pub name: LocalizedText, pub description: Option<LocalizedText>,
+    pub tags: BTreeMap<String, Vec<String>>,
+    pub params: Vec<ParamInfo>,
+    pub preview: Option<EffectPreview>,        // { frames: u32, version: String }
+    pub default_duration: Option<Time>,        // transitions and animations
+    pub slots: Vec<AnimationSlot>,             // animations
+}
+pub struct ParamInfo {
+    pub id: String, pub name: LocalizedText, pub spec: ParamSpecView, // tagged by "type"
+    pub default: ParamValue, pub animatable: bool, pub ui: Option<ParamUi>, pub unit: Option<ParamUnit>,
+}
+
+// Effects on clips and segments
+pub fn add_effect(clips: Vec<ClipId>, effect: EffectId, preset: Option<BTreeMap<String, ParamValue>>,
+                  index: Option<u32>) -> Result<(), IpcError>;
+pub fn remove_effects(refs: Vec<EffectInstanceRef>) -> Result<(), IpcError>;
+pub fn move_effect(clip: ClipId, effect: EffectInstanceId, index: u32) -> Result<(), IpcError>;
+pub fn set_effect_enabled(refs: Vec<EffectInstanceRef>, enabled: bool) -> Result<(), IpcError>;
+pub fn set_effect_param(refs: Vec<EffectInstanceRef>, param: String, value: ParamValue, at: Time,
+                        phase: EditPhase) -> Result<(), IpcError>;
+pub fn reset_effect(refs: Vec<EffectInstanceRef>) -> Result<(), IpcError>;
+pub fn add_adjustment_clip(track: Option<TrackId>, start: Time, duration: Option<Time>,
+                           effect: EffectId, preset: Option<BTreeMap<String, ParamValue>>)
+                           -> Result<ClipId, IpcError>;
+
+// Transitions (0550)
+pub fn set_transition(clips: Vec<ClipId>, effect: Option<EffectId>, duration: Option<Time>)
+                      -> Result<(), IpcError>;
+pub fn set_transition_duration(clip: ClipId, duration: Time, phase: EditPhase) -> Result<(), IpcError>;
+pub fn set_transition_param(clips: Vec<ClipId>, param: String, value: ParamValue, phase: EditPhase)
+                            -> Result<(), IpcError>;
+
+// Animations (0580)
+pub fn set_clip_animation(clips: Vec<ClipId>, slot: AnimationSlot, effect: Option<EffectId>,
+                          duration: Option<Time>) -> Result<(), IpcError>;
+pub fn set_clip_animation_duration(clips: Vec<ClipId>, slot: AnimationSlot, duration: Time,
+                                   phase: EditPhase) -> Result<(), IpcError>;
+
+// Keyframes (0520)
+pub fn toggle_keyframe(targets: Vec<AnimRef>, at: Time) -> Result<(), IpcError>;
+pub fn move_keyframes(keys: Vec<KeyframeRef>, offset: Time, phase: EditPhase) -> Result<(), IpcError>;
+pub fn set_keyframe_easing(keys: Vec<KeyframeRef>, easing: Easing) -> Result<(), IpcError>;
+pub fn remove_keyframes(keys: Vec<KeyframeRef>) -> Result<(), IpcError>;
+pub fn clear_animation(targets: Vec<AnimRef>, at: Time) -> Result<(), IpcError>;
+pub fn set_clip_property(clips: Vec<ClipId>, value: PropertyValue, at: Time, phase: EditPhase)
+                         -> Result<(), IpcError>;                    // gains `at`
+
+/// Values of a clip's animated properties at `at`, for the inspector while the playhead moves
+/// (the UI never interpolates). Cheap and synchronous; the UI calls it at most once per animation
+/// frame while paused or scrubbing, and once per 100 ms while playing.
+pub fn evaluate_clip(clip: ClipId, at: Time) -> Result<ClipValues, IpcError>;
+pub struct ClipValues {
+    pub visual: Option<VisualValues>,          // position, scale, rotation, opacity, crop
+    pub volume: Option<f32>,
+    pub effects: Vec<EffectValues>,            // { effect: EffectInstanceId, mix, params: map }
+}
+```
+
+Errors: `invalidEdit` for an unknown effect id, a wrong kind for the target (a transition dropped on
+a clip, an effect on an audio clip), a value outside the manifest range or of the wrong type, a
+non-animatable target, an `at` outside the clip; `trackLocked`; `overlap` for
+`add_adjustment_clip` on an occupied span of a given track.
+
+**View changes** (`ipc/types.rs`): `ClipView` gains `effects: Vec<EffectInstanceView>` (the
+instance plus `missing: bool`), `transition: Option<TransitionView>` (plus `missing`),
+`animations`, and `handles: Option<Handles { before: Time, after: Time }>` for video clips. The
+view carries keyframes as the model does (they are already in `visual` and `audio`).
+`TrackKind` gains `adjustment` and `caption`.
+
+**`media://` route** (0530): `/effect/<id>/preview?v=<version>` serves the package's
+`preview.png` from the catalog (`image/png`, immutable; `404` for an unknown id, a stale `v` or a
+package without a preview). The route takes the id, never a path (ADR-0003 §9).
+
+### 6.1 Flow: dropping a filter on a clip
+
+```mermaid
+sequenceDiagram
+  participant UI as UI library panel
+  participant IPC as add_effect handler
+  participant Doc as Document
+  participant Rnd as preview-render thread
+  UI->>IPC: add_effect(clips, warm-film, null, null)
+  IPC->>IPC: look up the manifest in the catalog, check kind and targets
+  IPC->>Doc: execute AddEffect
+  Doc-->>IPC: one history entry addEffect
+  IPC-->>UI: project-changed with ClipView.effects
+  IPC->>Rnd: SnapshotChanged
+  Rnd->>Rnd: build_plan with the catalog evaluates params and mix at t_n
+  Rnd->>Rnd: compile the pipeline on first use, run convert, effect passes, layer pass
+  Rnd->>Rnd: present
+```
+
+### 6.2 Flow: dragging an animated slider
+
+```mermaid
+sequenceDiagram
+  participant UI as Inspector slider
+  participant IPC as set_effect_param handler
+  participant Doc as Document
+  UI->>IPC: set_effect_param(refs, mix, 0.4, playhead, update)
+  IPC->>Doc: gesture_update writes the keyframe at the snapped playhead on a clone of the base
+  Doc-->>UI: project-changed
+  UI->>IPC: set_effect_param(refs, mix, 0.6, playhead, commit)
+  IPC->>Doc: gesture_commit records one entry setEffectParam
+  Doc-->>UI: project-changed
+  UI->>IPC: evaluate_clip(clip, playhead)
+  IPC-->>UI: ClipValues for the inspector fields
+```
+
+## 7. UI impact
+
+- `ui/src/features/library/` (new, 0530): tabs, categories, search over `name` and `tags` in the
+  current locale with `en` fallback, favourites (preferences key `favoriteEffects: string[]`,
+  0150's store), tiles with `media://effect/...` sprite (`background-position` steps, 8 frames,
+  animated on hover only), drag sources with a typed payload `{ kind, effectId }`.
+- `ui/src/features/inspector/`: Filter, Adjust, Effects, Animation and Transition sections built
+  from `ParamInfo` (slider, angle dial, colour, point as two numbers, toggle, select); keyframe
+  diamond per animatable field; values shown from `evaluate_clip` when animated.
+- `ui/src/features/timeline/`: adjustment and caption track kinds (own colours), transition
+  blocks on cuts with edge drag and hatched no-handle bands, keyframe diamonds on clips with drag
+  and context menu, drop targets for library items.
+- `ui/src/features/preview/`: nothing is drawn over the preview by the DOM. Point parameters and
+  the motion path (F2.61) are drawn by the engine's overlay pass (`preview-manipulation.md`) when
+  0520/0570 add them; text inline editing uses the docked field (§4.7).
+- `ui/src/features/captions/` (0710): caption editor list, presets, transcription dialog.
+- i18n: category keys, history label keys, param unit suffixes. Package names come from the
+  catalog (ADR-0008 §7).
+
+## 8. Project file
+
+No change in this task. Each implementing task bumps `CURRENT_SCHEMA_VERSION` once with a
+migration step and a fixture (ADR-0008 §8):
+
+| Task | Adds | Migration step |
+|---|---|---|
+| 0510 | `ClipSource::Text.style` | writes the default `TextStyle` into every text source |
+| 0520 | `Easing::Bezier` | none (no existing data uses it); bump only |
+| 0540 or 0570 (first to land) | `Clip.effects`, `TrackKind::Adjustment`, `ClipSource::Adjustment` | none; bump only |
+| 0550 | `Clip.transition` | none; bump only |
+| 0580 | `Clip.animations` | none; bump only |
+| 0710 | `TrackKind::Caption`, `Text.words`, `TextStyle.highlight` | none; bump only |
+
+Effect parameter migrations are not schema migrations: they run from the catalog at load
+(§3.3, ADR-0008 §5). Fixtures: each task adds `project-vN.json` with the new data, and 0540 adds
+one with an instance at an old effect version and a test that it migrates.
+
+## 9. Library data
+
+### 9.1 Category keys
+
+| Kind | Keys |
+|---|---|
+| `filter` | `natural`, `warm`, `cool`, `vintage`, `film`, `blackWhite`, `vivid`, `other` |
+| `adjust` | `adjust` (one package) |
+| `effect` | `basic`, `blur`, `distort`, `glitch`, `retro`, `light`, `frame`, `other` |
+| `transition` | `basic`, `slide`, `zoom`, `blur`, `glitch`, `light`, `shape`, `other` |
+| `animation` | `fade`, `zoom`, `slide`, `spin`, `bounce`, `other` (slot comes from `slots`) |
+
+Adding a key is a UI i18n change and a schema change of the manifest parser; packages in an
+existing key need no UI change.
+
+### 9.2 Preview strips
+
+`preview.png` is 8 frames of 160 x 90 side by side (1280 x 90, RGB, PNG), rendered on WARP by an
+ignored generator test (`cargo test -p engine --test effect_previews -- --ignored`) through
+`OfflineRenderer`: filters and effects on a committed sample image (self-made or CC0, licence noted
+next to it) at default parameters, progress 0 to 1 over the frames for transitions (two sample
+images) and animations. The strips are committed. A package without a strip shows its name only.
+
+### 9.3 User presets (F2.35, later F2.17)
+
+A user preset is `{ name (user text), effect: EffectRef, params }` in the app-data file
+`presets.json` (0540 adds it next to preferences, same atomic write). Applying one is
+`add_effect(clips, id, Some(params))`; the preset is migrated like an instance when its version is
+old.
+
+## 10. Performance budget
+
+Reference machine as in render-graph §13, measured on the Iris Xe with the GPU timestamp timing
+tests (`render::timing`, extended) and `build_plan` timing.
+
+| What | Budget |
+|---|---|
+| `build_plan` for the ADR-0003 benchmark project with 3 effects and 4 keyframed properties per clip | ≤ 0.5 ms |
+| `Animated::at` with 100 keyframes | ≤ 1 µs |
+| 1080p canvas at 1280 x 720 preview, 4 layers, a filter on each + one adjustment segment | composite ≤ 6 ms GPU |
+| Same during a cross dissolve on the main track | composite ≤ 8 ms GPU; playback at 30 fps without dropped frames (playback.md §11 counters) |
+| First use of an effect (shader module + pipeline) | ≤ 30 ms, once per session |
+| Text clip re-raster after a style change, 1080p, 3 lines | ≤ 4 ms CPU + upload |
+| Mixer with keyframed volume on 8 voices | no change in feeder headroom (playback.md §11) |
+| Export 1080p30 with the scene above | ≥ 2x real time on the iGPU (export.md budget unchanged) |
+
+## 11. Test plan
+
+**`app-core` (unit + proptest):**
+
+- Manifest parsing: every bundled `effects/*/effect.json` parses; ids equal folder names; every
+  `version > 1` has its steps; defaults in range; unknown category rejected. Hand-written invalid
+  manifests produce the right `PackageError`.
+- Catalog: `check` and `migrate` (rename, remove, setIfAbsent; newer version stays `missing`;
+  unknown id stays `missing` and round-trips unchanged through save/load).
+- `Animated::at`: identity at keyframes, hold, linear midpoint, named curves against reference
+  values, Bézier monotonic in x, proptest that results are finite and between the neighbouring
+  values for non-overshooting curves.
+- Retime: trim and split insert boundary keyframes so `at` is unchanged inside the clip
+  (proptest); speed change keeps keyframes on content.
+- Commands: each command in §4.4 applies, reverts exactly, records one entry, respects locked
+  tracks; `normalize_transitions` after move, delete, trim, split; transition clamps; animation
+  scaling for short clips (in + out never overlap, task 0580 done-when).
+- Validation: the new invariants of §4.2, each with a failing case.
+- Captions: word partition on split and merge, word re-timing on text edit, UTF-8 boundaries.
+
+**`engine`:**
+
+- Every bundled shader compiles on WARP (a test iterates the catalog) and the generated `Params`
+  layout matches the CPU writer (a round-trip test that reads back a debug pass).
+- Golden frames: one per package at default parameters (`golden/effects/<id>.png`, generated
+  for new packages with `CUTFRAME_UPDATE_GOLDEN=1`); plus scenes for stack order, disabled
+  effect, `mix` 0.5, adjustment segment affecting only the tracks below it (0540 done-when),
+  transition at progress 0.25 / 0.5 / 0.75 with and without handles (held frame, 0550 done-when),
+  animation in and out on a short clip, keyframed position and opacity at three frames.
+- Preview/export parity: the same scenes through the preview compositor path and
+  `OfflineRenderer` give identical pixels (0520 done-when for position + opacity).
+- Mixer: keyframed volume, linear and eased, compared with a per-sample reference within 0.1 dB.
+- `build_plan` insta snapshots with effects, an adjustment item and a transition item.
+
+**`ui` (Vitest):** library filtering, search and favourites; parameter widget selection from
+`ParamInfo`; keyframe diamond state from the view; transition edge drag sends absolute durations;
+caption preset application sends one call.
+
+**devops:** `bundle.resources` maps `../effects/` to `effects/` (and `fonts/` for 0510); the
+installer smoke test checks that `effects/adjust/effect.json` exists in the installed tree.
+`deny.toml` accepts the text crates chosen in 0510.
+
+## 12. Task breakdown
+
+Ordered so that text (0510) and captions (0710) can start right after this design.
+
+**0510 (text, next):** architect ADR for the text stack; backend `TextStyle`, schema bump,
+`LayerContent::Text`, raster cache, `add_text_clip` / `set_text` / `set_text_style`; text clips
+get effects and animations automatically once those land. The plan already skips nothing else.
+Frontend: add text, styling panel, docked inline editor.
+
+**0710 (captions, after 0510):** architect ADR for speech-to-text (model, download, cost); backend
+`TrackKind::Caption`, `words`, `highlight` and the renderer's fill override, transcription on the
+existing `JobManager` (§12.1), SRT/ASS/LRC import and SRT/TXT export in `app-core`, `AddCaptions`
+as one command; frontend caption editor, presets, karaoke toggle.
+
+**0520 (keyframes):** `Animated::at` interpolation, `Easing::Bezier`, `Interpolate`, retime
+changes, keyframe commands, `set_clip_property` with `at`, `evaluate_clip`, mixer cut points;
+frontend diamonds, navigation, timeline markers, easing menu and graph editor, motion path overlay.
+
+**0530 (library):** backend `app_core::effects` (manifest, catalog), resource loading,
+`list_effects`, the `media://effect` route, the preview generator; devops resource mapping;
+frontend library panel. Ships with two sample packages (one filter, one effect) to prove the path.
+
+**0540 / 0570 (filters, adjustments, effects):** model `effects`, `TrackKind::Adjustment`,
+adjustment clips, effect commands, `EffectPass` in the plan, effect passes and adjustment items in
+the compositor, WGSL prelude and wrapper; packages; inspector sections.
+
+**0550 (transitions):** `Clip.transition`, handles, `normalize_transitions`, transition items in
+plan and compositor, reader prefetch for the right clip, commands, timeline UI.
+
+**0580 (animations):** `ClipAnimations`, motion-curve evaluation and composition in the plan,
+animation packages, inspector tab.
+
+### 12.1 Jobs for transcription (0710, without 0700)
+
+0710 does not need task 0700's queue work. It uses what exists (`src-tauri/src/jobs.rs`,
+`05-ipc-contract.md` §8): `JobManager::start_dedicated` (its own named thread, below-normal
+priority), the cancel flag, `job-progress` / `job-finished`, and `JobHost::edit` to apply one
+`AddCaptions` command when it finishes. It adds only: new `JobStage` keys (`downloadingModel`,
+`extractingAudio`, `transcribing`), a single-slot guard like `ExportSlot` (one transcription at a
+time, `busy` otherwise), and progress from the recogniser's callback. Priorities, per-kind limits
+and a visible job list stay in 0700.
+
+## Risks
+
+- **Shader authoring mistakes** (wrong premultiplication, resolution-dependent constants) show only
+  visually. The golden frame per package and a half-quality preview check in review catch most.
+- **Runtime compilation differences between drivers.** All golden tests run on WARP; the D3D12
+  compiler of real drivers may reject something WARP accepts. Shaders stay simple (no extensions),
+  and a compile failure bypasses the effect instead of failing the frame.
+- **Transition handles cost a second reader** on the main track; on the iGPU with two 4K HEVC
+  sides this is the heaviest frame. The budget in §10 is measured with that case.
+- **Untagged `ParamValue`** depends on variant order; the manifest check after deserialization is
+  what makes a value valid, and a test covers every type's round trip.
+- **Keyframe UX in an easy editor**: "a change at the playhead writes a keyframe" once a property is
+  animated is the familiar behaviour of consumer editors, but it surprises users who forget a
+  property is animated; the filled/hollow diamond and the inspector's animated tint must be clear.

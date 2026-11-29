@@ -231,7 +231,11 @@ layer's rectangle (no text: Rust sends no user-facing text, and text rendering i
 - **Blend modes** (0560): a per-layer blend enum; the layer pass picks a pipeline.
 - **Text** (0510): a layer content kind drawn by `glyphon` into its own texture.
 
-None of these change the contract of §4.1.
+None of these change the contract of §4.1. *(Amended 2026-11-29 by task 0500: the detailed design
+is `docs/design/effects.md` §5. `build_plan` gains the effect catalog as an argument,
+`RenderPlan.layers` becomes `items: Vec<PlanItem>` (layer, transition, adjustment), `LayerPlan`
+gains `effects: Vec<EffectPass>`, and blurred backgrounds sample the main layer after its effect
+stack.)*
 
 ### 4.5 Offline entry point (for export, task 0380)
 

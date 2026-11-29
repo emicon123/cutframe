@@ -1,7 +1,8 @@
 # Task 0530: Shared library browser
 
-**Tier:** 2 · **Agents:** `frontend`, `backend` · **Depends on:** `0500`
+**Tier:** 2 · **Agents:** `backend`, `frontend`, `devops` · **Depends on:** `0500`
 **Spec:** `docs/feature-catalog.md` (feature IDs below), `docs/adr/`, `docs/design/`, `CLAUDE.md`
+**Design:** `docs/design/effects.md` §3 (packages, catalog), §6 (`list_effects`, `media://effect` route), §9 (categories, preview strips, presets), ADR-0008
 
 ## Why
 
@@ -19,7 +20,8 @@ catalog, and drop anything already `done` from the scope.
 
 ## Scope
 
-- **backend:** list library items from bundled effect packages with preview thumbnails/animations over `media://`; favourites persisted in preferences.
+- **backend:** `app_core::effects` (manifest parser, `EffectCatalog`, parameter migrations, missing-effect checks), loading `effects/` from the resource directory at start-up, `list_effects`, the `media://effect/<id>/preview` route, the preview-strip generator test; two sample packages (one filter, one effect) to prove the path end to end; favourites persisted in preferences (`favoriteEffects`).
+- **devops:** `bundle.resources` maps `../effects/` to `effects/`; installer smoke test checks the tree is installed.
 - **frontend:** categories, search, favourites, drag from library onto clips, cuts and tracks.
 
 ## Done when

@@ -2,6 +2,7 @@
 
 **Tier:** 2 · **Agents:** `architect`, `backend`, `frontend` · **Depends on:** `0500`
 **Spec:** `docs/feature-catalog.md` (feature IDs below), `docs/adr/`, `docs/design/`, `CLAUDE.md`
+**Design:** `docs/design/effects.md` §4.7 (text clip model frame, inline editing), §5.5, §8 (schema bump), ADR-0008
 
 ## Why
 
@@ -29,8 +30,10 @@ catalog, and drop anything already `done` from the scope.
 ## Scope
 
 - **architect (short ADR):** text shaping and rasterisation stack (e.g. a permissive Rust shaping crate) rendering on the GPU inside the render graph; system font enumeration on Windows.
-- **backend:** text clip model and rendering with all styling properties; bundled fonts only with permissive licences (OFL is fine).
-- **frontend:** add text, inspector styling panel, inline editing in the preview.
+- **backend:** `ClipSource::Text { content, style: TextStyle }` per effects.md §4.7 (schema bump with a migration that writes the default style, fixture), `LayerContent::Text` drawn as an ordinary layer (so effects, animations and keyframes from 0520-0580 apply without text-specific code), raster cache, commands `add_text_clip` / `set_text` (gesture) / `set_text_style` (multi-clip, gesture for sliders: 0710 uses it for batch caption styling); bundled fonts as Tauri resources only with permissive licences (OFL is fine). Keep the renderer's span input open for a per-range fill override (0710 adds karaoke highlight on it).
+- **frontend:** add text, inspector styling panel, inline editing as a text field docked below the preview (the DOM cannot draw over the native preview, effects.md §4.7).
+- **devops:** `bundle.resources` entry for bundled fonts.
+- Not in scope: animated text style values, per-character styling (0590).
 
 ## Done when
 

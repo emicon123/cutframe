@@ -2,6 +2,7 @@
 
 **Tier:** 2 · **Agents:** `backend`, `frontend` · **Depends on:** `0530`, `0520`
 **Spec:** `docs/feature-catalog.md` (feature IDs below), `docs/adr/`, `docs/design/`, `CLAUDE.md`
+**Design:** `docs/design/effects.md` §4.2 (effect stacks, adjustment clips), §4.4, §5.1-5.3 (plan, passes, WGSL contract), §9.3 (user presets). Whichever of 0540 / 0570 lands first adds `Clip.effects`, `TrackKind::Adjustment` and the compositor effect path (schema bump)
 
 ## Why
 
