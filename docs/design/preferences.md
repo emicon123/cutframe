@@ -54,12 +54,12 @@ pub struct Preferences {
     pub autosave_interval: Option<Time>,       // None = off; default 60 s
     pub default_image_duration: Time,          // default 5 s
     pub default_transition_duration: Time,     // default 0.5 s
-    pub language: UiLanguage,                  // default En
+    pub language: UiLanguage,                  // default System (v2)
     pub cache_dir: Option<String>,             // None = app cache dir; Some = absolute folder
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-pub enum UiLanguage { En }                     // F3.74 adds Pl
+pub enum UiLanguage { System, En, Pl }       // v2 (F3.74); v1 had only En
 ```
 
 **Validation** (`Preferences::validate() -> Result<(), PreferencesError>`, unit-tested):
@@ -150,8 +150,13 @@ None.
 
 `features/preferences/` (new): `PreferencesDialog.tsx`, `preferences.ts` (pure: seconds ↔ flicks,
 draft validation hints, mapping error kinds to fields), `preferencesStore.ts` (loaded once at startup
-with `getPreferences`). `i18n/index.ts` gains `setLocale(lang)` picking the table (only `en`); the
-language select has one option. `actions.ts`: `preferences` (`Ctrl+,`), `toggle-media-bin`,
+with `getPreferences`). `i18n/index.ts` gains `setLocale(lang)`; the language select offers *System language (…)*, English
+and Polski. *(Amended for F3.74: the locale is picked once at startup from a `localStorage` copy of
+the preference, so the action registry's module-load labels and the rest of the UI always use one
+table; `setLocale` updates the copy and a different language applies after a restart, announced by
+a hint and a toast in the chosen language. `system` resolves to the first WebView language with a
+table (`pl` or `en`), else English. Preferences v2 migrates the v1 `en`, which was never a choice,
+to `system`.)* `actions.ts`: `preferences` (`Ctrl+,`), `toggle-media-bin`,
 `toggle-inspector`; `EditorLayout.tsx`: `collapsible` + `panelRef` on media bin, inspector, timeline.
 Nothing draws over the preview.
 

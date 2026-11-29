@@ -2536,8 +2536,11 @@ export type TrackView_Serialize = {
  */
 export type TransportStateView = "paused" | "playing";
 
-/**  UI language. The UI picks its translation table by this key. */
-export type UiLanguage = "en";
+/**
+ *  UI language. The UI picks its translation table by this key; `System` follows the Windows
+ *  display language (Polish if it is Polish, otherwise English).
+ */
+export type UiLanguage = "system" | "en" | "pl";
 
 /**  A newer release found by `checkForUpdate` (F0.12). */
 export type UpdateInfo = UpdateInfo_Serialize | UpdateInfo_Deserialize;

@@ -1,4 +1,4 @@
-# Task 0840: Polish locale and keyboard-only operation
+# Task 0840: Keyboard-only operation (Polish locale done)
 
 **Tier:** 3 · **Agents:** `frontend` · **Depends on:** `0150`
 **Spec:** `docs/feature-catalog.md` (feature IDs below), `docs/adr/`, `docs/design/`, `CLAUDE.md`
@@ -12,12 +12,12 @@ CLAUDE.md: Polish UI later; every panel usable from the keyboard.
 These rows have not been audited yet (`?`). First check the code, set each row's status in the
 catalog, and drop anything already `done` from the scope.
 
-- [ ] `F3.74` Polish UI locale — *?*
+- [x] `F3.74` Polish UI locale — *done 2026-11-29 (`ui/src/i18n/pl.ts`, system-language default, Preferences switch; not manually tested)*
 - [ ] `F3.75` Keyboard-only operation of all panels — *?*
 
 ## Scope
 
-- **frontend:** Polish locale for all strings in `i18n`, plural forms; keyboard-only navigation of every panel.
+- **frontend:** keyboard-only navigation of every panel. (The Polish locale with plural forms is done.)
 
 ## Done when
 

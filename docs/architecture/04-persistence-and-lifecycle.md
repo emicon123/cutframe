@@ -11,7 +11,7 @@
 |---|---|---|---|
 | `<name>.cutframe` | wherever the user saves | project, `schemaVersion` 3 | Save / Save As |
 | `<name>.cutframe.v<n>.bak` | next to the project | the untouched older file | first save over a file loaded from version `n` |
-| `preferences.json` | app **config** dir (roaming) | preferences, version 1 | Preferences → Save |
+| `preferences.json` | app **config** dir (roaming) | preferences, version 2 | Preferences → Save |
 | `recent.json` | app **data** dir (roaming) | recent list, version 1 | open, save, duplicate, rename, remove |
 | `covers/<hash>.jpg` | app data dir | a JPEG copy of a project's first poster | home screen, on demand |
 | `recovery/<session>.json` + `.lock` | app data dir | one autosave envelope + the live lock | autosave thread |
@@ -116,7 +116,7 @@ The v2 → v3 migration encodes decisions worth knowing:
 - `magnetic` becomes `true` only when the main track was already contiguous from 0.
 - The background becomes opaque black.
 
-Other files have their own independent versions: preferences 1, recent list 1, recovery envelope 1.
+Other files have their own independent versions: preferences 2, recent list 1, recovery envelope 1.
 A newer **recent list** is not an error: the app starts with an empty list and backs the file up on
 the next write.
 
@@ -193,11 +193,11 @@ sequenceDiagram
 
 | Field | Type | Range / default |
 |---|---|---|
-| `schemaVersion` | `u32` | must equal 1 when sent or written |
+| `schemaVersion` | `u32` | must equal 2 when sent or written; v1 → v2 turns `language: "en"` into `"system"` |
 | `autosaveInterval` | `Time` or `null` | whole seconds in 15..=3600; default 60 s; `null` = off |
 | `defaultImageDuration` | `Time` | 0.1 s..=600 s; default 5 s |
 | `defaultTransitionDuration` | `Time` | 0.1 s..=10 s; default 0.5 s |
-| `language` | `UiLanguage` | `en` today |
+| `language` | `UiLanguage` | `system` (Windows display language), `en` or `pl`; default `system` |
 | `cacheDir` | absolute path or `null` | `null` = the app's cache directory |
 
 - `validate()` rejects out-of-range values with a message naming the camelCase field;

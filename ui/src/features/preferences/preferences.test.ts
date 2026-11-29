@@ -21,7 +21,7 @@ import {
 } from "./preferences";
 
 const prefs = (overrides: Partial<Preferences> = {}): Preferences => ({
-  schemaVersion: 1,
+  schemaVersion: 2,
   autosaveInterval: 60 * FLICKS_PER_SECOND,
   defaultImageDuration: 5 * FLICKS_PER_SECOND,
   defaultTransitionDuration: FLICKS_PER_SECOND / 2,
@@ -122,7 +122,7 @@ describe("preferencesFromForm", () => {
       initial,
     );
     expect(result).toEqual({
-      schemaVersion: 1,
+      schemaVersion: 2,
       autosaveInterval: 120 * FLICKS_PER_SECOND,
       defaultImageDuration: 2.5 * FLICKS_PER_SECOND,
       defaultTransitionDuration: FLICKS_PER_SECOND,

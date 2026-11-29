@@ -244,7 +244,15 @@ export const en = {
     seconds: "seconds",
     general: {
       language: "Language",
-      languages: { en: "English" } satisfies Record<UiLanguage, string>,
+      /** Each language in its own name, so it can be found whatever the current language. */
+      languages: { system: "System language", en: "English", pl: "Polski" } satisfies Record<
+        UiLanguage,
+        string
+      >,
+      /** After Save picked a language other than the one shown now. */
+      /** The `system` option with the language it resolves to, e.g. "System language (English)". */
+      systemLanguage: (name: string) => `System language (${name})`,
+      languageRestart: `The new language is used after ${APP_NAME} restarts.`,
       autosave: "Autosave for crash recovery",
       autosaveInterval: "Autosave every",
       autosaveOffHint: "Off: unsaved work cannot be recovered after a crash.",

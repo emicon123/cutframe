@@ -33,7 +33,8 @@ source of truth for behaviour and `docs/architecture/` describes it. If the prom
 disagrees with them, say so before changing anything.
 
 **Language:** chat with the user in Polish. All repository content (code, comments, docs, ADRs, agent
-prompts, commit messages, UI strings) is in **English**. Polish can be added later as a UI locale.
+prompts, commit messages, source UI strings) is in **English**. The UI also ships a Polish locale
+(`ui/src/i18n/pl.ts`): every new UI string gets its Polish translation in the same change.
 
 ## Hard constraints (these shape every decision)
 

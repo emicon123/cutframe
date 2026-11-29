@@ -119,7 +119,7 @@ inserted between existing ones.
 | F0.32 | Preferences dialog (general, editing defaults, performance, cache, shortcuts) | Edit → Preferences… (Ctrl+,): General, Editing, Performance (read-only GPU report), Cache, Shortcuts (opens the shortcut reference; rebinding is a non-goal). Save sends the full object; a rejected field stays open and marked. Hides the native preview. Vitest: `features/preferences/*.test.ts(x)`. Manual check on Windows pending | done |
 | F0.33 | Default image duration, default transition duration | Stored in `preferences.json` as flicks (0.1–600 s, 0.1–10 s), edited in Preferences → Editing; read by the later tasks that add images and transitions | done |
 | F0.34 | Cache location and size; "clear cache" | Folder, size (exact 64-bit, `formatBytes`), Change… (native folder picker), Use default folder and Clear cache (with confirmation) wired in Preferences → Cache; only `cutframe-cache/` is ever deleted. Media previews (0230) live in `<cache root>\media\v1` and follow a folder change or Clear cache at once. Missing: proxies (later); timing `clear_cache` on a full cache on Windows (preferences design §5: a job if > 100 ms) | partial |
-| F0.35 | UI language setting (English first, Polish later) | `language` preference with a selector in Preferences → General and `setLocale` in `i18n/index.ts`; only English exists, so Polish (F3.74) is missing | partial |
+| F0.35 | UI language setting (English first, Polish later) | `language` preference (`system` / `en` / `pl`, preferences v2) with a selector in Preferences → General; `system` follows the Windows display language; a change applies after a restart (toast) | done |
 
 ---
 
@@ -539,7 +539,7 @@ inserted between existing ones.
 
 | ID | Feature | Notes | Status |
 |---|---|---|---|
-| F3.74 | Polish UI locale | `CLAUDE.md`: later | ? |
+| F3.74 | Polish UI locale | `ui/src/i18n/pl.ts` typed as `Translations` (a missing key is a type error) plus a Vitest key-parity test; Polish plurals via `Intl.PluralRules` (`count`); GPL notice kept in English. Not manually tested in `pnpm dev` | done |
 | F3.75 | Keyboard-only operation of all panels | | ? |
 | F3.76 | Screen-reader labels; high-contrast / UI scale options | Out of scope (private hobby use): single known user | n/a |
 

@@ -1,8 +1,9 @@
 import { create } from "zustand";
 
 import { type CacheInfo, commands } from "@/bindings";
-import { setLocale } from "@/i18n";
+import { LOCALES, localeFor, setLocale } from "@/i18n";
 import { logError } from "@/ipc/errors";
+import { showToast } from "@/stores/toastStore";
 
 import type { Preferences } from "./preferences";
 
@@ -16,16 +17,18 @@ type PreferencesStore = {
 /** Mirror of the Rust preferences (design `preferences.md` §5). Not the project model. */
 export const usePreferencesStore = create<PreferencesStore>()(() => ({ preferences: null, cacheInfo: null }));
 
-function applied(preferences: Preferences): Preferences {
+/** Stores what Rust has in effect; returns whether its language needs a restart to show. */
+function applied(preferences: Preferences): boolean {
   usePreferencesStore.setState({ preferences });
-  setLocale(preferences.language);
-  return preferences;
+  return setLocale(preferences.language);
 }
 
 /** Loads the preferences (startup, or a dialog opened before that finished). Logs a failure. */
 export async function loadPreferences(): Promise<Preferences | null> {
   try {
-    return applied(await commands.getPreferences());
+    const preferences = await commands.getPreferences();
+    applied(preferences);
+    return preferences;
   } catch (error) {
     logError(error);
     return null;
@@ -37,7 +40,13 @@ export async function loadPreferences(): Promise<Preferences | null> {
  * and stores what Rust put in effect. Rejects with the `IpcError`; nothing changed then.
  */
 export async function savePreferences(preferences: Preferences): Promise<Preferences> {
-  return applied(await commands.setPreferences(preferences));
+  const saved = await commands.setPreferences(preferences);
+  if (applied(saved)) {
+    // In the new language: that is the one the user picked and can read.
+    const text = LOCALES[localeFor(saved.language)].preferences.general.languageRestart;
+    showToast({ tone: "info", text });
+  }
+  return saved;
 }
 
 export async function refreshCacheInfo(): Promise<CacheInfo> {

@@ -425,7 +425,15 @@ comes back from `set_preferences`.
 
 ## 9. Text and errors
 
-- `ui/src/i18n/en.ts` is the only table; `t` is a plain object, so a typo is a type error.
+- `ui/src/i18n/en.ts` is the source table and `pl.ts` the Polish one. Both have the type
+  `Translations` (`types.ts`: the English shape with strings widened), so a missing or extra key is
+  a type error, and `index.test.ts` compares the key sets. `t` is a plain object, so a typo is a type
+  error too. Polish counts use `count(n, one, few, many)` (`Intl.PluralRules("pl")`).
+- The locale is fixed for the session when `i18n/index.ts` loads: the `cutframe.uiLanguage` copy
+  of the `language` preference in `localStorage` (default `system`) resolved against
+  `navigator.languages`. `setLocale` (startup and every Save) updates the copy and reports whether
+  a restart is needed; the action registry builds its labels at module load, so switching tables
+  live would mix languages.
 - Backend **keys** are looked up at runtime with `historyLabelText`, `errorKindText`,
   `mediaErrorText`, `jobStageText`. An unknown key falls back to a generic string instead of showing
   the raw key, so an older UI build cannot display `addTrack`.
@@ -482,7 +490,8 @@ Vitest (`ui/`), colocated `*.test.ts(x)`:
 3. Add a user command to `ACTIONS` once, then reference its id from `MENUS`; the shortcut reference
    and tooltips follow automatically.
 4. Model changes go through a command; the UI never edits `projectStore.state`.
-5. New visible strings go in `i18n/en.ts`; new backend keys get a translation in the same change.
+5. New visible strings go in `i18n/en.ts` and `i18n/pl.ts` (the typecheck fails otherwise); new backend
+   keys get a translation in both in the same change.
 6. Anything that can cover the preview area registers a preview occluder.
 7. Run `pnpm check` before committing.
 
