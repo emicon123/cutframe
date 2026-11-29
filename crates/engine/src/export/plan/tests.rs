@@ -149,6 +149,7 @@ fn frames_round_up_to_cover_the_timeline() {
         plan_video_export(
             &project(1920, 1080, FrameRate::FPS_30, 48_000, d),
             &settings(ExportResolution::Project, ExportQuality::Recommended),
+            None,
         )
         .unwrap()
     };
@@ -182,6 +183,7 @@ fn samples_end_with_the_last_video_frame() {
                 let plan = plan_video_export(
                     &project(1920, 1080, frame_rate, sample_rate, duration),
                     &settings(ExportResolution::Project, ExportQuality::Recommended),
+                    None,
                 )
                 .unwrap();
                 let video = i128::from(plan.duration().flicks());
@@ -206,6 +208,7 @@ fn samples_end_with_the_last_video_frame() {
             Time::from_seconds(10),
         ),
         &settings(ExportResolution::Project, ExportQuality::Recommended),
+        None,
     )
     .unwrap();
     assert_eq!(plan.samples, 480_000);
@@ -255,6 +258,7 @@ fn custom_bitrate_range() {
         plan_video_export(
             &p,
             &settings(ExportResolution::P1080, ExportQuality::Custom { kbps }),
+            None,
         )
     };
     assert_eq!(custom(500).unwrap().video_kbps, 500);
@@ -278,6 +282,7 @@ fn estimate_gop_and_audio() {
             Time::from_seconds(60),
         ),
         &settings(ExportResolution::P1080, ExportQuality::Recommended),
+        None,
     )
     .unwrap();
     assert_eq!(plan.audio_kbps, 384);
@@ -299,7 +304,8 @@ fn empty_timeline_is_an_error() {
     assert_eq!(
         plan_video_export(
             &p,
-            &settings(ExportResolution::P1080, ExportQuality::Recommended)
+            &settings(ExportResolution::P1080, ExportQuality::Recommended),
+            None,
         ),
         Err(PlanError::EmptyTimeline)
     );
@@ -314,6 +320,7 @@ fn a_different_export_rate_uses_its_own_frame_grid() {
             frame_rate: Some(FrameRate::FPS_30),
             ..settings(ExportResolution::P1080, ExportQuality::Recommended)
         },
+        None,
     )
     .unwrap();
     assert_eq!(plan.frame_rate, FrameRate::FPS_30);
@@ -337,7 +344,7 @@ fn audio_plans_cover_the_timeline_to_the_sample() {
         ),
     ] {
         let p = project(1920, 1080, FrameRate::FPS_30, rate, duration);
-        let plan = plan_audio_export(&p, AudioFormat::Wav).unwrap();
+        let plan = plan_audio_export(&p, AudioFormat::Wav, None).unwrap();
         assert_eq!(
             (plan.sample_rate, plan.samples),
             (rate, samples),
@@ -347,9 +354,9 @@ fn audio_plans_cover_the_timeline_to_the_sample() {
         assert_eq!(plan.estimated_bytes, 44 + 4 * samples);
     }
     let p = project(1920, 1080, FrameRate::FPS_30, 48_000, ten);
-    let wav = plan_audio_export(&p, AudioFormat::Wav).unwrap();
-    let mp3 = plan_audio_export(&p, AudioFormat::Mp3).unwrap();
-    let aac = plan_audio_export(&p, AudioFormat::Aac).unwrap();
+    let wav = plan_audio_export(&p, AudioFormat::Wav, None).unwrap();
+    let mp3 = plan_audio_export(&p, AudioFormat::Mp3, None).unwrap();
+    let aac = plan_audio_export(&p, AudioFormat::Aac, None).unwrap();
     assert_eq!((wav.kbps, mp3.kbps, aac.kbps), (1536, 320, 256));
     // CBR x 10 s x 1.02.
     assert_eq!(mp3.estimated_bytes, 408_000);
@@ -361,7 +368,8 @@ fn audio_plans_cover_the_timeline_to_the_sample() {
     assert_eq!(
         plan_audio_export(
             &project(16, 16, FrameRate::FPS_30, 48_000, Time::ZERO),
-            AudioFormat::Mp3
+            AudioFormat::Mp3,
+            None,
         ),
         Err(PlanError::EmptyTimeline)
     );
@@ -397,4 +405,203 @@ fn still_plans_take_the_frame_under_the_time_clamped_to_the_timeline() {
         ),
         Err(PlanError::EmptyTimeline)
     );
+}
+
+/// The plan of a 10 s, 1080p30 project at 48 kHz, ranged.
+fn ranged(range: Option<ExportRange>) -> Result<ExportPlan, PlanError> {
+    plan_video_export(
+        &project(
+            1920,
+            1080,
+            FrameRate::FPS_30,
+            48_000,
+            Time::from_seconds(10),
+        ),
+        &settings(ExportResolution::P1080, ExportQuality::Recommended),
+        range,
+    )
+}
+
+fn range(start: Time, end: Time) -> Option<ExportRange> {
+    Some(ExportRange { start, end })
+}
+
+#[test]
+fn no_range_is_the_whole_timeline_plan() {
+    let whole = ranged(None).unwrap();
+    assert_eq!((whole.first_frame, whole.frames), (0, 300));
+    assert_eq!(whole.start(), Time::ZERO);
+    // A range of the whole timeline is the same plan, bit for bit.
+    assert_eq!(
+        ranged(range(Time::ZERO, Time::from_seconds(10))).unwrap(),
+        whole
+    );
+    assert_eq!(
+        ranged(range(Time::ZERO, Time::from_seconds(3600))).unwrap(),
+        whole,
+        "an end past the timeline is clamped"
+    );
+}
+
+#[test]
+fn ranges_snap_outwards_to_the_export_frame_grid() {
+    let f = FrameRate::FPS_30.frame_duration();
+    let at = |n: i64| Time::from_frames(n, FrameRate::FPS_30);
+    for (start, end, first, frames) in [
+        // on frame boundaries: frames 30..60
+        (at(30), at(60), 30, 30),
+        // inside frames: the frames that contain the edges are kept
+        (at(30) + Time(1), at(60) - Time(1), 30, 30),
+        (at(30) - Time(1), at(60) + Time(1), 29, 32),
+        // one flick: one frame
+        (at(7), at(7) + Time(1), 7, 1),
+        // the last frame only
+        (at(299), Time::from_seconds(10), 299, 1),
+        (at(299) + f - Time(1), Time::from_seconds(20), 299, 1),
+    ] {
+        let plan = ranged(range(start, end)).unwrap();
+        assert_eq!(
+            (plan.first_frame, plan.frames),
+            (first, frames),
+            "{start:?}..{end:?}"
+        );
+        assert_eq!(plan.start(), at(i64::from(first)));
+        assert_eq!(plan.duration(), Time(f.flicks() * i64::from(frames)));
+        // audio starts with the first frame and ends with the last, within one sample
+        assert_eq!(
+            plan.samples,
+            (i128::from(plan.duration().flicks()) * 48_000 / i128::from(FLICKS_PER_SECOND)) as u64
+        );
+    }
+}
+
+#[test]
+fn ranged_samples_never_pass_the_video_at_29_97_and_44_1_khz() {
+    let p = project(
+        1920,
+        1080,
+        FrameRate::NTSC_30,
+        44_100,
+        Time::from_seconds(60),
+    );
+    let s = settings(ExportResolution::P1080, ExportQuality::Recommended);
+    for (start, end) in [
+        (Time::from_flicks(123_456_789), Time::from_seconds(17)),
+        (Time::from_seconds(1), Time::from_seconds(2)),
+        (Time::from_flicks(1), Time::from_flicks(2)),
+    ] {
+        let plan = plan_video_export(&p, &s, range(start, end)).unwrap();
+        let video_x_rate = i128::from(plan.duration().flicks()) * 44_100;
+        let audio = i128::from(plan.samples) * i128::from(FLICKS_PER_SECOND);
+        assert!(audio <= video_x_rate);
+        assert!(video_x_rate - audio < i128::from(FLICKS_PER_SECOND));
+        assert!(plan.start() <= start);
+        assert!(plan.start() + plan.duration() >= end);
+    }
+}
+
+#[test]
+fn invalid_ranges_are_refused() {
+    let ten = Time::from_seconds(10);
+    for (start, end) in [
+        (Time(-1), Time::from_seconds(1)),
+        (Time::from_seconds(2), Time::from_seconds(2)),
+        (Time::from_seconds(3), Time::from_seconds(2)),
+        (ten, ten + Time(1)),
+        (Time::from_seconds(11), Time::from_seconds(12)),
+    ] {
+        assert_eq!(
+            ranged(range(start, end)),
+            Err(PlanError::InvalidRange),
+            "{start:?}..{end:?}"
+        );
+    }
+    // An empty timeline is still reported as empty, not as a bad range.
+    let empty = project(16, 16, FrameRate::FPS_30, 48_000, Time::ZERO);
+    assert_eq!(
+        plan_video_export(
+            &empty,
+            &settings(ExportResolution::P480, ExportQuality::Low),
+            range(Time::ZERO, Time(1)),
+        ),
+        Err(PlanError::EmptyTimeline)
+    );
+    assert_eq!(
+        plan_audio_export(&empty, AudioFormat::Wav, range(Time::ZERO, Time(1))),
+        Err(PlanError::EmptyTimeline)
+    );
+    let p = project(16, 16, FrameRate::FPS_30, 48_000, ten);
+    assert_eq!(
+        plan_audio_export(&p, AudioFormat::Wav, range(ten, ten + Time(5))),
+        Err(PlanError::InvalidRange)
+    );
+}
+
+#[test]
+fn the_estimate_follows_the_range() {
+    let whole = ranged(None).unwrap();
+    // 3 s of 10 s
+    let part = ranged(range(Time::from_seconds(2), Time::from_seconds(5))).unwrap();
+    assert_eq!(part.frames, 90);
+    assert_eq!(part.estimated_bytes * 10, whole.estimated_bytes * 3);
+    let wav_whole = plan_audio_export(
+        &project(16, 16, FrameRate::FPS_30, 48_000, Time::from_seconds(10)),
+        AudioFormat::Mp3,
+        None,
+    )
+    .unwrap();
+    let wav_part = plan_audio_export(
+        &project(16, 16, FrameRate::FPS_30, 48_000, Time::from_seconds(10)),
+        AudioFormat::Mp3,
+        range(Time::from_seconds(2), Time::from_seconds(5)),
+    )
+    .unwrap();
+    assert_eq!(wav_part.estimated_bytes * 10, wav_whole.estimated_bytes * 3);
+}
+
+#[test]
+fn audio_ranges_are_exact_to_the_sample() {
+    let ten = Time::from_seconds(10);
+    for rate in [44_100, 48_000] {
+        let p = project(16, 16, FrameRate::FPS_30, rate, ten);
+        let per_second = u64::from(rate);
+        // whole seconds: exact sample counts
+        let plan = plan_audio_export(
+            &p,
+            AudioFormat::Wav,
+            range(Time::from_seconds(2), Time::from_seconds(5)),
+        )
+        .unwrap();
+        assert_eq!(
+            (plan.first_sample, plan.samples),
+            (2 * per_second, 3 * per_second)
+        );
+        assert_eq!(plan.start(), Time::from_seconds(2));
+        assert_eq!(plan.estimated_bytes, 44 + 4 * 3 * per_second);
+        // inside samples: the first sample is the one that contains `start`, the last the one
+        // that contains `end - 1 flick`
+        let sample = crate::audio::sample_offset(1, rate);
+        let plan = plan_audio_export(
+            &p,
+            AudioFormat::Wav,
+            range(sample + Time(1), Time(sample.flicks() * 3 + 1)),
+        )
+        .unwrap();
+        assert_eq!((plan.first_sample, plan.samples), (1, 3), "{rate}");
+        // an end past the timeline is clamped to it
+        let plan = plan_audio_export(
+            &p,
+            AudioFormat::Wav,
+            range(Time::from_seconds(9), Time::from_seconds(20)),
+        )
+        .unwrap();
+        assert_eq!(
+            (plan.first_sample, plan.samples),
+            (9 * per_second, per_second)
+        );
+        // the whole timeline
+        let whole = plan_audio_export(&p, AudioFormat::Wav, None).unwrap();
+        assert_eq!((whole.first_sample, whole.samples), (0, 10 * per_second));
+        assert_eq!(whole.start(), Time::ZERO);
+    }
 }

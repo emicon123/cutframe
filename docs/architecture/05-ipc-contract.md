@@ -173,12 +173,12 @@ Backend: `src-tauri/src/updater.rs` (`UpdateSlot`: idle → available → downlo
 installing; a failed download goes back to available, a failed install back to ready). The plugin's
 JS API has no capability; the endpoint and key are `plugins.updater` in `tauri.conf.json`.
 
-### 4.6 Export (tasks 0390 and 0400, export.md §6)
+### 4.6 Export (tasks 0390, 0400 and 0650, export.md §6, export-extended.md §4)
 
 | Command | Arguments | Returns | Notes |
 |---|---|---|---|
 | `getExportCapabilities` | — | `ExportCapabilities { probed, encoders: EncoderStatus[] }` | Never blocks. The first call of a session starts the encoder probe (a job with stage `probingEncoders`, about 1-3 s of test encodes) and returns `probed: false` with no encoders; `export-capabilities-changed` brings the result once; later calls return the cache |
-| `checkExport` | `settings: ExportSettings` | `ExportCheck` | Async, file-system queries on a blocking worker; never touches the `Document`. For a video it starts the probe if needed; before it finished `encoder` is `null` and `codecUnavailable` is not reported (audio and stills need no probe). `invalidEdit` for a frame rate or custom bitrate outside the allowed values, or a still `time` outside ±2^53 flicks |
+| `checkExport` | `settings: ExportSettings` | `ExportCheck` | Async, file-system queries on a blocking worker; never touches the `Document`. For a video it starts the probe if needed; before it finished `encoder` is `null` and `codecUnavailable` is not reported (audio and stills need no probe). `invalidEdit` for a frame rate or custom bitrate outside the allowed values, or a still `time`, a range end or a `frame` cover `time` outside ±2^53 flicks |
 | `startExport` | `settings: ExportSettings`, `overwrite: bool` | `JobId` | Async. Re-runs the check on the current snapshot and starts the export job at once. `busy` while a video or audio export runs (never for a still), `fileExists` when the target exists without `overwrite`, `invalidEdit` for bad settings or a blocking issue, `unavailable` without a GPU (video and stills; audio needs none) |
 | `revealExportedFile` | `path: string` | — | Async. Explorer at the file, selected (the same helper as `revealMedia`). Only for a path a finished export of this session produced (`exportReport`'s `done.path`; compared case-insensitively after `std::path::absolute`, or after `canonicalize`): otherwise `invalidEdit`; `fileNotFound` when it is gone, `unavailable` when the shell fails |
 | `openExportedFile` | `path: string` | — | Async. Opens the file with the default app for its type (player, image viewer) through the opener plugin's Rust API (the plugin is not registered for the webview). Same rule and errors as `revealExportedFile` |
@@ -188,15 +188,29 @@ priority order, H.264 first; `encoder` is `nvenc`, `qsv`, `amf`, `mfHardware`, `
 `openH264` (the same keys as `CUTFRAME_ENCODERS`).
 
 - **`ExportSettings`** is `{ path, target }`, with `target` one of
-  `{ kind: "video", settings: VideoExportSettings }`, `{ kind: "audio", format: "wav" | "mp3" |
-  "aac" }` (16-bit PCM WAV; MP3 320 kbps CBR; AAC-LC 256 kbps in `.m4a`; stereo at the project
-  sample rate, the whole timeline to the sample) or `{ kind: "still", format: "png" | "jpeg",
+  `{ kind: "video", settings: VideoExportSettings, range: ExportRange | null, cover: ExportCover |
+  null }`, `{ kind: "audio", format: "wav" | "mp3" | "aac", range: ExportRange | null }` (16-bit
+  PCM WAV; MP3 320 kbps CBR; AAC-LC 256 kbps in `.m4a`; stereo at the project sample rate, the
+  timeline or the range to the sample) or `{ kind: "still", format: "png" | "jpeg",
   time }` (the canvas size; the frame that contains `time`, clamped to the timeline like the
   preview's playhead). `path` is folder + name; the target's extension (`.mp4`; `.wav`, `.mp3`,
   `.m4a`; `.png`, `.jpg`) is appended when the name has none, any other is `invalidPath`.
   `VideoExportSettings` is `{ codec, resolution: "project" | "p480" | ... | "p2160", frameRate?,
   quality: { kind: "low" | "recommended" | "high" } | { kind: "custom", kbps }, encoder? }`
   (`encoder: null` = automatic with fallback, a value = only that encoder).
+- **`ExportRange`** (task 0650) is `{ start, end }` in timeline flicks, `start` inclusive, `end`
+  exclusive; `null` (or a missing field) is the whole timeline. A video covers the frames that
+  contain `start` through `end - 1` on the export frame grid (the file starts at 0, audio starts
+  with its first frame); an audio-only export the samples `floor(start x rate)` to
+  `samples_before(end)`. An `end` past the timeline is clamped; `start < 0`, `end <= start` or
+  `start` at or after the timeline end is the blocking issue `invalidRange`. `ExportCheck`
+  (`duration`, `frames`, `estimatedBytes`, `lowDiskSpace`) then describes the range.
+- **`ExportCover`** (task 0650, video only) is `{ kind: "frame", time }` (the frame that contains
+  `time`, clamped to the timeline, any time) or `{ kind: "image", path }` (absolute, `.jpg`,
+  `.jpeg`, `.png`, `.webp`, `.bmp`, case-insensitive; otherwise, or when the file is missing or a
+  folder, the blocking issue `coverMissing`; the file is not decoded by the check). The cover is
+  embedded in the MP4 and, once the export is done, becomes the project's home-screen cover
+  (`RecentProject.cover`, [04](04-persistence-and-lifecycle.md) §7).
 - **`ExportCheck`** is `{ width, height, frameRate, duration, frames, videoKbps, audioKbps,
   sampleRate, estimatedBytes, freeBytes?, encoder?, stillTime?, issues, canStart }`; byte counts
   are decimal strings. Per target: audio has `width = height = frames = videoKbps = 0`,
@@ -205,8 +219,9 @@ priority order, H.264 first; `encoder` is `nvenc`, `qsv`, `amf`, `mfHardware`, `
   start of the frame shown and an upper-bound `estimatedBytes` (raw RGB, for the disk check
   only); `encoder` is `null` for both. `issues` lists every `ExportIssue` at once: blocking
   `emptyTimeline`, `invalidPath`, `folderMissing`, `outputIsSource { media }`, `mediaOffline {
-  media }` (one per media; for a still only the clips at its time), `codecUnavailable` (video
-  only), `fileLocked`; non-blocking `fileExists` (start with `overwrite`) and `lowDiskSpace` (free
+  media }` (one per media; with a range only the clips that overlap it, for a still only the
+  clips at its time, plus the clips at a `frame` cover's time), `codecUnavailable` (video only),
+  `fileLocked`, `invalidRange`, `coverMissing`; non-blocking `fileExists` (start with `overwrite`) and `lowDiskSpace` (free
   < 1.2 x estimate).
 - **The export job** reports `job-progress` with the stages `exportPreparing` (probe wait,
   encoder, muxer; `progress: null`), `exportEncoding` (`progress` = frames handed to the encoder /
@@ -334,7 +349,8 @@ then calls `confirmClose`, which also cancels a still running export
 `ExportErrorKind` keys (export.md §5.3): `mediaOffline` and `decodeFailed` (with `media`),
 `noEncoder`, `encoderFailed` (after the first packet, or the explicitly chosen encoder),
 `diskFull` (`ENOSPC` or free space below 64 MiB), `writeFailed` (with `keptPath` when the finished
-file could not be renamed), `gpu`, `internal`. A failed export's `job-finished` is `Err` with
+file could not be renamed), `gpu`, `coverFailed` (the cover image could not be read or decoded;
+in `exportPreparing`), `internal`. A failed export's `job-finished` is `Err` with
 `io` for `diskFull` and `writeFailed`, `internal` otherwise; the UI words the error from the
 report. A `mediaOffline` failure also marks the media offline (`project-changed`).
 

@@ -23,6 +23,11 @@
 //!   not wait for it. Every target ends with the same `export-report` and `job-finished`.
 //! - **Exported files** ([`files`]): a finished export registers its file before its report;
 //!   `reveal_exported_file` and `open_exported_file` accept only those.
+//! - **Range and cover** (task 0650): video and audio targets take an optional timeline range
+//!   (`invalidRange` when it is empty or outside the timeline; offline media only of the clips
+//!   in it); a video takes an optional cover (`coverMissing` for an image that is not there, a
+//!   `Frame` cover adds the offline media at its time). A finished export with a cover hands
+//!   its home-screen JPEG to [`crate::jobs::JobHost::export_cover`] before its report.
 
 pub mod files;
 pub mod probe;
@@ -32,7 +37,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use app_core::{MediaId, Project};
+use app_core::{MediaId, Project, ProjectId, Time};
+use engine::export::cover::{CoverSource, cover_frame};
 use engine::export::encoders::ProbeReport;
 pub use engine::export::output::free_space;
 use engine::export::output::{
@@ -40,7 +46,7 @@ use engine::export::output::{
     validate_output_path,
 };
 use engine::export::plan::{
-    AUDIO_KBPS, AudioFormat, AudioPlan, ExportPlan, PlanError, StillFormat, StillPlan,
+    AUDIO_KBPS, AudioFormat, AudioPlan, ExportPlan, ExportRange, PlanError, StillFormat, StillPlan,
     VideoExportSettings, output_size, plan_audio_export, plan_still_export, plan_video_export,
     video_kbps,
 };
@@ -57,8 +63,8 @@ pub use self::probe::EncoderProbe;
 use crate::ipc::IpcError;
 use crate::ipc::events::ExportReport;
 use crate::ipc::types::{
-    ExportCheck, ExportIssue, ExportOutcome, ExportSettings, ExportTarget, JobId, JobStage,
-    MediaStatus,
+    COVER_IMAGE_EXTENSIONS, ExportCheck, ExportCover, ExportIssue, ExportOutcome, ExportSettings,
+    ExportTarget, JobId, JobStage, MediaStatus,
 };
 use crate::jobs::{JobContext, JobManager, Priority, ThreadPriority};
 use crate::media_status::StatusKey;
@@ -94,11 +100,12 @@ impl ExportSlot {
 }
 
 /// The plan of one export target.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum TargetPlan {
     Video {
         plan: ExportPlan,
         settings: VideoExportSettings,
+        cover: Option<CoverSource>,
     },
     Audio(AudioPlan),
     Still(StillPlan),
@@ -114,32 +121,111 @@ pub struct Checked {
     path: Option<PathBuf>,
 }
 
-/// Largest still time accepted over IPC (ADR-0003 §3).
+/// Largest time accepted over IPC (ADR-0003 §3).
 const MAX_IPC_TIME: i64 = 1 << 53;
+
+/// `invalidEdit` for a `what` time outside ±2^53 flicks.
+fn check_ipc_time(time: Time, what: &str) -> Result<(), IpcError> {
+    if (-MAX_IPC_TIME..=MAX_IPC_TIME).contains(&time.flicks()) {
+        return Ok(());
+    }
+    Err(IpcError::InvalidEdit(format!(
+        "{what} {} is outside ±2^53 flicks",
+        time.flicks()
+    )))
+}
+
+/// [`check_ipc_time`] of both ends of a range.
+fn check_ipc_range(range: Option<crate::ipc::types::ExportRange>) -> Result<(), IpcError> {
+    if let Some(range) = range {
+        check_ipc_time(range.start, "range start")?;
+        check_ipc_time(range.end, "range end")?;
+    }
+    Ok(())
+}
 
 /// The plan and issues of `settings` for `project` (export.md §6 `check_export`). `report` is
 /// the session's probe result (`None` while it runs: then no `codecUnavailable` and no encoder;
 /// audio and stills never need it). Errors: `invalidEdit` for a frame rate or bitrate outside
-/// the allowed values, or a still time outside ±2^53 flicks.
+/// the allowed values, or a still, range or cover time outside ±2^53 flicks.
 pub fn check(
     project: &Project,
     settings: &ExportSettings,
     report: Option<&ProbeReport>,
     free_space: &FreeSpace,
 ) -> Result<Checked, IpcError> {
-    match settings.target {
-        ExportTarget::Video { settings: video } => {
-            check_video(project, settings, video.into(), report, free_space)
-        }
-        ExportTarget::Audio { format } => check_audio(project, settings, format.into(), free_space),
-        ExportTarget::Still { format, time } => {
-            if !(-MAX_IPC_TIME..=MAX_IPC_TIME).contains(&time.flicks()) {
-                return Err(IpcError::InvalidEdit(format!(
-                    "time {} is outside ±2^53 flicks",
-                    time.flicks()
-                )));
+    match &settings.target {
+        ExportTarget::Video {
+            settings: video,
+            range,
+            cover,
+        } => {
+            check_ipc_range(*range)?;
+            if let Some(ExportCover::Frame { time }) = cover {
+                check_ipc_time(*time, "cover time")?;
             }
-            check_still(project, settings, format.into(), time, free_space)
+            let video = VideoTarget {
+                settings: (*video).into(),
+                range: range.map(Into::into),
+                cover: cover.as_ref(),
+            };
+            check_video(project, settings, video, report, free_space)
+        }
+        ExportTarget::Audio { format, range } => {
+            check_ipc_range(*range)?;
+            let range = range.map(Into::into);
+            check_audio(project, settings, (*format).into(), range, free_space)
+        }
+        ExportTarget::Still { format, time } => {
+            check_ipc_time(*time, "time")?;
+            check_still(project, settings, (*format).into(), *time, free_space)
+        }
+    }
+}
+
+/// A video target as the engine takes it.
+struct VideoTarget<'a> {
+    settings: VideoExportSettings,
+    range: Option<ExportRange>,
+    cover: Option<&'a ExportCover>,
+}
+
+/// The plan, or the issue an empty timeline or a bad range is (no plan then).
+fn plan_or_issue<P>(
+    planned: Result<P, PlanError>,
+    issues: &mut Vec<ExportIssue>,
+) -> Result<Option<P>, IpcError> {
+    match planned {
+        Ok(plan) => Ok(Some(plan)),
+        Err(PlanError::EmptyTimeline) => {
+            issues.push(ExportIssue::EmptyTimeline);
+            Ok(None)
+        }
+        Err(PlanError::InvalidRange) => {
+            issues.push(ExportIssue::InvalidRange);
+            Ok(None)
+        }
+        Err(err) => Err(IpcError::InvalidEdit(err.to_string())),
+    }
+}
+
+/// The engine's cover source of `cover`, or `coverMissing` for an image that is not an
+/// absolute path to an existing file with an image extension.
+fn cover_source(cover: &ExportCover, issues: &mut Vec<ExportIssue>) -> Option<CoverSource> {
+    match cover {
+        ExportCover::Frame { time } => Some(CoverSource::Frame { time: *time }),
+        ExportCover::Image { path } => {
+            let path = PathBuf::from(path);
+            let extension_ok = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| COVER_IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()));
+            if path.is_absolute() && extension_ok && path.is_file() {
+                Some(CoverSource::Image { path })
+            } else {
+                issues.push(ExportIssue::CoverMissing);
+                None
+            }
         }
     }
 }
@@ -147,19 +233,19 @@ pub fn check(
 fn check_video(
     project: &Project,
     settings: &ExportSettings,
-    video: VideoExportSettings,
+    target: VideoTarget<'_>,
     report: Option<&ProbeReport>,
     free_space: &FreeSpace,
 ) -> Result<Checked, IpcError> {
+    let video = target.settings;
     let mut issues = Vec::new();
-    let plan = match plan_video_export(project, &video) {
-        Ok(plan) => Some(plan),
-        Err(PlanError::EmptyTimeline) => {
-            issues.push(ExportIssue::EmptyTimeline);
-            None
-        }
-        Err(err) => return Err(IpcError::InvalidEdit(err.to_string())),
-    };
+    let plan = plan_or_issue(
+        plan_video_export(project, &video, target.range),
+        &mut issues,
+    )?;
+    let cover = target
+        .cover
+        .and_then(|cover| cover_source(cover, &mut issues));
     let (path, free_bytes) = check_target(
         project,
         &settings.path,
@@ -167,8 +253,22 @@ fn check_video(
         &mut issues,
         free_space,
     );
+    let window = plan.map_or(Window::Whole, |p| {
+        Window::Span(p.start(), p.start() + p.duration())
+    });
+    let mut offline = offline_media(project, window);
+    if let Some(CoverSource::Frame { time }) = &cover
+        && project.duration() > Time::ZERO
+    {
+        let at = Time::from_frames(cover_frame(project, *time), project.settings.frame_rate);
+        for media in offline_media(project, Window::At(at)) {
+            if !offline.contains(&media) {
+                offline.push(media);
+            }
+        }
+    }
     issues.extend(
-        offline_media(project, None)
+        offline
             .into_iter()
             .map(|media| ExportIssue::MediaOffline { media }),
     );
@@ -215,6 +315,7 @@ fn check_video(
         plan: plan.map(|plan| TargetPlan::Video {
             plan,
             settings: video,
+            cover,
         }),
         path,
     })
@@ -224,17 +325,11 @@ fn check_audio(
     project: &Project,
     settings: &ExportSettings,
     format: AudioFormat,
+    range: Option<ExportRange>,
     free_space: &FreeSpace,
 ) -> Result<Checked, IpcError> {
     let mut issues = Vec::new();
-    let plan = match plan_audio_export(project, format) {
-        Ok(plan) => Some(plan),
-        Err(PlanError::EmptyTimeline) => {
-            issues.push(ExportIssue::EmptyTimeline);
-            None
-        }
-        Err(err) => return Err(IpcError::InvalidEdit(err.to_string())),
-    };
+    let plan = plan_or_issue(plan_audio_export(project, format, range), &mut issues)?;
     let (path, free_bytes) = check_target(
         project,
         &settings.path,
@@ -242,8 +337,11 @@ fn check_audio(
         &mut issues,
         free_space,
     );
+    let window = plan.map_or(Window::Whole, |p| {
+        Window::Span(p.start(), p.start() + p.duration())
+    });
     issues.extend(
-        offline_media(project, None)
+        offline_media(project, window)
             .into_iter()
             .map(|media| ExportIssue::MediaOffline { media }),
     );
@@ -280,14 +378,7 @@ fn check_still(
     free_space: &FreeSpace,
 ) -> Result<Checked, IpcError> {
     let mut issues = Vec::new();
-    let plan = match plan_still_export(project, format, time) {
-        Ok(plan) => Some(plan),
-        Err(PlanError::EmptyTimeline) => {
-            issues.push(ExportIssue::EmptyTimeline);
-            None
-        }
-        Err(err) => return Err(IpcError::InvalidEdit(err.to_string())),
-    };
+    let plan = plan_or_issue(plan_still_export(project, format, time), &mut issues)?;
     let (path, free_bytes) = check_target(
         project,
         &settings.path,
@@ -297,7 +388,7 @@ fn check_still(
     );
     if let Some(plan) = plan {
         issues.extend(
-            offline_media(project, Some(plan.time))
+            offline_media(project, Window::At(plan.time))
                 .into_iter()
                 .map(|media| ExportIssue::MediaOffline { media }),
         );
@@ -381,15 +472,34 @@ fn low_disk_space(estimate: Option<u64>, free: Option<u64>, issues: &mut Vec<Exp
     }
 }
 
-/// The media files the timeline uses that are missing, in timeline order, each once; with `at`
-/// only those of the clips that cover that time.
-fn offline_media(project: &Project, at: Option<app_core::Time>) -> Vec<MediaId> {
+/// The part of the timeline whose clips [`offline_media`] looks at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Window {
+    Whole,
+    /// `start..end` (the clips that overlap it).
+    Span(Time, Time),
+    /// One time (the clips that cover it).
+    At(Time),
+}
+
+impl Window {
+    fn covers(self, clip: &app_core::Clip) -> bool {
+        match self {
+            Self::Whole => true,
+            Self::Span(start, end) => clip.start < end && clip.end() > start,
+            Self::At(t) => clip.start <= t && t < clip.end(),
+        }
+    }
+}
+
+/// The media files the clips in `window` use that are missing, in timeline order, each once.
+fn offline_media(project: &Project, window: Window) -> Vec<MediaId> {
     let mut seen = HashSet::new();
     project
         .tracks
         .iter()
         .flat_map(|t| &t.clips)
-        .filter(|c| at.is_none_or(|t| c.start <= t && t < c.end()))
+        .filter(|c| window.covers(c))
         .filter_map(|c| c.source.media())
         .filter(|&media| seen.insert(media))
         .filter(|&media| {
@@ -409,6 +519,9 @@ pub struct Prepared {
     plan: TargetPlan,
     path: PathBuf,
     overwrite: bool,
+    /// The open project's file at `start_export` (the home-screen cover goes to its recent
+    /// entry); `None` for an unsaved project.
+    project_file: Option<PathBuf>,
 }
 
 impl Prepared {
@@ -418,10 +531,12 @@ impl Prepared {
     }
 }
 
-/// `start_export`'s checks on the snapshot `project`: `invalidEdit` for bad settings or a
-/// blocking issue, `fileExists` when the target exists and `overwrite` is false.
+/// `start_export`'s checks on the snapshot `project` (opened from or saved to `project_file`):
+/// `invalidEdit` for bad settings or a blocking issue, `fileExists` when the target exists and
+/// `overwrite` is false.
 pub fn prepare(
     project: Arc<Project>,
+    project_file: Option<PathBuf>,
     settings: &ExportSettings,
     overwrite: bool,
     report: Option<&ProbeReport>,
@@ -448,7 +563,20 @@ pub fn prepare(
         plan,
         path,
         overwrite,
+        project_file,
     })
+}
+
+/// The home-screen cover of a finished export (task 0650), for
+/// [`crate::jobs::JobHost::export_cover`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportedCover {
+    /// The exported project.
+    pub project: ProjectId,
+    /// Its file at `start_export`; `None` for an unsaved project.
+    pub project_file: Option<PathBuf>,
+    /// JPEG, long side `POSTER_LONG_SIDE`.
+    pub jpeg: Vec<u8>,
 }
 
 /// What the export job uses from the app.
@@ -532,8 +660,12 @@ fn run_target(
             })
         })
     };
-    match prepared.plan {
-        TargetPlan::Video { plan, settings } => {
+    match &prepared.plan {
+        TargetPlan::Video {
+            plan,
+            settings,
+            cover,
+        } => {
             let report = env
                 .probe
                 .wait(|| ctx.is_cancelled())
@@ -541,16 +673,18 @@ fn run_target(
             let explicit = settings.encoder;
             let request = ExportRequest {
                 project,
-                plan,
+                plan: *plan,
                 candidates: report.candidates(settings.codec, explicit),
                 explicit_encoder: explicit.is_some(),
                 output,
                 overwrite,
+                cover: cover.clone(),
             };
             tracing::info!(
                 path = %request.output.display(),
                 plan = ?request.plan,
                 candidates = ?request.candidates,
+                cover = ?request.cover,
                 "export"
             );
             run_export(gpu()?, request, &observer)
@@ -560,7 +694,7 @@ fn run_target(
             run_audio_export(
                 AudioExportRequest {
                     project,
-                    plan,
+                    plan: *plan,
                     output,
                     overwrite,
                 },
@@ -573,7 +707,7 @@ fn run_target(
                 gpu()?,
                 StillExportRequest {
                     project,
-                    plan,
+                    plan: *plan,
                     output,
                     overwrite,
                 },
@@ -588,8 +722,15 @@ fn run_job(ctx: &JobContext, env: &ExportEnv, prepared: Prepared) {
     let result = run_target(ctx, env, &prepared);
     let id = ctx.id();
     let finished = match result {
-        Ok(summary) => {
+        Ok(mut summary) => {
             env.files.add(&summary.path);
+            if let Some(jpeg) = summary.home_cover.take() {
+                ctx.host().export_cover(ExportedCover {
+                    project: prepared.project.id,
+                    project_file: prepared.project_file.clone(),
+                    jpeg,
+                });
+            }
             ctx.host().export_report(ExportReport {
                 job_id: id,
                 outcome: done(&summary),

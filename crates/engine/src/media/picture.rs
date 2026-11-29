@@ -379,8 +379,27 @@ pub(crate) fn frame_to_rgba(
 }
 
 impl RgbImage {
+    /// A picture from tightly packed RGBA8 rows of `width x height` (alpha dropped); `None` if
+    /// the length does not match.
+    pub fn from_rgba(width: u32, height: u32, rgba: &[u8]) -> Option<Self> {
+        if rgba.len() != width as usize * height as usize * 4 {
+            return None;
+        }
+        let data = rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|&[r, g, b, _]| [r, g, b])
+            .collect();
+        Some(Self {
+            width,
+            height,
+            data,
+        })
+    }
+
     /// The picture as tightly packed RGBA8 rows, opaque.
-    pub(crate) fn to_rgba(&self) -> Vec<u8> {
+    pub fn to_rgba(&self) -> Vec<u8> {
         self.data
             .as_chunks::<3>()
             .0

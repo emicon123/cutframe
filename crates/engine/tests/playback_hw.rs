@@ -108,7 +108,7 @@ fn start_export(
     };
     let request = engine::export::run::ExportRequest {
         project: Arc::clone(project),
-        plan: plan_video_export(project, &settings).expect("plan"),
+        plan: plan_video_export(project, &settings, None).expect("plan"),
         candidates: report.candidates(VideoCodec::H264, None),
         explicit_encoder: false,
         output: std::env::temp_dir().join(format!(
@@ -116,6 +116,7 @@ fn start_export(
             std::process::id()
         )),
         overwrite: true,
+        cover: None,
     };
     eprintln!(
         "background export with {:?}",

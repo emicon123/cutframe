@@ -4,6 +4,11 @@
 //! and muxed with the AAC track into `<stem>.cutframe-partial.mp4`, which is renamed over the
 //! target at the end.
 //!
+//! - **Range** (task 0650): file frame `k` is timeline frame `plan.first_frame + k` (`pts = k`);
+//!   audio is mixed from `plan.start()`. The media check stays timeline-wide.
+//! - **Cover** (task 0650): rendered or decoded once in `Preparing` ([`super::cover`]), before
+//!   the first encoder candidate; every attempt muxes the same bytes. Its home-screen copy is
+//!   returned in [`ExportSummary::home_cover`].
 //! - **Stages.** `Preparing` (media check, stale partial file, renderer, encoder, AAC, muxer),
 //!   `Encoding` (progress: frames handed to the encoder), `Finalizing` (drain the ring, flush
 //!   both encoders, trailer with the faststart rewrite, rename).
@@ -42,6 +47,7 @@ use rsmpeg::error::RsmpegError;
 use rsmpeg::ffi;
 
 use super::audio::{AudioCodec, AudioEncoder};
+use super::cover::{Cover, CoverSource, make_cover};
 use super::encoders::{
     ComGuard, EncoderCandidate, EncoderError, EncoderKind, EncoderSettings, OpenEncoder, OptionSet,
     open_encoder,
@@ -104,6 +110,8 @@ pub struct ExportRequest {
     pub output: PathBuf,
     /// Replace an existing file at `output`.
     pub overwrite: bool,
+    /// The cover embedded in the MP4; `None`: no cover.
+    pub cover: Option<CoverSource>,
 }
 
 /// An audio-only export, everything decided before it starts.
@@ -129,6 +137,9 @@ pub struct ExportSummary {
     /// Video frames written: 0 for audio, 1 for a still.
     pub frames: u32,
     pub elapsed: Duration,
+    /// The cover's home-screen JPEG (long side `POSTER_LONG_SIDE`) of a video export with a
+    /// cover; `None` otherwise.
+    pub home_cover: Option<Vec<u8>>,
 }
 
 /// The error taxonomy of export.md §5.3; the keys the UI words its message from.
@@ -141,6 +152,8 @@ pub enum ExportErrorKind {
     DiskFull,
     WriteFailed,
     Gpu,
+    /// The cover image could not be read or decoded (task 0650).
+    CoverFailed,
     Internal,
 }
 
@@ -280,6 +293,16 @@ pub fn run_export_with(
     disk.check()?;
 
     let mut renderer = OfflineRenderer::new(Arc::clone(&gpu), OfflineOptions::default());
+    let mut stats = Stats::default();
+    let cover = match &req.cover {
+        Some(source) => {
+            let t = Instant::now();
+            let cover = make_cover(&mut renderer, &project, &req.plan, source)?;
+            stats.cover = t.elapsed();
+            Some(cover)
+        }
+        None => None,
+    };
     let mut job = Job {
         gpu,
         project,
@@ -292,7 +315,8 @@ pub fn run_export_with(
             write_limit: hooks.write_limit,
         },
         counted: 0,
-        stats: Stats::default(),
+        stats,
+        cover,
     };
     let open: &OpenVideo = hooks.open_video.unwrap_or(&open_real);
     let settings = EncoderSettings::for_plan(&req.plan);
@@ -315,6 +339,7 @@ pub fn run_export_with(
                     options: Some(candidate.options),
                     frames: job.plan.frames,
                     elapsed: started.elapsed(),
+                    home_cover: job.cover.take().map(|cover| cover.home_jpeg),
                 };
                 job.stats.log(&summary);
                 return Ok(summary);
@@ -398,6 +423,7 @@ pub fn run_audio_export(
         options: None,
         frames: 0,
         elapsed: started.elapsed(),
+        home_cover: None,
     };
     tracing::info!(
         format = ?req.plan.format,
@@ -409,7 +435,7 @@ pub fn run_audio_export(
     Ok(summary)
 }
 
-/// Encodes the whole timeline of `req` into `partial`.
+/// Encodes the timeline (or the range) of `req` into `partial`.
 fn encode_audio_file(
     req: &AudioExportRequest,
     partial: &Path,
@@ -426,6 +452,7 @@ fn encode_audio_file(
     let mut audio = AudioEncoder::with_codec(
         Arc::clone(&req.project),
         plan.sample_rate,
+        plan.start(),
         plan.samples,
         codec,
     )
@@ -627,6 +654,8 @@ struct Stats {
     encode: Duration,
     audio: Duration,
     throttled: Duration,
+    /// Rendering or decoding and encoding the cover, once per export.
+    cover: Duration,
     restarts: u32,
 }
 
@@ -648,6 +677,7 @@ impl Stats {
             encode_mux_ms = format!("{:.2}", ms(self.encode)),
             audio_ms = format!("{:.2}", ms(self.audio)),
             throttled_ms = format!("{:.2}", ms(self.throttled)),
+            cover_ms = self.cover.as_millis(),
             bytes = summary.bytes,
             "export finished"
         );
@@ -666,6 +696,7 @@ struct Job<'a> {
     /// Frames reported through `frame_done` (a restart does not count them again).
     counted: u32,
     stats: Stats,
+    cover: Option<Cover>,
 }
 
 /// The per-attempt encoders and output.
@@ -693,10 +724,22 @@ impl Job<'_> {
                 video.pixel_format()
             ))
         })?;
-        let audio = AudioEncoder::new(Arc::clone(&self.project), plan.sample_rate, plan.samples)
-            .map_err(stream_failure)?;
-        let muxer = Muxer::create_with(&self.partial, video.context(), audio.context(), self.mux)
-            .map_err(stream_failure)?;
+        let audio = AudioEncoder::new(
+            Arc::clone(&self.project),
+            plan.sample_rate,
+            plan.start(),
+            plan.samples,
+        )
+        .map_err(stream_failure)?;
+        let cover = self.cover.as_ref().map(|cover| cover.jpeg.as_slice());
+        let muxer = Muxer::create_with(
+            &self.partial,
+            video.context(),
+            audio.context(),
+            self.mux,
+            cover,
+        )
+        .map_err(stream_failure)?;
         let mut picture = alloc_video_frame(size, layout).map_err(nv12_failure)?;
         tag_frame(&mut picture);
         let mut out = Output {
@@ -721,7 +764,7 @@ impl Job<'_> {
             let t = Instant::now();
             let canvas = match renderer.render_frame(
                 &self.project,
-                i64::from(n),
+                i64::from(plan.first_frame) + i64::from(n),
                 size,
                 OutputFormat::GpuCanvas,
             ) {

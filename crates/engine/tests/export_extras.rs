@@ -5,7 +5,9 @@
 //!   `ipod` muxer) of a project with the 1 kHz sine fixture at volume 0.5: one stereo stream at
 //!   the project rate whose decoded length is the plan's sample count (exact for WAV, within
 //!   one codec frame for MP3 and AAC), the tone peaks at the clip volume and is at 1 kHz; the
-//!   M4A has `moov` before `mdat`. Cancel and offline media leave no file.
+//!   M4A has `moov` before `mdat`. Cancel and offline media leave no file. A ranged WAV (task
+//!   0650) has the exact sample count and its samples are those of the whole-timeline WAV from
+//!   the range's first sample.
 //! - **JPEG still:** decodes to the canvas size, `yuvj444p`, with colours close to the
 //!   `Rgba8` render (PSNR). The PNG still is checked against its golden reference in
 //!   `tests/golden.rs`.
@@ -23,7 +25,9 @@ use app_core::{
     Animated, AudioProps, CanvasBackground, Clip, ClipSource, FLICKS_PER_SECOND, FrameRate,
     MediaAsset, MediaId, Project, Rgba8, Time, Track, TrackKind,
 };
-use engine::export::plan::{AudioFormat, StillFormat, plan_audio_export, plan_still_export};
+use engine::export::plan::{
+    AudioFormat, ExportRange, StillFormat, plan_audio_export, plan_still_export,
+};
 use engine::export::run::{
     AudioExportRequest, ExportError, ExportErrorKind, ExportObserver, ExportStage, run_audio_export,
 };
@@ -189,7 +193,7 @@ fn sine_project(sample_rate: u32) -> Project {
 }
 
 fn audio_request(project: Project, format: AudioFormat, output: PathBuf) -> AudioExportRequest {
-    let plan = plan_audio_export(&project, format).expect("a plan");
+    let plan = plan_audio_export(&project, format, None).expect("a plan");
     AudioExportRequest {
         project: Arc::new(project),
         plan,
@@ -587,5 +591,52 @@ fn a_still_past_the_end_shows_the_last_frame_and_an_empty_timeline_has_none() {
     let before = plan_still_export(&project, StillFormat::Png, Time(-1)).unwrap();
     assert_eq!(before.frame, 0);
     assert!(plan_still_export(&Project::new("Empty"), StillFormat::Png, Time::ZERO).is_err());
-    assert!(plan_audio_export(&Project::new("Empty"), AudioFormat::Wav).is_err());
+    assert!(plan_audio_export(&Project::new("Empty"), AudioFormat::Wav, None).is_err());
+}
+
+#[test]
+fn a_ranged_wav_is_exact_to_the_sample_and_starts_with_the_mix_at_its_start() {
+    let _serial = serial();
+    let dir = TempDir::new("ranged-wav");
+    let whole_path = dir.file("whole.wav");
+    run_audio_export(
+        audio_request(sine_project(48_000), AudioFormat::Wav, whole_path.clone()),
+        &Observer::default(),
+    )
+    .expect("the whole export");
+    let whole = decode_audio(&whole_path).left;
+
+    let project = sine_project(48_000);
+    // 0.25 s .. 0.5 s plus a part of a sample: samples 12,000 ..= 24,000.
+    let range = ExportRange {
+        start: ms(250),
+        end: ms(500) + Time(5),
+    };
+    let plan = plan_audio_export(&project, AudioFormat::Wav, Some(range)).expect("a plan");
+    assert_eq!((plan.first_sample, plan.samples), (12_000, 12_001));
+    let ranged_path = dir.file("ranged.wav");
+    run_audio_export(
+        AudioExportRequest {
+            project: Arc::new(project),
+            plan,
+            output: ranged_path.clone(),
+            overwrite: false,
+        },
+        &Observer::default(),
+    )
+    .expect("the ranged export");
+    let ranged = decode_audio(&ranged_path).left;
+    assert_eq!(ranged.len(), 12_001, "exact sample count");
+    let expected = &whole[12_000..24_001];
+    let worst = ranged
+        .iter()
+        .zip(expected)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f32, f32::max);
+    println!("ranged WAV against the whole mix: worst difference {worst}");
+    assert!(worst <= 1.0 / 32768.0, "worst difference {worst}");
+    assert!(
+        ranged[..100].iter().any(|s| s.abs() > 0.01),
+        "the tone starts at once"
+    );
 }

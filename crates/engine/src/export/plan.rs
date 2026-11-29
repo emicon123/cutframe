@@ -69,16 +69,28 @@ pub struct VideoExportSettings {
     pub encoder: Option<EncoderKind>,
 }
 
+/// A part of the timeline to export (task 0650), in timeline time: `start` inclusive, `end`
+/// exclusive. `end` past the timeline end is clamped to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExportRange {
+    pub start: Time,
+    pub end: Time,
+}
+
 /// Everything the export loop needs, derived once at start and shown in the dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExportPlan {
     pub width: u32,
     pub height: u32,
     pub frame_rate: FrameRate,
-    /// Frames `0..frames`; frame `n` shows the timeline at `n x frame_duration`.
+    /// First exported frame on the export frame grid; 0 for the whole timeline.
+    pub first_frame: u32,
+    /// Frames `first_frame..first_frame + frames`; frame `n` shows the timeline at
+    /// `n x frame_duration`. File frame `k` is timeline frame `first_frame + k`.
     pub frames: u32,
     pub sample_rate: u32,
-    /// Audio samples per channel: audio ends with the last video frame (within one sample).
+    /// Audio samples per channel from [`Self::start`]: audio ends with the last video frame
+    /// (within one sample).
     pub samples: u64,
     pub video_kbps: u32,
     pub audio_kbps: u32,
@@ -88,9 +100,16 @@ pub struct ExportPlan {
 }
 
 impl ExportPlan {
-    /// Length of the exported video, `frames x frame_duration`: at or just past the timeline end.
+    /// Length of the exported video, `frames x frame_duration`: at or just past the end of the
+    /// timeline (or of the range).
     pub fn duration(&self) -> Time {
         Time::from_flicks(i64::from(self.frames) * self.frame_rate.frame_duration().flicks())
+    }
+
+    /// Timeline time of the first exported frame, `first_frame x frame_duration`; audio starts
+    /// here.
+    pub fn start(&self) -> Time {
+        Time::from_flicks(i64::from(self.first_frame) * self.frame_rate.frame_duration().flicks())
     }
 }
 
@@ -104,6 +123,21 @@ pub enum PlanError {
     InvalidBitrate { kbps: u32 },
     #[error("the timeline has more frames or samples than an export supports")]
     TooLong,
+    #[error("the range is empty or outside the timeline")]
+    InvalidRange,
+}
+
+/// The exported part of a timeline of length `duration > 0`: the whole timeline, or `range`
+/// with its end clamped to `duration`. `InvalidRange` for `start < 0`, `end <= start` or
+/// `start >= duration`.
+fn export_window(duration: Time, range: Option<ExportRange>) -> Result<(Time, Time), PlanError> {
+    let Some(range) = range else {
+        return Ok((Time::ZERO, duration));
+    };
+    if range.start < Time::ZERO || range.end <= range.start || range.start >= duration {
+        return Err(PlanError::InvalidRange);
+    }
+    Ok((range.start, range.end.min(duration)))
 }
 
 /// AAC-LC stereo at YouTube's recommended audio bitrate.
@@ -132,23 +166,33 @@ const BITRATE_TABLE: [(u32, u32, u32, u32); 5] = [
     (480, 854, 2_500, 4_000),
 ];
 
-/// Derives the plan for exporting `project` with `settings`.
+/// Derives the plan for exporting `project` (or the `range` of its timeline) with `settings`.
+///
+/// With a range the export covers the frames `floor(start / F) .. ceil(min(end, D) / F)` of the
+/// export grid (`F` the export frame duration, `D` the timeline duration), so both edges are
+/// inclusive; audio starts with the first frame.
 pub fn plan_video_export(
     project: &Project,
     settings: &VideoExportSettings,
+    range: Option<ExportRange>,
 ) -> Result<ExportPlan, PlanError> {
     let canvas = &project.settings;
     let duration = project.duration();
     if duration <= Time::ZERO {
         return Err(PlanError::EmptyTimeline);
     }
+    let (start, end) = export_window(duration, range)?;
     let frame_rate = export_frame_rate(canvas.frame_rate, settings.frame_rate)?;
     let (width, height) = output_size(canvas.width, canvas.height, settings.resolution);
 
+    let frame_flicks = i128::from(frame_rate.frame_duration().flicks());
+    // floor(start / F) and ceil(end / F); 0 <= start < end
+    let first = i128::from(start.flicks()) / frame_flicks;
+    let last = (i128::from(end.flicks()) + frame_flicks - 1) / frame_flicks;
+    let first_frame = u32::try_from(first).map_err(|_| PlanError::TooLong)?;
+    let frames = u32::try_from(last - first).map_err(|_| PlanError::TooLong)?;
+    u32::try_from(last).map_err(|_| PlanError::TooLong)?;
     let frame_flicks = frame_rate.frame_duration().flicks();
-    // ceil(D / F); D > 0
-    let frames = u32::try_from((duration.flicks() - 1) / frame_flicks + 1)
-        .map_err(|_| PlanError::TooLong)?;
     let video_flicks = i128::from(frames) * i128::from(frame_flicks);
     let samples = u64::try_from(
         video_flicks * i128::from(canvas.sample_rate) / i128::from(FLICKS_PER_SECOND),
@@ -165,6 +209,7 @@ pub fn plan_video_export(
         width,
         height,
         frame_rate,
+        first_frame,
         frames,
         sample_rate: canvas.sample_rate,
         samples,
@@ -325,14 +370,24 @@ pub const M4A_KBPS: u32 = 256;
 pub struct AudioPlan {
     pub format: AudioFormat,
     pub sample_rate: u32,
-    /// Samples per channel: the timeline duration exactly, `samples_before(duration)` (the last
-    /// partly covered sample included).
+    /// First exported sample of the timeline: `floor(start x rate)`; 0 for the whole timeline.
+    pub first_sample: u64,
+    /// Samples per channel from `first_sample` to `samples_before(end)` (the last partly
+    /// covered sample included); `end` is the timeline end for the whole timeline.
     pub samples: u64,
     pub kbps: u32,
     pub estimated_bytes: u64,
 }
 
 impl AudioPlan {
+    /// Timeline time of the first exported sample.
+    pub fn start(&self) -> Time {
+        crate::audio::sample_offset(
+            i64::try_from(self.first_sample).unwrap_or(i64::MAX),
+            self.sample_rate,
+        )
+    }
+
     /// Length of the exported audio, `samples / sample_rate` (at or just past the timeline end).
     pub fn duration(&self) -> Time {
         crate::audio::sample_offset(
@@ -342,15 +397,27 @@ impl AudioPlan {
     }
 }
 
-/// Derives the plan of an audio-only export of `project` in `format`.
-pub fn plan_audio_export(project: &Project, format: AudioFormat) -> Result<AudioPlan, PlanError> {
+/// Derives the plan of an audio-only export of `project` (or the `range` of its timeline) in
+/// `format`.
+pub fn plan_audio_export(
+    project: &Project,
+    format: AudioFormat,
+    range: Option<ExportRange>,
+) -> Result<AudioPlan, PlanError> {
     let duration = project.duration();
     if duration <= Time::ZERO {
         return Err(PlanError::EmptyTimeline);
     }
+    let (start, end) = export_window(duration, range)?;
     let sample_rate = project.settings.sample_rate;
-    let samples = u64::try_from(crate::audio::samples_before(duration, sample_rate))
+    // floor(start x rate / FLICKS_PER_SECOND); start >= 0
+    let first_sample = u64::try_from(
+        i128::from(start.flicks()) * i128::from(sample_rate) / i128::from(FLICKS_PER_SECOND),
+    )
+    .map_err(|_| PlanError::TooLong)?;
+    let end_sample = u64::try_from(crate::audio::samples_before(end, sample_rate))
         .map_err(|_| PlanError::TooLong)?;
+    let samples = end_sample.saturating_sub(first_sample);
     let kbps = format.kbps(sample_rate);
     let estimated_bytes = match format {
         // Exact: the 44-byte header and 4 bytes per stereo sample.
@@ -365,6 +432,7 @@ pub fn plan_audio_export(project: &Project, format: AudioFormat) -> Result<Audio
     Ok(AudioPlan {
         format,
         sample_rate,
+        first_sample,
         samples,
         kbps,
         estimated_bytes,

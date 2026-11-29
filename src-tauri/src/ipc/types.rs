@@ -255,7 +255,9 @@ pub struct RecentProject {
     /// The file's modification time in Unix milliseconds; `null` = the file is missing or
     /// unreachable (show it as missing, offer only `removeRecentProject`).
     pub modified_ms: Option<i64>,
-    /// Content hash of the cover: `media://cover/<hash>` (404 = show a placeholder).
+    /// The cover's id for `media://cover/<hash>` (404 = show a placeholder): the cover of the
+    /// project's last export with a cover if there was one, else the content hash of its
+    /// automatic cover.
     pub cover: Option<String>,
 }
 
@@ -268,7 +270,7 @@ impl From<crate::recent::Listed> for RecentProject {
             duration: entry.duration,
             opened_at_ms: entry.opened_at_ms,
             modified_ms: listed.modified_ms,
-            cover: entry.cover,
+            cover: entry.custom_cover.or(entry.cover),
         }
     }
 }
@@ -632,24 +634,64 @@ impl From<StillFormat> for engine::export::plan::StillFormat {
     }
 }
 
+/// A part of the timeline to export (task 0650): timeline time in flicks, `start` inclusive,
+/// `end` exclusive. Video covers the frames that contain `start` through `end - 1` on the export
+/// frame grid; audio-only covers the samples from `start` to `end`. An `end` past the timeline
+/// is clamped to it; `start < 0`, `end <= start` or `start` at or after the timeline end is the
+/// issue `invalidRange`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportRange {
+    pub start: Time,
+    pub end: Time,
+}
+
+impl From<ExportRange> for engine::export::plan::ExportRange {
+    fn from(range: ExportRange) -> Self {
+        Self {
+            start: range.start,
+            end: range.end,
+        }
+    }
+}
+
+/// Where a video export's cover comes from (task 0650). The cover is embedded in the MP4
+/// (Explorer and players show it) and becomes the project's card on the home screen once the
+/// export is done.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ExportCover {
+    /// The frame that contains `time` (normally the playhead), clamped to the timeline; any
+    /// time, not only inside the range.
+    Frame { time: Time },
+    /// An image file (`.jpg`, `.jpeg`, `.png`, `.webp`, `.bmp`), absolute path. User data.
+    Image { path: String },
+}
+
+/// The extensions an image cover may have (lowercase, without the dot).
+pub const COVER_IMAGE_EXTENSIONS: [&str; 5] = ["jpg", "jpeg", "png", "webp", "bmp"];
+
 /// What an export produces: a video (`.mp4`), the audio only (`.wav`, `.mp3`, `.m4a`) or one
 /// frame as an image (`.png`, `.jpg`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ExportTarget {
     Video {
         settings: VideoExportSettings,
+        /// `null`: the whole timeline.
+        range: Option<ExportRange>,
+        /// `null`: no cover.
+        cover: Option<ExportCover>,
     },
-    /// The timeline's mix, the whole timeline to the sample.
+    /// The timeline's mix to the sample: the whole timeline, or the range.
     Audio {
         format: AudioExportFormat,
+        /// `null`: the whole timeline.
+        range: Option<ExportRange>,
     },
     /// The frame that contains `time` (normally the playhead), clamped to the timeline like the
     /// preview: the frame at `time` is exactly the frame the paused preview shows there.
-    Still {
-        format: StillFormat,
-        time: Time,
-    },
+    Still { format: StillFormat, time: Time },
 }
 
 /// The settings of `checkExport` and `startExport`.
@@ -688,6 +730,12 @@ pub enum ExportIssue {
     FileExists,
     /// Warning: less free space than 1.2 x the estimated size.
     LowDiskSpace,
+    /// Blocking: the range starts before 0, ends at or before its start, or starts at or after
+    /// the timeline end.
+    InvalidRange,
+    /// Blocking: the cover image does not exist, is a folder, is not an absolute path, or has
+    /// another extension than `.jpg`, `.jpeg`, `.png`, `.webp`, `.bmp`.
+    CoverMissing,
 }
 
 impl ExportIssue {
@@ -703,7 +751,7 @@ impl ExportIssue {
 /// |---|---|---|---|
 /// | `width`, `height` | output size | 0 | canvas size |
 /// | `frameRate` | export rate | project rate | project rate |
-/// | `duration` | whole frames | the timeline to the sample | 0 |
+/// | `duration` | whole frames | the timeline (or range) to the sample | 0 |
 /// | `frames` | frame count | 0 | 1 |
 /// | `videoKbps` | video bitrate | 0 | 0 |
 /// | `audioKbps` | 384 | 1536 at 48 kHz WAV (1411 at 44.1 kHz), 320 MP3, 256 AAC | 0 |
@@ -759,6 +807,8 @@ pub enum ExportErrorKind {
     WriteFailed,
     /// The GPU failed (device lost).
     Gpu,
+    /// The cover image could not be read or decoded.
+    CoverFailed,
     /// A bug; details are in the log.
     Internal,
 }
@@ -774,6 +824,7 @@ impl From<engine::export::run::ExportErrorKind> for ExportErrorKind {
             Engine::DiskFull => Self::DiskFull,
             Engine::WriteFailed => Self::WriteFailed,
             Engine::Gpu => Self::Gpu,
+            Engine::CoverFailed => Self::CoverFailed,
             Engine::Internal => Self::Internal,
         }
     }

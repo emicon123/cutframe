@@ -14,6 +14,7 @@
 | `preferences.json` | app **config** dir (roaming) | preferences, version 2 | Preferences → Save |
 | `recent.json` | app **data** dir (roaming) | recent list, version 1 | open, save, duplicate, rename, remove |
 | `covers/<hash>.jpg` | app data dir | a JPEG copy of a project's first poster | home screen, on demand |
+| `covers/<id>.jpg` | app data dir | the home-size cover of a project's last export with a cover | export job, on `done` |
 | `recovery/<session>.json` + `.lock` | app data dir | one autosave envelope + the live lock | autosave thread |
 | `<cache root>/media/v1/…` | `<cacheDir or app_cache_dir>/cutframe-cache` | media cache, layout `v1` | preview generation |
 
@@ -173,7 +174,8 @@ sequenceDiagram
 
 - `recent.json` = `{ schemaVersion, entries }`, newest first, at most `RECENT_CAP = 30`.
 - `RecentEntry`: absolute path (the key), project name, duration at the last open/save, Unix ms of
-  the last open/save/duplicate, and an optional cover hash.
+  the last open/save/duplicate, an optional cover hash, and an optional `customCover` (task 0650;
+  omitted when unset, so the file stays version 1 and an older app ignores it).
 - Every read-modify-write goes through `AppState.recent_lock`, and a broken or newer file starts as
   an empty list (logged); the next write backs the old one up.
 - `list()` reports each file's current mtime; a missing file is shown as missing but never removed
@@ -183,7 +185,15 @@ sequenceDiagram
   (`app_core::cover_hash`). `media://cover/<hash>` reads `covers/<hash>.jpg`, copies it from the
   media cache's poster on first use, and writes it atomically. It lives outside the cache so
   Preferences → Clear cache never blanks the home screen. Unreferenced covers are pruned when the
-  list is read.
+  list is read (both `cover` and `customCover` count as used).
+- A **custom cover** (task 0650): a finished video export with a cover writes its home-size JPEG as
+  `covers/<id>.jpg` (`id` = UUID v7 simple form, 32 hex characters, so `media://cover/<id>` serves
+  it unchanged) and sets `customCover` on the entry of the project's file
+  (`AppState::record_export_cover`, from the export thread under the recent lock). For a project
+  without a file the id waits on the session (`Session::cover_override`, dropped when the document
+  is replaced) and the first save writes it into the entry. `upsert` keeps a stored `customCover`
+  when the new entry has none (opens and saves), rename keeps it, duplicate starts without one, and
+  `RecentProject.cover` is `customCover` else `cover`.
 - File actions on a recent project keep the list in sync: rename/duplicate move or copy the file and
   update the entry; trash moves the file to the Recycle Bin.
 

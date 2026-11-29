@@ -5,6 +5,11 @@
 //! - **Golden export:** every decoded frame against the NV12 planes of the offline render of the
 //!   same frame (PSNR-Y >= 40 dB, PSNR-Cb/Cr >= 38 dB at High quality), plus the container facts
 //!   (faststart, H.264 High, AAC-LC stereo, frame count, CFR).
+//! - **Range** (task 0650): a ranged export holds exactly the range's frames (against the
+//!   offline render of those timeline frames), audio as long as the video, and keeps A/V sync.
+//! - **Cover** (task 0650): a `Frame` and an `Image` cover become a third, attached-picture
+//!   MJPEG stream with A/V unchanged, the home copy comes back in the summary, and a truncated
+//!   image is `CoverFailed` with no file left.
 //! - **A/V sync**, **cancel**, **offline media**, **encoder fallback** before the first packet,
 //!   **encoder failure** after it, **disk full** (`ENOSPC` from a fault-injecting writer, and the
 //!   free-space floor), a refused overwrite.
@@ -25,18 +30,21 @@ use app_core::{
     Animated, AudioProps, CanvasBackground, Clip, ClipSource, FLICKS_PER_SECOND, FrameRate,
     MediaAsset, MediaId, Project, Rgba8, Time, Track, TrackKind,
 };
+use engine::export::cover::CoverSource;
 use engine::export::encoders::{
     EncoderCandidate, EncoderError, EncoderKind, EncoderSettings, OptionSet, open_encoder,
 };
 use engine::export::nv12::Nv12Pass;
 use engine::export::output::partial_path;
 use engine::export::plan::{
-    ExportQuality, ExportResolution, VideoCodec, VideoExportSettings, plan_video_export,
+    ExportQuality, ExportRange, ExportResolution, StillFormat, VideoCodec, VideoExportSettings,
+    plan_video_export,
 };
 use engine::export::run::{
     ExportError, ExportErrorKind, ExportHooks, ExportObserver, ExportRequest, ExportStage,
     ExportSummary, VideoEncoder, run_export, run_export_with,
 };
+use engine::export::still::encode_still;
 use engine::media::{fingerprint, probe};
 use engine::render::{
     AdapterMode, GpuContext, OfflineOptions, OfflineRenderer, OutputFormat, RenderedFrame,
@@ -222,7 +230,7 @@ fn settings(quality: ExportQuality) -> VideoExportSettings {
 }
 
 fn request(project: Project, quality: ExportQuality, output: PathBuf) -> ExportRequest {
-    let plan = plan_video_export(&project, &settings(quality)).expect("a plan");
+    let plan = plan_video_export(&project, &settings(quality), None).expect("a plan");
     ExportRequest {
         project: Arc::new(project),
         plan,
@@ -230,6 +238,7 @@ fn request(project: Project, quality: ExportQuality, output: PathBuf) -> ExportR
         explicit_encoder: false,
         output,
         overwrite: false,
+        cover: None,
     }
 }
 
@@ -280,11 +289,21 @@ struct Planes {
 /// The NV12 planes the export pass makes of each offline render of `project` (the reference
 /// the encoded frames are compared with).
 fn reference_planes(gpu: &Arc<GpuContext>, project: &Project, frames: u32) -> Vec<Planes> {
+    reference_planes_from(gpu, project, 0, frames)
+}
+
+/// [`reference_planes`] of the timeline frames `first..first + frames`.
+fn reference_planes_from(
+    gpu: &Arc<GpuContext>,
+    project: &Project,
+    first: u32,
+    frames: u32,
+) -> Vec<Planes> {
     let size = (project.settings.width, project.settings.height);
     let mut renderer = OfflineRenderer::new(Arc::clone(gpu), OfflineOptions::default());
     let mut pass = Nv12Pass::new(Arc::clone(gpu), size);
     let mut out = Vec::new();
-    for n in 0..frames {
+    for n in first..first + frames {
         let canvas =
             match renderer.render_frame(project, i64::from(n), size, OutputFormat::GpuCanvas) {
                 Ok(RenderedFrame::Gpu(view)) => view,
@@ -506,11 +525,8 @@ fn the_export_matches_the_offline_render_and_is_a_youtube_ready_mp4() {
     assert!(cb >= 38.0 && cr >= 38.0, "PSNR-Cb {cb:.2}, Cr {cr:.2} dB");
 }
 
-#[test]
-fn audio_and_video_stay_in_sync() {
-    let _serial = serial();
-    let gpu = warp();
-    let dir = TempDir::new("sync");
+/// The A/V sync scene: 2 s at 30 fps, black for 1 s, then white with the 1 kHz sine.
+fn sync_project() -> Project {
     let sine = asset_at(&fixture("sine-1k-48k.flac"));
     let mut project = Project::new("Sync");
     project.settings.width = 160;
@@ -523,15 +539,12 @@ fn audio_and_video_stay_in_sync() {
     project.tracks[1].clips = vec![audio_clip(&sine, ms(1000), ms(1000), 0.5)];
     project.media = vec![sine];
     project.validate().unwrap();
-    let target = dir.file("sync.mp4");
-    run_export(
-        Arc::clone(&gpu),
-        request(project, ExportQuality::Recommended, target.clone()),
-        &Observer::default(),
-    )
-    .expect("the export");
+    project
+}
 
-    let (video, vtb) = decode(&target, 0);
+/// File times in seconds of the first white frame and of the first audible sample of `target`.
+fn white_and_tone(target: &Path) -> (f64, f64) {
+    let (video, vtb) = decode(target, 0);
     let white = video
         .iter()
         .filter(|f| {
@@ -542,7 +555,7 @@ fn audio_and_video_stay_in_sync() {
         .min()
         .expect("a white frame");
     let white_s = white as f64 * f64::from(vtb.num) / f64::from(vtb.den);
-    let (audio, atb) = decode(&target, 1);
+    let (audio, atb) = decode(target, 1);
     let mut tone_s = None;
     for frame in &audio {
         // SAFETY: a decoded `fltp` frame holds `nb_samples` `f32`s in `data[0]`.
@@ -555,7 +568,22 @@ fn audio_and_video_stay_in_sync() {
             break;
         }
     }
-    let tone_s = tone_s.expect("an audible sample");
+    (white_s, tone_s.expect("an audible sample"))
+}
+
+#[test]
+fn audio_and_video_stay_in_sync() {
+    let _serial = serial();
+    let gpu = warp();
+    let dir = TempDir::new("sync");
+    let target = dir.file("sync.mp4");
+    run_export(
+        Arc::clone(&gpu),
+        request(sync_project(), ExportQuality::Recommended, target.clone()),
+        &Observer::default(),
+    )
+    .expect("the export");
+    let (white_s, tone_s) = white_and_tone(&target);
     println!("first white frame at {white_s:.4} s, first audible sample at {tone_s:.4} s");
     assert!((white_s - 1.0).abs() < 1e-3, "white at {white_s}");
     assert!(
@@ -581,7 +609,7 @@ fn a_60_fps_project_exports_at_30_fps_on_the_30_fps_grid() {
     let target = dir.file("rate.mp4");
     let mut export_settings = settings(ExportQuality::High);
     export_settings.frame_rate = Some(FrameRate::FPS_30);
-    let plan = plan_video_export(&project, &export_settings).unwrap();
+    let plan = plan_video_export(&project, &export_settings, None).unwrap();
     assert_eq!((plan.frames, plan.frame_rate), (60, FrameRate::FPS_30));
     let req = ExportRequest {
         project: Arc::new(project.clone()),
@@ -590,6 +618,7 @@ fn a_60_fps_project_exports_at_30_fps_on_the_30_fps_grid() {
         explicit_encoder: false,
         output: target.clone(),
         overwrite: false,
+        cover: None,
     };
     run_export(Arc::clone(&gpu), req, &Observer::default()).expect("the export");
     let (decoded, time_base) = decode(&target, 0);
@@ -992,4 +1021,260 @@ fn export_budget() {
         summary.encoder,
         summary.bytes
     );
+}
+
+/// `request` for the `range` of the timeline.
+fn ranged_request(
+    project: Project,
+    range: ExportRange,
+    quality: ExportQuality,
+    output: PathBuf,
+) -> ExportRequest {
+    let plan = plan_video_export(&project, &settings(quality), Some(range)).expect("a plan");
+    ExportRequest {
+        plan,
+        ..request(project, quality, output)
+    }
+}
+
+#[test]
+fn a_range_holds_exactly_its_frames_with_audio_as_long_as_the_video() {
+    let _serial = serial();
+    let gpu = warp();
+    let dir = TempDir::new("range");
+    let numbered = asset_at(&fixture("numbered-gop.mp4"));
+    let sine = asset_at(&fixture("sine-1k-48k.flac"));
+    let mut project = Project::new("Range");
+    project.settings.width = 64;
+    project.settings.height = 32;
+    project.settings.frame_rate = FrameRate::FPS_30;
+    project.tracks[0].clips = vec![media_clip(&numbered, Time::ZERO, ms(2000))];
+    project.tracks[1].clips = vec![audio_clip(&sine, ms(1000), ms(1000), 0.5)];
+    project.media = vec![numbered, sine];
+    project.validate().unwrap();
+    let at = |n: i64| Time::from_frames(n, FrameRate::FPS_30);
+    let target = dir.file("range.mp4");
+    let req = ranged_request(
+        project.clone(),
+        ExportRange {
+            start: at(30),
+            end: at(60),
+        },
+        ExportQuality::High,
+        target.clone(),
+    );
+    assert_eq!((req.plan.first_frame, req.plan.frames), (30, 30));
+    let obs = Observer::default();
+    let summary = run_export(Arc::clone(&gpu), req, &obs).expect("the export");
+    assert_eq!(summary.frames, 30);
+    assert_eq!(obs.total.load(Ordering::SeqCst), 30);
+    assert_eq!(obs.done.load(Ordering::SeqCst), 30);
+    assert_eq!(summary.home_cover, None);
+
+    let (decoded, time_base) = decode(&target, 0);
+    assert_eq!(decoded.len(), 30, "the range's 30 frames");
+    let mut pts: Vec<i64> = decoded.iter().map(|f| f.pts).collect();
+    pts.sort_unstable();
+    let step = pts[1] - pts[0];
+    assert!(pts.windows(2).all(|w| w[1] - w[0] == step), "CFR: {pts:?}");
+    assert_eq!(pts[0], 0, "the file starts at 0");
+    assert_eq!(
+        i64::from(time_base.den) / (step * i64::from(time_base.num)),
+        30
+    );
+    // File frame k is timeline frame 30 + k.
+    let reference = reference_planes_from(&gpu, &project, 30, 30);
+    let actual: Vec<Planes> = decoded.iter().map(decoded_planes).collect();
+    let y = psnr(
+        actual
+            .iter()
+            .zip(&reference)
+            .flat_map(|(a, r)| a.y.iter().copied().zip(r.y.iter().copied())),
+    );
+    let unshifted = reference_planes_from(&gpu, &project, 0, 30);
+    let wrong = psnr(
+        actual
+            .iter()
+            .zip(&unshifted)
+            .flat_map(|(a, r)| a.y.iter().copied().zip(r.y.iter().copied())),
+    );
+    println!("range PSNR-Y {y:.2} dB (against frames 0..30: {wrong:.2} dB)");
+    assert!(y >= 40.0, "PSNR-Y {y:.2} dB");
+    assert!(
+        wrong < y - 10.0,
+        "frames 0..30 must not match: {wrong:.2} dB"
+    );
+
+    // Audio: as long as the video within one AAC frame.
+    let (audio, _) = decode(&target, 1);
+    let samples: i64 = audio.iter().map(|f| i64::from(f.nb_samples)).sum();
+    let audio_s = samples as f64 / 48_000.0;
+    println!("range audio {audio_s:.4} s ({samples} samples)");
+    assert!((audio_s - 1.0).abs() <= 1024.0 / 48_000.0 + 1e-9);
+}
+
+#[test]
+fn a_range_keeps_audio_and_video_in_sync() {
+    let _serial = serial();
+    let gpu = warp();
+    let dir = TempDir::new("range-sync");
+    let target = dir.file("range-sync.mp4");
+    // From 0.5 s before the white frame to the end.
+    let req = ranged_request(
+        sync_project(),
+        ExportRange {
+            start: ms(500),
+            end: ms(2000),
+        },
+        ExportQuality::Recommended,
+        target.clone(),
+    );
+    assert_eq!((req.plan.first_frame, req.plan.frames), (15, 45));
+    run_export(Arc::clone(&gpu), req, &Observer::default()).expect("the export");
+    let (white_s, tone_s) = white_and_tone(&target);
+    println!("ranged: first white frame at {white_s:.4} s, first audible sample at {tone_s:.4} s");
+    assert!((white_s - 0.5).abs() < 1e-3, "white at {white_s}");
+    assert!(
+        (tone_s - white_s).abs() < 1.0 / 30.0,
+        "A/V offset {:.4} s",
+        tone_s - white_s
+    );
+}
+
+/// Streams of `path`: (codec id, attached picture, width, height, packets).
+fn stream_summary(path: &Path) -> Vec<(ffi::AVCodecID, bool, i32, i32, usize)> {
+    let name = CString::new(path.to_str().unwrap()).unwrap();
+    let mut input = AVFormatContextInput::open(&name).unwrap();
+    let mut out: Vec<_> = input
+        .streams()
+        .iter()
+        .map(|stream| {
+            let par = stream.codecpar();
+            (
+                par.codec_id,
+                stream.disposition & ffi::AV_DISPOSITION_ATTACHED_PIC as i32 != 0,
+                par.width,
+                par.height,
+                0usize,
+            )
+        })
+        .collect();
+    while let Some(packet) = input.read_packet().unwrap() {
+        out[packet.stream_index as usize].4 += 1;
+    }
+    out
+}
+
+/// Width and height of a JPEG, from its first SOF marker.
+fn jpeg_size(jpeg: &[u8]) -> (i32, i32) {
+    let size = engine::export::mux::jpeg_size(jpeg).expect("a JPEG");
+    (size.0 as i32, size.1 as i32)
+}
+
+#[test]
+fn frame_and_image_covers_are_embedded_and_returned_for_the_home_screen() {
+    let _serial = serial();
+    let gpu = warp();
+    let dir = TempDir::new("cover");
+    for (name, source, cover_size, home_size) in [
+        // The frame at 1.5 s (white), at the output size 160 x 90.
+        (
+            "frame.mp4",
+            CoverSource::Frame { time: ms(1500) },
+            (160, 90),
+            (320, 180),
+        ),
+        // A 64 x 48 JPEG with Exif orientation 6: upright 48 x 64, not upscaled.
+        (
+            "image.mp4",
+            CoverSource::Image {
+                path: fixture("exif-orientation-6.jpg"),
+            },
+            (48, 64),
+            (240, 320),
+        ),
+        // A PNG with alpha.
+        (
+            "png.mp4",
+            CoverSource::Image {
+                path: fixture("image-alpha.png"),
+            },
+            (64, 48),
+            (320, 240),
+        ),
+    ] {
+        let target = dir.file(name);
+        let req = ExportRequest {
+            cover: Some(source.clone()),
+            ..request(sync_project(), ExportQuality::Low, target.clone())
+        };
+        let summary = run_export(Arc::clone(&gpu), req, &Observer::default()).expect("the export");
+        let streams = stream_summary(&target);
+        println!("{name}: {streams:?}");
+        assert_eq!(streams.len(), 3, "{name}");
+        assert_eq!(streams[0].0, ffi::AV_CODEC_ID_H264);
+        assert!(!streams[0].1);
+        assert_eq!(streams[0].4, 60, "{name}: the frames as without a cover");
+        assert_eq!(streams[1].0, ffi::AV_CODEC_ID_AAC);
+        assert_eq!(streams[2].0, ffi::AV_CODEC_ID_MJPEG);
+        assert!(streams[2].1, "{name}: attached picture");
+        assert_eq!((streams[2].2, streams[2].3), cover_size, "{name}");
+        assert_eq!(streams[2].4, 1);
+        let home = summary.home_cover.expect("the home cover");
+        assert_eq!(jpeg_size(&home), home_size, "{name}");
+        let boxes = top_level_boxes(&target);
+        assert!(
+            boxes.iter().position(|b| b == "moov") < boxes.iter().position(|b| b == "mdat"),
+            "faststart: {boxes:?}"
+        );
+        // Import picks the H.264 stream.
+        let probed = probe(&target).expect("probe the export");
+        assert_eq!(probed.info.video.expect("video").stream_index, 0);
+    }
+    // The frame cover shows the white frame.
+    let name = CString::new(dir.file("frame.mp4").to_str().unwrap()).unwrap();
+    let mut input = AVFormatContextInput::open(&name).unwrap();
+    let packet = loop {
+        let packet = input.read_packet().unwrap().expect("the cover packet");
+        if packet.stream_index == 2 {
+            break packet;
+        }
+    };
+    let mut decoder = {
+        let stream = &input.streams()[2];
+        let par = stream.codecpar();
+        let mut decoder = AVCodecContext::new(&AVCodec::find_decoder(par.codec_id).unwrap());
+        decoder.apply_codecpar(&par).unwrap();
+        decoder.open(None).unwrap();
+        decoder
+    };
+    decoder.send_packet(Some(&packet)).unwrap();
+    let picture = decoder.receive_frame().unwrap();
+    // SAFETY: plane 0 of a decoded frame has at least one byte.
+    let luma = unsafe { *picture.data[0] };
+    assert!(luma > 240, "the white frame, luma {luma}");
+}
+
+#[test]
+fn a_truncated_cover_image_fails_with_cover_failed_and_leaves_no_file() {
+    let _serial = serial();
+    let dir = TempDir::new("cover-failed");
+    let rgba = [0x80u8, 0x40, 0x20, 0xff].repeat(64 * 64);
+    let jpeg = encode_still(&rgba, (64, 64), StillFormat::Jpeg).unwrap();
+    let broken = std::env::temp_dir().join(format!(
+        "cutframe-export-run-{}-truncated-cover.jpg",
+        std::process::id()
+    ));
+    std::fs::write(&broken, &jpeg[..jpeg.len().min(120)]).unwrap();
+    let req = ExportRequest {
+        cover: Some(CoverSource::Image {
+            path: broken.clone(),
+        }),
+        ..request(colour_project(1), ExportQuality::Low, dir.file("cover.mp4"))
+    };
+    let failure = failed(run_export(warp(), req, &Observer::default()));
+    let _ = std::fs::remove_file(&broken);
+    println!("{failure:?}");
+    assert_eq!(failure.kind, ExportErrorKind::CoverFailed);
+    assert!(dir.listing().is_empty(), "{:?}", dir.listing());
 }

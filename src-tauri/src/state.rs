@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use app_core::command::{ClipboardContent, CommandError, DeleteClips, PasteClips};
 use app_core::serialization::CURRENT_SCHEMA_VERSION;
-use app_core::{ClipId, Document, HistoryPosition, MAX_IPC_FLICKS, Project, Time};
+use app_core::{ClipId, Document, HistoryPosition, MAX_IPC_FLICKS, Project, ProjectId, Time};
 use arc_swap::ArcSwap;
 use engine::playback::{Playback, ShuttleKey};
 use engine::transport::SeekMode;
@@ -14,7 +14,7 @@ use tauri::AppHandle;
 use tauri_specta::Event;
 
 use crate::autosave::{AutosaveHandle, Msg};
-use crate::export::{EncoderProbe, ExportSlot, ExportedFiles};
+use crate::export::{EncoderProbe, ExportSlot, ExportedCover, ExportedFiles};
 use crate::ipc::IpcError;
 use crate::ipc::events::{PlaybackTick, PreviewLayout, ProjectChanged};
 use crate::ipc::types::ProjectState;
@@ -247,6 +247,55 @@ impl AppState {
             Ok(Err(err)) => tracing::warn!(%err, "cannot record the recent project"),
             Err(err) => tracing::warn!(%err, "cannot record the recent project"),
         }
+    }
+
+    /// Keeps the home-screen cover of a finished export (task 0650, export-extended.md §4.4):
+    /// writes `covers/<id>.jpg` and sets `customCover` on the recent entry of the project's
+    /// file. For a project without a file (also if it got one meanwhile: then its current file)
+    /// the id waits on the session until the first save records the entry, as long as the
+    /// session still holds the same project. Failures are only logged. Blocking: call it off the
+    /// main thread and outside async code (the export thread does).
+    pub fn record_export_cover(&self, cover: ExportedCover) {
+        let _recording = self.recent_lock.blocking_lock();
+        let id = match self.recent.write_custom_cover(&cover.jpeg) {
+            Ok(id) => id,
+            Err(err) => {
+                tracing::warn!(%err, "cannot keep the export cover");
+                return;
+            }
+        };
+        let file = match cover.project_file {
+            Some(file) => file,
+            None => {
+                let mut session = self.lock();
+                if session.document.project().id != cover.project {
+                    tracing::debug!("the exported project is no longer open; cover dropped");
+                    return;
+                }
+                match session.file_path.clone() {
+                    Some(file) => file,
+                    None => {
+                        session.cover_override = Some(id);
+                        return;
+                    }
+                }
+            }
+        };
+        match self.recent.set_custom_cover(&file.to_string_lossy(), &id) {
+            Ok(true) => tracing::debug!(cover = %id, "export cover recorded"),
+            Ok(false) => tracing::debug!("the exported project has no recent entry"),
+            Err(err) => tracing::warn!(%err, "cannot record the export cover"),
+        }
+    }
+
+    /// The export cover waiting for the first save of `project` (see
+    /// [`AppState::record_export_cover`]); taken, so it is written once.
+    pub fn take_cover_override(&self, project: ProjectId) -> Option<String> {
+        let mut session = self.lock();
+        if session.document.project().id != project {
+            return None;
+        }
+        session.cover_override.take()
     }
 
     /// The open project's file, if it has one.
@@ -659,6 +708,9 @@ struct Session {
     /// Copied clips (design §6.3). Media ids belong to a project, so replacing the document
     /// clears it.
     clipboard: Option<ClipboardContent>,
+    /// The id of an export cover (`covers/<id>.jpg`) made while the project had no file; the
+    /// first save sets it as the recent entry's `customCover` (task 0650).
+    cover_override: Option<String>,
 }
 
 /// `time` within ±2^53 flicks (ADR-0003 §3), else `invalidEdit` naming `what`.
@@ -684,6 +736,7 @@ impl Session {
             generation: 0,
             media_status: MediaStatuses::default(),
             clipboard: None,
+            cover_override: None,
         }
     }
 
@@ -781,6 +834,7 @@ impl Session {
         // Until the check of the new project says otherwise, its media counts as online.
         self.media_status.clear();
         self.clipboard = None;
+        self.cover_override = None;
     }
 
     /// [`Session::replace`] for a restored autosave: dirty until the first explicit save.
@@ -817,6 +871,63 @@ mod tests {
             crate::jobs::JobManager::for_tests(),
             std::sync::Arc::new(crate::previews::Previews::new(None)),
         )
+    }
+
+    #[test]
+    fn an_export_cover_goes_to_the_recent_entry_or_waits_for_the_first_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = RecentStore::new(dir.path());
+        let state = app_state().with_recent(store.clone());
+        let project = state.snapshot();
+        let cover = |file: Option<PathBuf>| ExportedCover {
+            project: project.id,
+            project_file: file,
+            jpeg: b"jpeg".to_vec(),
+        };
+
+        // A saved project: straight to its entry.
+        let saved = dir.path().join("Saved.cutframe");
+        store
+            .record(RecentEntry::new(&project, &saved))
+            .expect("record");
+        state.record_export_cover(cover(Some(saved.clone())));
+        let entries: Vec<RecentEntry> = store.list().into_iter().map(|l| l.entry).collect();
+        let id = entries[0].custom_cover.clone().expect("a custom cover");
+        assert!(store.covers_dir().join(format!("{id}.jpg")).is_file());
+        assert_eq!(state.take_cover_override(project.id), None, "nothing waits");
+
+        // An unsaved project: the id waits on the session for this project only.
+        state.record_export_cover(cover(None));
+        assert_eq!(state.take_cover_override(ProjectId::new()), None);
+        let waiting = state.take_cover_override(project.id).expect("waits");
+        assert_ne!(waiting, id, "a fresh id per export");
+        assert_eq!(state.take_cover_override(project.id), None, "taken once");
+
+        // Replacing the document drops a waiting cover.
+        state.record_export_cover(cover(None));
+        state.test_replace(Project::clone(&project), None, CURRENT_SCHEMA_VERSION);
+        assert_eq!(state.take_cover_override(project.id), None);
+
+        // The project got a file during the export: its entry gets the cover.
+        let later = dir.path().join("Later.cutframe");
+        store
+            .record(RecentEntry::new(&project, &later))
+            .expect("record");
+        state.test_replace(
+            Project::clone(&project),
+            Some(later.clone()),
+            CURRENT_SCHEMA_VERSION,
+        );
+        state.record_export_cover(cover(None));
+        let entries: Vec<RecentEntry> = store.list().into_iter().map(|l| l.entry).collect();
+        assert!(entries[0].custom_cover.is_some(), "{entries:?}");
+        assert_eq!(state.take_cover_override(project.id), None);
+
+        // Another project is open now: the cover is not kept for it.
+        state.test_replace(Project::new("Other"), None, CURRENT_SCHEMA_VERSION);
+        state.record_export_cover(cover(None));
+        let other = state.snapshot().id;
+        assert_eq!(state.take_cover_override(other), None);
     }
 
     #[test]

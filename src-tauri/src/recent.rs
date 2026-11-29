@@ -5,6 +5,12 @@
 //! serialized change bumps it, adds a step to [`MIGRATIONS`] and a fixture
 //! `tests/fixtures/recent-v<N>.json` (kept forever).
 //!
+//! **Custom covers** (task 0650, export-extended.md §4.4): a finished export with a cover writes
+//! `covers/<id>.jpg` (`id` = a UUID v7 in simple form, so `media://cover/<id>` serves it like a
+//! content hash) and sets the entry's optional `customCover`, which the home screen shows instead
+//! of `cover`. An added optional field, so `recent.json` stays version 1: an older app ignores it
+//! and at worst drops it on its next write.
+//!
 //! Plain blocking functions without Tauri: callers hold the recent lock and run them off the main
 //! thread (`spawn_blocking`).
 
@@ -32,8 +38,9 @@ pub const RECENT_CAP: usize = 30;
 /// File name inside the app data directory.
 pub const FILE_NAME: &str = "recent.json";
 
-/// Folder inside the app data directory with one `<hash>.jpg` per cover. Outside the cache root, so
-/// **Clear cache** and LRU eviction never blank the home screen.
+/// Folder inside the app data directory with one `<hash>.jpg` per cover (and one `<id>.jpg` per
+/// custom cover). Outside the cache root, so **Clear cache** and LRU eviction never blank the home
+/// screen.
 pub const COVERS_DIR: &str = "covers";
 
 /// The backup version used for a `recent.json` that is not a recent list at all (not JSON, no
@@ -66,6 +73,10 @@ pub struct RecentEntry {
     /// `cover_hash(project)`: 32 lowercase hex characters.
     #[serde(default)]
     pub cover: Option<String>,
+    /// The cover of the project's last export with a cover (task 0650): the id of
+    /// `covers/<id>.jpg`, 32 lowercase hex characters. Shown instead of `cover`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_cover: Option<String>,
 }
 
 impl RecentEntry {
@@ -77,6 +88,7 @@ impl RecentEntry {
             duration: project.duration(),
             opened_at_ms: now_ms(),
             cover: app_core::cover_hash(project).map(str::to_owned),
+            custom_cover: None,
         }
     }
 }
@@ -134,7 +146,15 @@ fn migrate(mut value: Value, from: u32) -> Value {
 }
 
 /// Puts `entry` first, dropping any entry with the same path, and keeps at most [`RECENT_CAP`].
-pub fn upsert(entries: &mut Vec<RecentEntry>, entry: RecentEntry) {
+/// An entry without a `custom_cover` keeps the dropped entry's (opens and saves build entries
+/// without one).
+pub fn upsert(entries: &mut Vec<RecentEntry>, mut entry: RecentEntry) {
+    if entry.custom_cover.is_none() {
+        entry.custom_cover = entries
+            .iter()
+            .find(|e| same_path(&e.path, &entry.path))
+            .and_then(|e| e.custom_cover.clone());
+    }
     entries.retain(|e| !same_path(&e.path, &entry.path));
     entries.insert(0, entry);
     entries.truncate(RECENT_CAP);
@@ -320,11 +340,37 @@ impl RecentStore {
         self.modify(|entries| remove(entries, path))
     }
 
+    /// Writes `jpeg` as a new custom cover `covers/<id>.jpg` (atomically) and returns its id.
+    /// Unused until an entry references it; [`Self::list`] deletes it otherwise.
+    pub fn write_custom_cover(&self, jpeg: &[u8]) -> io::Result<String> {
+        let id = uuid::Uuid::now_v7().simple().to_string();
+        write_cover(&self.covers.join(format!("{id}.jpg")), jpeg)?;
+        Ok(id)
+    }
+
+    /// Sets the custom cover of the entry for `path` to `id` (from [`Self::write_custom_cover`]).
+    /// Returns whether there was an entry; without one nothing is written.
+    pub fn set_custom_cover(&self, path: &str, id: &str) -> io::Result<bool> {
+        let mut found = false;
+        self.modify(|entries| {
+            if let Some(entry) = entries.iter_mut().find(|e| same_path(&e.path, path)) {
+                entry.custom_cover = Some(id.to_owned());
+                found = true;
+            }
+            found
+        })?;
+        Ok(found)
+    }
+
     fn prune_covers(&self, entries: &[RecentEntry]) {
         let Ok(files) = fs::read_dir(&self.covers) else {
             return;
         };
-        let used: HashSet<&str> = entries.iter().filter_map(|e| e.cover.as_deref()).collect();
+        let used: HashSet<&str> = entries
+            .iter()
+            .flat_map(|e| [e.cover.as_deref(), e.custom_cover.as_deref()])
+            .flatten()
+            .collect();
         for file in files.flatten() {
             let name = file.file_name();
             let Some(hash) = name.to_str().and_then(|n| n.strip_suffix(".jpg")) else {
@@ -553,6 +599,7 @@ mod tests {
             duration: Time::from_seconds(10),
             opened_at_ms,
             cover: None,
+            custom_cover: None,
         }
     }
 
@@ -662,6 +709,7 @@ mod tests {
                     duration: Time::from_seconds(95),
                     opened_at_ms: 1_795_000_000_000,
                     cover: Some("0123456789abcdef0123456789abcdef".into()),
+                    custom_cover: None,
                 },
                 RecentEntry {
                     path: "D:\\Projects\\Short.cutframe".into(),
@@ -669,8 +717,30 @@ mod tests {
                     duration: Time::ZERO,
                     opened_at_ms: 1_794_000_000_000,
                     cover: None,
+                    custom_cover: None,
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn a_v1_file_with_a_custom_cover_loads_and_writes_it_back() {
+        let path = fixture_path(1).with_file_name("recent-v1-custom-cover.json");
+        let (entries, source) = load(&fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(source, 1);
+        assert_eq!(
+            entries[0].custom_cover.as_deref(),
+            Some("019acb5e8f3a7c1d9b2e4f6a8c0d1e2f")
+        );
+        assert_eq!(entries[1].custom_cover, None);
+        let json = serde_json::to_value(&entries).unwrap();
+        assert_eq!(
+            json[0]["customCover"], "019acb5e8f3a7c1d9b2e4f6a8c0d1e2f",
+            "camelCase"
+        );
+        assert!(
+            json[1].get("customCover").is_none(),
+            "no field without a custom cover"
         );
     }
 
@@ -1004,6 +1074,93 @@ mod tests {
             .collect();
         left.sort();
         assert_eq!(left, [format!("{used}.jpg"), "notes.txt".into()]);
+    }
+
+    #[test]
+    fn upsert_keeps_the_custom_cover_of_the_same_path() {
+        let mut entries = vec![RecentEntry {
+            custom_cover: Some("0".repeat(32)),
+            ..entry("C:\\a.cutframe", 1)
+        }];
+        // A save builds the entry without one: the stored one stays.
+        upsert(&mut entries, entry("c:\\A.cutframe", 2));
+        assert_eq!(
+            entries[0].custom_cover.as_deref(),
+            Some("0".repeat(32).as_str())
+        );
+        // A new one replaces it.
+        upsert(
+            &mut entries,
+            RecentEntry {
+                custom_cover: Some("1".repeat(32)),
+                ..entry("C:\\a.cutframe", 3)
+            },
+        );
+        assert_eq!(
+            entries[0].custom_cover.as_deref(),
+            Some("1".repeat(32).as_str())
+        );
+        // Another path does not inherit it.
+        upsert(&mut entries, entry("C:\\b.cutframe", 4));
+        assert_eq!(entries[0].custom_cover, None);
+    }
+
+    #[test]
+    fn a_custom_cover_is_written_set_listed_and_kept_by_the_prune() {
+        let d = store();
+        let mut project = Project::new("A");
+        project.media = vec![samples::video(1)];
+        let hash = app_core::cover_hash(&project).unwrap().to_owned();
+        let path = d.saved("A.cutframe", &project);
+        let id = d.store.write_custom_cover(b"cover jpeg").unwrap();
+        assert!(valid_hash(&id), "{id} is served by media://cover/<id>");
+        assert_eq!(id.len(), 32);
+        assert!(d.store.set_custom_cover(&path.to_uppercase(), &id).unwrap());
+        assert!(
+            !d.store
+                .set_custom_cover("C:\\nowhere.cutframe", &id)
+                .unwrap(),
+            "no entry, nothing written"
+        );
+        let covers = d.store.covers_dir().to_path_buf();
+        fs::write(covers.join(format!("{hash}.jpg")), b"auto").unwrap();
+        let stale = d.store.write_custom_cover(b"old").unwrap();
+
+        let listed = d.store.list();
+        assert_eq!(listed[0].entry.custom_cover.as_deref(), Some(id.as_str()));
+        assert_eq!(listed[0].entry.cover.as_deref(), Some(hash.as_str()));
+        let shown = crate::ipc::types::RecentProject::from(listed[0].clone());
+        assert_eq!(
+            shown.cover.as_deref(),
+            Some(id.as_str()),
+            "the custom cover wins"
+        );
+        let mut left: Vec<String> = fs::read_dir(&covers)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        let mut expected = vec![format!("{hash}.jpg"), format!("{id}.jpg")];
+        expected.sort();
+        assert_eq!(left, expected, "the unreferenced {stale}.jpg is pruned");
+        assert_eq!(
+            fs::read(covers.join(format!("{id}.jpg"))).unwrap(),
+            b"cover jpeg"
+        );
+
+        // A later save keeps it; a rename keeps it; a duplicate starts without one.
+        d.saved("A.cutframe", &project);
+        assert_eq!(d.entries()[0].custom_cover.as_deref(), Some(id.as_str()));
+        d.store.rename(&path, "B", None).unwrap();
+        let renamed = d.entries();
+        assert_eq!(renamed[0].name, "B");
+        assert_eq!(renamed[0].custom_cover.as_deref(), Some(id.as_str()));
+        let copy = d.store.duplicate(&renamed[0].path, "C", None).unwrap();
+        let entries = d.entries();
+        assert_eq!(entries[0].path, copy.to_string_lossy());
+        assert_eq!(entries[0].custom_cover, None);
+        let without = crate::ipc::types::RecentProject::from(d.store.list()[0].clone());
+        assert_eq!(without.cover.as_deref(), Some(hash.as_str()));
     }
 
     #[test]

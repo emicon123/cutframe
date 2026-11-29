@@ -1031,7 +1031,7 @@ export type ExportCapabilitiesChanged = ExportCapabilities;
  *  |---|---|---|---|
  *  | `width`, `height` | output size | 0 | canvas size |
  *  | `frameRate` | export rate | project rate | project rate |
- *  | `duration` | whole frames | the timeline to the sample | 0 |
+ *  | `duration` | whole frames | the timeline (or range) to the sample | 0 |
  *  | `frames` | frame count | 0 | 1 |
  *  | `videoKbps` | video bitrate | 0 | 0 |
  *  | `audioKbps` | 384 | 1536 at 48 kHz WAV (1411 at 44.1 kHz), 320 MP3, 256 AAC | 0 |
@@ -1049,7 +1049,7 @@ export type ExportCheck = ExportCheck_Serialize | ExportCheck_Deserialize;
  *  |---|---|---|---|
  *  | `width`, `height` | output size | 0 | canvas size |
  *  | `frameRate` | export rate | project rate | project rate |
- *  | `duration` | whole frames | the timeline to the sample | 0 |
+ *  | `duration` | whole frames | the timeline (or range) to the sample | 0 |
  *  | `frames` | frame count | 0 | 1 |
  *  | `videoKbps` | video bitrate | 0 | 0 |
  *  | `audioKbps` | 384 | 1536 at 48 kHz WAV (1411 at 44.1 kHz), 320 MP3, 256 AAC | 0 |
@@ -1103,7 +1103,7 @@ export type ExportCheck_Deserialize = {
  *  |---|---|---|---|
  *  | `width`, `height` | output size | 0 | canvas size |
  *  | `frameRate` | export rate | project rate | project rate |
- *  | `duration` | whole frames | the timeline to the sample | 0 |
+ *  | `duration` | whole frames | the timeline (or range) to the sample | 0 |
  *  | `frames` | frame count | 0 | 1 |
  *  | `videoKbps` | video bitrate | 0 | 0 |
  *  | `audioKbps` | 384 | 1536 at 48 kHz WAV (1411 at 44.1 kHz), 320 MP3, 256 AAC | 0 |
@@ -1150,6 +1150,20 @@ export type ExportCheck_Serialize = {
 	canStart: boolean,
 };
 
+/**
+ *  Where a video export's cover comes from (task 0650). The cover is embedded in the MP4
+ *  (Explorer and players show it) and becomes the project's card on the home screen once the
+ *  export is done.
+ */
+export type ExportCover = 
+/**
+ *  The frame that contains `time` (normally the playhead), clamped to the timeline; any
+ *  time, not only inside the range.
+ */
+{ kind: "frame"; time: Time } | 
+/**  An image file (`.jpg`, `.jpeg`, `.png`, `.webp`, `.bmp`), absolute path. User data. */
+{ kind: "image"; path: string };
+
 /**  Why an export failed (export.md §5.3); a stable key the UI words its message from. */
 export type ExportErrorKind = 
 /**  A source file is missing (`media` says which); the media panel shows it offline. */
@@ -1166,6 +1180,8 @@ export type ExportErrorKind =
 "writeFailed" | 
 /**  The GPU failed (device lost). */
 "gpu" | 
+/**  The cover image could not be read or decoded. */
+"coverFailed" | 
 /**  A bug; details are in the log. */
 "internal";
 
@@ -1197,7 +1213,17 @@ export type ExportIssue =
 /**  The target file exists: ask, then start with `overwrite`. */
 { kind: "fileExists" } | 
 /**  Warning: less free space than 1.2 x the estimated size. */
-{ kind: "lowDiskSpace" };
+{ kind: "lowDiskSpace" } | 
+/**
+ *  Blocking: the range starts before 0, ends at or before its start, or starts at or after
+ *  the timeline end.
+ */
+{ kind: "invalidRange" } | 
+/**
+ *  Blocking: the cover image does not exist, is a folder, is not an absolute path, or has
+ *  another extension than `.jpg`, `.jpeg`, `.png`, `.webp`, `.bmp`.
+ */
+{ kind: "coverMissing" };
 
 /**  How an export ended (`exportReport`); a cancelled export has no report. */
 export type ExportOutcome = ExportOutcome_Serialize | ExportOutcome_Deserialize;
@@ -1240,6 +1266,18 @@ detail: string };
 
 /**  Quality as a factor on YouTube's upload bitrate, or an explicit bitrate (500..=200000 kbps). */
 export type ExportQuality = { kind: "low" } | { kind: "recommended" } | { kind: "high" } | { kind: "custom"; kbps: number };
+
+/**
+ *  A part of the timeline to export (task 0650): timeline time in flicks, `start` inclusive,
+ *  `end` exclusive. Video covers the frames that contain `start` through `end - 1` on the export
+ *  frame grid; audio-only covers the samples from `start` to `end`. An `end` past the timeline
+ *  is clamped to it; `start < 0`, `end <= start` or `start` at or after the timeline end is the
+ *  issue `invalidRange`.
+ */
+export type ExportRange = {
+	start: Time,
+	end: Time,
+};
 
 /**
  *  How an export ended, emitted once just before the export's `job-finished`. Not emitted for a
@@ -1306,9 +1344,15 @@ export type ExportTarget = ExportTarget_Serialize | ExportTarget_Deserialize;
  *  What an export produces: a video (`.mp4`), the audio only (`.wav`, `.mp3`, `.m4a`) or one
  *  frame as an image (`.png`, `.jpg`).
  */
-export type ExportTarget_Deserialize = { kind: "video"; settings: VideoExportSettings_Deserialize } | 
-/**  The timeline's mix, the whole timeline to the sample. */
-{ kind: "audio"; format: AudioExportFormat } | 
+export type ExportTarget_Deserialize = { kind: "video"; settings: VideoExportSettings_Deserialize; 
+/**  `null`: the whole timeline. */
+range?: ExportRange | null; 
+/**  `null`: no cover. */
+cover?: ExportCover | null } | 
+/**  The timeline's mix to the sample: the whole timeline, or the range. */
+{ kind: "audio"; format: AudioExportFormat; 
+/**  `null`: the whole timeline. */
+range?: ExportRange | null } | 
 /**
  *  The frame that contains `time` (normally the playhead), clamped to the timeline like the
  *  preview: the frame at `time` is exactly the frame the paused preview shows there.
@@ -1319,9 +1363,15 @@ export type ExportTarget_Deserialize = { kind: "video"; settings: VideoExportSet
  *  What an export produces: a video (`.mp4`), the audio only (`.wav`, `.mp3`, `.m4a`) or one
  *  frame as an image (`.png`, `.jpg`).
  */
-export type ExportTarget_Serialize = { kind: "video"; settings: VideoExportSettings_Serialize } | 
-/**  The timeline's mix, the whole timeline to the sample. */
-{ kind: "audio"; format: AudioExportFormat } | 
+export type ExportTarget_Serialize = { kind: "video"; settings: VideoExportSettings_Serialize; 
+/**  `null`: the whole timeline. */
+range: ExportRange | null; 
+/**  `null`: no cover. */
+cover: ExportCover | null } | 
+/**  The timeline's mix to the sample: the whole timeline, or the range. */
+{ kind: "audio"; format: AudioExportFormat; 
+/**  `null`: the whole timeline. */
+range: ExportRange | null } | 
 /**
  *  The frame that contains `time` (normally the playhead), clamped to the timeline like the
  *  preview: the frame at `time` is exactly the frame the paused preview shows there.
@@ -2385,7 +2435,11 @@ export type RecentProject_Deserialize = {
 	 *  unreachable (show it as missing, offer only `removeRecentProject`).
 	 */
 	modifiedMs?: number | null,
-	/**  Content hash of the cover: `media://cover/<hash>` (404 = show a placeholder). */
+	/**
+	 *  The cover's id for `media://cover/<hash>` (404 = show a placeholder): the cover of the
+	 *  project's last export with a cover if there was one, else the content hash of its
+	 *  automatic cover.
+	 */
 	cover?: string | null,
 };
 
@@ -2404,7 +2458,11 @@ export type RecentProject_Serialize = {
 	 *  unreachable (show it as missing, offer only `removeRecentProject`).
 	 */
 	modifiedMs: number | null,
-	/**  Content hash of the cover: `media://cover/<hash>` (404 = show a placeholder). */
+	/**
+	 *  The cover's id for `media://cover/<hash>` (404 = show a placeholder): the cover of the
+	 *  project's last export with a cover if there was one, else the content hash of its
+	 *  automatic cover.
+	 */
 	cover: string | null,
 };
 

@@ -4,6 +4,13 @@
 //! encoder time bases (video `1 / fps`, CFR, `pts = n`; audio `1 / sample_rate`) and written with
 //! `av_interleaved_write_frame`.
 //!
+//! **Cover** (task 0650, export-extended.md §3.3): with a cover, a third stream follows video and
+//! audio: MJPEG with `AV_DISPOSITION_ATTACHED_PIC`, one packet with the JPEG written right after
+//! the header. `movenc` keeps it as the cover image and writes the iTunes `covr` atom
+//! (`moov/udta/meta/ilst`) in the trailer; it is not a playable track. Because the interleaver
+//! waits for every stream and the cover stream never gets a second packet, the context's
+//! `max_interleave_delta` is set to [`COVER_INTERLEAVE_DELTA_US`] while a cover is present.
+//!
 //! Audio-only exports (task 0400) use the same muxer with one audio stream in a WAV, MP3 or
 //! iPod-style MP4 (`.m4a`, `+faststart`) container ([`AudioContainer`], [`Muxer::create_audio`]).
 //!
@@ -126,6 +133,11 @@ impl AudioContainer {
     }
 }
 
+/// `max_interleave_delta` of a file with a cover stream, in microseconds (FFmpeg's default is
+/// 10 s): at most about 1 s of A/V packets is buffered while the interleaver waits for the cover
+/// stream, which never gets a second packet.
+pub const COVER_INTERLEAVE_DELTA_US: i64 = 1_000_000;
+
 /// `MKTAG('h', 'v', 'c', '1')`.
 const HVC1: u32 = u32::from_le_bytes(*b"hvc1");
 
@@ -172,17 +184,20 @@ impl Muxer {
         video: &AVCodecContext,
         audio: &AVCodecContext,
     ) -> Result<Self, StreamError> {
-        Self::create_with(path, video, audio, MuxOptions::default())
+        Self::create_with(path, video, audio, MuxOptions::default(), None)
     }
 
-    /// [`Self::create`] with explicit [`MuxOptions`].
+    /// [`Self::create`] with explicit [`MuxOptions`] and an optional cover: a JPEG that becomes
+    /// an attached-picture stream after video and audio (their indices stay 0 and 1) and the
+    /// MP4 `covr` atom (module docs).
     pub fn create_with(
         path: &Path,
         video: &AVCodecContext,
         audio: &AVCodecContext,
         options: MuxOptions,
+        cover: Option<&[u8]>,
     ) -> Result<Self, StreamError> {
-        Self::open(path, c"mp4", Some(video), audio, options)
+        Self::open(path, c"mp4", Some(video), audio, options, cover)
     }
 
     /// Creates `path` (an existing file is replaced) as an audio-only `container` with one
@@ -197,7 +212,7 @@ impl Muxer {
             faststart: container == AudioContainer::M4a,
             write_limit: None,
         };
-        Self::open(path, container.format_name(), None, audio, options)
+        Self::open(path, container.format_name(), None, audio, options, None)
     }
 
     fn open(
@@ -206,6 +221,7 @@ impl Muxer {
         video: Option<&AVCodecContext>,
         audio: &AVCodecContext,
         options: MuxOptions,
+        cover: Option<&[u8]>,
     ) -> Result<Self, StreamError> {
         let name = path
             .to_str()
@@ -228,6 +244,9 @@ impl Muxer {
             .map(|video| add_stream(&mut output, video, true))
             .transpose()?;
         let audio_track = add_stream(&mut output, audio, false)?;
+        let cover = cover
+            .map(|jpeg| add_cover_stream(&mut output, jpeg).map(|index| (index, jpeg)))
+            .transpose()?;
         if format == c"mp4" || format == c"ipod" {
             // SAFETY: `metadata` of a valid, exclusively borrowed output context; `av_dict_set`
             // allocates the dictionary when it is null and the context frees it.
@@ -252,6 +271,9 @@ impl Muxer {
         output
             .write_header(&mut header_options)
             .map_err(|err| StreamError::write(&err, "write the header"))?;
+        if let Some((index, jpeg)) = cover {
+            write_cover_packet(&mut output, index, jpeg)?;
+        }
         let stream_tb = |track: &Track| output.streams()[track.index as usize].time_base;
         let video = video_track.map(|track| Track {
             stream: stream_tb(&track),
@@ -400,6 +422,91 @@ fn limited_file_io(path: &Path, limit: u64) -> Result<AVIOContextContainer, Stre
     Ok(AVIOContextContainer::Custom(io))
 }
 
+/// Width and height of a JPEG, from its first SOF marker.
+pub fn jpeg_size(jpeg: &[u8]) -> Option<(u32, u32)> {
+    if jpeg.get(..2) != Some(&[0xFF, 0xD8]) {
+        return None;
+    }
+    let mut pos = 2;
+    while pos + 4 <= jpeg.len() {
+        if jpeg[pos] != 0xFF {
+            return None;
+        }
+        let marker = jpeg[pos + 1];
+        if marker == 0xFF {
+            pos += 1;
+            continue;
+        }
+        let len = usize::from(u16::from_be_bytes([jpeg[pos + 2], jpeg[pos + 3]]));
+        // SOF0..SOF15 except DHT (C4), JPG (C8) and DAC (CC).
+        if (0xC0..=0xCF).contains(&marker) && !matches!(marker, 0xC4 | 0xC8 | 0xCC) {
+            let sof = jpeg.get(pos + 4..pos + 9)?;
+            let height = u32::from(u16::from_be_bytes([sof[1], sof[2]]));
+            let width = u32::from(u16::from_be_bytes([sof[3], sof[4]]));
+            return (width > 0 && height > 0).then_some((width, height));
+        }
+        pos += 2 + len;
+    }
+    None
+}
+
+/// Adds the attached-picture MJPEG stream of `jpeg` and lowers `max_interleave_delta` (module
+/// docs). Returns the stream index.
+fn add_cover_stream(output: &mut AVFormatContextOutput, jpeg: &[u8]) -> Result<i32, StreamError> {
+    let (width, height) = jpeg_size(jpeg).ok_or_else(|| {
+        StreamError::Internal("the cover is not a JPEG with a frame header".into())
+    })?;
+    let mut stream = output.new_stream();
+    // SAFETY: plain field writes on the valid stream just created and its codec parameters
+    // (allocated by `avformat_new_stream`, owned by the stream).
+    unsafe {
+        let raw = UnsafeDerefMut::deref_mut(&mut *stream);
+        let par = &mut *raw.codecpar;
+        par.codec_type = ffi::AVMEDIA_TYPE_VIDEO;
+        par.codec_id = ffi::AV_CODEC_ID_MJPEG;
+        par.width = width as i32;
+        par.height = height as i32;
+        raw.disposition = ffi::AV_DISPOSITION_ATTACHED_PIC as i32;
+        raw.time_base = ffi::AVRational {
+            num: 1,
+            den: 90_000,
+        };
+    }
+    let index = stream.index;
+    drop(stream);
+    // SAFETY: plain field write on a valid, exclusively borrowed output context.
+    unsafe { output.deref_mut().max_interleave_delta = COVER_INTERLEAVE_DELTA_US };
+    Ok(index)
+}
+
+/// Writes the cover's one packet (key frame, `pts = dts = 0`).
+fn write_cover_packet(
+    output: &mut AVFormatContextOutput,
+    index: i32,
+    jpeg: &[u8],
+) -> Result<(), StreamError> {
+    let size = i32::try_from(jpeg.len())
+        .map_err(|_| StreamError::Internal("the cover is too large".into()))?;
+    let mut packet = AVPacket::new();
+    // SAFETY: `av_new_packet` allocates `size` bytes (plus padding) at `data` of the valid,
+    // exclusively owned packet; the copy writes exactly `size` bytes into it.
+    unsafe {
+        let raw = packet.as_mut_ptr();
+        if ffi::av_new_packet(raw, size) < 0 {
+            return Err(StreamError::Internal("allocate the cover packet".into()));
+        }
+        std::ptr::copy_nonoverlapping(jpeg.as_ptr(), (*raw).data, jpeg.len());
+    }
+    packet.set_stream_index(index);
+    packet.set_flags(packet.flags | ffi::AV_PKT_FLAG_KEY as i32);
+    packet.set_pts(0);
+    packet.set_dts(0);
+    packet.set_pos(-1);
+    output
+        .interleaved_write_frame(&mut packet)
+        .map_err(|err| StreamError::write(&err, "write the cover"))
+}
+
 /// Adds a stream with the parameters of the opened encoder `context`.
 fn add_stream(
     output: &mut AVFormatContextOutput,
@@ -462,6 +569,18 @@ mod tests {
             StreamError::write(&denied, "x"),
             StreamError::WriteFailed(_)
         ));
+    }
+
+    #[test]
+    fn jpeg_size_reads_the_frame_header() {
+        // SOI, APP0 (length 4: 2 payload bytes), SOF0 (length 17), 8 bit, 200 high, 320 wide.
+        let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x00, 0x00];
+        jpeg.extend_from_slice(&[0xFF, 0xC0, 0x00, 0x11, 0x08, 0x00, 0xC8, 0x01, 0x40, 0x03]);
+        jpeg.extend_from_slice(&[0; 9]);
+        assert_eq!(jpeg_size(&jpeg), Some((320, 200)));
+        assert_eq!(jpeg_size(&jpeg[..12]), None, "truncated before the size");
+        assert_eq!(jpeg_size(b"PNG.........."), None);
+        assert_eq!(jpeg_size(&[]), None);
     }
 
     #[test]

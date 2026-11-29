@@ -43,6 +43,9 @@ pub trait JobHost: Send + Sync + 'static {
     fn export_capabilities_changed(&self, event: ExportCapabilitiesChanged);
     /// How an export ended, just before its `job-finished` (export.md §5.1).
     fn export_report(&self, event: ExportReport);
+    /// A finished export had a cover (task 0650): keep it as the project's home-screen cover
+    /// (`AppState::record_export_cover`). Called before the export's report.
+    fn export_cover(&self, cover: crate::export::ExportedCover);
     /// Runs `edit` on the document like a command handler does: under the document lock,
     /// publishing the snapshot and emitting `project-changed` if `edit` returns `Ok(true)`.
     fn edit(
@@ -536,6 +539,10 @@ impl JobHost for TauriJobHost {
         }
     }
 
+    fn export_cover(&self, cover: crate::export::ExportedCover) {
+        self.app.state::<AppState>().record_export_cover(cover);
+    }
+
     fn edit(
         &self,
         edit: &mut dyn FnMut(&mut Document) -> Result<bool, CommandError>,
@@ -594,6 +601,7 @@ pub(crate) mod tests {
         Report(MediaJobReport),
         Capabilities(ExportCapabilitiesChanged),
         Export(ExportReport),
+        Cover(crate::export::ExportedCover),
     }
 
     impl FakeHost {
@@ -638,6 +646,10 @@ pub(crate) mod tests {
 
         fn export_report(&self, event: ExportReport) {
             lock(&self.events).push(Recorded::Export(event));
+        }
+
+        fn export_cover(&self, cover: crate::export::ExportedCover) {
+            lock(&self.events).push(Recorded::Cover(cover));
         }
 
         fn edit(

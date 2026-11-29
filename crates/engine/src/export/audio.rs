@@ -4,9 +4,10 @@
 //! audio-only exports (task 0400) AAC-LC at 256 kbps, MP3 (`libmp3lame`, 320 kbps CBR) or
 //! 16-bit PCM.
 //!
-//! - **Timing.** Block `i` starts at sample `i x block` (1024 for AAC and PCM, 1152 for MP3),
-//!   converted to flicks exactly by
-//!   [`sample_offset`], never accumulated; `pts` is the sample index (`1 / sample_rate`).
+//! - **Timing.** Block `i` starts at sample `i x block` (1024 for AAC and PCM, 1152 for MP3) of
+//!   the file, at timeline time `origin + sample_offset(i x block)` (`origin` is the start of an
+//!   export range, task 0650, else 0), converted to flicks exactly by [`sample_offset`], never
+//!   accumulated; `pts` is the sample index in the file (`1 / sample_rate`).
 //! - **Length.** Exactly `samples` samples (the plan's count, export.md §4.1, which ends with the
 //!   last video frame, or the timeline for audio-only exports); the last block is short. The
 //!   encoder's priming delay becomes the MP4 edit list (AAC) or the LAME header (MP3), FFmpeg's
@@ -76,6 +77,8 @@ pub struct AudioEncoder {
     project: Arc<Project>,
     sources: AudioSources,
     sample_rate: u32,
+    /// Timeline time of the file's first sample.
+    origin: Time,
     /// Samples per channel of the whole export.
     total: u64,
     /// The next sample to encode.
@@ -103,16 +106,23 @@ impl std::fmt::Debug for AudioEncoder {
 
 impl AudioEncoder {
     /// Opens the AAC encoder of a video export for `samples` samples of `project`'s timeline
-    /// at `sample_rate` (the project rate). The encoder has `AV_CODEC_FLAG_GLOBAL_HEADER` set
-    /// (MP4).
-    pub fn new(project: Arc<Project>, sample_rate: u32, samples: u64) -> Result<Self, StreamError> {
-        Self::with_codec(project, sample_rate, samples, AudioCodec::VIDEO_AAC)
+    /// from timeline time `origin` (the plan's start) at `sample_rate` (the project rate). The
+    /// encoder has `AV_CODEC_FLAG_GLOBAL_HEADER` set (MP4).
+    pub fn new(
+        project: Arc<Project>,
+        sample_rate: u32,
+        origin: Time,
+        samples: u64,
+    ) -> Result<Self, StreamError> {
+        Self::with_codec(project, sample_rate, origin, samples, AudioCodec::VIDEO_AAC)
     }
 
-    /// Opens `codec` for `samples` samples of `project`'s timeline at `sample_rate`.
+    /// Opens `codec` for `samples` samples of `project`'s timeline from `origin` at
+    /// `sample_rate`.
     pub fn with_codec(
         project: Arc<Project>,
         sample_rate: u32,
+        origin: Time,
         samples: u64,
         codec: AudioCodec,
     ) -> Result<Self, StreamError> {
@@ -165,6 +175,7 @@ impl AudioEncoder {
             project,
             sources: AudioSources::new(),
             sample_rate,
+            origin,
             total: samples,
             next: 0,
             block,
@@ -212,8 +223,8 @@ impl AudioEncoder {
         Ok(false)
     }
 
-    /// Encodes the whole blocks that end at or before timeline time `until` (and before the
-    /// end of the export) and hands every packet the encoder returns to `sink` (normally
+    /// Encodes the whole blocks that end at or before file time `until` (relative to the
+    /// file's first sample, and before the end of the export) and hands every packet the encoder returns to `sink` (normally
     /// [`super::mux::Muxer::write_audio`]).
     pub fn encode_until(
         &mut self,
@@ -252,7 +263,7 @@ impl AudioEncoder {
         frames: usize,
         sink: &mut dyn FnMut(AVPacket) -> Result<(), StreamError>,
     ) -> Result<(), StreamError> {
-        let start = sample_offset(self.next as i64, self.sample_rate);
+        let start = self.origin + sample_offset(self.next as i64, self.sample_rate);
         mix_block(
             &self.project,
             start,

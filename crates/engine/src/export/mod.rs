@@ -13,11 +13,14 @@
 //!   the project rate (§4.5).
 //! - [`mux`]: the MP4 muxer with `+faststart`, colour tags and `hvc1` (§4.6); WAV, MP3 and M4A
 //!   for audio-only exports.
+//! - [`cover`]: the cover of a video export (task 0650): a rendered frame or an image file as
+//!   the embedded JPEG and the home screen's copy.
 //! - [`run`]: the export loop: render, NV12, encode, mux, encoder fallback, cancel, throttle,
 //!   disk floor, partial file and rename, the error taxonomy (§4.2, §5); the audio-only loop.
 //! - [`still`]: one frame rendered to RGBA8 and encoded as PNG or JPEG.
 
 pub mod audio;
+pub mod cover;
 pub mod encoders;
 pub mod mux;
 pub mod nv12;

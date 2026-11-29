@@ -78,6 +78,34 @@ pub fn poster_image(
     Ok(frame_to_rgb(&frame, w, h, video)?.rotated(video.rotation))
 }
 
+/// The picture of an image file (or the first frame of a video), upright, its long side at
+/// most `max_long_side` (never upscaled). Export covers (task 0650) use it.
+pub fn upright_picture(
+    path: &Path,
+    max_long_side: u32,
+    cancel: &AtomicBool,
+) -> Result<RgbImage, MediaError> {
+    let probed = super::probe::probe_cancellable(path, cancel)?;
+    let video = probed
+        .info
+        .video
+        .as_ref()
+        .ok_or_else(|| no_product("no picture"))?;
+    let (width, height) = video.display_size();
+    let upright = if width.max(height) <= max_long_side {
+        (width.max(1), height.max(1))
+    } else {
+        fit_long_side(width, height, max_long_side)
+    };
+    let (w, h) = stored_size(video, upright);
+    if let Some(grid) = decode_tile_grid(path, cancel)? {
+        return Ok(grid.resized(w, h)?.rotated(video.rotation));
+    }
+    let mut reader = VideoReader::open(path, video.stream_index, probed.info.origin, cancel)?;
+    let (frame, _) = reader.frame_at(Time::ZERO, None)?;
+    Ok(frame_to_rgb(&frame, w, h, video)?.rotated(video.rotation))
+}
+
 /// The poster as JPEG.
 pub fn poster(path: &Path, asset: &MediaAsset, cancel: &AtomicBool) -> Result<Vec<u8>, MediaError> {
     encode_jpeg(&poster_image(path, asset, cancel)?)

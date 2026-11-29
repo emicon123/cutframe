@@ -1157,8 +1157,10 @@ async fn write(
     })
     .await?;
     written.map_err(|err| IpcError::io(&err))?;
-    let entry = RecentEntry::new(&snapshot.project, &path);
+    let mut entry = RecentEntry::new(&snapshot.project, &path);
     state.mark_saved(app, &snapshot, path)?;
+    // An export cover made before the project had a file (task 0650).
+    entry.custom_cover = state.take_cover_override(snapshot.project.id);
     state.record_recent(entry).await;
     Ok(())
 }
@@ -1908,12 +1910,14 @@ pub async fn start_export(
     let gpu = preview.and_then(|preview| preview.gpu());
     let transport = preview.map(|preview| std::sync::Arc::clone(preview.playback().shared()));
     let project = state.snapshot();
+    let project_file = state.open_file();
     let report = matches!(settings.target, ExportTarget::Video { .. })
         .then(|| state.encoder_probe.report_or_start(&state.jobs))
         .flatten();
     let prepared = tauri::async_runtime::spawn_blocking(move || {
         export::prepare(
             project,
+            project_file,
             &settings,
             overwrite,
             report.as_deref(),

@@ -331,9 +331,24 @@ thread (`src-tauri/src/export/mod.rs` starts it and implements the observer over
   partial name (`writeFailed` with `keptPath`). Every other failure and the cancel delete it.
 - **Errors** map to `ExportErrorKind` (render errors to `mediaOffline`/`decodeFailed`/`gpu`,
   `ENOSPC` and the floor to `diskFull`, other output errors to `writeFailed`).
+- **Range** (task 0650, export-extended.md §3): `plan_video_export(project, settings, range)`
+  gives `first_frame = floor(start / F)` and `frames = ceil(min(end, D) / F) - first_frame` on the
+  export grid; file frame `k` renders timeline frame `first_frame + k` with `pts = k`, and the
+  `AudioEncoder` mixes from `origin = plan.start()` (`origin + sample_offset(i x block)`), so the
+  whole-timeline export (origin 0) is unchanged. The media check stays timeline-wide.
+- **Cover** (task 0650, `engine::export::cover`): with `ExportRequest.cover`, `make_cover` runs
+  once in Preparing, before the first encoder candidate: a `Frame` is rendered by the export's
+  `OfflineRenderer` (`Rgba8`, output aspect, long side at most 1920, never upscaled), an `Image`
+  is decoded upright by `media::previews::upright_picture` (rotation applied, long side at most
+  1920; any failure is `coverFailed`). Both become a JPEG with the still settings and a home copy
+  at `POSTER_LONG_SIDE` (`ExportSummary.home_cover`). `Muxer::create_with(.., cover)` adds a third
+  stream after video and audio (MJPEG, `AV_DISPOSITION_ATTACHED_PIC`), writes its one packet right
+  after the header and sets `max_interleave_delta` to 1 s; FFmpeg 7.1's `mp4` muxer stores it as
+  the iTunes `covr` atom (`moov/udta/meta/ilst`), `+faststart` keeps `moov` first, and the
+  import probe skips the attached picture when it picks the video stream.
 - **Timing log:** one `info` line per export (`export finished`: frames, elapsed, fps, encoder,
   option set, restarts, ms per frame for render, read-back wait, CPU copy, encode + mux, audio,
-  throttle).
+  throttle, and `cover_ms` for the whole cover).
 - **Test seams** (`run_export_with`, `ExportHooks`): a video-encoder opener (fake failing
   encoders), a free-space query, and a byte limit after which the muxer's custom I/O returns
   `ENOSPC` (`MuxOptions::write_limit`, faststart off).
@@ -351,7 +366,9 @@ the probe or the renderer, on the dedicated `export` thread (one video or audio 
 time):
 
 - **Plan:** `plan_audio_export` covers the timeline to the sample (`samples_before(duration)` at
-  the project rate, so the last partly covered sample is included); WAV size is exact (44-byte
+  the project rate, so the last partly covered sample is included), or a range (task 0650) from
+  `first_sample = floor(start x rate)` to `samples_before(min(end, D))`, mixed from
+  `plan.start()`; WAV size is exact (44-byte
   header + 4 bytes per stereo sample), MP3 and AAC are CBR x 1.02.
 - **Encode:** `AudioEncoder::with_codec` mixes block by block with `mix_block` (block = the
   encoder's frame: 1024 for AAC, 1152 for MP3, 1024 for PCM) and encodes stereo at the project

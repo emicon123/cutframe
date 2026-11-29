@@ -8,6 +8,9 @@
   is checked by `checkExport` with `invalidEdit` rather than an issue. **0400 backend implemented
   2026-11-29** (audio-only and still targets, `revealExportedFile` / `openExportedFile`); its
   decisions and deviations are in §10.2. The 0400 UI follows.
+- **Task 0650** (range, saved presets, social presets, cover) is designed in
+  `docs/design/export-extended.md` (2026-11-29); it extends §4.1, §4.2, §4.5, §4.6 and §6 without
+  changing a decision here.
 - **Date:** 2026-11-22
 - **Features:** prepares F1.86–F1.99, and F2.102 (estimated file size, shown in the dialog's
   summary line by 0390). Leaves F2.100 (range), F2.101 (saved presets), F2.104 beyond the Shorts
@@ -1014,6 +1017,10 @@ applied with this design on 2026-11-22. Items 3 and 7 are done by task 0390.
    thread to `01-system-context.md` §3 when the pipeline lands.
 7. **docs/feature-catalog.md** (by 0390 when it updates the rows): F1.91 becomes "HEVC export in
    MP4" (MOV dropped, hobby scope); F1.87's "2K" is 1440p.
+8. **Task 0650** builds on §4.1 and §6 in `docs/design/export-extended.md`: an optional range on
+   the video and audio targets (`ExportPlan.first_frame`), user presets in `localStorage`, a
+   *Square* preset, and a cover embedded as an attached picture (`covr`) and used on the home
+   screen.
 
 ## Risks
 

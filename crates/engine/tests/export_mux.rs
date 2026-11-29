@@ -9,7 +9,9 @@
 //! - one AAC-LC stereo stream at the project rate whose decoded length (after the edit list) is
 //!   the plan's sample count within one AAC frame, and whose sine peaks at the clip volume;
 //! - video and audio start together;
-//! - silent timelines get an AAC track of silence.
+//! - silent timelines get an AAC track of silence;
+//! - a cover (task 0650) is a third, attached-picture MJPEG stream and the `covr` atom; the A/V
+//!   streams are unchanged and the engine's own probe still picks the H.264 stream.
 //!
 //! OpenH264 (`libopenh264`, in the pinned build) is the encoder because it runs everywhere,
 //! including CI. The HEVC `hvc1` check needs a hardware encoder and is ignored by default.
@@ -27,8 +29,10 @@ use app_core::{
     Project, Rgba8, Time,
 };
 use engine::export::audio::AudioEncoder;
-use engine::export::mux::{Muxer, StreamError, apply_color_tags, tag_frame};
+use engine::export::mux::{MuxOptions, Muxer, StreamError, apply_color_tags, tag_frame};
 use engine::export::nv12::{Nv12Frame, Nv12Pass, YuvLayout, alloc_video_frame};
+use engine::export::plan::StillFormat;
+use engine::export::still::encode_still;
 use engine::media::{fingerprint, probe};
 use engine::render::{
     AdapterMode, GpuContext, OfflineOptions, OfflineRenderer, OutputFormat, RenderedFrame,
@@ -149,15 +153,22 @@ fn export(
     mut video: AVCodecContext,
     layout: YuvLayout,
     path: &Path,
+    cover: Option<&[u8]>,
 ) {
     let size = (project.settings.width, project.settings.height);
     let rate = project.settings.frame_rate;
     let (frames, samples) = counts(project);
     let mut renderer = OfflineRenderer::new(Arc::clone(gpu), OfflineOptions::default());
     let mut pass = Nv12Pass::new(Arc::clone(gpu), size);
-    let mut audio =
-        AudioEncoder::new(Arc::clone(project), project.settings.sample_rate, samples).unwrap();
-    let mut muxer = Muxer::create(path, &video, audio.context()).expect("create the muxer");
+    let mut audio = AudioEncoder::new(
+        Arc::clone(project),
+        project.settings.sample_rate,
+        Time::ZERO,
+        samples,
+    )
+    .unwrap();
+    let mut muxer = Muxer::create_with(path, &video, audio.context(), MuxOptions::default(), cover)
+        .expect("create the muxer");
     let mut picture = alloc_video_frame(size, layout).unwrap();
     tag_frame(&mut picture);
 
@@ -233,6 +244,9 @@ struct StreamFacts {
     sample_rate: i32,
     channels: i32,
     time_base: ffi::AVRational,
+    disposition: i32,
+    width: i32,
+    height: i32,
     start: f64,
     duration: f64,
     pts: Vec<i64>,
@@ -265,6 +279,9 @@ fn demux(path: &Path) -> Vec<StreamFacts> {
                 sample_rate: par.sample_rate,
                 channels: par.ch_layout.nb_channels,
                 time_base: stream.time_base,
+                disposition: stream.disposition,
+                width: par.width,
+                height: par.height,
                 start: seconds(stream.start_time, stream.time_base),
                 duration: seconds(stream.duration, stream.time_base),
                 pts: Vec::new(),
@@ -386,6 +403,7 @@ fn an_openh264_export_is_a_faststart_cfr_mp4_with_tagged_colour_and_aac_audio() 
         openh264(size, project.settings.frame_rate),
         YuvLayout::Yuv420p,
         &file.0,
+        None,
     );
 
     let boxes = top_level_boxes(&file.0);
@@ -510,6 +528,7 @@ fn a_silent_timeline_at_44_1_khz_still_gets_an_aac_track_of_exact_length() {
         openh264((64, 36), FrameRate::FPS_25),
         YuvLayout::Yuv420p,
         &file.0,
+        None,
     );
     let streams = demux(&file.0);
     assert_eq!(streams.len(), 2);
@@ -531,11 +550,83 @@ fn a_silent_timeline_at_44_1_khz_still_gets_an_aac_track_of_exact_length() {
     assert!(pcm.iter().all(|s| s.abs() < 1e-4), "silence");
 }
 
+/// Whether `needle` occurs in `haystack`.
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+#[test]
+fn a_cover_is_an_attached_picture_and_the_covr_atom_and_leaves_a_v_unchanged() {
+    let gpu = warp();
+    let project = Arc::new(sine_project());
+    let (frames, samples) = counts(&project);
+    let size = (project.settings.width, project.settings.height);
+    // A 96 x 54 green cover, encoded like a JPEG still.
+    let rgba = [0x20u8, 0xa0, 0x40, 0xff].repeat(96 * 54);
+    let jpeg = encode_still(&rgba, (96, 54), StillFormat::Jpeg).expect("a JPEG");
+    let file = TempFile::new("cover");
+    export(
+        &gpu,
+        &project,
+        openh264(size, project.settings.frame_rate),
+        YuvLayout::Yuv420p,
+        &file.0,
+        Some(&jpeg),
+    );
+
+    let boxes = top_level_boxes(&file.0);
+    println!("boxes: {boxes:?}");
+    assert!(
+        boxes.iter().position(|b| b == "moov") < boxes.iter().position(|b| b == "mdat"),
+        "faststart keeps moov first: {boxes:?}"
+    );
+    let bytes = std::fs::read(&file.0).unwrap();
+    assert!(contains(&bytes, b"covr"), "the iTunes covr atom");
+    assert!(contains(&bytes, &jpeg), "the JPEG bytes are in the file");
+
+    let streams = demux(&file.0);
+    assert_eq!(streams.len(), 3, "{streams:?}");
+    let (video, audio, cover) = (&streams[0], &streams[1], &streams[2]);
+    println!("cover stream: {cover:?}");
+    assert_eq!(video.codec_id, ffi::AV_CODEC_ID_H264);
+    assert_eq!(video.pts.len(), frames as usize, "one packet per frame");
+    assert!(
+        (video.duration - 1.0).abs() < 1e-6,
+        "video {} s",
+        video.duration
+    );
+    assert_eq!(audio.codec_id, ffi::AV_CODEC_ID_AAC);
+    assert!((audio.duration - video.duration).abs() <= 1024.0 / 48_000.0);
+    assert_eq!(cover.codec_id, ffi::AV_CODEC_ID_MJPEG);
+    assert_ne!(
+        cover.disposition & ffi::AV_DISPOSITION_ATTACHED_PIC as i32,
+        0,
+        "attached picture"
+    );
+    assert_eq!((cover.width, cover.height), (96, 54));
+    assert_eq!(cover.pts.len(), 1, "one cover packet");
+
+    // Both A/V streams still decode in full.
+    assert_eq!(decode(&file.0, 0).len(), frames as usize);
+    let pcm = left_samples(&decode(&file.0, 1));
+    assert!(pcm.len() as u64 >= samples && pcm.len() as u64 <= samples + 1024);
+    // The cover decodes to its picture.
+    let pictures = decode(&file.0, 2);
+    assert_eq!(pictures.len(), 1);
+    assert_eq!((pictures[0].width, pictures[0].height), (96, 54));
+
+    // Import of the exported file picks the H.264 stream, not the cover.
+    let probed = probe(&file.0).expect("probe the export");
+    let picked = probed.info.video.expect("a video stream");
+    assert_eq!(picked.stream_index, 0);
+    assert_eq!((picked.width, picked.height), size);
+}
+
 #[test]
 fn a_missing_folder_is_a_write_error() {
     let project = Arc::new(sine_project());
     let video = openh264((160, 90), FrameRate::FPS_30);
-    let audio = AudioEncoder::new(Arc::clone(&project), 48_000, 48_000).unwrap();
+    let audio = AudioEncoder::new(Arc::clone(&project), 48_000, Time::ZERO, 48_000).unwrap();
     let path = std::env::temp_dir()
         .join("cutframe-export-test-no-such-folder")
         .join("out.mp4");
@@ -585,7 +676,7 @@ fn a_hardware_hevc_export_is_tagged_hvc1() {
     };
     println!("HEVC encoder: {name}");
     let file = TempFile::new("hevc");
-    export(&gpu, &project, video, YuvLayout::Nv12, &file.0);
+    export(&gpu, &project, video, YuvLayout::Nv12, &file.0, None);
     let streams = demux(&file.0);
     let video = &streams[0];
     assert_eq!(video.codec_id, ffi::AV_CODEC_ID_HEVC);

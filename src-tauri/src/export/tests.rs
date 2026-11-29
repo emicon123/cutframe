@@ -53,6 +53,8 @@ fn settings(path: &Path) -> ExportSettings {
                 quality: ExportQuality::Low,
                 encoder: None,
             },
+            range: None,
+            cover: None,
         },
     }
 }
@@ -186,7 +188,10 @@ fn the_check_lists_every_issue() {
     let unavailable = check_of(&project(1), &dir.path().join("b.mp4"), Some(&none), &plenty);
     assert_eq!(unavailable.issues, [ExportIssue::CodecUnavailable]);
     let mut nvenc = settings(&dir.path().join("c.mp4"));
-    let ExportTarget::Video { settings: video } = &mut nvenc.target else {
+    let ExportTarget::Video {
+        settings: video, ..
+    } = &mut nvenc.target
+    else {
         unreachable!()
     };
     video.encoder = Some(EncoderView::Nvenc);
@@ -209,7 +214,10 @@ fn report_none() -> ProbeReport {
 fn bad_settings_are_invalid_edits() {
     let dir = tempfile::tempdir().unwrap();
     let mut odd_rate = settings(&dir.path().join("a.mp4"));
-    let ExportTarget::Video { settings: video } = &mut odd_rate.target else {
+    let ExportTarget::Video {
+        settings: video, ..
+    } = &mut odd_rate.target
+    else {
         unreachable!()
     };
     video.frame_rate = Some(FrameRate::new(48, 1).unwrap());
@@ -218,12 +226,15 @@ fn bad_settings_are_invalid_edits() {
         Err(IpcError::InvalidEdit(_))
     ));
     let mut bitrate = settings(&dir.path().join("a.mp4"));
-    let ExportTarget::Video { settings: video } = &mut bitrate.target else {
+    let ExportTarget::Video {
+        settings: video, ..
+    } = &mut bitrate.target
+    else {
         unreachable!()
     };
     video.quality = ExportQuality::Custom { kbps: 100 };
     assert!(matches!(
-        prepare(Arc::new(project(1)), &bitrate, false, None, &plenty),
+        prepare(Arc::new(project(1)), None, &bitrate, false, None, &plenty),
         Err(IpcError::InvalidEdit(_))
     ));
 }
@@ -233,6 +244,7 @@ fn prepare_refuses_blocking_issues_and_existing_files_without_overwrite() {
     let dir = tempfile::tempdir().unwrap();
     let empty = prepare(
         Arc::new(Project::new("Empty")),
+        None,
         &settings(&dir.path().join("a.mp4")),
         true,
         None,
@@ -243,6 +255,7 @@ fn prepare_refuses_blocking_issues_and_existing_files_without_overwrite() {
     std::fs::write(&target, b"old").unwrap();
     let refused = prepare(
         Arc::new(project(1)),
+        None,
         &settings(&target),
         false,
         None,
@@ -255,6 +268,7 @@ fn prepare_refuses_blocking_issues_and_existing_files_without_overwrite() {
     assert!(
         prepare(
             Arc::new(project(1)),
+            None,
             &settings(&target),
             true,
             None,
@@ -286,6 +300,7 @@ fn an_export_reports_its_stages_then_the_report_then_finishes_and_a_second_one_i
     let target = dir.path().join("out.mp4");
     let prepared = prepare(
         Arc::new(project(2)),
+        None,
         &settings(&target),
         false,
         None,
@@ -381,6 +396,7 @@ fn a_failed_export_reports_the_error_and_finishes_with_io_or_internal() {
     project.media = vec![asset.clone()];
     let prepared = prepare(
         Arc::new(project),
+        None,
         &settings(&dir.path().join("out.mp4")),
         false,
         None,
@@ -420,6 +436,7 @@ fn a_cancelled_export_has_no_report_and_leaves_no_file() {
     // Long enough that it cannot finish before the cancel, even on a fast machine.
     let prepared = prepare(
         Arc::new(project(600)),
+        None,
         &settings(&dir.path().join("long.mp4")),
         false,
         None,
@@ -460,7 +477,10 @@ fn a_cancelled_export_has_no_report_and_leaves_no_file() {
 fn audio_settings(path: &Path, format: AudioExportFormat) -> ExportSettings {
     ExportSettings {
         path: path.to_string_lossy().into_owned(),
-        target: ExportTarget::Audio { format },
+        target: ExportTarget::Audio {
+            format,
+            range: None,
+        },
     }
 }
 
@@ -623,6 +643,7 @@ fn an_audio_export_needs_no_gpu_or_probe_takes_the_slot_and_registers_its_file()
     let target = dir.path().join("mix.wav");
     let prepared = prepare(
         Arc::new(project(1)),
+        None,
         &audio_settings(&target, AudioExportFormat::Wav),
         false,
         None,
@@ -703,7 +724,8 @@ fn video_and_stills_need_a_gpu() {
         settings(&dir.path().join("a.mp4")),
         still_settings(&dir.path().join("a.png"), StillFormat::Png, Time::ZERO),
     ] {
-        let prepared = prepare(Arc::new(project(1)), &settings, false, None, &plenty).unwrap();
+        let prepared =
+            prepare(Arc::new(project(1)), None, &settings, false, None, &plenty).unwrap();
         assert!(matches!(
             start(&jobs, env.clone(), prepared),
             Err(IpcError::Unavailable(_))
@@ -720,6 +742,7 @@ fn a_still_runs_on_the_pool_while_an_export_runs_and_reports_like_one() {
     // A long video export holds the slot.
     let long = prepare(
         Arc::new(project(600)),
+        None,
         &settings(&dir.path().join("long.mp4")),
         false,
         None,
@@ -730,6 +753,7 @@ fn a_still_runs_on_the_pool_while_an_export_runs_and_reports_like_one() {
     let target = dir.path().join("frame.png");
     let still = prepare(
         Arc::new(project(2)),
+        None,
         &still_settings(&target, StillFormat::Png, seconds(1)),
         false,
         None,
@@ -769,6 +793,7 @@ fn a_cancelled_audio_export_has_no_report_and_leaves_no_file() {
     let target = dir.path().join("long.m4a");
     let prepared = prepare(
         Arc::new(project(3600)),
+        None,
         &audio_settings(&target, AudioExportFormat::Aac),
         false,
         None,
@@ -807,4 +832,376 @@ fn recorder() -> (Arc<std::sync::Mutex<Vec<PathBuf>>>, Box<files::Opener>) {
         Ok(())
     });
     (seen, opener)
+}
+
+fn video_settings_with(
+    path: &Path,
+    range: Option<crate::ipc::types::ExportRange>,
+    cover: Option<ExportCover>,
+) -> ExportSettings {
+    let mut settings = settings(path);
+    let ExportTarget::Video {
+        range: r, cover: c, ..
+    } = &mut settings.target
+    else {
+        unreachable!()
+    };
+    (*r, *c) = (range, cover);
+    settings
+}
+
+const HALF_SECOND: Time = Time(FLICKS_PER_SECOND / 2);
+
+fn range(start: Time, end: Time) -> Option<crate::ipc::types::ExportRange> {
+    Some(crate::ipc::types::ExportRange { start, end })
+}
+
+#[test]
+fn a_range_sets_the_plan_and_an_invalid_one_is_a_blocking_issue() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.mp4");
+    let whole = check(&project(4), &settings(&path), None, &plenty)
+        .unwrap()
+        .check;
+    let part = check(
+        &project(4),
+        &video_settings_with(&path, range(seconds(1), seconds(2)), None),
+        None,
+        &plenty,
+    )
+    .unwrap()
+    .check;
+    assert_eq!((part.frames, part.duration), (30, seconds(1)));
+    assert!(
+        part.can_start && part.issues.is_empty(),
+        "{:?}",
+        part.issues
+    );
+    let bytes = |c: &ExportCheck| c.estimated_bytes.parse::<u64>().unwrap();
+    assert_eq!(
+        bytes(&part) * 4,
+        bytes(&whole),
+        "the estimate follows the range"
+    );
+    // An end past the timeline is clamped.
+    let to_end = check(
+        &project(4),
+        &video_settings_with(&path, range(seconds(3), seconds(60)), None),
+        None,
+        &plenty,
+    )
+    .unwrap()
+    .check;
+    assert_eq!(to_end.frames, 30);
+    for (start, end) in [
+        (seconds(4), seconds(5)),
+        (seconds(2), seconds(2)),
+        (Time(-1), seconds(1)),
+    ] {
+        let bad = check(
+            &project(4),
+            &video_settings_with(&path, range(start, end), None),
+            None,
+            &plenty,
+        )
+        .unwrap()
+        .check;
+        assert_eq!(
+            bad.issues,
+            [ExportIssue::InvalidRange],
+            "{start:?}..{end:?}"
+        );
+        assert!(!bad.can_start);
+        assert_eq!(bad.frames, 0);
+    }
+    // Audio: the range to the sample.
+    let wav = dir.path().join("a.wav");
+    let checked = check(
+        &project(4),
+        &audio_with_range(&wav, range(seconds(1), seconds(3))),
+        None,
+        &plenty,
+    )
+    .unwrap()
+    .check;
+    assert_eq!(checked.duration, seconds(2));
+    assert_eq!(checked.estimated_bytes, (44 + 4 * 2 * 48_000).to_string());
+    let bad = check(
+        &project(4),
+        &audio_with_range(&wav, range(seconds(5), seconds(6))),
+        None,
+        &plenty,
+    )
+    .unwrap()
+    .check;
+    assert_eq!(bad.issues, [ExportIssue::InvalidRange]);
+}
+
+/// A WAV export of `range`.
+fn audio_with_range(path: &Path, range: Option<crate::ipc::types::ExportRange>) -> ExportSettings {
+    ExportSettings {
+        path: path.to_string_lossy().into_owned(),
+        target: ExportTarget::Audio {
+            format: AudioExportFormat::Wav,
+            range,
+        },
+    }
+}
+
+#[test]
+fn range_and_cover_times_outside_2_pow_53_are_invalid_edits() {
+    let path = Path::new("C:\\Videos\\a.mp4");
+    let far = Time(MAX_IPC_TIME + 1);
+    for settings in [
+        video_settings_with(path, range(Time::ZERO, far), None),
+        video_settings_with(path, range(Time(-MAX_IPC_TIME - 1), seconds(1)), None),
+        video_settings_with(path, None, Some(ExportCover::Frame { time: far })),
+    ] {
+        assert!(
+            matches!(
+                check(&project(1), &settings, None, &plenty),
+                Err(IpcError::InvalidEdit(_))
+            ),
+            "{settings:?}"
+        );
+    }
+    let mut audio = audio_settings(path, AudioExportFormat::Mp3);
+    let ExportTarget::Audio { range: r, .. } = &mut audio.target else {
+        unreachable!()
+    };
+    *r = range(Time::ZERO, far);
+    assert!(matches!(
+        check(&project(1), &audio, None, &plenty),
+        Err(IpcError::InvalidEdit(_))
+    ));
+}
+
+#[test]
+fn an_image_cover_must_be_an_existing_image_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.mp4");
+    let image = dir.path().join("Cover.PNG");
+    std::fs::write(&image, b"png").unwrap();
+    let text = dir.path().join("cover.txt");
+    std::fs::write(&text, b"txt").unwrap();
+    let folder = dir.path().join("folder.jpg");
+    std::fs::create_dir(&folder).unwrap();
+    let issues_of = |cover: ExportCover| {
+        check(
+            &project(1),
+            &video_settings_with(&path, None, Some(cover)),
+            None,
+            &plenty,
+        )
+        .unwrap()
+        .check
+        .issues
+    };
+    let image_cover = |p: &Path| ExportCover::Image {
+        path: p.to_string_lossy().into_owned(),
+    };
+    assert_eq!(
+        issues_of(image_cover(&image)),
+        [],
+        "any case of the extension"
+    );
+    assert_eq!(
+        issues_of(ExportCover::Frame { time: seconds(60) }),
+        [],
+        "any time"
+    );
+    for bad in [
+        image_cover(&dir.path().join("missing.jpg")),
+        image_cover(&text),
+        image_cover(&folder),
+        ExportCover::Image {
+            path: "cover.jpg".into(),
+        },
+    ] {
+        assert_eq!(
+            issues_of(bad.clone()),
+            [ExportIssue::CoverMissing],
+            "{bad:?}"
+        );
+    }
+    // The checked plan carries the cover to the job.
+    let checked = check(
+        &project(1),
+        &video_settings_with(&path, None, Some(image_cover(&image))),
+        None,
+        &plenty,
+    )
+    .unwrap();
+    assert!(matches!(
+        checked.plan,
+        Some(TargetPlan::Video {
+            cover: Some(CoverSource::Image { .. }),
+            ..
+        })
+    ));
+}
+
+#[test]
+fn offline_media_is_listed_only_for_the_range_and_the_cover_frame() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.mp4");
+    // An offline clip at 2..3 s of a 4 s timeline.
+    let mut with_media = project(4);
+    let offline = samples::video(1);
+    with_media.tracks[0].clips.push(Clip {
+        source: ClipSource::media_at(offline.id, Time::ZERO),
+        ..Clip::color("Media", seconds(2), seconds(1), Rgba8::BLACK)
+    });
+    with_media.media = vec![offline.clone()];
+    let issues_of = |range, cover| {
+        check(
+            &with_media,
+            &video_settings_with(&path, range, cover),
+            None,
+            &plenty,
+        )
+        .unwrap()
+        .check
+        .issues
+    };
+    let missing = [ExportIssue::MediaOffline { media: offline.id }];
+    assert_eq!(issues_of(None, None), missing, "the whole timeline");
+    assert_eq!(issues_of(range(Time::ZERO, seconds(2)), None), []);
+    assert_eq!(issues_of(range(seconds(3), seconds(4)), None), []);
+    assert_eq!(
+        issues_of(range(seconds(1), seconds(2) + Time(1)), None),
+        missing
+    );
+    assert_eq!(
+        issues_of(
+            range(Time::ZERO, seconds(1)),
+            Some(ExportCover::Frame {
+                time: seconds(2) + HALF_SECOND
+            })
+        ),
+        missing,
+        "the cover frame needs the media too"
+    );
+    let mut audio = audio_settings(&dir.path().join("a.wav"), AudioExportFormat::Wav);
+    let ExportTarget::Audio { range: r, .. } = &mut audio.target else {
+        unreachable!()
+    };
+    *r = range(Time::ZERO, seconds(1));
+    assert_eq!(check_issues(&with_media, &audio), []);
+}
+
+#[test]
+fn targets_without_range_or_cover_deserialize_as_none_and_new_keys_are_stable() {
+    let video: ExportTarget = serde_json::from_value(serde_json::json!({
+        "kind": "video",
+        "settings": {
+            "codec": "h264",
+            "resolution": "p1080",
+            "frameRate": null,
+            "quality": { "kind": "recommended" },
+            "encoder": null
+        }
+    }))
+    .unwrap();
+    assert!(matches!(
+        video,
+        ExportTarget::Video {
+            range: None,
+            cover: None,
+            ..
+        }
+    ));
+    let audio: ExportTarget =
+        serde_json::from_value(serde_json::json!({ "kind": "audio", "format": "wav" })).unwrap();
+    assert!(matches!(audio, ExportTarget::Audio { range: None, .. }));
+
+    let ranged = ExportTarget::Audio {
+        format: AudioExportFormat::Aac,
+        range: range(Time(1), Time(2)),
+    };
+    assert_eq!(
+        serde_json::to_value(&ranged).unwrap(),
+        serde_json::json!({ "kind": "audio", "format": "aac", "range": { "start": 1, "end": 2 } })
+    );
+    for (cover, json) in [
+        (
+            ExportCover::Frame { time: Time(5) },
+            serde_json::json!({ "kind": "frame", "time": 5 }),
+        ),
+        (
+            ExportCover::Image {
+                path: "C:\\c.png".into(),
+            },
+            serde_json::json!({ "kind": "image", "path": "C:\\c.png" }),
+        ),
+    ] {
+        assert_eq!(serde_json::to_value(&cover).unwrap(), json);
+        assert_eq!(serde_json::from_value::<ExportCover>(json).unwrap(), cover);
+    }
+    assert_eq!(
+        serde_json::to_value(ExportIssue::InvalidRange).unwrap(),
+        serde_json::json!({ "kind": "invalidRange" })
+    );
+    assert_eq!(
+        serde_json::to_value(ExportIssue::CoverMissing).unwrap(),
+        serde_json::json!({ "kind": "coverMissing" })
+    );
+    assert!(ExportIssue::InvalidRange.is_blocking() && ExportIssue::CoverMissing.is_blocking());
+    let kind: crate::ipc::types::ExportErrorKind =
+        engine::export::run::ExportErrorKind::CoverFailed.into();
+    assert_eq!(serde_json::to_value(kind).unwrap(), "coverFailed");
+}
+
+#[test]
+fn an_export_with_a_cover_hands_the_home_cover_over_before_its_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let (host, rx) = FakeHost::new();
+    let jobs = JobManager::with_workers(host.clone(), 1);
+    let env = env(&jobs);
+    let target = dir.path().join("cover.mp4");
+    let project = Arc::new(project(1));
+    let project_file = dir.path().join("Project.cutframe");
+    let prepared = prepare(
+        Arc::clone(&project),
+        Some(project_file.clone()),
+        &video_settings_with(
+            &target,
+            range(Time::ZERO, HALF_SECOND),
+            Some(ExportCover::Frame { time: HALF_SECOND }),
+        ),
+        false,
+        None,
+        &plenty,
+    )
+    .unwrap();
+    let id = start(&jobs, env, prepared).unwrap();
+    let mut finished = wait_finished(&rx);
+    if finished != id {
+        finished = wait_finished(&rx);
+    }
+    assert_eq!(finished, id);
+    let events: Vec<Recorded> = host
+        .events()
+        .into_iter()
+        .filter(|e| matches!(e, Recorded::Cover(_) | Recorded::Export(_)))
+        .collect();
+    match &events[..] {
+        [
+            Recorded::Cover(cover),
+            Recorded::Export(ExportReport {
+                outcome: ExportOutcome::Done { .. },
+                ..
+            }),
+        ] => {
+            assert_eq!(cover.project, project.id);
+            assert_eq!(cover.project_file.as_deref(), Some(project_file.as_path()));
+            assert_eq!(
+                engine::export::mux::jpeg_size(&cover.jpeg),
+                Some((320, 180)),
+                "the home size"
+            );
+        }
+        other => panic!("cover then report, got {other:?}"),
+    }
+    assert!(target.is_file());
 }
