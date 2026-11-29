@@ -46,6 +46,16 @@ const tracks = (locked = false) => [
       visual: visual(),
       source: { kind: "media", media: "tall", sourceIn: 0, speed: 100, reverse: false },
     }),
+    clip("mirrored", {
+      start: 2 * S,
+      audio: null,
+      visual: visual({
+        scale: { value: { x: -1, y: 1 } },
+        rotation: { value: 300 },
+        crop: { value: { left: 0.2, top: 0.1, right: 0, bottom: 0.3 } },
+        flip: { horizontal: false, vertical: true },
+      }),
+    }),
   ]),
 ];
 
@@ -110,14 +120,14 @@ describe("Transform section (F1.70–F1.75)", () => {
     expect(button(tr.fitModes.fit).getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("sends a typed position in canvas pixels as fractions, keeping the other axis", async () => {
+  it("sends a typed position in canvas pixels as fractions, one axis at a time", async () => {
     show(["moved"]);
     type(field(tr.positionX), "-960 px");
     type(field(tr.positionY), "540");
     await settle();
     expect(calls).toEqual([
-      property(["moved"], { property: "position", value: { x: -0.5, y: -0.1 } }),
-      property(["moved"], { property: "position", value: { x: 0.25, y: 0.5 } }),
+      property(["moved"], { property: "positionX", value: -0.5 }),
+      property(["moved"], { property: "positionY", value: 0.5 }),
     ]);
   });
 
@@ -127,7 +137,7 @@ describe("Transform section (F1.70–F1.75)", () => {
     expect(transform().queryByLabelText(tr.scaleHeight, { selector: "input" })).toBeNull();
     type(field(tr.scale), "150");
     await settle();
-    expect(calls).toEqual([property(["video"], { property: "scale", value: { x: 1.5, y: 1.5 } })]);
+    expect(calls).toEqual([property(["video"], { property: "scaleXKeepRatio", value: 1.5 })]);
   });
 
   it("unlocks to scale the axes apart, and clamps the typed percent", async () => {
@@ -137,8 +147,8 @@ describe("Transform section (F1.70–F1.75)", () => {
     type(field(tr.scaleHeight), "0");
     await settle();
     expect(calls).toEqual([
-      property(["video"], { property: "scale", value: { x: 0.5, y: 1 } }),
-      property(["video"], { property: "scale", value: { x: 1, y: 0.01 } }),
+      property(["video"], { property: "scaleX", value: 0.5 }),
+      property(["video"], { property: "scaleY", value: 0.01 }),
     ]);
   });
 
@@ -148,14 +158,15 @@ describe("Transform section (F1.70–F1.75)", () => {
     fireEvent.click(button(tr.lockAspect));
     type(field(tr.scale), "400");
     await settle();
-    expect(calls).toEqual([property(["moved"], { property: "scale", value: { x: 4, y: 2 } })]);
+    // Rust keeps the clip's 2:1 ratio (y becomes 2).
+    expect(calls).toEqual([property(["moved"], { property: "scaleXKeepRatio", value: 4 })]);
   });
 
   it("rotates by 90° as one commit", async () => {
     show(["moved"]);
     fireEvent.click(button(tr.rotate90));
     await settle();
-    expect(calls).toEqual([property(["moved"], { property: "rotation", value: 135 })]);
+    expect(calls).toEqual([property(["moved"], { property: "rotateBy", value: 90 })]);
   });
 
   it("steps the opacity with the keyboard as one commit", async () => {
@@ -169,9 +180,7 @@ describe("Transform section (F1.70–F1.75)", () => {
     show(["moved"]);
     fireEvent.click(button(tr.flipVertical));
     await settle();
-    expect(calls).toEqual([
-      property(["moved"], { property: "flip", value: { horizontal: true, vertical: true } }),
-    ]);
+    expect(calls).toEqual([property(["moved"], { property: "flipVertical", value: true })]);
   });
 
   it("sends crop and fit only to the clips with a picture", async () => {
@@ -181,7 +190,7 @@ describe("Transform section (F1.70–F1.75)", () => {
     await settle();
     expect(calls).toEqual([
       property(["video"], { property: "fit", value: "fill" }),
-      property(["video"], { property: "crop", value: { left: 0.1, top: 0, right: 0, bottom: 0 } }),
+      property(["video"], { property: "cropLeft", value: 0.1 }),
     ]);
   });
 
@@ -191,13 +200,11 @@ describe("Transform section (F1.70–F1.75)", () => {
     expect(transform().queryByRole("group", { name: tr.fit })).toBeNull();
   });
 
-  it("clamps a typed crop inset against the opposite one", async () => {
+  it("clamps a typed crop inset to leave the minimum visible", async () => {
     show(["video"]);
     type(field(tr.cropFields.right), "120");
     await settle();
-    expect(calls).toEqual([
-      property(["video"], { property: "crop", value: { left: 0, top: 0, right: 0.99, bottom: 0 } }),
-    ]);
+    expect(calls).toEqual([property(["video"], { property: "cropRight", value: 0.99 })]);
   });
 
   it("crops a landscape source left and right for a ratio preset", async () => {
@@ -237,9 +244,7 @@ describe("Transform section (F1.70–F1.75)", () => {
     show(["video", "moved"]);
     fireEvent.click(button(tr.flipHorizontal));
     await settle();
-    expect(calls).toEqual([
-      property(["video", "moved"], { property: "flip", value: { horizontal: true, vertical: false } }),
-    ]);
+    expect(calls).toEqual([property(["video", "moved"], { property: "flipHorizontal", value: true })]);
   });
 
   it("disables every control of a clip on a locked track", () => {
@@ -251,6 +256,89 @@ describe("Transform section (F1.70–F1.75)", () => {
     expect(button(tr.resets.position).disabled).toBe(true);
     expect(button(tr.resetAllLabel).disabled).toBe(true);
     expect(button(tr.cropPresetLabels["1:1"]).disabled).toBe(true);
+  });
+});
+
+describe("Transform fields on clips that differ", () => {
+  const both = ["moved", "mirrored"];
+
+  it("sends only the edited position axis", async () => {
+    show(both);
+    type(field(tr.positionX), "960");
+    type(field(tr.positionY), "-270");
+    await settle();
+    expect(calls).toEqual([
+      property(both, { property: "positionX", value: 0.5 }),
+      property(both, { property: "positionY", value: -0.25 }),
+    ]);
+  });
+
+  it("sends only the edited scale axis when unlocked", async () => {
+    show(both);
+    expect(button(tr.lockAspect).getAttribute("aria-pressed")).toBe("false");
+    type(field(tr.scaleWidth), "300");
+    type(field(tr.scaleHeight), "-50");
+    await settle();
+    expect(calls).toEqual([
+      property(both, { property: "scaleX", value: 3 }),
+      property(both, { property: "scaleY", value: -0.5 }),
+    ]);
+  });
+
+  it("keeps each clip's own ratio with the aspect lock", async () => {
+    show(both);
+    fireEvent.click(button(tr.lockAspect));
+    type(field(tr.scale), "250");
+    await settle();
+    expect(calls).toEqual([property(both, { property: "scaleXKeepRatio", value: 2.5 })]);
+  });
+
+  it("gives a stepped scale the first clip's sign on the edited axis only", async () => {
+    // "moved" (x 2) comes first in timeline order, "mirrored" (x -1) second.
+    show(both);
+    fireEvent.keyDown(transform().getByRole("slider", { name: tr.scaleWidth }), { key: "End" });
+    await settle();
+    expect(calls).toEqual([property(both, { property: "scaleX", value: 100 })]);
+  });
+
+  it("turns each clip by 90° from its own angle", async () => {
+    show(both);
+    fireEvent.click(button(tr.rotate90));
+    await settle();
+    expect(calls).toEqual([property(both, { property: "rotateBy", value: 90 })]);
+  });
+
+  it("sets a typed absolute rotation on every clip", async () => {
+    show(both);
+    type(field(tr.rotation), "30");
+    await settle();
+    expect(calls).toEqual([property(both, { property: "rotation", value: 30 })]);
+  });
+
+  it("sends each crop edge on its own", async () => {
+    show(both);
+    type(field(tr.cropFields.left), "5");
+    type(field(tr.cropFields.top), "15");
+    type(field(tr.cropFields.right), "25");
+    type(field(tr.cropFields.bottom), "35");
+    await settle();
+    expect(calls).toEqual([
+      property(both, { property: "cropLeft", value: 0.05 }),
+      property(both, { property: "cropTop", value: 0.15 }),
+      property(both, { property: "cropRight", value: 0.25 }),
+      property(both, { property: "cropBottom", value: 0.35 }),
+    ]);
+  });
+
+  it("sends each flip flag on its own, turning a mixed one on", async () => {
+    show(both);
+    fireEvent.click(button(tr.flipHorizontal));
+    fireEvent.click(button(tr.flipVertical));
+    await settle();
+    expect(calls).toEqual([
+      property(both, { property: "flipHorizontal", value: true }),
+      property(both, { property: "flipVertical", value: true }),
+    ]);
   });
 });
 

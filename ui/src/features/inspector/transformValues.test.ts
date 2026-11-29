@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { CLIP_SCALE_MAX, CLIP_SCALE_MIN } from "@/bindings";
+import { CLIP_CROP_MIN_VISIBLE, CLIP_SCALE_MAX, CLIP_SCALE_MIN } from "@/bindings";
 
 import {
   activeCropPreset,
   colorFromInput,
   colorToInput,
   cropForRatio,
-  cropWith,
+  cropInsetFromPercent,
   DEFAULT_VISUAL,
   formatColor,
   formatCropInset,
@@ -25,11 +25,9 @@ import {
   parseScale,
   positionFromPixels,
   positionToPixels,
-  rotate90,
   SCALE_SLIDER_MAX,
   scaleFromPercent,
   scaleToSlider,
-  scaleWith,
   sliderToScale,
   VISUAL_KEYS,
   withSignOf,
@@ -106,41 +104,6 @@ describe("scale in percent", () => {
   });
 });
 
-describe("scaleWith (aspect lock)", () => {
-  it("changes only the edited axis when unlocked", () => {
-    expect(scaleWith({ x: 1, y: 2 }, "x", 3, false)).toEqual({ x: 3, y: 2 });
-    expect(scaleWith({ x: 1, y: 2 }, "y", 0.5, false)).toEqual({ x: 1, y: 0.5 });
-  });
-
-  it("drives both axes when locked, keeping their ratio and mirroring", () => {
-    expect(scaleWith({ x: 1, y: 1 }, "x", 2, true)).toEqual({ x: 2, y: 2 });
-    expect(scaleWith({ x: -1, y: 1 }, "x", -1.5, true)).toEqual({ x: -1.5, y: 1.5 });
-    expect(scaleWith({ x: 2, y: 1 }, "x", 4, true)).toEqual({ x: 4, y: 2 });
-    expect(scaleWith({ x: 2, y: 1 }, "y", 3, true)).toEqual({ x: 6, y: 3 });
-  });
-
-  it("clamps the other axis into the model's range", () => {
-    expect(scaleWith({ x: 1, y: 10 }, "x", 50, true)).toEqual({ x: 50, y: CLIP_SCALE_MAX });
-    expect(scaleWith({ x: 1, y: -0.1 }, "x", 0.05, true)).toEqual({ x: 0.05, y: -CLIP_SCALE_MIN });
-    expect(scaleWith({ x: 1, y: 1 }, "x", 500, true)).toEqual({ x: CLIP_SCALE_MAX, y: CLIP_SCALE_MAX });
-  });
-
-  it("treats a non-finite (null) axis as 1", () => {
-    expect(scaleWith({ x: null, y: null }, "x", 2, true)).toEqual({ x: 2, y: 2 });
-  });
-});
-
-describe("rotate90", () => {
-  it("adds 90° and wraps by whole turns past 360°", () => {
-    expect(rotate90(0)).toBe(90);
-    expect(rotate90(270)).toBe(360);
-    expect(rotate90(300)).toBe(30);
-    expect(rotate90(-90)).toBe(0);
-    expect(rotate90(-400)).toBe(-310);
-    expect(rotate90(1000)).toBe(10);
-  });
-});
-
 describe("opacity and blur in percent", () => {
   it("clamps to 0 ..= 100 %", () => {
     expect(parseOpacity("50")).toBe(0.5);
@@ -154,13 +117,10 @@ describe("opacity and blur in percent", () => {
 });
 
 describe("crop", () => {
-  it("clamps a typed inset so the crop stays valid with 1 % left visible", () => {
-    const crop = { left: 0.3, top: 0, right: 0, bottom: 0.2 };
-    expect(cropWith(crop, "right", 20)).toEqual({ ...crop, right: 0.2 });
-    expect(cropWith(crop, "right", 90).right).toBeCloseTo(0.69, 9);
-    expect(cropWith(crop, "top", 100).top).toBeCloseTo(0.79, 9);
-    expect(cropWith(crop, "left", -10).left).toBe(0);
-    expect(isValidCrop(cropWith(crop, "right", 100))).toBe(true);
+  it("clamps a typed inset to 0 ..= 1 − the minimum visible part (Rust clamps per clip)", () => {
+    expect(cropInsetFromPercent(20)).toBe(0.2);
+    expect(cropInsetFromPercent(100)).toBe(1 - CLIP_CROP_MIN_VISIBLE);
+    expect(cropInsetFromPercent(-10)).toBe(0);
     expect(formatCropInset(0.125)).toBe("12.5");
   });
 

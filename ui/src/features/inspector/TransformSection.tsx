@@ -3,7 +3,9 @@
  * with an aspect lock, rotation with "Rotate 90°", opacity, flip, crop with ratio presets and the
  * fit mode, each with its own reset, plus "Reset all". Every value comes from the model; a slider
  * drag is one gesture (`setClipProperty` with phases), a typed value, toggle or preset one commit.
- * Crop handles in the preview are task 0360.
+ * A field edits only its own component on each selected clip (the field variants of
+ * `PropertyValue`: `positionX`, `scaleX`, `cropLeft`, `flipHorizontal`, `rotateBy`, ...), so clips
+ * that differ keep their other components. Crop handles in the preview are task 0360.
  */
 import { FlipHorizontal2, FlipVertical2, Link2, Link2Off, RotateCw } from "lucide-react";
 import { Fragment, type ReactNode, useState } from "react";
@@ -14,9 +16,7 @@ import {
   type CropInsets,
   type EditPhase,
   type FitMode,
-  type Flip,
   type PropertyValue,
-  type Vec2,
 } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { t } from "@/i18n";
@@ -30,10 +30,9 @@ import {
   CROP_PRESETS,
   CROP_SIDES,
   cropForRatio,
-  cropWith,
+  cropInsetFromPercent,
   DEFAULT_VISUAL,
   FIT_MODES,
-  flipWith,
   formatCropInset,
   formatOpacity,
   formatPosition,
@@ -46,12 +45,10 @@ import {
   parsePosition,
   parseRotation,
   parseScale,
-  rotate90,
   ROTATION_SLIDER_LIMIT,
   sameRatio,
   SCALE_SLIDER_MAX,
   scaleToSlider,
-  scaleWith,
   sliderToScale,
   VISUAL_KEYS,
   type VisualKey,
@@ -105,17 +102,24 @@ export function TransformSection({ targets, project }: SectionProps) {
   // ── Position ──
   const posX = shared(targets, (item) => num(visualOf(item).position.value.x, 0), 0);
   const posY = shared(targets, (item) => num(visualOf(item).position.value.y, 0), 0);
-  // One value goes to every clip: the other axis is the first clip's.
-  const sendPosition = (value: Vec2, phase: EditPhase) => set({ property: "position", value }, phase);
+  // Each clip keeps its own other axis.
+  const sendPositionX = (value: number, phase: EditPhase) => set({ property: "positionX", value }, phase);
+  const sendPositionY = (value: number, phase: EditPhase) => set({ property: "positionY", value }, phase);
 
   // ── Scale ──
   const scaleX = shared(targets, (item) => num(visualOf(item).scale.value.x, 1), 1);
   const scaleY = shared(targets, (item) => num(visualOf(item).scale.value.y, 1), 1);
-  const scale = { x: scaleX.value, y: scaleY.value };
+  // Unlocked, each clip keeps its own other axis. Locked (the one field drives x), each clip's y
+  // follows its own ratio; Rust clamps the derived axis.
   const sendScale =
     (axis: "x" | "y"): GestureSender<number> =>
     (value, phase) =>
-      set({ property: "scale", value: scaleWith(scale, axis, value, aspectLocked) }, phase);
+      set(
+        aspectLocked
+          ? { property: "scaleXKeepRatio", value }
+          : { property: axis === "x" ? "scaleX" : "scaleY", value },
+        phase,
+      );
   const lockButton = (
     <Button
       size="icon-xs"
@@ -139,7 +143,7 @@ export function TransformSection({ targets, project }: SectionProps) {
         min={0}
         max={SCALE_SLIDER_MAX}
         toSlider={scaleToSlider}
-        // A dragged magnitude keeps the axis mirrored (a negative scale) or not.
+        // A dragged magnitude keeps the axis mirrored (a negative scale) or not, as the first clip.
         fromSlider={(position) => withSignOf(sliderToScale(position), value.value)}
         format={formatScale}
         parse={parseScale}
@@ -152,13 +156,17 @@ export function TransformSection({ targets, project }: SectionProps) {
 
   // ── Rotation, opacity, flip ──
   const rotation = shared(targets, (item) => num(visualOf(item).rotation.value, 0), 0);
+  // The slider and field set one absolute angle on every clip.
   const sendRotation = (value: number, phase: EditPhase) => set({ property: "rotation", value }, phase);
+  const sendRotateBy = (value: number, phase: EditPhase) => set({ property: "rotateBy", value }, phase);
   const opacity = shared(targets, (item) => num(visualOf(item).opacity.value, 1), 1);
   const sendOpacity = (value: number, phase: EditPhase) => set({ property: "opacity", value }, phase);
   const flipH = shared(targets, (item) => visualOf(item).flip.horizontal, false);
   const flipV = shared(targets, (item) => visualOf(item).flip.vertical, false);
-  const flip: Flip = { horizontal: flipH.value, vertical: flipV.value };
-  const sendFlip = (value: Flip, phase: EditPhase) => set({ property: "flip", value }, phase);
+  const sendFlip =
+    (axis: "horizontal" | "vertical"): GestureSender<boolean> =>
+    (value, phase) =>
+      set({ property: axis === "horizontal" ? "flipHorizontal" : "flipVertical", value }, phase);
 
   return (
     <>
@@ -174,7 +182,7 @@ export function TransformSection({ targets, project }: SectionProps) {
               format={(x) => formatPosition(x, width)}
               parse={(text) => parsePosition(text, width)}
               unit={t.inspector.units.pixels}
-              onCommit={(x) => commitOnce(sendPosition, { x, y: posY.value })}
+              onCommit={(x) => commitOnce(sendPositionX, x)}
             />
           </AxisField>
           <AxisField axis={t.inspector.transform.axisY}>
@@ -187,7 +195,7 @@ export function TransformSection({ targets, project }: SectionProps) {
               format={(y) => formatPosition(y, height)}
               parse={(text) => parsePosition(text, height)}
               unit={t.inspector.units.pixels}
-              onCommit={(y) => commitOnce(sendPosition, { x: posX.value, y })}
+              onCommit={(y) => commitOnce(sendPositionY, y)}
             />
           </AxisField>
         </div>
@@ -234,7 +242,8 @@ export function TransformSection({ targets, project }: SectionProps) {
               aria-label={t.inspector.transform.rotate90}
               title={t.inspector.transform.rotate90}
               disabled={disabled}
-              onClick={() => commitOnce(sendRotation, rotate90(rotation.value))}
+              // Each clip turns from its own angle; Rust wraps past a whole turn.
+              onClick={() => commitOnce(sendRotateBy, 90)}
             >
               <RotateCw aria-hidden />
             </Button>
@@ -278,7 +287,7 @@ export function TransformSection({ targets, project }: SectionProps) {
               aria-pressed={state.mixed ? "mixed" : state.value}
               disabled={disabled}
               // Mixed turns it on for every clip.
-              onClick={() => commitOnce(sendFlip, flipWith(flip, axis, state.mixed || !state.value))}
+              onClick={() => commitOnce(sendFlip(axis), state.mixed || !state.value)}
             >
               <Icon aria-hidden />
             </Button>
@@ -353,6 +362,13 @@ function presetSize(items: readonly InspectorItem[]): { width: number; height: n
   return sizes.every((size) => sameRatio(size.width / size.height, ratio)) ? first : null;
 }
 
+const CROP_PROPERTY = {
+  left: "cropLeft",
+  top: "cropTop",
+  right: "cropRight",
+  bottom: "cropBottom",
+} as const satisfies Record<keyof CropInsets, PropertyValue["property"]>;
+
 function CropFields({ items, clips, disabled, actions }: PictureFieldProps) {
   const sides = Object.fromEntries(
     CROP_SIDES.map((side) => [side, shared(items, (item) => num(visualOf(item).crop.value[side], 0), 0)]),
@@ -365,8 +381,12 @@ function CropFields({ items, clips, disabled, actions }: PictureFieldProps) {
   };
   const mixed = CROP_SIDES.some((side) => sides[side].mixed);
   const sendCrop = sender(clips);
+  // A preset sets the whole crop on every clip.
   const commitCrop = (value: CropInsets) =>
     commitOnce((v: CropInsets, phase) => sendCrop({ property: "crop", value: v }, phase), value);
+  // A typed inset sets that edge only; Rust clamps it per clip against the opposite inset.
+  const commitInset = (side: keyof CropInsets, value: number) =>
+    commitOnce((v: number, phase) => sendCrop({ property: CROP_PROPERTY[side], value: v }, phase), value);
   const size = presetSize(items);
   const active = mixed ? null : size ? activeCropPreset(crop, size.width, size.height) : null;
 
@@ -388,10 +408,10 @@ function CropFields({ items, clips, disabled, actions }: PictureFieldProps) {
               format={formatCropInset}
               parse={(text) => {
                 const percent = parseNumber(text);
-                return percent === null ? null : num(cropWith(crop, side, percent)[side], 0);
+                return percent === null ? null : cropInsetFromPercent(percent);
               }}
               unit={t.inspector.units.percent}
-              onCommit={(value) => commitCrop({ ...crop, [side]: value })}
+              onCommit={(value) => commitInset(side, value)}
             />
           </Fragment>
         ))}

@@ -5,14 +5,13 @@
  * of the canvas, scale factors, degrees and 0..=1 opacities (`VisualProps`).
  */
 import {
+  CLIP_CROP_MIN_VISIBLE,
   CLIP_SCALE_MAX,
   CLIP_SCALE_MIN,
   type ClipPropertyKey,
   type CropInsets,
   type FitMode,
-  type Flip,
   type Rgba8,
-  type Vec2,
   type VisualProps_Serialize,
 } from "@/bindings";
 
@@ -154,38 +153,10 @@ export function withSignOf(magnitude: number, like: number): number {
   return like < 0 ? -Math.abs(magnitude) : Math.abs(magnitude);
 }
 
-/** A scale magnitude clamped into the model's range, sign kept. */
-function clampScale(scale: number): number {
-  return withSignOf(clamp(Math.abs(scale), CLIP_SCALE_MIN, CLIP_SCALE_MAX), scale);
-}
-
-/**
- * The scale to send when one value is set on `axis` of `current`. Unlocked, the other axis keeps
- * its value. With the aspect lock, the other axis keeps its ratio to this one (so a uniform scale
- * stays uniform and a mirrored axis stays mirrored), clamped into the model's range.
- */
-export function scaleWith(current: Vec2, axis: "x" | "y", value: number, locked: boolean): Vec2 {
-  const x = num(current.x, 1);
-  const y = num(current.y, 1);
-  const next = clampScale(value);
-  if (axis === "x") return { x: next, y: locked ? clampScale(next * (y / x)) : y };
-  return { x: locked ? clampScale(next * (x / y)) : x, y: next };
-}
-
 // ── Rotation and opacity ──────────────────────────────────────────────────────────────────────
 
 /** The rotation slider's range in degrees; the number field takes any angle. */
 export const ROTATION_SLIDER_LIMIT = 360;
-
-/**
- * The rotation after "Rotate 90°": 90° clockwise more, wrapped by whole turns into the slider's
- * range when it passes 360° (450° and 90° look the same; the model keeps any angle).
- */
-export function rotate90(rotation: number): number {
-  const next = rotation + 90;
-  if (next <= ROTATION_SLIDER_LIMIT) return next;
-  return next - 360 * Math.ceil((next - ROTATION_SLIDER_LIMIT) / 360);
-}
 
 export function formatRotation(degrees: number): string {
   return formatDecimal(degrees);
@@ -211,21 +182,11 @@ export function parseOpacity(text: string): number | null {
 
 export const FIT_MODES: readonly FitMode[] = ["fit", "fill", "stretch"];
 
-/** `flip` with one axis toggled to `on`. */
-export function flipWith(flip: Flip, axis: keyof Flip, on: boolean): Flip {
-  return { ...flip, [axis]: on };
-}
-
 // ── Crop ──────────────────────────────────────────────────────────────────────────────────────
 
 export type CropSide = keyof CropInsets;
 
 export const CROP_SIDES: readonly CropSide[] = ["left", "top", "right", "bottom"];
-
-const OPPOSITE: Record<CropSide, CropSide> = { left: "right", right: "left", top: "bottom", bottom: "top" };
-
-/** The smallest part of the source a crop leaves visible on each axis (1 %). */
-export const MIN_CROP_VISIBLE = 0.01;
 
 const inset = (crop: CropInsets, side: CropSide) => num(crop[side], 0);
 
@@ -243,12 +204,12 @@ export function isValidCrop(crop: CropInsets): boolean {
 }
 
 /**
- * `crop` with one inset set from a typed percent, clamped to `0 ..= 1 − opposite − 1 %` so the
- * result stays valid and at least 1 % of the source shows.
+ * A typed inset percent → an inset, clamped to `0 ..= 1 − CLIP_CROP_MIN_VISIBLE`. Rust clamps it
+ * further per clip, leaving `CLIP_CROP_MIN_VISIBLE` of the source next to that clip's opposite
+ * inset.
  */
-export function cropWith(crop: CropInsets, side: CropSide, percent: number): CropInsets {
-  const limit = Math.max(0, 1 - inset(crop, OPPOSITE[side]) - MIN_CROP_VISIBLE);
-  return { ...crop, [side]: clamp(percent / 100, 0, limit) };
+export function cropInsetFromPercent(percent: number): number {
+  return clamp(percent / 100, 0, 1 - CLIP_CROP_MIN_VISIBLE);
 }
 
 export function formatCropInset(fraction: number): string {
