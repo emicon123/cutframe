@@ -219,13 +219,13 @@ inserted between existing ones.
 
 | ID | Feature | Notes | Status |
 |---|---|---|---|
-| F1.70 | Transform: position, scale, rotation | | missing |
-| F1.71 | Non-uniform scale (lock/unlock aspect) | | missing |
-| F1.72 | Opacity | | missing |
-| F1.73 | Flip horizontal / vertical; rotate 90° | | missing |
-| F1.74 | Crop (free and fixed ratios) with crop handles in the preview | | missing |
-| F1.75 | Fit / fill / stretch to canvas | | missing |
-| F1.76 | Canvas background: colour, blur of the clip itself, image | | missing |
+| F1.70 | Transform: position, scale, rotation | 0350: `position + R·S·F·local` about the layer centre in `build_plan`, affine layer pass shared by preview and export (byte-identical on WARP); inspector Transform section (position in canvas px, scale %, rotation °); golden frames. Multi-selection edits send the first clip's full value (e.g. both axes) to every clip. Not manually tested in `pnpm dev`. | partial |
+| F1.71 | Non-uniform scale (lock/unlock aspect) | 0350: per-axis scale 1 %–10 000 % (negative mirrors), aspect lock in the inspector keeping the axis ratio; golden frame for non-uniform scale. Not manually tested in `pnpm dev`. | partial |
+| F1.72 | Opacity | 0350: opacity multiplies the premultiplied layer; 0–100 % slider; golden frame. Not manually tested in `pnpm dev`. | partial |
+| F1.73 | Flip horizontal / vertical; rotate 90° | 0350: flip in the layer's own axes before rotation; Flip H/V toggles and Rotate 90° in the inspector; golden frames. Not manually tested in `pnpm dev`. | partial |
+| F1.74 | Crop (free and fixed ratios) with crop handles in the preview | 0350: crop insets applied before fit (UV sub-rect), inspector fields in % and 16:9 / 9:16 / 1:1 / 4:3 presets; golden frame. Missing: crop handles in the preview (not in 0360's scope). Not manually tested in `pnpm dev`. | partial |
+| F1.75 | Fit / fill / stretch to canvas | 0350: Fit / Fill / Stretch of the cropped picture; inspector buttons; golden frames. Not manually tested in `pnpm dev`. | partial |
+| F1.76 | Canvas background: colour, blur of the clip itself, image | 0350: `SetCanvasBackground` (gesture) and the background pass: colour, Blur (main-track clip with fill, separable Gaussian at quarter size), Image (fill); Canvas section in the project panel (colour picker + hex, blur slider, image grid); golden frames. Not manually tested in `pnpm dev`. | partial |
 | F1.77 | Clip volume (percent / dB) | 0370: `setClipProperty(volume)` with gesture phases; inspector Audio section, 0–400 % slider with a dB readout; `mix_block` applies it per sample (ramped). Missing: manual check in `pnpm dev` | partial |
 | F1.78 | Audio fade in / fade out | 0370: `setClipProperty(fadeIn/fadeOut)`, clamped per clip; inspector Audio section; linear fades in `mix_block` (tests across block boundaries). Missing: manual check in `pnpm dev` | partial |
 | F1.79 | Constant speed change (e.g. 0.1×–100×) with duration updated | 0370: `Speed` percent 10–10000 on media sources, integer source mapping, `setClipSpeed` (gesture, links, magnetic repack, followers), schema v4; inspector Speed section (log slider, presets), timeline speed badge; video every frame up to 4× effective, keyframes above; audio silent above 4×. Iris Xe harness: 1080p30 at 2× / 0.5× / 4× 0 % dropped, A/V 21 ms; 4K30 HEVC at 2× 0.11 %. Missing: manual check in `pnpm dev` | partial |
@@ -233,8 +233,8 @@ inserted between existing ones.
 | F1.81 | Reverse clip | 0370: `setClipReverse`; GOP-reverse reader mode (160 MB windows, at most 2 reverse readers, hardware frames downloaded); reversed audio in 1 s windows; golden frames and an export test (all reversed frames equal forward frames 59−n). Reverse 1080p30 plays with 0 dropped on the Iris Xe and RTX; 4K reverse preview is best effort (6–66 % late), export exact. Missing: manual check in `pnpm dev` | partial |
 | F1.82 | Freeze frame (insert a still of the current frame) | 0370: `insertFreezeFrame` splits at the playhead frame and inserts a `ClipSource::Freeze` clip (exact frame on screen, rendered through the normal reader); Edit menu, clip context menu, Shift+F; freeze badge; golden frame. Missing: manual check in `pnpm dev` | partial |
 | F1.83 | Default duration for still images; image duration change | 0370: images and freeze frames take the "Image and freeze-frame duration" preference, snapped to the frame grid; inspector Duration section for images, colour and freeze clips (trim of the end edge). Missing: manual check in `pnpm dev` | partial |
-| F1.84 | Reset a property / reset all | | missing |
-| F1.85 | Numeric entry for every slider (type exact values) | | missing |
+| F1.84 | Reset a property / reset all | 0350: `resetClipProperties` (listed keys or all, keyframes dropped, one undo entry); reset icon per row and Reset all (visual keys) in the Transform section. Not manually tested in `pnpm dev`. | partial |
+| F1.85 | Numeric entry for every slider (type exact values) | 0350/0370: every inspector slider has a number field (Enter/blur commits, Escape discards) in the shared `SliderField`. Not manually tested in `pnpm dev`. | partial |
 
 ### Export
 

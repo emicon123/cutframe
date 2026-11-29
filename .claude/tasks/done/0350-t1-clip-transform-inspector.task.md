@@ -9,15 +9,15 @@ Basic look of each clip; the inspector shows only project info today.
 
 ## Features
 
-- [ ] `F1.70` Transform: position, scale, rotation — *missing*
-- [ ] `F1.71` Non-uniform scale (lock/unlock aspect) — *missing*
-- [ ] `F1.72` Opacity — *missing*
-- [ ] `F1.73` Flip horizontal / vertical; rotate 90° — *missing*
-- [ ] `F1.74` Crop (free and fixed ratios) with crop handles in the preview — *missing*
-- [ ] `F1.75` Fit / fill / stretch to canvas — *missing*
-- [ ] `F1.76` Canvas background: colour, blur of the clip itself, image — *missing*
-- [ ] `F1.84` Reset a property / reset all — *missing*
-- [ ] `F1.85` Numeric entry for every slider (type exact values) — *missing*
+- [ ] `F1.70` Transform: position, scale, rotation — *partial* (built and tested; not manually tested in `pnpm dev`)
+- [ ] `F1.71` Non-uniform scale (lock/unlock aspect) — *partial* (built and tested; not manually tested in `pnpm dev`)
+- [ ] `F1.72` Opacity — *partial* (built and tested; not manually tested in `pnpm dev`)
+- [ ] `F1.73` Flip horizontal / vertical; rotate 90° — *partial* (built and tested; not manually tested in `pnpm dev`)
+- [ ] `F1.74` Crop (free and fixed ratios) with crop handles in the preview — *partial* (built and tested; not manually tested in `pnpm dev`)
+- [ ] `F1.75` Fit / fill / stretch to canvas — *partial* (built and tested; not manually tested in `pnpm dev`)
+- [ ] `F1.76` Canvas background: colour, blur of the clip itself, image — *partial* (built and tested; not manually tested in `pnpm dev`)
+- [ ] `F1.84` Reset a property / reset all — *partial* (built and tested; not manually tested in `pnpm dev`)
+- [ ] `F1.85` Numeric entry for every slider (type exact values) — *partial* (built and tested; not manually tested in `pnpm dev`)
 
 ## Scope
 
@@ -33,3 +33,19 @@ Design: `docs/design/timeline-editing.md` (§3.6, §4.10–4.11, §7), `docs/des
 - each row above is updated in `docs/feature-catalog.md` (status + short evidence note); partial rows say what is missing
 - `pnpm check` passes; after any IPC change `pnpm bindings` is re-run and `ui/src/bindings.ts` committed
 - architecture rules in `CLAUDE.md` hold (model changes are undoable commands, no frames over JSON IPC, integer flicks, LGPL-only FFmpeg, no reference-product names or assets)
+
+## Status (2026-11-29, branch `claude/project-thread-z58xeb`)
+
+- [x] **Each property renders identically in preview and in a golden-frame test, incl. Blur and
+  Image backgrounds:** 13 golden frames on WARP; a WARP test renders one scene through the preview
+  compositor and through `OfflineRenderer` and gets byte-identical pixels.
+- [ ] **Every feature end-to-end in `pnpm dev` with tests:** app-core command tests, plan unit tests
+  (incl. a 108-case reference grid of the composition), golden frames, Vitest for the Transform and
+  Canvas sections. Not manually tested in `pnpm dev` (incl. the native colour picker in WebView2).
+- [x] **Catalog rows updated:** F1.70–F1.76, F1.84, F1.85 (partial: not manually tested; F1.74
+  also misses crop handles in the preview).
+- [x] **`pnpm check` passes; `pnpm bindings` committed.**
+- [x] **Architecture rules:** every change is an undoable command; same render graph for preview
+  and export; no frames over IPC.
+- Known limits: a field edit on a multi-clip selection sends the first clip's full value (e.g.
+  both position axes) to every clip; per-axis or relative property values would fix it later.
