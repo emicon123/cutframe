@@ -1,7 +1,7 @@
-# Task 0940: Hardware decode with VideoToolbox
+# Task 0450: Hardware decode with VideoToolbox
 
-**Tier:** 2 · **Agents:** `backend` · **Depends on:** `0920` (zero-copy step: `0930`)
-**Spec:** ADR-0009 (task 0900), render-graph design §5.4 (`docs/design/`), `crates/engine/src/media/d3d12.rs`
+**Tier:** 2 · **Agents:** `backend` · **Depends on:** `0430` (zero-copy step: `0440`)
+**Spec:** ADR-0009 (task 0410), render-graph design §5.4 (`docs/design/`), `crates/engine/src/media/d3d12.rs`
 
 ## Why
 

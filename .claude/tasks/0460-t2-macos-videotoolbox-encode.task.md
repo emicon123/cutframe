@@ -1,7 +1,7 @@
-# Task 0950: Export with VideoToolbox encoders
+# Task 0460: Export with VideoToolbox encoders
 
-**Tier:** 2 · **Agents:** `backend`, `frontend` · **Depends on:** `0920`
-**Spec:** ADR-0009 (task 0900), `docs/design/export.md`, ADR-0001 amendment "encoder chain"
+**Tier:** 2 · **Agents:** `backend`, `frontend` · **Depends on:** `0430`
+**Spec:** ADR-0009 (task 0410), `docs/design/export.md`, ADR-0001 amendment "encoder chain"
 
 ## Why
 

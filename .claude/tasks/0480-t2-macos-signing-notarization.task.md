@@ -1,13 +1,13 @@
-# Task 0970: Apple Developer ID signing and notarization (optional)
+# Task 0480: Apple Developer ID signing and notarization (optional)
 
-**Tier:** 2 · **Agents:** **user**, `devops` · **Depends on:** `0960`
-**Spec:** ADR-0009 (task 0900), ADR-0001 amendment "private use" (no code signing on Windows)
+**Tier:** 2 · **Agents:** **user**, `devops` · **Depends on:** `0470`
+**Spec:** ADR-0009 (task 0410), ADR-0001 amendment "private use" (no code signing on Windows)
 
 ## Why
 
 Without notarization, macOS shows "Apple could not verify Cutframe" and every new user has to allow
 it once in System Settings. Signing needs the Apple Developer Program (99 USD/year). This task waits
-for the user's decision and is skipped if the unsigned build from 0960 is good enough.
+for the user's decision and is skipped if the unsigned build from 0470 is good enough.
 
 ## Scope
 

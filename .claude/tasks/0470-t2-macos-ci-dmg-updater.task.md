@@ -1,7 +1,7 @@
-# Task 0960: macOS CI job, .dmg release and auto-update
+# Task 0470: macOS CI job, .dmg release and auto-update
 
-**Tier:** 2 · **Agents:** `devops`, `backend`, `frontend` · **Depends on:** `0910`, `0920`, `0930`
-**Spec:** ADR-0009 (task 0900), `docs/updates.md`, `.github/workflows/{ci,release}.yml`, task 0170
+**Tier:** 2 · **Agents:** `devops`, `backend`, `frontend` · **Depends on:** `0420`, `0430`, `0440`
+**Spec:** ADR-0009 (task 0410), `docs/updates.md`, `.github/workflows/{ci,release}.yml`, task 0170
 
 ## Why
 

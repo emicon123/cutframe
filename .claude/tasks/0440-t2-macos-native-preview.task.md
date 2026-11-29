@@ -1,7 +1,7 @@
-# Task 0930: Native preview on macOS
+# Task 0440: Native preview on macOS
 
-**Tier:** 2 · **Agents:** `backend`, `frontend` · **Depends on:** `0920`
-**Spec:** ADR-0005, ADR-0009 (task 0900), `docs/design/` render/playback design, `CLAUDE.md` rule 2
+**Tier:** 2 · **Agents:** `backend`, `frontend` · **Depends on:** `0430`
+**Spec:** ADR-0005, ADR-0009 (task 0410), `docs/design/` render/playback design, `CLAUDE.md` rule 2
 
 ## Why
 

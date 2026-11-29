@@ -1,4 +1,4 @@
-# Task 0900: macOS as a second platform (ADR)
+# Task 0410: macOS as a second platform (ADR)
 
 **Tier:** 2 · **Agents:** **user**, `architect` · **Depends on:** `0400`
 **Spec:** `docs/adr/0001-tech-stack.md`, `docs/adr/0005-preview-presentation-per-platform.md`, `CLAUDE.md`
@@ -7,7 +7,7 @@
 
 The user wants a friend to install Cutframe on a Mac (request of 2026-11-29). Today Windows 10/11 x64
 is the only platform by decision (ADR-0001 amendment 2026-11-22, CLAUDE.md "Hard constraints"), so a
-macOS port first needs a recorded decision that amends both. Tasks 0910–0960 implement it; 0970
+macOS port first needs a recorded decision that amends both. Tasks 0420–0470 implement it; 0480
 (signing and notarization) is optional.
 
 ## Windows-specific code found on 2026-11-29 (input for the ADR)
@@ -46,16 +46,16 @@ macOS port first needs a recorded decision that amends both. Tasks 0910–0960 i
     (same contract as the Win32 child window: rect, visibility, pointer rule), with the `frames`
     mode as the fallback if the native view fails the ADR-0005 §7 checks.
   - **hardware decode:** VideoToolbox with a copy back to CPU frames first, zero-copy
-    `CVPixelBuffer` → `IOSurface` → Metal texture → wgpu later (task 0940).
-  - **encode:** `h264_videotoolbox` / `hevc_videotoolbox` in the encoder chain (task 0950).
+    `CVPixelBuffer` → `IOSurface` → Metal texture → wgpu later (task 0450).
+  - **encode:** `h264_videotoolbox` / `hevc_videotoolbox` in the encoder chain (task 0460).
   - **FFmpeg:** our own LGPL shared build from source in CI with VideoToolbox/AudioToolbox, dylibs
-    in `Contents/Frameworks`, pinned by sha256 (task 0910).
+    in `Contents/Frameworks`, pinned by sha256 (task 0420).
   - **distribution:** an unsigned (ad-hoc signed) `.dmg` first, with documented "Open Anyway"
     steps; Developer ID signing + notarization only if the user buys the Apple Developer Program
-    (task 0970). The updater signature (minisign) is independent of Apple signing.
+    (task 0480). The updater signature (minisign) is independent of Apple signing.
   - **quality gates:** Windows stays the development machine; macOS is checked by a manual
     `macos-latest` CI job plus manual tests on a real Mac. Say who tests on a Mac and how often.
-- **architect:** add macOS rows to `docs/feature-catalog.md` (one per task 0910–0970).
+- **architect:** add macOS rows to `docs/feature-catalog.md` (one per task 0420–0480).
 
 ## Open questions for the user
 
@@ -66,5 +66,5 @@ macOS port first needs a recorded decision that amends both. Tasks 0910–0960 i
 
 - ADR-0009 is accepted, ADR-0001 and ADR-0005 carry amendments pointing to it, and `CLAUDE.md`
   no longer says Windows is the only platform
-- tasks 0910–0970 are updated if the ADR changes their scope
+- tasks 0420–0480 are updated if the ADR changes their scope
 - no production code changes in this task

@@ -1,7 +1,7 @@
-# Task 0910: LGPL FFmpeg build for macOS
+# Task 0420: LGPL FFmpeg build for macOS
 
-**Tier:** 2 · **Agents:** `devops` · **Depends on:** `0900`
-**Spec:** ADR-0009 (task 0900), `scripts/ffmpeg.json`, `docs/adr/0001-tech-stack.md`, `CLAUDE.md`
+**Tier:** 2 · **Agents:** `devops` · **Depends on:** `0410`
+**Spec:** ADR-0009 (task 0410), `scripts/ffmpeg.json`, `docs/adr/0001-tech-stack.md`, `CLAUDE.md`
 
 ## Why
 
