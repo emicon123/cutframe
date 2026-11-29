@@ -14,13 +14,13 @@ export function clamp(value: number, min: number, max: number): number {
 
 /**
  * A typed number: surrounding spaces, a decimal comma and a trailing unit sign (`%`, `×`, `x`,
- * `s`) are accepted. `null` when it is not a finite number.
+ * `s`, `°`, `px`) are accepted. `null` when it is not a finite number.
  */
 export function parseNumber(text: string): number | null {
   const cleaned = text
     .trim()
     .replace(",", ".")
-    .replace(/\s*(%|×|x|s)$/i, "");
+    .replace(/\s*(px|%|×|x|s|°)$/i, "");
   if (cleaned === "") return null;
   const value = Number(cleaned);
   return Number.isFinite(value) ? value : null;

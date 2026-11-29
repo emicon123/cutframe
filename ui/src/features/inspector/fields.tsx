@@ -3,12 +3,15 @@
  * too): a slider with a number field, a number field alone and a check box. Every value comes from
  * the model; a drag shows Rust's in-progress state (ADR-0006), never a local copy.
  */
-import { useEffect, useId, useRef, useState } from "react";
+import { RotateCcw } from "lucide-react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
 import { t } from "@/i18n";
 import { beginGesture, type GestureSender } from "@/ipc/gesture";
+import { cn } from "@/lib/utils";
 
 import { createSliderGesture } from "./sliderGesture";
 
@@ -34,6 +37,8 @@ export type SliderFieldProps = {
   unit: string;
   /** Shown right of the label, e.g. the dB readout of a volume. */
   readout?: string;
+  /** Small controls at the end of the label row, e.g. a reset button. */
+  actions?: ReactNode;
   /** Sends one absolute model value with a phase: dragging is a gesture, typing one commit. */
   send: GestureSender<number>;
 };
@@ -52,6 +57,7 @@ export function SliderField({
   parse,
   unit,
   readout,
+  actions,
   send,
 }: SliderFieldProps) {
   const id = useId();
@@ -66,7 +72,10 @@ export function SliderField({
         <label htmlFor={id} className="text-xs text-muted-foreground">
           {label}
         </label>
-        {readout && <span className="text-xs text-muted-foreground tabular-nums">{readout}</span>}
+        <div className="flex items-center gap-1">
+          {readout && <span className="text-xs text-muted-foreground tabular-nums">{readout}</span>}
+          {actions}
+        </div>
       </div>
       <div className="flex items-center gap-3">
         <Slider
@@ -102,35 +111,42 @@ export function SliderField({
   );
 }
 
-export type NumberFieldProps = {
+export type ValueFieldProps<T> = {
   id?: string;
   /** Accessible name when no `<label htmlFor>` names the field. */
   "aria-label"?: string;
-  value: number;
+  /** Classes of the wrapper (its width is `w-24` by default). */
+  className?: string;
+  value: T;
   mixed?: boolean;
   disabled?: boolean;
-  format: (value: number) => string;
-  parse: (text: string) => number | null;
-  unit: string;
+  format: (value: T) => string;
+  parse: (text: string) => T | null;
+  /** Shown inside the field's end, e.g. "%". */
+  unit?: string;
+  /** The on-screen keyboard hint; `decimal` by default. */
+  inputMode?: "decimal" | "text";
   /** A typed value, sent on Enter or when the field loses focus; not sent when it is unchanged. */
-  onCommit: (value: number) => void;
+  onCommit: (value: T) => void;
 };
 
 /**
- * A number typed by hand. Shows the model value until the user types; Enter or leaving the field
- * sends it, Escape restores the model value. Text that is not a number is dropped.
+ * A value typed by hand. Shows the model value until the user types; Enter or leaving the field
+ * sends it, Escape restores the model value. Text `parse` rejects is dropped.
  */
-export function NumberField({
+export function ValueField<T>({
   id,
   "aria-label": ariaLabel,
+  className,
   value,
   mixed = false,
   disabled = false,
   format,
   parse,
   unit,
+  inputMode = "decimal",
   onCommit,
-}: NumberFieldProps) {
+}: ValueFieldProps<T>) {
   const [draft, setDraft] = useState<string | null>(null);
   // Escape blurs the field; its blur must not send the text Escape threw away.
   const discard = useRef(false);
@@ -147,15 +163,15 @@ export function NumberField({
   };
 
   return (
-    <div className="relative w-24 shrink-0">
+    <div className={cn("relative w-24 shrink-0", className)}>
       <Input
         id={id}
         aria-label={ariaLabel}
         value={draft ?? (mixed ? "" : format(value))}
         placeholder={mixed ? t.inspector.mixed : undefined}
-        inputMode="decimal"
+        inputMode={inputMode}
         disabled={disabled}
-        className="h-7 pr-6 text-right tabular-nums"
+        className={cn("h-7 text-right tabular-nums", unit && "pr-6")}
         onChange={(event) => setDraft(event.target.value)}
         onBlur={commit}
         onKeyDown={(event) => {
@@ -166,14 +182,23 @@ export function NumberField({
           }
         }}
       />
-      <span
-        aria-hidden
-        className="pointer-events-none absolute inset-y-0 right-2 flex items-center text-xs text-muted-foreground"
-      >
-        {unit}
-      </span>
+      {unit && (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-y-0 right-2 flex items-center text-xs text-muted-foreground"
+        >
+          {unit}
+        </span>
+      )}
     </div>
   );
+}
+
+export type NumberFieldProps = ValueFieldProps<number>;
+
+/** A number typed by hand (`ValueField` of a number). */
+export function NumberField(props: NumberFieldProps) {
+  return <ValueField {...props} />;
 }
 
 export type CheckFieldProps = {
@@ -201,5 +226,48 @@ export function CheckField({ label, checked, mixed = false, disabled = false, on
       />
       {label}
     </label>
+  );
+}
+
+export type ResetButtonProps = {
+  /** What it resets, e.g. "Reset position". */
+  label: string;
+  /** Nothing to reset (already at the default) or the clips are locked. */
+  disabled?: boolean;
+  onClick: () => void;
+};
+
+/** The small reset icon at the end of a property's label row (F1.84). */
+export function ResetButton({ label, disabled = false, onClick }: ResetButtonProps) {
+  return (
+    <Button
+      size="icon-xs"
+      variant="ghost"
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <RotateCcw aria-hidden />
+    </Button>
+  );
+}
+
+export type FieldGroupProps = {
+  label: string;
+  actions?: ReactNode;
+  children: ReactNode;
+};
+
+/** A labelled group of fields (position X and Y, the crop insets) with its label-row controls. */
+export function FieldGroup({ label, actions, children }: FieldGroupProps) {
+  return (
+    <div role="group" aria-label={label} className="flex flex-col gap-1.5">
+      <div className="flex h-6 items-center justify-between gap-2">
+        <span className="text-xs text-muted-foreground">{label}</span>
+        <div className="flex items-center gap-1">{actions}</div>
+      </div>
+      {children}
+    </div>
   );
 }

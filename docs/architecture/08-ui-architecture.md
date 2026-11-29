@@ -281,14 +281,15 @@ until read (or 4 s when every file was added); a missing-media notice that opens
 `browse.ts`, `selection.ts`, `skim.ts`, `waveformDraw.ts`, `dropTarget.ts` are pure and tested.
 
 **Inspector** (`features/inspector/`, clip-speed-audio design §6): with no clip selected it shows
-the project (name, settings, length); otherwise the clip sections in `registry.ts` (`SECTIONS`:
-Audio, Speed, Duration; task 0350 adds Transform as one more entry). `sections.ts` decides which
-show: a link group counts as one selected item, a section shows when every item has a clip it
+the project (name, settings, length) and the **Canvas** section; otherwise the clip sections in
+`registry.ts` (`SECTIONS`: Transform, Audio, Speed, Duration). `sections.ts` decides which show: a link group counts as one selected item, a section shows when every item has a clip it
 applies to (`applies`), and it edits every selected clip it applies to; `single` sections (Duration,
 sent as `trimClip`) need exactly one. Values come from the model (`shared`: the first value and
 whether the others differ, shown as "Mixed"); clips on a locked track disable the controls.
 
-- `fields.tsx`: `SliderField` (Radix slider + number field), `NumberField`, `CheckField`. A slider
+- `fields.tsx`: `SliderField` (Radix slider + number field, optional `actions` in its label row),
+  `ValueField<T>` (typed text → value; `NumberField` is its number form), `CheckField`,
+  `ResetButton` (the per-property reset icon) and `FieldGroup` (a labelled group of fields). A slider
   drag is one ADR-0006 gesture driven by `sliderGesture.ts` (opens on the first value change,
   `update` per animation frame through `beginGesture`, `commit` with the last value on pointer-up,
   cancel on Escape, blur, lost capture or unmount); a keyboard step, a typed value (Enter or blur;
@@ -297,6 +298,36 @@ whether the others differ, shown as "Mixed"); clips on a locked track disable th
   `Speed` percent (rounded and clamped to 10..=10000 before sending), the logarithmic speed slider
   (0..1000, detent at 1×), fades in seconds clamped to the room left by the other fade, durations
   rounded to whole frames.
+- `transformValues.ts` (pure, tested): position fraction ↔ canvas pixels (`x × width`, `y ×
+  height`), signed scale ↔ percent (magnitude clamped to `CLIP_SCALE_MIN..=CLIP_SCALE_MAX`, sign
+  kept, 0 % → 1 %) on a logarithmic slider (1 %..10 000 %, detent at 100 %), `scaleWith` (aspect
+  lock: the other axis keeps its ratio to the edited one, so uniform stays uniform and a mirrored
+  axis stays mirrored), `rotate90` (+90°, wrapped by whole turns past 360°), opacity and blur in
+  percent, crop insets in percent (each clamped to `1 − opposite − 1 %`), `cropForRatio` (centred
+  insets of a display-oriented `width × height` source for a ratio; `null` = Free = no crop),
+  `activeCropPreset`, `isOffDefault` (a reset would change something: off the default or keyframed),
+  and `#rrggbbaa` colours (native-input `#rrggbb` keeps the alpha; typed `#rgb`, `#rrggbb`,
+  `#rrggbbaa`).
+- **Transform** (F1.70–F1.75, F1.84, F1.85; `applies`: `clip.visual != null`, listed first):
+  position X/Y in canvas pixels (number fields), scale with an aspect-lock toggle (UI state,
+  starts on when every clip is uniform; locked shows one Scale slider, unlocked width and height),
+  rotation (−360..360 slider, any typed angle) with a Rotate 90° button, opacity, flip H/V toggles,
+  crop (four inset fields plus Free / 16:9 / 9:16 / 1:1 / 4:3, which need every clip's source to
+  have a known size of the same shape) and fit (Fit / Fill / Stretch). Crop and fit only show and
+  only send for clips with a picture from a file (`hasPicture`: not colour or text clips). Sliders
+  are `setClipProperty` gestures; fields, toggles, presets and Rotate 90° one commit. One value goes
+  to every selected clip, so editing one axis of a vector property (position, scale, crop, flip)
+  sends the first clip's other components. Each property row has a reset icon (enabled when some
+  clip is off the default) sending `resetClipProperties(clips, [key])`; **Reset all** sends the
+  seven visual keys (`VISUAL_KEYS`), never the audio ones. Crop handles in the preview are task
+  0360.
+- **Canvas** (F1.76, `CanvasSection.tsx`): kind buttons Colour / Blur / Image (one
+  `setCanvasBackground` commit each; switching starts from black, blur 50 % or the first image;
+  Image is disabled without image media). Colour: a native `<input type="color">` driven by
+  `colorGesture.ts` (`input` events are one gesture of updates, the native `change` event commits,
+  losing focus with the gesture open commits its last value so it never blocks other edits,
+  unmount cancels) plus a hex field (one commit). Blur: a `SliderField` gesture in percent. Image:
+  a grid of the project's image media with posters (`Thumbnail`), one commit per pick.
 - Audio: `setClipProperty` volume / fadeIn / fadeOut. Speed: `setClipSpeed` (slider, field, presets
   0.25/0.5/1/2/4), `setClipProperty(preservePitch)` on the clips with sound, `setClipReverse`, the
   resulting duration and "muted above 4×". Duration (images, colour, freeze): seconds field →
@@ -363,7 +394,8 @@ Vitest (`ui/`), colocated `*.test.ts(x)`:
 
 - pure modules are tested directly: geometry, hit testing, selection, snapping, drag planning, drop,
   gap, navigation, zoom math, filmstrip/waveform mapping, the product cache, browse, skim, waveform drawing, import summaries, relink, layout storage, shortcuts, actions;
-- components are tested with Testing Library: `MediaBin`, `HomeScreen`, `PreviewArea`, the dialogs,
+- components are tested with Testing Library: `MediaBin`, `HomeScreen`, `PreviewArea`, the inspector
+  sections (shell, Transform, Canvas, Audio, Speed, Duration), the dialogs,
   `StatusBar`, `MainMenu`, `HistoryPanel`, `Toaster`, `ErrorDialog`, `AboutDialog`; the toast queue,
   error-toast mapping and licence search/paging are pure and tested directly;
 - `bindings.ts` mocks (`commands.*.mock`) come from tauri-specta's `.mocks()`; no test invents a Rust

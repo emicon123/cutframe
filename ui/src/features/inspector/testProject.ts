@@ -6,14 +6,21 @@ import type {
   MediaView_Serialize,
   TrackKind,
   TrackView_Serialize,
+  VisualProps_Serialize,
 } from "@/bindings";
 import { FLICKS_PER_SECOND } from "@/lib/time";
 import type { ProjectState } from "@/stores/projectStore";
+
+import { DEFAULT_VISUAL } from "./transformValues";
 
 export const S = FLICKS_PER_SECOND;
 
 export function audio(overrides: Partial<AudioProps_Serialize> = {}): AudioProps_Serialize {
   return { volume: { value: 1 }, fadeIn: 0, fadeOut: 0, preservePitch: true, ...overrides };
+}
+
+export function visual(overrides: Partial<VisualProps_Serialize> = {}): VisualProps_Serialize {
+  return { ...DEFAULT_VISUAL, ...overrides };
 }
 
 /** A 2 s clip of video `v` at 1× with sound, unless overridden. */
@@ -42,15 +49,19 @@ export function track(
   return { id, kind, name: id, muted: false, hidden: false, locked, clips };
 }
 
-export function media(id: string, kind: MediaKind): MediaView_Serialize {
+export function media(
+  id: string,
+  kind: MediaKind,
+  size: [number, number] | null = kind === "audio" ? null : [1920, 1080],
+): MediaView_Serialize {
   return {
     id,
     kind,
     fileName: `${id}.file`,
     path: `C:\\media\\${id}`,
     duration: kind === "image" ? null : 10 * S,
-    displayWidth: null,
-    displayHeight: null,
+    displayWidth: size?.[0] ?? null,
+    displayHeight: size?.[1] ?? null,
     frameRate: null,
     videoCodec: null,
     hdr: null,
@@ -62,7 +73,12 @@ export function media(id: string, kind: MediaKind): MediaView_Serialize {
   };
 }
 
-export const MEDIA = [media("v", "video"), media("a", "audio"), media("img", "image")];
+export const MEDIA = [
+  media("v", "video"),
+  media("a", "audio"),
+  media("img", "image"),
+  media("tall", "image", [1080, 1920]),
+];
 
 export function projectState(tracks: TrackView_Serialize[], revision = 1): ProjectState {
   return {

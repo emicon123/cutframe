@@ -63,6 +63,15 @@ export type InspectorSection = {
   Component: ComponentType<SectionProps>;
 };
 
+/** The clips that draw: position, scale, rotation, opacity, flip (Transform section). */
+export const hasVisual = (item: InspectorItem): boolean => item.clip.visual != null;
+
+/**
+ * The clips that show a picture from a media file (video, image, freeze frame): crop and fit.
+ * Colour and text clips are canvas-sized and ignore them.
+ */
+export const hasPicture = (item: InspectorItem): boolean => hasVisual(item) && item.media != null;
+
 /** The clips that play sound: volume and fades (Audio section). */
 export const hasAudio = (item: InspectorItem): boolean => item.clip.audio != null;
 

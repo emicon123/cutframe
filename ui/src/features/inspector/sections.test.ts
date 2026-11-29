@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import { SECTIONS } from "./registry";
-import { inspectorItems, type InspectorSection, shared, visibleSections } from "./sections";
-import { audio, clip, projectState, S, track } from "./testProject";
+import { inspectorItems, shared, visibleSections } from "./sections";
+import { audio, clip, projectState, S, track, visual } from "./testProject";
+
+const songSource = { kind: "media", media: "a", sourceIn: 0, speed: 100, reverse: false } as const;
 
 const { project } = projectState([
   track("main", "video", [
@@ -83,15 +85,31 @@ describe("visibleSections", () => {
     expect(visibleSections(SECTIONS, [])).toEqual([]);
   });
 
-  it("picks up a new registered section without other changes (task 0350's Transform)", () => {
-    const transform: InspectorSection = {
-      id: "transform",
-      title: "Transform",
-      applies: (item) => item.track.kind === "video",
-      Component: () => null,
-    };
-    const shown = visibleSections([transform, ...SECTIONS], inspectorItems(project, ["image"]));
-    expect(shown.map(({ section }) => section.id)).toEqual(["transform", "duration"]);
+  it("lists Transform first for every clip that draws, colour cards included", () => {
+    const { project: drawn } = projectState([
+      track("main", "video", [
+        clip("video", { visual: visual() }),
+        clip("color", {
+          start: 2 * S,
+          audio: null,
+          visual: visual(),
+          source: { kind: "color", color: "#ff0000ff" },
+        }),
+      ]),
+      track("music", "audio", [clip("song", { source: { ...songSource } })]),
+    ]);
+    const shown = (selected: string[]) =>
+      visibleSections(SECTIONS, inspectorItems(drawn, selected)).map(({ section, targets }) => [
+        section.id,
+        targets.map((item) => item.clip.id),
+      ]);
+    expect(shown(["video"])).toEqual([
+      ["transform", ["video"]],
+      ["audio", ["video"]],
+      ["speed", ["video"]],
+    ]);
+    expect(shown(["video", "color"])).toEqual([["transform", ["video", "color"]]]);
+    expect(shown(["song"]).map(([id]) => id)).not.toContain("transform");
   });
 });
 

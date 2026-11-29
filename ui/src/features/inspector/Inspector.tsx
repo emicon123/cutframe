@@ -1,7 +1,7 @@
 /**
- * The inspector panel (clip-speed-audio design §6): project info with no clip selected, otherwise
- * the clip sections the selection has in common (`SECTIONS`), each editing every selected clip it
- * applies to. Values come from the model; mixed values show as such.
+ * The inspector panel (clip-speed-audio design §6): project info and the canvas background with
+ * no clip selected, otherwise the clip sections the selection has in common (`SECTIONS`), each
+ * editing every selected clip it applies to. Values come from the model; mixed values show as such.
  */
 import { Fragment, type ReactNode, useState } from "react";
 import { useStore } from "zustand";
@@ -15,6 +15,7 @@ import { run } from "@/stores/appStore";
 import { useProjectStore } from "@/stores/projectStore";
 import { selectionStore } from "@/stores/selectionStore";
 
+import { CanvasSection } from "./CanvasSection";
 import { SECTIONS } from "./registry";
 import { anyLocked, type InspectorItem, inspectorItems, visibleSections } from "./sections";
 
@@ -80,6 +81,8 @@ function ProjectInfo({ project }: { project: ProjectView_Serialize }) {
         <Row label={t.inspector.duration}>{formatTimecode(project.duration, project.settings.frameRate)}</Row>
         <Row label={t.inspector.tracks}>{project.tracks.length}</Row>
       </dl>
+      <Separator />
+      <CanvasSection project={project} />
     </div>
   );
 }
