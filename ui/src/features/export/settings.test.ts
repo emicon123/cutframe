@@ -16,7 +16,10 @@ import {
   parseFrameRateValue,
   parseMbps,
   projectExportRate,
+  targetExtension,
+  usesExportSlot,
   withCodec,
+  withTarget,
 } from "./settings";
 
 const landscape: ProjectSettings = {
@@ -44,6 +47,41 @@ describe("initialForm", () => {
     expect(form.video).toEqual(PRESETS.youtube1080);
     expect(initialForm("x", { ...landscape, width: 1080, height: 1920 }, "").preset).toBe("shorts");
   });
+
+  it("starts as a video unless told otherwise, with the given frame time", () => {
+    expect(initialForm("x", landscape, "")).toMatchObject({ kind: "video", stillTime: 0 });
+    expect(initialForm("x", landscape, "", 1234, "still")).toMatchObject({ kind: "still", stillTime: 1234 });
+  });
+});
+
+describe("targets", () => {
+  const form = initialForm("Trip", landscape, "D:\\Videos");
+
+  it("gives each target and format its extension", () => {
+    expect(targetExtension(form)).toBe(".mp4");
+    expect(targetExtension({ ...form, kind: "audio", audioFormat: "wav" })).toBe(".wav");
+    expect(targetExtension({ ...form, kind: "audio", audioFormat: "mp3" })).toBe(".mp3");
+    expect(targetExtension({ ...form, kind: "audio", audioFormat: "aac" })).toBe(".m4a");
+    expect(targetExtension({ ...form, kind: "still", stillFormat: "png" })).toBe(".png");
+    expect(targetExtension({ ...form, kind: "still", stillFormat: "jpeg" })).toBe(".jpg");
+  });
+
+  it("swaps a typed extension of the old target for the new one and keeps other names", () => {
+    const typed = { ...form, name: "Trip.MP4" };
+    expect(withTarget(typed, { kind: "audio" }).name).toBe("Trip.wav");
+    expect(withTarget(withTarget(typed, { kind: "audio" }), { audioFormat: "aac" }).name).toBe("Trip.m4a");
+    expect(withTarget(withTarget(typed, { kind: "still" }), { stillFormat: "jpeg" }).name).toBe("Trip.jpg");
+    expect(withTarget(form, { kind: "still" })).toMatchObject({ kind: "still", name: "Trip" });
+    expect(withTarget({ ...form, name: "Trip 2026.11.27" }, { kind: "audio" }).name).toBe("Trip 2026.11.27");
+    // A name that is only the extension stays.
+    expect(withTarget({ ...form, name: ".mp4" }, { kind: "audio" }).name).toBe(".mp4");
+  });
+
+  it("puts only video and audio in the export slot", () => {
+    expect(usesExportSlot("video")).toBe(true);
+    expect(usesExportSlot("audio")).toBe(true);
+    expect(usesExportSlot("still")).toBe(false);
+  });
 });
 
 describe("path", () => {
@@ -58,6 +96,14 @@ describe("path", () => {
     expect(joinExportPath("D:\\Videos\\", "Trip.mp4")).toBe("D:\\Videos\\Trip.mp4");
     expect(joinExportPath("C:\\", "a")).toBe("C:\\a.mp4");
     expect(joinExportPath("D:/Videos/", "a")).toBe("D:/Videos\\a.mp4");
+  });
+
+  it("adds the target's extension unless the name ends in it", () => {
+    expect(exportFileName("Mix", ".wav")).toBe("Mix.wav");
+    expect(exportFileName("Mix.WAV", ".wav")).toBe("Mix.WAV");
+    // Another target's extension is part of the name; Rust would refuse it as the extension.
+    expect(exportFileName("Mix.mp4", ".mp3")).toBe("Mix.mp4.mp3");
+    expect(joinExportPath("D:\\Pictures\\", "Frame", ".jpg")).toBe("D:\\Pictures\\Frame.jpg");
   });
 });
 
@@ -108,6 +154,24 @@ describe("buildRequest", () => {
     expect(buildRequest({ ...custom, video: { ...custom.video, quality: "low" } })).toMatchObject({
       settings: { target: { settings: { quality: { kind: "low" } } } },
     });
+  });
+
+  it("maps the audio only and the current frame, with the frame's time", () => {
+    expect(buildRequest({ ...form, kind: "audio", audioFormat: "aac" })).toEqual({
+      ok: true,
+      settings: { path: "D:\\Videos\\Trip.m4a", target: { kind: "audio", format: "aac" } },
+    });
+    expect(buildRequest({ ...form, kind: "still", stillFormat: "jpeg", stillTime: 8_467_200_000 })).toEqual({
+      ok: true,
+      settings: {
+        path: "D:\\Videos\\Trip.jpg",
+        target: { kind: "still", format: "jpeg", time: 8_467_200_000 },
+      },
+    });
+    // The video's custom bitrate text does not matter for the other targets.
+    const badBitrate = { ...form, customMbps: "fast", video: { ...form.video, quality: "custom" as const } };
+    expect(buildRequest({ ...badBitrate, kind: "audio" }).ok).toBe(true);
+    expect(buildRequest({ ...badBitrate, kind: "still" }).ok).toBe(true);
   });
 
   it("names the field to fix before asking Rust", () => {

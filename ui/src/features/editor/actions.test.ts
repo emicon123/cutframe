@@ -40,7 +40,6 @@ const ctx = (overrides: Partial<ActionContext> = {}): ActionContext => ({
   canPlay: true,
   playing: false,
   looping: false,
-  exporting: false,
   previewingMedia: false,
   fullScreen: false,
   previewQuality: "full",
@@ -259,10 +258,9 @@ describe("export action", () => {
     useExportStore.setState({ dialogOpen: false });
   });
 
-  it("is disabled on an empty timeline, on the home screen and while an export runs", () => {
+  it("is disabled on an empty timeline and on the home screen", () => {
     expect(item(ctx({ canPlay: false }))?.disabled).toBe(true);
     expect(item(ctx({ editorOpen: false }))?.disabled).toBe(true);
-    expect(item(ctx({ exporting: true }))?.disabled).toBe(true);
   });
 });
 

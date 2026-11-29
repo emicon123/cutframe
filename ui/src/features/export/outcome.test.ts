@@ -24,7 +24,7 @@ const failed = (error: ExportErrorKind, extra: Partial<Extract<ExportOutcome, { 
   );
 
 describe("exportEndToast", () => {
-  it("names the file and its size when done", () => {
+  it("names the file and its size when done, with the file buttons", () => {
     const toast = exportEndToast(
       {
         kind: "report",
@@ -38,7 +38,12 @@ describe("exportEndToast", () => {
       },
       mediaName,
     );
-    expect(toast).toEqual({ tone: "success", text: t.export.doneTitle("Trip.mp4"), detail: "45.2 MB" });
+    expect(toast).toEqual({
+      tone: "success",
+      text: t.export.doneTitle("Trip.mp4"),
+      detail: "45.2 MB",
+      action: { kind: "exportedFile", path: "D:\\Videos\\Trip.mp4" },
+    });
   });
 
   it("shows nothing for a cancelled export", () => {

@@ -2,8 +2,11 @@ import { create } from "zustand";
 
 export type ToastTone = "info" | "success" | "error";
 
-/** A button on a toast. Only one exists today: open the logs folder (F0.09). */
-export type ToastAction = "openLogs";
+/**
+ * Buttons on a toast: open the logs folder (F0.09), or *Show in folder* and *Play* / *Open* for a
+ * file an export wrote (`path` is `exportReport`'s `done.path`, F1.98).
+ */
+export type ToastAction = "openLogs" | { kind: "exportedFile"; path: string };
 
 export type Toast = {
   id: number;
@@ -25,6 +28,11 @@ export const TOAST_DURATION_MS: Readonly<Record<ToastTone, number>> = {
   success: 4000,
   error: 10000,
 };
+
+/** How long a toast stays: one with file buttons as long as an error, so they can be reached. */
+export function toastDuration(toast: Pick<Toast, "tone" | "action">): number {
+  return typeof toast.action === "object" ? TOAST_DURATION_MS.error : TOAST_DURATION_MS[toast.tone];
+}
 
 /** More than this and the oldest toast is dropped. */
 export const MAX_TOASTS = 4;

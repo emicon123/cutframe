@@ -2,7 +2,7 @@ import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 
 import { type ClipId, commands, type PreviewQuality } from "@/bindings";
-import { openExportDialog, useExportStore } from "@/features/export/exportStore";
+import { openExportDialog } from "@/features/export/exportStore";
 import { importFromDialog } from "@/features/media-bin/importActions";
 import { openLogsFolder } from "@/features/notifications/logs";
 import {
@@ -100,8 +100,6 @@ export type ActionContext = {
   playing: boolean;
   /** Loop playback is on. */
   looping: boolean;
-  /** An export is running (only one at a time). */
-  exporting: boolean;
   /** A media item plays in the preview on its own instead of the timeline (F1.17). */
   previewingMedia: boolean;
   /** The preview fills the full-screen window (F1.63). */
@@ -122,9 +120,6 @@ export type PlaybackFlags = Pick<ActionContext, "playing" | "looping" | "preview
 
 /** The preview-store part of the context. */
 export type PreviewFlags = Pick<ActionContext, "fullScreen" | "previewQuality">;
-
-/** The export-store part of the context. */
-export type ExportFlags = Pick<ActionContext, "exporting">;
 
 /** The UI-store part of the context. */
 export type UiFlags = Pick<
@@ -297,8 +292,9 @@ export const ACTIONS: readonly Action[] = [
     label: t.file.export,
     shortcuts: [{ key: "e", ctrl: true }],
     blockDefault: true,
-    // Something to export, and no export running yet (export.md §2, §5.4).
-    enabled: (ctx) => editing(ctx) && ctx.canPlay && !ctx.exporting,
+    // Something to export. Also while an export runs: a frame can be exported beside it, and the
+    // dialog offers only that then (export.md §10.2).
+    enabled: (ctx) => editing(ctx) && ctx.canPlay,
     run: openExportDialog,
   },
   {
@@ -835,15 +831,12 @@ const NO_PLAYBACK: PlaybackFlags = { playing: false, looping: false, previewingM
 
 const NO_PREVIEW: PreviewFlags = { fullScreen: false, previewQuality: "full" };
 
-const NO_EXPORT: ExportFlags = { exporting: false };
-
 export function actionContext(
   state: ProjectState | null,
   flags: UiFlags = NO_UI_FLAGS,
   selection: SelectionFlags = NO_SELECTION,
   clips: ClipFlags = NO_CLIP_FLAGS,
   playback: PlaybackFlags = NO_PLAYBACK,
-  exporting: ExportFlags = NO_EXPORT,
   preview: PreviewFlags = NO_PREVIEW,
 ): ActionContext {
   const history = state?.history;
@@ -859,7 +852,6 @@ export function actionContext(
     ...selection,
     ...clips,
     ...playback,
-    ...exporting,
     ...preview,
   };
 }
@@ -916,7 +908,6 @@ export function currentActionContext(): ActionContext {
     selectionFlags(selection),
     clipFlags(state, selection.clips),
     playbackFlags(playheadStore.getState()),
-    { exporting: useExportStore.getState().job !== null },
     previewFlags(usePreviewStore.getState()),
   );
 }
@@ -931,9 +922,8 @@ export function useActionContext(): ActionContext {
   const project = useProjectStore(useShallow((s) => actionContext(s.state)));
   // Shallow-compared too: playback ticks re-render only on play/pause and loop changes.
   const playback = useStore(playheadStore, useShallow(playbackFlags));
-  const exporting = useExportStore((s) => s.job !== null);
   const preview = usePreviewStore(useShallow(previewFlags));
-  return { ...project, ...flags, ...selection, ...clips, ...playback, exporting, ...preview };
+  return { ...project, ...flags, ...selection, ...clips, ...playback, ...preview };
 }
 
 export function getAction(id: ActionId, actions: readonly Action[] = ACTIONS): Action {

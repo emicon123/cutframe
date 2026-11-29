@@ -3,8 +3,9 @@ import { finishExport, setCapabilities, useExportStore } from "@/features/export
 import { useAppStore } from "@/stores/appStore";
 
 /**
- * Feeds the export events into the export store: `jobProgress` (the export stages; other jobs are
- * ignored there), `exportReport`, `jobFinished` (the card goes away and the result toast shows)
+ * Feeds the export events into the export store, which routes them by job id (a still can run
+ * beside a video or audio export): `jobProgress` (the export stages; other jobs are ignored there),
+ * `exportReport`, `jobFinished` (the card goes away or shows the file, and the result toast shows)
  * and `exportCapabilitiesChanged` (the session's encoder probe). Start it before an export can
  * start. Returns a cleanup function.
  */

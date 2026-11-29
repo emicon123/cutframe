@@ -4,6 +4,7 @@ import {
   commands,
   type ExportCapabilities,
   type ExportReport,
+  type ExportSettings_Deserialize,
   type JobFinished,
   type JobId,
   type JobProgress,
@@ -33,24 +34,39 @@ export type ExportJob = {
   cancelling: boolean;
 };
 
+/** A file a video or audio export wrote: the card's done state (task 0400). */
+export type ExportedFile = { id: JobId; path: string };
+
 export type ExportState = {
   dialogOpen: boolean;
   /** The session's encoder probe; `null` until the dialog first asked. */
   capabilities: ExportCapabilities | null;
-  /** One export at a time; `null` when none runs. */
+  /** The running video or audio export (one at a time, export.md §5.1); `null` when none runs. */
   job: ExportJob | null;
-  /** The report of an export whose `jobFinished` has not arrived yet. */
-  report: ExportReport | null;
+  /**
+   * Still-frame exports started and not finished. They run beside `job` (export.md §10.2), never
+   * show the card and do not keep the app from quitting.
+   */
+  stills: JobId[];
+  /** Still starts whose `startExport` has not resolved: export progress of an unknown job is theirs. */
+  pendingStills: number;
+  /** Reports whose `jobFinished` has not arrived yet; a still's can arrive while a video runs. */
+  reports: ExportReport[];
+  /** The last video or audio export that wrote a file, until dismissed or the next export starts. */
+  done: ExportedFile | null;
   /** Recently finished ids, so a late `started` or progress does not bring a job back. */
   finished: JobId[];
 };
 
 export type ExportAction =
-  | { type: "started"; id: JobId }
+  | { type: "started"; id: JobId; still: boolean }
+  | { type: "stillStarting" }
+  | { type: "stillStartFailed" }
   | { type: "progress"; event: JobProgress; now: number }
   | { type: "report"; event: ExportReport }
   | { type: "finished"; id: JobId }
   | { type: "cancelRequested" }
+  | { type: "dismissDone" }
   | { type: "capabilities"; capabilities: ExportCapabilities }
   | { type: "dialog"; open: boolean };
 
@@ -66,7 +82,10 @@ export const initialExportState: ExportState = {
   dialogOpen: false,
   capabilities: null,
   job: null,
-  report: null,
+  stills: [],
+  pendingStills: 0,
+  reports: [],
+  done: null,
   finished: [],
 };
 
@@ -80,22 +99,44 @@ const newJob = (id: JobId): ExportJob => ({
 });
 
 /**
- * Applies one event or user action. Events can arrive before `startExport` resolves, and only one
- * export runs at a time, so progress with an export stage is the running export whether or not its
- * id is known yet (this also picks up an export a reloaded webview did not start).
+ * Applies one event or user action, routing by job id. Events can arrive before `startExport`
+ * resolves, and only one video or audio export runs at a time, so export progress of an unknown
+ * job is the running export (this also picks up an export a reloaded webview did not start),
+ * except beside a known export or while a still starts: then it is a still's.
  */
 export function exportReducer(state: ExportState, action: ExportAction): ExportState {
   switch (action.type) {
-    case "started":
-      if (state.finished.includes(action.id) || state.job?.id === action.id) return state;
-      return { ...state, job: newJob(action.id) };
+    case "started": {
+      const { id } = action;
+      if (action.still) {
+        const pendingStills = Math.max(0, state.pendingStills - 1);
+        if (state.finished.includes(id) || state.stills.includes(id)) return { ...state, pendingStills };
+        return {
+          ...state,
+          pendingStills,
+          stills: [...state.stills, id],
+          job: state.job?.id === id ? null : state.job,
+        };
+      }
+      if (state.finished.includes(id) || state.job?.id === id) return state;
+      return { ...state, job: newJob(id), done: null };
+    }
+    case "stillStarting":
+      return { ...state, pendingStills: state.pendingStills + 1 };
+    case "stillStartFailed":
+      return { ...state, pendingStills: Math.max(0, state.pendingStills - 1) };
     case "progress": {
       const { jobId, stage, progress = null } = action.event;
-      if (!EXPORT_STAGES.has(stage) || state.finished.includes(jobId)) return state;
-      const job = state.job?.id === jobId ? state.job : newJob(jobId);
+      if (!EXPORT_STAGES.has(stage) || state.finished.includes(jobId) || state.stills.includes(jobId)) {
+        return state;
+      }
+      const known = state.job?.id === jobId ? state.job : null;
+      if (known === null && (state.job !== null || state.pendingStills > 0)) return state;
+      const job = known ?? newJob(jobId);
       const encoding = stage === "exportEncoding" && progress !== null;
       return {
         ...state,
+        done: known ? state.done : null,
         job: {
           ...job,
           stage,
@@ -106,18 +147,31 @@ export function exportReducer(state: ExportState, action: ExportAction): ExportS
       };
     }
     case "report":
-      return { ...state, report: action.event };
-    case "finished": {
-      if (state.job?.id !== action.id && state.report?.jobId !== action.id) return state;
       return {
         ...state,
-        job: null,
-        report: null,
-        finished: [...state.finished, action.id].slice(-FINISHED_MEMORY),
+        reports: [...state.reports.filter((r) => r.jobId !== action.event.jobId), action.event].slice(
+          -FINISHED_MEMORY,
+        ),
+      };
+    case "finished": {
+      const { id } = action;
+      const report = state.reports.find((r) => r.jobId === id);
+      const isJob = state.job?.id === id;
+      if (!isJob && !state.stills.includes(id) && report === undefined) return state;
+      const outcome = report?.outcome;
+      return {
+        ...state,
+        job: isJob ? null : state.job,
+        stills: state.stills.filter((s) => s !== id),
+        reports: state.reports.filter((r) => r.jobId !== id),
+        done: isJob && outcome?.kind === "done" ? { id, path: outcome.path } : state.done,
+        finished: [...state.finished, id].slice(-FINISHED_MEMORY),
       };
     }
     case "cancelRequested":
       return state.job ? { ...state, job: { ...state.job, cancelling: true } } : state;
+    case "dismissDone":
+      return { ...state, done: null };
     case "capabilities":
       // The probe result never goes back to "not probed" (a late first answer after the event).
       if (state.capabilities?.probed && !action.capabilities.probed) return state;
@@ -128,12 +182,12 @@ export function exportReducer(state: ExportState, action: ExportAction): ExportS
 }
 
 /**
- * How the export with this `jobFinished` ended, or `null` when it is not the export (any other
+ * How the export with this `jobFinished` ended, or `null` when it is not an export (any other
  * job). A cancelled export has no report; a failure without one is worded from the `IpcError`.
  */
 export function exportEnd(state: ExportState, event: JobFinished): ExportEnd | null {
-  const report = state.report?.jobId === event.jobId ? state.report : null;
-  if (state.job?.id !== event.jobId && report === null) return null;
+  const report = state.reports.find((r) => r.jobId === event.jobId) ?? null;
+  if (state.job?.id !== event.jobId && !state.stills.includes(event.jobId) && report === null) return null;
   if (report) return { kind: "report", outcome: report.outcome };
   const error = event.result.Err;
   if (!error || error.kind === "cancelled") return { kind: "cancelled" };
@@ -155,7 +209,10 @@ export function mediaName(id: MediaId): string {
   return media?.fileName ?? t.export.unknownMedia;
 }
 
-/** Ends the export of `event` (if it is one): clears the card and shows the toast. */
+/**
+ * Ends the export of `event` (if it is one): a video or audio export's card goes away or shows its
+ * file, and the toast says how it ended, for a still too.
+ */
 export function finishExport(event: JobFinished): void {
   const end = exportEnd(useExportStore.getState(), event);
   if (end === null) return;
@@ -176,14 +233,36 @@ export function closeExportDialog(): void {
   dispatch({ type: "dialog", open: false });
 }
 
-export function exportStarted(id: JobId): void {
-  dispatch({ type: "started", id });
+/**
+ * Starts an export and records its job: a video or audio export becomes the card's job, a still
+ * is only routed by id. Rejects with `startExport`'s error.
+ */
+export async function startExportJob(
+  settings: ExportSettings_Deserialize,
+  overwrite: boolean,
+): Promise<JobId> {
+  const still = settings.target.kind === "still";
+  if (still) dispatch({ type: "stillStarting" });
+  try {
+    const id = await commands.startExport(settings, overwrite);
+    dispatch({ type: "started", id, still });
+    return id;
+  } catch (error) {
+    if (still) dispatch({ type: "stillStartFailed" });
+    throw error;
+  }
+}
+
+/** The done card's dismiss button. */
+export function dismissExportDone(): void {
+  dispatch({ type: "dismissDone" });
 }
 
 export function setCapabilities(capabilities: ExportCapabilities): void {
   dispatch({ type: "capabilities", capabilities });
 }
 
+/** A video or audio export runs (the quit guard); a still never counts. */
 export function exportRunning(): boolean {
   return useExportStore.getState().job !== null;
 }

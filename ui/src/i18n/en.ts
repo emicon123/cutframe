@@ -1,10 +1,12 @@
 import {
+  type AudioExportFormat,
   type BuildProfile,
   type EncoderKind,
   type ExportErrorKind,
   type ExportIssue,
   type ExportQuality,
   type ExportResolution,
+  type ExportTarget,
   type GpuDeviceType,
   type GpuFallback,
   type HdrTransfer,
@@ -16,6 +18,7 @@ import {
   type MediaKind,
   type MediaStatus,
   type PreviewQuality,
+  type StillFormat,
   type UiLanguage,
   type VideoCodec,
 } from "@/bindings";
@@ -340,9 +343,35 @@ export const en = {
   },
   /** Export dialog, progress card and results (export.md §2, §7). */
   export: {
-    title: "Export video",
-    description: "An MP4 file for YouTube. You can keep editing while it exports.",
+    title: "Export",
+    description:
+      "A video for YouTube, the audio only or the current frame. You can keep editing while it exports.",
     close: "Close",
+    /** Accessible name of the Video / Audio only / Current frame choice. */
+    target: "What to export",
+    targets: {
+      video: "Video",
+      audio: "Audio only",
+      still: "Current frame",
+    } satisfies Record<ExportTarget["kind"], string>,
+    format: "Format",
+    audioFormatOptions: {
+      wav: "WAV (lossless)",
+      mp3: "MP3 (320 kbps)",
+      aac: "AAC (.m4a, 256 kbps)",
+    } satisfies Record<AudioExportFormat, string>,
+    /** The format in the summary line. */
+    audioFormats: { wav: "WAV", mp3: "MP3", aac: "AAC" } satisfies Record<AudioExportFormat, string>,
+    stillFormatOptions: {
+      png: "PNG (lossless)",
+      jpeg: "JPEG",
+    } satisfies Record<StillFormat, string>,
+    stillFormats: { png: "PNG", jpeg: "JPEG" } satisfies Record<StillFormat, string>,
+    frame: "Frame",
+    /** The still's time when the dialog opened, as a timecode. */
+    frameAtPlayhead: (timecode: string) => `At the playhead, ${timecode}`,
+    /** A video or audio export runs, so only a frame can be exported now (export.md §10.2). */
+    slotBusy: "An export is running. Wait for it to finish, or export the current frame now.",
     preset: "Preset",
     presets: {
       youtube1080: "YouTube 1080p",
@@ -351,7 +380,6 @@ export const en = {
       custom: "Custom",
     } satisfies Record<PresetLabel, string>,
     fileName: "File name",
-    extension: ".mp4",
     folder: "Folder",
     browse: "Browse…",
     browseTitle: "Choose the export folder",
@@ -408,6 +436,8 @@ export const en = {
       video: (codec: string, bitrate: string) => `${codec} ${bitrate}`,
       audio: (bitrate: string) => `AAC ${bitrate}`,
       estimate: (size: string) => `about ${size}`,
+      /** A still's frame, e.g. "Frame at 00:00:12:03". */
+      frameAt: (timecode: string) => `Frame at ${timecode}`,
       upscaled: "upscaled",
       free: (size: string) => `${size} free on this drive`,
     },
@@ -445,6 +475,21 @@ export const en = {
       cancel: "Cancel",
       cancelTip: "Cancel the export",
       cancelling: "Cancelling…",
+      /** The card after a video or audio export wrote its file. */
+      doneLabel: "Finished export",
+      dismiss: "Dismiss",
+    },
+    /** The buttons for a file an export wrote, on the done toast and card (F1.98). */
+    fileActions: {
+      reveal: "Show in folder",
+      play: "Play",
+      open: "Open",
+      /** `fileNotFound`: the file was moved or deleted after the export. */
+      missing: (fileName: string) => `“${fileName}” was moved or deleted`,
+      revealUnavailable: "File Explorer could not be opened",
+      openUnavailable: "No app on this computer could open the file",
+      revealFailed: "The file could not be shown in its folder",
+      openFailed: "The file could not be opened",
     },
     doneTitle: (fileName: string) => `Exported “${fileName}”`,
     failedTitle: "The export failed",
@@ -456,10 +501,10 @@ export const en = {
       decodeFailedUnknown: "A media file could not be decoded.",
       noEncoder:
         "No video encoder of this computer could export these settings. Try another resolution or encoder.",
-      encoderFailed: "The video encoder stopped with an error. Try again or choose another encoder.",
+      encoderFailed: "The encoder stopped with an error. Try again or change the export settings.",
       diskFull: "The drive is full. Free up space or choose another folder.",
       writeFailed: "The file could not be written. Check the folder and try again.",
-      writeFailedKept: (path: string) => `The finished video could not be renamed and was kept as “${path}”.`,
+      writeFailedKept: (path: string) => `The finished file could not be renamed and was kept as “${path}”.`,
       gpu: "The graphics card stopped responding. Try again.",
       internal: "Something went wrong.",
     } satisfies Record<

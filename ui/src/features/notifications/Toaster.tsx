@@ -3,9 +3,10 @@ import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { t } from "@/i18n";
+import { ExportedFileButtons } from "@/features/export/ExportedFileButtons";
 import { UpdatePrompt } from "@/features/updater/UpdatePrompt";
 import { cn } from "@/lib/utils";
-import { TOAST_DURATION_MS, type Toast, type ToastTone, useToastStore } from "@/stores/toastStore";
+import { type Toast, toastDuration, type ToastTone, useToastStore } from "@/stores/toastStore";
 
 import { openLogsFolder } from "./logs";
 
@@ -41,12 +42,13 @@ function ToastItem({ toast }: { toast: Toast }) {
   // Hover or keyboard focus keeps the toast; leaving restarts its full duration.
   const [paused, setPaused] = useState(false);
   const Icon = ICONS[toast.tone];
+  const duration = toastDuration(toast);
 
   useEffect(() => {
     if (paused) return;
-    const timer = window.setTimeout(() => dismiss(toast.id), TOAST_DURATION_MS[toast.tone]);
+    const timer = window.setTimeout(() => dismiss(toast.id), duration);
     return () => window.clearTimeout(timer);
-  }, [paused, dismiss, toast.id, toast.tone]);
+  }, [paused, dismiss, toast.id, duration]);
 
   return (
     <div
@@ -80,6 +82,7 @@ function ToastItem({ toast }: { toast: Toast }) {
             {t.toasts.openLogs}
           </Button>
         )}
+        {typeof toast.action === "object" && <ExportedFileButtons path={toast.action.path} />}
       </div>
       <button
         type="button"

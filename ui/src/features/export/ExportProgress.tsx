@@ -1,19 +1,23 @@
-import { X } from "lucide-react";
+import { CircleCheck, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { Button } from "@/components/ui/button";
 import { jobStageText, t } from "@/i18n";
+import { baseName } from "@/lib/fileName";
 
 import { estimateRemainingMs, formatEta } from "./eta";
-import { cancelExport, useExportStore } from "./exportStore";
+import { ExportedFileButtons } from "./ExportedFileButtons";
+import { cancelExport, dismissExportDone, useExportStore } from "./exportStore";
 
 /** How often the ETA text is recomputed between progress events. */
 const ETA_TICK_MS = 1000;
 
 /**
- * The running export in the editor header, never over the preview (export.md §7): stage, percent,
- * ETA and Cancel. Re-renders when the whole percent changes, plus once a second for the ETA.
+ * The running video or audio export in the editor header, never over the preview (export.md §7):
+ * stage, percent, ETA and Cancel. Re-renders when the whole percent changes, plus once a second
+ * for the ETA. Once it wrote its file, the card offers *Show in folder* and *Play* until
+ * dismissed or the next export starts. Still frames never show here (only their toast).
  */
 export function ExportProgress() {
   const job = useExportStore(
@@ -27,7 +31,8 @@ export function ExportProgress() {
         : null,
     ),
   );
-  if (!job) return null;
+  const done = useExportStore((s) => s.done?.path ?? null);
+  if (!job) return done === null ? null : <ExportDone path={done} />;
   const { stage, percent, cancelling } = job;
   const encoding = stage === "exportEncoding";
 
@@ -62,6 +67,27 @@ export function ExportProgress() {
       >
         <X aria-hidden />
         {cancelling ? t.export.progress.cancelling : t.export.progress.cancel}
+      </Button>
+    </div>
+  );
+}
+
+function ExportDone({ path }: { path: string }) {
+  return (
+    <div role="group" aria-label={t.export.progress.doneLabel} className="flex items-center gap-2 text-xs">
+      <CircleCheck className="size-4 shrink-0 text-success" aria-hidden />
+      <span className="max-w-48 truncate" title={path}>
+        {t.export.doneTitle(baseName(path))}
+      </span>
+      <ExportedFileButtons path={path} />
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        aria-label={t.export.progress.dismiss}
+        title={t.export.progress.dismiss}
+        onClick={dismissExportDone}
+      >
+        <X aria-hidden />
       </Button>
     </div>
   );

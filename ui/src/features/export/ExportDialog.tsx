@@ -3,12 +3,15 @@ import { ChevronDown, CircleAlert, TriangleAlert } from "lucide-react";
 import { type ReactNode, useEffect, useId, useState } from "react";
 
 import {
+  type AudioExportFormat,
   commands,
   type ExportCheck,
   type ExportResolution,
   type ExportSettings_Deserialize,
+  type ExportTarget_Deserialize,
   type MediaId,
   type ProjectView,
+  type StillFormat,
   type VideoCodec,
 } from "@/bindings";
 import { Button } from "@/components/ui/button";
@@ -22,23 +25,28 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { openRelink } from "@/features/media-bin/relinkStore";
 import { usePreviewOccluder } from "@/features/preview/occlusion";
 import { t } from "@/i18n";
 import { describeError, isIpcError, logError } from "@/ipc/errors";
-import { formatFrameRate } from "@/lib/time";
+import { formatFrameRate, formatTimecode } from "@/lib/time";
 import { cn } from "@/lib/utils";
+import { playheadStore } from "@/stores/playheadStore";
 import { useProjectStore } from "@/stores/projectStore";
 
-import { closeExportDialog, exportStarted, mediaName, setCapabilities, useExportStore } from "./exportStore";
+import { closeExportDialog, mediaName, setCapabilities, startExportJob, useExportStore } from "./exportStore";
 import { defaultExportFolder, rememberFolder } from "./folder";
 import { type ExportPresetId, PRESET_IDS, presetLabel, type VideoChoice } from "./presets";
 import {
   applyPreset,
+  AUDIO_FORMATS,
   availableEncoders,
   buildRequest,
+  EXPORT_KINDS,
   type ExportForm,
   exportFileName,
+  type ExportKind,
   fixedRateOptions,
   frameRateValue,
   hevcAvailable,
@@ -47,7 +55,11 @@ import {
   projectExportRate,
   QUALITIES,
   RESOLUTIONS,
+  STILL_FORMATS,
+  targetExtension,
+  usesExportSlot,
   withCodec,
+  withTarget,
 } from "./settings";
 import { freeSpaceText, type IssueView, issueViews, summaryLine } from "./summary";
 
@@ -57,8 +69,9 @@ export const CHECK_DEBOUNCE_MS = 150;
 const CODECS: readonly VideoCodec[] = ["h264", "hevc"];
 
 /**
- * File → Export… (export.md §2, §7). Hides the native preview while open (ADR-0005 §4); the form
- * mounts with the dialog, so it starts from the project and the remembered folder each time.
+ * File → Export… (export.md §2, §7): a video, the audio only or the current frame (task 0400).
+ * Hides the native preview while open (ADR-0005 §4); the form mounts with the dialog, so it starts
+ * from the project, the playhead and the remembered folder each time.
  */
 export function ExportDialog() {
   const open = useExportStore((s) => s.dialogOpen);
@@ -78,12 +91,24 @@ export function ExportDialog() {
   );
 }
 
-type Checked = { key: string; check: ExportCheck } | { key: string; error: unknown };
+/** A `checkExport` answer, with the target it was asked for (the summary is worded per target). */
+type Checked =
+  { key: string; target: ExportTarget_Deserialize; check: ExportCheck } | { key: string; error: unknown };
 
 function ExportFormView({ project }: { project: ProjectView }) {
   const capabilities = useExportStore((s) => s.capabilities);
+  // A running video or audio export holds the slot: only a frame can be exported beside it.
+  const slotBusy = useExportStore((s) => s.job !== null);
   const revision = useProjectStore((s) => s.state?.revision ?? 0);
-  const [form, setForm] = useState<ExportForm>(() => initialForm(project.name, project.settings, ""));
+  const [form, setForm] = useState<ExportForm>(() =>
+    initialForm(
+      project.name,
+      project.settings,
+      "",
+      playheadStore.getState().time,
+      useExportStore.getState().job === null ? "video" : "still",
+    ),
+  );
   const [customOpen, setCustomOpen] = useState(false);
   const [checked, setChecked] = useState<Checked | null>(null);
   const [replaceKey, setReplaceKey] = useState<string | null>(null);
@@ -91,6 +116,8 @@ function ExportFormView({ project }: { project: ProjectView }) {
   const [startError, setStartError] = useState<string | null>(null);
   const ids = {
     preset: useId(),
+    audioFormat: useId(),
+    stillFormat: useId(),
     name: useId(),
     folder: useId(),
     resolution: useId(),
@@ -127,7 +154,7 @@ function ExportFormView({ project }: { project: ProjectView }) {
     const timer = window.setTimeout(() => {
       const settings = JSON.parse(requestKey) as ExportSettings_Deserialize;
       commands.checkExport(settings).then(
-        (check) => live && setChecked({ key: requestKey, check }),
+        (check) => live && setChecked({ key: requestKey, target: settings.target, check }),
         (error: unknown) => live && setChecked({ key: requestKey, error }),
       );
     }, CHECK_DEBOUNCE_MS);
@@ -138,13 +165,17 @@ function ExportFormView({ project }: { project: ProjectView }) {
   }, [requestKey, revision, capabilities?.probed]);
 
   const current = checked !== null && checked.key === requestKey ? checked : null;
-  const check = checked && "check" in checked ? checked.check : null;
+  // An older answer stays (dimmed) while the next check runs, but only one for the same target.
+  const shown = checked && "check" in checked && checked.target.kind === form.kind ? checked : null;
+  const check = shown?.check ?? null;
   const checkError = current && "error" in current ? current.error : null;
   const currentCheck = current && "check" in current ? current.check : null;
   const label = presetLabel(form.video, form.preset);
   const confirming = replaceKey !== null && replaceKey === requestKey;
-  const canStart = request.ok && currentCheck !== null && currentCheck.canStart && !starting;
-  const fileName = exportFileName(form.name);
+  const busy = slotBusy && usesExportSlot(form.kind);
+  const canStart = request.ok && currentCheck !== null && currentCheck.canStart && !starting && !busy;
+  const extension = targetExtension(form);
+  const fileName = exportFileName(form.name, extension);
 
   const setVideo = (video: VideoChoice) => setForm((f) => ({ ...f, video }));
 
@@ -153,9 +184,8 @@ function ExportFormView({ project }: { project: ProjectView }) {
     setStarting(true);
     setStartError(null);
     try {
-      const id = await commands.startExport(request.settings, overwrite);
+      await startExportJob(request.settings, overwrite);
       rememberFolder(form.folder);
-      exportStarted(id);
       closeExportDialog();
     } catch (error) {
       setStarting(false);
@@ -205,7 +235,7 @@ function ExportFormView({ project }: { project: ProjectView }) {
   const hevc = hevcAvailable(capabilities);
   const encoders = availableEncoders(capabilities, form.video.codec);
   const autoEncoder = form.video.encoder === null ? (currentCheck?.encoder ?? null) : null;
-  const issues = check ? issueViews(check, label, mediaName) : [];
+  const issues = check ? issueViews(check, form.kind === "video" ? label : null, mediaName) : [];
 
   return (
     <form
@@ -216,23 +246,80 @@ function ExportFormView({ project }: { project: ProjectView }) {
         submit();
       }}
     >
-      <Field label={t.export.preset} htmlFor={ids.preset}>
-        <NativeSelect
-          id={ids.preset}
-          value={label}
-          onChange={(e) => {
-            const value = e.target.value;
-            if (value === "custom") setCustomOpen(true);
-            else setForm((f) => applyPreset(f, value as ExportPresetId));
-          }}
-        >
-          {[...PRESET_IDS, "custom" as const].map((id) => (
-            <option key={id} value={id}>
-              {t.export.presets[id]}
-            </option>
+      <Tabs
+        value={form.kind}
+        onValueChange={(kind) => setForm((f) => withTarget(f, { kind: kind as ExportKind }))}
+      >
+        <TabsList aria-label={t.export.target} className="w-full">
+          {EXPORT_KINDS.map((kind) => (
+            <TabsTrigger key={kind} value={kind}>
+              {t.export.targets[kind]}
+            </TabsTrigger>
           ))}
-        </NativeSelect>
-      </Field>
+        </TabsList>
+      </Tabs>
+
+      {form.kind === "video" && (
+        <Field label={t.export.preset} htmlFor={ids.preset}>
+          <NativeSelect
+            id={ids.preset}
+            value={label}
+            onChange={(e) => {
+              const value = e.target.value;
+              if (value === "custom") setCustomOpen(true);
+              else setForm((f) => applyPreset(f, value as ExportPresetId));
+            }}
+          >
+            {[...PRESET_IDS, "custom" as const].map((id) => (
+              <option key={id} value={id}>
+                {t.export.presets[id]}
+              </option>
+            ))}
+          </NativeSelect>
+        </Field>
+      )}
+
+      {form.kind === "audio" && (
+        <Field label={t.export.format} htmlFor={ids.audioFormat}>
+          <NativeSelect
+            id={ids.audioFormat}
+            value={form.audioFormat}
+            onChange={(e) =>
+              setForm((f) => withTarget(f, { audioFormat: e.target.value as AudioExportFormat }))
+            }
+          >
+            {AUDIO_FORMATS.map((format) => (
+              <option key={format} value={format}>
+                {t.export.audioFormatOptions[format]}
+              </option>
+            ))}
+          </NativeSelect>
+        </Field>
+      )}
+
+      {form.kind === "still" && (
+        <div className="grid grid-cols-2 gap-3">
+          <Field label={t.export.format} htmlFor={ids.stillFormat}>
+            <NativeSelect
+              id={ids.stillFormat}
+              value={form.stillFormat}
+              onChange={(e) => setForm((f) => withTarget(f, { stillFormat: e.target.value as StillFormat }))}
+            >
+              {STILL_FORMATS.map((format) => (
+                <option key={format} value={format}>
+                  {t.export.stillFormatOptions[format]}
+                </option>
+              ))}
+            </NativeSelect>
+          </Field>
+          <div className="grid gap-1.5">
+            <span className="text-xs text-muted-foreground">{t.export.frame}</span>
+            <span className="flex h-9 items-center text-sm tabular-nums">
+              {t.export.frameAtPlayhead(formatTimecode(form.stillTime, project.settings.frameRate))}
+            </span>
+          </div>
+        </div>
+      )}
 
       <Field label={t.export.fileName} htmlFor={ids.name}>
         <div className="flex items-center gap-1.5">
@@ -243,7 +330,7 @@ function ExportFormView({ project }: { project: ProjectView }) {
             aria-invalid={request.ok ? undefined : request.error === "name"}
             onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
           />
-          <span className="text-muted-foreground">{t.export.extension}</span>
+          <span className="text-muted-foreground">{extension}</span>
         </div>
       </Field>
 
@@ -262,135 +349,150 @@ function ExportFormView({ project }: { project: ProjectView }) {
         </div>
       </Field>
 
-      <div className="grid gap-3">
-        <button
-          type="button"
-          aria-expanded={customOpen}
-          onClick={() => setCustomOpen((o) => !o)}
-          className="flex w-fit items-center gap-1 rounded-sm text-sm text-muted-foreground hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
-        >
-          <ChevronDown
-            className={cn("size-4 transition-transform", !customOpen && "-rotate-90")}
-            aria-hidden
-          />
-          {t.export.custom}
-        </button>
-        {customOpen && (
-          <div className="grid grid-cols-2 gap-3">
-            <Field label={t.export.resolution} htmlFor={ids.resolution}>
-              <NativeSelect
-                id={ids.resolution}
-                value={form.video.resolution}
-                onChange={(e) => setVideo({ ...form.video, resolution: e.target.value as ExportResolution })}
-              >
-                {RESOLUTIONS.map((r) => (
-                  <option key={r} value={r}>
-                    {t.export.resolutions[r]}
-                  </option>
-                ))}
-              </NativeSelect>
-            </Field>
-            <Field label={t.export.frameRate} htmlFor={ids.rate}>
-              <NativeSelect
-                id={ids.rate}
-                value={frameRateValue(form.video.frameRate)}
-                onChange={(e) => setVideo({ ...form.video, frameRate: parseFrameRateValue(e.target.value) })}
-              >
-                <option value={frameRateValue(null)}>
-                  {t.export.projectRate(formatFrameRate(projectRate))}
-                </option>
-                {fixedRateOptions(project.settings.frameRate).map((rate) => (
-                  <option key={frameRateValue(rate)} value={frameRateValue(rate)}>
-                    {formatFrameRate(rate)}
-                  </option>
-                ))}
-              </NativeSelect>
-            </Field>
-            <Field label={t.export.codec} htmlFor={ids.codec}>
-              <NativeSelect
-                id={ids.codec}
-                value={form.video.codec}
-                onChange={(e) => setVideo(withCodec(form.video, e.target.value as VideoCodec, capabilities))}
-              >
-                {CODECS.map((codec) => (
-                  <option key={codec} value={codec} disabled={codec === "hevc" && !hevc}>
-                    {codec === "hevc" && !hevc ? t.export.hevcUnavailable : t.export.codecs[codec]}
-                  </option>
-                ))}
-              </NativeSelect>
-            </Field>
-            <Field label={t.export.quality} htmlFor={ids.quality}>
-              <NativeSelect
-                id={ids.quality}
-                value={form.video.quality}
-                onChange={(e) =>
-                  setVideo({ ...form.video, quality: e.target.value as VideoChoice["quality"] })
-                }
-              >
-                {QUALITIES.map((q) => (
-                  <option key={q} value={q}>
-                    {t.export.qualities[q]}
-                  </option>
-                ))}
-              </NativeSelect>
-            </Field>
-            <Field label={t.export.encoder} htmlFor={ids.encoder}>
-              <NativeSelect
-                id={ids.encoder}
-                value={form.video.encoder ?? "auto"}
-                onChange={(e) =>
-                  setVideo({
-                    ...form.video,
-                    encoder: e.target.value === "auto" ? null : (e.target.value as VideoChoice["encoder"]),
-                  })
-                }
-              >
-                <option value="auto">
-                  {autoEncoder ? t.export.automaticWith(t.export.encoders[autoEncoder]) : t.export.automatic}
-                </option>
-                {encoders.map((encoder) => (
-                  <option key={encoder} value={encoder}>
-                    {t.export.encoders[encoder]}
-                  </option>
-                ))}
-              </NativeSelect>
-            </Field>
-            {form.video.quality === "custom" && (
-              <Field label={t.export.customBitrate} htmlFor={ids.bitrate}>
-                <Input
-                  id={ids.bitrate}
-                  inputMode="decimal"
-                  value={form.customMbps}
-                  aria-invalid={request.ok ? undefined : request.error === "bitrate"}
-                  onChange={(e) => setForm((f) => ({ ...f, customMbps: e.target.value }))}
-                />
+      {form.kind === "video" && (
+        <div className="grid gap-3">
+          <button
+            type="button"
+            aria-expanded={customOpen}
+            onClick={() => setCustomOpen((o) => !o)}
+            className="flex w-fit items-center gap-1 rounded-sm text-sm text-muted-foreground hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+          >
+            <ChevronDown
+              className={cn("size-4 transition-transform", !customOpen && "-rotate-90")}
+              aria-hidden
+            />
+            {t.export.custom}
+          </button>
+          {customOpen && (
+            <div className="grid grid-cols-2 gap-3">
+              <Field label={t.export.resolution} htmlFor={ids.resolution}>
+                <NativeSelect
+                  id={ids.resolution}
+                  value={form.video.resolution}
+                  onChange={(e) =>
+                    setVideo({ ...form.video, resolution: e.target.value as ExportResolution })
+                  }
+                >
+                  {RESOLUTIONS.map((r) => (
+                    <option key={r} value={r}>
+                      {t.export.resolutions[r]}
+                    </option>
+                  ))}
+                </NativeSelect>
               </Field>
-            )}
-            {!capabilities?.probed && (
-              <p className="col-span-2 text-xs text-muted-foreground">{t.export.probing}</p>
-            )}
-            {form.video.codec === "hevc" && (
-              <p className="col-span-2 text-xs text-muted-foreground">{t.export.hevcHint}</p>
-            )}
-          </div>
-        )}
-      </div>
+              <Field label={t.export.frameRate} htmlFor={ids.rate}>
+                <NativeSelect
+                  id={ids.rate}
+                  value={frameRateValue(form.video.frameRate)}
+                  onChange={(e) =>
+                    setVideo({ ...form.video, frameRate: parseFrameRateValue(e.target.value) })
+                  }
+                >
+                  <option value={frameRateValue(null)}>
+                    {t.export.projectRate(formatFrameRate(projectRate))}
+                  </option>
+                  {fixedRateOptions(project.settings.frameRate).map((rate) => (
+                    <option key={frameRateValue(rate)} value={frameRateValue(rate)}>
+                      {formatFrameRate(rate)}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </Field>
+              <Field label={t.export.codec} htmlFor={ids.codec}>
+                <NativeSelect
+                  id={ids.codec}
+                  value={form.video.codec}
+                  onChange={(e) =>
+                    setVideo(withCodec(form.video, e.target.value as VideoCodec, capabilities))
+                  }
+                >
+                  {CODECS.map((codec) => (
+                    <option key={codec} value={codec} disabled={codec === "hevc" && !hevc}>
+                      {codec === "hevc" && !hevc ? t.export.hevcUnavailable : t.export.codecs[codec]}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </Field>
+              <Field label={t.export.quality} htmlFor={ids.quality}>
+                <NativeSelect
+                  id={ids.quality}
+                  value={form.video.quality}
+                  onChange={(e) =>
+                    setVideo({ ...form.video, quality: e.target.value as VideoChoice["quality"] })
+                  }
+                >
+                  {QUALITIES.map((q) => (
+                    <option key={q} value={q}>
+                      {t.export.qualities[q]}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </Field>
+              <Field label={t.export.encoder} htmlFor={ids.encoder}>
+                <NativeSelect
+                  id={ids.encoder}
+                  value={form.video.encoder ?? "auto"}
+                  onChange={(e) =>
+                    setVideo({
+                      ...form.video,
+                      encoder: e.target.value === "auto" ? null : (e.target.value as VideoChoice["encoder"]),
+                    })
+                  }
+                >
+                  <option value="auto">
+                    {autoEncoder
+                      ? t.export.automaticWith(t.export.encoders[autoEncoder])
+                      : t.export.automatic}
+                  </option>
+                  {encoders.map((encoder) => (
+                    <option key={encoder} value={encoder}>
+                      {t.export.encoders[encoder]}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </Field>
+              {form.video.quality === "custom" && (
+                <Field label={t.export.customBitrate} htmlFor={ids.bitrate}>
+                  <Input
+                    id={ids.bitrate}
+                    inputMode="decimal"
+                    value={form.customMbps}
+                    aria-invalid={request.ok ? undefined : request.error === "bitrate"}
+                    onChange={(e) => setForm((f) => ({ ...f, customMbps: e.target.value }))}
+                  />
+                </Field>
+              )}
+              {!capabilities?.probed && (
+                <p className="col-span-2 text-xs text-muted-foreground">{t.export.probing}</p>
+              )}
+              {form.video.codec === "hevc" && (
+                <p className="col-span-2 text-xs text-muted-foreground">{t.export.hevcHint}</p>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       <section aria-live="polite" className="grid min-h-12 gap-1.5 rounded-md border bg-muted/40 p-3 text-sm">
         {fieldError ? (
           <p className="text-destructive">{fieldError}</p>
         ) : checkError !== null ? (
-          <p className="text-destructive">{checkErrorText(checkError, form.video.quality === "custom")}</p>
-        ) : check ? (
+          <p className="text-destructive">
+            {checkErrorText(checkError, form.kind === "video" && form.video.quality === "custom")}
+          </p>
+        ) : shown ? (
           <>
             <p className={cn("tabular-nums", current === null && "text-muted-foreground")}>
-              {summaryLine(check, form.video.codec, project.settings)}
+              {summaryLine(shown.check, shown.target, project.settings)}
             </p>
-            {freeSpaceText(check) && <p className="text-xs text-muted-foreground">{freeSpaceText(check)}</p>}
+            {freeSpaceText(shown.check) && (
+              <p className="text-xs text-muted-foreground">{freeSpaceText(shown.check)}</p>
+            )}
           </>
         ) : (
           <p className="text-muted-foreground">{t.export.checking}</p>
         )}
+        {busy && <p className="text-xs text-muted-foreground">{t.export.slotBusy}</p>}
         {!fieldError && checkError === null && issues.length > 0 && (
           <ul className="grid gap-1">
             {issues.map((issue) => (
@@ -453,7 +555,10 @@ function IssueRow({ issue, onRelink }: { issue: IssueView; onRelink: (media: Med
   );
 }
 
-/** A rejected `checkExport`: `invalidEdit` can only be a custom bitrate out of range. */
+/**
+ * A rejected `checkExport`: `invalidEdit` is a custom bitrate out of range for a video (for a still
+ * only a time beyond ±2^53 flicks, which the playhead never is).
+ */
 function checkErrorText(error: unknown, customBitrate: boolean): string {
   if (isIpcError(error) && error.kind === "invalidEdit" && customBitrate) return t.export.bitrateRange;
   return t.export.checkFailed;

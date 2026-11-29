@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { ExportCheck, ExportIssue } from "@/bindings";
+import type { ExportCheck, ExportIssue, ExportTarget_Deserialize, VideoCodec } from "@/bindings";
 import { t } from "@/i18n";
 import { FLICKS_PER_SECOND } from "@/lib/time";
 
@@ -36,22 +36,71 @@ describe("formatBitrate", () => {
   });
 });
 
+const video = (codec: VideoCodec): ExportTarget_Deserialize => ({
+  kind: "video",
+  settings: { codec, resolution: "p1080", frameRate: null, quality: { kind: "recommended" }, encoder: null },
+});
+
 describe("summaryLine", () => {
   const canvas = { width: 1920, height: 1080 };
 
   it("joins length, size, rate, codec and bitrates and the estimated file size", () => {
-    expect(summaryLine(check(), "h264", canvas)).toBe(
+    expect(summaryLine(check(), video("h264"), canvas)).toBe(
       "0:42 · 1920 × 1080 · 30 fps · H.264 12 Mbps · AAC 384 kbps · about 64.4 MB",
     );
   });
 
   it("says upscaled when the output is larger than the canvas", () => {
-    const line = summaryLine(check({ width: 3840, height: 2160, videoKbps: 67500 }), "hevc", canvas);
+    const line = summaryLine(check({ width: 3840, height: 2160, videoKbps: 67500 }), video("hevc"), canvas);
     expect(line).toContain("HEVC 67.5 Mbps");
     expect(line.endsWith(` · ${t.export.summary.upscaled}`)).toBe(true);
-    expect(summaryLine(check({ width: 1280, height: 720 }), "h264", canvas)).not.toContain(
+    expect(summaryLine(check({ width: 1280, height: 720 }), video("h264"), canvas)).not.toContain(
       t.export.summary.upscaled,
     );
+  });
+
+  it("shows length, format, bitrate and size for the audio only", () => {
+    const audio = check({
+      width: 0,
+      height: 0,
+      frames: 0,
+      videoKbps: 0,
+      audioKbps: 320,
+      estimatedBytes: "1680000",
+    });
+    expect(summaryLine(audio, { kind: "audio", format: "mp3" }, canvas)).toBe(
+      "0:42 · MP3 · 320 kbps · about 1.6 MB",
+    );
+    expect(summaryLine({ ...audio, audioKbps: 1536 }, { kind: "audio", format: "wav" }, canvas)).toBe(
+      "0:42 · WAV · 1.5 Mbps · about 1.6 MB",
+    );
+  });
+
+  it("shows the frame Rust exports, the canvas size and the format for a still, never a size estimate", () => {
+    const frame = check({
+      duration: 0,
+      frames: 1,
+      videoKbps: 0,
+      audioKbps: 0,
+      estimatedBytes: "6220800",
+      // The start of the frame that contains the requested time: 12 s + 3 frames at 30 fps.
+      stillTime: 12 * FLICKS_PER_SECOND + 3 * (FLICKS_PER_SECOND / 30),
+    });
+    const line = summaryLine(
+      frame,
+      { kind: "still", format: "png", time: 12 * FLICKS_PER_SECOND + 100_000_000 },
+      canvas,
+    );
+    expect(line).toBe(`${t.export.summary.frameAt("00:00:12:03")} · 1920 × 1080 · PNG`);
+    expect(line).not.toContain("MB");
+    // Without Rust's time (an empty timeline) the requested one is shown.
+    expect(
+      summaryLine(
+        { ...frame, stillTime: null },
+        { kind: "still", format: "jpeg", time: FLICKS_PER_SECOND },
+        canvas,
+      ),
+    ).toBe(`${t.export.summary.frameAt("00:00:01:00")} · 1920 × 1080 · JPEG`);
   });
 
   it("shows the free space when Rust knows it", () => {
@@ -106,5 +155,9 @@ describe("issues", () => {
       "shortsTooLong",
     ]);
     expect(issueViews(check({ duration: 600 * FLICKS_PER_SECOND }), "youtube1080", mediaName)).toEqual([]);
+    // Audio and stills have no preset, so no Shorts rules.
+    expect(
+      issueViews(check({ width: 0, height: 0, duration: 600 * FLICKS_PER_SECOND }), null, mediaName),
+    ).toEqual([]);
   });
 });

@@ -16,7 +16,7 @@ import {
 } from "./actions";
 import { MainMenu } from "./MainMenu";
 
-/** Opens the export dialog; disabled on an empty timeline and while an export runs. */
+/** Opens the export dialog; disabled on an empty timeline. */
 function ExportButton({ ctx }: { ctx: ActionContext }) {
   const action = getAction("export");
   const disabled = !isEnabled(action, ctx);

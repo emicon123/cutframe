@@ -63,13 +63,30 @@ flowchart LR
   shows the adapter and backend, `previewMode`, a warning for a software adapter, a dismissible
   runtime GPU notice and the version. Failed commands are toasts (§9), not a status-bar line.
 - `TopBar` shows the project name, the main menu and undo/redo buttons built from the action
-  registry. Export (File → Export…, Ctrl+E) opens `ExportDialog` (`features/export/`): presets,
-  name and folder, custom section, a debounced `checkExport` summary with issues, overwrite
-  confirmation; the native preview is hidden while it is open. `useExportStore` (fed by
-  `startExportSync` from `jobProgress`, `exportReport`, `jobFinished` and
-  `exportCapabilitiesChanged`) drives the progress card in the top bar (stage, percent, ETA
-  computed in the UI, Cancel) and one toast per `ExportErrorKind`; `QuitExportDialog` asks before
-  quitting during an export (`requestClose` cancels it and waits up to 2 s).
+  registry. Export (File → Export…, Ctrl+E; enabled whenever the timeline has content) opens
+  `ExportDialog` (`features/export/`): a *Video / Audio only / Current frame* choice (task 0400)
+  at the top, then per target the presets and the collapsed custom section (video), the format
+  (WAV / MP3 / AAC `.m4a`) or the format and the playhead's timecode (PNG / JPEG; the playhead
+  when the dialog opened is the still's `time`), name and folder with the target's extension
+  shown (`settings.ts`: added unless the name ends in it; switching the target swaps a typed old
+  extension), a debounced `checkExport` summary per target (`summary.ts`; a still shows Rust's
+  `stillTime` and never the size estimate) with issues, overwrite confirmation; the native preview
+  is hidden while it is open. While a video or audio export runs the dialog opens on *Current
+  frame*, and video and audio show "an export is running" with Export disabled: they share the
+  export slot, a still does not. `useExportStore` (fed by `startExportSync` from `jobProgress`,
+  `exportReport`, `jobFinished` and `exportCapabilitiesChanged`) routes every event by job id:
+  `job` is the one video or audio export and drives the progress card in the top bar (stage,
+  percent, ETA computed in the UI, Cancel); `stills` are the still jobs (`startExportJob` counts a
+  still start as pending so its early progress is never adopted as the card's export), and
+  `reports` are kept per job, so a still can start, report and finish while a video exports
+  without touching its card. Each end gets one toast per `ExportErrorKind`, or on success the file
+  name and size with *Show in folder* and *Play* (*Open* for an image; `ExportedFileButtons`,
+  `exportedFile.ts`: `revealExportedFile` / `openExportedFile` with `done.path`, failures as
+  toasts: moved or deleted, Explorer or no app, else the generic wording). A finished video or
+  audio export also leaves the card in a done state with the same buttons (`done`) until
+  dismissed or the next export starts. `QuitExportDialog` asks before quitting during a video or
+  audio export (`requestClose` cancels it and waits up to 2 s); a still never counts, like Rust's
+  `QuitRequested.exporting`.
 - Preview controls (task 0340): `previewStore` (`features/preview/`) holds the quality (saved in
   `localStorage` as `preview.quality.v1`, sent with `setPreviewQuality` at start-up and on change),
   the zoom/pan view (`previewView.ts` math; `setPreviewView` at most once per frame; Ctrl+=/-/0,
@@ -418,8 +435,8 @@ comes back from `set_preferences`.
   writes every failed command with its kind and message to the log file).
 - **Toasts** (`features/notifications/Toaster.tsx`, F0.08): non-blocking, stacked bottom-right above
   the status bar (the timeline/inspector corner, never over the native preview in the default
-  layout, so no occluder). Info and success go after 4 s, errors after 10 s; hover or focus keeps
-  one. `errorToast` builds the toast for a failure: the kind's text, and for a failure Rust logged
+  layout, so no occluder). Info and success go after 4 s, errors and toasts with an exported
+  file's buttons after 10 s; hover or focus keeps one. `errorToast` builds the toast for a failure: the kind's text, and for a failure Rust logged
   (any `IpcError` except the self-explaining `invalidEdit`, `overlap`, `trackLocked`,
   `mediaTooShort`, `cancelled`) "Details are in the log file." with an **Open logs** button.
 - **Error dialog** (`features/notifications/ErrorDialog.tsx`) for failures that leave a decision:

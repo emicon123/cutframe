@@ -37,8 +37,9 @@ export function failureText(
 }
 
 /**
- * The toast for the end of an export: the file name and size when done, the reason when failed
- * (with "Open logs" when the log has more), nothing when cancelled (the card just goes away).
+ * The toast for the end of an export: the file name and size with *Show in folder* and *Play* /
+ * *Open* when done, the reason when failed (with "Open logs" when the log has more), nothing when
+ * cancelled (the card just goes away).
  */
 export function exportEndToast(end: ExportEnd, mediaName: (id: MediaId) => string): ToastInput | null {
   switch (end.kind) {
@@ -53,6 +54,7 @@ export function exportEndToast(end: ExportEnd, mediaName: (id: MediaId) => strin
           tone: "success",
           text: t.export.doneTitle(baseName(outcome.path)),
           detail: formatBytes(outcome.bytes),
+          action: { kind: "exportedFile", path: outcome.path },
         };
       }
       const toast: ToastInput = {

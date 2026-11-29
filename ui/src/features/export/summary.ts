@@ -1,7 +1,7 @@
-import type { ExportCheck, ExportIssue, MediaId, VideoCodec } from "@/bindings";
+import type { ExportCheck, ExportIssue, ExportTarget_Deserialize, MediaId } from "@/bindings";
 import { formatBytes } from "@/features/preferences/preferences";
 import { t } from "@/i18n";
-import { FLICKS_PER_SECOND, formatDuration, formatFrameRate } from "@/lib/time";
+import { FLICKS_PER_SECOND, formatDuration, formatFrameRate, formatTimecode } from "@/lib/time";
 
 import type { PresetLabel } from "./presets";
 
@@ -15,24 +15,48 @@ export function formatBitrate(kbps: number): string {
 }
 
 /**
- * The summary line: `0:42 · 1920 × 1080 · 30 fps · H.264 12 Mbps · AAC 384 kbps · about 64.5 MB`,
- * with "upscaled" when the output is larger than the canvas. All numbers come from `checkExport`.
+ * The summary line per target, all numbers from `checkExport`:
+ * - video: `0:42 · 1920 × 1080 · 30 fps · H.264 12 Mbps · AAC 384 kbps · about 64.5 MB`, with
+ *   "upscaled" when the output is larger than the canvas;
+ * - audio: `0:42 · MP3 · 320 kbps · about 1.7 MB`;
+ * - still: `Frame at 00:00:12:03 · 1920 × 1080 · PNG` (no size: Rust's is only an upper bound).
  */
 export function summaryLine(
   check: ExportCheck,
-  codec: VideoCodec,
+  target: ExportTarget_Deserialize,
   canvas: { width: number; height: number },
 ): string {
   const s = t.export.summary;
-  const parts = [
-    formatDuration(check.duration),
-    s.size(check.width, check.height),
-    formatFrameRate(check.frameRate),
-    s.video(t.export.codecs[codec], formatBitrate(check.videoKbps)),
-    s.audio(formatBitrate(check.audioKbps)),
-    s.estimate(formatBytes(check.estimatedBytes)),
-  ];
-  if (check.width * check.height > canvas.width * canvas.height) parts.push(s.upscaled);
+  const estimate = s.estimate(formatBytes(check.estimatedBytes));
+  let parts: string[];
+  switch (target.kind) {
+    case "audio":
+      parts = [
+        formatDuration(check.duration),
+        t.export.audioFormats[target.format],
+        formatBitrate(check.audioKbps),
+        estimate,
+      ];
+      break;
+    case "still":
+      parts = [
+        s.frameAt(formatTimecode(check.stillTime ?? target.time, check.frameRate)),
+        s.size(check.width, check.height),
+        t.export.stillFormats[target.format],
+      ];
+      break;
+    case "video":
+      parts = [
+        formatDuration(check.duration),
+        s.size(check.width, check.height),
+        formatFrameRate(check.frameRate),
+        s.video(t.export.codecs[target.settings.codec], formatBitrate(check.videoKbps)),
+        s.audio(formatBitrate(check.audioKbps)),
+        estimate,
+      ];
+      if (check.width * check.height > canvas.width * canvas.height) parts.push(s.upscaled);
+      break;
+  }
   return parts.join(s.separator);
 }
 
@@ -71,11 +95,12 @@ export function issueText(issue: ExportIssue, mediaName: (id: MediaId) => string
 
 /**
  * Everything to list under the summary, blockers first: Rust's issues, and the Shorts rules the
- * UI applies to the returned size and duration (vertical, at most 3 minutes).
+ * UI applies to the returned size and duration (vertical, at most 3 minutes). `preset` is `null`
+ * for audio and stills, which have no preset.
  */
 export function issueViews(
   check: ExportCheck,
-  preset: PresetLabel,
+  preset: PresetLabel | null,
   mediaName: (id: MediaId) => string,
 ): IssueView[] {
   const views: IssueView[] = check.issues.map((issue, index) => ({

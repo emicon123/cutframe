@@ -16,10 +16,20 @@ import { useRelinkStore } from "@/features/media-bin/relinkStore";
 import { projectState, S } from "@/features/inspector/testProject";
 import { t } from "@/i18n";
 import { useAppStore } from "@/stores/appStore";
+import { playheadStore } from "@/stores/playheadStore";
 import { useProjectStore } from "@/stores/projectStore";
 
 import { ExportDialog } from "./ExportDialog";
-import { initialExportState, useExportStore } from "./exportStore";
+import { type ExportJob, initialExportState, useExportStore } from "./exportStore";
+
+const runningJob: ExportJob = {
+  id: "video-1",
+  stage: "exportEncoding",
+  progress: 0.5,
+  samples: [],
+  encodingSince: null,
+  cancelling: false,
+};
 
 /** The video settings of an export target (`undefined` for audio and stills). */
 const videoOf = (target?: ExportTarget_Deserialize) =>
@@ -270,5 +280,133 @@ describe("ExportDialog", () => {
     fireEvent.change(screen.getByLabelText(t.export.customBitrate), { target: { value: "900" } });
     expect(await screen.findByText(t.export.bitrateRange)).toBeTruthy();
     expect(startButton()).toHaveProperty("disabled", true);
+  });
+});
+
+describe("ExportDialog targets", () => {
+  /** What Rust answers per target (export.md §10.2). */
+  const perTarget = (settings: ExportSettings_Deserialize): ExportCheck_Serialize => {
+    switch (settings.target.kind) {
+      case "audio":
+        return {
+          ...result(),
+          width: 0,
+          height: 0,
+          frames: 0,
+          videoKbps: 0,
+          audioKbps: settings.target.format === "mp3" ? 320 : 1536,
+          estimatedBytes: "1920000",
+          encoder: null,
+        };
+      case "still":
+        return {
+          ...result(),
+          duration: 0,
+          frames: 1,
+          videoKbps: 0,
+          audioKbps: 0,
+          estimatedBytes: "6220800",
+          encoder: null,
+          // The start of the frame that contains the playhead.
+          stillTime: 2 * S,
+        };
+      case "video":
+        return result();
+    }
+  };
+
+  function setupTargets(): Setup {
+    const calls: Setup = { checks: [], starts: [] };
+    mockCommands({
+      getExportCapabilities: () => noCaps,
+      checkExport: ({ settings }) => {
+        calls.checks.push(settings);
+        return perTarget(settings);
+      },
+      startExport: ({ settings, overwrite }) => {
+        calls.starts.push({ settings, overwrite });
+        return settings.target.kind === "still" ? "still-1" : "job-1";
+      },
+    });
+    useExportStore.setState({ dialogOpen: true });
+    render(<ExportDialog />);
+    return calls;
+  }
+
+  const openTarget = async (name: string) => fireEvent.mouseDown(await screen.findByRole("tab", { name }));
+
+  afterEach(() => {
+    playheadStore.setState({ time: 0 });
+  });
+
+  it("exports the audio only in the chosen format, without the video fields", async () => {
+    const calls = setupTargets();
+    await openTarget(t.export.targets.audio);
+    expect(screen.queryByLabelText(t.export.preset)).toBeNull();
+    expect(screen.queryByRole("button", { name: t.export.custom })).toBeNull();
+    expect(screen.getByText(".wav")).toBeTruthy();
+    await waitFor(() =>
+      expect(calls.checks.at(-1)).toEqual({
+        path: "C:\\Users\\me\\Videos\\Trip.wav",
+        target: { kind: "audio", format: "wav" },
+      }),
+    );
+    expect(await screen.findByText("0:10 · WAV · 1.5 Mbps · about 1.8 MB")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText(t.export.format), { target: { value: "aac" } });
+    await waitFor(() => expect(lastPath(calls)).toBe("C:\\Users\\me\\Videos\\Trip.m4a"));
+    expect(screen.getByText(".m4a")).toBeTruthy();
+  });
+
+  it("exports the frame at the playhead with its timecode and no size estimate", async () => {
+    playheadStore.setState({ time: 2 * S + 100 });
+    const calls = setupTargets();
+    await openTarget(t.export.targets.still);
+    expect(screen.getByText(t.export.frameAtPlayhead("00:00:02:00"))).toBeTruthy();
+    await waitFor(() =>
+      expect(calls.checks.at(-1)).toEqual({
+        path: "C:\\Users\\me\\Videos\\Trip.png",
+        target: { kind: "still", format: "png", time: 2 * S + 100 },
+      }),
+    );
+    expect(
+      await screen.findByText(`${t.export.summary.frameAt("00:00:02:00")} · 1920 × 1080 · PNG`),
+    ).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText(t.export.format), { target: { value: "jpeg" } });
+    await waitFor(() => expect(lastPath(calls)).toBe("C:\\Users\\me\\Videos\\Trip.jpg"));
+  });
+
+  it("swaps a typed extension when the target changes", async () => {
+    const calls = setupTargets();
+    fireEvent.change(await screen.findByLabelText(t.export.fileName), { target: { value: "Trip.mp4" } });
+    await openTarget(t.export.targets.audio);
+    expect(screen.getByLabelText(t.export.fileName)).toHaveProperty("value", "Trip.wav");
+    await waitFor(() => expect(lastPath(calls)).toBe("C:\\Users\\me\\Videos\\Trip.wav"));
+  });
+
+  it("starts a still beside a running export, routed by its job id", async () => {
+    useExportStore.setState({ job: runningJob });
+    const calls = setupTargets();
+    // A running video or audio export holds the slot: the dialog opens on the frame.
+    const tab = await screen.findByRole("tab", { name: t.export.targets.still });
+    expect(tab.getAttribute("aria-selected")).toBe("true");
+    await waitFor(() => expect(startButton()).toHaveProperty("disabled", false));
+    fireEvent.click(startButton());
+    await waitFor(() => expect(useExportStore.getState().dialogOpen).toBe(false));
+    expect(calls.starts.map((s) => s.settings.target.kind)).toEqual(["still"]);
+    expect(useExportStore.getState()).toMatchObject({ job: { id: "video-1" }, stills: ["still-1"] });
+  });
+
+  it("blocks video and audio while an export runs", async () => {
+    useExportStore.setState({ job: runningJob });
+    setupTargets();
+    for (const target of [t.export.targets.video, t.export.targets.audio]) {
+      await openTarget(target);
+      expect(await screen.findByText(t.export.slotBusy)).toBeTruthy();
+      expect(startButton()).toHaveProperty("disabled", true);
+    }
+    await openTarget(t.export.targets.still);
+    expect(screen.queryByText(t.export.slotBusy)).toBeNull();
   });
 });
