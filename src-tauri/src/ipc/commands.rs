@@ -20,11 +20,11 @@ use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 
 use super::IpcError;
-use super::events::PlaybackTick;
+use super::events::{PlaybackTick, PreviewLayout};
 use super::types::{
     AboutInfo, AppInfo, BuildProfile, CacheInfo, ExportCapabilities, ExportCheck, ExportSettings,
-    JobId, PlaybackTarget, PreviewMode, PreviewQuality, PreviewRect, PreviewView, ProjectState,
-    RecentProject, RecoveryEntry, SeekMode, ShuttleKey, UpdateInfo,
+    JobId, PlaybackTarget, PreviewMode, PreviewOverlay, PreviewQuality, PreviewRect, PreviewView,
+    ProjectState, RecentProject, RecoveryEntry, SeekMode, ShuttleKey, UpdateInfo,
 };
 use crate::export;
 use crate::import;
@@ -919,6 +919,29 @@ pub fn set_preview_view(state: State<'_, AppState>, view: PreviewView) {
     if let Some(preview) = &state.preview {
         preview.set_view(view.into());
     }
+}
+
+/// What the engine draws over the paused preview (preview-manipulation.md §4): outlines on the
+/// selected clips' layers, corner and rotation handles on the handle clip (see
+/// `PreviewLayout.handles`), and the snapping guides of a move. Send it when the selection
+/// changes, on every guide change during a move (at most once per animation frame), when the
+/// `devicePixelRatio` changes and on startup / webview reload. Nothing is drawn during playback.
+/// Fire-and-forget; nothing happens without a preview engine.
+#[tauri::command]
+#[specta::specta]
+pub fn set_preview_overlay(state: State<'_, AppState>, overlay: PreviewOverlay) {
+    if let Some(preview) = &state.preview {
+        preview.set_overlay(overlay.into());
+    }
+}
+
+/// The last `previewLayout` the engine emitted. Call once on startup (and after a webview
+/// reload); afterwards listen to `previewLayout`. Without a preview engine (or before the first
+/// paused frame): an empty layout.
+#[tauri::command]
+#[specta::specta]
+pub fn get_preview_layout(state: State<'_, AppState>) -> PreviewLayout {
+    state.preview_layout()
 }
 
 /// Hover skimming (playback.md §4.2): while paused, the preview shows `time` (clamped to the

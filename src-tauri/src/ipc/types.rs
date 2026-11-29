@@ -965,6 +965,113 @@ impl From<PreviewView> for engine::render::PreviewView {
     }
 }
 
+/// A point in preview-window pixels: physical pixels with the origin at the top left of the
+/// preview area (the rectangle of `setPreviewRect`), `y` down. From a pointer event:
+/// `((clientX - area.left) x devicePixelRatio, (clientY - area.top) x devicePixelRatio)`.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize, specta::Type)]
+pub struct PreviewPoint {
+    pub x: f32,
+    pub y: f32,
+}
+
+impl From<engine::render::overlay::Point> for PreviewPoint {
+    fn from((x, y): engine::render::overlay::Point) -> Self {
+        Self { x, y }
+    }
+}
+
+/// A rectangle in preview-window pixels (see `PreviewPoint`). It may extend past the window.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize, specta::Type)]
+pub struct PreviewBox {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// What the engine draws over the paused picture (`setPreviewOverlay`, ADR-0005 amendment
+/// 2026-11-22 §4): an outline on every selected clip with a layer at the frame, corner and
+/// rotation handles on the handle clip (`PreviewLayout.handles`), and the guides.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewOverlay {
+    /// The selection (the whole selection, linked clips included). Clips without a layer at the
+    /// frame are ignored.
+    pub selected: Vec<ClipId>,
+    /// Snapping guides of the current drag, in canvas (project) pixels; empty otherwise.
+    pub guides: Vec<PreviewGuide>,
+    /// The webview's `devicePixelRatio`: logical to window pixels for line and handle sizes.
+    /// Clamped to 0.5..=8; `null` (what JSON makes of a non-finite number) counts as 1.
+    pub pixel_ratio: Option<f32>,
+}
+
+/// A snapping guide in canvas (project) pixels, origin at the canvas' top left. `null` (a
+/// non-finite number) drops the guide.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(tag = "axis", rename_all = "camelCase")]
+pub enum PreviewGuide {
+    /// A vertical line at canvas `x`.
+    Vertical { x: Option<f32> },
+    /// A horizontal line at canvas `y`.
+    Horizontal { y: Option<f32> },
+}
+
+impl From<PreviewOverlay> for engine::render::PreviewOverlay {
+    /// Not clamped yet: the engine clamps (`PreviewOverlay::clamped`).
+    fn from(overlay: PreviewOverlay) -> Self {
+        use engine::render::Guide;
+        Self {
+            selected: overlay.selected,
+            guides: overlay
+                .guides
+                .into_iter()
+                .filter_map(|guide| match guide {
+                    PreviewGuide::Vertical { x } => x.map(Guide::Vertical),
+                    PreviewGuide::Horizontal { y } => y.map(Guide::Horizontal),
+                })
+                .collect(),
+            pixel_ratio: overlay.pixel_ratio.unwrap_or(1.0),
+        }
+    }
+}
+
+/// One layer of `PreviewLayout`, in preview-window pixels.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewLayer {
+    pub clip: ClipId,
+    /// The visible (cropped) quad: the images of the source's top left, top right, bottom right
+    /// and bottom left corners (unit-quad (0,0), (1,0), (1,1), (0,1)). Flip and rotation can put
+    /// them anywhere on screen; the quad is always a rectangle (possibly rotated).
+    pub corners: [PreviewPoint; 4],
+    /// The point scale and rotation keep fixed: the clip centre after position.
+    pub pivot: PreviewPoint,
+    /// The clip's track is locked: it can be selected, not manipulated (no handles).
+    pub locked: bool,
+}
+
+/// The handles of `PreviewLayout`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewHandles {
+    /// The clip with handles; its corner handles are its layer's `corners`.
+    pub clip: ClipId,
+    /// Centre of the rotation handle: 24 logical px beyond the midpoint of the edge
+    /// `corners[0]`-`corners[1]`, away from the pivot.
+    pub rotate: PreviewPoint,
+}
+
+impl From<&engine::render::LayoutLayer> for PreviewLayer {
+    fn from(layer: &engine::render::LayoutLayer) -> Self {
+        Self {
+            clip: layer.clip,
+            corners: layer.corners.map(PreviewPoint::from),
+            pivot: layer.pivot.into(),
+            locked: layer.locked,
+        }
+    }
+}
+
 /// The GPU capability report (status bar, Preferences → Performance).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -1172,6 +1279,86 @@ mod tests {
         assert_eq!(
             serde_json::to_value(PlaybackTarget::Timeline).unwrap(),
             serde_json::json!({ "kind": "timeline" })
+        );
+    }
+
+    #[test]
+    fn preview_overlays_drop_non_finite_input() {
+        use engine::render::Guide;
+        let clip = ClipId::new();
+        // `JSON.stringify` turns NaN and Infinity into `null`.
+        let overlay: PreviewOverlay = serde_json::from_value(serde_json::json!({
+            "selected": [clip.0.to_string()],
+            "guides": [
+                { "axis": "vertical", "x": 960.5 },
+                { "axis": "horizontal", "y": null },
+                { "axis": "horizontal", "y": 0 },
+            ],
+            "pixelRatio": null,
+        }))
+        .unwrap();
+        let engine = engine::render::PreviewOverlay::from(overlay).clamped();
+        assert_eq!(
+            engine,
+            engine::render::PreviewOverlay {
+                selected: vec![clip],
+                guides: vec![Guide::Vertical(960.5), Guide::Horizontal(0.0)],
+                pixel_ratio: 1.0,
+            }
+        );
+        let overlay: PreviewOverlay = serde_json::from_value(serde_json::json!({
+            "selected": [], "guides": [], "pixelRatio": 20,
+        }))
+        .unwrap();
+        assert_eq!(
+            engine::render::PreviewOverlay::from(overlay)
+                .clamped()
+                .pixel_ratio,
+            engine::render::overlay::MAX_PIXEL_RATIO
+        );
+    }
+
+    #[test]
+    fn preview_layouts_have_a_stable_json_shape() {
+        use engine::render::{LayoutHandles, LayoutLayer};
+        let clip = ClipId::new();
+        let layer = LayoutLayer {
+            clip,
+            corners: [(0.0, 0.0), (64.0, 0.0), (64.0, 36.0), (0.0, 36.0)],
+            pivot: (32.0, 18.0),
+            locked: false,
+        };
+        let layout = engine::render::PreviewLayout {
+            canvas: (1920, 1080),
+            canvas_rect: [0.0, 4.0, 64.0, 36.0],
+            layers: vec![layer],
+            handles: Some(LayoutHandles {
+                clip,
+                rotate: (32.0, -24.0),
+            }),
+        };
+        let json = serde_json::to_value(crate::ipc::events::PreviewLayout::from(&layout)).unwrap();
+        let point = |x: f32, y: f32| serde_json::json!({ "x": x, "y": y });
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "canvasRect": { "x": 0.0, "y": 4.0, "width": 64.0, "height": 36.0 },
+                "layers": [{
+                    "clip": clip.0.to_string(),
+                    "corners": [point(0.0, 0.0), point(64.0, 0.0), point(64.0, 36.0), point(0.0, 36.0)],
+                    "pivot": point(32.0, 18.0),
+                    "locked": false,
+                }],
+                "handles": { "clip": clip.0.to_string(), "rotate": point(32.0, -24.0) },
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(crate::ipc::events::PreviewLayout::default()).unwrap(),
+            serde_json::json!({
+                "canvasRect": { "x": 0.0, "y": 0.0, "width": 0.0, "height": 0.0 },
+                "layers": [],
+                "handles": null,
+            })
         );
     }
 

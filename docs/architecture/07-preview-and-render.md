@@ -33,6 +33,7 @@ UI mirrors it from `playback-tick` (task 0330, `docs/design/playback.md`).
 | Golden-frame tests (WARP) | `crates/engine/tests/golden.rs`, `tests/golden/*.png` | implemented |
 | Quality, zoom and pan (`preview_render_size`, `present_rect`) | `crates/engine/src/render/view.rs`, `present.rs` | implemented (task 0340, [§4](#4-the-preview-thread)) |
 | Skim, source preview (`PlaySource`, `source_project`) | `crates/engine/src/playback/source.rs`, `playback/mod.rs`, `preview.rs` | implemented (task 0340, [09](09-audio-and-playback.md) §8) |
+| Preview layout and editing overlay (outlines, handles, guides) | `crates/engine/src/render/overlay.rs`, `shaders/overlay.wgsl`, `preview.rs` | implemented (task 0360, [§4.1](#41-layout-and-overlay-task-0360)) |
 
 ## 2. Two ways to put a frame on screen
 
@@ -89,6 +90,7 @@ block on rendering.
 | `Resize { width, height }` | new surface configuration (physical pixels); resets the present-rate window |
 | `SetVisible(bool)` | pauses/resumes drawing; a pause is not counted as a dropped frame |
 | `SetQuality(PreviewQuality)` / `SetView(PreviewView)` | `setPreviewQuality` / `setPreviewView` (the view already clamped); redraw and present on the next frame |
+| `SetOverlay(PreviewOverlay)` | `setPreviewOverlay` (already clamped); while paused the last canvas is presented again with the new overlay, without a composite ([§4.1](#41-layout-and-overlay-task-0360)) |
 | `SnapshotChanged` | sent by `AppState::publish` after it stores a new project in the shared `ArcSwap` |
 | `Seek { generation, mode }` | sent by `Playback` after a seek, step, target change or project reset updated `TransportShared` |
 | `Transport` | sent by `Playback` after a play, pause, shuttle, loop toggle, preroll end or end of playback |
@@ -144,6 +146,41 @@ acquire is retried after 16 ms (`Timeout`, `Outdated`, `Lost`) or
 average). While playing it adds `dropped`, `skipped`, `late`, `av_offset_ms` (largest |frame start -
 t_show|), `underruns`, `ring_min_fill` (from the audio sink) and `refresh_ms`. Pauses reset the window,
 so they never look like dropped frames. It is a debug log line, not an IPC event.
+
+### 4.1 Layout and overlay (task 0360)
+
+`docs/design/preview-manipulation.md`. The UI owns pointer input over the preview (the child window
+answers `HTTRANSPARENT`, ADR-0005 amendment 2026-11-29) and needs to know where each picture is on
+screen; the engine draws the editing chrome because the DOM cannot draw over the native window.
+
+- **Geometry from one place.** `LayerPlan::visible_quad()` (the unit quad through
+  `LayerPlan::transform`: the corners of the cropped source, top left, top right, bottom right,
+  bottom left of the upright source) and `LayerPlan::pivot()` (its centre, the clip centre after
+  position) are what the layer pass draws. `overlay::layout(plan, project, present_rect, overlay)`
+  (pure) maps them from canvas pixels into window pixels with the present rectangle
+  (`x = rect.x + cx x rect.w / canvas.w`, likewise `y`), so render size, quality, zoom, pan and
+  window size are all accounted for; it sets `locked` from the clip's track and picks the handle
+  clip: exactly one selected clip with a layer at the frame, on an unlocked track. The rotation
+  handle sits 24 logical px (x `pixel_ratio`) beyond the midpoint of the edge
+  `corners[0]-corners[1]`, away from the pivot. A source preview has no layers.
+- **The plan on screen.** `Canvas` keeps the plan of the frame it holds (set only when the
+  compositor actually drew), so while a missing frame keeps the previous canvas the layout still
+  describes what is visible.
+- **Publishing.** Only while paused: after each present, `LayoutPublisher` stores the layout into
+  the handle's `ArcSwap<PreviewLayout>` (`PreviewHandle::layout`, `get_preview_layout`) and calls
+  `PreviewSetup::on_layout` (the shell emits `preview-layout`) when it differs (`PartialEq`) from
+  the last one published: at most once per composite and only on change. A layout that differs
+  forces a present even when the plan did not change (a track lock changes the handles). A new
+  playback run marks the publisher stale, so the first paused draw after playback publishes again.
+  During playback nothing is published.
+- **Drawing.** `overlay::tessellate` (pure) makes solid-colour triangles in window pixels: a 1
+  logical px white outline on a dark halo around every selected layer, 1 px magenta guides across
+  the canvas rectangle (on whole pixels), and for the handle clip a stem and 10 px disc for the
+  rotation handle and 8 x 8 white squares with a dark border on the corners (about 200 vertices).
+  `OverlayPass` (`shaders/overlay.wgsl`, straight-alpha blending, `LoadOp::Load`) draws them right
+  after the present pass into the surface. Never during playback, never in `render_frame`
+  (offscreen) and never in export: the compositor, the offline output pass and `OfflineRenderer` do
+  not know it, so golden frames cannot contain it (a WARP test checks both).
 
 ## 5. GPU selection and fallback
 

@@ -99,6 +99,23 @@ pub struct LayerPlan {
     pub opacity: f32,
 }
 
+impl LayerPlan {
+    /// The visible (cropped) quad in canvas pixels: the images of the unit-quad corners (0, 0),
+    /// (1, 0), (1, 1), (0, 1), i.e. the top left, top right, bottom right and bottom left of the
+    /// upright source. Flip and rotation can put them anywhere. The layer pass draws exactly this
+    /// quad (it maps the unit quad with [`Self::transform`]); the preview's hit-testing and
+    /// handles use it too (`super::overlay`), so they cannot disagree.
+    pub fn visible_quad(&self) -> [(f32, f32); 4] {
+        [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|corner| self.transform.apply(corner))
+    }
+
+    /// The canvas point that scale and rotation keep fixed: the centre of the visible quad, which
+    /// is the canvas centre plus the clip's position (module docs, step 3).
+    pub fn pivot(&self) -> (f32, f32) {
+        self.transform.apply((0.5, 0.5))
+    }
+}
+
 /// What a layer draws.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LayerContent {

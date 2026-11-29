@@ -8,7 +8,7 @@ use engine::transport::PlayState;
 use super::IpcError;
 use super::types::{
     AppInfo, ExportCapabilities, ExportOutcome, JobId, JobStage, MediaFileResult, PlaybackTarget,
-    ProjectState, TransportStateView,
+    PreviewBox, PreviewHandles, PreviewLayer, ProjectState, TransportStateView,
 };
 
 /// The session's encoder probe finished (once per session, after the first
@@ -131,6 +131,46 @@ impl From<TransportStatus> for PlaybackTick {
             seek: status.seek_gen,
             dropped_frames: status.dropped_frames,
             target: status.target.into(),
+        }
+    }
+}
+
+/// The layout of the paused frame on screen (preview-manipulation.md §4), for hit-testing and
+/// drag math over the native preview: every coordinate is in preview-window pixels (physical,
+/// origin at the top left of the `setPreviewRect` rectangle, `y` down; see `PreviewPoint`), for
+/// the current render size, zoom, pan and window size. Emitted from the render thread only while
+/// paused, after a present whose layout differs from the last one emitted (so at most once per
+/// composite, and only on change), and once again after playback ends. Never during playback:
+/// manipulate only while paused. `getPreviewLayout` returns the last one.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, specta::Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewLayout {
+    /// Where the canvas is drawn; `canvasRect.width` window pixels are one canvas width (the
+    /// unit of `VisualProps.position.x`), `canvasRect.height` one canvas height. Canvas pixel
+    /// `cx` is at `canvasRect.x + cx x canvasRect.width / canvasWidth`.
+    pub canvas_rect: PreviewBox,
+    /// Bottom to top, as composited. Empty for a source preview and before the first frame.
+    pub layers: Vec<PreviewLayer>,
+    /// The clip with handles (exactly one selected clip with a layer at the frame, on an
+    /// unlocked track) and its rotation handle; `None` otherwise.
+    pub handles: Option<PreviewHandles>,
+}
+
+impl From<&engine::render::PreviewLayout> for PreviewLayout {
+    fn from(layout: &engine::render::PreviewLayout) -> Self {
+        let [x, y, width, height] = layout.canvas_rect;
+        Self {
+            canvas_rect: PreviewBox {
+                x,
+                y,
+                width,
+                height,
+            },
+            layers: layout.layers.iter().map(PreviewLayer::from).collect(),
+            handles: layout.handles.map(|handles| PreviewHandles {
+                clip: handles.clip,
+                rotate: handles.rotate.into(),
+            }),
         }
     }
 }

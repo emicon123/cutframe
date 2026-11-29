@@ -48,6 +48,8 @@ windows = { workspace = true, features = [
 insta.workspace = true
 # Reads and writes the golden-frame PNGs (`tests/golden.rs`).
 png.workspace = true
+# The layout contract the preview's drag math relies on (`render/overlay/tests.rs`).
+proptest.workspace = true
 # Logs (and counts D3D12 debug-layer messages) in the ignored hardware-decode spike tests.
 tracing-subscriber.workspace = true
 uuid.workspace = true

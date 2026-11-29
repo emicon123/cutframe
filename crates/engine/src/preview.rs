@@ -24,6 +24,15 @@
 //! draw whose plan and frames equal the last composite presents nothing, unless the surface needs
 //! a new frame (resize, shown, redraw request).
 //!
+//! **Overlay and layout** (task 0360, preview-manipulation.md §5): while paused, every present
+//! draws the editing chrome of [`PreviewHandle::set_overlay`] (selection outlines, handles,
+//! guides; `render::overlay`) over the picture, and the layout of the frame on screen (each
+//! layer's visible quad and pivot in window pixels, the canvas rectangle, the handle clip) is
+//! published through the `on_layout` callback and [`PreviewHandle::layout`] whenever it differs
+//! from the last one published, so at most once per composite. A changed overlay presents the
+//! last canvas again without a new composite. During playback neither is drawn nor published;
+//! the first paused draw publishes again.
+//!
 //! **Playback** (playback.md §5, §7; render-graph.md §7 "Playing"): while the transport plays the
 //! thread is vsync-paced. Every vsync it asks the [`AudioSink`] for the audible time, shows the
 //! frame `floor((t_audible + lead x rate) / frame)` with `lead` = 2 measured refresh intervals
@@ -66,13 +75,14 @@ use crate::playback::pacing::{
 };
 use crate::playback::scheduler::{self, Need};
 use crate::playback::{
-    AudioSink, EngineAudio, NoAudio, PlaySource, Playback, PlaybackTicks, ProjectSource, Rate,
-    Timeline, TransportWake,
+    AudioSink, EngineAudio, NoAudio, PlaySource, Playback, PlaybackTarget, PlaybackTicks,
+    ProjectSource, Rate, Timeline, TransportWake,
 };
+use crate::render::overlay::{self, OverlayPass, PreviewLayout, PreviewOverlay};
 use crate::render::present::PresentPass;
 use crate::render::{
     AdapterMode, Compositor, FallbackReason, GpuContext, GpuError, GpuInfo, MissingLayers,
-    OUTPUT_FORMAT, OffscreenFrame, PreviewQuality, PreviewView, Readback, build_plan,
+    OUTPUT_FORMAT, OffscreenFrame, PreviewQuality, PreviewView, Readback, RenderPlan, build_plan,
     create_canvas, present_rect, preview_render_size, render_size,
 };
 use crate::transport::{PlayState, SeekMode, TransportShared};
@@ -85,6 +95,10 @@ pub type GpuChanged = Box<dyn Fn(GpuInfo, bool) + Send>;
 /// or unreadable (render-graph.md §10). The shell marks the media offline (media-import.md
 /// §6.6).
 pub type MediaUnavailable = Arc<dyn Fn(MediaId) + Send + Sync>;
+
+/// Called on the preview thread with a new layout of the paused frame on screen (see the module
+/// docs); the shell emits `preview-layout`. Must not block.
+pub type LayoutChanged = Box<dyn Fn(Arc<PreviewLayout>) + Send>;
 
 /// How long a layer whose frame is missing keeps the previous canvas on screen (render-graph.md
 /// §7), so cut points and scrubs do not flash black.
@@ -108,6 +122,8 @@ pub struct PreviewSetup {
     pub on_media_unavailable: MediaUnavailable,
     /// `playback-tick`s, on the render thread.
     pub on_tick: PlaybackTicks,
+    /// New layouts of the paused frame on screen, on the render thread.
+    pub on_layout: LayoutChanged,
 }
 
 impl std::fmt::Debug for PreviewSetup {
@@ -150,6 +166,7 @@ impl PreviewSetup {
             on_gpu_changed: Box::new(|_, _| {}),
             on_media_unavailable: Arc::new(|_| {}),
             on_tick: Box::new(|_| {}),
+            on_layout: Box::new(|_| {}),
         }
     }
 }
@@ -185,6 +202,7 @@ enum Message {
     SetVisible(bool),
     SetQuality(PreviewQuality),
     SetView(PreviewView),
+    SetOverlay(PreviewOverlay),
     /// The shell published a new project snapshot.
     SnapshotChanged,
     /// The playhead moved ([`TransportShared`] already holds the new time).
@@ -219,6 +237,7 @@ impl std::fmt::Debug for Message {
             Message::SetVisible(_) => "SetVisible",
             Message::SetQuality(_) => "SetQuality",
             Message::SetView(_) => "SetView",
+            Message::SetOverlay(_) => "SetOverlay",
             Message::SnapshotChanged => "SnapshotChanged",
             Message::Seek { .. } => "Seek",
             Message::Transport => "Transport",
@@ -280,6 +299,8 @@ pub struct PreviewHandle {
     available: Arc<AtomicBool>,
     /// Frames presented to the native window so far.
     presented: Arc<AtomicU64>,
+    /// The last layout published by the render thread.
+    layout: Arc<ArcSwap<PreviewLayout>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -331,6 +352,7 @@ impl PreviewHandle {
         let (tx, rx) = unbounded();
         let (ready_tx, ready_rx) = bounded(1);
         let playback = Self::new_playback(&setup, &tx);
+        let layout = Arc::new(ArcSwap::from_pointee(PreviewLayout::default()));
         let shared = Shared {
             presented: Arc::new(AtomicU64::new(0)),
             available: Arc::new(AtomicBool::new(true)),
@@ -343,6 +365,7 @@ impl PreviewHandle {
             on_gpu_changed: setup.on_gpu_changed,
             on_media_unavailable: setup.on_media_unavailable,
             on_tick: setup.on_tick,
+            layout: LayoutPublisher::new(Arc::clone(&layout), setup.on_layout),
         };
         let mut handle = Self {
             tx,
@@ -353,6 +376,7 @@ impl PreviewHandle {
             gpu_info: Arc::new(ArcSwap::from_pointee(detached_info())),
             available: Arc::clone(&shared.available),
             presented: Arc::clone(&shared.presented),
+            layout,
             thread: None,
         };
         let thread = thread::Builder::new()
@@ -441,6 +465,19 @@ impl PreviewHandle {
         self.send(Message::SetView(view.clamped()));
     }
 
+    /// What to draw over the paused picture (selection, guides, pixel ratio), clamped
+    /// ([`PreviewOverlay::clamped`]). Presents again while paused; never drawn during playback.
+    /// Never blocks.
+    pub fn set_overlay(&self, overlay: PreviewOverlay) {
+        self.send(Message::SetOverlay(overlay.clamped()));
+    }
+
+    /// The last layout of the paused frame on screen (see the module docs); the default before
+    /// the first paused present.
+    pub fn layout(&self) -> Arc<PreviewLayout> {
+        self.layout.load_full()
+    }
+
     /// The snapshot passed at spawn holds a new project: redraw.
     pub fn snapshot_changed(&self) {
         self.send(Message::SnapshotChanged);
@@ -514,7 +551,7 @@ fn detached_info() -> GpuInfo {
 
 /// A wake message seen by a [`WakeProbe`].
 #[cfg(any(test, feature = "test-support"))]
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Wake {
     Resize {
         width: u32,
@@ -523,6 +560,7 @@ pub enum Wake {
     SetVisible(bool),
     SetQuality(PreviewQuality),
     SetView(PreviewView),
+    SetOverlay(PreviewOverlay),
     SnapshotChanged,
     Seek {
         generation: u32,
@@ -555,6 +593,7 @@ impl WakeProbe {
             Message::SetVisible(visible) => Wake::SetVisible(visible),
             Message::SetQuality(quality) => Wake::SetQuality(quality),
             Message::SetView(view) => Wake::SetView(view),
+            Message::SetOverlay(overlay) => Wake::SetOverlay(overlay),
             Message::SnapshotChanged => Wake::SnapshotChanged,
             Message::Seek { generation, mode } => Wake::Seek { generation, mode },
             Message::Transport => Wake::Transport,
@@ -587,6 +626,7 @@ impl PreviewHandle {
             gpu_info: Arc::new(ArcSwap::from_pointee(detached_info())),
             available: Arc::new(AtomicBool::new(true)),
             presented: Arc::new(AtomicU64::new(0)),
+            layout: Arc::new(ArcSwap::from_pointee(PreviewLayout::default())),
             thread: None,
         };
         (handle, WakeProbe { rx, frame_ready })
@@ -648,6 +688,46 @@ struct Shared {
     on_gpu_changed: GpuChanged,
     on_media_unavailable: MediaUnavailable,
     on_tick: PlaybackTicks,
+    layout: LayoutPublisher,
+}
+
+/// Publishes the layout of the paused frame on screen: only when it differs from the last one
+/// published ([`Self::differs`]), into the handle's `ArcSwap` and through the callback.
+struct LayoutPublisher {
+    current: Arc<ArcSwap<PreviewLayout>>,
+    on_layout: LayoutChanged,
+    /// The next layout is published even if it equals the current one (after playback).
+    stale: bool,
+}
+
+impl LayoutPublisher {
+    fn new(current: Arc<ArcSwap<PreviewLayout>>, on_layout: LayoutChanged) -> Self {
+        Self {
+            current,
+            on_layout,
+            stale: false,
+        }
+    }
+
+    /// Whether [`Self::publish`] would publish `layout`.
+    fn differs(&self, layout: &PreviewLayout) -> bool {
+        self.stale || **self.current.load() != *layout
+    }
+
+    fn publish(&mut self, layout: PreviewLayout) {
+        if !self.differs(&layout) {
+            return;
+        }
+        let layout = Arc::new(layout);
+        self.current.store(Arc::clone(&layout));
+        self.stale = false;
+        (self.on_layout)(layout);
+    }
+
+    /// Playback started: nothing is published until it ends, then the first paused layout is.
+    fn forget(&mut self) {
+        self.stale = true;
+    }
 }
 
 /// Surface formats the preview prefers, best first: 8-bit and **not** `*Srgb`. The working values
@@ -677,6 +757,7 @@ struct WindowTarget {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     present: PresentPass,
+    overlay: OverlayPass,
 }
 
 impl WindowTarget {
@@ -707,10 +788,12 @@ impl WindowTarget {
         tracing::info!(width, height, format = ?config.format, "preview window attached");
 
         let present = PresentPass::new(&gpu.device, config.format);
+        let overlay = OverlayPass::new(&gpu.device, config.format);
         Some(Self {
             surface,
             config,
             present,
+            overlay,
         })
     }
 }
@@ -836,6 +919,8 @@ struct Canvas {
     view: wgpu::TextureView,
     /// Holds a composited frame (false until the first composite into it).
     drawn: bool,
+    /// The plan of the frame it holds (`None` until the first composite into it).
+    plan: Option<RenderPlan>,
 }
 
 impl Canvas {
@@ -852,6 +937,7 @@ impl Canvas {
                 _texture: texture,
                 view,
                 drawn: false,
+                plan: None,
             });
         }
         slot.as_mut().expect("the canvas was just created")
@@ -942,7 +1028,11 @@ impl Scene {
             &canvas.view,
             missing,
         );
-        canvas.drawn |= outcome.drawn;
+        let frame = plan.frame;
+        if outcome.drawn {
+            canvas.drawn = true;
+            canvas.plan = Some(plan);
+        }
         let late_layers = outcome.stale_layers + outcome.missing_layers;
         if outcome.missing_layers == 0 {
             self.missing = None;
@@ -952,9 +1042,9 @@ impl Scene {
                 late_layers,
             };
         }
-        self.missing = Some((plan.frame, since));
+        self.missing = Some((frame, since));
         tracing::trace!(
-            frame = plan.frame,
+            frame,
             missing = outcome.missing_layers,
             kept = !outcome.drawn,
             "preview frame with missing layers"
@@ -997,6 +1087,8 @@ struct RenderLoop {
     /// The preview's resolution scale and zoom (render-graph.md §8).
     quality: PreviewQuality,
     view: PreviewView,
+    /// Drawn over the picture while paused.
+    overlay: PreviewOverlay,
     /// Created on the first draw, dropped with the device.
     scene: Option<Scene>,
     /// The canvas presented into the window.
@@ -1090,6 +1182,7 @@ impl RenderLoop {
             visible: false,
             quality: PreviewQuality::Full,
             view: PreviewView::FIT,
+            overlay: PreviewOverlay::default(),
             scene: None,
             canvas: None,
             offscreen: None,
@@ -1280,6 +1373,7 @@ impl RenderLoop {
             let dropped = playback.status().dropped_frames;
             self.run = Some(PlayRun::new(seek_gen, dropped));
             self.present_stats.reset();
+            self.shared.layout.forget();
         }
         let project = self.shared.played.project();
         let timeline = Timeline::of(&project);
@@ -1443,6 +1537,15 @@ impl RenderLoop {
                 self.force_present = true;
                 Handled::Redraw
             }
+            Message::SetOverlay(overlay) => {
+                if overlay == self.overlay {
+                    return Handled::Done;
+                }
+                self.overlay = overlay;
+                // Paused: the last canvas is presented again with the new overlay.
+                self.force_present = true;
+                Handled::Redraw
+            }
             Message::SnapshotChanged | Message::Skim => Handled::Redraw,
             Message::Redraw => {
                 self.force_present = true;
@@ -1564,7 +1667,9 @@ impl RenderLoop {
 
     /// Composites the frame at `time` and presents it: when the canvas changed, or always with
     /// `always` (playback presents every vsync) or a pending forced present (resize, shown,
-    /// redraw request).
+    /// redraw request, overlay). While paused (`always` false) the overlay is drawn over the
+    /// picture and the layout published after the present; a layout that differs from the last
+    /// one published presents too (e.g. a track lock changed the handles).
     fn draw_window(&mut self, time: Time, always: bool) -> Drawn {
         let nothing = Drawn {
             retry: None,
@@ -1593,7 +1698,12 @@ impl RenderLoop {
                 .compose(&gpu, &mut encoder, &mut canvas, &project, time, size, true);
         self.canvas = canvas;
         let late_layers = composed.late_layers;
-        if !composed.drawn && !self.force_present && !always {
+        let rect = present_rect(canvas_size, surface_size, self.view);
+        let layout = (!always).then(|| self.layout(&project, rect));
+        let layout_changed = layout
+            .as_ref()
+            .is_some_and(|layout| self.shared.layout.differs(layout));
+        if !composed.drawn && !self.force_present && !always && !layout_changed {
             // Same plan, same frames, same surface: nothing to present (render on change).
             return Drawn {
                 retry: composed.retry,
@@ -1650,8 +1760,18 @@ impl RenderLoop {
                 &mut encoder,
                 &canvas.view,
                 &view,
-                present_rect(canvas_size, surface_size, self.view),
+                rect,
             );
+            if let Some(layout) = &layout {
+                target.overlay.encode(
+                    &gpu.device,
+                    &gpu.queue,
+                    &mut encoder,
+                    &view,
+                    surface_size,
+                    &overlay::tessellate(layout, &self.overlay),
+                );
+            }
         }
         gpu.queue.submit([encoder.finish()]);
         if let Some(scene) = &mut self.scene {
@@ -1659,6 +1779,9 @@ impl RenderLoop {
         }
         gpu.queue.present(frame);
         self.force_present = false;
+        if let Some(layout) = layout {
+            self.shared.layout.publish(layout);
+        }
         self.shared.presented.fetch_add(1, Ordering::Relaxed);
         if let Some(report) = self.present_stats.record(Instant::now()) {
             let play = self
@@ -1700,6 +1823,18 @@ impl RenderLoop {
             presented: true,
             late_layers,
         }
+    }
+
+    /// The layout of the window's canvas drawn at `rect` with the current overlay. A source
+    /// preview has no layers: nothing in it is selectable.
+    fn layout(&self, project: &Project, rect: [f32; 4]) -> PreviewLayout {
+        let selectable = self.shared.played.target() == PlaybackTarget::Timeline;
+        let plan = self
+            .canvas
+            .as_ref()
+            .and_then(|canvas| canvas.plan.as_ref())
+            .filter(|_| selectable);
+        overlay::layout(plan, project, rect, &self.overlay)
     }
 }
 
@@ -1843,6 +1978,75 @@ mod tests {
         );
         assert_eq!(probe.next(SHORT), Some(Wake::Skim));
         assert_eq!(probe.next(SHORT), None, "a skim sends no tick request");
+    }
+
+    #[test]
+    fn overlays_are_clamped_and_wake_the_render_thread() {
+        use crate::render::overlay::Guide;
+        let (preview, probe) = PreviewHandle::detached(empty_project());
+        assert_eq!(
+            *preview.layout(),
+            PreviewLayout::default(),
+            "nothing drawn yet"
+        );
+        let clip = app_core::ClipId::new();
+        preview.set_overlay(PreviewOverlay {
+            selected: vec![clip],
+            guides: vec![Guide::Vertical(f32::NAN), Guide::Horizontal(540.0)],
+            pixel_ratio: 100.0,
+        });
+        assert_eq!(
+            probe.next(SHORT),
+            Some(Wake::SetOverlay(PreviewOverlay {
+                selected: vec![clip],
+                guides: vec![Guide::Horizontal(540.0)],
+                pixel_ratio: crate::render::overlay::MAX_PIXEL_RATIO,
+            })),
+            "clamped"
+        );
+    }
+
+    /// The layout is published only when it changed (so at most once per composite: one offer
+    /// per present), and again after playback even if it did not change.
+    #[test]
+    fn layouts_are_published_once_per_change() {
+        let published = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = Arc::clone(&published);
+        let current = Arc::new(ArcSwap::from_pointee(PreviewLayout::default()));
+        let mut publisher = LayoutPublisher::new(
+            Arc::clone(&current),
+            Box::new(move |layout| sink.lock().expect("sink").push(layout)),
+        );
+        let count = || published.lock().expect("published").len();
+        let fit = PreviewLayout {
+            canvas: (1920, 1080),
+            canvas_rect: [0.0, 0.0, 1280.0, 720.0],
+            ..PreviewLayout::default()
+        };
+        let zoomed = PreviewLayout {
+            canvas_rect: [-320.0, -180.0, 1920.0, 1080.0],
+            ..fit.clone()
+        };
+
+        assert!(!publisher.differs(&PreviewLayout::default()));
+        publisher.publish(PreviewLayout::default());
+        assert_eq!(count(), 0, "equal to what the handle starts with");
+
+        publisher.publish(fit.clone());
+        publisher.publish(fit.clone());
+        assert_eq!(count(), 1, "unchanged: published once");
+        assert_eq!(*current.load_full(), fit);
+
+        publisher.publish(zoomed.clone());
+        assert_eq!(count(), 2);
+        assert_eq!(*current.load_full(), zoomed);
+
+        // Playback: the first paused layout is published although it did not change.
+        publisher.forget();
+        assert!(publisher.differs(&zoomed));
+        publisher.publish(zoomed.clone());
+        publisher.publish(zoomed);
+        assert_eq!(count(), 3);
     }
 
     /// The render thread shows the skim time while paused and the playhead otherwise.

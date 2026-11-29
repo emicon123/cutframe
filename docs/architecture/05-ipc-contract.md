@@ -215,9 +215,23 @@ Backend: `src-tauri/src/export/` (`probe.rs`: `EncoderProbe`, cached in `AppStat
 | `setPreviewVisible` | `visible: bool` | — | Native window show/hide |
 | `setPreviewQuality` | `quality: PreviewQuality` (`full` / `half` / `quarter`) | — | Render size divided by 1, 2, 4 (render-graph §8); a UI preference, next frame, also while playing |
 | `setPreviewView` | `view: PreviewView { zoom: { kind: "fit" } \| { kind: "percent", percent }, panX, panY }` | — | `percent` clamped to `PREVIEW_ZOOM_MIN_PERCENT..=PREVIEW_ZOOM_MAX_PERCENT` (25–400), pan in canvas fractions from the centre clamped to ±0.5 (`null` = 0), ignored at `fit`; black outside the canvas |
+| `setPreviewOverlay` | `overlay: PreviewOverlay { selected: ClipId[], guides: ({ axis: "vertical", x } \| { axis: "horizontal", y })[], pixelRatio }` | — | Task 0360. What the engine draws over the paused picture: outlines on the selected clips' layers, handles on the handle clip, guides in canvas pixels. `pixelRatio` (`devicePixelRatio`) clamped to 0.5–8, `null` = 1; a `null` guide coordinate drops the guide; at most 32 guides. Send on selection change, guide change (≤ once per animation frame), DPR change and start-up |
+| `getPreviewLayout` | — | `PreviewLayout` | Task 0360. The last `preview-layout` (start-up, webview reload); empty without an engine or before the first paused frame |
 
 `setPreviewRect` and `setPreviewVisible` are called by a `ResizeObserver` in `PreviewArea`, not by a
-user action. All four are infallible and fire-and-forget (nothing happens without a preview engine).
+user action. The first five are infallible and fire-and-forget (nothing happens without a preview
+engine).
+
+**Preview layout** (`preview-manipulation.md` §4). Every coordinate of `PreviewLayout` is in
+preview-window pixels: physical pixels, origin at the top left of the `setPreviewRect` rectangle,
+`y` down (from a pointer event: `(clientX - area.left) x devicePixelRatio`). `canvasRect` is where
+the canvas is drawn (one canvas width is `canvasRect.width` window pixels: the unit of
+`position.x`); `layers` (bottom to top) carry `clip`, `corners` (the visible cropped quad: images of
+the source's top left, top right, bottom right, bottom left), `pivot` (the clip centre after
+position, kept fixed by scale and rotation) and `locked`; `handles` is `{ clip, rotate }` for exactly
+one selected clip with a layer on an unlocked track (its corner handles are its layer's corners), else
+`null`. A source preview has no layers. The UI hit-tests and computes drag values from it; it never
+rebuilds a transform.
 Full screen needs no command: the main window goes full screen and the child window follows the
 rectangle (ADR-0005 amendment §5).
 
@@ -290,6 +304,7 @@ jobs are logged in `JobHandle::finish` (`warn`; `cancelled` at `info`). Log file
 | `export-capabilities-changed` | `ExportCapabilities` | Once per session, when the encoder probe started by the first `getExportCapabilities` finished (before its `job-finished`) |
 | `export-report` | `{ jobId, outcome }` | Once per export, just before its `job-finished`; not for a cancelled export. `outcome` is `{ kind: "done", path, bytes, encoder, elapsedMs }` or `{ kind: "failed", error: ExportErrorKind, media?, keptPath?, detail }` |
 | `update-progress` | `{ state: "downloading", downloaded, total? }` \| `{ state: "ready" }` \| `{ state: "failed", error }` | During an `installUpdate` download, ≤ 10 Hz; byte counts are decimal strings; exactly one `ready` or `failed` per download |
+| `preview-layout` | `PreviewLayout { canvasRect, layers, handles }` (§4.7) | Task 0360. From the render thread, only while paused: after a present whose layout differs from the last one emitted (so at most once per composite, only on change), and again on the first paused frame after playback. Never during playback |
 | `playback-tick` | `PlaybackTick { time, state, rate, looping, seek, droppedFrames, target }` | From the render thread: at most 60 Hz while playing, and once after every play, pause, shuttle, seek, step, loop toggle, target change, preroll end, end of playback, project replacement and audio device loss (not after a skim change) |
 
 `quit-requested` and `confirmClose` are one protocol: the window's `CloseRequested` handler closes a

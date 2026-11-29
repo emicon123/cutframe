@@ -34,7 +34,8 @@ use tauri_specta::{Builder, Event, collect_commands, collect_events};
 use crate::ipc::commands;
 use crate::ipc::events::{
     AppInfoChanged, ExportCapabilitiesChanged, ExportReport, JobFinished, JobProgress,
-    MediaJobReport, OpenFileRequested, PlaybackTick, ProjectChanged, QuitRequested, UpdateProgress,
+    MediaJobReport, OpenFileRequested, PlaybackTick, PreviewLayout, ProjectChanged, QuitRequested,
+    UpdateProgress,
 };
 use crate::jobs::{JobManager, Priority, TauriJobHost};
 use crate::preview::Preview;
@@ -99,6 +100,8 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::set_preview_visible,
             commands::set_preview_quality,
             commands::set_preview_view,
+            commands::set_preview_overlay,
+            commands::get_preview_layout,
             commands::set_skim,
             commands::set_playback_target,
             commands::seek,
@@ -152,6 +155,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             AppInfoChanged,
             UpdateProgress,
             PlaybackTick,
+            PreviewLayout,
             ExportCapabilitiesChanged,
             ExportReport
         ])

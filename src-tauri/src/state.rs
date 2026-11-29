@@ -16,7 +16,7 @@ use tauri_specta::Event;
 use crate::autosave::{AutosaveHandle, Msg};
 use crate::export::{EncoderProbe, ExportSlot};
 use crate::ipc::IpcError;
-use crate::ipc::events::{PlaybackTick, ProjectChanged};
+use crate::ipc::events::{PlaybackTick, PreviewLayout, ProjectChanged};
 use crate::ipc::types::ProjectState;
 use crate::ipc::types::{JobId, MediaStatus, PlaybackTarget};
 use crate::jobs::JobManager;
@@ -570,6 +570,16 @@ impl AppState {
     pub fn playback_tick(&self) -> PlaybackTick {
         self.playback()
             .map_or(PlaybackTick::IDLE, |playback| playback.status().into())
+    }
+
+    /// The last layout of the paused frame on screen (`get_preview_layout`); empty without a
+    /// preview engine.
+    pub fn preview_layout(&self) -> PreviewLayout {
+        self.preview
+            .as_ref()
+            .map_or_else(PreviewLayout::default, |preview| {
+                PreviewLayout::from(&*preview.layout())
+            })
     }
 
     /// A new, opened or restored project: pause, playhead 0, a new seek generation.
@@ -1254,6 +1264,7 @@ mod tests {
         unavailable(state.step_frames(1).map(|_| ()));
         state.set_loop(true);
         assert_eq!(state.playback_tick(), PlaybackTick::IDLE);
+        assert_eq!(state.preview_layout(), PreviewLayout::default());
     }
 
     #[test]

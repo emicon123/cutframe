@@ -2,7 +2,8 @@
 //!
 //! [`build_plan`] (pure) says what a project frame contains; [`Compositor`] draws it into an
 //! `Rgba16Float` canvas. The preview presents the canvas into its window
-//! (`crate::preview`), [`OfflineRenderer`] reads it back or hands it to an encoder.
+//! (`crate::preview`), [`OfflineRenderer`] reads it back or hands it to an encoder. The preview
+//! alone draws editing chrome over the presented picture (`overlay`).
 
 pub mod compositor;
 pub(crate) mod convert;
@@ -12,6 +13,7 @@ pub mod frames;
 mod gpu;
 pub mod offline;
 mod offscreen;
+pub mod overlay;
 pub mod plan;
 pub(crate) mod present;
 #[cfg(test)]
@@ -32,6 +34,9 @@ pub use offline::{
 };
 pub(crate) use offscreen::Readback;
 pub use offscreen::{OUTPUT_FORMAT, OffscreenFrame};
+pub use overlay::{
+    Guide, LayoutHandles, LayoutLayer, PreviewLayout, PreviewOverlay, layout as preview_layout,
+};
 pub use plan::{
     Affine2, BackgroundPlan, BlurSource, LayerContent, LayerPlan, RenderPlan, build_plan,
     render_size,

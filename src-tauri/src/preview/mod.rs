@@ -14,13 +14,15 @@ use std::time::Duration;
 use app_core::Project;
 use arc_swap::ArcSwap;
 use engine::playback::{Playback, PlaybackTicks};
-use engine::preview::{GpuChanged, MediaUnavailable, PreviewHandle, PreviewSetup};
-use engine::render::{GpuError, GpuInfo, OffscreenFrame, PreviewQuality, PreviewView};
+use engine::preview::{GpuChanged, LayoutChanged, MediaUnavailable, PreviewHandle, PreviewSetup};
+use engine::render::{
+    GpuError, GpuInfo, OffscreenFrame, PreviewLayout, PreviewOverlay, PreviewQuality, PreviewView,
+};
 use engine::transport::PlayState;
 use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_specta::Event;
 
-use crate::ipc::events::{AppInfoChanged, PlaybackTick};
+use crate::ipc::events::{self, AppInfoChanged, PlaybackTick};
 use crate::ipc::types::{AppInfo, PreviewMode, PreviewRect};
 
 /// Largest frame served to the UI in `frames` mode.
@@ -46,7 +48,8 @@ impl Preview {
         let setup = PreviewSetup {
             on_gpu_changed: report_gpu_changes(app.clone()),
             on_media_unavailable: report_missing_media(app.clone()),
-            on_tick: report_ticks(app),
+            on_tick: report_ticks(app.clone()),
+            on_layout: report_layouts(app),
             ..PreviewSetup::with_sound(snapshot)
         };
 
@@ -193,6 +196,17 @@ impl Preview {
         self.engine.set_view(view);
     }
 
+    /// What the engine draws over the paused picture (`set_preview_overlay`), clamped by the
+    /// engine.
+    pub fn set_overlay(&self, overlay: PreviewOverlay) {
+        self.engine.set_overlay(overlay);
+    }
+
+    /// The last layout of the paused frame on screen (`get_preview_layout`).
+    pub fn layout(&self) -> Arc<PreviewLayout> {
+        self.engine.layout()
+    }
+
     /// One offscreen frame, clamped to [`MAX_FRAME_SIZE`].
     pub fn render_frame(&self, width: u32, height: u32) -> Option<OffscreenFrame> {
         let width = width.clamp(1, MAX_FRAME_SIZE.0);
@@ -301,6 +315,16 @@ fn report_ticks(app: AppHandle) -> PlaybackTicks {
         }
         if let Err(err) = PlaybackTick::from(status).emit(&app) {
             tracing::warn!(%err, "cannot emit playback-tick");
+        }
+    })
+}
+
+/// The engine's layout callback (render thread, only while paused and on change): emits
+/// `preview-layout`, which never blocks.
+fn report_layouts(app: AppHandle) -> LayoutChanged {
+    Box::new(move |layout| {
+        if let Err(err) = events::PreviewLayout::from(&*layout).emit(&app) {
+            tracing::warn!(%err, "cannot emit preview-layout");
         }
     })
 }

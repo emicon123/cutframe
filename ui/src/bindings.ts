@@ -346,6 +346,21 @@ export const commands = {
 	 */
 	setPreviewView: (view: PreviewView_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<void>("set_preview_view", { view }, options),
 	/**
+	 *  What the engine draws over the paused preview (preview-manipulation.md §4): outlines on the
+	 *  selected clips' layers, corner and rotation handles on the handle clip (see
+	 *  `PreviewLayout.handles`), and the snapping guides of a move. Send it when the selection
+	 *  changes, on every guide change during a move (at most once per animation frame), when the
+	 *  `devicePixelRatio` changes and on startup / webview reload. Nothing is drawn during playback.
+	 *  Fire-and-forget; nothing happens without a preview engine.
+	 */
+	setPreviewOverlay: (overlay: PreviewOverlay_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<void>("set_preview_overlay", { overlay }, options),
+	/**
+	 *  The last `previewLayout` the engine emitted. Call once on startup (and after a webview
+	 *  reload); afterwards listen to `previewLayout`. Without a preview engine (or before the first
+	 *  paused frame): an empty layout.
+	 */
+	getPreviewLayout: (options?: InvokeOptions) => __TAURI_INVOKE<PreviewLayout_Serialize>("get_preview_layout", undefined, options),
+	/**
 	 *  Hover skimming (playback.md §4.2): while paused, the preview shows `time` (clamped to the
 	 *  range of what plays; media time while a media item plays) instead of the playhead, without
 	 *  sound; `null` shows the playhead again (send it when the pointer leaves the timeline). Moves
@@ -633,6 +648,7 @@ export const events = {
 	mediaJobReport: makeEvent<MediaJobReport, MediaJobReport>("media-job-report"),
 	openFileRequested: makeEvent<OpenFileRequested, OpenFileRequested>("open-file-requested"),
 	playbackTick: makeEvent<PlaybackTick, PlaybackTick>("playback-tick"),
+	previewLayout: makeEvent<PreviewLayout_Serialize, PreviewLayout_Deserialize>("preview-layout"),
 	projectChanged: makeEvent<ProjectChanged_Serialize, ProjectChanged_Deserialize>("project-changed"),
 	quitRequested: makeEvent<QuitRequested, QuitRequested>("quit-requested"),
 	updateProgress: makeEvent<UpdateProgress_Serialize, UpdateProgress_Deserialize>("update-progress"),
@@ -1786,6 +1802,127 @@ export type Preferences_Serialize = {
 	cacheDir: string | null,
 };
 
+/**  A rectangle in preview-window pixels (see `PreviewPoint`). It may extend past the window. */
+export type PreviewBox = {
+	x: number | null,
+	y: number | null,
+	width: number | null,
+	height: number | null,
+};
+
+/**
+ *  A snapping guide in canvas (project) pixels, origin at the canvas' top left. `null` (a
+ *  non-finite number) drops the guide.
+ */
+export type PreviewGuide = PreviewGuide_Serialize | PreviewGuide_Deserialize;
+
+/**
+ *  A snapping guide in canvas (project) pixels, origin at the canvas' top left. `null` (a
+ *  non-finite number) drops the guide.
+ */
+export type PreviewGuide_Deserialize = 
+/**  A vertical line at canvas `x`. */
+{ axis: "vertical"; x?: number | null } | 
+/**  A horizontal line at canvas `y`. */
+{ axis: "horizontal"; y?: number | null };
+
+/**
+ *  A snapping guide in canvas (project) pixels, origin at the canvas' top left. `null` (a
+ *  non-finite number) drops the guide.
+ */
+export type PreviewGuide_Serialize = 
+/**  A vertical line at canvas `x`. */
+{ axis: "vertical"; x: number | null } | 
+/**  A horizontal line at canvas `y`. */
+{ axis: "horizontal"; y: number | null };
+
+/**  The handles of `PreviewLayout`. */
+export type PreviewHandles = {
+	/**  The clip with handles; its corner handles are its layer's `corners`. */
+	clip: ClipId,
+	/**
+	 *  Centre of the rotation handle: 24 logical px beyond the midpoint of the edge
+	 *  `corners[0]`-`corners[1]`, away from the pivot.
+	 */
+	rotate: PreviewPoint,
+};
+
+/**  One layer of `PreviewLayout`, in preview-window pixels. */
+export type PreviewLayer = {
+	clip: ClipId,
+	/**
+	 *  The visible (cropped) quad: the images of the source's top left, top right, bottom right
+	 *  and bottom left corners (unit-quad (0,0), (1,0), (1,1), (0,1)). Flip and rotation can put
+	 *  them anywhere on screen; the quad is always a rectangle (possibly rotated).
+	 */
+	corners: [PreviewPoint, PreviewPoint, PreviewPoint, PreviewPoint],
+	/**  The point scale and rotation keep fixed: the clip centre after position. */
+	pivot: PreviewPoint,
+	/**  The clip's track is locked: it can be selected, not manipulated (no handles). */
+	locked: boolean,
+};
+
+/**
+ *  The layout of the paused frame on screen (preview-manipulation.md §4), for hit-testing and
+ *  drag math over the native preview: every coordinate is in preview-window pixels (physical,
+ *  origin at the top left of the `setPreviewRect` rectangle, `y` down; see `PreviewPoint`), for
+ *  the current render size, zoom, pan and window size. Emitted from the render thread only while
+ *  paused, after a present whose layout differs from the last one emitted (so at most once per
+ *  composite, and only on change), and once again after playback ends. Never during playback:
+ *  manipulate only while paused. `getPreviewLayout` returns the last one.
+ */
+export type PreviewLayout = PreviewLayout_Serialize | PreviewLayout_Deserialize;
+
+/**
+ *  The layout of the paused frame on screen (preview-manipulation.md §4), for hit-testing and
+ *  drag math over the native preview: every coordinate is in preview-window pixels (physical,
+ *  origin at the top left of the `setPreviewRect` rectangle, `y` down; see `PreviewPoint`), for
+ *  the current render size, zoom, pan and window size. Emitted from the render thread only while
+ *  paused, after a present whose layout differs from the last one emitted (so at most once per
+ *  composite, and only on change), and once again after playback ends. Never during playback:
+ *  manipulate only while paused. `getPreviewLayout` returns the last one.
+ */
+export type PreviewLayout_Deserialize = {
+	/**
+	 *  Where the canvas is drawn; `canvasRect.width` window pixels are one canvas width (the
+	 *  unit of `VisualProps.position.x`), `canvasRect.height` one canvas height. Canvas pixel
+	 *  `cx` is at `canvasRect.x + cx x canvasRect.width / canvasWidth`.
+	 */
+	canvasRect: PreviewBox,
+	/**  Bottom to top, as composited. Empty for a source preview and before the first frame. */
+	layers: PreviewLayer[],
+	/**
+	 *  The clip with handles (exactly one selected clip with a layer at the frame, on an
+	 *  unlocked track) and its rotation handle; `None` otherwise.
+	 */
+	handles?: PreviewHandles | null,
+};
+
+/**
+ *  The layout of the paused frame on screen (preview-manipulation.md §4), for hit-testing and
+ *  drag math over the native preview: every coordinate is in preview-window pixels (physical,
+ *  origin at the top left of the `setPreviewRect` rectangle, `y` down; see `PreviewPoint`), for
+ *  the current render size, zoom, pan and window size. Emitted from the render thread only while
+ *  paused, after a present whose layout differs from the last one emitted (so at most once per
+ *  composite, and only on change), and once again after playback ends. Never during playback:
+ *  manipulate only while paused. `getPreviewLayout` returns the last one.
+ */
+export type PreviewLayout_Serialize = {
+	/**
+	 *  Where the canvas is drawn; `canvasRect.width` window pixels are one canvas width (the
+	 *  unit of `VisualProps.position.x`), `canvasRect.height` one canvas height. Canvas pixel
+	 *  `cx` is at `canvasRect.x + cx x canvasRect.width / canvasWidth`.
+	 */
+	canvasRect: PreviewBox,
+	/**  Bottom to top, as composited. Empty for a source preview and before the first frame. */
+	layers: PreviewLayer[],
+	/**
+	 *  The clip with handles (exactly one selected clip with a layer at the frame, on an
+	 *  unlocked track) and its rotation handle; `None` otherwise.
+	 */
+	handles: PreviewHandles | null,
+};
+
 /**  How the preview reaches the screen on this platform. */
 export type PreviewMode = 
 /**  A native GPU window is placed over the preview area (Windows). The DOM must not draw there. */
@@ -1794,6 +1931,63 @@ export type PreviewMode =
 "frames" | 
 /**  No GPU available; the UI shows a placeholder. */
 "unavailable";
+
+/**
+ *  What the engine draws over the paused picture (`setPreviewOverlay`, ADR-0005 amendment
+ *  2026-11-22 §4): an outline on every selected clip with a layer at the frame, corner and
+ *  rotation handles on the handle clip (`PreviewLayout.handles`), and the guides.
+ */
+export type PreviewOverlay = PreviewOverlay_Serialize | PreviewOverlay_Deserialize;
+
+/**
+ *  What the engine draws over the paused picture (`setPreviewOverlay`, ADR-0005 amendment
+ *  2026-11-22 §4): an outline on every selected clip with a layer at the frame, corner and
+ *  rotation handles on the handle clip (`PreviewLayout.handles`), and the guides.
+ */
+export type PreviewOverlay_Deserialize = {
+	/**
+	 *  The selection (the whole selection, linked clips included). Clips without a layer at the
+	 *  frame are ignored.
+	 */
+	selected: ClipId[],
+	/**  Snapping guides of the current drag, in canvas (project) pixels; empty otherwise. */
+	guides: PreviewGuide_Deserialize[],
+	/**
+	 *  The webview's `devicePixelRatio`: logical to window pixels for line and handle sizes.
+	 *  Clamped to 0.5..=8; `null` (what JSON makes of a non-finite number) counts as 1.
+	 */
+	pixelRatio?: number | null,
+};
+
+/**
+ *  What the engine draws over the paused picture (`setPreviewOverlay`, ADR-0005 amendment
+ *  2026-11-22 §4): an outline on every selected clip with a layer at the frame, corner and
+ *  rotation handles on the handle clip (`PreviewLayout.handles`), and the guides.
+ */
+export type PreviewOverlay_Serialize = {
+	/**
+	 *  The selection (the whole selection, linked clips included). Clips without a layer at the
+	 *  frame are ignored.
+	 */
+	selected: ClipId[],
+	/**  Snapping guides of the current drag, in canvas (project) pixels; empty otherwise. */
+	guides: PreviewGuide_Serialize[],
+	/**
+	 *  The webview's `devicePixelRatio`: logical to window pixels for line and handle sizes.
+	 *  Clamped to 0.5..=8; `null` (what JSON makes of a non-finite number) counts as 1.
+	 */
+	pixelRatio: number | null,
+};
+
+/**
+ *  A point in preview-window pixels: physical pixels with the origin at the top left of the
+ *  preview area (the rectangle of `setPreviewRect`), `y` down. From a pointer event:
+ *  `((clientX - area.left) x devicePixelRatio, (clientY - area.top) x devicePixelRatio)`.
+ */
+export type PreviewPoint = {
+	x: number | null,
+	y: number | null,
+};
 
 /**
  *  The preview's resolution (`setPreviewQuality`, render-graph.md §8): the composite at full,
@@ -2396,6 +2590,8 @@ export type MockCommandHandlers = {
     setPreviewVisible: (args: { visible: boolean }) => void | Promise<void>,
     setPreviewQuality: (args: { quality: PreviewQuality }) => void | Promise<void>,
     setPreviewView: (args: { view: PreviewView_Deserialize }) => void | Promise<void>,
+    setPreviewOverlay: (args: { overlay: PreviewOverlay_Deserialize }) => void | Promise<void>,
+    getPreviewLayout: () => PreviewLayout_Serialize | Promise<PreviewLayout_Serialize>,
     setSkim: (args: { time: Time | null }) => null | Promise<null>,
     setPlaybackTarget: (args: { target: PlaybackTarget }) => number | Promise<number>,
     seek: (args: { time: Time; mode: SeekMode }) => number | Promise<number>,
@@ -2504,6 +2700,8 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "set_preview_visible": return mockCommandHandler(mockHandlers.setPreviewVisible, "set_preview_visible", args);
             case "set_preview_quality": return mockCommandHandler(mockHandlers.setPreviewQuality, "set_preview_quality", args);
             case "set_preview_view": return mockCommandHandler(mockHandlers.setPreviewView, "set_preview_view", args);
+            case "set_preview_overlay": return mockCommandHandler(mockHandlers.setPreviewOverlay, "set_preview_overlay", args);
+            case "get_preview_layout": return mockCommandHandler(mockHandlers.getPreviewLayout, "get_preview_layout", args);
             case "set_skim": return mockCommandHandler(mockHandlers.setSkim, "set_skim", args);
             case "set_playback_target": return mockCommandHandler(mockHandlers.setPlaybackTarget, "set_playback_target", args);
             case "seek": return mockCommandHandler(mockHandlers.seek, "seek", args);

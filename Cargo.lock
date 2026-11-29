@@ -1323,6 +1323,7 @@ dependencies = [
  "insta",
  "png",
  "pollster",
+ "proptest",
  "raw-window-handle",
  "rsmpeg",
  "rtrb",
