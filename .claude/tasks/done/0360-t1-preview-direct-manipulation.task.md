@@ -9,9 +9,9 @@ Dragging and scaling in the player is the main way people place overlays.
 
 ## Features
 
-- [ ] `F1.64` Direct manipulation in the preview: drag to move, corner handles to scale, handle to rotate — *missing*
-- [ ] `F1.65` Selecting an element in the preview selects its clip on the timeline — *missing*
-- [ ] `F1.66` Snapping guides in the preview (centre, edges) — *missing*
+- [ ] `F1.64` Direct manipulation in the preview: drag to move, corner handles to scale, handle to rotate — *partial* (built and tested; not manually tested in `pnpm dev`)
+- [ ] `F1.65` Selecting an element in the preview selects its clip on the timeline — *partial* (built and tested; not manually tested in `pnpm dev`)
+- [ ] `F1.66` Snapping guides in the preview (centre, edges) — *partial* (built and tested; not manually tested in `pnpm dev`)
 
 ## Scope
 
@@ -49,3 +49,23 @@ layout and draws handles and guides). Starts after `0350` has landed (`build_pla
 - `docs/architecture/05`, `07` and `08` describe the as-built overlay, layout event and preview pointer handling
 - `pnpm check` passes; after any IPC change `pnpm bindings` is re-run and `ui/src/bindings.ts` committed
 - architecture rules in `CLAUDE.md` hold (model changes are undoable commands, no frames over JSON IPC, integer flicks, LGPL-only FFmpeg, no reference-product names or assets)
+
+## Status (2026-11-29, branch `claude/project-thread-z58xeb`)
+
+- [ ] **Move/scale/rotate in the preview equals the inspector values; one undo step per drag:**
+  both send the same `setClipProperty` values on the same model (one gesture per drag, Vitest
+  and app-core gesture tests). Not manually tested in `pnpm dev`.
+- [ ] **Step 0 of the design (pointer input over the native preview reaches the webview):** relies
+  on the child window's `HTTRANSPARENT`; not manually tested. Fallback documented in ADR-0005
+  (amendment 2026-11-29).
+- [ ] **Every feature end-to-end in `pnpm dev` with tests:** engine layout and overlay tests (incl.
+  a WARP pixel test and property tests of the transform composition), Vitest for hit-testing,
+  drag math, snapping and the state machine. Not manually tested.
+- [x] **Catalog rows updated:** F1.64–F1.66 (partial: not manually tested).
+- [x] **`pnpm check` passes; `pnpm bindings` committed.**
+- [x] **Architecture rules:** drags are undoable gestures; the overlay never enters the render graph
+  or export; no frames over IPC.
+- Also in this task: multi-clip inspector edits now change only the edited field on each clip
+  (field-level `PropertyValue` variants, one history entry).
+- Known limits: preview drags act on one clip (multi-layer moves are a non-goal); keyframed
+  properties start from their base value (keyframes are task 0520).

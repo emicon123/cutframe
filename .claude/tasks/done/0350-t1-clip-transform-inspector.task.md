@@ -47,5 +47,5 @@ Design: `docs/design/timeline-editing.md` (§3.6, §4.10–4.11, §7), `docs/des
 - [x] **`pnpm check` passes; `pnpm bindings` committed.**
 - [x] **Architecture rules:** every change is an undoable command; same render graph for preview
   and export; no frames over IPC.
-- Known limits: a field edit on a multi-clip selection sends the first clip's full value (e.g.
-  both position axes) to every clip; per-axis or relative property values would fix it later.
+- Multi-clip edits: fixed on 2026-11-29 (with task 0360) — a field edit changes only that field on
+  each clip through field-level `PropertyValue` variants, in one history entry.
