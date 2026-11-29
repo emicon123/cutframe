@@ -1,14 +1,28 @@
 # Cutframe
 
-A CapCut-style desktop video editor for Windows 10/11. Built with Rust, Tauri 2, React 19 and wgpu.
+**A free, open-source video editor for Windows.** Cutframe aims to be a free alternative to
+consumer editors such as CapCut, Clipchamp or Filmora: cut, polish and export YouTube videos and
+Shorts quickly, with no subscription, no watermark, no account and no telemetry. It is built with
+Rust, Tauri 2, React 19 and wgpu, and is licensed under the [GNU GPL v3.0 or later](LICENSE).
 
-> **Cutframe** is a working codename. Decide the final name before the first public release:
-> changing `identifier` in `src-tauri/tauri.conf.json` later breaks updates and app-data paths.
+Cutframe is an independent project and is not affiliated with or endorsed by the makers of the
+products named above; their names are used only to describe what Cutframe is for.
+
+## Goals
+
+- Free and open source, forever: the GPL keeps every distributed version, including forks, open.
+- Made for everyday creators: phone footage (4K, HEVC, HDR), vertical Shorts and quick YouTube cuts.
+- Fast and native: GPU-rendered preview (wgpu), the same render graph for preview and export.
+- Easy to install and keep current: a per-user Windows installer (no admin rights) that updates
+  itself.
 
 ## Status
 
-Stage 0 (skeleton): project model with undo/redo, typed IPC, an editor layout with a canvas
-timeline, and a GPU-rendered test-pattern preview. Media import, playback and export come next.
+Early development: not yet ready for real projects. The project model with undo/redo, typed IPC,
+the editor layout and a GPU-rendered preview exist; media import, timeline editing, playback and
+export are being built. See
+[`docs/feature-catalog.md`](docs/feature-catalog.md) for what works today. Installers are published
+on the [Releases](https://github.com/emicon123/cutframe/releases) page.
 
 ## Development
 
@@ -64,3 +78,21 @@ it first, and it fails on a package without a licence and on copyleft npm packag
 - `docs/architecture/`: how the system works today (start with `README.md`), plus `diagrams/`
 - `docs/adr/`: architecture decisions (start with `0001-tech-stack.md`)
 - `docs/design/`: designs for features that are not built yet
+
+## Contributing
+
+Bug reports, ideas and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Licence
+
+Cutframe is free software: you can redistribute it and/or modify it under the terms of the
+[GNU General Public License](LICENSE) as published by the Free Software Foundation, either version 3
+of the License, or (at your option) any later version. It is distributed in the hope that it will be
+useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR
+A PARTICULAR PURPOSE.
+
+Third-party components keep their own licences. FFmpeg is used under the LGPL as separate,
+dynamically linked DLLs (`scripts/ffmpeg.json` pins the build and its source); all Rust crates and
+npm packages are under permissive licences (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0, MPL-2.0,
+OFL-1.1 for the Inter font), enforced by `deny.toml` and `scripts/gen-licenses.mjs`. The full list
+of notices is shown in the app's About dialog.
