@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { defaultPreset, presetLabel, PRESETS } from "./presets";
+import { defaultPreset, presetLabel, PRESETS, type SavedChoice } from "./presets";
 
 describe("defaultPreset", () => {
   it("picks Shorts for a portrait canvas", () => {
@@ -12,7 +12,11 @@ describe("defaultPreset", () => {
     expect(defaultPreset({ width: 3840, height: 2160 })).toBe("youtube4k");
     expect(defaultPreset({ width: 2560, height: 1440 })).toBe("youtube1080");
     expect(defaultPreset({ width: 1920, height: 1080 })).toBe("youtube1080");
-    expect(defaultPreset({ width: 1080, height: 1080 })).toBe("youtube1080");
+  });
+
+  it("picks Square for a square canvas", () => {
+    expect(defaultPreset({ width: 1080, height: 1080 })).toBe("square");
+    expect(defaultPreset({ width: 2160, height: 2160 })).toBe("square");
   });
 });
 
@@ -24,6 +28,7 @@ describe("presets", () => {
     expect(PRESETS.youtube1080.resolution).toBe("p1080");
     expect(PRESETS.youtube4k.resolution).toBe("p2160");
     expect(PRESETS.shorts.resolution).toBe("p1080");
+    expect(PRESETS.square.resolution).toBe("p1080");
   });
 });
 
@@ -43,5 +48,38 @@ describe("presetLabel", () => {
 
   it("finds another preset the fields match", () => {
     expect(presetLabel({ ...PRESETS.youtube1080, resolution: "p2160" }, "youtube1080")).toBe("youtube4k");
+  });
+});
+
+describe("presetLabel with saved presets", () => {
+  const vlog: SavedChoice = {
+    key: "user:a",
+    choice: { ...PRESETS.youtube1080, frameRate: { num: 60, den: 1 }, quality: "high" },
+    customKbps: null,
+  };
+  const custom: SavedChoice = {
+    key: "user:b",
+    choice: { ...PRESETS.youtube1080, quality: "custom" },
+    customKbps: 7500,
+  };
+
+  it("keeps the picked saved preset while it matches", () => {
+    expect(presetLabel(vlog.choice, "user:a", [vlog, custom])).toBe("user:a");
+    expect(presetLabel(custom.choice, "user:b", [vlog, custom], 7500)).toBe("user:b");
+  });
+
+  it("finds a saved preset the fields match, with the custom bitrate", () => {
+    expect(presetLabel(vlog.choice, "youtube1080", [vlog])).toBe("user:a");
+    expect(presetLabel(custom.choice, "youtube1080", [custom], 7500)).toBe("user:b");
+    expect(presetLabel(custom.choice, "user:b", [custom], 8000)).toBe("custom");
+  });
+
+  it("prefers the built-in presets and survives a deleted pick", () => {
+    expect(presetLabel(PRESETS.youtube4k, "user:gone", [vlog])).toBe("youtube4k");
+    expect(presetLabel(vlog.choice, "user:gone", [])).toBe("custom");
+  });
+
+  it("keeps Square picked although it shares its settings with 1080p and Shorts", () => {
+    expect(presetLabel(PRESETS.square, "square")).toBe("square");
   });
 });

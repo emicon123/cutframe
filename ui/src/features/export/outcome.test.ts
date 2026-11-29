@@ -59,6 +59,7 @@ describe("exportEndToast", () => {
       "diskFull",
       "writeFailed",
       "gpu",
+      "coverFailed",
       "internal",
     ];
     for (const kind of kinds) {
@@ -70,6 +71,7 @@ describe("exportEndToast", () => {
     expect(failed("diskFull")?.detail).toBe(t.export.failures.diskFull);
     expect(failed("noEncoder")?.detail).toBe(t.export.failures.noEncoder);
     expect(failed("gpu")?.detail).toBe(t.export.failures.gpu);
+    expect(failed("coverFailed")?.detail).toBe(t.export.failures.coverFailed);
   });
 
   it("names the media of mediaOffline and decodeFailed", () => {
@@ -90,6 +92,7 @@ describe("exportEndToast", () => {
     expect(failed("diskFull")?.action).toBeUndefined();
     expect(failed("encoderFailed")?.action).toBe("openLogs");
     expect(failed("internal")?.action).toBe("openLogs");
+    expect(failed("coverFailed")?.action).toBeUndefined();
   });
 
   it("words a failure without a report from its IpcError", () => {

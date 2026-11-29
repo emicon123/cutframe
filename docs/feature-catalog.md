@@ -418,12 +418,12 @@ inserted between existing ones.
 
 | ID | Feature | Notes | Status |
 |---|---|---|---|
-| F2.100 | Export a range (in/out) only | | ? |
-| F2.101 | Save and reuse export presets | | ? |
-| F2.102 | Estimated file size | 0390: the export dialog summary shows the estimated size from the plan (video + audio bitrate × duration) and warns when free space is below 1.2 × the estimate. | done |
+| F2.100 | Export a range (in/out) only | 0650 (`export-extended.md`): optional `range` (start/end flicks) on video and audio targets; video renders frames `floor(start/F)..ceil(end/F)`, audio matched to the sample, end clamped, `invalidRange` issue; export dialog Range row (Whole timeline / Custom, timecode fields, Set from playhead). Engine WARP tests (PSNR against timeline frames, A/V sync, WAV exact), plan and Vitest tests. Not manually tested in `pnpm dev`; once F2.97 lands the dialog can default to in/out | done |
+| F2.101 | Save and reuse export presets | 0650: saved presets in `localStorage` `export.userPresets.v1` (`userPresets.ts`, defensive parse); Save as preset… (replace by name after asking), apply, Delete preset in the preset select. Vitest unit and dialog tests. Not manually tested in `pnpm dev` | done |
+| F2.102 | Estimated file size | 0390: the export dialog summary shows the estimated size from the plan (video + audio bitrate × duration) and warns when free space is below 1.2 × the estimate; 0650: the estimate follows the export range. | done |
 | F2.103 | Animated GIF export | Out of scope (private hobby use): GIF is not a YouTube format | n/a |
-| F2.104 | Social presets (vertical 1080×1920, square, etc.) | | ? |
-| F2.105 | Video cover / thumbnail: pick a frame or image, add text, embed in file and use in recent projects | | ? |
+| F2.104 | Social presets (vertical 1080×1920, square, etc.) | 0390 Shorts (1080 × 1920) + 0650 Square (default for a 1:1 canvas); output keeps the canvas aspect (choose the canvas preset first). 4:5 and other platforms `n/a` (not YouTube formats). Vitest. Not manually tested in `pnpm dev` | done |
+| F2.105 | Video cover / thumbnail: pick a frame or image, add text, embed in file and use in recent projects | 0650: cover from a timeline frame or an image file (jpg/png/webp/bmp), JPEG ≤ 1920 px embedded as an attached-picture stream (mp4 `covr`, faststart kept, A/V unchanged), `coverMissing` / `coverFailed`; on success a home copy in `covers/` becomes the recent entry's `customCover` (unsaved projects: at first save). Engine, recent-store and Vitest dialog tests. Missing: text on the cover (needs the text engine, task 0510); not manually tested in `pnpm dev` (player check of the embedded cover) | partial |
 
 ---
 

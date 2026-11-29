@@ -6,7 +6,10 @@ import { PRESETS } from "./presets";
 import {
   applyPreset,
   availableEncoders,
+  applyUserPreset,
   buildRequest,
+  coverOfKind,
+  customRange,
   exportFileName,
   fixedRateOptions,
   frameRateValue,
@@ -124,6 +127,8 @@ describe("buildRequest", () => {
             quality: { kind: "recommended" },
             encoder: null,
           },
+          range: null,
+          cover: null,
         },
       },
     });
@@ -159,7 +164,7 @@ describe("buildRequest", () => {
   it("maps the audio only and the current frame, with the frame's time", () => {
     expect(buildRequest({ ...form, kind: "audio", audioFormat: "aac" })).toEqual({
       ok: true,
-      settings: { path: "D:\\Videos\\Trip.m4a", target: { kind: "audio", format: "aac" } },
+      settings: { path: "D:\\Videos\\Trip.m4a", target: { kind: "audio", format: "aac", range: null } },
     });
     expect(buildRequest({ ...form, kind: "still", stillFormat: "jpeg", stillTime: 8_467_200_000 })).toEqual({
       ok: true,
@@ -247,5 +252,69 @@ describe("encoders", () => {
       codec: "hevc",
       encoder: "nvenc",
     });
+  });
+});
+
+describe("range and cover", () => {
+  const form = initialForm("Trip", landscape, "D:\\Videos", 5 * 705_600_000);
+  const S = 705_600_000;
+
+  it("start as the whole timeline and no cover", () => {
+    expect(form).toMatchObject({ range: { kind: "whole" }, cover: { kind: "none" } });
+  });
+
+  it("start a custom range at the playhead, or at 0 from the end", () => {
+    expect(customRange(3 * S, 10 * S)).toEqual({ kind: "custom", start: 3 * S, end: 10 * S });
+    expect(customRange(10 * S, 10 * S)).toEqual({ kind: "custom", start: 0, end: 10 * S });
+    expect(customRange(-1, 10 * S)).toEqual({ kind: "custom", start: 0, end: 10 * S });
+  });
+
+  it("pick a cover kind, a frame at the playhead, keeping the current one", () => {
+    expect(coverOfKind({ kind: "none" }, "frame", 7)).toEqual({ kind: "frame", time: 7 });
+    expect(coverOfKind({ kind: "frame", time: 3 }, "frame", 7)).toEqual({ kind: "frame", time: 3 });
+    expect(coverOfKind({ kind: "frame", time: 3 }, "image", 7)).toEqual({ kind: "image", path: "" });
+    expect(coverOfKind({ kind: "image", path: "C:\\a.png" }, "none", 7)).toEqual({ kind: "none" });
+  });
+
+  it("map a custom range to video and audio targets, never to a still", () => {
+    const ranged = { ...form, range: { kind: "custom" as const, start: S, end: 4 * S } };
+    expect(buildRequest(ranged)).toMatchObject({
+      settings: { target: { kind: "video", range: { start: S, end: 4 * S }, cover: null } },
+    });
+    expect(buildRequest({ ...ranged, kind: "audio" })).toMatchObject({
+      settings: { target: { kind: "audio", range: { start: S, end: 4 * S } } },
+    });
+    const still = buildRequest({ ...ranged, kind: "still" });
+    expect(still.ok && still.settings.target).toEqual({ kind: "still", format: "png", time: 5 * S });
+  });
+
+  it("map a frame or image cover for a video only", () => {
+    const frame = { ...form, cover: { kind: "frame" as const, time: 2 * S } };
+    expect(buildRequest(frame)).toMatchObject({
+      settings: { target: { kind: "video", range: null, cover: { kind: "frame", time: 2 * S } } },
+    });
+    const image = { ...form, cover: { kind: "image" as const, path: "C:\\Covers\\a.png" } };
+    expect(buildRequest(image)).toMatchObject({
+      settings: { target: { cover: { kind: "image", path: "C:\\Covers\\a.png" } } },
+    });
+    const audio = buildRequest({ ...frame, kind: "audio" });
+    expect(audio.ok && audio.settings.target).toEqual({ kind: "audio", format: "wav", range: null });
+  });
+
+  it("ask for an image before checking an image cover", () => {
+    const none = { ...form, cover: { kind: "image" as const, path: " " } };
+    expect(buildRequest(none)).toEqual({ ok: false, error: "cover" });
+    expect(buildRequest({ ...none, kind: "audio" }).ok).toBe(true);
+  });
+});
+
+describe("applyUserPreset", () => {
+  it("takes the saved video fields and bitrate and remembers the pick", () => {
+    const form = initialForm("Trip", landscape, "D:\\Videos");
+    const choice = { ...PRESETS.youtube1080, quality: "custom" as const };
+    const next = applyUserPreset(form, { id: "a", name: "Vlog", choice, customMbps: "7.5" });
+    expect(next).toMatchObject({ preset: "user:a", video: choice, customMbps: "7.5", name: "Trip" });
+    const kept = applyUserPreset(form, { id: "b", name: "4K", choice: PRESETS.youtube4k, customMbps: null });
+    expect(kept.customMbps).toBe(form.customMbps);
   });
 });

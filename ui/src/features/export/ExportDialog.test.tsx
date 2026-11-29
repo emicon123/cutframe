@@ -129,6 +129,8 @@ describe("ExportDialog", () => {
           quality: { kind: "recommended" },
           encoder: null,
         },
+        range: null,
+        cover: null,
       },
     });
     expect(screen.getByLabelText(t.export.preset)).toHaveProperty("value", "youtube1080");
@@ -348,7 +350,7 @@ describe("ExportDialog targets", () => {
     await waitFor(() =>
       expect(calls.checks.at(-1)).toEqual({
         path: "C:\\Users\\me\\Videos\\Trip.wav",
-        target: { kind: "audio", format: "wav" },
+        target: { kind: "audio", format: "wav", range: null },
       }),
     );
     expect(await screen.findByText("0:10 · WAV · 1.5 Mbps · about 1.8 MB")).toBeTruthy();
@@ -408,5 +410,177 @@ describe("ExportDialog targets", () => {
     }
     await openTarget(t.export.targets.still);
     expect(screen.queryByText(t.export.slotBusy)).toBeNull();
+  });
+});
+
+describe("ExportDialog range, cover and presets", () => {
+  /** The last checked target. */
+  const lastTarget = (calls: Setup) => calls.checks.at(-1)?.target;
+
+  afterEach(() => {
+    playheadStore.setState({ time: 0 });
+  });
+
+  it("exports a custom range from the playhead to the end, set and typed as timecodes", async () => {
+    playheadStore.setState({ time: 2 * S });
+    const calls = setup();
+    await screen.findByRole("dialog");
+    expect(screen.getByLabelText(t.export.range)).toHaveProperty("value", "whole");
+    fireEvent.change(screen.getByLabelText(t.export.range), { target: { value: "custom" } });
+    expect(screen.getByLabelText(t.export.rangeStart)).toHaveProperty("value", "00:00:02:00");
+    expect(screen.getByLabelText(t.export.rangeEnd)).toHaveProperty("value", "00:00:10:00");
+    await waitFor(() => expect(lastTarget(calls)).toMatchObject({ range: { start: 2 * S, end: 10 * S } }));
+
+    fireEvent.change(screen.getByLabelText(t.export.rangeEnd), { target: { value: "00:00:05:15" } });
+    await waitFor(() => expect(lastTarget(calls)).toMatchObject({ range: { start: 2 * S, end: 5.5 * S } }));
+
+    // Unreadable text keeps the last good value and shows it again on blur.
+    const end = screen.getByLabelText(t.export.rangeEnd);
+    fireEvent.change(end, { target: { value: "5:99" } });
+    expect(end.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.blur(end);
+    expect(end).toHaveProperty("value", "00:00:05:15");
+
+    playheadStore.setState({ time: 3 * S });
+    fireEvent.click(screen.getByRole("button", { name: t.export.setStartFromPlayhead }));
+    await waitFor(() => expect(lastTarget(calls)).toMatchObject({ range: { start: 3 * S, end: 5.5 * S } }));
+
+    fireEvent.change(screen.getByLabelText(t.export.range), { target: { value: "whole" } });
+    await waitFor(() => expect(lastTarget(calls)).toMatchObject({ range: null }));
+  });
+
+  it("shows invalidRange from Rust as a blocking issue", async () => {
+    setup({}, result([{ kind: "invalidRange" }], false));
+    expect(await screen.findByText(t.export.issues.invalidRange)).toBeTruthy();
+    expect(startButton()).toHaveProperty("disabled", true);
+  });
+
+  it("offers the range for audio but no cover, and neither for a still", async () => {
+    const calls = setup();
+    await screen.findByRole("dialog");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: t.export.targets.audio }));
+    fireEvent.change(await screen.findByLabelText(t.export.range), { target: { value: "custom" } });
+    expect(screen.queryByLabelText(t.export.cover)).toBeNull();
+    await waitFor(() =>
+      expect(lastTarget(calls)).toEqual({ kind: "audio", format: "wav", range: { start: 0, end: 10 * S } }),
+    );
+    fireEvent.mouseDown(screen.getByRole("tab", { name: t.export.targets.still }));
+    await waitFor(() => expect(screen.queryByLabelText(t.export.range)).toBeNull());
+    expect(screen.queryByLabelText(t.export.cover)).toBeNull();
+  });
+
+  it("embeds the frame at the playhead as the cover, with the YouTube hint", async () => {
+    playheadStore.setState({ time: 4 * S });
+    const calls = setup();
+    await screen.findByRole("dialog");
+    expect(screen.queryByText(t.export.coverHint)).toBeNull();
+    fireEvent.change(screen.getByLabelText(t.export.cover), { target: { value: "frame" } });
+    expect(screen.getByText(t.export.coverHint)).toBeTruthy();
+    expect(screen.getByLabelText(t.export.coverTime)).toHaveProperty("value", "00:00:04:00");
+    await waitFor(() => expect(lastTarget(calls)).toMatchObject({ cover: { kind: "frame", time: 4 * S } }));
+
+    playheadStore.setState({ time: 6 * S });
+    fireEvent.click(screen.getByRole("button", { name: t.export.setCoverFromPlayhead }));
+    await waitFor(() => expect(lastTarget(calls)).toMatchObject({ cover: { kind: "frame", time: 6 * S } }));
+  });
+
+  it("asks for a cover image and sends the chosen file", async () => {
+    vi.mocked(openDialog).mockResolvedValue("D:\\Covers\\thumb.png");
+    const calls = setup();
+    await screen.findByRole("dialog");
+    fireEvent.change(screen.getByLabelText(t.export.cover), { target: { value: "image" } });
+    expect(screen.getByText(t.export.formErrors.cover)).toBeTruthy();
+    expect(screen.getByText(t.export.noCoverImage)).toBeTruthy();
+    expect(startButton()).toHaveProperty("disabled", true);
+
+    fireEvent.click(screen.getByRole("button", { name: t.export.chooseCover }));
+    expect(await screen.findByText("thumb.png")).toBeTruthy();
+    await waitFor(() =>
+      expect(lastTarget(calls)).toMatchObject({ cover: { kind: "image", path: "D:\\Covers\\thumb.png" } }),
+    );
+    expect(vi.mocked(openDialog)).toHaveBeenCalledWith(
+      expect.objectContaining({
+        multiple: false,
+        directory: false,
+        filters: [expect.objectContaining({ extensions: ["jpg", "jpeg", "png", "webp", "bmp"] })],
+      }),
+    );
+  });
+
+  it("shows coverMissing from Rust as a blocking issue", async () => {
+    setup({}, result([{ kind: "coverMissing" }], false));
+    expect(await screen.findByText(t.export.issues.coverMissing)).toBeTruthy();
+    expect(startButton()).toHaveProperty("disabled", true);
+  });
+
+  it("defaults to the Square preset on a square canvas", async () => {
+    const state = projectState([]);
+    const settings = { ...state.project.settings, width: 1080, height: 1080 };
+    useProjectStore.setState({ state: { ...state, project: { ...state.project, settings } } });
+    setup();
+    await screen.findByRole("dialog");
+    expect(screen.getByLabelText(t.export.preset)).toHaveProperty("value", "square");
+  });
+
+  it("saves the video fields as a preset, replaces it by name after asking and deletes it", async () => {
+    const calls = setup();
+    await screen.findByRole("dialog");
+    fireEvent.click(screen.getByRole("button", { name: t.export.custom }));
+    fireEvent.change(screen.getByLabelText(t.export.frameRate), { target: { value: "60/1" } });
+    const select = screen.getByLabelText<HTMLSelectElement>(t.export.preset);
+    expect(select.value).toBe("custom");
+
+    fireEvent.click(screen.getByRole("button", { name: t.export.savePreset }));
+    fireEvent.change(screen.getByLabelText(t.export.presetName), { target: { value: "  " } });
+    fireEvent.click(screen.getByRole("button", { name: t.export.savePresetConfirm }));
+    expect(screen.getByText(t.export.presetNameInvalid)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(t.export.presetName), { target: { value: " Vlog 60 " } });
+    fireEvent.click(screen.getByRole("button", { name: t.export.savePresetConfirm }));
+
+    const saved = within(select).getByRole<HTMLOptionElement>("option", { name: "Vlog 60" });
+    expect(select.value).toBe(saved.value);
+    const stored = JSON.parse(window.localStorage.getItem("export.userPresets.v1") ?? "[]") as unknown;
+    expect(stored).toMatchObject([{ name: "Vlog 60", choice: { frameRate: { num: 60, den: 1 } } }]);
+
+    // Another preset, then the saved one again restores its fields.
+    fireEvent.change(select, { target: { value: "youtube4k" } });
+    fireEvent.change(select, { target: { value: saved.value } });
+    await waitFor(() =>
+      expect(videoOf(calls.checks.at(-1)?.target)).toMatchObject({
+        resolution: "p1080",
+        frameRate: { num: 60, den: 1 },
+      }),
+    );
+
+    // The same name in another case: asks, then replaces.
+    fireEvent.change(screen.getByLabelText(t.export.quality), { target: { value: "high" } });
+    fireEvent.click(screen.getByRole("button", { name: t.export.savePreset }));
+    fireEvent.change(screen.getByLabelText(t.export.presetName), { target: { value: "VLOG 60" } });
+    fireEvent.click(screen.getByRole("button", { name: t.export.savePresetConfirm }));
+    expect(screen.getByText(t.export.replacePresetQuestion("Vlog 60"))).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: t.export.replacePreset }));
+    expect(within(select).getByRole("option", { name: "VLOG 60" })).toBeTruthy();
+    expect(within(select).queryByRole("option", { name: "Vlog 60" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: t.export.deletePresetLabel("VLOG 60") }));
+    expect(within(select).queryByRole("option", { name: "VLOG 60" })).toBeNull();
+    expect(window.localStorage.getItem("export.userPresets.v1")).toBe("[]");
+    expect(select.value).toBe("custom");
+  });
+
+  it("lists presets saved earlier and drops unreadable ones", async () => {
+    const choice = { codec: "h264", resolution: "p2160", frameRate: null, quality: "high", encoder: null };
+    window.localStorage.setItem(
+      "export.userPresets.v1",
+      JSON.stringify([
+        { id: "a", name: "Old", choice: { ...choice, codec: "av1" }, customMbps: null },
+        { id: "b", name: "Archive", choice, customMbps: null },
+      ]),
+    );
+    setup();
+    await screen.findByRole("dialog");
+    const select = screen.getByLabelText(t.export.preset);
+    expect(within(select).getByRole("option", { name: "Archive" })).toBeTruthy();
+    expect(within(select).queryByRole("option", { name: "Old" })).toBeNull();
   });
 });

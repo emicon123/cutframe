@@ -3,7 +3,7 @@ import { formatBytes } from "@/features/preferences/preferences";
 import { t } from "@/i18n";
 import { FLICKS_PER_SECOND, formatDuration, formatFrameRate, formatTimecode } from "@/lib/time";
 
-import type { PresetLabel } from "./presets";
+import type { PresetValue } from "./presets";
 
 /** YouTube publishes longer uploads as regular videos, not Shorts. */
 export const SHORTS_MAX_DURATION = 180 * FLICKS_PER_SECOND;
@@ -100,7 +100,7 @@ export function issueText(issue: ExportIssue, mediaName: (id: MediaId) => string
  */
 export function issueViews(
   check: ExportCheck,
-  preset: PresetLabel | null,
+  preset: PresetValue | null,
   mediaName: (id: MediaId) => string,
 ): IssueView[] {
   const views: IssueView[] = check.issues.map((issue, index) => ({

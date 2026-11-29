@@ -120,6 +120,8 @@ describe("issues", () => {
     { kind: "fileLocked" },
     { kind: "fileExists" },
     { kind: "lowDiskSpace" },
+    { kind: "invalidRange" },
+    { kind: "coverMissing" },
   ];
 
   it("words every issue, naming the media from the project", () => {
@@ -129,6 +131,8 @@ describe("issues", () => {
     );
     expect(issueText({ kind: "outputIsSource", media: "v" }, mediaName)).toContain("beach.mp4");
     expect(issueText({ kind: "fileLocked" }, mediaName)).toBe(t.export.issues.fileLocked);
+    expect(issueText({ kind: "invalidRange" }, mediaName)).toBe(t.export.issues.invalidRange);
+    expect(issueText({ kind: "coverMissing" }, mediaName)).toBe(t.export.issues.coverMissing);
   });
 
   it("blocks on everything but an existing file and low disk space", () => {

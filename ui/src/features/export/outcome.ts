@@ -13,7 +13,11 @@ export type ExportEnd =
   | { kind: "error"; error: IpcError };
 
 /** Failures whose cause the user can see and fix without the log. */
-const SELF_EXPLAINING: ReadonlySet<ExportErrorKind> = new Set<ExportErrorKind>(["mediaOffline", "diskFull"]);
+const SELF_EXPLAINING: ReadonlySet<ExportErrorKind> = new Set<ExportErrorKind>([
+  "mediaOffline",
+  "diskFull",
+  "coverFailed",
+]);
 
 /** The reason line of a failed export (export.md §5.3). */
 export function failureText(

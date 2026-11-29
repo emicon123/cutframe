@@ -2,6 +2,8 @@ import type {
   AudioExportFormat,
   EncoderKind,
   ExportCapabilities,
+  ExportCover,
+  ExportRange,
   ExportResolution,
   ExportSettings_Deserialize,
   ExportTarget_Deserialize,
@@ -14,7 +16,15 @@ import type {
 import { t } from "@/i18n";
 import { safeFileStem } from "@/lib/fileName";
 
-import { defaultPreset, type ExportPresetId, PRESETS, sameFrameRate, type VideoChoice } from "./presets";
+import {
+  defaultPreset,
+  type ExportPresetId,
+  type PresetPick,
+  PRESETS,
+  sameFrameRate,
+  type VideoChoice,
+} from "./presets";
+import type { UserPreset } from "./userPresets";
 
 /** What the export produces: a video, the audio only or the current frame (task 0400). */
 export type ExportKind = ExportTarget_Deserialize["kind"];
@@ -34,14 +44,25 @@ const AUDIO_EXTENSIONS: Readonly<Record<AudioExportFormat, string>> = {
 };
 const STILL_EXTENSIONS: Readonly<Record<StillFormat, string>> = { png: ".png", jpeg: ".jpg" };
 
+/** The part of the timeline a video or audio export covers (export-extended.md §2). */
+export type RangeChoice = { kind: "whole" } | { kind: "custom"; start: Time; end: Time };
+
+/** The cover of a video export: none, the frame at a time, or an image file (`path` "" until chosen). */
+export type CoverChoice = { kind: "none" } | { kind: "frame"; time: Time } | { kind: "image"; path: string };
+
+export const COVER_KINDS: readonly CoverChoice["kind"][] = ["none", "frame", "image"];
+
+/** The image files a cover can be (Rust checks the same list). */
+export const COVER_EXTENSIONS: readonly string[] = ["jpg", "jpeg", "png", "webp", "bmp"];
+
 /** Everything the export dialog edits. Text fields keep the raw text the user typed. */
 export type ExportForm = {
   kind: ExportKind;
   /** File name without the folder; the target's extension is added when it does not end in it. */
   name: string;
   folder: string;
-  /** The preset picked last; the shown label is derived (`presetLabel`). Video only. */
-  preset: ExportPresetId;
+  /** The preset picked last, built-in or saved; the shown label is derived (`presetLabel`). Video only. */
+  preset: PresetPick;
   video: VideoChoice;
   /** Custom bitrate in Mbps, used when `video.quality` is `custom`. */
   customMbps: string;
@@ -49,6 +70,10 @@ export type ExportForm = {
   stillFormat: StillFormat;
   /** The frame to export as an image: the playhead when the dialog opened. */
   stillTime: Time;
+  /** Video and audio; reset to the whole timeline each time the dialog opens. */
+  range: RangeChoice;
+  /** Video only; reset to none each time the dialog opens. */
+  cover: CoverChoice;
 };
 
 /** The parts of the form that pick the output file's extension. */
@@ -95,12 +120,45 @@ export function initialForm(
     audioFormat: "wav",
     stillFormat: "png",
     stillTime,
+    range: { kind: "whole" },
+    cover: { kind: "none" },
   };
+}
+
+/**
+ * The custom range when switching to it: from the playhead to the timeline end, or from 0 when the
+ * playhead is at or after the end (export-extended.md §2). Rust validates and clamps.
+ */
+export function customRange(playhead: Time, duration: Time): RangeChoice {
+  return { kind: "custom", start: playhead < duration ? Math.max(0, playhead) : 0, end: duration };
+}
+
+/** The cover after picking its kind; a frame starts at `playhead`, an image keeps a chosen path. */
+export function coverOfKind(current: CoverChoice, kind: CoverChoice["kind"], playhead: Time): CoverChoice {
+  if (current.kind === kind) return current;
+  switch (kind) {
+    case "none":
+      return { kind: "none" };
+    case "frame":
+      return { kind: "frame", time: playhead };
+    case "image":
+      return { kind: "image", path: "" };
+  }
 }
 
 /** The form after picking a preset: its video settings; name, folder and custom text stay. */
 export function applyPreset(form: ExportForm, preset: ExportPresetId): ExportForm {
   return { ...form, preset, video: PRESETS[preset] };
+}
+
+/** The form after picking a saved preset: its video fields and, for a custom quality, its bitrate. */
+export function applyUserPreset(form: ExportForm, preset: UserPreset): ExportForm {
+  return {
+    ...form,
+    preset: `user:${preset.id}`,
+    video: preset.choice,
+    customMbps: preset.customMbps ?? form.customMbps,
+  };
 }
 
 /** The extension the output file gets: `.mp4`, `.wav` / `.mp3` / `.m4a` or `.png` / `.jpg`. */
@@ -203,7 +261,7 @@ export function joinExportPath(folder: string, name: string, extension = VIDEO_E
 }
 
 /** A field that must be fixed before Rust is asked. */
-export type FormError = "name" | "folder" | "bitrate";
+export type FormError = "name" | "folder" | "bitrate" | "cover";
 
 export type ExportRequest =
   { ok: true; settings: ExportSettings_Deserialize } | { ok: false; error: FormError };
@@ -212,6 +270,9 @@ export type ExportRequest =
 export function buildRequest(form: ExportForm): ExportRequest {
   if (form.name.trim() === "") return { ok: false, error: "name" };
   if (form.folder.trim() === "") return { ok: false, error: "folder" };
+  if (form.kind === "video" && form.cover.kind === "image" && form.cover.path.trim() === "") {
+    return { ok: false, error: "cover" };
+  }
   const target = buildTarget(form);
   if (target === null) return { ok: false, error: "bitrate" };
   return {
@@ -224,7 +285,7 @@ export function buildRequest(form: ExportForm): ExportRequest {
 function buildTarget(form: ExportForm): ExportTarget_Deserialize | null {
   switch (form.kind) {
     case "audio":
-      return { kind: "audio", format: form.audioFormat };
+      return { kind: "audio", format: form.audioFormat, range: rangeOf(form.range) };
     case "still":
       return { kind: "still", format: form.stillFormat, time: form.stillTime };
     case "video": {
@@ -244,7 +305,24 @@ function buildTarget(form: ExportForm): ExportTarget_Deserialize | null {
           quality: quality === "custom" ? { kind: "custom", kbps } : { kind: quality },
           encoder,
         },
+        range: rangeOf(form.range),
+        cover: coverOf(form.cover),
       };
     }
+  }
+}
+
+function rangeOf(range: RangeChoice): ExportRange | null {
+  return range.kind === "custom" ? { start: range.start, end: range.end } : null;
+}
+
+function coverOf(cover: CoverChoice): ExportCover | null {
+  switch (cover.kind) {
+    case "none":
+      return null;
+    case "frame":
+      return { kind: "frame", time: cover.time };
+    case "image":
+      return { kind: "image", path: cover.path };
   }
 }

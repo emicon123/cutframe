@@ -67,7 +67,18 @@ flowchart LR
   `ExportDialog` (`features/export/`): a *Video / Audio only / Current frame* choice (task 0400)
   at the top, then per target the presets and the collapsed custom section (video), the format
   (WAV / MP3 / AAC `.m4a`) or the format and the playhead's timecode (PNG / JPEG; the playhead
-  when the dialog opened is the still's `time`), name and folder with the target's extension
+  when the dialog opened is the still's `time`), a *Range* row for video and audio (*Whole
+  timeline* / *Custom* with start and end timecode fields and *Set from playhead*;
+  `TimecodeField` parses with `parseTimecode` in `lib/time.ts` on the project rate and sends
+  `range`, which Rust validates as `invalidRange` and clamps), a *Cover* row for video (*None* /
+  *Frame* at a timecode / *Image* from the dialog plugin's file picker; sent as `cover`, Rust
+  reports `coverMissing` and `coverFailed`; a hint points to the frame export for YouTube
+  thumbnails). The preset select lists the built-in presets (YouTube 1080p, 4K, Shorts, Square;
+  Square is the default for a 1:1 canvas), then the user's saved presets (`userPresets.ts`:
+  `{ id, name, choice, customMbps }` records in `localStorage` `export.userPresets.v1`, parsed
+  defensively, records with unknown enum keys dropped; *Save as preset…* replaces a same name
+  after asking, *Delete preset* for a selected saved one), then Custom. Range and cover reset each
+  time the dialog opens; saved presets persist. Name and folder with the target's extension
   shown (`settings.ts`: added unless the name ends in it; switching the target swaps a typed old
   extension), a debounced `checkExport` summary per target (`summary.ts`; a still shows Rust's
   `stillTime` and never the size estimate) with issues, overwrite confirmation; the native preview

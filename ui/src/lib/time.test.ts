@@ -7,6 +7,7 @@ import {
   formatFrameRate,
   formatTimecode,
   frameDuration,
+  parseTimecode,
 } from "./time";
 
 const fps30 = { num: 30, den: 1 };
@@ -73,5 +74,46 @@ describe("formatClipDuration", () => {
   it("switches to minutes and seconds from one minute", () => {
     expect(formatClipDuration(60 * FLICKS_PER_SECOND)).toBe("1:00");
     expect(formatClipDuration(65.9 * FLICKS_PER_SECOND)).toBe("1:05");
+  });
+});
+
+describe("parseTimecode", () => {
+  const rates = [{ num: 24, den: 1 }, { num: 25, den: 1 }, ntsc, fps30, { num: 60, den: 1 }];
+
+  it("round-trips formatTimecode on the frame grid", () => {
+    for (const rate of rates) {
+      for (const frames of [0, 1, 29, 1799, 54_321, 3_600 * 60 + 7]) {
+        const time = frames * frameDuration(rate);
+        expect(parseTimecode(formatTimecode(time, rate), rate)).toBe(time);
+      }
+    }
+  });
+
+  it("reads shorter forms from the right and other separators", () => {
+    const f = frameDuration(fps30);
+    expect(parseTimecode("12", fps30)).toBe(12 * f);
+    expect(parseTimecode("01:02", fps30)).toBe(32 * f);
+    expect(parseTimecode(" 1:00:00 ", fps30)).toBe(60 * FLICKS_PER_SECOND);
+    expect(parseTimecode("00;00;01;15", fps30)).toBe(45 * f);
+    expect(parseTimecode("00.00.01.15", fps30)).toBe(45 * f);
+    expect(parseTimecode("90:00", fps30)).toBe(2700 * f);
+  });
+
+  it("rejects junk and out-of-range fields", () => {
+    for (const text of [
+      "",
+      "abc",
+      "1:2:3:4:5",
+      "00:00:00:30",
+      "00:60:00",
+      "00:00:60:00",
+      "-1",
+      "1::2",
+      "1.5e3",
+    ]) {
+      expect(parseTimecode(text, fps30)).toBeNull();
+    }
+    expect(parseTimecode("00:00:00:29", ntsc)).toBe(29 * frameDuration(ntsc));
+    expect(parseTimecode("99999999999:00:00:00", fps30)).toBeNull();
   });
 });

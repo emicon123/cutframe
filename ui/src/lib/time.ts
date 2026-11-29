@@ -28,6 +28,27 @@ export function formatTimecode(flicks: number, rate: FrameRate): string {
   return `${pad(Math.floor(totalSeconds / 3600))}:${pad(Math.floor(totalSeconds / 60) % 60)}:${pad(totalSeconds % 60)}:${pad(frames)}`;
 }
 
+/**
+ * A timecode typed by the user → flicks at the start of that frame, or `null` when it cannot be
+ * read. Takes what `formatTimecode` writes (`HH:MM:SS:FF`) and shorter forms counted from the right
+ * (`SS:FF`, `MM:SS:FF`; a bare number is frames); `;` and `.` also separate. The leading field may
+ * be any size, the others must be below 60 (seconds, minutes) or the nominal frame count.
+ */
+export function parseTimecode(text: string, rate: FrameRate): number | null {
+  const trimmed = text.trim();
+  if (!/^\d+([:;.]\d+){0,3}$/.test(trimmed)) return null;
+  const fields = trimmed.split(/[:;.]/).map(Number).reverse();
+  const nominalFps = Math.round(rate.num / rate.den);
+  const [frames = 0, seconds = 0, minutes = 0, hours = 0] = fields;
+  const limits = [nominalFps, 60, 60];
+  for (let i = 0; i < fields.length - 1; i += 1) {
+    if ((fields[i] ?? 0) >= (limits[i] ?? Infinity)) return null;
+  }
+  const totalFrames = ((hours * 60 + minutes) * 60 + seconds) * nominalFps + frames;
+  const flicks = totalFrames * frameDuration(rate);
+  return Number.isSafeInteger(flicks) ? flicks : null;
+}
+
 export function formatFrameRate(rate: FrameRate): string {
   const fps = rate.num / rate.den;
   return Number.isInteger(fps) ? `${fps} fps` : `${fps.toFixed(3)} fps`;

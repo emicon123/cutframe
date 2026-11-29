@@ -1,6 +1,6 @@
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { ChevronDown, CircleAlert, TriangleAlert } from "lucide-react";
-import { type ReactNode, useEffect, useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 import {
   type AudioExportFormat,
@@ -37,9 +37,11 @@ import { useProjectStore } from "@/stores/projectStore";
 
 import { closeExportDialog, mediaName, setCapabilities, startExportJob, useExportStore } from "./exportStore";
 import { defaultExportFolder, rememberFolder } from "./folder";
-import { type ExportPresetId, PRESET_IDS, presetLabel, type VideoChoice } from "./presets";
+import { Field } from "./Field";
+import { PresetField } from "./PresetField";
+import { presetLabel, type VideoChoice } from "./presets";
+import { CoverFields, RangeFields } from "./RangeCoverFields";
 import {
-  applyPreset,
   AUDIO_FORMATS,
   availableEncoders,
   buildRequest,
@@ -52,6 +54,7 @@ import {
   hevcAvailable,
   initialForm,
   parseFrameRateValue,
+  parseMbps,
   projectExportRate,
   QUALITIES,
   RESOLUTIONS,
@@ -62,6 +65,7 @@ import {
   withTarget,
 } from "./settings";
 import { freeSpaceText, type IssueView, issueViews, summaryLine } from "./summary";
+import { readUserPresets, savedChoices } from "./userPresets";
 
 /** `checkExport` runs this long after the last change (export.md §7). */
 export const CHECK_DEBOUNCE_MS = 150;
@@ -69,7 +73,9 @@ export const CHECK_DEBOUNCE_MS = 150;
 const CODECS: readonly VideoCodec[] = ["h264", "hevc"];
 
 /**
- * File → Export… (export.md §2, §7): a video, the audio only or the current frame (task 0400).
+ * File → Export… (export.md §2, §7): a video, the audio only or the current frame (task 0400),
+ * with built-in and saved presets, a range for video and audio and a cover for video
+ * (export-extended.md §2, task 0650).
  * Hides the native preview while open (ADR-0005 §4); the form mounts with the dialog, so it starts
  * from the project, the playhead and the remembered folder each time.
  */
@@ -80,7 +86,10 @@ export function ExportDialog() {
 
   return (
     <Dialog open={open && project !== null} onOpenChange={(next) => !next && closeExportDialog()}>
-      <DialogContent className="sm:max-w-xl" closeLabel={t.export.close}>
+      <DialogContent
+        className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-xl"
+        closeLabel={t.export.close}
+      >
         <DialogHeader>
           <DialogTitle>{t.export.title}</DialogTitle>
           <DialogDescription>{t.export.description}</DialogDescription>
@@ -110,12 +119,12 @@ function ExportFormView({ project }: { project: ProjectView }) {
     ),
   );
   const [customOpen, setCustomOpen] = useState(false);
+  const [userPresets, setUserPresets] = useState(readUserPresets);
   const [checked, setChecked] = useState<Checked | null>(null);
   const [replaceKey, setReplaceKey] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
   const ids = {
-    preset: useId(),
     audioFormat: useId(),
     stillFormat: useId(),
     name: useId(),
@@ -170,7 +179,7 @@ function ExportFormView({ project }: { project: ProjectView }) {
   const check = shown?.check ?? null;
   const checkError = current && "error" in current ? current.error : null;
   const currentCheck = current && "check" in current ? current.check : null;
-  const label = presetLabel(form.video, form.preset);
+  const label = presetLabel(form.video, form.preset, savedChoices(userPresets), parseMbps(form.customMbps));
   const confirming = replaceKey !== null && replaceKey === requestKey;
   const busy = slotBusy && usesExportSlot(form.kind);
   const canStart = request.ok && currentCheck !== null && currentCheck.canStart && !starting && !busy;
@@ -260,23 +269,14 @@ function ExportFormView({ project }: { project: ProjectView }) {
       </Tabs>
 
       {form.kind === "video" && (
-        <Field label={t.export.preset} htmlFor={ids.preset}>
-          <NativeSelect
-            id={ids.preset}
-            value={label}
-            onChange={(e) => {
-              const value = e.target.value;
-              if (value === "custom") setCustomOpen(true);
-              else setForm((f) => applyPreset(f, value as ExportPresetId));
-            }}
-          >
-            {[...PRESET_IDS, "custom" as const].map((id) => (
-              <option key={id} value={id}>
-                {t.export.presets[id]}
-              </option>
-            ))}
-          </NativeSelect>
-        </Field>
+        <PresetField
+          form={form}
+          label={label}
+          presets={userPresets}
+          onPresetsChange={setUserPresets}
+          onFormChange={setForm}
+          onCustom={() => setCustomOpen(true)}
+        />
       )}
 
       {form.kind === "audio" && (
@@ -321,6 +321,15 @@ function ExportFormView({ project }: { project: ProjectView }) {
         </div>
       )}
 
+      {form.kind !== "still" && (
+        <RangeFields
+          range={form.range}
+          duration={project.duration}
+          rate={project.settings.frameRate}
+          onChange={(range) => setForm((f) => ({ ...f, range }))}
+        />
+      )}
+
       <Field label={t.export.fileName} htmlFor={ids.name}>
         <div className="flex items-center gap-1.5">
           <Input
@@ -348,6 +357,15 @@ function ExportFormView({ project }: { project: ProjectView }) {
           </Button>
         </div>
       </Field>
+
+      {form.kind === "video" && (
+        <CoverFields
+          cover={form.cover}
+          rate={project.settings.frameRate}
+          onChange={(cover) => setForm((f) => ({ ...f, cover }))}
+          onError={setStartError}
+        />
+      )}
 
       {form.kind === "video" && (
         <div className="grid gap-3">
@@ -562,15 +580,4 @@ function IssueRow({ issue, onRelink }: { issue: IssueView; onRelink: (media: Med
 function checkErrorText(error: unknown, customBitrate: boolean): string {
   if (isIpcError(error) && error.kind === "invalidEdit" && customBitrate) return t.export.bitrateRange;
   return t.export.checkFailed;
-}
-
-function Field({ label, htmlFor, children }: { label: string; htmlFor: string; children: ReactNode }) {
-  return (
-    <div className="grid gap-1.5">
-      <label htmlFor={htmlFor} className="text-xs text-muted-foreground">
-        {label}
-      </label>
-      {children}
-    </div>
-  );
 }
