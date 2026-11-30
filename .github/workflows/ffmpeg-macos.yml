@@ -1,0 +1,475 @@
+name: FFmpeg for macOS
+
+# Builds the LGPL shared FFmpeg that the macOS app links and bundles (ADR-0010, task 0420) and uploads
+# it to a prerelease of this repository. Manual only: run it when the FFmpeg pin changes, then copy
+# archive/url/sha256 from the job summary into the macos-* entries of scripts/ffmpeg.json.
+#
+#   gh workflow run ffmpeg-macos.yml
+#
+# There is no prebuilt LGPL FFmpeg for macOS (BtbN builds Windows/Linux only, Homebrew's ffmpeg has
+# GPL parts), so this builds the exact source commit of the Windows pin (windows-x64 in
+# scripts/ffmpeg.json), so both platforms run the same FFmpeg:
+#   - shared, LGPL v3 (--enable-version3), never --enable-gpl / --enable-nonfree (CLAUDE.md rule 7)
+#   - --disable-autodetect, then only what the engine needs is enabled explicitly: pthreads, the
+#     system zlib/bzip2/iconv, VideoToolbox (hardware decode/encode, tasks 0450/0460), AudioToolbox
+#   - external libraries, built from pinned sources and linked statically into libavcodec, so the
+#     archive needs nothing from Homebrew at run time (the same set the Windows build relies on):
+#       dav1d    (BSD-2-Clause)        AV1 software decode (FFmpeg's own av1 decoder is hwaccel-only)
+#       LAME     (LGPL-2.0-or-later)   libmp3lame: the MP3 audio export (REQUIRED_ENCODERS)
+#       OpenH264 (BSD-2-Clause)        libopenh264: opt-in software H.264 encoder (F28, REQUIRED_ENCODERS)
+#     Not built: libvpx and libopus (FFmpeg's native VP8/VP9/Opus decoders suffice; the engine never
+#     encodes them).
+#   - install names @rpath/lib<name>.<major>.dylib: the app finds them through its
+#     @executable_path/../Frameworks rpath (src-tauri/build.rs, tauri.macos.conf.json)
+#   - minimum macOS 13.0 (MACOSX_DEPLOYMENT_TARGET for every component), checked in LC_BUILD_VERSION
+#
+# The release tag is ffmpeg-macos-<branch>-<yyyymmdd> (not v*, so release.yml never runs). It is a
+# PRERELEASE marked --latest=false: the app updater reads releases/latest/download/latest.json, and
+# GitHub never picks a prerelease as "latest", so this release can never shadow an app release.
+#
+# Another architecture is one more `matrix.include` entry (plus a scripts/ffmpeg.json entry); the
+# build steps take everything per-arch from the matrix. Each leg builds natively on its runner.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write # gh release create / upload
+
+concurrency:
+  group: ffmpeg-macos
+  cancel-in-progress: false
+
+env:
+  MACOSX_DEPLOYMENT_TARGET: "13.0"
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_INSTALL_CLEANUP: "1"
+  # Pinned external library sources. A git tag is verified against its commit, a tarball against
+  # its SHA-256; changing one changes the dependency cache key too.
+  DAV1D_VERSION: "1.5.2"
+  DAV1D_COMMIT: c720f4d3556a01916324aea155555d3efba842e8
+  DAV1D_REPO: https://code.videolan.org/videolan/dav1d.git
+  LAME_VERSION: "3.100"
+  LAME_URL: https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz
+  LAME_SHA256: ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e
+  OPENH264_VERSION: "2.6.0"
+  OPENH264_COMMIT: 652bdb7719f30b52b08e506645a7322ff1b2cc6f
+  OPENH264_REPO: https://github.com/cisco/openh264.git
+  FFMPEG_REPO: https://github.com/FFmpeg/FFmpeg.git
+
+jobs:
+  build:
+    name: Build FFmpeg (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Apple Silicon only (ADR-0010). `arch` is what `uname -m` and `lipo -archs` report,
+          # `ffarch` FFmpeg's --arch, `host` the autoconf triple.
+          - platform: macos-arm64
+            runner: macos-latest
+            arch: arm64
+            ffarch: aarch64
+            host: aarch64-apple-darwin
+    defaults:
+      run:
+        shell: bash # bash --noprofile --norc -eo pipefail
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      ARCH: ${{ matrix.arch }}
+      ARCH_FLAGS: -arch ${{ matrix.arch }} -mmacosx-version-min=13.0
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+
+      - name: Check the runner architecture
+        run: |
+          machine="$(uname -m)"
+          if [[ "$machine" != "$ARCH" ]]; then
+            echo "::error::runner ${{ matrix.runner }} is $machine, expected $ARCH (each leg builds natively)"
+            exit 1
+          fi
+          sw_vers
+          xcodebuild -version
+          clang --version | sed -n 1p
+
+      # Everything below reads the pin from scripts/ffmpeg.json: the source commit and version come
+      # from the windows-x64 entry, so macOS can never drift to another FFmpeg.
+      - name: Read the pin
+        run: |
+          pin=scripts/ffmpeg.json
+          version="$(jq -r '."windows-x64".version' "$pin")"
+          branch="$(jq -r '."windows-x64".branch' "$pin")"
+          short="$(jq -r '."windows-x64".sourceCode' "$pin" | sed 's|.*/tree/||')"
+          if ! jq -e --arg p "$PLATFORM" 'has($p)' "$pin" >/dev/null; then
+            echo "::error::scripts/ffmpeg.json has no \"$PLATFORM\" entry"; exit 1
+          fi
+          mac_version="$(jq -r --arg p "$PLATFORM" '.[$p].version' "$pin")"
+          mac_branch="$(jq -r --arg p "$PLATFORM" '.[$p].branch' "$pin")"
+          mac_min="$(jq -r --arg p "$PLATFORM" '.[$p].minimumSystemVersion' "$pin")"
+          archive="$(jq -r --arg p "$PLATFORM" '.[$p].archive' "$pin")"
+          if [[ "$mac_version" != "$version" || "$mac_branch" != "$branch" ]]; then
+            echo "::error::$PLATFORM pins $mac_version ($mac_branch), windows-x64 pins $version ($branch); they must match"; exit 1
+          fi
+          if [[ "$mac_min" != "$MACOSX_DEPLOYMENT_TARGET" ]]; then
+            echo "::error::$PLATFORM minimumSystemVersion is $mac_min, this workflow builds for $MACOSX_DEPLOYMENT_TARGET"; exit 1
+          fi
+          expected="ffmpeg-n${version}-${PLATFORM}-lgpl-shared-${branch}.tar.xz"
+          if [[ "$archive" != "$expected" ]]; then
+            echo "::error::$PLATFORM archive is $archive, expected $expected"; exit 1
+          fi
+          if ! [[ "$short" =~ ^[0-9a-f]{7,40}$ ]]; then
+            echo "::error::cannot read the source commit from windows-x64.sourceCode ($short)"; exit 1
+          fi
+          date="$(date -u +%Y%m%d)"
+          name="${archive%.tar.xz}"
+          {
+            echo "FF_VERSION=$version"
+            echo "FF_BRANCH=$branch"
+            echo "FF_SHORT=$short"
+            echo "BUILD_DATE=$date"
+            echo "RELEASE_TAG=ffmpeg-macos-${branch}-${date}"
+            echo "ARCHIVE=$archive"
+            echo "ARCHIVE_NAME=$name"
+            echo "PREFIX=$RUNNER_TEMP/out/$name"
+            echo "DEPS=$RUNNER_TEMP/deps"
+            echo "SRC=$RUNNER_TEMP/src"
+          } >> "$GITHUB_ENV"
+          echo "FFmpeg $version ($branch, commit $short) for $PLATFORM -> $archive"
+
+      # Build tools only; nothing from Homebrew is linked (the otool check below enforces it).
+      - name: Install build tools
+        run: |
+          tools=(meson ninja pkgconf)
+          if [[ "$ARCH" == "x86_64" ]]; then tools+=(nasm); fi
+          brew install --quiet "${tools[@]}"
+
+      # The static external libraries change only when their pins (or this file) change.
+      - uses: actions/cache@v5
+        id: deps-cache
+        with:
+          path: ${{ runner.temp }}/deps
+          key: ffmpeg-macos-deps-${{ matrix.platform }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-dav1d-${{ env.DAV1D_COMMIT }}-lame-${{ env.LAME_SHA256 }}-openh264-${{ env.OPENH264_COMMIT }}-${{ hashFiles('.github/workflows/ffmpeg-macos.yml') }}
+
+      - name: Build dav1d ${{ env.DAV1D_VERSION }} (static)
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$SRC" "$DEPS/share/licenses"
+          git clone --quiet --depth 1 --branch "$DAV1D_VERSION" "$DAV1D_REPO" "$SRC/dav1d"
+          actual="$(git -C "$SRC/dav1d" rev-parse HEAD)"
+          if [[ "$actual" != "$DAV1D_COMMIT" ]]; then echo "::error::dav1d $DAV1D_VERSION is $actual, pinned $DAV1D_COMMIT"; exit 1; fi
+          meson setup "$SRC/dav1d/build" "$SRC/dav1d" \
+            --prefix="$DEPS" --libdir=lib --buildtype=release --default-library=static \
+            -Denable_tools=false -Denable_tests=false -Denable_examples=false \
+            -Dc_args="$ARCH_FLAGS" -Dc_link_args="$ARCH_FLAGS"
+          ninja -C "$SRC/dav1d/build" install
+          cp "$SRC/dav1d/COPYING" "$DEPS/share/licenses/dav1d-COPYING.txt"
+
+      - name: Build LAME ${{ env.LAME_VERSION }} (static)
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$SRC" "$DEPS/share/licenses"
+          curl -fsSL --retry 3 -o "$SRC/lame.tar.gz" "$LAME_URL"
+          echo "$LAME_SHA256  $SRC/lame.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$SRC/lame.tar.gz" -C "$SRC"
+          cd "$SRC/lame-$LAME_VERSION"
+          # lame_init_old is listed in the export list but not defined (the same fix Homebrew applies).
+          sed -i '' '/lame_init_old/d' include/libmp3lame.sym
+          ./configure --prefix="$DEPS" --build="${{ matrix.host }}" --host="${{ matrix.host }}" \
+            --disable-shared --enable-static --with-pic --disable-frontend --disable-decoder \
+            --disable-dependency-tracking \
+            CFLAGS="-O2 $ARCH_FLAGS" LDFLAGS="$ARCH_FLAGS"
+          make -j"$(sysctl -n hw.ncpu)"
+          make install
+          cp COPYING "$DEPS/share/licenses/lame-COPYING.txt"
+
+      - name: Build OpenH264 ${{ env.OPENH264_VERSION }} (static)
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$SRC" "$DEPS/share/licenses"
+          git clone --quiet --depth 1 --branch "v$OPENH264_VERSION" "$OPENH264_REPO" "$SRC/openh264"
+          actual="$(git -C "$SRC/openh264" rev-parse HEAD)"
+          if [[ "$actual" != "$OPENH264_COMMIT" ]]; then echo "::error::openh264 v$OPENH264_VERSION is $actual, pinned $OPENH264_COMMIT"; exit 1; fi
+          cd "$SRC/openh264"
+          # SDK_MIN is the Makefile's -mmacosx-version-min; MACOSX_DEPLOYMENT_TARGET covers the rest.
+          make -j"$(sysctl -n hw.ncpu)" OS=darwin ARCH="$ARCH" SDK_MIN="$MACOSX_DEPLOYMENT_TARGET" PREFIX="$DEPS" install-static
+          cp LICENSE "$DEPS/share/licenses/openh264-LICENSE.txt"
+
+      - name: Show the static libraries
+        run: |
+          ls -l "$DEPS/lib" "$DEPS/lib/pkgconfig"
+          for f in "$DEPS"/lib/*.a; do echo "$f: $(lipo -archs "$f")"; done
+          cat "$DEPS/lib/pkgconfig/"*.pc
+
+      # The short commit of the pin is resolved and checked in a commits-only clone of the release
+      # branch: it must be unambiguous, on release/<branch>, and `git describe` must give exactly the
+      # pinned version. The build tree is then a shallow fetch of that one commit, with the described
+      # version written to VERSION (ffbuild/version.sh prefers it to git, which a shallow clone
+      # cannot describe), so FFmpeg reports the same version string as the pin.
+      - name: Fetch the FFmpeg source (pinned commit)
+        run: |
+          mkdir -p "$SRC"
+          tag="n${FF_VERSION%%-*}" # 7.1.5-12-g1fdbca85aa -> n7.1.5
+          git init --quiet "$SRC/ffmpeg-meta"
+          cd "$SRC/ffmpeg-meta"
+          git fetch --quiet --filter=tree:0 "$FFMPEG_REPO" \
+            "+refs/heads/release/$FF_BRANCH:refs/remotes/origin/release/$FF_BRANCH" \
+            "+refs/tags/$tag:refs/tags/$tag"
+          full="$(git rev-parse --verify --quiet "$FF_SHORT^{commit}")" || { echo "::error::commit $FF_SHORT not found (or ambiguous) in release/$FF_BRANCH"; exit 1; }
+          if [[ "$full" != "$FF_SHORT"* ]]; then echo "::error::$FF_SHORT resolved to $full"; exit 1; fi
+          git merge-base --is-ancestor "$full" "refs/remotes/origin/release/$FF_BRANCH" || { echo "::error::$full is not on release/$FF_BRANCH"; exit 1; }
+          described="$(git describe --tags --abbrev="${#FF_SHORT}" --match "$tag" "$full")"
+          if [[ "$described" != "n$FF_VERSION" ]]; then echo "::error::$full describes as $described, the pin says n$FF_VERSION"; exit 1; fi
+          pinned_source="$(jq -r --arg p "$PLATFORM" '.[$p].sourceCode' "$GITHUB_WORKSPACE/scripts/ffmpeg.json")"
+          if [[ "$pinned_source" != "https://github.com/FFmpeg/FFmpeg/tree/$full" ]]; then
+            echo "::error::$PLATFORM sourceCode is $pinned_source, expected https://github.com/FFmpeg/FFmpeg/tree/$full"; exit 1
+          fi
+
+          git init --quiet "$SRC/ffmpeg"
+          cd "$SRC/ffmpeg"
+          git fetch --quiet --depth 1 "$FFMPEG_REPO" "$full"
+          git checkout --quiet --detach FETCH_HEAD
+          [[ "$(git rev-parse HEAD)" == "$full" ]] || { echo "::error::checked out $(git rev-parse HEAD), expected $full"; exit 1; }
+          echo "$described" > VERSION
+          echo "FF_COMMIT=$full" >> "$GITHUB_ENV"
+          echo "FFmpeg source: $full ($described)"
+
+      - name: Configure FFmpeg (LGPL, shared)
+        working-directory: ${{ runner.temp }}/src/ffmpeg
+        run: |
+          # Only our static libraries are visible to pkg-config, never Homebrew's.
+          export PKG_CONFIG_LIBDIR="$DEPS/lib/pkgconfig"
+          export PKG_CONFIG_PATH=""
+          # --prefix comes first: the licence checks find the embedded configure line by it.
+          ./configure \
+            --prefix="$PREFIX" \
+            --install-name-dir='@rpath' \
+            --enable-shared --disable-static \
+            --enable-version3 \
+            --disable-autodetect \
+            --enable-pthreads --enable-zlib --enable-bzlib --enable-iconv \
+            --enable-videotoolbox --enable-audiotoolbox \
+            --enable-libdav1d --enable-libmp3lame --enable-libopenh264 \
+            --disable-doc --disable-ffplay \
+            --arch="${{ matrix.ffarch }}" --cc=clang \
+            --pkg-config=pkg-config --pkg-config-flags=--static \
+            --extra-cflags="-I$DEPS/include $ARCH_FLAGS" \
+            --extra-ldflags="-L$DEPS/lib $ARCH_FLAGS" \
+            --extra-ldexeflags="-Wl,-rpath,@executable_path/../lib" \
+            || { tail -n 80 ffbuild/config.log; exit 1; }
+          # A GPL or nonfree build must never get further than this.
+          if grep -Eq '^(CONFIG_GPL|CONFIG_NONFREE)=yes' ffbuild/config.mak; then
+            echo "::error::configure enabled GPL or nonfree code"; exit 1
+          fi
+
+      - name: Build and install FFmpeg
+        working-directory: ${{ runner.temp }}/src/ffmpeg
+        run: |
+          make -j"$(sysctl -n hw.ncpu)"
+          make install
+          rm -rf "$PREFIX/share"
+          # pkg-config files relative to their own location, so they work wherever .ffmpeg/ is.
+          sed -i '' "s|$PREFIX|\${pcfiledir}/../..|g" "$PREFIX"/lib/pkgconfig/*.pc
+          # Apple Silicon only runs signed code; the linker's ad-hoc signature does not survive
+          # every post-link edit (strip on install), so sign again and verify.
+          for f in "$PREFIX"/bin/* "$PREFIX"/lib/*.dylib; do
+            [[ -L "$f" ]] || codesign --force --sign - "$f"
+          done
+
+      - name: Check the binaries (arch, install names, rpath-only dependencies, minimum macOS, signature)
+        run: |
+          libs=$(jq -r --arg p "$PLATFORM" '.[$p].libs[]' scripts/ffmpeg.json)
+          allowed_rpath="^@rpath/lib(avcodec|avdevice|avfilter|avformat|avutil|swresample|swscale)\.[0-9]+\.dylib$"
+          fail=0
+          err() { echo "::error::$*"; fail=1; }
+          for name in $libs; do
+            [[ -e "$PREFIX/lib/$name" ]] || { err "missing pinned library lib/$name"; continue; }
+            id="$(otool -D "$PREFIX/lib/$name" | sed -n 2p)"
+            [[ "$id" == "@rpath/$name" ]] || err "lib/$name has install name $id, expected @rpath/$name"
+          done
+          for f in "$PREFIX"/bin/* "$PREFIX"/lib/*.dylib; do
+            [[ -L "$f" ]] && continue
+            rel="${f#"$PREFIX/"}"
+            archs="$(lipo -archs "$f")"
+            [[ "$archs" == "$ARCH" ]] || err "$rel is built for '$archs', expected $ARCH"
+            minos="$(otool -l "$f" | awk '/LC_BUILD_VERSION/{b=1} b && $1=="minos"{print $2; exit}')"
+            [[ "$minos" == "$MACOSX_DEPLOYMENT_TARGET" ]] || err "$rel has minos '$minos', expected $MACOSX_DEPLOYMENT_TARGET"
+            codesign --verify --strict "$f" || err "$rel: invalid code signature"
+            # otool -L prints the file name, then (for a dylib) its own install name, then its dependencies.
+            own="$(otool -D "$f" 2>/dev/null | sed -n 2p)"
+            while read -r dep _; do
+              [[ -z "$dep" || "$dep" == "$own" ]] && continue
+              if [[ "$dep" =~ $allowed_rpath || "$dep" == /usr/lib/* || "$dep" == /System/Library/Frameworks/* ]]; then
+                echo "  $rel -> $dep"
+              else
+                err "$rel depends on $dep (only @rpath FFmpeg libraries and system libraries are allowed)"
+              fi
+            done < <(otool -L "$f" | tail -n +2)
+          done
+          for exe in "$PREFIX"/bin/ffmpeg "$PREFIX"/bin/ffprobe; do
+            otool -l "$exe" | grep -A2 LC_RPATH | grep -F '@executable_path/../lib' >/dev/null || err "${exe#"$PREFIX/"} has no @executable_path/../lib rpath"
+          done
+          exit $fail
+
+      # The same rules as on Windows (scripts/check-ffmpeg-license.ps1), on the dylibs themselves.
+      - name: Licence check (LGPL only)
+        run: node scripts/check-ffmpeg-license.mjs "$PREFIX/lib" --platform "$PLATFORM"
+
+      # The engine's REQUIRED_ENCODERS that exist on macOS, the VideoToolbox codecs and the muxers.
+      - name: Check codecs, muxers and hwaccels
+        run: |
+          ff="$PREFIX/bin/ffmpeg"
+          "$ff" -hide_banner -version
+          "$ff" -hide_banner -buildconf
+          fail=0
+          has() { # kind name
+            "$ff" -hide_banner "-$1" 2>/dev/null | grep -E "^ *[A-Z.]+ +$2( |$)" >/dev/null || { echo "::error::$2 ($1) missing"; fail=1; }
+          }
+          for e in aac libmp3lame pcm_s16le png mjpeg libopenh264 h264_videotoolbox hevc_videotoolbox; do has encoders "$e"; done
+          for d in h264 hevc libdav1d vp9 opus aac mp3 png mjpeg; do has decoders "$d"; done
+          for m in mp4 ipod mp3 wav; do has muxers "$m"; done
+          "$ff" -hide_banner -hwaccels | grep -x videotoolbox >/dev/null || { echo "::error::videotoolbox hwaccel missing"; fail=1; }
+          "$ff" -hide_banner -buildconf | grep -e '--enable-version3' >/dev/null || { echo "::error::not an LGPL v3 build"; fail=1; }
+          # Smoke test: one second through the statically linked LAME and OpenH264 encoders.
+          "$ff" -hide_banner -loglevel error -f lavfi -i sine=d=1 -c:a libmp3lame "$RUNNER_TEMP/t.mp3" || fail=1
+          "$ff" -hide_banner -loglevel error -f lavfi -i testsrc2=d=1:s=320x240 -c:v libopenh264 "$RUNNER_TEMP/t.mp4" || fail=1
+          "$PREFIX/bin/ffprobe" -hide_banner -loglevel error -show_entries stream=codec_name -of csv=p=0 "$RUNNER_TEMP/t.mp4"
+          exit $fail
+
+      - name: Write LICENSE.txt, NOTICE.txt and BUILDINFO.txt
+        run: |
+          ff_src="$SRC/ffmpeg"
+          configure="$(node --input-type=module -e "
+            import { readFileSync } from 'node:fs';
+            import { embeddedInfo } from '$GITHUB_WORKSPACE/scripts/check-ffmpeg-license.mjs';
+            const { configure } = embeddedInfo(readFileSync(process.argv[1]));
+            if (!configure) process.exit(1);
+            console.log(configure);" "$PREFIX/lib/libavutil.59.dylib")"
+          libs="$(jq -r --arg p "$PLATFORM" '.[$p].libs | join(", ")' scripts/ffmpeg.json)"
+          workflow="https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/.github/workflows/ffmpeg-macos.yml"
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
+          # LGPLv3 supplements the GPLv3 and must be accompanied by it (LGPLv3 section 4).
+          { cat "$ff_src/COPYING.LGPLv3"; printf '\n\n'; cat "$ff_src/COPYING.GPLv3"; } > "$PREFIX/LICENSE.txt"
+
+          # Same wording as the Windows notice (scripts/fetch-ffmpeg.ps1); setup-ffmpeg.mjs appends the
+          # archive URL and SHA-256, which only exist after this step.
+          cat > "$PREFIX/NOTICE.txt" <<EOF
+          FFmpeg libraries used by Cutframe
+          =================================
+
+          Cutframe uses the FFmpeg libraries (libavcodec, libavdevice, libavfilter, libavformat, libavutil,
+          libswresample, libswscale), version $FF_VERSION (release branch $FF_BRANCH), licensed under the
+          GNU Lesser General Public License version 3 or later (LGPL-3.0-or-later). The full licence text is in
+          LICENSE.txt next to this file. FFmpeg is a trademark of Fabrice Bellard, originator of the FFmpeg
+          project. Cutframe is not affiliated with the FFmpeg project.
+
+          The libraries are built from unmodified FFmpeg source, dynamically linked, and installed as separate
+          dylib files in Cutframe.app/Contents/Frameworks ($libs).
+          You may replace them with your own build of the same FFmpeg release branch.
+
+          Corresponding source code
+            FFmpeg source:        https://github.com/FFmpeg/FFmpeg/tree/$FF_COMMIT
+            Build scripts:        $workflow
+
+          Build configuration (no --enable-gpl, no --enable-nonfree)
+            $configure
+
+          Libraries linked statically into libavcodec
+            dav1d $DAV1D_VERSION      BSD-2-Clause        $DAV1D_REPO (commit $DAV1D_COMMIT)
+            LAME $LAME_VERSION        LGPL-2.0-or-later   $LAME_URL (SHA-256 $LAME_SHA256)
+            OpenH264 $OPENH264_VERSION   BSD-2-Clause        $OPENH264_REPO (commit $OPENH264_COMMIT)
+          Their licence texts follow. LAME is covered by the same source offer as FFmpeg.
+          EOF
+          for lic in dav1d-COPYING lame-COPYING openh264-LICENSE; do
+            printf '\n\n----- %s -----\n\n' "${lic%%-*}" >> "$PREFIX/NOTICE.txt"
+            cat "$DEPS/share/licenses/$lic.txt" >> "$PREFIX/NOTICE.txt"
+          done
+
+          {
+            echo "platform=$PLATFORM"
+            echo "ffmpeg_version=$FF_VERSION"
+            echo "ffmpeg_branch=release/$FF_BRANCH"
+            echo "ffmpeg_commit=$FF_COMMIT"
+            echo "ffmpeg_source=https://github.com/FFmpeg/FFmpeg/tree/$FF_COMMIT"
+            echo "macos_minimum=$MACOSX_DEPLOYMENT_TARGET"
+            echo "dav1d=$DAV1D_VERSION $DAV1D_COMMIT"
+            echo "lame=$LAME_VERSION sha256:$LAME_SHA256"
+            echo "openh264=$OPENH264_VERSION $OPENH264_COMMIT"
+            echo "runner=${ImageOS:-?} ${ImageVersion:-?} $(sw_vers -productVersion)"
+            echo "xcode=$(xcodebuild -version | tr '\n' ' ')"
+            echo "clang=$(clang --version | sed -n 1p)"
+            echo "workflow=$workflow"
+            echo "run=$run_url"
+            echo "configure=$configure"
+          } > "$PREFIX/BUILDINFO.txt"
+          cat "$PREFIX/BUILDINFO.txt"
+
+      - name: Package
+        run: |
+          tar -C "$RUNNER_TEMP/out" -cJf "$RUNNER_TEMP/$ARCHIVE" "$ARCHIVE_NAME"
+          sha="$(shasum -a 256 "$RUNNER_TEMP/$ARCHIVE" | cut -d' ' -f1)"
+          echo "$sha  $ARCHIVE" > "$RUNNER_TEMP/$ARCHIVE.sha256"
+          echo "ARCHIVE_SHA256=$sha" >> "$GITHUB_ENV"
+          tar -tJvf "$RUNNER_TEMP/$ARCHIVE" | sed -n '1,40p' # sed reads to the end: no SIGPIPE under pipefail
+          ls -l "$RUNNER_TEMP/$ARCHIVE"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.ARCHIVE_NAME }}
+          path: |
+            ${{ runner.temp }}/${{ env.ARCHIVE }}
+            ${{ runner.temp }}/${{ env.ARCHIVE }}.sha256
+          retention-days: 14
+
+      # Prerelease + --latest=false, re-asserted with `gh release edit` when the tag already exists
+      # (a second run on the same day, or another matrix leg): the updater's
+      # releases/latest/download/latest.json must keep pointing at the newest app release.
+      - name: Upload to the release ${{ env.RELEASE_TAG }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="LGPL shared FFmpeg $FF_VERSION (commit $FF_COMMIT) for macOS, built by .github/workflows/ffmpeg-macos.yml (run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID). Build input for the macOS app, not an app release: scripts/ffmpeg.json pins these archives by SHA-256."
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "FFmpeg $FF_VERSION for macOS ($BUILD_DATE)" --notes "$notes" \
+              || gh release view "$RELEASE_TAG" >/dev/null # another leg created it first
+          fi
+          gh release edit "$RELEASE_TAG" --prerelease --latest=false
+          gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/$ARCHIVE" "$RUNNER_TEMP/$ARCHIVE.sha256" --clobber
+          if [[ "$(gh release view "$RELEASE_TAG" --json isPrerelease -q .isPrerelease)" != "true" ]]; then
+            echo "::error::$RELEASE_TAG is not a prerelease"; exit 1
+          fi
+          latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" -q .tag_name 2>/dev/null || true)"
+          if [[ "$latest" == "$RELEASE_TAG" ]]; then echo "::error::$RELEASE_TAG became the latest release"; exit 1; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/$ARCHIVE"
+          echo "ASSET_URL=$url" >> "$GITHUB_ENV"
+
+      - name: Summary
+        run: |
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ## FFmpeg $FF_VERSION for $PLATFORM
+
+          | | |
+          |---|---|
+          | Source commit | \`$FF_COMMIT\` |
+          | Release | \`$RELEASE_TAG\` (prerelease, not latest) |
+          | Archive | \`$ARCHIVE\` |
+          | URL | $ASSET_URL |
+          | SHA-256 | \`$ARCHIVE_SHA256\` |
+
+          Fill in the \`$PLATFORM\` entry of \`scripts/ffmpeg.json\`:
+
+          \`\`\`json
+          "buildTag": "$RELEASE_TAG",
+          "archive": "$ARCHIVE",
+          "url": "$ASSET_URL",
+          "sha256": "$ARCHIVE_SHA256",
+          \`\`\`
+          EOF
+          echo "sha256 $ARCHIVE_SHA256"
+          echo "url    $ASSET_URL"
