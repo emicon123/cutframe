@@ -72,7 +72,7 @@ jobs:
       - name: Provision FFmpeg (pinned, SHA-256 and LGPL checked)
         run: ./scripts/fetch-ffmpeg.ps1
 
-      # whisper.cpp (crate speech, ADR-0010) is built by whisper-rs-sys through the cmake crate on every
+      # whisper.cpp (crate speech, ADR-0011) is built by whisper-rs-sys through the cmake crate on every
       # cargo build. Show which CMake and Visual Studio generator that build will use, and fail here,
       # with the fix, if the image ever pairs a newer Visual Studio with a CMake that lacks its
       # generator. The GGML_* / CMAKE_*_FLAGS_* settings come from .cargo/config.toml, which cargo reads
@@ -301,6 +301,12 @@ jobs:
       # ADR-0010 decision 2: the deployment target is 13.0 for the Rust build too (the bundle's
       # LSMinimumSystemVersion comes from src-tauri/tauri.macos.conf.json).
       MACOSX_DEPLOYMENT_TARGET: "13.0"
+      # whisper.cpp (crate speech, ADR-0011): .cargo/config.toml sets MSVC optimisation flags for
+      # Windows; a variable set here wins over cargo's [env], so clang gets its own.
+      CMAKE_C_FLAGS_RELEASE: "-O3 -DNDEBUG"
+      CMAKE_CXX_FLAGS_RELEASE: "-O3 -DNDEBUG"
+      CMAKE_C_FLAGS_RELWITHDEBINFO: "-O2 -g -DNDEBUG"
+      CMAKE_CXX_FLAGS_RELWITHDEBINFO: "-O2 -g -DNDEBUG"
     steps:
       - uses: actions/checkout@v7
       - uses: actions-rust-lang/setup-rust-toolchain@v2 # reads rust-toolchain.toml (rustfmt, clippy), caches cargo

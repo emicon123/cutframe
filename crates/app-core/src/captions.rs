@@ -253,7 +253,7 @@ pub fn split_words_at(content: &str, words: &[CaptionWord], offset: Time) -> Cap
     }
 }
 
-/// A recognised word in timeline time (from speech-to-text, ADR-0010 §6), text already trimmed.
+/// A recognised word in timeline time (from speech-to-text, ADR-0011 §6), text already trimmed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TimedWord {
     pub text: String,

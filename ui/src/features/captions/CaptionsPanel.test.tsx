@@ -104,7 +104,9 @@ describe("CaptionsPanel (F3.02)", () => {
     fireEvent.change(start, { target: { value: "00:00:01:15" } });
     fireEvent.blur(start);
     await settle();
-    expect(sent("trimClip")).toEqual([{ clip: "b", edge: "start", time: 1.5 * S, phase: "commit" }]);
+    expect(sent("trimClip")).toEqual([
+      { clip: "b", edge: "start", time: 1.5 * S, ripple: false, phase: "commit" },
+    ]);
   });
 
   it("edits the text as one setText commit on blur", async () => {

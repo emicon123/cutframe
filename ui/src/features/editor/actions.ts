@@ -637,14 +637,15 @@ export const ACTIONS: readonly Action[] = [
   {
     id: "merge-captions",
     label: t.edit.mergeCaptions,
-    shortcuts: [{ key: "m", ctrl: true }],
+    // ⌘M stays the native Minimize on macOS.
+    shortcuts: [{ key: "m", mod: true, when: () => !isMac() }],
     enabled: (ctx) => editing(ctx) && ctx.canMergeCaptions,
     run: mergeSelectedCaptions,
   },
   {
     id: "split-caption",
     label: t.edit.splitCaption,
-    shortcuts: [{ key: "Enter", ctrl: true, shift: true }],
+    shortcuts: [{ key: "Enter", mod: true, shift: true }],
     enabled: (ctx) => editing(ctx) && ctx.canSplitCaption,
     run: splitAtCaret,
   },

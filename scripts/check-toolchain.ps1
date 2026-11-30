@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Checks that the CMake the Rust build will use can build whisper.cpp (crate `speech`, ADR-0010),
+  Checks that the CMake the Rust build will use can build whisper.cpp (crate `speech`, ADR-0011),
   and prints the exact fix when it cannot.
 
 .DESCRIPTION

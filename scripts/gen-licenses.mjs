@@ -18,11 +18,11 @@
 //     without them the notice is built from ffmpeg.json alone.
 //   - Fonts: one entry per family folder in fonts/ (bundled as resources, ADR-0009), licence text
 //     from the OFL.txt beside the font files, version from the `head` table of the first font file.
-//   - Native (ADR-0010): whisper.cpp and ggml, C/C++ that whisper-rs-sys vendors and links statically
+//   - Native (ADR-0011): whisper.cpp and ggml, C/C++ that whisper-rs-sys vendors and links statically
 //     into Cutframe.exe, invisible to cargo metadata as packages of their own. Versions and licence
 //     text come from the vendored sources in the cargo registry (whisper.cpp/CMakeLists.txt,
 //     whisper.cpp/ggml/CMakeLists.txt, whisper.cpp/LICENSE).
-//   - Model (ADR-0010): the OpenAI Whisper weights (MIT). Not shipped: the app downloads them on
+//   - Model (ADR-0011): the OpenAI Whisper weights (MIT). Not shipped: the app downloads them on
 //     first use from the Hugging Face commit pinned in crates/speech/src/lib.rs (MODEL_REPO_COMMIT),
 //     credited all the same. Licence text: scripts/licenses/openai-whisper-LICENSE.txt.
 //   Licence texts come from each package's own LICENSE/COPYING/NOTICE files. A package that ships

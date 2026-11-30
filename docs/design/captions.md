@@ -2,7 +2,7 @@
 
 - **Status:** Proposed (task 0710). After implementation this file is a record, not a spec.
 - **Date:** 2026-11-30
-- **Decision record:** ADR-0010 (whisper.cpp via `whisper-rs`, CPU only, models downloaded on
+- **Decision record:** ADR-0011 (whisper.cpp via `whisper-rs`, CPU only, models downloaded on
   first use, DTW word timestamps).
 - **Features:** F3.01-F3.06.
 - **Builds on:** `effects.md` §4.7 (caption tracks, word timings, karaoke), §8 (schema table),
@@ -36,7 +36,7 @@ style all captions of a track at once or with a preset; switch on a karaoke high
 spoken word (colour, optional box); import SRT, ASS and LRC files as a caption track; export a
 caption track as SRT or plain text; and export the video with the visible captions burned in.
 
-**Non-goals:** translation; speaker labels; GPU transcription (ADR-0010); transcribing a single
+**Non-goals:** translation; speaker labels; GPU transcription (ADR-0011); transcribing a single
 media file outside the timeline; live captions during playback; per-character styling and the
 text-preset library (0590); WebVTT, ASS or LRC export; soft subtitle streams in the MP4 (YouTube
 takes the SRT upload); ASS positioning, animation and per-line styles beyond §8.2; a job list.
@@ -174,7 +174,7 @@ pub fn retime_words(old: &str, words: &[CaptionWord], new: &str, duration: Time)
 /// Words spread over `0..duration` by char count (merge of a clip without timings into one with).
 pub fn spread_words(content: &str, duration: Time) -> Vec<CaptionWord>;
 
-/// A recognised word in timeline time (from `speech`, ADR-0010 §6), text already trimmed.
+/// A recognised word in timeline time (from `speech`, ADR-0011 §6), text already trimmed.
 pub struct TimedWord { pub text: String, pub start: Time, pub end: Time }
 
 pub struct SegmentOptions {
@@ -419,7 +419,7 @@ ThreadPriority::BelowNormal, body)`. The body, with the snapshot and its `Projec
 2. **`extractingAudio`**: `engine::speech::mix_speech_audio(&snapshot, cancel, progress)` ->
    `Vec<f32>` 16 kHz mono (§5.1).
 3. **`transcribing`**: `speech::Transcriber::load(path)` then `transcribe(&samples, language,
-   cancel, progress) -> Transcript { language, words: Vec<TimedWord> }` (ADR-0010 §6).
+   cancel, progress) -> Transcript { language, words: Vec<TimedWord> }` (ADR-0011 §6).
 4. `captions::segment(words, SegmentOptions { max_chars, .. })`; empty -> report with `track:
    None`, finish `Ok`.
 5. `edit_when_idle(ctx, |doc| ...)`: if `doc.project().id != snapshot.id`, give up (`cancelled`);
@@ -490,7 +490,7 @@ pub fn mix_speech_audio(project: &Project, cancel: &AtomicBool,
 No real-time thread is involved; it runs on the job thread with its own readers (like an
 audio-only export). Exact block timing reuses `sample_offset` as in `export/audio.rs`.
 
-### 5.2 `crates/speech` (new crate, ADR-0010)
+### 5.2 `crates/speech` (new crate, ADR-0011)
 
 ```rust
 pub struct ModelFile { pub model: SpeechModelKind, pub file: &'static str, pub url: &'static str,
@@ -594,10 +594,10 @@ self-contained, like `text_style_step`:
   `{"enabled": false, "color": "#ffd400ff", "boxEnabled": false, "boxColor": "#e0245eff"}`) into
   its `style` when missing; set `schemaVersion`. `TrackKind::Caption` needs no migration.
 - `V5_DEFAULT_TEXT_STYLE` stays as it is (the v5 step keeps producing v5's shape).
-- Fixture `crates/app-core/tests/fixtures/project-v6.json`: a caption track with three clips (one
+- Fixture `crates/app-core/tests/fixtures/project-v7.json`: a caption track with three clips (one
   with words incl. Polish diacritics "Zażółć gęślą jaźń", one without words, one with highlight
   box on), plus a plain text track. Tests: v5 fixture migrates (words empty, highlight default);
-  v6 round-trips (load -> save -> load equal).
+  v7 round-trips (load -> save -> load equal).
 
 ## 8. Performance budget
 
@@ -639,7 +639,7 @@ self-contained, like `text_style_step`:
   / Windows-1250 ("Zażółć" in cp1250 bytes); round trip `parse_srt(write_srt(track))` equals the
   track's captions at ms precision (proptest); TXT output. Fixtures under
   `crates/app-core/tests/fixtures/subtitles/` (hand-written, Polish text).
-- Serialisation: migration v5 -> v6 and the v6 fixture round trip.
+- Serialisation: migration v6 -> v7 and the v7 fixture round trip.
 
 **`engine`:**
 - Plan: a caption clip with words and highlight emits the right span at times before, inside,
@@ -683,12 +683,12 @@ the installer smoke test is unchanged (no new files installed).
 ## 10. Task breakdown
 
 **backend** (in order, each reviewable alone):
-1. **Spike (ADR-0010):** `crates/speech` with `whisper-rs` 0.16 (default features), `.cargo/config.toml`
+1. **Spike (ADR-0011):** `crates/speech` with `whisper-rs` 0.16 (default features), `.cargo/config.toml`
    `[env]` with the `GGML_*` flags; build on this machine (CMake on PATH or `CMAKE` set, existing
    `LIBCLANG_PATH`), transcribe the Polish fixture with both models in an ignored test, record
    build time, RTF, word timing quality, and the pinned Hugging Face commit for both URLs.
    `cargo deny --all-features check` passes. If the build fails irreparably, stop and report
-   (fallback in ADR-0010: CLI sidecar).
+   (fallback in ADR-0011: CLI sidecar).
 2. **`app-core` model:** `TrackKind::Caption` (every `match` on track kinds: sections, lanes,
    clipboard, names, validation), `ClipSource::Text.words`, `CaptionWord`, `TextHighlight`,
    `TextStyleValue::Highlight`, validation, `caption_step` + fixture + tests.
@@ -735,7 +735,7 @@ i18n `en` + `pl`; Vitest per §9; feature-catalog evidence notes for the UI part
 
 ## As built (task 0710 backend, 2026-11-30)
 
-- **Spike (ADR-0010 §2):** `whisper-rs` 0.16 builds on the dev machine. Two build fixes live in
+- **Spike (ADR-0011 §2):** `whisper-rs` 0.16 builds on the dev machine. Two build fixes live in
   `.cargo/config.toml` next to the `GGML_*` flags:
   - The `cmake` crate's Visual Studio generator path overwrites `CMAKE_<LANG>_FLAGS_<CONFIG>` with
     flags that have no optimisation level, so whisper.cpp compiled **without `/O2`** (the small
@@ -748,7 +748,7 @@ i18n `en` + `pl`; Vitest per §9; feature-catalog evidence notes for the UI part
   - Cold build of `whisper-rs-sys` + `speech`: about 26 s (dev) / 34 s (release) on the
     i7-12700H dev machine; incremental builds skip it.
 - **Model pin:** `speech::MODEL_REPO_COMMIT = 5359861c739e955e79d9a303bcbc70fb988958b1`; its LFS
-  pointers carry exactly the sizes and SHA-256 of ADR-0010 §3 (checked against the Hugging Face API;
+  pointers carry exactly the sizes and SHA-256 of ADR-0011 §3 (checked against the Hugging Face API;
   the `fast` file was downloaded and its hash verified).
 - **Measured** (`fast` model, release, i7-12700H, 8 whisper threads): load 0.22 s; a 30 s window
   encodes in 2.4 s; 5 s of silence with language detection 4.9 s (detect + encode + fallback
@@ -783,3 +783,5 @@ i18n `en` + `pl`; Vitest per §9; feature-catalog evidence notes for the UI part
   the span at each time instead).
 
 - **Devops (build):** whisper-rs-sys builds whisper.cpp with the CMake the `cmake` crate picks (`CMAKE`, else `cmake.exe` on PATH, else the one bundled with the newest Visual Studio IDE) and the newest VS generator; nothing machine-specific is in the repo. `pnpm check:toolchain` (`scripts/check-toolchain.ps1`, also run by `setup:ffmpeg` and both workflows) checks that the chosen CMake knows the generator and prints the fix. whisper.cpp, ggml and the Whisper weights are listed by `gen-licenses.mjs`.
+
+- **Rebase onto task 0630 (2026-11-30):** 0630 took schema v6 (markers, clip colour), so `caption_step` is the v6 → v7 step (`V7_DEFAULT_HIGHLIGHT`, fixture `project-v7.json`); the ADR became ADR-0011 because ADR-0010 is macOS. On macOS the four `CMAKE_*_FLAGS_*` variables are set to clang flags by the CI job and `.ffmpeg/env.sh`, because `.cargo/config.toml` `[env]` (MSVC flags) cannot be limited to Windows; not verified on a Mac.

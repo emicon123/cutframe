@@ -764,6 +764,67 @@ export const commands = {
 	 *  Errors: as `import_fonts`.
 	 */
 	importFontsDialog: (filterLabel: string, options?: InvokeOptions) => __TAURI_INVOKE<FontImport | null>("import_fonts_dialog", { filterLabel }, options),
+	/**
+	 *  The speech models of auto captions and whether each is downloaded (and how much of an
+	 *  interrupted download is on disk).
+	 */
+	listSpeechModels: (options?: InvokeOptions) => __TAURI_INVOKE<SpeechModelInfo_Serialize[]>("list_speech_models", undefined, options),
+	/**
+	 *  Deletes a downloaded speech model and its partial download.
+	 * 
+	 *  Errors: `busy` (a transcription runs), `io`.
+	 */
+	deleteSpeechModel: (model: SpeechModel, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_speech_model", { model }, options),
+	/**
+	 *  Transcribes the whole timeline's sound (the current snapshot) into a new caption track and
+	 *  returns the job id at once. Progress: `jobProgress` with stages `downloadingModel` (bytes),
+	 *  `extractingAudio` (samples), `transcribing` (whisper's percentage); then `transcriptionReport`
+	 *  (success only) and `jobFinished`. The track is added as one undo step (`addCaptions`) once no
+	 *  gesture is open. Cancel with `cancelJob`; quitting cancels it too.
+	 * 
+	 *  Errors (immediate): `busy` (one runs), `invalidEdit` (nothing audible, timeline longer than
+	 *  60 min, unknown language code, settings out of range), `unavailable` (model missing and
+	 *  `allowDownload` false; CPU without AVX2/FMA). Job results: `cancelled` (also when the project
+	 *  was closed or replaced meanwhile: nothing is added), `network` (download failed; starting again
+	 *  resumes it), `modelRejected` (size or SHA-256 mismatch; the file was deleted), `io`,
+	 *  `internal`.
+	 */
+	startTranscription: (settings: TranscriptionSettings_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_transcription", { settings }, options),
+	/**
+	 *  Splits a caption at byte `at` (UTF-8) of its content (`splitCaption`); returns the right half.
+	 *  The split time is the start of the first word at or after `at` (captions with word timings) or
+	 *  proportional to the characters (without).
+	 * 
+	 *  Errors: `trackLocked`, `invalidEdit` (not a caption-track clip, `at` not inside the text or not
+	 *  on a character boundary, a blank half, a half shorter than one frame).
+	 */
+	splitCaption: (clip: ClipId, at: number, options?: InvokeOptions) => __TAURI_INVOKE<ClipId>("split_caption", { clip, at }, options),
+	/**
+	 *  Merges two or more consecutive captions of one caption track (`mergeCaptions`); returns the
+	 *  merged clip (the earliest of them).
+	 * 
+	 *  Errors: `trackLocked`, `invalidEdit` (fewer than two, different tracks, not consecutive, not a
+	 *  caption track, the result longer than 10 000 bytes).
+	 */
+	mergeCaptions: (clips: ClipId[], options?: InvokeOptions) => __TAURI_INVOKE<ClipId>("merge_captions", { clips }, options),
+	/**
+	 *  The file dialog (`.srt .ass .ssa .lrc`), then the file is read and parsed off the main thread
+	 *  and added as one new caption track (`importSubtitles`). UTF-8, UTF-16 with a BOM and
+	 *  Windows-1250 files are read. An ASS file's main style replaces `style` (keeping its
+	 *  highlight). `null` when cancelled. `filterLabel` is the translated filter name.
+	 * 
+	 *  Errors: `io`, `invalidSubtitles` (not a subtitle file or no usable caption), `invalidEdit`
+	 *  (`style` or `positionY` out of range).
+	 */
+	importSubtitlesDialog: (filterLabel: string, style: TextStyle, positionY: number | null, options?: InvokeOptions) => __TAURI_INVOKE<SubtitleImport | null>("import_subtitles_dialog", { filterLabel, style, positionY }, options),
+	/**
+	 *  The save dialog (default name `<project name>.<srt|txt>`), then writes the caption track as
+	 *  SRT (CRLF, UTF-8 without BOM) or plain text off the main thread. Returns the written path;
+	 *  `null` when cancelled. Hidden or locked tracks are written too.
+	 * 
+	 *  Errors: `invalidEdit` (not a caption track), `io`.
+	 */
+	exportSubtitlesDialog: (track: TrackId, format: SubtitleFormat, filterLabel: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("export_subtitles_dialog", { track, format, filterLabel }, options),
 };
 
 /** Events */
@@ -779,6 +840,7 @@ export const events = {
 	previewLayout: makeEvent<PreviewLayout_Serialize, PreviewLayout_Deserialize>("preview-layout"),
 	projectChanged: makeEvent<ProjectChanged_Serialize, ProjectChanged_Deserialize>("project-changed"),
 	quitRequested: makeEvent<QuitRequested, QuitRequested>("quit-requested"),
+	transcriptionReport: makeEvent<TranscriptionReport_Serialize, TranscriptionReport_Deserialize>("transcription-report"),
 	updateProgress: makeEvent<UpdateProgress_Serialize, UpdateProgress_Deserialize>("update-progress"),
 };
 
@@ -974,6 +1036,19 @@ export type CanvasBackground = { kind: "color"; color: Rgba8 } |
 /**  An image media asset. */
 { kind: "image"; media: MediaId };
 
+/**
+ *  When one word of a caption is spoken, relative to the clip start, and which bytes of the
+ *  clip's `content` it is.
+ */
+export type CaptionWord = {
+	/**  Clip-local, `0 <= start <= end <= clip.duration`. */
+	start: Time,
+	end: Time,
+	/**  Byte range `byte_start..byte_end` of `content`, non-empty, on char boundaries. */
+	byteStart: number,
+	byteEnd: number,
+};
+
 /**  Identifies a clip within a project. */
 export type ClipId = string;
 
@@ -1002,8 +1077,16 @@ reverse: boolean } |
 { kind: "freeze"; media: MediaId; sourceTime: Time } | 
 /**  A solid colour card. */
 { kind: "color"; color: Rgba8 } | 
-/**  A title (design `text.md` §3). `content` is the text as typed; line breaks are `'\n'`. */
-{ kind: "text"; content: string; style: TextStyle };
+/**
+ *  A title or a caption (design `text.md` §3, `captions.md` §3). `content` is the text as
+ *  typed; line breaks are `'\n'`.
+ */
+{ kind: "text"; content: string; style: TextStyle; 
+/**
+ *  Word timings (captions, [`crate::captions::words_valid`]); empty for titles and for
+ *  captions without timings.
+ */
+words: CaptionWord[] };
 
 export type ClipView = ClipView_Serialize | ClipView_Deserialize;
 
@@ -1731,7 +1814,15 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 /**  Dragging a clip edge with ripple trim on (F2.99). */
 "rippleTrimClip" | 
 /**  Pasting copied visual and audio attributes onto clips (F2.96). */
-"pasteAttributes";
+"pasteAttributes" | 
+/**  Auto captions: the whole transcription result as one new caption track. */
+"addCaptions" | 
+/**  A subtitle file imported as one new caption track. */
+"importSubtitles" | 
+/**  Splitting one caption line in two (captions panel). */
+"splitCaption" | 
+/**  Merging consecutive caption lines into one (captions panel). */
+"mergeCaptions";
 
 export type HistoryState = HistoryState_Serialize | HistoryState_Deserialize;
 
@@ -1820,8 +1911,14 @@ export type IpcError =
  *  written; ask the user, then call again with `overwrite`.
  */
 { kind: "fileExists"; message: string } | 
-/**  Only one of these may run at a time and one is running (an export). */
-{ kind: "busy"; message: string };
+/**  Only one of these may run at a time and one is running (an export, a transcription). */
+{ kind: "busy"; message: string } | 
+/**  A download failed (no connection, server error). Starting again resumes it. */
+{ kind: "network"; message: string } | 
+/**  A downloaded speech model failed its size or SHA-256 check; the file was deleted. */
+{ kind: "modelRejected"; message: string } | 
+/**  A subtitle file had nothing usable (not SRT/ASS/LRC, or no caption with valid times). */
+{ kind: "invalidSubtitles"; message: string };
 
 /**  The end of a job. After `cancel_job` the result is `{ Err: { kind: "cancelled" } }`. */
 export type JobFinished = {
@@ -1880,7 +1977,13 @@ export type JobStage =
 /**  Export: rendering and encoding frames; progress is frames done / frames. */
 "exportEncoding" | 
 /**  Export: flushing the encoders, finishing the MP4 and renaming it. No progress value. */
-"exportFinalizing";
+"exportFinalizing" | 
+/**  Transcription: downloading the speech model; progress is bytes done / model size. */
+"downloadingModel" | 
+/**  Transcription: mixing the timeline's sound to 16 kHz mono; progress is samples done. */
+"extractingAudio" | 
+/**  Transcription: speech-to-text; progress is whisper's percentage. */
+"transcribing";
 
 export type Keyframe<T> = {
 	/**  Offset from the clip's start, in flicks. */
@@ -2770,6 +2873,36 @@ export type Side =
 /**  Delete right of the playhead (W): the end edge moves to the playhead. */
 "right";
 
+/**  A speech model of auto captions (ADR-0011 §3). */
+export type SpeechModel = 
+/**  large-v3-turbo q5_0 (574 MB): the better Polish transcripts; the default. */
+"accurate" | 
+/**  small q8_0 (264 MB): quicker, more mistakes. */
+"fast";
+
+/**  A speech model and whether it is on this computer (`list_speech_models`). */
+export type SpeechModelInfo = SpeechModelInfo_Serialize | SpeechModelInfo_Deserialize;
+
+/**  A speech model and whether it is on this computer (`list_speech_models`). */
+export type SpeechModelInfo_Deserialize = {
+	model: SpeechModel,
+	/**  Download size in bytes, a decimal string (ADR-0003 §3). */
+	bytes: string,
+	downloaded: boolean,
+	/**  Bytes of an interrupted download already on disk (decimal string), if any. */
+	partialBytes?: string | null,
+};
+
+/**  A speech model and whether it is on this computer (`list_speech_models`). */
+export type SpeechModelInfo_Serialize = {
+	model: SpeechModel,
+	/**  Download size in bytes, a decimal string (ADR-0003 §3). */
+	bytes: string,
+	downloaded: boolean,
+	/**  Bytes of an interrupted download already on disk (decimal string), if any. */
+	partialBytes: string | null,
+};
+
 /**
  *  Playback speed of a clip in percent of normal: 100 = 1x (design `clip-speed-audio.md` §3.1).
  * 
@@ -2785,6 +2918,23 @@ export type StillFormat =
 "png" | 
 /**  JPEG (`.jpg`), quality about 95, no chroma subsampling. */
 "jpeg";
+
+/**  A subtitle export format. */
+export type SubtitleFormat = 
+/**  SubRip: numbered blocks with times, CRLF, UTF-8 without BOM. */
+"srt" | 
+/**  Plain text: one caption per line. */
+"txt";
+
+/**  The result of `import_subtitles_dialog`. */
+export type SubtitleImport = {
+	/**  The new caption track. */
+	track: TrackId,
+	/**  Captions added. */
+	captions: number,
+	/**  Blocks or lines of the file skipped for unusable times. */
+	skipped: number,
+};
 
 /**  Horizontal alignment of the lines inside the text block. */
 export type TextAlign = "left" | "center" | "right";
@@ -2824,6 +2974,19 @@ export type TextGradient = {
 	to: Rgba8,
 	/**  Direction, degrees clockwise, 0 = left to right, 90 = top to bottom ([`ANGLE_RANGE`]). */
 	angle: number | null,
+};
+
+/**
+ *  The spoken word of a caption with word timings (F3.04, design `captions.md` §3.1). Paint only:
+ *  glyph positions never change. Box padding and radius are engine constants.
+ */
+export type TextHighlight = {
+	enabled: boolean,
+	/**  Fill of the spoken word. */
+	color: Rgba8,
+	/**  A rounded box behind the spoken word. */
+	boxEnabled: boolean,
+	boxColor: Rgba8,
 };
 
 /**  Drop shadow of the glyphs, stroke and underline (F2.09). */
@@ -2871,6 +3034,8 @@ export type TextStyle = {
 	shadow: TextShadow,
 	background: TextBackground,
 	glow: TextGlow,
+	/**  Karaoke highlight of the spoken word on captions with word timings (F3.04). */
+	highlight: TextHighlight,
 };
 
 /**
@@ -2892,7 +3057,9 @@ export type TextStyleValue =
 /**  Multiples of the font size, 0.5..=3. */
 { key: "lineSpacing"; value: number | null } | { key: "wrap"; value: boolean } | 
 /**  Canvas widths, 0.05..=2. */
-{ key: "wrapWidth"; value: number | null } | { key: "stroke"; value: TextStroke } | { key: "shadow"; value: TextShadow } | { key: "background"; value: TextBackground } | { key: "glow"; value: TextGlow };
+{ key: "wrapWidth"; value: number | null } | { key: "stroke"; value: TextStroke } | { key: "shadow"; value: TextShadow } | { key: "background"; value: TextBackground } | { key: "glow"; value: TextGlow } | 
+/**  Karaoke highlight of the spoken word (captions with word timings, F3.04). */
+{ key: "highlight"; value: TextHighlight };
 
 /**
  *  A point in time or a duration, in flicks.
@@ -2913,7 +3080,12 @@ export type TrackFlag =
 /**  Identifies a track within a project. */
 export type TrackId = string;
 
-export type TrackKind = "video" | "audio" | "text";
+export type TrackKind = "video" | "audio" | "text" | 
+/**
+ *  Captions: text clips with optional word timings, in the overlay section (design
+ *  `captions.md` §3.1). Created by transcription and subtitle import only.
+ */
+"caption";
 
 /**  The track a drop lands on. */
 export type TrackTarget = { kind: "existing"; track: TrackId } | 
@@ -2943,6 +3115,62 @@ export type TrackView_Serialize = {
 	hidden: boolean,
 	locked: boolean,
 	clips: ClipView_Serialize[],
+};
+
+/**  A transcription finished successfully, emitted once just before its `job-finished` `Ok`. */
+export type TranscriptionReport = TranscriptionReport_Serialize | TranscriptionReport_Deserialize;
+
+/**  A transcription finished successfully, emitted once just before its `job-finished` `Ok`. */
+export type TranscriptionReport_Deserialize = {
+	jobId: JobId,
+	/**  The new caption track; `None` when nothing was recognised (no track added). */
+	track?: TrackId | null,
+	captions: number,
+	/**  The language whisper used (a code, data not UI text), e.g. `"pl"`. */
+	language: string,
+};
+
+/**  A transcription finished successfully, emitted once just before its `job-finished` `Ok`. */
+export type TranscriptionReport_Serialize = {
+	jobId: JobId,
+	/**  The new caption track; `None` when nothing was recognised (no track added). */
+	track: TrackId | null,
+	captions: number,
+	/**  The language whisper used (a code, data not UI text), e.g. `"pl"`. */
+	language: string,
+};
+
+/**  What `start_transcription` transcribes with and how the captions look. */
+export type TranscriptionSettings = TranscriptionSettings_Serialize | TranscriptionSettings_Deserialize;
+
+/**  What `start_transcription` transcribes with and how the captions look. */
+export type TranscriptionSettings_Deserialize = {
+	model: SpeechModel,
+	/**  A whisper language code (`"pl"`, `"en"`, ...); `null` detects the language. */
+	language?: string | null,
+	/**  The style of the new captions (a preset from the UI). */
+	style: TextStyle,
+	/**  Vertical position of the captions, canvas heights from the centre (-0.5..=0.5). */
+	positionY: number | null,
+	/**  Characters per caption line (10..=80); 32, or 20 for a vertical canvas. */
+	maxChars: number,
+	/**  The user agreed to download the model if it is missing. */
+	allowDownload: boolean,
+};
+
+/**  What `start_transcription` transcribes with and how the captions look. */
+export type TranscriptionSettings_Serialize = {
+	model: SpeechModel,
+	/**  A whisper language code (`"pl"`, `"en"`, ...); `null` detects the language. */
+	language: string | null,
+	/**  The style of the new captions (a preset from the UI). */
+	style: TextStyle,
+	/**  Vertical position of the captions, canvas heights from the centre (-0.5..=0.5). */
+	positionY: number | null,
+	/**  Characters per caption line (10..=80); 32, or 20 for a vertical canvas. */
+	maxChars: number,
+	/**  The user agreed to download the model if it is missing. */
+	allowDownload: boolean,
 };
 
 /**
@@ -3247,6 +3475,13 @@ export type MockCommandHandlers = {
     listFonts: () => FontFamilyInfo[] | Promise<FontFamilyInfo[]>,
     importFonts: (args: { paths: string[] }) => FontImport | Promise<FontImport>,
     importFontsDialog: (args: { filterLabel: string }) => FontImport | null | Promise<FontImport | null>,
+    listSpeechModels: () => SpeechModelInfo_Serialize[] | Promise<SpeechModelInfo_Serialize[]>,
+    deleteSpeechModel: (args: { model: SpeechModel }) => null | Promise<null>,
+    startTranscription: (args: { settings: TranscriptionSettings_Deserialize }) => JobId | Promise<JobId>,
+    splitCaption: (args: { clip: ClipId; at: number }) => ClipId | Promise<ClipId>,
+    mergeCaptions: (args: { clips: ClipId[] }) => ClipId | Promise<ClipId>,
+    importSubtitlesDialog: (args: { filterLabel: string; style: TextStyle; positionY: number | null }) => SubtitleImport | null | Promise<SubtitleImport | null>,
+    exportSubtitlesDialog: (args: { track: TrackId; format: SubtitleFormat; filterLabel: string }) => string | null | Promise<string | null>,
 };
 
 /**
@@ -3372,6 +3607,13 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "list_fonts": return mockCommandHandler(mockHandlers.listFonts, "list_fonts", args);
             case "import_fonts": return mockCommandHandler(mockHandlers.importFonts, "import_fonts", args);
             case "import_fonts_dialog": return mockCommandHandler(mockHandlers.importFontsDialog, "import_fonts_dialog", args);
+            case "list_speech_models": return mockCommandHandler(mockHandlers.listSpeechModels, "list_speech_models", args);
+            case "delete_speech_model": return mockCommandHandler(mockHandlers.deleteSpeechModel, "delete_speech_model", args);
+            case "start_transcription": return mockCommandHandler(mockHandlers.startTranscription, "start_transcription", args);
+            case "split_caption": return mockCommandHandler(mockHandlers.splitCaption, "split_caption", args);
+            case "merge_captions": return mockCommandHandler(mockHandlers.mergeCaptions, "merge_captions", args);
+            case "import_subtitles_dialog": return mockCommandHandler(mockHandlers.importSubtitlesDialog, "import_subtitles_dialog", args);
+            case "export_subtitles_dialog": return mockCommandHandler(mockHandlers.exportSubtitlesDialog, "export_subtitles_dialog", args);
             default: throw new Error(`No mock handler registered for command '${cmd}'`);
         }
     }, { shouldMockEvents: true });

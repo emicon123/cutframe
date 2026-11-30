@@ -1,4 +1,4 @@
-//! Auto captions in the shell (ADR-0010, design `captions.md` §4.1): the speech models on disk,
+//! Auto captions in the shell (ADR-0011, design `captions.md` §4.1): the speech models on disk,
 //! their resumable download, and the transcription job.
 //!
 //! - **Models** live in `<app data>/models/whisper/<file>`. A download writes `<file>.part`,
@@ -30,7 +30,7 @@ use crate::jobs::{JobContext, JobManager, ThreadPriority, edit_when_idle};
 
 /// Where the models live, under the app data folder.
 pub const MODELS_DIR: &str = "models/whisper";
-/// The longest timeline a transcription takes (ADR-0010 §7).
+/// The longest timeline a transcription takes (ADR-0011 §7).
 pub const MAX_TRANSCRIPTION: Time = Time::from_seconds(60 * 60);
 /// Characters per caption line the settings may ask for.
 pub const MAX_CHARS_RANGE: std::ops::RangeInclusive<u32> = 10..=80;

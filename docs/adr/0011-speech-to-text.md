@@ -1,4 +1,4 @@
-# ADR-0010: Local speech-to-text for auto captions
+# ADR-0011: Local speech-to-text for auto captions
 
 - **Status:** Proposed
 - **Date:** 2026-11-30

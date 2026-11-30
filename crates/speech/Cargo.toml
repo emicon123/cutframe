@@ -1,6 +1,6 @@
 [package]
 name = "speech"
-description = "Local speech-to-text (whisper.cpp via whisper-rs, CPU only; ADR-0010)."
+description = "Local speech-to-text (whisper.cpp via whisper-rs, CPU only; ADR-0011)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

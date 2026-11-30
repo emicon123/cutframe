@@ -472,7 +472,9 @@ function TimeField({
         format={(time) => formatTimecode(time, rate)}
         parse={(text) => parseTimecode(text, rate)}
         onCommit={(time) =>
-          void beginGesture<Time>((next, phase) => commands.trimClip(clip, edge, next, phase)).commit(time)
+          void beginGesture<Time>((next, phase) => commands.trimClip(clip, edge, next, false, phase)).commit(
+            time,
+          )
         }
       />
     </span>

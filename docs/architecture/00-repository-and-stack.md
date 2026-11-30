@@ -25,7 +25,7 @@ cutframe/
 ├─ crates/engine/             FFmpeg media pipeline, wgpu preview and rendering, audio,
 │                             export (`engine::export`: plan, encoders, NV12, AAC, MP4, run)
 │                                                                                       (no Tauri)
-├─ crates/speech/             speech-to-text: whisper.cpp via `whisper-rs`, CPU only (ADR-0010)
+├─ crates/speech/             speech-to-text: whisper.cpp via `whisper-rs`, CPU only (ADR-0011)
 ├─ .cargo/config.toml         `GGML_*` (portable AVX2 + FMA build) and the `CMAKE_*_FLAGS_*` fix
 ├─ src-tauri/                 `cutframe` crate: Tauri shell, IPC, preview window, media://
 ├─ ui/                        React 19 application (`@cutframe/ui`)

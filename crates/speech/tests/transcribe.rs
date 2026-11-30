@@ -1,4 +1,4 @@
-//! Transcription with a real model (ADR-0010 §9, design `captions.md` §9). Ignored: the models
+//! Transcription with a real model (ADR-0011 §9, design `captions.md` §9). Ignored: the models
 //! are downloaded at run time and never committed.
 //!
 //! ```text
@@ -67,6 +67,8 @@ fn samples(path: &Path, repeat: i64) -> Vec<f32> {
             link: None,
             visual: None,
             audio: Some(AudioProps::default()),
+            color: None,
+            markers: Vec::new(),
         })
         .collect();
     mix_speech_audio(&project, &AtomicBool::new(false), &mut |_, _| {}).expect("not cancelled")
@@ -122,7 +124,7 @@ fn transcribe_polish() {
     }
 }
 
-/// The real-time factor on a 5-minute clip (ADR-0010 §9): the fixture repeated, or
+/// The real-time factor on a 5-minute clip (ADR-0011 §9): the fixture repeated, or
 /// `CUTFRAME_SPEECH_CLIP` as it is.
 #[test]
 #[ignore = "timing; needs CUTFRAME_WHISPER_MODEL"]

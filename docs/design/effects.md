@@ -455,7 +455,7 @@ same slots.
 ### 4.7 Text clips (0510) and caption tracks (0710)
 
 *(Note 2026-11-30, task 0710: the concrete caption model, commands, job and karaoke design are in
-`docs/design/captions.md` and ADR-0010. Differences from the sketch below: `highlight` is a
+`docs/design/captions.md` and ADR-0011. Differences from the sketch below: `highlight` is a
 `TextHighlight` with `enabled` / `box_enabled` flags instead of an `Option`, and word timings are
 annotations that need not cover every word of the text.)*
 

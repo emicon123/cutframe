@@ -1813,7 +1813,7 @@ impl FontImport {
     }
 }
 
-/// A speech model of auto captions (ADR-0010 §3).
+/// A speech model of auto captions (ADR-0011 §3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum SpeechModel {

@@ -1,4 +1,4 @@
-//! The audio speech-to-text listens to (design `captions.md` §5.1, ADR-0010 §7): the timeline's
+//! The audio speech-to-text listens to (design `captions.md` §5.1, ADR-0011 §7): the timeline's
 //! mix from 0 to its end, mono at [`SPEECH_SAMPLE_RATE`].
 //!
 //! It is the export mixer ([`mix_block`] over [`AudioSources`], muted tracks silent) asked for

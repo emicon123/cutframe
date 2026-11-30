@@ -213,6 +213,8 @@ fn audible() -> Project {
         link: None,
         visual: None,
         audio: Some(AudioProps::default()),
+        color: None,
+        markers: Vec::new(),
     }];
     project.validate().unwrap();
     project

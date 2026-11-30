@@ -1,4 +1,4 @@
-//! Local speech-to-text for auto captions (ADR-0010, design `captions.md` §5.2): whisper.cpp
+//! Local speech-to-text for auto captions (ADR-0011, design `captions.md` §5.2): whisper.cpp
 //! through `whisper-rs`, CPU only, statically linked. Its own crate so the `app-core` and `engine`
 //! test loops never compile whisper.cpp.
 //!
@@ -25,7 +25,7 @@ use whisper_rs::{
 /// pointers carry exactly the sizes and hashes of [`MODELS`] (checked 2026-11-30).
 pub const MODEL_REPO_COMMIT: &str = "5359861c739e955e79d9a303bcbc70fb988958b1";
 
-/// Which model to transcribe with (ADR-0010 §3).
+/// Which model to transcribe with (ADR-0011 §3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ModelKind {
     /// large-v3-turbo, q5_0: near large-v3 quality on Polish (the default).
@@ -56,7 +56,7 @@ macro_rules! model_url {
     };
 }
 
-/// The models, ADR-0010 §3.
+/// The models, ADR-0011 §3.
 pub const MODELS: [ModelFile; 2] = [
     ModelFile {
         kind: ModelKind::Accurate,
@@ -90,7 +90,7 @@ const NO_SPEECH_THRESHOLD: f32 = 0.6;
 /// Most threads whisper uses, so the UI and playback stay smooth.
 const MAX_THREADS: usize = 8;
 
-/// Whether this CPU runs the portable build (AVX2 and FMA, ADR-0010 §2).
+/// Whether this CPU runs the portable build (AVX2 and FMA, ADR-0011 §2).
 pub fn cpu_supported() -> bool {
     #[cfg(target_arch = "x86_64")]
     {
@@ -145,7 +145,7 @@ pub struct Token {
     pub start: Time,
 }
 
-/// Groups the tokens of one segment into words (ADR-0010 §6): a word starts at a token whose
+/// Groups the tokens of one segment into words (ADR-0011 §6): a word starts at a token whose
 /// bytes begin with a space (or at the segment's first text token); special tokens are skipped;
 /// a word's bytes are joined **before** UTF-8 decoding (BPE tokens can split a Polish letter);
 /// start = the first token's time, end = the next word's start or `segment_end`. Times never go
@@ -236,7 +236,7 @@ impl Transcriber {
         Ok(Self { context })
     }
 
-    /// Transcribes 16 kHz mono `samples` (ADR-0010 §6): greedy decoding, no context between
+    /// Transcribes 16 kHz mono `samples` (ADR-0011 §6): greedy decoding, no context between
     /// windows, token timestamps, at most 8 threads. `language` is a whisper code or `None` to
     /// detect it. Checks `cancel` through whisper's abort callback; `progress` gets 0..=1.
     pub fn transcribe(

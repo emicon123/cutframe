@@ -1,4 +1,4 @@
-# Portable whisper.cpp / ggml CPU build (ADR-0010 §2). ggml defaults to GGML_NATIVE=ON
+# Portable whisper.cpp / ggml CPU build (ADR-0011 §2). ggml defaults to GGML_NATIVE=ON
 # (-march=native), which would bake the build machine's instructions (AVX-512 on CI runners) into
 # the installer. The baseline is AVX2 + FMA; `speech::cpu_supported` checks it at runtime.
 # whisper-rs-sys forwards every GGML_* variable to CMake.
@@ -12,6 +12,11 @@ GGML_AVX512 = "OFF"
 # The cmake crate's Visual Studio generator path replaces CMAKE_<LANG>_FLAGS_<CONFIG> with flags
 # that have no optimisation level, so whisper.cpp would build unoptimised (about 10x slower).
 # whisper-rs-sys forwards every CMAKE_* variable, and a defined variable is not replaced.
+#
+# Windows only in effect: cargo's [env] cannot be limited to a target, but it never overrides a
+# variable that is already set. The /MD /O2 flags are MSVC syntax, so on macOS (ADR-0010) the
+# CI job and `.ffmpeg/env.sh` (scripts/setup-ffmpeg.mjs) set the four CMAKE_*_FLAGS_* to clang
+# flags first. The GGML_* x86 switches are ignored by ggml on arm64.
 CMAKE_C_FLAGS_RELEASE = "/MD /O2 /Ob2 /DNDEBUG"
 CMAKE_CXX_FLAGS_RELEASE = "/MD /O2 /Ob2 /DNDEBUG"
 CMAKE_C_FLAGS_RELWITHDEBINFO = "/MD /O2 /Ob1 /DNDEBUG"

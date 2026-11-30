@@ -161,6 +161,12 @@ async function macos(args) {
     FFMPEG_INCLUDE_DIR: join(dir, "include"),
     FFMPEG_LIBS_DIR: join(dir, "lib"),
     FFMPEG_LINK_MODE: "dynamic",
+    // whisper.cpp (crate speech, ADR-0011) gets clang optimisation flags: .cargo/config.toml's
+    // [env] holds MSVC ones for Windows and never overrides a variable that is already set.
+    CMAKE_C_FLAGS_RELEASE: "-O3 -DNDEBUG",
+    CMAKE_CXX_FLAGS_RELEASE: "-O3 -DNDEBUG",
+    CMAKE_C_FLAGS_RELWITHDEBINFO: "-O2 -g -DNDEBUG",
+    CMAKE_CXX_FLAGS_RELWITHDEBINFO: "-O2 -g -DNDEBUG",
   };
   const quote = (v) => `'${v.replaceAll("'", `'\\''`)}'`;
   writeFileSync(
