@@ -147,6 +147,7 @@ Full picture of modules and data flow: `docs/architecture/README.md` (start here
 ```bash
 pnpm install
 pnpm setup:ffmpeg              # once: pinned LGPL FFmpeg into .ffmpeg/ (needed by every Rust build)
+pnpm check:toolchain           # CMake for whisper.cpp; prints the fix (e.g. winget install -e --id Kitware.CMake)
 pnpm dev                       # tauri dev: Vite + Rust app with the native preview
 
 pnpm check                     # cargo fmt, UI typecheck/lint/Prettier/test/build, clippy, cargo test

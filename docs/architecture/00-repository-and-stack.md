@@ -23,6 +23,8 @@ cutframe/
 ├─ crates/engine/             FFmpeg media pipeline, wgpu preview and rendering, audio,
 │                             export (`engine::export`: plan, encoders, NV12, AAC, MP4, run)
 │                                                                                       (no Tauri)
+├─ crates/speech/             speech-to-text: whisper.cpp via `whisper-rs`, CPU only (ADR-0010)
+├─ .cargo/config.toml         `GGML_*` (portable AVX2 + FMA build) and the `CMAKE_*_FLAGS_*` fix
 ├─ src-tauri/                 `cutframe` crate: Tauri shell, IPC, preview window, media://
 ├─ ui/                        React 19 application (`@cutframe/ui`)
 ├─ effects/                   **Target:** data-only effects, `effect.json` + `shader.wgsl` (ADR-0008, design `effects.md`)
@@ -63,7 +65,8 @@ flowchart LR
 |---|---|---|
 | `app-core` | `serde`, `serde_json`, `uuid`, `thiserror`, optional `specta` | GPU, FFmpeg, Tauri, file I/O, clocks, threads |
 | `engine` | `app-core`, `rsmpeg`/FFmpeg, `wgpu`, `blake3`, `crossbeam-channel` | Tauri types |
-| `cutframe` (`src-tauri`) | `app-core`, `engine`, Tauri plugins, `windows` (Win32 only) | model logic that belongs in `app-core` |
+| `speech` | `app-core`, `whisper-rs` (whisper.cpp built from source by CMake, statically linked) | Tauri, `engine` (dev-dependency only, for its ignored model tests) |
+| `cutframe` (`src-tauri`) | `app-core`, `engine`, `speech`, Tauri plugins, `reqwest` + `rustls` (model download, the updater's TLS stack), `sha2`, `windows` (Win32 only) | model logic that belongs in `app-core` |
 | `@cutframe/ui` | `bindings.ts`, Tauri JS APIs, React, Zustand, Radix | any project/model mutation outside a command |
 
 `app-core` is the seat of rule 1: the model lives in Rust and every change is a `Command`. `engine`
@@ -87,6 +90,7 @@ coupled (`rsmpeg`, `rusty_ffmpeg`).
 | UI | Panels / icons / fonts | `react-resizable-panels` 4, `lucide-react`, `@fontsource-variable/inter` |
 | Tooling | Node / pnpm | Node ≥ 26, `pnpm@12.21.0` (Node 26 ships no corepack) |
 | Tests | `proptest`, `tempfile`, Vitest, Testing Library, jsdom | `cargo test`, `vitest run` |
+| Speech | `whisper-rs` | 0.16 (`raw-api`, `tracing_backend`); builds whisper.cpp with CMake through the `cmake` crate: `CMAKE`, else the first `cmake.exe` on `PATH`, else the Visual Studio IDE's bundled CMake; generator = newest Visual Studio (VS 18 needs CMake ≥ 4.2, VS 2022 Build Tools' 3.31 lacks it). `pnpm check:toolchain` (`scripts/check-toolchain.ps1`) checks the pair; CI runs it as a step |
 
 There is no `insta` snapshot crate in the workspace. Format stability is pinned by explicit fixture
 tests instead: `serialization.rs` keeps a v1, v2 and v3 project fixture, `preferences.rs` and
@@ -153,7 +157,11 @@ cargo deny --all-features check
 the app (normal dependencies of `src-tauri` for `x86_64-pc-windows-msvc`, without dev/build
 dependencies and proc-macros), the Rust standard library, the npm packages bundled into the UI
 (`pnpm licenses list --prod`) and the FFmpeg notice and source offer from `scripts/ffmpeg.json` and
-`.ffmpeg/NOTICE.txt`. Licence texts are taken from each package and deduplicated; a package
+`.ffmpeg/NOTICE.txt`, the bundled fonts, whisper.cpp and ggml (ecosystem `native`: C++ vendored by
+`whisper-rs-sys` and linked statically, version and MIT text read from its sources in the cargo
+registry) and the OpenAI Whisper weights (ecosystem `model`: MIT, downloaded at run time, not
+shipped; version = the pinned `speech::MODEL_REPO_COMMIT`, text in
+`scripts/licenses/openai-whisper-LICENSE.txt`). Licence texts are taken from each package and deduplicated; a package
 without licence files falls back to the SPDX texts in `scripts/licenses/spdx/`. It fails on a
 package without a licence expression or text, and on GPL/AGPL/LGPL-only npm packages. `pnpm dev`,
 `pnpm build`, `pnpm check` and both workflows run it before the UI is built.
