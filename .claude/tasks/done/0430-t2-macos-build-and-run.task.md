@@ -44,3 +44,19 @@ existing CPU decode path, before the native preview (0440) and VideoToolbox (045
   preview if 0440 is not done), audio and export with a software encoder work (manual test on the
   friend's Mac; mark "not manually tested" if it is not available)
 - no Windows behaviour changes; architecture rules in `CLAUDE.md` hold
+
+## Status (2026-11-30)
+
+Done, **not manually tested** (no Mac available; the user tests on Windows only).
+
+- [x] `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` pass on
+  the macOS arm64 CI job (ci.yml run 46451290199, the runner's paravirtual Metal device; GPU tests
+  ran, none skipped). The hidden-playback tick floor is relaxed on macOS (17 ticks/s on the VM).
+- [x] `tauri build` makes an ad-hoc signed `.app`; the smoke test passes with `backend=Metal`,
+  `mode=Frames` (native preview is task 0440)
+- [x] `pnpm check` passes on Windows; bindings unchanged
+- [ ] manual test on a real Mac (import, editing, playback, audio, export with
+  `CUTFRAME_ENCODERS=openH264`, Finder open, ⌘ shortcuts, ⌘Q prompt, text field copy/paste):
+  not manually tested
+- Follow-ups: "Show in Explorer" should read "Show in Finder" on macOS; trackpad pinch does not
+  zoom (Safari sends gesture events); `ffmpeg_check.rs` debug text mentions `.ffmpeg\bin`.

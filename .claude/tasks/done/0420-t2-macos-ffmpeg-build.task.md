@@ -38,3 +38,18 @@ there is no equivalent prebuilt LGPL macOS build, and Homebrew's FFmpeg includes
 - the licence check passes on macOS and fails on a GPL configure line (test)
 - `pnpm setup:ffmpeg` on Windows still produces the same `.ffmpeg/` as before
 - `cargo deny --all-features check` and `pnpm check` (on Windows) pass
+
+## Status (2026-11-30)
+
+Done. `.github/workflows/ffmpeg-macos.yml` built FFmpeg 7.1 (commit 1fdbca85aa, LGPL, shared,
+VideoToolbox/AudioToolbox, dav1d/LAME/OpenH264 static in libavcodec) on run 46399583983; prerelease
+`ffmpeg-macos-7.1-20261130` (not "latest"), pinned as `macos-arm64` in `scripts/ffmpeg.json`
+(sha256 a13d3ab8…60cf). The first run failed on a missing `-liconv`, fixed in the workflow.
+
+- [x] `pnpm setup:ffmpeg`, `cargo build`, `otool -L` (only `@rpath` FFmpeg + system libs) and the
+  licence check pass on the macOS CI job (ci.yml run 46451290199)
+- [x] licence check tests (`pnpm test:scripts`, pass and GPL/nonfree fail cases)
+- [x] Windows: `pnpm setup:ffmpeg` produces a byte-identical `.ffmpeg/` (179 files, same hashes);
+  `pnpm check` passes on Windows
+- Note: like the old PowerShell script, setup sets the user's FFMPEG_* variables to the folder it
+  runs in, so running it in a second worktree repoints them.
