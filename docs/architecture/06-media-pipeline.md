@@ -293,7 +293,7 @@ WAV, MP3 and M4A for audio only), `run` (the loop, below, and the audio-only loo
   encoder with `require_sw=1`: Apple's software encoder, the fallback where there is no media
   engine, e.g. CI VMs), OpenH264; HEVC `VideoToolbox` only (`hevc_videotoolbox`, Main 8-bit,
   `hvc1` from the muxer). VideoToolbox takes bitrate (`AverageBitRate`) and `maxrate`
-  (`DataRateLimits`) from the generic fields, B-frames from `max_b_frames` (`Safe`: none). OpenH264 is
+  (`DataRateLimits`) from the generic fields, no B-frames (with reordering FFmpeg 7.1 VideoToolbox packets fail the MP4 muxer's pts >= dts check). OpenH264 is
   opt-in (`EncoderKind::is_opt_in`): `EncoderFilter::from_env` leaves it out unless
   `CUTFRAME_ENCODERS` names it (export.md F28), so the app never picks it on its own. Each has a `Full`
   and, where it differs, a `Safe` option set (no B-frames, no multipass, faster preset). Private

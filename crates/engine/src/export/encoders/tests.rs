@@ -246,12 +246,7 @@ fn safe_options_drop_b_frames_and_slow_features() {
         (Qsv, Hevc),
     ];
     #[cfg(target_os = "macos")]
-    let expected = [
-        (VideoToolbox, H264),
-        (VideoToolboxSoftware, H264),
-        (OpenH264, H264),
-        (VideoToolbox, Hevc),
-    ];
+    let expected = [(OpenH264, H264)];
     assert_eq!(safe_variants, expected);
     let safe = |kind, codec| EncoderCandidate {
         kind,

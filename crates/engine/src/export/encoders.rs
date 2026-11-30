@@ -261,7 +261,7 @@ pub fn private_options(candidate: EncoderCandidate) -> Vec<(&'static CStr, &'sta
             // the fallback is a different encoder, not the hardware one again (`allow_sw` alone
             // would prefer the hardware). Bitrate (`AverageBitRate`) and `maxrate`
             // (`DataRateLimits`) are the generic fields; VideoToolbox has no other rate control
-            // options. B-frames (`AllowFrameReordering`) come from `max_b_frames`.
+            // options. No B-frames (see [`b_frames`]), so `Full` and `Safe` are the same here.
             let software = if candidate.kind == EncoderKind::VideoToolboxSoftware {
                 c"1"
             } else {
@@ -295,16 +295,12 @@ fn has_safe_variant(kind: EncoderKind, codec: VideoCodec) -> bool {
 }
 
 /// B-frames through the generic `max_b_frames` field (AMF uses its private `bf` instead; Media
-/// Foundation and OpenH264 get none; VideoToolbox only turns frame reordering on or off).
+/// Foundation and OpenH264 get none). VideoToolbox gets none either: with frame reordering on,
+/// FFmpeg 7.1's `h264_videotoolbox` hands out packets whose DTS runs ahead of their PTS and the
+/// MP4 muxer rejects them ("pts < dts", macOS CI 2026-11-30); YouTube re-encodes anyway.
 fn b_frames(candidate: EncoderCandidate) -> i32 {
     match (candidate.kind, candidate.options) {
-        (
-            EncoderKind::Nvenc
-            | EncoderKind::Qsv
-            | EncoderKind::VideoToolbox
-            | EncoderKind::VideoToolboxSoftware,
-            OptionSet::Full,
-        ) => 2,
+        (EncoderKind::Nvenc | EncoderKind::Qsv, OptionSet::Full) => 2,
         _ => 0,
     }
 }
