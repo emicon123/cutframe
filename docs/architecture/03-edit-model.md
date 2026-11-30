@@ -78,6 +78,9 @@ each one repeating the "apply to a draft" code.
 | `InsertFreezeFrame` | `insertFreezeFrame` | splits a video clip at the playhead frame and inserts a `freeze` still of the shown frame; later clips ripple | no clip there, not a video clip, locked track, overlap |
 | `ResetClipProperties` | `resetClipProperties` | listed property keys (or all, incl. `preservePitch`) back to `VisualProps`/`AudioProps` defaults on every listed clip that has them; keyframes of a reset key are dropped | no clips or empty key list, no clip has a key, locked track |
 | `SetCanvasBackground` | `setCanvasBackground` | colour, blur (`amount` 0..=1) or image background; a gesture for the blur slider and colour picker | blur amount out of range, unknown media, media that is not an image |
+| `AddCaptions` | `addCaptions` (transcription) / `importSubtitles` (import) | a new caption track at the top of the overlay section, one text clip per caption: times rounded to the frame grid (at least one frame), overlaps repaired by moving a start to the previous end (a line left under a frame is dropped), blank lines dropped, words shifted with the rounding and clamped (an invalid word list is dropped); undo removes the track | no caption left, style or `positionY` out of range, text too long |
+| `SplitCaption` | `splitCaption` | splits one caption at a byte of its text: time = start of the first word at or after the byte (no words: by characters), rounded to the frame grid; words partitioned; the right half is a new clip without a link | not a caption-track clip, bad byte, blank half, a half under one frame, locked track |
+| `MergeCaptions` | `mergeCaptions` | two or more consecutive captions of one track become the first one, extended to the last end; texts joined with a space; words shifted (clips without words get words spread by characters when another has words) | fewer than two, other tracks, not consecutive, too long, locked track |
 | `Batch` | chosen by caller | several edits as one entry (e.g. remove media + its clips) | first failing child |
 
 Selection is **not** in the model: the UI owns it and passes clip ids to every command. The clipboard
@@ -221,6 +224,15 @@ its start and the content shifts instead. Keyframes are retimed, fades shortened
 at least one project frame long. Both halves get the `source_in` of their part (`Clip::sub_source_in`, video and
 audio; images keep 0; speed and reverse are kept), the same props with keyframes partitioned, no fade-in; the left half loses its
 fade-out. Right halves of one link group share one new link. Nothing moves, so nothing follows.
+A caption with word timings divides its text at the first word that starts at or after the cut
+(left: the text before it, trimmed; right: the rest, words shifted in time and bytes); when every
+word is on one side both halves keep the text and the other half has no words.
+
+**Word timings in other edits.** Trims, ripples and follower shifts (`timeline::retime_keyframes`)
+shift words with the content and clamp them into the clip; `SetText` re-times them
+(`captions::retime_words`, deterministic per gesture update because updates start from the base);
+moves and copies change no clip-local time. A caption cannot move to a text track or back (kinds
+differ).
 
 **Delete.** `DeleteClips` removes the selection and its linked members. On the magnetic main track
 it repacks; with `ripple` on a non-magnetic main track later clips shift left by the removed length

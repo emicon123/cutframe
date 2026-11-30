@@ -104,6 +104,8 @@ pub fn cpu_supported() -> bool {
 
 /// Whether whisper knows the language code (`"pl"`, `"en"`, ...).
 pub fn language_known(code: &str) -> bool {
+    // whisper.cpp logs unknown codes; route its logs to `tracing` first.
+    whisper_rs::install_logging_hooks();
     !code.is_empty()
         && code.len() <= 8
         && code.bytes().all(|b| b.is_ascii_lowercase())
@@ -304,10 +306,7 @@ impl Transcriber {
                     }
                 })
                 .collect();
-            words.extend(group_tokens(
-                &tokens,
-                centiseconds(segment.end_timestamp()),
-            ));
+            words.extend(group_tokens(&tokens, centiseconds(segment.end_timestamp())));
         }
         progress(1.0);
         Ok(Transcript { language, words })

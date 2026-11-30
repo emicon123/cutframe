@@ -9,7 +9,7 @@
 
 | File | Folder | Schema | Written by |
 |---|---|---|---|
-| `<name>.cutframe` | wherever the user saves | project, `schemaVersion` 5 | Save / Save As |
+| `<name>.cutframe` | wherever the user saves | project, `schemaVersion` 6 | Save / Save As |
 | `<name>.cutframe.v<n>.bak` | next to the project | the untouched older file | first save over a file loaded from version `n` |
 | `preferences.json` | app **config** dir (roaming) | preferences, version 2 | Preferences → Save |
 | `recent.json` | app **data** dir (roaming) | recent list, version 1 | open, save, duplicate, rename, remove |
@@ -17,6 +17,7 @@
 | `covers/<id>.jpg` | app data dir | the home-size cover of a project's last export with a cover | export job, on `done` |
 | `recovery/<session>.json` + `.lock` | app data dir | one autosave envelope + the live lock | autosave thread |
 | `fonts/<file>.ttf/.otf/.ttc` | app data dir | imported fonts, deduplicated by content hash (ADR-0009 §6) | `import_fonts` |
+| `models/whisper/<file>` (+ `<file>.part`) | app data dir | speech models (ADR-0010 §3-4): downloaded on consent, verified by size and SHA-256, then renamed from the part file | transcription job; `delete_speech_model` |
 | `<cache root>/media/v1/…` | `<cacheDir or app_cache_dir>/cutframe-cache` | media cache, layout `v1` | preview generation |
 
 Two rules hold for all of them:
@@ -35,7 +36,7 @@ The project is pretty-printed JSON of the model in camelCase, tagged unions for 
 
 ```jsonc
 {
-  "schemaVersion": 5,
+  "schemaVersion": 6,
   "id": "0193…",                     // UUID v7
   "name": "Trip 2026",
   "settings": { "width": 1920, "height": 1080,
@@ -84,7 +85,7 @@ Key rules:
 ```mermaid
 flowchart LR
   read["read UTF-8 text"] --> json["parse JSON"]
-  json --> version{"schemaVersion present and 1..=5?"}
+  json --> version{"schemaVersion present and 1..=6?"}
   version -- "no" --> malformed["malformedProject"]
   version -- "> 3" --> newer["projectTooNew"]
   version -- "yes" --> migrate["migrate step by step"]
@@ -100,7 +101,7 @@ project, records the recent entry and starts the background media check and prev
 
 ## 4. Schema history
 
-`CURRENT_SCHEMA_VERSION = 5`. Each step is a function on `serde_json::Value` with a fixture test that
+`CURRENT_SCHEMA_VERSION = 6`. Each step is a function on `serde_json::Value` with a fixture test that
 loads a file written by the previous version (`crates/app-core/tests/fixtures/project-vN.json`).
 
 | Step | Adds | Notes |
@@ -109,6 +110,7 @@ loads a file written by the previous version (`crates/app-core/tests/fixtures/pr
 | v2 → v3 | the timeline model of design `timeline-editing.md` §3 | track `locked`; `mainTrack`; track sections; clip `source`, `link`, `visual`, `audio`; `background`; `magnetic` |
 | v3 → v4 | speed, reverse, pitch (design `clip-speed-audio.md` §7) | media sources gain `speed: 100`, `reverse: false`; audio props `preservePitch: true` |
 | v4 → v5 | text styles (design `text.md` §7) | every text source without `style` gets `V5_DEFAULT_TEXT_STYLE`, a frozen JSON literal of the v5 defaults (`text_style_step`); nothing else changes |
+| v5 → v6 | captions (design `captions.md` §7) | every text source gets `words: []` and, in its `style`, the frozen `V6_DEFAULT_HIGHLIGHT` when missing (`caption_step`, self-contained); `TrackKind::Caption` needs no migration |
 
 Steps that write a source shape write it as a **literal** of their own version (v2 → v3 writes
 `{ "kind": "text", "content" }`), never by serializing today's model types, so later model changes

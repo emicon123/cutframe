@@ -170,6 +170,7 @@ fn silence_and_cancel() {
         transcript.words
     );
     assert_eq!(last, 1.0);
-    let cancelled = transcriber.transcribe(&silence, Some("pl"), &AtomicBool::new(true), &mut |_| {});
+    let cancelled =
+        transcriber.transcribe(&silence, Some("pl"), &AtomicBool::new(true), &mut |_| {});
     assert_eq!(cancelled, Err(speech::SpeechError::Cancelled));
 }

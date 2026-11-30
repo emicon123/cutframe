@@ -40,7 +40,11 @@ fn words_start_at_leading_spaces_and_end_at_the_next_word() {
     ];
     assert_eq!(
         words(&group_tokens(&tokens, Time(200 * CS))),
-        [("Dzisiaj", 10, 50), ("pokażę,", 50, 110), ("wam!", 110, 200)]
+        [
+            ("Dzisiaj", 10, 50),
+            ("pokażę,", 50, 110),
+            ("wam!", 110, 200)
+        ]
     );
 }
 

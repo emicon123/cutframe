@@ -1467,7 +1467,12 @@ fn text_karaoke() {
             .collect()
     };
     let (yellow, boxed) = (columns(&yellow), columns(&boxed));
-    assert!(yellow.len() > 300 && boxed.len() > 1000, "{} {}", yellow.len(), boxed.len());
+    assert!(
+        yellow.len() > 300 && boxed.len() > 1000,
+        "{} {}",
+        yellow.len(),
+        boxed.len()
+    );
     for x in yellow.iter().chain(&boxed) {
         assert!((width / 4..width * 3 / 4).contains(x), "x = {x}");
     }

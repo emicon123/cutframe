@@ -1701,7 +1701,11 @@ mod tests {
         assert_eq!(spans_at(&untimed, 1000), Some(vec![]));
         let mut hidden = project.clone();
         hidden.tracks[0].hidden = true;
-        assert_eq!(spans_at(&hidden, 1000), None, "hidden captions are not drawn");
+        assert_eq!(
+            spans_at(&hidden, 1000),
+            None,
+            "hidden captions are not drawn"
+        );
     }
 
     #[test]

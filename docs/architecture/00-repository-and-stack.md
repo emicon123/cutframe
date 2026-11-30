@@ -23,6 +23,8 @@ cutframe/
 ├─ crates/engine/             FFmpeg media pipeline, wgpu preview and rendering, audio,
 │                             export (`engine::export`: plan, encoders, NV12, AAC, MP4, run)
 │                                                                                       (no Tauri)
+├─ crates/speech/             speech-to-text: whisper.cpp via `whisper-rs`, CPU only (ADR-0010)
+├─ .cargo/config.toml         `GGML_*` (portable AVX2 + FMA build) and the `CMAKE_*_FLAGS_*` fix
 ├─ src-tauri/                 `cutframe` crate: Tauri shell, IPC, preview window, media://
 ├─ ui/                        React 19 application (`@cutframe/ui`)
 ├─ effects/                   **Target:** data-only effects, `effect.json` + `shader.wgsl` (ADR-0008, design `effects.md`)
@@ -63,7 +65,8 @@ flowchart LR
 |---|---|---|
 | `app-core` | `serde`, `serde_json`, `uuid`, `thiserror`, optional `specta` | GPU, FFmpeg, Tauri, file I/O, clocks, threads |
 | `engine` | `app-core`, `rsmpeg`/FFmpeg, `wgpu`, `blake3`, `crossbeam-channel` | Tauri types |
-| `cutframe` (`src-tauri`) | `app-core`, `engine`, Tauri plugins, `windows` (Win32 only) | model logic that belongs in `app-core` |
+| `speech` | `app-core`, `whisper-rs` (whisper.cpp built from source by CMake, statically linked) | Tauri, `engine` (dev-dependency only, for its ignored model tests) |
+| `cutframe` (`src-tauri`) | `app-core`, `engine`, `speech`, Tauri plugins, `reqwest` + `rustls` (model download, the updater's TLS stack), `sha2`, `windows` (Win32 only) | model logic that belongs in `app-core` |
 | `@cutframe/ui` | `bindings.ts`, Tauri JS APIs, React, Zustand, Radix | any project/model mutation outside a command |
 
 `app-core` is the seat of rule 1: the model lives in Rust and every change is a `Command`. `engine`
@@ -87,6 +90,7 @@ coupled (`rsmpeg`, `rusty_ffmpeg`).
 | UI | Panels / icons / fonts | `react-resizable-panels` 4, `lucide-react`, `@fontsource-variable/inter` |
 | Tooling | Node / pnpm | Node ≥ 26, `pnpm@12.21.0` (Node 26 ships no corepack) |
 | Tests | `proptest`, `tempfile`, Vitest, Testing Library, jsdom | `cargo test`, `vitest run` |
+| Speech | `whisper-rs` | 0.16 (`raw-api`, `tracing_backend`); builds whisper.cpp with CMake: CMake must be on `PATH` (Visual Studio's bundled CMake works; with VS 18 use its own CMake, VS 2022's 3.31 lacks the VS 18 generator) |
 
 There is no `insta` snapshot crate in the workspace. Format stability is pinned by explicit fixture
 tests instead: `serialization.rs` keeps a v1, v2 and v3 project fixture, `preferences.rs` and

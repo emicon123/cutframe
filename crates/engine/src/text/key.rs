@@ -148,7 +148,10 @@ mod tests {
         });
         let span = layer_key(&other, (1920, 1080));
         assert_ne!(base, span);
-        assert_eq!(layout_key(&layer(), (1920, 1080)), layout_key(&other, (1920, 1080)));
+        assert_eq!(
+            layout_key(&layer(), (1920, 1080)),
+            layout_key(&other, (1920, 1080))
+        );
         other.spans[0].background = Some(Rgba8::BLACK);
         assert_ne!(span, layer_key(&other, (1920, 1080)));
         let mut other = layer();
