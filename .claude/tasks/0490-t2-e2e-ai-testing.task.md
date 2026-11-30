@@ -29,6 +29,9 @@ Mac, and macOS is assumed to work.
 - **devops:** root scripts `pnpm e2e` (build with `--features e2e` + `VITE_E2E=1`, run all specs,
   results and screenshots in `e2e/results/`, git-ignored) and `pnpm e2e:app` (start that build with
   the CDP port and leave it running for Playwright MCP with `--cdp-endpoint http://127.0.0.1:9222`).
+- **user:** prepare the real test media folder listed in the design §5 ("Real test media") and
+  set `CUTFRAME_TEST_MEDIA` on the PC; specs and the computer-use checklist use it, and specs that
+  need it skip with a reason when it is missing.
 - **devops + frontend + backend:** the eight first scenarios from the design §5 as spec files.
 - **devops:** `docs/testing-e2e.md`: how to run the suite, how Claude Code connects Playwright MCP
   for exploratory tests (registered locally, not committed), and the computer-use checklist for
