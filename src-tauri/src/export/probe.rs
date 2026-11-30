@@ -171,7 +171,10 @@ pub(crate) mod tests {
         wait_finished(&rx);
         let caps = probe.capabilities(&jobs);
         assert!(caps.probed);
-        assert_eq!(caps.encoders.len(), 10);
+        // One entry per (codec, encoder) of the platform chain: 10 on Windows, 4 on macOS
+        // (H.264: VideoToolbox, VideoToolbox software, OpenH264; HEVC: VideoToolbox).
+        let expected = if cfg!(target_os = "macos") { 4 } else { 10 };
+        assert_eq!(caps.encoders.len(), expected);
         assert_eq!(caps.encoders.iter().filter(|e| e.available).count(), 1);
         assert_eq!(RUNS.load(Ordering::SeqCst), 1, "probed once");
 
