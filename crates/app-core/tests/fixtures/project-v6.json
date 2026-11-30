@@ -1,0 +1,595 @@
+{
+  "schemaVersion": 6,
+  "id": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f6b60",
+  "name": "Fixture v6",
+  "settings": {
+    "width": 1920,
+    "height": 1080,
+    "frameRate": {
+      "num": 30,
+      "den": 1
+    },
+    "sampleRate": 48000
+  },
+  "background": {
+    "kind": "color",
+    "color": "#000000ff"
+  },
+  "mainTrack": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f5b72",
+  "magnetic": true,
+  "tracks": [
+    {
+      "id": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f6b70",
+      "kind": "caption",
+      "name": "Captions 1",
+      "muted": false,
+      "hidden": false,
+      "locked": false,
+      "clips": [
+        {
+          "id": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f6b91",
+          "name": "Zażółć gęślą jaźń",
+          "start": 0,
+          "duration": 2116800000,
+          "source": {
+            "kind": "text",
+            "content": "Zażółć gęślą jaźń",
+            "style": {
+              "font": {
+                "family": "Noto Sans",
+                "weight": 400,
+                "italic": false
+              },
+              "size": 0.08,
+              "fill": {
+                "color": "#ffffffff",
+                "gradient": {
+                  "enabled": false,
+                  "to": "#ffd400ff",
+                  "angle": 90.0
+                }
+              },
+              "underline": false,
+              "case": "asTyped",
+              "align": "center",
+              "letterSpacing": 0.0,
+              "lineSpacing": 1.2,
+              "wrap": true,
+              "wrapWidth": 0.9,
+              "stroke": {
+                "enabled": false,
+                "color": "#000000ff",
+                "width": 0.08
+              },
+              "shadow": {
+                "enabled": false,
+                "color": "#00000099",
+                "blur": 0.06,
+                "distance": 0.06,
+                "angle": 45.0
+              },
+              "background": {
+                "enabled": false,
+                "color": "#000000b3",
+                "padding": 0.25,
+                "cornerRadius": 0.2
+              },
+              "glow": {
+                "enabled": false,
+                "color": "#ffffffcc",
+                "radius": 0.3
+              },
+              "highlight": {
+                "enabled": true,
+                "color": "#ffd400ff",
+                "boxEnabled": false,
+                "boxColor": "#e0245eff"
+              }
+            },
+            "words": [
+              {
+                "start": 0,
+                "end": 564480000,
+                "byteStart": 0,
+                "byteEnd": 10
+              },
+              {
+                "start": 564480000,
+                "end": 1128960000,
+                "byteStart": 11,
+                "byteEnd": 19
+              },
+              {
+                "start": 1128960000,
+                "end": 1693440000,
+                "byteStart": 20,
+                "byteEnd": 26
+              }
+            ]
+          },
+          "link": null,
+          "visual": {
+            "position": {
+              "value": {
+                "x": 0.0,
+                "y": 0.35
+              }
+            },
+            "scale": {
+              "value": {
+                "x": 1.0,
+                "y": 1.0
+              }
+            },
+            "rotation": {
+              "value": 0.0
+            },
+            "opacity": {
+              "value": 1.0
+            },
+            "crop": {
+              "value": {
+                "left": 0.0,
+                "top": 0.0,
+                "right": 0.0,
+                "bottom": 0.0
+              }
+            },
+            "flip": {
+              "horizontal": false,
+              "vertical": false
+            },
+            "fit": "fit"
+          },
+          "audio": null
+        },
+        {
+          "id": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f6b92",
+          "name": "Bez czasów słów",
+          "start": 2116800000,
+          "duration": 1411200000,
+          "source": {
+            "kind": "text",
+            "content": "Bez czasów słów",
+            "style": {
+              "font": {
+                "family": "Noto Sans",
+                "weight": 400,
+                "italic": false
+              },
+              "size": 0.08,
+              "fill": {
+                "color": "#ffffffff",
+                "gradient": {
+                  "enabled": false,
+                  "to": "#ffd400ff",
+                  "angle": 90.0
+                }
+              },
+              "underline": false,
+              "case": "asTyped",
+              "align": "center",
+              "letterSpacing": 0.0,
+              "lineSpacing": 1.2,
+              "wrap": true,
+              "wrapWidth": 0.9,
+              "stroke": {
+                "enabled": false,
+                "color": "#000000ff",
+                "width": 0.08
+              },
+              "shadow": {
+                "enabled": false,
+                "color": "#00000099",
+                "blur": 0.06,
+                "distance": 0.06,
+                "angle": 45.0
+              },
+              "background": {
+                "enabled": false,
+                "color": "#000000b3",
+                "padding": 0.25,
+                "cornerRadius": 0.2
+              },
+              "glow": {
+                "enabled": false,
+                "color": "#ffffffcc",
+                "radius": 0.3
+              },
+              "highlight": {
+                "enabled": false,
+                "color": "#ffd400ff",
+                "boxEnabled": false,
+                "boxColor": "#e0245eff"
+              }
+            },
+            "words": []
+          },
+          "link": null,
+          "visual": {
+            "position": {
+              "value": {
+                "x": 0.0,
+                "y": 0.35
+              }
+            },
+            "scale": {
+              "value": {
+                "x": 1.0,
+                "y": 1.0
+              }
+            },
+            "rotation": {
+              "value": 0.0
+            },
+            "opacity": {
+              "value": 1.0
+            },
+            "crop": {
+              "value": {
+                "left": 0.0,
+                "top": 0.0,
+                "right": 0.0,
+                "bottom": 0.0
+              }
+            },
+            "flip": {
+              "horizontal": false,
+              "vertical": false
+            },
+            "fit": "fit"
+          },
+          "audio": null
+        },
+        {
+          "id": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f6b93",
+          "name": "Dzisiaj pokażę wam montaż.",
+          "start": 4233600000,
+          "duration": 1411200000,
+          "source": {
+            "kind": "text",
+            "content": "Dzisiaj pokażę wam montaż.",
+            "style": {
+              "font": {
+                "family": "Noto Sans",
+                "weight": 400,
+                "italic": false
+              },
+              "size": 0.08,
+              "fill": {
+                "color": "#ffffffff",
+                "gradient": {
+                  "enabled": false,
+                  "to": "#ffd400ff",
+                  "angle": 90.0
+                }
+              },
+              "underline": false,
+              "case": "asTyped",
+              "align": "center",
+              "letterSpacing": 0.0,
+              "lineSpacing": 1.2,
+              "wrap": true,
+              "wrapWidth": 0.9,
+              "stroke": {
+                "enabled": false,
+                "color": "#000000ff",
+                "width": 0.08
+              },
+              "shadow": {
+                "enabled": false,
+                "color": "#00000099",
+                "blur": 0.06,
+                "distance": 0.06,
+                "angle": 45.0
+              },
+              "background": {
+                "enabled": false,
+                "color": "#000000b3",
+                "padding": 0.25,
+                "cornerRadius": 0.2
+              },
+              "glow": {
+                "enabled": false,
+                "color": "#ffffffcc",
+                "radius": 0.3
+              },
+              "highlight": {
+                "enabled": true,
+                "color": "#ffffffff",
+                "boxEnabled": true,
+                "boxColor": "#e0245ecc"
+              }
+            },
+            "words": [
+              {
+                "start": 0,
+                "end": 352800000,
+                "byteStart": 0,
+                "byteEnd": 7
+              },
+              {
+                "start": 352800000,
+                "end": 705600000,
+                "byteStart": 8,
+                "byteEnd": 16
+              },
+              {
+                "start": 705600000,
+                "end": 917280000,
+                "byteStart": 17,
+                "byteEnd": 20
+              },
+              {
+                "start": 917280000,
+                "end": 1411200000,
+                "byteStart": 21,
+                "byteEnd": 29
+              }
+            ]
+          },
+          "link": null,
+          "visual": {
+            "position": {
+              "value": {
+                "x": 0.0,
+                "y": 0.35
+              }
+            },
+            "scale": {
+              "value": {
+                "x": 1.0,
+                "y": 1.0
+              }
+            },
+            "rotation": {
+              "value": 0.0
+            },
+            "opacity": {
+              "value": 1.0
+            },
+            "crop": {
+              "value": {
+                "left": 0.0,
+                "top": 0.0,
+                "right": 0.0,
+                "bottom": 0.0
+              }
+            },
+            "flip": {
+              "horizontal": false,
+              "vertical": false
+            },
+            "fit": "fit"
+          },
+          "audio": null
+        }
+      ]
+    },
+    {
+      "id": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f5b71",
+      "kind": "text",
+      "name": "Text 1",
+      "muted": false,
+      "hidden": false,
+      "locked": false,
+      "clips": [
+        {
+          "id": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f5b81",
+          "name": "Title",
+          "start": 0,
+          "duration": 2116800000,
+          "source": {
+            "kind": "text",
+            "content": "Zażółć gęślą jaźń 👋\n你好 مرحبا שלום",
+            "style": {
+              "font": {
+                "family": "My Imported Display",
+                "weight": 700,
+                "italic": true
+              },
+              "size": 0.12,
+              "fill": {
+                "color": "#ff3366ff",
+                "gradient": {
+                  "enabled": true,
+                  "to": "#3366ffff",
+                  "angle": -30.0
+                }
+              },
+              "underline": true,
+              "case": "title",
+              "align": "left",
+              "letterSpacing": 0.05,
+              "lineSpacing": 1.5,
+              "wrap": false,
+              "wrapWidth": 0.6,
+              "stroke": {
+                "enabled": true,
+                "color": "#101010ff",
+                "width": 0.1
+              },
+              "shadow": {
+                "enabled": true,
+                "color": "#00000080",
+                "blur": 0.2,
+                "distance": 0.1,
+                "angle": 135.0
+              },
+              "background": {
+                "enabled": true,
+                "color": "#202020cc",
+                "padding": 0.3,
+                "cornerRadius": 0.5
+              },
+              "glow": {
+                "enabled": true,
+                "color": "#ffee00b3",
+                "radius": 0.4
+              },
+              "highlight": {
+                "enabled": false,
+                "color": "#ffd400ff",
+                "boxEnabled": false,
+                "boxColor": "#e0245eff"
+              }
+            },
+            "words": []
+          },
+          "link": null,
+          "visual": {
+            "position": {
+              "value": {
+                "x": 0.0,
+                "y": 0.3
+              }
+            },
+            "scale": {
+              "value": {
+                "x": 1.0,
+                "y": 1.0
+              }
+            },
+            "rotation": {
+              "value": 0.0
+            },
+            "opacity": {
+              "value": 1.0
+            },
+            "crop": {
+              "value": {
+                "left": 0.0,
+                "top": 0.0,
+                "right": 0.0,
+                "bottom": 0.0
+              }
+            },
+            "flip": {
+              "horizontal": false,
+              "vertical": false
+            },
+            "fit": "fit"
+          },
+          "audio": null
+        },
+        {
+          "id": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f5b82",
+          "name": "Second",
+          "start": 2116800000,
+          "duration": 2116800000,
+          "source": {
+            "kind": "text",
+            "content": "Second",
+            "style": {
+              "font": {
+                "family": "Noto Sans",
+                "weight": 400,
+                "italic": false
+              },
+              "size": 0.08,
+              "fill": {
+                "color": "#ffffffff",
+                "gradient": {
+                  "enabled": false,
+                  "to": "#ffd400ff",
+                  "angle": 90.0
+                }
+              },
+              "underline": false,
+              "case": "asTyped",
+              "align": "center",
+              "letterSpacing": 0.0,
+              "lineSpacing": 1.2,
+              "wrap": true,
+              "wrapWidth": 0.9,
+              "stroke": {
+                "enabled": false,
+                "color": "#000000ff",
+                "width": 0.08
+              },
+              "shadow": {
+                "enabled": false,
+                "color": "#00000099",
+                "blur": 0.06,
+                "distance": 0.06,
+                "angle": 45.0
+              },
+              "background": {
+                "enabled": false,
+                "color": "#000000b3",
+                "padding": 0.25,
+                "cornerRadius": 0.2
+              },
+              "glow": {
+                "enabled": false,
+                "color": "#ffffffcc",
+                "radius": 0.3
+              },
+              "highlight": {
+                "enabled": false,
+                "color": "#ffd400ff",
+                "boxEnabled": false,
+                "boxColor": "#e0245eff"
+              }
+            },
+            "words": []
+          },
+          "link": null,
+          "visual": {
+            "position": {
+              "value": {
+                "x": 0.0,
+                "y": -0.3
+              }
+            },
+            "scale": {
+              "value": {
+                "x": 1.0,
+                "y": 1.0
+              }
+            },
+            "rotation": {
+              "value": 0.0
+            },
+            "opacity": {
+              "value": 1.0
+            },
+            "crop": {
+              "value": {
+                "left": 0.0,
+                "top": 0.0,
+                "right": 0.0,
+                "bottom": 0.0
+              }
+            },
+            "flip": {
+              "horizontal": false,
+              "vertical": false
+            },
+            "fit": "fit"
+          },
+          "audio": null
+        }
+      ]
+    },
+    {
+      "id": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f5b72",
+      "kind": "video",
+      "name": "Video 1",
+      "muted": false,
+      "hidden": false,
+      "locked": false,
+      "clips": []
+    },
+    {
+      "id": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f5b73",
+      "kind": "audio",
+      "name": "Audio 1",
+      "muted": false,
+      "hidden": false,
+      "locked": false,
+      "clips": []
+    }
+  ],
+  "media": []
+}

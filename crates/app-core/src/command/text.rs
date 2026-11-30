@@ -7,22 +7,31 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use super::{Command, CommandError, HistoryLabel};
+use crate::captions::{CaptionWord, retime_words};
 use crate::model::{ClipId, ClipSource, Project};
 use crate::text::{
     FONT_WEIGHT_RANGE, LETTER_SPACING_RANGE, LINE_SPACING_RANGE, MAX_TEXT_LEN, TEXT_SIZE_RANGE,
-    TextAlign, TextBackground, TextCase, TextFill, TextGlow, TextShadow, TextStroke, TextStyle,
-    WRAP_WIDTH_RANGE,
+    TextAlign, TextBackground, TextCase, TextFill, TextGlow, TextHighlight, TextShadow, TextStroke,
+    TextStyle, WRAP_WIDTH_RANGE,
 };
+use crate::time::Time;
 
-/// The content and style of the text clip `id`, for in-place edits.
-fn text_source_mut(project: &mut Project, id: ClipId) -> Option<(&mut String, &mut TextStyle)> {
+/// The content, style and words of the text clip `id`, and its duration, for in-place edits.
+fn text_source_mut(
+    project: &mut Project,
+    id: ClipId,
+) -> Option<(&mut String, &mut TextStyle, &mut Vec<CaptionWord>, Time)> {
     project
         .tracks
         .iter_mut()
         .flat_map(|t| t.clips.iter_mut())
         .find(|c| c.id == id)
         .and_then(|clip| match &mut clip.source {
-            ClipSource::Text { content, style } => Some((content, style)),
+            ClipSource::Text {
+                content,
+                style,
+                words,
+            } => Some((content, style, words, clip.duration)),
             _ => None,
         })
 }
@@ -37,7 +46,7 @@ fn text_source_mut(project: &mut Project, id: ClipId) -> Option<(&mut String, &m
 pub struct SetText {
     clip: ClipId,
     content: String,
-    previous: Option<String>,
+    previous: Option<(String, Vec<CaptionWord>)>,
 }
 
 impl SetText {
@@ -75,16 +84,22 @@ impl Command for SetText {
 
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
         self.changes(project)?;
-        let (content, _) = text_source_mut(project, self.clip).expect("checked by changes");
-        self.previous = Some(std::mem::replace(content, self.content.clone()));
+        let (content, _, words, duration) =
+            text_source_mut(project, self.clip).expect("checked by changes");
+        let retimed = retime_words(content, words, &self.content, duration);
+        self.previous = Some((
+            std::mem::replace(content, self.content.clone()),
+            std::mem::replace(words, retimed),
+        ));
         Ok(())
     }
 
     fn revert(&mut self, project: &mut Project) {
-        if let Some(previous) = self.previous.take()
-            && let Some((content, _)) = text_source_mut(project, self.clip)
+        if let Some((previous, previous_words)) = self.previous.take()
+            && let Some((content, _, words, _)) = text_source_mut(project, self.clip)
         {
             *content = previous;
+            *words = previous_words;
         }
     }
 }
@@ -120,6 +135,8 @@ pub enum TextStyleValue {
     Shadow(TextShadow),
     Background(TextBackground),
     Glow(TextGlow),
+    /// Karaoke highlight of the spoken word (captions with word timings, F3.04).
+    Highlight(TextHighlight),
 }
 
 impl TextStyleValue {
@@ -148,7 +165,8 @@ impl TextStyleValue {
             | TextStyleValue::Underline(_)
             | TextStyleValue::Case(_)
             | TextStyleValue::Align(_)
-            | TextStyleValue::Wrap(_) => true,
+            | TextStyleValue::Wrap(_)
+            | TextStyleValue::Highlight(_) => true,
         }
     }
 
@@ -173,6 +191,7 @@ impl TextStyleValue {
             TextStyleValue::Shadow(shadow) => s.shadow = *shadow,
             TextStyleValue::Background(background) => s.background = *background,
             TextStyleValue::Glow(glow) => s.glow = *glow,
+            TextStyleValue::Highlight(highlight) => s.highlight = *highlight,
         }
         s
     }
@@ -248,7 +267,7 @@ fn swap_styles(
     styles
         .into_iter()
         .map(|(id, next)| {
-            let (_, style) = text_source_mut(project, id).expect("listed text clip exists");
+            let (_, style, _, _) = text_source_mut(project, id).expect("listed text clip exists");
             (id, std::mem::replace(style, next))
         })
         .collect()

@@ -182,6 +182,22 @@ RenderPlan {
                             },
                             radius: 0.3,
                         },
+                        highlight: TextHighlight {
+                            enabled: false,
+                            color: Rgba8 {
+                                r: 255,
+                                g: 212,
+                                b: 0,
+                                a: 255,
+                            },
+                            box_enabled: false,
+                            box_color: Rgba8 {
+                                r: 224,
+                                g: 36,
+                                b: 94,
+                                a: 255,
+                            },
+                        },
                     },
                     spans: [],
                 },

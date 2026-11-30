@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/app-core", "crates/engine", "src-tauri"]
+members = ["crates/app-core", "crates/engine", "crates/speech", "src-tauri"]
 
 [workspace.package]
 version = "0.5.0"
@@ -12,6 +12,7 @@ license = "GPL-3.0-or-later"
 [workspace.dependencies]
 app-core = { path = "crates/app-core" }
 engine = { path = "crates/engine" }
+speech = { path = "crates/speech" }
 
 arc-swap = "1.9"
 # Updater public-key check, the same decoding as tauri-plugin-updater (both MIT OR Apache-2.0 / MIT).
@@ -29,6 +30,10 @@ dirs = "7"
 minisign-verify = "0.3"
 pollster = "1.0"
 raw-window-handle = "0.6"
+# Speech-model downloads (ADR-0010 §4): the reqwest and rustls the updater already pulls in, with
+# the same TLS features, so no second TLS stack (MIT OR Apache-2.0; rustls Apache-2.0 OR ISC OR MIT).
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "system-proxy"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 # Wait-free SPSC ring between the audio feeder and the audio callback (MIT OR Apache-2.0).
 rtrb = "0.4"
 # FFmpeg 7.1 bindings (LGPL shared build, dynamically linked; pin in scripts/ffmpeg.json). 0.18 targets
@@ -39,6 +44,8 @@ rsmpeg = { version = "=0.17.0", default-features = false, features = ["ffmpeg7_1
 rusty_ffmpeg = { version = "=0.16.4" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+# Speech-model verification (ADR-0010 §4; MIT OR Apache-2.0).
+sha2 = "0.10"
 # Glyph outlines and colour glyphs for the text raster (ADR-0009; MIT OR Apache-2.0).
 swash = "0.2"
 specta = { version = "=2.0.0-rc.28", features = ["derive", "uuid"] }
@@ -68,6 +75,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 uuid = { version = "1.29", features = ["v7", "serde"] }
 wgpu = "30"
 windows = "0.62"
+# Local speech-to-text: whisper.cpp built from source, CPU only (ADR-0010; Unlicense, whisper.cpp MIT).
+whisper-rs = { version = "0.16", features = ["raw-api", "tracing_backend"] }
 
 insta = "1"
 # Golden-frame references (render-graph.md §12; MIT OR Apache-2.0).

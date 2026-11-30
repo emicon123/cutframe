@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::model::Project;
 use crate::validate::ValidationError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 5;
+pub const CURRENT_SCHEMA_VERSION: u32 = 6;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
@@ -105,7 +105,49 @@ fn migrate(mut value: Value, version: u32) -> Result<Value, LoadError> {
     if version < 5 {
         value = text_style_step(value, 5);
     }
+    if version < 6 {
+        value = caption_step(value, 6);
+    }
     Ok(value)
+}
+
+/// The default karaoke highlight of schema v6 (design `captions.md` section 7), frozen like
+/// [`V5_DEFAULT_TEXT_STYLE`].
+const V6_DEFAULT_HIGHLIGHT: &str = r##"{
+    "enabled": false, "color": "#ffd400ff", "boxEnabled": false, "boxColor": "#e0245eff"
+}"##;
+
+/// Captions (design `captions.md` section 7): every text source gets `words: []` and a frozen
+/// default `highlight` in its style when missing, then `schemaVersion` becomes `to`.
+/// `TrackKind::Caption` needs no migration. Self-contained (it touches nothing else), so a
+/// parallel schema change only renumbers it.
+fn caption_step(mut value: Value, to: u32) -> Value {
+    let Some(project) = value.as_object_mut() else {
+        return value;
+    };
+    let highlight: Value =
+        serde_json::from_str(V6_DEFAULT_HIGHLIGHT).expect("the frozen highlight is valid JSON");
+    let sources = project
+        .get_mut("tracks")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+        .filter_map(|track| track.get_mut("clips").and_then(Value::as_array_mut))
+        .flatten()
+        .filter_map(|clip| clip.get_mut("source").and_then(Value::as_object_mut))
+        .filter(|source| source.get("kind").and_then(Value::as_str) == Some("text"));
+    for source in sources {
+        source
+            .entry("words")
+            .or_insert_with(|| Value::Array(Vec::new()));
+        if let Some(style) = source.get_mut("style").and_then(Value::as_object_mut) {
+            style
+                .entry("highlight")
+                .or_insert_with(|| highlight.clone());
+        }
+    }
+    project.insert("schemaVersion".to_owned(), Value::from(to));
+    value
 }
 
 /// The default text style of schema v5 (design `text.md` §3, §7), frozen: later changes of
@@ -468,6 +510,7 @@ mod tests {
             crate::model::ClipSource::Text {
                 content: "Hi".into(),
                 style: crate::text::TextStyle::default(),
+                words: Vec::new(),
             }
         );
 
@@ -525,7 +568,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(written, expected);
+        assert_eq!(written, caption_step(expected, CURRENT_SCHEMA_VERSION));
 
         let names: Vec<_> = project.tracks.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(names, ["Text 1", "Video 2", "Video 1", "Audio 1", "Music"]);
@@ -574,12 +617,13 @@ mod tests {
         let mut expected: Value = serde_json::from_str(text).unwrap();
         expected["schemaVersion"] = Value::from(CURRENT_SCHEMA_VERSION);
         expected["tracks"][0]["clips"][0]["source"]["style"] = default_style();
-        assert_eq!(written, expected);
+        assert_eq!(written, caption_step(expected, CURRENT_SCHEMA_VERSION));
         assert_eq!(
             project.tracks[0].clips[0].source,
             ClipSource::Text {
                 content: "Hello".into(),
                 style: crate::text::TextStyle::default(),
+                words: Vec::new(),
             },
             "the frozen style equals today's default"
         );
@@ -616,11 +660,11 @@ mod tests {
         assert_eq!(project.tracks[1].clips[0].duration, s(3));
     }
 
-    /// The v5 fixture is exactly what this version writes: load → save gives the same JSON. It
+    /// The v5 fixture migrates with only `words: []` and the default `highlight` added. It
     /// has a title with every style option on and Polish, emoji, CJK, Arabic and Hebrew content,
     /// and a title with the default style.
     #[test]
-    fn loads_v5_fixture_and_writes_it_back_unchanged() {
+    fn loads_v5_fixture_and_migrates_it_to_v6() {
         use crate::model::ClipSource;
         use crate::text::{TextAlign, TextCase, TextStyle};
 
@@ -629,10 +673,11 @@ mod tests {
         assert_eq!(loaded.source_version, 5);
         let project = loaded.project;
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
-        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        let expected = serde_json::from_str::<Value>(text).unwrap();
+        assert_eq!(written, caption_step(expected, CURRENT_SCHEMA_VERSION));
         assert_eq!(from_json(&to_json(&project)).unwrap(), project);
 
-        let ClipSource::Text { content, style } = &project.tracks[0].clips[0].source else {
+        let ClipSource::Text { content, style, .. } = &project.tracks[0].clips[0].source else {
             panic!("a text clip");
         };
         assert_eq!(
@@ -653,6 +698,7 @@ mod tests {
             ClipSource::Text {
                 content: "Second".into(),
                 style: TextStyle::default(),
+                words: Vec::new(),
             }
         );
     }
@@ -677,6 +723,79 @@ mod tests {
             serde_json::json!({ "size": 0.5 })
         );
         assert_eq!(clips[2]["source"].get("style"), None);
+    }
+
+    /// The v6 fixture is exactly what this version writes: load → save gives the same JSON. It
+    /// has a caption track with a timed Polish line (highlight on), a line without word timings
+    /// and a line with the highlight box on, above a plain text track.
+    #[test]
+    fn loads_v6_fixture_and_writes_it_back_unchanged() {
+        use crate::model::{ClipSource, TrackKind};
+
+        let text = include_str!("../tests/fixtures/project-v6.json");
+        let loaded = load(text).unwrap();
+        assert_eq!(loaded.source_version, 6);
+        let project = loaded.project;
+        let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
+        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(from_json(&to_json(&project)).unwrap(), project);
+
+        let captions = &project.tracks[0];
+        assert_eq!(captions.kind, TrackKind::Caption);
+        assert_eq!(project.tracks[1].kind, TrackKind::Text);
+        let ClipSource::Text {
+            content,
+            style,
+            words,
+        } = &captions.clips[0].source
+        else {
+            panic!("a caption");
+        };
+        assert!(style.highlight.enabled && !style.highlight.box_enabled);
+        let spoken: Vec<&str> = words.iter().map(|w| &content[w.bytes()]).collect();
+        assert_eq!(spoken, ["Zażółć", "gęślą", "jaźń"]);
+        let ClipSource::Text { words, .. } = &captions.clips[1].source else {
+            panic!("a caption");
+        };
+        assert!(words.is_empty());
+        let ClipSource::Text { style, words, .. } = &captions.clips[2].source else {
+            panic!("a caption");
+        };
+        assert!(style.highlight.box_enabled && words.len() == 4);
+    }
+
+    /// The caption step adds `words` and `highlight` only where missing, to text sources only.
+    #[test]
+    fn the_caption_step_keeps_existing_words_and_other_sources() {
+        let word = serde_json::json!({ "start": 0, "end": 1, "byteStart": 0, "byteEnd": 1 });
+        let file = serde_json::json!({
+            "schemaVersion": 5,
+            "tracks": [{ "clips": [
+                { "source": { "kind": "text", "content": "a", "style": { "size": 0.5 } } },
+                { "source": { "kind": "text", "content": "b", "words": [word],
+                              "style": { "highlight": { "enabled": true } } } },
+                { "source": { "kind": "color", "color": "#000000ff" } },
+            ] }],
+        });
+        let out = caption_step(file, 6);
+        assert_eq!(out["schemaVersion"], 6);
+        let clips = &out["tracks"][0]["clips"];
+        assert_eq!(clips[0]["source"]["words"], serde_json::json!([]));
+        assert_eq!(
+            clips[0]["source"]["style"]["highlight"],
+            serde_json::from_str::<Value>(V6_DEFAULT_HIGHLIGHT).unwrap()
+        );
+        assert_eq!(clips[1]["source"]["words"], serde_json::json!([word]));
+        assert_eq!(
+            clips[1]["source"]["style"]["highlight"],
+            serde_json::json!({ "enabled": true })
+        );
+        assert_eq!(clips[2]["source"].get("words"), None);
+        assert_eq!(
+            serde_json::from_str::<crate::text::TextHighlight>(V6_DEFAULT_HIGHLIGHT).unwrap(),
+            crate::text::TextHighlight::default(),
+            "the frozen highlight equals today's default"
+        );
     }
 
     /// Pins the clip part of the file format (§9 example).

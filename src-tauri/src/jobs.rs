@@ -26,6 +26,7 @@ use tauri_specta::Event;
 use crate::ipc::IpcError;
 use crate::ipc::events::{
     ExportCapabilitiesChanged, ExportReport, JobFinished, JobProgress, MediaJobReport,
+    TranscriptionReport,
 };
 use crate::ipc::types::{JobId, JobStage};
 use crate::media_status::StatusUpdate;
@@ -46,6 +47,8 @@ pub trait JobHost: Send + Sync + 'static {
     /// A finished export had a cover (task 0650): keep it as the project's home-screen cover
     /// (`AppState::record_export_cover`). Called before the export's report.
     fn export_cover(&self, cover: crate::export::ExportedCover);
+    /// How a transcription ended (success only), just before its `job-finished`.
+    fn transcription_report(&self, event: TranscriptionReport);
     /// Runs `edit` on the document like a command handler does: under the document lock,
     /// publishing the snapshot and emitting `project-changed` if `edit` returns `Ok(true)`.
     fn edit(
@@ -404,6 +407,12 @@ impl JobContext {
         lock(&self.inner.jobs).contains_key(&self.id)
     }
 
+    /// Sets the work done and the total at once (byte and sample counts of one stage).
+    pub fn set_progress(&self, done: usize, total: usize) {
+        self.progress.total.store(total, Ordering::Relaxed);
+        self.progress.done.store(done, Ordering::Relaxed);
+    }
+
     /// Counts one unit of work as done.
     pub fn step_done(&self) {
         self.progress.done.fetch_add(1, Ordering::Relaxed);
@@ -543,6 +552,12 @@ impl JobHost for TauriJobHost {
         self.app.state::<AppState>().record_export_cover(cover);
     }
 
+    fn transcription_report(&self, event: TranscriptionReport) {
+        if let Err(err) = event.emit(&self.app) {
+            tracing::warn!(%err, "failed to emit transcription-report");
+        }
+    }
+
     fn edit(
         &self,
         edit: &mut dyn FnMut(&mut Document) -> Result<bool, CommandError>,
@@ -602,6 +617,7 @@ pub(crate) mod tests {
         Capabilities(ExportCapabilitiesChanged),
         Export(ExportReport),
         Cover(crate::export::ExportedCover),
+        Transcription(TranscriptionReport),
     }
 
     impl FakeHost {
@@ -650,6 +666,10 @@ pub(crate) mod tests {
 
         fn export_cover(&self, cover: crate::export::ExportedCover) {
             lock(&self.events).push(Recorded::Cover(cover));
+        }
+
+        fn transcription_report(&self, event: TranscriptionReport) {
+            lock(&self.events).push(Recorded::Transcription(event));
         }
 
         fn edit(

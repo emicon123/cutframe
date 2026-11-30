@@ -38,7 +38,7 @@ pub fn section_index(project: &Project, kind: TrackKind, index: Option<usize>) -
     let main = project.main_index().unwrap_or(len);
     let (first, last) = match kind {
         TrackKind::Audio => ((main + 1).min(len), len),
-        TrackKind::Video | TrackKind::Text => (0, main),
+        TrackKind::Video | TrackKind::Text | TrackKind::Caption => (0, main),
     };
     index.unwrap_or(last).clamp(first, last)
 }
@@ -108,7 +108,8 @@ pub fn expand_links(project: &Project, ids: &[ClipId]) -> Result<Vec<ClipId>, Co
 /// `-content_shift` (a start trim by `d` shifts the content under the clip start by `d`), those that
 /// end up outside `0..=duration` are dropped, and fades are shortened to fit the new duration.
 /// Tier 1 writes no keyframes, so only the fades ever change; task 0520 adds interpolated boundary
-/// keyframes here.
+/// keyframes here. Caption word timings shift the same way and are clamped into the clip
+/// ([`crate::captions::shift_words`]).
 pub fn retime_keyframes(clip: &mut Clip, content_shift: Time) {
     fn retime<T>(animated: &mut crate::props::Animated<T>, shift: Time, duration: Time) {
         for keyframe in &mut animated.keyframes {
@@ -119,6 +120,9 @@ pub fn retime_keyframes(clip: &mut Clip, content_shift: Time) {
             .retain(|k| Time::ZERO <= k.time && k.time <= duration);
     }
     let duration = clip.duration;
+    if let crate::model::ClipSource::Text { words, .. } = &mut clip.source {
+        crate::captions::shift_words(words, content_shift, duration);
+    }
     if let Some(visual) = &mut clip.visual {
         retime(&mut visual.position, content_shift, duration);
         retime(&mut visual.scale, content_shift, duration);
