@@ -97,7 +97,7 @@ repository (size and privacy), e.g. `D:\cutframe-testmedia\`. Specs and agents r
 | photos: iPhone HEIC, JPG with EXIF rotation, PNG with transparency | stills on the timeline |
 | audio: MP3 song, WAV voice-over, M4A voice memo | music track, mixing, waveforms |
 | a copy of one clip in a folder with Polish letters and spaces (`D:\testy wideo\źdźbło ąę\`) | non-ASCII Windows paths |
-| a truncated copy of a video (first few MB cut off with a hex editor or `fsutil`) | readable error, no crash |
+| a truncated copy of a video (only its first few MB kept, the end cut off) | readable error, no crash |
 
 The relink scenario renames or moves a copy at run time, so no "missing" file has to be prepared.
 
