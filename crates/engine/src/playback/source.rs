@@ -267,7 +267,12 @@ mod tests {
         assert_eq!(clip.source, ClipSource::media_at(video.id, Time::ZERO));
         assert!(clip.audio.is_some(), "its sound is the only voice");
         // One video layer, fitted to the whole canvas.
-        let plan = crate::render::build_plan(&project, Time::from_seconds(1), (960, 540));
+        let plan = crate::render::build_plan(
+            &project,
+            Time::from_seconds(1),
+            (960, 540),
+            &mut crate::render::NoText,
+        );
         assert_eq!(plan.layers.len(), 1);
         assert_eq!(
             plan.layers[0].transform,
@@ -287,7 +292,12 @@ mod tests {
         assert_eq!((image.settings.width, image.settings.height), (4032, 3024));
         assert_eq!(image.settings.frame_rate, timeline.settings.frame_rate);
         assert!(image.tracks[0].clips[0].audio.is_none());
-        let plan = crate::render::build_plan(&image, Time::from_seconds(3), (400, 300));
+        let plan = crate::render::build_plan(
+            &image,
+            Time::from_seconds(3),
+            (400, 300),
+            &mut crate::render::NoText,
+        );
         assert!(matches!(
             plan.layers[0].content,
             crate::render::LayerContent::Image { .. }
@@ -297,7 +307,8 @@ mod tests {
         let audio = source_project(&timeline, &song);
         assert_eq!(audio.duration(), Time::from_seconds(3));
         assert_eq!((audio.settings.width, audio.settings.height), (1920, 1080));
-        let plan = crate::render::build_plan(&audio, Time::ZERO, (960, 540));
+        let plan =
+            crate::render::build_plan(&audio, Time::ZERO, (960, 540), &mut crate::render::NoText);
         assert!(plan.layers.is_empty(), "nothing to draw");
         // The mixer's voices: exactly the one clip.
         let voices: Vec<_> = audio
@@ -359,7 +370,8 @@ mod tests {
         let gone = source.project();
         assert!(gone.media.is_empty());
         assert_eq!(gone.duration(), Time::from_seconds(5));
-        let plan = crate::render::build_plan(&gone, Time::ZERO, (960, 540));
+        let plan =
+            crate::render::build_plan(&gone, Time::ZERO, (960, 540), &mut crate::render::NoText);
         assert!(matches!(
             plan.layers[0].content,
             crate::render::LayerContent::Placeholder(_)

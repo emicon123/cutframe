@@ -590,6 +590,8 @@ pub struct ExportEnv {
     pub transport: Option<Arc<TransportShared>>,
     /// The session's exported files (reveal and open).
     pub files: Arc<ExportedFiles>,
+    /// The preview's font library, so titles export as they preview.
+    pub fonts: engine::text::FontLibraryHandle,
 }
 
 impl std::fmt::Debug for ExportEnv {
@@ -679,6 +681,7 @@ fn run_target(
                 output,
                 overwrite,
                 cover: cover.clone(),
+                fonts: env.fonts.clone(),
             };
             tracing::info!(
                 path = %request.output.display(),
@@ -708,6 +711,7 @@ fn run_target(
                 StillExportRequest {
                     project,
                     plan: *plan,
+                    fonts: env.fonts.clone(),
                     output,
                     overwrite,
                 },

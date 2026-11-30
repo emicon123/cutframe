@@ -1697,3 +1697,103 @@ mod tests {
         );
     }
 }
+
+/// A font family the UI can pick for a title (`list_fonts`). Family names are font data, not app
+/// text (ADR-0003 §5 holds).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FontFamilyInfo {
+    pub family: String,
+    /// Where it comes from; a family in several places reports the first of bundled, imported,
+    /// system.
+    pub source: FontSource,
+    /// Available faces, sorted by (italic, weight).
+    pub styles: Vec<FontStyleInfo>,
+}
+
+/// Where a font family comes from (the font picker's groups).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum FontSource {
+    Bundled,
+    Imported,
+    System,
+}
+
+/// One face of a family.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FontStyleInfo {
+    /// 100..=900.
+    pub weight: u16,
+    pub italic: bool,
+}
+
+/// The result of `import_fonts`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FontImport {
+    /// Families added or already present, in file order, without duplicates.
+    pub families: Vec<String>,
+    pub rejected: Vec<RejectedFont>,
+}
+
+/// A file `import_fonts` did not add.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RejectedFont {
+    pub path: String,
+    pub reason: FontRejectReason,
+}
+
+/// Why a font file was rejected. The UI translates it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum FontRejectReason {
+    /// Not a `.ttf`, `.otf` or `.ttc`, or no face could be read from it.
+    NotAFont,
+    /// The file could not be read.
+    Unreadable,
+}
+
+impl FontFamilyInfo {
+    pub fn from_engine(family: &engine::text::FontFamily) -> Self {
+        use engine::text::FontOrigin;
+        Self {
+            family: family.family.clone(),
+            source: match family.origin {
+                FontOrigin::Bundled => FontSource::Bundled,
+                FontOrigin::Imported => FontSource::Imported,
+                FontOrigin::System => FontSource::System,
+            },
+            styles: family
+                .styles
+                .iter()
+                .map(|s| FontStyleInfo {
+                    weight: s.weight,
+                    italic: s.italic,
+                })
+                .collect(),
+        }
+    }
+}
+
+impl FontImport {
+    pub fn from_engine(report: engine::text::ImportReport) -> Self {
+        use engine::text::RejectReason;
+        Self {
+            families: report.families,
+            rejected: report
+                .rejected
+                .into_iter()
+                .map(|(path, reason)| RejectedFont {
+                    path: path.to_string_lossy().into_owned(),
+                    reason: match reason {
+                        RejectReason::NotAFont => FontRejectReason::NotAFont,
+                        RejectReason::Unreadable => FontRejectReason::Unreadable,
+                    },
+                })
+                .collect(),
+        }
+    }
+}

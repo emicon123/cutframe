@@ -16,6 +16,7 @@ test-support = []
 app-core.workspace = true
 blake3.workspace = true
 bytemuck.workspace = true
+cosmic-text.workspace = true
 arc-swap.workspace = true
 cpal.workspace = true
 crossbeam-channel.workspace = true
@@ -23,6 +24,8 @@ pollster.workspace = true
 raw-window-handle.workspace = true
 rsmpeg.workspace = true
 rtrb.workspace = true
+swash.workspace = true
+tiny-skia.workspace = true
 # Not used directly: pins the FFmpeg 7.1 release of rsmpeg's FFI crate (see the workspace Cargo.toml).
 rusty_ffmpeg.workspace = true
 thiserror.workspace = true

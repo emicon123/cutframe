@@ -124,6 +124,9 @@ pub struct PreviewSetup {
     pub on_tick: PlaybackTicks,
     /// New layouts of the paused frame on screen, on the render thread.
     pub on_layout: LayoutChanged,
+    /// The fonts titles are drawn with (empty: titles draw no glyphs). The shell passes its
+    /// library and calls [`PreviewHandle::request_redraw`] when a new generation is published.
+    pub fonts: crate::text::FontLibraryHandle,
 }
 
 impl std::fmt::Debug for PreviewSetup {
@@ -167,6 +170,7 @@ impl PreviewSetup {
             on_media_unavailable: Arc::new(|_| {}),
             on_tick: Box::new(|_| {}),
             on_layout: Box::new(|_| {}),
+            fonts: crate::text::FontLibraryHandle::empty(),
         }
     }
 }
@@ -366,6 +370,7 @@ impl PreviewHandle {
             on_media_unavailable: setup.on_media_unavailable,
             on_tick: setup.on_tick,
             layout: LayoutPublisher::new(Arc::clone(&layout), setup.on_layout),
+            fonts: setup.fonts,
         };
         let mut handle = Self {
             tx,
@@ -689,6 +694,7 @@ struct Shared {
     on_media_unavailable: MediaUnavailable,
     on_tick: PlaybackTicks,
     layout: LayoutPublisher,
+    fonts: crate::text::FontLibraryHandle,
 }
 
 /// Publishes the layout of the paused frame on screen: only when it differs from the last one
@@ -977,8 +983,10 @@ impl Scene {
                 ReaderEvent::MediaUnavailable(media) => unavailable(media),
             },
         );
+        let mut compositor = Compositor::new(gpu);
+        compositor.set_fonts(shared.fonts.clone());
         Self {
-            compositor: Compositor::new(gpu),
+            compositor,
             readers,
             project: None,
             missing: None,
@@ -1008,7 +1016,7 @@ impl Scene {
             self.project = Some(Arc::clone(project));
         }
         let canvas = Canvas::ensure(slot, gpu, size);
-        let plan = build_plan(project, time, size);
+        let plan = build_plan(project, time, size, self.compositor.text_engine());
         let now = Instant::now();
         let since = match self.missing {
             Some((frame, since)) if frame == plan.frame => since,

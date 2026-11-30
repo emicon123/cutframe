@@ -19,6 +19,8 @@ base64 = "0.23"
 # Media fingerprints (CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception).
 blake3 = "1.8"
 bytemuck = { version = "1.25", features = ["derive"] }
+# Text shaping, bidi, line breaking, font fallback and fontdb enumeration (ADR-0009; MIT OR Apache-2.0).
+cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash"] }
 # Audio output (WASAPI on Windows; Apache-2.0).
 cpal = "0.18"
 crossbeam-channel = "0.5"
@@ -37,6 +39,8 @@ rsmpeg = { version = "=0.17.0", default-features = false, features = ["ffmpeg7_1
 rusty_ffmpeg = { version = "=0.16.4" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+# Glyph outlines and colour glyphs for the text raster (ADR-0009; MIT OR Apache-2.0).
+swash = "0.2"
 specta = { version = "=2.0.0-rc.28", features = ["derive", "uuid"] }
 specta-typescript = "=0.0.15"
 tauri = "2.12"
@@ -53,6 +57,8 @@ tauri-plugin-updater = { version = "~2.14", default-features = false, features =
 tauri-plugin-window-state = "2.5"
 tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
 thiserror = "2.0"
+# Path fill/stroke of the text raster (ADR-0009; BSD-3-Clause).
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 # Delete = move to the Recycle Bin (home screen); MIT.
 trash = "5.4"
 tracing = "0.1"

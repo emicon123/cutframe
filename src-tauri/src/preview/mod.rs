@@ -42,7 +42,11 @@ impl Preview {
     /// Starts the preview for `main`, showing the project in `snapshot` (`AppState`'s shared
     /// snapshot). Must run on the main thread (window creation). Returns `None` when no GPU is
     /// available; the app keeps working without a preview.
-    pub fn create(main: &WebviewWindow, snapshot: Arc<ArcSwap<Project>>) -> Option<Self> {
+    pub fn create(
+        main: &WebviewWindow,
+        snapshot: Arc<ArcSwap<Project>>,
+        fonts: engine::text::FontLibraryHandle,
+    ) -> Option<Self> {
         let visibility = Mutex::new(Visibility::INITIAL);
         let app = main.app_handle().clone();
         let setup = PreviewSetup {
@@ -50,6 +54,7 @@ impl Preview {
             on_media_unavailable: report_missing_media(app.clone()),
             on_tick: report_ticks(app.clone()),
             on_layout: report_layouts(app),
+            fonts,
             ..PreviewSetup::with_sound(snapshot)
         };
 
@@ -106,6 +111,11 @@ impl Preview {
     /// Draws and presents once although nothing changed (`--smoke-test`).
     #[cfg(windows)]
     pub fn request_redraw(&self) {
+        self.engine.request_redraw();
+    }
+
+    /// Draws again although the project did not change (a new font library generation).
+    pub fn redraw(&self) {
         self.engine.request_redraw();
     }
 

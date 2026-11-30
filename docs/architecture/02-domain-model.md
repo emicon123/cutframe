@@ -78,7 +78,7 @@ never follow the main track.
 | `id` | `ClipId`, UUID v7, unique across the project |
 | `name` | Display name (file name, "Colour", or the text of a title) |
 | `start`, `duration` | Timeline position and length in flicks; `end() = start + duration` |
-| `source` | What it shows or plays: `media { media, source_in, speed, reverse }`, `freeze { media, source_time }` (a held still of a video, video tracks only, no sound), `color { color }`, `text { content }` |
+| `source` | What it shows or plays: `media { media, source_in, speed, reverse }`, `freeze { media, source_time }` (a held still of a video, video tracks only, no sound), `color { color }`, `text { content, style: TextStyle }` (§6.1) |
 | `link` | `Option<LinkId>`: every clip of one link group moves, trims, splits and deletes together. A group with fewer than two members is normalised away |
 | `visual` | Present **exactly** on clips of video and text tracks |
 | `audio` | Present on clips that make sound: audio-track clips, and video-track media clips whose media has audio that was not detached |
@@ -164,6 +164,32 @@ trim retimes them (`timeline::retime_keyframes`, [03](03-edit-model.md) §7).
 `fit` is `Fit` (contain), `Fill` (cover) or `Stretch`; `visual` is `None` on audio-track clips and
 `audio` is `None` on colour and text clips.
 
+### 6.1 Text style (task 0510, `crates/app-core/src/text.rs`)
+
+A title's look is `TextStyle` (design `text.md` §3, ADR-0009). Lengths are relative so a title
+looks alike on every canvas: `size` is a fraction of the canvas height (default 0.08), every
+decoration length is in **em** (multiples of the font size), `wrap_width` in canvas widths, angles
+in degrees clockwise (0 = right). Opacity is each `Rgba8`'s alpha.
+
+| Field | Range (constant) | Default |
+|---|---|---|
+| `font { family, weight, italic }` | family 1..=256 bytes; weight `100..=900` | `Noto Sans` (`DEFAULT_FONT_FAMILY`, bundled), 400, false |
+| `size` | `0.01..=1` (`TEXT_SIZE_RANGE`) | 0.08 |
+| `fill { color, gradient { enabled, to, angle } }` | angle `-180..=180` | white; gradient off, to `#ffd400ff`, 90 |
+| `underline`, `case` (`asTyped`/`upper`/`lower`/`title`), `align` (`left`/`center`/`right`) | | false, asTyped, center |
+| `letterSpacing` (em), `lineSpacing` (x size) | `-0.2..=1`, `0.5..=3` | 0, 1.2 |
+| `wrap`, `wrapWidth` | width `0.05..=2` | true, 0.9 |
+| `stroke { enabled, color, width }` | width `0..=0.3` em | off, black, 0.08 |
+| `shadow { enabled, color, blur, distance, angle }` | blur, distance `0..=0.5` em | off, `#00000099`, 0.06, 0.06, 45 |
+| `background { enabled, color, padding, cornerRadius }` | `0..=1` em each | off, `#000000b3`, 0.25, 0.2 |
+| `glow { enabled, color, radius }` | radius `0.01..=1` em | off, `#ffffffcc`, 0.3 |
+
+Sub-styles carry `enabled` instead of being `Option`, so switching an effect off keeps its values.
+`content` is at most `MAX_TEXT_LEN` (10 000) bytes; empty content is valid (an empty, selectable
+box). `TextCase::apply` gives the displayed string plus a byte map back into `content` (spans and
+caption word ranges are source offsets). A family that is not installed renders with the default
+family; the project keeps the name.
+
 ## 7. Media assets
 
 `crates/app-core/src/media.rs`:
@@ -209,6 +235,7 @@ every command result must satisfy. It returns the first violation, never repairs
 | Track/clip fit | `ClipTrackMismatch`, `ClipMediaMissing`, `ClipMediaKind` (e.g. audio-only media on a video track) |
 | Settings | `CanvasSize` (even, `16..=8192`), `FrameRateRange` (`1..=240`), `SampleRate` |
 | Properties | `BadProperty` (first property name out of range), `BadBackground` |
+| Text | `TextTooLong` (content over `MAX_TEXT_LEN`), `TextStyle { field }` (first style field out of range, also for disabled sub-styles) |
 | Media | `Media(MediaProblem)` — `DuplicateId`, `EmptyPath`, `InvalidHash`, `MissingVideo`, `UnexpectedVideo`, `MissingDuration`, `UnexpectedDuration`, `MissingFrameRate`, `MissingAudio`, `UnexpectedAudio`, `EmptySize`, `InvalidBitDepth`, `InvalidAudioStream`, `HdrMismatch` |
 
 Rules worth spelling out because they drive UI behaviour:

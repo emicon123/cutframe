@@ -12,8 +12,9 @@ export const commands = {
 	/**  Adds an empty track at `index` (top = 0) or at the bottom. Returns the new track's id. */
 	addTrack: (kind: TrackKind, index: number | null, options?: InvokeOptions) => __TAURI_INVOKE<TrackId>("add_track", { kind, index }, options),
 	/**
-	 *  Puts media items or colour cards on the timeline as one undo step (`addClips`) and returns the
-	 *  new clips' ids, one per source in order (select them). Several sources go one after another.
+	 *  Puts media items, colour cards or titles on the timeline as one undo step (`addClips`; `addText`
+	 *  when every source is a title) and returns the new clips' ids, one per source in order (select
+	 *  them). Several sources go one after another.
 	 * 
 	 *  - `append`: end of the main track; audio-only media at the end of the first unlocked audio
 	 *    track (created at the top of the audio section when there is none).
@@ -21,13 +22,17 @@ export const commands = {
 	 *    the overlays, captions and audio over them follow (bumped to another track on collision).
 	 *  - `drop`: on an existing track or a new one (`new.index` is clamped into the section that fits
 	 *    the first clip) from `start`. On the magnetic main track a drop is an insert.
+	 *  - `overlay`: from `at` on the topmost unlocked track of the clips' kind (video or text) in the
+	 *    overlay section that is free over their whole range, else on a new track at the top. Adding
+	 *    a title at the playhead uses this. Audio fails with `invalidEdit`.
 	 * 
 	 *  Video clips take the media's whole length at 1x (with its sound when it has audio), images the
-	 *  "image and freeze-frame duration" preference (snapped to the frame grid) and colour cards 5 s. Fails with `overlap` for an occupied range, `trackLocked` for a locked
+	 *  "image and freeze-frame duration" preference (snapped to the frame grid), colour cards 5 s and
+	 *  titles 3 s (whole frames) with the given style or the default one. Fails with `overlap` for an occupied range, `trackLocked` for a locked
 	 *  target, and `invalidEdit` for no sources, unknown media or tracks, a clip that does not fit the
 	 *  track (e.g. audio-only media on a video track), or a time outside `0..=2^53` flicks.
 	 */
-	addClips: (sources: NewClipSource[], placement: Placement, options?: InvokeOptions) => __TAURI_INVOKE<ClipId[]>("add_clips", { sources, placement }, options),
+	addClips: (sources: NewClipSource_Deserialize[], placement: Placement, options?: InvokeOptions) => __TAURI_INVOKE<ClipId[]>("add_clips", { sources, placement }, options),
 	/**
 	 *  Moves clips by dragging, as an ADR-0006 gesture (`moveClips`): send `update` at most once per
 	 *  animation frame, `commit` on pointer-up and `cancelGesture` on Escape, blur or lost capture.
@@ -662,6 +667,48 @@ export const commands = {
 	 *  `revealExportedFile`.
 	 */
 	openExportedFile: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_exported_file", { path }, options),
+	/**
+	 *  Edits the content of a title (F2.02, F2.03) as an ADR-0006 gesture: the docked editor and the
+	 *  inspector field send `update` at most once per animation frame while typing, `commit` on blur
+	 *  or Ctrl+Enter (one history entry `setText`), and `cancel_gesture` on Escape. Line breaks are
+	 *  `"\n"`; empty content is allowed. Content equal to the committed one records nothing.
+	 * 
+	 *  Errors: `trackLocked`, `invalidEdit` (unknown clip, not a text clip, more than 10 000 bytes).
+	 */
+	setText: (clip: ClipId, content: string, phase: EditPhase, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_text", { clip, content, phase }, options),
+	/**
+	 *  Sets one style field (or the whole style) on every listed title (F2.04-F2.12); clips that are
+	 *  not titles are skipped. Sliders are gestures (`update` per frame, `commit` on release); toggles,
+	 *  selects and typed values send one `commit`. On a mixed selection send the primary clip's
+	 *  sub-style (`fill`, `stroke`, `shadow`, `background`, `glow`) with the edited field changed.
+	 *  A value every clip already has records nothing.
+	 * 
+	 *  Errors: `trackLocked`, `invalidEdit` (no text clip listed, empty list, unknown clip, value out
+	 *  of range: see the ranges on `TextStyle`).
+	 */
+	setTextStyle: (clips: ClipId[], value: TextStyleValue, phase: EditPhase, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_text_style", { clips, value, phase }, options),
+	/**
+	 *  Every font family for the font picker, sorted case-insensitively by name: bundled, imported
+	 *  (`<app data>/fonts/`) and system fonts. Waits for the start-up font scan. Fetch it again after
+	 *  `import_fonts`. A title whose family is not in the list renders with "Noto Sans" (show a
+	 *  missing-font badge).
+	 */
+	listFonts: (options?: InvokeOptions) => __TAURI_INVOKE<FontFamilyInfo[]>("list_fonts", undefined, options),
+	/**
+	 *  Copies font files (`.ttf`, `.otf`, `.ttc`) into `<app data>/fonts/` (deduplicated by content;
+	 *  a name clash gets a numeric suffix) and adds them to the font library. Not an undoable edit:
+	 *  fonts are app data, not part of the project. Per-file failures are in `rejected`.
+	 * 
+	 *  Errors: `io` (the fonts folder cannot be created or written).
+	 */
+	importFonts: (paths: string[], options?: InvokeOptions) => __TAURI_INVOKE<FontImport>("import_fonts", { paths }, options),
+	/**
+	 *  The file dialog for `import_fonts` (multi-select, filtered to `.ttf .otf .ttc`); `null` when
+	 *  cancelled. `filterLabel` is the translated name of the file-type filter.
+	 * 
+	 *  Errors: as `import_fonts`.
+	 */
+	importFontsDialog: (filterLabel: string, options?: InvokeOptions) => __TAURI_INVOKE<FontImport | null>("import_fonts_dialog", { filterLabel }, options),
 };
 
 /** Events */
@@ -687,9 +734,13 @@ export const CLIP_SCALE_MAX = 100.0 as const;
 
 export const CLIP_SCALE_MIN = 0.01 as const;
 
+export const DEFAULT_FONT_FAMILY = "Noto Sans" as const;
+
 export const FILMSTRIP_FRAME_HEIGHT = 96 as const;
 
 export const MAX_IMPORT_FILES = 2000 as const;
+
+export const MAX_TEXT_LEN = 10000 as const;
 
 export const MEDIA_EXTENSIONS = ["mp4","mov","m4v","mkv","webm","avi","mpg","mpeg","mts","m2ts","3gp","mp3","wav","m4a","aac","flac","ogg","opus","jpg","jpeg","png","webp","bmp","tif","tiff","gif","heic","heif"] as const;
 
@@ -896,8 +947,8 @@ reverse: boolean } |
 { kind: "freeze"; media: MediaId; sourceTime: Time } | 
 /**  A solid colour card. */
 { kind: "color"; color: Rgba8 } | 
-/**  A title. Task 0510 adds the style fields and the rendering. */
-{ kind: "text"; content: string };
+/**  A title (design `text.md` §3). `content` is the text as typed; line breaks are `'\n'`. */
+{ kind: "text"; content: string; style: TextStyle };
 
 export type ClipView = ClipView_Serialize | ClipView_Deserialize;
 
@@ -1405,6 +1456,57 @@ export type Flip = {
 	vertical: boolean,
 };
 
+/**
+ *  A font family the UI can pick for a title (`list_fonts`). Family names are font data, not app
+ *  text (ADR-0003 §5 holds).
+ */
+export type FontFamilyInfo = {
+	family: string,
+	/**
+	 *  Where it comes from; a family in several places reports the first of bundled, imported,
+	 *  system.
+	 */
+	source: FontSource,
+	/**  Available faces, sorted by (italic, weight). */
+	styles: FontStyleInfo[],
+};
+
+/**  The result of `import_fonts`. */
+export type FontImport = {
+	/**  Families added or already present, in file order, without duplicates. */
+	families: string[],
+	rejected: RejectedFont[],
+};
+
+/**
+ *  A font by family name, weight and style. A family that is not installed renders with
+ *  [`DEFAULT_FONT_FAMILY`] (the UI shows a missing-font badge).
+ */
+export type FontRef = {
+	/**  Family name as the font reports it. 1..=256 bytes. */
+	family: string,
+	/**  [`FONT_WEIGHT_RANGE`]. Bold in the UI is 700, regular 400. */
+	weight: number,
+	italic: boolean,
+};
+
+/**  Why a font file was rejected. The UI translates it. */
+export type FontRejectReason = 
+/**  Not a `.ttf`, `.otf` or `.ttc`, or no face could be read from it. */
+"notAFont" | 
+/**  The file could not be read. */
+"unreadable";
+
+/**  Where a font family comes from (the font picker's groups). */
+export type FontSource = "bundled" | "imported" | "system";
+
+/**  One face of a family. */
+export type FontStyleInfo = {
+	/**  100..=900. */
+	weight: number,
+	italic: boolean,
+};
+
 /**  A frame rate as a rational number of frames per second, e.g. `30000/1001` for 29.97 fps. */
 export type FrameRate = FrameRateRepr;
 
@@ -1544,7 +1646,13 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 /**  Putting clip properties back to their defaults (one property, or "reset all"). */
 "resetClipProperties" | 
 /**  Changing the canvas background (one pick, typed value or blur slider drag). */
-"setCanvasBackground";
+"setCanvasBackground" | 
+/**  Adding titles (the `T` key, the Text button, Edit -> Add text). */
+"addText" | 
+/**  Editing the content of a title (one editing session in the docked editor or inspector). */
+"setText" | 
+/**  Styling titles (one drag, typed value, toggle or pick). */
+"setTextStyle";
 
 export type HistoryState = HistoryState_Serialize | HistoryState_Deserialize;
 
@@ -1875,14 +1983,37 @@ export type MediaView_Serialize = {
 };
 
 /**  What a new clip shows. */
-export type NewClipSource = 
+export type NewClipSource = NewClipSource_Serialize | NewClipSource_Deserialize;
+
+/**  What a new clip shows. */
+export type NewClipSource_Deserialize = 
 /**
  *  A media item: the whole source range of a video or audio file at 1x, or an image for
  *  the command's image duration ([`AddClips::with_image_duration`]).
  */
 { kind: "media"; media: MediaId } | 
 /**  A colour card for [`DEFAULT_COLOR_DURATION`]. */
-{ kind: "color"; color: Rgba8 };
+{ kind: "color"; color: Rgba8 } | 
+/**
+ *  A title for [`DEFAULT_TEXT_DURATION`] (rounded to whole project frames) on a text track,
+ *  with `style` or the default style. `content` is at most [`MAX_TEXT_LEN`] bytes.
+ */
+{ kind: "text"; content: string; style?: TextStyle | null };
+
+/**  What a new clip shows. */
+export type NewClipSource_Serialize = 
+/**
+ *  A media item: the whole source range of a video or audio file at 1x, or an image for
+ *  the command's image duration ([`AddClips::with_image_duration`]).
+ */
+{ kind: "media"; media: MediaId } | 
+/**  A colour card for [`DEFAULT_COLOR_DURATION`]. */
+{ kind: "color"; color: Rgba8 } | 
+/**
+ *  A title for [`DEFAULT_TEXT_DURATION`] (rounded to whole project frames) on a text track,
+ *  with `style` or the default style. `content` is at most [`MAX_TEXT_LEN`] bytes.
+ */
+{ kind: "text"; content: string; style: TextStyle | null };
 
 /**
  *  A second launch of the app passed a project path (e.g. a double-click in Explorer). The window
@@ -1910,7 +2041,15 @@ export type Placement =
  *  On `track` from `start`. On the magnetic main track this is [`Placement::Insert`].
  *  Elsewhere a clip that would overlap fails with [`CommandError::Overlap`].
  */
-{ kind: "drop"; track: TrackTarget; start: Time };
+{ kind: "drop"; track: TrackTarget; start: Time } | 
+/**
+ *  From `at` on the topmost unlocked track of the clips' lane in the overlay section that is
+ *  free over their whole range, or on a new track at the top of the overlay section (adding a
+ *  title at the playhead, design `text.md` §3.1). Video and text clips only, all of one lane;
+ *  audio fails with [`CommandError::InvalidValue`], mixed lanes with
+ *  [`CommandError::TrackKindMismatch`].
+ */
+{ kind: "overlay"; at: Time };
 
 /**  What the preview plays (`setPlaybackTarget`, playback.md §8). */
 export type PlaybackTarget = 
@@ -2493,6 +2632,12 @@ export type RecoveryEntry_Serialize = {
 	savedAtMs: number,
 };
 
+/**  A file `import_fonts` did not add. */
+export type RejectedFont = {
+	path: string,
+	reason: FontRejectReason,
+};
+
 export type Result<T, E> = ({ Ok: T }) & { Err?: never } | ({ Err: E }) & { Ok?: never };
 
 /**  An sRGB colour with straight alpha, written as `"#rrggbbaa"` (lowercase hex). */
@@ -2536,6 +2681,114 @@ export type StillFormat =
 "png" | 
 /**  JPEG (`.jpg`), quality about 95, no chroma subsampling. */
 "jpeg";
+
+/**  Horizontal alignment of the lines inside the text block. */
+export type TextAlign = "left" | "center" | "right";
+
+/**  Rounded rectangle behind the whole text block (F2.10). */
+export type TextBackground = {
+	enabled: boolean,
+	color: Rgba8,
+	/**  em ([`BACKGROUND_LENGTH_RANGE`]). */
+	padding: number | null,
+	/**  em ([`BACKGROUND_LENGTH_RANGE`]), clamped to half the box height when drawn. */
+	cornerRadius: number | null,
+};
+
+/**  How the typed content is displayed. */
+export type TextCase = "asTyped" | "upper" | "lower" | 
+/**  The first letter of each word upper case, the rest lower case. */
+"title";
+
+/**  The fill of the glyphs and the underline: a colour, or a gradient from it. */
+export type TextFill = {
+	color: Rgba8,
+	gradient: TextGradient,
+};
+
+/**  Soft halo around the glyphs (F2.11). Its strength is the colour's alpha. */
+export type TextGlow = {
+	enabled: boolean,
+	color: Rgba8,
+	/**  em (Gaussian sigma = radius / 2; [`GLOW_RADIUS_RANGE`]). */
+	radius: number | null,
+};
+
+/**  Linear gradient from `fill.color` to `to` across the text block (F2.12). */
+export type TextGradient = {
+	enabled: boolean,
+	to: Rgba8,
+	/**  Direction, degrees clockwise, 0 = left to right, 90 = top to bottom ([`ANGLE_RANGE`]). */
+	angle: number | null,
+};
+
+/**  Drop shadow of the glyphs, stroke and underline (F2.09). */
+export type TextShadow = {
+	enabled: boolean,
+	/**  The alpha is the opacity. */
+	color: Rgba8,
+	/**  Blur radius in em (Gaussian sigma = blur / 2; [`SHADOW_LENGTH_RANGE`]). */
+	blur: number | null,
+	/**  Offset length in em ([`SHADOW_LENGTH_RANGE`]). */
+	distance: number | null,
+	/**  Offset direction, degrees clockwise, 0 = right, 90 = down ([`ANGLE_RANGE`]). */
+	angle: number | null,
+};
+
+/**  Outline outside the glyphs (F2.08). Not applied to colour glyphs (emoji). */
+export type TextStroke = {
+	enabled: boolean,
+	color: Rgba8,
+	/**  em ([`STROKE_WIDTH_RANGE`]). */
+	width: number | null,
+};
+
+/**  The look of a title (F2.04-F2.12). Every number is finite and inside its range constant. */
+export type TextStyle = {
+	font: FontRef,
+	/**
+	 *  Font size as a fraction of the canvas height ([`TEXT_SIZE_RANGE`]). 0.08 is 86 px at
+	 *  1080p.
+	 */
+	size: number | null,
+	fill: TextFill,
+	underline: boolean,
+	case: TextCase,
+	align: TextAlign,
+	/**  Extra advance after each glyph, in em ([`LETTER_SPACING_RANGE`]). */
+	letterSpacing: number | null,
+	/**  Line height as a multiple of the font size ([`LINE_SPACING_RANGE`]). */
+	lineSpacing: number | null,
+	/**  Wrap lines longer than `wrap_width` (F2.03). */
+	wrap: boolean,
+	/**  Maximum line width in canvas widths ([`WRAP_WIDTH_RANGE`]). */
+	wrapWidth: number | null,
+	stroke: TextStroke,
+	shadow: TextShadow,
+	background: TextBackground,
+	glow: TextGlow,
+};
+
+/**
+ *  One style field (or the whole style) for [`SetTextStyle`]. Sub-styles (`fill`, `stroke`,
+ *  `shadow`, `background`, `glow`) are set as a whole; on a mixed selection the UI sends the
+ *  primary clip's sub-style with the edited field changed (design `text.md` §3.1).
+ */
+export type TextStyleValue = 
+/**  The whole style (presets, paste style, batch caption styling). */
+{ key: "style"; value: TextStyle } | 
+/**  The family; each clip keeps its weight and italic. */
+{ key: "fontFamily"; value: string } | 
+/**  100..=900. */
+{ key: "weight"; value: number } | { key: "italic"; value: boolean } | 
+/**  Fraction of the canvas height, 0.01..=1. */
+{ key: "size"; value: number | null } | { key: "fill"; value: TextFill } | { key: "underline"; value: boolean } | { key: "case"; value: TextCase } | { key: "align"; value: TextAlign } | 
+/**  em, -0.2..=1. */
+{ key: "letterSpacing"; value: number | null } | 
+/**  Multiples of the font size, 0.5..=3. */
+{ key: "lineSpacing"; value: number | null } | { key: "wrap"; value: boolean } | 
+/**  Canvas widths, 0.05..=2. */
+{ key: "wrapWidth"; value: number | null } | { key: "stroke"; value: TextStroke } | { key: "shadow"; value: TextShadow } | { key: "background"; value: TextBackground } | { key: "glow"; value: TextGlow };
 
 /**
  *  A point in time or a duration, in flicks.
@@ -2793,7 +3046,7 @@ function makeEvent<TListen, TEmit = TListen>(name: string, serialize?: (payload:
 export type MockCommandHandlers = {
     getProject: () => ProjectState_Serialize | Promise<ProjectState_Serialize>,
     addTrack: (args: { kind: TrackKind; index: number | null }) => TrackId | Promise<TrackId>,
-    addClips: (args: { sources: NewClipSource[]; placement: Placement }) => ClipId[] | Promise<ClipId[]>,
+    addClips: (args: { sources: NewClipSource_Deserialize[]; placement: Placement }) => ClipId[] | Promise<ClipId[]>,
     moveClips: (args: { clips: ClipId[]; anchor: ClipId; start: Time; track: TrackTarget; phase: EditPhase }) => null | Promise<null>,
     trimClip: (args: { clip: ClipId; edge: Edge; time: Time; phase: EditPhase }) => null | Promise<null>,
     splitClips: (args: { clips: ClipId[]; at: Time }) => ClipId[] | Promise<ClipId[]>,
@@ -2877,6 +3130,11 @@ export type MockCommandHandlers = {
     startExport: (args: { settings: ExportSettings_Deserialize; overwrite: boolean }) => JobId | Promise<JobId>,
     revealExportedFile: (args: { path: string }) => null | Promise<null>,
     openExportedFile: (args: { path: string }) => null | Promise<null>,
+    setText: (args: { clip: ClipId; content: string; phase: EditPhase }) => null | Promise<null>,
+    setTextStyle: (args: { clips: ClipId[]; value: TextStyleValue; phase: EditPhase }) => null | Promise<null>,
+    listFonts: () => FontFamilyInfo[] | Promise<FontFamilyInfo[]>,
+    importFonts: (args: { paths: string[] }) => FontImport | Promise<FontImport>,
+    importFontsDialog: (args: { filterLabel: string }) => FontImport | null | Promise<FontImport | null>,
 };
 
 /**
@@ -2989,6 +3247,11 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "start_export": return mockCommandHandler(mockHandlers.startExport, "start_export", args);
             case "reveal_exported_file": return mockCommandHandler(mockHandlers.revealExportedFile, "reveal_exported_file", args);
             case "open_exported_file": return mockCommandHandler(mockHandlers.openExportedFile, "open_exported_file", args);
+            case "set_text": return mockCommandHandler(mockHandlers.setText, "set_text", args);
+            case "set_text_style": return mockCommandHandler(mockHandlers.setTextStyle, "set_text_style", args);
+            case "list_fonts": return mockCommandHandler(mockHandlers.listFonts, "list_fonts", args);
+            case "import_fonts": return mockCommandHandler(mockHandlers.importFonts, "import_fonts", args);
+            case "import_fonts_dialog": return mockCommandHandler(mockHandlers.importFontsDialog, "import_fonts_dialog", args);
             default: throw new Error(`No mock handler registered for command '${cmd}'`);
         }
     }, { shouldMockEvents: true });

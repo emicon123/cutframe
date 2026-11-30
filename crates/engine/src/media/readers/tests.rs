@@ -227,7 +227,7 @@ fn play(
     pace: Duration,
 ) -> Vec<FrameLookup> {
     use crate::playback::{Rate, scheduler};
-    use crate::render::{LayerContent, build_plan};
+    use crate::render::{LayerContent, NoText, build_plan};
     pool.set_project(project);
     pool.set_rate(1);
     let rate = project.settings.frame_rate;
@@ -235,7 +235,7 @@ fn play(
     let mut lookups = Vec::new();
     for n in frames {
         let t = Time::from_frames(n, rate);
-        let plan = build_plan(project, t, (64, 64));
+        let plan = build_plan(project, t, (64, 64), &mut NoText);
         pool.begin_frame();
         for layer in &plan.layers {
             if let LayerContent::Video {

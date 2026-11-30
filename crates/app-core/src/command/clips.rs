@@ -7,17 +7,18 @@ use super::{Command, CommandError, HistoryLabel};
 use crate::media::{MediaId, MediaKind};
 use crate::model::{
     CanvasBackground, Clip, ClipId, ClipSource, DEFAULT_COLOR_DURATION, DEFAULT_IMAGE_DURATION,
-    Project, Rgba8, Track, TrackId, TrackKind,
+    DEFAULT_TEXT_DURATION, Project, Rgba8, Track, TrackId, TrackKind,
 };
 use crate::props::{AudioProps, VisualProps};
-use crate::time::Time;
+use crate::text::{MAX_TEXT_LEN, TextStyle};
+use crate::time::{FrameRate, Time};
 use crate::timeline::{
-    Follow, IdPool, follow_main, nearest_boundary, normalize_links, place_clip,
+    Follow, IdPool, follow_main, is_free, nearest_boundary, normalize_links, place_clip,
     remove_emptied_tracks, repack_main, section_index,
 };
 
 /// What a new clip shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum NewClipSource {
@@ -26,6 +27,12 @@ pub enum NewClipSource {
     Media { media: MediaId },
     /// A colour card for [`DEFAULT_COLOR_DURATION`].
     Color { color: Rgba8 },
+    /// A title for [`DEFAULT_TEXT_DURATION`] (rounded to whole project frames) on a text track,
+    /// with `style` or the default style. `content` is at most [`MAX_TEXT_LEN`] bytes.
+    Text {
+        content: String,
+        style: Option<TextStyle>,
+    },
 }
 
 /// The track a drop lands on.
@@ -57,6 +64,12 @@ pub enum Placement {
     /// On `track` from `start`. On the magnetic main track this is [`Placement::Insert`].
     /// Elsewhere a clip that would overlap fails with [`CommandError::Overlap`].
     Drop { track: TrackTarget, start: Time },
+    /// From `at` on the topmost unlocked track of the clips' lane in the overlay section that is
+    /// free over their whole range, or on a new track at the top of the overlay section (adding a
+    /// title at the playhead, design `text.md` §3.1). Video and text clips only, all of one lane;
+    /// audio fails with [`CommandError::InvalidValue`], mixed lanes with
+    /// [`CommandError::TrackKindMismatch`].
+    Overlay { at: Time },
 }
 
 /// Which tracks a new clip may go on.
@@ -66,18 +79,27 @@ enum Lane {
     Video,
     /// Audio tracks: audio-only media.
     Audio,
+    /// Text tracks: titles.
+    Text,
 }
 
 impl Lane {
     fn fits(self, kind: TrackKind) -> bool {
-        matches!(
-            (self, kind),
-            (Lane::Video, TrackKind::Video) | (Lane::Audio, TrackKind::Audio)
-        )
+        self.kind() == kind
+    }
+
+    /// The kind of track this lane's clips go on.
+    fn kind(self) -> TrackKind {
+        match self {
+            Lane::Video => TrackKind::Video,
+            Lane::Audio => TrackKind::Audio,
+            Lane::Text => TrackKind::Text,
+        }
     }
 }
 
-/// Adds media and colour clips in one history entry (`addClips`, design §4.1).
+/// Adds media, colour and text clips in one history entry (`addClips`, design §4.1; `addText`
+/// when every source is a title).
 ///
 /// The clip ids are fixed in [`AddClips::new`], so the caller knows them before `apply` and redo
 /// recreates the same ids, as it does for the tracks the command creates. Fails, changing
@@ -122,11 +144,15 @@ impl AddClips {
 
     /// The new clips (at start 0) and the tracks they may go on.
     fn clips(&self, project: &Project) -> Result<Vec<(Clip, Lane)>, CommandError> {
+        let durations = Durations {
+            image: self.image_duration,
+            text: whole_frames(DEFAULT_TEXT_DURATION, project.settings.frame_rate),
+        };
         self.sources
             .iter()
             .zip(&self.ids)
             .map(|(source, &id)| {
-                let (mut clip, lane) = new_clip(project, source, self.image_duration)?;
+                let (mut clip, lane) = new_clip(project, source, durations)?;
                 clip.id = id;
                 Ok((clip, lane))
             })
@@ -134,18 +160,52 @@ impl AddClips {
     }
 }
 
+/// Lengths of new still clips.
+#[derive(Debug, Clone, Copy)]
+struct Durations {
+    image: Time,
+    text: Time,
+}
+
+/// `duration` rounded to the nearest whole frame of `rate`, at least one frame.
+fn whole_frames(duration: Time, rate: FrameRate) -> Time {
+    let frame = rate.frame_duration().flicks();
+    let frames = (duration.flicks() + frame / 2).div_euclid(frame).max(1);
+    Time::from_frames(frames, rate)
+}
+
+/// The name of a new title: its first non-empty line, at most 40 characters.
+fn text_name(content: &str) -> String {
+    let line = content.lines().map(str::trim).find(|l| !l.is_empty());
+    line.unwrap_or("Text").chars().take(40).collect()
+}
+
 /// A clip for `source` at start 0, with the props its kind of track needs.
 fn new_clip(
     project: &Project,
     source: &NewClipSource,
-    image_duration: Time,
+    durations: Durations,
 ) -> Result<(Clip, Lane), CommandError> {
-    let id = match *source {
-        NewClipSource::Color { color } => {
+    let id = match source {
+        &NewClipSource::Color { color } => {
             let clip = Clip::color(color.to_string(), Time::ZERO, DEFAULT_COLOR_DURATION, color);
             return Ok((clip, Lane::Video));
         }
-        NewClipSource::Media { media } => media,
+        NewClipSource::Text { content, style } => {
+            let style = style.clone().unwrap_or_default();
+            if content.len() > MAX_TEXT_LEN || style.check().is_err() {
+                return Err(CommandError::InvalidValue);
+            }
+            let clip = Clip {
+                source: ClipSource::Text {
+                    content: content.clone(),
+                    style,
+                },
+                ..Clip::text(text_name(content), Time::ZERO, durations.text, "")
+            };
+            return Ok((clip, Lane::Text));
+        }
+        &NewClipSource::Media { media } => media,
     };
     let asset = project
         .media_asset(id)
@@ -157,7 +217,7 @@ fn new_clip(
         .to_owned();
     let has_audio = has_sound(asset);
     let (duration, lane) = match asset.kind {
-        MediaKind::Image => (image_duration, Lane::Video),
+        MediaKind::Image => (durations.image, Lane::Video),
         MediaKind::Video => (asset.info.duration.unwrap_or_default(), Lane::Video),
         MediaKind::Audio => (asset.info.duration.unwrap_or_default(), Lane::Audio),
     };
@@ -176,7 +236,12 @@ fn new_clip(
 
 impl Command for AddClips {
     fn label(&self) -> HistoryLabel {
-        HistoryLabel::AddClips
+        let text = |s: &NewClipSource| matches!(s, NewClipSource::Text { .. });
+        if !self.sources.is_empty() && self.sources.iter().all(text) {
+            HistoryLabel::AddText
+        } else {
+            HistoryLabel::AddClips
+        }
     }
 
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
@@ -227,8 +292,16 @@ fn place(
     match placement {
         Placement::Append => {
             for (clip, lane) in clips {
+                // A title may have added a track above the main track.
+                let main = project.main_index().ok_or(CommandError::MainTrack)?;
                 let index = match lane {
                     Lane::Video => unlocked(project, main)?,
+                    // A title has no main track to append to: the top free text track at 0.
+                    Lane::Text => {
+                        let at = Placement::Overlay { at: Time::ZERO };
+                        place(project, vec![(clip, lane)], at, track_ids)?;
+                        continue;
+                    }
                     Lane::Audio => match project
                         .tracks
                         .iter()
@@ -246,16 +319,42 @@ fn place(
             insert_main(project, clips, at)?;
             Ok(true)
         }
+        Placement::Overlay { at } => {
+            let lane = match clips.first() {
+                Some((_, Lane::Audio)) | None => return Err(CommandError::InvalidValue),
+                Some(&(_, lane)) => lane,
+            };
+            if clips.iter().any(|(_, l)| *l != lane) {
+                return Err(CommandError::TrackKindMismatch);
+            }
+            let total = clips
+                .iter()
+                .fold(Time::ZERO, |sum, (clip, _)| sum + clip.duration);
+            let end = at + total;
+            let free = (0..main).find(|&i| {
+                let track = &project.tracks[i];
+                track.kind == lane.kind() && !track.locked && is_free(track, at, end, &[])
+            });
+            let index = match free {
+                Some(index) => index,
+                None => new_track(project, lane.kind(), Some(0), track_ids),
+            };
+            let track = &mut project.tracks[index];
+            let mut start = at;
+            for (mut clip, _) in clips {
+                clip.start = start;
+                start = clip.end();
+                place_clip(track, clip)?;
+            }
+            Ok(false)
+        }
         Placement::Drop { track, start } => {
             let index = match track {
                 TrackTarget::Existing { track } => project
                     .track_index(track)
                     .ok_or(CommandError::TrackNotFound(track))?,
                 TrackTarget::New { index } => {
-                    let kind = match clips.first() {
-                        Some((_, Lane::Audio)) => TrackKind::Audio,
-                        _ => TrackKind::Video,
-                    };
+                    let kind = clips.first().map_or(TrackKind::Video, |(_, l)| l.kind());
                     new_track(project, kind, Some(index as usize), track_ids)
                 }
             };

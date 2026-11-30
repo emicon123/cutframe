@@ -38,8 +38,8 @@ pub use overlay::{
     Guide, LayoutHandles, LayoutLayer, PreviewLayout, PreviewOverlay, layout as preview_layout,
 };
 pub use plan::{
-    Affine2, BackgroundPlan, BlurSource, LayerContent, LayerPlan, RenderPlan, build_plan,
-    render_size,
+    Affine2, BackgroundPlan, BlurSource, FillSpan, FixedMeasure, LayerContent, LayerPlan, NoText,
+    RenderPlan, TextLayer, TextMeasure, build_plan, render_size,
 };
 pub use view::{
     MAX_ZOOM_PERCENT, MIN_ZOOM_PERCENT, PreviewQuality, PreviewView, PreviewZoom, present_rect,

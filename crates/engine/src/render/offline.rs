@@ -147,6 +147,12 @@ impl OfflineRenderer {
         &self.gpu
     }
 
+    /// Draws text with `fonts` (the same library as the preview, so titles match; a new
+    /// renderer has no fonts).
+    pub fn set_fonts(&mut self, fonts: crate::text::FontLibraryHandle) {
+        self.compositor.set_fonts(fonts);
+    }
+
     /// The decode path of the reader of `media` (diagnostics, hardware tests).
     pub fn decode_path(&self, media: MediaId) -> Option<DecodePath> {
         self.readers.decode_path(media)
@@ -175,6 +181,7 @@ impl OfflineRenderer {
             project,
             Time::from_frames(n, project.settings.frame_rate),
             size,
+            self.compositor.text_engine(),
         );
         if self.options.failed_media == FailedMedia::Error
             && let Some(media) = unknown_media(project, &plan)
@@ -401,6 +408,20 @@ mod tests {
         let mut track = Track::new(TrackKind::Video, "Overlay");
         track.clips = vec![overlay];
         project.tracks.insert(0, track);
+        // A styled, rotated title (design `text.md` §9 parity).
+        let mut title = Clip::text("T", Time::ZERO, Time::from_seconds(1), "Zażółć 你好");
+        if let ClipSource::Text { style, .. } = &mut title.source {
+            style.size = 0.2;
+            style.stroke.enabled = true;
+            style.shadow.enabled = true;
+            style.glow.enabled = true;
+            style.fill.gradient.enabled = true;
+            style.background.enabled = true;
+        }
+        title.visual.as_mut().expect("visual").rotation.value = -10.0;
+        let mut text = Track::new(TrackKind::Text, "Text");
+        text.clips = vec![title];
+        project.tracks.insert(0, text);
         project.validate().expect("valid");
         project
     }
@@ -413,7 +434,9 @@ mod tests {
         let gpu = Arc::new(GpuContext::new_with(AdapterMode::SoftwareOnly).expect("WARP"));
         let project = scene();
         let size = (128, 72);
+        let fonts = crate::text::tests::test_fonts();
         let mut offline = OfflineRenderer::new(Arc::clone(&gpu), OfflineOptions::default());
+        offline.set_fonts(fonts.clone());
         let exported = match offline
             .render_frame(&project, 10, size, OutputFormat::Rgba8)
             .expect("render")
@@ -423,12 +446,14 @@ mod tests {
         };
 
         let mut compositor = Compositor::new(&gpu);
+        compositor.set_fonts(fonts);
         let mut readers = ReaderPool::new(Some(Arc::clone(&gpu)), ReaderOptions::default(), |_| {});
         readers.set_project(&project);
         let plan = build_plan(
             &project,
             Time::from_frames(10, project.settings.frame_rate),
             size,
+            compositor.text_engine(),
         );
         let (_texture, canvas) = create_canvas(&gpu.device, size);
         let mut output = PresentPass::new(&gpu.device, OUTPUT_FORMAT);

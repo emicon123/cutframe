@@ -112,6 +112,8 @@ pub struct ExportRequest {
     pub overwrite: bool,
     /// The cover embedded in the MP4; `None`: no cover.
     pub cover: Option<CoverSource>,
+    /// The fonts titles are drawn with: the preview's library, so export matches it.
+    pub fonts: crate::text::FontLibraryHandle,
 }
 
 /// An audio-only export, everything decided before it starts.
@@ -293,6 +295,7 @@ pub fn run_export_with(
     disk.check()?;
 
     let mut renderer = OfflineRenderer::new(Arc::clone(&gpu), OfflineOptions::default());
+    renderer.set_fonts(req.fonts.clone());
     let mut stats = Stats::default();
     let cover = match &req.cover {
         Some(source) => {

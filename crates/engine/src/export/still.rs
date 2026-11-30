@@ -45,6 +45,8 @@ pub struct StillExportRequest {
     /// The snapshot taken at start.
     pub project: Arc<Project>,
     pub plan: StillPlan,
+    /// The fonts titles are drawn with: the preview's library, so the still matches it.
+    pub fonts: crate::text::FontLibraryHandle,
     /// The final path, validated (`output::validate_output_path`).
     pub output: PathBuf,
     /// Replace an existing file at `output`.
@@ -112,6 +114,7 @@ fn render_and_encode(
     let plan = req.plan;
     let size = (plan.width, plan.height);
     let mut renderer = OfflineRenderer::new(gpu, OfflineOptions::default());
+    renderer.set_fonts(req.fonts.clone());
     obs.stage(ExportStage::Encoding);
     obs.set_total(1);
     let rgba = match renderer.render_frame(&req.project, plan.frame, size, OutputFormat::Rgba8) {

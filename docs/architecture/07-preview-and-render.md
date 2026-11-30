@@ -254,7 +254,7 @@ refused a non-LGPL FFmpeg (`ffmpeg_check`).
 `docs/design/render-graph.md` is the spec; §5.4 records the zero-copy spike and its "as built" notes
 record where 0320 differs. The parts that constrain every other document:
 
-- **One graph for preview and export.** A pure `build_plan(project, t, render_size) -> RenderPlan`
+- **One graph for preview and export.** A pure `build_plan(project, t, render_size, text) -> RenderPlan`
   on the CPU; one `Compositor::render(plan, frames, canvas)` on the GPU. Preview, `OfflineRenderer`
   (export, 0390), `--smoke-test` and golden tests call the same two functions and differ only in the
   fetch policy (`BestAvailable` vs `Exact`, a `CompositorConfig` setting) and the output pass.
@@ -298,6 +298,40 @@ record where 0320 differs. The parts that constrain every other document:
 - **Threads.** `AppState.snapshot` is an `Arc<ArcSwap<Project>>` shared with the engine, so engine
   threads never take the document lock (ADR-0004). The preview thread owns its compositor and reader
   pool; an `OfflineRenderer` has its own on the same device.
+
+### 9.0 Text layers (task 0510, ADR-0009, design `text.md` §5)
+
+- **Model to plan.** Text tracks draw like overlay video tracks. `build_plan(project, t,
+  render_size, text: &mut dyn TextMeasure)` emits `LayerContent::Text(TextLayer { content, style,
+  spans })`; its base rectangle is `TextMeasure::measure` (text block + background padding +
+  effect margins + ink overhang, symmetric about the block centre), centred, `fit` and `crop`
+  ignored, then flip, scale, rotation, position, opacity. `spans` (fill overrides for 0710's
+  karaoke) are always empty from the plan. Tests pass `NoText` (100 x 40) or `FixedMeasure`.
+- **Layout and raster** (`crates/engine/src/text/`, no wgpu): `TextEngine` owns a cosmic-text
+  `FontSystem` built from the `FontLibrary` snapshot (fixed locale `en-US`) and lays text out once
+  in canvas pixels (shaping, bidi, UAX #14 wrapping, per-glyph font fallback; alignment applied by
+  us inside the block; synthetic bold/italic for missing faces). The raster (swash outlines,
+  tiny-skia) draws background box, shadow, glow (own 3-pass box blur of the silhouette), stroke
+  (round joins, twice the width under the fill), fill (solid or linear gradient, underline, span
+  fills), then colour glyphs (COLR layers with the font palette, or CBDT bitmaps) into one
+  premultiplied RGBA8 image.
+- **Compositor.** Owns the `TextEngine` (`Compositor::set_fonts`, `text_engine()` is the plan's
+  measure, so plan and raster share one layout cache). A text layer's raster scale is the
+  on-target pixels per base pixel rounded up to a quarter octave (max 4096 px per side, min 1/16);
+  rasters are uploaded as `Rgba8Unorm` and drawn by the ordinary layer pass. Cache: key = blake3 of
+  (content, style, spans, canvas) + scale; at most 64 entries / 256 MB, dropped after 300 unused
+  composites, cleared when the font library generation changes.
+- **Fonts.** `FontLibraryHandle` (`ArcSwap<FontLibrary>` + generation): bundled `fonts/`, imported
+  `<app data>/fonts/`, system fonts (`fontdb`: `%WINDIR%\Fonts`, per-user font folders). The shell
+  loads it on a `fonts` thread (generation 1: bundled; 2: + imported + system) and hands the same
+  handle to the preview (`PreviewSetup::fonts`) and every export (`ExportRequest::fonts`,
+  `StillExportRequest::fonts`), so preview and export draw identical titles. Each new generation
+  asks the preview to redraw.
+- **Tests.** Golden scenes `text_polish`, `text_emoji`, `text_cjk`, `text_rtl`, `text_styles`,
+  `text_transform` (640 x 360, WARP) with a library of bundled fonts + OFL subsets in
+  `crates/engine/tests/fixtures/fonts/` (never system fonts); the offline-vs-preview parity scene
+  includes a styled title; `system_emoji_are_in_colour` checks Segoe UI Emoji's COLR layers when
+  installed.
 
 ### 9.1 Speed, reverse and freeze frames (task 0370)
 

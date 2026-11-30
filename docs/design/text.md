@@ -589,3 +589,51 @@ unchanged (crates are permissive).
 **frontend** (after backend 7): `features/text/` (dock, gesture hook, fonts, picker, add text),
 layout slot below the preview, `T` + menu + timeline button, inspector Text and style sections,
 double-click entry points, i18n `en` + `pl`; Vitest per §9; feature-catalog rows.
+
+## 12. As built (backend, task 0510)
+
+Where the implementation differs from or adds to the sections above:
+
+- **Spike (§11 step 1, ADR-0009 §5).** cosmic-text 0.19 (`default-features = false`, features
+  `std`, `swash`), swash 0.2.10 and tiny-skia 0.12 (`std`, `simd`) compile on stable and pass
+  `cargo deny`. swash draws Segoe UI Emoji's COLR v0 layers on Windows 11 (build 26300): "😀" has
+  6 layers in 4 palette colours. Windows 10 was not available to check. The ADR's fallback (bundled
+  Noto Color Emoji) is **not** needed; the check stays as `system_emoji_are_in_colour` (skips when
+  the font is missing). The test fixture colour font is Noto Color Emoji **CBDT** from
+  `googlefonts/noto-emoji` tag `v2.051` (the repository's `fonts/` folder is gone from `main`, and
+  the Google Fonts copy is COLR v1 only, which swash does not draw), so both colour paths (COLR
+  layers and CBDT bitmaps) are covered.
+- **Who owns the `TextEngine`.** The compositor owns it (`Compositor::set_fonts`,
+  `Compositor::text_engine()`), instead of `render(plan, &mut TextEngine)`: callers pass
+  `compositor.text_engine()` as the plan's `TextMeasure`, so plan and raster share one layout cache
+  and `Compositor::render`'s signature is unchanged. `OfflineRenderer::set_fonts`,
+  `PreviewSetup::fonts`, `ExportRequest::fonts`, `StillExportRequest::fonts` and the shell's
+  `ExportEnv::fonts` carry the library; a new compositor has an empty library.
+- **Layer rectangle.** Besides block, padding and effect margins it includes the glyphs' **ink**
+  overhang (italic, swashes, line spacing below 1) and 1 px for antialiasing, still symmetric about
+  the block centre, so nothing is clipped and effects never move the text.
+- **Layout details.** cosmic-text lays out with `Align::Left` and `Wrap::WordOrGlyph`; alignment
+  inside the block is ours (per visual line). The underline comes from cosmic-text's decoration
+  spans (font `post` metrics; 0.1 em below the baseline, 0.05 em thick when a font has none).
+  Synthetic bold is a 0.025 em swash embolden; synthetic italic a 12 degree skew on cosmic-text's
+  `FAKE_ITALIC` flag. An empty font library lays out nothing (cosmic-text panics without a face).
+  The layout cache key is the raster key (content, style incl. colours, spans, canvas): a colour
+  change re-lays out, which costs about 0.2 ms.
+- **Title case** treats a word as a run of letters, digits and combining marks, with apostrophes
+  between letters inside it ("don't" -> "Don't"); not full UAX #29 (no extra crate in `app-core`).
+- **Adding titles.** `Placement::Append` puts titles at 0 through the overlay rule; a drop on a
+  new track creates a text track. A new title's name is its first non-empty line (at most 40
+  characters, "Text" when empty).
+- **Fonts on start-up.** `src-tauri/src/fonts.rs` loads on a `fonts` thread; `list_fonts` and
+  `import_fonts` wait for it. In a debug build without the Tauri resource folder the repository's
+  `fonts/` is used. `import_fonts` takes the `AppHandle` (for the app data folder) instead of
+  `State`. Constants `MAX_TEXT_LEN` and `DEFAULT_FONT_FAMILY` are exported to the bindings.
+- **Bundled fonts** (`fonts/README.md`): Noto Sans (4 faces), Montserrat (Regular, Bold, Black),
+  Bebas Neue, Anton, Lobster; all pass the Polish coverage test; 3.7 MB in total.
+- **Performance (§8), first measurement** (`cargo test -p engine --lib text_timing -- --ignored`,
+  debug profile: the engine crate builds at `opt-level = 1`): layout 0.17 ms; raster + stroke
+  9.7 ms; raster + shadow + glow 50 ms (1080p, three lines); library with system fonts 17 ms.
+  The raster numbers are over budget in this profile; the release build was not measured (disk
+  space). If release is also over, the §8 remedy (blur at half resolution) comes first.
+- **Snapshots.** The plan snapshots `t0`-`t3` and `t5` changed: their text track now draws a text
+  layer. New snapshot `a_text_layer_snapshot`.

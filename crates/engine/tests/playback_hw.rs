@@ -44,7 +44,7 @@ use engine::playback::{
     AudioSink, EngineAudio, NoAudio, PlaySource, Playback, Rate, ShuttleKey, Timeline,
 };
 use engine::render::{
-    Compositor, GpuContext, MissingLayers, build_plan, create_canvas, render_size,
+    Compositor, GpuContext, MissingLayers, NoText, build_plan, create_canvas, render_size,
 };
 use engine::transport::{SeekMode, TransportShared};
 
@@ -117,6 +117,7 @@ fn start_export(
         )),
         overwrite: true,
         cover: None,
+        fonts: Default::default(),
     };
     eprintln!(
         "background export with {:?}",
@@ -290,7 +291,7 @@ fn playback_drops_no_frames() {
     let space = Instant::now();
     playback.toggle();
     let seek_gen = transport.seek_generation();
-    let first = build_plan(&project, Time::ZERO, size);
+    let first = build_plan(&project, Time::ZERO, size, &mut NoText);
     loop {
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         let outcome = compositor.render_with(
@@ -355,7 +356,7 @@ fn playback_drops_no_frames() {
             ring_min = ring_min.min(stats.ring_min_fill);
             underruns = underruns.max(stats.underruns);
         }
-        let plan = build_plan(&project, pick.time, size);
+        let plan = build_plan(&project, pick.time, size, &mut NoText);
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         let composing = Instant::now();
         let outcome = compositor.render_with(

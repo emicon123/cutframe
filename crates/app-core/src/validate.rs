@@ -78,6 +78,15 @@ pub enum ValidationError {
         clip: ClipId,
         property: PropertyName,
     },
+    /// A text clip's content is longer than [`crate::text::MAX_TEXT_LEN`] bytes.
+    #[error("text clip {clip:?} is too long")]
+    TextTooLong { clip: ClipId },
+    /// A text clip's style has a field out of range (design `text.md` §3).
+    #[error("text clip {clip:?} has style field {field} out of range")]
+    TextStyle {
+        clip: ClipId,
+        field: crate::text::TextStyleField,
+    },
     /// A blur amount outside 0..=1, or an image background that is not an image asset.
     #[error("the canvas background is invalid")]
     Background,
@@ -265,11 +274,22 @@ fn validate_clip(
         return Err(mismatch);
     }
     match (&clip.source, kind) {
-        (ClipSource::Color { .. }, TrackKind::Video)
-        | (ClipSource::Text { .. }, TrackKind::Text) => {
+        (ClipSource::Color { .. }, TrackKind::Video) => {
             if clip.audio.is_some() {
                 return Err(mismatch);
             }
+        }
+        (ClipSource::Text { content, style }, TrackKind::Text) => {
+            if clip.audio.is_some() {
+                return Err(mismatch);
+            }
+            if content.len() > crate::text::MAX_TEXT_LEN {
+                return Err(ValidationError::TextTooLong { clip: clip.id });
+            }
+            style.check().map_err(|field| ValidationError::TextStyle {
+                clip: clip.id,
+                field,
+            })?;
         }
         (
             ClipSource::Media {
@@ -674,6 +694,42 @@ mod tests {
         let id = text.id;
         project.tracks.push(text);
         assert_eq!(project.validate(), Err(ValidationError::TrackSection(id)));
+    }
+
+    #[test]
+    fn text_clips_must_have_a_valid_style_and_length() {
+        use crate::model::ClipSource;
+
+        let mut project = timeline();
+        let title = named(&mut project, "Title");
+        let id = title.id;
+        if let ClipSource::Text { style, .. } = &mut title.source {
+            style.shadow.blur = f32::NAN;
+        }
+        assert_eq!(
+            project.validate(),
+            Err(ValidationError::TextStyle {
+                clip: id,
+                field: "shadow.blur"
+            })
+        );
+        let mut project = timeline();
+        let title = named(&mut project, "Title");
+        let id = title.id;
+        if let ClipSource::Text { content, .. } = &mut title.source {
+            *content = "a".repeat(crate::text::MAX_TEXT_LEN + 1);
+        }
+        assert_eq!(
+            project.validate(),
+            Err(ValidationError::TextTooLong { clip: id })
+        );
+        // Empty content is fine: the clip keeps a selectable box.
+        let mut project = timeline();
+        let title = named(&mut project, "Title");
+        if let ClipSource::Text { content, .. } = &mut title.source {
+            content.clear();
+        }
+        assert_eq!(project.validate(), Ok(()));
     }
 
     #[test]

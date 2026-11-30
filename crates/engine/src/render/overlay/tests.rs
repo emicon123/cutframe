@@ -5,7 +5,7 @@ use proptest::prelude::*;
 use uuid::Uuid;
 
 use super::*;
-use crate::render::plan::build_plan;
+use crate::render::plan::{NoText, build_plan};
 use crate::render::view::{PreviewView, PreviewZoom, present_rect};
 
 const FULL_HD: (u32, u32) = (1920, 1080);
@@ -73,7 +73,7 @@ fn fit() -> [f32; 4] {
 
 /// The layout of `project` at 0 s drawn into `rect`.
 fn layout_of(project: &Project, rect: [f32; 4], overlay: &PreviewOverlay) -> PreviewLayout {
-    let plan = build_plan(project, Time::ZERO, FULL_HD);
+    let plan = build_plan(project, Time::ZERO, FULL_HD, &mut NoText);
     layout(Some(&plan), project, rect, overlay)
 }
 
@@ -573,7 +573,7 @@ mod warp {
 
     /// The preview path: composite, present at `Fit`, overlay.
     fn preview(gpu: &GpuContext, project: &Project, overlay: &PreviewOverlay) -> Vec<u8> {
-        let plan = build_plan(project, Time::ZERO, SIZE);
+        let plan = build_plan(project, Time::ZERO, SIZE, &mut NoText);
         let rect = present_rect(SIZE, SIZE, PreviewView::FIT);
         let layout = layout(Some(&plan), project, rect, overlay);
         let (_texture, canvas) = create_canvas(&gpu.device, SIZE);

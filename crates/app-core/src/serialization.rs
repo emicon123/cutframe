@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::model::Project;
 use crate::validate::ValidationError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 4;
+pub const CURRENT_SCHEMA_VERSION: u32 = 5;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
@@ -102,7 +102,57 @@ fn migrate(mut value: Value, version: u32) -> Result<Value, LoadError> {
     if version < 4 {
         value = v3_to_v4(value);
     }
+    if version < 5 {
+        value = text_style_step(value, 5);
+    }
     Ok(value)
+}
+
+/// The default text style of schema v5 (design `text.md` §3, §7), frozen: later changes of
+/// [`crate::text::TextStyle::default`] must not change what this migration writes.
+const V5_DEFAULT_TEXT_STYLE: &str = r##"{
+    "font": { "family": "Noto Sans", "weight": 400, "italic": false },
+    "size": 0.08,
+    "fill": { "color": "#ffffffff", "gradient": { "enabled": false, "to": "#ffd400ff", "angle": 90.0 } },
+    "underline": false,
+    "case": "asTyped",
+    "align": "center",
+    "letterSpacing": 0.0,
+    "lineSpacing": 1.2,
+    "wrap": true,
+    "wrapWidth": 0.9,
+    "stroke": { "enabled": false, "color": "#000000ff", "width": 0.08 },
+    "shadow": { "enabled": false, "color": "#00000099", "blur": 0.06, "distance": 0.06, "angle": 45.0 },
+    "background": { "enabled": false, "color": "#000000b3", "padding": 0.25, "cornerRadius": 0.2 },
+    "glow": { "enabled": false, "color": "#ffffffcc", "radius": 0.3 }
+}"##;
+
+/// Text styles (design `text.md` §7): every text source without a `style` gets the frozen
+/// default style, then `schemaVersion` becomes `to`. Self-contained (it touches nothing else),
+/// so a parallel schema change only renumbers it.
+fn text_style_step(mut value: Value, to: u32) -> Value {
+    let Some(project) = value.as_object_mut() else {
+        return value;
+    };
+    let style: Value =
+        serde_json::from_str(V5_DEFAULT_TEXT_STYLE).expect("the frozen style is valid JSON");
+    let sources = project
+        .get_mut("tracks")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+        .filter_map(|track| track.get_mut("clips").and_then(Value::as_array_mut))
+        .flatten()
+        .filter_map(|clip| clip.get_mut("source").and_then(Value::as_object_mut));
+    for source in sources {
+        if source.get("kind").and_then(Value::as_str) == Some("text")
+            && !source.contains_key("style")
+        {
+            source.insert("style".to_owned(), style.clone());
+        }
+    }
+    project.insert("schemaVersion".to_owned(), Value::from(to));
+    value
 }
 
 /// v4 adds speed, reverse and pitch (design `clip-speed-audio.md` §7): every media source gains
@@ -173,20 +223,18 @@ fn v2_to_v3(mut value: Value) -> Result<Value, &'static str> {
             // No released build could create clips before v3: they exist only in hand-written
             // files, without media. Video clips become grey cards, text clips titles.
             let source = match track_kind.as_deref() {
-                Some("video") => ClipSource::Color {
+                Some("video") => serde_json::to_value(ClipSource::Color {
                     color: Rgba8::MIGRATED_GRAY,
-                },
-                Some("text") => ClipSource::Text {
-                    content: clip
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned(),
-                },
+                })
+                .expect("source serializes"),
+                // The v3 shape, written literally: later versions add fields in their own steps.
+                Some("text") => {
+                    let content = clip.get("name").and_then(Value::as_str).unwrap_or_default();
+                    json!({ "kind": "text", "content": content })
+                }
                 Some("audio") => return Err("a clip on an audio track has no media"),
                 _ => continue,
             };
-            let source = serde_json::to_value(source).expect("source serializes");
             clip.insert("source".to_owned(), source);
             clip.insert("link".to_owned(), Value::Null);
             clip.insert("visual".to_owned(), visual.clone());
@@ -418,7 +466,8 @@ mod tests {
         assert_eq!(
             project.tracks[1].clips[0].source,
             crate::model::ClipSource::Text {
-                content: "Hi".into()
+                content: "Hi".into(),
+                style: crate::text::TextStyle::default(),
             }
         );
 
@@ -444,8 +493,13 @@ mod tests {
         );
     }
 
-    /// The v3 fixture migrates to v4 with only the speed fields added: load → save gives the v3
-    /// JSON plus `speed`, `reverse` and `preservePitch`.
+    /// The frozen v5 default text style, as the migration writes it.
+    fn default_style() -> Value {
+        serde_json::from_str(V5_DEFAULT_TEXT_STYLE).unwrap()
+    }
+
+    /// The v3 fixture migrates with only the speed fields (v4) and the text styles (v5) added:
+    /// load → save gives the v3 JSON plus `speed`, `reverse`, `preservePitch` and `style`.
     #[test]
     fn loads_v3_fixture_and_migrates_it_to_v4() {
         use crate::model::{CanvasBackground, ClipSource};
@@ -456,9 +510,12 @@ mod tests {
         let project = loaded.project;
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
         let mut expected: Value = serde_json::from_str(text).unwrap();
-        expected["schemaVersion"] = Value::from(4);
+        expected["schemaVersion"] = Value::from(CURRENT_SCHEMA_VERSION);
         for track in expected["tracks"].as_array_mut().unwrap() {
             for clip in track["clips"].as_array_mut().unwrap() {
+                if clip["source"]["kind"] == "text" {
+                    clip["source"]["style"] = default_style();
+                }
                 if clip["source"]["kind"] == "media" {
                     clip["source"]["speed"] = Value::from(100);
                     clip["source"]["reverse"] = Value::Bool(false);
@@ -502,9 +559,10 @@ mod tests {
         assert!(matches!(project.background, CanvasBackground::Image { .. }));
     }
 
-    /// The v4 fixture is exactly what this version writes: load → save gives the same JSON.
+    /// The v4 fixture migrates with only the text styles added: load → save gives the v4 JSON
+    /// plus the frozen default `style` on its text clip.
     #[test]
-    fn loads_v4_fixture_and_writes_it_back_unchanged() {
+    fn loads_v4_fixture_and_migrates_it_to_v5() {
         use crate::model::ClipSource;
         use crate::time::{Speed, Time};
 
@@ -513,7 +571,18 @@ mod tests {
         assert_eq!(loaded.source_version, 4);
         let project = loaded.project;
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
-        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        let mut expected: Value = serde_json::from_str(text).unwrap();
+        expected["schemaVersion"] = Value::from(CURRENT_SCHEMA_VERSION);
+        expected["tracks"][0]["clips"][0]["source"]["style"] = default_style();
+        assert_eq!(written, expected);
+        assert_eq!(
+            project.tracks[0].clips[0].source,
+            ClipSource::Text {
+                content: "Hello".into(),
+                style: crate::text::TextStyle::default(),
+            },
+            "the frozen style equals today's default"
+        );
 
         let s = Time::from_seconds;
         // A reversed 0.5x clip with its detached, linked sound.
@@ -545,6 +614,69 @@ mod tests {
         assert_eq!(freeze.source_time(freeze.start), Some(s(2)));
         // A 3 s image (not the 5 s default).
         assert_eq!(project.tracks[1].clips[0].duration, s(3));
+    }
+
+    /// The v5 fixture is exactly what this version writes: load → save gives the same JSON. It
+    /// has a title with every style option on and Polish, emoji, CJK, Arabic and Hebrew content,
+    /// and a title with the default style.
+    #[test]
+    fn loads_v5_fixture_and_writes_it_back_unchanged() {
+        use crate::model::ClipSource;
+        use crate::text::{TextAlign, TextCase, TextStyle};
+
+        let text = include_str!("../tests/fixtures/project-v5.json");
+        let loaded = load(text).unwrap();
+        assert_eq!(loaded.source_version, 5);
+        let project = loaded.project;
+        let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
+        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(from_json(&to_json(&project)).unwrap(), project);
+
+        let ClipSource::Text { content, style } = &project.tracks[0].clips[0].source else {
+            panic!("a text clip");
+        };
+        assert_eq!(
+            content,
+            "Zażółć gęślą jaźń 👋
+你好 مرحبا שלום"
+        );
+        assert!(style.stroke.enabled && style.shadow.enabled && style.glow.enabled);
+        assert!(style.background.enabled && style.fill.gradient.enabled && style.underline);
+        assert_eq!(
+            (style.case, style.align),
+            (TextCase::Title, TextAlign::Left)
+        );
+        assert!(!style.wrap);
+        assert_eq!(style.font.family, "My Imported Display");
+        assert_eq!(
+            project.tracks[0].clips[1].source,
+            ClipSource::Text {
+                content: "Second".into(),
+                style: TextStyle::default(),
+            }
+        );
+    }
+
+    /// The migration step adds a style only where there is none and touches nothing else.
+    #[test]
+    fn the_text_style_step_keeps_existing_styles_and_other_sources() {
+        let file = serde_json::json!({
+            "schemaVersion": 4,
+            "tracks": [{ "clips": [
+                { "source": { "kind": "text", "content": "a" } },
+                { "source": { "kind": "text", "content": "b", "style": { "size": 0.5 } } },
+                { "source": { "kind": "color", "color": "#000000ff" } },
+            ] }],
+        });
+        let out = text_style_step(file, 5);
+        assert_eq!(out["schemaVersion"], 5);
+        let clips = &out["tracks"][0]["clips"];
+        assert_eq!(clips[0]["source"]["style"], default_style());
+        assert_eq!(
+            clips[1]["source"]["style"],
+            serde_json::json!({ "size": 0.5 })
+        );
+        assert_eq!(clips[2]["source"].get("style"), None);
     }
 
     /// Pins the clip part of the file format (§9 example).

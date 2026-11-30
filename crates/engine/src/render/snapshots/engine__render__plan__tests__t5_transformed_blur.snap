@@ -1,6 +1,6 @@
 ---
 source: crates/engine/src/render/plan.rs
-expression: "build_plan(&project, ms(1500), (960, 540))"
+expression: "build_plan(&project, ms(1500), (960, 540), &mut NoText)"
 ---
 RenderPlan {
     frame: 45,
@@ -173,6 +173,114 @@ RenderPlan {
                         0.0,
                         -2560.0,
                         1928.0,
+                    ],
+                ],
+            },
+            crop: CropInsets {
+                left: 0.0,
+                top: 0.0,
+                right: 0.0,
+                bottom: 0.0,
+            },
+            opacity: 1.0,
+        },
+        LayerPlan {
+            clip: ClipId(
+                00000000-0000-0000-0000-000000000100,
+            ),
+            content: Text(
+                TextLayer {
+                    content: "Hello",
+                    style: TextStyle {
+                        font: FontRef {
+                            family: "Noto Sans",
+                            weight: 400,
+                            italic: false,
+                        },
+                        size: 0.08,
+                        fill: TextFill {
+                            color: Rgba8 {
+                                r: 255,
+                                g: 255,
+                                b: 255,
+                                a: 255,
+                            },
+                            gradient: TextGradient {
+                                enabled: false,
+                                to: Rgba8 {
+                                    r: 255,
+                                    g: 212,
+                                    b: 0,
+                                    a: 255,
+                                },
+                                angle: 90.0,
+                            },
+                        },
+                        underline: false,
+                        case: AsTyped,
+                        align: Center,
+                        letter_spacing: 0.0,
+                        line_spacing: 1.2,
+                        wrap: true,
+                        wrap_width: 0.9,
+                        stroke: TextStroke {
+                            enabled: false,
+                            color: Rgba8 {
+                                r: 0,
+                                g: 0,
+                                b: 0,
+                                a: 255,
+                            },
+                            width: 0.08,
+                        },
+                        shadow: TextShadow {
+                            enabled: false,
+                            color: Rgba8 {
+                                r: 0,
+                                g: 0,
+                                b: 0,
+                                a: 153,
+                            },
+                            blur: 0.06,
+                            distance: 0.06,
+                            angle: 45.0,
+                        },
+                        background: TextBackground {
+                            enabled: false,
+                            color: Rgba8 {
+                                r: 0,
+                                g: 0,
+                                b: 0,
+                                a: 179,
+                            },
+                            padding: 0.25,
+                            corner_radius: 0.2,
+                        },
+                        glow: TextGlow {
+                            enabled: false,
+                            color: Rgba8 {
+                                r: 255,
+                                g: 255,
+                                b: 255,
+                                a: 204,
+                            },
+                            radius: 0.3,
+                        },
+                    },
+                    spans: [],
+                },
+            ),
+            transform: Affine2 {
+                rows: [
+                    [
+                        100.0,
+                        0.0,
+                        910.0,
+                    ],
+                    [
+                        0.0,
+                        40.0,
+                        520.0,
                     ],
                 ],
             },

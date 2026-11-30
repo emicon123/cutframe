@@ -13,6 +13,7 @@ mod sequence_tests;
 mod speed;
 #[cfg(test)]
 mod test_support;
+mod text;
 mod tracks;
 
 pub use arrange::{Edge, MoveClips, TrimClip};
@@ -26,6 +27,7 @@ pub use freeze::InsertFreezeFrame;
 pub use linking::{DetachAudio, LinkClips, UnlinkClips};
 pub use properties::{PropertyKey, PropertyValue, ResetClipProperties, SetClipProperty};
 pub use speed::{SetClipReverse, SetClipSpeed};
+pub use text::{SetText, SetTextStyle, TextStyleValue};
 pub use tracks::{MoveTrack, SetTrackFlag, TrackFlag};
 
 use serde::{Deserialize, Serialize};
@@ -105,6 +107,12 @@ pub enum HistoryLabel {
     ResetClipProperties,
     /// Changing the canvas background (one pick, typed value or blur slider drag).
     SetCanvasBackground,
+    /// Adding titles (the `T` key, the Text button, Edit -> Add text).
+    AddText,
+    /// Editing the content of a title (one editing session in the docked editor or inspector).
+    SetText,
+    /// Styling titles (one drag, typed value, toggle or pick).
+    SetTextStyle,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

@@ -9,6 +9,7 @@ pub mod media;
 pub mod model;
 pub mod props;
 pub mod serialization;
+pub mod text;
 pub mod time;
 pub mod timeline;
 pub mod validate;
@@ -21,6 +22,10 @@ pub use model::{
 };
 pub use props::{
     Animated, AudioProps, CropInsets, Easing, FitMode, Flip, Keyframe, Vec2, VisualProps,
+};
+pub use text::{
+    FontRef, TextAlign, TextBackground, TextCase, TextFill, TextGlow, TextGradient, TextShadow,
+    TextStroke, TextStyle,
 };
 pub use time::{
     FLICKS_PER_SECOND, FrameRate, MAX_IPC_FLICKS, MAX_SOUNDING_SPEED, Rational, Speed, Time,

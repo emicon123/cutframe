@@ -15,6 +15,7 @@ use tauri_specta::Event;
 
 use crate::autosave::{AutosaveHandle, Msg};
 use crate::export::{EncoderProbe, ExportSlot, ExportedCover, ExportedFiles};
+use crate::fonts::Fonts;
 use crate::ipc::IpcError;
 use crate::ipc::events::{PlaybackTick, PreviewLayout, ProjectChanged};
 use crate::ipc::types::ProjectState;
@@ -60,6 +61,8 @@ pub struct AppState {
     pub exports: Arc<ExportSlot>,
     /// The files this session's exports produced (`reveal_exported_file`, `open_exported_file`).
     pub exported_files: Arc<ExportedFiles>,
+    /// The font library of the preview and every export (ADR-0009 §4).
+    pub fonts: Fonts,
 }
 
 /// The preferences in effect and where they live (design `preferences.md` §4).
@@ -207,6 +210,21 @@ impl AppState {
             encoder_probe: Arc::default(),
             exports: Arc::default(),
             exported_files: Arc::default(),
+            fonts: Fonts::default(),
+        }
+    }
+
+    /// Uses `fonts` (started in `setup`) instead of the empty library.
+    pub fn with_fonts(mut self, fonts: Fonts) -> Self {
+        self.fonts = fonts;
+        self
+    }
+
+    /// Asks the preview to draw again although the project did not change (a new font library
+    /// generation). Does nothing without a preview.
+    pub fn redraw_preview(&self) {
+        if let Some(preview) = &self.preview {
+            preview.redraw();
         }
     }
 
@@ -1513,7 +1531,7 @@ mod tests {
         let color = NewClipSource::Color {
             color: app_core::Rgba8::BLACK,
         };
-        let add = AddClips::new(vec![color, color], Placement::Append);
+        let add = AddClips::new(vec![color.clone(), color], Placement::Append);
         let ids = [add.clip_ids()[0], add.clip_ids()[1]];
         session
             .edit(|doc| doc.execute(Box::new(add)).map(Some))

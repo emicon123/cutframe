@@ -382,7 +382,11 @@ fn redo_recreates_the_same_clip_and_track_ids() {
 fn with_clips() -> Project {
     let project = project();
     let video = media(&project, 0);
-    let (project, _) = add(&project, vec![GRAY, video, GRAY, video], Placement::Append);
+    let (project, _) = add(
+        &project,
+        vec![GRAY, video.clone(), GRAY, video],
+        Placement::Append,
+    );
     // A caption over the first video clip, a photo over the last card.
     let (project, _) = add(
         &project,
@@ -586,4 +590,196 @@ fn images_take_the_given_duration_and_media_clips_start_at_normal_speed() {
         after.clip(ids[0]).unwrap().1.duration,
         DEFAULT_IMAGE_DURATION
     );
+}
+
+// ---- Text clips (design `text.md` §3.1) -----------------------------------------------------
+
+fn title(content: &str) -> NewClipSource {
+    NewClipSource::Text {
+        content: content.into(),
+        style: None,
+    }
+}
+
+fn text_tracks(project: &Project) -> Vec<usize> {
+    (0..project.tracks.len())
+        .filter(|&i| project.tracks[i].kind == TrackKind::Text)
+        .collect()
+}
+
+#[test]
+fn a_title_goes_on_a_new_text_track_at_the_top_with_the_default_style() {
+    let p = project();
+    let at = Time::from_seconds(2);
+    let mut command = AddClips::new(vec![title("Your text")], Placement::Overlay { at });
+    assert_eq!(command.label(), HistoryLabel::AddText);
+    let ids = command.clip_ids().to_vec();
+    let after = assert_reversible(&mut command, &p);
+    assert_eq!(after.tracks[0].kind, TrackKind::Text);
+    assert_eq!(after.tracks[0].name, "Text 1");
+    let clip = &after.tracks[0].clips[0];
+    assert_eq!(clip.id, ids[0]);
+    assert_eq!((clip.start, clip.duration), (at, DEFAULT_TEXT_DURATION));
+    assert_eq!(clip.name, "Your text");
+    assert_eq!(
+        clip.source,
+        ClipSource::Text {
+            content: "Your text".into(),
+            style: TextStyle::default()
+        }
+    );
+    assert_eq!(clip.visual, Some(VisualProps::default()));
+    assert_eq!(clip.audio, None);
+    // Undo removes the clip and the created track.
+    assert_eq!(after.main_index(), Some(1));
+}
+
+#[test]
+fn a_given_style_is_used_and_checked() {
+    let p = project();
+    let mut style = TextStyle {
+        size: 0.2,
+        ..TextStyle::default()
+    };
+    let source = NewClipSource::Text {
+        content: "Big".into(),
+        style: Some(style.clone()),
+    };
+    let (after, _) = add(&p, vec![source], Placement::Overlay { at: Time::ZERO });
+    assert!(matches!(
+        &after.tracks[0].clips[0].source,
+        ClipSource::Text { style: s, .. } if *s == style
+    ));
+    style.size = 5.0;
+    let bad = NewClipSource::Text {
+        content: "Big".into(),
+        style: Some(style),
+    };
+    assert_eq!(
+        try_add(&p, vec![bad], Placement::Overlay { at: Time::ZERO }),
+        Err(CommandError::InvalidValue)
+    );
+    let long = title(&"a".repeat(crate::text::MAX_TEXT_LEN + 1));
+    assert_eq!(
+        try_add(&p, vec![long], Placement::Overlay { at: Time::ZERO }),
+        Err(CommandError::InvalidValue)
+    );
+}
+
+#[test]
+fn the_title_length_is_whole_frames() {
+    let mut p = project();
+    p.settings.frame_rate = crate::time::FrameRate::new(30000, 1001).unwrap();
+    let (after, _) = add(&p, vec![title("x")], Placement::Overlay { at: Time::ZERO });
+    let duration = after.tracks[0].clips[0].duration;
+    let rate = p.settings.frame_rate;
+    assert_eq!(Time::from_frames(duration.to_frames(rate), rate), duration);
+    assert_eq!(duration.to_frames(rate), 90);
+}
+
+#[test]
+fn overlay_picks_the_topmost_free_unlocked_text_track() {
+    let mut p = project();
+    for name in ["Text 2", "Text 1"] {
+        p.tracks.insert(0, Track::new(TrackKind::Text, name));
+    }
+    let s = Time::from_seconds;
+    // Text 1 (top) is busy at 1..4, Text 2 is free.
+    place_clip(&mut p.tracks[0], Clip::text("busy", s(1), s(3), "busy")).unwrap();
+    let (after, ids) = add(&p, vec![title("a")], Placement::Overlay { at: s(2) });
+    assert_eq!(after.tracks[1].clips[0].id, ids[0]);
+    // At 5 the top track is free again.
+    let (after, ids) = add(&p, vec![title("a")], Placement::Overlay { at: s(5) });
+    assert_eq!(after.tracks[0].clips[1].id, ids[0]);
+    // A locked free track is skipped.
+    p.tracks[1].locked = true;
+    let (after, ids) = add(&p, vec![title("a")], Placement::Overlay { at: s(2) });
+    assert_eq!(text_tracks(&after).len(), 3);
+    assert_eq!(after.tracks[0].clips[0].id, ids[0]);
+    assert_eq!(after.tracks[0].name, "Text 3");
+}
+
+#[test]
+fn overlay_needs_the_whole_range_free_for_several_clips() {
+    let mut p = project();
+    p.tracks.insert(0, Track::new(TrackKind::Text, "Text 1"));
+    let s = Time::from_seconds;
+    place_clip(&mut p.tracks[0], Clip::text("busy", s(5), s(1), "busy")).unwrap();
+    // Two 3 s titles from 0 end at 6: they collide with the clip at 5.
+    let (after, _) = add(
+        &p,
+        vec![title("a"), title("b")],
+        Placement::Overlay { at: s(0) },
+    );
+    assert_eq!(text_tracks(&after), [0, 1]);
+    assert_eq!(after.tracks[0].clips.len(), 2);
+    assert_eq!(after.tracks[0].clips[1].start, DEFAULT_TEXT_DURATION);
+}
+
+#[test]
+fn overlay_puts_video_clips_on_overlay_video_tracks_and_rejects_audio_and_mixes() {
+    let p = project();
+    let (after, ids) = add(&p, vec![GRAY], Placement::Overlay { at: Time::ZERO });
+    assert_eq!(after.tracks[0].kind, TrackKind::Video);
+    assert_eq!(after.tracks[0].clips[0].id, ids[0]);
+    assert_eq!(after.main_index(), Some(1));
+    assert_eq!(
+        try_add(
+            &p,
+            vec![media(&p, 1)],
+            Placement::Overlay { at: Time::ZERO }
+        ),
+        Err(CommandError::InvalidValue)
+    );
+    assert_eq!(
+        try_add(
+            &p,
+            vec![title("a"), GRAY],
+            Placement::Overlay { at: Time::ZERO }
+        ),
+        Err(CommandError::TrackKindMismatch)
+    );
+}
+
+#[test]
+fn titles_never_go_on_video_or_audio_tracks() {
+    let p = project();
+    let main = p.main_track;
+    let drop = Placement::Drop {
+        track: TrackTarget::Existing { track: main },
+        start: Time::ZERO,
+    };
+    assert_eq!(
+        try_add(&p, vec![title("a")], drop),
+        Err(CommandError::TrackKindMismatch)
+    );
+    // A drop on a new track makes a text track; append puts it on a text track too.
+    let new = Placement::Drop {
+        track: TrackTarget::New { index: 0 },
+        start: Time::ZERO,
+    };
+    let (after, _) = add(&p, vec![title("a")], new);
+    assert_eq!(after.tracks[0].kind, TrackKind::Text);
+    let (after, _) = add(&p, vec![title("a"), GRAY], Placement::Append);
+    assert_eq!(after.tracks[0].kind, TrackKind::Text);
+    assert_eq!(after.main().unwrap().clips.len(), 1);
+    // A mix is labelled as an ordinary add.
+    assert_eq!(
+        AddClips::new(vec![title("a"), GRAY], Placement::Append).label(),
+        HistoryLabel::AddClips
+    );
+}
+
+#[test]
+fn redo_recreates_the_same_title_and_track_ids() {
+    let p = project();
+    let mut doc = Document::new(p);
+    let command = AddClips::new(vec![title("a")], Placement::Overlay { at: Time::ZERO });
+    let id = command.clip_ids()[0];
+    doc.execute(Box::new(command)).unwrap();
+    let first = doc.project().clone();
+    assert!(doc.undo());
+    assert!(doc.redo());
+    assert_eq!(doc.project(), &first);
+    assert_eq!(first.tracks[0].clips[0].id, id);
 }

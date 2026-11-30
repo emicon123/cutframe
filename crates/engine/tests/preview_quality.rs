@@ -23,8 +23,8 @@ use engine::media::{fingerprint, probe};
 use engine::playback::scheduler::{self, Need};
 use engine::playback::{Rate, Timeline};
 use engine::render::{
-    AdapterMode, Compositor, GpuContext, MissingLayers, PreviewQuality, PreviewView, PreviewZoom,
-    build_plan, create_canvas, preview_render_size,
+    AdapterMode, Compositor, GpuContext, MissingLayers, NoText, PreviewQuality, PreviewView,
+    PreviewZoom, build_plan, create_canvas, preview_render_size,
 };
 
 fn asset_at(path: &Path) -> MediaAsset {
@@ -103,7 +103,7 @@ fn play_switching(
         }
         let (_, _, canvas_view) = canvas.as_ref().expect("a canvas");
         let t = Time::from_frames(frame, timeline.frame_rate);
-        let plan = build_plan(project, t, size);
+        let plan = build_plan(project, t, size, &mut NoText);
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             let mut encoder = gpu.device.create_command_encoder(&Default::default());

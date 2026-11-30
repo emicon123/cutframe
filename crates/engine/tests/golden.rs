@@ -29,15 +29,17 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use app_core::media::MediaPath;
 use app_core::props::{CropInsets, FitMode, Flip, Vec2, VisualProps};
+use app_core::text::TextAlign;
 use app_core::{
     CanvasBackground, Clip, ClipSource, FrameRate, MediaAsset, MediaId, Project, Rgba8, Speed,
-    Time, Track, TrackKind,
+    TextStyle, Time, Track, TrackKind,
 };
 use engine::media::{fingerprint, probe};
 use engine::render::{
     AdapterMode, FailedMedia, GpuContext, OfflineOptions, OfflineRenderer, OutputFormat,
     RenderError, RenderedFrame,
 };
+use engine::text::{FontLibraryHandle, FontSources};
 
 /// Largest per-channel difference of a passing frame.
 const MAX_DIFF: u8 = 2;
@@ -140,14 +142,31 @@ fn project(
     project
 }
 
+/// The bundled fonts plus the OFL test subsets, never system fonts (ADR-0009 §8).
+fn test_fonts() -> FontLibraryHandle {
+    static FONTS: OnceLock<FontLibraryHandle> = OnceLock::new();
+    FONTS
+        .get_or_init(|| {
+            FontLibraryHandle::load(&FontSources {
+                bundled: Some(manifest().join("../../fonts")),
+                imported: None,
+                system: false,
+                extra: vec![manifest().join("tests/fixtures/fonts")],
+            })
+        })
+        .clone()
+}
+
 fn renderer(gpu: Arc<GpuContext>, failed_media: FailedMedia) -> OfflineRenderer {
-    OfflineRenderer::new(
+    let mut renderer = OfflineRenderer::new(
         gpu,
         OfflineOptions {
             failed_media,
             ..OfflineOptions::default()
         },
-    )
+    );
+    renderer.set_fonts(test_fonts());
+    renderer
 }
 
 /// Renders frame `n` of `project` at `size` as tight RGBA8.
@@ -1144,6 +1163,7 @@ fn a_png_still_export_matches_the_golden_frame() {
         StillExportRequest {
             project: Arc::new(project),
             plan,
+            fonts: test_fonts(),
             output: target.clone(),
             overwrite: false,
         },
@@ -1331,5 +1351,208 @@ fn hardware_decode_matches_software_and_every_scene_renders_without_it() {
         failed.is_empty(),
         "scenes that differ from WARP on {}: {failed:?} (see target/golden)",
         info.adapter
+    );
+}
+
+// ---- Text (task 0510, design `text.md` §9) ---------------------------------------------------
+
+/// The canvas of the text scenes.
+const TEXT_CANVAS: (u32, u32) = (640, 360);
+
+/// Titles (content, style, visual props) over the canvas background, bottom to top.
+fn text_project(titles: Vec<(&str, TextStyle, VisualProps)>) -> Project {
+    let mut project = project(TEXT_CANVAS, vec![], vec![], vec![]);
+    for (content, style, visual) in titles {
+        let mut track = Track::new(TrackKind::Text, "Text");
+        track.clips = vec![Clip {
+            source: ClipSource::Text {
+                content: content.into(),
+                style,
+            },
+            visual: Some(visual),
+            ..Clip::text("Title", Time::ZERO, ms(1000), "")
+        }];
+        project.tracks.insert(0, track);
+    }
+    project.validate().expect("a valid project");
+    project
+}
+
+fn style(edit: impl FnOnce(&mut TextStyle)) -> TextStyle {
+    let mut style = TextStyle::default();
+    edit(&mut style);
+    style
+}
+
+/// Pixels that differ from the canvas background.
+fn inked(picture: &Picture) -> usize {
+    picture
+        .pixels()
+        .filter(|p| p[..3] != [0x20, 0x40, 0x60])
+        .count()
+}
+
+#[test]
+fn text_polish_diacritics_bold_and_stroke() {
+    let _serial = serial();
+    let project = text_project(vec![(
+        "Zażółć gęślą jaźń\nŹDŹBŁO ĄĘ",
+        style(|s| {
+            s.size = 0.12;
+            s.font.weight = 700;
+            s.stroke.enabled = true;
+            s.stroke.color = Rgba8::rgb(0xd0, 0x20, 0x20);
+        }),
+        VisualProps::default(),
+    )]);
+    let picture = golden("text_polish", &project, 0);
+    assert!(inked(&picture) > 5000);
+    // Red stroke and white fill are both there.
+    assert!(picture.pixels().any(|p| p[0] > 180 && p[1] < 80));
+    assert!(
+        picture
+            .pixels()
+            .any(|p| p[0] > 240 && p[1] > 240 && p[2] > 240)
+    );
+}
+
+#[test]
+fn text_colour_emoji_with_a_shadow() {
+    let _serial = serial();
+    let project = text_project(vec![(
+        "Hi 😀👋🎉",
+        style(|s| {
+            s.size = 0.2;
+            s.shadow.enabled = true;
+            s.shadow.distance = 0.1;
+        }),
+        VisualProps::default(),
+    )]);
+    let picture = golden("text_emoji", &project, 0);
+    // The emoji keep their own colours (yellow faces and hands).
+    let yellow = picture
+        .pixels()
+        .filter(|p| p[0] > 200 && p[1] > 150 && p[2] < 90)
+        .count();
+    assert!(yellow > 500, "{yellow} yellow pixels");
+}
+
+#[test]
+fn text_cjk() {
+    let _serial = serial();
+    let project = text_project(vec![(
+        "你好世界\nこんにちは カタカナ\n안녕하세요",
+        style(|s| s.size = 0.1),
+        VisualProps::default(),
+    )]);
+    let picture = golden("text_cjk", &project, 0);
+    assert!(inked(&picture) > 5000);
+}
+
+#[test]
+fn text_rtl_hebrew_arabic_and_mixed() {
+    let _serial = serial();
+    let project = text_project(vec![(
+        "שלום עולם\nمرحبا بالعالم\nHello مرحبا 123",
+        style(|s| s.size = 0.1),
+        VisualProps::default(),
+    )]);
+    let picture = golden("text_rtl", &project, 0);
+    assert!(inked(&picture) > 5000);
+}
+
+#[test]
+fn text_styles() {
+    let _serial = serial();
+    let project = text_project(vec![(
+        "Gradient, glow and a box\nwith a long second line that wraps around",
+        style(|s| {
+            s.size = 0.09;
+            s.fill.gradient.enabled = true;
+            s.fill.gradient.angle = 0.0;
+            s.background.enabled = true;
+            s.background.corner_radius = 0.6;
+            s.glow.enabled = true;
+            s.glow.color = Rgba8 {
+                r: 0x40,
+                g: 0xa0,
+                b: 0xff,
+                a: 0xcc,
+            };
+            s.underline = true;
+            s.align = TextAlign::Right;
+            s.letter_spacing = 0.05;
+            s.line_spacing = 1.5;
+            s.wrap_width = 0.6;
+            s.font.family = "Montserrat".into();
+        }),
+        VisualProps::default(),
+    )]);
+    let picture = golden("text_styles", &project, 0);
+    assert!(inked(&picture) > 20_000);
+}
+
+#[test]
+fn text_scaled_and_rotated_stays_sharp() {
+    let _serial = serial();
+    let mut visual = VisualProps::default();
+    visual.scale.value = Vec2 { x: 2.0, y: 2.0 };
+    visual.rotation.value = 15.0;
+    let project = text_project(vec![(
+        "Big",
+        style(|s| {
+            s.size = 0.1;
+            s.font.family = "Anton".into();
+        }),
+        visual,
+    )]);
+    let picture = golden("text_transform", &project, 0);
+    // Rastered at the on-canvas scale, so the glyph interiors are solid white.
+    let full = picture
+        .pixels()
+        .filter(|p| p[..3] == [255, 255, 255])
+        .count();
+    assert!(full > 3000, "{full} fully white pixels");
+}
+
+/// Half the render size draws the same title at half the size: layout does not depend on the
+/// render size (ADR-0009 §1).
+#[test]
+fn text_at_half_render_size_matches_the_full_size_layout() {
+    let _serial = serial();
+    let project = text_project(vec![(
+        "Same layout",
+        style(|s| s.size = 0.15),
+        VisualProps::default(),
+    )]);
+    let full = Picture::new(TEXT_CANVAS, render(&project, 0));
+    let half_size = (TEXT_CANVAS.0 / 2, TEXT_CANVAS.1 / 2);
+    let half = Picture::new(
+        half_size,
+        render_with(
+            &mut renderer(scene_gpu(), FailedMedia::Placeholder),
+            &project,
+            0,
+            half_size,
+        ),
+    );
+    let bounds = |p: &Picture| {
+        let (w, h) = p.size;
+        let ink: Vec<u32> = (0..h)
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .filter(|&(x, y)| p.pixel(x, y)[0] > 200)
+            .map(|(x, _)| x)
+            .collect();
+        (*ink.iter().min().unwrap(), *ink.iter().max().unwrap())
+    };
+    let (f0, f1) = bounds(&full);
+    let (h0, h1) = bounds(&half);
+    assert!(
+        (f64::from(f0) / 2.0 - f64::from(h0)).abs() <= 1.5,
+        "{f0} {h0}"
+    );
+    assert!(
+        (f64::from(f1) / 2.0 - f64::from(h1)).abs() <= 1.5,
+        "{f1} {h1}"
     );
 }

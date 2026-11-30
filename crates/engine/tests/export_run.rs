@@ -239,6 +239,7 @@ fn request(project: Project, quality: ExportQuality, output: PathBuf) -> ExportR
         output,
         overwrite: false,
         cover: None,
+        fonts: Default::default(),
     }
 }
 
@@ -619,6 +620,7 @@ fn a_60_fps_project_exports_at_30_fps_on_the_30_fps_grid() {
         output: target.clone(),
         overwrite: false,
         cover: None,
+        fonts: Default::default(),
     };
     run_export(Arc::clone(&gpu), req, &Observer::default()).expect("the export");
     let (decoded, time_base) = decode(&target, 0);
@@ -1206,6 +1208,7 @@ fn frame_and_image_covers_are_embedded_and_returned_for_the_home_screen() {
         let target = dir.file(name);
         let req = ExportRequest {
             cover: Some(source.clone()),
+            fonts: Default::default(),
             ..request(sync_project(), ExportQuality::Low, target.clone())
         };
         let summary = run_export(Arc::clone(&gpu), req, &Observer::default()).expect("the export");

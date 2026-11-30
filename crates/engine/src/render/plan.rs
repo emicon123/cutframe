@@ -24,12 +24,19 @@
 //!
 //! **Canvas background** ([`BackgroundPlan`], §4.2 step 1): a colour, the main-track layer
 //! blurred with fill, or an image drawn with fill.
+//!
+//! **Text layers** (task 0510, design `text.md` §5.1): text tracks draw like overlay video tracks.
+//! The base rectangle of a title is its measured size ([`TextMeasure`]: text block, background
+//! padding and effect margins, centred), `fit` and `crop` are ignored, then flip, scale, rotation,
+//! position and opacity apply as for every layer.
+
+use std::ops::Range;
 
 use app_core::media::MediaKind;
 use app_core::props::{CropInsets, Flip, Vec2, VisualProps};
 use app_core::{
-    CanvasBackground, Clip, ClipId, ClipSource, FitMode, MediaId, Project, Rgba8, Time, Track,
-    TrackKind,
+    CanvasBackground, Clip, ClipId, ClipSource, FitMode, MediaId, Project, Rgba8, TextFill,
+    TextStyle, Time, Track, TrackKind,
 };
 
 use super::convert::ConvertParams;
@@ -139,6 +146,57 @@ pub enum LayerContent {
     Color(Rgba8),
     /// Media that cannot be drawn: offline or unreadable (§4.3, §10).
     Placeholder(PlaceholderKind),
+    /// A title, rastered by the compositor's text engine (design `text.md` §5.2).
+    Text(TextLayer),
+}
+
+/// What a text layer shows: the clip's content and style, plus fill overrides.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextLayer {
+    /// As typed; the style's case is applied when it is laid out.
+    pub content: String,
+    pub style: TextStyle,
+    /// Fill overrides on byte ranges of `content` (char boundaries, sorted, non-overlapping).
+    /// Always empty from [`build_plan`] in task 0510; task 0710's karaoke highlight puts the
+    /// spoken word here (design `text.md` §5.4).
+    pub spans: Vec<FillSpan>,
+}
+
+/// The glyphs of `range` (bytes of [`TextLayer::content`]) use `fill` instead of the style's
+/// fill. Paint only: positions never change, so lines never reflow.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FillSpan {
+    pub range: Range<u32>,
+    pub fill: TextFill,
+}
+
+/// Measures text layers for [`build_plan`] (ADR-0009 §7). The engine's
+/// [`crate::text::TextEngine`] lays the text out with its fonts; tests pass [`NoText`] or
+/// [`FixedMeasure`].
+pub trait TextMeasure {
+    /// Size in canvas pixels of the layer's rectangle: text block + background padding + effect
+    /// margins, centred on the text. Deterministic for one font library.
+    fn measure(&mut self, layer: &TextLayer, canvas: (u32, u32)) -> (f32, f32);
+}
+
+/// Measures every text layer as a 100 x 40 box: plans without fonts (tests, tools).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoText;
+
+impl TextMeasure for NoText {
+    fn measure(&mut self, _: &TextLayer, _: (u32, u32)) -> (f32, f32) {
+        (100.0, 40.0)
+    }
+}
+
+/// Measures every text layer as the given size (tests).
+#[derive(Debug, Clone, Copy)]
+pub struct FixedMeasure(pub f32, pub f32);
+
+impl TextMeasure for FixedMeasure {
+    fn measure(&mut self, _: &TextLayer, _: (u32, u32)) -> (f32, f32) {
+        (self.0, self.1)
+    }
 }
 
 /// A 2x3 affine matrix from the unit quad (`u`, `v` in `0..=1`, `(0, 0)` top left, `v` down) to
@@ -167,9 +225,9 @@ impl Affine2 {
 ///
 /// - `t` is quantised down to frame `n` of the project rate; clips and properties are evaluated
 ///   at the frame start `t_n`. A clip is active when `start <= t_n < end`.
-/// - Layers, bottom to top: the main track, then the overlay tracks from the bottom of the
-///   overlay section to the top (timeline-editing.md §3.3, §7). Hidden tracks, audio tracks and
-///   text tracks (0510) draw nothing.
+/// - Layers, bottom to top: the main track, then the overlay video and text tracks from the
+///   bottom of the overlay section to the top (timeline-editing.md §3.3, §7). Hidden tracks and
+///   audio tracks draw nothing. Text layers are sized by `text` (module docs).
 /// - Video layers sample the source at the centre of the project frame, mapped through the
 ///   clip's speed and direction ([`Clip::frame_sample_time`], `clip-speed-audio.md` §3.2);
 ///   freeze frames at their source time. Images have no time.
@@ -177,7 +235,12 @@ impl Affine2 {
 /// - A media id that is not in `project.media` gives an `Offline` placeholder placed like a
 ///   colour clip. Media without a video stream (audio-only media, which `Project::validate`
 ///   keeps off video tracks) draws nothing.
-pub fn build_plan(project: &Project, t: Time, render_size: (u32, u32)) -> RenderPlan {
+pub fn build_plan(
+    project: &Project,
+    t: Time,
+    render_size: (u32, u32),
+    text: &mut dyn TextMeasure,
+) -> RenderPlan {
     let rate = project.settings.frame_rate;
     let frame = t.to_frames(rate);
     let time = Time::from_frames(frame, rate);
@@ -190,13 +253,13 @@ pub fn build_plan(project: &Project, t: Time, render_size: (u32, u32)) -> Render
     // The main-track layer's index and shape, for a blurred background.
     let mut main_layer = None;
     for (index, track) in project.tracks[..drawn].iter().enumerate().rev() {
-        if track.kind != TrackKind::Video || track.hidden {
+        if track.kind == TrackKind::Audio || track.hidden {
             continue;
         }
         let Some(clip) = active_clip(track, time) else {
             continue;
         };
-        let Some((layer, shape)) = layer(project, clip, time, frame_duration, canvas) else {
+        let Some((layer, shape)) = layer(project, clip, time, frame_duration, canvas, text) else {
             continue;
         };
         if Some(index) == main {
@@ -257,11 +320,19 @@ fn layer(
     t: Time,
     frame_duration: Time,
     canvas: (u32, u32),
+    text: &mut dyn TextMeasure,
 ) -> Option<(LayerPlan, Shape)> {
     let (content, source_size) = match &clip.source {
         ClipSource::Color { color } => (LayerContent::Color(*color), None),
-        // TODO(0510): text layers.
-        ClipSource::Text { .. } => return None,
+        ClipSource::Text { content, style } => {
+            let layer = TextLayer {
+                content: content.clone(),
+                style: style.clone(),
+                spans: Vec::new(),
+            };
+            let size = text.measure(&layer, canvas);
+            return Some(text_layer(clip, t, layer, size, canvas));
+        }
         // A freeze frame is a video layer held at its source time (`frame_sample_time`).
         ClipSource::Freeze { media, .. } => match project.media_asset(*media) {
             None => (LayerContent::Placeholder(PlaceholderKind::Offline), None),
@@ -332,6 +403,39 @@ fn layer(
     Some((plan, shape))
 }
 
+/// A text layer of `size` canvas pixels: the measured box, centred, never cropped (module docs).
+fn text_layer(
+    clip: &Clip,
+    t: Time,
+    layer: TextLayer,
+    size: (f32, f32),
+    canvas: (u32, u32),
+) -> (LayerPlan, Shape) {
+    let defaults = VisualProps::default();
+    let visual = clip.visual.as_ref().unwrap_or(&defaults);
+    let local = t - clip.start;
+    let size = (f64::from(size.0.max(1.0)), f64::from(size.1.max(1.0)));
+    let transform = place_box(
+        size,
+        (visual.scale.at(local), visual.rotation.at(local)),
+        visual.position.at(local),
+        visual.flip,
+        canvas,
+    );
+    let plan = LayerPlan {
+        clip: clip.id,
+        content: LayerContent::Text(layer),
+        transform,
+        crop: CropInsets::default(),
+        opacity: visual.opacity.at(local),
+    };
+    let shape = Shape {
+        visible: size,
+        flip: visual.flip,
+    };
+    (plan, shape)
+}
+
 /// The unit quad of a picture whose visible part is `visible` (only its aspect matters, except
 /// for `stretch`), placed on the canvas as `position + R · S · F · local` about the centre of its
 /// `fit` rectangle (module docs).
@@ -346,6 +450,19 @@ fn place(
 ) -> Affine2 {
     let (cw, ch) = (f64::from(canvas.0), f64::from(canvas.1));
     let (w, h) = fit_size(visible, (cw, ch), fit);
+    place_box((w, h), (scale, rotation), position, flip, canvas)
+}
+
+/// The unit quad of a `(w, h)` base rectangle (canvas pixels) centred on the canvas, placed as
+/// `position + R · S · F · local` (module docs).
+fn place_box(
+    (w, h): (f64, f64),
+    (scale, rotation): (Vec2, f32),
+    position: Vec2,
+    flip: Flip,
+    canvas: (u32, u32),
+) -> Affine2 {
+    let (cw, ch) = (f64::from(canvas.0), f64::from(canvas.1));
     let mirror = |flipped: bool| if flipped { -1.0 } else { 1.0 };
     // The local edge vectors after F, then S: the unit quad's u edge along x, its v edge along y.
     let ax = w * f64::from(scale.x) * mirror(flip.horizontal);
@@ -519,15 +636,15 @@ mod tests {
                 track(
                     11,
                     TrackKind::Text,
-                    vec![Clip::text("Title", Time::ZERO, long(10), "Hi")],
+                    vec![title(101, Time::ZERO, long(10), "Hi")],
                 ),
                 track(12, TrackKind::Video, vec![all(102)]),
             ],
             track(13, TrackKind::Video, vec![all(103)]),
             vec![track(14, TrackKind::Audio, vec![all(104)])],
         );
-        let plan = build_plan(&project, long(1), FULL_HD);
-        assert_eq!(clip_ids(&plan), [103, 102, 100]);
+        let plan = build_plan(&project, long(1), FULL_HD, &mut NoText);
+        assert_eq!(clip_ids(&plan), [103, 102, 101, 100]);
     }
 
     #[test]
@@ -541,11 +658,14 @@ mod tests {
             Vec::new(),
         );
         assert_eq!(
-            clip_ids(&build_plan(&project, long(1), FULL_HD)),
+            clip_ids(&build_plan(&project, long(1), FULL_HD, &mut NoText)),
             [102, 101]
         );
         project.tracks[2].hidden = true;
-        assert_eq!(clip_ids(&build_plan(&project, long(1), FULL_HD)), [101]);
+        assert_eq!(
+            clip_ids(&build_plan(&project, long(1), FULL_HD, &mut NoText)),
+            [101]
+        );
     }
 
     #[test]
@@ -562,7 +682,7 @@ mod tests {
             ),
             Vec::new(),
         );
-        let at = |t| clip_ids(&build_plan(&project, t, FULL_HD));
+        let at = |t| clip_ids(&build_plan(&project, t, FULL_HD, &mut NoText));
         let frame = FrameRate::FPS_30.frame_duration();
         assert_eq!(at(Time::ZERO), [100]);
         assert_eq!(at(long(2) - frame), [100]);
@@ -581,7 +701,7 @@ mod tests {
         project.settings.frame_rate = FrameRate::NTSC_30;
         let frame = FrameRate::NTSC_30.frame_duration();
         let plan = |t| {
-            let p = build_plan(&project, t, FULL_HD);
+            let p = build_plan(&project, t, FULL_HD, &mut NoText);
             (p.frame, p.time)
         };
         assert_eq!(plan(Time::ZERO), (0, Time::ZERO));
@@ -595,7 +715,11 @@ mod tests {
 
         // A clip that starts inside a frame is not active in that frame.
         project.tracks[0].clips = vec![color_clip(100, Time(10), long(1), Rgba8::BLACK)];
-        assert!(build_plan(&project, Time(20), FULL_HD).layers.is_empty());
+        assert!(
+            build_plan(&project, Time(20), FULL_HD, &mut NoText)
+                .layers
+                .is_empty()
+        );
     }
 
     /// The source frame each project frame of the first `seconds` shows, from the plan's
@@ -623,7 +747,12 @@ mod tests {
         let frames = Time::from_seconds(seconds).to_frames(project_rate);
         (0..frames)
             .map(|n| {
-                let plan = build_plan(&project, Time::from_frames(n, project_rate), FULL_HD);
+                let plan = build_plan(
+                    &project,
+                    Time::from_frames(n, project_rate),
+                    FULL_HD,
+                    &mut NoText,
+                );
                 match plan.layers[0].content {
                     // Sample and hold: the last source frame with pts <= sample_time.
                     LayerContent::Video { sample_time, .. } => {
@@ -699,7 +828,12 @@ mod tests {
         let source_frame = FrameRate::FPS_30.frame_duration().flicks();
         (0..frames)
             .map(|n| {
-                let plan = build_plan(&project, Time::from_frames(n, FrameRate::FPS_30), FULL_HD);
+                let plan = build_plan(
+                    &project,
+                    Time::from_frames(n, FrameRate::FPS_30),
+                    FULL_HD,
+                    &mut NoText,
+                );
                 match plan.layers[0].content {
                     LayerContent::Video {
                         sample_time, pace, ..
@@ -776,7 +910,7 @@ mod tests {
         );
         project.media = vec![video];
         let frame = FrameRate::FPS_30.frame_duration();
-        let plan = build_plan(&project, long(2) + Time(5), FULL_HD);
+        let plan = build_plan(&project, long(2) + Time(5), FULL_HD, &mut NoText);
         let LayerContent::Video { sample_time, .. } = plan.layers[0].content else {
             panic!("not a video layer");
         };
@@ -801,7 +935,7 @@ mod tests {
             Vec::new(),
         );
         project.media = vec![audio];
-        let plan = build_plan(&project, Time::ZERO, FULL_HD);
+        let plan = build_plan(&project, Time::ZERO, FULL_HD, &mut NoText);
         assert_eq!(clip_ids(&plan), [101], "audio-only media draws nothing");
         assert_eq!(
             plan.layers[0].content,
@@ -836,7 +970,7 @@ mod tests {
                 Vec::new(),
             );
             project.media = vec![asset.clone()];
-            build_plan(&project, Time::ZERO, FULL_HD).layers[0].transform
+            build_plan(&project, Time::ZERO, FULL_HD, &mut NoText).layers[0].transform
         };
         assert_eq!(
             rect_for(&portrait, FitMode::Fit),
@@ -896,7 +1030,7 @@ mod tests {
     }
 
     fn first_layer(clip: Clip) -> LayerPlan {
-        build_plan(&single(clip), Time::ZERO, FULL_HD).layers[0].clone()
+        build_plan(&single(clip), Time::ZERO, FULL_HD, &mut NoText).layers[0].clone()
     }
 
     /// The canvas points of the unit quad's corners (0,0), (1,0), (1,1), (0,1).
@@ -1144,7 +1278,7 @@ mod tests {
         );
         project.media = vec![with_id(samples::image(2), 51)];
         project.background = CanvasBackground::Blur { amount: 0.5 };
-        let plan = build_plan(&project, Time::ZERO, FULL_HD);
+        let plan = build_plan(&project, Time::ZERO, FULL_HD, &mut NoText);
         let BackgroundPlan::Blur { amount, main } = plan.background else {
             panic!("{:?}", plan.background);
         };
@@ -1157,14 +1291,14 @@ mod tests {
         assert_eq!(main.transform.apply((1.0, 1.0)), (0.0, 1500.0));
 
         // No main-track clip at 3 s (only the overlay), or a hidden main track: black.
-        let plan = build_plan(&project, long(3), FULL_HD);
+        let plan = build_plan(&project, long(3), FULL_HD, &mut NoText);
         assert_eq!(clip_ids(&plan), [101]);
         assert!(matches!(
             plan.background,
             BackgroundPlan::Blur { main: None, .. }
         ));
         project.tracks[1].hidden = true;
-        let plan = build_plan(&project, Time::ZERO, FULL_HD);
+        let plan = build_plan(&project, Time::ZERO, FULL_HD, &mut NoText);
         assert!(matches!(
             plan.background,
             BackgroundPlan::Blur { main: None, .. }
@@ -1175,7 +1309,7 @@ mod tests {
     fn image_backgrounds_are_drawn_with_fill() {
         let mut project = single(colour_with(|_| {}));
         project.background = CanvasBackground::Image { media: PHOTO };
-        let plan = build_plan(&project, Time::ZERO, FULL_HD);
+        let plan = build_plan(&project, Time::ZERO, FULL_HD, &mut NoText);
         let BackgroundPlan::Image { content, transform } = plan.background else {
             panic!("{:?}", plan.background);
         };
@@ -1187,7 +1321,7 @@ mod tests {
             media: MediaId(Uuid::from_u128(99)),
         };
         assert_eq!(
-            build_plan(&project, Time::ZERO, FULL_HD).background,
+            build_plan(&project, Time::ZERO, FULL_HD, &mut NoText).background,
             BackgroundPlan::Image {
                 content: LayerContent::Placeholder(PlaceholderKind::Offline),
                 transform: Affine2::rect(0.0, 0.0, 1920.0, 1080.0),
@@ -1196,7 +1330,7 @@ mod tests {
         let white = Rgba8::rgb(255, 255, 255);
         project.background = CanvasBackground::Color { color: white };
         assert_eq!(
-            build_plan(&project, Time::ZERO, FULL_HD).background,
+            build_plan(&project, Time::ZERO, FULL_HD, &mut NoText).background,
             BackgroundPlan::Color(white)
         );
     }
@@ -1292,7 +1426,7 @@ mod tests {
             ("t4_after_the_end", long(6)),
         ];
         for (name, t) in times {
-            insta::assert_debug_snapshot!(name, build_plan(&project, t, (960, 540)));
+            insta::assert_debug_snapshot!(name, build_plan(&project, t, (960, 540), &mut NoText));
         }
     }
 
@@ -1330,7 +1464,7 @@ mod tests {
         edit(&mut project, 0x103, |v| v.fit = FitMode::Stretch);
         insta::assert_debug_snapshot!(
             "t5_transformed_blur",
-            build_plan(&project, ms(1500), (960, 540))
+            build_plan(&project, ms(1500), (960, 540), &mut NoText)
         );
     }
 
@@ -1360,7 +1494,7 @@ mod tests {
         let mut layers = 0;
         for i in 0..runs {
             let t = Time(i64::from(i) * 50_000_000);
-            layers += std::hint::black_box(build_plan(&project, t, FULL_HD))
+            layers += std::hint::black_box(build_plan(&project, t, FULL_HD, &mut NoText))
                 .layers
                 .len();
         }
@@ -1370,5 +1504,105 @@ mod tests {
             per_plan < std::time::Duration::from_micros(200),
             "{per_plan:?} per plan"
         );
+    }
+
+    fn title(id: u128, start: Time, duration: Time, content: &str) -> Clip {
+        Clip {
+            id: ClipId(Uuid::from_u128(id)),
+            ..Clip::text(format!("Title {id}"), start, duration, content)
+        }
+    }
+
+    #[test]
+    fn text_tracks_draw_titles_at_their_measured_size_above_the_main_track() {
+        let main = track(
+            1,
+            TrackKind::Video,
+            vec![color_clip(100, Time::ZERO, long(10), Rgba8::BLACK)],
+        );
+        let mut moved = title(201, Time::ZERO, long(10), "Moved");
+        moved.visual.as_mut().unwrap().position.value = Vec2 { x: 0.25, y: 0.0 };
+        moved.visual.as_mut().unwrap().scale.value = Vec2 { x: 2.0, y: 2.0 };
+        moved.visual.as_mut().unwrap().fit = FitMode::Fill;
+        let project = project(
+            vec![
+                track(3, TrackKind::Text, vec![moved]),
+                track(
+                    2,
+                    TrackKind::Text,
+                    vec![title(200, Time::ZERO, long(10), "Hi")],
+                ),
+            ],
+            main,
+            vec![],
+        );
+        let plan = build_plan(
+            &project,
+            Time::ZERO,
+            FULL_HD,
+            &mut FixedMeasure(200.0, 50.0),
+        );
+        assert_eq!(clip_ids(&plan), [100, 200, 201]);
+        let hi = &plan.layers[1];
+        assert_eq!(hi.transform, Affine2::rect(860.0, 515.0, 200.0, 50.0));
+        assert_eq!(hi.crop, CropInsets::default());
+        assert_eq!(
+            hi.content,
+            LayerContent::Text(TextLayer {
+                content: "Hi".into(),
+                style: app_core::TextStyle::default(),
+                spans: Vec::new(),
+            })
+        );
+        // Fit is ignored; scale and position apply about the centre.
+        let moved = &plan.layers[2];
+        assert_eq!(moved.transform, Affine2::rect(1240.0, 490.0, 400.0, 100.0));
+
+        let mut hidden = project.clone();
+        hidden.tracks[0].hidden = true;
+        let plan = build_plan(&hidden, Time::ZERO, FULL_HD, &mut FixedMeasure(200.0, 50.0));
+        assert_eq!(clip_ids(&plan), [100, 200]);
+        // A text edit changes the plan; an unchanged title does not.
+        let again = build_plan(
+            &project,
+            Time::ZERO,
+            FULL_HD,
+            &mut FixedMeasure(200.0, 50.0),
+        );
+        let mut edited = project.clone();
+        if let ClipSource::Text { content, .. } = &mut edited.tracks[1].clips[0].source {
+            content.push('!');
+        }
+        let changed = build_plan(&edited, Time::ZERO, FULL_HD, &mut FixedMeasure(200.0, 50.0));
+        assert_eq!(
+            again,
+            build_plan(
+                &project,
+                Time::ZERO,
+                FULL_HD,
+                &mut FixedMeasure(200.0, 50.0)
+            )
+        );
+        assert_ne!(again, changed);
+    }
+
+    #[test]
+    fn a_text_layer_snapshot() {
+        let main = track(1, TrackKind::Video, vec![]);
+        let project = project(
+            vec![track(
+                2,
+                TrackKind::Text,
+                vec![title(200, Time::ZERO, long(3), "Zażółć")],
+            )],
+            main,
+            vec![],
+        );
+        insta::assert_debug_snapshot!(build_plan(
+            &project,
+            Time::ZERO,
+            (960, 540),
+            &mut FixedMeasure(320.0, 90.0)
+        ));
     }
 }

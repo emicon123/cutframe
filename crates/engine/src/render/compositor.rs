@@ -25,6 +25,12 @@
 //!    rotated, mirrored and non-uniformly scaled quads are plain draws), showing the crop's UV
 //!    sub-rectangle, opacity applied to the premultiplied colour, blended premultiplied-over.
 //!
+//! **Text layers** (design `text.md` §5.2, §5.3): the compositor's [`TextEngine`] rasters a title
+//! on the CPU into a premultiplied RGBA8 texture, which the layer pass draws like a converted
+//! source. Rasters are cached by layer content, style, spans and canvas plus the raster-scale
+//! bucket (LRU, at most [`TEXT_CACHE_ENTRIES`] entries and [`TEXT_CACHE_BYTES`]); a new font
+//! library generation clears the cache.
+//!
 //! **Caller contract.** Submit the encoder passed to `render` before the next `render` (the
 //! layer uniforms and the reused upload textures are written with `Queue::write_*`), then call
 //! [`Compositor::submitted`] so the hardware frames it sampled can be released after the GPU is
@@ -43,8 +49,9 @@ use bytemuck::{Pod, Zeroable};
 use super::GpuContext;
 use super::convert::{CONVERT_FORMAT, ConvertParams, ConvertPass, SourceTextures, convert_size};
 use super::frames::{FetchPolicy, FrameId, FrameLookup, FrameProvider, FrameRef, PlaceholderKind};
-use super::plan::{Affine2, BackgroundPlan, LayerContent, RenderPlan};
+use super::plan::{Affine2, BackgroundPlan, LayerContent, LayerPlan, RenderPlan, TextMeasure};
 use crate::media::FrameData;
+use crate::text::{FontLibraryHandle, TextEngine, layer_key};
 
 const SHADER: &str = include_str!("shaders/layer.wgsl");
 const BLUR_SHADER: &str = include_str!("shaders/blur.wgsl");
@@ -64,6 +71,17 @@ const TEXEL_BYTES: u64 = 8;
 
 /// Spare textures kept for reuse (converted sources and upload planes).
 const SPARE_TEXTURES: usize = 8;
+
+/// Text rasters kept (design `text.md` §5.3).
+pub const TEXT_CACHE_ENTRIES: usize = 64;
+/// GPU memory of all cached text rasters.
+pub const TEXT_CACHE_BYTES: u64 = 256 << 20;
+/// A text raster not drawn for this many composites is dropped.
+const TEXT_CACHE_AGE: u64 = 300;
+/// Largest side of a text raster, in pixels.
+const MAX_TEXT_SIDE: f32 = 4096.0;
+/// Smallest raster scale of a text layer.
+const MIN_TEXT_SCALE: f32 = 1.0 / 16.0;
 
 /// The two colours of each placeholder (§4.3), R'G'B' 0..=255, opaque.
 const OFFLINE_STRIPES: [[u8; 3]; 2] = [[0x40, 0x40, 0x40], [0x70, 0x70, 0x70]];
@@ -176,6 +194,8 @@ enum LayerKey {
 enum Resolved {
     /// Draw `targets[index]`'s converted texture.
     Source(usize),
+    /// Draw the cached text raster (made in step 3 if missing).
+    Text(TextKey),
     /// Premultiplied colour.
     Solid([f32; 4]),
     Stripes(PlaceholderKind),
@@ -191,6 +211,79 @@ struct Target {
     size: (u32, u32),
     /// The cache entry after the convert; `None` if the frame could not be converted.
     key: Option<CacheKey>,
+}
+
+/// A text raster: the layer's [`layer_key`] and the raster scale's bits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct TextKey {
+    layer: [u8; 32],
+    scale: u32,
+}
+
+/// A cached text raster.
+#[derive(Debug)]
+struct TextEntry {
+    view: wgpu::TextureView,
+    bind_group: Option<wgpu::BindGroup>,
+    bytes: u64,
+    last_used: u64,
+}
+
+/// The text rasters of one compositor.
+#[derive(Debug, Default)]
+struct TextCache {
+    entries: HashMap<TextKey, TextEntry>,
+    bytes: u64,
+}
+
+impl TextCache {
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.bytes = 0;
+    }
+
+    /// Drops entries composite `now` does not use while over budget, and entries unused for
+    /// [`TEXT_CACHE_AGE`] composites.
+    fn evict(&mut self, now: u64) {
+        let before = self.entries.len();
+        self.entries
+            .retain(|_, e| now.saturating_sub(e.last_used) <= TEXT_CACHE_AGE);
+        if self.entries.len() != before {
+            self.bytes = self.entries.values().map(|e| e.bytes).sum();
+        }
+        while self.entries.len() > TEXT_CACHE_ENTRIES || self.bytes > TEXT_CACHE_BYTES {
+            let Some(key) = self
+                .entries
+                .iter()
+                .filter(|(_, e)| e.last_used != now)
+                .min_by_key(|(_, e)| e.last_used)
+                .map(|(k, _)| *k)
+            else {
+                break;
+            };
+            if let Some(entry) = self.entries.remove(&key) {
+                self.bytes -= entry.bytes;
+            }
+        }
+    }
+}
+
+/// The raster scale of a text `layer` whose measured base size is `base` canvas pixels, drawn
+/// into a target with `render_scale` pixels per canvas pixel (design `text.md` §5.3): the
+/// largest on-target pixels per base pixel, rounded up to a quarter octave, kept so both sides
+/// stay at most 4096 px and at least 1/16.
+fn text_scale(layer: &LayerPlan, base: (f32, f32), render_scale: (f32, f32)) -> f32 {
+    let [x, y] = layer.transform.rows;
+    let su = x[0].hypot(y[0]) / base.0.max(1.0);
+    let sv = x[1].hypot(y[1]) / base.1.max(1.0);
+    let s = render_scale.0.max(render_scale.1) * su.max(sv);
+    let bucket = if s.is_finite() && s > 0.0 {
+        2f32.powf((4.0 * s.log2()).ceil() / 4.0)
+    } else {
+        1.0
+    };
+    let most = MAX_TEXT_SIDE / base.0.max(base.1).max(1.0);
+    bucket.min(most).max(MIN_TEXT_SCALE)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -550,6 +643,8 @@ enum Bind {
     Solid,
     /// A converted source in the cache.
     Source(CacheKey),
+    /// A text raster in the text cache.
+    Text(TextKey),
     /// The blurred background.
     Blurred,
 }
@@ -784,6 +879,11 @@ pub struct Compositor {
     layers: LayerPass,
     blur: BlurPass,
     cache: SourceCache,
+    /// Lays out and rasters text layers; also the plan's [`TextMeasure`] (`text_engine`).
+    text: TextEngine,
+    texts: TextCache,
+    /// Text layers of the current composite whose raster is not cached: (layer index, key).
+    text_misses: Vec<(usize, TextKey)>,
     /// Upload textures of CPU frames, reused by later composites (never within one).
     spare_uploads: Vec<SourceTextures>,
     used_uploads: Vec<SourceTextures>,
@@ -818,6 +918,9 @@ impl Compositor {
             layers: LayerPass::new(&gpu.device),
             blur: BlurPass::new(&gpu.device),
             cache: SourceCache::new(config.budget),
+            text: TextEngine::new(FontLibraryHandle::empty()),
+            texts: TextCache::default(),
+            text_misses: Vec::new(),
             spare_uploads: Vec::new(),
             used_uploads: Vec::new(),
             unsubmitted: Vec::new(),
@@ -835,6 +938,19 @@ impl Compositor {
 
     pub fn config(&self) -> CompositorConfig {
         self.config
+    }
+
+    /// Draws text with `fonts` from now on (a new compositor has no fonts).
+    pub fn set_fonts(&mut self, fonts: FontLibraryHandle) {
+        self.text.set_fonts(fonts);
+        self.texts.clear();
+        self.last = None;
+    }
+
+    /// The text engine, also the [`TextMeasure`] to pass to `build_plan`, so the plan and the
+    /// rasters use the same layout.
+    pub fn text_engine(&mut self) -> &mut TextEngine {
+        &mut self.text
     }
 
     /// Draws `plan` into `canvas`, an [`CANVAS_FORMAT`] view of `plan.render_size`, leaving
@@ -863,6 +979,10 @@ impl Compositor {
         // Frames of an encoder the caller did not report: it is submitted by now (contract).
         self.submitted(gpu);
         self.release_completed();
+        if self.text.refresh() {
+            self.texts.clear();
+            self.last = None;
+        }
         let outcome = self.fetch(plan, frames);
         let keep = outcome.missing_layers > 0 && missing == MissingLayers::KeepCanvas;
         let unchanged = self.last.as_ref().is_some_and(|last| {
@@ -871,12 +991,15 @@ impl Compositor {
         if keep || unchanged {
             self.resolved.clear();
             self.targets.clear();
+            self.text_misses.clear();
             return outcome;
         }
         self.count += 1;
         self.convert_sources(gpu, encoder);
+        self.raster_texts(gpu, plan);
         self.draw_layers(gpu, encoder, plan, canvas);
         self.cache.evict(self.count);
+        self.texts.evict(self.count);
         self.spare_uploads.append(&mut self.used_uploads);
         if self.spare_uploads.len() > SPARE_TEXTURES {
             let excess = self.spare_uploads.len() - SPARE_TEXTURES;
@@ -947,8 +1070,24 @@ impl Compositor {
         self.targets.clear();
         let mut outcome = RenderOutcome::default();
         frames.begin_frame();
+        self.text_misses.clear();
         let scale = render_scale(plan.render_size, plan.canvas);
-        for layer in &plan.layers {
+        for (index, layer) in plan.layers.iter().enumerate() {
+            if let LayerContent::Text(text) = &layer.content {
+                let base = self.text.measure(text, plan.canvas);
+                let key = TextKey {
+                    layer: layer_key(text, plan.canvas),
+                    scale: text_scale(layer, base, scale).to_bits(),
+                };
+                match self.texts.entries.get_mut(&key) {
+                    // Marked used now, so an eviction in this composite keeps it.
+                    Some(entry) => entry.last_used = self.count + 1,
+                    None => self.text_misses.push((index, key)),
+                }
+                self.keys.push(LayerKey::Plan);
+                self.resolved.push(Resolved::Text(key));
+                continue;
+            }
             let size = on_canvas_size(layer.transform, layer.crop, scale);
             let resolved = self.resolve(&layer.content, size, frames, &mut outcome);
             self.resolved.push(resolved);
@@ -1002,6 +1141,11 @@ impl Compositor {
             LayerContent::Placeholder(kind) => {
                 self.keys.push(LayerKey::Plan);
                 return Resolved::Stripes(*kind);
+            }
+            // Text layers are resolved by `fetch` (they need the layer's transform).
+            LayerContent::Text(_) => {
+                self.keys.push(LayerKey::Plan);
+                return Resolved::Skip;
             }
         };
         let frame = match lookup {
@@ -1098,6 +1242,58 @@ impl Compositor {
         }
     }
 
+    /// Step 3 for text: rasters and uploads the text layers that are not cached.
+    fn raster_texts(&mut self, gpu: &GpuContext, plan: &RenderPlan) {
+        let now = self.count;
+        for (index, key) in std::mem::take(&mut self.text_misses) {
+            if self.texts.entries.contains_key(&key) {
+                continue;
+            }
+            let Some(LayerContent::Text(layer)) = plan.layers.get(index).map(|l| &l.content) else {
+                continue;
+            };
+            let image = self
+                .text
+                .raster(layer, plan.canvas, f32::from_bits(key.scale));
+            let size = wgpu::Extent3d {
+                width: image.width,
+                height: image.height,
+                depth_or_array_layers: 1,
+            };
+            let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("compositor.text"),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            gpu.queue.write_texture(
+                texture.as_image_copy(),
+                &image.pixels,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(image.width * 4),
+                    rows_per_image: Some(image.height),
+                },
+                size,
+            );
+            let bytes = u64::from(image.width) * u64::from(image.height) * 4;
+            self.texts.bytes += bytes;
+            self.texts.entries.insert(
+                key,
+                TextEntry {
+                    view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
+                    bind_group: None,
+                    bytes,
+                    last_used: now,
+                },
+            );
+        }
+    }
+
     /// Steps 4 and 5: the background (with the blur passes of a `Blur` background) and the
     /// layers.
     fn draw_layers(
@@ -1112,6 +1308,9 @@ impl Compositor {
         let slots = plan.layers.len() + 2;
         if self.layers.reserve(device, slots) {
             self.cache.forget_bind_groups();
+            for entry in self.texts.entries.values_mut() {
+                entry.bind_group = None;
+            }
             if let Some(targets) = self.blur.targets.as_mut() {
                 targets.composite = None;
             }
@@ -1209,6 +1408,12 @@ impl Compositor {
             {
                 entry.bind_group = Some(self.layers.bind_group(device, &entry.view));
             }
+            if let Bind::Text(key) = bind
+                && let Some(entry) = self.texts.entries.get_mut(key)
+                && entry.bind_group.is_none()
+            {
+                entry.bind_group = Some(self.layers.bind_group(device, &entry.view));
+            }
         }
 
         if let (Some((size, (sigma, radius))), Some((fill_offset, fill_bind))) =
@@ -1264,6 +1469,12 @@ impl Compositor {
                     .as_ref()
                     .and_then(|t| t.composite.as_ref())
                     .unwrap_or(&self.layers.solid),
+                Bind::Text(key) => self
+                    .texts
+                    .entries
+                    .get(&key)
+                    .and_then(|e| e.bind_group.as_ref())
+                    .unwrap_or(&self.layers.solid),
                 other => bind_group_of(&self.cache, &self.layers, other),
             };
             pass.set_bind_group(0, group, &[offset]);
@@ -1311,7 +1522,7 @@ fn bind_group_of<'a>(
             .get(&key)
             .and_then(|entry| entry.bind_group.as_ref())
             .unwrap_or(&layers.solid),
-        Bind::Solid | Bind::Blurred => &layers.solid,
+        Bind::Solid | Bind::Blurred | Bind::Text(_) => &layers.solid,
     }
 }
 
@@ -1338,6 +1549,7 @@ fn layer_uniforms(
 ) -> Option<(LayerUniforms, Bind)> {
     let (mode, color, color2, bind) = match resolved {
         Resolved::Skip => return None,
+        Resolved::Text(key) => (MODE_TEXTURE, [0.0; 4], [0.0; 4], Bind::Text(*key)),
         Resolved::Solid(color) => (MODE_SOLID, *color, [0.0; 4], Bind::Solid),
         Resolved::Stripes(kind) => {
             let [a, b] = stripes(*kind);

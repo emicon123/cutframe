@@ -288,6 +288,7 @@ fn env(jobs: &JobManager) -> ExportEnv {
         slot: Arc::default(),
         transport: None,
         files: Arc::default(),
+        fonts: Default::default(),
     }
 }
 
@@ -639,6 +640,7 @@ fn an_audio_export_needs_no_gpu_or_probe_takes_the_slot_and_registers_its_file()
         slot: Arc::default(),
         transport: None,
         files: Arc::default(),
+        fonts: Default::default(),
     };
     let target = dir.path().join("mix.wav");
     let prepared = prepare(

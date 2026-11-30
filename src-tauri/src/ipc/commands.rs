@@ -7,8 +7,9 @@ use app_core::command::{
     HistoryLabel, InsertFreezeFrame, LinkClips, MoveClips, MoveTrack, NewClipSource, PasteClips,
     Placement, PropertyKey, PropertyValue, RemoveClipsOfMedia, RemoveMedia, RemoveTrack,
     RenameProject, RenameTrack, ReplaceClipMedia, ResetClipProperties, SetCanvasBackground,
-    SetClipProperty, SetClipReverse, SetClipSpeed, SetMagnetic, SetProjectSettings, SetTrackFlag,
-    Side, SplitClips, TrackFlag, TrackTarget, TrimClip, TrimToPlayhead, UnlinkClips,
+    SetClipProperty, SetClipReverse, SetClipSpeed, SetMagnetic, SetProjectSettings, SetText,
+    SetTextStyle, SetTrackFlag, Side, SplitClips, TextStyleValue, TrackFlag, TrackTarget, TrimClip,
+    TrimToPlayhead, UnlinkClips,
 };
 use app_core::serialization::{self, CURRENT_SCHEMA_VERSION};
 use app_core::{
@@ -23,8 +24,9 @@ use super::IpcError;
 use super::events::{PlaybackTick, PreviewLayout};
 use super::types::{
     AboutInfo, AppInfo, BuildProfile, CacheInfo, ExportCapabilities, ExportCheck, ExportSettings,
-    ExportTarget, JobId, PlaybackTarget, PreviewMode, PreviewOverlay, PreviewQuality, PreviewRect,
-    PreviewView, ProjectState, RecentProject, RecoveryEntry, SeekMode, ShuttleKey, UpdateInfo,
+    ExportTarget, FontFamilyInfo, FontImport, JobId, PlaybackTarget, PreviewMode, PreviewOverlay,
+    PreviewQuality, PreviewRect, PreviewView, ProjectState, RecentProject, RecoveryEntry, SeekMode,
+    ShuttleKey, UpdateInfo,
 };
 use crate::export;
 use crate::import;
@@ -63,8 +65,9 @@ pub fn add_track(
     Ok(id)
 }
 
-/// Puts media items or colour cards on the timeline as one undo step (`addClips`) and returns the
-/// new clips' ids, one per source in order (select them). Several sources go one after another.
+/// Puts media items, colour cards or titles on the timeline as one undo step (`addClips`; `addText`
+/// when every source is a title) and returns the new clips' ids, one per source in order (select
+/// them). Several sources go one after another.
 ///
 /// - `append`: end of the main track; audio-only media at the end of the first unlocked audio
 ///   track (created at the top of the audio section when there is none).
@@ -72,9 +75,13 @@ pub fn add_track(
 ///   the overlays, captions and audio over them follow (bumped to another track on collision).
 /// - `drop`: on an existing track or a new one (`new.index` is clamped into the section that fits
 ///   the first clip) from `start`. On the magnetic main track a drop is an insert.
+/// - `overlay`: from `at` on the topmost unlocked track of the clips' kind (video or text) in the
+///   overlay section that is free over their whole range, else on a new track at the top. Adding
+///   a title at the playhead uses this. Audio fails with `invalidEdit`.
 ///
 /// Video clips take the media's whole length at 1x (with its sound when it has audio), images the
-/// "image and freeze-frame duration" preference (snapped to the frame grid) and colour cards 5 s. Fails with `overlap` for an occupied range, `trackLocked` for a locked
+/// "image and freeze-frame duration" preference (snapped to the frame grid), colour cards 5 s and
+/// titles 3 s (whole frames) with the given style or the default one. Fails with `overlap` for an occupied range, `trackLocked` for a locked
 /// target, and `invalidEdit` for no sources, unknown media or tracks, a clip that does not fit the
 /// track (e.g. audio-only media on a video track), or a time outside `0..=2^53` flicks.
 #[tauri::command]
@@ -91,7 +98,7 @@ pub fn add_clips(
     }
     let time = match placement {
         Placement::Append => Time::ZERO,
-        Placement::Insert { at } => at,
+        Placement::Insert { at } | Placement::Overlay { at } => at,
         Placement::Drop { start, .. } => start,
     };
     if !(0..=MAX_IPC_FLICKS).contains(&time.flicks()) {
@@ -781,6 +788,146 @@ pub fn rename_project(
         doc.execute(Box::new(RenameProject::new(name))).map(Some)
     })?;
     Ok(())
+}
+
+/// Edits the content of a title (F2.02, F2.03) as an ADR-0006 gesture: the docked editor and the
+/// inspector field send `update` at most once per animation frame while typing, `commit` on blur
+/// or Ctrl+Enter (one history entry `setText`), and `cancel_gesture` on Escape. Line breaks are
+/// `"\n"`; empty content is allowed. Content equal to the committed one records nothing.
+///
+/// Errors: `trackLocked`, `invalidEdit` (unknown clip, not a text clip, more than 10 000 bytes).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn set_text(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clip: ClipId,
+    content: String,
+    phase: EditPhase,
+) -> Result<(), IpcError> {
+    let command = SetText::new(clip, content);
+    state.edit(&app, |doc| {
+        let changes = command.changes(&doc.committed())?;
+        edit_if_changed(doc, phase, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
+/// Sets one style field (or the whole style) on every listed title (F2.04-F2.12); clips that are
+/// not titles are skipped. Sliders are gestures (`update` per frame, `commit` on release); toggles,
+/// selects and typed values send one `commit`. On a mixed selection send the primary clip's
+/// sub-style (`fill`, `stroke`, `shadow`, `background`, `glow`) with the edited field changed.
+/// A value every clip already has records nothing.
+///
+/// Errors: `trackLocked`, `invalidEdit` (no text clip listed, empty list, unknown clip, value out
+/// of range: see the ranges on `TextStyle`).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn set_text_style(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clips: Vec<ClipId>,
+    value: TextStyleValue,
+    phase: EditPhase,
+) -> Result<(), IpcError> {
+    let command = SetTextStyle::new(clips, value);
+    state.edit(&app, |doc| {
+        let changes = command.changes(&doc.committed())?;
+        edit_if_changed(doc, phase, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
+/// Every font family for the font picker, sorted case-insensitively by name: bundled, imported
+/// (`<app data>/fonts/`) and system fonts. Waits for the start-up font scan. Fetch it again after
+/// `import_fonts`. A title whose family is not in the list renders with "Noto Sans" (show a
+/// missing-font badge).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn list_fonts(state: State<'_, AppState>) -> Result<Vec<FontFamilyInfo>, IpcError> {
+    let fonts = state.fonts.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        fonts.wait_ready();
+        fonts
+            .handle
+            .library()
+            .families
+            .iter()
+            .map(FontFamilyInfo::from_engine)
+            .collect()
+    })
+    .await
+    .map_err(|err| IpcError::Internal(err.to_string()))
+}
+
+/// Copies font files (`.ttf`, `.otf`, `.ttc`) into `<app data>/fonts/` (deduplicated by content;
+/// a name clash gets a numeric suffix) and adds them to the font library. Not an undoable edit:
+/// fonts are app data, not part of the project. Per-file failures are in `rejected`.
+///
+/// Errors: `io` (the fonts folder cannot be created or written).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn import_fonts(app: AppHandle, paths: Vec<String>) -> Result<FontImport, IpcError> {
+    import_font_files(&app, paths.into_iter().map(PathBuf::from).collect()).await
+}
+
+/// The file dialog for `import_fonts` (multi-select, filtered to `.ttf .otf .ttc`); `null` when
+/// cancelled. `filterLabel` is the translated name of the file-type filter.
+///
+/// Errors: as `import_fonts`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn import_fonts_dialog(
+    app: AppHandle,
+    filter_label: String,
+) -> Result<Option<FontImport>, IpcError> {
+    let (tx, mut rx) = tauri::async_runtime::channel(1);
+    let mut dialog = app
+        .dialog()
+        .file()
+        .add_filter(filter_label, &["ttf", "otf", "ttc"]);
+    if let Some(window) = app.get_webview_window(crate::MAIN_WINDOW) {
+        dialog = dialog.set_parent(&window);
+    }
+    dialog.pick_files(move |files| {
+        tx.try_send(files).ok();
+    });
+    let Some(files) = rx.recv().await.flatten() else {
+        return Ok(None);
+    };
+    let paths: Vec<PathBuf> = files
+        .into_iter()
+        .filter_map(|file| file.into_path().ok())
+        .collect();
+    if paths.is_empty() {
+        return Ok(None);
+    }
+    import_font_files(&app, paths).await.map(Some)
+}
+
+/// Copies and loads `paths` off the async runtime (hashing and the library rebuild block), then
+/// redraws the preview so titles with a newly available family re-render.
+async fn import_font_files(app: &AppHandle, paths: Vec<PathBuf>) -> Result<FontImport, IpcError> {
+    let into = app
+        .path()
+        .app_data_dir()?
+        .join(crate::fonts::IMPORTED_FONTS_DIR);
+    let state = app.state::<AppState>();
+    let fonts = state.fonts.clone();
+    let report = tauri::async_runtime::spawn_blocking(move || {
+        fonts.wait_ready();
+        fonts.handle.import(&paths, &into)
+    })
+    .await
+    .map_err(|err| IpcError::Internal(err.to_string()))?
+    .map_err(|err| IpcError::Io(err.to_string()))?;
+    state.redraw_preview();
+    Ok(FontImport::from_engine(report))
 }
 
 /// Cancels the open gesture (ADR-0006) and restores the state before it; records nothing. Call it
@@ -1722,6 +1869,80 @@ mod tests {
         edit_if_changed(doc, phase, changes, Box::new(command)).unwrap()
     }
 
+    /// A title added at 0 by `add_clips` with `overlay`, as the `T` key does.
+    fn with_title() -> (Document, ClipId) {
+        let mut doc = Document::new(Project::new("Text"));
+        let add = AddClips::new(
+            vec![NewClipSource::Text {
+                content: "Your text".into(),
+                style: None,
+            }],
+            Placement::Overlay { at: Time::ZERO },
+        );
+        let id = add.clip_ids()[0];
+        doc.execute(Box::new(add)).unwrap();
+        assert_eq!(doc.undo_label(), Some(HistoryLabel::AddText));
+        (doc, id)
+    }
+
+    fn text_edit(doc: &mut Document, id: ClipId, content: &str, phase: EditPhase) -> Option<()> {
+        let command = SetText::new(id, content);
+        let changes = command.changes(&doc.committed()).unwrap();
+        edit_if_changed(doc, phase, changes, Box::new(command)).unwrap()
+    }
+
+    #[test]
+    fn a_typing_session_is_one_set_text_entry_and_typing_back_records_nothing() {
+        let (mut doc, id) = with_title();
+        let entries = doc.history_len();
+        for typed in ["H", "He", "Hey"] {
+            text_edit(&mut doc, id, typed, EditPhase::Update);
+        }
+        text_edit(&mut doc, id, "Hey", EditPhase::Commit);
+        assert_eq!(doc.history_len(), entries + 1);
+        assert_eq!(doc.undo_label(), Some(HistoryLabel::SetText));
+        // Typing and deleting back to the committed text: no entry.
+        text_edit(&mut doc, id, "Hey!", EditPhase::Update);
+        text_edit(&mut doc, id, "Hey", EditPhase::Commit);
+        assert_eq!(doc.history_len(), entries + 1);
+        // A style value the title already has records nothing either.
+        let size = SetTextStyle::new(
+            vec![id],
+            TextStyleValue::Size(app_core::TextStyle::default().size),
+        );
+        assert_eq!(size.changes(&doc.committed()), Ok(false));
+    }
+
+    #[test]
+    fn font_views_serialize_in_camel_case() {
+        let family = engine::text::FontFamily {
+            family: "Noto Sans".into(),
+            origin: engine::text::FontOrigin::Bundled,
+            styles: vec![engine::text::FontStyle {
+                weight: 700,
+                italic: true,
+            }],
+        };
+        assert_eq!(
+            serde_json::to_value(FontFamilyInfo::from_engine(&family)).unwrap(),
+            serde_json::json!({
+                "family": "Noto Sans", "source": "bundled",
+                "styles": [{ "weight": 700, "italic": true }]
+            })
+        );
+        let report = engine::text::ImportReport {
+            families: vec!["X".into()],
+            rejected: vec![(PathBuf::from("a.txt"), engine::text::RejectReason::NotAFont)],
+        };
+        assert_eq!(
+            serde_json::to_value(FontImport::from_engine(report)).unwrap(),
+            serde_json::json!({
+                "families": ["X"],
+                "rejected": [{ "path": "a.txt", "reason": "notAFont" }]
+            })
+        );
+    }
+
     #[test]
     fn an_unchanged_value_records_nothing_and_a_drag_back_closes_the_gesture() {
         let (mut doc, id) = with_video();
@@ -1931,6 +2152,7 @@ pub async fn start_export(
         slot: std::sync::Arc::clone(&state.exports),
         transport,
         files: std::sync::Arc::clone(&state.exported_files),
+        fonts: state.fonts.handle.clone(),
     };
     export::start(&state.jobs, env, prepared)
 }

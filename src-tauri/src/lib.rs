@@ -3,6 +3,7 @@
 mod autosave;
 mod export;
 mod ffmpeg_check;
+mod fonts;
 mod import;
 mod ipc;
 mod jobs;
@@ -146,6 +147,11 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::start_export,
             commands::reveal_exported_file,
             commands::open_exported_file,
+            commands::set_text,
+            commands::set_text_style,
+            commands::list_fonts,
+            commands::import_fonts,
+            commands::import_fonts_dialog,
         ])
         .events(collect_events![
             ProjectChanged,
@@ -192,6 +198,10 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
         // The phase argument of gesture-capable commands (ADR-0006 §4). Exported on its own so the
         // UI's gesture helper can use it before the first such command lands.
         .typ::<app_core::EditPhase>()
+        // Limits of the title editor (design `text.md` §3); the inspector keeps its sliders inside
+        // the style ranges, which the commands enforce.
+        .constant("MAX_TEXT_LEN", app_core::text::MAX_TEXT_LEN)
+        .constant("DEFAULT_FONT_FAMILY", app_core::text::DEFAULT_FONT_FAMILY)
         // Time (flicks) and revisions are 64-bit; both stay far below 2^53 in practice.
         .dangerously_cast_bigints_to_number()
         .mocks()
@@ -286,11 +296,24 @@ pub fn run() {
                     state.report_missing(&handle, asset);
                 }
             }));
+            // Fonts load on their own thread: bundled first, then imported and system fonts;
+            // each step redraws the preview (titles may change).
+            let redraw = app.handle().clone();
+            let fonts = fonts::Fonts::start(
+                fonts::bundled_dir(app.handle()),
+                app_data_dir.join(fonts::IMPORTED_FONTS_DIR),
+                move || {
+                    if let Some(state) = redraw.try_state::<AppState>() {
+                        state.redraw_preview();
+                    }
+                },
+            );
             let state = AppState::new(project, recovery.clone(), jobs, previews);
             // The engine reads the state's snapshot; every publish wakes it.
-            let preview = Preview::create(&main, state.shared_snapshot());
+            let preview = Preview::create(&main, state.shared_snapshot(), fonts.handle.clone());
             app.manage(
                 state
+                    .with_fonts(fonts)
                     .with_preview(preview)
                     .with_preferences(preferences)
                     .with_launch_path(launch_path)

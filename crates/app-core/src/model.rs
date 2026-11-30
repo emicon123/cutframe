@@ -53,6 +53,8 @@ id_type!(
 pub const DEFAULT_IMAGE_DURATION: Time = Time::from_seconds(5);
 /// Default length of a new colour clip.
 pub const DEFAULT_COLOR_DURATION: Time = Time::from_seconds(5);
+/// Default length of a new text clip.
+pub const DEFAULT_TEXT_DURATION: Time = Time::from_seconds(3);
 /// Commands that create or shorten clips keep at least this many project frames.
 pub const MIN_CLIP_FRAMES: i64 = 1;
 
@@ -174,8 +176,11 @@ pub enum ClipSource {
     Freeze { media: MediaId, source_time: Time },
     /// A solid colour card.
     Color { color: Rgba8 },
-    /// A title. Task 0510 adds the style fields and the rendering.
-    Text { content: String },
+    /// A title (design `text.md` §3). `content` is the text as typed; line breaks are `'\n'`.
+    Text {
+        content: String,
+        style: crate::text::TextStyle,
+    },
 }
 
 impl ClipSource {
@@ -213,7 +218,7 @@ impl Clip {
         }
     }
 
-    /// A title for a text track, with default visual props.
+    /// A title for a text track, with the default style and default visual props.
     pub fn text(
         name: impl Into<String>,
         start: Time,
@@ -223,6 +228,7 @@ impl Clip {
         Self {
             source: ClipSource::Text {
                 content: content.into(),
+                style: crate::text::TextStyle::default(),
             },
             ..Self::color(name, start, duration, Rgba8::BLACK)
         }

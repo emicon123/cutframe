@@ -90,7 +90,7 @@ released, and `edit` only publishes when the closure reports a change (`state.rs
 |---|---|---|---|
 | `getProject` | — | `ProjectState` | Once at start-up |
 | `addTrack` | `kind`, `index?: number` | `TrackId` | `index` clamped into the kind's section |
-| `addClips` | `sources: NewClipSource[]`, `placement: Placement` | `ClipId[]` | One undo step; ids in source order |
+| `addClips` | `sources: NewClipSource[]`, `placement: Placement` | `ClipId[]` | One undo step (`addText` when every source is `{ kind: "text", content, style \| null }`); ids in source order; `placement` `{ kind: "overlay", at }` puts clips on the topmost free unlocked overlay track of their kind (titles: text tracks) or a new top track |
 | `moveClips` | `clips`, `anchor`, `start`, `track: TrackTarget`, `phase: EditPhase` | — | Gesture; absolute start |
 | `trimClip` | `clip`, `edge: "start" \| "end"`, `time`, `phase` | — | Gesture; clamped, never rejected |
 | `splitClips` | `clips`, `at` | `ClipId[]` | Right halves, in track order |
@@ -105,6 +105,11 @@ released, and `edit` only publishes when the closure reports a change (`state.rs
 | `setClipProperty` | `clips`, `value: PropertyValue`, `phase` | — | Gesture for sliders; scale axes clamped by the UI to `CLIP_SCALE_MIN..=CLIP_SCALE_MAX` (0.01–100) in size. Field values (`positionX`/`Y`, `scaleX`/`Y`, `scaleXKeepRatio`/`scaleYKeepRatio`, `rotateBy`, `cropLeft`/`Top`/`Right`/`Bottom`, `flipHorizontal`/`Vertical`) change one field of each clip's own value; crop edges clamp per clip to leave `CLIP_CROP_MIN_VISIBLE`; any clip out of range fails the whole edit |
 | `resetClipProperties` | `clips`, `properties: ClipPropertyKey[] \| null` | — | Task 0350; `null` = every property, incl. `preservePitch`; one undo step |
 | `setCanvasBackground` | `background: CanvasBackground`, `phase` | — | Task 0350; gesture for the blur slider and colour picker; `invalidEdit` for blur outside 0..=1 or non-image media |
+| `setText` | `clip`, `content`, `phase` | — | Task 0510; gesture (`update` per frame while typing, `commit` on blur/Ctrl+Enter = one `setText` entry); equal content records nothing; `invalidEdit` for a non-text clip or over `MAX_TEXT_LEN` bytes |
+| `setTextStyle` | `clips`, `value: TextStyleValue`, `phase` | — | Task 0510; `{ key, value }` with one key per style field (`fontFamily` keeps weight/italic) or `style` (the whole `TextStyle`); sub-styles (`fill`, `stroke`, `shadow`, `background`, `glow`) are set whole; non-text clips skipped; `invalidEdit` when no text clip is listed or a value is out of range |
+| `listFonts` | — | `FontFamilyInfo[]` | Task 0510; async, waits for the start-up font scan; `{ family, source: bundled \| imported \| system, styles: { weight, italic }[] }`, sorted by name |
+| `importFonts` | `paths: string[]` | `FontImport` | Task 0510; copies to `<app data>/fonts/` (dedup by blake3), new library generation; `{ families, rejected: { path, reason: notAFont \| unreadable }[] }`; `io` when the folder cannot be written; not an undoable edit |
+| `importFontsDialog` | `filterLabel` | `FontImport \| null` | Task 0510; `.ttf .otf .ttc` file dialog, then `importFonts` |
 | `removeTrack` | `id` | — | Refuses the main track |
 | `renameTrack` | `id`, `name` | — | Non-empty |
 | `renameProject` | `name` | — | Non-empty |
