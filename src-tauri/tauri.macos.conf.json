@@ -7,6 +7,8 @@
     },
     "macOS": {
       "minimumSystemVersion": "13.0",
+      "signingIdentity": "-",
+      "hardenedRuntime": false,
       "frameworks": [
         "../.ffmpeg/lib/libavcodec.61.dylib",
         "../.ffmpeg/lib/libavdevice.61.dylib",

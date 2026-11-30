@@ -2,23 +2,32 @@ name: CI
 
 # Manual only (decision of 2026-11-22): local checks on the Windows machine are the gate, so CI does
 # not run on push or pull requests. Start it with `gh workflow run ci.yml` when a clean-checkout run
-# is wanted (before a release, after packaging changes).
+# is wanted (before a release, after packaging changes). The macOS job (ADR-0010 decision 10) is the
+# gate for macOS-specific changes: `gh workflow run ci.yml -f platforms=macos` runs it alone.
 on:
   workflow_dispatch:
+    inputs:
+      platforms:
+        description: Which jobs to run
+        type: choice
+        options: [both, windows, macos]
+        default: both
 
+# Keyed by the input too, so a macOS-only run does not cancel a Windows-only run on the same ref.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ inputs.platforms }}
   cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Windows is the only platform (CLAUDE.md, decision of 2026-11-22). Local checks on the developer's
-  # Windows machine are the gate; this job is an optional, manually started clean-checkout run.
+  # Windows is the primary platform (CLAUDE.md, ADR-0010). Local checks on the developer's Windows
+  # machine are the gate; this job is an optional, manually started clean-checkout run.
   # Cheap checks run first so a formatting or UI error fails within minutes, before the Rust build.
   windows:
     name: Windows (checks, tests, licences, installer, smoke test)
+    if: inputs.platforms != 'macos'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -264,4 +273,285 @@ jobs:
         with:
           name: cutframe-windows-installer
           path: target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+
+  # macOS 13+ on Apple Silicon (ADR-0010). No Mac is available, so this job is the macOS gate
+  # (decision 10): FFmpeg setup, the `pnpm check` steps, the .app bundle, bundle checks (rpaths,
+  # Frameworks, minimum OS, ad-hoc signature, licences) and the smoke test.
+  #
+  # Unlike the Windows job, the checks do not stop at the first failure: while the port is in
+  # progress (tasks 0430-0470) a run should show everything that is still broken. Every check after
+  # the FFmpeg setup runs as long as that setup succeeded (`!cancelled()`), and the bundle checks run
+  # as long as the bundle was built; any failed step still fails the job. Nothing is skipped
+  # because it is "not ready on macOS yet".
+  macos:
+    name: macOS arm64 (checks, tests, licences, app bundle, smoke test)
+    if: inputs.platforms != 'windows'
+    runs-on: macos-latest # arm64 (Apple Silicon); ADR-0010: no Intel or universal build
+    timeout-minutes: 120
+    env:
+      # ADR-0010 decision 2: the deployment target is 13.0 for the Rust build too (the bundle's
+      # LSMinimumSystemVersion comes from src-tauri/tauri.macos.conf.json).
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions-rust-lang/setup-rust-toolchain@v2 # reads rust-toolchain.toml (rustfmt, clippy), caches cargo
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      # bindgen 0.71 (rusty_ffmpeg 0.16) needs libclang 20 or older. It finds the Command Line
+      # Tools' libclang through xcode-select; logged so a runner image change is easy to spot.
+      - name: Toolchain versions
+        run: |
+          sw_vers
+          uname -m
+          xcode-select -p
+          clang --version
+          rustc --version
+          node --version
+          pnpm --version
+
+      # Pinned LGPL shared FFmpeg (scripts/ffmpeg.json "macos-arm64"): download, SHA-256 check,
+      # licence gate, then FFMPEG_DIR / FFMPEG_INCLUDE_DIR / FFMPEG_LIBS_DIR / FFMPEG_LINK_MODE go to
+      # GITHUB_ENV and .ffmpeg/bin to GITHUB_PATH. Must run before any cargo step.
+      - name: Provision FFmpeg (pinned, SHA-256 and LGPL checked)
+        id: ffmpeg
+        run: pnpm setup:ffmpeg
+
+      # The `pnpm check` steps, in its order, one step each.
+      - if: ${{ !cancelled() && steps.ffmpeg.outcome == 'success' }}
+        run: cargo fmt --all --check
+      - name: Third-party licence notices
+        if: ${{ !cancelled() && steps.ffmpeg.outcome == 'success' }}
+        run: pnpm gen:licenses
+      - if: ${{ !cancelled() && steps.ffmpeg.outcome == 'success' }}
+        run: pnpm test:scripts
+      - if: ${{ !cancelled() && steps.ffmpeg.outcome == 'success' }}
+        run: pnpm --dir ui typecheck
+      - if: ${{ !cancelled() && steps.ffmpeg.outcome == 'success' }}
+        run: pnpm --dir ui lint
+      - if: ${{ !cancelled() && steps.ffmpeg.outcome == 'success' }}
+        run: pnpm --dir ui exec prettier --check .
+      - if: ${{ !cancelled() && steps.ffmpeg.outcome == 'success' }}
+        run: pnpm --dir ui test
+      - if: ${{ !cancelled() && steps.ffmpeg.outcome == 'success' }}
+        run: pnpm --dir ui build
+
+      # Covers the cfg(target_os = "macos") code.
+      - if: ${{ !cancelled() && steps.ffmpeg.outcome == 'success' }}
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Tests (GPU tests on the runner's paravirtual Metal device)
+        if: ${{ !cancelled() && steps.ffmpeg.outcome == 'success' }}
+        run: cargo test --workspace
+
+      # The contract must not depend on the platform: a cfg-gated command or type shows up here.
+      - name: Generated bindings are up to date
+        if: ${{ !cancelled() && steps.ffmpeg.outcome == 'success' }}
+        run: git diff --exit-code -- ui/src/bindings.ts
+
+      # cargo-deny is not repeated here: the Windows job runs it with --all-features, and its result
+      # does not depend on the host.
+
+      # Only the .app (the .dmg and the updater bundle belong to release.yml, task 0470). As in the
+      # Windows job, src-tauri/tauri.updater.conf.json is NOT merged, so createUpdaterArtifacts stays
+      # off and the build needs no TAURI_SIGNING_PRIVATE_KEY. src-tauri/tauri.macos.conf.json is
+      # merged automatically on macOS: it copies the FFmpeg dylibs into Contents/Frameworks and signs
+      # ad-hoc (signingIdentity "-"; Tauri signs nothing without an identity).
+      - name: Build the app bundle
+        id: bundle
+        if: ${{ !cancelled() && steps.ffmpeg.outcome == 'success' }}
+        run: pnpm tauri build --bundles app
+
+      - name: Locate the app bundle
+        id: app
+        if: ${{ !cancelled() && steps.bundle.outcome == 'success' }}
+        run: |
+          app="$PWD/target/release/bundle/macos/Cutframe.app"
+          if [ ! -d "$app" ]; then
+            echo "::error title=App bundle missing::$app not found"
+            ls -la target/release/bundle/macos || true
+            exit 1
+          fi
+          exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+          echo "app=$app" >> "$GITHUB_OUTPUT"
+          echo "bin=$app/Contents/MacOS/$exe" >> "$GITHUB_OUTPUT"
+          echo "App: $app"
+          echo "Executable: $app/Contents/MacOS/$exe"
+          find "$app" -maxdepth 3 | sort
+
+      # The app loads FFmpeg only through @rpath from Contents/Frameworks: no absolute path into the
+      # build machine (.ffmpeg/lib, Homebrew), no rpath other than the bundle's own.
+      - name: Bundle links FFmpeg via @rpath from Contents/Frameworks
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        env:
+          APP: ${{ steps.app.outputs.app }}
+          BIN: ${{ steps.app.outputs.bin }}
+        run: |
+          fail=0
+          err() { echo "::error title=Bundle linkage::$1"; fail=1; }
+          fw="$APP/Contents/Frameworks"
+
+          echo "----- otool -L $BIN -----"
+          otool -L "$BIN"
+          libs=$(otool -L "$BIN" | tail -n +2 | awk '{print $1}')
+          ff=$(echo "$libs" | grep -E '/lib(av|sw|postproc)[a-z]*\.' || true)
+          [ -n "$ff" ] || err "the executable links no FFmpeg library"
+          for l in $ff; do
+            case "$l" in
+              @rpath/*) [ -f "$fw/${l#@rpath/}" ] || err "$l is linked but $fw/${l#@rpath/} is missing" ;;
+              *) err "FFmpeg linked by absolute path, not @rpath: $l" ;;
+            esac
+          done
+          for l in $libs; do
+            case "$l" in
+              @rpath/*|/usr/lib/*|/System/Library/*) ;;
+              *) err "non-system library outside the bundle: $l" ;;
+            esac
+          done
+
+          echo "----- LC_RPATH -----"
+          rpaths=$(otool -l "$BIN" | awk '/cmd LC_RPATH/{f=1} f&&/ path /{print $2; f=0}')
+          echo "$rpaths"
+          echo "$rpaths" | grep -qx '@executable_path/../Frameworks' || err "no LC_RPATH @executable_path/../Frameworks"
+          for r in $rpaths; do
+            case "$r" in
+              @executable_path/*|@loader_path/*) ;;
+              *) err "absolute LC_RPATH in the shipped binary: $r" ;;
+            esac
+          done
+
+          echo "----- Contents/Frameworks -----"
+          ls -la "$fw"
+          for d in "$fw"/*.dylib; do
+            [ -e "$d" ] || { err "no dylibs in $fw"; break; }
+            for l in $(otool -L "$d" | tail -n +2 | awk '{print $1}'); do
+              case "$l" in
+                @rpath/*) [ -f "$fw/${l#@rpath/}" ] || err "$(basename "$d") needs $l, missing from Frameworks" ;;
+                /usr/lib/*|/System/Library/*) ;;
+                *) err "$(basename "$d") links a library outside the bundle: $l" ;;
+              esac
+            done
+          done
+          exit $fail
+
+      # ADR-0010 decision 2: macOS 13.0 everywhere (Info.plist, the executable, the dylibs).
+      - name: Bundle targets macOS 13.0
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        env:
+          APP: ${{ steps.app.outputs.app }}
+          BIN: ${{ steps.app.outputs.bin }}
+        run: |
+          fail=0
+          plist=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP/Contents/Info.plist" || true)
+          echo "LSMinimumSystemVersion: $plist"
+          [ "$plist" = "13.0" ] || { echo "::error title=Minimum OS::LSMinimumSystemVersion is '$plist', expected 13.0"; fail=1; }
+          # awk reads to the end (no `exit`): an early exit would SIGPIPE otool and fail under pipefail.
+          minos() { otool -l "$1" | awk '/cmd LC_BUILD_VERSION/{f=1} f && !done && / minos /{print $2; done=1}'; }
+          m=$(minos "$BIN")
+          echo "$(basename "$BIN"): minos $m"
+          [ "$m" = "13.0" ] || { echo "::error title=Minimum OS::executable minos is '$m', expected 13.0"; fail=1; }
+          for d in "$APP"/Contents/Frameworks/*.dylib; do
+            m=$(minos "$d")
+            echo "$(basename "$d"): minos $m"
+            # Newer than 13.0 would stop the app from loading on macOS 13.
+            if [ -z "$m" ] || [ "$(printf '%s\n13.0\n' "$m" | sort -t. -k1,1n -k2,2n | tail -n 1)" != "13.0" ]; then
+              echo "::error title=Minimum OS::$(basename "$d") minos is '$m', above 13.0"; fail=1
+            fi
+          done
+          exit $fail
+
+      # Ad-hoc signature (ADR-0010 decision 8): arm64 code must be signed to run, and a dylib changed
+      # after signing makes macOS call the app "damaged".
+      - name: Code signature is valid (ad-hoc)
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        env:
+          APP: ${{ steps.app.outputs.app }}
+        run: |
+          codesign -dv --verbose=2 "$APP" 2>&1
+          codesign --verify --deep --strict --verbose=2 "$APP"
+
+      # Licence gate on what users get: the dylibs inside the bundle (same rules as .ffmpeg/lib; it
+      # also fails if a library listed in scripts/ffmpeg.json is missing from Frameworks).
+      - name: Bundled FFmpeg dylibs are the pinned LGPL build
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        run: node scripts/check-ffmpeg-license.mjs "${{ steps.app.outputs.app }}/Contents/Frameworks" --platform macos-arm64
+
+      - name: Bundled FFmpeg licence, notice and fonts are present
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        env:
+          RES: ${{ steps.app.outputs.app }}/Contents/Resources
+        run: |
+          fail=0
+          for f in licenses/ffmpeg/LICENSE.txt licenses/ffmpeg/NOTICE.txt fonts/NotoSans/NotoSans-Regular.ttf fonts/NotoSans/OFL.txt; do
+            [ -f "$RES/$f" ] || { echo "::error title=Bundle resources::missing Contents/Resources/$f"; fail=1; }
+          done
+          if [ -f "$RES/licenses/ffmpeg/LICENSE.txt" ] && ! grep -q 'GNU LESSER GENERAL PUBLIC LICENSE' "$RES/licenses/ffmpeg/LICENSE.txt"; then
+            echo "::error title=Bundle resources::licenses/ffmpeg/LICENSE.txt is not the LGPL text"; fail=1
+          fi
+          exit $fail
+
+      # `--smoke-test` (src-tauri/src/smoke_test.rs) on the bundled executable: the LGPL check of the
+      # loaded FFmpeg and one offscreen frame. On macOS it does not present to a native preview yet
+      # (task 0440), so the Windows checks for mode=Native / backend=Dx12 / presented>=30 are not
+      # applied. Exit code 2 (no GPU adapter) is a warning for now: the runner is a VM whose
+      # paravirtual Metal device may not be usable by wgpu. Every other failure fails the step.
+      - name: Smoke test (bundled app)
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        timeout-minutes: 5 # backstop; the app's own watchdog exits with code 5 after 90 s
+        env:
+          BIN: ${{ steps.app.outputs.bin }}
+          NO_COLOR: "1"
+        run: |
+          set +e
+          log=$("$BIN" --smoke-test 2>&1)
+          code=$?
+          set -e
+          echo "----- smoke test log ($BIN) -----"
+          printf '%s\n' "$log"
+          echo "----- exit code $code -----"
+          # Exit codes of src-tauri/src/smoke_test.rs (keep in sync with `Outcome`).
+          case $code in
+            0) ;;
+            1) reason='no offscreen frame rendered' ;;
+            2) reason='no GPU adapter, the preview is unavailable' ;;
+            3) reason='no adapter can present to the native preview window' ;;
+            4) reason='too few frames presented to the preview window' ;;
+            5) reason='watchdog: the smoke test did not finish within 90 s (hang)' ;;
+            6) reason='linked FFmpeg failed the LGPL licence check' ;;
+            *) reason='unexpected exit code (crash, panic or dyld error?)' ;;
+          esac
+          if [ "$code" -eq 2 ]; then
+            echo "::warning title=Smoke test skipped (no GPU)::exit code 2: $reason. The runner exposes no wgpu adapter; the offscreen frame was not tested. Not fatal until task 0440."
+            exit 0
+          fi
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Smoke test failed::exit code $code: $reason"
+            exit 1
+          fi
+          line=$(printf '%s\n' "$log" | grep 'smoke test passed' | tail -n 1 || true)
+          if [ -z "$line" ]; then
+            echo '::error title=Smoke test failed::exit code 0 but no "smoke test passed" line in the log'
+            exit 1
+          fi
+          case "$line" in
+            *backend=Metal*) ;;
+            *) echo "::warning title=Smoke test::preview is not on Metal: $line" ;;
+          esac
+          echo "Smoke test passed: $line"
+
+      # For manual tests on a Mac. ditto keeps the symlinks, extended attributes and signatures that
+      # a plain zip would break. Unsigned by Apple: see ADR-0010 for the first-launch steps.
+      - name: Zip the app bundle
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        run: ditto -c -k --keepParent "${{ steps.app.outputs.app }}" "$RUNNER_TEMP/Cutframe-macos-arm64.app.zip"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        with:
+          name: cutframe-macos-arm64-app
+          path: ${{ runner.temp }}/Cutframe-macos-arm64.app.zip
           if-no-files-found: error

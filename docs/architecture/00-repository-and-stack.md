@@ -209,6 +209,17 @@ installed DLLs are the pinned LGPL build with licence and notice files, verifies
 association is per-user (`HKCU`, no admin), then uninstalls silently and checks the association is
 gone.
 
+A second job on `macos-latest` (arm64, ADR-0010) is the macOS gate. The `platforms` input
+(`both` by default, `windows`, `macos`) picks the jobs: `gh workflow run ci.yml -f platforms=macos`.
+With `MACOSX_DEPLOYMENT_TARGET=13.0` it provisions the pinned macOS FFmpeg (`pnpm setup:ffmpeg`),
+runs the `pnpm check` steps and the bindings check, and builds `Cutframe.app` (`tauri build --bundles
+app`, ad-hoc signed through `tauri.macos.conf.json`, no updater artifacts). It then checks the
+bundle: FFmpeg linked only via `@rpath` with the dylibs in `Contents/Frameworks`, the only rpath
+`@executable_path/../Frameworks`, minimum OS 13.0, `codesign --verify --deep --strict`, the LGPL
+check on the bundled dylibs, licence/notice/font resources, and runs `--smoke-test` (exit code 2,
+no GPU adapter, is a warning for now). The zipped `.app` is uploaded as an artifact. Unlike the
+Windows job, its checks keep running after a failure, so one run shows everything still broken.
+
 Release (`.github/workflows/release.yml`) runs on a `v*` tag, refuses a tag that does not match the
 workspace version in `Cargo.toml`, and checks the updater prerequisites first (signing-key secrets
 present, `plugins.updater.pubkey` a real minisign key). It builds the NSIS installer with
