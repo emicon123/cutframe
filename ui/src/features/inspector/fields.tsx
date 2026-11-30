@@ -4,7 +4,9 @@
  * the model; a drag shows Rust's in-progress state (ADR-0006), never a local copy.
  */
 import { RotateCcw } from "lucide-react";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useId, useRef, useState } from "react";
+
+import type { Rgba8 } from "@/bindings";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,7 +15,9 @@ import { t } from "@/i18n";
 import { beginGesture, type GestureSender } from "@/ipc/gesture";
 import { cn } from "@/lib/utils";
 
+import { createColorGesture } from "./colorGesture";
 import { createSliderGesture } from "./sliderGesture";
+import { colorFromInput, colorToInput, formatColor, parseColor } from "./transformValues";
 
 const identity = (value: number) => value;
 
@@ -268,6 +272,70 @@ export function FieldGroup({ label, actions, children }: FieldGroupProps) {
         <div className="flex items-center gap-1">{actions}</div>
       </div>
       {children}
+    </div>
+  );
+}
+
+export type ColorFieldProps = {
+  /** Accessible names of the native picker and the hex field. */
+  label: string;
+  hexLabel: string;
+  color: Rgba8;
+  mixed?: boolean;
+  disabled?: boolean;
+  /** The native picker keeps the alpha of `color`; a typed hex may carry its own. */
+  send: GestureSender<Rgba8>;
+};
+
+/**
+ * A colour: the native picker (a gesture while it is open, `colorGesture.ts`) and a hex field
+ * (one commit per typed value).
+ */
+export function ColorField({
+  label,
+  hexLabel,
+  color,
+  mixed = false,
+  disabled = false,
+  send,
+}: ColorFieldProps) {
+  const [gesture] = useState(createColorGesture<Rgba8>);
+  // A pick still open when the field goes away (selection changed) is cancelled.
+  useEffect(() => () => gesture.cancel(), [gesture]);
+  // The native `change` event (the picker closed on a new colour); React's onChange is `input`.
+  const pickerRef = useRef<HTMLInputElement>(null);
+  const onPicked = useEffectEvent((value: string) => gesture.change(colorFromInput(value, color), send));
+  useEffect(() => {
+    const element = pickerRef.current;
+    if (!element) return;
+    const onChange = () => onPicked(element.value);
+    element.addEventListener("change", onChange);
+    return () => element.removeEventListener("change", onChange);
+  }, []);
+
+  return (
+    <div className="flex items-center gap-2">
+      <input
+        ref={pickerRef}
+        type="color"
+        aria-label={label}
+        value={colorToInput(color)}
+        disabled={disabled}
+        className="h-7 w-10 shrink-0 cursor-pointer rounded-md border border-input bg-transparent focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default disabled:opacity-50"
+        onChange={(event) => gesture.input(colorFromInput(event.target.value, color), send)}
+        onBlur={gesture.blur}
+      />
+      <ValueField
+        aria-label={hexLabel}
+        className="w-auto flex-1"
+        inputMode="text"
+        value={color}
+        mixed={mixed}
+        disabled={disabled}
+        format={formatColor}
+        parse={parseColor}
+        onCommit={(value) => void beginGesture(send).commit(value)}
+      />
     </div>
   );
 }

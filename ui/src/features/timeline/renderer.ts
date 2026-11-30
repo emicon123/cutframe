@@ -8,6 +8,7 @@ import type {
   TrackKind,
   TrackView,
 } from "@/bindings";
+import { firstLine } from "@/features/text/textGesture";
 
 import {
   clipSourceMap,
@@ -200,6 +201,11 @@ function drawRuler(ctx: CanvasRenderingContext2D, { width, viewport, theme }: Sc
   ctx.stroke();
 }
 
+/** F1.36: a clip's name; a title shows its first line, so edits show up on the timeline (F2.02). */
+export function clipLabel(clip: Pick<ClipView, "name" | "source">): string {
+  return clip.source.kind === "text" ? firstLine(clip.source.content) || clip.name : clip.name;
+}
+
 function clipFill(clip: ClipView, kind: TrackKind, theme: TimelineTheme): string {
   // Colour cards show their colour; `#rrggbbaa` is valid CSS.
   return clip.source.kind === "color" ? clip.source.color : theme.clip[kind];
@@ -229,7 +235,7 @@ function drawClips(ctx: CanvasRenderingContext2D, track: TrackView, top: number,
     ctx.font = "500 12px 'Inter Variable', sans-serif";
     ctx.textBaseline = "top";
     const left = Math.max(x, 0) + 8;
-    ctx.fillText(clip.name, left, top + 9);
+    ctx.fillText(clipLabel(clip), left, top + 9);
     const duration = scene.durationText(clip.duration);
     ctx.font = "500 11px 'Inter Variable', sans-serif";
     ctx.globalAlpha = 0.75 * alpha;

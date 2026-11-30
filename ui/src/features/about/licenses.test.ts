@@ -33,6 +33,7 @@ const packages = [
   pkg("react", "MIT", "npm", "19.3.1"),
   pkg("wgpu", "MIT OR Apache-2.0", "cargo", "26.0.0"),
   pkg("Rust standard library", "MIT OR Apache-2.0", "rust", "1.100.0"),
+  pkg("Noto Sans", "OFL-1.1", "font", "2.015"),
 ];
 
 describe("filterPackages", () => {
@@ -50,6 +51,7 @@ describe("filterPackages", () => {
     ]);
     expect(filterPackages(packages, "19.3").map((p) => p.name)).toEqual(["react"]);
     expect(filterPackages(packages, "npm").map((p) => p.name)).toEqual(["react"]);
+    expect(filterPackages(packages, "font").map((p) => p.name)).toEqual(["Noto Sans"]);
   });
 
   it("needs every word to match", () => {

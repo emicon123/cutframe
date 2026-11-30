@@ -6,11 +6,39 @@ import { t } from "@/i18n";
 
 import { AudioSection } from "./AudioSection";
 import { DurationSection } from "./DurationSection";
-import { hasAudio, hasStillDuration, hasVisual, type InspectorSection, isRetimableItem } from "./sections";
+import {
+  hasAudio,
+  hasStillDuration,
+  hasVisual,
+  type InspectorSection,
+  isRetimableItem,
+  isText,
+} from "./sections";
 import { SpeedSection } from "./SpeedSection";
+import { TextSection } from "./TextSection";
+import {
+  BackgroundSection,
+  FontSection,
+  GlowSection,
+  GradientSection,
+  ParagraphSection,
+  ShadowSection,
+  StrokeSection,
+} from "./TextStyleSections";
 import { TransformSection } from "./TransformSection";
 
+const tt = t.inspector.text;
+
 export const SECTIONS: readonly InspectorSection[] = [
+  // Titles (design `text.md` §2): the content edits one clip, the style every selected title.
+  { id: "text", title: tt.title, applies: isText, single: true, Component: TextSection },
+  { id: "font", title: tt.font.title, applies: isText, Component: FontSection },
+  { id: "paragraph", title: tt.paragraph.title, applies: isText, Component: ParagraphSection },
+  { id: "gradient", title: tt.gradient.title, applies: isText, Component: GradientSection },
+  { id: "stroke", title: tt.stroke.title, applies: isText, Component: StrokeSection },
+  { id: "shadow", title: tt.shadow.title, applies: isText, Component: ShadowSection },
+  { id: "background", title: tt.background.title, applies: isText, Component: BackgroundSection },
+  { id: "glow", title: tt.glow.title, applies: isText, Component: GlowSection },
   { id: "transform", title: t.inspector.transform.title, applies: hasVisual, Component: TransformSection },
   { id: "audio", title: t.inspector.audio.title, applies: hasAudio, Component: AudioSection },
   { id: "speed", title: t.inspector.speed.title, applies: isRetimableItem, Component: SpeedSection },

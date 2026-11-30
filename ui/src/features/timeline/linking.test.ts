@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { textSource } from "@/features/text/testStyle";
+
 import {
   canDetachAudio,
   canReplaceMedia,
@@ -36,7 +38,7 @@ const tracks: LinkTrack[] = [
   {
     id: "titles",
     kind: "text",
-    clips: [{ id: "t1", duration: 50, source: { kind: "text", content: "Hi" } }],
+    clips: [{ id: "t1", duration: 50, source: textSource("Hi") }],
   },
 ];
 

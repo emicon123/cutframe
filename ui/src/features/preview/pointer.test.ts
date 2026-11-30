@@ -63,6 +63,7 @@ const deps: PreviewPointerDeps = {
     clip === "logo" ? { position: { x: -0.3, y: -0.3 }, scale: { x: 1, y: 1 }, rotation: 10 } : null,
   canvasSize: () => ({ width: 2000, height: 1000 }),
   setGuides: (next) => guides.push(next),
+  editText: (clip) => log.push(`edit ${clip}`),
   send: (clip, value, phase) => {
     // Rounded, so float noise (-0.24999999999999997) does not matter.
     const text = JSON.stringify(value.value, (_, v: unknown) =>
@@ -120,6 +121,24 @@ beforeEach(() => {
 afterEach(() => {
   detach();
   vi.unstubAllGlobals();
+});
+
+describe("preview pointer: double-click (F2.02)", () => {
+  const dblclick = (x: number, y: number) =>
+    element.dispatchEvent(new MouseEvent("dblclick", { clientX: x, clientY: y, button: 0 }));
+
+  it("asks to edit the layer under the pointer, never while playing", () => {
+    dblclick(210, 110);
+    playing = true;
+    dblclick(210, 110);
+    expect(log).toEqual(["edit logo"]);
+  });
+
+  it("does nothing off every layer", () => {
+    layout = { canvasRect, layers: [logo], handles: null };
+    dblclick(900, 50);
+    expect(log).toEqual([]);
+  });
 });
 
 describe("preview pointer: selection", () => {

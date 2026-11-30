@@ -4,35 +4,27 @@
  * field), the main-track clip blurred (amount slider, a gesture) or an image from the project's
  * media. Each pick or typed value is one `setCanvasBackground` commit.
  */
-import { useEffect, useState } from "react";
-
 import {
   type CanvasBackground,
   commands,
   type EditPhase,
   type MediaView_Serialize,
   type ProjectView_Serialize,
-  type Rgba8,
 } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { Thumbnail } from "@/features/media-bin/Thumbnail";
 import { t } from "@/i18n";
-import { beginGesture, type GestureSender } from "@/ipc/gesture";
+import { beginGesture } from "@/ipc/gesture";
 import { cn } from "@/lib/utils";
 
-import { createColorGesture } from "./colorGesture";
-import { SliderField, ValueField } from "./fields";
+import { ColorField, SliderField } from "./fields";
 import {
   blurFromPercent,
-  colorFromInput,
-  colorToInput,
   DEFAULT_BACKGROUND_COLOR,
   DEFAULT_BLUR,
   formatBlur,
-  formatColor,
   num,
   parseBlur,
-  parseColor,
 } from "./transformValues";
 
 const KINDS = ["color", "blur", "image"] as const satisfies readonly CanvasBackground["kind"][];
@@ -78,7 +70,14 @@ export function CanvasSection({ project }: { project: ProjectView_Serialize }) {
           );
         })}
       </div>
-      {background.kind === "color" && <ColorField color={background.color} />}
+      {background.kind === "color" && (
+        <ColorField
+          label={t.inspector.canvas.color}
+          hexLabel={t.inspector.canvas.colorHex}
+          color={background.color}
+          send={(color, phase) => sendBackground({ kind: "color", color }, phase)}
+        />
+      )}
       {background.kind === "blur" && (
         <>
           <SliderField
@@ -99,43 +98,6 @@ export function CanvasSection({ project }: { project: ProjectView_Serialize }) {
       {images.length === 0 && <p className="text-xs text-muted-foreground">{t.inspector.canvas.noImages}</p>}
       {background.kind === "image" && <ImagePicker images={images} selected={background.media} />}
     </section>
-  );
-}
-
-function ColorField({ color }: { color: Rgba8 }) {
-  const [gesture] = useState(createColorGesture<Rgba8>);
-  // A pick still open when the panel goes away (a clip got selected) is cancelled.
-  useEffect(() => () => gesture.cancel(), [gesture]);
-  const send: GestureSender<Rgba8> = (value, phase) => sendBackground({ kind: "color", color: value }, phase);
-
-  return (
-    <div className="flex items-center gap-2">
-      <input
-        type="color"
-        aria-label={t.inspector.canvas.color}
-        value={colorToInput(color)}
-        className="h-7 w-10 shrink-0 cursor-pointer rounded-md border border-input bg-transparent focus-visible:outline-2 focus-visible:outline-ring"
-        // React's onChange is the `input` event: the picker is being dragged.
-        onChange={(event) => gesture.input(colorFromInput(event.target.value, color), send)}
-        onBlur={gesture.blur}
-        // The native `change` event: the picker closed on a new colour.
-        ref={(element) => {
-          if (!element) return;
-          const onChange = () => gesture.change(colorFromInput(element.value, color), send);
-          element.addEventListener("change", onChange);
-          return () => element.removeEventListener("change", onChange);
-        }}
-      />
-      <ValueField
-        aria-label={t.inspector.canvas.colorHex}
-        className="w-auto flex-1"
-        inputMode="text"
-        value={color}
-        format={formatColor}
-        parse={parseColor}
-        onCommit={(value) => commitBackground({ kind: "color", color: value })}
-      />
-    </div>
   );
 }
 

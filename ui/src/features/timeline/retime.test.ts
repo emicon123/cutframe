@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ClipSource } from "@/bindings";
+import { textSource } from "@/features/text/testStyle";
 import { t } from "@/i18n";
 
 import {
@@ -34,7 +35,7 @@ describe("isRetimable", () => {
     expect(isRetimable(media(100, false, "img"), kinds)).toBe(false);
     expect(isRetimable({ kind: "freeze", media: "v", sourceTime: 0 }, kinds)).toBe(false);
     expect(isRetimable({ kind: "color", color: "#000000ff" }, kinds)).toBe(false);
-    expect(isRetimable({ kind: "text", content: "Hi" }, kinds)).toBe(false);
+    expect(isRetimable(textSource("Hi"), kinds)).toBe(false);
   });
 });
 

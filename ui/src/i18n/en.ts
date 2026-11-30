@@ -47,6 +47,7 @@ export const en = {
     home: "Home",
     end: "End",
     space: "Space",
+    enter: "Enter",
   },
   /** Main menu bar titles. */
   menu: {
@@ -182,6 +183,10 @@ export const en = {
     freezeFrame: "Freeze frame",
     /** F1.81: play the selected clips backwards (a toggle). */
     reverse: "Reverse",
+    /** F2.01: a title at the playhead. */
+    addText: "Add text",
+    /** F2.02: opens the docked editor for the selected title. */
+    editText: "Edit text",
   },
   view: {
     historyPanel: "History panel",
@@ -610,6 +615,9 @@ export const en = {
       insertFreezeFrame: "Freeze Frame",
       resetClipProperties: "Reset Properties",
       setCanvasBackground: "Canvas Background",
+      addText: "Add Text",
+      setText: "Edit Text",
+      setTextStyle: "Change Text Style",
     } satisfies Record<HistoryLabel, string>,
     /** Shown for a key this UI build does not know. */
     unknown: "Last Action",
@@ -737,7 +745,7 @@ export const en = {
       showLicense: (name: string) => `Show licence text of ${name}`,
       licenseText: "Licence text",
       noLicenseText: "No licence text was found for this package.",
-      ecosystems: { rust: "Rust", cargo: "Crate", npm: "npm" },
+      ecosystems: { rust: "Rust", cargo: "Crate", npm: "npm", font: "Font" },
     },
   },
   mediaBin: {
@@ -1014,6 +1022,76 @@ export const en = {
       resetAll: "Reset all",
       resetAllLabel: "Reset all transform properties",
     },
+    /** Title sections (F2.02-F2.12). Lengths in em show as % of the font size. */
+    text: {
+      title: "Text",
+      content: "Text content",
+      font: {
+        title: "Font",
+        size: "Size",
+        color: "Text colour",
+        colorHex: "Text colour (hex)",
+        opacity: "Text opacity",
+        style: "Font style",
+        bold: "Bold",
+        italic: "Italic",
+        underline: "Underline",
+        case: "Case",
+        cases: { asTyped: "As typed", upper: "UPPERCASE", lower: "lowercase", title: "Title Case" },
+      },
+      paragraph: {
+        title: "Paragraph",
+        align: "Alignment",
+        aligns: { left: "Align left", center: "Align centre", right: "Align right" },
+        letterSpacing: "Letter spacing",
+        lineSpacing: "Line spacing",
+        wrap: "Auto-wrap",
+        wrapWidth: "Wrap width",
+      },
+      gradient: {
+        title: "Gradient",
+        enabled: "Gradient fill",
+        color: "Gradient end colour",
+        colorHex: "Gradient end colour (hex)",
+        opacity: "Gradient end opacity",
+        angle: "Gradient angle",
+      },
+      stroke: {
+        title: "Stroke",
+        enabled: "Stroke",
+        color: "Stroke colour",
+        colorHex: "Stroke colour (hex)",
+        opacity: "Stroke opacity",
+        width: "Stroke width",
+      },
+      shadow: {
+        title: "Shadow",
+        enabled: "Shadow",
+        color: "Shadow colour",
+        colorHex: "Shadow colour (hex)",
+        opacity: "Shadow opacity",
+        blur: "Shadow blur",
+        distance: "Shadow distance",
+        angle: "Shadow angle",
+      },
+      background: {
+        title: "Background",
+        enabled: "Background box",
+        color: "Box colour",
+        colorHex: "Box colour (hex)",
+        opacity: "Box opacity",
+        padding: "Padding",
+        cornerRadius: "Corner radius",
+      },
+      glow: {
+        title: "Glow",
+        enabled: "Glow",
+        color: "Glow colour",
+        colorHex: "Glow colour (hex)",
+        opacity: "Glow strength",
+        radius: "Glow radius",
+      },
+    },
     canvas: {
       title: "Canvas",
       background: "Background",
@@ -1024,6 +1102,34 @@ export const en = {
       blurHint: "The main-track clip, blurred, fills the canvas behind it.",
       image: "Background image",
       noImages: "Import an image to use it as the background.",
+    },
+  },
+  /** Titles (F2.01-F2.13): the docked editor and the font picker. */
+  text: {
+    /** Content of a new title (design `text.md` §2). */
+    placeholder: "Your text",
+    /** The docked editor below the preview. */
+    editor: "Edit text",
+    editorHint: "Enter: new line · Ctrl+Enter: done · Esc: cancel",
+    done: "Done",
+    fonts: {
+      family: "Font",
+      choose: (family: string) => `Font: ${family}`,
+      search: "Search fonts",
+      loading: "Loading fonts…",
+      none: "No font matches.",
+      groups: { bundled: "Bundled", imported: "Imported", system: "System" },
+      import: "Import font…",
+      /** The file dialog's filter name. */
+      filter: "Fonts",
+      missing: "Missing",
+      missingTip: (family: string, fallback: string) =>
+        `${family} is not installed on this computer. The text is drawn with ${fallback}.`,
+      imported: (families: number) =>
+        families === 1 ? "1 font family imported" : `${families} font families imported`,
+      rejected: (files: number) =>
+        files === 1 ? "1 file could not be imported" : `${files} files could not be imported`,
+      reasons: { notAFont: "Not a font file", unreadable: "The file could not be read" },
     },
   },
   timeline: {

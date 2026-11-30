@@ -94,7 +94,8 @@ export function beginGesture<V>(send: GestureSender<V>): Gesture<V> {
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== "Escape") return;
+    // Escape during an IME composition only ends the composition (typing a title).
+    if (event.key !== "Escape" || event.isComposing) return;
     event.preventDefault();
     void gesture.cancel();
   };

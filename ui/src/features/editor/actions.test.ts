@@ -37,6 +37,7 @@ const ctx = (overrides: Partial<ActionContext> = {}): ActionContext => ({
   canDetach: false,
   canReverse: false,
   reversed: false,
+  textClip: null,
   canPlay: true,
   playing: false,
   looping: false,
@@ -188,6 +189,8 @@ describe("shortcutGroups", () => {
       { id: "trim-left", label: t.edit.trimLeft, keys: ["Q"] },
       { id: "trim-right", label: t.edit.trimRight, keys: ["W"] },
       { id: "freeze-frame", label: t.edit.freezeFrame, keys: ["Shift+F"] },
+      { id: "add-text", label: t.edit.addText, keys: ["T"] },
+      { id: "edit-text", label: t.edit.editText, keys: [t.keys.enter] },
       { id: "select-all", label: t.edit.selectAll, keys: ["Ctrl+A"] },
       { id: "deselect", label: t.edit.deselect, keys: [t.keys.escape] },
       { id: "preferences", label: t.edit.preferences, keys: ["Ctrl+,"] },
@@ -454,6 +457,7 @@ describe("clipFlags", () => {
       canDetach: false,
       canReverse: false,
       reversed: false,
+      textClip: null,
     });
   });
 

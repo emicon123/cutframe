@@ -41,6 +41,13 @@ describe("findShortcut", () => {
     expect(findShortcut(key("z", { ctrlKey: true, altKey: true }))).toBeUndefined();
   });
 
+  it("adds text with T and edits the selected title with Enter (F2.01, F2.02)", () => {
+    expect(findShortcut(key("t"))?.id).toBe("add-text");
+    expect(findShortcut(key("T"))?.id).toBe("add-text");
+    expect(findShortcut(key("Enter"))?.id).toBe("edit-text");
+    expect(findShortcut(key("t", { ctrlKey: true }))).toBeUndefined();
+  });
+
   it("finds the file shortcuts", () => {
     expect(findShortcut(key("n", { ctrlKey: true }))?.id).toBe("new-project");
     expect(findShortcut(key("o", { ctrlKey: true }))?.id).toBe("open-project");

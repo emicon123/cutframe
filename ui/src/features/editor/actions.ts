@@ -33,6 +33,7 @@ import {
 } from "@/features/timeline/editActions";
 import { canDetachAudio, linkToggle, type LinkToggle } from "@/features/timeline/linking";
 import { mediaKinds, reverseState } from "@/features/timeline/retime";
+import { addTextAtPlayhead, editSelectedText, selectedTextClip } from "@/features/text/addText";
 import {
   fitTimeline,
   goToEnd,
@@ -94,6 +95,8 @@ export type ActionContext = {
   canReverse: boolean;
   /** Every selected clip that can be reversed plays reversed (the toggle's check mark). */
   reversed: boolean;
+  /** The one selected title, which Enter opens in the docked editor (F2.02). */
+  textClip: ClipId | null;
   /** The timeline has content, so it can play (an empty one does not). */
   canPlay: boolean;
   /** The transport plays (any rate), from the latest `playbackTick`. */
@@ -113,7 +116,10 @@ export type ActionContext = {
 export type SelectionFlags = Pick<ActionContext, "clipsSelected" | "gapSelected">;
 
 /** The part that depends on both the selection and the clips it names. */
-export type ClipFlags = Pick<ActionContext, "linkToggle" | "canDetach" | "canReverse" | "reversed">;
+export type ClipFlags = Pick<
+  ActionContext,
+  "linkToggle" | "canDetach" | "canReverse" | "reversed" | "textClip"
+>;
 
 /** The playhead-store part of the context. */
 export type PlaybackFlags = Pick<ActionContext, "playing" | "looping" | "previewingMedia">;
@@ -154,6 +160,8 @@ export type ActionId =
   | "detach-audio"
   | "freeze-frame"
   | "reverse"
+  | "add-text"
+  | "edit-text"
   | "magnetic"
   | "preferences"
   | "history-panel"
@@ -468,6 +476,23 @@ export const ACTIONS: readonly Action[] = [
     checked: (ctx) => ctx.reversed,
     run: () => void toggleReverseSelection(),
   },
+  // F2.01, F2.02 (design `text.md` §2).
+  {
+    id: "add-text",
+    label: t.edit.addText,
+    shortcuts: [{ key: "t" }],
+    scope: "timeline",
+    enabled: editing,
+    run: () => void addTextAtPlayhead(),
+  },
+  {
+    id: "edit-text",
+    label: t.edit.editText,
+    shortcuts: [{ key: "Enter" }],
+    scope: "timeline",
+    enabled: (ctx) => editing(ctx) && ctx.textClip !== null,
+    run: editSelectedText,
+  },
   {
     id: "magnetic",
     label: t.edit.magnetic,
@@ -755,6 +780,9 @@ export const MENUS: readonly Menu[] = [
       "freeze-frame",
       "reverse",
       SEPARATOR,
+      "add-text",
+      "edit-text",
+      SEPARATOR,
       "magnetic",
       SEPARATOR,
       "select-all",
@@ -825,7 +853,13 @@ const NO_UI_FLAGS: UiFlags = {
 
 const NO_SELECTION: SelectionFlags = { clipsSelected: false, gapSelected: false };
 
-const NO_CLIP_FLAGS: ClipFlags = { linkToggle: null, canDetach: false, canReverse: false, reversed: false };
+const NO_CLIP_FLAGS: ClipFlags = {
+  linkToggle: null,
+  canDetach: false,
+  canReverse: false,
+  reversed: false,
+  textClip: null,
+};
 
 const NO_PLAYBACK: PlaybackFlags = { playing: false, looping: false, previewingMedia: false };
 
@@ -895,6 +929,7 @@ export function clipFlags(state: ProjectState | null, selected: readonly ClipId[
     canDetach: canDetachAudio(tracks, selected),
     canReverse: reverse !== null,
     reversed: reverse?.reversed ?? false,
+    textClip: selectedTextClip(tracks, selected),
   };
 }
 
@@ -942,9 +977,24 @@ export function actionLabel(action: Action, ctx: ActionContext): string {
 
 /** Display text of a key combination, e.g. `"Ctrl+Shift+S"`. */
 export function bindingLabel(binding: KeyBinding): string {
-  const { ctrl, shift, separator, escape, delete: del, left, right, up, down, home, end, space } = t.keys;
+  const {
+    ctrl,
+    shift,
+    separator,
+    escape,
+    delete: del,
+    left,
+    right,
+    up,
+    down,
+    home,
+    end,
+    space,
+    enter,
+  } = t.keys;
   const named: Record<string, string> = {
     " ": space,
+    Enter: enter,
     Escape: escape,
     Delete: del,
     ArrowLeft: left,

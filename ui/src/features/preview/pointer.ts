@@ -13,6 +13,7 @@
  * - Ctrl+wheel zooms (not during a manipulation); while zoomed, a left drag that hits no layer
  *   and any middle drag pan.
  * - A press while playing only pauses: the layout is not published during playback.
+ * - A double-click on a title opens the docked text editor below the preview (F2.02).
  *
  * The values come from the pure functions of `manipulate.ts`; stores and IPC come in as `deps`.
  */
@@ -23,6 +24,7 @@ import {
   type PreviewGuide_Deserialize,
   type PropertyValue,
 } from "@/bindings";
+import { editTextClip } from "@/features/text/addText";
 import { DRAG_THRESHOLD } from "@/features/timeline/hitTest";
 import { withLinked } from "@/features/timeline/selection";
 import { beginGesture, type Gesture } from "@/ipc/gesture";
@@ -77,6 +79,8 @@ export type PreviewPointerDeps = {
   canvasSize: () => { width: number; height: number } | null;
   setGuides: (guides: readonly PreviewGuide_Deserialize[]) => void;
   send: (clip: ClipId, value: PropertyValue, phase: EditPhase) => Promise<unknown>;
+  /** A double-click on `clip`'s layer: opens the text editor when it is a title. */
+  editText?: (clip: ClipId) => void;
 };
 
 function clipValues(clip: ClipId): StartValues | null {
@@ -119,6 +123,7 @@ export const appPointerDeps: PreviewPointerDeps = {
   },
   setGuides: setPreviewGuides,
   send: (clip, value, phase) => commands.setClipProperty([clip], value, phase),
+  editText: (clip) => void editTextClip(useProjectStore.getState().state?.project.tracks ?? [], clip),
 };
 
 /** Ctrl+wheel travel (CSS px of `deltaY`) per zoom step; one mouse notch is about 100. */
@@ -410,6 +415,12 @@ export function attachPreviewPointer(
     if (state.mode === "drag") cancelDrag({ mode: "done", pointerId: state.drag.pointerId });
   };
 
+  const onDoubleClick = (event: MouseEvent) => {
+    if (event.button !== 0 || deps.playing() || !deps.editText) return;
+    const layer = hitLayer(deps.layout(), here(event), deps.selection());
+    if (layer) deps.editText(layer.clip);
+  };
+
   const onWheel = (event: WheelEvent) => {
     if (!event.ctrlKey) return;
     // No page zoom, ever.
@@ -434,6 +445,7 @@ export function attachPreviewPointer(
   });
 
   element.addEventListener("wheel", onWheel, { passive: false });
+  element.addEventListener("dblclick", onDoubleClick);
   element.addEventListener("pointerdown", onPointerDown);
   element.addEventListener("pointermove", onPointerMove);
   element.addEventListener("pointerup", onPointerUp);
@@ -446,6 +458,7 @@ export function attachPreviewPointer(
     state = { mode: "idle" };
     unsubscribe();
     element.removeEventListener("wheel", onWheel);
+    element.removeEventListener("dblclick", onDoubleClick);
     element.removeEventListener("pointerdown", onPointerDown);
     element.removeEventListener("pointermove", onPointerMove);
     element.removeEventListener("pointerup", onPointerUp);

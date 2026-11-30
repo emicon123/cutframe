@@ -23,6 +23,7 @@ import {
   shortcutLabel,
   useActionContext,
 } from "@/features/editor/actions";
+import { TextEditDock } from "@/features/text/TextEditDock";
 import { t } from "@/i18n";
 import { mediaUrl } from "@/ipc/media";
 import { formatTimecode } from "@/lib/time";
@@ -70,6 +71,8 @@ export function PreviewArea() {
         {mode === "unavailable" && <PreviewMessage text={t.preview.unavailable} />}
         {mode === undefined && <PreviewMessage text={t.preview.loading} />}
       </div>
+      {/* Below the picture, never over it: the slot shrinks while a title is edited (F2.02). */}
+      <TextEditDock />
       <TransportBar />
     </div>
   );

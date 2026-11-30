@@ -212,7 +212,8 @@ Shortcut dispatch rules (`shortcuts.ts`):
 
 Actions: File (home, new, open, save, save as, import, project settings, exit), Edit (undo, redo,
 cut, copy, paste, duplicate, split, delete, ripple delete, trim left/right, link toggle, detach
-audio, freeze frame (Shift+F), reverse (toggle), magnetic, select all, deselect, history panel,
+audio, freeze frame (Shift+F), reverse (toggle), add text (T), edit text (Enter, the one selected
+title), magnetic, select all, deselect, history panel,
 preferences), View (media bin, inspector, history panel, zoom in/out/to fit,
 go to start/end, previous/next edit point, frame step back/forward by 1 and 10, reset panel layout,
 keyboard shortcuts), Help (keyboard shortcuts). An action may appear in several menus but is
@@ -311,7 +312,8 @@ until read (or 4 s when every file was added); a missing-media notice that opens
 
 **Inspector** (`features/inspector/`, clip-speed-audio design §6): with no clip selected it shows
 the project (name, settings, length) and the **Canvas** section; otherwise the clip sections in
-`registry.ts` (`SECTIONS`: Transform, Audio, Speed, Duration). `sections.ts` decides which show: a link group counts as one selected item, a section shows when every item has a clip it
+`registry.ts` (`SECTIONS`: Text, Font, Paragraph, Gradient, Stroke, Shadow, Background, Glow for
+titles, then Transform, Audio, Speed, Duration). `sections.ts` decides which show: a link group counts as one selected item, a section shows when every item has a clip it
 applies to (`applies`), and it edits every selected clip it applies to; `single` sections (Duration,
 sent as `trimClip`) need exactly one. Values come from the model (`shared`: the first value and
 whether the others differ, shown as "Mixed"); clips on a locked track disable the controls.
@@ -357,6 +359,20 @@ whether the others differ, shown as "Mixed"); clips on a locked track disable th
   losing focus with the gesture open commits its last value so it never blocks other edits,
   unmount cancels) plus a hex field (one commit). Blur: a `SliderField` gesture in percent. Image:
   a grid of the project's image media with posters (`Thumbnail`), one commit per pick.
+- **Titles** (task 0510, design `text.md` §2; `applies`: `isText`). *Text* (`TextSection.tsx`,
+  `single`): the content in a `<textarea>` bound to the same `setText` gesture as the docked editor
+  (below). The style sections (`TextStyleSections.tsx`) edit every selected title with one
+  `setTextStyle(clips, value, phase)` call: *Font* (`FontPicker`, size in canvas pixels of the
+  canvas height, colour + opacity, Bold (weight 700/400) / Italic / Underline toggles, case select),
+  *Paragraph* (alignment, letter spacing in % of the font size, line spacing ×, auto-wrap + width in
+  % of the canvas width) and the switchable *Gradient*, *Stroke*, *Shadow*, *Background*, *Glow*
+  (a check box; their fields show while it is on, values persist while off). Opacity is the alpha
+  of the `Rgba8` colour; em lengths show as % of the font size. Sub-styles go whole: the primary
+  (first selected, `primaryOf`) title's sub-style with the edited field changed (`subStyleValue`,
+  `gradientValue` in `features/text/textStyle.ts`), so a mixed selection ends up equal. Sliders are
+  gestures, toggles, selects and typed values one commit; `ColorField` (`fields.tsx`, shared with
+  Canvas) is the native picker plus hex field. The slider limits mirror Rust's ranges
+  (`TEXT_RANGES`); Rust validates.
 - Audio: `setClipProperty` volume / fadeIn / fadeOut. Speed: `setClipSpeed` (slider, field, presets
   0.25/0.5/1/2/4), `setClipProperty(preservePitch)` on the clips with sound, `setClipReverse`, the
   resulting duration and "muted above 4×". Duration (images, colour, freeze): seconds field →
@@ -368,6 +384,20 @@ a message by `previewMode`. The native slot reports its rectangle in physical pi
 place that calls `setPreviewVisible`. Dialogs and menus register with `usePreviewOccluder`, and the
 preview is hidden while any is open, because a native child window always sits above the DOM
 (ADR-0005).
+
+**Titles: adding and the docked editor** (task 0510, `features/text/`; F2.01-F2.05):
+
+| Module | Role |
+|---|---|
+| `addText.ts` | `addTextAtPlayhead` (`T`, Edit → Add text, the timeline toolbar's text button): `addClips([{ kind: "text", content: t.text.placeholder, style: null }], { kind: "overlay", at: playhead })`, then selects the clip and opens the dock with the text selected. `editTextClip` / `editSelectedText` open the dock on a title (double-click on the timeline or a preview layer, Enter) |
+| `textEditStore.ts` | vanilla store: the title the dock edits (`clip`) and whether to select its text |
+| `textGesture.ts` (pure, tested) | `createTextGesture`: one `setText` gesture per editing session (opens on the first input, `update` per frame via `beginGesture`, nothing sent while an IME composes, `commit` the last text, `cancel`); `clampTextLength` (UTF-8 bytes ≤ `MAX_TEXT_LEN`, on a character boundary); `firstLine` |
+| `useTextEditor.ts` | the field's state: the typed draft while a gesture is open, the model's content otherwise (undo shows up); commits what is still typed on unmount |
+| `TextEditDock.tsx` | the `<textarea>` in `PreviewArea` between the picture and the transport bar, so the native preview's slot shrinks (its `ResizeObserver` reports the new rect) and nothing covers it. Blur and Ctrl+Enter commit and close (switching apps commits but keeps it open), Escape cancels and closes, Enter is a line break, IME keys are left alone; global shortcuts ignore it (`isTextEntry`) |
+| `fonts.ts`, `FontPicker.tsx` | `listFonts` cached in `useFontStore` (fetched again after an import); `groupFonts` (Bundled / Imported / System, every search word), `isMissingFont` (case-insensitive; the badge says the title renders with `DEFAULT_FONT_FAMILY`); the picker lists inline in the inspector (no popover over the preview), with *Import font…* (`importFontsDialog`, a toast with rejected files and reasons; the first imported family is applied as one `fontFamily` commit) |
+
+`ipc/gesture.ts` ignores Escape while an IME composes. Timeline clips of a title show its first
+line (`clipLabel` in `renderer.ts`).
 
 **Direct manipulation in the preview** (task 0360, `preview-manipulation.md`; F1.64-F1.66). The DOM
 under the native preview receives pointer input (`HTTRANSPARENT`, ADR-0005 amendment 2026-11-29);
@@ -418,6 +448,8 @@ stateDiagram-v2
 - Cursors on hover (paused): `move` over an unlocked layer, `nwse-resize` / `nesw-resize` on corners,
   an inline-SVG rotate cursor (fallback `grab`) on the rotation handle, `grab` / `grabbing` for the
   zoomed pan.
+- A double-click on a layer (paused) calls `deps.editText`, which opens the docked editor when the
+  clip is a title.
 - The layout is in window pixels for the current zoom, pan and full screen, so these need nothing
   special. A source preview has no layers; nothing is selectable there.
 
@@ -482,9 +514,11 @@ comes back from `set_preferences`.
 Vitest (`ui/`), colocated `*.test.ts(x)`:
 
 - pure modules are tested directly: geometry, hit testing, selection, snapping, drag planning, drop,
-  gap, navigation, zoom math, filmstrip/waveform mapping, the product cache, browse, skim, waveform drawing, import summaries, relink, layout storage, shortcuts, actions, preview manipulation (`manipulate.ts`), the preview pointer state machine (`pointer.ts`, with fake deps) and the overlay sync;
+  gap, navigation, zoom math, filmstrip/waveform mapping, the product cache, browse, skim, waveform drawing, import summaries, relink, layout storage, shortcuts, actions, preview manipulation (`manipulate.ts`), the preview pointer state machine (`pointer.ts`, with fake deps), the overlay sync and the title
+  logic (`textGesture`, `fonts`, `textStyle`, `addText`);
 - components are tested with Testing Library: `MediaBin`, `HomeScreen`, `PreviewArea`, the inspector
-  sections (shell, Transform, Canvas, Audio, Speed, Duration), the dialogs,
+  sections (shell, Transform, Canvas, Audio, Speed, Duration, the title sections in
+  `TextInspector.test.tsx`), `TextEditDock`, the dialogs,
   `StatusBar`, `MainMenu`, `HistoryPanel`, `Toaster`, `ErrorDialog`, `AboutDialog`; the toast queue,
   error-toast mapping and licence search/paging are pure and tested directly;
 - `bindings.ts` mocks (`commands.*.mock`) come from tauri-specta's `.mocks()`; no test invents a Rust

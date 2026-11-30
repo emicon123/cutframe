@@ -264,19 +264,19 @@ inserted between existing ones.
 
 | ID | Feature | Notes | Status |
 |---|---|---|---|
-| F2.01 | Add a default text clip on a text track | | ? |
-| F2.02 | Edit text in the inspector and inline in the preview | | ? |
-| F2.03 | Multi-line text, text box with auto-wrap | | ? |
-| F2.04 | Font family from system fonts and bundled fonts | Bundled fonts must have permissive licences | ? |
-| F2.05 | Import custom font files | | ? |
-| F2.06 | Size, colour, bold, italic, underline, case | | ? |
-| F2.07 | Alignment, letter spacing, line spacing | | ? |
-| F2.08 | Stroke / outline (colour, width) | | ? |
-| F2.09 | Shadow (colour, opacity, blur, distance, angle) | | ? |
-| F2.10 | Background box (colour, opacity, padding, corner radius) | | ? |
-| F2.11 | Glow | | ? |
-| F2.12 | Gradient fill | | ? |
-| F2.13 | Emoji and full Unicode (RTL, CJK, Polish diacritics) | Text shaping | ? |
+| F2.01 | Add a default text clip on a text track | 0510 (ADR-0009, `text.md`): `addClips` with a text source and `Placement::Overlay` (topmost free unlocked text track, else a new top track), label `addText`, 3 s; UI: `T`, Edit → Add text, timeline toolbar Text button, adds at the playhead and opens the docked editor. app-core command tests, Vitest (`addText.test.ts`). Not manually tested in `pnpm dev` | done |
+| F2.02 | Edit text in the inspector and inline in the preview | 0510: `setText` gesture (one history entry per editing session, Escape restores); docked `<textarea>` below the native preview (IME-safe; Enter = newline, Ctrl+Enter/blur commit), opened by double-click on the clip or preview layer or Enter; inspector Text field. app-core + shell tests, Vitest (`TextEditDock.test.tsx`, `textGesture.test.ts`). Not manually tested in `pnpm dev` | done |
+| F2.03 | Multi-line text, text box with auto-wrap | 0510: line breaks and wrap with a wrap width (fraction of canvas width) in cosmic-text layout, unhinted in canvas pixels so breaks match at any preview quality; inspector Paragraph section. Engine tests and goldens `text_styles`, `text_polish`. Not manually tested in `pnpm dev` | done |
+| F2.04 | Font family from system fonts and bundled fonts | Bundled fonts must have permissive licences. 0510: bundled OFL fonts in `fonts/` (Noto Sans, Montserrat, Bebas Neue, Anton, Lobster; installer resource, licence list) plus system fonts via fontdb; `listFonts`; a missing family falls back to Noto Sans with a badge; inline font picker with search and groups. Engine tests, goldens, Vitest (`fonts.test.ts`). Not manually tested in `pnpm dev` | done |
+| F2.05 | Import custom font files | 0510: `importFonts` / `importFontsDialog` copy fonts into app data (deduplicated by hash, non-fonts rejected with a reason); Import font… in the picker applies the first family. Engine test `imports_are_copied_deduplicated_and_rejected_when_not_fonts`, Vitest. Projects store the family name only (a project moved to another PC shows the missing-font badge). Not manually tested in `pnpm dev` | done |
+| F2.06 | Size, colour, bold, italic, underline, case | 0510: `setTextStyle` (multi-clip, gestures for sliders): size (fraction of canvas height), colour + alpha, weight (synthetic bold when the face is missing), italic (synthetic slant), underline, case (as typed / upper / lower / title). Tests in `app-core` (case byte map proptest), goldens `text_polish`, `text_styles`, Vitest (`TextInspector.test.tsx`). UI offers weights 400/700 only. Not manually tested in `pnpm dev` | done |
+| F2.07 | Alignment, letter spacing, line spacing | 0510: left / centre / right, letter spacing (em), line spacing (×). Engine test `alignment_moves_short_lines`, golden `text_styles`, Vitest. Not manually tested in `pnpm dev` | done |
+| F2.08 | Stroke / outline (colour, width) | 0510: CPU raster stroke with round joins (tiny-skia), toggle keeps values. Golden `text_polish`, Vitest. Not manually tested in `pnpm dev` | done |
+| F2.09 | Shadow (colour, opacity, blur, distance, angle) | 0510: blurred silhouette (own 3-pass box blur) with offset by distance and angle; includes emoji. Golden `text_emoji`, engine test that effects never move the text, Vitest. Raster + shadow + glow measured 50 ms in the debug build (budget 8 ms, release not measured; cached for static titles). Not manually tested in `pnpm dev` | done |
+| F2.10 | Background box (colour, opacity, padding, corner radius) | 0510: rounded rectangle behind the text block. Golden `text_styles`, Vitest. Not manually tested in `pnpm dev` | done |
+| F2.11 | Glow | 0510: blurred silhouette in the glow colour and radius. Golden `text_styles`, Vitest. Not manually tested in `pnpm dev` | done |
+| F2.12 | Gradient fill | 0510: linear gradient fill (colour → colour, angle). Golden `text_styles`, preview-vs-export parity scene, Vitest. Not manually tested in `pnpm dev` | done |
+| F2.13 | Emoji and full Unicode (RTL, CJK, Polish diacritics) | Text shaping. 0510: cosmic-text (HarfRust shaping, bidi, per-script fallback to Windows fonts), colour emoji from system Segoe UI Emoji (COLR; checked on Windows 11 only). Goldens `text_polish`, `text_emoji`, `text_cjk`, `text_rtl` (OFL subset fixtures), bidi and colour-emoji tests, preview and export draw identical pixels. Not manually tested in `pnpm dev`; Windows 10 emoji not checked | done |
 | F2.14 | Per-character / per-word styling (rich text) | | ? |
 | F2.15 | Curved / arc text | | ? |
 | F2.16 | Text style presets (one-click styles) | Effects-as-data | ? |

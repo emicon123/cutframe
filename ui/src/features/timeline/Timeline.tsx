@@ -2,6 +2,7 @@ import {
   AudioLines,
   Film,
   FoldHorizontal,
+  LetterText,
   Link2,
   Magnet,
   Maximize2,
@@ -37,6 +38,7 @@ import {
 } from "@/features/editor/actions";
 import { t } from "@/i18n";
 import { importPathsForPlacement } from "@/features/media-bin/importActions";
+import { editTextClip } from "@/features/text/addText";
 import { useFileDrop } from "@/features/media-bin/useFileDrop";
 import { formatClipDuration, frameDuration } from "@/lib/time";
 import { cn } from "@/lib/utils";
@@ -111,6 +113,8 @@ function TimelineToolbar() {
       <AddTrackButton label={t.timeline.addVideoTrack} icon={Film} onClick={() => addTrack("video")} />
       <AddTrackButton label={t.timeline.addAudioTrack} icon={AudioLines} onClick={() => addTrack("audio")} />
       <AddTrackButton label={t.timeline.addTextTrack} icon={Type} onClick={() => addTrack("text")} />
+      <div className="mx-1 h-5 w-px bg-border" aria-hidden />
+      <ActionButton id="add-text" icon={LetterText} />
       <div className="mx-1 h-5 w-px bg-border" aria-hidden />
       <ActionButton id="split" icon={Scissors} />
       <ActionButton id="delete" icon={Trash2} />
@@ -410,6 +414,15 @@ function TimelineCanvas({
     canvas.addEventListener("pointercancel", onPointerUp);
     canvas.addEventListener("lostpointercapture", onPointerUp);
 
+    // F2.02: a double-click on a title opens the docked editor below the preview.
+    const onDoubleClick = (event: MouseEvent) => {
+      const rect = canvas.getBoundingClientRect();
+      const tracks = useProjectStore.getState().state?.project.tracks ?? [];
+      const hit = hitTest(event.clientX - rect.left, event.clientY - rect.top, tracks, viewport());
+      if (hit.kind === "clip") editTextClip(tracks, hit.clip.id);
+    };
+    canvas.addEventListener("dblclick", onDoubleClick);
+
     const detachPointer = attachPointerInteraction(canvas, {
       viewport,
       overlay: overlayRef.current,
@@ -433,6 +446,7 @@ function TimelineCanvas({
       unsubscribeDrag();
       unregisterDrop();
       canvas.removeEventListener("wheel", onWheel);
+      canvas.removeEventListener("dblclick", onDoubleClick);
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointerup", onPointerUp);
       canvas.removeEventListener("pointercancel", onPointerUp);

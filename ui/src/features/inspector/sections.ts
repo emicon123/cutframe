@@ -10,6 +10,7 @@ import type {
   ClipView_Serialize,
   MediaView_Serialize,
   ProjectView_Serialize,
+  TextStyle,
   TrackView_Serialize,
 } from "@/bindings";
 import { isRetimableKind } from "@/features/timeline/retime";
@@ -78,6 +79,14 @@ export const hasAudio = (item: InspectorItem): boolean => item.clip.audio != nul
 /** Video and audio media clips: speed, preserve pitch and reverse (Speed section). */
 export const isRetimableItem = (item: InspectorItem): boolean =>
   item.clip.source.kind === "media" && isRetimableKind(item.media?.kind);
+
+/** Titles: the Text section and the style sections (design `text.md` §2). */
+export const isText = (item: InspectorItem): boolean => item.clip.source.kind === "text";
+
+/** A title's style; `null` for other clips. */
+export function textStyleOf(item: InspectorItem): TextStyle | null {
+  return item.clip.source.kind === "text" ? item.clip.source.style : null;
+}
 
 /** Images, colour cards and freeze frames: a length typed by hand (Duration section). */
 export const hasStillDuration = (item: InspectorItem): boolean => {
