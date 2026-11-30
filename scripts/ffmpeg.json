@@ -33,17 +33,17 @@
   "macos-arm64": {
     "$comment": [
       "Pinned FFmpeg build for Cutframe (macOS Apple Silicon, aarch64-apple-darwin, macOS 13.0+, LGPL, shared; ADR-0010). There is no prebuilt LGPL macOS build, so this repository builds it: .github/workflows/ffmpeg-macos.yml (manual) builds the windows-x64 source commit with VideoToolbox/AudioToolbox and dav1d, LAME and OpenH264 linked statically into libavcodec, and uploads the archive to a prerelease of this repository (tag ffmpeg-macos-7.1-<yyyymmdd>, never 'latest', so the app updater never sees it). Read by scripts/setup-ffmpeg.mjs (pnpm setup:ffmpeg).",
-      "PLACEHOLDERS: buildTag, archive, url and sha256 marked TBD are filled in from the job summary of the first ffmpeg-macos.yml run; until then pnpm setup:ffmpeg refuses to run on macOS. 'libs' are the dylibs (named by their @rpath install names) that src-tauri/tauri.macos.conf.json copies into Cutframe.app/Contents/Frameworks; keep both lists in step.",
+      "Built by ffmpeg-macos.yml run 46399583983 (2026-11-30). 'libs' are the dylibs (named by their @rpath install names) that src-tauri/tauri.macos.conf.json copies into Cutframe.app/Contents/Frameworks; keep both lists in step.",
       "To update: run the workflow (gh workflow run ffmpeg-macos.yml), copy archive/url/sha256 from its job summary, run pnpm setup:ffmpeg and the checks on a Mac."
     ],
     "version": "7.1.5-12-g1fdbca85aa",
     "branch": "7.1",
     "variant": "macos-arm64-lgpl-shared",
     "minimumSystemVersion": "13.0",
-    "buildTag": "ffmpeg-macos-7.1-TBD",
+    "buildTag": "ffmpeg-macos-7.1-20261130",
     "archive": "ffmpeg-n7.1.5-12-g1fdbca85aa-macos-arm64-lgpl-shared-7.1.tar.xz",
-    "url": "https://github.com/emicon123/cutframe/releases/download/ffmpeg-macos-7.1-TBD/ffmpeg-n7.1.5-12-g1fdbca85aa-macos-arm64-lgpl-shared-7.1.tar.xz",
-    "sha256": "TBD",
+    "url": "https://github.com/emicon123/cutframe/releases/download/ffmpeg-macos-7.1-20261130/ffmpeg-n7.1.5-12-g1fdbca85aa-macos-arm64-lgpl-shared-7.1.tar.xz",
+    "sha256": "a13d3ab8aced2c7a822cc898b81691dda656358e1004675ecf925f81852f60cf",
     "license": "LGPL-3.0-or-later",
     "sourceCode": "https://github.com/FFmpeg/FFmpeg/tree/1fdbca85aaea513c9cc6c14d347f76543346d3da",
     "buildScripts": "https://github.com/emicon123/cutframe/blob/main/.github/workflows/ffmpeg-macos.yml",
