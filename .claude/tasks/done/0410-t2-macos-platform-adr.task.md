@@ -68,3 +68,21 @@ macOS port first needs a recorded decision that amends both. Tasks 0420–0470 i
   no longer says Windows is the only platform
 - tasks 0420–0480 are updated if the ADR changes their scope
 - no production code changes in this task
+
+## Status (2026-11-30)
+
+Done (docs only, no production code). ADR-0009 was already taken by text rendering (task 0510), so
+the decision is **ADR-0010** `docs/adr/0010-macos-second-platform.md`.
+
+- [x] **ADR-0010 accepted;** ADR-0001 and ADR-0005 carry 2026-11-30 amendments pointing to it;
+  `CLAUDE.md` ("What this is", "Hard constraints", Stack/Packaging, "Quality gates") no longer says
+  Windows is the only platform; `docs/architecture/README.md` and `00-repository-and-stack.md`
+  mark macOS as a Target.
+- [x] **Feature catalog:** section "Platform: macOS", F2.106–F2.112 (tasks 0420–0480).
+- [x] **Tasks 0420–0480 updated:** ADR-0010 references, Apple Silicon only (no `darwin-x86_64`),
+  deployment target 13.0, the WebKit floor (Safari 16.4), the macOS CI job as the gate, manual
+  checks on the friend's Mac or "not manually tested", SDR preview and the macOS-only `frames`
+  fallback (0440), zero copy only if copy-back misses the budget (0450), 0480 deferred.
+- User answers: Apple Silicon only (M1–M4), macOS 13+; no Mac available now, a friend's Mac later
+  for occasional manual tests; Apple Developer Program not joined (0480 deferred). Intel is a
+  revisit trigger (a user with an Intel Mac), not in scope.

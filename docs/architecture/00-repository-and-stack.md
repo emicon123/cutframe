@@ -9,8 +9,10 @@
 
 Cutframe is a Windows desktop video editor for one person's YouTube and Shorts work. The engine and
 the project model are Rust; the UI is a web frontend in WebView2 driven by typed IPC, and the preview
-is a native wgpu surface. Windows 10/11 x64 is the only supported platform for shipping, development
-and CI (ADR-0001 amendment of 2026-11-22).
+is a native wgpu surface. Windows 10/11 x64 is the only platform the code supports today, and it
+stays the development and primary CI platform (ADR-0001 amendment of 2026-11-22). **Target.**
+macOS 13+ on Apple Silicon as a second shipping platform, ADR-0010, tasks
+0420–0480.
 
 The repository is a Cargo workspace plus a pnpm workspace:
 
@@ -221,7 +223,9 @@ From `src-tauri/tauri.conf.json`:
 
 ## Links
 
-- [ADR-0001 — Tech stack](../adr/0001-tech-stack.md), with its 2026-11-22 Windows-only amendment
+- [ADR-0001 — Tech stack](../adr/0001-tech-stack.md), with its 2026-11-22 Windows-only amendment and its
+  2026-11-30 macOS amendment
+- [ADR-0010 — macOS as a second platform](../adr/0010-macos-second-platform.md)
 - [ADR-0002 — Project file format](../adr/0002-project-file-format.md)
 - [CLAUDE.md](../../CLAUDE.md): rules, agent table, task workflow
 - [05 — IPC contract](05-ipc-contract.md): how `bindings.ts` is generated

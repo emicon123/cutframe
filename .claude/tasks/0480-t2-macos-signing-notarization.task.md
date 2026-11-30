@@ -1,7 +1,11 @@
 # Task 0480: Apple Developer ID signing and notarization (optional)
 
 **Tier:** 2 · **Agents:** **user**, `devops` · **Depends on:** `0470`
-**Spec:** ADR-0009 (task 0410), ADR-0001 amendment "private use" (no code signing on Windows)
+**Spec:** ADR-0010 (task 0410), ADR-0001 amendment "private use" (no code signing on Windows)
+
+**Status (2026-11-30, ADR-0010):** deferred. The user has not joined the Apple Developer Program;
+the ad-hoc signed builds from 0470 ship until the user decides otherwise. Do not start this task
+without that decision.
 
 ## Why
 

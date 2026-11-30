@@ -3,7 +3,8 @@
 - **Status:** Accepted (2026-11-22, after the spike results below), amended 2026-11-22 (the Linux
   `frames` mode is legacy, see "Amendment 2026-11-22" at the end) and 2026-11-22 (render on change,
   preview resolution, full screen, see "Amendment 2026-11-22: render graph and playback") and
-  2026-11-29 (pointer input over the preview, see "Amendment 2026-11-29: pointer input")
+  2026-11-29 (pointer input over the preview, see "Amendment 2026-11-29: pointer input") and
+  2026-11-30 (macOS presentation, see "Amendment 2026-11-30: macOS (ADR-0010)")
 - **Date:** 2026-11-21
 
 ## Context
@@ -212,3 +213,26 @@ earlier amendments stand; this answers the open question above.
 Rejected: option (a), the engine hit-testing and issuing edits from the window procedure. It would
 add a second gesture driver next to `gesture.ts` (breaking its single ordered queue), native cursor
 and capture handling, and an awaited round trip for every hover.
+
+## Amendment 2026-11-30: macOS (ADR-0010)
+
+Accepted for task 0410; implemented by task 0440. macOS 13+ on Apple Silicon is a second platform
+(ADR-0010). Rules 2–6 and the earlier amendments apply to it unchanged; this adds to rule 1 and §7.
+
+1. **macOS ships the `native` mode too:** an `NSView` backed by a `CAMetalLayer`, a sibling above
+   the WKWebView in the window's content view, rendered by wgpu on the Metal backend only (no
+   software fallback; `unavailable` without an adapter). `set_preview_rect` keeps rule 2's
+   physical pixels; the shell converts them to points with the window's `backingScaleFactor`.
+   AppKit calls run on the main thread. The layer is SDR (`Bgra8Unorm`).
+2. **Pointer input:** the view's `hitTest:` returns nil, so input belongs to the webview, as in
+   the 2026-11-29 amendment.
+3. **`frames` fallback on macOS only.** The `frames` mode may be used on macOS when the native
+   view cannot be created, and as the macOS default if the native view fails the §7 checks on a
+   real Mac, until fixed. For that use it is maintained on macOS (WKWebView). It stays forbidden
+   on Windows, and the Linux build stays unmaintained (amendment 2026-11-22).
+4. **§7 on macOS:** the CI `--smoke-test` reports `mode=Native backend=Metal` and at least 30
+   presented frames on the `macos-latest` runner (if it has a Metal device; otherwise the reason is
+   recorded). The hardware checks (z-order, scale factors, minimise and full screen, hiding for
+   dialogs, 1080p60 present rate) are done on a real Mac when one is available and recorded in
+   ADR-0010; until then macOS releases ship with them marked "not checked". A failure applies
+   point 3 and reopens the preview part of ADR-0010, not the Windows decision.

@@ -14,10 +14,12 @@ See "Agent orchestration" and "Task workflow" below.
 
 **Cutframe** is a free, open-source (GPL-3.0-or-later, ADR-0007) consumer-style desktop video editor: a free alternative to
 editors such as CapCut (nominative comparison only, see "Hard constraints"). Shipped product: **Windows 10/11
-x64** with an easy NSIS installer (no admin rights) and automatic updates. Development happens on
-Windows only (decision of 2026-11-22): Linux and the Raspberry Pi are no longer development or CI
-platforms (ADR-0001 and ADR-0005 amendments). The legacy Linux code paths (`frames` preview mode)
-are still in the code but unmaintained.
+x64** (the primary platform) with an easy NSIS installer (no admin rights) and automatic updates,
+and, since ADR-0010 (2026-11-30), **macOS 13+ on Apple Silicon** (`aarch64-apple-darwin`) as a
+second platform: an ad-hoc signed `.dmg` with automatic updates (port in progress, tasks 0420–0480). Development happens on Windows
+only (decision of 2026-11-22; no Mac is available): Linux and the Raspberry Pi are no longer
+development or CI platforms (ADR-0001 and ADR-0005 amendments). The legacy Linux code paths
+(`frames` preview mode) are still in the code but unmaintained on Linux.
 
 **Purpose: hobby use, developed in the open.** Cutframe is built for one person's own hobby video
 editing (e.g. YouTube videos and Shorts), not as a commercial product. The source is public and
@@ -38,12 +40,17 @@ prompts, commit messages, source UI strings) is in **English**. The UI also ship
 
 ## Hard constraints (these shape every decision)
 
-- Windows 10/11 x64 is the only platform: shipping, development and CI. Do not add Linux CI jobs,
-  and do not spend effort keeping Linux builds working.
+- Windows 10/11 x64 is the primary platform: shipping, development, primary CI and performance
+  budgets. macOS 13+ on Apple Silicon (no Intel or universal build) is the
+  second shipping platform (ADR-0010); its code lives behind `cfg(target_os = "macos")` and must
+  never change Windows behaviour. No other platform: do not add Linux CI jobs, and do not spend
+  effort keeping Linux builds working.
 - FFmpeg is LGPL only and dynamically linked. No GPL components (`deny.toml` enforces the crate
   licence policy).
 - No CapCut names, logos or assets anywhere in the product.
 - The installer must not need admin rights (NSIS `currentUser`) and the app must update itself.
+  On macOS the bundle is ad-hoc signed and not notarized (no Apple Developer Program; task 0480 is
+  deferred); updates are verified by the updater's minisign signature on both platforms.
 - "Cutframe" (`app.cutframe.editor`) is the product name (confirmed 2026-11-29). Never change the
   identifier: that breaks updates and app-data paths.
 - Our own code is GPL-3.0-or-later (`LICENSE`, ADR-0007); dependencies stay permissive or LGPL-dynamic
@@ -54,7 +61,9 @@ prompts, commit messages, source UI strings) is in **English**. The UI also ship
 - **Engine + backend:** Rust (edition 2024), `wgpu` (WGSL shaders), FFmpeg 7.x via `rsmpeg`, `cpal`.
 - **Shell:** Tauri 2. **UI:** React 19 + TypeScript + Vite + Tailwind v4 + shadcn/ui + Zustand, pnpm.
 - **IPC:** typed via `tauri-specta`. Never hand-write TS types for Rust commands.
-- **Packaging:** NSIS (`currentUser`), `tauri-plugin-updater`, release builds in GitHub Actions on `windows-latest`.
+- **Packaging:** NSIS (`currentUser`), `tauri-plugin-updater`, release builds in GitHub Actions on `windows-latest`;
+  macOS (ADR-0010): ad-hoc signed `.app` + `.dmg`, own LGPL FFmpeg dylibs in
+  `Contents/Frameworks`, built on `macos-latest` (arm64).
 
 ## Architecture rules (do not break without a new ADR)
 
@@ -98,10 +107,17 @@ area's agent.
   `cargo deny --all-features check` (when dependencies changed; install with
   `cargo install cargo-deny@0.22.0 --locked`, the version CI pins) and, after any IPC change,
   `pnpm bindings` with the result committed.
-- CI (`.github/workflows/ci.yml`, Windows only) does **not** run automatically: no push or PR
-  trigger, only manual `gh workflow run ci.yml`. Start it only when a clean-checkout run is worth
-  the wait (before a release tag, after packaging/installer changes); it adds the NSIS installer
-  build and the installer smoke test. Do not wait for or check CI after an ordinary push.
+- CI (`.github/workflows/ci.yml`: Windows, plus a macOS arm64 job from task 0470) does
+  **not** run automatically: no push or PR trigger, only manual `gh workflow run ci.yml`. Start it
+  only when a clean-checkout run is worth the wait (before a release tag, after packaging/installer
+  changes); it adds the NSIS installer build and the installer smoke test. Do not wait for or check
+  CI after an ordinary push.
+- **macOS gate (ADR-0010):** no Mac is available, so the manual macOS CI job is the gate for
+  macOS-specific changes (`cfg(target_os = "macos")` code, macOS packaging, the macOS FFmpeg
+  build): run it and get it green before pushing such a change, and before every release tag.
+  Manual tests on a real Mac (a friend's Mac) happen occasionally, before a release that
+  changes macOS code; a task whose only open items are manual Mac tests may move to `done/` with
+  them marked "not manually tested".
 - `ui/src/bindings.ts` is generated by tauri-specta — never hand-edit it and never hand-write TS
   types for Rust commands.
 - Rust is the source of truth: model changes are commands with undo/redo; no model logic in
@@ -154,7 +170,7 @@ pnpm bindings                  # regenerate ui/src/bindings.ts after any IPC cha
 cargo test -p app-core         # fast model tests, no GPU needed
 ```
 
-Windows installers are built in CI; a `v*` tag triggers `.github/workflows/release.yml` (builds a draft GitHub
+Windows installers (and, from task 0470, the macOS `.dmg` files) are built in CI; a `v*` tag triggers `.github/workflows/release.yml` (builds a draft GitHub
 Release and publishes it once all assets are uploaded), and the tag must match the workspace version in `Cargo.toml`.
 
 ## Git

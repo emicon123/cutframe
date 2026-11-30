@@ -50,6 +50,7 @@ inserted between existing ones.
 | 2026-11-22 | `f37e796` | F0.28, F0.29 | Done by task 0006 (edit transactions). Tier 0 now: 8 done, 10 partial, 17 missing. |
 | 2026-11-22 | `3841d6f` | F3.31, F3.45 | User decision on the media design: basic HDR→SDR tone mapping and hardware decode move to Tier 1 (Preview section, IDs kept; tasks 0310/0320/0330). Task 0700 and 0750 trimmed. |
 | 2026-11-22 | `8174ada` | Tiers 2–3 | Private hobby use (`CLAUDE.md` "Purpose"): 35 rows set to `n/a`; tasks 0620, 0790, 0820 and 0830 removed, others trimmed. |
+| 2026-11-30 | `114931d` | macOS port | ADR-0010 (task 0410): new section "Platform: macOS" with F2.106–F2.112 (tasks 0420–0480), all `missing`. |
 
 ## Tiers
 
@@ -424,6 +425,22 @@ inserted between existing ones.
 | F2.103 | Animated GIF export | Out of scope (private hobby use): GIF is not a YouTube format | n/a |
 | F2.104 | Social presets (vertical 1080×1920, square, etc.) | 0390 Shorts (1080 × 1920) + 0650 Square (default for a 1:1 canvas); output keeps the canvas aspect (choose the canvas preset first). 4:5 and other platforms `n/a` (not YouTube formats). Vitest. Not manually tested in `pnpm dev` | done |
 | F2.105 | Video cover / thumbnail: pick a frame or image, add text, embed in file and use in recent projects | 0650: cover from a timeline frame or an image file (jpg/png/webp/bmp), JPEG ≤ 1920 px embedded as an attached-picture stream (mp4 `covr`, faststart kept, A/V unchanged), `coverMissing` / `coverFailed`; on success a home copy in `covers/` becomes the recent entry's `customCover` (unsaved projects: at first save). Engine, recent-store and Vitest dialog tests. Missing: text on the cover (needs the text engine, task 0510); not manually tested in `pnpm dev` (player check of the embedded cover) | partial |
+
+### Platform: macOS
+
+ADR-0010: macOS 13+ on Apple Silicon (`aarch64-apple-darwin`) as a second platform; no Intel build.
+Windows stays the primary platform. No Mac is available, so the manual macOS CI job is the gate;
+manual checks on a friend's Mac are occasional.
+
+| ID | Feature | Notes | Status |
+|---|---|---|---|
+| F2.106 | LGPL FFmpeg for macOS (Apple Silicon) | *LGPL.* 0420: our own shared FFmpeg 7.1 arm64 build in CI (no `--enable-gpl`/`nonfree`, VideoToolbox/AudioToolbox, deployment target 13.0, `@rpath` dylibs), published as a release asset and pinned by sha256 in `scripts/ffmpeg.json`; cross-platform `pnpm setup:ffmpeg`, licence check and About notice | missing |
+| F2.107 | Cutframe builds, passes its tests and runs on macOS | 0430: `cfg` audit, Metal-only wgpu, CoreAudio feeder priority, macOS paths, `RunEvent::Opened`, ⌘ shortcuts and labels, native app menu (standard Edit items), WKWebView check (needs Safari 16.4+ WebKit); CPU decode | missing |
+| F2.108 | Native preview on macOS | ADR-0005 amendment 2026-11-30. 0440: `NSView` + `CAMetalLayer` above the WKWebView, same rect/visibility/pointer contract as Windows, SDR; `frames` as the macOS-only fallback; smoke test `mode=Native backend=Metal`; §7 checks on a real Mac when available | missing |
+| F2.109 | Hardware decode with VideoToolbox | 0450: copy-back first, zero copy (`CVPixelBuffer` → `IOSurface` → Metal → wgpu) only if needed. Software fallback for unsupported codecs and profiles, as on Windows | missing |
+| F2.110 | Export with VideoToolbox encoders (H.264, HEVC) | *LGPL.* 0460: `h264_videotoolbox` / `hevc_videotoolbox` first in the macOS chain, software VideoToolbox as the fallback, `hvc1` tag; Windows chain unchanged | missing |
+| F2.111 | macOS `.dmg` downloads with automatic updates | 0470: manual `macos-latest` CI job, ad-hoc signed `.app` + `.dmg` in the tagged release, `darwin-aarch64` in the one `latest.json` (minisign), bundle-swap install in `updater.rs`, `docs/install-macos.md` ("Open Anyway") | missing |
+| F2.112 | Developer ID signing and notarization (optional) | 0480: deferred, the user has not joined the Apple Developer Program (99 USD/year); ad-hoc builds from F2.111 need "Open Anyway" once per install | missing |
 
 ---
 

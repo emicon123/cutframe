@@ -9,12 +9,13 @@ Sections: Status, Date, Context, Decision, Rationale (incl. rejected options), C
 
 | ADR | Title | Status |
 |---|---|---|
-| [0001](0001-tech-stack.md) | Tech stack: Rust + Tauri 2 + React 19 + wgpu | Accepted (amended 2026-11-22) |
+| [0001](0001-tech-stack.md) | Tech stack: Rust + Tauri 2 + React 19 + wgpu | Accepted (amended 2026-11-22, 2026-11-30) |
 | [0002](0002-project-file-format.md) | Project file format and schema migrations | Accepted (amended 2026-11-22) |
 | [0003](0003-ipc-conventions.md) | IPC conventions | Proposed |
 | [0004](0004-threading-and-model-ownership.md) | Threading and model ownership | Accepted (amended 2026-11-22) |
-| [0005](0005-preview-presentation-per-platform.md) | Preview presentation per platform | Accepted (amended 2026-11-22, 2026-11-29) |
+| [0005](0005-preview-presentation-per-platform.md) | Preview presentation per platform | Accepted (amended 2026-11-22, 2026-11-29, 2026-11-30) |
 | [0006](0006-edit-transactions.md) | Edit transactions for gestures and compound edits | Accepted |
 | [0007](0007-project-licence.md) | Project licence: GPL-3.0-or-later | Accepted |
 | [0008](0008-effects-as-data.md) | Effects as data: packages, references and migrations | Accepted |
 | [0009](0009-text-rendering.md) | Text rendering: shaping, rasterisation and fonts | Accepted |
+| [0010](0010-macos-second-platform.md) | macOS as a second platform | Accepted |

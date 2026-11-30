@@ -1,7 +1,7 @@
 # ADR-0001: Tech stack — Rust + Tauri 2 + React 19 + wgpu
 
 - **Status:** Accepted, amended 2026-11-22 (Windows is the only platform; private use, no code
-  signing; see the amendments at the end)
+  signing) and 2026-11-30 (macOS as a second platform, ADR-0010); see the amendments at the end
 - **Date:** 2026-11-21
 
 ## Context
@@ -119,6 +119,9 @@ Rejected:
 
 ## Amendment 2026-11-22: Windows is the only platform
 
+*(Partly superseded on 2026-11-30: macOS is a second shipping platform, see "Amendment 2026-11-30"
+below and ADR-0010. Windows stays the development and primary CI platform; the Linux rules stand.)*
+
 Decided by the user on 2026-11-22.
 
 - **Windows 10/11 x64 is the only platform** for shipping, development and CI. Linux ARM64 (Raspberry
@@ -156,3 +159,28 @@ Decided by the user on 2026-11-22.
   it. Amendment 2026-11-29 (releases are public): the app no longer uses it on its own; it is
   opt-in through `CUTFRAME_ENCODERS` for tests, CI and debugging (export.md decision F28). The code
   still ships in `avcodec-61.dll`.
+
+## Amendment 2026-11-30: macOS as a second platform (ADR-0010)
+
+Decided by the user on 2026-11-29/30 (task 0410). Details and rejected options: ADR-0010.
+
+- **Platforms:** Windows 10/11 x64 stays the primary platform (development, primary CI,
+  performance budgets). **macOS 13+ on Apple Silicon** (`aarch64-apple-darwin`) is a second
+  shipping platform; no Intel or universal build (revisit trigger: a user with an Intel Mac).
+  Linux stays unmaintained, with no CI.
+- **Stack table, macOS column:** shell webview WKWebView; GPU wgpu on Metal (no software fallback,
+  `unavailable` without an adapter); hardware decode VideoToolbox (copy-back first, zero copy
+  later); encode `h264_videotoolbox` / `hevc_videotoolbox`; audio `cpal` on CoreAudio; FFmpeg our
+  own LGPL shared build (dylibs in `Contents/Frameworks`); packaging an ad-hoc signed `.dmg` plus
+  the updater bundle; CI a manual `macos-latest` (arm64) job. Requirement 2 (easy installation, no admin
+  rights, automatic updates) applies on macOS too.
+- **Principle 3 (zero copy)** applies to macOS only after the VideoToolbox zero-copy step (task
+  0450); until then macOS copies decoded frames back to the CPU path.
+- **Code signing:** still none on Windows. On macOS the bundle is ad-hoc signed only; Developer ID
+  signing and notarization (task 0480) are deferred because the user has not joined the Apple
+  Developer Program.
+- **Quality gates:** `pnpm check` on the Windows machine stays the primary gate. The manual
+  macOS CI job is the gate for macOS-specific changes and runs before every release tag;
+  manual tests on a real Mac are occasional (ADR-0010 decision 10).
+- **Unchanged:** the stack, the architecture principles, the LGPL-only FFmpeg rule and the
+  branding rules.
