@@ -50,12 +50,18 @@ Debug builds do not check for updates. To try the update prompt in `pnpm dev`, s
 `CUTFRAME_UPDATER=1` first (PowerShell: `$env:CUTFRAME_UPDATER = "1"; pnpm dev`); it then needs a
 real updater key and a published release newer than the running version (see `docs/updates.md`).
 
-`pnpm setup:ffmpeg` (`scripts/fetch-ffmpeg.ps1`) is idempotent and needs no admin rights. It
+`pnpm setup:ffmpeg` (`scripts/setup-ffmpeg.mjs`, which runs `scripts/fetch-ffmpeg.ps1` on Windows) is idempotent and needs no admin rights. It
 downloads the build pinned in `scripts/ffmpeg.json`, refuses it on a hash mismatch or if any DLL is
 not LGPL, and sets `FFMPEG_DIR`, `FFMPEG_INCLUDE_DIR`, `FFMPEG_LIBS_DIR`, `FFMPEG_LINK_MODE` (and
 `LIBCLANG_PATH` if LLVM is in Program Files) as user variables, with `.ffmpeg\bin` on the user
 `PATH`. Open a new terminal afterwards. The Rust build needs it: the installer bundles
 `.ffmpeg/bin/*.dll` next to the `.exe`.
+
+On a Mac (Apple Silicon, ADR-0010) the same `pnpm setup:ffmpeg` runs `scripts/setup-ffmpeg.mjs`
+instead: it fetches the `macos-arm64` build that `.github/workflows/ffmpeg-macos.yml` makes from the
+same FFmpeg commit, checks its SHA-256 and licence (`scripts/check-ffmpeg-license.mjs`), and writes
+the same `FFMPEG_*` variables to `.ffmpeg/env.sh`; run `source .ffmpeg/env.sh` (or add it to
+`~/.zshrc`). The app bundle carries the dylibs in `Contents/Frameworks`.
 
 Useful commands:
 

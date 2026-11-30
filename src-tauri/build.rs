@@ -29,7 +29,30 @@ fn main() {
         println!("cargo:rustc-link-arg=/WX");
     }
 
+    macos_rpaths();
+
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
+}
+
+/// macOS only (ADR-0010): where the binaries find the FFmpeg dylibs, whose install names are
+/// `@rpath/lib<name>.<major>.dylib` (scripts/ffmpeg.json, .github/workflows/ffmpeg-macos.yml).
+/// - `@executable_path/../Frameworks`: the app bundle, where tauri.macos.conf.json copies them.
+/// - dev builds and tests (not the release profile that ships): `FFMPEG_LIBS_DIR` from
+///   `pnpm setup:ffmpeg`, or `<repo>/.ffmpeg/lib`. An rpath rather than `DYLD_LIBRARY_PATH`,
+///   which System Integrity Protection strips whenever `/bin/sh` runs (pnpm scripts do).
+///
+/// Nothing is emitted for other targets, so Windows builds are unchanged.
+fn macos_rpaths() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+        return;
+    }
+    println!("cargo:rustc-link-arg=-Wl,-rpath,@executable_path/../Frameworks");
+    println!("cargo:rerun-if-env-changed=FFMPEG_LIBS_DIR");
+    if std::env::var("PROFILE").as_deref() != Ok("release") {
+        let dir = std::env::var("FFMPEG_LIBS_DIR")
+            .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../.ffmpeg/lib").to_owned());
+        println!("cargo:rustc-link-arg=-Wl,-rpath,{dir}");
+    }
 }
 
 /// Sets `CUTFRAME_COMMIT` (short commit hash, for the About dialog) from `GITHUB_SHA` in CI or from
