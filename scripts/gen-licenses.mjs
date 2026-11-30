@@ -4,15 +4,17 @@
 //   pnpm gen:licenses        -> ui/src/generated/licenses.json (gitignored, rebuilt by pnpm dev/build/check)
 //
 // Sources (all local, no network beyond what `cargo metadata` needs to fetch crate sources once):
-//   - Rust: `cargo metadata --filter-platform x86_64-pc-windows-msvc`, walked from the `cutframe`
+//   - Rust: `cargo metadata --filter-platform <target>` (x86_64-pc-windows-msvc, or on macOS
+//     aarch64-apple-darwin, ADR-0010), walked from the `cutframe`
 //     binary crate (src-tauri) over normal dependencies only. Dev-dependencies, build-dependencies
 //     and proc-macro crates (with whatever only they pull in) are left out: they run at compile
 //     time and are not linked into Cutframe.exe. Our own workspace crates are left out too. The
 //     Rust standard library, which is linked in, gets one entry of its own.
 //   - npm: `pnpm licenses list --json --prod` in ui/ (dependencies, not devDependencies: what Vite
 //     bundles into the production build).
-//   - FFmpeg: scripts/ffmpeg.json, plus .ffmpeg/LICENSE.txt and .ffmpeg/NOTICE.txt when provisioned
-//     (pnpm setup:ffmpeg); without them the notice is built from ffmpeg.json alone.
+//   - FFmpeg: the entry of scripts/ffmpeg.json for this platform (windows-x64, or macos-arm64 on a
+//     Mac), plus .ffmpeg/LICENSE.txt and .ffmpeg/NOTICE.txt when provisioned (pnpm setup:ffmpeg);
+//     without them the notice is built from ffmpeg.json alone.
 //   - Fonts: one entry per family folder in fonts/ (bundled as resources, ADR-0009), licence text
 //     from the OFL.txt beside the font files, version from the `head` table of the first font file.
 //   Licence texts come from each package's own LICENSE/COPYING/NOTICE files. A package that ships
@@ -27,6 +29,7 @@
 //     schemaVersion: 1,
 //     ffmpeg: { name, version, branch, variant, buildTag, license, sourceCode, buildScripts,
 //               binaryUrl, sha256, dlls: string[], notice, sourceOffer, licenseTextIds: string[] },
+//             (on macOS `dlls` lists the bundled dylibs, e.g. libavcodec.61.dylib)
 //     packages: [{ ecosystem: "cargo" | "npm" | "rust" | "font", name, version, license (SPDX expression),
 //                  repository: string | null, homepage: string | null, authors: string[],
 //                  licenseTextIds: string[] }],      // sorted by ecosystem, name, version
@@ -42,7 +45,10 @@ import { fileURLToPath } from "node:url";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SPDX_DIR = join(ROOT, "scripts", "licenses", "spdx");
 const OUT = join(ROOT, "ui", "src", "generated", "licenses.json");
-const TARGET = "x86_64-pc-windows-msvc";
+// The notices describe what ships on the platform this runs on: release builds run on that platform.
+const MACOS = process.platform === "darwin";
+const TARGET = MACOS ? "aarch64-apple-darwin" : "x86_64-pc-windows-msvc";
+const FFMPEG_PLATFORM = MACOS ? "macos-arm64" : "windows-x64";
 
 // Manual licence data for packages whose metadata is missing or wrong. Key: "<ecosystem>:<name>".
 // Each entry must cite where the licence was verified.
@@ -232,12 +238,13 @@ function npmPackages() {
 // --- FFmpeg ---------------------------------------------------------------------------------------
 
 function ffmpeg() {
-  const pin = JSON.parse(readFileSync(join(ROOT, "scripts", "ffmpeg.json"), "utf8"));
+  const pin = JSON.parse(readFileSync(join(ROOT, "scripts", "ffmpeg.json"), "utf8"))[FFMPEG_PLATFORM];
+  const libs = MACOS ? pin.libs : pin.dlls;
   const dir = join(ROOT, ".ffmpeg");
   const noticeFile = join(dir, "NOTICE.txt");
   const licenseFile = join(dir, "LICENSE.txt");
-  // Same wording as scripts/fetch-ffmpeg.ps1 writes into NOTICE.txt, minus the configure line,
-  // which only the provisioned DLLs can tell.
+  // Same wording as scripts/fetch-ffmpeg.ps1 (Windows) or .github/workflows/ffmpeg-macos.yml (macOS)
+  // writes into NOTICE.txt, minus the configure line, which only the provisioned libraries can tell.
   const notice = existsSync(noticeFile)
     ? readFileSync(noticeFile, "utf8").replace(/\r\n?/g, "\n").trim()
     : `Cutframe uses the FFmpeg libraries (libavcodec, libavdevice, libavfilter, libavformat, libavutil,
@@ -245,8 +252,15 @@ libswresample, libswscale), version ${pin.version} (release branch ${pin.branch}
 GNU Lesser General Public License version 3 or later (LGPL-3.0-or-later). FFmpeg is a trademark of
 Fabrice Bellard, originator of the FFmpeg project. Cutframe is not affiliated with the FFmpeg project.
 
-The libraries are unmodified builds, dynamically linked, and installed as separate DLL files next to
-Cutframe.exe (${pin.dlls.join(", ")}).
+${
+      MACOS
+        ? `The libraries are built from unmodified FFmpeg source, dynamically linked, and installed as separate
+dylib files in Cutframe.app/Contents/Frameworks (${libs.join(", ")}).
+libavcodec contains dav1d (BSD-2-Clause), LAME (LGPL-2.0-or-later) and OpenH264 (BSD-2-Clause),
+linked statically; their licence texts are in NOTICE.txt of the build.`
+        : `The libraries are unmodified builds, dynamically linked, and installed as separate DLL files next to
+Cutframe.exe (${libs.join(", ")}).`
+    }
 You may replace them with your own build of the same FFmpeg release branch.
 
 Corresponding source code
@@ -267,7 +281,7 @@ Corresponding source code
     buildScripts: pin.buildScripts,
     binaryUrl: pin.url,
     sha256: pin.sha256,
-    dlls: pin.dlls,
+    dlls: libs,
     notice,
     sourceOffer:
       `The complete corresponding source code of the FFmpeg libraries shipped with this copy of Cutframe ` +

@@ -70,6 +70,9 @@ jobs:
       - name: Third-party licence notices
         run: pnpm gen:licenses
 
+      # Unit tests of the build scripts (the macOS FFmpeg licence gate, scripts/check-ffmpeg-license.mjs).
+      - run: pnpm test:scripts
+
       # .gitattributes forces LF in every checkout (core.autocrlf=true included), so rustfmt and
       # Prettier see the same bytes as on any other machine.
       - run: cargo fmt --all --check

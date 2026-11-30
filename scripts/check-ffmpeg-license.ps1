@@ -12,7 +12,8 @@
     - the `configure` command line    (what avutil_configuration() returns): must not contain
       --enable-gpl, --enable-nonfree or a GPL-only encoder library (libx264, libx265, libxvid, ...)
   It also fails if a GPL-only library DLL (postproc) or an x264/x265/xvid/fdk-aac DLL is present, and
-  if any DLL listed in scripts/ffmpeg.json is missing.
+  if any DLL listed in the windows-x64 entry of scripts/ffmpeg.json is missing. The macOS port is
+  scripts/check-ffmpeg-license.mjs (same rules, for the dylibs).
 
   Used by scripts/fetch-ffmpeg.ps1 (local + CI provisioning) and by the CI smoke test on the
   installed app. Compatible with Windows PowerShell 5.1 and PowerShell 7.
@@ -31,7 +32,7 @@ param(
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
 
-$pin = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'ffmpeg.json') | ConvertFrom-Json
+$pin = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'ffmpeg.json') | ConvertFrom-Json).'windows-x64'
 if (-not (Test-Path -LiteralPath $Path -PathType Container)) { throw "FFmpeg DLL directory not found: $Path" }
 
 $problems = New-Object System.Collections.Generic.List[string]

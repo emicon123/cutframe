@@ -4,8 +4,9 @@
   and licence, and sets the environment the Rust build (rsmpeg / rusty_ffmpeg) needs.
 
 .DESCRIPTION
-  The pin (URL, version, SHA-256, DLL list) lives in scripts/ffmpeg.json, which CI reads through this
-  same script. Run it from the repository root, locally with `pnpm setup:ffmpeg`, or directly:
+  The pin (URL, version, SHA-256, DLL list) is the windows-x64 entry of scripts/ffmpeg.json, which CI
+  reads through this same script (macOS: scripts/setup-ffmpeg.mjs, which `pnpm setup:ffmpeg` runs
+  there instead). Run it from the repository root, locally with `pnpm setup:ffmpeg`, or directly:
 
       powershell -NoProfile -ExecutionPolicy Bypass -File scripts\fetch-ffmpeg.ps1
 
@@ -43,7 +44,8 @@
 
   PINNING NOTE: the archive is a dated BtbN/FFmpeg-Builds month-end autobuild. BtbN prunes old
   autobuilds (month-end builds are kept two years). If the URL stops working, mirror the same zip
-  (same SHA-256) to a release of this repository and change "url" in scripts/ffmpeg.json.
+  (same SHA-256) to a release of this repository and change "url" of the windows-x64 entry in
+  scripts/ffmpeg.json.
 
 .PARAMETER Dir
   Target folder. Default: .ffmpeg in the repository root.
@@ -66,7 +68,8 @@ $ErrorActionPreference = 'Stop'
 if (-not $Dir) { $Dir = Join-Path (Split-Path -Parent $PSScriptRoot) '.ffmpeg' }
 $ProgressPreference = 'SilentlyContinue' # Invoke-WebRequest is very slow with the progress bar in 5.1
 
-$pin = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'ffmpeg.json') | ConvertFrom-Json
+# scripts/ffmpeg.json holds one entry per platform; this script provisions the windows-x64 one.
+$pin = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'ffmpeg.json') | ConvertFrom-Json).'windows-x64'
 $Dir = [System.IO.Path]::GetFullPath($Dir)
 $marker = Join-Path $Dir '.sha256'
 $bin = Join-Path $Dir 'bin'
