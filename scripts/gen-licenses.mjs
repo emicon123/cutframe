@@ -2,6 +2,7 @@
 // Generates the third-party licence notices shown in the About dialog (task 0140, F0.10).
 //
 //   pnpm gen:licenses        -> ui/src/generated/licenses.json (gitignored, rebuilt by pnpm dev/build/check)
+//   pnpm gen:licenses --out=<file>   -> the same JSON written to <file> instead
 //
 // Sources (all local, no network beyond what `cargo metadata` needs to fetch crate sources once):
 //   - Rust: `cargo metadata --filter-platform x86_64-pc-windows-msvc`, walked from the `cutframe`
@@ -15,6 +16,13 @@
 //     (pnpm setup:ffmpeg); without them the notice is built from ffmpeg.json alone.
 //   - Fonts: one entry per family folder in fonts/ (bundled as resources, ADR-0009), licence text
 //     from the OFL.txt beside the font files, version from the `head` table of the first font file.
+//   - Native (ADR-0010): whisper.cpp and ggml, C/C++ that whisper-rs-sys vendors and links statically
+//     into Cutframe.exe, invisible to cargo metadata as packages of their own. Versions and licence
+//     text come from the vendored sources in the cargo registry (whisper.cpp/CMakeLists.txt,
+//     whisper.cpp/ggml/CMakeLists.txt, whisper.cpp/LICENSE).
+//   - Model (ADR-0010): the OpenAI Whisper weights (MIT). Not shipped: the app downloads them on
+//     first use from the Hugging Face commit pinned in crates/speech/src/lib.rs (MODEL_REPO_COMMIT),
+//     credited all the same. Licence text: scripts/licenses/openai-whisper-LICENSE.txt.
 //   Licence texts come from each package's own LICENSE/COPYING/NOTICE files. A package that ships
 //   none falls back to the canonical SPDX text in scripts/licenses/spdx/ (license-list-data v3.27.0).
 //
@@ -27,7 +35,7 @@
 //     schemaVersion: 1,
 //     ffmpeg: { name, version, branch, variant, buildTag, license, sourceCode, buildScripts,
 //               binaryUrl, sha256, dlls: string[], notice, sourceOffer, licenseTextIds: string[] },
-//     packages: [{ ecosystem: "cargo" | "npm" | "rust" | "font", name, version, license (SPDX expression),
+//     packages: [{ ecosystem: "cargo" | "npm" | "rust" | "font" | "native" | "model", name, version, license (SPDX expression),
 //                  repository: string | null, homepage: string | null, authors: string[],
 //                  licenseTextIds: string[] }],      // sorted by ecosystem, name, version
 //     licenseTexts: { [id]: { name, text } }        // deduplicated; id = sha-256 prefix
@@ -36,12 +44,14 @@
 import { createHash } from "node:crypto";
 import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SPDX_DIR = join(ROOT, "scripts", "licenses", "spdx");
-const OUT = join(ROOT, "ui", "src", "generated", "licenses.json");
+// `node scripts/gen-licenses.mjs --out=<file>` writes elsewhere (e.g. a scratch file to inspect).
+const OUT_ARG = process.argv.find((a) => a.startsWith("--out="));
+const OUT = OUT_ARG ? resolve(OUT_ARG.slice("--out=".length)) : join(ROOT, "ui", "src", "generated", "licenses.json");
 const TARGET = "x86_64-pc-windows-msvc";
 
 // Manual licence data for packages whose metadata is missing or wrong. Key: "<ecosystem>:<name>".
@@ -122,6 +132,8 @@ function finish(pkg, dir, extraFiles = []) {
 
 // --- Rust crates ----------------------------------------------------------------------------------
 
+const linkedCrates = new Map(); // crate name -> cargo metadata package, filled by cargoPackages()
+
 function cargoPackages() {
   const meta = JSON.parse(run(`cargo metadata --format-version 1 --locked --filter-platform ${TARGET}`, ROOT));
   const byId = new Map(meta.packages.map((p) => [p.id, p]));
@@ -143,6 +155,7 @@ function cargoPackages() {
       seen.add(dep.pkg);
       queue.push(dep.pkg);
       if (members.has(dep.pkg) || p.source === null) continue; // our own crates
+      linkedCrates.set(p.name, p);
       const dir = dirname(p.manifest_path);
       const extra = p.license_file ? [addText(p.license_file, readFileSync(join(dir, p.license_file), "utf8"))] : [];
       out.push(
@@ -317,11 +330,65 @@ function fontPackages() {
     });
 }
 
+// --- whisper.cpp / ggml (vendored by whisper-rs-sys) and the Whisper model weights ---------------
+
+/** The match of `re` in `file`; records a problem when there is none. */
+function grab(file, re, what) {
+  const m = existsSync(file) ? readFileSync(file, "utf8").match(re) : null;
+  if (!m) problems.push(`${what}: not found in ${file} (did the whisper-rs-sys layout change?)`);
+  return m;
+}
+
+function nativePackages() {
+  const sys = linkedCrates.get("whisper-rs-sys");
+  if (!sys) return [];
+  const root = join(dirname(sys.manifest_path), "whisper.cpp");
+  const licenseFile = join(root, "LICENSE");
+  const license = existsSync(licenseFile) ? [addText("whisper.cpp LICENSE", readFileSync(licenseFile, "utf8"))].filter(Boolean) : [];
+  if (license.length === 0) problems.push(`whisper.cpp: no LICENSE in ${root}`);
+  const whisper = grab(join(root, "CMakeLists.txt"), /project\("whisper\.cpp" VERSION ([\d.]+)\)/, "whisper.cpp version");
+  const ggml = grab(
+    join(root, "ggml", "CMakeLists.txt"),
+    /GGML_VERSION_MAJOR (\d+)\)[\s\S]*?GGML_VERSION_MINOR (\d+)\)[\s\S]*?GGML_VERSION_PATCH (\d+)\)/,
+    "ggml version",
+  );
+  const entry = (name, version, repository) =>
+    // ggml's vendored copy ships no LICENSE of its own; whisper.cpp's (MIT, "The ggml authors") covers it.
+    finish({ ecosystem: "native", name, version, license: "MIT", repository, homepage: null, authors: ["The ggml authors"] }, null, license);
+  return [
+    entry("whisper.cpp", whisper ? whisper[1] : "unknown", "https://github.com/ggml-org/whisper.cpp"),
+    entry("ggml", ggml ? ggml.slice(1, 4).join(".") : "unknown", "https://github.com/ggml-org/ggml"),
+  ];
+}
+
+function modelPackages() {
+  if (!linkedCrates.has("whisper-rs")) return [];
+  const lib = join(ROOT, "crates", "speech", "src", "lib.rs");
+  const commit = grab(lib, /MODEL_REPO_COMMIT: &str = "([0-9a-f]{40})"/, "speech::MODEL_REPO_COMMIT");
+  const text = join(ROOT, "scripts", "licenses", "openai-whisper-LICENSE.txt");
+  return [
+    finish(
+      {
+        ecosystem: "model",
+        name: "OpenAI Whisper model weights (downloaded on first use)",
+        version: commit ? commit[1].slice(0, 7) : "unknown", // the pinned Hugging Face commit
+        license: "MIT",
+        repository: "https://github.com/openai/whisper",
+        homepage: "https://huggingface.co/ggerganov/whisper.cpp",
+        authors: ["OpenAI"],
+      },
+      null,
+      existsSync(text) ? [addText("OpenAI Whisper LICENSE", readFileSync(text, "utf8"))].filter(Boolean) : [],
+    ),
+  ];
+}
+
 // --- main -----------------------------------------------------------------------------------------
 
 const ffmpegEntry = ffmpeg();
-const order = { rust: 0, cargo: 1, npm: 2, font: 3 };
-const packages = [rustStd(), ...cargoPackages(), ...npmPackages(), ...fontPackages()].sort(
+const order = { rust: 0, cargo: 1, native: 2, npm: 3, font: 4, model: 5 };
+const cargo = cargoPackages(); // first: fills linkedCrates for nativePackages() and modelPackages()
+const packages = [rustStd(), ...cargo, ...nativePackages(), ...npmPackages(), ...fontPackages(), ...modelPackages()].sort(
   (a, b) => order[a.ecosystem] - order[b.ecosystem] || a.name.localeCompare(b.name, "en") || a.version.localeCompare(b.version, "en"),
 );
 
@@ -338,7 +405,8 @@ writeFileSync(OUT, `${JSON.stringify({ schemaVersion: 1, ffmpeg: ffmpegEntry, pa
 
 const count = (eco) => packages.filter((p) => p.ecosystem === eco).length;
 console.log(
-  `gen-licenses: ${count("cargo")} crates, ${count("npm")} npm packages, ${count("font")} fonts, Rust std, FFmpeg ${ffmpegEntry.version}; ` +
+  `gen-licenses: ${count("cargo")} crates, ${count("native")} native libraries, ${count("npm")} npm packages, ${count("font")} fonts, ` +
+    `${count("model")} model weights, Rust std, FFmpeg ${ffmpegEntry.version}; ` +
     `${Object.keys(licenseTexts).length} distinct licence texts -> ${relative(ROOT, OUT)} ` +
     `(${Math.round(statSync(OUT).size / 1024)} KiB)`,
 );

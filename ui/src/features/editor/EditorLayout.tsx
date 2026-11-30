@@ -3,13 +3,13 @@ import { type PanelSize, useDefaultLayout } from "react-resizable-panels";
 
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { Inspector } from "@/features/inspector/Inspector";
-import { MediaBin } from "@/features/media-bin/MediaBin";
 import { PreviewArea } from "@/features/preview/PreviewArea";
 import { exitFullScreen } from "@/features/preview/previewStore";
 import { Timeline } from "@/features/timeline/Timeline";
 import { type PanelKey, useUiStore } from "@/stores/uiStore";
 
 import { HistoryPanel } from "./HistoryPanel";
+import { LeftPanel } from "./LeftPanel";
 import { LAYOUT_IDS, layoutStorage, PANEL_REFS } from "./layout";
 import { StatusBar } from "./StatusBar";
 import { TopBar } from "./TopBar";
@@ -71,7 +71,7 @@ function PanelGroups() {
             panelRef={PANEL_REFS.mediaBin}
             onResize={onMediaBinResize}
           >
-            <MediaBin />
+            <LeftPanel />
           </ResizablePanel>
           <ResizableHandle />
           <ResizablePanel id="panel-preview" defaultSize="56%" minSize="30%">

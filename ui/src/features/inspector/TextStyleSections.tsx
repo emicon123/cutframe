@@ -21,6 +21,10 @@ import {
 } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
+import { applyCaptionStyle } from "@/features/captions/captionActions";
+import { styleTargets } from "@/features/captions/captions";
+import { setApplyToAll, useCaptionStore } from "@/features/captions/captionStore";
+import { CAPTION_PRESETS, presetOf } from "@/features/captions/presets";
 import { FontPicker } from "@/features/text/FontPicker";
 import {
   alphaOf,
@@ -61,11 +65,16 @@ const ALIGNS: readonly { align: TextAlign; Icon: typeof AlignLeft }[] = [
   { align: "right", Icon: AlignRight },
 ];
 
-/** Every section's titles, their ids and the primary title's style. */
+/**
+ * Every section's titles, the ids a style edit goes to and the primary title's style. With *Apply
+ * to all captions on this track* on, an edit of a caption goes to every caption of its track
+ * (F3.03): still one `setTextStyle` call, one history entry.
+ */
 function useTitles(targets: readonly InspectorItem[]) {
   const selection = useStore(selectionStore, (s) => s.clips);
+  const applyToAll = useCaptionStore((s) => s.applyToAll);
   const titles = targets.filter((item) => textStyleOf(item) !== null);
-  const ids: ClipId[] = titles.map((item) => item.clip.id);
+  const ids: ClipId[] = styleTargets(titles, applyToAll);
   const primaryItem = primaryOf(titles, selection);
   const primary = primaryItem ? textStyleOf(primaryItem) : null;
   const send: GestureSender<TextStyleValue> = (value, phase: EditPhase) =>
@@ -80,7 +89,7 @@ function useTitles(targets: readonly InspectorItem[]) {
       },
       fallback,
     );
-  return { primary, send, value, disabled: anyLocked(titles) };
+  return { primary, send, value, ids, disabled: anyLocked(titles) };
 }
 
 /** A toggle, select or typed value: one commit, one history entry. */
@@ -562,5 +571,83 @@ export function GlowSection({ targets }: SectionProps) {
         send={sendField("radius")}
       />
     </EffectSwitch>
+  );
+}
+
+// ── Captions (F3.03, F3.04) ───────────────────────────────────────────────────────────────────
+
+/** *Apply to all captions on this track* and the caption style presets (design `captions.md` §2). */
+export function CaptionStyleSection({ targets }: SectionProps) {
+  const { primary, ids, disabled } = useTitles(targets);
+  const applyToAll = useCaptionStore((s) => s.applyToAll);
+  if (!primary) return null;
+  const tc = t.captions;
+  const active = presetOf(primary);
+  return (
+    <>
+      <CheckField label={tc.inspector.applyToAll} checked={applyToAll} onChange={setApplyToAll} />
+      <div role="group" aria-label={tc.presets.label} className="flex flex-wrap gap-1">
+        {CAPTION_PRESETS.map((preset) => {
+          const name = tc.presets.names[preset.id];
+          return (
+            <Button
+              key={preset.id}
+              size="xs"
+              variant={active === preset.id ? "secondary" : "outline"}
+              aria-label={tc.presets.apply(name)}
+              aria-pressed={active === preset.id}
+              title={tc.presets.apply(name)}
+              disabled={disabled}
+              onClick={() => applyCaptionStyle(ids, preset.style)}
+            >
+              {name}
+            </Button>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+/** The karaoke highlight of the spoken word (F3.04): a switch, the word colour and its box. */
+export function HighlightSection({ targets }: SectionProps) {
+  const { primary, send, value, disabled } = useTitles(targets);
+  if (!primary) return null;
+  const th = t.captions.highlight;
+  const highlight = primary.highlight;
+  const field =
+    <F extends keyof TextStyle["highlight"]>(key: F) =>
+    (next: TextStyle["highlight"][F], phase: EditPhase) =>
+      send({ key: "highlight", value: { ...highlight, [key]: next } }, phase);
+  const enabled = value((s) => s.highlight.enabled, false);
+  const color = value((s) => s.highlight.color, highlight.color);
+  const box = value((s) => s.highlight.boxEnabled, false);
+  const boxColor = value((s) => s.highlight.boxColor, highlight.boxColor);
+  const timed = targets.some((item) => item.clip.source.kind === "text" && item.clip.source.words.length > 0);
+  return (
+    <>
+      <EffectSwitch
+        label={th.enabled}
+        enabled={enabled}
+        disabled={disabled}
+        onChange={(on) => commitOnce(send, { key: "highlight", value: { ...highlight, enabled: on } })}
+      >
+        <ColorOpacity labels={th} color={color} disabled={disabled} send={field("color")} />
+        <EffectSwitch
+          label={th.box}
+          enabled={box}
+          disabled={disabled}
+          onChange={(on) => commitOnce(send, { key: "highlight", value: { ...highlight, boxEnabled: on } })}
+        >
+          <ColorOpacity
+            labels={{ color: th.boxColor, colorHex: th.boxColorHex, opacity: th.boxOpacity }}
+            color={boxColor}
+            disabled={disabled}
+            send={field("boxColor")}
+          />
+        </EffectSwitch>
+      </EffectSwitch>
+      {!timed && <p className="text-xs text-muted-foreground">{th.noWords}</p>}
+    </>
   );
 }

@@ -11,6 +11,9 @@ export type View = "home" | "editor";
 /** The collapsible side panels that menu actions toggle. */
 export type PanelKey = "mediaBin" | "inspector";
 
+/** The tabs of the left panel: the media bin and the captions panel (design `captions.md` §2). */
+export type LeftTab = "media" | "captions";
+
 const SNAPPING_KEY = "timeline.snapping.v1";
 const SKIMMING_KEY = "timeline.skimming.v1";
 
@@ -59,6 +62,9 @@ type UiStore = {
   collapsedPanels: Readonly<Record<PanelKey, boolean>>;
   /** Changes when the panel layout is reset, so the panel groups remount with default sizes. */
   layoutVersion: number;
+  /** The left panel's tab. */
+  leftTab: LeftTab;
+  setLeftTab: (tab: LeftTab) => void;
   /** Timeline snapping (F1.45); Alt held during a drag bypasses it. */
   snapping: boolean;
   setSnapping: (on: boolean) => void;
@@ -93,6 +99,8 @@ export const useUiStore = create<UiStore>()((set) => ({
   aboutOpen: false,
   collapsedPanels: { mediaBin: false, inspector: false },
   layoutVersion: 0,
+  leftTab: "media",
+  setLeftTab: (leftTab) => set({ leftTab }),
   snapping: readToggle(SNAPPING_KEY),
   setSnapping: (snapping) => {
     writeToggle(SNAPPING_KEY, snapping);

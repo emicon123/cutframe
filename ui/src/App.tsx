@@ -2,6 +2,8 @@ import { useEffect } from "react";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AboutDialog } from "@/features/about/AboutDialog";
+import { startCaptionSync } from "@/features/captions/captionSync";
+import { TranscriptionDialog } from "@/features/captions/TranscriptionDialog";
 import { EditorLayout } from "@/features/editor/EditorLayout";
 import { installShortcuts } from "@/features/editor/shortcuts";
 import { ShortcutsDialog } from "@/features/editor/ShortcutsDialog";
@@ -27,6 +29,7 @@ import { useUiStore } from "@/stores/uiStore";
 export function App() {
   useEffect(() => startJobSync(), []);
   useEffect(() => startExportSync(), []);
+  useEffect(() => startCaptionSync(), []);
   useEffect(() => startProjectSync(), []);
   useEffect(() => installShortcuts(), []);
   useEffect(() => void loadPreferences(), []);
@@ -55,6 +58,7 @@ export function App() {
       <PreferencesDialog />
       <ShortcutsDialog />
       <ExportDialog />
+      <TranscriptionDialog />
       <RecoveryDialog />
       {/* Before the unsaved prompt: quitting asks about the export first. */}
       <QuitExportDialog />

@@ -90,7 +90,7 @@ coupled (`rsmpeg`, `rusty_ffmpeg`).
 | UI | Panels / icons / fonts | `react-resizable-panels` 4, `lucide-react`, `@fontsource-variable/inter` |
 | Tooling | Node / pnpm | Node ≥ 26, `pnpm@12.21.0` (Node 26 ships no corepack) |
 | Tests | `proptest`, `tempfile`, Vitest, Testing Library, jsdom | `cargo test`, `vitest run` |
-| Speech | `whisper-rs` | 0.16 (`raw-api`, `tracing_backend`); builds whisper.cpp with CMake: CMake must be on `PATH` (Visual Studio's bundled CMake works; with VS 18 use its own CMake, VS 2022's 3.31 lacks the VS 18 generator) |
+| Speech | `whisper-rs` | 0.16 (`raw-api`, `tracing_backend`); builds whisper.cpp with CMake through the `cmake` crate: `CMAKE`, else the first `cmake.exe` on `PATH`, else the Visual Studio IDE's bundled CMake; generator = newest Visual Studio (VS 18 needs CMake ≥ 4.2, VS 2022 Build Tools' 3.31 lacks it). `pnpm check:toolchain` (`scripts/check-toolchain.ps1`) checks the pair; CI runs it as a step |
 
 There is no `insta` snapshot crate in the workspace. Format stability is pinned by explicit fixture
 tests instead: `serialization.rs` keeps a v1, v2 and v3 project fixture, `preferences.rs` and
@@ -157,7 +157,11 @@ cargo deny --all-features check
 the app (normal dependencies of `src-tauri` for `x86_64-pc-windows-msvc`, without dev/build
 dependencies and proc-macros), the Rust standard library, the npm packages bundled into the UI
 (`pnpm licenses list --prod`) and the FFmpeg notice and source offer from `scripts/ffmpeg.json` and
-`.ffmpeg/NOTICE.txt`. Licence texts are taken from each package and deduplicated; a package
+`.ffmpeg/NOTICE.txt`, the bundled fonts, whisper.cpp and ggml (ecosystem `native`: C++ vendored by
+`whisper-rs-sys` and linked statically, version and MIT text read from its sources in the cargo
+registry) and the OpenAI Whisper weights (ecosystem `model`: MIT, downloaded at run time, not
+shipped; version = the pinned `speech::MODEL_REPO_COMMIT`, text in
+`scripts/licenses/openai-whisper-LICENSE.txt`). Licence texts are taken from each package and deduplicated; a package
 without licence files falls back to the SPDX texts in `scripts/licenses/spdx/`. It fails on a
 package without a licence expression or text, and on GPL/AGPL/LGPL-only npm packages. `pnpm dev`,
 `pnpm build`, `pnpm check` and both workflows run it before the UI is built.

@@ -83,6 +83,9 @@ export const isRetimableItem = (item: InspectorItem): boolean =>
 /** Titles: the Text section and the style sections (design `text.md` §2). */
 export const isText = (item: InspectorItem): boolean => item.clip.source.kind === "text";
 
+/** Captions: text clips on a caption track (batch styling, presets, highlight; F3.03, F3.04). */
+export const isCaption = (item: InspectorItem): boolean => isText(item) && item.track.kind === "caption";
+
 /** A title's style; `null` for other clips. */
 export function textStyleOf(item: InspectorItem): TextStyle | null {
   return item.clip.source.kind === "text" ? item.clip.source.style : null;

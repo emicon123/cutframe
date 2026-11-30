@@ -26,6 +26,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { burnInSummary } from "@/features/captions/captions";
 import { openRelink } from "@/features/media-bin/relinkStore";
 import { usePreviewOccluder } from "@/features/preview/occlusion";
 import { t } from "@/i18n";
@@ -510,6 +511,7 @@ function ExportFormView({ project }: { project: ProjectView }) {
         ) : (
           <p className="text-muted-foreground">{t.export.checking}</p>
         )}
+        {form.kind === "video" && <CaptionsLine project={project} />}
         {busy && <p className="text-xs text-muted-foreground">{t.export.slotBusy}</p>}
         {!fieldError && checkError === null && issues.length > 0 && (
           <ul className="grid gap-1">
@@ -551,6 +553,21 @@ function ExportFormView({ project }: { project: ProjectView }) {
         )}
       </DialogFooter>
     </form>
+  );
+}
+
+/**
+ * F3.06: whether the video gets captions. Read-only: visible caption tracks are always burned in,
+ * hidden ones never (design `captions.md` §2). Nothing shows without caption tracks.
+ */
+function CaptionsLine({ project }: { project: ProjectView }) {
+  const { burned, hidden } = burnInSummary(project.tracks);
+  if (burned === 0 && hidden === 0) return null;
+  const text = burned > 0 ? t.captions.burnIn.burned(burned) : t.captions.burnIn.hidden;
+  return (
+    <p className="text-xs text-muted-foreground" title={t.captions.burnIn.hint}>
+      {text}
+    </p>
   );
 }
 

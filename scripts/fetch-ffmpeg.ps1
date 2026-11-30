@@ -226,3 +226,11 @@ Write-Host ''
 Write-Host "FFmpeg $($pin.version) ($($pin.variant)) ready in $Dir"
 foreach ($name in $vars.Keys) { Write-Host ("  {0,-19}= {1}" -f $name, $vars[$name]) }
 Write-Host "  PATH              += $bin"
+
+# whisper.cpp (crate speech) is built with CMake on every Rust build: say now, not halfway through
+# the first `cargo build`, if the CMake the build would pick cannot do it. CI runs the check as its
+# own step.
+if (-not $isCi) {
+  Write-Host ''
+  & (Join-Path $PSScriptRoot 'check-toolchain.ps1') -WarnOnly
+}

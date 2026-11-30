@@ -781,3 +781,5 @@ i18n `en` + `pl`; Vitest per §9; feature-catalog evidence notes for the UI part
 - **Not done here:** the `AddCaptions` 1 000-caption timing assertion (only the serialised-size check
   exists), the `text_timing` span variant, an insta snapshot of a caption plan (the plan test checks
   the span at each time instead).
+
+- **Devops (build):** whisper-rs-sys builds whisper.cpp with the CMake the `cmake` crate picks (`CMAKE`, else `cmake.exe` on PATH, else the one bundled with the newest Visual Studio IDE) and the newest VS generator; nothing machine-specific is in the repo. `pnpm check:toolchain` (`scripts/check-toolchain.ps1`, also run by `setup:ffmpeg` and both workflows) checks that the chosen CMake knows the generator and prints the fix. whisper.cpp, ggml and the Whisper weights are listed by `gen-licenses.mjs`.

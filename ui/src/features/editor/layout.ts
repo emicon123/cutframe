@@ -106,3 +106,9 @@ export function togglePanel(key: PanelKey): void {
   if (handle.isCollapsed()) handle.expand();
   else handle.collapse();
 }
+
+/** Expands a collapsed panel; an open one stays as it is (a new caption track opens its panel). */
+export function showPanel(key: PanelKey): void {
+  const handle = handles.get(key);
+  if (handle?.isCollapsed()) handle.expand();
+}

@@ -10,6 +10,7 @@
     "dev": "pnpm gen:licenses && tauri dev",
     "build": "pnpm gen:licenses && tauri build",
     "setup:ffmpeg": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-ffmpeg.ps1",
+    "check:toolchain": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-toolchain.ps1",
     "gen:licenses": "node scripts/gen-licenses.mjs",
     "bindings": "cargo test -p cutframe export_typescript_bindings",
     "check": "cargo fmt --all --check && pnpm gen:licenses && pnpm --dir ui typecheck && pnpm --dir ui lint && pnpm --dir ui exec prettier --check . && pnpm --dir ui test && pnpm --dir ui build && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace"
