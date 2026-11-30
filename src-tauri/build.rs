@@ -37,6 +37,8 @@ fn main() {
 /// macOS only (ADR-0010): where the binaries find the FFmpeg dylibs, whose install names are
 /// `@rpath/lib<name>.<major>.dylib` (scripts/ffmpeg.json, .github/workflows/ffmpeg-macos.yml).
 /// - `@executable_path/../Frameworks`: the app bundle, where tauri.macos.conf.json copies them.
+///   tauri-build already adds this rpath on macOS; adding it again makes ld warn ("duplicate
+///   -rpath"), which `build.warnings = deny` turns into an error.
 /// - dev builds and tests (not the release profile that ships): `FFMPEG_LIBS_DIR` from
 ///   `pnpm setup:ffmpeg`, or `<repo>/.ffmpeg/lib`. An rpath rather than `DYLD_LIBRARY_PATH`,
 ///   which System Integrity Protection strips whenever `/bin/sh` runs (pnpm scripts do).
@@ -46,7 +48,6 @@ fn macos_rpaths() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
         return;
     }
-    println!("cargo:rustc-link-arg=-Wl,-rpath,@executable_path/../Frameworks");
     println!("cargo:rerun-if-env-changed=FFMPEG_LIBS_DIR");
     if std::env::var("PROFILE").as_deref() != Ok("release") {
         let dir = std::env::var("FFMPEG_LIBS_DIR")
