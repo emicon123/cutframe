@@ -44,12 +44,17 @@ flowchart LR
 
 ```
 ┌ TopBar: logo, project name, menus, undo/redo, Export + progress card ─────────┐
-│ ┌ MediaBin ─┐ ┌──────── PreviewArea ────────┐ ┌ Inspector ─┐                 │
+│ ┌ LeftPanel ┐ ┌──────── PreviewArea ────────┐ ┌ Inspector ─┐                 │
+│ │Media|Capt.│ │                             │ │            │                 │
 │ │           │ │                             │ │ + History  │                 │
 │ └───────────┘ └─────────────────────────────┘ └────────────┘                 │
 ├ Timeline (toolbar, markers panel, track headers, canvas) ─────────────────────┤
-└ StatusBar: GPU, preview mode, GPU notice, version ────────────────────────────┘
+└ StatusBar: GPU, preview mode, GPU notice, auto captions progress, version ───┘
 ```
+
+- The left panel (`LeftPanel.tsx`) has two tabs, *Media* (`MediaBin`) and *Captions*
+  (`CaptionsPanel`), switched by `uiStore.leftTab`; both stay mounted in `<Activity>`, so the hidden
+  one keeps its search and scroll. The tab switch replaces each panel's title (`tabs` prop).
 
 - Panels are `react-resizable-panels`: two groups (rows and columns), media bin and inspector
   collapsible. Sizes live in `localStorage` under `layout.editor.v1.rows` / `.columns` through a
@@ -126,7 +131,8 @@ directly, so a drag or a playhead move does not re-render React.
 | `projectStore` | `stores/projectStore.ts` | `create` | the last `ProjectState` from Rust; `apply` ignores an older `revision` |
 | `appStore` | `stores/appStore.ts` | `create` | `AppInfo`, `previewOccluders`, `gpuNotice`; `reportError` logs a failure and shows an error toast; `run()` wraps a command and reports a rejection |
 | `toastStore` | `stores/toastStore.ts` | `create` | the shown toasts (oldest first, at most 4; a repeated message moves to the end with a count) |
-| `uiStore` | `stores/uiStore.ts` | `create` | `view`, `started`, dialog flags, media panel layout/sort/filter, panel collapse mirror, `layoutVersion`, timeline `snapping`, track height, thumbnail size, ripple trim, markers panel open, rename request (persisted preferences in `localStorage`) |
+| `uiStore` | `stores/uiStore.ts` | `create` | `view`, `started`, dialog flags, the left panel tab (`leftTab`), media panel layout/sort/filter, panel collapse mirror, `layoutVersion`, timeline `snapping`, track height, thumbnail size, ripple trim, markers panel open, rename request (persisted preferences in `localStorage`) |
+| `useCaptionStore` | `features/captions/captionStore.ts` | `create` | the auto captions dialog, the running transcription, the captions panel's track, *Apply to all captions*, the caption field caret |
 | `selectionStore` | `stores/selectionStore.ts` | `createStore` | selected clip ids **or** one selected gap; pruned after every `project-changed` |
 | `playheadStore` | `stores/playheadStore.ts` | `createStore` | mirror of the engine transport from `playback-tick`: time (flicks), state, rate, loop, dropped frames, the newest seek generation; `seekTo` / `stepTo` move it optimistically and send `seek` / `stepFrames` |
 | `timelineViewStore` | `stores/timelineViewStore.ts` | `createStore` | timeline viewport (scroll, zoom), lane width and the in/out `range`; read by the canvas, the zoom slider and the navigation/zoom actions |
@@ -327,8 +333,9 @@ until read (or 4 s when every file was added); a missing-media notice that opens
 
 **Inspector** (`features/inspector/`, clip-speed-audio design §6): with no clip selected it shows
 the project (name, settings, length) and the **Canvas** section; otherwise the clip sections in
-`registry.ts` (`SECTIONS`: Text, Font, Paragraph, Gradient, Stroke, Shadow, Background, Glow for
-titles, then Transform, Audio, Speed, Duration). `sections.ts` decides which show: a link group counts as one selected item, a section shows when every item has a clip it
+`registry.ts` (`SECTIONS`: Text, Captions (caption clips only), Font, Paragraph, Gradient, Stroke,
+Shadow, Background, Glow, Highlight (caption clips only) for titles and captions, then Transform,
+Audio, Speed, Duration). `sections.ts` decides which show: a link group counts as one selected item, a section shows when every item has a clip it
 applies to (`applies`), and it edits every selected clip it applies to; `single` sections (Duration,
 sent as `trimClip`) need exactly one. Values come from the model (`shared`: the first value and
 whether the others differ, shown as "Mixed"); clips on a locked track disable the controls.
@@ -413,6 +420,29 @@ preview is hidden while any is open, because a native child window always sits a
 
 `ipc/gesture.ts` ignores Escape while an IME composes. Timeline clips of a title show its first
 line (`clipLabel` in `renderer.ts`).
+
+**Captions** (task 0710, `features/captions/`, design `captions.md` §2, §6; F3.01-F3.06):
+
+| Module | Role |
+|---|---|
+| `captions.ts` (pure, tested) | caption tracks and rows in time order; `utf8Offset` (the DOM caret in UTF-16 → the UTF-8 byte `splitCaption` takes, never inside a surrogate pair); `canSplitAt`; `mergeTargets` (consecutive selected rows, or one row with the next) and `mergeForSelection`; `styleTargets` (batch styling: every clip of the caption track while *Apply to all* is on); `burnInSummary`; transcription defaults (`defaultMaxChars` 32 / 20 on a vertical canvas, `positionY`) |
+| `presets.ts` (tested) | five caption presets as whole `TextStyle` values on bundled fonts (names in `i18n`); `presetOf` recognises the preset a style is |
+| `languages.ts` (tested) | the offered whisper codes, names from `Intl.DisplayNames` in the UI locale, the last used language in `localStorage` (`captions.language.v1`), `auto` → `language: null` |
+| `captionStore.ts` | UI state: the dialog, the running transcription (`job`: stage, progress, cancelling), the panel's track, *Apply to all captions* (on by default), the caret of the focused caption field (for Edit → Split caption) |
+| `captionActions.ts` | `startTranscription` (immediate errors back to the dialog; the end through `waitForJob` + the remembered `transcriptionReport`: a toast, the dialog closes and the panel opens on the new track; a cancel is silent), `cancelTranscription` (`cancelJob`), `importSubtitles` / `exportSubtitles` (the Rust file dialogs; toasts with counts and skipped lines), `splitCaption`, `mergeCaptions`, `deleteCaptions` (`deleteClips`, no ripple), `applyCaptionStyle` (one `setTextStyle` with `Style`) |
+| `captionSync.ts` | `jobProgress` of the transcription and `transcriptionReport` into the above (started in `App`) |
+| `progress.ts` (tested) | stage text, percent and the download as "x MB of y MB"; the status bar line; the model option text |
+| `CaptionsPanel.tsx` | track picker, the track's position slider (`setClipProperty(positionY)` gesture over every caption), rows with start/end timecodes (`trimClip` commit), the text (`useTextEditor`, one `setText` entry), split at the caret (button or Ctrl+Shift+Enter), merge (button or Ctrl+M), delete (button or Delete); a split or merge waits for the blur's text commit. Click or Ctrl/Shift-click selects rows (the global selection, so the inspector follows) and seeks. Rows use `content-visibility: auto` instead of a virtualised list. `data-shortcut-scope`, so Delete acts on the rows |
+| `TranscriptionDialog.tsx` | language, model (size, downloaded or partial, delete), style preset, characters per line, position; a consent step before a download; then stage, progress and Cancel. Closing keeps the job running (status bar) |
+
+Elsewhere: the inspector's `CaptionStyleSection` (*Apply to all* switch, preset row) and
+`HighlightSection` (`TextStyleValue` `highlight`: switch, word colour, box and its colour; a hint
+without word timings); every text style section sends `styleTargets` ids. Caption tracks have their
+own header icon and clip colour (`--clip-caption`), hide and lock flags, and SRT/TXT export in the
+track menu. Actions: Edit → Auto captions…, Merge captions (Ctrl+M), Split caption at the cursor
+(Ctrl+Shift+Enter, handled by the field while typing); File → Import subtitles…, Export subtitles…
+(SRT of the panel's track). The export dialog shows a read-only "Captions: burned in (N) / hidden"
+line for video.
 
 **Direct manipulation in the preview** (task 0360, `preview-manipulation.md`; F1.64-F1.66). The DOM
 under the native preview receives pointer input (`HTTRANSPARENT`, ADR-0005 amendment 2026-11-29);
@@ -530,10 +560,12 @@ Vitest (`ui/`), colocated `*.test.ts(x)`:
 
 - pure modules are tested directly: geometry, hit testing, selection, snapping, drag planning, drop,
   gap, navigation, zoom math, filmstrip/waveform mapping, the product cache, browse, skim, waveform drawing, import summaries, relink, layout storage, shortcuts, actions, preview manipulation (`manipulate.ts`), the preview pointer state machine (`pointer.ts`, with fake deps), the overlay sync and the title
-  logic (`textGesture`, `fonts`, `textStyle`, `addText`);
+  logic (`textGesture`, `fonts`, `textStyle`, `addText`) and the caption logic (`captions`, `presets`,
+  `languages`, `progress`);
 - components are tested with Testing Library: `MediaBin`, `HomeScreen`, `PreviewArea`, the inspector
   sections (shell, Transform, Canvas, Audio, Speed, Duration, the title sections in
-  `TextInspector.test.tsx`), `TextEditDock`, the dialogs,
+  `TextInspector.test.tsx`, the caption sections in `CaptionInspector.test.tsx`), `TextEditDock`,
+  `CaptionsPanel`, `TranscriptionDialog` (with `finishTranscription`), the dialogs,
   `StatusBar`, `MainMenu`, `HistoryPanel`, `Toaster`, `ErrorDialog`, `AboutDialog`; the toast queue,
   error-toast mapping and licence search/paging are pure and tested directly;
 - `bindings.ts` mocks (`commands.*.mock`) come from tauri-specta's `.mocks()`; no test invents a Rust

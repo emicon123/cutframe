@@ -9,7 +9,7 @@ import { RULER_HEIGHT, TRACK_GAP, TRACK_HEIGHT, trackTop } from "./geometry";
 /** The flags a track's header offers: mute where it can sound, hide where it draws, lock always. */
 export function trackFlags(kind: TrackKind): TrackFlag[] {
   if (kind === "audio") return ["muted", "locked"];
-  if (kind === "text") return ["hidden", "locked"];
+  if (kind === "text" || kind === "caption") return ["hidden", "locked"];
   return ["muted", "hidden", "locked"];
 }
 

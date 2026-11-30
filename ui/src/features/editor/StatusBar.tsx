@@ -1,6 +1,8 @@
-import { Cpu, TriangleAlert, X } from "lucide-react";
+import { Captions, Cpu, TriangleAlert, X } from "lucide-react";
 import { useStore } from "zustand";
 
+import { openTranscriptionDialog, useCaptionStore } from "@/features/captions/captionStore";
+import { statusText } from "@/features/captions/progress";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { t } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -18,6 +20,8 @@ export function StatusBar() {
   // F1.60: only while playing and only when the preview fell behind. A number, so ticks re-render
   // the bar only when the count changes.
   const dropped = useStore(playheadStore, (s) => (s.state === "playing" ? s.droppedFrames : 0));
+  // A transcription keeps running with its dialog closed (design `captions.md` §2).
+  const transcription = useCaptionStore((s) => (s.job && !s.dialogOpen ? statusText(s.job) : null));
 
   return (
     <footer className="flex h-6 shrink-0 items-center gap-3 border-t bg-panel px-3 text-xs text-muted-foreground">
@@ -58,6 +62,17 @@ export function StatusBar() {
             <X className="size-3.5" aria-hidden />
           </button>
         </span>
+      )}
+      {transcription && (
+        <button
+          type="button"
+          role="status"
+          className="flex min-w-0 items-center gap-1.5 rounded-sm hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+          onClick={openTranscriptionDialog}
+        >
+          <Captions className="size-3.5 shrink-0" aria-hidden />
+          <span className="truncate tabular-nums">{transcription}</span>
+        </button>
       )}
       {dropped > 0 && (
         <span className="ml-auto text-warning tabular-nums" data-testid="dropped-frames">

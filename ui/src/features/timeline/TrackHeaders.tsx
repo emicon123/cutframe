@@ -6,6 +6,8 @@ import {
   ArrowDown,
   ArrowUp,
   AudioLines,
+  Captions,
+  Download,
   Eye,
   EyeOff,
   Film,
@@ -18,7 +20,7 @@ import {
 } from "lucide-react";
 import { type ComponentType, type PointerEvent, useEffect, useEffectEvent, useRef, useState } from "react";
 
-import type { TrackFlag, TrackKind, TrackView } from "@/bindings";
+import type { SubtitleFormat, TrackFlag, TrackKind, TrackView } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import {
   ContextMenu,
@@ -28,6 +30,7 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import { exportSubtitles } from "@/features/captions/captionActions";
 import { usePreviewOccluder } from "@/features/preview/occlusion";
 import { t } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -39,7 +42,7 @@ import { boundaryY, moveRange, type TrackDrop, trackDropAt, trackFlags } from ".
 
 type Icon = ComponentType<{ className?: string }>;
 
-const KIND_ICONS: Record<TrackKind, Icon> = { video: Film, audio: AudioLines, text: Type };
+const KIND_ICONS: Record<TrackKind, Icon> = { video: Film, audio: AudioLines, text: Type, caption: Captions };
 
 /** Icon when the flag is on / off. */
 const FLAG_ICONS: Record<TrackFlag, { on: Icon; off: Icon }> = {
@@ -47,6 +50,8 @@ const FLAG_ICONS: Record<TrackFlag, { on: Icon; off: Icon }> = {
   hidden: { on: EyeOff, off: Eye },
   locked: { on: Lock, off: LockOpen },
 };
+
+const SUBTITLE_FORMATS: readonly SubtitleFormat[] = ["srt", "txt"];
 
 const flagValue = (track: TrackView, flag: TrackFlag) => track[flag];
 
@@ -250,6 +255,18 @@ function TrackHeader({
           </ContextMenuCheckboxItem>
         ))}
         <ContextMenuSeparator />
+        {/* F3.06: a caption track can be saved as a subtitle file. */}
+        {track.kind === "caption" && (
+          <>
+            {SUBTITLE_FORMATS.map((format) => (
+              <ContextMenuItem key={format} onSelect={() => void exportSubtitles(track.id, format)}>
+                <Download aria-hidden />
+                {t.captions.exportFormats[format]}
+              </ContextMenuItem>
+            ))}
+            <ContextMenuSeparator />
+          </>
+        )}
         <ContextMenuItem
           disabled={!range || index <= range.min}
           onSelect={() => void moveTrack(track.id, index - 1)}

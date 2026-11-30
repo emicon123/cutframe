@@ -79,7 +79,12 @@ export function readTheme(element: Element): TimelineTheme {
     clipText: v("--foreground"),
     selected: v("--clip-selected"),
     snapLine: v("--snap-line"),
-    clip: { video: v("--clip-video"), audio: v("--clip-audio"), text: v("--clip-text") },
+    clip: {
+      video: v("--clip-video"),
+      audio: v("--clip-audio"),
+      text: v("--clip-text"),
+      caption: v("--clip-caption"),
+    },
     wave: v("--clip-wave"),
     waveBand: v("--clip-wave-band"),
     labelShade: v("--clip-label-shade"),

@@ -2,6 +2,14 @@ import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 
 import { type ClipId, commands, type PreviewQuality } from "@/bindings";
+import {
+  exportSubtitles,
+  importSubtitles,
+  mergeSelectedCaptions,
+  splitAtCaret,
+} from "@/features/captions/captionActions";
+import { captionTracks, mergeForSelection, pickTrack } from "@/features/captions/captions";
+import { openTranscriptionDialog, useCaptionStore } from "@/features/captions/captionStore";
 import { openExportDialog } from "@/features/export/exportStore";
 import { importFromDialog } from "@/features/media-bin/importActions";
 import { openLogsFolder } from "@/features/notifications/logs";
@@ -125,6 +133,12 @@ export type ActionContext = {
   previewQuality: PreviewQuality;
   /** Hover skimming on the timeline is on (F1.55). */
   skimming: boolean;
+  /** The project has a caption track, so subtitles can be exported (F3.06). */
+  hasCaptions: boolean;
+  /** The selected captions can be merged (F3.02): consecutive ones, or one with the next. */
+  canMergeCaptions: boolean;
+  /** A caption field's caret can split its caption (F3.02). */
+  canSplitCaption: boolean;
 };
 
 /** The selection-store part of the context. */
@@ -133,8 +147,11 @@ export type SelectionFlags = Pick<ActionContext, "clipsSelected" | "gapSelected"
 /** The part that depends on both the selection and the clips it names. */
 export type ClipFlags = Pick<
   ActionContext,
-  "linkToggle" | "canDetach" | "canReverse" | "reversed" | "textClip"
+  "linkToggle" | "canDetach" | "canReverse" | "reversed" | "textClip" | "canMergeCaptions"
 >;
+
+/** The captions-store part of the context. */
+export type CaptionFlags = Pick<ActionContext, "canSplitCaption">;
 
 /** The playhead-store part of the context. */
 export type PlaybackFlags = Pick<ActionContext, "playing" | "looping" | "previewingMedia">;
@@ -185,6 +202,11 @@ export type ActionId =
   | "reverse"
   | "add-text"
   | "edit-text"
+  | "auto-captions"
+  | "merge-captions"
+  | "split-caption"
+  | "import-subtitles"
+  | "export-subtitles"
   | "magnetic"
   | "preferences"
   | "history-panel"
@@ -317,6 +339,20 @@ export const ACTIONS: readonly Action[] = [
     shortcuts: [{ key: "i", mod: true }],
     enabled: editing,
     run: () => void importFromDialog(),
+  },
+  // F3.05, F3.06 (design `captions.md` §2). The File menu exports SRT, YouTube's format; the
+  // captions panel and the track menu also offer plain text.
+  {
+    id: "import-subtitles",
+    label: t.file.importSubtitles,
+    enabled: editing,
+    run: () => void importSubtitles(),
+  },
+  {
+    id: "export-subtitles",
+    label: t.file.exportSubtitles,
+    enabled: (ctx) => editing(ctx) && ctx.hasCaptions,
+    run: exportPanelSubtitles,
   },
   {
     id: "export",
@@ -590,6 +626,28 @@ export const ACTIONS: readonly Action[] = [
     enabled: (ctx) => editing(ctx) && ctx.textClip !== null,
     run: editSelectedText,
   },
+  // F3.01, F3.02 (design `captions.md` §2). Ctrl+M also works in the captions panel, where the
+  // rows handle it; Ctrl+Shift+Enter splits in a caption field (the field handles it).
+  {
+    id: "auto-captions",
+    label: t.edit.autoCaptions,
+    enabled: editing,
+    run: openTranscriptionDialog,
+  },
+  {
+    id: "merge-captions",
+    label: t.edit.mergeCaptions,
+    shortcuts: [{ key: "m", ctrl: true }],
+    enabled: (ctx) => editing(ctx) && ctx.canMergeCaptions,
+    run: mergeSelectedCaptions,
+  },
+  {
+    id: "split-caption",
+    label: t.edit.splitCaption,
+    shortcuts: [{ key: "Enter", ctrl: true, shift: true }],
+    enabled: (ctx) => editing(ctx) && ctx.canSplitCaption,
+    run: splitAtCaret,
+  },
   {
     id: "magnetic",
     label: t.edit.magnetic,
@@ -845,8 +903,10 @@ export const MENUS: readonly Menu[] = [
       "save-as",
       SEPARATOR,
       "import-media",
+      "import-subtitles",
       SEPARATOR,
       "export",
+      "export-subtitles",
       SEPARATOR,
       "project-settings",
       SEPARATOR,
@@ -890,6 +950,10 @@ export const MENUS: readonly Menu[] = [
       SEPARATOR,
       "add-text",
       "edit-text",
+      SEPARATOR,
+      "auto-captions",
+      "merge-captions",
+      "split-caption",
       SEPARATOR,
       "magnetic",
       SEPARATOR,
@@ -967,7 +1031,10 @@ const NO_CLIP_FLAGS: ClipFlags = {
   canReverse: false,
   reversed: false,
   textClip: null,
+  canMergeCaptions: false,
 };
+
+const NO_CAPTIONS: CaptionFlags = { canSplitCaption: false };
 
 const NO_PLAYBACK: PlaybackFlags = { playing: false, looping: false, previewingMedia: false };
 
@@ -980,6 +1047,7 @@ export function actionContext(
   clips: ClipFlags = NO_CLIP_FLAGS,
   playback: PlaybackFlags = NO_PLAYBACK,
   preview: PreviewFlags = NO_PREVIEW,
+  captions: CaptionFlags = NO_CAPTIONS,
 ): ActionContext {
   const history = state?.history;
   return {
@@ -990,11 +1058,13 @@ export function actionContext(
     redoLabel: history?.redoLabel ?? null,
     magnetic: state?.project.magnetic ?? false,
     canPlay: (state?.project.duration ?? 0) > 0,
+    hasCaptions: captionTracks(state?.project.tracks ?? []).length > 0,
     ...flags,
     ...selection,
     ...clips,
     ...playback,
     ...preview,
+    ...captions,
   };
 }
 
@@ -1038,7 +1108,21 @@ export function clipFlags(state: ProjectState | null, selected: readonly ClipId[
     canReverse: reverse !== null,
     reversed: reverse?.reversed ?? false,
     textClip: selectedTextClip(tracks, selected),
+    canMergeCaptions: mergeForSelection(tracks, selected) !== null,
   };
+}
+
+type CaptionStoreState = ReturnType<typeof useCaptionStore.getState>;
+
+function captionFlags(s: CaptionStoreState): CaptionFlags {
+  return { canSplitCaption: s.caret !== null };
+}
+
+/** File → Export subtitles…: the captions panel's track as SRT. */
+function exportPanelSubtitles(): void {
+  const tracks = useProjectStore.getState().state?.project.tracks ?? [];
+  const track = pickTrack(tracks, useCaptionStore.getState().track);
+  if (track) void exportSubtitles(track.id, "srt");
 }
 
 /** The current context, for the keyboard handler (outside React). */
@@ -1052,6 +1136,7 @@ export function currentActionContext(): ActionContext {
     clipFlags(state, selection.clips),
     playbackFlags(playheadStore.getState()),
     previewFlags(usePreviewStore.getState()),
+    captionFlags(useCaptionStore.getState()),
   );
 }
 
@@ -1066,7 +1151,8 @@ export function useActionContext(): ActionContext {
   // Shallow-compared too: playback ticks re-render only on play/pause and loop changes.
   const playback = useStore(playheadStore, useShallow(playbackFlags));
   const preview = usePreviewStore(useShallow(previewFlags));
-  return { ...project, ...flags, ...selection, ...clips, ...playback, ...preview };
+  const captions = useCaptionStore(useShallow(captionFlags));
+  return { ...project, ...flags, ...selection, ...clips, ...playback, ...preview, ...captions };
 }
 
 export function getAction(id: ActionId, actions: readonly Action[] = ACTIONS): Action {

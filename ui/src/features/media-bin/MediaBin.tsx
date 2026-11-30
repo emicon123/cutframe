@@ -1,5 +1,5 @@
 import { CircleAlert, FolderOpen, Loader, Upload, X } from "lucide-react";
-import { type KeyboardEvent, useDeferredValue, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useDeferredValue, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import type { MediaView_Serialize } from "@/bindings";
@@ -31,7 +31,8 @@ import { useFileDrop } from "./useFileDrop";
 /** How long a result with nothing to read (every file added) stays visible. */
 const CLEAN_RESULT_MS = 4000;
 
-export function MediaBin() {
+/** `tabs`: the left panel's tab switch, shown in place of the title. */
+export function MediaBin({ tabs }: { tabs?: ReactNode }) {
   const panel = useRef<HTMLElement>(null);
   const hovering = useFileDrop(panel, (paths) => void importPaths(paths));
   const media = useProjectStore((s) => s.state?.project.media);
@@ -53,7 +54,7 @@ export function MediaBin() {
       onKeyDown={onKeyDown}
     >
       <header className="flex h-9 shrink-0 items-center justify-between border-b px-3">
-        <h2 className="font-semibold">{t.mediaBin.title}</h2>
+        {tabs ?? <h2 className="font-semibold">{t.mediaBin.title}</h2>}
         <Button
           variant="ghost"
           size="sm"

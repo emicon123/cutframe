@@ -18,7 +18,9 @@ import {
   type MediaKind,
   type MediaStatus,
   type PreviewQuality,
+  type SpeechModel,
   type StillFormat,
+  type SubtitleFormat,
   type UiLanguage,
   type VideoCodec,
 } from "@/bindings";
@@ -81,6 +83,9 @@ export const en = {
     save: "Save",
     saveAs: "Save As…",
     importMedia: "Import Media…",
+    /** F3.05, F3.06 (design `captions.md` §2). */
+    importSubtitles: "Import subtitles…",
+    exportSubtitles: "Export subtitles…",
     export: "Export…",
     projectSettings: "Project settings…",
     exit: "Exit",
@@ -212,6 +217,10 @@ export const en = {
     selectForward: "Select clips forward",
     selectBackward: "Select clips backward",
     renameClip: "Rename clip",
+    /** F3.01-F3.02 (design `captions.md` §2). */
+    autoCaptions: "Auto captions…",
+    mergeCaptions: "Merge captions",
+    splitCaption: "Split caption at the cursor",
   },
   view: {
     historyPanel: "History panel",
@@ -652,6 +661,10 @@ export const en = {
       setClipDuration: "Set Clip Length",
       rippleTrimClip: "Ripple Trim Clip",
       pasteAttributes: "Paste Attributes",
+      addCaptions: "Auto Captions",
+      importSubtitles: "Import Subtitles",
+      splitCaption: "Split Caption",
+      mergeCaptions: "Merge Captions",
     } satisfies Record<HistoryLabel, string>,
     /** Shown for a key this UI build does not know. */
     unknown: "Last Action",
@@ -674,6 +687,10 @@ export const en = {
       updateRejected: "The update could not be verified and was not installed",
       fileExists: "A file with that name already exists",
       busy: "An export is already running",
+      network:
+        "The download failed. Check the internet connection and try again: it continues where it stopped",
+      modelRejected: "The downloaded speech model was damaged and has been deleted. Try again",
+      invalidSubtitles: "The file has no usable subtitles",
     } satisfies Record<IpcError["kind"], string>,
     /** Shown for an unknown kind or a failure that is not an `IpcError`. */
     unknown: "Something went wrong",
@@ -779,7 +796,14 @@ export const en = {
       showLicense: (name: string) => `Show licence text of ${name}`,
       licenseText: "Licence text",
       noLicenseText: "No licence text was found for this package.",
-      ecosystems: { rust: "Rust", cargo: "Crate", npm: "npm", font: "Font" },
+      ecosystems: {
+        rust: "Rust",
+        cargo: "Crate",
+        npm: "npm",
+        font: "Font",
+        native: "Native library",
+        model: "Model",
+      },
     },
   },
   mediaBin: {
@@ -806,6 +830,9 @@ export const en = {
         exportPreparing: "Preparing export",
         exportEncoding: "Exporting",
         exportFinalizing: "Finishing export",
+        downloadingModel: "Downloading the speech model",
+        extractingAudio: "Preparing the audio",
+        transcribing: "Transcribing",
       } satisfies Record<JobStage, string>,
       /** Shown for a stage this UI build does not know. */
       unknownStage: "Working",
@@ -1173,6 +1200,151 @@ export const en = {
       reasons: { notAFont: "Not a font file", unreadable: "The file could not be read" },
     },
   },
+  /** The left panel's tabs: the media bin and the captions panel (design `captions.md` §2). */
+  leftPanel: {
+    tabs: "Left panel",
+    media: "Media",
+    captions: "Captions",
+  },
+  /** Captions (F3.01-F3.06; design `captions.md`). */
+  captions: {
+    title: "Captions",
+    track: "Caption track",
+    empty: "No captions yet",
+    emptyHint: "Transcribe the speech of the timeline, or import a subtitle file.",
+    autoCaptions: "Auto captions…",
+    autoCaptionsTip: "Turn the timeline's speech into captions",
+    import: "Import…",
+    importTip: "Import subtitles (SRT, ASS, LRC)",
+    export: "Export…",
+    exportTip: "Export the captions as a subtitle file",
+    /** Choices of the export menu. */
+    exportFormats: { srt: "SubRip subtitles (.srt)", txt: "Plain text (.txt)" } satisfies Record<
+      SubtitleFormat,
+      string
+    >,
+    /** File-type filter names of the native file dialogs. */
+    importFilter: "Subtitles",
+    exportFilters: { srt: "SubRip subtitles", txt: "Text" } satisfies Record<SubtitleFormat, string>,
+    imported: (captions: number) => (captions === 1 ? "1 caption imported" : `${captions} captions imported`),
+    skipped: (lines: number) =>
+      lines === 1
+        ? "1 line was skipped: its times could not be read"
+        : `${lines} lines were skipped: their times could not be read`,
+    importFailed: "The subtitles could not be imported",
+    exported: (fileName: string) => `Saved “${fileName}”`,
+    exportFailed: "The subtitles could not be exported",
+    noLines: "This caption track is empty.",
+    locked: "This caption track is locked.",
+    list: "Caption lines",
+    /** Accessible names of a row's fields, numbered from 1. */
+    rowLabel: (n: number) => `Caption ${n}`,
+    start: "Start",
+    end: "End",
+    startOf: (n: number) => `Start of caption ${n}`,
+    endOf: (n: number) => `End of caption ${n}`,
+    textOf: (n: number) => `Text of caption ${n}`,
+    timecodeHint: "Timecode as HH:MM:SS:FF",
+    split: "Split at the cursor (Ctrl+Shift+Enter)",
+    splitOf: (n: number) => `Split caption ${n} at the cursor`,
+    mergeNext: "Merge with the next caption (Ctrl+M)",
+    mergeNextOf: (n: number) => `Merge caption ${n} with the next one`,
+    mergeSelected: (n: number) => `Merge ${n} captions`,
+    delete: "Delete caption (Del)",
+    deleteOf: (n: number) => `Delete caption ${n}`,
+    editorHint: "Ctrl+Enter: done · Ctrl+Shift+Enter: split · Esc: cancel",
+    position: "Position",
+    positionHint: "Height of every caption on this track",
+    /** Caption style presets (F3.03): `TextStyle` data in `features/captions/presets.ts`. */
+    presets: {
+      label: "Caption style",
+      names: {
+        clean: "Clean",
+        boldOutline: "Bold outline",
+        box: "Box",
+        yellowKaraoke: "Yellow karaoke",
+        shortsPop: "Shorts pop",
+      },
+      apply: (name: string) => `Use the “${name}” style`,
+    },
+    /** Inspector additions for caption clips. */
+    inspector: {
+      title: "Captions",
+      applyToAll: "Apply to all captions on this track",
+    },
+    highlight: {
+      title: "Highlight",
+      enabled: "Highlight spoken word",
+      color: "Word colour",
+      colorHex: "Word colour (hex)",
+      opacity: "Word opacity",
+      box: "Box behind the word",
+      boxColor: "Box colour",
+      boxColorHex: "Box colour (hex)",
+      boxOpacity: "Box opacity",
+      noWords: "Needs word timings: auto captions or ASS karaoke subtitles.",
+    },
+    /** The read-only line in the export dialog (F3.06). */
+    burnIn: {
+      burned: (tracks: number) =>
+        tracks === 1 ? "Captions: burned in (1 track)" : `Captions: burned in (${tracks} tracks)`,
+      hidden: "Captions: hidden",
+      hint: "Hide a caption track (eye icon) to export without it.",
+    },
+    /** The auto captions dialog (F3.01). */
+    transcription: {
+      title: "Auto captions",
+      description: "Turns the speech of the timeline into captions on this computer. Nothing is uploaded.",
+      language: "Language",
+      autoDetect: "Detect automatically",
+      model: "Model",
+      models: { accurate: "Accurate", fast: "Fast" } satisfies Record<SpeechModel, string>,
+      modelHints: {
+        accurate: "Best results, also for Polish. Slower.",
+        fast: "Quicker, with more mistakes.",
+      } satisfies Record<SpeechModel, string>,
+      /** E.g. "Accurate · 547.4 MB · downloaded". */
+      modelOption: (name: string, size: string, state: string) => `${name} · ${size} · ${state}`,
+      downloaded: "downloaded",
+      notDownloaded: "download needed",
+      partial: (done: string) => `${done} downloaded`,
+      loadingModels: "Checking the speech models…",
+      modelsFailed: "The speech models could not be listed",
+      deleteModel: "Delete model",
+      deleteModelLabel: (name: string) => `Delete the ${name} speech model from this computer`,
+      modelDeleted: (name: string) => `The ${name} speech model was deleted`,
+      style: "Style",
+      maxChars: "Characters per line",
+      position: "Position",
+      positions: { top: "Top", middle: "Middle", bottom: "Bottom" },
+      musicHint: "Tip: mute music tracks first. Music can turn into made-up captions.",
+      start: "Start",
+      cancel: "Cancel",
+      close: "Close",
+      consentTitle: "Download the speech model?",
+      consent: (size: string) =>
+        `Download the speech model (${size}) from huggingface.co? It is stored on this computer and used offline afterwards.`,
+      downloadAndStart: "Download and start",
+      back: "Back",
+      progressLabel: "Auto captions progress",
+      starting: "Starting…",
+      /** Download progress, e.g. "120.0 MB of 547.4 MB". */
+      downloadOf: (done: string, total: string) => `${done} of ${total}`,
+      percent: (value: number) => `${value}%`,
+      cancelJob: "Cancel",
+      cancelling: "Cancelling…",
+      keepsRunning: "You can close this window: the captions are added when it finishes.",
+      busy: "Auto captions are already running.",
+      unavailable: "Auto captions need a processor with AVX2, or the model must be downloaded first.",
+      invalid: "There is nothing to transcribe: the timeline has no sound, or it is longer than 60 minutes.",
+      done: (captions: number) => (captions === 1 ? "1 caption added" : `${captions} captions added`),
+      nothing: "No speech was recognised",
+      failed: "Auto captions failed",
+      /** Status bar while a transcription runs with the dialog closed. */
+      status: (stage: string) => `Auto captions: ${stage}`,
+      statusPercent: (stage: string, percent: number) => `Auto captions: ${stage} ${percent}%`,
+    },
+  },
   timeline: {
     addVideoTrack: "Add video track",
     addAudioTrack: "Add audio track",
@@ -1190,7 +1362,7 @@ export const en = {
     snapping: "Snapping",
     snappingOn: "Snapping on (hold Alt while dragging to bypass)",
     snappingOff: "Snapping off",
-    kinds: { video: "Video", audio: "Audio", text: "Text" },
+    kinds: { video: "Video", audio: "Audio", text: "Text", caption: "Captions" },
     /** Track header toggles; `on` is the pressed state's tooltip. */
     flags: {
       muted: { label: (name: string) => `Mute ${name}`, menu: "Mute", on: "Muted", off: "Mute" },
