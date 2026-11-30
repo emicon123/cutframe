@@ -38,7 +38,7 @@ describe("parseUserPresets", () => {
       { ...vlog, id: "b", name: "AV1", choice: { ...vlog.choice, codec: "av1" } },
       { ...vlog, id: "c", name: "8K", choice: { ...vlog.choice, resolution: "p4320" } },
       { ...vlog, id: "d", name: "Q", choice: { ...vlog.choice, quality: "ultra" } },
-      { ...vlog, id: "e", name: "Enc", choice: { ...vlog.choice, encoder: "videoToolbox" } },
+      { ...vlog, id: "e", name: "Enc", choice: { ...vlog.choice, encoder: "x264" } },
       { ...vlog, id: "f", name: "Rate", choice: { ...vlog.choice, frameRate: { num: 0, den: 1 } } },
       { ...vlog, id: "", name: "No id" },
       { ...vlog, id: "g", name: "   " },

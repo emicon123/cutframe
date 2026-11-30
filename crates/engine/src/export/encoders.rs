@@ -1,8 +1,10 @@
 //! Video encoders for export (export.md §4.4): the candidate table, the option sets, opening an
 //! encoder at given settings, the session probe (real test encodes) and `CUTFRAME_ENCODERS`.
 //!
-//! Every encoder here is in the pinned LGPL FFmpeg build: GPU encoders (NVENC, Quick Sync, AMF),
-//! Media Foundation (a hardware MFT, or Microsoft's software H.264 encoder) and OpenH264. The app
+//! Every encoder here is in the platform's pinned LGPL FFmpeg build. Windows: GPU encoders (NVENC,
+//! Quick Sync, AMF), Media Foundation (a hardware MFT, or Microsoft's software H.264 encoder) and
+//! OpenH264. macOS (ADR-0010 decision 6): VideoToolbox (the media engine, or Apple's software
+//! H.264 encoder) and OpenH264. Each platform's chain is [`candidates`]. The app
 //! never uses OpenH264 on its own (decision F28, revised for public releases): Cisco's patent
 //! licence covers only Cisco's own OpenH264 binaries, not the copy compiled into the FFmpeg build,
 //! so it is opt-in through `CUTFRAME_ENCODERS` (tests, CI, debugging). Hardware encoders are compiled in whether
@@ -10,8 +12,8 @@
 //! opens each candidate at 1280 x 720 and turns 8 frames into packets, once per session.
 //!
 //! Frames go to every encoder in system memory (NV12, or YUV 4:2:0 planar for OpenH264); the
-//! encoders upload them to their own device themselves, so no candidate needs the render device
-//! (zero-copy is task 0700).
+//! encoders upload them to their own device themselves (VideoToolbox copies them into
+//! `CVPixelBuffer`s), so no candidate needs the render device (zero-copy is task 0700).
 
 use std::ffi::CStr;
 use std::time::{Duration, Instant};
@@ -33,16 +35,22 @@ pub enum EncoderKind {
     MfHardware,
     MfSoftware,
     OpenH264,
+    /// Apple VideoToolbox on the media engine only (`allow_sw=0`), macOS.
+    VideoToolbox,
+    /// Apple VideoToolbox with Apple's software encoder (`require_sw=1`), macOS, H.264 only.
+    VideoToolboxSoftware,
 }
 
 impl EncoderKind {
-    pub const ALL: [EncoderKind; 6] = [
+    pub const ALL: [EncoderKind; 8] = [
         Self::Nvenc,
         Self::Qsv,
         Self::Amf,
         Self::MfHardware,
         Self::MfSoftware,
         Self::OpenH264,
+        Self::VideoToolbox,
+        Self::VideoToolboxSoftware,
     ];
 
     /// The stable key, as in IPC and `CUTFRAME_ENCODERS`.
@@ -54,6 +62,8 @@ impl EncoderKind {
             Self::MfHardware => "mfHardware",
             Self::MfSoftware => "mfSoftware",
             Self::OpenH264 => "openH264",
+            Self::VideoToolbox => "videoToolbox",
+            Self::VideoToolboxSoftware => "videoToolboxSoftware",
         }
     }
 
@@ -62,12 +72,17 @@ impl EncoderKind {
         matches!(self, Self::OpenH264)
     }
 
-    /// Runs on a GPU's media engine (the Media Foundation hardware MFT included).
+    /// Runs on a GPU's media engine (the Media Foundation hardware MFT and VideoToolbox without
+    /// software included).
     pub const fn is_hardware(self) -> bool {
-        matches!(self, Self::Nvenc | Self::Qsv | Self::Amf | Self::MfHardware)
+        matches!(
+            self,
+            Self::Nvenc | Self::Qsv | Self::Amf | Self::MfHardware | Self::VideoToolbox
+        )
     }
 
-    /// The FFmpeg encoder for `codec`; `None` if this kind has none (software HEVC).
+    /// The FFmpeg encoder for `codec`; `None` if this kind has none (software HEVC: no software
+    /// HEVC encoder is in either chain, export.md §1 and ADR-0010 decision 6).
     pub const fn encoder_name(self, codec: VideoCodec) -> Option<&'static CStr> {
         use VideoCodec::{H264, Hevc};
         Some(match (self, codec) {
@@ -80,7 +95,9 @@ impl EncoderKind {
             (Self::MfHardware | Self::MfSoftware, H264) => c"h264_mf",
             (Self::MfHardware, Hevc) => c"hevc_mf",
             (Self::OpenH264, H264) => c"libopenh264",
-            (Self::MfSoftware | Self::OpenH264, Hevc) => return None,
+            (Self::VideoToolbox | Self::VideoToolboxSoftware, H264) => c"h264_videotoolbox",
+            (Self::VideoToolbox, Hevc) => c"hevc_videotoolbox",
+            (Self::MfSoftware | Self::OpenH264 | Self::VideoToolboxSoftware, Hevc) => return None,
         })
     }
 
@@ -93,14 +110,28 @@ impl EncoderKind {
     }
 }
 
-/// The candidates for `codec`, best first: NVENC, Quick Sync, AMF, Media Foundation hardware,
-/// then (H.264 only) Microsoft's software encoder and OpenH264 (opt-in only, see
-/// [`EncoderKind::is_opt_in`]).
+/// The candidates for `codec` on Windows, best first: NVENC, Quick Sync, AMF, Media Foundation
+/// hardware, then (H.264 only) Microsoft's software encoder and OpenH264 (opt-in only, see
+/// [`EncoderKind::is_opt_in`]). The unmaintained Linux build uses the same list (none of the
+/// hardware ones are in its FFmpeg).
+#[cfg(not(target_os = "macos"))]
 pub const fn candidates(codec: VideoCodec) -> &'static [EncoderKind] {
     use EncoderKind::*;
     match codec {
         VideoCodec::H264 => &[Nvenc, Qsv, Amf, MfHardware, MfSoftware, OpenH264],
         VideoCodec::Hevc => &[Nvenc, Qsv, Amf, MfHardware],
+    }
+}
+
+/// The candidates for `codec` on macOS (ADR-0010 decision 6), best first: VideoToolbox on the
+/// media engine, then (H.264 only) Apple's software encoder through VideoToolbox and OpenH264
+/// (opt-in only, as on Windows).
+#[cfg(target_os = "macos")]
+pub const fn candidates(codec: VideoCodec) -> &'static [EncoderKind] {
+    use EncoderKind::*;
+    match codec {
+        VideoCodec::H264 => &[VideoToolbox, VideoToolboxSoftware, OpenH264],
+        VideoCodec::Hevc => &[VideoToolbox],
     }
 }
 
@@ -225,6 +256,27 @@ pub fn private_options(candidate: EncoderCandidate) -> Vec<(&'static CStr, &'sta
             (c"coder", c"cabac"),
             (c"allow_skip_frames", c"0"),
         ],
+        EncoderKind::VideoToolbox | EncoderKind::VideoToolboxSoftware => {
+            // `require_sw` picks Apple's software encoder even where the media engine exists, so
+            // the fallback is a different encoder, not the hardware one again (`allow_sw` alone
+            // would prefer the hardware). Bitrate (`AverageBitRate`) and `maxrate`
+            // (`DataRateLimits`) are the generic fields; VideoToolbox has no other rate control
+            // options. B-frames (`AllowFrameReordering`) come from `max_b_frames`.
+            let software = if candidate.kind == EncoderKind::VideoToolboxSoftware {
+                c"1"
+            } else {
+                c"0"
+            };
+            let mut options = vec![
+                (c"profile", profile),
+                (c"allow_sw", software),
+                (c"require_sw", software),
+            ];
+            if h264 {
+                options.push((c"coder", c"cabac"));
+            }
+            options
+        }
     }
 }
 
@@ -243,10 +295,16 @@ fn has_safe_variant(kind: EncoderKind, codec: VideoCodec) -> bool {
 }
 
 /// B-frames through the generic `max_b_frames` field (AMF uses its private `bf` instead; Media
-/// Foundation and OpenH264 get none).
+/// Foundation and OpenH264 get none; VideoToolbox only turns frame reordering on or off).
 fn b_frames(candidate: EncoderCandidate) -> i32 {
     match (candidate.kind, candidate.options) {
-        (EncoderKind::Nvenc | EncoderKind::Qsv, OptionSet::Full) => 2,
+        (
+            EncoderKind::Nvenc
+            | EncoderKind::Qsv
+            | EncoderKind::VideoToolbox
+            | EncoderKind::VideoToolboxSoftware,
+            OptionSet::Full,
+        ) => 2,
         _ => 0,
     }
 }
@@ -733,8 +791,8 @@ pub const PLATFORM_ENCODERS: &[&CStr] = &[
     c"h264_mf",
     c"hevc_mf",
 ];
-/// VideoToolbox, built into our macOS FFmpeg (`ffmpeg-macos.yml`). Checked here only; the macOS
-/// encoder chain uses them from task 0460 (ADR-0010 decision 6).
+/// VideoToolbox, built into our macOS FFmpeg (`ffmpeg-macos.yml`): the macOS encoder chain
+/// (ADR-0010 decision 6).
 #[cfg(target_os = "macos")]
 pub const PLATFORM_ENCODERS: &[&CStr] = &[c"h264_videotoolbox", c"hevc_videotoolbox"];
 /// None on the unmaintained Linux build.

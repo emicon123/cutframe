@@ -5,11 +5,22 @@ use VideoCodec::{H264, Hevc};
 
 #[test]
 fn candidate_order_per_codec() {
-    assert_eq!(
-        candidates(H264),
-        [Nvenc, Qsv, Amf, MfHardware, MfSoftware, OpenH264]
-    );
-    assert_eq!(candidates(Hevc), [Nvenc, Qsv, Amf, MfHardware]);
+    #[cfg(not(target_os = "macos"))]
+    {
+        assert_eq!(
+            candidates(H264),
+            [Nvenc, Qsv, Amf, MfHardware, MfSoftware, OpenH264]
+        );
+        assert_eq!(candidates(Hevc), [Nvenc, Qsv, Amf, MfHardware]);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        assert_eq!(
+            candidates(H264),
+            [VideoToolbox, VideoToolboxSoftware, OpenH264]
+        );
+        assert_eq!(candidates(Hevc), [VideoToolbox]);
+    }
     for codec in VideoCodec::ALL {
         for &kind in candidates(codec) {
             assert!(kind.encoder_name(codec).is_some(), "{kind:?} {codec:?}");
@@ -17,11 +28,57 @@ fn candidate_order_per_codec() {
     }
     assert_eq!(MfSoftware.encoder_name(Hevc), None);
     assert_eq!(OpenH264.encoder_name(Hevc), None);
+    assert_eq!(VideoToolboxSoftware.encoder_name(Hevc), None);
+    assert_eq!(
+        VideoToolbox.encoder_name(H264),
+        VideoToolboxSoftware.encoder_name(H264)
+    );
     let hardware: Vec<_> = EncoderKind::ALL
         .into_iter()
         .filter(|k| k.is_hardware())
         .collect();
-    assert_eq!(hardware, [Nvenc, Qsv, Amf, MfHardware]);
+    assert_eq!(hardware, [Nvenc, Qsv, Amf, MfHardware, VideoToolbox]);
+}
+
+/// The hardware kind keeps VideoToolbox on the media engine; the software kind forces Apple's
+/// software encoder (ADR-0010 decision 6), so a failed hardware attempt is never retried as is.
+#[test]
+fn videotoolbox_options_select_hardware_or_software() {
+    let options = |kind, codec| {
+        private_options(EncoderCandidate {
+            kind,
+            codec,
+            options: OptionSet::Full,
+        })
+    };
+    assert_eq!(
+        options(VideoToolbox, H264),
+        [
+            (c"profile", c"high"),
+            (c"allow_sw", c"0"),
+            (c"require_sw", c"0"),
+            (c"coder", c"cabac"),
+        ]
+    );
+    assert_eq!(
+        options(VideoToolboxSoftware, H264),
+        [
+            (c"profile", c"high"),
+            (c"allow_sw", c"1"),
+            (c"require_sw", c"1"),
+            (c"coder", c"cabac"),
+        ]
+    );
+    assert_eq!(
+        options(VideoToolbox, Hevc),
+        [
+            (c"profile", c"main"),
+            (c"allow_sw", c"0"),
+            (c"require_sw", c"0"),
+        ]
+    );
+    assert_eq!(VideoToolbox.pixel_format(), ffi::AV_PIX_FMT_NV12);
+    assert!(!VideoToolboxSoftware.is_hardware() && !VideoToolboxSoftware.is_opt_in());
 }
 
 #[test]
@@ -77,6 +134,7 @@ fn failed() -> EncoderError {
 }
 
 /// A probe where NVENC fails, QSV needs `Safe` and everything else works.
+#[cfg(not(target_os = "macos"))]
 fn fake_probe(kind: EncoderKind, _codec: VideoCodec) -> Result<OptionSet, EncoderError> {
     match kind {
         Nvenc => Err(failed()),
@@ -86,6 +144,7 @@ fn fake_probe(kind: EncoderKind, _codec: VideoCodec) -> Result<OptionSet, Encode
 }
 
 #[test]
+#[cfg(not(target_os = "macos"))]
 fn selection_follows_the_table_with_a_fake_probe() {
     let report = ProbeReport::run_with(&EncoderFilter::default(), fake_probe);
     assert_eq!(report.entries.len(), 10);
@@ -116,7 +175,43 @@ fn selection_follows_the_table_with_a_fake_probe() {
     assert!(report.is_available(MfHardware, Hevc));
 }
 
+/// macOS: the hardware VideoToolbox fails (a VM without the media engine), so H.264 falls back
+/// to Apple's software encoder and HEVC has no encoder; OpenH264 only when opted in.
 #[test]
+#[cfg(target_os = "macos")]
+fn selection_follows_the_macos_table_with_a_fake_probe() {
+    let probe = |kind: EncoderKind, _: VideoCodec| match kind {
+        VideoToolbox => Err(failed()),
+        _ => Ok(OptionSet::Full),
+    };
+    let report = ProbeReport::run_with(&EncoderFilter::app_default(), probe);
+    assert_eq!(report.entries.len(), 4);
+    assert_eq!(report.entries[3].codec, Hevc);
+    let kinds = |c: &[EncoderCandidate]| c.iter().map(|c| c.kind).collect::<Vec<_>>();
+    assert_eq!(
+        kinds(&report.candidates(H264, None)),
+        [VideoToolboxSoftware]
+    );
+    assert_eq!(report.candidates(Hevc, None), []);
+    assert_eq!(report.entries[2].outcome, ProbeOutcome::Excluded);
+    assert!(!report.is_available(VideoToolbox, H264));
+
+    let opted_in = ProbeReport::run_with(&EncoderFilter::default(), probe);
+    assert_eq!(
+        kinds(&opted_in.candidates(H264, None)),
+        [VideoToolboxSoftware, OpenH264]
+    );
+    // With the media engine: hardware first, for both codecs.
+    let all = ProbeReport::run_with(&EncoderFilter::app_default(), |_, _| Ok(OptionSet::Full));
+    assert_eq!(
+        kinds(&all.candidates(H264, None)),
+        [VideoToolbox, VideoToolboxSoftware]
+    );
+    assert_eq!(kinds(&all.candidates(Hevc, None)), [VideoToolbox]);
+}
+
+#[test]
+#[cfg(not(target_os = "macos"))]
 fn excluded_candidates_are_not_probed() {
     let mut probed = Vec::new();
     let report = ProbeReport::run_with(&EncoderFilter::only(&[MfSoftware, OpenH264]), |k, c| {
@@ -141,17 +236,23 @@ fn safe_options_drop_b_frames_and_slow_features() {
         .flat_map(|codec| candidates(codec).iter().map(move |&kind| (kind, codec)))
         .filter(|&(kind, codec)| has_safe_variant(kind, codec))
         .collect();
-    assert_eq!(
-        safe_variants,
-        [
-            (Nvenc, H264),
-            (Qsv, H264),
-            (Amf, H264),
-            (OpenH264, H264),
-            (Nvenc, Hevc),
-            (Qsv, Hevc),
-        ]
-    );
+    #[cfg(not(target_os = "macos"))]
+    let expected = [
+        (Nvenc, H264),
+        (Qsv, H264),
+        (Amf, H264),
+        (OpenH264, H264),
+        (Nvenc, Hevc),
+        (Qsv, Hevc),
+    ];
+    #[cfg(target_os = "macos")]
+    let expected = [
+        (VideoToolbox, H264),
+        (VideoToolboxSoftware, H264),
+        (OpenH264, H264),
+        (VideoToolbox, Hevc),
+    ];
+    assert_eq!(safe_variants, expected);
     let safe = |kind, codec| EncoderCandidate {
         kind,
         codec,
@@ -168,9 +269,8 @@ fn safe_options_drop_b_frames_and_slow_features() {
 }
 
 /// Against the linked FFmpeg: every private option name and value of every candidate and option
-/// set is accepted by its encoder (no hardware needed: the context is not opened). The macOS
-/// build has none of the Windows hardware encoders (ADR-0010 decision 6), only OpenH264 of
-/// this chain.
+/// set is accepted by its encoder (no hardware needed: the context is not opened). Windows and
+/// macOS have every encoder of their chain; the unmaintained Linux build only OpenH264.
 #[test]
 fn every_option_is_known_to_the_linked_encoders() {
     for codec in VideoCodec::ALL {
@@ -183,7 +283,9 @@ fn every_option_is_known_to_the_linked_encoders() {
                 };
                 let (encoder, name) = match find(candidate) {
                     Ok(found) => found,
-                    Err(EncoderError::NotInBuild(_)) if !cfg!(windows) && kind != OpenH264 => {
+                    Err(EncoderError::NotInBuild(_))
+                        if !cfg!(any(windows, target_os = "macos")) && kind != OpenH264 =>
+                    {
                         continue;
                     }
                     Err(err) => panic!("{kind:?} {codec:?}: {err}"),
@@ -300,6 +402,49 @@ fn unavailable_kinds_fail_cleanly() {
         matches!(err, EncoderError::Failed { stage: "open", .. }),
         "{err}"
     );
+}
+
+/// macOS: VideoToolbox exports H.264 on every Mac, on the media engine or, where a VM has none,
+/// with Apple's software encoder (the fallback of the chain). Logs which one worked.
+#[test]
+#[cfg(target_os = "macos")]
+fn videotoolbox_h264_works_in_hardware_or_software() {
+    let hardware = probe(VideoToolbox, H264);
+    println!("VideoToolbox H.264 (hardware): {hardware:?}");
+    let software = probe(VideoToolboxSoftware, H264);
+    println!("VideoToolbox H.264 (software): {software:?}");
+    assert!(
+        hardware.is_ok() || software.is_ok(),
+        "no VideoToolbox H.264 encoder: {hardware:?} / {software:?}"
+    );
+    let kind = if hardware.is_ok() {
+        VideoToolbox
+    } else {
+        VideoToolboxSoftware
+    };
+    let encoder = open_encoder(
+        EncoderCandidate {
+            kind,
+            codec: H264,
+            options: OptionSet::Full,
+        },
+        &EncoderSettings::PROBE,
+    )
+    .unwrap();
+    // SAFETY: reads a plain field of an open codec context.
+    let extradata = unsafe { (*encoder.context.as_ptr()).extradata_size };
+    assert!(extradata > 0, "global header for MP4");
+}
+
+/// macOS: HEVC needs the media engine (no software HEVC in the chain); CI VMs may not have it,
+/// so this test only logs when it is missing.
+#[test]
+#[cfg(target_os = "macos")]
+fn videotoolbox_hevc_probe_fails_cleanly_or_works() {
+    match probe(VideoToolbox, Hevc) {
+        Ok(options) => println!("VideoToolbox HEVC available ({options:?})"),
+        Err(err) => println!("skipped: no hardware VideoToolbox HEVC on this machine: {err}"),
+    }
 }
 
 /// Hardware probe of this machine: prints which candidates pass. Run with

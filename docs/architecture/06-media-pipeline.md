@@ -286,8 +286,14 @@ MP3 or 16-bit PCM from the shared `mix_block`), `mux` (MP4, `+faststart`, colour
 WAV, MP3 and M4A for audio only), `run` (the loop, below, and the audio-only loop, §11.2) and
 `still` (§11.3). Encoders:
 
-- **Candidates**, best first: H.264 NVENC, Quick Sync, AMF, Media Foundation hardware MFT,
-  Microsoft's Media Foundation software encoder, OpenH264; HEVC the first four. OpenH264 is
+- **Candidates**, best first, per platform (`candidates`, `cfg`): **Windows** H.264 NVENC, Quick
+  Sync, AMF, Media Foundation hardware MFT, Microsoft's Media Foundation software encoder,
+  OpenH264; HEVC the first four. **macOS** (ADR-0010 decision 6) H.264 `VideoToolbox`
+  (`h264_videotoolbox`, `allow_sw=0`: media engine only), `VideoToolboxSoftware` (the same
+  encoder with `require_sw=1`: Apple's software encoder, the fallback where there is no media
+  engine, e.g. CI VMs), OpenH264; HEVC `VideoToolbox` only (`hevc_videotoolbox`, Main 8-bit,
+  `hvc1` from the muxer). VideoToolbox takes bitrate (`AverageBitRate`) and `maxrate`
+  (`DataRateLimits`) from the generic fields, B-frames from `max_b_frames` (`Safe`: none). OpenH264 is
   opt-in (`EncoderKind::is_opt_in`): `EncoderFilter::from_env` leaves it out unless
   `CUTFRAME_ENCODERS` names it (export.md F28), so the app never picks it on its own. Each has a `Full`
   and, where it differs, a `Safe` option set (no B-frames, no multipass, faster preset). Private

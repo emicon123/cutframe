@@ -198,8 +198,10 @@ JS API has no capability; the endpoint and key are `plugins.updater` in `tauri.c
 | `openExportedFile` | `path: string` | — | Async. Opens the file with the default app for its type (player, image viewer) through the opener plugin's Rust API (the plugin is not registered for the webview). Same rule and errors as `revealExportedFile` |
 
 `EncoderStatus` is `{ codec: "h264" \| "hevc", encoder, hardware, available }`, one per candidate in
-priority order, H.264 first; `encoder` is `nvenc`, `qsv`, `amf`, `mfHardware`, `mfSoftware` or
-`openH264` (the same keys as `CUTFRAME_ENCODERS`).
+priority order, H.264 first; `encoder` is `nvenc`, `qsv`, `amf`, `mfHardware`, `mfSoftware`,
+`openH264`, `videoToolbox` or `videoToolboxSoftware` (the same keys as `CUTFRAME_ENCODERS`; the
+list holds only the platform's chain, so Windows never reports the VideoToolbox kinds and macOS
+never the Windows ones).
 
 - **`ExportSettings`** is `{ path, target }`, with `target` one of
   `{ kind: "video", settings: VideoExportSettings, range: ExportRange | null, cover: ExportCover |

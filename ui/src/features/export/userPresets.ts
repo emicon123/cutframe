@@ -44,6 +44,8 @@ const ENCODERS: Record<EncoderKind, true> = {
   mfHardware: true,
   mfSoftware: true,
   openH264: true,
+  videoToolbox: true,
+  videoToolboxSoftware: true,
 };
 
 const isKey = <K extends string>(keys: Record<K, true>, value: unknown): value is K =>

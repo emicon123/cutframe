@@ -455,6 +455,8 @@ export const pl: Translations = {
       mfHardware: "Sprzętowy enkoder Windows",
       mfSoftware: "Programowy enkoder Windows",
       openH264: "OpenH264 (programowy)",
+      videoToolbox: "Apple VideoToolbox",
+      videoToolboxSoftware: "Apple VideoToolbox (programowy)",
     },
     formErrors: {
       name: "Wpisz nazwę pliku",

@@ -73,7 +73,9 @@ fn report(available: &[EncoderKind]) -> ProbeReport {
 #[test]
 fn a_clean_check_has_the_plan_the_first_encoder_and_no_issues() {
     let dir = tempfile::tempdir().unwrap();
-    let report = report(&[EncoderKind::Qsv, EncoderKind::OpenH264]);
+    // The second of the platform's chain (Quick Sync on Windows, software VideoToolbox on macOS).
+    let second = engine::export::encoders::candidates(engine::export::plan::VideoCodec::H264)[1];
+    let report = report(&[second, EncoderKind::OpenH264]);
     let checked = check(
         &project(2),
         &settings(&dir.path().join("Vlog")),
@@ -85,7 +87,7 @@ fn a_clean_check_has_the_plan_the_first_encoder_and_no_issues() {
     assert_eq!((check.width, check.height, check.frames), (160, 90, 60));
     assert_eq!(check.duration, seconds(2));
     assert_eq!(check.audio_kbps, 384);
-    assert_eq!(check.encoder, Some(EncoderView::Qsv));
+    assert_eq!(check.encoder, Some(EncoderView::from(second)));
     assert!(check.issues.is_empty(), "{:?}", check.issues);
     assert!(check.can_start);
     assert!(check.free_bytes.is_some());

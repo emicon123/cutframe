@@ -1291,13 +1291,17 @@ export type EncoderKind =
 /**  Microsoft's Media Foundation software H.264 encoder. */
 "mfSoftware" | 
 /**  OpenH264 (software, last resort). */
-"openH264";
+"openH264" | 
+/**  Apple VideoToolbox on the media engine (macOS). */
+"videoToolbox" | 
+/**  Apple VideoToolbox with Apple's software H.264 encoder (macOS fallback). */
+"videoToolboxSoftware";
 
 /**  One export encoder candidate and whether this machine can use it. */
 export type EncoderStatus = {
 	codec: VideoCodec,
 	encoder: EncoderKind,
-	/**  Runs on the GPU (NVENC, Quick Sync, AMF, Media Foundation hardware). */
+	/**  Runs on the GPU (NVENC, Quick Sync, AMF, Media Foundation hardware, VideoToolbox). */
 	hardware: boolean,
 	/**  The session's test encode worked (`false` also when `CUTFRAME_ENCODERS` left it out). */
 	available: boolean,

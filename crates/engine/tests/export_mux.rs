@@ -14,7 +14,9 @@
 //!   streams are unchanged and the engine's own probe still picks the H.264 stream.
 //!
 //! OpenH264 (`libopenh264`, in the pinned build) is the encoder because it runs everywhere,
-//! including CI. The HEVC `hvc1` check needs a hardware encoder and is ignored by default.
+//! including CI. The HEVC `hvc1` check needs a hardware encoder and is ignored by default on
+//! Windows; on macOS the platform chain test exports H.264 and (with the media engine) HEVC
+//! through VideoToolbox.
 //! Output files go to the temp directory and are deleted; with `CUTFRAME_EXPORT_TEST_KEEP=<dir>`
 //! a copy of each is kept in `<dir>` for a look with `ffprobe`.
 
@@ -691,4 +693,76 @@ fn a_hardware_hevc_export_is_tagged_hvc1() {
         boxes.iter().position(|b| b == "moov") < boxes.iter().position(|b| b == "mdat"),
         "{boxes:?}"
     );
+}
+
+/// The platform's own encoder chain (`ProbeReport` with the app's filter, export.md §4.4), as the
+/// export picks it: on macOS VideoToolbox, on the media engine or (H.264, where a CI VM has none)
+/// Apple's software encoder. H.264 must work on every Mac; HEVC needs the media engine and is
+/// skipped with a logged reason without it. Both files must be valid MP4s with BT.709 colour
+/// tags, one packet per frame and, for HEVC, the `hvc1` tag QuickTime and Photos need.
+#[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "macOS chain (VideoToolbox); on Windows it would probe this PC's GPU encoders"
+)]
+fn the_platform_encoder_chain_exports_playable_mp4s() {
+    use engine::export::encoders::{EncoderFilter, EncoderSettings, ProbeReport, open_encoder};
+    use engine::export::plan::VideoCodec;
+
+    let gpu = warp();
+    let mut project = sine_project();
+    project.settings.width = 640;
+    project.settings.height = 360;
+    let project = Arc::new(project);
+    let (frames, _) = counts(&project);
+    let report = ProbeReport::run(&EncoderFilter::app_default());
+    for (codec, codec_id) in [
+        (VideoCodec::H264, ffi::AV_CODEC_ID_H264),
+        (VideoCodec::Hevc, ffi::AV_CODEC_ID_HEVC),
+    ] {
+        let Some(candidate) = report.candidates(codec, None).first().copied() else {
+            let reasons: Vec<_> = report.entries.iter().filter(|e| e.codec == codec).collect();
+            assert!(
+                codec == VideoCodec::Hevc || !cfg!(target_os = "macos"),
+                "no {codec:?} encoder on this Mac: {reasons:?}"
+            );
+            println!("skipped {codec:?}: no encoder on this machine: {reasons:?}");
+            continue;
+        };
+        println!("{codec:?}: {:?}", candidate.kind);
+        let settings = EncoderSettings {
+            width: 640,
+            height: 360,
+            frame_rate: project.settings.frame_rate,
+            video_kbps: 2_000,
+            gop: 15,
+        };
+        let encoder = open_encoder(candidate, &settings)
+            .unwrap_or_else(|err| panic!("{:?} at 640 x 360: {err}", candidate.kind));
+        let layout = YuvLayout::from_pixel_format(encoder.pixel_format).expect("NV12 or I420");
+        let file = TempFile::new(&format!("platform-{codec:?}"));
+        export(&gpu, &project, encoder.context, layout, &file.0, None);
+        let streams = demux(&file.0);
+        let video = &streams[0];
+        assert_eq!(video.codec_id, codec_id);
+        if codec == VideoCodec::Hevc {
+            assert_eq!(
+                video.codec_tag,
+                u32::from_le_bytes(*b"hvc1"),
+                "hvc1, not hev1"
+            );
+        }
+        assert_eq!(video.colour[..4], BT709_LIMITED_LEFT[..4]);
+        assert_eq!(video.pts.len(), frames as usize, "one packet per frame");
+        assert_eq!(
+            decode(&file.0, 0).len(),
+            frames as usize,
+            "every frame decodes"
+        );
+        let boxes = top_level_boxes(&file.0);
+        assert!(
+            boxes.iter().position(|b| b == "moov") < boxes.iter().position(|b| b == "mdat"),
+            "{boxes:?}"
+        );
+    }
 }

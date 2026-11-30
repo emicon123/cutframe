@@ -462,6 +462,10 @@ pub enum EncoderKind {
     MfSoftware,
     /// OpenH264 (software, last resort).
     OpenH264,
+    /// Apple VideoToolbox on the media engine (macOS).
+    VideoToolbox,
+    /// Apple VideoToolbox with Apple's software H.264 encoder (macOS fallback).
+    VideoToolboxSoftware,
 }
 
 impl From<EncoderKind> for engine::export::encoders::EncoderKind {
@@ -473,6 +477,8 @@ impl From<EncoderKind> for engine::export::encoders::EncoderKind {
             EncoderKind::MfHardware => Self::MfHardware,
             EncoderKind::MfSoftware => Self::MfSoftware,
             EncoderKind::OpenH264 => Self::OpenH264,
+            EncoderKind::VideoToolbox => Self::VideoToolbox,
+            EncoderKind::VideoToolboxSoftware => Self::VideoToolboxSoftware,
         }
     }
 }
@@ -487,6 +493,8 @@ impl From<engine::export::encoders::EncoderKind> for EncoderKind {
             Engine::MfHardware => Self::MfHardware,
             Engine::MfSoftware => Self::MfSoftware,
             Engine::OpenH264 => Self::OpenH264,
+            Engine::VideoToolbox => Self::VideoToolbox,
+            Engine::VideoToolboxSoftware => Self::VideoToolboxSoftware,
         }
     }
 }
@@ -497,7 +505,7 @@ impl From<engine::export::encoders::EncoderKind> for EncoderKind {
 pub struct EncoderStatus {
     pub codec: VideoCodec,
     pub encoder: EncoderKind,
-    /// Runs on the GPU (NVENC, Quick Sync, AMF, Media Foundation hardware).
+    /// Runs on the GPU (NVENC, Quick Sync, AMF, Media Foundation hardware, VideoToolbox).
     pub hardware: bool,
     /// The session's test encode worked (`false` also when `CUTFRAME_ENCODERS` left it out).
     pub available: bool,
@@ -1682,26 +1690,36 @@ mod tests {
     #[test]
     fn capabilities_list_every_candidate_in_order() {
         use engine::export::encoders::{
-            EncoderError, EncoderFilter, EncoderKind as Engine, OptionSet, ProbeReport,
+            EncoderError, EncoderFilter, EncoderKind as Engine, OptionSet, ProbeReport, candidates,
         };
-        let report = ProbeReport::run_with(&EncoderFilter::default(), |kind, _| match kind {
-            Engine::Nvenc | Engine::OpenH264 => Ok(OptionSet::Full),
-            _ => Err(EncoderError::NotInBuild("fake")),
+        use engine::export::plan::VideoCodec as EngineCodec;
+        // The platform's chain: NVENC first on Windows, VideoToolbox on macOS.
+        let first = candidates(EngineCodec::H264)[0];
+        let h264 = candidates(EngineCodec::H264).len();
+        let report = ProbeReport::run_with(&EncoderFilter::default(), |kind, _| {
+            if kind == first || kind == Engine::OpenH264 {
+                Ok(OptionSet::Full)
+            } else {
+                Err(EncoderError::NotInBuild("fake"))
+            }
         });
         let caps = ExportCapabilities::from(&report);
         assert!(caps.probed);
-        assert_eq!(caps.encoders.len(), 10);
+        assert_eq!(
+            caps.encoders.len(),
+            h264 + candidates(EngineCodec::Hevc).len()
+        );
         assert_eq!(
             caps.encoders[0],
             EncoderStatus {
                 codec: VideoCodec::H264,
-                encoder: EncoderKind::Nvenc,
+                encoder: EncoderKind::from(first),
                 hardware: true,
                 available: true,
             }
         );
         assert_eq!(
-            serde_json::to_value(caps.encoders[5]).unwrap(),
+            serde_json::to_value(caps.encoders[h264 - 1]).unwrap(),
             serde_json::json!({
                 "codec": "h264",
                 "encoder": "openH264",
@@ -1710,7 +1728,7 @@ mod tests {
             })
         );
         assert!(!caps.encoders[1].available);
-        assert_eq!(caps.encoders[6].codec, VideoCodec::Hevc);
+        assert_eq!(caps.encoders[h264].codec, VideoCodec::Hevc);
         assert_eq!(
             serde_json::to_value(ExportCapabilities::PENDING).unwrap(),
             serde_json::json!({ "probed": false, "encoders": [] })

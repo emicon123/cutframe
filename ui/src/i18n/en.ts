@@ -519,6 +519,8 @@ export const en = {
       mfHardware: "Windows hardware encoder",
       mfSoftware: "Windows software encoder",
       openH264: "OpenH264 (software)",
+      videoToolbox: "Apple VideoToolbox",
+      videoToolboxSoftware: "Apple VideoToolbox (software)",
     } satisfies Record<EncoderKind, string>,
     formErrors: {
       name: "Enter a file name",
