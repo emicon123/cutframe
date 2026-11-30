@@ -187,6 +187,15 @@ jobs:
             throw 'licenses\ffmpeg\LICENSE.txt is not the LGPL text'
           }
 
+      # Bundled fonts (ADR-0009 §4): the shell reads resource_dir()/fonts, and Noto Sans is the
+      # default family of new titles, so a missing file means titles render with no font.
+      - name: Installed bundled fonts are present
+        run: |
+          foreach ($f in 'fonts\NotoSans\NotoSans-Regular.ttf', 'fonts\NotoSans\OFL.txt') {
+            $p = Join-Path (Join-Path $env:LOCALAPPDATA 'Cutframe') $f
+            if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "missing $p" }
+          }
+
       # File association (docs/design/platform-integration.md §5): Tauri's NSIS template writes it
       # with `SHELL_CONTEXT` (= SHCTX), which `SetShellVarContext current` (installMode currentUser)
       # maps to HKCU. The runner is an admin account, so a silent install cannot prove "no UAC";

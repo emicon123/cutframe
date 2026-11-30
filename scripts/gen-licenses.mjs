@@ -13,6 +13,8 @@
 //     bundles into the production build).
 //   - FFmpeg: scripts/ffmpeg.json, plus .ffmpeg/LICENSE.txt and .ffmpeg/NOTICE.txt when provisioned
 //     (pnpm setup:ffmpeg); without them the notice is built from ffmpeg.json alone.
+//   - Fonts: one entry per family folder in fonts/ (bundled as resources, ADR-0009), licence text
+//     from the OFL.txt beside the font files, version from the `head` table of the first font file.
 //   Licence texts come from each package's own LICENSE/COPYING/NOTICE files. A package that ships
 //   none falls back to the canonical SPDX text in scripts/licenses/spdx/ (license-list-data v3.27.0).
 //
@@ -25,7 +27,7 @@
 //     schemaVersion: 1,
 //     ffmpeg: { name, version, branch, variant, buildTag, license, sourceCode, buildScripts,
 //               binaryUrl, sha256, dlls: string[], notice, sourceOffer, licenseTextIds: string[] },
-//     packages: [{ ecosystem: "cargo" | "npm" | "rust", name, version, license (SPDX expression),
+//     packages: [{ ecosystem: "cargo" | "npm" | "rust" | "font", name, version, license (SPDX expression),
 //                  repository: string | null, homepage: string | null, authors: string[],
 //                  licenseTextIds: string[] }],      // sorted by ecosystem, name, version
 //     licenseTexts: { [id]: { name, text } }        // deduplicated; id = sha-256 prefix
@@ -276,11 +278,50 @@ Corresponding source code
   };
 }
 
+// --- bundled fonts (fonts/<Family>/*.ttf + OFL.txt) ----------------------------------------------
+
+/** fontRevision (16.16 fixed) of the `head` table, e.g. "2.015". */
+function fontRevision(file) {
+  const b = readFileSync(file);
+  for (let i = 0, n = b.readUInt16BE(4); i < n; i++) {
+    const rec = 12 + i * 16;
+    if (b.toString("latin1", rec, rec + 4) === "head") return (b.readInt32BE(b.readUInt32BE(rec + 8) + 4) / 65536).toFixed(3);
+  }
+  return "unknown";
+}
+
+function fontPackages() {
+  const dir = join(ROOT, "fonts");
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((f) => statSync(join(dir, f)).isDirectory())
+    .sort()
+    .map((family) => {
+      const files = readdirSync(join(dir, family)).filter((f) => /\.(ttf|otf)$/i.test(f)).sort();
+      return finish(
+        {
+          ecosystem: "font",
+          name: family.replace(/([a-z])([A-Z])/g, "$1 $2"), // "NotoSans" -> "Noto Sans"
+          version: files.length ? fontRevision(join(dir, family, files[0])) : "unknown",
+          license: "OFL-1.1",
+          repository: null,
+          homepage: null,
+          authors: [],
+        },
+        join(dir, family),
+        // OFL.txt carries the family's copyright line, so it is used instead of the SPDX text.
+        existsSync(join(dir, family, "OFL.txt"))
+          ? [addText(`${family} OFL.txt`, readFileSync(join(dir, family, "OFL.txt"), "utf8"))].filter(Boolean)
+          : [],
+      );
+    });
+}
+
 // --- main -----------------------------------------------------------------------------------------
 
 const ffmpegEntry = ffmpeg();
-const order = { rust: 0, cargo: 1, npm: 2 };
-const packages = [rustStd(), ...cargoPackages(), ...npmPackages()].sort(
+const order = { rust: 0, cargo: 1, npm: 2, font: 3 };
+const packages = [rustStd(), ...cargoPackages(), ...npmPackages(), ...fontPackages()].sort(
   (a, b) => order[a.ecosystem] - order[b.ecosystem] || a.name.localeCompare(b.name, "en") || a.version.localeCompare(b.version, "en"),
 );
 
@@ -297,7 +338,7 @@ writeFileSync(OUT, `${JSON.stringify({ schemaVersion: 1, ffmpeg: ffmpegEntry, pa
 
 const count = (eco) => packages.filter((p) => p.ecosystem === eco).length;
 console.log(
-  `gen-licenses: ${count("cargo")} crates, ${count("npm")} npm packages, Rust std, FFmpeg ${ffmpegEntry.version}; ` +
+  `gen-licenses: ${count("cargo")} crates, ${count("npm")} npm packages, ${count("font")} fonts, Rust std, FFmpeg ${ffmpegEntry.version}; ` +
     `${Object.keys(licenseTexts).length} distinct licence texts -> ${relative(ROOT, OUT)} ` +
     `(${Math.round(statSync(OUT).size / 1024)} KiB)`,
 );
