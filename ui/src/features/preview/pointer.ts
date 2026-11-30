@@ -10,8 +10,8 @@
  *   at most once per frame through `beginGesture`, `commit` on release, cancelled by Escape (which
  *   then does nothing else, e.g. full screen stays), window blur and lost capture. Locked layers
  *   can be selected, not dragged.
- * - Ctrl+wheel zooms (not during a manipulation); while zoomed, a left drag that hits no layer
- *   and any middle drag pan.
+ * - Ctrl+wheel (also ⌘+wheel on macOS) zooms (not during a manipulation); while zoomed, a left
+ *   drag that hits no layer and any middle drag pan.
  * - A press while playing only pauses: the layout is not published during playback.
  * - A double-click on a title opens the docked text editor below the preview (F2.02).
  *
@@ -28,6 +28,7 @@ import { editTextClip } from "@/features/text/addText";
 import { DRAG_THRESHOLD } from "@/features/timeline/hitTest";
 import { withLinked } from "@/features/timeline/selection";
 import { beginGesture, type Gesture } from "@/ipc/gesture";
+import { isZoomWheel } from "@/lib/platform";
 import { playheadStore } from "@/stores/playheadStore";
 import { useProjectStore } from "@/stores/projectStore";
 import { clearSelection, selectionStore, setSelection } from "@/stores/selectionStore";
@@ -422,7 +423,7 @@ export function attachPreviewPointer(
   };
 
   const onWheel = (event: WheelEvent) => {
-    if (!event.ctrlKey) return;
+    if (!isZoomWheel(event)) return;
     // No page zoom, ever.
     event.preventDefault();
     if (state.mode === "drag" || state.mode === "pressed") return;

@@ -48,6 +48,20 @@ export const en = {
     end: "End",
     space: "Space",
     enter: "Enter",
+    /**
+     * macOS overrides (WKWebView): Apple's key glyphs, shown without a separator ("⇧⌘S"). The
+     * ⌫ key sends Backspace, which deletes there (`lib/platform.ts`).
+     */
+    mac: {
+      mod: "⌘",
+      shift: "⇧",
+      delete: "⌫",
+      enter: "↩",
+      left: "←",
+      right: "→",
+      up: "↑",
+      down: "↓",
+    },
   },
   /** Main menu bar titles. */
   menu: {
@@ -753,7 +767,7 @@ export const en = {
     empty: "No media yet",
     emptyHint: "Import video, audio and images, or drop files and folders here.",
     import: "Import",
-    importTip: "Import media (Ctrl+I)",
+    importTip: (shortcut: string) => `Import media (${shortcut})`,
     /** Name of the file-type filter in the native file dialog. */
     filterLabel: "Media files",
     dropHint: "Drop to import",
@@ -838,7 +852,7 @@ export const en = {
     },
     remove: {
       title: (n: number, name: string) => (n === 1 ? `Remove “${name}”?` : `Remove ${n} media items?`),
-      description: "The files stay on disk. Undo (Ctrl+Z) brings them back.",
+      description: (undo: string) => `The files stay on disk. Undo (${undo}) brings them back.`,
       more: (n: number) => `and ${n} more`,
       used: (n: number) =>
         n === 1
@@ -1110,7 +1124,8 @@ export const en = {
     placeholder: "Your text",
     /** The docked editor below the preview. */
     editor: "Edit text",
-    editorHint: "Enter: new line · Ctrl+Enter: done · Esc: cancel",
+    /** `done`: the commit shortcut, "Ctrl+Enter" or "⌘↩" on macOS. */
+    editorHint: (done: string) => `Enter: new line · ${done}: done · Esc: cancel`,
     done: "Done",
     fonts: {
       family: "Font",
@@ -1137,7 +1152,8 @@ export const en = {
     addAudioTrack: "Add audio track",
     addTextTrack: "Add text track",
     removeTrack: (name: string) => `Remove ${name}`,
-    zoomHint: "Ctrl + wheel to zoom, wheel to scroll",
+    /** `mod`: "Ctrl", or "⌘" on macOS. */
+    zoomHint: (mod: string) => `${mod} + wheel to zoom, wheel to scroll`,
     zoom: "Timeline zoom",
     mainTrack: "Main",
     mainTrackTip: "Main track: clips play one after another",

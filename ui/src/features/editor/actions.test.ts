@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { t } from "@/i18n";
+import { setPlatform } from "@/lib/platform";
 import type { ProjectState } from "@/stores/projectStore";
 
 import {
@@ -12,6 +13,7 @@ import {
   bindingLabel,
   clipFlags,
   getAction,
+  modKeyLabel,
   type Menu,
   MENUS,
   menuModel,
@@ -65,15 +67,53 @@ describe("registry", () => {
       .map(bindingLabel);
     expect(new Set(combos).size).toBe(combos.length);
   });
+
+  it("keeps the macOS labels unique too", () => {
+    setPlatform("mac");
+    try {
+      const combos = ACTIONS.flatMap((a) => a.shortcuts ?? [])
+        .filter((binding) => !binding.when)
+        .map((binding) => bindingLabel(binding));
+      expect(new Set(combos).size).toBe(combos.length);
+    } finally {
+      setPlatform("other");
+    }
+  });
 });
 
 describe("bindingLabel", () => {
+  afterEach(() => setPlatform("other"));
+
   it("formats modifiers and the key", () => {
     expect(shortcutLabel(getAction("save"))).toBe("Ctrl+S");
     expect(shortcutLabel(getAction("save-as"))).toBe("Ctrl+Shift+S");
     expect(shortcutLabel(getAction("exit"))).toBe("");
     expect(bindingLabel({ key: "?", shift: "any" })).toBe("?");
-    expect(bindingLabel({ key: "/", ctrl: true, shift: "any" })).toBe("Ctrl+/");
+    expect(bindingLabel({ key: "/", mod: true, shift: "any" })).toBe("Ctrl+/");
+  });
+
+  it("uses Apple's glyphs on macOS, modifiers in ⌃⌥⇧⌘ order without a separator", () => {
+    setPlatform("mac");
+    expect(shortcutLabel(getAction("save"))).toBe("⌘S");
+    expect(shortcutLabel(getAction("save-as"))).toBe("⇧⌘S");
+    expect(shortcutLabel(getAction("redo"))).toBe("⇧⌘Z");
+    expect(shortcutLabel(getAction("preferences"))).toBe("⌘,");
+    expect(shortcutLabel(getAction("delete"))).toBe("⌫");
+    expect(shortcutLabel(getAction("ripple-delete"))).toBe("⇧⌫");
+    expect(shortcutLabel(getAction("frame-forward-10"))).toBe("⇧→");
+    expect(shortcutLabel(getAction("zoom-to-fit"))).toBe("⇧Z");
+    expect(shortcutLabel(getAction("play-pause"))).toBe(t.keys.space);
+    expect(bindingLabel({ key: "/", mod: true, shift: "any" })).toBe("⌘/");
+    expect(bindingLabel({ key: "Enter", mod: true })).toBe("⌘↩");
+    expect(modKeyLabel()).toBe("⌘");
+    expect(actionTooltip(getAction("save"), ctx())).toBe(`${t.file.save} (⌘S)`);
+  });
+
+  it("keeps the Windows labels on Windows", () => {
+    expect(shortcutLabel(getAction("redo"))).toBe("Ctrl+Shift+Z");
+    expect(shortcutLabel(getAction("delete"))).toBe("Del");
+    expect(bindingLabel({ key: "Enter", mod: true })).toBe("Ctrl+Enter");
+    expect(modKeyLabel()).toBe("Ctrl");
   });
 
   it("names the navigation keys", () => {
@@ -148,7 +188,7 @@ describe("menuModel", () => {
     const action: Action = {
       id: "save",
       label: "Write",
-      shortcuts: [{ key: "w", ctrl: true }],
+      shortcuts: [{ key: "w", mod: true }],
       run: vi.fn(),
     };
     const custom: Menu[] = [{ id: "file", label: "F", items: ["save", SEPARATOR] }];

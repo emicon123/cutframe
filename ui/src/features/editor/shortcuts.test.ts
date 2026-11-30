@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { mockCommands } from "@/bindings";
+import { setPlatform } from "@/lib/platform";
 import { usePreviewStore } from "@/features/preview/previewStore";
 import { playheadStore } from "@/stores/playheadStore";
 import { type ProjectState, useProjectStore } from "@/stores/projectStore";
@@ -29,6 +30,12 @@ const key = (k: string, mods: Partial<KeyInput> = {}): KeyInput => ({
   ...mods,
 });
 
+const press = (k: string, mods: Partial<KeyInput> = {}, target: EventTarget = document.body) => {
+  const event = new KeyboardEvent("keydown", { key: k, cancelable: true, ...mods });
+  Object.defineProperty(event, "target", { value: target });
+  return event;
+};
+
 describe("findShortcut", () => {
   it("distinguishes undo and redo by Shift", () => {
     expect(findShortcut(key("z", { ctrlKey: true }))?.id).toBe("undo");
@@ -36,7 +43,7 @@ describe("findShortcut", () => {
     expect(findShortcut(key("y", { ctrlKey: true }))?.id).toBe("redo");
   });
 
-  it("treats Cmd like Ctrl and ignores Alt combinations", () => {
+  it("on Windows also accepts the Windows key as Ctrl and ignores Alt combinations", () => {
     expect(findShortcut(key("z", { metaKey: true }))?.id).toBe("undo");
     expect(findShortcut(key("z", { ctrlKey: true, altKey: true }))).toBeUndefined();
   });
@@ -132,17 +139,11 @@ describe("handleShortcut", () => {
     project: { magnetic: false, tracks: [] },
   } as unknown as ProjectState;
 
-  const press = (k: string, mods: Partial<KeyInput> = {}, target: EventTarget = document.body) => {
-    const event = new KeyboardEvent("keydown", { key: k, cancelable: true, ...mods });
-    Object.defineProperty(event, "target", { value: target });
-    return event;
-  };
-
   const fake = (overrides: Partial<Action>): Action & { run: ReturnType<typeof vi.fn> } =>
     ({
       id: "save",
       label: "Save",
-      shortcuts: [{ key: "s", ctrl: true }],
+      shortcuts: [{ key: "s", mod: true }],
       run: vi.fn(),
       ...overrides,
     }) as Action & { run: ReturnType<typeof vi.fn> };
@@ -434,5 +435,63 @@ describe("isInOverlay", () => {
     expect(isInOverlay(button)).toBe(true);
     expect(isInOverlay(document.createElement("button"))).toBe(false);
     expect(isInOverlay(null)).toBe(false);
+  });
+});
+
+describe("macOS shortcuts", () => {
+  afterEach(() => {
+    setPlatform("other");
+    useProjectStore.setState({ state: null });
+  });
+
+  it("uses ⌘ as the modifier and never ⌃", () => {
+    setPlatform("mac");
+    expect(findShortcut(key("z", { metaKey: true }))?.id).toBe("undo");
+    // WebKit reports a lower-case key for ⇧⌘Z; the match is case-insensitive.
+    expect(findShortcut(key("z", { metaKey: true, shiftKey: true }))?.id).toBe("redo");
+    expect(findShortcut(key("y", { metaKey: true }))?.id).toBe("redo");
+    expect(findShortcut(key("s", { metaKey: true }))?.id).toBe("save");
+    expect(findShortcut(key("z", { ctrlKey: true }))).toBeUndefined();
+    expect(findShortcut(key("z", { ctrlKey: true, metaKey: true }))).toBeUndefined();
+    expect(findShortcut(key("f", { ctrlKey: true, metaKey: true }))).toBeUndefined();
+    expect(findShortcut(key("f"))?.id).toBe("full-screen");
+    expect(findShortcut(key("b"))).toBeUndefined();
+  });
+
+  it("opens Preferences with ⌘, (and Ctrl+, on Windows)", () => {
+    setPlatform("mac");
+    expect(findShortcut(key(",", { metaKey: true }))?.id).toBe("preferences");
+    setPlatform("other");
+    expect(findShortcut(key(",", { ctrlKey: true }))?.id).toBe("preferences");
+  });
+
+  it("leaves ⌘Q, ⌘W, ⌘H and ⌘M to the native menu", () => {
+    setPlatform("mac");
+    for (const k of ["q", "w", "h", "m"]) {
+      expect(findShortcut(key(k, { metaKey: true }))).toBeUndefined();
+      expect(findShortcut(key(k, { metaKey: true, altKey: true }))).toBeUndefined();
+    }
+  });
+
+  it("deletes with ⌫ (Backspace) on macOS only", () => {
+    setPlatform("mac");
+    expect(findShortcut(key("Backspace"))?.id).toBe("delete");
+    expect(findShortcut(key("Backspace", { shiftKey: true }))?.id).toBe("ripple-delete");
+    expect(findShortcut(key("Delete"))?.id).toBe("delete");
+    setPlatform("other");
+    expect(findShortcut(key("Backspace"))).toBeUndefined();
+    expect(findShortcut(key("Delete"))?.id).toBe("delete");
+  });
+
+  it("consumes ⌘Z on the timeline but leaves it to the native Edit menu in a text field", () => {
+    setPlatform("mac");
+    const onTimeline = press("z", { metaKey: true });
+    handleShortcut(onTimeline);
+    // Matched (here disabled: nothing to undo), so the native Undo item must not fire as well.
+    expect(onTimeline.defaultPrevented).toBe(true);
+
+    const inField = press("z", { metaKey: true }, document.createElement("textarea"));
+    handleShortcut(inField);
+    expect(inField.defaultPrevented).toBe(false);
   });
 });

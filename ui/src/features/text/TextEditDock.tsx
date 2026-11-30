@@ -12,6 +12,7 @@ import { useStore } from "zustand";
 
 import type { ClipId, TrackView_Serialize } from "@/bindings";
 import { Button } from "@/components/ui/button";
+import { bindingLabel } from "@/features/editor/actions";
 import { t } from "@/i18n";
 import { useProjectStore } from "@/stores/projectStore";
 
@@ -119,7 +120,9 @@ function DockEditor({
         >
           {t.text.done}
         </Button>
-        <span className="max-w-40 text-right text-xs text-muted-foreground">{t.text.editorHint}</span>
+        <span className="max-w-40 text-right text-xs text-muted-foreground">
+          {t.text.editorHint(bindingLabel({ key: "Enter", mod: true }))}
+        </span>
       </div>
     </div>
   );

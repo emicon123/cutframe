@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { getAction, shortcutLabel } from "@/features/editor/actions";
 import { usePreviewOccluder } from "@/features/preview/occlusion";
 import { t } from "@/i18n";
 
@@ -56,7 +57,9 @@ export function RemoveMediaDialog({
       <DialogContent className="sm:max-w-md" closeLabel={t.mediaBin.remove.cancel}>
         <DialogHeader>
           <DialogTitle>{t.mediaBin.remove.title(items?.length ?? 0, first?.fileName ?? "")}</DialogTitle>
-          <DialogDescription>{t.mediaBin.remove.description}</DialogDescription>
+          <DialogDescription>
+            {t.mediaBin.remove.description(shortcutLabel(getAction("undo")))}
+          </DialogDescription>
         </DialogHeader>
         {usedBy > 0 && (
           <p role="alert" className="flex gap-2 text-sm text-warning">

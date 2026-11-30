@@ -35,6 +35,16 @@ export const pl: Translations = {
     end: "End",
     space: "Spacja",
     enter: "Enter",
+    mac: {
+      mod: "⌘",
+      shift: "⇧",
+      delete: "⌫",
+      enter: "↩",
+      left: "←",
+      right: "→",
+      up: "↑",
+      down: "↓",
+    },
   },
   menu: {
     bar: "Menu główne",
@@ -679,7 +689,7 @@ export const pl: Translations = {
     empty: "Nie ma jeszcze multimediów",
     emptyHint: "Zaimportuj wideo, dźwięk i obrazy albo upuść tu pliki i foldery.",
     import: "Importuj",
-    importTip: "Importuj multimedia (Ctrl+I)",
+    importTip: (shortcut: string) => `Importuj multimedia (${shortcut})`,
     filterLabel: "Pliki multimedialne",
     dropHint: "Upuść, aby zaimportować",
     list: "Zaimportowane multimedia",
@@ -765,7 +775,7 @@ export const pl: Translations = {
     remove: {
       title: (n: number, name: string) =>
         n === 1 ? `Usunąć „${name}”?` : `Usunąć ${count(n, "element", "elementy", "elementów")}?`,
-      description: "Pliki zostaną na dysku. Cofnij (Ctrl+Z) je przywróci.",
+      description: (undo: string) => `Pliki zostaną na dysku. Cofnij (${undo}) je przywróci.`,
       more: (n: number) => `i ${n} więcej`,
       used: (n: number) =>
         n === 1
@@ -1024,7 +1034,7 @@ export const pl: Translations = {
   text: {
     placeholder: "Twój tekst",
     editor: "Edytuj tekst",
-    editorHint: "Enter: nowa linia · Ctrl+Enter: gotowe · Esc: anuluj",
+    editorHint: (done: string) => `Enter: nowa linia · ${done}: gotowe · Esc: anuluj`,
     done: "Gotowe",
     fonts: {
       family: "Czcionka",
@@ -1050,7 +1060,7 @@ export const pl: Translations = {
     addAudioTrack: "Dodaj ścieżkę dźwiękową",
     addTextTrack: "Dodaj ścieżkę tekstową",
     removeTrack: (name: string) => `Usuń ${name}`,
-    zoomHint: "Ctrl + kółko: powiększanie, kółko: przewijanie",
+    zoomHint: (mod: string) => `${mod} + kółko: powiększanie, kółko: przewijanie`,
     zoom: "Powiększenie osi czasu",
     mainTrack: "Główna",
     mainTrackTip: "Ścieżka główna: klipy odtwarzają się jeden po drugim",

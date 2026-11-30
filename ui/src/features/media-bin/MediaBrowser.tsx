@@ -10,9 +10,11 @@ import {
   ContextMenuShortcut,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import { bindingLabel } from "@/features/editor/actions";
 import { usePreviewOccluder } from "@/features/preview/occlusion";
 import { t } from "@/i18n";
 import { appendMedia, insertMediaAtPlayhead } from "@/features/timeline/addActions";
+import { isDeleteKey } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { cancelMediaDrag, finishMediaDrag, moveMediaDrag, startMediaDrag } from "@/stores/mediaDragStore";
 import { previewMedia } from "@/stores/playheadStore";
@@ -194,7 +196,7 @@ export function MediaBrowser({ media, layout }: { media: MediaView_Serialize[]; 
     let handled = true;
     if (step !== undefined && !ctrl) apply({ type: "move", step, shift: event.shiftKey, order }, true);
     else if (ctrl && event.key.toLowerCase() === "a") apply({ type: "selectAll", order });
-    else if (event.key === "Delete" && !ctrl) askRemove(selectedIds);
+    else if (isDeleteKey(event.key) && !ctrl) askRemove(selectedIds);
     else if (event.key === "Enter" && !ctrl && focusId !== null) previewMedia(focusId);
     else handled = false;
     if (handled) {
@@ -285,7 +287,7 @@ export function MediaBrowser({ media, layout }: { media: MediaView_Serialize[]; 
             {selectedIds.length > 1
               ? t.mediaBin.actions.removeMany(selectedIds.length)
               : t.mediaBin.actions.remove}
-            <ContextMenuShortcut>{t.keys.delete}</ContextMenuShortcut>
+            <ContextMenuShortcut>{bindingLabel({ key: "Delete" })}</ContextMenuShortcut>
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>

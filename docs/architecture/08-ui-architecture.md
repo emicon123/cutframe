@@ -210,6 +210,16 @@ Shortcut dispatch rules (`shortcuts.ts`):
   left alone;
 - a disabled action only blocks the default, it does not run.
 
+Platform (`lib/platform.ts`, detected once from `navigator`; ADR-0010 §11): a binding's `mod` is
+Ctrl on Windows (the Windows key also matches, as before) and ⌘ on macOS, where ⌃ never matches
+and Backspace (⌫) matches `Delete` bindings. Labels are `Ctrl+Shift+S` on Windows and Apple glyphs
+without a separator on macOS (`⇧⌘S`, `⌫`, `←`). Ctrl+wheel zooms everywhere, ⌘+wheel too on
+macOS. On macOS the native menu (src-tauri) owns ⌘Q, ⌘W, ⌘H, ⌥⌘H, ⌘M and ⌃⌘F, and also has
+text Undo/Redo/Cut/Copy/Paste/Select All items: WKWebView hands the keydown to the page first and
+to the menu only if the page did not `preventDefault()` it, so a shortcut `handleShortcut` consumes
+never fires the menu item too, while one it ignores in a text field reaches the native item. The
+in-window `MainMenu` stays on macOS, since the native menu holds none of the editor's actions.
+
 Actions: File (home, new, open, save, save as, import, project settings, exit), Edit (undo, redo,
 cut, copy, paste, duplicate, split, delete, ripple delete, trim left/right, link toggle, detach
 audio, freeze frame (Shift+F), reverse (toggle), add text (T), edit text (Enter, the one selected

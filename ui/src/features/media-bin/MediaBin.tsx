@@ -4,6 +4,7 @@ import { useShallow } from "zustand/react/shallow";
 
 import type { MediaView_Serialize } from "@/bindings";
 import { Button } from "@/components/ui/button";
+import { getAction, shortcutLabel } from "@/features/editor/actions";
 import { jobStageText, mediaErrorText, t } from "@/i18n";
 import { cn } from "@/lib/utils";
 import {
@@ -56,7 +57,7 @@ export function MediaBin() {
         <Button
           variant="ghost"
           size="sm"
-          title={t.mediaBin.importTip}
+          title={t.mediaBin.importTip(shortcutLabel(getAction("import-media")))}
           onClick={() => void importFromDialog()}
         >
           <Upload className="size-3.5" aria-hidden />

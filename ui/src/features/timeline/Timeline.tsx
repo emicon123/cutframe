@@ -37,9 +37,11 @@ import {
   useActionContext,
 } from "@/features/editor/actions";
 import { t } from "@/i18n";
+import { modKeyLabel } from "@/features/editor/actions";
 import { importPathsForPlacement } from "@/features/media-bin/importActions";
 import { editTextClip } from "@/features/text/addText";
 import { useFileDrop } from "@/features/media-bin/useFileDrop";
+import { isZoomWheel } from "@/lib/platform";
 import { formatClipDuration, frameDuration } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { run } from "@/stores/appStore";
@@ -229,7 +231,7 @@ function ZoomSlider() {
           />
         </div>
       </TooltipTrigger>
-      <TooltipContent>{t.timeline.zoomHint}</TooltipContent>
+      <TooltipContent>{t.timeline.zoomHint(modKeyLabel())}</TooltipContent>
     </Tooltip>
   );
 }
@@ -394,8 +396,9 @@ function TimelineCanvas({
     });
 
     const onWheel = (event: WheelEvent) => {
-      if (event.ctrlKey || event.deltaX !== 0 || event.shiftKey) autoScroll.scrolled(performance.now());
-      if (event.ctrlKey) {
+      const zoom = isZoomWheel(event);
+      if (zoom || event.deltaX !== 0 || event.shiftKey) autoScroll.scrolled(performance.now());
+      if (zoom) {
         event.preventDefault();
         const x = event.clientX - canvas.getBoundingClientRect().left;
         setViewport(zoomAt(viewport(), Math.exp(event.deltaY * 0.002), x));

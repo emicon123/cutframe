@@ -43,6 +43,7 @@ import {
   zoomStep,
 } from "@/features/timeline/navActions";
 import { historyLabelText, t } from "@/i18n";
+import { isMac } from "@/lib/platform";
 import { run } from "@/stores/appStore";
 import { playheadStore, previewTimeline } from "@/stores/playheadStore";
 import { type ProjectState, useProjectStore } from "@/stores/projectStore";
@@ -51,11 +52,15 @@ import { useUiStore } from "@/stores/uiStore";
 
 import { resetPanelLayout, togglePanel } from "./layout";
 
-/** A key combination. Ctrl also matches Cmd; any combination with Alt never matches. */
+/**
+ * A key combination. `mod` is the platform's shortcut modifier: Ctrl on Windows, ⌘ on macOS
+ * (`lib/platform.ts`). Any combination with Alt (⌥) never matches, nor does ⌃ on macOS.
+ */
 export type KeyBinding = {
   /** `KeyboardEvent.key`, compared case-insensitively. */
   key: string;
-  ctrl?: boolean;
+  /** Ctrl on Windows, ⌘ on macOS. */
+  mod?: boolean;
   /**
    * `"any"` for a symbol whose key needs Shift on some layouts (`?`, `/`), so the binding matches
    * with or without it and the label does not show Shift.
@@ -211,8 +216,8 @@ export type Action = {
   /** The first one is shown in menus and tooltips; the reference panel lists all. */
   shortcuts?: readonly KeyBinding[];
   /**
-   * Always block the WebView2 default of the shortcuts (Ctrl+N new window, Ctrl+O/S file
-   * dialogs), even where the action itself is ignored (text fields, open dialogs).
+   * Always block the WebView default of the shortcuts (WebView2: Ctrl+N new window, Ctrl+O/S
+   * file dialogs), even where the action itself is ignored (text fields, open dialogs).
    */
   blockDefault?: boolean;
   /** Absent: always enabled. A disabled action is greyed in menus and its shortcut does nothing. */
@@ -261,21 +266,21 @@ export const ACTIONS: readonly Action[] = [
   {
     id: "new-project",
     label: t.file.new,
-    shortcuts: [{ key: "n", ctrl: true }],
+    shortcuts: [{ key: "n", mod: true }],
     blockDefault: true,
     run: () => void fileActions.newProject(),
   },
   {
     id: "open-project",
     label: t.file.open,
-    shortcuts: [{ key: "o", ctrl: true }],
+    shortcuts: [{ key: "o", mod: true }],
     blockDefault: true,
     run: () => void fileActions.openProject(),
   },
   {
     id: "save",
     label: t.file.save,
-    shortcuts: [{ key: "s", ctrl: true }],
+    shortcuts: [{ key: "s", mod: true }],
     blockDefault: true,
     enabled: editing,
     run: () => void fileActions.save(),
@@ -283,7 +288,7 @@ export const ACTIONS: readonly Action[] = [
   {
     id: "save-as",
     label: t.file.saveAs,
-    shortcuts: [{ key: "s", ctrl: true, shift: true }],
+    shortcuts: [{ key: "s", mod: true, shift: true }],
     blockDefault: true,
     enabled: editing,
     run: () => void fileActions.saveAs(),
@@ -291,14 +296,14 @@ export const ACTIONS: readonly Action[] = [
   {
     id: "import-media",
     label: t.file.importMedia,
-    shortcuts: [{ key: "i", ctrl: true }],
+    shortcuts: [{ key: "i", mod: true }],
     enabled: editing,
     run: () => void importFromDialog(),
   },
   {
     id: "export",
     label: t.file.export,
-    shortcuts: [{ key: "e", ctrl: true }],
+    shortcuts: [{ key: "e", mod: true }],
     blockDefault: true,
     // Something to export. Also while an export runs: a frame can be exported beside it, and the
     // dialog offers only that then (export.md §10.2).
@@ -321,7 +326,7 @@ export const ACTIONS: readonly Action[] = [
     id: "undo",
     label: t.edit.undo,
     menuLabel: (ctx) => (ctx.undoLabel ? t.edit.undoAction(historyLabelText(ctx.undoLabel)) : t.edit.undo),
-    shortcuts: [{ key: "z", ctrl: true }],
+    shortcuts: [{ key: "z", mod: true }],
     enabled: (ctx) => ctx.canUndo,
     run: () => void run(commands.undo()),
   },
@@ -330,8 +335,8 @@ export const ACTIONS: readonly Action[] = [
     label: t.edit.redo,
     menuLabel: (ctx) => (ctx.redoLabel ? t.edit.redoAction(historyLabelText(ctx.redoLabel)) : t.edit.redo),
     shortcuts: [
-      { key: "z", ctrl: true, shift: true },
-      { key: "y", ctrl: true },
+      { key: "z", mod: true, shift: true },
+      { key: "y", mod: true },
     ],
     enabled: (ctx) => ctx.canRedo,
     run: () => void run(commands.redo()),
@@ -339,7 +344,7 @@ export const ACTIONS: readonly Action[] = [
   {
     id: "select-all",
     label: t.edit.selectAll,
-    shortcuts: [{ key: "a", ctrl: true }],
+    shortcuts: [{ key: "a", mod: true }],
     scope: "timeline",
     enabled: editing,
     run: selectAll,
@@ -371,7 +376,7 @@ export const ACTIONS: readonly Action[] = [
     id: "split",
     label: t.edit.split,
     // With no selection, every clip under the playhead on an unlocked track splits.
-    shortcuts: [{ key: "b", ctrl: true }],
+    shortcuts: [{ key: "b", mod: true }],
     scope: "timeline",
     enabled: editing,
     run: () => void splitAtPlayhead(),
@@ -412,7 +417,7 @@ export const ACTIONS: readonly Action[] = [
   {
     id: "cut",
     label: t.edit.cut,
-    shortcuts: [{ key: "x", ctrl: true }],
+    shortcuts: [{ key: "x", mod: true }],
     scope: "timeline",
     enabled: clipsSelected,
     run: () => void cutSelection(),
@@ -420,7 +425,7 @@ export const ACTIONS: readonly Action[] = [
   {
     id: "copy",
     label: t.edit.copy,
-    shortcuts: [{ key: "c", ctrl: true }],
+    shortcuts: [{ key: "c", mod: true }],
     scope: "timeline",
     enabled: clipsSelected,
     run: () => void copySelection(),
@@ -429,7 +434,7 @@ export const ACTIONS: readonly Action[] = [
     id: "paste",
     label: t.edit.paste,
     // Rust reports an empty clipboard as an error toast.
-    shortcuts: [{ key: "v", ctrl: true }],
+    shortcuts: [{ key: "v", mod: true }],
     scope: "timeline",
     enabled: editing,
     run: () => void pasteAtPlayhead(),
@@ -437,7 +442,7 @@ export const ACTIONS: readonly Action[] = [
   {
     id: "duplicate",
     label: t.edit.duplicate,
-    shortcuts: [{ key: "d", ctrl: true }],
+    shortcuts: [{ key: "d", mod: true }],
     scope: "timeline",
     enabled: clipsSelected,
     run: () => void duplicateSelection(),
@@ -503,7 +508,7 @@ export const ACTIONS: readonly Action[] = [
   {
     id: "preferences",
     label: t.edit.preferences,
-    shortcuts: [{ key: ",", ctrl: true }],
+    shortcuts: [{ key: ",", mod: true }],
     run: () => ui().setPreferencesOpen(true),
   },
   {
@@ -534,7 +539,7 @@ export const ACTIONS: readonly Action[] = [
     label: t.view.keyboardShortcuts,
     shortcuts: [
       { key: "?", shift: "any" },
-      { key: "/", ctrl: true, shift: "any" },
+      { key: "/", mod: true, shift: "any" },
     ],
     run: () => ui().setShortcutsOpen(true),
   },
@@ -691,8 +696,8 @@ export const ACTIONS: readonly Action[] = [
     id: "preview-zoom-in",
     label: t.view.previewZoomIn,
     shortcuts: [
-      { key: "+", ctrl: true, shift: "any" },
-      { key: "=", ctrl: true, shift: "any" },
+      { key: "+", mod: true, shift: "any" },
+      { key: "=", mod: true, shift: "any" },
     ],
     blockDefault: true,
     enabled: editing,
@@ -701,7 +706,7 @@ export const ACTIONS: readonly Action[] = [
   {
     id: "preview-zoom-out",
     label: t.view.previewZoomOut,
-    shortcuts: [{ key: "-", ctrl: true }],
+    shortcuts: [{ key: "-", mod: true }],
     blockDefault: true,
     enabled: editing,
     run: () => zoomPreview(-1),
@@ -709,7 +714,7 @@ export const ACTIONS: readonly Action[] = [
   {
     id: "preview-zoom-fit",
     label: t.view.previewZoomFit,
-    shortcuts: [{ key: "0", ctrl: true }],
+    shortcuts: [{ key: "0", mod: true }],
     blockDefault: true,
     enabled: editing,
     run: () => setPreviewZoom(FIT),
@@ -975,38 +980,35 @@ export function actionLabel(action: Action, ctx: ActionContext): string {
   return action.menuLabel?.(ctx) ?? action.label;
 }
 
-/** Display text of a key combination, e.g. `"Ctrl+Shift+S"`. */
+/**
+ * Display text of a key combination: `"Ctrl+Shift+S"` on Windows, `"⇧⌘S"` on macOS (glyphs, no
+ * separator, modifiers in Apple's ⌃⌥⇧⌘ order; only ⇧ and ⌘ occur in bindings).
+ */
 export function bindingLabel(binding: KeyBinding): string {
-  const {
-    ctrl,
-    shift,
-    separator,
-    escape,
-    delete: del,
-    left,
-    right,
-    up,
-    down,
-    home,
-    end,
-    space,
-    enter,
-  } = t.keys;
+  const mac = isMac();
+  const keys = mac ? { ...t.keys, ...t.keys.mac } : t.keys;
   const named: Record<string, string> = {
-    " ": space,
-    Enter: enter,
-    Escape: escape,
-    Delete: del,
-    ArrowLeft: left,
-    ArrowRight: right,
-    ArrowUp: up,
-    ArrowDown: down,
-    Home: home,
-    End: end,
+    " ": keys.space,
+    Enter: keys.enter,
+    Escape: keys.escape,
+    Delete: keys.delete,
+    ArrowLeft: keys.left,
+    ArrowRight: keys.right,
+    ArrowUp: keys.up,
+    ArrowDown: keys.down,
+    Home: keys.home,
+    End: keys.end,
   };
   const key = named[binding.key] ?? (binding.key.length === 1 ? binding.key.toUpperCase() : binding.key);
-  const parts = [binding.ctrl && ctrl, binding.shift === true && shift, key];
-  return parts.filter((part) => typeof part === "string").join(separator);
+  const parts = mac
+    ? [binding.shift === true && keys.shift, binding.mod && t.keys.mac.mod, key]
+    : [binding.mod && t.keys.ctrl, binding.shift === true && t.keys.shift, key];
+  return parts.filter((part) => typeof part === "string").join(mac ? "" : t.keys.separator);
+}
+
+/** The shortcut modifier on its own, for hints such as "Ctrl + wheel": Ctrl, or ⌘ on macOS. */
+export function modKeyLabel(): string {
+  return isMac() ? t.keys.mac.mod : t.keys.ctrl;
 }
 
 /** Display text of an action's main shortcut; empty when it has none. */

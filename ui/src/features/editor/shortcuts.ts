@@ -1,3 +1,5 @@
+import { isDeleteKey, isMac, isModDown } from "@/lib/platform";
+
 import {
   type Action,
   type ActionContext,
@@ -9,13 +11,18 @@ import {
 
 export type KeyInput = Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey">;
 
-export function matchesBinding(input: KeyInput, binding: KeyBinding): boolean {
-  const ctrl = input.ctrlKey || input.metaKey;
+/**
+ * `mod` is Ctrl on Windows and ⌘ on macOS (`lib/platform.ts`). On macOS ⌃ never matches: ⌃-keys
+ * are text-editing keys there and ⌃⌘F belongs to the native menu (full screen). macOS also maps
+ * Backspace (the ⌫ "delete" key) to `Delete` bindings.
+ */
+export function matchesBinding(input: KeyInput, binding: KeyBinding, mac = isMac()): boolean {
+  if (input.altKey || (mac && input.ctrlKey)) return false;
+  const key = isDeleteKey(input.key, mac) ? "Delete" : input.key;
   return (
-    binding.key.toLowerCase() === input.key.toLowerCase() &&
-    Boolean(binding.ctrl) === ctrl &&
-    (binding.shift === "any" || Boolean(binding.shift) === input.shiftKey) &&
-    !input.altKey
+    binding.key.toLowerCase() === key.toLowerCase() &&
+    Boolean(binding.mod) === isModDown(input, mac) &&
+    (binding.shift === "any" || Boolean(binding.shift) === input.shiftKey)
   );
 }
 
@@ -64,6 +71,14 @@ export function isInLocalScope(target: EventTarget | null): boolean {
 /**
  * Runs the action of a matching shortcut. Disabled actions only block the WebView default. An
  * event something else already handled (`defaultPrevented`) is left alone.
+ *
+ * macOS: the native menu (src-tauri) has Undo, Redo, Cut, Copy, Paste and Select All items on
+ * ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V and ⌘A. WKWebView gives the keydown to the page first and passes it to the
+ * menu only when the page did not `preventDefault()` it. So `preventDefault()` here is also what
+ * keeps the menu item from firing a second time: an editor shortcut that runs (or is matched but
+ * disabled) consumes the key, while one that is ignored in a text field leaves it alone, and the
+ * menu item then does the native text undo, copy, paste or select-all in that field. ⌘Q, ⌘W,
+ * ⌘H, ⌥⌘H, ⌘M and ⌃⌘F are not bound here at all: the native menu owns them.
  */
 export function handleShortcut(event: KeyboardEvent, actions: readonly Action[] = ACTIONS): void {
   // Already handled, e.g. Escape cancelling a drag (ipc/gesture.ts): it must not also deselect.

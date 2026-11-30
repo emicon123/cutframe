@@ -15,7 +15,14 @@ import { t } from "@/i18n";
 
 import { getAction, menuModel, type MenuView, useActionContext } from "./actions";
 
-/** File, Edit, View and Help, generated from the action registry. */
+/**
+ * File, Edit, View and Help, generated from the action registry.
+ *
+ * Shown on macOS too (task 0430): the native menu bar there (src-tauri) carries only the system
+ * items (app menu with Hide and ⌘Q Quit, Edit's text Undo/Redo/Cut/Copy/Paste/Select All, Window,
+ * full screen) and none of the editor's actions, so this menu does not duplicate it. Building the
+ * whole registry into the native menu would need IPC for every action's state; not worth it here.
+ */
 export function MainMenu() {
   const menus = menuModel(useActionContext());
   return (
