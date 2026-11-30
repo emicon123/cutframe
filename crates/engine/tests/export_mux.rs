@@ -18,6 +18,9 @@
 //! Output files go to the temp directory and are deleted; with `CUTFRAME_EXPORT_TEST_KEEP=<dir>`
 //! a copy of each is kept in `<dir>` for a look with `ffprobe`.
 
+// FFmpeg's C enums are `i32` in the Windows (MSVC) bindings and `u32` in the macOS ones.
+#![allow(clippy::unnecessary_cast)]
+
 use std::ffi::CString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -34,9 +37,7 @@ use engine::export::nv12::{Nv12Frame, Nv12Pass, YuvLayout, alloc_video_frame};
 use engine::export::plan::StillFormat;
 use engine::export::still::encode_still;
 use engine::media::{fingerprint, probe};
-use engine::render::{
-    AdapterMode, GpuContext, OfflineOptions, OfflineRenderer, OutputFormat, RenderedFrame,
-};
+use engine::render::{GpuContext, OfflineOptions, OfflineRenderer, OutputFormat, RenderedFrame};
 use rsmpeg::UnsafeDerefMut;
 use rsmpeg::avcodec::{AVCodec, AVCodecContext};
 use rsmpeg::avformat::AVFormatContextInput;
@@ -45,10 +46,7 @@ use rsmpeg::error::RsmpegError;
 use rsmpeg::ffi;
 
 fn warp() -> Arc<GpuContext> {
-    Arc::new(
-        GpuContext::new_with(AdapterMode::SoftwareOnly)
-            .expect("WARP (the D3D12 software adapter) ships with Windows"),
-    )
+    Arc::new(GpuContext::for_tests().expect("the test GPU (WARP on Windows, Metal on macOS)"))
 }
 
 fn fixture(name: &str) -> PathBuf {

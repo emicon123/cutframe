@@ -904,8 +904,10 @@ impl Feeder {
     }
 }
 
-/// The feeder runs above normal priority (Windows), so decode and build load on the other cores
-/// does not starve the ring (playback.md §11: no underruns while 4K decode loads the CPU).
+/// The feeder runs above normal priority (Windows) or at the user-interactive QoS class (macOS),
+/// so decode and build load on the other cores does not starve the ring (playback.md §11: no
+/// underruns while 4K decode loads the CPU). Called once when the thread starts; the cpal
+/// callback's own thread is CoreAudio's real-time thread on macOS and needs nothing.
 fn raise_thread_priority() {
     #[cfg(windows)]
     {
@@ -917,6 +919,21 @@ fn raise_thread_priority() {
         let result = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL) };
         if let Err(err) = result {
             tracing::debug!(%err, "cannot raise the audio feeder's priority");
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        /// `QOS_CLASS_USER_INTERACTIVE` from `<sys/qos.h>`.
+        const QOS_CLASS_USER_INTERACTIVE: u32 = 0x21;
+        // libSystem, which every macOS binary links (`<pthread/qos.h>`).
+        unsafe extern "C" {
+            fn pthread_set_qos_class_self_np(qos_class: u32, relative_priority: i32) -> i32;
+        }
+        // SAFETY: sets the calling thread's own QoS class; no pointers, any value is checked
+        // by the system (a non-zero return is an errno value).
+        let result = unsafe { pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) };
+        if result != 0 {
+            tracing::debug!(errno = result, "cannot raise the audio feeder's QoS class");
         }
     }
 }

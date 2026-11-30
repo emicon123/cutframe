@@ -90,7 +90,10 @@ One `AppState` is managed by Tauri and holds:
 - `RecentStore` (home screen list, covers folder, its own async lock);
 - `RecoveryStore` (this session's id and lock);
 - `JobManager` (the shared pool) and `Previews` (`Arc`, shared with `media://`);
-- the clip clipboard, the media statuses of this session, the launch path and the autosave handle.
+- the clip clipboard, the media statuses of this session and the autosave handle.
+
+The launch path is separate managed state (`launch::LaunchFile`), registered before `setup`: macOS
+delivers a file opened from Finder through `RunEvent::Opened`, at launch even before `setup` runs.
 
 Every published state is an `Arc<Project>` stored in an `ArcSwap`. Readers (engine, jobs,
 `media://`) take the latest snapshot without locking; the writer (the main thread) swaps it after a
@@ -171,7 +174,14 @@ Details that are easy to break:
   preferences. It is skipped for `--smoke-test` and, in debug builds, enabled only with
   `CUTFRAME_SINGLE_INSTANCE=1` (otherwise `pnpm dev` would forward to an installed build).
 - A second launch brings the main window forward and emits `open-file-requested` with the path; the
-  UI treats it like File → Open, after the unsaved-changes prompt.
+  UI treats it like File → Open, after the unsaved-changes prompt. On macOS the system sends files
+  to the running app instead (`RunEvent::Opened`): before the UI has called `take_launch_path` the
+  file becomes the launch path, afterwards it goes out as `open-file-requested` like a second launch.
+- macOS has a native menu bar (`macos_menu.rs`): Tauri's default menu (About, Services, Hide, Edit
+  with the predefined Undo/Redo/Cut/Copy/Paste/Select All that WKWebView text fields need, View,
+  Window) with Quit (⌘Q) replaced by an item that closes the main window, so it goes through the
+  `quit-requested` flow. The Dock's Quit still terminates directly (Tauri cannot intercept
+  `terminate:`); autosave recovery covers it.
 - The preview window exists before the UI loads. It starts hidden and 1×1, so it cannot cover a
   start screen drawn by the webview.
 - `--smoke-test` replaces a normal session: a watchdog kills the process after 90 s, the engine must

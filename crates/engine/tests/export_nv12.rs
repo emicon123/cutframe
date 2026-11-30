@@ -20,16 +20,16 @@ use engine::export::nv12::{
     reference_nv12,
 };
 use engine::render::{
-    AdapterMode, CANVAS_FORMAT, GpuContext, OfflineOptions, OfflineRenderer, OutputFormat,
-    RenderedFrame,
+    CANVAS_FORMAT, GpuContext, OfflineOptions, OfflineRenderer, OutputFormat, RenderedFrame,
 };
 
 fn warp() -> Arc<GpuContext> {
     static GPU: OnceLock<Arc<GpuContext>> = OnceLock::new();
     Arc::clone(GPU.get_or_init(|| {
-        let gpu = GpuContext::new_with(AdapterMode::SoftwareOnly)
-            .expect("WARP (the D3D12 software adapter) ships with Windows");
-        assert!(gpu.info().software, "not the software adapter");
+        let gpu = GpuContext::for_tests().expect("the test GPU (WARP on Windows, Metal on macOS)");
+        if !cfg!(target_os = "macos") {
+            assert!(gpu.info().software, "not the software adapter");
+        }
         Arc::new(gpu)
     }))
 }

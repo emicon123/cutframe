@@ -36,8 +36,8 @@ use app_core::{
 };
 use engine::media::{fingerprint, probe};
 use engine::render::{
-    AdapterMode, FailedMedia, GpuContext, OfflineOptions, OfflineRenderer, OutputFormat,
-    RenderError, RenderedFrame,
+    FailedMedia, GpuContext, OfflineOptions, OfflineRenderer, OutputFormat, RenderError,
+    RenderedFrame,
 };
 use engine::text::{FontLibraryHandle, FontSources};
 
@@ -56,15 +56,23 @@ fn fixture(name: &str) -> PathBuf {
     manifest().join("tests/fixtures/media").join(name)
 }
 
-/// WARP, shared by the tests of this binary.
+/// WARP, shared by the tests of this binary. On macOS (no software adapter) the Metal device,
+/// compared with the same WARP references and tolerances (ADR-0010 decision 10).
 fn warp() -> Arc<GpuContext> {
     static GPU: OnceLock<Arc<GpuContext>> = OnceLock::new();
     Arc::clone(GPU.get_or_init(|| {
-        let gpu = GpuContext::new_with(AdapterMode::SoftwareOnly)
-            .expect("WARP (the D3D12 software adapter) ships with Windows");
+        let gpu = GpuContext::for_tests().expect("the test GPU (WARP on Windows, Metal on macOS)");
         let info = gpu.info();
-        assert!(info.software, "not the software adapter: {info:?}");
-        assert_eq!(info.backend, "Dx12", "{info:?}");
+        eprintln!(
+            "golden scenes render on {} ({})",
+            info.adapter, info.backend
+        );
+        if cfg!(target_os = "macos") {
+            assert_eq!(info.backend, "Metal", "{info:?}");
+        } else {
+            assert!(info.software, "not the software adapter: {info:?}");
+            assert_eq!(info.backend, "Dx12", "{info:?}");
+        }
         Arc::new(gpu)
     }))
 }

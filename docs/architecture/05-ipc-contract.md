@@ -335,7 +335,7 @@ jobs are logged in `JobHandle::finish` (`warn`; `cancelled` at `info`). Log file
 | `job-progress` | `{ jobId, stage, progress? }` | ≤ 10 Hz per job, only when it moved, never after `job-finished` |
 | `job-finished` | `{ jobId, result: { Ok: null } \| { Err: IpcError } }` | Once per job; a cancelled job reports `Err` with kind `cancelled` |
 | `media-job-report` | `{ jobId, files: MediaFileResult[] }` | Just before `job-finished` for an import or relink; **not** for a cancelled job |
-| `open-file-requested` | `{ path }` | A second launch passed a `.cutframe` path |
+| `open-file-requested` | `{ path }` | A second launch passed a `.cutframe` path, or macOS opened one in the running app (`RunEvent::Opened`) after the UI took the launch path |
 | `quit-requested` | `{ unsaved, exporting }` | Close was stopped because the project is dirty or an export runs |
 | `app-info-changed` | `AppInfo` | The GPU was lost/restarted or the preview gave up |
 | `export-capabilities-changed` | `ExportCapabilities` | Once per session, when the encoder probe started by the first `getExportCapabilities` finished (before its `job-finished`) |

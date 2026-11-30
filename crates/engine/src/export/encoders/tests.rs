@@ -168,7 +168,9 @@ fn safe_options_drop_b_frames_and_slow_features() {
 }
 
 /// Against the linked FFmpeg: every private option name and value of every candidate and option
-/// set is accepted by its encoder (no hardware needed: the context is not opened).
+/// set is accepted by its encoder (no hardware needed: the context is not opened). The macOS
+/// build has none of the Windows hardware encoders (ADR-0010 decision 6), only OpenH264 of
+/// this chain.
 #[test]
 fn every_option_is_known_to_the_linked_encoders() {
     for codec in VideoCodec::ALL {
@@ -179,7 +181,13 @@ fn every_option_is_known_to_the_linked_encoders() {
                     codec,
                     options,
                 };
-                let (encoder, name) = find(candidate).unwrap();
+                let (encoder, name) = match find(candidate) {
+                    Ok(found) => found,
+                    Err(EncoderError::NotInBuild(_)) if !cfg!(windows) && kind != OpenH264 => {
+                        continue;
+                    }
+                    Err(err) => panic!("{kind:?} {codec:?}: {err}"),
+                };
                 let mut context = AVCodecContext::new(&encoder);
                 set_private_options(&mut context, candidate, name)
                     .unwrap_or_else(|err| panic!("{kind:?} {codec:?} {options:?}: {err}"));

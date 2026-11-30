@@ -509,6 +509,7 @@ fn grey_frame(
 /// be dropped on the thread that created it.
 #[derive(Debug)]
 pub struct ComGuard {
+    #[cfg_attr(not(windows), allow(dead_code))]
     initialized: bool,
     _not_send: std::marker::PhantomData<*const ()>,
 }
@@ -710,8 +711,19 @@ impl ProbeReport {
     }
 }
 
-/// Encoders and muxers export and its follow-ups (task 0400) need from the linked FFmpeg.
-pub const REQUIRED_ENCODERS: [&CStr; 14] = [
+/// Encoders and muxers export and its follow-ups (task 0400) need from the linked FFmpeg: the
+/// platform's hardware video encoders ([`PLATFORM_ENCODERS`]) and the shared ones.
+pub const REQUIRED_ENCODERS: [&CStr; 6] = [
+    c"libopenh264",
+    c"aac",
+    c"libmp3lame",
+    c"pcm_s16le",
+    c"png",
+    c"mjpeg",
+];
+/// The video encoders of the Windows chain (NVENC, QSV, AMF, Media Foundation; BtbN build).
+#[cfg(windows)]
+pub const PLATFORM_ENCODERS: &[&CStr] = &[
     c"h264_nvenc",
     c"hevc_nvenc",
     c"h264_qsv",
@@ -720,21 +732,23 @@ pub const REQUIRED_ENCODERS: [&CStr; 14] = [
     c"hevc_amf",
     c"h264_mf",
     c"hevc_mf",
-    c"libopenh264",
-    c"aac",
-    c"libmp3lame",
-    c"pcm_s16le",
-    c"png",
-    c"mjpeg",
 ];
+/// VideoToolbox, built into our macOS FFmpeg (`ffmpeg-macos.yml`). Checked here only; the macOS
+/// encoder chain uses them from task 0460 (ADR-0010 decision 6).
+#[cfg(target_os = "macos")]
+pub const PLATFORM_ENCODERS: &[&CStr] = &[c"h264_videotoolbox", c"hevc_videotoolbox"];
+/// None on the unmaintained Linux build.
+#[cfg(not(any(windows, target_os = "macos")))]
+pub const PLATFORM_ENCODERS: &[&CStr] = &[];
 pub const REQUIRED_MUXERS: [&CStr; 4] = [c"mp4", c"ipod", c"mp3", c"wav"];
 
-/// Checks the linked FFmpeg for every encoder and muxer in [`REQUIRED_ENCODERS`] and
-/// [`REQUIRED_MUXERS`] (a guard for FFmpeg pin updates; logged at startup). Returns the missing
-/// names.
+/// Checks the linked FFmpeg for every encoder and muxer in [`PLATFORM_ENCODERS`],
+/// [`REQUIRED_ENCODERS`] and [`REQUIRED_MUXERS`] (a guard for FFmpeg pin updates; logged at
+/// startup). Returns the missing names.
 pub fn required_encoders_present() -> Result<(), Vec<String>> {
-    let mut missing: Vec<String> = REQUIRED_ENCODERS
+    let mut missing: Vec<String> = PLATFORM_ENCODERS
         .iter()
+        .chain(&REQUIRED_ENCODERS)
         .filter(|name| AVCodec::find_encoder_by_name(name).is_none())
         .map(|name| name_str(name).to_owned())
         .collect();

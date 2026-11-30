@@ -99,6 +99,7 @@ impl<'c> VideoReader<'c> {
     }
 
     /// The decoder (e.g. to ask `media::d3d12::hw_active` after an error).
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn decoder(&self) -> &AVCodecContext {
         &self.decoder
     }

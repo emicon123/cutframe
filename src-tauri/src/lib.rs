@@ -9,6 +9,8 @@ mod ipc;
 mod jobs;
 mod launch;
 mod logging;
+#[cfg(target_os = "macos")]
+mod macos_menu;
 mod media_paths;
 mod media_status;
 mod preferences;
@@ -23,12 +25,12 @@ mod smoke_test;
 mod state;
 mod updater;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use app_core::Project;
-use tauri::{AppHandle, Manager, Window, WindowEvent};
+use tauri::{AppHandle, Manager, RunEvent, Window, WindowEvent};
 use tauri_plugin_window_state::StateFlags;
 use tauri_specta::{Builder, Event, collect_commands, collect_events};
 
@@ -244,7 +246,16 @@ pub fn run() {
     ) {
         builder = builder.plugin(tauri_plugin_single_instance::init(on_second_instance));
     }
+    // The macOS menu bar (Edit items for the webview's text fields; Quit through the close flow).
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder
+            .menu(macos_menu::build)
+            .on_menu_event(macos_menu::on_menu_event);
+    }
     builder
+        // Before setup: macOS may hand over a file to open before setup runs (`on_run_event`).
+        .manage(launch::LaunchFile::default())
         .plugin(tauri_plugin_dialog::init())
         // Rust side only (`updater.rs`, typed commands); the UI gets no updater permission.
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -275,7 +286,8 @@ pub fn run() {
             let preferences = load_preferences(app.handle())?;
             let interval = preferences.get().autosave_duration();
             let cwd = std::env::current_dir().unwrap_or_default();
-            let launch_path = launch::project_path_from_args(&launch::own_args(), &cwd);
+            app.state::<launch::LaunchFile>()
+                .set_from_args(launch::project_path_from_args(&launch::own_args(), &cwd));
             let previews = Arc::new(Previews::new(crate::previews::open_cache(
                 &preferences.cache_root(),
             )));
@@ -316,7 +328,6 @@ pub fn run() {
                     .with_fonts(fonts)
                     .with_preview(preview)
                     .with_preferences(preferences)
-                    .with_launch_path(launch_path)
                     .with_recent(recent),
             );
             start_autosave(app.handle(), recovery, interval);
@@ -326,8 +337,26 @@ pub fn run() {
             }
             Ok(())
         })
-        .run(context)
-        .expect("error while running the application");
+        .build(context)
+        .expect("error while building the application")
+        .run(on_run_event);
+}
+
+/// The app's run-loop events. macOS delivers files opened from Finder, the Dock or a file
+/// association here (`RunEvent::Opened`), never on the command line; other platforms need nothing.
+fn on_run_event(app: &AppHandle, event: RunEvent) {
+    #[cfg(target_os = "macos")]
+    if let RunEvent::Opened { urls } = event {
+        let Some(path) = urls.iter().find_map(|url| url.to_file_path().ok()) else {
+            return;
+        };
+        tracing::info!(?path, "file opened by the system");
+        if let Some(path) = app.state::<launch::LaunchFile>().offer(path) {
+            open_in_running_app(app, Some(path));
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, event);
 }
 
 /// The log folder is resolved before Tauri starts; warns if Tauri would put it elsewhere.
@@ -361,6 +390,11 @@ fn load_preferences(app: &AppHandle) -> tauri::Result<PreferencesState> {
 fn on_second_instance(app: &AppHandle, argv: Vec<String>, cwd: String) {
     let path = launch::project_path_from_args(&argv, Path::new(&cwd));
     tracing::info!(?path, "second instance started");
+    open_in_running_app(app, path);
+}
+
+/// Brings the main window to the front, then asks the UI to open `path`, if any.
+fn open_in_running_app(app: &AppHandle, path: Option<PathBuf>) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         // Windows' foreground lock may refuse focus; then the taskbar button flashes.
         for result in [window.unminimize(), window.show(), window.set_focus()] {

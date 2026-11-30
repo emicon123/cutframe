@@ -277,7 +277,7 @@ sequenceDiagram
   participant OS
   participant Rust
   participant UI
-  OS->>Rust: launch (args may hold a .cutframe path)
+  OS->>Rust: launch (args, or on macOS RunEvent::Opened, may hold a .cutframe path)
   Rust->>Rust: setup: recovery lock, preferences, recent, jobs, cache, autosave
   Rust-->>UI: webview loads, AppState managed
   UI->>Rust: takeLaunchPath()

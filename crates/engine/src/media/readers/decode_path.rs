@@ -87,10 +87,12 @@ pub(crate) fn initial_path(inputs: PathInputs) -> DecodePath {
 #[derive(Debug)]
 pub(crate) struct HwSlots {
     used: AtomicUsize,
+    #[cfg_attr(not(windows), allow(dead_code))]
     max: usize,
 }
 
 /// One hardware decoder; frees its slot when dropped.
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug)]
 pub(crate) struct HwSlot(Arc<HwSlots>);
 
@@ -103,6 +105,7 @@ impl HwSlots {
     }
 
     /// A slot, or `None` when `max` readers already decode in hardware.
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn try_acquire(self: &Arc<Self>) -> Option<HwSlot> {
         self.used
             .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {

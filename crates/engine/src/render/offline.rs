@@ -355,8 +355,8 @@ mod tests {
     use super::*;
     use crate::media::readers::ReaderOptions;
     use crate::media::{fingerprint, probe};
+    use crate::render::Readback;
     use crate::render::compositor::MissingLayers;
-    use crate::render::{AdapterMode, Readback};
 
     fn asset(name: &str) -> MediaAsset {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -431,7 +431,9 @@ mod tests {
     /// is stale or missing) and its present pass give the offline renderer's pixels.
     #[test]
     fn the_preview_path_gives_the_offline_pixels() {
-        let gpu = Arc::new(GpuContext::new_with(AdapterMode::SoftwareOnly).expect("WARP"));
+        let gpu = Arc::new(
+            GpuContext::for_tests().expect("the test GPU (WARP on Windows, Metal on macOS)"),
+        );
         let project = scene();
         let size = (128, 72);
         let fonts = crate::text::tests::test_fonts();

@@ -23,8 +23,8 @@ use engine::media::{fingerprint, probe};
 use engine::playback::scheduler::{self, Need};
 use engine::playback::{Rate, Timeline};
 use engine::render::{
-    AdapterMode, Compositor, GpuContext, MissingLayers, NoText, PreviewQuality, PreviewView,
-    PreviewZoom, build_plan, create_canvas, preview_render_size,
+    Compositor, GpuContext, MissingLayers, NoText, PreviewQuality, PreviewView, PreviewZoom,
+    build_plan, create_canvas, preview_render_size,
 };
 
 fn asset_at(path: &Path) -> MediaAsset {
@@ -138,10 +138,8 @@ fn play_switching(
 
 #[test]
 fn switching_quality_and_zoom_while_playing_restarts_no_reader_on_warp() {
-    let gpu = Arc::new(
-        GpuContext::new_with(AdapterMode::SoftwareOnly)
-            .expect("WARP (the D3D12 software adapter) ships with Windows"),
-    );
+    let gpu =
+        Arc::new(GpuContext::for_tests().expect("the test GPU (WARP on Windows, Metal on macOS)"));
     // 2 s of 30 fps with keyframes every 9 to 12 frames: decoding forward never needs a seek.
     let path =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/media/numbered-gop.mp4");

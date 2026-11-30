@@ -46,9 +46,7 @@ use engine::export::run::{
 };
 use engine::export::still::encode_still;
 use engine::media::{fingerprint, probe};
-use engine::render::{
-    AdapterMode, GpuContext, OfflineOptions, OfflineRenderer, OutputFormat, RenderedFrame,
-};
+use engine::render::{GpuContext, OfflineOptions, OfflineRenderer, OutputFormat, RenderedFrame};
 use rsmpeg::avcodec::{AVCodec, AVCodecContext, AVPacket};
 use rsmpeg::avformat::AVFormatContextInput;
 use rsmpeg::avutil::AVFrame;
@@ -59,10 +57,7 @@ use rsmpeg::ffi;
 fn warp() -> Arc<GpuContext> {
     static GPU: OnceLock<Arc<GpuContext>> = OnceLock::new();
     Arc::clone(GPU.get_or_init(|| {
-        Arc::new(
-            GpuContext::new_with(AdapterMode::SoftwareOnly)
-                .expect("WARP (the D3D12 software adapter) ships with Windows"),
-        )
+        Arc::new(GpuContext::for_tests().expect("the test GPU (WARP on Windows, Metal on macOS)"))
     }))
 }
 
@@ -423,6 +418,8 @@ fn top_level_boxes(path: &Path) -> Vec<String> {
 }
 
 #[test]
+// FFmpeg's C enums are `i32` in the Windows (MSVC) bindings and `u32` in the macOS ones.
+#[allow(clippy::unnecessary_cast)]
 fn the_export_matches_the_offline_render_and_is_a_youtube_ready_mp4() {
     let _serial = serial();
     let gpu = warp();

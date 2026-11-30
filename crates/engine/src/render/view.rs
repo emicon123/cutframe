@@ -233,8 +233,8 @@ mod warp_tests {
     use crate::media::readers::{ReaderOptions, ReaderPool};
     use crate::render::present::PresentPass;
     use crate::render::{
-        AdapterMode, Affine2, BackgroundPlan, Compositor, GpuContext, LayerContent, LayerPlan,
-        OUTPUT_FORMAT, Readback, RenderPlan, create_canvas,
+        Affine2, BackgroundPlan, Compositor, GpuContext, LayerContent, LayerPlan, OUTPUT_FORMAT,
+        Readback, RenderPlan, create_canvas,
     };
 
     const CANVAS: (u32, u32) = (64, 64);
@@ -310,8 +310,7 @@ mod warp_tests {
 
     #[test]
     fn zoom_pan_and_quality_map_the_visible_canvas_region() {
-        let gpu = GpuContext::new_with(AdapterMode::SoftwareOnly)
-            .expect("WARP (the D3D12 software adapter) ships with Windows");
+        let gpu = GpuContext::for_tests().expect("the test GPU (WARP on Windows, Metal on macOS)");
         let zoom = |percent, pan| PreviewView {
             zoom: PreviewZoom::Percent(percent),
             pan,

@@ -1,5 +1,6 @@
 //! `--smoke-test`: starts the app, renders through the real preview path and exits with a status
-//! code. CI runs it against the installed build on WARP (no GPU on the runners).
+//! code. CI runs it against the installed build on WARP (no GPU on the Windows runners) and, on
+//! macOS, against the app bundle on the runner's Metal device.
 //!
 //! 1. One offscreen frame (all platforms).
 //! 2. Windows only: shows the native preview child window through the same calls the UI's
@@ -7,7 +8,8 @@
 //!    [`FRAMES_TO_PRESENT`] frames into it (ADR-0005 §7). The preview renders on change, so the
 //!    test asks for a redraw every [`REDRAW_INTERVAL`] until then. Afterwards it logs how many
 //!    frames the idle preview presented in [`IDLE_CHECK`] (expected: 0; logged, not checked).
-//!    Linux uses the `frames` mode, which step 1 already covers.
+//!    macOS (until its native preview, task 0440) and Linux use the `frames` mode, which step 1
+//!    already covers.
 //!
 //! Exit codes (see [`Outcome`]):
 //!
@@ -183,7 +185,7 @@ fn idle_presents(preview: &Preview) -> u64 {
     idle
 }
 
-/// Linux and other development platforms use the `frames` mode: nothing is presented natively.
+/// macOS (until task 0440) and Linux use the `frames` mode: nothing is presented natively.
 #[cfg(not(windows))]
 fn present(_app: &AppHandle, _preview: &Preview) -> Result<(u64, u64), Outcome> {
     Ok((0, 0))

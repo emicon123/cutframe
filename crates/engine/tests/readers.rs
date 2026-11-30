@@ -10,7 +10,7 @@ use app_core::{FLICKS_PER_SECOND, MediaAsset, MediaId, Project, Time};
 use engine::media::decode::{frame_index_at, video_frame_times};
 use engine::media::readers::{DecodePath, ReaderEvent, ReaderOptions, ReaderPool};
 use engine::media::{CpuFrame, PlaneLayout, SampleDepth, fingerprint, probe};
-use engine::render::{AdapterMode, FetchPolicy, FrameLookup, FrameProvider, FrameRef, GpuContext};
+use engine::render::{FetchPolicy, FrameLookup, FrameProvider, FrameRef, GpuContext};
 use engine::render::{Pace, PlaceholderKind};
 
 fn fixture(name: &str) -> PathBuf {
@@ -112,7 +112,8 @@ fn exact_frames_follow_sample_and_hold_including_vfr() {
 
 #[test]
 fn every_video_fixture_decodes_in_software_on_warp() {
-    let gpu = Arc::new(GpuContext::new_with(AdapterMode::SoftwareOnly).expect("WARP"));
+    let gpu =
+        Arc::new(GpuContext::for_tests().expect("the test GPU (WARP on Windows, Metal on macOS)"));
     for name in [
         "h264-aac.mp4",
         "hevc-portrait-cw90-vfr.mov",

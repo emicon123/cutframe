@@ -41,7 +41,8 @@ pub struct FontSources {
     pub bundled: Option<PathBuf>,
     /// `<app_data>/fonts/`, the imported fonts.
     pub imported: Option<PathBuf>,
-    /// The Windows font folders (`%WINDIR%\Fonts`, the per-user font folders).
+    /// The system font folders (Windows: `%WINDIR%\Fonts` and the per-user font folders; macOS:
+    /// `/System/Library/Fonts`, `/Library/Fonts`, `~/Library/Fonts`).
     pub system: bool,
     /// More font files or folders, as bundled fonts (test fixtures).
     pub extra: Vec<PathBuf>,

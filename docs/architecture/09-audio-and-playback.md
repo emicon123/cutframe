@@ -50,8 +50,8 @@ flowchart LR
 
 | Thread | May | Must not |
 |---|---|---|
-| `audio-feeder` (above-normal priority on Windows) | allocate, lock, do I/O, decode, mix; create and drop the `cpal` stream (it is not `Send`) | block the main thread |
-| cpal callback (WASAPI) | pop blocks, copy, convert channels and sample format, write atomics, read `Instant` | allocate, lock, do I/O or log (CLAUDE.md rule 4) — a counting-allocator test enforces it |
+| `audio-feeder` (above-normal priority on Windows, `USER_INTERACTIVE` QoS on macOS) | allocate, lock, do I/O, decode, mix; create and drop the `cpal` stream (it is not `Send`) | block the main thread |
+| cpal callback (WASAPI; CoreAudio on macOS) | pop blocks, copy, convert channels and sample format, write atomics, read `Instant` | allocate, lock, do I/O or log (CLAUDE.md rule 4) — a counting-allocator test enforces it |
 | `preview-render` | read the clock (`ClockSource::now`), set `started` when preroll is done | wait for audio |
 
 ## 3. Blocks, ring and callback

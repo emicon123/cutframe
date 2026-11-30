@@ -18,8 +18,12 @@ use app_core::media::{MediaId, MediaPath, Rotation};
 use app_core::{ClipId, MediaAsset, Project, Rgba8, Time};
 
 use super::GpuContext;
-use super::compositor::{Compositor, CompositorConfig, create_canvas, gpu_source};
-use super::convert::{AlphaMode, CONVERT_FORMAT, ConvertParams, ConvertPass, TransferPath};
+#[cfg(windows)]
+use super::compositor::gpu_source;
+use super::compositor::{Compositor, CompositorConfig, create_canvas};
+use super::convert::{AlphaMode, ConvertParams, TransferPath};
+#[cfg(windows)]
+use super::convert::{CONVERT_FORMAT, ConvertPass};
 use super::frames::{FetchPolicy, FrameId, FrameLookup, FrameProvider, FrameRef, Pace};
 use super::gpu::{OPTIONAL_FEATURES, create_instance};
 use super::offline::{FailedMedia, OfflineOptions, OfflineRenderer, OutputFormat};
@@ -27,6 +31,7 @@ use super::offscreen::{OUTPUT_FORMAT, Readback};
 use super::plan::{Affine2, BackgroundPlan, LayerContent, LayerPlan, RenderPlan};
 use super::present::PresentPass;
 use crate::color::{ColorRange, YuvMatrix};
+#[cfg(windows)]
 use crate::media::readers::{ReaderOptions, ReaderPool};
 use crate::media::{CpuFrame, DecodedVideoFrame, FrameData, PlaneBuf, PlaneLayout, SampleDepth};
 

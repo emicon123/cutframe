@@ -1,7 +1,10 @@
-//! Single instance and the project path on the command line (design `platform-integration.md`
-//! §4). Explorer starts `cutframe.exe "<path>"` for a double-clicked project file.
+//! Single instance and the project file the app is asked to open (design
+//! `platform-integration.md` §4). Explorer starts `cutframe.exe "<path>"` for a double-clicked
+//! project file; macOS never passes it on the command line but sends it to the running process
+//! (`RunEvent::Opened`, ADR-0010), at launch even before the app's setup runs.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 /// Debug builds use the single-instance plugin only with `CUTFRAME_SINGLE_INSTANCE=1`: `pnpm dev`
 /// shares the identifier with an installed app and would otherwise forward to it and quit.
@@ -29,6 +32,55 @@ pub fn own_args() -> Vec<String> {
     std::env::args_os()
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect()
+}
+
+/// The project file the app was launched with, until the UI takes it (`take_launch_path`).
+/// Managed before the app's setup, so a file macOS opens before setup is not lost.
+#[derive(Debug, Default)]
+pub struct LaunchFile(Mutex<LaunchState>);
+
+#[derive(Debug, Default)]
+struct LaunchState {
+    path: Option<PathBuf>,
+    /// The UI has asked (`take`): later files go to it as `OpenFileRequested` events.
+    taken: bool,
+}
+
+impl LaunchFile {
+    /// Records the command-line path at setup; a file already opened (macOS) is kept.
+    pub fn set_from_args(&self, path: Option<PathBuf>) {
+        let mut state = self.lock();
+        if state.path.is_none() {
+            state.path = path;
+        }
+    }
+
+    /// The launch path, once; later calls return `None`.
+    pub fn take(&self) -> Option<PathBuf> {
+        let mut state = self.lock();
+        state.taken = true;
+        state.path.take()
+    }
+
+    /// A file the system asks the running app to open (macOS Finder, Dock or file association).
+    /// Kept as the launch path while the UI has not asked for it yet (a later file replaces an
+    /// earlier one); returned once the UI has, for an `OpenFileRequested` event. The UI listens
+    /// for that event before it asks, so no file falls between the two.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn offer(&self, path: PathBuf) -> Option<PathBuf> {
+        let mut state = self.lock();
+        if state.taken {
+            Some(path)
+        } else {
+            state.path = Some(path);
+            None
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, LaunchState> {
+        // Two plain fields, always consistent: a poisoned lock is harmless.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 #[cfg(test)]
@@ -88,6 +140,34 @@ mod tests {
             ),
             Some(path)
         );
+    }
+
+    #[test]
+    fn the_launch_path_is_taken_once() {
+        let path = PathBuf::from("/p/launched.cutframe");
+        let launch = LaunchFile::default();
+        launch.set_from_args(Some(path.clone()));
+        assert_eq!(launch.take(), Some(path));
+        assert_eq!(launch.take(), None);
+        assert_eq!(LaunchFile::default().take(), None);
+    }
+
+    #[test]
+    fn files_opened_before_the_ui_asks_become_the_launch_path() {
+        let (first, second) = (
+            PathBuf::from("/p/first.cutframe"),
+            PathBuf::from("/p/second.cutframe"),
+        );
+        let launch = LaunchFile::default();
+        // macOS: opened before setup, no path on the command line.
+        assert_eq!(launch.offer(first), None);
+        assert_eq!(launch.offer(second.clone()), None, "the later file wins");
+        launch.set_from_args(None);
+        assert_eq!(launch.take(), Some(second));
+        // Once the UI has asked, files go to it as events.
+        let third = PathBuf::from("/p/third.cutframe");
+        assert_eq!(launch.offer(third.clone()), Some(third));
+        assert_eq!(launch.take(), None);
     }
 
     #[test]

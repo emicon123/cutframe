@@ -187,8 +187,13 @@ screen; the engine draws the editing chrome because the DOM cannot draw over the
 `GpuContext` (`crates/engine/src/render/gpu.rs`) creates the surface **first**, then enumerates
 adapters and picks one that can present to it, so the device is created once.
 
+- Backends: D3D12 only on Windows, Metal only on macOS (ADR-0010 decision 3; `WGPU_BACKEND`
+  overrides for debugging). macOS has no software adapter: without a Metal device the preview is
+  `unavailable`.
 - Order: discrete, integrated, other, then software (`WARP` on Windows). `CUTFRAME_GPU=integrated`
   swaps the first two; `WGPU_FORCE_FALLBACK_ADAPTER` forces the software adapter (CI uses it).
+- Tests render on `GpuContext::for_tests()`: WARP on Windows, the Metal device on macOS (golden
+  frames are shared and compared with the same tolerances).
 - If an adapter cannot present, or its device cannot be created, it is skipped and the next is tried.
 - If no adapter can present, the context still renders offscreen and the preview reports
   `presentsToWindow: false`; the UI then has no native picture.
@@ -207,7 +212,7 @@ A driver reset (TDR) or a crash in the device is caught by `set_device_lost_call
 | Loss | Action |
 |---|---|
 | 1st | recreate on `AdapterMode::Auto` — the (possibly reset) hardware gets another chance |
-| 2nd | recreate on `AdapterMode::SoftwareOnly` — WARP |
+| 2nd | recreate on `AdapterMode::SoftwareOnly` — WARP (none on macOS: counts as the 3rd) |
 | 3rd and later | give up: `available = false`, `previewMode = unavailable`, nothing is drawn |
 
 Every successful recovery marks `fallback = deviceLost`, publishes the new `GpuInfo`, and emits
@@ -241,7 +246,8 @@ and not in the shell.
 status code:
 
 1. one offscreen frame (all platforms);
-2. Windows: show the native child window through the same calls the UI makes, request redraws until
+2. Windows: show the native child window through the same calls the UI makes (macOS uses the
+   `frames` mode until its native preview, task 0440, so only step 1 runs there), request redraws until
    `FRAMES_TO_PRESENT = 30` presents within `PRESENT_TIMEOUT = 20 s` (the compositor's output for
    the startup project), then check that nothing is presented while idle (`idle_presents`).
 

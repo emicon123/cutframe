@@ -540,8 +540,12 @@ impl ReaderPool {
         } else {
             DecodePath::Software
         };
+        // Hardware decode is D3D12VA only (VideoToolbox: task 0450).
         #[cfg(not(windows))]
-        let path = DecodePath::Software;
+        let path = {
+            let _ = path;
+            DecodePath::Software
+        };
         // A reverse window outlives the decoder's small surface pool: hardware frames are
         // downloaded into the window's CPU ring.
         let path = if reverse && path == DecodePath::ZeroCopy {

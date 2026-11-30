@@ -1765,8 +1765,8 @@ mod tests {
             max_per_media: Some(2),
         };
         let mut cache = SourceCache::new(budget);
-        let gpu = crate::render::GpuContext::new_with(crate::render::AdapterMode::SoftwareOnly)
-            .expect("WARP");
+        let gpu = crate::render::GpuContext::for_tests()
+            .expect("the test GPU (WARP on Windows, Metal on macOS)");
         let media = MediaId::new();
         let other = MediaId::new();
         let key = |media, pts| CacheKey {

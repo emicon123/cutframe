@@ -1,7 +1,8 @@
 //! GPU selection and the shared wgpu context.
 //!
 //! Debugging overrides (environment variables, read when the GPU is created):
-//! - `WGPU_FORCE_FALLBACK_ADAPTER=1` forces the software rasterizer (WARP on Windows).
+//! - `WGPU_FORCE_FALLBACK_ADAPTER=1` forces the software rasterizer (WARP on Windows; macOS has
+//!   none, so the preview becomes unavailable).
 //! - `CUTFRAME_GPU=integrated|discrete` picks which hardware GPU kind is tried first.
 //!   `WGPU_FORCE_FALLBACK_ADAPTER` takes precedence over it.
 
@@ -118,7 +119,8 @@ pub enum FallbackReason {
 pub enum AdapterMode {
     /// Hardware first, software fallback last (the normal order).
     Auto,
-    /// Only the software rasterizer (WARP), e.g. after the hardware device was lost twice.
+    /// Only the software rasterizer (WARP), e.g. after the hardware device was lost twice. There
+    /// is none on macOS (Metal only), so a context in this mode cannot be created there.
     SoftwareOnly,
 }
 
@@ -146,9 +148,22 @@ pub enum GpuError {
 impl GpuContext {
     /// A GPU for offscreen rendering only. Picks the high-performance adapter and falls back to a
     /// software adapter (WARP on Windows, lavapipe/llvmpipe on Linux) so headless CI and GPU-less
-    /// machines still work.
+    /// machines still work. macOS has no software adapter: without a Metal device this fails.
     pub fn new() -> Result<Self, GpuError> {
         Self::new_with(AdapterMode::Auto)
+    }
+
+    /// The GPU that tests and golden-frame references render on (ADR-0010 decision 10). Windows:
+    /// the software rasterizer (WARP) only, so every machine and CI compute the same pixels.
+    /// macOS has no software adapter, so its tests render on the system's Metal device (a
+    /// paravirtual one on CI runners) and compare with the same references and tolerances.
+    pub fn for_tests() -> Result<Self, GpuError> {
+        let mode = if cfg!(target_os = "macos") {
+            AdapterMode::Auto
+        } else {
+            AdapterMode::SoftwareOnly
+        };
+        Self::new_with(mode)
     }
 
     /// [`Self::new`] restricted to the adapters `mode` allows.
@@ -305,13 +320,25 @@ impl GpuContext {
 
 /// Windows uses D3D12 only (ADR-0001). With every backend enabled wgpu prefers Vulkan, and on
 /// hybrid-GPU laptops (Optimus) the Vulkan dGPU adapter cannot present to the preview window.
-/// `WGPU_BACKEND` still overrides the choice for debugging.
+/// macOS uses Metal only (ADR-0010 decision 3): it has no software adapter like WARP, so without a
+/// Metal device the engine runs in its `unavailable` mode. `WGPU_BACKEND` still overrides the
+/// choice for debugging.
 pub(crate) fn create_instance() -> wgpu::Instance {
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-    if cfg!(windows) {
-        descriptor.backends = wgpu::Backends::DX12;
-    }
+    descriptor.backends = platform_backends(descriptor.backends);
     wgpu::Instance::new(descriptor.with_env())
+}
+
+/// The backends of [`create_instance`]: D3D12 on Windows, Metal on macOS, `default` elsewhere
+/// (the unmaintained Linux build).
+pub(crate) fn platform_backends(default: wgpu::Backends) -> wgpu::Backends {
+    if cfg!(windows) {
+        wgpu::Backends::DX12
+    } else if cfg!(target_os = "macos") {
+        wgpu::Backends::METAL
+    } else {
+        default
+    }
 }
 
 /// Video texture formats requested when the adapter has them, never required (render-graph.md

@@ -1,7 +1,7 @@
 //! Logging: `tracing` to stdout and to rolling log files in the app log folder (F0.09).
 //!
 //! The log folder is Tauri's `app_log_dir()` (`%LOCALAPPDATA%\app.cutframe.editor\logs` on
-//! Windows). It is resolved here, before Tauri starts, so the FFmpeg check and early panics reach
+//! Windows, `~/Library/Logs/app.cutframe.editor` on macOS). It is resolved here, before Tauri starts, so the FFmpeg check and early panics reach
 //! the file too; `setup` compares it with Tauri's own resolution. Files rotate daily
 //! (`cutframe.YYYY-MM-DD.log`) and only the newest [`MAX_LOG_FILES`] are kept.
 //!
@@ -25,13 +25,22 @@ pub const DEFAULT_FILTER: &str = "info,wgpu_core=warn,wgpu_hal=warn,naga=warn";
 
 /// The log folder under the per-user local data folder, as Tauri's `app_log_dir()` resolves it on
 /// Windows (and Linux).
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub fn log_dir_in(local_data_dir: &Path, identifier: &str) -> PathBuf {
     local_data_dir.join(identifier).join("logs")
 }
 
 /// The app's log folder, or `None` when the system has no local data folder.
+#[cfg(not(target_os = "macos"))]
 pub fn log_dir(identifier: &str) -> Option<PathBuf> {
     dirs::data_local_dir().map(|dir| log_dir_in(&dir, identifier))
+}
+
+/// The app's log folder as Tauri's `app_log_dir()` resolves it on macOS:
+/// `~/Library/Logs/<identifier>`. `None` without a home folder.
+#[cfg(target_os = "macos")]
+pub fn log_dir(identifier: &str) -> Option<PathBuf> {
+    dirs::home_dir().map(|home| home.join("Library/Logs").join(identifier))
 }
 
 /// The folder the log file is written to (`None`: stdout only). Managed Tauri state.
@@ -159,7 +168,12 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let identifier = config["identifier"].as_str().unwrap();
         if let Some(dir) = log_dir(identifier) {
-            assert!(dir.ends_with(Path::new(identifier).join("logs")), "{dir:?}");
+            let tail = if cfg!(target_os = "macos") {
+                Path::new("Library/Logs").join(identifier)
+            } else {
+                Path::new(identifier).join("logs")
+            };
+            assert!(dir.ends_with(tail), "{dir:?}");
         }
     }
 

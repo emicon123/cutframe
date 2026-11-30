@@ -2,8 +2,9 @@
 //!
 //! - Windows: a native child window over the UI's preview rectangle; the engine renders into it
 //!   with the GPU, so frames never cross IPC (ADR-0001).
-//! - Other platforms (Linux/Pi development): the UI pulls offscreen frames through
-//!   `media://localhost/preview/frame` and draws them on a canvas.
+//! - Other platforms (macOS until its native preview, task 0440; the unmaintained Linux build):
+//!   the UI pulls offscreen frames through `media://localhost/preview/frame` and draws them on a
+//!   canvas (the `frames` mode, ADR-0010 decision 4).
 
 #[cfg(windows)]
 mod windows;

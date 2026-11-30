@@ -175,6 +175,7 @@ impl SourceTextures {
     /// Planes that already are on the GPU, e.g. the `Plane0` / `Plane1` views of a zero-copy
     /// NV12 (`SemiPlanar`, `U8`) or P010 (`SemiPlanar`, `U16 { bits: 10, msb_aligned: true }`)
     /// frame, whose `visible` size is smaller than its coded texture.
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn from_planes(
         layout: PlaneLayout,
         depth: SampleDepth,

@@ -3,7 +3,8 @@
 //!
 //! The device is always the software adapter (WARP, D3D12) with `TEXTURE_FORMAT_16BIT_NORM`, so
 //! every machine and CI compute the same pixels. WARP ships with Windows: a missing adapter fails
-//! the tests instead of skipping them. `cargo test -p engine convert_parity -- --nocapture` prints
+//! the tests instead of skipping them. macOS has no software adapter: there the tests run on the
+//! Metal device with the same tolerances (ADR-0010 decision 10). `cargo test -p engine convert_parity -- --nocapture` prints
 //! the measured errors.
 
 use app_core::media::Rotation;
@@ -23,15 +24,15 @@ struct Warp {
 
 fn warp() -> Warp {
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-    descriptor.backends = wgpu::Backends::DX12;
+    descriptor.backends = super::gpu::platform_backends(descriptor.backends);
     let instance = wgpu::Instance::new(descriptor);
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::LowPower,
-        force_fallback_adapter: true,
+        force_fallback_adapter: !cfg!(target_os = "macos"),
         compatible_surface: None,
         ..Default::default()
     }))
-    .expect("WARP (the D3D12 software adapter) ships with Windows");
+    .expect("the test GPU (WARP on Windows, Metal on macOS)");
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("convert_parity"),
         required_features: wgpu::Features::TEXTURE_FORMAT_16BIT_NORM,

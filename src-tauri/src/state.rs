@@ -47,8 +47,6 @@ pub struct AppState {
     /// Posters, filmstrips and waveforms for the media panel (`media://`).
     pub previews: Arc<Previews>,
     preferences: PreferencesState,
-    /// Project path from this process's command line, until the UI takes it.
-    launch_path: Mutex<Option<PathBuf>>,
     /// Recent projects for the home screen (design `home-screen.md` §4).
     recent: RecentStore,
     /// Serializes every read-modify-write of the recent list.
@@ -203,7 +201,6 @@ impl AppState {
                 PathBuf::new(),
                 PathBuf::new(),
             ),
-            launch_path: Mutex::new(None),
             recent: RecentStore::new(Path::new("")),
             recent_lock: tauri::async_runtime::Mutex::new(()),
             media_check: Mutex::new(None),
@@ -327,25 +324,8 @@ impl AppState {
         self
     }
 
-    /// Records the project path from the command line for [`AppState::take_launch_path`].
-    pub fn with_launch_path(self, path: Option<PathBuf>) -> Self {
-        *self
-            .launch_path
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = path;
-        self
-    }
-
     pub fn preferences(&self) -> &PreferencesState {
         &self.preferences
-    }
-
-    /// The command-line project path, once; later calls return `None`.
-    pub fn take_launch_path(&self) -> Option<PathBuf> {
-        self.launch_path
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
     }
 
     /// Tells the autosave thread the new interval (`None` = off, which also deletes the own
@@ -946,15 +926,6 @@ mod tests {
         state.record_export_cover(cover(None));
         let other = state.snapshot().id;
         assert_eq!(state.take_cover_override(other), None);
-    }
-
-    #[test]
-    fn the_launch_path_is_taken_once() {
-        let path = PathBuf::from("/p/launched.cutframe");
-        let state = app_state().with_launch_path(Some(path.clone()));
-        assert_eq!(state.take_launch_path(), Some(path));
-        assert_eq!(state.take_launch_path(), None);
-        assert_eq!(app_state().take_launch_path(), None);
     }
 
     #[test]

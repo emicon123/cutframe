@@ -2,7 +2,7 @@
 //!
 //! - **Save** writes `path.relative` next to `path.absolute`: the media file relative to the
 //!   project file's folder, or `None` when there is no such path (another drive).
-//! - **Open** (and restore) tries `<project folder>\relative` first, then `absolute`. When the
+//! - **Open** (and restore) tries `<project folder>/relative` first, then `absolute`. When the
 //!   relative path wins, `absolute` is updated in the loaded project before the `Document` is
 //!   created: load-time normalisation, not an edit. Whatever is missing after that is reported
 //!   `offline` by the media check job.
@@ -25,6 +25,13 @@ pub fn normalise(path: &Path) -> PathBuf {
 }
 
 /// The key that makes two spellings of one path the same file (Windows paths ignore case).
+///
+/// Elsewhere (macOS) the exact spelling is the key: APFS volumes are usually case-insensitive but
+/// can be case-sensitive (ADR-0010), and a case-sensitive key never merges two different files;
+/// at worst one file spelled two ways is imported twice. Paths from the file dialogs and Finder
+/// carry the file system's own spelling, so that does not happen in practice. Checks that guard
+/// against overwriting a file (`engine::export::output::is_same_file_path`) ignore case on every
+/// platform instead, the safe direction there.
 pub fn path_key(path: &Path) -> String {
     let text = path.to_string_lossy();
     if cfg!(windows) {
@@ -122,6 +129,17 @@ pub fn with_relative_paths<'a>(project: &'a Project, file: Option<&Path>) -> Cow
     Cow::Owned(written)
 }
 
+/// A stored relative path as a path of this platform. Windows reads both separators itself;
+/// elsewhere a `\` from a project saved on Windows is a separator too (it is valid in macOS file
+/// names, but a relative path Cutframe wrote never has one in a name).
+fn stored_relative(relative: &str) -> PathBuf {
+    if cfg!(windows) {
+        PathBuf::from(relative)
+    } else {
+        relative.split(['/', '\\']).collect()
+    }
+}
+
 /// Load-time resolution for a project read from (or last saved to) `file`: an asset whose
 /// relative path names an existing file there gets that file as its `absolute` path; otherwise
 /// `absolute` stays as stored. Returns how many paths changed.
@@ -134,7 +152,7 @@ pub fn resolve_paths(project: &mut Project, file: &Path) -> usize {
         let Some(relative) = &asset.path.relative else {
             continue;
         };
-        let candidate = lexical(&dir.join(relative));
+        let candidate = lexical(&dir.join(stored_relative(relative)));
         if !candidate.is_absolute() || !candidate.is_file() {
             continue;
         }
@@ -280,6 +298,24 @@ mod tests {
             0,
             "idempotent"
         );
+    }
+
+    #[test]
+    fn relative_paths_saved_on_windows_resolve_here() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("media")).unwrap();
+        let media = root.path().join("media").join("a.mp4");
+        std::fs::write(&media, "a").unwrap();
+        let mut project = Project::new("Trip");
+        let mut asset = samples::video(1);
+        asset.path = MediaPath::absolute(r"C:\Users\me\trip\media\a.mp4");
+        asset.path.relative = Some(r"media\a.mp4".to_owned());
+        project.media.push(asset);
+        assert_eq!(
+            resolve_paths(&mut project, &root.path().join("trip.cutframe")),
+            1
+        );
+        assert_eq!(Path::new(&project.media[0].path.absolute), media);
     }
 
     #[test]

@@ -1581,9 +1581,9 @@ pub async fn reveal_media(state: State<'_, AppState>, id: MediaId) -> Result<(),
 /// later calls return `None`. Call after the first project state, before the recovery check.
 #[tauri::command]
 #[specta::specta]
-pub fn take_launch_path(state: State<'_, AppState>) -> Option<String> {
-    state
-        .take_launch_path()
+pub fn take_launch_path(launch: State<'_, crate::launch::LaunchFile>) -> Option<String> {
+    launch
+        .take()
         .map(|path| path.to_string_lossy().into_owned())
 }
 

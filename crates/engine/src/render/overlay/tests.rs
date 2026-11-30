@@ -523,8 +523,8 @@ mod warp {
     use crate::media::readers::{ReaderOptions, ReaderPool};
     use crate::render::present::PresentPass;
     use crate::render::{
-        AdapterMode, Compositor, GpuContext, OUTPUT_FORMAT, OfflineOptions, OfflineRenderer,
-        OutputFormat, Readback, RenderedFrame, create_canvas,
+        Compositor, GpuContext, OUTPUT_FORMAT, OfflineOptions, OfflineRenderer, OutputFormat,
+        Readback, RenderedFrame, create_canvas,
     };
 
     const SIZE: (u32, u32) = (128, 128);
@@ -613,8 +613,7 @@ mod warp {
     #[test]
     fn the_overlay_is_drawn_in_the_preview_only() {
         let gpu = Arc::new(
-            GpuContext::new_with(AdapterMode::SoftwareOnly)
-                .expect("WARP (the D3D12 software adapter) ships with Windows"),
+            GpuContext::for_tests().expect("the test GPU (WARP on Windows, Metal on macOS)"),
         );
         // The preview surface's format builds too (the read-back below is `Rgba8Unorm`).
         let _ = OverlayPass::new(&gpu.device, wgpu::TextureFormat::Bgra8Unorm);

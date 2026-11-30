@@ -4,7 +4,6 @@ use std::time::Duration;
 use app_core::media::{MediaPath, samples};
 use app_core::{Clip, ClipSource, FLICKS_PER_SECOND, FrameRate, Rgba8, Time};
 use engine::export::encoders::{EncoderError, EncoderFilter, EncoderKind, OptionSet};
-use engine::render::AdapterMode;
 
 use super::*;
 use crate::ipc::events::JobFinished;
@@ -16,11 +15,9 @@ use crate::jobs::tests::{FakeHost, Recorded, wait_finished};
 
 fn warp() -> Arc<GpuContext> {
     static GPU: OnceLock<Arc<GpuContext>> = OnceLock::new();
-    Arc::clone(
-        GPU.get_or_init(|| {
-            Arc::new(GpuContext::new_with(AdapterMode::SoftwareOnly).expect("WARP"))
-        }),
-    )
+    Arc::clone(GPU.get_or_init(|| {
+        Arc::new(GpuContext::for_tests().expect("the test GPU (WARP on Windows, Metal on macOS)"))
+    }))
 }
 
 fn seconds(s: i64) -> Time {
@@ -172,6 +169,8 @@ fn the_check_lists_every_issue() {
     let exists = check_of(&project(1), &target, ok, &plenty);
     assert_eq!(exists.issues, [ExportIssue::FileExists]);
     assert!(exists.can_start);
+    // Only Windows has share modes; macOS files open elsewhere can still be replaced.
+    #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
         let _held = std::fs::OpenOptions::new()

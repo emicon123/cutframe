@@ -90,16 +90,36 @@ fn is_reserved_device_name(base: &str) -> bool {
 }
 
 /// True if `a` and `b` name the same file on Windows: equal after `std::path::absolute`
-/// (which resolves `.` and `..` and unifies separators), ignoring case.
+/// (which resolves `.` and `..` and unifies separators), ignoring case. macOS compares the same
+/// way, with `..` resolved lexically (POSIX `absolute` keeps it) and case ignored too: APFS is
+/// usually case-insensitive, and for this guard against overwriting a source the false match on
+/// a case-sensitive volume is the safe mistake.
 pub fn is_same_file_path(a: &Path, b: &Path) -> bool {
     let normal = |p: &Path| {
-        std::path::absolute(p)
-            .unwrap_or_else(|_| p.to_path_buf())
+        let absolute = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+        #[cfg(not(windows))]
+        let absolute = without_parent_dirs(&absolute);
+        absolute
             .to_string_lossy()
             .trim_start_matches(r"\\?\")
             .to_lowercase()
     };
     normal(a) == normal(b)
+}
+
+/// `path` with `..` resolved lexically (`.` is already gone after `std::path::absolute`).
+#[cfg(not(windows))]
+fn without_parent_dirs(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 /// `<stem>.cutframe-partial.<ext>` next to `target`: same folder, so the final rename stays on
@@ -193,31 +213,44 @@ mod tests {
 
     const MP4: &[&str] = &[VIDEO_EXTENSION];
 
+    /// A Windows test path as this platform spells it: `C:\Videos\a.mp4` is `/Videos/a.mp4` on
+    /// macOS.
+    fn p(windows: &str) -> String {
+        if cfg!(windows) {
+            windows.to_owned()
+        } else {
+            let drive = windows
+                .get(..2)
+                .is_some_and(|d| d.eq_ignore_ascii_case("c:"));
+            windows[if drive { 2 } else { 0 }..].replace('\\', "/")
+        }
+    }
+
     #[test]
     fn mp4_is_appended_and_other_extensions_are_refused() {
         assert_eq!(
-            validate_output_path(r"C:\Videos\My vlog", MP4),
-            Ok(PathBuf::from(r"C:\Videos\My vlog.mp4"))
+            validate_output_path(&p(r"C:\Videos\My vlog"), MP4),
+            Ok(PathBuf::from(p(r"C:\Videos\My vlog.mp4")))
         );
         assert_eq!(
-            validate_output_path(r"C:\Videos\clip.mp4", MP4),
-            Ok(PathBuf::from(r"C:\Videos\clip.mp4"))
+            validate_output_path(&p(r"C:\Videos\clip.mp4"), MP4),
+            Ok(PathBuf::from(p(r"C:\Videos\clip.mp4")))
         );
         assert_eq!(
-            validate_output_path(r"C:\Videos\clip.MP4", MP4),
-            Ok(PathBuf::from(r"C:\Videos\clip.MP4"))
+            validate_output_path(&p(r"C:\Videos\clip.MP4"), MP4),
+            Ok(PathBuf::from(p(r"C:\Videos\clip.MP4")))
         );
         for bad in ["exe", "dll", "mov", "bat", "5"] {
             assert_eq!(
-                validate_output_path(&format!(r"C:\Videos\clip.{bad}"), MP4),
+                validate_output_path(&p(&format!(r"C:\Videos\clip.{bad}")), MP4),
                 Err(OutputPathError::Extension(bad.into())),
                 "{bad}"
             );
         }
         // 0400's targets pass their own list
         assert_eq!(
-            validate_output_path(r"C:\Music\mix", &["wav", "mp3"]),
-            Ok(PathBuf::from(r"C:\Music\mix.wav"))
+            validate_output_path(&p(r"C:\Music\mix"), &["wav", "mp3"]),
+            Ok(PathBuf::from(p(r"C:\Music\mix.wav")))
         );
     }
 
@@ -237,11 +270,12 @@ mod tests {
         );
         for no_name in [r"C:\", r"C:\Videos\", r"C:\Videos\..", r"C:\Videos\."] {
             assert_eq!(
-                validate_output_path(no_name, MP4),
+                validate_output_path(&p(no_name), MP4),
                 Err(OutputPathError::NoFileName),
                 "{no_name}"
             );
         }
+        #[cfg(windows)]
         assert_eq!(
             validate_output_path(r"\\server\share\clip.mp4", MP4),
             Ok(PathBuf::from(r"\\server\share\clip.mp4"))
@@ -262,7 +296,7 @@ mod tests {
             "nul\0",
         ] {
             assert_eq!(
-                validate_output_path(&format!(r"C:\Videos\{name}.mp4"), MP4),
+                validate_output_path(&p(&format!(r"C:\Videos\{name}.mp4")), MP4),
                 Err(OutputPathError::ReservedCharacter),
                 "{name:?}"
             );
@@ -284,14 +318,14 @@ mod tests {
             "com1.backup.mp4",
         ] {
             assert_eq!(
-                validate_output_path(&format!(r"C:\Videos\{name}"), MP4),
+                validate_output_path(&p(&format!(r"C:\Videos\{name}")), MP4),
                 Err(OutputPathError::ReservedName),
                 "{name}"
             );
         }
         for name in ["clip.", "clip ", "clip.mp4.", "clip.mp4 "] {
             assert_eq!(
-                validate_output_path(&format!(r"C:\Videos\{name}"), MP4),
+                validate_output_path(&p(&format!(r"C:\Videos\{name}")), MP4),
                 Err(OutputPathError::TrailingDotOrSpace),
                 "{name:?}"
             );
@@ -299,7 +333,7 @@ mod tests {
         // Names that only look like devices are fine.
         for name in ["CONSOLE", "COM10", "LPT", "Con game", "nul-take"] {
             assert!(
-                validate_output_path(&format!(r"C:\Videos\{name}.mp4"), MP4).is_ok(),
+                validate_output_path(&p(&format!(r"C:\Videos\{name}.mp4")), MP4).is_ok(),
                 "{name}"
             );
         }
@@ -307,38 +341,28 @@ mod tests {
 
     #[test]
     fn same_file_path_ignores_case_and_dot_segments() {
-        let a = Path::new(r"C:\Footage\Trip\IMG_0042.MOV");
-        assert!(is_same_file_path(
-            a,
-            Path::new(r"c:\footage\trip\img_0042.mov")
-        ));
-        assert!(is_same_file_path(
-            a,
-            Path::new(r"C:\Footage\Other\..\Trip\.\IMG_0042.MOV")
-        ));
-        assert!(is_same_file_path(
-            a,
-            Path::new("C:/Footage/Trip/IMG_0042.MOV")
-        ));
-        assert!(is_same_file_path(
-            a,
-            Path::new(r"\\?\C:\Footage\Trip\IMG_0042.MOV")
-        ));
-        assert!(!is_same_file_path(
-            a,
-            Path::new(r"C:\Footage\Trip\IMG_0043.MOV")
-        ));
+        let a = p(r"C:\Footage\Trip\IMG_0042.MOV");
+        let a = Path::new(&a);
+        let same = |b: &str| is_same_file_path(a, Path::new(&p(b)));
+        assert!(same(r"c:\footage\trip\img_0042.mov"));
+        assert!(same(r"C:\Footage\Other\..\Trip\.\IMG_0042.MOV"));
+        assert!(!same(r"C:\Footage\Trip\IMG_0043.MOV"));
+        #[cfg(windows)]
+        {
+            assert!(same("C:/Footage/Trip/IMG_0042.MOV"));
+            assert!(same(r"\\?\C:\Footage\Trip\IMG_0042.MOV"));
+        }
     }
 
     #[test]
     fn partial_file_sits_next_to_the_target() {
         assert_eq!(
-            partial_path(Path::new(r"C:\Videos\My vlog.mp4")),
-            PathBuf::from(r"C:\Videos\My vlog.cutframe-partial.mp4")
+            partial_path(Path::new(&p(r"C:\Videos\My vlog.mp4"))),
+            PathBuf::from(p(r"C:\Videos\My vlog.cutframe-partial.mp4"))
         );
         assert_eq!(
-            partial_path(Path::new(r"C:\Videos\v1.2 final.mp4")),
-            PathBuf::from(r"C:\Videos\v1.2 final.cutframe-partial.mp4")
+            partial_path(Path::new(&p(r"C:\Videos\v1.2 final.mp4"))),
+            PathBuf::from(p(r"C:\Videos\v1.2 final.cutframe-partial.mp4"))
         );
     }
 
