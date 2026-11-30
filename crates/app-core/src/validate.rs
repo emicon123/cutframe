@@ -53,7 +53,7 @@ pub enum ValidationError {
     Media(#[from] MediaValidationError),
     #[error("main track {0:?} is not a video track of the project")]
     MainTrack(TrackId),
-    /// Tracks must be overlay (video, text) tracks, then the main track, then audio tracks.
+    /// Tracks must be overlay (video, text, caption) tracks, then the main track, then audio tracks.
     #[error("track {0:?} is in the wrong section")]
     TrackSection(TrackId),
     /// The clip's source, or its visual/audio props, cannot live on its track (§3.3).
@@ -87,6 +87,9 @@ pub enum ValidationError {
         clip: ClipId,
         field: crate::text::TextStyleField,
     },
+    /// A text clip's word timings break the caption-word rules (design `captions.md` §3.1).
+    #[error("text clip {clip:?} has invalid word timings")]
+    CaptionWords { clip: ClipId },
     /// A blur amount outside 0..=1, or an image background that is not an image asset.
     #[error("the canvas background is invalid")]
     Background,
@@ -292,7 +295,7 @@ fn validate_clip(
         clip: clip.id,
         kind,
     };
-    // `visual` is Some exactly on video and text tracks; audio-track clips always make sound.
+    // `visual` is Some exactly on video, text and caption tracks; audio-track clips always make sound.
     let draws = kind != TrackKind::Audio;
     if clip.visual.is_some() != draws || (kind == TrackKind::Audio && clip.audio.is_none()) {
         return Err(mismatch);
@@ -303,7 +306,14 @@ fn validate_clip(
                 return Err(mismatch);
             }
         }
-        (ClipSource::Text { content, style }, TrackKind::Text) => {
+        (
+            ClipSource::Text {
+                content,
+                style,
+                words,
+            },
+            TrackKind::Text | TrackKind::Caption,
+        ) => {
             if clip.audio.is_some() {
                 return Err(mismatch);
             }
@@ -314,6 +324,9 @@ fn validate_clip(
                 clip: clip.id,
                 field,
             })?;
+            if !crate::captions::words_valid(content, words, clip.duration) {
+                return Err(ValidationError::CaptionWords { clip: clip.id });
+            }
         }
         (
             ClipSource::Media {

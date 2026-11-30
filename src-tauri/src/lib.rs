@@ -1,6 +1,7 @@
 //! Desktop shell: wires the engine and the project model to the UI through Tauri.
 
 mod autosave;
+mod captions;
 mod export;
 mod ffmpeg_check;
 mod fonts;
@@ -38,7 +39,7 @@ use crate::ipc::commands;
 use crate::ipc::events::{
     AppInfoChanged, ExportCapabilitiesChanged, ExportReport, JobFinished, JobProgress,
     MediaJobReport, OpenFileRequested, PlaybackTick, PreviewLayout, ProjectChanged, QuitRequested,
-    UpdateProgress,
+    TranscriptionReport, UpdateProgress,
 };
 use crate::jobs::{JobManager, Priority, TauriJobHost};
 use crate::preview::Preview;
@@ -162,6 +163,13 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::list_fonts,
             commands::import_fonts,
             commands::import_fonts_dialog,
+            commands::list_speech_models,
+            commands::delete_speech_model,
+            commands::start_transcription,
+            commands::split_caption,
+            commands::merge_captions,
+            commands::import_subtitles_dialog,
+            commands::export_subtitles_dialog,
         ])
         .events(collect_events![
             ProjectChanged,
@@ -175,7 +183,8 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             PlaybackTick,
             PreviewLayout,
             ExportCapabilitiesChanged,
-            ExportReport
+            ExportReport,
+            TranscriptionReport
         ])
         // The only place the UI gets the project file extension from (ADR-0002 amendment §1).
         .constant("PROJECT_FILE_EXTENSION", app_core::PROJECT_FILE_EXTENSION)
@@ -451,6 +460,8 @@ fn on_window_event(window: &Window, event: &WindowEvent) {
     if let WindowEvent::Destroyed = event {
         if let Some(state) = window.try_state::<AppState>() {
             state.shutdown_autosave();
+            // Quit cancels a transcription without asking (design `captions.md` 4.1).
+            state.transcription.cancel(&state.jobs);
         }
         return;
     }

@@ -625,7 +625,8 @@ fn a_title_goes_on_a_new_text_track_at_the_top_with_the_default_style() {
         clip.source,
         ClipSource::Text {
             content: "Your text".into(),
-            style: TextStyle::default()
+            style: TextStyle::default(),
+            words: Vec::new(),
         }
     );
     assert_eq!(clip.visual, Some(VisualProps::default()));

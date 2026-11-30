@@ -3,17 +3,20 @@
 //! This crate is pure: no GPU, media, UI or file-system dependencies. Everything here is testable
 //! with plain `cargo test`.
 
+pub mod captions;
 pub mod command;
 pub mod document;
 pub mod media;
 pub mod model;
 pub mod props;
 pub mod serialization;
+pub mod subtitles;
 pub mod text;
 pub mod time;
 pub mod timeline;
 pub mod validate;
 
+pub use captions::CaptionWord;
 pub use document::{Document, EditPhase, HistoryPosition};
 pub use media::{MediaAsset, MediaId, MediaKind, cover_hash};
 pub use model::{
@@ -24,8 +27,8 @@ pub use props::{
     Animated, AudioProps, CropInsets, Easing, FitMode, Flip, Keyframe, Vec2, VisualProps,
 };
 pub use text::{
-    FontRef, TextAlign, TextBackground, TextCase, TextFill, TextGlow, TextGradient, TextShadow,
-    TextStroke, TextStyle,
+    FontRef, TextAlign, TextBackground, TextCase, TextFill, TextGlow, TextGradient, TextHighlight,
+    TextShadow, TextStroke, TextStyle,
 };
 pub use time::{
     FLICKS_PER_SECOND, FrameRate, MAX_IPC_FLICKS, MAX_SOUNDING_SPEED, Rational, Speed, Time,

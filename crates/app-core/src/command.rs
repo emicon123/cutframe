@@ -3,6 +3,7 @@
 mod arrange;
 mod attributes;
 mod background;
+mod captions;
 mod clipboard;
 mod clips;
 mod cut;
@@ -21,6 +22,9 @@ mod tracks;
 pub use arrange::{Edge, MoveClips, TrimClip};
 pub use attributes::{ApplyClipAttributes, ClipAttributes};
 pub use background::SetCanvasBackground;
+pub use captions::{
+    AddCaptions, CAPTION_POSITION_RANGE, CaptionOrigin, MergeCaptions, SplitCaption,
+};
 pub use clipboard::{ClipboardContent, ClipboardItem, PasteClips};
 pub use clips::{
     AddClips, NewClipSource, Placement, RemoveClipsOfMedia, ReplaceClipMedia, TrackTarget,
@@ -133,6 +137,14 @@ pub enum HistoryLabel {
     RippleTrimClip,
     /// Pasting copied visual and audio attributes onto clips (F2.96).
     PasteAttributes,
+    /// Auto captions: the whole transcription result as one new caption track.
+    AddCaptions,
+    /// A subtitle file imported as one new caption track.
+    ImportSubtitles,
+    /// Splitting one caption line in two (captions panel).
+    SplitCaption,
+    /// Merging consecutive caption lines into one (captions panel).
+    MergeCaptions,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

@@ -1,0 +1,18 @@
+# Portable whisper.cpp / ggml CPU build (ADR-0010 §2). ggml defaults to GGML_NATIVE=ON
+# (-march=native), which would bake the build machine's instructions (AVX-512 on CI runners) into
+# the installer. The baseline is AVX2 + FMA; `speech::cpu_supported` checks it at runtime.
+# whisper-rs-sys forwards every GGML_* variable to CMake.
+[env]
+GGML_NATIVE = "OFF"
+GGML_AVX = "ON"
+GGML_AVX2 = "ON"
+GGML_FMA = "ON"
+GGML_F16C = "ON"
+GGML_AVX512 = "OFF"
+# The cmake crate's Visual Studio generator path replaces CMAKE_<LANG>_FLAGS_<CONFIG> with flags
+# that have no optimisation level, so whisper.cpp would build unoptimised (about 10x slower).
+# whisper-rs-sys forwards every CMAKE_* variable, and a defined variable is not replaced.
+CMAKE_C_FLAGS_RELEASE = "/MD /O2 /Ob2 /DNDEBUG"
+CMAKE_CXX_FLAGS_RELEASE = "/MD /O2 /Ob2 /DNDEBUG"
+CMAKE_C_FLAGS_RELWITHDEBINFO = "/MD /O2 /Ob1 /DNDEBUG"
+CMAKE_CXX_FLAGS_RELWITHDEBINFO = "/MD /O2 /Ob1 /DNDEBUG"

@@ -1,0 +1,19 @@
+1
+00:00:01,000 --> 00:00:03,500
+<i>Zażółć</i> gęślą jaźń
+
+00:00:04.000 --> 00:00:06,250 X1:100 X2:200 Y1:10 Y2:20
+Dzisiaj pokażę wam,
+<font color="#ffff00">jak szybko</font> zmontować film.
+
+3
+00:00:07,000 --> 00:00:xx,000
+Zepsuty czas
+
+4
+00:00:09,000 --> 00:00:08,000
+Koniec przed początkiem
+
+5
+00:01:02,003 --> 01:00:00,000
+{\an8}Ostatnia linia

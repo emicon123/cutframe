@@ -78,7 +78,10 @@ fn the_style_serializes_in_camel_case() {
             "background": {
                 "enabled": false, "color": "#000000b3", "padding": 0.25, "cornerRadius": 0.2f32
             },
-            "glow": { "enabled": false, "color": "#ffffffcc", "radius": 0.3f32 }
+            "glow": { "enabled": false, "color": "#ffffffcc", "radius": 0.3f32 },
+            "highlight": {
+                "enabled": false, "color": "#ffd400ff", "boxEnabled": false, "boxColor": "#e0245eff"
+            }
         })
     );
 }

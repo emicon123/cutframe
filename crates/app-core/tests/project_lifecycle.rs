@@ -147,7 +147,9 @@ fn track(kind: TrackKind, contiguous: bool, song: MediaId) -> impl Strategy<Valu
                                 },
                             )
                         },
-                        TrackKind::Text => Clip::text(name.clone(), start, duration, name),
+                        TrackKind::Text | TrackKind::Caption => {
+                            Clip::text(name.clone(), start, duration, name)
+                        }
                         TrackKind::Audio => {
                             let mut audio = AudioProps::default();
                             audio.volume.value = volume;

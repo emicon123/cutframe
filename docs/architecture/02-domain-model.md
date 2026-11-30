@@ -57,7 +57,7 @@ The order of `tracks` is not cosmetic; it decides where a new track may go and w
 composite over which:
 
 ```
-index 0 .. main_index-1     overlay tracks: TrackKind::Video or TrackKind::Text
+index 0 .. main_index-1     overlay tracks: TrackKind::Video, TrackKind::Text or TrackKind::Caption
 index main_index            the main track (always TrackKind::Video)
 index main_index+1 .. end   audio tracks: TrackKind::Audio
 ```
@@ -81,9 +81,9 @@ never follow the main track.
 | `color` | `Option<Rgba8>` colour label shown on the clip (F2.92); `None` keeps the track's default |
 | `markers` | Clip markers (F2.89): sorted by `time`, unique ids, offsets from the clip's start, always inside `0..=duration` |
 | `start`, `duration` | Timeline position and length in flicks; `end() = start + duration` |
-| `source` | What it shows or plays: `media { media, source_in, speed, reverse }`, `freeze { media, source_time }` (a held still of a video, video tracks only, no sound), `color { color }`, `text { content, style: TextStyle }` (§6.1) |
+| `source` | What it shows or plays: `media { media, source_in, speed, reverse }`, `freeze { media, source_time }` (a held still of a video, video tracks only, no sound), `color { color }`, `text { content, style: TextStyle, words: Vec<CaptionWord> }` (§6.1, §6.2) |
 | `link` | `Option<LinkId>`: every clip of one link group moves, trims, splits and deletes together. A group with fewer than two members is normalised away |
-| `visual` | Present **exactly** on clips of video and text tracks |
+| `visual` | Present **exactly** on clips of video, text and caption tracks |
 | `audio` | Present on clips that make sound: audio-track clips, and video-track media clips whose media has audio that was not detached |
 
 `Marker` (`model.rs:70`) is `{ id, time, label, color }`. A project marker's `time` is a timeline
@@ -201,6 +201,26 @@ box). `TextCase::apply` gives the displayed string plus a byte map back into `co
 caption word ranges are source offsets). A family that is not installed renders with the default
 family; the project keeps the name.
 
+### 6.2 Captions (task 0710, `crates/app-core/src/captions.rs`)
+
+A caption track (`TrackKind::Caption`, overlay section, track name "Captions N") holds text clips
+like a text track; only transcription and subtitle import create one. Its clips carry optional
+**word timings** `words: Vec<CaptionWord>`: `{ start, end, byteStart, byteEnd }`, clip-local flicks
+and a byte range of `content`. Words are timing annotations: sorted, non-overlapping in time and
+bytes, inside `0..=duration`, on char boundaries, non-empty ranges, at most `MAX_CAPTION_WORDS`
+(2 000), but they need not cover every token of the text. Titles and imported SRT/LRC have none.
+
+`TextStyle.highlight: TextHighlight { enabled, color, boxEnabled, boxColor }` (defaults off,
+`#ffd400ff`, off, `#e0245eff`) is the karaoke highlight of the spoken word (F3.04): paint only.
+
+Pure helpers keep words valid through edits: `tokens`, `retime_words` (text edit: same token count
+keeps times, else spreads the old span over the new tokens by char count), `spread_words`,
+`shift_words` (trims: shift and clamp; a cut-off word becomes zero-length), `split_words_at`
+(timeline split: the text divides at the first word after the cut), `active_word` (the engine's
+lookup) and `segment` (transcript words to caption lines: pause, length, duration, sentence and
+clause rules). `app_core::subtitles` parses SRT/ASS/LRC (with Windows-1250 decoding) and writes
+SRT/TXT.
+
 ## 7. Media assets
 
 `crates/app-core/src/media.rs`:
@@ -246,14 +266,14 @@ every command result must satisfy. It returns the first violation, never repairs
 | Track/clip fit | `ClipTrackMismatch`, `ClipMediaMissing`, `ClipMediaKind` (e.g. audio-only media on a video track) |
 | Settings | `CanvasSize` (even, `16..=8192`), `FrameRateRange` (`1..=240`), `SampleRate` |
 | Properties | `BadProperty` (first property name out of range), `BadBackground` |
-| Text | `TextTooLong` (content over `MAX_TEXT_LEN`), `TextStyle { field }` (first style field out of range, also for disabled sub-styles) |
+| Text | `TextTooLong` (content over `MAX_TEXT_LEN`), `TextStyle { field }` (first style field out of range, also for disabled sub-styles), `CaptionWords` (word timings break §6.2) |
 | Media | `Media(MediaProblem)` — `DuplicateId`, `EmptyPath`, `InvalidHash`, `MissingVideo`, `UnexpectedVideo`, `MissingDuration`, `UnexpectedDuration`, `MissingFrameRate`, `MissingAudio`, `UnexpectedAudio`, `EmptySize`, `InvalidBitDepth`, `InvalidAudioStream`, `HdrMismatch` |
 
 Rules worth spelling out because they drive UI behaviour:
 
 - `visual.is_some() == (kind != Audio)`, and an audio-track clip must have `audio`.
 - A `Media` clip on a video track is allowed for video and image media; on an audio track only for
-  media that actually has audio; a colour clip only on video, a text clip only on text.
+  media that actually has audio; a colour clip only on video, a text clip only on text and caption tracks (nothing else on a caption track).
 - Images have no duration, no frame rate and no audio; audio media has no video stream.
 - Media validation runs at import (`AddMedia`, `RelinkMedia`) and at load, so a project can never
   contain a half-probed asset.

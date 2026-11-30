@@ -17,6 +17,7 @@
 | `covers/<id>.jpg` | app data dir | the home-size cover of a project's last export with a cover | export job, on `done` |
 | `recovery/<session>.json` + `.lock` | app data dir | one autosave envelope + the live lock | autosave thread |
 | `fonts/<file>.ttf/.otf/.ttc` | app data dir | imported fonts, deduplicated by content hash (ADR-0009 §6) | `import_fonts` |
+| `models/whisper/<file>` (+ `<file>.part`) | app data dir | speech models (ADR-0010 §3-4): downloaded on consent, verified by size and SHA-256, then renamed from the part file | transcription job; `delete_speech_model` |
 | `<cache root>/media/v1/…` | `<cacheDir or app_cache_dir>/cutframe-cache` | media cache, layout `v1` | preview generation |
 
 Two rules hold for all of them:
@@ -118,6 +119,7 @@ loads a file written by the previous version (`crates/app-core/tests/fixtures/pr
 | v2 → v3 | the timeline model of design `timeline-editing.md` §3 | track `locked`; `mainTrack`; track sections; clip `source`, `link`, `visual`, `audio`; `background`; `magnetic` |
 | v3 → v4 | speed, reverse, pitch (design `clip-speed-audio.md` §7) | media sources gain `speed: 100`, `reverse: false`; audio props `preservePitch: true` |
 | v4 → v5 | text styles (design `text.md` §7) | every text source without `style` gets `V5_DEFAULT_TEXT_STYLE`, a frozen JSON literal of the v5 defaults (`text_style_step`); nothing else changes |
+| v5 → v6 | captions (design `captions.md` §7) | every text source gets `words: []` and, in its `style`, the frozen `V6_DEFAULT_HIGHLIGHT` when missing (`caption_step`, self-contained); `TrackKind::Caption` needs no migration |
 
 | v5 → v6 | timeline markers, clip markers and the clip colour label (design `timeline-productivity.md` §8) | only the version is bumped: the new fields are optional on read, so an older file loads with no markers and no colour (`crates/app-core/tests/fixtures/project-v6.json`) |
 

@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use app_core::command::{AddCaptions, CaptionOrigin, MergeCaptions, SplitCaption};
 use app_core::command::{
     AddClips, AddMarker, AddTrack, Batch, Command, CommandError, DeleteClips, DeleteGap,
     DetachAudio, Edge, HistoryLabel, InsertFreezeFrame, LinkClips, MarkerTarget, MoveClips,
@@ -13,6 +14,7 @@ use app_core::command::{
     TrimToPlayhead, UnlinkClips, UpdateMarker,
 };
 use app_core::serialization::{self, CURRENT_SCHEMA_VERSION};
+use app_core::subtitles::{self, SubtitleFormat};
 use app_core::{
     CanvasBackground, ClipId, Document, EditPhase, FrameRate, MAX_IPC_FLICKS, Marker, MarkerId,
     MediaId, Project, ProjectSettings, Rgba8, Speed, Time, TrackId, TrackKind,
@@ -27,8 +29,9 @@ use super::types::{
     AboutInfo, AppInfo, BuildProfile, CacheInfo, ExportCapabilities, ExportCheck, ExportSettings,
     ExportTarget, FontFamilyInfo, FontImport, JobId, PlaybackTarget, PreviewMode, PreviewOverlay,
     PreviewQuality, PreviewRect, PreviewView, ProjectState, RecentProject, RecoveryEntry, SeekMode,
-    ShuttleKey, UpdateInfo,
+    ShuttleKey, SpeechModel, SpeechModelInfo, SubtitleImport, TranscriptionSettings, UpdateInfo,
 };
+use crate::captions::{self, ModelStore, TranscriptionEnv};
 use crate::export;
 use crate::import;
 use crate::logging::LogDir;
@@ -1572,6 +1575,7 @@ pub async fn discard_recovery(state: State<'_, AppState>, id: Uuid) -> Result<()
 pub fn confirm_close(app: AppHandle) -> Result<(), IpcError> {
     if let Some(state) = app.try_state::<AppState>() {
         state.exports.cancel(&state.jobs);
+        state.transcription.cancel(&state.jobs);
     }
     let window = app
         .get_webview_window(crate::MAIN_WINDOW)
@@ -2362,4 +2366,258 @@ pub async fn open_exported_file(state: State<'_, AppState>, path: String) -> Res
         files.open_with(&path, &export::files::open_with_default_app)
     })
     .await?
+}
+
+// ---- Captions (task 0710, design `captions.md` §4) --------------------------------------------
+
+/// The speech-model folder in app data.
+fn speech_models(app: &AppHandle) -> Result<ModelStore, IpcError> {
+    Ok(ModelStore::new(
+        app.path().app_data_dir()?.join(captions::MODELS_DIR),
+    ))
+}
+
+/// The speech models of auto captions and whether each is downloaded (and how much of an
+/// interrupted download is on disk).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn list_speech_models(app: AppHandle) -> Result<Vec<SpeechModelInfo>, IpcError> {
+    let store = speech_models(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        [SpeechModel::Accurate, SpeechModel::Fast]
+            .into_iter()
+            .map(|model| {
+                let kind = speech::ModelKind::from(model);
+                let on_disk = store.state(kind);
+                SpeechModelInfo {
+                    model,
+                    bytes: kind.file().bytes.to_string(),
+                    downloaded: on_disk.downloaded,
+                    partial_bytes: on_disk.partial.map(|n| n.to_string()),
+                }
+            })
+            .collect()
+    })
+    .await
+    .map_err(|err| IpcError::Internal(err.to_string()))
+}
+
+/// Deletes a downloaded speech model and its partial download.
+///
+/// Errors: `busy` (a transcription runs), `io`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn delete_speech_model(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    model: SpeechModel,
+) -> Result<(), IpcError> {
+    if state.transcription.running().is_some() {
+        return Err(IpcError::Busy("a transcription is running".into()));
+    }
+    let store = speech_models(&app)?;
+    tauri::async_runtime::spawn_blocking(move || store.delete(model.into()))
+        .await
+        .map_err(|err| IpcError::Internal(err.to_string()))?
+        .map_err(|err| IpcError::io(&err))
+}
+
+/// Transcribes the whole timeline's sound (the current snapshot) into a new caption track and
+/// returns the job id at once. Progress: `jobProgress` with stages `downloadingModel` (bytes),
+/// `extractingAudio` (samples), `transcribing` (whisper's percentage); then `transcriptionReport`
+/// (success only) and `jobFinished`. The track is added as one undo step (`addCaptions`) once no
+/// gesture is open. Cancel with `cancelJob`; quitting cancels it too.
+///
+/// Errors (immediate): `busy` (one runs), `invalidEdit` (nothing audible, timeline longer than
+/// 60 min, unknown language code, settings out of range), `unavailable` (model missing and
+/// `allowDownload` false; CPU without AVX2/FMA). Job results: `cancelled` (also when the project
+/// was closed or replaced meanwhile: nothing is added), `network` (download failed; starting again
+/// resumes it), `modelRejected` (size or SHA-256 mismatch; the file was deleted), `io`,
+/// `internal`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn start_transcription(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    settings: TranscriptionSettings,
+) -> Result<JobId, IpcError> {
+    let env = TranscriptionEnv {
+        slot: std::sync::Arc::clone(&state.transcription),
+        models: speech_models(&app)?,
+        load: std::sync::Arc::new(captions::load_whisper),
+        url: None,
+        cpu_supported: speech::cpu_supported(),
+    };
+    let request = captions::Request {
+        model: settings.model.into(),
+        language: settings.language,
+        style: settings.style,
+        position_y: settings.position_y,
+        max_chars: settings.max_chars,
+        allow_download: settings.allow_download,
+    };
+    captions::start(&state.jobs, env, state.snapshot(), request)
+}
+
+/// Splits a caption at byte `at` (UTF-8) of its content (`splitCaption`); returns the right half.
+/// The split time is the start of the first word at or after `at` (captions with word timings) or
+/// proportional to the characters (without).
+///
+/// Errors: `trackLocked`, `invalidEdit` (not a caption-track clip, `at` not inside the text or not
+/// on a character boundary, a blank half, a half shorter than one frame).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn split_caption(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clip: ClipId,
+    at: u32,
+) -> Result<ClipId, IpcError> {
+    let command = SplitCaption::new(clip, at);
+    let right = command.right_id();
+    state.edit(&app, |doc| doc.execute(Box::new(command)).map(Some))?;
+    Ok(right)
+}
+
+/// Merges two or more consecutive captions of one caption track (`mergeCaptions`); returns the
+/// merged clip (the earliest of them).
+///
+/// Errors: `trackLocked`, `invalidEdit` (fewer than two, different tracks, not consecutive, not a
+/// caption track, the result longer than 10 000 bytes).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn merge_captions(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clips: Vec<ClipId>,
+) -> Result<ClipId, IpcError> {
+    let merged = state.edit(&app, |doc| {
+        let first = clips
+            .iter()
+            .filter_map(|&id| doc.project().clip(id).map(|(_, c)| (c.start, id)))
+            .min()
+            .map(|(_, id)| id);
+        doc.execute(Box::new(MergeCaptions::new(clips)))?;
+        Ok(first)
+    })?;
+    merged.ok_or_else(|| IpcError::Internal("merge returned no clip".into()))
+}
+
+/// The file dialog (`.srt .ass .ssa .lrc`), then the file is read and parsed off the main thread
+/// and added as one new caption track (`importSubtitles`). UTF-8, UTF-16 with a BOM and
+/// Windows-1250 files are read. An ASS file's main style replaces `style` (keeping its
+/// highlight). `null` when cancelled. `filterLabel` is the translated filter name.
+///
+/// Errors: `io`, `invalidSubtitles` (not a subtitle file or no usable caption), `invalidEdit`
+/// (`style` or `positionY` out of range).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn import_subtitles_dialog(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    filter_label: String,
+    style: app_core::TextStyle,
+    position_y: f32,
+) -> Result<Option<SubtitleImport>, IpcError> {
+    let (tx, mut rx) = tauri::async_runtime::channel(1);
+    let mut dialog = app
+        .dialog()
+        .file()
+        .add_filter(filter_label, &["srt", "ass", "ssa", "lrc"]);
+    if let Some(window) = app.get_webview_window(crate::MAIN_WINDOW) {
+        dialog = dialog.set_parent(&window);
+    }
+    dialog.pick_file(move |file| {
+        tx.try_send(file).ok();
+    });
+    let Some(path) = rx.recv().await.flatten().and_then(|f| f.into_path().ok()) else {
+        return Ok(None);
+    };
+    let parsed = tauri::async_runtime::spawn_blocking(move || read_subtitles(&path))
+        .await
+        .map_err(|err| IpcError::Internal(err.to_string()))??;
+    let style = match parsed.style {
+        Some(file_style) => app_core::TextStyle {
+            highlight: style.highlight,
+            ..file_style
+        },
+        None => style,
+    };
+    let command = AddCaptions::new(parsed.captions, style, position_y, CaptionOrigin::Import);
+    let track = command.track_id();
+    let captions = state
+        .edit(&app, |doc| {
+            doc.execute(Box::new(command))?;
+            Ok(Some(
+                doc.project().track(track).map_or(0, |t| t.clips.len()),
+            ))
+        })?
+        .unwrap_or(0);
+    Ok(Some(SubtitleImport {
+        track,
+        captions: u32::try_from(captions).unwrap_or(u32::MAX),
+        skipped: parsed.skipped,
+    }))
+}
+
+/// Reads and parses a subtitle file by its extension.
+fn read_subtitles(path: &Path) -> Result<subtitles::ParsedSubtitles, IpcError> {
+    let bytes = std::fs::read(path).map_err(|err| IpcError::io(&err))?;
+    let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    subtitles::parse(extension, &subtitles::decode(&bytes))
+        .map_err(|err| IpcError::InvalidSubtitles(err.to_string()))
+}
+
+/// The save dialog (default name `<project name>.<srt|txt>`), then writes the caption track as
+/// SRT (CRLF, UTF-8 without BOM) or plain text off the main thread. Returns the written path;
+/// `null` when cancelled. Hidden or locked tracks are written too.
+///
+/// Errors: `invalidEdit` (not a caption track), `io`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn export_subtitles_dialog(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    track: TrackId,
+    format: SubtitleFormat,
+    filter_label: String,
+) -> Result<Option<String>, IpcError> {
+    let project = state.snapshot();
+    let caption_track = project
+        .track(track)
+        .filter(|t| t.kind == TrackKind::Caption)
+        .ok_or_else(|| IpcError::InvalidEdit(format!("{track:?} is not a caption track")))?;
+    let text = match format {
+        SubtitleFormat::Srt => subtitles::write_srt(caption_track),
+        SubtitleFormat::Txt => subtitles::write_txt(caption_track),
+    };
+    let (tx, mut rx) = tauri::async_runtime::channel(1);
+    let mut dialog = app
+        .dialog()
+        .file()
+        .add_filter(filter_label, &[format.extension()])
+        .set_file_name(format!("{}.{}", project.name, format.extension()));
+    if let Some(window) = app.get_webview_window(crate::MAIN_WINDOW) {
+        dialog = dialog.set_parent(&window);
+    }
+    dialog.save_file(move |file| {
+        tx.try_send(file).ok();
+    });
+    let Some(path) = rx.recv().await.flatten().and_then(|f| f.into_path().ok()) else {
+        return Ok(None);
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        std::fs::write(&path, text)
+            .map(|()| Some(path.to_string_lossy().into_owned()))
+            .map_err(|err| IpcError::io(&err))
+    })
+    .await
+    .map_err(|err| IpcError::Internal(err.to_string()))?
 }

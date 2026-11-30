@@ -268,3 +268,42 @@ fn offline_media_is_a_silent_voice() {
     assert!(out.iter().all(|&s| s == 0.0));
     assert_eq!(sources.reader_count(), 0);
 }
+
+/// The speech mix (design `captions.md` §9): a 48 kHz stereo 1 kHz tone comes out at 16 kHz mono
+/// with the right length and frequency; a muted track is silent; cancel stops it.
+#[test]
+fn the_speech_mix_is_16k_mono() {
+    use std::sync::atomic::AtomicBool;
+
+    use engine::speech::{Cancelled, SPEECH_SAMPLE_RATE, mix_speech_audio};
+
+    let asset = asset_at(&fixture("sine-1k-48k.flac"));
+    let id = asset.id;
+    let length = Time(app_core::FLICKS_PER_SECOND / 2);
+    let mut project = project(asset, vec![clip(id, Time::ZERO, length, Time::ZERO)]);
+    let mut calls = 0;
+    let samples = mix_speech_audio(&project, &AtomicBool::new(false), &mut |done, total| {
+        calls += 1;
+        assert!(done <= total);
+    })
+    .unwrap();
+    assert_eq!(samples.len(), (SPEECH_SAMPLE_RATE / 2) as usize);
+    assert!(calls >= 7, "{calls} progress calls");
+    // 1 kHz over 0.5 s: about 1000 zero crossings (two per period), away from the edges.
+    let middle = &samples[800..7200];
+    let crossings = middle
+        .windows(2)
+        .filter(|w| (w[0] < 0.0) != (w[1] < 0.0))
+        .count();
+    assert!((790..=810).contains(&crossings), "{crossings} crossings");
+    let peak = middle.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    assert!(peak > 0.9, "peak {peak}");
+
+    project.tracks[1].muted = true;
+    let muted = mix_speech_audio(&project, &AtomicBool::new(false), &mut |_, _| {}).unwrap();
+    assert!(muted.iter().all(|&s| s == 0.0));
+    assert_eq!(
+        mix_speech_audio(&project, &AtomicBool::new(true), &mut |_, _| {}),
+        Err(Cancelled)
+    );
+}

@@ -1,0 +1,20 @@
+[package]
+name = "speech"
+description = "Local speech-to-text (whisper.cpp via whisper-rs, CPU only; ADR-0010)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+app-core.workspace = true
+thiserror.workspace = true
+whisper-rs.workspace = true
+
+[dev-dependencies]
+# The ignored model tests decode their audio with the engine's speech mix.
+engine.workspace = true
+
+[lints]
+workspace = true

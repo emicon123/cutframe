@@ -405,6 +405,12 @@ pub enum JobStage {
     ExportEncoding,
     /// Export: flushing the encoders, finishing the MP4 and renaming it. No progress value.
     ExportFinalizing,
+    /// Transcription: downloading the speech model; progress is bytes done / model size.
+    DownloadingModel,
+    /// Transcription: mixing the timeline's sound to 16 kHz mono; progress is samples done.
+    ExtractingAudio,
+    /// Transcription: speech-to-text; progress is whisper's percentage.
+    Transcribing,
 }
 
 /// Video codec of an export (export.md §6).
@@ -1805,4 +1811,64 @@ impl FontImport {
                 .collect(),
         }
     }
+}
+
+/// A speech model of auto captions (ADR-0010 §3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum SpeechModel {
+    /// large-v3-turbo q5_0 (574 MB): the better Polish transcripts; the default.
+    Accurate,
+    /// small q8_0 (264 MB): quicker, more mistakes.
+    Fast,
+}
+
+impl From<SpeechModel> for speech::ModelKind {
+    fn from(model: SpeechModel) -> Self {
+        match model {
+            SpeechModel::Accurate => Self::Accurate,
+            SpeechModel::Fast => Self::Fast,
+        }
+    }
+}
+
+/// A speech model and whether it is on this computer (`list_speech_models`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeechModelInfo {
+    pub model: SpeechModel,
+    /// Download size in bytes, a decimal string (ADR-0003 §3).
+    pub bytes: String,
+    pub downloaded: bool,
+    /// Bytes of an interrupted download already on disk (decimal string), if any.
+    pub partial_bytes: Option<String>,
+}
+
+/// What `start_transcription` transcribes with and how the captions look.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptionSettings {
+    pub model: SpeechModel,
+    /// A whisper language code (`"pl"`, `"en"`, ...); `null` detects the language.
+    pub language: Option<String>,
+    /// The style of the new captions (a preset from the UI).
+    pub style: app_core::TextStyle,
+    /// Vertical position of the captions, canvas heights from the centre (-0.5..=0.5).
+    pub position_y: f32,
+    /// Characters per caption line (10..=80); 32, or 20 for a vertical canvas.
+    pub max_chars: u32,
+    /// The user agreed to download the model if it is missing.
+    pub allow_download: bool,
+}
+
+/// The result of `import_subtitles_dialog`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SubtitleImport {
+    /// The new caption track.
+    pub track: TrackId,
+    /// Captions added.
+    pub captions: u32,
+    /// Blocks or lines of the file skipped for unusable times.
+    pub skipped: u32,
 }

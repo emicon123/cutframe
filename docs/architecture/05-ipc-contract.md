@@ -252,6 +252,25 @@ Backend: `src-tauri/src/export/` (`probe.rs`: `EncoderProbe`, cached in `AppStat
 `check`, `prepare`, `start`, the job; `files.rs`: `ExportedFiles`, the session's exported files),
 `engine::export` ([06](06-media-pipeline.md) §11).
 
+### 4.6b Captions (task 0710, design `captions.md` §4)
+
+| Command | Returns | Notes |
+|---|---|---|
+| `listSpeechModels()` | `SpeechModelInfo[]` | `{ model: "accurate" \| "fast", bytes, downloaded, partialBytes? }` (byte counts are decimal strings) |
+| `deleteSpeechModel(model)` | `null` | `busy` while a transcription runs |
+| `startTranscription(settings)` | `JobId` | `TranscriptionSettings { model, language?, style, positionY, maxChars, allowDownload }`; stages `downloadingModel` / `extractingAudio` / `transcribing`, then `transcription-report` and `job-finished`; immediate `busy`, `invalidEdit` (nothing audible, over 60 min, unknown language, settings out of range), `unavailable` (model missing without `allowDownload`, CPU without AVX2/FMA); job results `cancelled`, `network`, `modelRejected`, `io`, `internal` |
+| `splitCaption(clip, at)` | right half `ClipId` | `at` is a **UTF-8 byte** offset of the content (`splitCaption`) |
+| `mergeCaptions(clips)` | merged `ClipId` | consecutive captions of one track (`mergeCaptions`) |
+| `importSubtitlesDialog(filterLabel, style, positionY)` | `SubtitleImport \| null` | `.srt .ass .ssa .lrc`; one new caption track (`importSubtitles`); `{ track, captions, skipped }`; `invalidSubtitles`, `io`, `invalidEdit` |
+| `exportSubtitlesDialog(track, format, filterLabel)` | written path `\| null` | `format: "srt" \| "txt"`; `invalidEdit` for a track that is not a caption track |
+
+Caption tracks (`TrackKind` `"caption"`), word timings (`words` on text sources), `TextStyle.highlight`
+and `TextStyleValue` `{ key: "highlight" }` reach the UI through the project state and
+`setTextStyle`. Batch styling is one `setTextStyle` with every clip of the track; timing edits are
+`trimClip` / `moveClips`; text edits are `setText`. Burn-in is the normal render of visible caption
+tracks. Backend: `src-tauri/src/captions.rs` (`TranscriptionSlot`, `ModelStore` with the resumable
+download, the job), `app_core::{captions, subtitles}`, `engine::speech`, `crates/speech`.
+
 ### 4.7 Preview placement
 
 | Command | Arguments | Returns | Notes |
@@ -322,7 +341,10 @@ Every fallible command rejects with `IpcError`, serialized as `{ kind, message }
 | `cancelled` | Only as a `job-finished` result | Remove the job's UI |
 | `updateRejected` | The downloaded update or its signature did not verify (or it is not an installer) | "Could not be verified"; nothing installed |
 | `fileExists` | Export: the target exists and `overwrite` was not set | Ask "Replace?", then call again with `overwrite` |
-| `busy` | Export: one is already running | Export stays disabled while one runs |
+| `busy` | Export or transcription: one is already running | The start button stays disabled while one runs |
+| `network` | A speech-model download failed | "Check the connection"; starting again resumes the download |
+| `modelRejected` | A downloaded speech model failed its size or SHA-256 check (deleted) | "Download failed verification"; start again to re-download |
+| `invalidSubtitles` | A subtitle file had nothing usable | "Not a subtitle file / no captions" |
 
 `message` is English diagnostics for the log. It is **never** shown to the user: the UI translates
 `kind` (ADR-0003 §4-5). `ipc/error.rs` has a test that asserts the exact `kind` strings, so renaming
@@ -348,6 +370,7 @@ jobs are logged in `JobHandle::finish` (`warn`; `cancelled` at `info`). Log file
 | `app-info-changed` | `AppInfo` | The GPU was lost/restarted or the preview gave up |
 | `export-capabilities-changed` | `ExportCapabilities` | Once per session, when the encoder probe started by the first `getExportCapabilities` finished (before its `job-finished`) |
 | `export-report` | `{ jobId, outcome }` | Once per export, just before its `job-finished`; not for a cancelled export. `outcome` is `{ kind: "done", path, bytes, encoder?, elapsedMs }` (`encoder` is `null` for audio and stills) or `{ kind: "failed", error: ExportErrorKind, media?, keptPath?, detail }` |
+| `transcription-report` | `{ jobId, track?, captions, language }` | Once per successful transcription, just before its `job-finished`; `track` is `null` when nothing was recognised |
 | `update-progress` | `{ state: "downloading", downloaded, total? }` \| `{ state: "ready" }` \| `{ state: "failed", error }` | During an `installUpdate` download, ≤ 10 Hz; byte counts are decimal strings; exactly one `ready` or `failed` per download |
 | `preview-layout` | `PreviewLayout { canvasRect, layers, handles }` (§4.7) | Task 0360. From the render thread, only while paused: after a present whose layout differs from the last one emitted (so at most once per composite, only on change), and again on the first paused frame after playback. Never during playback |
 | `playback-tick` | `PlaybackTick { time, state, rate, looping, seek, droppedFrames, target }` | From the render thread: at most 60 Hz while playing, and once after every play, pause, shuttle, seek, step, loop toggle, target change, preroll end, end of playback, project replacement and audio device loss (not after a skim change) |
@@ -391,11 +414,13 @@ Long work is a job, not a blocking command: `importMedia`, `relinkMedia`, `relin
 
 - A job runs on a pool of `clamp(cores/4, 1, 3)` workers, with `Interactive` and `Background`
   priorities (imports and relinks are interactive; preview generation and media checks are
-  background). Long jobs that would hold a worker for seconds or minutes (the encoder probe, export)
+  background). Long jobs that would hold a worker for seconds or minutes (the encoder probe, export,
+  transcription)
   run on their own named thread instead (`JobManager::start_dedicated`, optionally at below-normal
   priority), registered in the same map, so progress, `cancel_job` and `job-finished` are the same.
 - `JobStage` is a stable key: `probing`, `generatingPreviews`, `checkingMedia`, `searchingFolder`,
-  `probingEncoders`, `exportPreparing`, `exportEncoding`, `exportFinalizing`. A job may change its
+  `probingEncoders`, `exportPreparing`, `exportEncoding`, `exportFinalizing`, `downloadingModel`,
+  `extractingAudio`, `transcribing`. A job may change its
   stage while it runs (`JobContext::set_stage`); the next `job-progress` carries the new stage even
   if the progress did not move.
 - `progress` is `null` until the total is known (folder walking) and `0..=1` afterwards.

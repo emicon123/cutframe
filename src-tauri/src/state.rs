@@ -64,6 +64,8 @@ pub struct AppState {
     pub exported_files: Arc<ExportedFiles>,
     /// The font library of the preview and every export (ADR-0009 §4).
     pub fonts: Fonts,
+    /// The running transcription (one at a time, design `captions.md` §4.1).
+    pub transcription: Arc<crate::captions::TranscriptionSlot>,
 }
 
 /// The preferences in effect and where they live (design `preferences.md` §4).
@@ -211,6 +213,7 @@ impl AppState {
             exports: Arc::default(),
             exported_files: Arc::default(),
             fonts: Fonts::default(),
+            transcription: Arc::default(),
         }
     }
 

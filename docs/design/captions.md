@@ -732,3 +732,54 @@ i18n `en` + `pl`; Vitest per §9; feature-catalog evidence notes for the UI part
   half the size.
 - **Byte offsets in the UI:** JavaScript strings are UTF-16; the only place the UI sends a byte
   offset is `split_caption` (`TextEncoder` conversion, tested with Polish and emoji text).
+
+## As built (task 0710 backend, 2026-11-30)
+
+- **Spike (ADR-0010 §2):** `whisper-rs` 0.16 builds on the dev machine. Two build fixes live in
+  `.cargo/config.toml` next to the `GGML_*` flags:
+  - The `cmake` crate's Visual Studio generator path overwrites `CMAKE_<LANG>_FLAGS_<CONFIG>` with
+    flags that have no optimisation level, so whisper.cpp compiled **without `/O2`** (the small
+    model's encoder took 20 s per 30 s window instead of 2.4 s). `CMAKE_{C,CXX}_FLAGS_RELEASE` and
+    `_RELWITHDEBINFO` are now set explicitly (`/MD /O2 /Ob2 /DNDEBUG`, `/Ob1` for RelWithDebInfo);
+    whisper-rs-sys forwards every `CMAKE_*` variable and a defined variable is not replaced.
+  - With Visual Studio 18 installed, `cmake` must be the VS 18 bundled CMake (4.x): the VS 2022
+    Build Tools' CMake 3.31 does not know the "Visual Studio 18 2026" generator that the `cmake`
+    crate picks. CI (`windows-latest`, VS 2022) is unaffected.
+  - Cold build of `whisper-rs-sys` + `speech`: about 26 s (dev) / 34 s (release) on the
+    i7-12700H dev machine; incremental builds skip it.
+- **Model pin:** `speech::MODEL_REPO_COMMIT = 5359861c739e955e79d9a303bcbc70fb988958b1`; its LFS
+  pointers carry exactly the sizes and SHA-256 of ADR-0010 §3 (checked against the Hugging Face API;
+  the `fast` file was downloaded and its hash verified).
+- **Measured** (`fast` model, release, i7-12700H, 8 whisper threads): load 0.22 s; a 30 s window
+  encodes in 2.4 s; 5 s of silence with language detection 4.9 s (detect + encode + fallback
+  decodes); a cancel before the start returns after one encoder pass (~2.5 s; whisper polls the
+  abort callback between graph computations). Polish speech quality, word timing and the 5-minute
+  real-time factor are **not measured**: no Polish speech fixture exists yet (the author records the
+  CC0 clip in `crates/speech/tests/fixtures/README.md`); `cargo test -p speech --release --test
+  transcribe -- --ignored` runs them once it is there (`CUTFRAME_WHISPER_MODEL`,
+  optional `CUTFRAME_SPEECH_CLIP`).
+- **Speech mix** (`engine::speech::mix_speech_audio`): the export mixer asked for 16 kHz stereo (the
+  readers resample with `swresample` to the rate they are asked for), downmixed `(l + r) / 2`; no
+  extra resampler.
+- **`whisper-rs` features:** `raw-api` (the progress callback's C types) and `tracing_backend`
+  (whisper.cpp's logs go to `tracing`). The safe abort-callback wrapper of 0.16 casts its user data
+  to the wrong type, so `speech` installs its own `extern "C"` callbacks over `&AtomicBool` and
+  `&mut dyn FnMut(f32)` that live on the stack for the duration of `full`.
+- **Shell module** is `src-tauri/src/captions.rs` (not `speech.rs`: a local module named like the
+  `speech` crate would make `speech::` paths ambiguous). `Recogniser` + `LoadModel` are the test
+  seam; `TranscriptionEnv { url, cpu_supported }` let tests use a local server and skip the CPU
+  check. A model counts as downloaded when the final file has the right size (the hash is checked
+  once, before the rename).
+- **Deviations:** `subtitles::parse` takes no `canvas_height` (ASS `Fontsize / PlayResY` is already
+  a canvas fraction; `PlayResY` defaults to 288). `SplitCaption` assigns words by byte (a word that
+  starts before `at` stays left) rather than by the §3.3 time rule, and the right half's name is its
+  first line. `AddCaptions` keeps a word's timeline time when rounding moves a line start (words shift
+  by the rounding delta and are clamped). `group_tokens` ends a word at the next word's start or the
+  segment end (as specified), so pauses inside one whisper segment are not visible to `segment`.
+  LRC tags with an unknown key that is not a time (e.g. `[xx:10.00]`) count as skipped lines;
+  metadata keys are a fixed list (`ar al ti au by length re ve tool la #`, `offset`).
+- **Not done here:** the `AddCaptions` 1 000-caption timing assertion (only the serialised-size check
+  exists), the `text_timing` span variant, an insta snapshot of a caption plan (the plan test checks
+  the span at each time instead).
+
+- **Devops (build):** whisper-rs-sys builds whisper.cpp with the CMake the `cmake` crate picks (`CMAKE`, else `cmake.exe` on PATH, else the one bundled with the newest Visual Studio IDE) and the newest VS generator; nothing machine-specific is in the repo. `pnpm check:toolchain` (`scripts/check-toolchain.ps1`, also run by `setup:ffmpeg` and both workflows) checks that the chosen CMake knows the generator and prints the fix. whisper.cpp, ggml and the Whisper weights are listed by `gen-licenses.mjs`.

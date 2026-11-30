@@ -1,0 +1,60 @@
+//! The audio speech-to-text listens to (design `captions.md` §5.1, ADR-0010 §7): the timeline's
+//! mix from 0 to its end, mono at [`SPEECH_SAMPLE_RATE`].
+//!
+//! It is the export mixer ([`mix_block`] over [`AudioSources`], muted tracks silent) asked for
+//! 16 kHz: the readers resample with `swresample` to the rate they are asked for. Block `i` starts
+//! at timeline time `sample_offset(i x block)`, as in the export. No real-time thread is involved:
+//! it runs on the job thread with its own readers.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use app_core::Project;
+
+use crate::audio::mix::MIX_CHUNK_FRAMES;
+use crate::audio::{AudioSources, mix_block, sample_offset, samples_before};
+
+/// Whisper's input rate.
+pub const SPEECH_SAMPLE_RATE: u32 = 16_000;
+
+/// The speech mix was cancelled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("cancelled")]
+pub struct Cancelled;
+
+/// The timeline's mix (muted tracks silent) from 0 to the timeline end, downmixed to mono
+/// (`(l + r) / 2`) at [`SPEECH_SAMPLE_RATE`]. Checks `cancel` per block of [`MIX_CHUNK_FRAMES`];
+/// `progress(done, total)` in samples after every block.
+pub fn mix_speech_audio(
+    project: &Project,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<Vec<f32>, Cancelled> {
+    let total = u64::try_from(samples_before(project.duration(), SPEECH_SAMPLE_RATE)).unwrap_or(0);
+    let mut sources = AudioSources::new();
+    let mut stereo = vec![0.0f32; 2 * MIX_CHUNK_FRAMES];
+    let mut out = Vec::with_capacity(usize::try_from(total).unwrap_or(0));
+    let mut done = 0u64;
+    while done < total {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Cancelled);
+        }
+        let frames = (total - done).min(MIX_CHUNK_FRAMES as u64) as usize;
+        let start = sample_offset(done as i64, SPEECH_SAMPLE_RATE);
+        mix_block(
+            project,
+            start,
+            frames,
+            SPEECH_SAMPLE_RATE,
+            &mut sources,
+            &mut stereo[..2 * frames],
+        );
+        out.extend(
+            stereo.as_chunks::<2>().0[..frames]
+                .iter()
+                .map(|[l, r]| (l + r) * 0.5),
+        );
+        done += frames as u64;
+        progress(done, total);
+    }
+    Ok(out)
+}

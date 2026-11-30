@@ -1376,6 +1376,7 @@ fn text_project(titles: Vec<(&str, TextStyle, VisualProps)>) -> Project {
             source: ClipSource::Text {
                 content: content.into(),
                 style,
+                words: Vec::new(),
             },
             visual: Some(visual),
             ..Clip::text("Title", Time::ZERO, ms(1000), "")
@@ -1422,6 +1423,67 @@ fn text_polish_diacritics_bold_and_stroke() {
             .pixels()
             .any(|p| p[0] > 240 && p[1] > 240 && p[2] > 240)
     );
+}
+
+/// The karaoke highlight (design `captions.md` §9): a caption track whose second word is spoken
+/// at frame 0, drawn in the highlight colour over the highlight box, with a stroke.
+#[test]
+fn text_karaoke() {
+    use app_core::captions::CaptionWord;
+
+    let _serial = serial();
+    let content = "Zażółć gęślą jaźń";
+    let word = |start: i64, end: i64, text: &str| {
+        let at = content.find(text).expect("a word") as u32;
+        CaptionWord {
+            start: ms(start),
+            end: ms(end),
+            byte_start: at,
+            byte_end: at + text.len() as u32,
+        }
+    };
+    let mut project = text_project(vec![(
+        content,
+        style(|s| {
+            s.size = 0.12;
+            s.stroke.enabled = true;
+            s.highlight.enabled = true;
+            s.highlight.box_enabled = true;
+        }),
+        VisualProps::default(),
+    )]);
+    project.tracks[0].kind = TrackKind::Caption;
+    if let ClipSource::Text { words, .. } = &mut project.tracks[0].clips[0].source {
+        *words = vec![
+            word(0, 0, "Zażółć"),
+            word(0, 500, "gęślą"),
+            word(500, 1000, "jaźń"),
+        ];
+    }
+    project.validate().expect("a valid project");
+    let picture = golden("text_karaoke", &project, 0);
+    // The yellow word and the magenta box are both there, in the middle third only.
+    let yellow = |p: &[u8]| p[0] > 230 && p[1] > 190 && p[2] < 60;
+    let boxed = |p: &[u8]| p[0] > 200 && p[1] < 60 && p[2] > 70 && p[2] < 120;
+    let width = TEXT_CANVAS.0 as usize;
+    let columns = |test: &dyn Fn(&[u8]) -> bool| -> Vec<usize> {
+        picture
+            .pixels()
+            .enumerate()
+            .filter(|(_, p)| test(&p[..]))
+            .map(|(i, _)| i % width)
+            .collect()
+    };
+    let (yellow, boxed) = (columns(&yellow), columns(&boxed));
+    assert!(
+        yellow.len() > 300 && boxed.len() > 1000,
+        "{} {}",
+        yellow.len(),
+        boxed.len()
+    );
+    for x in yellow.iter().chain(&boxed) {
+        assert!((width / 4..width * 3 / 4).contains(x), "x = {x}");
+    }
 }
 
 #[test]
