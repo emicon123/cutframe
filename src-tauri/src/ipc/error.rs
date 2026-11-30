@@ -58,9 +58,18 @@ pub enum IpcError {
     /// written; ask the user, then call again with `overwrite`.
     #[error("{0}")]
     FileExists(String),
-    /// Only one of these may run at a time and one is running (an export).
+    /// Only one of these may run at a time and one is running (an export, a transcription).
     #[error("{0}")]
     Busy(String),
+    /// A download failed (no connection, server error). Starting again resumes it.
+    #[error("{0}")]
+    Network(String),
+    /// A downloaded speech model failed its size or SHA-256 check; the file was deleted.
+    #[error("{0}")]
+    ModelRejected(String),
+    /// A subtitle file had nothing usable (not SRT/ASS/LRC, or no caption with valid times).
+    #[error("{0}")]
+    InvalidSubtitles(String),
 }
 
 impl IpcError {
@@ -134,6 +143,9 @@ mod tests {
             (IpcError::UpdateRejected("x".into()), "updateRejected"),
             (IpcError::FileExists("x".into()), "fileExists"),
             (IpcError::Busy("x".into()), "busy"),
+            (IpcError::Network("x".into()), "network"),
+            (IpcError::ModelRejected("x".into()), "modelRejected"),
+            (IpcError::InvalidSubtitles("x".into()), "invalidSubtitles"),
         ];
         for (error, kind) in cases {
             assert_eq!(

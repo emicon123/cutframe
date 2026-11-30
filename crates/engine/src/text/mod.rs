@@ -109,10 +109,10 @@ impl TextEngine {
         true
     }
 
-    /// The layout of `layer` on `canvas`, cached by [`layer_key`].
+    /// The layout of `layer` on `canvas`, cached by [`key::layout_key`].
     fn layout(&mut self, layer: &TextLayer, canvas: (u32, u32)) -> Arc<layout::Layout> {
         self.clock += 1;
-        let key = layer_key(layer, canvas);
+        let key = key::layout_key(layer, canvas);
         if let Some((layout, used)) = self.layouts.get_mut(&key) {
             *used = self.clock;
             return Arc::clone(layout);

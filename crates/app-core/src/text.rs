@@ -66,6 +66,22 @@ pub struct TextStyle {
     pub shadow: TextShadow,
     pub background: TextBackground,
     pub glow: TextGlow,
+    /// Karaoke highlight of the spoken word on captions with word timings (F3.04).
+    pub highlight: TextHighlight,
+}
+
+/// The spoken word of a caption with word timings (F3.04, design `captions.md` §3.1). Paint only:
+/// glyph positions never change. Box padding and radius are engine constants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct TextHighlight {
+    pub enabled: bool,
+    /// Fill of the spoken word.
+    pub color: Rgba8,
+    /// A rounded box behind the spoken word.
+    pub box_enabled: bool,
+    pub box_color: Rgba8,
 }
 
 /// A font by family name, weight and style. A family that is not installed renders with
@@ -250,6 +266,17 @@ impl Default for TextGlow {
     }
 }
 
+impl Default for TextHighlight {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            color: rgba(0xff, 0xd4, 0x00, 0xff),
+            box_enabled: false,
+            box_color: rgba(0xe0, 0x24, 0x5e, 0xff),
+        }
+    }
+}
+
 impl Default for TextStyle {
     fn default() -> Self {
         Self {
@@ -267,6 +294,7 @@ impl Default for TextStyle {
             shadow: TextShadow::default(),
             background: TextBackground::default(),
             glow: TextGlow::default(),
+            highlight: TextHighlight::default(),
         }
     }
 }

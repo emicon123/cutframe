@@ -106,6 +106,16 @@ pub enum TrackKind {
     Video,
     Audio,
     Text,
+    /// Captions: text clips with optional word timings, in the overlay section (design
+    /// `captions.md` §3.1). Created by transcription and subtitle import only.
+    Caption,
+}
+
+impl TrackKind {
+    /// Text and caption tracks: both hold text clips.
+    pub fn holds_text(self) -> bool {
+        matches!(self, TrackKind::Text | TrackKind::Caption)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -146,7 +156,7 @@ pub struct Clip {
     pub duration: Time,
     pub source: ClipSource,
     pub link: Option<LinkId>,
-    /// Present exactly on clips of video and text tracks.
+    /// Present exactly on clips of video, text and caption tracks.
     pub visual: Option<VisualProps>,
     /// Present on clips that make sound: audio-track clips, and video-track media clips whose
     /// media has audio that was not detached.
@@ -176,10 +186,14 @@ pub enum ClipSource {
     Freeze { media: MediaId, source_time: Time },
     /// A solid colour card.
     Color { color: Rgba8 },
-    /// A title (design `text.md` §3). `content` is the text as typed; line breaks are `'\n'`.
+    /// A title or a caption (design `text.md` §3, `captions.md` §3). `content` is the text as
+    /// typed; line breaks are `'\n'`.
     Text {
         content: String,
         style: crate::text::TextStyle,
+        /// Word timings (captions, [`crate::captions::words_valid`]); empty for titles and for
+        /// captions without timings.
+        words: Vec<crate::captions::CaptionWord>,
     },
 }
 
@@ -229,6 +243,7 @@ impl Clip {
             source: ClipSource::Text {
                 content: content.into(),
                 style: crate::text::TextStyle::default(),
+                words: Vec::new(),
             },
             ..Self::color(name, start, duration, Rgba8::BLACK)
         }
@@ -596,6 +611,7 @@ impl Project {
             TrackKind::Video => "Video",
             TrackKind::Audio => "Audio",
             TrackKind::Text => "Text",
+            TrackKind::Caption => "Captions",
         };
         let count = self.tracks.iter().filter(|t| t.kind == kind).count();
         (count + 1..)

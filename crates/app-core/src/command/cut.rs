@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use super::{Command, CommandError, Edge, HistoryLabel, TrimClip};
+use crate::captions::{CaptionPart, CaptionSplit};
 use crate::media::MediaKind;
 use crate::model::{Clip, ClipId, ClipSource, LinkId, Project, Track, TrackId};
 use crate::time::Time;
@@ -181,8 +182,16 @@ impl Command for SplitClips {
 /// Cuts `left` at `at` (inside it) and returns the right half with id `id`. With
 /// `shifts_source` (video and audio media) both halves get the `source_in` of their part
 /// ([`Clip::sub_source_in`]): forward the right half's moves up, reversed the left half's does.
+/// A caption with word timings divides its text at the first word after the cut
+/// ([`crate::captions::split_words_at`], design `captions.md` §3.3).
 fn split_clip(left: &mut Clip, at: Time, id: ClipId, shifts_source: bool) -> Clip {
     let offset = at - left.start;
+    let parts = match &left.source {
+        ClipSource::Text { content, words, .. } => {
+            crate::captions::split_words_at(content, words, offset)
+        }
+        _ => CaptionSplit::NoWords,
+    };
     let rest = left.end() - at;
     let (left_in, right_in) = (
         left.sub_source_in(Time::ZERO, offset),
@@ -205,6 +214,29 @@ fn split_clip(left: &mut Clip, at: Time, id: ClipId, shifts_source: bool) -> Cli
     }
     retime_keyframes(left, Time::ZERO);
     retime_keyframes(&mut right, offset);
+    let set = |clip: &mut Clip, part: Option<CaptionPart>| {
+        if let ClipSource::Text { content, words, .. } = &mut clip.source {
+            match part {
+                Some((text, part_words)) => {
+                    *content = text;
+                    *words = part_words;
+                }
+                None => words.clear(),
+            }
+        }
+    };
+    match parts {
+        CaptionSplit::NoWords => {}
+        CaptionSplit::AllLeft => set(&mut right, None),
+        CaptionSplit::AllRight => set(left, None),
+        CaptionSplit::Divided {
+            left: left_part,
+            right: right_part,
+        } => {
+            set(left, Some(left_part));
+            set(&mut right, Some(right_part));
+        }
+    }
     right
 }
 

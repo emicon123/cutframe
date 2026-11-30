@@ -32,11 +32,12 @@
 
 use std::ops::Range;
 
+use app_core::captions::{CaptionWord, active_word};
 use app_core::media::MediaKind;
 use app_core::props::{CropInsets, Flip, Vec2, VisualProps};
 use app_core::{
     CanvasBackground, Clip, ClipId, ClipSource, FitMode, MediaId, Project, Rgba8, TextFill,
-    TextStyle, Time, Track, TrackKind,
+    TextGradient, TextStyle, Time, Track, TrackKind,
 };
 
 use super::convert::ConvertParams;
@@ -157,8 +158,8 @@ pub struct TextLayer {
     pub content: String,
     pub style: TextStyle,
     /// Fill overrides on byte ranges of `content` (char boundaries, sorted, non-overlapping).
-    /// Always empty from [`build_plan`] in task 0510; task 0710's karaoke highlight puts the
-    /// spoken word here (design `text.md` §5.4).
+    /// [`build_plan`] puts the spoken word of a caption with the karaoke highlight here (design
+    /// `captions.md` §5.3); otherwise empty.
     pub spans: Vec<FillSpan>,
 }
 
@@ -168,6 +169,9 @@ pub struct TextLayer {
 pub struct FillSpan {
     pub range: Range<u32>,
     pub fill: TextFill,
+    /// A rounded box behind the span's glyphs (the karaoke box), drawn after the text
+    /// background.
+    pub background: Option<Rgba8>,
 }
 
 /// Measures text layers for [`build_plan`] (ADR-0009 §7). The engine's
@@ -300,6 +304,28 @@ pub fn render_size(canvas: (u32, u32), bounds: (u32, u32), divisor: u32) -> (u32
     (side(cw), side(ch))
 }
 
+/// The karaoke span of a caption at clip-local time `local` (design `captions.md` §5.3): the
+/// spoken word in the highlight colour, with the highlight box when on. `None` when the highlight
+/// is off, the clip has no word timings or no word is spoken at `local`.
+fn karaoke_span(style: &TextStyle, words: &[CaptionWord], local: Time) -> Option<FillSpan> {
+    let highlight = &style.highlight;
+    if !highlight.enabled {
+        return None;
+    }
+    let word = active_word(words, local)?;
+    Some(FillSpan {
+        range: word.byte_start..word.byte_end,
+        fill: TextFill {
+            color: highlight.color,
+            gradient: TextGradient {
+                enabled: false,
+                ..style.fill.gradient
+            },
+        },
+        background: highlight.box_enabled.then_some(highlight.box_color),
+    })
+}
+
 /// The clip of `track` active at `t`. Clips are sorted by start and never overlap.
 fn active_clip(track: &Track, t: Time) -> Option<&Clip> {
     let started = track.clips.partition_point(|c| c.start <= t);
@@ -324,11 +350,17 @@ fn layer(
 ) -> Option<(LayerPlan, Shape)> {
     let (content, source_size) = match &clip.source {
         ClipSource::Color { color } => (LayerContent::Color(*color), None),
-        ClipSource::Text { content, style } => {
+        ClipSource::Text {
+            content,
+            style,
+            words,
+        } => {
             let layer = TextLayer {
                 content: content.clone(),
                 style: style.clone(),
-                spans: Vec::new(),
+                spans: karaoke_span(style, words, t - clip.start)
+                    .into_iter()
+                    .collect(),
             };
             let size = text.measure(&layer, canvas);
             return Some(text_layer(clip, t, layer, size, canvas));
@@ -1584,6 +1616,92 @@ mod tests {
             )
         );
         assert_ne!(again, changed);
+    }
+
+    /// The karaoke span (design `captions.md` §5.3): the word spoken at `t`, nothing between,
+    /// before or after words, with the highlight off or without word timings.
+    #[test]
+    fn caption_tracks_highlight_the_spoken_word() {
+        use app_core::captions::CaptionWord;
+
+        let words = vec![
+            CaptionWord {
+                start: ms(0),
+                end: ms(500),
+                byte_start: 0,
+                byte_end: 10,
+            },
+            CaptionWord {
+                start: ms(700),
+                end: ms(1200),
+                byte_start: 11,
+                byte_end: 19,
+            },
+        ];
+        let mut caption = title(300, ms(1000), long(2), "Zażółć gęślą");
+        if let ClipSource::Text {
+            style,
+            words: clip_words,
+            ..
+        } = &mut caption.source
+        {
+            style.highlight.enabled = true;
+            style.highlight.box_enabled = true;
+            *clip_words = words;
+        }
+        let main = track(1, TrackKind::Video, vec![]);
+        let project = project(
+            vec![track(2, TrackKind::Caption, vec![caption])],
+            main,
+            vec![],
+        );
+        let spans_at = |project: &Project, at: i64| -> Option<Vec<FillSpan>> {
+            let plan = build_plan(project, ms(at), FULL_HD, &mut NoText);
+            plan.layers.first().map(|layer| match &layer.content {
+                LayerContent::Text(text) => text.spans.clone(),
+                other => panic!("{other:?}"),
+            })
+        };
+        let highlight = app_core::TextHighlight {
+            enabled: true,
+            box_enabled: true,
+            ..app_core::TextHighlight::default()
+        };
+        let spoken = |range: Range<u32>| {
+            vec![FillSpan {
+                range,
+                fill: TextFill {
+                    color: highlight.color,
+                    ..TextFill::default()
+                },
+                background: Some(highlight.box_color),
+            }]
+        };
+        assert_eq!(spans_at(&project, 999), None, "before the clip");
+        assert_eq!(spans_at(&project, 1000), Some(spoken(0..10)));
+        assert_eq!(spans_at(&project, 1499), Some(spoken(0..10)));
+        assert_eq!(spans_at(&project, 1600), Some(vec![]), "between words");
+        assert_eq!(spans_at(&project, 1700), Some(spoken(11..19)));
+        assert_eq!(spans_at(&project, 2500), Some(vec![]), "after the words");
+
+        let mut off = project.clone();
+        if let ClipSource::Text { style, .. } = &mut off.tracks[0].clips[0].source {
+            style.highlight.enabled = false;
+        }
+        assert_eq!(spans_at(&off, 1000), Some(vec![]));
+        let mut no_box = project.clone();
+        if let ClipSource::Text { style, .. } = &mut no_box.tracks[0].clips[0].source {
+            style.highlight.box_enabled = false;
+        }
+        assert_eq!(spans_at(&no_box, 1000).unwrap()[0].background, None);
+        let mut untimed = project.clone();
+        if let ClipSource::Text { words, .. } = &mut untimed.tracks[0].clips[0].source {
+            words.clear();
+        }
+        assert_eq!(spans_at(&untimed, 1000), Some(vec![]));
+        let mut hidden = project.clone();
+        hidden.tracks[0].hidden = true;
+        assert_eq!(spans_at(&hidden, 1000), None, "hidden captions are not drawn");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/app-core", "crates/engine", "src-tauri"]
+members = ["crates/app-core", "crates/engine", "crates/speech", "src-tauri"]
 
 [workspace.package]
 version = "0.5.0"
@@ -12,6 +12,7 @@ license = "GPL-3.0-or-later"
 [workspace.dependencies]
 app-core = { path = "crates/app-core" }
 engine = { path = "crates/engine" }
+speech = { path = "crates/speech" }
 
 arc-swap = "1.9"
 # Updater public-key check, the same decoding as tauri-plugin-updater (both MIT OR Apache-2.0 / MIT).
@@ -68,6 +69,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 uuid = { version = "1.29", features = ["v7", "serde"] }
 wgpu = "30"
 windows = "0.62"
+# Local speech-to-text: whisper.cpp built from source, CPU only (ADR-0010; Unlicense, whisper.cpp MIT).
+whisper-rs = { version = "0.16", features = ["raw-api", "tracing_backend"] }
 
 insta = "1"
 # Golden-frame references (render-graph.md §12; MIT OR Apache-2.0).

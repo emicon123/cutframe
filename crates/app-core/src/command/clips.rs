@@ -175,7 +175,7 @@ fn whole_frames(duration: Time, rate: FrameRate) -> Time {
 }
 
 /// The name of a new title: its first non-empty line, at most 40 characters.
-fn text_name(content: &str) -> String {
+pub(crate) fn text_name(content: &str) -> String {
     let line = content.lines().map(str::trim).find(|l| !l.is_empty());
     line.unwrap_or("Text").chars().take(40).collect()
 }
@@ -200,6 +200,7 @@ fn new_clip(
                 source: ClipSource::Text {
                     content: content.clone(),
                     style,
+                    words: Vec::new(),
                 },
                 ..Clip::text(text_name(content), Time::ZERO, durations.text, "")
             };
@@ -568,7 +569,7 @@ impl Command for ReplaceClipMedia {
         let fits = match track.kind {
             TrackKind::Video => asset.kind != MediaKind::Audio,
             TrackKind::Audio => sound,
-            TrackKind::Text => false,
+            TrackKind::Text | TrackKind::Caption => false,
         };
         if !fits {
             return Err(CommandError::TrackKindMismatch);

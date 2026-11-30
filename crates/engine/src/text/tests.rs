@@ -163,6 +163,7 @@ fn a_fill_span_recolours_only_its_word() {
             color: app_core::Rgba8::rgb(255, 0, 0),
             ..TextFill::default()
         },
+        background: None,
     });
     let spanned = engine.raster(&title, CANVAS, 1.0);
     assert_eq!((plain.width, plain.height), (spanned.width, spanned.height));
@@ -182,6 +183,49 @@ fn a_fill_span_recolours_only_its_word() {
     }
     assert_eq!(left, 0, "the first word is unchanged");
     assert!(right > 100, "{right} pixels of the second word changed");
+}
+
+/// The karaoke box (design `captions.md` §5.4): drawn only behind the span's word, and the layer
+/// rectangle is the same with and without a span (no jitter between words).
+#[test]
+fn a_karaoke_box_sits_behind_its_word_only() {
+    let mut engine = TextEngine::new(test_fonts());
+    let mut title = layer("AAAA BBBB");
+    title.style.size = 0.2;
+    title.style.highlight.enabled = true;
+    title.style.highlight.box_enabled = true;
+    let without = engine.measure(&title, CANVAS);
+    let plain = engine.raster(&title, CANVAS, 1.0);
+    let box_color = app_core::Rgba8::rgb(0, 0, 255);
+    title.spans.push(FillSpan {
+        range: 5..9,
+        fill: TextFill::default(),
+        background: Some(box_color),
+    });
+    assert_eq!(engine.measure(&title, CANVAS), without, "no jitter");
+    let boxed = engine.raster(&title, CANVAS, 1.0);
+    assert_eq!((plain.width, plain.height), (boxed.width, boxed.height));
+    let (mut left, mut right) = (0, 0);
+    for y in 0..plain.height {
+        for x in 0..plain.width {
+            let [r, g, b, a] = pixel(&boxed, x, y);
+            let blue = a == 255 && b == 255 && r == 0 && g == 0;
+            if blue {
+                if x < plain.width / 2 {
+                    left += 1;
+                } else {
+                    right += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(left, 0, "no box behind the first word");
+    assert!(right > 500, "{right} box pixels behind the second word");
+    // The box grows the rectangle only when it is on.
+    title.style.highlight.box_enabled = false;
+    title.spans.clear();
+    let smaller = engine.measure(&title, CANVAS);
+    assert!(smaller.0 < without.0 && smaller.1 < without.1);
 }
 
 #[test]

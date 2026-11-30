@@ -30,6 +30,18 @@ pub struct ExportReport {
     pub outcome: ExportOutcome,
 }
 
+/// A transcription finished successfully, emitted once just before its `job-finished` `Ok`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptionReport {
+    pub job_id: JobId,
+    /// The new caption track; `None` when nothing was recognised (no track added).
+    pub track: Option<app_core::TrackId>,
+    pub captions: u32,
+    /// The language whisper used (a code, data not UI text), e.g. `"pl"`.
+    pub language: String,
+}
+
 /// The user tried to close the main window while the project has unsaved changes or an export
 /// runs. The close was stopped: ask (Save / Don't save / Cancel; "An export is running. Cancel it
 /// and quit?"), cancel the export with `cancelJob` and wait for its `jobFinished` (at most 2 s),

@@ -396,6 +396,12 @@ pub enum JobStage {
     ExportEncoding,
     /// Export: flushing the encoders, finishing the MP4 and renaming it. No progress value.
     ExportFinalizing,
+    /// Transcription: downloading the speech model; progress is bytes done / model size.
+    DownloadingModel,
+    /// Transcription: mixing the timeline's sound to 16 kHz mono; progress is samples done.
+    ExtractingAudio,
+    /// Transcription: speech-to-text; progress is whisper's percentage.
+    Transcribing,
 }
 
 /// Video codec of an export (export.md §6).

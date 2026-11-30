@@ -14,7 +14,9 @@ use tiny_skia::{
 
 use super::TextImage;
 use super::blur::gaussian_blur;
-use super::layout::{GlyphKind, Layout, Rect, glyph_outline};
+use super::layout::{
+    GlyphKind, HIGHLIGHT_BOX_PADDING, HIGHLIGHT_BOX_RADIUS, Layout, Rect, glyph_outline,
+};
 use crate::render::TextLayer;
 
 /// Largest raster side, in pixels (the compositor's scale buckets stay below it).
@@ -280,6 +282,37 @@ fn tinted(alpha: &[f32], (w, h): (u32, u32), tint: Rgba8) -> Option<Pixmap> {
     Some(pixmap)
 }
 
+/// The karaoke boxes of the glyphs from `range`: one rounded rectangle per visual line, padded by
+/// [`HIGHLIGHT_BOX_PADDING`] em.
+pub(super) fn span_boxes(layout: &Layout, range: &std::ops::Range<u32>) -> Vec<(Rect, f32)> {
+    let mut extents: Vec<(u32, f32, f32)> = Vec::new();
+    for glyph in layout.glyphs.iter().filter(|g| range.contains(&g.source)) {
+        let (x0, x1) = (glyph.x, glyph.x + glyph.advance);
+        match extents.iter_mut().find(|(line, _, _)| *line == glyph.line) {
+            Some((_, a, b)) => {
+                *a = a.min(x0);
+                *b = b.max(x1);
+            }
+            None => extents.push((glyph.line, x0, x1)),
+        }
+    }
+    let pad = HIGHLIGHT_BOX_PADDING * layout.px;
+    extents
+        .into_iter()
+        .filter_map(|(line, x0, x1)| {
+            let &(top, height) = layout.lines.get(line as usize)?;
+            let rect = Rect {
+                x: x0 - pad,
+                y: top - pad,
+                w: x1 - x0 + 2.0 * pad,
+                h: height + 2.0 * pad,
+            };
+            let radius = (HIGHLIGHT_BOX_RADIUS * layout.px).min(rect.h / 2.0);
+            Some((rect, radius))
+        })
+        .collect()
+}
+
 pub(super) fn raster(
     system: &mut FontSystem,
     scaler: &mut ScaleContext,
@@ -320,6 +353,19 @@ pub(super) fn raster(
             to_px,
             None,
         );
+    }
+
+    // 1b. Karaoke boxes: per visual line, from the span's first glyph to its last, the line's
+    // height, padded (design `captions.md` §5.4).
+    for span in &layer.spans {
+        let Some(box_color) = span.background else {
+            continue;
+        };
+        for (rect, radius) in span_boxes(layout, &span.range) {
+            if let Some(path) = rounded_rect(rect, radius) {
+                pixmap.fill_path(&path, &solid(box_color), FillRule::Winding, to_px, None);
+            }
+        }
     }
 
     // 2-3. Shadow and glow: the blurred silhouette of what 4-6 draw.

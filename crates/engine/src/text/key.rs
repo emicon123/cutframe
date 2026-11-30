@@ -75,19 +75,38 @@ impl Key {
         self.bool(g.enabled);
         self.color(g.color);
         self.f32(g.radius);
+        let h = &s.highlight;
+        self.bool(h.enabled);
+        self.color(h.color);
+        self.bool(h.box_enabled);
+        self.color(h.box_color);
     }
 }
 
 /// The key of `layer` laid out on a `canvas`: content, style, spans and canvas size.
 pub fn layer_key(layer: &TextLayer, canvas: (u32, u32)) -> [u8; 32] {
+    key(layer, canvas, true)
+}
+
+/// The key of `layer`'s layout: [`layer_key`] without the spans, which only paint (a new karaoke
+/// word re-rasters but does not lay the text out again).
+pub(super) fn layout_key(layer: &TextLayer, canvas: (u32, u32)) -> [u8; 32] {
+    key(layer, canvas, false)
+}
+
+fn key(layer: &TextLayer, canvas: (u32, u32), spans: bool) -> [u8; 32] {
     let mut key = Key(blake3::Hasher::new());
     key.bytes(layer.content.as_bytes());
     key.style(&layer.style);
-    key.u64(layer.spans.len() as u64);
-    for span in &layer.spans {
-        key.u32(span.range.start);
-        key.u32(span.range.end);
-        key.fill(&span.fill);
+    if spans {
+        key.u64(layer.spans.len() as u64);
+        for span in &layer.spans {
+            key.u32(span.range.start);
+            key.u32(span.range.end);
+            key.fill(&span.fill);
+            key.bool(span.background.is_some());
+            key.color(span.background.unwrap_or(Rgba8::BLACK));
+        }
     }
     key.u32(canvas.0);
     key.u32(canvas.1);
@@ -125,7 +144,15 @@ mod tests {
         other.spans.push(FillSpan {
             range: 0..1,
             fill: TextFill::default(),
+            background: None,
         });
+        let span = layer_key(&other, (1920, 1080));
+        assert_ne!(base, span);
+        assert_eq!(layout_key(&layer(), (1920, 1080)), layout_key(&other, (1920, 1080)));
+        other.spans[0].background = Some(Rgba8::BLACK);
+        assert_ne!(span, layer_key(&other, (1920, 1080)));
+        let mut other = layer();
+        other.style.highlight.box_enabled = true;
         assert_ne!(base, layer_key(&other, (1920, 1080)));
     }
 }

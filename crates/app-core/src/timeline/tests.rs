@@ -53,7 +53,7 @@ fn add(project: &mut Project, track: &str, name: &str, start: i64, duration: i64
     let index = project.tracks.iter().position(|t| t.name == track).unwrap();
     let clip = match project.tracks[index].kind {
         TrackKind::Video => Clip::color(name, Time(start), Time(duration), Rgba8::BLACK),
-        TrackKind::Text => Clip::text(name, Time(start), Time(duration), name),
+        TrackKind::Text | TrackKind::Caption => Clip::text(name, Time(start), Time(duration), name),
         TrackKind::Audio => media_clip(name, project.media[1].id, start, duration, false),
     };
     let id = clip.id;

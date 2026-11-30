@@ -21,6 +21,10 @@ const EMBOLDEN_EM: f32 = 0.025;
 pub(super) const FAKE_ITALIC_DEGREES: f32 = 12.0;
 /// The width of an empty title's box, in em.
 const EMPTY_WIDTH_EM: f32 = 0.5;
+/// Padding of the karaoke box around the spoken word, em (design `captions.md` §5.4).
+pub(super) const HIGHLIGHT_BOX_PADDING: f32 = 0.12;
+/// Corner radius of the karaoke box, em.
+pub(super) const HIGHLIGHT_BOX_RADIUS: f32 = 0.2;
 
 /// How a glyph is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +54,10 @@ pub(super) struct Glyph {
     pub kind: GlyphKind,
     /// Byte offset in the layer's `content` of the character the glyph came from.
     pub source: u32,
+    /// Advance width in layer-rectangle pixels.
+    pub advance: f32,
+    /// Index of the visual line in [`Layout::lines`].
+    pub line: u32,
 }
 
 /// An axis-aligned rectangle in layer-rectangle pixels.
@@ -74,6 +82,8 @@ pub(super) struct Layout {
     pub px: f32,
     pub glyphs: Vec<Glyph>,
     pub underlines: Vec<Rect>,
+    /// Top and height of each visual line, in layer-rectangle pixels.
+    pub lines: Vec<(f32, f32)>,
 }
 
 /// Ink extent accumulator.
@@ -179,6 +189,8 @@ impl Layout {
 
         struct Line {
             width: f32,
+            top: f32,
+            height: f32,
             glyphs: std::ops::Range<usize>,
             underlines: std::ops::Range<usize>,
         }
@@ -211,6 +223,8 @@ impl Layout {
                     embolden,
                     kind: GlyphKind::Outline,
                     source,
+                    advance: g.w,
+                    line: lines.len() as u32,
                 });
             }
             for decoration in run.decorations {
@@ -247,6 +261,8 @@ impl Layout {
             }
             lines.push(Line {
                 width: run.line_w,
+                top,
+                height: run.line_height,
                 glyphs: first_glyph..glyphs.len(),
                 underlines: first_underline..underlines.len(),
             });
@@ -349,6 +365,11 @@ impl Layout {
         let margin = em(style.stroke.width, style.stroke.enabled)
             .max(em(shadow.distance + 1.5 * shadow.blur, shadow.enabled))
             .max(em(1.5 * style.glow.radius, style.glow.enabled))
+            // The karaoke box, whether a word is spoken or not, so the rectangle never jitters.
+            .max(em(
+                HIGHLIGHT_BOX_PADDING,
+                style.highlight.enabled && style.highlight.box_enabled,
+            ))
             // Antialiasing.
             + 1.0;
         let (cx, cy) = (block_w / 2.0, block_h / 2.0);
@@ -387,6 +408,7 @@ impl Layout {
             px,
             glyphs,
             underlines,
+            lines: lines.iter().map(|l| (l.top + oy, l.height)).collect(),
         }
     }
 
