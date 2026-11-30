@@ -39,6 +39,14 @@ Windows 10/11 x64 is the only supported development platform. Prerequisites:
   bindings. Not 21 or newer: the bindgen 0.71 that `rusty_ffmpeg` 0.16 (FFmpeg 7.1) uses turns
   forward-declared structs such as `AVFormatContext` into opaque types with libclang 21+, and
   `rsmpeg` then fails to compile
+- **CMake** for whisper.cpp (crate `speech`, built from source on every Rust build):
+  `winget install -e --id Kitware.CMake`. Not needed when the full Visual Studio IDE is installed
+  and no `cmake.exe` is on `PATH`: the build then uses the IDE's bundled CMake (the Build Tools
+  alone are not found that way). Visual Studio 2026 (18) needs CMake 4.2 or newer; the CMake 3.31 of
+  the VS 2022 Build Tools fails with "Visual Studio 18 2026" as an unknown generator.
+  `pnpm check:toolchain` (also run at the end of `pnpm setup:ffmpeg`) shows which CMake and
+  generator the build will use and prints the fix when they do not fit. Keep a machine-specific
+  `CMAKE` path in your user environment, never in `.cargo/config.toml`.
 
 ```bash
 pnpm install
@@ -70,12 +78,16 @@ pnpm check        # all local checks (cargo fmt, UI checks + build, clippy, test
 pnpm bindings     # regenerate ui/src/bindings.ts after changing IPC commands or types
 cargo test -p app-core
 pnpm gen:licenses # regenerate ui/src/generated/licenses.json (About dialog licence notices)
+pnpm check:toolchain # which CMake / VS generator builds whisper.cpp, and the fix if they do not fit
 ```
 
 `pnpm gen:licenses` (`scripts/gen-licenses.mjs`, plain Node, no extra tool) collects the licences of
 the Rust crates linked into the app (`cargo metadata`, normal dependencies of `src-tauri` without
 proc-macros), the npm packages bundled into the UI (`pnpm licenses list --prod`), the Rust standard
-library and the FFmpeg LGPL notice and source offer (`scripts/ffmpeg.json`, `.ffmpeg/NOTICE.txt`).
+library and the FFmpeg LGPL notice and source offer (`scripts/ffmpeg.json`, `.ffmpeg/NOTICE.txt`),
+plus whisper.cpp and ggml (C++ that `whisper-rs-sys` vendors and links statically, so `cargo
+metadata` does not list them) and a credit for the OpenAI Whisper model weights, which the app
+downloads on first use rather than ships.
 Licence texts come from each package; packages that ship none fall back to the SPDX texts in
 `scripts/licenses/spdx/`. The output is gitignored; `pnpm dev`, `pnpm build` and `pnpm check` run
 it first, and it fails on a package without a licence and on copyleft npm packages.

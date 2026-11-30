@@ -72,6 +72,14 @@ jobs:
       - name: Provision FFmpeg (pinned, SHA-256 and LGPL checked)
         run: ./scripts/fetch-ffmpeg.ps1
 
+      # whisper.cpp (crate speech, ADR-0010) is built by whisper-rs-sys through the cmake crate on every
+      # cargo build. Show which CMake and Visual Studio generator that build will use, and fail here,
+      # with the fix, if the image ever pairs a newer Visual Studio with a CMake that lacks its
+      # generator. The GGML_* / CMAKE_*_FLAGS_* settings come from .cargo/config.toml, which cargo reads
+      # on its own; nothing needs to be exported.
+      - name: CMake for whisper.cpp
+        run: ./scripts/check-toolchain.ps1
+
       # Third-party licence notices for the About dialog (ui/src/generated/licenses.json): Rust crates
       # linked into the app, bundled npm packages, the Rust std and the FFmpeg LGPL notice + source
       # offer. Runs after the FFmpeg step (it reads .ffmpeg\NOTICE.txt) and before the UI build; it
