@@ -3,7 +3,7 @@
  * clip under the pointer (selected first, with its link group), or paste and select all on an
  * empty lane. Replace media opens a picker of compatible media from the media panel (F1.51).
  */
-import { Replace } from "lucide-react";
+import { Pencil, Replace } from "lucide-react";
 import { type MouseEvent, type ReactNode, useState } from "react";
 
 import type { ClipId } from "@/bindings";
@@ -23,10 +23,12 @@ import {
   shortcutLabel,
   useActionContext,
 } from "@/features/editor/actions";
+import { openPanel } from "@/features/editor/layout";
 import { usePreviewOccluder } from "@/features/preview/occlusion";
 import { t } from "@/i18n";
 import { useProjectStore } from "@/stores/projectStore";
 import { selectionStore, setSelection } from "@/stores/selectionStore";
+import { useUiStore } from "@/stores/uiStore";
 
 import type { Hit } from "./hitTest";
 import { canReplaceMedia, findClip } from "./linking";
@@ -99,11 +101,27 @@ function MenuItem({
 }) {
   if (entry === "-") return <ContextMenuSeparator />;
   if (entry === "replace-media") return <ReplaceMediaItem clip={clip} onReplace={onReplace} />;
+  if (entry === "rename-clip") return <RenameClipItem />;
   return <ActionItem id={entry} />;
 }
 
+/** "Rename clip" (F2.92) opens the Inspector and focuses its clip name field. */
+function RenameClipItem() {
+  return (
+    <ContextMenuItem
+      onSelect={() => {
+        openPanel("inspector");
+        useUiStore.getState().requestClipRename();
+      }}
+    >
+      <Pencil aria-hidden />
+      {t.edit.renameClip}
+    </ContextMenuItem>
+  );
+}
+
 /** A registered action: the same label, shortcut and enabled state as in the Edit menu. */
-function ActionItem({ id }: { id: Exclude<MenuEntry, "-" | "replace-media"> }) {
+function ActionItem({ id }: { id: Exclude<MenuEntry, "-" | "replace-media" | "rename-clip"> }) {
   const ctx = useActionContext();
   const action = getAction(id);
   const shortcut = shortcutLabel(action);

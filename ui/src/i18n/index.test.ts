@@ -29,6 +29,14 @@ describe("historyLabelText", () => {
     ["removeMedia", "Remove Media"],
     ["relinkMedia", "Relink Media"],
     ["addClips", "Add Clips"],
+    ["addMarker", "Add Marker"],
+    ["removeMarker", "Remove Marker"],
+    ["updateMarker", "Edit Marker"],
+    ["renameClip", "Rename Clip"],
+    ["setClipColor", "Change Clip Colour"],
+    ["setClipDuration", "Set Clip Length"],
+    ["rippleTrimClip", "Ripple Trim Clip"],
+    ["pasteAttributes", "Paste Attributes"],
   ])("translates %s", (label, text) => {
     expect(historyLabelText(label)).toBe(text);
     expect(t.edit.undoAction(historyLabelText(label))).toBe(`Undo ${text}`);

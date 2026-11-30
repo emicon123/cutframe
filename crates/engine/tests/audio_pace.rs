@@ -53,6 +53,8 @@ fn paced_clip(
 ) -> Clip {
     let speed = Speed::new(percent).unwrap();
     Clip {
+        color: None,
+        markers: Vec::new(),
         id: ClipId::new(),
         name: "A".into(),
         start,

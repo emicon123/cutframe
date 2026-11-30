@@ -3,18 +3,19 @@
 use std::path::{Path, PathBuf};
 
 use app_core::command::{
-    AddClips, AddTrack, Batch, Command, CommandError, DeleteClips, DeleteGap, DetachAudio, Edge,
-    HistoryLabel, InsertFreezeFrame, LinkClips, MoveClips, MoveTrack, NewClipSource, PasteClips,
-    Placement, PropertyKey, PropertyValue, RemoveClipsOfMedia, RemoveMedia, RemoveTrack,
-    RenameProject, RenameTrack, ReplaceClipMedia, ResetClipProperties, SetCanvasBackground,
+    AddClips, AddMarker, AddTrack, Batch, Command, CommandError, DeleteClips, DeleteGap,
+    DetachAudio, Edge, HistoryLabel, InsertFreezeFrame, LinkClips, MarkerTarget, MoveClips,
+    MoveTrack, NewClipSource, PasteClips, Placement, PropertyKey, PropertyValue,
+    RemoveClipsOfMedia, RemoveMarker, RemoveMedia, RemoveTrack, RenameClip, RenameProject,
+    RenameTrack, ReplaceClipMedia, ResetClipProperties, SetCanvasBackground, SetClipColor,
     SetClipProperty, SetClipReverse, SetClipSpeed, SetMagnetic, SetProjectSettings, SetText,
     SetTextStyle, SetTrackFlag, Side, SplitClips, TextStyleValue, TrackFlag, TrackTarget, TrimClip,
-    TrimToPlayhead, UnlinkClips,
+    TrimToPlayhead, UnlinkClips, UpdateMarker,
 };
 use app_core::serialization::{self, CURRENT_SCHEMA_VERSION};
 use app_core::{
-    CanvasBackground, ClipId, Document, EditPhase, FrameRate, MAX_IPC_FLICKS, MediaId, Project,
-    ProjectSettings, Speed, Time, TrackId, TrackKind,
+    CanvasBackground, ClipId, Document, EditPhase, FrameRate, MAX_IPC_FLICKS, Marker, MarkerId,
+    MediaId, Project, ProjectSettings, Rgba8, Speed, Time, TrackId, TrackKind,
 };
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -209,7 +210,11 @@ pub fn move_clips(
 /// (`sourceIn` moves with the edge); on the magnetic main track the clip keeps its start instead,
 /// its content shifts and the later clips ripple, with the clips over them following.
 ///
-/// Errors: `trackLocked`, and `invalidEdit` (unknown clip, a time outside ±2^53 flicks).
+/// `ripple` (F2.99) extends that to any track: the later clips on the trimmed clip's track move
+/// with the edge, and clips linked to them follow on their own tracks.
+///
+/// Errors: `trackLocked`, `overlap` (a ripple would push a clip into another), and `invalidEdit`
+/// (unknown clip, a time outside ±2^53 flicks).
 #[tauri::command]
 #[specta::specta]
 // Gesture updates are rejected (overlap) many times a second during a drag: debug, not warn.
@@ -220,9 +225,11 @@ pub fn trim_clip(
     clip: ClipId,
     edge: Edge,
     time: Time,
+    ripple: bool,
     phase: EditPhase,
 ) -> Result<(), IpcError> {
-    let command = TrimClip::new(clip, edge, ipc_time(time)?, phase == EditPhase::Commit);
+    let command =
+        TrimClip::new(clip, edge, ipc_time(time)?, phase == EditPhase::Commit).with_ripple(ripple);
     state.edit(&app, |doc| doc.edit(phase, Box::new(command)).map(Some))?;
     Ok(())
 }
@@ -350,6 +357,174 @@ pub fn set_magnetic(app: AppHandle, state: State<'_, AppState>, on: bool) -> Res
         doc.execute(Box::new(SetMagnetic::new(on))).map(Some)
     })?;
     Ok(())
+}
+
+/// Adds a marker to the timeline (`target: project`, F2.88) or to a clip (`target: clip`, an offset
+/// from its start, F2.89) and returns its id. Markers are kept in time order; the time must lie
+/// inside the timeline (`0..=2^53` flicks) or the clip.
+///
+/// Errors: `trackLocked` (clip marker on a locked track), `invalidEdit` (unknown clip, a time
+/// outside the range).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn add_marker(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    target: MarkerTarget,
+    time: Time,
+    label: String,
+    color: Rgba8,
+) -> Result<MarkerId, IpcError> {
+    let command = AddMarker::new(target, Marker::new(ipc_time(time)?, label, color));
+    let id = command.marker_id();
+    state.edit(&app, |doc| doc.execute(Box::new(command)).map(Some))?;
+    Ok(id)
+}
+
+/// Removes a timeline or clip marker (`removeMarker`). Errors: `trackLocked`, `invalidEdit` (unknown
+/// clip or marker).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn remove_marker(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    target: MarkerTarget,
+    marker: MarkerId,
+) -> Result<(), IpcError> {
+    state.edit(&app, |doc| {
+        doc.execute(Box::new(RemoveMarker::new(target, marker)))
+            .map(Some)
+    })?;
+    Ok(())
+}
+
+/// Changes a marker's time, label or colour (`updateMarker`); `None` leaves that field alone. The
+/// marker list is kept in time order. Errors: `trackLocked`, `invalidEdit` (unknown clip or marker,
+/// a time outside the range).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn update_marker(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    target: MarkerTarget,
+    marker: MarkerId,
+    time: Option<Time>,
+    label: Option<String>,
+    color: Option<Rgba8>,
+) -> Result<(), IpcError> {
+    let mut command = UpdateMarker::new(target, marker);
+    if let Some(time) = time {
+        command = command.time(ipc_time(time)?);
+    }
+    if let Some(label) = label {
+        command = command.label(label);
+    }
+    if let Some(color) = color {
+        command = command.color(color);
+    }
+    state.edit(&app, |doc| doc.execute(Box::new(command)).map(Some))?;
+    Ok(())
+}
+
+/// Renames a clip (`renameClip`, F2.92). The name is trimmed; an empty one is rejected. Errors:
+/// `trackLocked`, `invalidEdit` (unknown clip, blank name).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn rename_clip(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clip: ClipId,
+    name: String,
+) -> Result<(), IpcError> {
+    state.edit(&app, |doc| {
+        doc.execute(Box::new(RenameClip::new(clip, name))).map(Some)
+    })?;
+    Ok(())
+}
+
+/// Sets a clip's label colour (`setClipColor`, F2.92); `None` restores the track colour. Setting the
+/// colour it already has does nothing (no history entry, no event). Errors: `trackLocked`,
+/// `invalidEdit` (unknown clip).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn set_clip_color(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clip: ClipId,
+    color: Option<Rgba8>,
+) -> Result<(), IpcError> {
+    let command = SetClipColor::new(clip, color);
+    state.edit(&app, |doc| {
+        if !command.changes(doc.project())? {
+            return Ok(None);
+        }
+        doc.execute(Box::new(command)).map(Some)
+    })?;
+    Ok(())
+}
+
+/// Sets a clip's length numerically (`setClipDuration`, F2.94) by trimming its end to
+/// `start + duration`, with the same clamping as a dragged end edge (media source range, one frame,
+/// neighbours). Errors: `trackLocked`, `overlap`, `invalidEdit` (unknown clip, a duration that is
+/// not positive, a time outside `0..=2^53` flicks).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn set_clip_duration(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clip: ClipId,
+    duration: Time,
+) -> Result<(), IpcError> {
+    if duration <= Time::ZERO {
+        return Err(IpcError::InvalidEdit(
+            "the duration must be positive".into(),
+        ));
+    }
+    let start = state
+        .snapshot()
+        .clip(clip)
+        .map(|(_, clip)| clip.start)
+        .ok_or_else(|| IpcError::InvalidEdit(format!("clip {clip:?} does not exist")))?;
+    let end = start
+        .flicks()
+        .checked_add(duration.flicks())
+        .map(Time::from_flicks)
+        .ok_or_else(|| IpcError::InvalidEdit("the end is outside the timeline".into()))?;
+    let command = TrimClip::new(clip, Edge::End, ipc_position(end)?, true)
+        .with_label(HistoryLabel::SetClipDuration);
+    state.edit(&app, |doc| doc.execute(Box::new(command)).map(Some))?;
+    Ok(())
+}
+
+/// Copies a clip's visual and audio attributes to the app's attribute clipboard (F2.96). Not the
+/// system clipboard; cleared when a project is created, opened or restored. No undo step, no event.
+/// Errors: `invalidEdit` (unknown clip).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn copy_clip_attributes(state: State<'_, AppState>, clip: ClipId) -> Result<(), IpcError> {
+    state.copy_clip_attributes(clip)
+}
+
+/// Pastes the attribute clipboard onto `clips` as one undo step (`pasteAttributes`, F2.96). Only
+/// props a target can hold are applied: keyframes past its end and fades that do not fit are
+/// dropped or shortened. Errors: `trackLocked`, `invalidEdit` (the clipboard is empty, no clips,
+/// unknown clip, a value that does not fit).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn paste_clip_attributes(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clips: Vec<ClipId>,
+) -> Result<(), IpcError> {
+    state.paste_clip_attributes(&app, clips)
 }
 
 /// Copies clips and their linked members to the app's clip clipboard (Ctrl+C). Not the system

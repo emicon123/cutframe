@@ -35,9 +35,15 @@ function edgeZone(width: number): number {
 }
 
 /** The ruler, a clip (and which part of it) or an empty lane under (`x`, `y`). */
-export function hitTest(x: number, y: number, tracks: readonly HitTrack[], viewport: Viewport): Hit {
+export function hitTest(
+  x: number,
+  y: number,
+  tracks: readonly HitTrack[],
+  viewport: Viewport,
+  trackHeight = TRACK_HEIGHT,
+): Hit {
   if (y < RULER_HEIGHT) return { kind: "ruler" };
-  const index = trackAt(y, tracks.length);
+  const index = trackAt(y, tracks.length, trackHeight);
   const track = index === null ? undefined : tracks[index];
   if (index === null || !track) return { kind: "lane", track: null };
   // Later clips are drawn on top, so they win where clips touch.
@@ -67,13 +73,18 @@ export function normalizeRect(rect: Rect): Rect {
 }
 
 /** Clips on unlocked tracks whose drawn box intersects the marquee `rect`. */
-export function clipsInRect(rect: Rect, tracks: readonly HitTrack[], viewport: Viewport): ClipId[] {
+export function clipsInRect(
+  rect: Rect,
+  tracks: readonly HitTrack[],
+  viewport: Viewport,
+  trackHeight = TRACK_HEIGHT,
+): ClipId[] {
   const r = normalizeRect(rect);
   const ids: ClipId[] = [];
   tracks.forEach((track, index) => {
     if (track.locked) return;
-    const top = trackTop(index);
-    if (r.y1 < top || r.y0 > top + TRACK_HEIGHT) return;
+    const top = trackTop(index, trackHeight);
+    if (r.y1 < top || r.y0 > top + trackHeight) return;
     for (const clip of track.clips) {
       const left = timeToX(clip.start, viewport);
       const right = left + clip.duration / viewport.flicksPerPixel;

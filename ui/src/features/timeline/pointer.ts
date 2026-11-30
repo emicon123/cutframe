@@ -18,7 +18,7 @@ import { useUiStore } from "@/stores/uiStore";
 
 import { type DragContext, moveValue, type MoveValue, planMove, planTrim, trimValue } from "./editDrag";
 import { gapOnTrack } from "./gap";
-import { xToTime, type Viewport } from "./geometry";
+import { xToTime, timeToX, type Viewport } from "./geometry";
 import { clipsInRect, type Hit, hitTest, pastThreshold, type Rect } from "./hitTest";
 import { type ClickModifiers, clickSelection, pressSelection, withLinked } from "./selection";
 
@@ -63,6 +63,15 @@ export function attachPointerInteraction(canvas: HTMLCanvasElement, deps: Pointe
   };
   const project = () => useProjectStore.getState().state?.project;
   const tracks = () => project()?.tracks ?? [];
+  const trackHeight = () => useUiStore.getState().trackHeight;
+  /** A ruler press on a marker's flag jumps to it exactly (F2.88); elsewhere it seeks to `x`. */
+  const markerTimeAt = (x: number): number | null => {
+    for (const marker of project()?.markers ?? []) {
+      const left = timeToX(marker.time, deps.viewport());
+      if (x >= left && x <= left + 8) return marker.time;
+    }
+    return null;
+  };
   const modifiers = (event: PointerEvent): ClickModifiers => ({
     ctrl: event.ctrlKey || event.metaKey,
     shift: event.shiftKey,
@@ -79,7 +88,7 @@ export function attachPointerInteraction(canvas: HTMLCanvasElement, deps: Pointe
 
   const hoverCursor = (event: PointerEvent) => {
     const { x, y } = local(event);
-    const hit = hitTest(x, y, tracks(), deps.viewport());
+    const hit = hitTest(x, y, tracks(), deps.viewport(), trackHeight());
     const locked = hit.kind === "clip" && tracks()[hit.track]?.locked;
     setCursor(hit.kind === "clip" && hit.zone !== "body" && !locked ? "ew-resize" : "");
   };
@@ -94,6 +103,8 @@ export function attachPointerInteraction(canvas: HTMLCanvasElement, deps: Pointe
       viewport: deps.viewport(),
       playhead: playheadStore.getState().time,
       frame: frameDuration(p.settings.frameRate),
+      trackHeight: trackHeight(),
+      markers: p.markers.map((marker) => marker.time),
     };
   };
   const snapping = (event: PointerEvent) => useUiStore.getState().snapping && !event.altKey;
@@ -177,7 +188,7 @@ export function attachPointerInteraction(canvas: HTMLCanvasElement, deps: Pointe
       return result.time;
     };
     const drag = startDrag<number>(
-      (time, phase) => commands.trimClip(plan.clip, plan.edge, time, phase),
+      (time, phase) => commands.trimClip(plan.clip, plan.edge, time, useUiStore.getState().rippleTrim, phase),
       valueAt,
       "ew-resize",
     );
@@ -187,7 +198,7 @@ export function attachPointerInteraction(canvas: HTMLCanvasElement, deps: Pointe
   const marqueeTo = (s: Extract<State, { mode: "lane" }>, event: PointerEvent) => {
     const { x, y } = local(event);
     const marquee = { x0: s.x0, y0: s.y0, x1: x, y1: y };
-    const inside = clipsInRect(marquee, tracks(), deps.viewport());
+    const inside = clipsInRect(marquee, tracks(), deps.viewport(), trackHeight());
     const base = s.mods.ctrl || s.mods.shift ? s.before : [];
     setSelection(withLinked(tracks(), [...base, ...inside]));
     setOverlay({ marquee });
@@ -213,7 +224,7 @@ export function attachPointerInteraction(canvas: HTMLCanvasElement, deps: Pointe
     if (event.button !== 0 || state.mode !== "idle") return;
     const { x, y } = local(event);
     canvas.setPointerCapture(event.pointerId);
-    const hit = hitTest(x, y, tracks(), deps.viewport());
+    const hit = hitTest(x, y, tracks(), deps.viewport(), trackHeight());
     const press: Press = {
       x0: x,
       y0: y,
@@ -221,7 +232,7 @@ export function attachPointerInteraction(canvas: HTMLCanvasElement, deps: Pointe
       before: selectionStore.getState().clips,
     };
     if (hit.kind === "ruler") {
-      const time = xToTime(x, deps.viewport());
+      const time = markerTimeAt(x) ?? xToTime(x, deps.viewport());
       state = { mode: "seek", last: time, moved: false };
       seekTo(time, "exact");
     } else if (hit.kind === "clip") {

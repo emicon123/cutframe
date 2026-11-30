@@ -32,12 +32,25 @@ const ctx: DragContext = {
   playhead: 7 * S,
   frame,
   snapping: true,
+  trackHeight: TRACK_HEIGHT,
+  markers: [],
 };
 const mid = (index: number) => trackTop(index) + TRACK_HEIGHT / 2;
 
 describe("snapTargets", () => {
   it("lists 0, the playhead and the edges of clips not being dragged", () => {
     expect(snapTargets(tracks, new Set(["m1", "a1", "m2"]), 7 * S)).toEqual([0, 7 * S, 4 * S, 5 * S]);
+  });
+
+  it("adds the timeline markers as targets (F2.88)", () => {
+    expect(snapTargets(tracks, new Set(["m1", "a1", "m2"]), 7 * S, [S, 3 * S])).toEqual([
+      0,
+      7 * S,
+      S,
+      3 * S,
+      4 * S,
+      5 * S,
+    ]);
   });
 });
 

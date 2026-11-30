@@ -61,6 +61,10 @@ export type DropInput = {
   payload: DropPayload;
   /** Off while Alt is held or when snapping is turned off. */
   snapping: boolean;
+  /** Track height in CSS px (F2.93); the default `TRACK_HEIGHT` when absent. */
+  trackHeight?: number;
+  /** Timeline marker times: extra snap targets (F2.88). */
+  markers?: readonly number[];
 };
 
 export type DropPreview =
@@ -81,14 +85,14 @@ export type DropPreview =
 type Row = { track: number } | { newAt: number };
 
 /** The track row under `y`, or a new track between rows (near an edge, or below the last track). */
-export function rowAt(y: number, trackCount: number): Row | null {
+export function rowAt(y: number, trackCount: number, trackHeight = TRACK_HEIGHT): Row | null {
   if (y < RULER_HEIGHT) return null;
-  const pitch = TRACK_HEIGHT + TRACK_GAP;
+  const pitch = trackHeight + TRACK_GAP;
   const index = Math.floor((y - RULER_HEIGHT) / pitch);
   if (index >= trackCount) return { newAt: trackCount };
   const within = y - RULER_HEIGHT - index * pitch;
   if (within < NEW_TRACK_EDGE) return { newAt: index };
-  if (within >= TRACK_HEIGHT - NEW_TRACK_EDGE) return { newAt: index + 1 };
+  if (within >= trackHeight - NEW_TRACK_EDGE) return { newAt: index + 1 };
   return { track: index };
 }
 
@@ -124,9 +128,13 @@ function overlaps(clips: DropTrack["clips"], start: number, duration: number): b
   return clips.some((clip) => clip.start < start + duration && start < clip.start + clip.duration);
 }
 
-/** Snap targets: time 0, the playhead and every clip edge. */
-function snapTargets(tracks: readonly DropTrack[], playhead: number): number[] {
-  const targets = [0, playhead];
+/** Snap targets: time 0, the playhead, the markers and every clip edge. */
+function snapTargets(
+  tracks: readonly DropTrack[],
+  playhead: number,
+  markers: readonly number[] = [],
+): number[] {
+  const targets = [0, playhead, ...markers];
   for (const track of tracks)
     for (const clip of track.clips) targets.push(clip.start, clip.start + clip.duration);
   return targets;
@@ -134,7 +142,7 @@ function snapTargets(tracks: readonly DropTrack[], playhead: number): number[] {
 
 export function dropPreview(input: DropInput): DropPreview | null {
   const { tracks, payload, viewport } = input;
-  const row = rowAt(input.y, tracks.length);
+  const row = rowAt(input.y, tracks.length, input.trackHeight);
   if (!row) return null;
   const mainIndex = Math.max(
     0,
@@ -147,7 +155,7 @@ export function dropPreview(input: DropInput): DropPreview | null {
     if (!input.snapping) return { start: raw, snap: null };
     const { delta, target } = snap(
       [raw, raw + payload.duration],
-      snapTargets(tracks, input.playhead),
+      snapTargets(tracks, input.playhead, input.markers),
       SNAP_PIXELS * viewport.flicksPerPixel,
     );
     return { start: Math.max(0, raw + delta), snap: target };

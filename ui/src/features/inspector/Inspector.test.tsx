@@ -218,7 +218,7 @@ describe("Duration section (F1.83)", () => {
     type(screen.getByLabelText(t.inspector.still.field, { selector: "input" }), "3.01");
     await settle();
     expect(calls).toEqual([
-      ["trimClip", { clip: "image", edge: "end", time: 2 * S + 3 * S, phase: "commit" }],
+      ["trimClip", { clip: "image", edge: "end", time: 2 * S + 3 * S, ripple: false, phase: "commit" }],
     ]);
   });
 });

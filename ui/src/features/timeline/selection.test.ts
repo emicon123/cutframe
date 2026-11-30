@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import type { HitTrack } from "./hitTest";
-import { allClips, clickSelection, pressSelection, pruneSelection, withLinked } from "./selection";
+import {
+  allClips,
+  clickSelection,
+  clipsBeyond,
+  pressSelection,
+  pruneSelection,
+  withLinked,
+} from "./selection";
 
 const tracks: HitTrack[] = [
   {
@@ -50,6 +57,19 @@ describe("pressSelection", () => {
 describe("allClips", () => {
   it("selects every clip on unlocked tracks", () => {
     expect(allClips(tracks)).toEqual(["v1", "v2"]);
+  });
+});
+
+describe("clipsBeyond", () => {
+  it("adds the clips from the playhead forward or backward, with their links", () => {
+    expect(clipsBeyond(tracks, [], 10, 1)).toEqual(["v2"]);
+    expect(clipsBeyond(tracks, [], 10, -1)).toEqual(["v1", "a1"]);
+    expect(clipsBeyond(tracks, [], 0, 1)).toEqual(["v1", "v2", "a1"]);
+  });
+
+  it("keeps the clips already selected", () => {
+    expect(clipsBeyond(tracks, ["v2"], 10, 1)).toEqual(["v2"]);
+    expect(clipsBeyond(tracks, ["v2"], 10, -1)).toEqual(["v1", "v2", "a1"]);
   });
 });
 

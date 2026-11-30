@@ -370,6 +370,8 @@ fn sine_project() -> Project {
         Clip::color("Blue", half, half, Rgba8::rgb(0x20, 0x40, 0xc0)),
     ];
     project.tracks[1].clips = vec![Clip {
+        color: None,
+        markers: Vec::new(),
         id: ClipId::new(),
         name: "Sine".into(),
         start: Time::ZERO,

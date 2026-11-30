@@ -4,7 +4,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
 use std::time::Duration;
 
-use app_core::command::{ClipboardContent, CommandError, DeleteClips, PasteClips};
+use app_core::command::{
+    ApplyClipAttributes, Batch, ClipAttributes, ClipboardContent, Command, CommandError,
+    DeleteClips, HistoryLabel, PasteClips,
+};
 use app_core::serialization::CURRENT_SCHEMA_VERSION;
 use app_core::{ClipId, Document, HistoryPosition, MAX_IPC_FLICKS, Project, ProjectId, Time};
 use arc_swap::ArcSwap;
@@ -477,6 +480,21 @@ impl AppState {
             .unwrap_or_default())
     }
 
+    /// Remembers `clip`'s attributes for `pasteClipAttributes` (F2.96). Not an edit.
+    pub fn copy_clip_attributes(&self, clip: ClipId) -> Result<(), IpcError> {
+        self.lock().copy_attributes(clip)
+    }
+
+    /// Applies the attribute clipboard to `clips` as one history entry (`pasteClipAttributes`).
+    pub fn paste_clip_attributes(
+        &self,
+        app: &AppHandle,
+        clips: Vec<ClipId>,
+    ) -> Result<(), IpcError> {
+        self.edit_session(app, |session| session.paste_attributes(clips))?;
+        Ok(())
+    }
+
     /// Runs `edit` on the session; publishes and notifies like [`AppState::edit`].
     fn edit_session<T>(
         &self,
@@ -709,6 +727,8 @@ struct Session {
     /// The id of an export cover (`covers/<id>.jpg`) made while the project had no file; the
     /// first save sets it as the recent entry's `customCover` (task 0650).
     cover_override: Option<String>,
+    /// Copied clip attributes (F2.96). Cleared with the document like the clip clipboard.
+    attributes: Option<ClipAttributes>,
 }
 
 /// `time` within ±2^53 flicks (ADR-0003 §3), else `invalidEdit` naming `what`.
@@ -735,6 +755,7 @@ impl Session {
             media_status: MediaStatuses::default(),
             clipboard: None,
             cover_override: None,
+            attributes: None,
         }
     }
 
@@ -822,6 +843,43 @@ impl Session {
         Ok(Some(ids))
     }
 
+    /// Remembers `clip`'s attributes (F2.96). Not an edit.
+    fn copy_attributes(&mut self, clip: ClipId) -> Result<(), IpcError> {
+        let clip = self
+            .document
+            .project()
+            .clip(clip)
+            .map(|(_, clip)| clip)
+            .ok_or_else(|| IpcError::InvalidEdit(format!("clip {clip:?} does not exist")))?;
+        self.attributes = Some(ClipAttributes::of(clip));
+        Ok(())
+    }
+
+    /// Applies the attribute clipboard to `clips` as one history entry.
+    fn paste_attributes(&mut self, clips: Vec<ClipId>) -> Result<Option<()>, IpcError> {
+        let attributes = self
+            .attributes
+            .clone()
+            .ok_or_else(|| IpcError::InvalidEdit("the attribute clipboard is empty".into()))?;
+        if clips.is_empty() {
+            return Err(IpcError::InvalidEdit("no clips to paste onto".into()));
+        }
+        let commands: Vec<Box<dyn Command>> = clips
+            .into_iter()
+            .map(|clip| {
+                Box::new(ApplyClipAttributes::new(clip, attributes.clone())) as Box<dyn Command>
+            })
+            .collect();
+        self.edit(|doc| {
+            doc.execute(Box::new(Batch::new(
+                HistoryLabel::PasteAttributes,
+                commands,
+            )))
+            .map(Some)
+        })?;
+        Ok(Some(()))
+    }
+
     fn replace(&mut self, project: Project, file_path: Option<PathBuf>, source_version: u32) {
         self.document = Document::new(project);
         self.saved_at = Some(self.document.position());
@@ -833,6 +891,7 @@ impl Session {
         self.media_status.clear();
         self.clipboard = None;
         self.cover_override = None;
+        self.attributes = None;
     }
 
     /// [`Session::replace`] for a restored autosave: dirty until the first explicit save.
@@ -1575,5 +1634,59 @@ mod tests {
         session.copy(&[a]).unwrap();
         session.replace_restored(Project::new("Restored"), None, CURRENT_SCHEMA_VERSION);
         assert!(session.clipboard.is_none());
+    }
+
+    #[test]
+    fn attributes_are_pasted_onto_many_clips_in_one_entry() {
+        use app_core::{Clip, Rgba8};
+
+        let mut project = Project::new("Attributes");
+        let main = project.main_index().unwrap();
+        let mut first = Clip::color("A", Time::ZERO, Time::from_seconds(2), Rgba8::BLACK);
+        first.visual.as_mut().unwrap().opacity.value = 0.5;
+        let second = Clip::color(
+            "B",
+            Time::from_seconds(2),
+            Time::from_seconds(2),
+            Rgba8::BLACK,
+        );
+        let (source, target) = (first.id, second.id);
+        project.tracks[main].clips.extend([first, second]);
+        assert_eq!(project.validate(), Ok(()));
+        let mut session = Session::new(project);
+
+        let revision = session.revision;
+        session.copy_attributes(source).unwrap();
+        assert_eq!(session.revision, revision, "copy is not an edit");
+        assert_eq!(session.document.history_len(), 0);
+
+        session.paste_attributes(vec![target]).unwrap().unwrap();
+        assert_eq!(
+            session.document.undo_label(),
+            Some(HistoryLabel::PasteAttributes)
+        );
+        assert_eq!(session.document.history_len(), 1);
+        let clip = session.document.project().clip(target).unwrap().1;
+        assert_eq!(clip.visual.as_ref().unwrap().opacity.value, 0.5);
+
+        session
+            .edit(|doc| Ok(doc.undo().then_some(())))
+            .unwrap()
+            .expect("undo");
+        let clip = session.document.project().clip(target).unwrap().1;
+        assert_eq!(clip.visual.as_ref().unwrap().opacity.value, 1.0);
+    }
+
+    #[test]
+    fn an_empty_attribute_clipboard_is_an_invalid_edit_and_replace_clears_it() {
+        let (mut session, [a, b]) = with_clips();
+        assert!(matches!(
+            session.paste_attributes(vec![b]),
+            Err(IpcError::InvalidEdit(_))
+        ));
+        session.copy_attributes(a).unwrap();
+        session.replace(Project::new("New"), None, CURRENT_SCHEMA_VERSION);
+        assert!(session.attributes.is_none());
+        assert!(session.paste_attributes(vec![b]).is_err());
     }
 }

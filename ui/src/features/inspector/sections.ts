@@ -61,6 +61,8 @@ export type InspectorSection = {
   applies: (item: InspectorItem) => boolean;
   /** Only for exactly one clip it applies to (its command takes one clip, e.g. `trimClip`). */
   single?: boolean;
+  /** Only for one selected item (a clip or a whole link group); edits its first clip. */
+  oneGroup?: boolean;
   Component: ComponentType<SectionProps>;
 };
 
@@ -118,6 +120,9 @@ export function visibleSections(
     const targets = items.filter(section.applies);
     const common = [...groups.values()].every((group) => group.some(section.applies));
     if (!common || targets.length === 0 || (section.single && targets.length !== 1)) return [];
+    // A link group (`groups` is keyed by link id) counts as one item, so a clip and its detached
+    // audio still show the per-clip sections; the section edits the group's first clip.
+    if (section.oneGroup && groups.size !== 1) return [];
     return [{ section, targets }];
   });
 }

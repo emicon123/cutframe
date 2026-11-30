@@ -65,7 +65,11 @@ each one repeating the "apply to a draft" code.
 | `RelinkMedia` | `relinkMedia` | points assets at another file (one item, or a whole folder's matches) | kind change, invalid asset |
 | `AddClips` | `addClips` | media and colour cards by append / insert / drop | unknown media, wrong or locked track, overlap |
 | `MoveClips` | `moveClips` | drag or nudge: time + optional track for a whole selection | locked track, kind mismatch, overlap, invalid result |
-| `TrimClip` | `trimClip` | one clip edge, clamped | locked track, invalid result |
+| `TrimClip` | `trimClip` / `rippleTrimClip` / `setClipDuration` | one clip edge, clamped; with ripple the later clips on its track move with the edge (`setClipDuration` is the inspector's numeric length: the end edge, clamped, no ripple) | locked track, invalid result, overlap while rippling |
+| `AddMarker` / `RemoveMarker` / `UpdateMarker` | `addMarker` / `removeMarker` / `updateMarker` | a timeline marker or one clip's marker; lists stay sorted; a clip marker's time is an offset inside the clip | unknown or duplicate marker, time outside the timeline/clip, locked clip track |
+| `RenameClip` | `renameClip` | trims and sets the display name | empty name, unknown clip |
+| `SetClipColor` | `setClipColor` | sets or clears the clip's colour label | unknown clip |
+| `ApplyClipAttributes` | `pasteAttributes` | one target's visual and audio props replaced by a fitted copy of the source's; a paste is one `Batch` | unknown clip, value out of range for the target |
 | `SplitClips` | `splitClips` | splits at the playhead (each half ≥ 1 frame) | no clip to split, locked member |
 | `DeleteClips` | `deleteClips` / `rippleDeleteClips` / `cutClips` | delete, ripple delete, or the delete half of a cut | nothing selected, overlap while rippling, locked track |
 | `DeleteGap` | `deleteGap` | closes a gap on one track and pulls followers | no gap there, locked track, overlap |
@@ -80,9 +84,11 @@ each one repeating the "apply to a draft" code.
 | `SetCanvasBackground` | `setCanvasBackground` | colour, blur (`amount` 0..=1) or image background; a gesture for the blur slider and colour picker | blur amount out of range, unknown media, media that is not an image |
 | `Batch` | chosen by caller | several edits as one entry (e.g. remove media + its clips) | first failing child |
 
-Selection is **not** in the model: the UI owns it and passes clip ids to every command. The clipboard
-lives in `AppState` as `ClipboardContent` (deep copies, source track, offset from the earliest
-clip, `on_main` flag) and never in the project or in history.
+Selection is **not** in the model: the UI owns it and passes clip ids to every command. The clip
+clipboard lives in `AppState` as `ClipboardContent` (deep copies, source track, offset from the
+earliest clip, `on_main` flag) and never in the project or in history. The attribute clipboard
+(F2.96) sits next to it as `ClipAttributes` (visual and audio props only) and is cleared when the
+document is replaced.
 
 ## 4. Gestures
 

@@ -37,7 +37,7 @@ flowchart LR
 
 | Field | Type | Meaning and invariant |
 |---|---|---|
-| `schema_version` | `u32` | Always `CURRENT_SCHEMA_VERSION` (4) in memory; a loaded older file was migrated first ([04](04-persistence-and-lifecycle.md) §4) |
+| `schema_version` | `u32` | Always `CURRENT_SCHEMA_VERSION` (5) in memory; a loaded older file was migrated first ([04](04-persistence-and-lifecycle.md) §4) |
 | `id` | `ProjectId` | UUID v7, stable across saves; the home screen and recovery use it |
 | `name` | `String` | Not empty (`ValidationError::EmptyName`); shown in the window title |
 | `settings` | `ProjectSettings` | Canvas size, frame rate, sample rate — the render/export target, not an edit |
@@ -46,6 +46,7 @@ flowchart LR
 | `magnetic` | `bool` | While on, the main track has no gaps: clips are contiguous from time 0 |
 | `tracks` | `Vec<Track>` | Top to bottom as drawn: overlays (video and text), then the main track, then audio |
 | `media` | `Vec<MediaAsset>` | Import order; the media panel sorts its own view |
+| `markers` | `Vec<Marker>` | Timeline markers (F2.88): sorted by `time`, unique ids, times from the timeline start |
 
 `Project::new(name)` creates exactly one magnetic video main track ("Video 1") and one audio track
 ("Audio 1"), an empty media list and the default settings (1920×1080, 30 fps, 48 kHz).
@@ -76,12 +77,22 @@ never follow the main track.
 | Field | Meaning |
 |---|---|
 | `id` | `ClipId`, UUID v7, unique across the project |
-| `name` | Display name (file name, "Colour", or the text of a title) |
+| `name` | Display name (file name, "Colour", the text of a title, or a user rename) |
+| `color` | `Option<Rgba8>` colour label shown on the clip (F2.92); `None` keeps the track's default |
+| `markers` | Clip markers (F2.89): sorted by `time`, unique ids, offsets from the clip's start, always inside `0..=duration` |
 | `start`, `duration` | Timeline position and length in flicks; `end() = start + duration` |
 | `source` | What it shows or plays: `media { media, source_in, speed, reverse }`, `freeze { media, source_time }` (a held still of a video, video tracks only, no sound), `color { color }`, `text { content, style: TextStyle }` (§6.1) |
 | `link` | `Option<LinkId>`: every clip of one link group moves, trims, splits and deletes together. A group with fewer than two members is normalised away |
 | `visual` | Present **exactly** on clips of video and text tracks |
 | `audio` | Present on clips that make sound: audio-track clips, and video-track media clips whose media has audio that was not detached |
+
+`Marker` (`model.rs:70`) is `{ id, time, label, color }`. A project marker's `time` is a timeline
+position; a clip marker's `time` is an offset from its clip's start, so it follows the clip through
+moves, trims and splits (the retiming in `timeline.rs` carries it, dropping markers outside the new
+range). Validation rejects unsorted lists, duplicate ids and times outside `0..=MAX_IPC_FLICKS` (the
+timeline) or `0..=duration` (a clip). Only project markers are snap targets: a clip marker's absolute
+time moves with its clip, so it is not a fixed point to snap against. Commands live in
+`command/markers.rs` (design `timeline-productivity.md`).
 
 The source mapping lives only in `Clip` (`model.rs`, design `clip-speed-audio.md` §3.2); commands and
 the engine call these helpers and never compute source times themselves. `Speed` (`time.rs`) is an

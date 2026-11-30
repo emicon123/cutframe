@@ -203,6 +203,12 @@ fn split_clip(left: &mut Clip, at: Time, id: ClipId, shifts_source: bool) -> Cli
     if let Some(audio) = &mut right.audio {
         audio.fade_in = Time::ZERO;
     }
+    // Clip markers belong to the half they fall in; the right half counts from its own start.
+    let (left_markers, right_markers) = std::mem::take(&mut left.markers)
+        .into_iter()
+        .partition(|m| m.time < offset);
+    left.markers = left_markers;
+    right.markers = right_markers;
     retime_keyframes(left, Time::ZERO);
     retime_keyframes(&mut right, offset);
     right

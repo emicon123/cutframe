@@ -3,16 +3,27 @@
  * is a single command call with the selection and the playhead passed explicitly; Rust does the
  * edit and pushes the new state through `project-changed`. The deciding logic is pure and tested.
  */
-import { type ClipId, commands, type MediaId, type TrackFlag, type TrackId } from "@/bindings";
+import {
+  type ClipId,
+  commands,
+  type MarkerTarget,
+  type MediaId,
+  type Rgba8,
+  type TrackFlag,
+  type TrackId,
+} from "@/bindings";
+import { DEFAULT_MARKER_COLOR } from "@/lib/colors";
 import { run } from "@/stores/appStore";
 import { playheadStore, seekTo } from "@/stores/playheadStore";
 import { useProjectStore } from "@/stores/projectStore";
 import { clearSelection, selectionStore, setSelection } from "@/stores/selectionStore";
+import { setRangeEnd } from "@/stores/timelineViewStore";
 
 import type { GapSelection } from "./gap";
 import type { HitTrack } from "./hitTest";
 import { linkToggle } from "./linking";
 import { freezeTarget, mediaKinds, reverseState } from "./retime";
+import { clipsBeyond } from "./selection";
 
 export type DeleteRequest =
   { kind: "gap"; track: TrackId; at: number } | { kind: "clips"; clips: ClipId[]; ripple: boolean };
@@ -157,4 +168,76 @@ export async function moveTrack(track: TrackId, index: number) {
 
 export async function removeTrack(track: TrackId) {
   await run(commands.removeTrack(track));
+}
+
+/**
+ * F2.88: a timeline marker at the playhead. The returned id is unused today; the panel lists the
+ * markers from the project state Rust pushes back.
+ */
+export async function addTimelineMarker(label = "", color: Rgba8 = DEFAULT_MARKER_COLOR) {
+  await run(commands.addMarker({ kind: "project" }, playhead(), label, color));
+}
+
+/** F2.89: a marker inside `clip` at `at`, the playhead's offset from the clip's start. */
+export async function addClipMarker(
+  clip: ClipId,
+  at: number,
+  label = "",
+  color: Rgba8 = DEFAULT_MARKER_COLOR,
+) {
+  const target: MarkerTarget = { kind: "clip", clip };
+  await run(commands.addMarker(target, Math.max(0, at), label, color));
+}
+
+/** F2.88/F2.89: removes a timeline marker or one of a clip's markers. */
+export async function removeMarker(target: MarkerTarget, marker: string) {
+  await run(commands.removeMarker(target, marker));
+}
+
+/** F2.88/F2.89: changes a marker's label, colour or time; `null` leaves a field alone. */
+export async function updateMarker(
+  target: MarkerTarget,
+  marker: string,
+  time: number | null,
+  label: string | null,
+  color: Rgba8 | null,
+) {
+  await run(commands.updateMarker(target, marker, time, label, color));
+}
+
+/** F2.92: renames a clip; Rust trims the name and rejects an empty one. */
+export async function renameClip(clip: ClipId, name: string) {
+  await run(commands.renameClip(clip, name));
+}
+
+/** F2.92: sets or clears a clip's label colour. */
+export async function setClipColor(clip: ClipId, color: Rgba8 | null) {
+  await run(commands.setClipColor(clip, color));
+}
+
+/** F2.94: sets a clip's length; Rust clamps it to the media and the neighbouring clips. */
+export async function setClipDuration(clip: ClipId, duration: number) {
+  await run(commands.setClipDuration(clip, duration));
+}
+
+/** F2.96: copies a clip's visual and audio properties into the session's attribute clipboard. */
+export async function copyClipAttributes(clip: ClipId) {
+  await run(commands.copyClipAttributes(clip));
+}
+
+/** F2.96: applies the attribute clipboard to `clips` (one history entry). */
+export async function pasteClipAttributes(clips: readonly ClipId[]) {
+  if (clips.length > 0) await run(commands.pasteClipAttributes([...clips]));
+}
+
+/** F2.98: adds the clips from the playhead forward (1) or backward (-1) to the selection. */
+export function selectBeyondPlayhead(direction: 1 | -1) {
+  const tracks = useProjectStore.getState().state?.project.tracks ?? [];
+  const current = selectionStore.getState().clips;
+  setSelection(clipsBeyond(tracks, current, playhead(), direction));
+}
+
+/** F2.97: marks the in (`edge: "in"`) or out point at the playhead. */
+export function markRange(edge: "in" | "out") {
+  setRangeEnd(edge, playhead());
 }

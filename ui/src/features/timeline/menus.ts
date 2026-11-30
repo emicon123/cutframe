@@ -5,7 +5,7 @@ import type { ActionId } from "@/features/editor/actions";
 /** The clip that was right-clicked, or an empty lane spot. */
 export type MenuTarget = { kind: "clip"; clip: ClipId } | { kind: "lane" };
 
-export type MenuEntry = ActionId | "replace-media" | "-";
+export type MenuEntry = ActionId | "replace-media" | "rename-clip" | "-";
 
 const CLIP_MENU: readonly MenuEntry[] = [
   "split",
@@ -17,9 +17,14 @@ const CLIP_MENU: readonly MenuEntry[] = [
   "paste",
   "duplicate",
   "-",
+  "copy-attributes",
+  "paste-attributes",
+  "-",
+  "rename-clip",
+  "replace-media",
+  "-",
   "link-toggle",
   "detach-audio",
-  "replace-media",
   "-",
   "delete",
   "ripple-delete",

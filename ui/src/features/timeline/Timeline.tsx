@@ -1,6 +1,7 @@
 import {
   AudioLines,
   Film,
+  Flag,
   FoldHorizontal,
   LetterText,
   Link2,
@@ -9,6 +10,7 @@ import {
   Plus,
   ScanEye,
   Scissors,
+  SlidersHorizontal,
   Trash2,
   Type,
   ZoomIn,
@@ -19,6 +21,7 @@ import { useStore } from "zustand";
 
 import {
   commands,
+  type Marker,
   type MediaId,
   type MediaView_Serialize,
   type TrackId,
@@ -26,6 +29,13 @@ import {
   type TrackView,
 } from "@/bindings";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Slider } from "@/components/ui/slider";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
@@ -50,7 +60,13 @@ import { displayTime, playheadStore } from "@/stores/playheadStore";
 import { useProjectStore } from "@/stores/projectStore";
 import { selectionStore } from "@/stores/selectionStore";
 import { setLaneWidth, setViewport, timelineViewStore } from "@/stores/timelineViewStore";
-import { useUiStore } from "@/stores/uiStore";
+import {
+  MAX_THUMBNAIL_SIZE,
+  MAX_TRACK_HEIGHT,
+  MIN_THUMBNAIL_SIZE,
+  MIN_TRACK_HEIGHT,
+  useUiStore,
+} from "@/stores/uiStore";
 
 import {
   DEFAULT_VIEWPORT,
@@ -68,6 +84,7 @@ import { addMediaClips } from "./addActions";
 import { createAutoScroll } from "./autoScroll";
 import { ClipContextMenu } from "./ClipContextMenu";
 import { type Hit, hitTest } from "./hitTest";
+import { MarkersPanel } from "./MarkersPanel";
 import { TrackHeaders } from "./TrackHeaders";
 import { locateGap } from "./gap";
 import { dropPayload, dropPlacement, dropPreview, type DropPreview } from "./drop";
@@ -79,26 +96,36 @@ import { createTimelineSkimmer } from "./skimming";
 
 const EMPTY_TRACKS: TrackView[] = [];
 const EMPTY_MEDIA: MediaView_Serialize[] = [];
+const EMPTY_MARKERS: Marker[] = [];
 
 export function Timeline() {
   const tracks = useProjectStore((s) => s.state?.project.tracks ?? EMPTY_TRACKS);
   const mainTrack = useProjectStore((s) => s.state?.project.mainTrack ?? null);
   const media = useProjectStore((s) => s.state?.project.media ?? EMPTY_MEDIA);
+  const markers = useProjectStore((s) => s.state?.project.markers ?? EMPTY_MARKERS);
+  const trackHeight = useUiStore((s) => s.trackHeight);
   const offline = useMemo(
     () => new Set(media.filter((item) => item.status === "offline").map((item) => item.id)),
     [media],
   );
   const mediaById = useMemo(() => new Map(media.map((item) => [item.id, item])), [media]);
-  const contentHeight = trackTop(tracks.length) + TRACK_GAP;
+  const contentHeight = trackTop(tracks.length, trackHeight) + TRACK_GAP;
 
   return (
     <div className="flex h-full flex-col bg-timeline">
       <TimelineToolbar />
+      <MarkersPanelSlot />
       <div className="flex min-h-0 flex-1 overflow-y-auto">
-        <TrackHeaders tracks={tracks} mainTrack={mainTrack} height={contentHeight} />
+        <TrackHeaders
+          tracks={tracks}
+          mainTrack={mainTrack}
+          height={contentHeight}
+          trackHeight={trackHeight}
+        />
         <TimelineCanvas
           tracks={tracks}
           mainTrack={mainTrack}
+          markers={markers}
           offline={offline}
           media={mediaById}
           contentHeight={contentHeight}
@@ -106,6 +133,12 @@ export function Timeline() {
       </div>
     </div>
   );
+}
+
+/** The markers panel, mounted only while open (F2.88, F2.89). */
+function MarkersPanelSlot() {
+  const open = useUiStore((s) => s.markersPanelOpen);
+  return open ? <MarkersPanel /> : null;
 }
 
 function TimelineToolbar() {
@@ -125,6 +158,9 @@ function TimelineToolbar() {
       <ActionButton id="magnetic" icon={FoldHorizontal} />
       <SnappingToggle />
       <ActionButton id="skimming" icon={ScanEye} />
+      <RippleTrimToggle />
+      <MarkersToggle />
+      <ViewOptionsMenu />
       <div className="ml-auto flex items-center gap-1">
         <ActionButton id="zoom-out" icon={ZoomOut} />
         <ZoomSlider />
@@ -209,6 +245,90 @@ function SnappingToggle() {
   );
 }
 
+/** F2.99: while on, dragging a clip edge moves the later clips on its track. */
+function RippleTrimToggle() {
+  const rippleTrim = useUiStore((s) => s.rippleTrim);
+  const setRippleTrim = useUiStore((s) => s.setRippleTrim);
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-pressed={rippleTrim}
+          aria-label={t.timeline.rippleTrim}
+          className={cn(rippleTrim && "bg-accent text-primary")}
+          onClick={() => setRippleTrim(!rippleTrim)}
+        >
+          <FoldHorizontal className="size-3.5 rotate-90" aria-hidden />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{rippleTrim ? t.timeline.rippleTrimOn : t.timeline.rippleTrimOff}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** F2.88/F2.89: shows or hides the markers panel. */
+function MarkersToggle() {
+  const open = useUiStore((s) => s.markersPanelOpen);
+  const setOpen = useUiStore((s) => s.setMarkersPanelOpen);
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-pressed={open}
+          aria-label={t.view.markersPanel}
+          className={cn(open && "bg-accent text-primary")}
+          onClick={() => setOpen(!open)}
+        >
+          <Flag className="size-3.5" aria-hidden />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{t.view.markersPanel}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** F2.93: the track height and thumbnail size preferences, on sliders in a small menu. */
+function ViewOptionsMenu() {
+  const trackHeight = useUiStore((s) => s.trackHeight);
+  const thumbnailSize = useUiStore((s) => s.thumbnailSize);
+  const setTrackHeight = useUiStore((s) => s.setTrackHeight);
+  const setThumbnailSize = useUiStore((s) => s.setThumbnailSize);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="sm" aria-label={t.timeline.trackHeight} title={t.timeline.trackHeight}>
+          <SlidersHorizontal className="size-3.5" aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-56 p-3">
+        <DropdownMenuLabel className="px-0">{t.timeline.trackHeight}</DropdownMenuLabel>
+        <Slider
+          aria-label={t.timeline.trackHeight}
+          min={MIN_TRACK_HEIGHT}
+          max={MAX_TRACK_HEIGHT}
+          step={4}
+          value={[trackHeight]}
+          onValueChange={([height]) => height !== undefined && setTrackHeight(height)}
+        />
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel className="px-0">{t.timeline.thumbnailSize}</DropdownMenuLabel>
+        <Slider
+          aria-label={t.timeline.thumbnailSize}
+          min={MIN_THUMBNAIL_SIZE * 100}
+          max={MAX_THUMBNAIL_SIZE * 100}
+          step={5}
+          value={[Math.round(thumbnailSize * 100)]}
+          onValueChange={([size]) => size !== undefined && setThumbnailSize(size / 100)}
+        />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 /**
  * F1.32: the zoom level on a logarithmic slider, anchored at the playhead (or the middle). It
  * re-renders on zoom changes only, never on scroll or playhead moves.
@@ -243,27 +363,29 @@ function ZoomSlider() {
 function TimelineCanvas({
   tracks,
   mainTrack,
+  markers,
   offline,
   media,
   contentHeight,
 }: {
   tracks: TrackView[];
   mainTrack: TrackId | null;
+  markers: Marker[];
   offline: ReadonlySet<MediaId>;
   media: ReadonlyMap<MediaId, MediaView_Serialize>;
   contentHeight: number;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const sceneRef = useRef({ tracks, mainTrack, offline, media });
+  const sceneRef = useRef({ tracks, mainTrack, markers, offline, media });
   const dropRef = useRef<DropPreview | null>(null);
   const overlayRef = useRef<PointerOverlay>({ marquee: null, snapLine: null });
   const requestDrawRef = useRef<() => void>(() => undefined);
 
   useEffect(() => {
-    sceneRef.current = { tracks, mainTrack, offline, media };
+    sceneRef.current = { tracks, mainTrack, markers, offline, media };
     requestDrawRef.current();
-  }, [tracks, mainTrack, offline, media]);
+  }, [tracks, mainTrack, markers, offline, media]);
 
   // Files from Explorer: one import step, then one add step at the drop position (F1.03).
   const hoveringFiles = useFileDrop(containerRef, (paths, point) => {
@@ -326,6 +448,9 @@ function TimelineCanvas({
         viewport: viewport(),
         playhead,
         theme,
+        trackHeight: useUiStore.getState().trackHeight,
+        thumbnailSize: useUiStore.getState().thumbnailSize,
+        range: timelineViewStore.getState().range,
         offlineLabel: t.timeline.offline,
         drop: dropRef.current,
         selected: new Set(selectionStore.getState().clips),
@@ -377,6 +502,10 @@ function TimelineCanvas({
     });
     const unsubscribeSelection = selectionStore.subscribe(requestDraw);
     const unsubscribeView = timelineViewStore.subscribe(requestDraw);
+    // Track height and thumbnail size are preferences; changing them only redraws (F2.93).
+    const unsubscribeUi = useUiStore.subscribe((s, prev) => {
+      if (s.trackHeight !== prev.trackHeight || s.thumbnailSize !== prev.thumbnailSize) requestDraw();
+    });
 
     // Media dragged from the media panel: follow the pointer with a drop preview.
     const unsubscribeDrag = mediaDragStore.subscribe(({ drag }) => {
@@ -444,6 +573,7 @@ function TimelineCanvas({
       unsubscribePlayhead();
       unsubscribeSelection();
       unsubscribeView();
+      unsubscribeUi();
       products.clear();
       detachPointer();
       unsubscribeDrag();
@@ -463,7 +593,13 @@ function TimelineCanvas({
     if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
     const tracks = useProjectStore.getState().state?.project.tracks ?? [];
-    return hitTest(clientX - rect.left, clientY - rect.top, tracks, timelineViewStore.getState().viewport);
+    return hitTest(
+      clientX - rect.left,
+      clientY - rect.top,
+      tracks,
+      timelineViewStore.getState().viewport,
+      useUiStore.getState().trackHeight,
+    );
   };
 
   return (
@@ -517,5 +653,7 @@ function previewAt(
     frame: frameDuration(project.settings.frameRate),
     payload: dropPayload(items),
     snapping: useUiStore.getState().snapping && !alt,
+    trackHeight: useUiStore.getState().trackHeight,
+    markers: project.markers.map((marker) => marker.time),
   });
 }

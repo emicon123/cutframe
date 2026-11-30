@@ -55,16 +55,16 @@ export function rulerStep(flicksPerPixel: number, minPixels = 90): number {
   return 7200 * FLICKS_PER_SECOND;
 }
 
-/** Top of track `index` below the ruler. */
-export function trackTop(index: number): number {
-  return RULER_HEIGHT + index * (TRACK_HEIGHT + TRACK_GAP);
+/** Top of track `index` below the ruler, for lanes `height` px tall (F2.93). */
+export function trackTop(index: number, height = TRACK_HEIGHT): number {
+  return RULER_HEIGHT + index * (height + TRACK_GAP);
 }
 
 /** Index of the track under `y`, or `null` for the ruler, gaps and empty space. */
-export function trackAt(y: number, trackCount: number): number | null {
+export function trackAt(y: number, trackCount: number, height = TRACK_HEIGHT): number | null {
   if (y < RULER_HEIGHT) return null;
-  const index = Math.floor((y - RULER_HEIGHT) / (TRACK_HEIGHT + TRACK_GAP));
-  const withinTrack = (y - RULER_HEIGHT) % (TRACK_HEIGHT + TRACK_GAP) < TRACK_HEIGHT;
+  const index = Math.floor((y - RULER_HEIGHT) / (height + TRACK_GAP));
+  const withinTrack = (y - RULER_HEIGHT) % (height + TRACK_GAP) < height;
   return index < trackCount && withinTrack ? index : null;
 }
 

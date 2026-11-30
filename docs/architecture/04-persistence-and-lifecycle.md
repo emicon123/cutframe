@@ -9,7 +9,7 @@
 
 | File | Folder | Schema | Written by |
 |---|---|---|---|
-| `<name>.cutframe` | wherever the user saves | project, `schemaVersion` 5 | Save / Save As |
+| `<name>.cutframe` | wherever the user saves | project, `schemaVersion` 6 | Save / Save As |
 | `<name>.cutframe.v<n>.bak` | next to the project | the untouched older file | first save over a file loaded from version `n` |
 | `preferences.json` | app **config** dir (roaming) | preferences, version 2 | Preferences → Save |
 | `recent.json` | app **data** dir (roaming) | recent list, version 1 | open, save, duplicate, rename, remove |
@@ -35,7 +35,7 @@ The project is pretty-printed JSON of the model in camelCase, tagged unions for 
 
 ```jsonc
 {
-  "schemaVersion": 5,
+  "schemaVersion": 6,
   "id": "0193…",                     // UUID v7
   "name": "Trip 2026",
   "settings": { "width": 1920, "height": 1080,
@@ -43,11 +43,18 @@ The project is pretty-printed JSON of the model in camelCase, tagged unions for 
   "background": { "kind": "color", "color": "#000000ff" },
   "mainTrack": "0193…",
   "magnetic": true,
+  "markers": [
+    { "id": "0193…", "time": 1058400000, "label": "Hook", "color": "#ff5c5cff" }
+  ],
   "tracks": [
     { "id": "0193…", "kind": "video", "name": "Video 1", "muted": false,
       "hidden": false, "locked": false,
       "clips": [
         { "id": "0193…", "name": "clip", "start": 0, "duration": 352800000,
+          "color": "#4f8cffff",
+          "markers": [
+            { "id": "0193…", "time": 705600000, "label": "cut", "color": "#ffd166ff" }
+          ],
           "source": { "kind": "media", "media": "0193…", "sourceIn": 0 },
           "link": null,
           "visual": { "position": { "value": { "x": 0, "y": 0 } },
@@ -74,6 +81,8 @@ Key rules:
   bare number.
 - `schemaVersion` is the **first** thing the loader reads; a file without one is malformed, not v1.
 - Keyframe lists are omitted when empty, so the tier-1 file stays readable.
+- `markers` (project and clip) and a clip's `color` are omitted when empty/`None`, so older-looking
+  projects stay small ([02](02-domain-model.md) §3).
 - Fingerprints are stored: they key the media cache and decide whether a file changed since import
   ([06](06-media-pipeline.md) §6).
 
@@ -84,9 +93,9 @@ Key rules:
 ```mermaid
 flowchart LR
   read["read UTF-8 text"] --> json["parse JSON"]
-  json --> version{"schemaVersion present and 1..=5?"}
+  json --> version{"schemaVersion present and 1..=6?"}
   version -- "no" --> malformed["malformedProject"]
-  version -- "> 3" --> newer["projectTooNew"]
+  version -- "> 5" --> newer["projectTooNew"]
   version -- "yes" --> migrate["migrate step by step"]
   migrate --> deser["deserialize into Project"]
   deser --> validate{"Project::validate"}
@@ -100,7 +109,7 @@ project, records the recent entry and starts the background media check and prev
 
 ## 4. Schema history
 
-`CURRENT_SCHEMA_VERSION = 5`. Each step is a function on `serde_json::Value` with a fixture test that
+`CURRENT_SCHEMA_VERSION = 6`. Each step is a function on `serde_json::Value` with a fixture test that
 loads a file written by the previous version (`crates/app-core/tests/fixtures/project-vN.json`).
 
 | Step | Adds | Notes |
@@ -109,6 +118,8 @@ loads a file written by the previous version (`crates/app-core/tests/fixtures/pr
 | v2 → v3 | the timeline model of design `timeline-editing.md` §3 | track `locked`; `mainTrack`; track sections; clip `source`, `link`, `visual`, `audio`; `background`; `magnetic` |
 | v3 → v4 | speed, reverse, pitch (design `clip-speed-audio.md` §7) | media sources gain `speed: 100`, `reverse: false`; audio props `preservePitch: true` |
 | v4 → v5 | text styles (design `text.md` §7) | every text source without `style` gets `V5_DEFAULT_TEXT_STYLE`, a frozen JSON literal of the v5 defaults (`text_style_step`); nothing else changes |
+
+| v5 → v6 | timeline markers, clip markers and the clip colour label (design `timeline-productivity.md` §8) | only the version is bumped: the new fields are optional on read, so an older file loads with no markers and no colour (`crates/app-core/tests/fixtures/project-v6.json`) |
 
 Steps that write a source shape write it as a **literal** of their own version (v2 → v3 writes
 `{ "kind": "text", "content" }`), never by serializing today's model types, so later model changes

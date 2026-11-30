@@ -22,6 +22,7 @@ const state: ProjectState = {
     magnetic: true,
     tracks: [],
     media: [],
+    markers: [],
   },
   history: {
     canUndo: true,

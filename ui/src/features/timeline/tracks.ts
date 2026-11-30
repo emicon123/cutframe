@@ -53,16 +53,17 @@ export function trackDropAt(
   mainTrack: string | null,
   from: number,
   y: number,
+  trackHeight = TRACK_HEIGHT,
 ): TrackDrop | null {
   const range = moveRange(tracks, mainTrack, from);
   if (!range) return null;
-  const raw = Math.round((y - RULER_HEIGHT) / (TRACK_HEIGHT + TRACK_GAP));
+  const raw = Math.round((y - RULER_HEIGHT) / (trackHeight + TRACK_GAP));
   const boundary = Math.min(range.max + 1, Math.max(range.min, raw));
   const index = boundary > from ? boundary - 1 : boundary;
   return index === from ? null : { index, boundary };
 }
 
 /** The y of the insertion line for `boundary`, centred in the gap above that track. */
-export function boundaryY(boundary: number): number {
-  return trackTop(boundary) - TRACK_GAP / 2;
+export function boundaryY(boundary: number, trackHeight = TRACK_HEIGHT): number {
+  return trackTop(boundary, trackHeight) - TRACK_GAP / 2;
 }

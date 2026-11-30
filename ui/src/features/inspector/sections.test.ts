@@ -52,16 +52,27 @@ describe("visibleSections", () => {
     expect(ids(["sounding"])).toEqual([
       ["audio", ["sounding"]],
       ["speed", ["sounding"]],
+      ["clip", ["sounding"]],
     ]);
-    expect(ids(["image"])).toEqual([["duration", ["image"]]]);
-    expect(ids(["color"])).toEqual([["duration", ["color"]]]);
-    expect(ids(["freeze"])).toEqual([["duration", ["freeze"]]]);
+    expect(ids(["image"])).toEqual([
+      ["duration", ["image"]],
+      ["clip", ["image"]],
+    ]);
+    expect(ids(["color"])).toEqual([
+      ["duration", ["color"]],
+      ["clip", ["color"]],
+    ]);
+    expect(ids(["freeze"])).toEqual([
+      ["duration", ["freeze"]],
+      ["clip", ["freeze"]],
+    ]);
   });
 
   it("treats a link group as one item: a video with its detached audio keeps Audio", () => {
     expect(ids(["video", "detached"])).toEqual([
       ["audio", ["detached"]],
       ["speed", ["video", "detached"]],
+      ["clip", ["video", "detached"]],
     ]);
   });
 
@@ -107,6 +118,7 @@ describe("visibleSections", () => {
       ["transform", ["video"]],
       ["audio", ["video"]],
       ["speed", ["video"]],
+      ["clip", ["video"]],
     ]);
     expect(shown(["video", "color"])).toEqual([["transform", ["video", "color"]]]);
     expect(shown(["song"]).map(([id]) => id)).not.toContain("transform");

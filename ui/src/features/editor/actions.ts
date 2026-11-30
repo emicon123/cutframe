@@ -18,13 +18,18 @@ import { shuttle, toggleLoop, togglePlayback } from "@/features/preview/transpor
 import { fileActions } from "@/features/project/fileActions";
 import { checkForUpdates } from "@/features/updater/updater";
 import {
+  addTimelineMarker,
+  copyClipAttributes,
   copySelection,
   cutSelection,
   deleteSelection,
   detachSelectedAudio,
   duplicateSelection,
   freezeAtPlayhead,
+  markRange,
   pasteAtPlayhead,
+  pasteClipAttributes,
+  selectBeyondPlayhead,
   splitAtPlayhead,
   toggleLinkSelection,
   toggleMagnetic,
@@ -48,19 +53,24 @@ import { run } from "@/stores/appStore";
 import { playheadStore, previewTimeline } from "@/stores/playheadStore";
 import { type ProjectState, useProjectStore } from "@/stores/projectStore";
 import { clearSelection, selectAll, selectionStore } from "@/stores/selectionStore";
+import { clearRange } from "@/stores/timelineViewStore";
 import { useUiStore } from "@/stores/uiStore";
 
 import { resetPanelLayout, togglePanel } from "./layout";
 
 /**
- * A key combination. `mod` is the platform's shortcut modifier: Ctrl on Windows, ⌘ on macOS
- * (`lib/platform.ts`). Any combination with Alt (⌥) never matches, nor does ⌃ on macOS.
+ * A key combination. `mod` is the platform's shortcut modifier: Ctrl on Windows, âŚ on macOS
+ * (`lib/platform.ts`). `alt` must match the binding: absent means Alt must not be held (Alt
+ * bypasses snapping while dragging). Ctrl on macOS never matches: those keys are text-editing keys
+ * there and âŚâŚF belongs to the native menu (full screen).
  */
 export type KeyBinding = {
   /** `KeyboardEvent.key`, compared case-insensitively. */
   key: string;
   /** Ctrl on Windows, ⌘ on macOS. */
   mod?: boolean;
+  /** Alt must be held; absent means Alt must not be held. */
+  alt?: boolean;
   /**
    * `"any"` for a symbol whose key needs Shift on some layouts (`?`, `/`), so the binding matches
    * with or without it and the label does not show Shift.
@@ -161,6 +171,14 @@ export type ActionId =
   | "copy"
   | "paste"
   | "duplicate"
+  | "add-marker"
+  | "copy-attributes"
+  | "paste-attributes"
+  | "set-in"
+  | "set-out"
+  | "clear-range"
+  | "select-forward"
+  | "select-backward"
   | "link-toggle"
   | "detach-audio"
   | "freeze-frame"
@@ -446,6 +464,80 @@ export const ACTIONS: readonly Action[] = [
     scope: "timeline",
     enabled: clipsSelected,
     run: () => void duplicateSelection(),
+  },
+  // F2.88: a timeline marker at the playhead; clip markers live in the markers panel (F2.89).
+  {
+    id: "add-marker",
+    label: t.edit.addMarker,
+    shortcuts: [{ key: "m" }],
+    scope: "timeline",
+    enabled: editing,
+    run: () => void addTimelineMarker(),
+  },
+  // F2.96: attributes go through the session clipboard in Rust; the first selected clip is the source.
+  {
+    id: "copy-attributes",
+    label: t.edit.copyAttributes,
+    shortcuts: [{ key: "c", mod: true, alt: true }],
+    scope: "timeline",
+    enabled: clipsSelected,
+    run: () => {
+      const clip = selectionStore.getState().clips[0];
+      if (clip) void copyClipAttributes(clip);
+    },
+  },
+  {
+    id: "paste-attributes",
+    label: t.edit.pasteAttributes,
+    shortcuts: [{ key: "v", mod: true, alt: true }],
+    scope: "timeline",
+    enabled: clipsSelected,
+    run: () => void pasteClipAttributes(selectionStore.getState().clips),
+  },
+  // F2.97: in/out marks are view state; Shift+I or Shift+O clears both.
+  {
+    id: "set-in",
+    label: t.edit.setIn,
+    shortcuts: [{ key: "i" }],
+    scope: "timeline",
+    enabled: editing,
+    run: () => markRange("in"),
+  },
+  {
+    id: "set-out",
+    label: t.edit.setOut,
+    shortcuts: [{ key: "o" }],
+    scope: "timeline",
+    enabled: editing,
+    run: () => markRange("out"),
+  },
+  {
+    id: "clear-range",
+    label: t.edit.clearRange,
+    shortcuts: [
+      { key: "i", shift: true },
+      { key: "o", shift: true },
+    ],
+    scope: "timeline",
+    enabled: editing,
+    run: clearRange,
+  },
+  // F2.98: the playhead divides the timeline; the added clips keep their links.
+  {
+    id: "select-forward",
+    label: t.edit.selectForward,
+    shortcuts: [{ key: "ArrowRight", mod: true, shift: true }],
+    scope: "timeline",
+    enabled: editing,
+    run: () => selectBeyondPlayhead(1),
+  },
+  {
+    id: "select-backward",
+    label: t.edit.selectBackward,
+    shortcuts: [{ key: "ArrowLeft", mod: true, shift: true }],
+    scope: "timeline",
+    enabled: editing,
+    run: () => selectBeyondPlayhead(-1),
   },
   {
     id: "link-toggle",
@@ -779,6 +871,17 @@ export const MENUS: readonly Menu[] = [
       "trim-left",
       "trim-right",
       SEPARATOR,
+      "add-marker",
+      "copy-attributes",
+      "paste-attributes",
+      SEPARATOR,
+      "set-in",
+      "set-out",
+      "clear-range",
+      SEPARATOR,
+      "select-forward",
+      "select-backward",
+      SEPARATOR,
       "link-toggle",
       "detach-audio",
       SEPARATOR,
@@ -982,7 +1085,7 @@ export function actionLabel(action: Action, ctx: ActionContext): string {
 
 /**
  * Display text of a key combination: `"Ctrl+Shift+S"` on Windows, `"⇧⌘S"` on macOS (glyphs, no
- * separator, modifiers in Apple's ⌃⌥⇧⌘ order; only ⇧ and ⌘ occur in bindings).
+ * separator, modifiers in Apple's ⌃⌥⇧⌘ order; only âŚ, âŚĄ and âŚ occur in bindings).
  */
 export function bindingLabel(binding: KeyBinding): string {
   const mac = isMac();
@@ -1001,8 +1104,8 @@ export function bindingLabel(binding: KeyBinding): string {
   };
   const key = named[binding.key] ?? (binding.key.length === 1 ? binding.key.toUpperCase() : binding.key);
   const parts = mac
-    ? [binding.shift === true && keys.shift, binding.mod && t.keys.mac.mod, key]
-    : [binding.mod && t.keys.ctrl, binding.shift === true && t.keys.shift, key];
+    ? [binding.alt && keys.alt, binding.shift === true && keys.shift, binding.mod && t.keys.mac.mod, key]
+    : [binding.mod && t.keys.ctrl, binding.alt && keys.alt, binding.shift === true && keys.shift, key];
   return parts.filter((part) => typeof part === "string").join(mac ? "" : t.keys.separator);
 }
 

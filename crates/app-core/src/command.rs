@@ -1,12 +1,14 @@
 //! Edit commands. Every change to a [`Project`] is a command so it can be undone.
 
 mod arrange;
+mod attributes;
 mod background;
 mod clipboard;
 mod clips;
 mod cut;
 mod freeze;
 mod linking;
+mod markers;
 mod properties;
 #[cfg(test)]
 mod sequence_tests;
@@ -17,6 +19,7 @@ mod text;
 mod tracks;
 
 pub use arrange::{Edge, MoveClips, TrimClip};
+pub use attributes::{ApplyClipAttributes, ClipAttributes};
 pub use background::SetCanvasBackground;
 pub use clipboard::{ClipboardContent, ClipboardItem, PasteClips};
 pub use clips::{
@@ -25,6 +28,7 @@ pub use clips::{
 pub use cut::{DeleteClips, DeleteGap, SetMagnetic, Side, SplitClips, TrimToPlayhead};
 pub use freeze::InsertFreezeFrame;
 pub use linking::{DetachAudio, LinkClips, UnlinkClips};
+pub use markers::{AddMarker, MarkerTarget, RemoveMarker, RenameClip, SetClipColor, UpdateMarker};
 pub use properties::{PropertyKey, PropertyValue, ResetClipProperties, SetClipProperty};
 pub use speed::{SetClipReverse, SetClipSpeed};
 pub use text::{SetText, SetTextStyle, TextStyleValue};
@@ -113,6 +117,22 @@ pub enum HistoryLabel {
     SetText,
     /// Styling titles (one drag, typed value, toggle or pick).
     SetTextStyle,
+    /// Adding a timeline or clip marker (F2.88, F2.89).
+    AddMarker,
+    /// Removing a timeline or clip marker.
+    RemoveMarker,
+    /// Changing a marker's time, label or colour.
+    UpdateMarker,
+    /// Renaming a clip (F2.92).
+    RenameClip,
+    /// Setting or clearing a clip's label colour (F2.92).
+    SetClipColor,
+    /// Setting a clip's length numerically (F2.94).
+    SetClipDuration,
+    /// Dragging a clip edge with ripple trim on (F2.99).
+    RippleTrimClip,
+    /// Pasting copied visual and audio attributes onto clips (F2.96).
+    PasteAttributes,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -195,6 +215,15 @@ pub enum CommandError {
     /// that build clips check their result, so this never leaves the project broken.
     #[error("the edit would make the project invalid: {0}")]
     InvalidResult(ValidationError),
+    /// A marker with this id is not in the list it was looked up in.
+    #[error("marker {0:?} does not exist")]
+    MarkerNotFound(crate::model::MarkerId),
+    /// A marker with this id is already in the list.
+    #[error("marker {0:?} already exists")]
+    MarkerExists(crate::model::MarkerId),
+    /// A marker time outside the timeline or the clip.
+    #[error("the marker time is outside the timeline or the clip")]
+    MarkerOutOfRange,
 }
 
 /// A reversible edit.

@@ -63,6 +63,28 @@ export function allClips(tracks: readonly HitTrack[]): ClipId[] {
   return tracks.flatMap((track) => (track.locked ? [] : track.clips.map((clip) => clip.id)));
 }
 
+/**
+ * The selection after "select forward/backward" (F2.98): `selected` plus every clip on an unlocked
+ * track that starts at or after `time` (forward) or ends at or before it (backward), with the link
+ * groups of the added clips.
+ */
+export function clipsBeyond(
+  tracks: readonly HitTrack[],
+  selected: readonly ClipId[],
+  time: number,
+  direction: 1 | -1,
+): ClipId[] {
+  const beyond: ClipId[] = [];
+  for (const track of tracks) {
+    if (track.locked) continue;
+    for (const clip of track.clips) {
+      const inside = direction > 0 ? clip.start >= time : clip.start + clip.duration <= time;
+      if (inside) beyond.push(clip.id);
+    }
+  }
+  return withLinked(tracks, [...selected, ...beyond]);
+}
+
 /** `selected` without the ids that no longer exist; the same array when nothing was dropped. */
 export function pruneSelection(tracks: readonly HitTrack[], selected: readonly ClipId[]): readonly ClipId[] {
   if (selected.length === 0) return selected;

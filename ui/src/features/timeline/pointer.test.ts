@@ -19,6 +19,7 @@ const project = {
   revision: 1,
   project: {
     mainTrack: "main",
+    markers: [],
     settings: { frameRate: { num: 100, den: 1 } },
     tracks: [
       {

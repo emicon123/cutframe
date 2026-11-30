@@ -15,6 +15,7 @@ function stateAt(revision: number, name = `rev ${revision}`): ProjectState {
       magnetic: true,
       tracks: [],
       media: [],
+      markers: [],
     },
     history: { canUndo: false, canRedo: false, undoLabel: null, redoLabel: null, entries: [], current: 0 },
     filePath: null,

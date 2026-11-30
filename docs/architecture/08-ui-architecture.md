@@ -47,7 +47,7 @@ flowchart LR
 │ ┌ MediaBin ─┐ ┌──────── PreviewArea ────────┐ ┌ Inspector ─┐                 │
 │ │           │ │                             │ │ + History  │                 │
 │ └───────────┘ └─────────────────────────────┘ └────────────┘                 │
-├ Timeline (toolbar, track headers, canvas) ────────────────────────────────────┤
+├ Timeline (toolbar, markers panel, track headers, canvas) ─────────────────────┤
 └ StatusBar: GPU, preview mode, GPU notice, version ────────────────────────────┘
 ```
 
@@ -59,6 +59,11 @@ flowchart LR
   `uiStore.collapsedPanels` for the View menu's check marks.
 - View → Reset panel layout removes every saved layout and bumps `layoutVersion`, which remounts the
   groups with default sizes.
+- The timeline canvas draws project markers on the ruler and clip markers on the clip bodies; the
+  toolbar Flag (View → Markers panel) mounts `MarkersPanel` above the tracks for the project and the
+  selected clip. Track height, thumbnail size and the ripple-trim toggle are `uiStore` preferences
+  persisted in `localStorage`; the in/out range is `timelineViewStore` state, drawn as a shaded
+  outside region with ruler handles (`timeline-productivity.md`).
 - `StatusBar` sits **below** the timeline, so no tooltip from it can reach the native preview. It
   shows the adapter and backend, `previewMode`, a warning for a software adapter, a dismissible
   runtime GPU notice and the version. Failed commands are toasts (§9), not a status-bar line.
@@ -121,10 +126,10 @@ directly, so a drag or a playhead move does not re-render React.
 | `projectStore` | `stores/projectStore.ts` | `create` | the last `ProjectState` from Rust; `apply` ignores an older `revision` |
 | `appStore` | `stores/appStore.ts` | `create` | `AppInfo`, `previewOccluders`, `gpuNotice`; `reportError` logs a failure and shows an error toast; `run()` wraps a command and reports a rejection |
 | `toastStore` | `stores/toastStore.ts` | `create` | the shown toasts (oldest first, at most 4; a repeated message moves to the end with a count) |
-| `uiStore` | `stores/uiStore.ts` | `create` | `view`, `started`, dialog flags, media panel layout/sort/filter, panel collapse mirror, `layoutVersion`, timeline `snapping` (persisted) |
+| `uiStore` | `stores/uiStore.ts` | `create` | `view`, `started`, dialog flags, media panel layout/sort/filter, panel collapse mirror, `layoutVersion`, timeline `snapping`, track height, thumbnail size, ripple trim, markers panel open, rename request (persisted preferences in `localStorage`) |
 | `selectionStore` | `stores/selectionStore.ts` | `createStore` | selected clip ids **or** one selected gap; pruned after every `project-changed` |
 | `playheadStore` | `stores/playheadStore.ts` | `createStore` | mirror of the engine transport from `playback-tick`: time (flicks), state, rate, loop, dropped frames, the newest seek generation; `seekTo` / `stepTo` move it optimistically and send `seek` / `stepFrames` |
-| `timelineViewStore` | `stores/timelineViewStore.ts` | `createStore` | timeline viewport (scroll, zoom) and lane width; read by the canvas, the zoom slider and the navigation/zoom actions |
+| `timelineViewStore` | `stores/timelineViewStore.ts` | `createStore` | timeline viewport (scroll, zoom), lane width and the in/out `range`; read by the canvas, the zoom slider and the navigation/zoom actions |
 | `importStore` | `stores/importStore.ts` | `create` | running import/background jobs, per-file results, the last import summary |
 | `mediaDragStore` | `stores/mediaDragStore.ts` | `create` | the media item being dragged from the panel to the timeline |
 | `relinkStore` | `features/media-bin/relinkStore.ts` | `create` | the relink dialog's target and per-file outcomes |

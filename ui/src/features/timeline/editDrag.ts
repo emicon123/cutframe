@@ -23,15 +23,20 @@ export type DragContext = {
   frame: number;
   /** The snapping preference, and Alt not held. */
   snapping: boolean;
+  /** Track height in CSS px (F2.93). */
+  trackHeight: number;
+  /** Timeline marker times: extra snap targets (F2.88). */
+  markers: readonly number[];
 };
 
-/** Snap targets: time 0, the playhead and every clip edge except those of `excluded` clips. */
+/** Snap targets: time 0, the playhead, the markers and every clip edge except those of `excluded`. */
 export function snapTargets(
   tracks: readonly HitTrack[],
   excluded: ReadonlySet<ClipId>,
   playhead: number,
+  markers: readonly number[] = [],
 ): number[] {
-  const targets = [0, playhead];
+  const targets = [0, playhead, ...markers];
   for (const track of tracks)
     for (const clip of track.clips)
       if (!excluded.has(clip.id)) targets.push(clip.start, clip.start + clip.duration);
@@ -108,8 +113,8 @@ export type MoveResult = {
 function moveTrack(plan: MovePlan, ctx: DragContext, y: number): TrackTarget {
   const own = ctx.tracks[plan.anchorTrack];
   const stay: TrackTarget = { kind: "existing", track: own?.id ?? "" };
-  if (!plan.vertical || trackAt(y, ctx.tracks.length) === plan.anchorTrack) return stay;
-  const row = rowAt(y, ctx.tracks.length);
+  if (!plan.vertical || trackAt(y, ctx.tracks.length, ctx.trackHeight) === plan.anchorTrack) return stay;
+  const row = rowAt(y, ctx.tracks.length, ctx.trackHeight);
   if (!row) return stay;
   if ("track" in row) {
     const target = ctx.tracks[row.track];
@@ -142,7 +147,7 @@ export function moveValue(plan: MovePlan, ctx: DragContext, dx: number, y: numbe
   if (ctx.snapping) {
     const { delta, target } = snap(
       [raw - plan.before, raw + plan.after],
-      snapTargets(ctx.tracks, plan.group, ctx.playhead),
+      snapTargets(ctx.tracks, plan.group, ctx.playhead, ctx.markers),
       SNAP_PIXELS * fpp,
     );
     start = raw + delta;
@@ -188,6 +193,10 @@ export function trimValue(plan: TrimPlan, ctx: DragContext, dx: number): TrimRes
   const fpp = ctx.viewport.flicksPerPixel;
   const raw = toFrameGrid(plan.edgeTime + dx * fpp, ctx.frame);
   if (!ctx.snapping) return { time: raw, snap: null };
-  const { delta, target } = snap([raw], snapTargets(ctx.tracks, plan.group, ctx.playhead), SNAP_PIXELS * fpp);
+  const { delta, target } = snap(
+    [raw],
+    snapTargets(ctx.tracks, plan.group, ctx.playhead, ctx.markers),
+    SNAP_PIXELS * fpp,
+  );
   return { time: raw + delta, snap: target };
 }

@@ -21,6 +21,9 @@ describe("contextMenuItems", () => {
     ])
       expect(items).toContain(id);
     expect(items).toContain("replace-media");
+    expect(items).toContain("rename-clip");
+    expect(items).toContain("copy-attributes");
+    expect(items).toContain("paste-attributes");
   });
 
   it("offers paste on an empty lane, without clip-only entries", () => {
@@ -33,6 +36,7 @@ describe("contextMenuItems", () => {
   it("names only registered actions", () => {
     const ids = new Set<string>(ACTIONS.map((a) => a.id));
     for (const entry of [...contextMenuItems("clip"), ...contextMenuItems("lane")])
-      if (entry !== "-" && entry !== "replace-media") expect(ids.has(entry)).toBe(true);
+      if (entry !== "-" && entry !== "replace-media" && entry !== "rename-clip")
+        expect(ids.has(entry)).toBe(true);
   });
 });

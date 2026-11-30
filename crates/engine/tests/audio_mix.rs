@@ -32,6 +32,8 @@ fn asset_at(path: &Path) -> MediaAsset {
 
 fn clip(media: MediaId, start: Time, duration: Time, source_in: Time) -> Clip {
     Clip {
+        color: None,
+        markers: Vec::new(),
         id: ClipId::new(),
         name: "A".into(),
         start,

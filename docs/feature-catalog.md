@@ -402,18 +402,18 @@ inserted between existing ones.
 
 | ID | Feature | Notes | Status |
 |---|---|---|---|
-| F2.88 | Timeline markers (add, colour, label, jump, list) | | ? |
-| F2.89 | Clip markers | | ? |
+| F2.88 | Timeline markers (add, colour, label, jump, list) | `Project.markers` + `AddMarker`/`RemoveMarker`/`UpdateMarker` (undoable, sorted, validated; `command/markers.rs`); flags drawn on the ruler, project markers join snap targets; `M` adds at the playhead; `MarkersPanel` lists, jumps (previous/next), edits labels inline, cycles the palette, deletes; View → Markers panel. Vitest: `features/timeline/markers.test.ts`, `drop.test.ts`, `editDrag.test.ts`; Rust: `command/markers/tests.rs`. Manual check in `pnpm dev` on Windows pending | done |
+| F2.89 | Clip markers | `Clip.markers` as offsets from the clip start, carried through trims/splits and dropped outside the new range (`timeline.rs`); `MarkersPanel` adds/edits/deletes them for the clip under the playhead or the selected clip; drawn on the clip body. Rust: `command/markers/tests.rs`; Vitest: `features/timeline/markers.test.ts`. Manual check in `pnpm dev` on Windows pending | done |
 | F2.90 | Compound clip: combine selected clips into one; open/edit; uncombine | Model + render graph | ? |
 | F2.91 | Group clips (move together without nesting) | | ? |
-| F2.92 | Rename clips; clip colour labels | | ? |
-| F2.93 | Track height and thumbnail size | | ? |
-| F2.94 | Set clip duration numerically | | ? |
+| F2.92 | Rename clips; clip colour labels | `RenameClip` and `SetClipColor` commands (undoable); the Inspector's Clip section edits the name (context menu Rename clip focuses it) and picks from `CLIP_COLORS` or clears the colour; the clip body is drawn in that colour. Rust: `command/markers/tests.rs`; Vitest: `features/inspector/sections.test.ts`, `features/timeline/menus.test.ts`. Manual check in `pnpm dev` on Windows pending | done |
+| F2.93 | Track height and thumbnail size | `uiStore.trackHeight` and `thumbnailSize`, persisted in `localStorage`; View options menu sliders; the canvas scales lanes, bodies, gaps and thumbnails from them. Vitest: `features/timeline/geometry.test.ts`, `hitTest`/`drop` tests. Manual check in `pnpm dev` on Windows pending | done |
+| F2.94 | Set clip duration numerically | Inspector Clip length field parses `hh:mm:ss:ff`, `mm:ss:ff`, `ss:ff` or seconds (`parseDuration`) and calls `setClipDuration` (end-edge `TrimClip`, clamped, no ripple, `SetClipDuration` history label); stills keep the Duration section. Vitest: `lib/time.test.ts`. Manual check in `pnpm dev` on Windows pending | done |
 | F2.95 | Speed curves: presets (montage, hero, bullet, jump cut, flash in/out) and custom curve | | ? |
-| F2.96 | Copy / paste attributes (effects, adjustments, transform) to other clips | | ? |
-| F2.97 | Range (in/out) selection on the timeline | | ? |
-| F2.98 | Select all clips forward / backward from the playhead | | ? |
-| F2.99 | Ripple trim | | ? |
+| F2.96 | Copy / paste attributes (effects, adjustments, transform) to other clips | Attribute clipboard in `AppState` (`ClipAttributes`: visual and audio props only, never place, source or markers); Ctrl+Alt+C / context menu copies, Ctrl+Alt+V pastes as one `Batch` (`ApplyClipAttributes`, `pasteAttributes` label), fitted to each target (keyframes past its length dropped, fades clamped), cleared when the document is replaced. Rust: `command/attributes/tests.rs`, `state.rs` tests; Vitest: `features/timeline/menus.test.ts`. Manual check in `pnpm dev` on Windows pending | done |
+| F2.97 | Range (in/out) selection on the timeline | I / O set the range at the playhead, Shift+I / Shift+O clear it; `timelineViewStore.range` normalises (an in after the out drops the out, and the reverse), the canvas shades outside the range and draws ruler handles. Vitest: `stores/timelineViewStore.test.ts`, `features/timeline/geometry.test.ts`. Missing: export honouring the range (export arrives in a later stage) | partial |
+| F2.98 | Select all clips forward / backward from the playhead | `selectBeyondPlayhead` (`clipsBeyond`, links included even from locked tracks) behind Ctrl+Shift+Right / Ctrl+Shift+Left; adds to the selection. Vitest: `features/timeline/selection.test.ts`. Manual check in `pnpm dev` on Windows pending | done |
+| F2.99 | Ripple trim | Ripple-trim toggle in the timeline toolbar (`uiStore.rippleTrim`, persisted); edge trims call `trimClip` with `ripple`, `ripple_followers` moves the later clips on the track (the magnetic main track always ripples); `RippleTrimClip` history label. Rust: `command/arrange/tests.rs`; Vitest: `features/editor/actions.test.ts`. Manual check in `pnpm dev` on Windows pending | done |
 
 ### Export (extended)
 

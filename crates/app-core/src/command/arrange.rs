@@ -305,6 +305,9 @@ pub struct TrimClip {
     clip: ClipId,
     edge: Edge,
     time: Time,
+    /// Ripple trim (F2.99): move the clips after the trimmed edge on its track together with it.
+    ripple: bool,
+    label: HistoryLabel,
     remove_emptied_tracks: bool,
     track_ids: IdPool<TrackId>,
     previous: Option<Vec<Track>>,
@@ -316,16 +319,33 @@ impl TrimClip {
             clip,
             edge,
             time,
+            ripple: false,
+            label: HistoryLabel::TrimClip,
             remove_emptied_tracks,
             track_ids: IdPool::default(),
             previous: None,
         }
     }
+
+    /// Ripple trim (F2.99): the later clips on the trimmed clip's track move with its edge.
+    pub fn with_ripple(mut self, ripple: bool) -> Self {
+        self.ripple = ripple;
+        if ripple {
+            self.label = HistoryLabel::RippleTrimClip;
+        }
+        self
+    }
+
+    /// Another history label for the same edit, e.g. `setClipDuration` (F2.94).
+    pub fn with_label(mut self, label: HistoryLabel) -> Self {
+        self.label = label;
+        self
+    }
 }
 
 impl Command for TrimClip {
     fn label(&self) -> HistoryLabel {
-        HistoryLabel::TrimClip
+        self.label
     }
 
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
@@ -394,8 +414,10 @@ impl TrimClip {
                 });
             }
         }
-        // A start trim that ripples keeps the start of every member, so they stay in sync.
-        let ripple = members.iter().any(|m| m.rippling_track);
+        // A start trim that ripples keeps the start of every member, so they stay in sync. Ripple
+        // trim (F2.99) on any other track does the same for its own clip.
+        let magnetic_ripple = members.iter().any(|m| m.rippling_track);
+        let ripple = magnetic_ripple || self.ripple;
         let frame = project.settings.frame_rate.frame_duration();
 
         let (mut lo, mut hi) = (i64::MIN, i64::MAX);
@@ -486,6 +508,14 @@ impl TrimClip {
                     track_ids: &mut self.track_ids,
                 },
             )?;
+        } else if self.ripple {
+            // The edge moved the trimmed clip's end by `d` (start edge: by `-d`); every later clip
+            // on the track moves with it, and linked members move on their own tracks.
+            let shift = match self.edge {
+                Edge::Start => Time::ZERO - d,
+                Edge::End => d,
+            };
+            ripple_followers(project, &mut next, &members, &group, shift)?;
         }
         if self.remove_emptied_tracks {
             remove_emptied_tracks(project, &mut next);
@@ -493,6 +523,65 @@ impl TrimClip {
         next.validate().map_err(CommandError::InvalidResult)?;
         Ok(next)
     }
+}
+
+/// Shifts the clips after the trimmed members' old ends by `shift` on their tracks, and every
+/// linked clip elsewhere with them (F2.99). Fails with [`CommandError::Overlap`] if the shift would
+/// move a clip before 0 or into another clip.
+fn ripple_followers(
+    project: &Project,
+    next: &mut Project,
+    members: &[Member],
+    group: &[ClipId],
+    shift: Time,
+) -> Result<(), CommandError> {
+    if shift == Time::ZERO {
+        return Ok(());
+    }
+    let mut shifts: HashMap<ClipId, Time> = HashMap::new();
+    let mut links: HashSet<LinkId> = HashSet::new();
+    for member in members {
+        let clips = &project.tracks[member.track].clips;
+        let end = clips[member.index].end();
+        for clip in &clips[member.index + 1..] {
+            if clip.start < end || group.contains(&clip.id) {
+                continue;
+            }
+            shifts.insert(clip.id, shift);
+            links.extend(clip.link);
+        }
+    }
+    for track in &project.tracks {
+        for clip in &track.clips {
+            if clip.link.is_some_and(|link| links.contains(&link)) && !group.contains(&clip.id) {
+                shifts.entry(clip.id).or_insert(shift);
+            }
+        }
+    }
+
+    let mut touched = Vec::new();
+    for (index, track) in next.tracks.iter_mut().enumerate() {
+        let mut moved = false;
+        for clip in &mut track.clips {
+            if let Some(delta) = shifts.get(&clip.id) {
+                clip.start = clip.start + *delta;
+                moved = true;
+            }
+        }
+        if moved {
+            touched.push(index);
+        }
+    }
+    for index in touched {
+        let mut previous: Option<&Clip> = None;
+        for clip in &next.tracks[index].clips {
+            if clip.start < Time::ZERO || previous.is_some_and(|p| p.end() > clip.start) {
+                return Err(CommandError::Overlap);
+            }
+            previous = Some(clip);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

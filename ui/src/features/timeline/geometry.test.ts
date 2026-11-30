@@ -80,6 +80,14 @@ describe("trackAt", () => {
     expect(trackAt(RULER_HEIGHT + TRACK_HEIGHT + TRACK_GAP, 3)).toBe(1);
     expect(trackAt(RULER_HEIGHT + 3 * (TRACK_HEIGHT + TRACK_GAP), 3)).toBeNull();
   });
+
+  it("uses the requested lane height (F2.93)", () => {
+    const height = 90;
+    expect(trackAt(RULER_HEIGHT + height - 1, 3, height)).toBe(0);
+    expect(trackAt(RULER_HEIGHT + height + 1, 3, height)).toBeNull();
+    expect(trackAt(RULER_HEIGHT + height + TRACK_GAP, 3, height)).toBe(1);
+    expect(trackAt(RULER_HEIGHT + 2 * (height + TRACK_GAP), 3, height)).toBe(2);
+  });
 });
 
 describe("formatRulerLabel", () => {

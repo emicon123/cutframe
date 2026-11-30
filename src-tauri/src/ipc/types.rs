@@ -6,9 +6,9 @@ use std::path::Path;
 use app_core::command::HistoryLabel;
 use app_core::media::{FilmstripLayout, HdrTransfer, MediaAsset};
 use app_core::{
-    AudioProps, CanvasBackground, Clip, ClipId, ClipSource, Document, FrameRate, LinkId, MediaId,
-    MediaKind, Project, ProjectId, ProjectSettings, Rational, Time, Track, TrackId, TrackKind,
-    VisualProps,
+    AudioProps, CanvasBackground, Clip, ClipId, ClipSource, Document, FrameRate, LinkId, Marker,
+    MediaId, MediaKind, Project, ProjectId, ProjectSettings, Rational, Rgba8, Time, Track, TrackId,
+    TrackKind, VisualProps,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -68,6 +68,8 @@ pub struct ProjectView {
     pub main_track: TrackId,
     /// While on, the main track has no gaps.
     pub magnetic: bool,
+    /// Timeline markers (F2.88), in time order.
+    pub markers: Vec<Marker>,
     /// Top to bottom as shown in the timeline: overlay tracks (video, text), the main track, then
     /// audio tracks.
     pub tracks: Vec<TrackView>,
@@ -121,6 +123,10 @@ pub struct ClipView {
     pub visual: Option<VisualProps>,
     /// Present on clips that make sound.
     pub audio: Option<AudioProps>,
+    /// Label colour (F2.92); `None` = the track's default.
+    pub color: Option<Rgba8>,
+    /// Clip markers (F2.89), as offsets from the clip's start, in time order.
+    pub markers: Vec<Marker>,
     /// Length of the clip's media, for trim limits; `None` for images, colour and text clips.
     /// Freeze frames report their video's length.
     pub source_duration: Option<Time>,
@@ -141,6 +147,8 @@ impl ClipView {
             link: clip.link,
             visual: clip.visual.clone(),
             audio: clip.audio.clone(),
+            color: clip.color,
+            markers: clip.markers.clone(),
             source_duration: clip
                 .source
                 .media()
@@ -173,6 +181,7 @@ impl ProjectState {
                 background: project.background.clone(),
                 main_track: project.main_track,
                 magnetic: project.magnetic,
+                markers: project.markers.clone(),
                 tracks: project
                     .tracks
                     .iter()

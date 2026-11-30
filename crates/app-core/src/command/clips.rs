@@ -230,6 +230,8 @@ fn new_clip(
         link: None,
         visual: (lane == Lane::Video).then(VisualProps::default),
         audio: has_audio.then(AudioProps::default),
+        color: None,
+        markers: Vec::new(),
     };
     Ok((clip, lane))
 }

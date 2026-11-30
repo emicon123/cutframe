@@ -14,14 +14,16 @@ export type KeyInput = Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "shif
 /**
  * `mod` is Ctrl on Windows and ⌘ on macOS (`lib/platform.ts`). On macOS ⌃ never matches: ⌃-keys
  * are text-editing keys there and ⌃⌘F belongs to the native menu (full screen). macOS also maps
- * Backspace (the ⌫ "delete" key) to `Delete` bindings.
+ * Backspace (the ⌫ "delete" key) to `Delete` bindings. A binding with `alt` requires Alt; one
+ * without it never matches while Alt is held (Alt bypasses snapping while dragging).
  */
 export function matchesBinding(input: KeyInput, binding: KeyBinding, mac = isMac()): boolean {
-  if (input.altKey || (mac && input.ctrlKey)) return false;
+  if (mac && input.ctrlKey) return false;
   const key = isDeleteKey(input.key, mac) ? "Delete" : input.key;
   return (
     binding.key.toLowerCase() === key.toLowerCase() &&
     Boolean(binding.mod) === isModDown(input, mac) &&
+    Boolean(binding.alt) === input.altKey &&
     (binding.shift === "any" || Boolean(binding.shift) === input.shiftKey)
   );
 }

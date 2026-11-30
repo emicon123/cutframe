@@ -122,6 +122,8 @@ impl InsertFreezeFrame {
         let mut freeze = Clip {
             id: self.id,
             name: clip.name.clone(),
+            color: clip.color,
+            markers: Vec::new(),
             start: point,
             duration: self.duration,
             source: ClipSource::Freeze { media, source_time },

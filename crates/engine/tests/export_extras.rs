@@ -170,6 +170,8 @@ fn sine_project(sample_rate: u32) -> Project {
         Rgba8::rgb(0x40, 0x80, 0xc0),
     )];
     project.tracks[1].clips = vec![Clip {
+        color: None,
+        markers: Vec::new(),
         id: ClipId::new(),
         name: "Sine".into(),
         start: Time::ZERO,

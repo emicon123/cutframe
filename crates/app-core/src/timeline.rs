@@ -119,6 +119,11 @@ pub fn retime_keyframes(clip: &mut Clip, content_shift: Time) {
             .retain(|k| Time::ZERO <= k.time && k.time <= duration);
     }
     let duration = clip.duration;
+    for marker in &mut clip.markers {
+        marker.time = marker.time - content_shift;
+    }
+    clip.markers
+        .retain(|m| Time::ZERO <= m.time && m.time <= duration);
     if let Some(visual) = &mut clip.visual {
         retime(&mut visual.position, content_shift, duration);
         retime(&mut visual.scale, content_shift, duration);

@@ -7,6 +7,7 @@ import {
   formatFrameRate,
   formatTimecode,
   frameDuration,
+  parseDuration,
   parseTimecode,
 } from "./time";
 
@@ -44,6 +45,36 @@ describe("formatFrameRate", () => {
   it("shows integer and fractional rates", () => {
     expect(formatFrameRate(fps30)).toBe("30 fps");
     expect(formatFrameRate(ntsc)).toBe("29.970 fps");
+  });
+});
+
+describe("parseDuration", () => {
+  it("parses full, shortened and bare timecodes into whole frames", () => {
+    const frame = frameDuration(fps30);
+    expect(parseDuration("01:02:03:04", fps30)).toBe((3600 + 2 * 60 + 3) * FLICKS_PER_SECOND + 4 * frame);
+    expect(parseDuration("02:03:04", fps30)).toBe((2 * 60 + 3) * FLICKS_PER_SECOND + 4 * frame);
+    expect(parseDuration("03:04", fps30)).toBe(3 * FLICKS_PER_SECOND + 4 * frame);
+    expect(parseDuration("4.5", fps30)).toBe(4.5 * FLICKS_PER_SECOND);
+    expect(parseDuration("4,5", fps30)).toBe(4.5 * FLICKS_PER_SECOND);
+  });
+
+  it("rounds a bare seconds value to the nearest frame", () => {
+    const frame = frameDuration(fps30);
+    expect(parseDuration("1.01", fps30)).toBe(Math.round((1.01 * FLICKS_PER_SECOND) / frame) * frame);
+  });
+
+  it("rejects empty, malformed and out-of-range input", () => {
+    expect(parseDuration("", fps30)).toBeNull();
+    expect(parseDuration("abc", fps30)).toBeNull();
+    expect(parseDuration("-1", fps30)).toBeNull();
+    expect(parseDuration("1:2:3:4:5", fps30)).toBeNull();
+    expect(parseDuration("00:00:60:00", fps30)).toBeNull();
+    expect(parseDuration("00:00:00:30", fps30)).toBeNull();
+  });
+
+  it("round-trips with formatTimecode", () => {
+    const time = (1 * 60 + 2) * FLICKS_PER_SECOND + 3 * frameDuration(fps30);
+    expect(parseDuration(formatTimecode(time, fps30), fps30)).toBe(time);
   });
 });
 

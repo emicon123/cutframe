@@ -18,7 +18,7 @@ export function DurationSection({ targets, project }: SectionProps) {
   const { clip } = item;
   const rate = project.settings.frameRate;
   const frame = frameDuration(rate);
-  const sendEnd = (end: Time, phase: EditPhase) => commands.trimClip(clip.id, "end", end, phase);
+  const sendEnd = (end: Time, phase: EditPhase) => commands.trimClip(clip.id, "end", end, false, phase);
 
   return (
     <>

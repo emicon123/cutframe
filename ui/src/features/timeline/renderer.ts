@@ -2,6 +2,7 @@
 import type {
   ClipId,
   ClipView,
+  Marker,
   MediaId,
   MediaView_Serialize,
   TrackId,
@@ -9,6 +10,7 @@ import type {
   TrackView,
 } from "@/bindings";
 import { firstLine } from "@/features/text/textGesture";
+import type { TimelineRange } from "@/stores/timelineViewStore";
 
 import {
   clipSourceMap,
@@ -93,6 +95,14 @@ export type Scene = {
   playhead: number;
   theme: TimelineTheme;
   mainTrack: TrackId | null;
+  /** Lane height in CSS px (F2.93); `TRACK_HEIGHT` when absent. */
+  trackHeight?: number;
+  /** Filmstrip height as a fraction of the clip body (F2.93); 1 when absent. */
+  thumbnailSize?: number;
+  /** Timeline markers (F2.88), drawn as flags on the ruler. */
+  markers?: readonly Marker[];
+  /** In/out range (F2.97); the areas outside it are shaded. */
+  range?: TimelineRange;
   /** Media whose file is missing; their clips get the offline look. */
   offline: ReadonlySet<MediaId>;
   offlineLabel: string;
@@ -124,7 +134,6 @@ const DIMMED_ALPHA = 0.4;
 const LINK_MARK_MIN_WIDTH = 40;
 /** The clip body inside its lane. */
 const BODY_TOP = 3;
-const BODY_HEIGHT = TRACK_HEIGHT - 6;
 /** Height of the waveform strip under a video clip's filmstrip. */
 const WAVE_STRIP_HEIGHT = 16;
 /** Height of the label shade over a filmstrip. */
@@ -134,28 +143,41 @@ const BADGE_HEIGHT = 15;
 const BADGE_PADDING = 5;
 const BADGE_GAP = 4;
 
+/** The lane height a scene draws with. */
+export function sceneTrackHeight(scene: Scene): number {
+  return scene.trackHeight ?? TRACK_HEIGHT;
+}
+
+/** The clip body inside a lane of `trackHeight` px. */
+function bodyHeight(trackHeight: number): number {
+  return trackHeight - BODY_TOP * 2;
+}
+
 export function drawTimeline(ctx: CanvasRenderingContext2D, scene: Scene) {
   const { width, height, tracks, viewport, theme } = scene;
+  const trackHeight = sceneTrackHeight(scene);
   ctx.fillStyle = theme.background;
   ctx.fillRect(0, 0, width, height);
 
   tracks.forEach((track, index) => {
-    const top = trackTop(index);
+    const top = trackTop(index, trackHeight);
     const main = track.id === scene.mainTrack;
     ctx.fillStyle = main ? theme.trackMain : index % 2 === 0 ? theme.track : theme.trackAlt;
-    ctx.fillRect(0, top, width, TRACK_HEIGHT);
+    ctx.fillRect(0, top, width, trackHeight);
     if (main) {
       ctx.fillStyle = theme.accent;
-      ctx.fillRect(0, top, 3, TRACK_HEIGHT);
+      ctx.fillRect(0, top, 3, trackHeight);
     }
     if (scene.gap?.index === index) drawGap(ctx, scene.gap, top, scene);
     drawClips(ctx, track, top, scene);
   });
 
+  if (scene.range) drawRange(ctx, scene.range, scene);
   if (scene.drop) drawDrop(ctx, scene.drop, scene);
   if (scene.snapLine !== null) drawSnapLine(ctx, scene.snapLine, scene);
   if (scene.marquee) drawMarquee(ctx, scene.marquee, theme);
   drawRuler(ctx, scene);
+  if (scene.markers) drawMarkers(ctx, scene.markers, scene);
 
   const x = Math.round(timeToX(scene.playhead, viewport)) + 0.5;
   if (x >= 0 && x <= width) {
@@ -207,12 +229,15 @@ export function clipLabel(clip: Pick<ClipView, "name" | "source">): string {
 }
 
 function clipFill(clip: ClipView, kind: TrackKind, theme: TimelineTheme): string {
-  // Colour cards show their colour; `#rrggbbaa` is valid CSS.
+  // A colour label (F2.92) wins over the track colour; colour cards show their colour.
+  if (clip.color) return clip.color;
   return clip.source.kind === "color" ? clip.source.color : theme.clip[kind];
 }
 
 function drawClips(ctx: CanvasRenderingContext2D, track: TrackView, top: number, scene: Scene) {
   const { width, viewport, theme } = scene;
+  const height = sceneTrackHeight(scene);
+  const body = bodyHeight(height);
   const alpha = trackDimmed(track) ? DIMMED_ALPHA : 1;
   for (const clip of track.clips) {
     const x = timeToX(clip.start, viewport);
@@ -224,11 +249,11 @@ function drawClips(ctx: CanvasRenderingContext2D, track: TrackView, top: number,
     ctx.globalAlpha = alpha;
     ctx.fillStyle = offline ? theme.offline : clipFill(clip, track.kind, theme);
     ctx.beginPath();
-    ctx.roundRect(x + 0.5, top + 3, Math.max(2, w - 1), TRACK_HEIGHT - 6, 6);
+    ctx.roundRect(x + 0.5, top + BODY_TOP, Math.max(2, w - 1), body, 6);
     ctx.fill();
     ctx.save();
     ctx.clip();
-    if (offline) drawHatch(ctx, x, top, w, theme.invalid);
+    if (offline) drawHatch(ctx, x, top, w, theme.invalid, height);
     else if (fromMedia) drawClipMedia(ctx, clip, source.media, track.kind, x, w, top, scene);
     // F1.36: the name, and the length under it (with the offline note for a missing file).
     ctx.fillStyle = theme.clipText;
@@ -251,16 +276,38 @@ function drawClips(ctx: CanvasRenderingContext2D, track: TrackView, top: number,
     drawBadges(ctx, clipBadges(clip.source), after, top + 25, Math.min(x + w, width) - 6, theme);
     if (clip.link && w >= LINK_MARK_MIN_WIDTH)
       drawLinkMark(ctx, Math.min(x + w, width) - 10, top + 13, theme.clipText);
+    drawClipMarkers(ctx, clip, x, w, top, height, theme);
     ctx.restore();
     ctx.globalAlpha = 1;
     if (scene.selected.has(clip.id)) {
       ctx.strokeStyle = theme.selected;
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.roundRect(x + 1.5, top + 4, Math.max(2, w - 3), TRACK_HEIGHT - 8, 5);
+      ctx.roundRect(x + 1.5, top + BODY_TOP + 1, Math.max(2, w - 3), body - 2, 5);
       ctx.stroke();
     }
   }
+}
+
+/** Small ticks along a clip's bottom edge: its markers (F2.89). */
+function drawClipMarkers(
+  ctx: CanvasRenderingContext2D,
+  clip: ClipView,
+  x: number,
+  w: number,
+  top: number,
+  height: number,
+  theme: TimelineTheme,
+) {
+  if (clip.markers.length === 0) return;
+  const bottom = top + height - BODY_TOP;
+  for (const marker of clip.markers) {
+    const mx = x + marker.time / (clip.duration / w || 1);
+    if (mx < x || mx > x + w) continue;
+    ctx.fillStyle = marker.color;
+    ctx.fillRect(Math.round(mx) - 1, bottom - 6, 3, 6);
+  }
+  ctx.fillStyle = theme.clipText;
 }
 
 /**
@@ -284,20 +331,23 @@ function drawClipMedia(
   const map = clipSourceMap(clip);
   if (!item || !map) return;
   const { viewport, width, theme, products } = scene;
+  const height = sceneTrackHeight(scene);
+  const body = bodyHeight(height);
   const filmstrip = kind === "video" && item.kind === "video" ? item.filmstrip : null;
   const sound = item.audio !== null && (kind === "audio" || (kind === "video" && clip.audio != null));
   const bodyTop = top + BODY_TOP;
   const left = Math.max(x, 0);
   const visible = Math.min(x + w, width) - left;
   const strip = filmstrip !== null;
+  // F2.93: thumbnail size scales the filmstrip, so the track colour shows below smaller thumbnails.
+  const stripHeight = Math.round((sound ? body - WAVE_STRIP_HEIGHT : body) * (scene.thumbnailSize ?? 1));
   if (filmstrip) {
-    const height = sound ? BODY_HEIGHT - WAVE_STRIP_HEIGHT : BODY_HEIGHT;
-    drawFilmstrip(ctx, filmstrip, products.tiles, item, map, x, w, bodyTop, height, viewport, width);
+    drawFilmstrip(ctx, filmstrip, products.tiles, item, map, x, w, bodyTop, stripHeight, viewport, width);
   }
   const peaks = sound ? products.waveforms.get(item, 0) : null;
   if (sound) {
-    const waveTop = strip ? bodyTop + BODY_HEIGHT - WAVE_STRIP_HEIGHT : bodyTop;
-    const waveHeight = strip ? WAVE_STRIP_HEIGHT : BODY_HEIGHT;
+    const waveTop = strip ? bodyTop + body - WAVE_STRIP_HEIGHT : bodyTop;
+    const waveHeight = strip ? WAVE_STRIP_HEIGHT : body;
     if (strip) {
       ctx.fillStyle = theme.waveBand;
       ctx.fillRect(left, waveTop, visible, waveHeight);
@@ -309,10 +359,11 @@ function drawClipMedia(
   }
   // Keeps the name and length readable over the pictures.
   if (strip || peaks) {
+    const shadeHeight = Math.min(LABEL_SHADE_HEIGHT, body);
     ctx.save();
     ctx.translate(0, bodyTop);
-    ctx.fillStyle = labelShade(ctx, theme.labelShade);
-    ctx.fillRect(left, 0, visible, LABEL_SHADE_HEIGHT);
+    ctx.fillStyle = labelShade(ctx, theme.labelShade, shadeHeight);
+    ctx.fillRect(left, 0, visible, shadeHeight);
     ctx.restore();
   }
 }
@@ -348,15 +399,18 @@ function drawBadges(
 }
 
 /** The label shade gradient, in coordinates relative to the clip body's top; built once per colour. */
-const labelShades = new WeakMap<CanvasRenderingContext2D, { color: string; gradient: CanvasGradient }>();
+const labelShades = new WeakMap<
+  CanvasRenderingContext2D,
+  { color: string; height: number; gradient: CanvasGradient }
+>();
 
-function labelShade(ctx: CanvasRenderingContext2D, color: string): CanvasGradient {
+function labelShade(ctx: CanvasRenderingContext2D, color: string, height: number): CanvasGradient {
   const cached = labelShades.get(ctx);
-  if (cached?.color === color) return cached.gradient;
-  const gradient = ctx.createLinearGradient(0, 0, 0, LABEL_SHADE_HEIGHT);
+  if (cached?.color === color && cached.height === height) return cached.gradient;
+  const gradient = ctx.createLinearGradient(0, 0, 0, height);
   gradient.addColorStop(0, color);
   gradient.addColorStop(1, "transparent");
-  labelShades.set(ctx, { color, gradient });
+  labelShades.set(ctx, { color, height, gradient });
   return gradient;
 }
 
@@ -379,31 +433,45 @@ function drawGap(
   ctx: CanvasRenderingContext2D,
   gap: { start: number; end: number },
   top: number,
-  { viewport, theme }: Scene,
+  scene: Scene,
 ) {
+  const { viewport, theme } = scene;
   const x = timeToX(gap.start, viewport);
   const w = (gap.end - gap.start) / viewport.flicksPerPixel;
+  const height = sceneTrackHeight(scene);
   ctx.save();
   ctx.fillStyle = theme.selected;
   ctx.strokeStyle = theme.selected;
   ctx.globalAlpha = 0.18;
-  ctx.fillRect(x, top + 3, w, TRACK_HEIGHT - 6);
+  ctx.fillRect(x, top + BODY_TOP, w, bodyHeight(height));
   ctx.globalAlpha = 1;
   ctx.lineWidth = 1;
   ctx.setLineDash([4, 3]);
-  ctx.strokeRect(Math.round(x) + 0.5, top + 3.5, Math.max(1, Math.round(w) - 1), TRACK_HEIGHT - 7);
+  ctx.strokeRect(
+    Math.round(x) + 0.5,
+    top + BODY_TOP + 0.5,
+    Math.max(1, Math.round(w) - 1),
+    bodyHeight(height) - 1,
+  );
   ctx.restore();
 }
 
 /** Diagonal stripes: the offline placeholder look (clip path already set). */
-function drawHatch(ctx: CanvasRenderingContext2D, x: number, top: number, w: number, color: string) {
+function drawHatch(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  top: number,
+  w: number,
+  color: string,
+  height: number,
+) {
   ctx.strokeStyle = color;
   ctx.globalAlpha = 0.35;
   ctx.lineWidth = 2;
   ctx.beginPath();
-  for (let sx = Math.floor(x / 12) * 12 - TRACK_HEIGHT; sx < x + w; sx += 12) {
-    ctx.moveTo(sx, top + TRACK_HEIGHT);
-    ctx.lineTo(sx + TRACK_HEIGHT, top);
+  for (let sx = Math.floor(x / 12) * 12 - height; sx < x + w; sx += 12) {
+    ctx.moveTo(sx, top + height);
+    ctx.lineTo(sx + height, top);
   }
   ctx.stroke();
   ctx.globalAlpha = 1;
@@ -412,6 +480,7 @@ function drawHatch(ctx: CanvasRenderingContext2D, x: number, top: number, w: num
 /** The ghost of a drop: a clip outline on the track, or an insertion line for a new track. */
 function drawDrop(ctx: CanvasRenderingContext2D, drop: DropPreview, scene: Scene) {
   const { width, viewport, theme } = scene;
+  const trackHeight = sceneTrackHeight(scene);
   const color = drop.valid ? theme.accent : theme.invalid;
   const x = timeToX(drop.start, viewport);
   const w = Math.max(4, drop.duration / viewport.flicksPerPixel);
@@ -419,23 +488,23 @@ function drawDrop(ctx: CanvasRenderingContext2D, drop: DropPreview, scene: Scene
   ctx.strokeStyle = color;
   ctx.fillStyle = color;
   if (drop.kind === "track") {
-    const top = trackTop(drop.index);
+    const top = trackTop(drop.index, trackHeight);
     ctx.globalAlpha = 0.3;
     ctx.beginPath();
-    ctx.roundRect(x + 0.5, top + 3, w - 1, TRACK_HEIGHT - 6, 6);
+    ctx.roundRect(x + 0.5, top + 3, w - 1, trackHeight - 6, 6);
     ctx.fill();
     ctx.globalAlpha = 1;
     ctx.lineWidth = 2;
     ctx.stroke();
     if (drop.insert) {
-      ctx.fillRect(Math.round(x) - 1, top, 3, TRACK_HEIGHT);
+      ctx.fillRect(Math.round(x) - 1, top, 3, trackHeight);
     }
   } else {
-    const y = trackTop(drop.index) - 1;
+    const y = trackTop(drop.index, trackHeight) - 1;
     ctx.fillRect(0, y - 1, width, 2);
     ctx.globalAlpha = 0.3;
     ctx.beginPath();
-    ctx.roundRect(x + 0.5, y + 2, w - 1, TRACK_HEIGHT / 2, 6);
+    ctx.roundRect(x + 0.5, y + 2, w - 1, trackHeight / 2, 6);
     ctx.fill();
     ctx.globalAlpha = 1;
   }
@@ -467,5 +536,67 @@ function drawMarquee(ctx: CanvasRenderingContext2D, rect: Rect, theme: TimelineT
   ctx.globalAlpha = 0.8;
   ctx.lineWidth = 1;
   ctx.strokeRect(Math.round(r.x0) + 0.5, Math.round(r.y0) + 0.5, r.x1 - r.x0, r.y1 - r.y0);
+  ctx.restore();
+}
+
+/**
+ * The in/out range (F2.97): everything outside it is shaded and the two ends get handles in the
+ * ruler. A range with one end set shades the side before the in point or after the out point.
+ */
+function drawRange(ctx: CanvasRenderingContext2D, range: TimelineRange, scene: Scene) {
+  const { width, height, viewport, theme } = scene;
+  const inX = range.in === null ? null : timeToX(range.in, viewport);
+  const outX = range.out === null ? null : timeToX(range.out, viewport);
+  ctx.save();
+  ctx.fillStyle = theme.background;
+  ctx.globalAlpha = 0.55;
+  if (inX !== null && inX > 0) ctx.fillRect(0, RULER_HEIGHT, Math.min(inX, width), height - RULER_HEIGHT);
+  if (outX !== null && outX < width) {
+    ctx.fillRect(Math.max(0, outX), RULER_HEIGHT, width - Math.max(0, outX), height - RULER_HEIGHT);
+  }
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = theme.selected;
+  ctx.fillStyle = theme.selected;
+  ctx.lineWidth = 1;
+  for (const x of [inX, outX]) {
+    if (x === null || x < 0 || x > width) continue;
+    const px = Math.round(x) + 0.5;
+    ctx.beginPath();
+    ctx.moveTo(px, RULER_HEIGHT - 4);
+    ctx.lineTo(px, height);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(px - 5, RULER_HEIGHT - 4);
+    ctx.lineTo(px + 5, RULER_HEIGHT - 4);
+    ctx.lineTo(px, RULER_HEIGHT + 3);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** Timeline markers (F2.88): a flag at the bottom of the ruler and a faint line down the lanes. */
+function drawMarkers(ctx: CanvasRenderingContext2D, markers: readonly Marker[], scene: Scene) {
+  const { width, height, viewport } = scene;
+  ctx.save();
+  for (const marker of markers) {
+    const x = Math.round(timeToX(marker.time, viewport)) + 0.5;
+    if (x < 0 || x > width) continue;
+    ctx.strokeStyle = marker.color;
+    ctx.fillStyle = marker.color;
+    ctx.globalAlpha = 0.35;
+    ctx.beginPath();
+    ctx.moveTo(x, RULER_HEIGHT);
+    ctx.lineTo(x, height);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.beginPath();
+    ctx.moveTo(x, RULER_HEIGHT - 8);
+    ctx.lineTo(x + 8, RULER_HEIGHT - 8);
+    ctx.lineTo(x + 8, RULER_HEIGHT - 2);
+    ctx.lineTo(x, RULER_HEIGHT - 2);
+    ctx.closePath();
+    ctx.fill();
+  }
   ctx.restore();
 }

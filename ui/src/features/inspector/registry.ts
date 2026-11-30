@@ -5,6 +5,7 @@
 import { t } from "@/i18n";
 
 import { AudioSection } from "./AudioSection";
+import { ClipSection } from "./ClipSection";
 import { DurationSection } from "./DurationSection";
 import {
   hasAudio,
@@ -49,4 +50,5 @@ export const SECTIONS: readonly InspectorSection[] = [
     single: true,
     Component: DurationSection,
   },
+  { id: "clip", title: t.inspector.clipSection, applies: () => true, oneGroup: true, Component: ClipSection },
 ];

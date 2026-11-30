@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::model::Project;
 use crate::validate::ValidationError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 5;
+pub const CURRENT_SCHEMA_VERSION: u32 = 6;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
@@ -105,7 +105,20 @@ fn migrate(mut value: Value, version: u32) -> Result<Value, LoadError> {
     if version < 5 {
         value = text_style_step(value, 5);
     }
+    if version < 6 {
+        value = v5_to_v6(value);
+    }
     Ok(value)
+}
+
+/// v6 adds timeline and clip markers and the clip colour label (design
+/// `timeline-productivity.md` §8). The new fields are optional on read, so this step only bumps the
+/// version: older files load with empty marker lists and no colour.
+fn v5_to_v6(mut value: Value) -> Value {
+    if let Some(project) = value.as_object_mut() {
+        project.insert("schemaVersion".to_owned(), Value::from(6));
+    }
+    value
 }
 
 /// The default text style of schema v5 (design `text.md` §3, §7), frozen: later changes of
@@ -498,7 +511,8 @@ mod tests {
         serde_json::from_str(V5_DEFAULT_TEXT_STYLE).unwrap()
     }
 
-    /// The v3 fixture migrates with only the speed fields (v4) and the text styles (v5) added:
+    /// The v3 fixture migrates with only the speed fields (v4), the text styles (v5) and the empty
+    /// marker lists (v6) added:
     /// load → save gives the v3 JSON plus `speed`, `reverse`, `preservePitch` and `style`.
     #[test]
     fn loads_v3_fixture_and_migrates_it_to_v4() {
@@ -560,9 +574,9 @@ mod tests {
     }
 
     /// The v4 fixture migrates with only the text styles added: load → save gives the v4 JSON
-    /// plus the frozen default `style` on its text clip.
+    /// plus the frozen default `style` on its text clip, empty marker lists (v6) and no colour.
     #[test]
-    fn loads_v4_fixture_and_migrates_it_to_v5() {
+    fn loads_v4_fixture_and_migrates_it_to_current() {
         use crate::model::ClipSource;
         use crate::time::{Speed, Time};
 
@@ -616,11 +630,11 @@ mod tests {
         assert_eq!(project.tracks[1].clips[0].duration, s(3));
     }
 
-    /// The v5 fixture is exactly what this version writes: load → save gives the same JSON. It
+    /// The v5 fixture migrates to v6 with only the version bumped: load → save gives the same JSON. It
     /// has a title with every style option on and Polish, emoji, CJK, Arabic and Hebrew content,
     /// and a title with the default style.
     #[test]
-    fn loads_v5_fixture_and_writes_it_back_unchanged() {
+    fn loads_v5_fixture_and_migrates_it_to_v6() {
         use crate::model::ClipSource;
         use crate::text::{TextAlign, TextCase, TextStyle};
 
@@ -628,8 +642,18 @@ mod tests {
         let loaded = load(text).unwrap();
         assert_eq!(loaded.source_version, 5);
         let project = loaded.project;
+        assert!(project.markers.is_empty());
+        assert!(
+            project
+                .tracks
+                .iter()
+                .flat_map(|t| &t.clips)
+                .all(|c| c.color.is_none() && c.markers.is_empty())
+        );
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
-        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        let mut expected: Value = serde_json::from_str(text).unwrap();
+        expected["schemaVersion"] = Value::from(CURRENT_SCHEMA_VERSION);
+        assert_eq!(written, expected);
         assert_eq!(from_json(&to_json(&project)).unwrap(), project);
 
         let ClipSource::Text { content, style } = &project.tracks[0].clips[0].source else {
@@ -655,6 +679,26 @@ mod tests {
                 style: TextStyle::default(),
             }
         );
+    }
+
+    /// The v6 fixture is exactly what this version writes: load → save gives the same JSON. It has
+    /// a timeline marker, a coloured clip with clip markers, and a title with the default style.
+    #[test]
+    fn loads_v6_fixture_and_writes_it_back_unchanged() {
+        let text = include_str!("../tests/fixtures/project-v6.json");
+        let loaded = load(text).unwrap();
+        assert_eq!(loaded.source_version, 6);
+        let project = loaded.project;
+        let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
+        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(from_json(&to_json(&project)).unwrap(), project);
+
+        assert_eq!(project.markers.len(), 1);
+        assert_eq!(project.markers[0].label, "Intro");
+        let title = &project.tracks[0].clips[0];
+        assert_eq!(title.color, Some(crate::model::Rgba8::rgb(0xff, 0x88, 0)));
+        assert_eq!(title.markers[0].label, "Beat");
+        assert_eq!(title.markers[0].time, crate::time::Time(705_600_000));
     }
 
     /// The migration step adds a style only where there is none and touches nothing else.

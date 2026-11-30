@@ -28,6 +28,8 @@ export function clip(id: string, overrides: Partial<ClipView_Serialize> = {}): C
   return {
     id,
     name: id,
+    color: null,
+    markers: [],
     start: 0,
     duration: 2 * S,
     source: { kind: "media", media: "v", sourceIn: 0, speed: 100, reverse: false },
@@ -91,6 +93,7 @@ export function projectState(tracks: TrackView_Serialize[], revision = 1): Proje
       background: { kind: "color", color: "#000000ff" },
       mainTrack: tracks[0]?.id ?? "main",
       magnetic: true,
+      markers: [],
       tracks,
       media: MEDIA,
     },

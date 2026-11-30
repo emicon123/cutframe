@@ -97,6 +97,8 @@ fn media_clip(asset: &MediaAsset, start: Time, duration: Time) -> Clip {
 
 fn audio_clip(asset: &MediaAsset, start: Time, duration: Time, volume: f32) -> Clip {
     Clip {
+        color: None,
+        markers: Vec::new(),
         id: ClipId::new(),
         name: "Audio".into(),
         start,

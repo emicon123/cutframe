@@ -211,6 +211,8 @@ pub fn source_project(timeline: &Project, asset: &MediaAsset) -> Project {
     let clip = Clip {
         id: ClipId(id),
         name: asset.file_name().to_owned(),
+        color: None,
+        markers: Vec::new(),
         start: app_core::Time::ZERO,
         duration,
         source: ClipSource::media_at(asset.id, app_core::Time::ZERO),
@@ -231,6 +233,7 @@ pub fn source_project(timeline: &Project, asset: &MediaAsset) -> Project {
         background: CanvasBackground::default(),
         main_track: track.id,
         magnetic: false,
+        markers: Vec::new(),
         tracks: vec![track],
         media: vec![asset.clone()],
     }

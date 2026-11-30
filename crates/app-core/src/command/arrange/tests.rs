@@ -67,6 +67,8 @@ fn video(project: &Project, start: f64, duration: f64, source_in: f64) -> Clip {
         link: None,
         visual: Some(VisualProps::default()),
         audio: Some(AudioProps::default()),
+        color: None,
+        markers: Vec::new(),
     }
 }
 
@@ -539,6 +541,76 @@ fn trims_shorten_fades_to_fit() {
     let after = assert_reversible(&mut trim(s, Edge::End, t(3.0)), &p);
     let audio = clip(&after, s).audio.as_ref().unwrap();
     assert_eq!((audio.fade_in, audio.fade_out), (t(2.0), t(1.0)));
+}
+
+#[test]
+fn ripple_trim_moves_later_clips_and_their_links_on_a_normal_track() {
+    let mut p = empty();
+    p.magnetic = false;
+    let a = p.push_clip(OVERLAY, color(0.0, 2.0));
+    let b = p.push_clip(OVERLAY, color(3.0, 2.0));
+    // A sound linked to B on the audio track follows it.
+    let s = p.push_clip(AUDIO, sound(&p, 3.0, 2.0, 0.0));
+    link(&mut p, &[b, s]);
+
+    // End trim: A grows by 1 s, B and its sound move 1 s later.
+    let mut grow = TrimClip::new(a, Edge::End, t(3.0), true).with_ripple(true);
+    let after = assert_reversible(&mut grow, &p);
+    assert_eq!(clip(&after, a).end(), t(3.0));
+    assert_eq!(clip(&after, b).start, t(4.0));
+    assert_eq!(clip(&after, s).start, t(4.0));
+
+    // Start trim: A keeps its start and shrinks, B and its sound move 1 s earlier.
+    let mut shrink = TrimClip::new(a, Edge::Start, t(1.0), true).with_ripple(true);
+    let after = assert_reversible(&mut shrink, &p);
+    let c = clip(&after, a);
+    assert_eq!((c.start, c.duration), (Time::ZERO, t(1.0)));
+    assert_eq!(clip(&after, b).start, t(2.0));
+    assert_eq!(clip(&after, s).start, t(2.0));
+
+    // Without ripple the trimmed clip moves instead and nothing else follows.
+    let after = assert_reversible(&mut trim(a, Edge::Start, t(1.0)), &p);
+    assert_eq!(clip(&after, a).start, t(1.0));
+    assert_eq!(clip(&after, b).start, t(3.0));
+    assert_eq!(clip(&after, s).start, t(3.0));
+}
+
+#[test]
+fn ripple_trim_refuses_to_push_a_clip_into_another() {
+    let mut p = empty();
+    p.magnetic = false;
+    let a = p.push_clip(OVERLAY, color(0.0, 2.0));
+    let _b = p.push_clip(OVERLAY, color(3.0, 2.0));
+    let s = p.push_clip(AUDIO, sound(&p, 3.0, 2.0, 0.0));
+    let _blocker = p.push_clip(AUDIO, sound(&p, 5.0, 2.0, 0.0));
+    link(&mut p, &[_b, s]);
+    assert_eq!(
+        try_apply(
+            &p,
+            TrimClip::new(a, Edge::End, t(4.0), true).with_ripple(true)
+        )
+        .unwrap_err(),
+        CommandError::Overlap
+    );
+}
+
+#[test]
+fn trim_labels_follow_ripple_and_the_duration_edit() {
+    let clip = ClipId::new();
+    let plain = TrimClip::new(clip, Edge::End, t(1.0), false);
+    assert_eq!(plain.label(), HistoryLabel::TrimClip);
+    assert_eq!(
+        TrimClip::new(clip, Edge::End, t(1.0), false)
+            .with_ripple(true)
+            .label(),
+        HistoryLabel::RippleTrimClip
+    );
+    assert_eq!(
+        TrimClip::new(clip, Edge::End, t(1.0), false)
+            .with_label(HistoryLabel::SetClipDuration)
+            .label(),
+        HistoryLabel::SetClipDuration
+    );
 }
 
 // ---- Gestures (ADR-0006) ------------------------------------------------------------------

@@ -62,9 +62,13 @@ export const commands = {
 	 *  (`sourceIn` moves with the edge); on the magnetic main track the clip keeps its start instead,
 	 *  its content shifts and the later clips ripple, with the clips over them following.
 	 * 
-	 *  Errors: `trackLocked`, and `invalidEdit` (unknown clip, a time outside ±2^53 flicks).
+	 *  `ripple` (F2.99) extends that to any track: the later clips on the trimmed clip's track move
+	 *  with the edge, and clips linked to them follow on their own tracks.
+	 * 
+	 *  Errors: `trackLocked`, `overlap` (a ripple would push a clip into another), and `invalidEdit`
+	 *  (unknown clip, a time outside ±2^53 flicks).
 	 */
-	trimClip: (clip: ClipId, edge: Edge, time: Time, phase: EditPhase, options?: InvokeOptions) => __TAURI_INVOKE<null>("trim_clip", { clip, edge, time, phase }, options),
+	trimClip: (clip: ClipId, edge: Edge, time: Time, ripple: boolean, phase: EditPhase, options?: InvokeOptions) => __TAURI_INVOKE<null>("trim_clip", { clip, edge, time, ripple, phase }, options),
 	/**
 	 *  Splits clips at `at` (Ctrl+B, `splitClips`) and returns the ids of the right halves (select
 	 *  them), in track order. With `clips` empty, every clip under `at` on an unlocked track splits;
@@ -116,6 +120,57 @@ export const commands = {
 	 *  main clip is on a locked track).
 	 */
 	setMagnetic: (on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_magnetic", { on }, options),
+	/**
+	 *  Adds a marker to the timeline (`target: project`, F2.88) or to a clip (`target: clip`, an offset
+	 *  from its start, F2.89) and returns its id. Markers are kept in time order; the time must lie
+	 *  inside the timeline (`0..=2^53` flicks) or the clip.
+	 * 
+	 *  Errors: `trackLocked` (clip marker on a locked track), `invalidEdit` (unknown clip, a time
+	 *  outside the range).
+	 */
+	addMarker: (target: MarkerTarget, time: Time, label: string, color: Rgba8, options?: InvokeOptions) => __TAURI_INVOKE<MarkerId>("add_marker", { target, time, label, color }, options),
+	/**
+	 *  Removes a timeline or clip marker (`removeMarker`). Errors: `trackLocked`, `invalidEdit` (unknown
+	 *  clip or marker).
+	 */
+	removeMarker: (target: MarkerTarget, marker: MarkerId, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_marker", { target, marker }, options),
+	/**
+	 *  Changes a marker's time, label or colour (`updateMarker`); `None` leaves that field alone. The
+	 *  marker list is kept in time order. Errors: `trackLocked`, `invalidEdit` (unknown clip or marker,
+	 *  a time outside the range).
+	 */
+	updateMarker: (target: MarkerTarget, marker: MarkerId, time: Time | null, label: string | null, color: Rgba8 | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("update_marker", { target, marker, time, label, color }, options),
+	/**
+	 *  Renames a clip (`renameClip`, F2.92). The name is trimmed; an empty one is rejected. Errors:
+	 *  `trackLocked`, `invalidEdit` (unknown clip, blank name).
+	 */
+	renameClip: (clip: ClipId, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("rename_clip", { clip, name }, options),
+	/**
+	 *  Sets a clip's label colour (`setClipColor`, F2.92); `None` restores the track colour. Setting the
+	 *  colour it already has does nothing (no history entry, no event). Errors: `trackLocked`,
+	 *  `invalidEdit` (unknown clip).
+	 */
+	setClipColor: (clip: ClipId, color: Rgba8 | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_clip_color", { clip, color }, options),
+	/**
+	 *  Sets a clip's length numerically (`setClipDuration`, F2.94) by trimming its end to
+	 *  `start + duration`, with the same clamping as a dragged end edge (media source range, one frame,
+	 *  neighbours). Errors: `trackLocked`, `overlap`, `invalidEdit` (unknown clip, a duration that is
+	 *  not positive, a time outside `0..=2^53` flicks).
+	 */
+	setClipDuration: (clip: ClipId, duration: Time, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_clip_duration", { clip, duration }, options),
+	/**
+	 *  Copies a clip's visual and audio attributes to the app's attribute clipboard (F2.96). Not the
+	 *  system clipboard; cleared when a project is created, opened or restored. No undo step, no event.
+	 *  Errors: `invalidEdit` (unknown clip).
+	 */
+	copyClipAttributes: (clip: ClipId, options?: InvokeOptions) => __TAURI_INVOKE<null>("copy_clip_attributes", { clip }, options),
+	/**
+	 *  Pastes the attribute clipboard onto `clips` as one undo step (`pasteAttributes`, F2.96). Only
+	 *  props a target can hold are applied: keyframes past its end and fades that do not fit are
+	 *  dropped or shortened. Errors: `trackLocked`, `invalidEdit` (the clipboard is empty, no clips,
+	 *  unknown clip, a value that does not fit).
+	 */
+	pasteClipAttributes: (clips: ClipId[], options?: InvokeOptions) => __TAURI_INVOKE<null>("paste_clip_attributes", { clips }, options),
 	/**
 	 *  Copies clips and their linked members to the app's clip clipboard (Ctrl+C). Not the system
 	 *  clipboard; cleared when a project is created, opened or restored. No undo step, no event.
@@ -968,6 +1023,10 @@ export type ClipView_Deserialize = {
 	visual?: VisualProps_Deserialize | null,
 	/**  Present on clips that make sound. */
 	audio?: AudioProps_Deserialize | null,
+	/**  Label colour (F2.92); `None` = the track's default. */
+	color?: Rgba8 | null,
+	/**  Clip markers (F2.89), as offsets from the clip's start, in time order. */
+	markers: Marker[],
 	/**
 	 *  Length of the clip's media, for trim limits; `None` for images, colour and text clips.
 	 *  Freeze frames report their video's length.
@@ -997,6 +1056,10 @@ export type ClipView_Serialize = {
 	visual: VisualProps_Serialize | null,
 	/**  Present on clips that make sound. */
 	audio: AudioProps_Serialize | null,
+	/**  Label colour (F2.92); `None` = the track's default. */
+	color: Rgba8 | null,
+	/**  Clip markers (F2.89), as offsets from the clip's start, in time order. */
+	markers: Marker[],
 	/**
 	 *  Length of the clip's media, for trim limits; `None` for images, colour and text clips.
 	 *  Freeze frames report their video's length.
@@ -1652,7 +1715,23 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 /**  Editing the content of a title (one editing session in the docked editor or inspector). */
 "setText" | 
 /**  Styling titles (one drag, typed value, toggle or pick). */
-"setTextStyle";
+"setTextStyle" | 
+/**  Adding a timeline or clip marker (F2.88, F2.89). */
+"addMarker" | 
+/**  Removing a timeline or clip marker. */
+"removeMarker" | 
+/**  Changing a marker's time, label or colour. */
+"updateMarker" | 
+/**  Renaming a clip (F2.92). */
+"renameClip" | 
+/**  Setting or clearing a clip's label colour (F2.92). */
+"setClipColor" | 
+/**  Setting a clip's length numerically (F2.94). */
+"setClipDuration" | 
+/**  Dragging a clip edge with ripple trim on (F2.99). */
+"rippleTrimClip" | 
+/**  Pasting copied visual and audio attributes onto clips (F2.96). */
+"pasteAttributes";
 
 export type HistoryState = HistoryState_Serialize | HistoryState_Deserialize;
 
@@ -1816,6 +1895,27 @@ export type Keyframe<T> = {
  *  (design `timeline-editing.md` §3.5). Not a unique id: every member carries the same value.
  */
 export type LinkId = string;
+
+/**
+ *  A timeline or clip marker (F2.88, F2.89; design `timeline-productivity.md` §3.1).
+ * 
+ *  In [`Project::markers`] `time` is a timeline position; in [`Clip::markers`] it is an offset from
+ *  the clip's start, so the marker moves with the clip.
+ */
+export type Marker = {
+	id: MarkerId,
+	time: Time,
+	/**  May be empty; the UI then shows the time. */
+	label: string,
+	/**  Flag colour. */
+	color: Rgba8,
+};
+
+/**  Identifies a timeline or clip marker (design `timeline-productivity.md` §3.1). */
+export type MarkerId = string;
+
+/**  Where a marker lives: on the timeline or inside one clip. */
+export type MarkerTarget = { kind: "project" } | { kind: "clip"; clip: ClipId };
 
 /**  Why a file could not be imported; a stable key the UI translates. */
 export type MediaErrorKind = "fileNotFound" | "accessDenied" | 
@@ -2435,6 +2535,8 @@ export type ProjectView_Deserialize = {
 	mainTrack: TrackId,
 	/**  While on, the main track has no gaps. */
 	magnetic: boolean,
+	/**  Timeline markers (F2.88), in time order. */
+	markers: Marker[],
 	/**
 	 *  Top to bottom as shown in the timeline: overlay tracks (video, text), the main track, then
 	 *  audio tracks.
@@ -2456,6 +2558,8 @@ export type ProjectView_Serialize = {
 	mainTrack: TrackId,
 	/**  While on, the main track has no gaps. */
 	magnetic: boolean,
+	/**  Timeline markers (F2.88), in time order. */
+	markers: Marker[],
 	/**
 	 *  Top to bottom as shown in the timeline: overlay tracks (video, text), the main track, then
 	 *  audio tracks.
@@ -3048,12 +3152,20 @@ export type MockCommandHandlers = {
     addTrack: (args: { kind: TrackKind; index: number | null }) => TrackId | Promise<TrackId>,
     addClips: (args: { sources: NewClipSource_Deserialize[]; placement: Placement }) => ClipId[] | Promise<ClipId[]>,
     moveClips: (args: { clips: ClipId[]; anchor: ClipId; start: Time; track: TrackTarget; phase: EditPhase }) => null | Promise<null>,
-    trimClip: (args: { clip: ClipId; edge: Edge; time: Time; phase: EditPhase }) => null | Promise<null>,
+    trimClip: (args: { clip: ClipId; edge: Edge; time: Time; ripple: boolean; phase: EditPhase }) => null | Promise<null>,
     splitClips: (args: { clips: ClipId[]; at: Time }) => ClipId[] | Promise<ClipId[]>,
     deleteClips: (args: { clips: ClipId[]; ripple: boolean }) => null | Promise<null>,
     deleteGap: (args: { track: TrackId; at: Time }) => null | Promise<null>,
     trimToPlayhead: (args: { clips: ClipId[]; at: Time; side: Side }) => null | Promise<null>,
     setMagnetic: (args: { on: boolean }) => null | Promise<null>,
+    addMarker: (args: { target: MarkerTarget; time: Time; label: string; color: Rgba8 }) => MarkerId | Promise<MarkerId>,
+    removeMarker: (args: { target: MarkerTarget; marker: MarkerId }) => null | Promise<null>,
+    updateMarker: (args: { target: MarkerTarget; marker: MarkerId; time: Time | null; label: string | null; color: Rgba8 | null }) => null | Promise<null>,
+    renameClip: (args: { clip: ClipId; name: string }) => null | Promise<null>,
+    setClipColor: (args: { clip: ClipId; color: Rgba8 | null }) => null | Promise<null>,
+    setClipDuration: (args: { clip: ClipId; duration: Time }) => null | Promise<null>,
+    copyClipAttributes: (args: { clip: ClipId }) => null | Promise<null>,
+    pasteClipAttributes: (args: { clips: ClipId[] }) => null | Promise<null>,
     copyClips: (args: { clips: ClipId[] }) => null | Promise<null>,
     cutClips: (args: { clips: ClipId[] }) => null | Promise<null>,
     pasteClips: (args: { at: Time }) => ClipId[] | Promise<ClipId[]>,
@@ -3171,6 +3283,14 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "delete_gap": return mockCommandHandler(mockHandlers.deleteGap, "delete_gap", args);
             case "trim_to_playhead": return mockCommandHandler(mockHandlers.trimToPlayhead, "trim_to_playhead", args);
             case "set_magnetic": return mockCommandHandler(mockHandlers.setMagnetic, "set_magnetic", args);
+            case "add_marker": return mockCommandHandler(mockHandlers.addMarker, "add_marker", args);
+            case "remove_marker": return mockCommandHandler(mockHandlers.removeMarker, "remove_marker", args);
+            case "update_marker": return mockCommandHandler(mockHandlers.updateMarker, "update_marker", args);
+            case "rename_clip": return mockCommandHandler(mockHandlers.renameClip, "rename_clip", args);
+            case "set_clip_color": return mockCommandHandler(mockHandlers.setClipColor, "set_clip_color", args);
+            case "set_clip_duration": return mockCommandHandler(mockHandlers.setClipDuration, "set_clip_duration", args);
+            case "copy_clip_attributes": return mockCommandHandler(mockHandlers.copyClipAttributes, "copy_clip_attributes", args);
+            case "paste_clip_attributes": return mockCommandHandler(mockHandlers.pasteClipAttributes, "paste_clip_attributes", args);
             case "copy_clips": return mockCommandHandler(mockHandlers.copyClips, "copy_clips", args);
             case "cut_clips": return mockCommandHandler(mockHandlers.cutClips, "cut_clips", args);
             case "paste_clips": return mockCommandHandler(mockHandlers.pasteClips, "paste_clips", args);

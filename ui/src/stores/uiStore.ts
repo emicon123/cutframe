@@ -13,6 +13,18 @@ export type PanelKey = "mediaBin" | "inspector";
 
 const SNAPPING_KEY = "timeline.snapping.v1";
 const SKIMMING_KEY = "timeline.skimming.v1";
+const TRACK_HEIGHT_KEY = "timeline.trackHeight.v1";
+const THUMBNAIL_KEY = "timeline.thumbnailSize.v1";
+const RIPPLE_TRIM_KEY = "timeline.rippleTrim.v1";
+
+/** Track height in CSS px (F2.93): compact lanes or roomy ones. */
+export const MIN_TRACK_HEIGHT = 32;
+export const MAX_TRACK_HEIGHT = 120;
+export const DEFAULT_TRACK_HEIGHT = 56;
+
+/** Filmstrip height as a fraction of the clip body (F2.93). */
+export const MIN_THUMBNAIL_SIZE = 0.4;
+export const MAX_THUMBNAIL_SIZE = 1;
 
 /**
  * The timeline snapping and skimming toggles are per-user UI preferences in `localStorage`, like
@@ -30,6 +42,26 @@ function readToggle(key: string): boolean {
 function writeToggle(key: string, on: boolean) {
   try {
     window.localStorage.setItem(key, on ? "on" : "off");
+  } catch {
+    // Blocked storage: the choice lasts for this session only.
+  }
+}
+
+/** A persisted number, clamped to `min..max`; `fallback` when storage is blocked or empty. */
+function readNumber(key: string, min: number, max: number, fallback: number): number {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw === null) return fallback;
+    const value = Number(raw);
+    return Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeNumber(key: string, value: number) {
+  try {
+    window.localStorage.setItem(key, String(value));
   } catch {
     // Blocked storage: the choice lasts for this session only.
   }
@@ -61,10 +93,25 @@ type UiStore = {
   layoutVersion: number;
   /** Timeline snapping (F1.45); Alt held during a drag bypasses it. */
   snapping: boolean;
+  /** Track height in CSS px (F2.93). */
+  trackHeight: number;
+  /** Filmstrip height as a fraction of the clip body (F2.93). */
+  thumbnailSize: number;
+  /** Drag a clip edge and move the later clips with it (F2.99). */
+  rippleTrim: boolean;
+  /** The markers panel under the toolbar (F2.88, F2.89). */
+  markersPanelOpen: boolean;
+  /** Bumped by "Rename clip" so the Inspector focuses its clip name field (F2.92). */
+  renameClipRequest: number;
   setSnapping: (on: boolean) => void;
   /** Hover skimming on the timeline (F1.55): the preview shows the frame under the pointer. */
   skimming: boolean;
   setSkimming: (on: boolean) => void;
+  setTrackHeight: (height: number) => void;
+  setThumbnailSize: (size: number) => void;
+  setRippleTrim: (on: boolean) => void;
+  setMarkersPanelOpen: (open: boolean) => void;
+  requestClipRename: () => void;
   setView: (view: View) => void;
   setStarted: () => void;
   setHistoryPanelOpen: (open: boolean) => void;
@@ -94,6 +141,11 @@ export const useUiStore = create<UiStore>()((set) => ({
   collapsedPanels: { mediaBin: false, inspector: false },
   layoutVersion: 0,
   snapping: readToggle(SNAPPING_KEY),
+  trackHeight: readNumber(TRACK_HEIGHT_KEY, MIN_TRACK_HEIGHT, MAX_TRACK_HEIGHT, DEFAULT_TRACK_HEIGHT),
+  thumbnailSize: readNumber(THUMBNAIL_KEY, MIN_THUMBNAIL_SIZE, MAX_THUMBNAIL_SIZE, MAX_THUMBNAIL_SIZE),
+  rippleTrim: readNumber(RIPPLE_TRIM_KEY, 0, 1, 0) === 1,
+  markersPanelOpen: false,
+  renameClipRequest: 0,
   setSnapping: (snapping) => {
     writeToggle(SNAPPING_KEY, snapping);
     set({ snapping });
@@ -103,6 +155,22 @@ export const useUiStore = create<UiStore>()((set) => ({
     writeToggle(SKIMMING_KEY, skimming);
     set({ skimming });
   },
+  setTrackHeight: (height) => {
+    const next = Math.min(MAX_TRACK_HEIGHT, Math.max(MIN_TRACK_HEIGHT, Math.round(height)));
+    writeNumber(TRACK_HEIGHT_KEY, next);
+    set({ trackHeight: next });
+  },
+  setThumbnailSize: (size) => {
+    const next = Math.min(MAX_THUMBNAIL_SIZE, Math.max(MIN_THUMBNAIL_SIZE, size));
+    writeNumber(THUMBNAIL_KEY, next);
+    set({ thumbnailSize: next });
+  },
+  setRippleTrim: (on) => {
+    writeNumber(RIPPLE_TRIM_KEY, on ? 1 : 0);
+    set({ rippleTrim: on });
+  },
+  setMarkersPanelOpen: (markersPanelOpen) => set({ markersPanelOpen }),
+  requestClipRename: () => set((s) => ({ renameClipRequest: s.renameClipRequest + 1 })),
   setView: (view) => set({ view }),
   setStarted: () => set({ started: true }),
   setHistoryPanelOpen: (historyPanelOpen) => set({ historyPanelOpen }),

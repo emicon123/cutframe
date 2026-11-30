@@ -271,6 +271,8 @@ pub(crate) mod tests {
 
     pub(crate) fn audio_clip(media: MediaId, start: Time, duration: Time, source_in: Time) -> Clip {
         Clip {
+            color: None,
+            markers: Vec::new(),
             id: ClipId::new(),
             name: "A".into(),
             start,

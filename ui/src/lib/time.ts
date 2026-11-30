@@ -54,6 +54,32 @@ export function formatFrameRate(rate: FrameRate): string {
   return Number.isInteger(fps) ? `${fps} fps` : `${fps.toFixed(3)} fps`;
 }
 
+/**
+ * Parses a length typed by the user (F2.94): `HH:MM:SS:FF`, `MM:SS:FF`, `SS:FF`, or a number of
+ * seconds (`4.5`, `4,5`). Returns `null` for anything else, and for a field out of range. The
+ * result is rounded to whole frames, the only positions an edit can use.
+ */
+export function parseDuration(text: string, rate: FrameRate): number | null {
+  const trimmed = text.trim();
+  if (trimmed === "") return null;
+  const frame = frameDuration(rate);
+  if (/^\d+(?:[.,]\d+)?$/.test(trimmed)) {
+    const seconds = Number(trimmed.replace(",", "."));
+    if (!Number.isFinite(seconds) || seconds < 0) return null;
+    return Math.round(Math.round((seconds * FLICKS_PER_SECOND) / frame) * frame);
+  }
+  const parts = trimmed.split(":").map((part) => part.trim());
+  if (parts.length < 2 || parts.length > 4 || parts.some((part) => !/^\d+$/.test(part))) return null;
+  const nominalFps = Math.round(rate.num / rate.den);
+  const frames = Number(parts.pop());
+  const seconds = Number(parts.pop());
+  const minutes = parts.length > 0 ? Number(parts.pop()) : 0;
+  const hours = parts.length > 0 ? Number(parts.pop()) : 0;
+  if (frames >= nominalFps || seconds >= 60 || minutes >= 60) return null;
+  const totalFrames = ((hours * 60 + minutes) * 60 + seconds) * nominalFps + frames;
+  return Math.round(totalFrames * frame);
+}
+
 /** A media length for lists: `M:SS`, or `H:MM:SS` from one hour, rounded to the nearest second. */
 export function formatDuration(flicks: number): string {
   const totalSeconds = Math.round(Math.max(0, flicks) / FLICKS_PER_SECOND);

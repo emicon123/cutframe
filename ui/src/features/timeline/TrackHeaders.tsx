@@ -33,7 +33,7 @@ import { t } from "@/i18n";
 import { cn } from "@/lib/utils";
 
 import { moveTrack, removeTrack, setTrackFlag } from "./editActions";
-import { RULER_HEIGHT, TRACK_GAP, TRACK_HEIGHT } from "./geometry";
+import { RULER_HEIGHT, TRACK_GAP } from "./geometry";
 import { pastThreshold } from "./hitTest";
 import { boundaryY, moveRange, type TrackDrop, trackDropAt, trackFlags } from "./tracks";
 
@@ -56,10 +56,13 @@ export function TrackHeaders({
   tracks,
   mainTrack,
   height,
+  trackHeight,
 }: {
   tracks: TrackView[];
   mainTrack: string | null;
   height: number;
+  /** Lane height in CSS px (F2.93). */
+  trackHeight: number;
 }) {
   const column = useRef<HTMLDivElement>(null);
   const press = useRef<Press | null>(null);
@@ -117,13 +120,15 @@ export function TrackHeaders({
       event.currentTarget.setPointerCapture(event.pointerId);
       setDragging(p.from);
     }
-    setDrop(trackDropAt(tracks, mainTrack, p.from, localY(event.clientY)));
+    setDrop(trackDropAt(tracks, mainTrack, p.from, localY(event.clientY), trackHeight));
   };
 
   const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
     const p = press.current;
     if (!p || p.pointerId !== event.pointerId) return;
-    const target = p.dragging ? trackDropAt(tracks, mainTrack, p.from, localY(event.clientY)) : null;
+    const target = p.dragging
+      ? trackDropAt(tracks, mainTrack, p.from, localY(event.clientY), trackHeight)
+      : null;
     const track = tracks[p.from];
     reset();
     if (target && track) void moveTrack(track.id, target.index);
@@ -150,6 +155,7 @@ export function TrackHeaders({
           index={index}
           tracks={tracks}
           mainTrack={mainTrack}
+          trackHeight={trackHeight}
           dragging={dragging === index}
           onMenuOpenChange={setMenuOpen}
         />
@@ -158,7 +164,7 @@ export function TrackHeaders({
         <div
           aria-hidden
           className="pointer-events-none absolute inset-x-0 h-0.5 -translate-y-1/2 bg-primary"
-          style={{ top: boundaryY(drop.boundary) }}
+          style={{ top: boundaryY(drop.boundary, trackHeight) }}
         />
       )}
     </div>
@@ -170,6 +176,7 @@ function TrackHeader({
   index,
   tracks,
   mainTrack,
+  trackHeight,
   dragging,
   onMenuOpenChange,
 }: {
@@ -177,6 +184,7 @@ function TrackHeader({
   index: number;
   tracks: TrackView[];
   mainTrack: string | null;
+  trackHeight: number;
   dragging: boolean;
   onMenuOpenChange: (open: boolean) => void;
 }) {
@@ -196,7 +204,7 @@ function TrackHeader({
             range && "cursor-grab",
             dragging && "cursor-grabbing bg-accent",
           )}
-          style={{ height: TRACK_HEIGHT, marginBottom: TRACK_GAP }}
+          style={{ height: trackHeight, marginBottom: TRACK_GAP }}
           title={range ? t.timeline.reorderTip : undefined}
         >
           <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />

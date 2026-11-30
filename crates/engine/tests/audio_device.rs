@@ -32,6 +32,8 @@ fn plays_two_seconds_on_the_default_device() {
         info: probed.info,
     };
     let clip = |start: i64| Clip {
+        color: None,
+        markers: Vec::new(),
         id: ClipId::new(),
         name: "sine".into(),
         start: Time::from_seconds(start),

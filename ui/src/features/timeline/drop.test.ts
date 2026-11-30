@@ -156,6 +156,11 @@ describe("dropPreview", () => {
     expect(dropPreview(input({ x: 395, y: mid(0) }))).toMatchObject({ start: 3.95 * S, snap: null });
   });
 
+  it("snaps to a timeline marker as well (F2.88)", () => {
+    const preview = dropPreview(input({ x: 390, y: mid(0), snapping: true, markers: [3.85 * S] }));
+    expect(preview).toMatchObject({ start: 3.85 * S, snap: 3.85 * S });
+  });
+
   it("creates a new track near a track edge, below the tracks, or over a track that does not fit", () => {
     const above = dropPreview(input({ x: 100, y: trackTop(0) + 2 }));
     expect(above).toMatchObject({ kind: "newTrack", index: 0, valid: true });

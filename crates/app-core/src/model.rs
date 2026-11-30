@@ -47,6 +47,10 @@ id_type!(
     /// (design `timeline-editing.md` §3.5). Not a unique id: every member carries the same value.
     LinkId
 );
+id_type!(
+    /// Identifies a timeline or clip marker (design `timeline-productivity.md` §3.1).
+    MarkerId
+);
 
 /// Default length of a new image clip and of a freeze frame; the shell passes the user's
 /// preference instead (F1.83, [`crate::command::AddClips::with_image_duration`]).
@@ -57,6 +61,33 @@ pub const DEFAULT_COLOR_DURATION: Time = Time::from_seconds(5);
 pub const DEFAULT_TEXT_DURATION: Time = Time::from_seconds(3);
 /// Commands that create or shorten clips keep at least this many project frames.
 pub const MIN_CLIP_FRAMES: i64 = 1;
+
+/// A timeline or clip marker (F2.88, F2.89; design `timeline-productivity.md` §3.1).
+///
+/// In [`Project::markers`] `time` is a timeline position; in [`Clip::markers`] it is an offset from
+/// the clip's start, so the marker moves with the clip.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct Marker {
+    pub id: MarkerId,
+    pub time: Time,
+    /// May be empty; the UI then shows the time.
+    pub label: String,
+    /// Flag colour.
+    pub color: Rgba8,
+}
+
+impl Marker {
+    pub fn new(time: Time, label: impl Into<String>, color: Rgba8) -> Self {
+        Self {
+            id: MarkerId::new(),
+            time,
+            label: label.into(),
+            color,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,6 +107,9 @@ pub struct Project {
     pub tracks: Vec<Track>,
     /// Imported media, in import order. The media panel sorts and filters its own view of it.
     pub media: Vec<MediaAsset>,
+    /// Timeline markers (F2.88): sorted by `time`, unique ids. Omitted from JSON when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub markers: Vec<Marker>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -151,6 +185,12 @@ pub struct Clip {
     /// Present on clips that make sound: audio-track clips, and video-track media clips whose
     /// media has audio that was not detached.
     pub audio: Option<AudioProps>,
+    /// UI label colour (F2.92); `None` draws the track's colour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<Rgba8>,
+    /// Clip markers (F2.89): sorted by `time`, unique ids, offsets from the clip's start.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub markers: Vec<Marker>,
 }
 
 /// What a clip shows or plays.
@@ -215,6 +255,8 @@ impl Clip {
             link: None,
             visual: Some(VisualProps::default()),
             audio: None,
+            color: None,
+            markers: Vec::new(),
         }
     }
 
@@ -536,6 +578,7 @@ impl Project {
             magnetic: true,
             tracks: vec![main, Track::new(TrackKind::Audio, "Audio 1")],
             media: Vec::new(),
+            markers: Vec::new(),
         }
     }
 

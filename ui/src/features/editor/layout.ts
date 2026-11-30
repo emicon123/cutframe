@@ -106,3 +106,9 @@ export function togglePanel(key: PanelKey): void {
   if (handle.isCollapsed()) handle.expand();
   else handle.collapse();
 }
+
+/** Expands a collapsed panel and leaves an open one alone (e.g. "Rename clip" needs the Inspector). */
+export function openPanel(key: PanelKey): void {
+  const handle = handles.get(key);
+  if (handle?.isCollapsed()) handle.expand();
+}

@@ -90,6 +90,11 @@ pub enum ValidationError {
     /// A blur amount outside 0..=1, or an image background that is not an image asset.
     #[error("the canvas background is invalid")]
     Background,
+    /// Markers are sorted, unique and inside their range (timeline or the clip).
+    #[error("marker {0:?} is out of order or out of range")]
+    Marker(crate::model::MarkerId),
+    #[error("marker id {0:?} is used more than once")]
+    DuplicateMarker(crate::model::MarkerId),
 }
 
 impl ProjectSettings {
@@ -147,6 +152,7 @@ impl Project {
                 unique(clip.id.0)?;
             }
         }
+        validate_markers(&self.markers, MAX_IPC_FLICKS)?;
 
         self.validate_sections()?;
         let media: HashMap<MediaId, &crate::media::MediaAsset> =
@@ -155,6 +161,7 @@ impl Project {
             validate_clip_times(track)?;
             for clip in &track.clips {
                 validate_clip(track.kind, clip, &media)?;
+                validate_markers(&clip.markers, clip.duration.flicks())?;
             }
         }
         if self.magnetic
@@ -218,6 +225,23 @@ impl Project {
             None => Ok(()),
         }
     }
+}
+
+/// Markers sorted by time, with unique ids, inside `0..=max` flicks (the timeline or the clip).
+fn validate_markers(markers: &[crate::model::Marker], max: i64) -> Result<(), ValidationError> {
+    let mut ids = HashSet::new();
+    let mut previous: Option<Time> = None;
+    for marker in markers {
+        if !ids.insert(marker.id.0) {
+            return Err(ValidationError::DuplicateMarker(marker.id));
+        }
+        let in_range = marker.time.flicks() >= 0 && marker.time.flicks() <= max;
+        if !in_range || previous.is_some_and(|p| p > marker.time) {
+            return Err(ValidationError::Marker(marker.id));
+        }
+        previous = Some(marker.time);
+    }
+    Ok(())
 }
 
 /// Positive durations, times within the IPC range, sorted and non-overlapping.

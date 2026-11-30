@@ -92,7 +92,7 @@ released, and `edit` only publishes when the closure reports a change (`state.rs
 | `addTrack` | `kind`, `index?: number` | `TrackId` | `index` clamped into the kind's section |
 | `addClips` | `sources: NewClipSource[]`, `placement: Placement` | `ClipId[]` | One undo step (`addText` when every source is `{ kind: "text", content, style \| null }`); ids in source order; `placement` `{ kind: "overlay", at }` puts clips on the topmost free unlocked overlay track of their kind (titles: text tracks) or a new top track |
 | `moveClips` | `clips`, `anchor`, `start`, `track: TrackTarget`, `phase: EditPhase` | — | Gesture; absolute start |
-| `trimClip` | `clip`, `edge: "start" \| "end"`, `time`, `phase` | — | Gesture; clamped, never rejected |
+| `trimClip` | `clip`, `edge: "start" \| "end"`, `time`, `ripple: bool`, `phase` | — | Gesture; clamped, never rejected; `ripple` moves the later clips on the track |
 | `splitClips` | `clips`, `at` | `ClipId[]` | Right halves, in track order |
 | `deleteClips` | `clips`, `ripple: bool` | — | `ripple` = Shift+Delete |
 | `deleteGap` | `track`, `at` | — | Closes the gap containing `at` |
@@ -102,6 +102,14 @@ released, and `edit` only publishes when the closure reports a change (`state.rs
 | `cutClips` | `clips` | — | Copy + delete as one entry |
 | `pasteClips` | `at` | `ClipId[]` | |
 | `duplicateClips` | `clips` | `ClipId[]` | Paste after the selection |
+| `addMarker` | `target: MarkerTarget`, `time`, `label: string`, `color: Rgba8` | `MarkerId` | F2.88/F2.89; `target` is `{ kind: "project" }` or `{ kind: "clip", clip }`; sorted insert |
+| `removeMarker` | `target`, `marker` | — | |
+| `updateMarker` | `target`, `marker`, `time?`, `label?`, `color?` | — | `None`/omitted leaves a field alone; moving keeps the list sorted |
+| `setClipDuration` | `clip`, `duration` | — | F2.94; end-edge trim with ripple; `invalidEdit` for a non-positive or out-of-timeline length |
+| `renameClip` | `clip`, `name` | — | F2.92; trimmed, non-empty |
+| `setClipColor` | `clip`, `color: Rgba8 \| null` | — | `null` clears the label; no event when unchanged |
+| `copyClipAttributes` | `clip` | — | F2.96; attribute clipboard only, not an edit, no event |
+| `pasteClipAttributes` | `clips` | — | One `Batch` per paste, fitted per target; `invalidEdit` when the clipboard is empty |
 | `setClipProperty` | `clips`, `value: PropertyValue`, `phase` | — | Gesture for sliders; scale axes clamped by the UI to `CLIP_SCALE_MIN..=CLIP_SCALE_MAX` (0.01–100) in size. Field values (`positionX`/`Y`, `scaleX`/`Y`, `scaleXKeepRatio`/`scaleYKeepRatio`, `rotateBy`, `cropLeft`/`Top`/`Right`/`Bottom`, `flipHorizontal`/`Vertical`) change one field of each clip's own value; crop edges clamp per clip to leave `CLIP_CROP_MIN_VISIBLE`; any clip out of range fails the whole edit |
 | `resetClipProperties` | `clips`, `properties: ClipPropertyKey[] \| null` | — | Task 0350; `null` = every property, incl. `preservePitch`; one undo step |
 | `setCanvasBackground` | `background: CanvasBackground`, `phase` | — | Task 0350; gesture for the blur slider and colour picker; `invalidEdit` for blur outside 0..=1 or non-image media |
