@@ -11,6 +11,7 @@ import {
   hasStillDuration,
   hasVisual,
   type InspectorSection,
+  isCaption,
   isRetimableItem,
   isText,
 } from "./sections";
@@ -18,9 +19,11 @@ import { SpeedSection } from "./SpeedSection";
 import { TextSection } from "./TextSection";
 import {
   BackgroundSection,
+  CaptionStyleSection,
   FontSection,
   GlowSection,
   GradientSection,
+  HighlightSection,
   ParagraphSection,
   ShadowSection,
   StrokeSection,
@@ -32,6 +35,13 @@ const tt = t.inspector.text;
 export const SECTIONS: readonly InspectorSection[] = [
   // Titles (design `text.md` §2): the content edits one clip, the style every selected title.
   { id: "text", title: tt.title, applies: isText, single: true, Component: TextSection },
+  // Captions (design `captions.md` §2): batch styling and presets, then the title sections.
+  {
+    id: "captionStyle",
+    title: t.captions.inspector.title,
+    applies: isCaption,
+    Component: CaptionStyleSection,
+  },
   { id: "font", title: tt.font.title, applies: isText, Component: FontSection },
   { id: "paragraph", title: tt.paragraph.title, applies: isText, Component: ParagraphSection },
   { id: "gradient", title: tt.gradient.title, applies: isText, Component: GradientSection },
@@ -39,6 +49,7 @@ export const SECTIONS: readonly InspectorSection[] = [
   { id: "shadow", title: tt.shadow.title, applies: isText, Component: ShadowSection },
   { id: "background", title: tt.background.title, applies: isText, Component: BackgroundSection },
   { id: "glow", title: tt.glow.title, applies: isText, Component: GlowSection },
+  { id: "highlight", title: t.captions.highlight.title, applies: isCaption, Component: HighlightSection },
   { id: "transform", title: t.inspector.transform.title, applies: hasVisual, Component: TransformSection },
   { id: "audio", title: t.inspector.audio.title, applies: hasAudio, Component: AudioSection },
   { id: "speed", title: t.inspector.speed.title, applies: isRetimableItem, Component: SpeedSection },

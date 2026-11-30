@@ -4,7 +4,7 @@
  * It is not a Rust IPC type, so the schema is written here by hand; it must match the script.
  */
 
-export type LicenseEcosystem = "rust" | "cargo" | "npm" | "font";
+export type LicenseEcosystem = "rust" | "cargo" | "npm" | "font" | "native" | "model";
 
 export type ThirdPartyPackage = {
   ecosystem: LicenseEcosystem;

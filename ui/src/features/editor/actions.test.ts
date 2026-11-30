@@ -45,6 +45,9 @@ const ctx = (overrides: Partial<ActionContext> = {}): ActionContext => ({
   fullScreen: false,
   previewQuality: "full",
   skimming: false,
+  hasCaptions: false,
+  canMergeCaptions: false,
+  canSplitCaption: false,
   ...overrides,
 });
 
@@ -104,7 +107,9 @@ describe("menuModel", () => {
       [t.file.save, "Ctrl+S"],
       [t.file.saveAs, "Ctrl+Shift+S"],
       [t.file.importMedia, "Ctrl+I"],
+      [t.file.importSubtitles, ""],
       [t.file.export, "Ctrl+E"],
+      [t.file.exportSubtitles, ""],
       [t.file.projectSettings, ""],
       [t.file.exit, ""],
     ]);
@@ -134,7 +139,16 @@ describe("menuModel", () => {
   it("disables project actions before a project is loaded", () => {
     const file = actionItems(menuModel(ctx({ loaded: false }))[0]);
     const disabled = file.filter((i) => i.disabled).map((i) => i.id);
-    expect(disabled).toEqual(["go-home", "save", "save-as", "import-media", "export", "project-settings"]);
+    expect(disabled).toEqual([
+      "go-home",
+      "save",
+      "save-as",
+      "import-media",
+      "import-subtitles",
+      "export",
+      "export-subtitles",
+      "project-settings",
+    ]);
   });
 
   it("checks the history panel toggle when the panel is open", () => {
@@ -191,6 +205,8 @@ describe("shortcutGroups", () => {
       { id: "freeze-frame", label: t.edit.freezeFrame, keys: ["Shift+F"] },
       { id: "add-text", label: t.edit.addText, keys: ["T"] },
       { id: "edit-text", label: t.edit.editText, keys: [t.keys.enter] },
+      { id: "merge-captions", label: t.edit.mergeCaptions, keys: ["Ctrl+M"] },
+      { id: "split-caption", label: t.edit.splitCaption, keys: [`Ctrl+Shift+${t.keys.enter}`] },
       { id: "select-all", label: t.edit.selectAll, keys: ["Ctrl+A"] },
       { id: "deselect", label: t.edit.deselect, keys: [t.keys.escape] },
       { id: "preferences", label: t.edit.preferences, keys: ["Ctrl+,"] },
@@ -458,6 +474,7 @@ describe("clipFlags", () => {
       canReverse: false,
       reversed: false,
       textClip: null,
+      canMergeCaptions: false,
     });
   });
 
