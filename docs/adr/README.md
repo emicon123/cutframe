@@ -18,3 +18,4 @@ Sections: Status, Date, Context, Decision, Rationale (incl. rejected options), C
 | [0007](0007-project-licence.md) | Project licence: GPL-3.0-or-later | Accepted |
 | [0008](0008-effects-as-data.md) | Effects as data: packages, references and migrations | Accepted |
 | [0009](0009-text-rendering.md) | Text rendering: shaping, rasterisation and fonts | Accepted |
+| [0010](0010-speech-to-text.md) | Local speech-to-text for auto captions (whisper.cpp via whisper-rs, CPU) | Proposed |

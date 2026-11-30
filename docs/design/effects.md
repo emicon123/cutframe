@@ -454,6 +454,11 @@ same slots.
 
 ### 4.7 Text clips (0510) and caption tracks (0710)
 
+*(Note 2026-11-30, task 0710: the concrete caption model, commands, job and karaoke design are in
+`docs/design/captions.md` and ADR-0010. Differences from the sketch below: `highlight` is a
+`TextHighlight` with `enabled` / `box_enabled` flags instead of an `Option`, and word timings are
+annotations that need not cover every word of the text.)*
+
 *(Note 2026-11-29, task 0510: the concrete `TextStyle`, commands, IPC and raster design are in
 `docs/design/text.md` and ADR-0009. Differences from the sketch below: sub-styles carry `enabled`
 instead of being `Option`, `box_width` became `wrap` + `wrap_width`, decoration lengths are in em,
@@ -822,7 +827,7 @@ migration step and a fixture (ADR-0008 §8):
 | 0540 or 0570 (first to land) | `Clip.effects`, `TrackKind::Adjustment`, `ClipSource::Adjustment` | none; bump only |
 | 0550 | `Clip.transition` | none; bump only |
 | 0580 | `Clip.animations` | none; bump only |
-| 0710 | `TrackKind::Caption`, `Text.words`, `TextStyle.highlight` | none; bump only |
+| 0710 | `TrackKind::Caption`, `Text.words`, `TextStyle.highlight` | `caption_step`: inserts `words: []` and the frozen default `highlight` (captions.md §7) |
 
 Effect parameter migrations are not schema migrations: they run from the catalog at load
 (§3.3, ADR-0008 §5). Fixtures: each task adds `project-vN.json` with the new data, and 0540 adds

@@ -433,12 +433,12 @@ inserted between existing ones.
 
 | ID | Feature | Notes | Status |
 |---|---|---|---|
-| F3.01 | Auto captions: local speech-to-text with language selection | Model (e.g. whisper.cpp, MIT); ADR | ? |
-| F3.02 | Caption editor: list of lines, edit text, timing, split/merge lines | | ? |
-| F3.03 | Batch styling of all captions; caption style presets | | ? |
-| F3.04 | Word-level highlight (karaoke-style) captions | Needs word timestamps | ? |
-| F3.05 | Import subtitles (SRT, ASS, LRC) | | ? |
-| F3.06 | Export subtitles (SRT, TXT) and burn-in on export | | ? |
+| F3.01 | Auto captions: local speech-to-text with language selection | Model (e.g. whisper.cpp, MIT); ADR; Audit 2026-11-30: nothing in the code. Design `captions.md`, ADR-0010 (whisper.cpp) | `missing` |
+| F3.02 | Caption editor: list of lines, edit text, timing, split/merge lines | Audit 2026-11-30: no caption track or editor. Design `captions.md` §2, §3.5 | `missing` |
+| F3.03 | Batch styling of all captions; caption style presets | Audit 2026-11-30: `set_text_style` already styles a multi-selection of text clips; no caption track, no presets. Design `captions.md` §2 | `partial` |
+| F3.04 | Word-level highlight (karaoke-style) captions | Needs word timestamps; Audit 2026-11-30: `FillSpan` hook exists in the text raster (0510), the plan never emits spans. Design `captions.md` §5.3 | `missing` |
+| F3.05 | Import subtitles (SRT, ASS, LRC) | Audit 2026-11-30: no subtitle parsers. Design `captions.md` §3.6 | `missing` |
+| F3.06 | Export subtitles (SRT, TXT) and burn-in on export | Audit 2026-11-30: text tracks already render in export (the burn-in path); no caption track, no SRT/TXT writer. Design `captions.md` §3.6 | `partial` |
 | F3.07 | Bilingual captions / translation | Out of scope (private hobby use): niche, needs a model or online service. Was: Model or online service | n/a |
 | F3.08 | Lyrics recognition on music | Out of scope (private hobby use): niche, needs a model. Was: Model | n/a |
 | F3.09 | Text-to-speech from a text clip | Model / OS voices | ? |
