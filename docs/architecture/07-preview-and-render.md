@@ -28,6 +28,7 @@ UI mirrors it from `playback-tick` (task 0330, `docs/design/playback.md`).
 | `OfflineRenderer` (export entry point) | `render/offline.rs` | implemented; the export loop drives it (`engine::export::run`, [06](06-media-pipeline.md) §11) |
 | Offscreen read-back | `crates/engine/src/render/offscreen.rs` | implemented |
 | Native child window | `src-tauri/src/preview/windows.rs` | implemented (Windows) |
+| Native `CAMetalLayer` view | `src-tauri/src/preview/macos.rs` | implemented (macOS, task 0440; checked on CI only, not on a real Mac yet) |
 | Visibility rules, `frames` mode | `src-tauri/src/preview/mod.rs` | implemented |
 | Smoke test through the real path | `src-tauri/src/smoke_test.rs` | implemented |
 | Golden-frame tests (WARP) | `crates/engine/tests/golden.rs`, `tests/golden/*.png` | implemented |
@@ -41,8 +42,8 @@ UI mirrors it from `playback-tick` (task 0330, `docs/design/playback.md`).
 
 | Mode | Platform | How the pixels get there |
 |---|---|---|
-| `native` | Windows | the engine renders into a Win32 child window placed over the preview rectangle; frames never touch IPC |
-| `frames` | other platforms (legacy dev) | the UI polls `media://…/preview/frame?w=&h=` and draws the RGBA bytes on a canvas |
+| `native` | Windows, macOS | the engine renders into a Win32 child window (Windows) or a `CAMetalLayer`-backed `NSView` (macOS) placed over the preview rectangle; frames never touch IPC |
+| `frames` | macOS fallback; the legacy Linux build | the UI polls `media://…/preview/frame?w=&h=` and draws the RGBA bytes on a canvas. macOS uses it only when the native view or a surface for it cannot be created (logged; Preferences → Performance shows the mode, ADR-0010 decision 4) |
 | `unavailable` | any | no GPU adapter, or the preview gave up after repeated device losses; the UI shows a placeholder |
 
 ```mermaid
@@ -63,6 +64,23 @@ clicks pass through to the UI, and the black background brush avoids a white fla
 an adapter that can present to that window before the device is created, so there is one device and
 no late re-creation.
 
+**macOS** (`preview/macos.rs`, ADR-0010 decision 4). The `CutframePreviewView` (`NSView` subclass)
+is created **hidden** on the main thread and added as the last (topmost) subview of the window's
+content view, above the WKWebView. It is layer-backed with a `CAMetalLayer` from
+`makeBackingLayer`, so AppKit keeps the layer's bounds in step with the view's frame; its redraw
+policy is `Never` (AppKit never draws into it) and `hitTest:` returns nil, so pointer input reaches
+the webview. The engine gets the **layer** (`PreviewHandle::spawn_with_metal_layer`,
+`SurfaceTargetUnsafe::CoreAnimationLayer`): unlike an `NSView` handle, wgpu creates a surface from
+a layer on any thread, so the `preview-render` thread creates (and after a device loss recreates)
+it. `set_rect` converts the UI's physical pixels to points with the window's `backingScaleFactor`,
+flips y unless the content view is flipped (an autoresizing mask keeps the top margin until the UI's
+next report) and sets the layer's `contentsScale`; the engine sets the drawable size (the surface
+size, physical pixels). The layer is SDR `Bgra8Unorm`. Moving the window to a display with another
+scale changes `devicePixelRatio` without a `resize` event in WKWebView, so the UI also watches the
+ratio (`ui/src/lib/pixelRatio.ts`) and reports the rectangle again. The view and the layer are
+retained for the app's lifetime. If the view cannot be created or the engine cannot present to it,
+`Preview` reports the `frames` mode instead.
+
 ## 3. Visibility
 
 `Visibility` (`src-tauri/src/preview/mod.rs:174`) is two booleans: the UI's **request** and whether
@@ -75,7 +93,8 @@ the rectangle **has area**. The preview is shown only when both are true.
 - A rectangle update **never** overrides a hide request: while a dialog overlaps the preview area the
   UI asks hidden, and resizing the window underneath does not bring the preview back.
 - Every change dispatches only on the shown/hidden **transition**, so repeated reports are cheap.
-- On Windows the window is moved **before** it is shown, so it never flashes at the old position.
+- The window (the view on macOS) is moved **before** it is shown, so it never flashes at the old
+  position. All window and view calls run on the main thread (`run_on_main_thread`).
 
 `PreviewArea` in the UI calls `set_preview_visible(true)` on mount and `false` on unmount, and
 reports the rectangle from a `ResizeObserver` in physical pixels (`devicePixelRatio` applied).
@@ -150,7 +169,7 @@ so they never look like dropped frames. It is a debug log line, not an IPC event
 ### 4.1 Layout and overlay (task 0360)
 
 `docs/design/preview-manipulation.md`. The UI owns pointer input over the preview (the child window
-answers `HTTRANSPARENT`, ADR-0005 amendment 2026-11-29) and needs to know where each picture is on
+answers `HTTRANSPARENT`, the macOS view's `hitTest:` returns nil, ADR-0005 amendment 2026-11-29) and needs to know where each picture is on
 screen; the engine draws the editing chrome because the DOM cannot draw over the native window.
 
 - **Geometry from one place.** `LayerPlan::visible_quad()` (the unit quad through
@@ -242,12 +261,12 @@ and not in the shell.
 
 ## 8. Smoke test
 
-`--smoke-test` runs the real preview path against an installed build (CI, on WARP) and exits with a
-status code:
+`--smoke-test` runs the real preview path against an installed build (CI: WARP on Windows, the
+runner's paravirtual Metal device on macOS) and exits with a status code:
 
 1. one offscreen frame (all platforms);
-2. Windows: show the native child window through the same calls the UI makes (macOS uses the
-   `frames` mode until its native preview, task 0440, so only step 1 runs there), request redraws until
+2. Windows and macOS: show the native preview (child window, `CAMetalLayer` view) through the same
+   calls the UI makes (a macOS build that fell back to `frames` fails with `3`), request redraws until
    `FRAMES_TO_PRESENT = 30` presents within `PRESENT_TIMEOUT = 20 s` (the compositor's output for
    the startup project), then check that nothing is presented while idle (`idle_presents`).
 

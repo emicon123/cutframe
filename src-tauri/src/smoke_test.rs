@@ -3,13 +3,14 @@
 //! macOS, against the app bundle on the runner's Metal device.
 //!
 //! 1. One offscreen frame (all platforms).
-//! 2. Windows only: shows the native preview child window through the same calls the UI's
-//!    `set_preview_rect` / `set_preview_visible` make, and waits until the engine has presented
-//!    [`FRAMES_TO_PRESENT`] frames into it (ADR-0005 §7). The preview renders on change, so the
-//!    test asks for a redraw every [`REDRAW_INTERVAL`] until then. Afterwards it logs how many
-//!    frames the idle preview presented in [`IDLE_CHECK`] (expected: 0; logged, not checked).
-//!    macOS (until its native preview, task 0440) and Linux use the `frames` mode, which step 1
-//!    already covers.
+//! 2. Windows and macOS: shows the native preview (the child window; the `CAMetalLayer` view)
+//!    through the same calls the UI's `set_preview_rect` / `set_preview_visible` make, and waits
+//!    until the engine has presented [`FRAMES_TO_PRESENT`] frames into it (ADR-0005 §7 and its
+//!    macOS amendment). The preview renders on change, so the test asks for a redraw every
+//!    [`REDRAW_INTERVAL`] until then. Afterwards it logs how many frames the idle preview
+//!    presented in [`IDLE_CHECK`] (expected: 0; logged, not checked). A macOS build that fell
+//!    back to the `frames` mode fails with code 3. The unmaintained Linux build uses the
+//!    `frames` mode, which step 1 already covers.
 //!
 //! Exit codes (see [`Outcome`]):
 //!
@@ -18,8 +19,8 @@
 //! | 0 | passed |
 //! | 1 | no offscreen frame rendered |
 //! | 2 | no GPU adapter: the preview is unavailable |
-//! | 3 | Windows: the preview window has no surface (no adapter can present to it) |
-//! | 4 | Windows: fewer than [`FRAMES_TO_PRESENT`] frames presented within [`PRESENT_TIMEOUT`] |
+//! | 3 | Windows, macOS: the native preview has no surface (no adapter can present to it, or macOS fell back to `frames`) |
+//! | 4 | Windows, macOS: fewer than [`FRAMES_TO_PRESENT`] frames presented within [`PRESENT_TIMEOUT`] |
 //! | 5 | the smoke test did not finish within [`OVERALL_TIMEOUT`] (hang) |
 //! | 6 | release build refused to start: the loaded FFmpeg is not the LGPL build (any run, not only the smoke test; see `ffmpeg_check.rs`) |
 
@@ -35,16 +36,16 @@ use crate::state::AppState;
 pub const FLAG: &str = "--smoke-test";
 
 /// Frames the engine must present into the native preview window.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 const FRAMES_TO_PRESENT: u64 = 30;
 /// Time allowed for presenting [`FRAMES_TO_PRESENT`] frames once the window is shown.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 const PRESENT_TIMEOUT: Duration = Duration::from_secs(20);
 /// How often the smoke test asks the idle preview for a redraw while counting presents.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 const REDRAW_INTERVAL: Duration = Duration::from_millis(10);
 /// How long the smoke test watches the idle preview after the presents.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 const IDLE_CHECK: Duration = Duration::from_millis(500);
 /// Hard limit for the whole run, from process start (GPU and webview start-up included).
 const OVERALL_TIMEOUT: Duration = Duration::from_secs(90);
@@ -56,9 +57,9 @@ enum Outcome {
     Passed = 0,
     NoOffscreenFrame = 1,
     NoGpu = 2,
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
     NoPreviewSurface = 3,
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
     TooFewFramesPresented = 4,
     Timeout = 5,
 }
@@ -121,7 +122,7 @@ fn check(app: &AppHandle) -> Outcome {
 
 /// Shows the native preview window, requests redraws until enough frames are presented, then
 /// watches the idle preview. Returns the presented frames and the presents while idle.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn present(app: &AppHandle, preview: &Preview) -> Result<(u64, u64), Outcome> {
     use std::time::Instant;
 
@@ -172,7 +173,7 @@ fn present(app: &AppHandle, preview: &Preview) -> Result<(u64, u64), Outcome> {
 
 /// Presents of the preview within [`IDLE_CHECK`] after the last redraw request settled. Render on
 /// change (render-graph.md §7) makes it 0 unless something else (e.g. the UI) changed an input.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn idle_presents(preview: &Preview) -> u64 {
     // Let the redraws already queued finish.
     thread::sleep(Duration::from_millis(100));
@@ -185,8 +186,8 @@ fn idle_presents(preview: &Preview) -> u64 {
     idle
 }
 
-/// macOS (until task 0440) and Linux use the `frames` mode: nothing is presented natively.
-#[cfg(not(windows))]
+/// The unmaintained Linux build uses the `frames` mode: nothing is presented natively.
+#[cfg(not(any(windows, target_os = "macos")))]
 fn present(_app: &AppHandle, _preview: &Preview) -> Result<(u64, u64), Outcome> {
     Ok((0, 0))
 }

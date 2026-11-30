@@ -11,6 +11,7 @@
  */
 import { commands, events, type PreviewGuide_Deserialize } from "@/bindings";
 import { logError } from "@/ipc/errors";
+import { watchDevicePixelRatio } from "@/lib/pixelRatio";
 import { logTransportError } from "@/stores/playheadStore";
 import { selectionStore } from "@/stores/selectionStore";
 
@@ -74,11 +75,13 @@ export function startPreviewSync(): () => void {
     lastClips = s.clips;
     sendOverlay();
   });
-  // A DPR change (another monitor, display scaling) also resizes the window.
+  // A DPR change (another monitor, display scaling) also resizes the window on Windows; macOS
+  // fires no `resize` for it, so watch the ratio too.
   const onResize = () => {
     if (window.devicePixelRatio !== sentRatio) sendOverlay();
   };
   window.addEventListener("resize", onResize);
+  const stopRatio = watchDevicePixelRatio(onResize);
   sendOverlay();
 
   return () => {
@@ -86,6 +89,7 @@ export function startPreviewSync(): () => void {
     stopLayout?.();
     unsubscribe();
     window.removeEventListener("resize", onResize);
+    stopRatio();
     if (frame !== null) cancelAnimationFrame(frame);
     frame = null;
     guides = [];

@@ -2,13 +2,18 @@
 //!
 //! - Windows: a native child window over the UI's preview rectangle; the engine renders into it
 //!   with the GPU, so frames never cross IPC (ADR-0001).
-//! - Other platforms (macOS until its native preview, task 0440; the unmaintained Linux build):
-//!   the UI pulls offscreen frames through `media://localhost/preview/frame` and draws them on a
-//!   canvas (the `frames` mode, ADR-0010 decision 4).
+//! - macOS: a `CAMetalLayer` view over the UI's preview rectangle, the same contract (ADR-0010
+//!   decision 4). If the view or a surface for it cannot be created, macOS falls back to the
+//!   `frames` mode below (logged; the mode shows in Preferences → Performance).
+//! - `frames` mode (the macOS fallback; the unmaintained Linux build): the UI pulls offscreen
+//!   frames through `media://localhost/preview/frame` and draws them on a canvas.
 
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(windows)]
 mod windows;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -35,8 +40,15 @@ pub struct Preview {
     /// Held while the resulting show/hide is dispatched, so the window and the engine see the
     /// changes in the same order as the state.
     visibility: Mutex<Visibility>,
+    /// Whether the UI uses the native mode: always on Windows; on macOS only when the view exists
+    /// and the engine presents to it, otherwise the `frames` fallback (ADR-0010 decision 4).
+    /// Shared with the GPU-changed callback.
+    native: Arc<AtomicBool>,
     #[cfg(windows)]
     child: windows::ChildWindow,
+    /// `None` in the `frames` fallback.
+    #[cfg(target_os = "macos")]
+    view: Option<macos::MetalPreviewView>,
 }
 
 impl Preview {
@@ -49,9 +61,10 @@ impl Preview {
         fonts: engine::text::FontLibraryHandle,
     ) -> Option<Self> {
         let visibility = Mutex::new(Visibility::INITIAL);
+        let native = Arc::new(AtomicBool::new(cfg!(windows)));
         let app = main.app_handle().clone();
         let setup = PreviewSetup {
-            on_gpu_changed: report_gpu_changes(app.clone()),
+            on_gpu_changed: report_gpu_changes(app.clone(), Arc::clone(&native)),
             on_media_unavailable: report_missing_media(app.clone()),
             on_tick: report_ticks(app.clone()),
             on_layout: report_layouts(app),
@@ -84,33 +97,77 @@ impl Preview {
             Some(Self {
                 engine,
                 visibility,
+                native,
                 child,
             })
         }
 
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        {
+            // Created hidden, matching `Visibility::INITIAL`, before the engine starts, so the
+            // engine creates its surface from the view's layer.
+            let view = match macos::MetalPreviewView::create(main) {
+                Ok(view) => Some(view),
+                Err(err) => {
+                    tracing::error!(%err, "cannot create the preview view; using the frames mode");
+                    None
+                }
+            };
+            let engine = match view {
+                // SAFETY: the view and its layer are retained for the app's lifetime (see
+                // `MetalPreviewView`), which outlives the engine.
+                Some(view) => unsafe {
+                    PreviewHandle::spawn_with_metal_layer(setup, view.metal_layer())
+                },
+                None => PreviewHandle::spawn(setup),
+            };
+            let engine = start(engine)?;
+            // Without a surface (logged by the engine) the hidden view is left behind; harmless.
+            let view = view.filter(|_| {
+                let presents = engine.has_window();
+                if !presents {
+                    tracing::error!(
+                        "the GPU cannot present to the preview view; using the frames mode"
+                    );
+                }
+                presents
+            });
+            native.store(view.is_some(), Ordering::Relaxed);
+            Some(Self {
+                engine,
+                visibility,
+                native,
+                view,
+            })
+        }
+
+        #[cfg(not(any(windows, target_os = "macos")))]
         {
             let _ = main;
             let engine = start(PreviewHandle::spawn(setup))?;
-            Some(Self { engine, visibility })
+            Some(Self {
+                engine,
+                visibility,
+                native,
+            })
         }
     }
 
     /// Whether the engine renders into the native preview window. False when no GPU adapter can
     /// present to it.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub fn has_native_window(&self) -> bool {
         self.engine.has_window()
     }
 
     /// Frames presented to the native preview window so far.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub fn presented_frames(&self) -> u64 {
         self.engine.presented_frames()
     }
 
     /// Draws and presents once although nothing changed (`--smoke-test`).
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub fn request_redraw(&self) {
         self.engine.request_redraw();
     }
@@ -122,7 +179,7 @@ impl Preview {
 
     /// The platform's mode, or `unavailable` once the engine gave up after GPU losses.
     pub fn mode(&self) -> PreviewMode {
-        preview_mode(self.is_available())
+        preview_mode(self.is_available(), self.native.load(Ordering::Relaxed))
     }
 
     /// False once the engine gave up after repeated GPU losses.
@@ -170,7 +227,21 @@ impl Preview {
             }
             self.engine.resize(rect.width, rect.height);
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        if let Some(view) = self.view {
+            // Move first, then show, so the view never flashes at its old position.
+            let result = app.run_on_main_thread(move || {
+                view.set_rect(rect);
+                if let Some(shown) = change {
+                    view.set_visible(shown);
+                }
+            });
+            if let Err(err) = result {
+                tracing::error!(%err, "cannot move the preview view");
+            }
+            self.engine.resize(rect.width, rect.height);
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
         let _ = app;
         if let Some(shown) = change {
             self.engine.set_visible(shown);
@@ -191,7 +262,13 @@ impl Preview {
                 tracing::error!(%err, "cannot show or hide the preview window");
             }
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        if let Some(view) = self.view
+            && let Err(err) = app.run_on_main_thread(move || view.set_visible(shown))
+        {
+            tracing::error!(%err, "cannot show or hide the preview view");
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
         let _ = app;
         self.engine.set_visible(shown);
     }
@@ -233,8 +310,11 @@ impl Preview {
         Self {
             engine,
             visibility: Mutex::new(Visibility::INITIAL),
+            native: Arc::new(AtomicBool::new(cfg!(windows))),
             #[cfg(windows)]
             child: windows::ChildWindow::detached(),
+            #[cfg(target_os = "macos")]
+            view: None,
         }
     }
 
@@ -291,10 +371,11 @@ impl Visibility {
     }
 }
 
-fn preview_mode(available: bool) -> PreviewMode {
+/// `native`: the platform presents natively (always on Windows; on macOS unless it fell back).
+fn preview_mode(available: bool, native: bool) -> PreviewMode {
     if !available {
         PreviewMode::Unavailable
-    } else if cfg!(windows) {
+    } else if native {
         PreviewMode::Native
     } else {
         PreviewMode::Frames
@@ -302,12 +383,12 @@ fn preview_mode(available: bool) -> PreviewMode {
 }
 
 /// The engine's GPU-changed callback: emits `AppInfoChanged` from the preview thread.
-fn report_gpu_changes(app: AppHandle) -> GpuChanged {
+fn report_gpu_changes(app: AppHandle, native: Arc<AtomicBool>) -> GpuChanged {
     Box::new(move |info, available| {
         let event = AppInfoChanged(AppInfo {
             version: app.package_info().version.to_string(),
             gpu: Some((&info).into()),
-            preview_mode: preview_mode(available),
+            preview_mode: preview_mode(available, native.load(Ordering::Relaxed)),
         });
         if let Err(err) = event.emit(&app) {
             tracing::error!(%err, "cannot report the GPU change to the UI");

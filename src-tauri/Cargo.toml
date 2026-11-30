@@ -57,5 +57,22 @@ windows = { workspace = true, features = [
   "Win32_UI_WindowsAndMessaging",
 ] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# The native preview view (`preview/macos.rs`).
+objc2.workspace = true
+objc2-app-kit = { workspace = true, features = [
+  "NSResponder",
+  "NSView",
+  "NSWindow",
+  "objc2-core-foundation",
+  "objc2-quartz-core",
+] }
+objc2-foundation = { workspace = true, features = ["NSGeometry", "objc2-core-foundation"] }
+objc2-quartz-core = { workspace = true, features = [
+  "CALayer",
+  "CAMetalLayer",
+  "objc2-core-foundation",
+] }
+
 [lints]
 workspace = true

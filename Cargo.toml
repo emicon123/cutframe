@@ -28,6 +28,12 @@ crossbeam-channel = "0.5"
 # The per-user local app data folder, resolved before Tauri starts (MIT OR Apache-2.0).
 dirs = "7"
 minisign-verify = "0.3"
+# macOS native preview view (ADR-0010 decision 4): the objc2 crates tao, wry and wgpu already use
+# (MIT, or Zlib OR Apache-2.0 OR MIT). Features are chosen per crate.
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std"] }
 pollster = "1.0"
 raw-window-handle = "0.6"
 # Speech-model downloads (ADR-0011 §4): the reqwest and rustls the updater already pulls in, with

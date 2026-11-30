@@ -26,6 +26,7 @@ import {
 import { TextEditDock } from "@/features/text/TextEditDock";
 import { t } from "@/i18n";
 import { mediaUrl } from "@/ipc/media";
+import { watchDevicePixelRatio } from "@/lib/pixelRatio";
 import { formatTimecode } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { useAppStore } from "@/stores/appStore";
@@ -85,7 +86,8 @@ function PreviewMessage({ text }: { text: string }) {
 /**
  * Pointer input over the picture (`pointer.ts`): select, move, scale and rotate layers while
  * paused, Ctrl+wheel zoom and drag-to-pan while zoomed. The native preview lets pointer input
- * through to the webview (`HTTRANSPARENT`), so the DOM under it receives these events.
+ * through to the webview (`HTTRANSPARENT` on Windows, `hitTest:` returning nil on macOS), so the
+ * DOM under it receives these events.
  */
 function usePreviewPointer(ref: RefObject<HTMLDivElement | null>) {
   useEffect(() => {
@@ -95,8 +97,8 @@ function usePreviewPointer(ref: RefObject<HTMLDivElement | null>) {
 }
 
 /**
- * Windows: an empty slot. A native GPU window sits on top of it, so nothing in the DOM may be
- * drawn here. We report where the slot is, in physical pixels, and request visibility. The native
+ * Windows and macOS: an empty slot. A native GPU window (Windows) or Metal view (macOS) sits on
+ * top of it, so nothing in the DOM may be drawn here. We report where the slot is, in physical pixels, and request visibility. The native
  * preview starts hidden and shows only while visibility is requested and the rect is non-empty
  * (ADR-0005 §3), so mounting reports the rect first, then requests visible; unmounting hides it.
  * This is the only place that calls `setPreviewVisible`: overlays register through
@@ -109,8 +111,10 @@ function NativePreviewSlot() {
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
+    let reportedRatio = 0;
     const report = () => {
       const dpr = window.devicePixelRatio;
+      reportedRatio = dpr;
       const box = element.getBoundingClientRect();
       const rect = {
         x: Math.round(box.left * dpr),
@@ -126,10 +130,15 @@ function NativePreviewSlot() {
     // Panel resizes move the slot without changing its size; window resizes (also entering and
     // leaving full screen) change DPR or layout.
     window.addEventListener("resize", report);
+    // Another display's scale changes the physical rect; macOS fires no `resize` for it.
+    const stopRatio = watchDevicePixelRatio(() => {
+      if (window.devicePixelRatio !== reportedRatio) report();
+    });
     report();
     return () => {
       observer.disconnect();
       window.removeEventListener("resize", report);
+      stopRatio();
       void commands.setPreviewVisible(false);
     };
   }, []);
@@ -142,7 +151,10 @@ function NativePreviewSlot() {
   return <div ref={ref} className="absolute inset-0" />;
 }
 
-/** Linux development mode: pulls rendered frames over `media://` and paints them. */
+/**
+ * `frames` mode (the macOS fallback when the native view cannot be created, ADR-0010; the legacy
+ * Linux build): pulls rendered frames over `media://` and paints them.
+ */
 function FramePreview() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 

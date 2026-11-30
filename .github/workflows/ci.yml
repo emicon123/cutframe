@@ -512,10 +512,10 @@ jobs:
           exit $fail
 
       # `--smoke-test` (src-tauri/src/smoke_test.rs) on the bundled executable: the LGPL check of the
-      # loaded FFmpeg and one offscreen frame. On macOS it does not present to a native preview yet
-      # (task 0440), so the Windows checks for mode=Native / backend=Dx12 / presented>=30 are not
-      # applied. Exit code 2 (no GPU adapter) is a warning for now: the runner is a VM whose
-      # paravirtual Metal device may not be usable by wgpu. Every other failure fails the step.
+      # loaded FFmpeg, one offscreen frame, then 30 frames presented into the native preview's
+      # CAMetalLayer view on the runner's paravirtual Metal device (ADR-0005 amendment 2026-11-30,
+      # task 0440). Same checks as Windows, with backend=Metal: a fallback to the `frames` mode
+      # (exit code 3) or a missing Metal adapter (exit code 2) fails the step.
       - name: Smoke test (bundled app)
         if: ${{ !cancelled() && steps.app.outcome == 'success' }}
         timeout-minutes: 5 # backstop; the app's own watchdog exits with code 5 after 90 s
@@ -534,17 +534,13 @@ jobs:
           case $code in
             0) ;;
             1) reason='no offscreen frame rendered' ;;
-            2) reason='no GPU adapter, the preview is unavailable' ;;
-            3) reason='no adapter can present to the native preview window' ;;
-            4) reason='too few frames presented to the preview window' ;;
+            2) reason='no GPU adapter (no Metal device), the preview is unavailable' ;;
+            3) reason='the native preview view has no surface (fell back to the frames mode)' ;;
+            4) reason='fewer than 30 frames presented to the preview view within 20 s' ;;
             5) reason='watchdog: the smoke test did not finish within 90 s (hang)' ;;
             6) reason='linked FFmpeg failed the LGPL licence check' ;;
             *) reason='unexpected exit code (crash, panic or dyld error?)' ;;
           esac
-          if [ "$code" -eq 2 ]; then
-            echo "::warning title=Smoke test skipped (no GPU)::exit code 2: $reason. The runner exposes no wgpu adapter; the offscreen frame was not tested. Not fatal until task 0440."
-            exit 0
-          fi
           if [ "$code" -ne 0 ]; then
             echo "::error title=Smoke test failed::exit code $code: $reason"
             exit 1
@@ -554,10 +550,12 @@ jobs:
             echo '::error title=Smoke test failed::exit code 0 but no "smoke test passed" line in the log'
             exit 1
           fi
-          case "$line" in
-            *backend=Metal*) ;;
-            *) echo "::warning title=Smoke test::preview is not on Metal: $line" ;;
-          esac
+          fail() { echo "::error title=Smoke test failed::$1"; exit 1; }
+          # Exit 0 alone is not enough: a silent fallback to the `frames` mode must not pass.
+          printf '%s\n' "$line" | grep -Eq '(^|[^[:alnum:]_])mode=Native([^[:alnum:]_]|$)' || fail "preview is not in Native mode: $line"
+          printf '%s\n' "$line" | grep -Eq '(^|[^[:alnum:]_])backend=Metal([^[:alnum:]_]|$)' || fail "preview is not on Metal (ADR-0010): $line"
+          presented=$(printf '%s\n' "$line" | sed -nE 's/.*[^[:alnum:]_]presented=([0-9]+).*/\1/p')
+          [ -n "$presented" ] && [ "$presented" -ge 30 ] || fail "fewer than 30 frames presented: $line"
           echo "Smoke test passed: $line"
 
       # For manual tests on a Mac. ditto keeps the symlinks, extended attributes and signatures that

@@ -28,7 +28,8 @@ Windows encoder chain, NSIS). **Target.** macOS 13+ on Apple Silicon as a second
 an `NSView` + `CAMetalLayer` preview with the same contract as the Win32 child window (`frames`
 as the macOS-only fallback), VideoToolbox decode and encode, our own LGPL FFmpeg dylibs, ad-hoc
 signed `.dmg` and the same updater feed. When a macOS task lands, the document for its area
-gains a macOS paragraph next to the Windows one. Linux code paths (`cfg(not(windows))`, the
+gains a macOS paragraph next to the Windows one (native preview: [07](07-preview-and-render.md) §2,
+task 0440). Linux code paths (`cfg(not(windows))`, the
 `frames` mode on Linux) are legacy and unmaintained.
 
 ## 2. The set

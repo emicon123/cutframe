@@ -247,8 +247,9 @@ pub fn run() {
         tracing::error!(%err, "failed to export TypeScript bindings");
     }
 
-    // `--smoke-test`: render offscreen and (Windows) into the preview window, then exit with a
-    // status code; see `smoke_test.rs` for the codes. Used by CI against the installed build.
+    // `--smoke-test`: render offscreen and (Windows, macOS) into the native preview, then exit
+    // with a status code; see `smoke_test.rs` for the codes. Used by CI against the installed
+    // build.
     let smoke_test = std::env::args().any(|arg| arg == smoke_test::FLAG);
     if smoke_test {
         smoke_test::start_watchdog();

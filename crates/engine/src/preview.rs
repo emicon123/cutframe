@@ -1,6 +1,7 @@
 //! The preview thread. It owns the preview surface and renders the preview either into a native
-//! window (Windows: a child window over the UI's preview area) or into offscreen frames that the
-//! UI pulls (legacy Linux `frames` mode, ADR-0005 amendment).
+//! window (Windows: a child window over the UI's preview area; macOS: a `CAMetalLayer` view over
+//! it) or into offscreen frames that the UI pulls (`frames` mode: the macOS fallback and the
+//! legacy Linux build, ADR-0005 amendments).
 //!
 //! All communication goes through a channel, so callers never block on rendering.
 //!
@@ -186,16 +187,24 @@ pub fn after_device_loss(losses: u32) -> Option<AdapterMode> {
     }
 }
 
-/// Raw handles of a native window to render into.
+/// The native target to render into.
 #[derive(Clone, Copy)]
-struct NativeWindow {
-    window: RawWindowHandle,
-    display: Option<RawDisplayHandle>,
+enum NativeWindow {
+    /// Raw handles of a native window.
+    Window {
+        window: RawWindowHandle,
+        display: Option<RawDisplayHandle>,
+    },
+    /// A `CAMetalLayer` (macOS). Unlike an `NSView` handle, wgpu creates a surface from a layer
+    /// on any thread, so the render thread can (re)create it.
+    #[cfg(target_os = "macos")]
+    MetalLayer(std::ptr::NonNull<std::ffi::c_void>),
 }
 
-// SAFETY: raw handles are plain identifiers. The caller of `PreviewHandle::spawn_with_window`
-// guarantees the window outlives the handle; the render thread only uses them to create a
-// surface, which every wgpu backend allows from any thread.
+// SAFETY: raw handles and the layer pointer are plain identifiers. The caller of
+// `PreviewHandle::spawn_with_window` / `spawn_with_metal_layer` guarantees the window or layer
+// outlives the handle; the render thread only uses them to create a surface, which the backends
+// allow from any thread for these targets (a `CAMetalLayer` is thread safe).
 unsafe impl Send for NativeWindow {}
 
 enum Message {
@@ -328,7 +337,22 @@ impl PreviewHandle {
         window: RawWindowHandle,
         display: Option<RawDisplayHandle>,
     ) -> Result<Self, GpuError> {
-        Self::spawn_inner(setup, Some(NativeWindow { window, display }))
+        Self::spawn_inner(setup, Some(NativeWindow::Window { window, display }))
+    }
+
+    /// Like [`Self::spawn_with_window`], rendering into a `CAMetalLayer` (macOS, ADR-0010
+    /// decision 4). The shell owns the layer's geometry (bounds, `contentsScale`) on the main
+    /// thread; the engine only sets its drawable size through the surface configuration.
+    ///
+    /// # Safety
+    /// `layer` must point to a valid `CAMetalLayer` that stays alive until this `PreviewHandle`
+    /// is dropped.
+    #[cfg(target_os = "macos")]
+    pub unsafe fn spawn_with_metal_layer(
+        setup: PreviewSetup,
+        layer: std::ptr::NonNull<std::ffi::c_void>,
+    ) -> Result<Self, GpuError> {
+        Self::spawn_inner(setup, Some(NativeWindow::MetalLayer(layer)))
     }
 
     /// The transport over the setup's atomics; its wakes go to the render thread.
@@ -646,12 +670,21 @@ fn create_gpu(
     match window {
         // SAFETY: the caller of `spawn_with_window` guarantees the handles are valid and outlive
         // the preview thread.
-        Some(window) => unsafe {
+        Some(&NativeWindow::Window { window, display }) => unsafe {
             GpuContext::with_window(
                 wgpu::SurfaceTargetUnsafe::RawHandle {
-                    raw_display_handle: window.display,
-                    raw_window_handle: window.window,
+                    raw_display_handle: display,
+                    raw_window_handle: window,
                 },
+                mode,
+            )
+        },
+        // SAFETY: the caller of `spawn_with_metal_layer` guarantees the layer is a valid
+        // `CAMetalLayer` that outlives the preview thread.
+        #[cfg(target_os = "macos")]
+        Some(&NativeWindow::MetalLayer(layer)) => unsafe {
+            GpuContext::with_window(
+                wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(layer.as_ptr()),
                 mode,
             )
         },
