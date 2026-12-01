@@ -36,7 +36,6 @@ describe("contextMenuItems", () => {
   it("names only registered actions", () => {
     const ids = new Set<string>(ACTIONS.map((a) => a.id));
     for (const entry of [...contextMenuItems("clip"), ...contextMenuItems("lane")])
-      if (entry !== "-" && entry !== "replace-media" && entry !== "rename-clip")
-        expect(ids.has(entry)).toBe(true);
+      if (entry !== "-" && entry !== "rename-clip") expect(ids.has(entry)).toBe(true);
   });
 });

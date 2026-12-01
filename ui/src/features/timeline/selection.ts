@@ -63,6 +63,41 @@ export function allClips(tracks: readonly HitTrack[]): ClipId[] {
   return tracks.flatMap((track) => (track.locked ? [] : track.clips.map((clip) => clip.id)));
 }
 
+/** The clips under `time` on unlocked tracks, in track order (top to bottom). */
+export function clipsAtTime(tracks: readonly HitTrack[], time: number): ClipId[] {
+  return tracks.flatMap((track) =>
+    track.locked
+      ? []
+      : track.clips
+          .filter((clip) => clip.start <= time && time < clip.start + clip.duration)
+          .map((clip) => clip.id),
+  );
+}
+
+/**
+ * F3.75: what `D` selects at the playhead, as the link group of the next clip under `time` that
+ * the selection does not hold yet. Repeated presses walk down the tracks through stacked clips,
+ * then wrap, so every clip under the playhead is reachable without a pointer. `null` when nothing
+ * is under the playhead, or when its clips are all selected already.
+ */
+export function cycleSelectionAtTime(
+  tracks: readonly HitTrack[],
+  selected: readonly ClipId[],
+  time: number,
+): ClipId[] | null {
+  const candidates = clipsAtTime(tracks, time);
+  if (candidates.length === 0) return null;
+  const current = new Set(selected);
+  const from = candidates.findIndex((id) => current.has(id)) + 1;
+  for (let i = 0; i < candidates.length; i++) {
+    const id = candidates[(from + i) % candidates.length];
+    if (id === undefined) continue;
+    const group = withLinked(tracks, [id]);
+    if (!group.every((member) => current.has(member))) return group;
+  }
+  return null;
+}
+
 /**
  * The selection after "select forward/backward" (F2.98): `selected` plus every clip on an unlocked
  * track that starts at or after `time` (forward) or ends at or before it (backward), with the link

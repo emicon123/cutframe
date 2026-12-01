@@ -13,6 +13,7 @@ import {
   type TrackId,
 } from "@/bindings";
 import { DEFAULT_MARKER_COLOR } from "@/lib/colors";
+import { frameDuration } from "@/lib/time";
 import { run } from "@/stores/appStore";
 import { playheadStore, seekTo } from "@/stores/playheadStore";
 import { useProjectStore } from "@/stores/projectStore";
@@ -21,7 +22,7 @@ import { setRangeEnd } from "@/stores/timelineViewStore";
 
 import type { GapSelection } from "./gap";
 import type { HitTrack } from "./hitTest";
-import { linkToggle } from "./linking";
+import { findClip, linkToggle } from "./linking";
 import { freezeTarget, mediaKinds, reverseState } from "./retime";
 import { clipsBeyond } from "./selection";
 
@@ -90,6 +91,28 @@ export async function trimToPlayhead(side: "left" | "right") {
   const target = side === "left" && project ? playheadAfterTrimLeft(project, clips, at) : null;
   const done = await run(commands.trimToPlayhead(clips, at, side));
   if (done !== undefined && target !== null) seekTo(target, "exact");
+}
+
+/**
+ * F3.75 (Alt+arrows): moves the selected clips by `frames` frames and/or `tracks` tracks as one
+ * undoable command, so the timeline is editable without a pointer. The first selected clip is the
+ * anchor; Rust rejects an invalid target with an error toast. Nothing happens at the timeline start
+ * or when there is no track of the same kind in that direction.
+ */
+export async function nudgeSelection(frames: number, tracks: number) {
+  const project = useProjectStore.getState().state?.project;
+  const selected = selectedClips();
+  const anchor = selected[0];
+  if (!project || anchor === undefined) return;
+  const found = findClip(project.tracks, anchor);
+  if (!found) return;
+  const index = project.tracks.indexOf(found.track);
+  const target = tracks === 0 ? found.track : project.tracks[index + tracks];
+  if (!target || target.kind !== found.track.kind) return;
+  const frame = frameDuration(project.settings.frameRate);
+  const start = Math.max(0, found.clip.start + frames * frame);
+  if (start === found.clip.start && target.id === found.track.id) return;
+  await run(commands.moveClips(selected, anchor, start, { kind: "existing", track: target.id }, "commit"));
 }
 
 export async function copySelection() {

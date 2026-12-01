@@ -557,7 +557,7 @@ manual checks on a friend's Mac are occasional.
 | ID | Feature | Notes | Status |
 |---|---|---|---|
 | F3.74 | Polish UI locale | `ui/src/i18n/pl.ts` typed as `Translations` (a missing key is a type error) plus a Vitest key-parity test; Polish plurals via `Intl.PluralRules` (`count`); GPL notice kept in English. Not manually tested in `pnpm dev` | done |
-| F3.75 | Keyboard-only operation of all panels | | ? |
+| F3.75 | Keyboard-only operation of all panels | Panels are tab-reachable (media bin listbox with roving focus, captions rows/fields, inspector native fields, history and marker buttons, track-header buttons, transport) and dialogs/menus are Radix. Timeline gained a pointer-free path: `D` selects the clip under the playhead (repeated presses cycle stacked clips and their link groups), `Alt`+arrows nudge the selection by a frame or a track, and "Replace media…" is in the Edit menu. Covered by Vitest (`selection`, `navActions`, `editActions`, `actions`). Not manually tested in `pnpm dev` | done |
 | F3.76 | Screen-reader labels; high-contrast / UI scale options | Out of scope (private hobby use): single known user | n/a |
 
 ---

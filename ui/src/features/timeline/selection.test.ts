@@ -4,7 +4,9 @@ import type { HitTrack } from "./hitTest";
 import {
   allClips,
   clickSelection,
+  clipsAtTime,
   clipsBeyond,
+  cycleSelectionAtTime,
   pressSelection,
   pruneSelection,
   withLinked,
@@ -57,6 +59,43 @@ describe("pressSelection", () => {
 describe("allClips", () => {
   it("selects every clip on unlocked tracks", () => {
     expect(allClips(tracks)).toEqual(["v1", "v2"]);
+  });
+});
+
+describe("clipsAtTime", () => {
+  it("lists the clips under the time on unlocked tracks, top to bottom", () => {
+    expect(clipsAtTime(tracks, 5)).toEqual(["v1"]);
+    expect(clipsAtTime(tracks, 10)).toEqual(["v2"]);
+  });
+
+  it("skips clips on locked tracks", () => {
+    // a1 spans 0..10 but its track is locked.
+    expect(clipsAtTime(tracks, 3)).toEqual(["v1"]);
+  });
+
+  it("is empty outside every clip", () => {
+    expect(clipsAtTime(tracks, 50)).toEqual([]);
+  });
+});
+
+describe("cycleSelectionAtTime", () => {
+  const stacked: HitTrack[] = [
+    { id: "v1", kind: "video", locked: false, clips: [{ id: "top", start: 0, duration: 10, link: "L" }] },
+    { id: "v2", kind: "video", locked: false, clips: [{ id: "mid", start: 0, duration: 10 }] },
+    { id: "a", kind: "audio", locked: false, clips: [{ id: "low", start: 0, duration: 10, link: "L" }] },
+  ];
+
+  it("returns nothing when no clip is under the time", () => {
+    expect(cycleSelectionAtTime(tracks, [], 50)).toBeNull();
+  });
+
+  it("selects the first clip's link group, then walks down the stacked clips", () => {
+    expect(cycleSelectionAtTime(stacked, [], 5)).toEqual(["top", "low"]);
+    expect(cycleSelectionAtTime(stacked, ["top", "low"], 5)).toEqual(["mid"]);
+  });
+
+  it("wraps back to the start once every candidate is selected", () => {
+    expect(cycleSelectionAtTime(stacked, ["top", "low", "mid"], 5)).toBeNull();
   });
 });
 

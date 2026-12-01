@@ -83,6 +83,8 @@ import {
 import { addMediaClips } from "./addActions";
 import { createAutoScroll } from "./autoScroll";
 import { ClipContextMenu } from "./ClipContextMenu";
+import { ReplaceMediaDialog } from "./ReplaceMediaDialog";
+import { closeReplaceMedia, replaceMediaStore } from "./replaceMediaStore";
 import { type Hit, hitTest } from "./hitTest";
 import { MarkersPanel } from "./MarkersPanel";
 import { TrackHeaders } from "./TrackHeaders";
@@ -131,8 +133,17 @@ export function Timeline() {
           contentHeight={contentHeight}
         />
       </div>
+      <ReplaceMediaHost />
     </div>
   );
+}
+
+/** The "Replace media…" picker, opened from the Edit menu or a clip's context menu (F3.75). */
+function ReplaceMediaHost() {
+  const clip = useStore(replaceMediaStore, (s) => s.clip);
+  // Leaving the editor closes it, so coming back never reopens a picker for an old selection.
+  useEffect(() => closeReplaceMedia, []);
+  return <ReplaceMediaDialog clip={clip} onClose={closeReplaceMedia} />;
 }
 
 /** The markers panel, mounted only while open (F2.88, F2.89). */

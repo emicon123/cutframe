@@ -4,6 +4,7 @@ import { mockCommands } from "@/bindings";
 import { FLICKS_PER_SECOND, frameDuration } from "@/lib/time";
 import { playheadStore, setPlayhead } from "@/stores/playheadStore";
 import { type ProjectState, useProjectStore } from "@/stores/projectStore";
+import { clearSelection, selectionStore } from "@/stores/selectionStore";
 import { setLaneWidth, setViewport, timelineViewStore } from "@/stores/timelineViewStore";
 
 import { DEFAULT_VIEWPORT, FIT_PADDING, timeToX } from "./geometry";
@@ -12,6 +13,7 @@ import {
   goToEnd,
   goToStart,
   jumpToEdit,
+  selectClipAtPlayhead,
   setZoomLevel,
   stepFrames,
   zoomStep,
@@ -116,6 +118,61 @@ describe("playhead navigation (F1.54)", () => {
     stepFrames(1);
     goToEnd();
     expect(playhead()).toBe(5 * frame);
+  });
+});
+
+describe("select at playhead (F3.75)", () => {
+  const stacked = () =>
+    ({
+      project: {
+        duration: 100 * frame,
+        settings: { frameRate: { num: 25, den: 1 } },
+        tracks: [
+          {
+            id: "v1",
+            kind: "video",
+            locked: false,
+            clips: [{ id: "top", start: 0, duration: 50 * frame, source: null, audio: null, link: "L" }],
+          },
+          {
+            id: "v2",
+            kind: "video",
+            locked: false,
+            clips: [{ id: "mid", start: 10 * frame, duration: 20 * frame, source: null, audio: null }],
+          },
+          {
+            id: "a1",
+            kind: "audio",
+            locked: false,
+            clips: [{ id: "low", start: 0, duration: 50 * frame, source: null, audio: null, link: "L" }],
+          },
+        ],
+      },
+    }) as unknown as ProjectState;
+
+  it("selects the link group under the playhead, cycling through stacked clips", () => {
+    useProjectStore.setState({ state: stacked() });
+    clearSelection();
+    setPlayhead(10 * frame);
+    selectClipAtPlayhead();
+    expect(selectionStore.getState().clips).toEqual(["top", "low"]);
+    selectClipAtPlayhead();
+    expect(selectionStore.getState().clips).toEqual(["mid"]);
+  });
+
+  it("does nothing when no clip is under the playhead", () => {
+    useProjectStore.setState({ state: stacked() });
+    clearSelection();
+    setPlayhead(90 * frame);
+    selectClipAtPlayhead();
+    expect(selectionStore.getState().clips).toEqual([]);
+  });
+
+  it("does nothing without a project", () => {
+    useProjectStore.setState({ state: null });
+    clearSelection();
+    selectClipAtPlayhead();
+    expect(selectionStore.getState().clips).toEqual([]);
   });
 });
 

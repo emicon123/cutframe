@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { type IpcError, mockCommands } from "@/bindings";
+import { frameDuration } from "@/lib/time";
 import { useToastStore } from "@/stores/toastStore";
 import { playheadStore, setPlayhead } from "@/stores/playheadStore";
 import { type ProjectState, useProjectStore } from "@/stores/projectStore";
@@ -12,6 +13,7 @@ import {
   detachSelectedAudio,
   freezeAtPlayhead,
   moveTrack,
+  nudgeSelection,
   pasteAtPlayhead,
   playheadAfterTrimLeft,
   replaceClipMedia,
@@ -323,5 +325,81 @@ describe("freeze frame and reverse (F1.81, F1.82)", () => {
       ["reverse", { clips: ["a", "b"], reverse: true }],
       ["reverse", { clips: ["b"], reverse: false }],
     ]);
+  });
+});
+
+describe("nudge selection with the keyboard (F3.75)", () => {
+  let calls: unknown[] = [];
+  const frame = frameDuration({ num: 25, den: 1 });
+  const video = (id: string, start: number) => ({ id, start, duration: 100, source: null, audio: null });
+  /** The argument object `moveClips` receives for `clip` moved to `start` on `track`. */
+  const moved = (clip: string, start: number, track: string) => ({
+    clips: [clip],
+    anchor: clip,
+    start,
+    track: { kind: "existing", track },
+    phase: "commit",
+  });
+  const state = {
+    revision: 1,
+    project: {
+      settings: { frameRate: { num: 25, den: 1 } },
+      tracks: [
+        { id: "over", kind: "video", locked: false, clips: [video("o", frame)] },
+        { id: "main", kind: "video", locked: false, clips: [video("a", 0)] },
+        { id: "music", kind: "audio", locked: false, clips: [video("m", 0)] },
+      ],
+    },
+  } as unknown as ProjectState;
+
+  beforeEach(() => {
+    calls = [];
+    useProjectStore.setState({ state });
+    mockCommands({
+      moveClips: (args) => {
+        calls.push(["move", args]);
+        return null;
+      },
+    });
+  });
+
+  afterEach(() => {
+    useProjectStore.setState({ state: null });
+    clearSelection();
+  });
+
+  it("moves the selection one frame with the same track", async () => {
+    setSelection(["o"]);
+    await nudgeSelection(1, 0);
+    expect(calls).toEqual([["move", moved("o", 2 * frame, "over")]]);
+  });
+
+  it("clamps the start at zero", async () => {
+    setSelection(["a"]);
+    await nudgeSelection(-1, 0);
+    expect(calls).toEqual([]);
+  });
+
+  it("moves the selection one track up or down of the same kind", async () => {
+    setSelection(["a"]);
+    await nudgeSelection(0, -1);
+    expect(calls).toEqual([["move", moved("a", 0, "over")]]);
+    calls = [];
+    setSelection(["o"]);
+    await nudgeSelection(0, 1);
+    expect(calls).toEqual([["move", moved("o", frame, "main")]]);
+  });
+
+  it("does nothing without a track of the same kind or a selection", async () => {
+    // Below the main video track are only audio tracks: a video clip cannot move there.
+    setSelection(["a"]);
+    await nudgeSelection(0, 1);
+    expect(calls).toEqual([]);
+    setSelection(["m"]);
+    await nudgeSelection(0, 1);
+    expect(calls).toEqual([]);
+    clearSelection();
+    await nudgeSelection(1, 0);
+    expect(calls).toEqual([]);
   });
 });

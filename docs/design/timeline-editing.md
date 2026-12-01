@@ -42,8 +42,9 @@ migration and the split of the work. The feature tasks implement it.
 | Add media | drag from media panel, `+` on a media item | appended to the main track (audio-only media: first audio track) | one entry per drop (`addClips`) |
 | Insert at playhead | drag onto the main track, or `+` with Alt | inserted at the main-track clip boundary nearest the drop time | one entry |
 | Drop on overlay / empty space | drag above the main track or into the space between/below tracks | placed on that track, or on a new track created at that spot | one entry (new track included) |
-| Select | click; Ctrl+click toggles; Shift+click adds; marquee drag on empty lane; Ctrl+A; Esc clears | UI only, never in history | — |
+| Select | click; Ctrl+click toggles; Shift+click adds; marquee drag on empty lane; Ctrl+A; `D` selects the clip at the playhead (again walks stacked clips); Esc clears | UI only, never in history | — |
 | Move | drag a clip body | moves selection (and linked clips) in time and, on one track, vertically | one entry per drag |
+| Nudge | Alt+Left/Right (a frame), Alt+Up/Down (a track) | moves the selection like a drag, clamped at the timeline start and to a track of the same kind | one entry per press |
 | Trim | drag a clip edge | changes start or end, clamped to source length and neighbours | one entry per drag |
 | Split | Ctrl+B | selection, or every clip under the playhead on unlocked tracks | one entry |
 | Delete | Delete / Backspace | removes the selection; leaves a gap, except on the magnetic main track, where it closes the gap and the clips on other tracks follow (§3.7) | one entry |
@@ -53,7 +54,7 @@ migration and the split of the work. The feature tasks implement it.
 | Copy / cut / paste / duplicate | Ctrl+C / Ctrl+X / Ctrl+V / Ctrl+D | §6.3 | cut, paste and duplicate: one entry each; copy: none |
 | Link / unlink | context menu, toolbar | §3.5 | one entry |
 | Detach audio | context menu | audio moves to its own linked clip on an audio track | one entry |
-| Replace media | context menu → media picker | §5, `replace_clip_media` | one entry |
+| Replace media | context menu or Edit menu → media picker | §5, `replace_clip_media` | one entry |
 | Track mute / hide / lock | track header buttons | — | one entry each |
 | Reorder tracks | drag a track header | within its section only (§3.3) | one entry |
 | Magnetic main track | toolbar toggle | turning it on closes all gaps on the main track | one entry |

@@ -3,10 +3,9 @@
  * clip under the pointer (selected first, with its link group), or paste and select all on an
  * empty lane. Replace media opens a picker of compatible media from the media panel (F1.51).
  */
-import { Pencil, Replace } from "lucide-react";
+import { Pencil } from "lucide-react";
 import { type MouseEvent, type ReactNode, useState } from "react";
 
-import type { ClipId } from "@/bindings";
 import {
   ContextMenu,
   ContextMenuCheckboxItem,
@@ -31,9 +30,7 @@ import { selectionStore, setSelection } from "@/stores/selectionStore";
 import { useUiStore } from "@/stores/uiStore";
 
 import type { Hit } from "./hitTest";
-import { canReplaceMedia, findClip } from "./linking";
 import { contextMenuItems, type MenuEntry, type MenuTarget } from "./menus";
-import { ReplaceMediaDialog } from "./ReplaceMediaDialog";
 import { pressSelection } from "./selection";
 
 const NO_MODIFIERS = { ctrl: false, shift: false };
@@ -48,7 +45,6 @@ export function ClipContextMenu({
 }) {
   const [target, setTarget] = useState<MenuTarget>({ kind: "lane" });
   const [menuOpen, setMenuOpen] = useState(false);
-  const [replacing, setReplacing] = useState<ClipId | null>(null);
   usePreviewOccluder(menuOpen);
 
   const onContextMenu = (event: MouseEvent) => {
@@ -69,38 +65,21 @@ export function ClipContextMenu({
   };
 
   return (
-    <>
-      <ContextMenu onOpenChange={setMenuOpen}>
-        <ContextMenuTrigger asChild onContextMenu={onContextMenu}>
-          {children}
-        </ContextMenuTrigger>
-        <ContextMenuContent className="min-w-56">
-          {contextMenuItems(target.kind).map((entry, index) => (
-            <MenuItem
-              key={entry === "-" ? `sep-${index}` : entry}
-              entry={entry}
-              clip={target.kind === "clip" ? target.clip : null}
-              onReplace={setReplacing}
-            />
-          ))}
-        </ContextMenuContent>
-      </ContextMenu>
-      <ReplaceMediaDialog clip={replacing} onClose={() => setReplacing(null)} />
-    </>
+    <ContextMenu onOpenChange={setMenuOpen}>
+      <ContextMenuTrigger asChild onContextMenu={onContextMenu}>
+        {children}
+      </ContextMenuTrigger>
+      <ContextMenuContent className="min-w-56">
+        {contextMenuItems(target.kind).map((entry, index) => (
+          <MenuItem key={entry === "-" ? `sep-${index}` : entry} entry={entry} />
+        ))}
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 
-function MenuItem({
-  entry,
-  clip,
-  onReplace,
-}: {
-  entry: MenuEntry;
-  clip: ClipId | null;
-  onReplace: (clip: ClipId) => void;
-}) {
+function MenuItem({ entry }: { entry: MenuEntry }) {
   if (entry === "-") return <ContextMenuSeparator />;
-  if (entry === "replace-media") return <ReplaceMediaItem clip={clip} onReplace={onReplace} />;
   if (entry === "rename-clip") return <RenameClipItem />;
   return <ActionItem id={entry} />;
 }
@@ -121,7 +100,7 @@ function RenameClipItem() {
 }
 
 /** A registered action: the same label, shortcut and enabled state as in the Edit menu. */
-function ActionItem({ id }: { id: Exclude<MenuEntry, "-" | "replace-media" | "rename-clip"> }) {
+function ActionItem({ id }: { id: Exclude<MenuEntry, "-" | "rename-clip"> }) {
   const ctx = useActionContext();
   const action = getAction(id);
   const shortcut = shortcutLabel(action);
@@ -141,20 +120,6 @@ function ActionItem({ id }: { id: Exclude<MenuEntry, "-" | "replace-media" | "re
     >
       {actionLabel(action, ctx)}
       {shortcut && <ContextMenuShortcut>{shortcut}</ContextMenuShortcut>}
-    </ContextMenuItem>
-  );
-}
-
-/** Replace media acts on the right-clicked clip, when it is a media clip on a video or audio track. */
-function ReplaceMediaItem({ clip, onReplace }: { clip: ClipId | null; onReplace: (clip: ClipId) => void }) {
-  const enabled = useProjectStore((s) => {
-    const found = clip && s.state && findClip(s.state.project.tracks, clip);
-    return Boolean(found && canReplaceMedia(found.track.kind, found.clip));
-  });
-  return (
-    <ContextMenuItem disabled={!enabled} onSelect={() => clip && onReplace(clip)}>
-      <Replace aria-hidden />
-      {t.timeline.replaceMedia.action}
     </ContextMenuItem>
   );
 }

@@ -7,10 +7,12 @@
 import { frameDuration } from "@/lib/time";
 import { playheadStore, seekSource, seekTo, stepSource, stepTo } from "@/stores/playheadStore";
 import { useProjectStore } from "@/stores/projectStore";
+import { selectionStore, setSelection } from "@/stores/selectionStore";
 import { setViewport, timelineViewStore } from "@/stores/timelineViewStore";
 
 import { revealTime, ZOOM_STEP, zoomAnchor, zoomAt, zoomTo, zoomToFit } from "./geometry";
 import { editPoints, frameStep, lastFrame, nextEdit, previousEdit } from "./navigation";
+import { cycleSelectionAtTime } from "./selection";
 
 const project = () => useProjectStore.getState().state?.project;
 
@@ -51,6 +53,17 @@ export function stepFrames(frames: number) {
     frameStep(playheadStore.getState().time, frames, frameDuration(p.settings.frameRate), p.duration),
   );
   reveal();
+}
+
+/**
+ * F3.75 (D): selects the clip under the playhead, so clips can be reached without a pointer.
+ * Pressing D again walks down through stacked clips and their link groups.
+ */
+export function selectClipAtPlayhead() {
+  const p = project();
+  if (!p) return;
+  const next = cycleSelectionAtTime(p.tracks, selectionStore.getState().clips, playheadStore.getState().time);
+  if (next) setSelection(next);
 }
 
 /** Up (`-1`) / Down (`1`): the previous or next clip boundary on any track, 0 or the end. */

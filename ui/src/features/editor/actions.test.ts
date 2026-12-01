@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { t } from "@/i18n";
 import { setPlatform } from "@/lib/platform";
-import type { ProjectState } from "@/stores/projectStore";
+import { playheadStore } from "@/stores/playheadStore";
+import { type ProjectState, useProjectStore } from "@/stores/projectStore";
+import { selectionStore } from "@/stores/selectionStore";
 
 import {
   type Action,
@@ -37,6 +39,7 @@ const ctx = (overrides: Partial<ActionContext> = {}): ActionContext => ({
   gapSelected: false,
   linkToggle: null,
   canDetach: false,
+  canReplace: false,
   canReverse: false,
   reversed: false,
   textClip: null,
@@ -242,6 +245,10 @@ describe("shortcutGroups", () => {
       { id: "ripple-delete", label: t.edit.rippleDelete, keys: ["Shift+Del"] },
       { id: "trim-left", label: t.edit.trimLeft, keys: ["Q"] },
       { id: "trim-right", label: t.edit.trimRight, keys: ["W"] },
+      { id: "nudge-clip-left", label: t.edit.nudgeLeft, keys: ["Alt+Left"] },
+      { id: "nudge-clip-right", label: t.edit.nudgeRight, keys: ["Alt+Right"] },
+      { id: "nudge-clip-up", label: t.edit.nudgeUp, keys: ["Alt+Up"] },
+      { id: "nudge-clip-down", label: t.edit.nudgeDown, keys: ["Alt+Down"] },
       { id: "add-marker", label: t.edit.addMarker, keys: ["M"] },
       { id: "copy-attributes", label: t.edit.copyAttributes, keys: ["Ctrl+Alt+C"] },
       { id: "paste-attributes", label: t.edit.pasteAttributes, keys: ["Ctrl+Alt+V"] },
@@ -256,6 +263,7 @@ describe("shortcutGroups", () => {
       { id: "merge-captions", label: t.edit.mergeCaptions, keys: ["Ctrl+M"] },
       { id: "split-caption", label: t.edit.splitCaption, keys: [`Ctrl+Shift+${t.keys.enter}`] },
       { id: "select-all", label: t.edit.selectAll, keys: ["Ctrl+A"] },
+      { id: "select-at-playhead", label: t.edit.selectAtPlayhead, keys: ["D"] },
       { id: "deselect", label: t.edit.deselect, keys: [t.keys.escape] },
       { id: "preferences", label: t.edit.preferences, keys: ["Ctrl+,"] },
     ]);
@@ -456,6 +464,40 @@ describe("timeline edit actions", () => {
     expect(item(ctx({ clipsSelected: true, canDetach: true }), "detach-audio")?.disabled).toBe(false);
   });
 
+  it("offers replace media for a selected media clip (F1.51, F3.75)", () => {
+    expect(item(ctx({ clipsSelected: true }), "replace-media")?.disabled).toBe(true);
+    expect(item(ctx({ clipsSelected: true, canReplace: true }), "replace-media")?.disabled).toBe(false);
+    expect(item(ctx({ clipsSelected: true, canReplace: true }), "replace-media")?.label).toBe(
+      t.timeline.replaceMedia.action,
+    );
+  });
+
+  it("selects the clip at the playhead with D, walking stacked clips", () => {
+    useProjectStore.setState({
+      state: {
+        project: {
+          duration: 100,
+          settings: { frameRate: { num: 25, den: 1 } },
+          tracks: [
+            { id: "v1", kind: "video", locked: false, clips: [{ id: "a", start: 0, duration: 50 }] },
+            { id: "v2", kind: "video", locked: false, clips: [{ id: "c", start: 0, duration: 50 }] },
+          ],
+        },
+      } as unknown as ProjectState,
+    });
+    playheadStore.setState({ time: 10 });
+    selectionStore.setState({ clips: [], gap: null });
+    const select = getAction("select-at-playhead");
+    select.run();
+    expect(selectionStore.getState().clips).toEqual(["a"]);
+    select.run();
+    expect(selectionStore.getState().clips).toEqual(["c"]);
+    select.run();
+    expect(selectionStore.getState().clips).toEqual(["a"]);
+    useProjectStore.setState({ state: null });
+    selectionStore.setState({ clips: [], gap: null });
+  });
+
   it("offers freeze frame with Shift+F and reverse as a toggle in the Edit menu (F1.81, F1.82)", () => {
     const freeze = item(ctx(), "freeze-frame");
     expect(freeze).toMatchObject({ label: t.edit.freezeFrame, shortcut: "Shift+F", disabled: false });
@@ -519,6 +561,7 @@ describe("clipFlags", () => {
     expect(clipFlags(null, ["a"])).toEqual({
       linkToggle: null,
       canDetach: false,
+      canReplace: false,
       canReverse: false,
       reversed: false,
       textClip: null,
@@ -530,6 +573,12 @@ describe("clipFlags", () => {
     expect(clipFlags(state, ["a", "b"])).toMatchObject({ canReverse: true, reversed: false });
     expect(clipFlags(state, ["b", "i"])).toMatchObject({ canReverse: true, reversed: true });
     expect(clipFlags(state, ["i"])).toMatchObject({ canReverse: false, reversed: false });
+  });
+
+  it("offers replace media for a media clip on a video or audio track (F1.51)", () => {
+    expect(clipFlags(state, ["a"])).toMatchObject({ canReplace: true });
+    expect(clipFlags(state, ["b"])).toMatchObject({ canReplace: true });
+    expect(clipFlags(null, [])).toMatchObject({ canReplace: false });
   });
 });
 

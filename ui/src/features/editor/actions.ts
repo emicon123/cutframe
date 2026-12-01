@@ -35,6 +35,7 @@ import {
   duplicateSelection,
   freezeAtPlayhead,
   markRange,
+  nudgeSelection,
   pasteAtPlayhead,
   pasteClipAttributes,
   selectBeyondPlayhead,
@@ -44,7 +45,14 @@ import {
   toggleReverseSelection,
   trimToPlayhead,
 } from "@/features/timeline/editActions";
-import { canDetachAudio, linkToggle, type LinkToggle } from "@/features/timeline/linking";
+import {
+  canDetachAudio,
+  canReplaceMedia,
+  findClip,
+  linkToggle,
+  type LinkToggle,
+} from "@/features/timeline/linking";
+import { openReplaceMedia } from "@/features/timeline/replaceMediaStore";
 import { mediaKinds, reverseState } from "@/features/timeline/retime";
 import { addTextAtPlayhead, editSelectedText, selectedTextClip } from "@/features/text/addText";
 import {
@@ -52,6 +60,7 @@ import {
   goToEnd,
   goToStart,
   jumpToEdit,
+  selectClipAtPlayhead,
   stepFrames,
   zoomStep,
 } from "@/features/timeline/navActions";
@@ -114,6 +123,8 @@ export type ActionContext = {
   linkToggle: LinkToggle;
   /** A selected clip still plays its own sound, so detach audio applies (F1.50). */
   canDetach: boolean;
+  /** The first selected clip is media on a video or audio track, so replace media applies (F1.51). */
+  canReplace: boolean;
   /** A selected clip is a video or audio media clip, so reverse applies (F1.81). */
   canReverse: boolean;
   /** Every selected clip that can be reversed plays reversed (the toggle's check mark). */
@@ -147,7 +158,7 @@ export type SelectionFlags = Pick<ActionContext, "clipsSelected" | "gapSelected"
 /** The part that depends on both the selection and the clips it names. */
 export type ClipFlags = Pick<
   ActionContext,
-  "linkToggle" | "canDetach" | "canReverse" | "reversed" | "textClip" | "canMergeCaptions"
+  "linkToggle" | "canDetach" | "canReplace" | "canReverse" | "reversed" | "textClip" | "canMergeCaptions"
 >;
 
 /** The captions-store part of the context. */
@@ -178,6 +189,7 @@ export type ActionId =
   | "undo"
   | "redo"
   | "select-all"
+  | "select-at-playhead"
   | "deselect"
   | "split"
   | "delete"
@@ -188,6 +200,10 @@ export type ActionId =
   | "copy"
   | "paste"
   | "duplicate"
+  | "nudge-clip-left"
+  | "nudge-clip-right"
+  | "nudge-clip-up"
+  | "nudge-clip-down"
   | "add-marker"
   | "copy-attributes"
   | "paste-attributes"
@@ -198,6 +214,7 @@ export type ActionId =
   | "select-backward"
   | "link-toggle"
   | "detach-audio"
+  | "replace-media"
   | "freeze-frame"
   | "reverse"
   | "add-text"
@@ -403,6 +420,15 @@ export const ACTIONS: readonly Action[] = [
     enabled: editing,
     run: selectAll,
   },
+  // F3.75: reach a clip without a pointer; D again walks down stacked clips.
+  {
+    id: "select-at-playhead",
+    label: t.edit.selectAtPlayhead,
+    shortcuts: [{ key: "d" }],
+    scope: "timeline",
+    enabled: editing,
+    run: selectClipAtPlayhead,
+  },
   // Before `deselect`: Escape leaves full screen, then a source preview, and only then deselects.
   {
     id: "full-screen",
@@ -467,6 +493,39 @@ export const ACTIONS: readonly Action[] = [
     scope: "timeline",
     enabled: editing,
     run: () => void trimToPlayhead("right"),
+  },
+  // F3.75: move the selection with the keyboard; Alt keeps the playhead keys on the arrows.
+  {
+    id: "nudge-clip-left",
+    label: t.edit.nudgeLeft,
+    shortcuts: [{ key: "ArrowLeft", alt: true }],
+    scope: "timeline",
+    enabled: clipsSelected,
+    run: () => void nudgeSelection(-1, 0),
+  },
+  {
+    id: "nudge-clip-right",
+    label: t.edit.nudgeRight,
+    shortcuts: [{ key: "ArrowRight", alt: true }],
+    scope: "timeline",
+    enabled: clipsSelected,
+    run: () => void nudgeSelection(1, 0),
+  },
+  {
+    id: "nudge-clip-up",
+    label: t.edit.nudgeUp,
+    shortcuts: [{ key: "ArrowUp", alt: true }],
+    scope: "timeline",
+    enabled: clipsSelected,
+    run: () => void nudgeSelection(0, -1),
+  },
+  {
+    id: "nudge-clip-down",
+    label: t.edit.nudgeDown,
+    shortcuts: [{ key: "ArrowDown", alt: true }],
+    scope: "timeline",
+    enabled: clipsSelected,
+    run: () => void nudgeSelection(0, 1),
   },
   {
     id: "cut",
@@ -590,6 +649,17 @@ export const ACTIONS: readonly Action[] = [
     scope: "timeline",
     enabled: (ctx) => editing(ctx) && ctx.canDetach,
     run: () => void detachSelectedAudio(),
+  },
+  // F1.51/F3.75: the context menu's replace action, also reachable from the Edit menu.
+  {
+    id: "replace-media",
+    label: t.timeline.replaceMedia.action,
+    scope: "timeline",
+    enabled: (ctx) => clipsSelected(ctx) && ctx.canReplace,
+    run: () => {
+      const clip = selectionStore.getState().clips[0];
+      if (clip) openReplaceMedia(clip);
+    },
   },
   {
     id: "freeze-frame",
@@ -931,6 +1001,10 @@ export const MENUS: readonly Menu[] = [
       "ripple-delete",
       "trim-left",
       "trim-right",
+      "nudge-clip-left",
+      "nudge-clip-right",
+      "nudge-clip-up",
+      "nudge-clip-down",
       SEPARATOR,
       "add-marker",
       "copy-attributes",
@@ -945,6 +1019,7 @@ export const MENUS: readonly Menu[] = [
       SEPARATOR,
       "link-toggle",
       "detach-audio",
+      "replace-media",
       SEPARATOR,
       "freeze-frame",
       "reverse",
@@ -959,6 +1034,7 @@ export const MENUS: readonly Menu[] = [
       "magnetic",
       SEPARATOR,
       "select-all",
+      "select-at-playhead",
       "deselect",
       SEPARATOR,
       "history-panel",
@@ -1029,6 +1105,7 @@ const NO_SELECTION: SelectionFlags = { clipsSelected: false, gapSelected: false 
 const NO_CLIP_FLAGS: ClipFlags = {
   linkToggle: null,
   canDetach: false,
+  canReplace: false,
   canReverse: false,
   reversed: false,
   textClip: null,
@@ -1103,9 +1180,11 @@ export function clipFlags(state: ProjectState | null, selected: readonly ClipId[
   const tracks = state?.project.tracks ?? [];
   const reverse =
     state && selected.length > 0 ? reverseState(tracks, mediaKinds(state.project.media), selected) : null;
+  const first = selected[0] === undefined ? null : findClip(tracks, selected[0]);
   return {
     linkToggle: linkToggle(tracks, selected),
     canDetach: canDetachAudio(tracks, selected),
+    canReplace: first !== null && canReplaceMedia(first.track.kind, first.clip),
     canReverse: reverse !== null,
     reversed: reverse?.reversed ?? false,
     textClip: selectedTextClip(tracks, selected),
