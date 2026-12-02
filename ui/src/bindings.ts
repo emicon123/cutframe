@@ -750,6 +750,12 @@ export const commands = {
 	 */
 	listFonts: (options?: InvokeOptions) => __TAURI_INVOKE<FontFamilyInfo[]>("list_fonts", undefined, options),
 	/**
+	 *  Every installed effect package, for the library panel (design `effects.md` §6, task 0530).
+	 *  Immutable for the session: call once, filter and search locally. Packages that failed to load
+	 *  are not listed (a warning with the reason was logged at start-up).
+	 */
+	listEffects: (options?: InvokeOptions) => __TAURI_INVOKE<EffectInfo_Serialize[]>("list_effects", undefined, options),
+	/**
 	 *  Copies font files (`.ttf`, `.otf`, `.ttc`) into `<app data>/fonts/` (deduplicated by content;
 	 *  a name clash gets a numeric suffix) and adds them to the font library. Not an undoable edit:
 	 *  fonts are app data, not part of the project. Per-file failures are in `rejected`.
@@ -930,6 +936,9 @@ export type Animated_Serialize<T> = {
 	keyframes?: Keyframe<T>[],
 };
 
+/**  The clip slot an animation package may fill (design §4.6). */
+export type AnimationSlot = "in" | "out" | "combo";
+
 export type AppInfo = AppInfo_Serialize | AppInfo_Deserialize;
 
 /**
@@ -1047,6 +1056,12 @@ export type CaptionWord = {
 	/**  Byte range `byte_start..byte_end` of `content`, non-empty, on char boundaries. */
 	byteStart: number,
 	byteEnd: number,
+};
+
+/**  One option of a `choice` parameter. */
+export type ChoiceOptionView = {
+	id: string,
+	name: { [key in string]: string },
 };
 
 /**  Identifies a clip within a project. */
@@ -1178,6 +1193,87 @@ export type EditPhase =
  *  (keyboard nudge, typed value).
  */
 "commit";
+
+/**  Kebab-case id of a package, ≤ [`MAX_EFFECT_ID_LEN`] bytes. Serialized as a string. */
+export type EffectId = string;
+
+/**
+ *  One effect package as the library shows it (`list_effects`, design `effects.md` §6). The
+ *  catalogue is immutable for the session, so the UI asks once and filters locally.
+ */
+export type EffectInfo = EffectInfo_Serialize | EffectInfo_Deserialize;
+
+/**
+ *  One effect package as the library shows it (`list_effects`, design `effects.md` §6). The
+ *  catalogue is immutable for the session, so the UI asks once and filters locally.
+ */
+export type EffectInfo_Deserialize = {
+	id: EffectId,
+	version: number,
+	kind: EffectKind,
+	/**  One of the fixed keys per kind (design §9.1); the UI translates it. */
+	category: string,
+	name: { [key in string]: string },
+	description?: { [key in string]: string } | null,
+	/**  Search-only tags, by locale. */
+	tags: { [key in string]: string[] },
+	params: ParamInfo_Deserialize[],
+	/**  The preview strip, when the package has one. */
+	preview?: EffectPreview | null,
+	/**  The suggested duration of a transition or an animation. */
+	defaultDuration?: Time | null,
+	/**  The slots an animation package fills; empty for the other kinds. */
+	slots: AnimationSlot[],
+};
+
+/**
+ *  One effect package as the library shows it (`list_effects`, design `effects.md` §6). The
+ *  catalogue is immutable for the session, so the UI asks once and filters locally.
+ */
+export type EffectInfo_Serialize = {
+	id: EffectId,
+	version: number,
+	kind: EffectKind,
+	/**  One of the fixed keys per kind (design §9.1); the UI translates it. */
+	category: string,
+	name: { [key in string]: string },
+	description: { [key in string]: string } | null,
+	/**  Search-only tags, by locale. */
+	tags: { [key in string]: string[] },
+	params: ParamInfo_Serialize[],
+	/**  The preview strip, when the package has one. */
+	preview: EffectPreview | null,
+	/**  The suggested duration of a transition or an animation. */
+	defaultDuration: Time | null,
+	/**  The slots an animation package fills; empty for the other kinds. */
+	slots: AnimationSlot[],
+};
+
+/**
+ *  What a package is for. The library has a tab per kind and validation treats them differently
+ *  (design §3.1).
+ */
+export type EffectKind = 
+/**  A look, one per clip. */
+"filter" | 
+/**  The adjustment set, one per clip. */
+"adjust" | 
+/**  A stackable effect. */
+"effect" | 
+/**  A transition between two clips. */
+"transition" | 
+/**  An in / out / combo motion applied to a clip. */
+"animation";
+
+/**
+ *  The preview strip of a package: `frames` tiles of 160 x 90 side by side, served by
+ *  `/effect/<id>/preview?v=<version>` (design §9.2).
+ */
+export type EffectPreview = {
+	frames: number,
+	/**  The package version the strip belongs to; the `v` of its `media://` URL. */
+	version: string,
+};
 
 /**
  *  An export encoder implementation (export.md §4.4). Keys are stable; `CUTFRAME_ENCODERS`
@@ -2228,6 +2324,67 @@ export type OpenFileRequested = {
 	path: string,
 };
 
+/**  One parameter of a package, with everything a widget needs. */
+export type ParamInfo = ParamInfo_Serialize | ParamInfo_Deserialize;
+
+/**  One parameter of a package, with everything a widget needs. */
+export type ParamInfo_Deserialize = {
+	id: string,
+	name: { [key in string]: string },
+	/**  The type and its limits, tagged by `type`. */
+	spec: ParamSpecView_Deserialize,
+	/**  The value an instance uses when the user did not change it. */
+	default: ParamValue,
+	/**  Whether keyframes may animate it (task 0520). */
+	animatable: boolean,
+	/**  Widget hint for a `float` parameter. */
+	ui?: ParamUi | null,
+	/**  Unit hint for a `float` parameter. */
+	unit?: ParamUnit | null,
+};
+
+/**  One parameter of a package, with everything a widget needs. */
+export type ParamInfo_Serialize = {
+	id: string,
+	name: { [key in string]: string },
+	/**  The type and its limits, tagged by `type`. */
+	spec: ParamSpecView_Serialize,
+	/**  The value an instance uses when the user did not change it. */
+	default: ParamValue,
+	/**  Whether keyframes may animate it (task 0520). */
+	animatable: boolean,
+	/**  Widget hint for a `float` parameter. */
+	ui: ParamUi | null,
+	/**  Unit hint for a `float` parameter. */
+	unit: ParamUnit | null,
+};
+
+/**  The type of a parameter with its limits (design §3.2), tagged by `type`. */
+export type ParamSpecView = ParamSpecView_Serialize | ParamSpecView_Deserialize;
+
+/**  The type of a parameter with its limits (design §3.2), tagged by `type`. */
+export type ParamSpecView_Deserialize = { type: "float"; min: number | null; max: number | null; step?: number | null } | { type: "int"; min: number; max: number } | { type: "bool" } | { type: "choice"; options: ChoiceOptionView[] } | { type: "color" } | { type: "point" };
+
+/**  The type of a parameter with its limits (design §3.2), tagged by `type`. */
+export type ParamSpecView_Serialize = { type: "float"; min: number | null; max: number | null; step: number | null } | { type: "int"; min: number; max: number } | { type: "bool" } | { type: "choice"; options: ChoiceOptionView[] } | { type: "color" } | { type: "point" };
+
+/**  Display hint for a `float` parameter's widget (design §3.2). */
+export type ParamUi = "slider" | "angle";
+
+/**
+ *  Display hint for a `float` parameter (design §3.2). The engine converts nothing: `percent`
+ *  values arrive as the stored number.
+ */
+export type ParamUnit = "none" | 
+/**  A fraction of the input height. */
+"fraction" | "percent" | "degrees" | "seconds";
+
+/**
+ *  A parameter value. Untagged; the manifest decides which variant is valid. The order matters
+ *  for deserialization: a choice id is kebab-case and never parses as a colour (design §3.3).
+ */
+export type ParamValue = boolean | number | null | Rgba8 | Vec2 | string;
+
 /**  Where [`AddClips`] puts its clips. Several clips go one after another. */
 export type Placement = 
 /**
@@ -2307,6 +2464,11 @@ export type Preferences_Deserialize = {
 	 *  deletes inside its `cutframe-cache` subfolder.
 	 */
 	cacheDir?: string | null,
+	/**
+	 *  Effect package ids the user starred in the library (task 0530). Order is the order they were
+	 *  added; an id whose package is not installed is kept, so reinstalling restores the star.
+	 */
+	favoriteEffects?: string[],
 };
 
 export type Preferences_Serialize = {
@@ -2324,6 +2486,11 @@ export type Preferences_Serialize = {
 	 *  deletes inside its `cutframe-cache` subfolder.
 	 */
 	cacheDir: string | null,
+	/**
+	 *  Effect package ids the user starred in the library (task 0530). Order is the order they were
+	 *  added; an id whose package is not installed is kept, so reinstalling restores the star.
+	 */
+	favoriteEffects: string[],
 };
 
 /**  A rectangle in preview-window pixels (see `PreviewPoint`). It may extend past the window. */
@@ -3473,6 +3640,7 @@ export type MockCommandHandlers = {
     setText: (args: { clip: ClipId; content: string; phase: EditPhase }) => null | Promise<null>,
     setTextStyle: (args: { clips: ClipId[]; value: TextStyleValue; phase: EditPhase }) => null | Promise<null>,
     listFonts: () => FontFamilyInfo[] | Promise<FontFamilyInfo[]>,
+    listEffects: () => EffectInfo_Serialize[] | Promise<EffectInfo_Serialize[]>,
     importFonts: (args: { paths: string[] }) => FontImport | Promise<FontImport>,
     importFontsDialog: (args: { filterLabel: string }) => FontImport | null | Promise<FontImport | null>,
     listSpeechModels: () => SpeechModelInfo_Serialize[] | Promise<SpeechModelInfo_Serialize[]>,
@@ -3605,6 +3773,7 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "set_text": return mockCommandHandler(mockHandlers.setText, "set_text", args);
             case "set_text_style": return mockCommandHandler(mockHandlers.setTextStyle, "set_text_style", args);
             case "list_fonts": return mockCommandHandler(mockHandlers.listFonts, "list_fonts", args);
+            case "list_effects": return mockCommandHandler(mockHandlers.listEffects, "list_effects", args);
             case "import_fonts": return mockCommandHandler(mockHandlers.importFonts, "import_fonts", args);
             case "import_fonts_dialog": return mockCommandHandler(mockHandlers.importFontsDialog, "import_fonts_dialog", args);
             case "list_speech_models": return mockCommandHandler(mockHandlers.listSpeechModels, "list_speech_models", args);

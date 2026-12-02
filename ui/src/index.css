@@ -94,6 +94,26 @@
   --radius-xl: calc(var(--radius) + 4px);
 }
 
+/* A package preview strip (design `effects.md` §9.2): `--fx-frames` frames side by side, animated
+   on hover only; a package without a strip never uses these classes. */
+.effect-preview {
+  background-repeat: no-repeat;
+  background-size: calc(var(--fx-frames, 1) * 100%) 100%;
+}
+
+.group:hover .effect-preview {
+  animation: effect-preview 0.8s steps(var(--fx-frames, 1)) infinite;
+}
+
+@keyframes effect-preview {
+  from {
+    background-position-x: 0%;
+  }
+  to {
+    background-position-x: 100%;
+  }
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

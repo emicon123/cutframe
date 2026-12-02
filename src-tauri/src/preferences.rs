@@ -18,7 +18,7 @@ use serde_json::Value;
 
 use crate::project_file;
 
-pub const CURRENT_PREFERENCES_VERSION: u32 = 2;
+pub const CURRENT_PREFERENCES_VERSION: u32 = 3;
 
 /// File name inside the app config directory.
 pub const FILE_NAME: &str = "preferences.json";
@@ -47,6 +47,9 @@ pub struct Preferences {
     /// Absolute folder that holds the cache; `None` = the app's cache directory. The app only
     /// deletes inside its `cutframe-cache` subfolder.
     pub cache_dir: Option<String>,
+    /// Effect package ids the user starred in the library (task 0530). Order is the order they were
+    /// added; an id whose package is not installed is kept, so reinstalling restores the star.
+    pub favorite_effects: Vec<String>,
 }
 
 /// UI language. The UI picks its translation table by this key; `System` follows the Windows
@@ -69,6 +72,7 @@ impl Default for Preferences {
             default_transition_duration: Time::from_flicks(FLICKS_PER_SECOND / 2),
             language: UiLanguage::System,
             cache_dir: None,
+            favorite_effects: Vec::new(),
         }
     }
 }
@@ -84,6 +88,8 @@ pub enum PreferencesError {
     NotWholeSeconds,
     #[error("cacheDir must be an absolute path")]
     RelativeCacheDir,
+    #[error("favoriteEffects must be unique kebab-case effect ids")]
+    FavoriteEffects,
 }
 
 impl Preferences {
@@ -92,7 +98,8 @@ impl Preferences {
         check_autosave(self.autosave_interval)?;
         check_image_duration(self.default_image_duration)?;
         check_transition_duration(self.default_transition_duration)?;
-        check_cache_dir(self.cache_dir.as_deref())
+        check_cache_dir(self.cache_dir.as_deref())?;
+        check_favorite_effects(&self.favorite_effects)
     }
 
     /// Replaces each invalid field with its default (logged), so a bad value never stops the
@@ -130,6 +137,16 @@ impl Preferences {
             check_cache_dir(self.cache_dir.as_deref()).is_err(),
         ) {
             self.cache_dir = defaults.cache_dir;
+        }
+        // A bad or repeated id is dropped, not the whole list: a package can disappear and come
+        // back, and the user's other stars still mean something.
+        let favorites = self.favorite_effects.clone();
+        let mut seen = std::collections::BTreeSet::new();
+        self.favorite_effects
+            .retain(|id| app_core::effects::EffectId::is_valid(id) && seen.insert(id.clone()));
+        if self.favorite_effects != favorites {
+            tracing::warn!(field = "favoriteEffects", "invalid or repeated ids dropped");
+            replaced.push("favoriteEffects");
         }
         self.schema_version = CURRENT_PREFERENCES_VERSION;
         replaced
@@ -201,6 +218,18 @@ fn check_cache_dir(dir: Option<&str>) -> Result<(), PreferencesError> {
     }
 }
 
+fn check_favorite_effects(ids: &[String]) -> Result<(), PreferencesError> {
+    let mut seen = std::collections::BTreeSet::new();
+    if ids
+        .iter()
+        .all(|id| app_core::effects::EffectId::is_valid(id) && seen.insert(id))
+    {
+        Ok(())
+    } else {
+        Err(PreferencesError::FavoriteEffects)
+    }
+}
+
 /// `time` (non-negative flicks) as a [`Duration`], exact to the nanosecond.
 fn to_duration(time: Time) -> Duration {
     let flicks = u128::try_from(time.flicks()).unwrap_or(0);
@@ -255,7 +284,7 @@ pub fn load(text: &str) -> Result<Loaded, LoadError> {
 type Step = fn(Value) -> Value;
 
 /// `MIGRATIONS[i]` upgrades version `i + 1` to `i + 2`.
-const MIGRATIONS: [Step; CURRENT_PREFERENCES_VERSION as usize - 1] = [v1_to_v2];
+const MIGRATIONS: [Step; CURRENT_PREFERENCES_VERSION as usize - 1] = [v1_to_v2, v2_to_v3];
 
 /// v2 adds `system` and `pl` to `language`. English was the only choice in v1, never a decision
 /// of the user, so a v1 `en` becomes `system` (the UI then follows the Windows language).
@@ -264,6 +293,13 @@ fn v1_to_v2(mut value: Value) -> Value {
         value["language"] = "system".into();
     }
     value["schemaVersion"] = 2.into();
+    value
+}
+
+/// v3 adds `favoriteEffects` (task 0530). The field's default (empty) is the right value for an
+/// older file, so the step only bumps the version.
+fn v2_to_v3(mut value: Value) -> Value {
+    value["schemaVersion"] = 3.into();
     value
 }
 
@@ -530,7 +566,7 @@ mod tests {
                 default_transition_duration: Time::from_flicks(FLICKS_PER_SECOND),
                 // v1 knew only English: it now follows the system language.
                 language: UiLanguage::System,
-                cache_dir: None,
+                ..Preferences::default()
             }
         );
         let v2 = load(&fixtures()[1].1).unwrap().preferences;
@@ -542,8 +578,13 @@ mod tests {
                 default_image_duration: secs(4),
                 default_transition_duration: Time::from_flicks(FLICKS_PER_SECOND),
                 language: UiLanguage::Pl,
-                cache_dir: None,
+                ..Preferences::default()
             }
+        );
+        let v3 = load(&fixtures()[2].1).unwrap().preferences;
+        assert_eq!(
+            v3.favorite_effects,
+            ["warm-film".to_owned(), "gaussian-blur".to_owned()]
         );
     }
 
@@ -556,6 +597,51 @@ mod tests {
         );
         let missing = v1_to_v2(serde_json::json!({ "schemaVersion": 1 }));
         assert_eq!(missing, serde_json::json!({ "schemaVersion": 2 }));
+    }
+
+    #[test]
+    fn v2_to_v3_only_bumps_the_version() {
+        let migrated = v2_to_v3(serde_json::json!({ "schemaVersion": 2, "language": "pl" }));
+        assert_eq!(
+            migrated,
+            serde_json::json!({ "schemaVersion": 3, "language": "pl" })
+        );
+    }
+
+    #[test]
+    fn favorite_effects_must_be_unique_kebab_case_ids() {
+        let mut prefs = Preferences {
+            favorite_effects: vec!["warm-film".into(), "gaussian-blur".into()],
+            ..Preferences::default()
+        };
+        assert_eq!(prefs.validate(), Ok(()));
+        for bad in [
+            vec!["Warm Film".into()],
+            vec!["warm-film".into(), "warm-film".into()],
+            vec!["".into()],
+        ] {
+            prefs.favorite_effects = bad;
+            assert_eq!(prefs.validate(), Err(PreferencesError::FavoriteEffects));
+        }
+    }
+
+    #[test]
+    fn sanitize_keeps_the_valid_favorites_and_drops_the_rest() {
+        let mut prefs = Preferences {
+            favorite_effects: vec![
+                "warm-film".into(),
+                "Not An Id".into(),
+                "warm-film".into(),
+                "gaussian-blur".into(),
+            ],
+            ..Preferences::default()
+        };
+        assert_eq!(prefs.sanitize(), ["favoriteEffects"]);
+        assert_eq!(
+            prefs.favorite_effects,
+            ["warm-film".to_owned(), "gaussian-blur".to_owned()]
+        );
+        assert!(prefs.sanitize().is_empty());
     }
 
     #[test]
@@ -590,12 +676,13 @@ mod tests {
         assert_eq!(
             value,
             serde_json::json!({
-                "schemaVersion": 2,
+                "schemaVersion": 3,
                 "autosaveInterval": null,
                 "defaultImageDuration": 3_528_000_000_i64,
                 "defaultTransitionDuration": 352_800_000,
                 "language": "system",
                 "cacheDir": null,
+                "favoriteEffects": [],
             })
         );
     }
@@ -612,8 +699,8 @@ mod tests {
     #[test]
     fn rejects_newer_missing_and_broken_files() {
         assert!(matches!(
-            load(r#"{ "schemaVersion": 3 }"#),
-            Err(LoadError::TooNew { found: 3 })
+            load(r#"{ "schemaVersion": 4 }"#),
+            Err(LoadError::TooNew { found: 4 })
         ));
         for text in [
             "{}",
@@ -684,10 +771,10 @@ mod tests {
         assert_eq!(startup.backup_of_version, Some(1), "older version");
         assert_eq!(startup.preferences.autosave_interval, Some(secs(120)));
 
-        fs::write(&path, &fixtures()[1].1).unwrap();
+        fs::write(&path, &fixtures()[2].1).unwrap();
         let startup = read_startup(&path);
         assert_eq!(startup.backup_of_version, None, "current version");
-        assert_eq!(startup.preferences.autosave_interval, Some(secs(90)));
+        assert_eq!(startup.preferences.favorite_effects.len(), 2);
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 mod autosave;
 mod captions;
+mod effects;
 mod export;
 mod ffmpeg_check;
 mod fonts;
@@ -161,6 +162,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::set_text,
             commands::set_text_style,
             commands::list_fonts,
+            commands::list_effects,
             commands::import_fonts,
             commands::import_fonts_dialog,
             commands::list_speech_models,
@@ -309,12 +311,17 @@ pub fn run() {
                 &preferences.cache_root(),
             )));
             let spawner = jobs.spawner();
+            // Effect packages are read once, before the first project and the first command
+            // (design `effects.md` §3.1); a broken package is skipped with a warning.
+            let effects =
+                std::sync::Arc::new(effects::load(effects::bundled_dir(app.handle()).as_deref()));
             // Delete old cache versions and trim the current one, in the background.
             let housekeeping = Arc::clone(&previews);
             spawner.run(Priority::Background, move || housekeeping.clean_up());
             app.manage(protocol::MediaServer::start(protocol::context(
                 app.handle(),
                 Arc::clone(&previews),
+                Arc::clone(&effects),
                 spawner,
                 recent.covers_dir().to_path_buf(),
             )));
@@ -343,6 +350,7 @@ pub fn run() {
             app.manage(
                 state
                     .with_fonts(fonts)
+                    .with_effects(effects)
                     .with_preview(preview)
                     .with_preferences(preferences)
                     .with_recent(recent),

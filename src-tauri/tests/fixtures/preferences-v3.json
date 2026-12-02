@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 3,
+  "autosaveInterval": 63504000000,
+  "defaultImageDuration": 2822400000,
+  "defaultTransitionDuration": 352800000,
+  "language": "en",
+  "cacheDir": null,
+  "favoriteEffects": ["warm-film", "gaussian-blur"]
+}

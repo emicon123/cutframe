@@ -1,0 +1,43 @@
+{
+  "id": "gaussian-blur",
+  "version": 1,
+  "kind": "effect",
+  "category": "blur",
+  "name": { "en": "Blur", "pl": "Rozmycie" },
+  "description": {
+    "en": "Softens the picture; the radius is a fraction of the picture height.",
+    "pl": "Zmiękcza obraz; promień jest ułamkiem wysokości obrazu."
+  },
+  "tags": {
+    "en": ["soft", "defocus", "blur"],
+    "pl": ["miękkie", "rozmycie", "defokus"]
+  },
+  "passes": [
+    { "entry": "blur_h", "scale": 0.5 },
+    { "entry": "blur_v", "scale": 0.5 },
+    { "entry": "fx_main" }
+  ],
+  "params": [
+    {
+      "id": "radius",
+      "type": "float",
+      "default": 0.01,
+      "min": 0.0,
+      "max": 0.1,
+      "step": 0.001,
+      "unit": "fraction",
+      "ui": "slider",
+      "name": { "en": "Radius", "pl": "Promień" }
+    },
+    {
+      "id": "mode",
+      "type": "choice",
+      "default": "soft",
+      "options": [
+        { "id": "soft", "name": { "en": "Soft", "pl": "Miękkie" } },
+        { "id": "hard", "name": { "en": "Hard", "pl": "Twarde" } }
+      ],
+      "name": { "en": "Mode", "pl": "Tryb" }
+    }
+  ]
+}

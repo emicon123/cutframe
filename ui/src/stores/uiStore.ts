@@ -11,8 +11,8 @@ export type View = "home" | "editor";
 /** The collapsible side panels that menu actions toggle. */
 export type PanelKey = "mediaBin" | "inspector";
 
-/** The tabs of the left panel: the media bin and the captions panel (design `captions.md` §2). */
-export type LeftTab = "media" | "captions";
+/** The tabs of the left panel: the media bin, the effect library and the captions panel. */
+export type LeftTab = "media" | "library" | "captions";
 
 const SNAPPING_KEY = "timeline.snapping.v1";
 const SKIMMING_KEY = "timeline.skimming.v1";

@@ -17,12 +17,13 @@ import { usePreferencesStore } from "./preferencesStore";
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 
 const stored: Preferences = {
-  schemaVersion: 2,
+  schemaVersion: 3,
   autosaveInterval: 60 * FLICKS_PER_SECOND,
   defaultImageDuration: 5 * FLICKS_PER_SECOND,
   defaultTransitionDuration: FLICKS_PER_SECOND / 2,
   language: "en",
   cacheDir: null,
+  favoriteEffects: [],
 };
 
 const cache = (sizeBytes: string, files: number): CacheInfo => ({

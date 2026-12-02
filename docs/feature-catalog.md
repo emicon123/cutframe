@@ -328,10 +328,10 @@ inserted between existing ones.
 
 | ID | Feature | Notes | Status |
 |---|---|---|---|
-| F2.44 | Categories and animated previews | | ? |
-| F2.45 | Search | | ? |
-| F2.46 | Favourites | | ? |
-| F2.47 | Drag from library to timeline / clip | | ? |
+| F2.44 | Categories and animated previews | 0530: Library tab next to Media and Captions; a tab per package kind present (design §9.1 kinds) and category chips from the manifest `category` in the design's order, an unknown key from a newer package shown as-is; a tile shows `preview.png` as an 8-frame strip stepped by `background-position` on hover only, else a placeholder and the name. Vitest: `features/library/effects.test.ts`, `LibraryPanel.test.tsx`. Missing: no package ships a preview strip yet (the `engine --test effect_previews -- --ignored` generator and the committed strips arrive with 0540/0570), and effects cannot be applied yet (0540). Not manually tested in `pnpm dev` | partial |
+| F2.45 | Search | 0530: search over the localized package name and its tags, English fallback per locale, every whitespace-separated term must match; clears with Esc or the clear button. Vitest: `features/library/effects.test.ts` (case, Polish text, tag-only match, multi-term, no match), `LibraryPanel.test.tsx`. Not manually tested in `pnpm dev` | done |
+| F2.46 | Favourites | 0530: star on each tile, `favoriteEffects` in `preferences.json` (v3, v2 → v3 migration and `preferences-v3.json` fixture; an uninstalled id is kept), favourites-only filter. Rust tests: `preferences.rs`; Vitest: `LibraryPanel.test.tsx`, `effects.test.ts`. Not manually tested in `pnpm dev` | done |
+| F2.47 | Drag from library to timeline / clip | 0530: a tile is a drag source with a typed payload (`application/x-cutframe-library`, `{ kind, effectId }`) and `readLibraryDrag` for future targets. Vitest: `features/library/effects.test.ts`, `LibraryPanel.test.tsx`. Missing: no drop target and no command applying the item (`add_effect`, `set_transition`, `set_clip_animation`) — arrives with 0540/0550/0580. Not manually tested in `pnpm dev` | partial |
 
 ### Clip animations
 

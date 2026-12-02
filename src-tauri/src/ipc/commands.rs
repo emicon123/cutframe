@@ -26,10 +26,11 @@ use uuid::Uuid;
 use super::IpcError;
 use super::events::{PlaybackTick, PreviewLayout};
 use super::types::{
-    AboutInfo, AppInfo, BuildProfile, CacheInfo, ExportCapabilities, ExportCheck, ExportSettings,
-    ExportTarget, FontFamilyInfo, FontImport, JobId, PlaybackTarget, PreviewMode, PreviewOverlay,
-    PreviewQuality, PreviewRect, PreviewView, ProjectState, RecentProject, RecoveryEntry, SeekMode,
-    ShuttleKey, SpeechModel, SpeechModelInfo, SubtitleImport, TranscriptionSettings, UpdateInfo,
+    AboutInfo, AppInfo, BuildProfile, CacheInfo, EffectInfo, ExportCapabilities, ExportCheck,
+    ExportSettings, ExportTarget, FontFamilyInfo, FontImport, JobId, PlaybackTarget, PreviewMode,
+    PreviewOverlay, PreviewQuality, PreviewRect, PreviewView, ProjectState, RecentProject,
+    RecoveryEntry, SeekMode, ShuttleKey, SpeechModel, SpeechModelInfo, SubtitleImport,
+    TranscriptionSettings, UpdateInfo,
 };
 use crate::captions::{self, ModelStore, TranscriptionEnv};
 use crate::export;
@@ -2620,4 +2621,18 @@ pub async fn export_subtitles_dialog(
     })
     .await
     .map_err(|err| IpcError::Internal(err.to_string()))?
+}
+
+/// Every installed effect package, for the library panel (design `effects.md` §6, task 0530).
+/// Immutable for the session: call once, filter and search locally. Packages that failed to load
+/// are not listed (a warning with the reason was logged at start-up).
+#[tauri::command]
+#[specta::specta]
+pub fn list_effects(state: State<'_, AppState>) -> Vec<EffectInfo> {
+    state
+        .effects
+        .packages()
+        .filter(|package| !package.manifest.hidden)
+        .map(EffectInfo::from_package)
+        .collect()
 }

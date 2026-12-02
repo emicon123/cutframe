@@ -49,7 +49,8 @@
       "../.ffmpeg/bin/*.dll": "",
       "../.ffmpeg/LICENSE.txt": "licenses/ffmpeg/LICENSE.txt",
       "../.ffmpeg/NOTICE.txt": "licenses/ffmpeg/NOTICE.txt",
-      "../fonts/": "fonts/"
+      "../fonts/": "fonts/",
+      "../effects/": "effects/"
     },
     "windows": {
       "webviewInstallMode": { "type": "embedBootstrapper" },

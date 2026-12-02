@@ -29,7 +29,7 @@ cutframe/
 ├─ .cargo/config.toml         `GGML_*` (portable AVX2 + FMA build) and the `CMAKE_*_FLAGS_*` fix
 ├─ src-tauri/                 `cutframe` crate: Tauri shell, IPC, preview window, media://
 ├─ ui/                        React 19 application (`@cutframe/ui`)
-├─ effects/                   **Target:** data-only effects, `effect.json` + `shader.wgsl` (ADR-0008, design `effects.md`)
+├─ effects/                   data-only effect packages, `effect.json` + `shader.wgsl` (ADR-0008, design `effects.md`); read at start-up (0530), the effect passes themselves are task 0540/0570
 ├─ scripts/                   `fetch-ffmpeg.ps1` + the FFmpeg pin
 └─ .github/workflows/         `ci.yml` (manual), `release.yml` (v* tag)
 ```

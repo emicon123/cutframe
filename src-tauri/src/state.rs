@@ -64,6 +64,9 @@ pub struct AppState {
     pub exported_files: Arc<ExportedFiles>,
     /// The font library of the preview and every export (ADR-0009 §4).
     pub fonts: Fonts,
+    /// The installed effect packages (ADR-0008, design `effects.md` §3.1): immutable per session,
+    /// shared by `list_effects`, the `media://effect` route and, from task 0540, the render plan.
+    pub effects: Arc<app_core::effects::EffectCatalog>,
     /// The running transcription (one at a time, design `captions.md` §4.1).
     pub transcription: Arc<crate::captions::TranscriptionSlot>,
 }
@@ -213,6 +216,7 @@ impl AppState {
             exports: Arc::default(),
             exported_files: Arc::default(),
             fonts: Fonts::default(),
+            effects: Arc::new(app_core::effects::EffectCatalog::default()),
             transcription: Arc::default(),
         }
     }
@@ -220,6 +224,12 @@ impl AppState {
     /// Uses `fonts` (started in `setup`) instead of the empty library.
     pub fn with_fonts(mut self, fonts: Fonts) -> Self {
         self.fonts = fonts;
+        self
+    }
+
+    /// Uses the catalogue read from the bundled `effects/` folder in `setup`.
+    pub fn with_effects(mut self, effects: Arc<app_core::effects::EffectCatalog>) -> Self {
+        self.effects = effects;
         self
     }
 

@@ -128,7 +128,7 @@ flowchart LR
 |---|---|---|
 | `<name>.cutframe` | Save / Save As | the project JSON, current `schemaVersion` ([04](04-persistence-and-lifecycle.md)) |
 | `<name>.cutframe.v<n>.bak` | the first save over a file of an older schema | the untouched older file, never overwritten |
-| `preferences.json` | Preferences → Save | `schemaVersion`, autosave interval, image/transition defaults, UI language, cache folder |
+| `preferences.json` | Preferences → Save | `schemaVersion`, autosave interval, image/transition defaults, UI language, cache folder, favourite effect ids |
 | `recent.json` | open, save, duplicate | at most 30 entries, newest first |
 | `covers/<hash>.jpg` | home screen, on demand | a copy of the first poster, outside the cache so Clear cache never blanks the home screen |
 | `recovery/<uuid>.json` | autosave | project snapshot + metadata in one file |
@@ -161,6 +161,7 @@ sequenceDiagram
   Rust->>Shell: dialog, updater, window-state plugins, IPC, media://, setup
   Shell->>Shell: Preview::create (main thread, child window hidden)
   Shell->>Shell: Preferences, RecentStore, RecoveryStore, JobManager, cache, Autosaver
+  Shell->>Shell: effect packages (effects/ read once, immutable catalogue)
   Shell->>UI: manage AppState, then the webview loads
   UI->>Rust: subscribe to events, cancelGesture, getProject + getAppInfo
   UI->>Rust: takeLaunchPath, recovery entry visible only if none is open
@@ -184,6 +185,10 @@ Details that are easy to break:
   `terminate:`); autosave recovery covers it.
 - The preview window exists before the UI loads. It starts hidden and 1×1, so it cannot cover a
   start screen drawn by the webview.
+- The `effects/` folder is read once, synchronously, in `setup` before `AppState` and the
+  `media://` server exist (`src-tauri/src/effects.rs`): the parsed manifests and shader texts go
+  into one immutable `Arc<EffectCatalog>`. A package that fails to parse is logged and skipped, never
+  a start-up failure; a missing folder gives an empty library.
 - `--smoke-test` replaces a normal session: a watchdog kills the process after 90 s, the engine must
   present 30 frames within 20 s of the window being shown, and the process exits with the outcome
   code CI checks.

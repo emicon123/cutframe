@@ -1,0 +1,50 @@
+{
+  "id": "warm-film",
+  "version": 1,
+  "kind": "filter",
+  "category": "warm",
+  "name": { "en": "Warm film", "pl": "Ciepły film" },
+  "description": {
+    "en": "A warm film look: lifted shadows, soft colour and a gentle warm tint.",
+    "pl": "Ciepły, filmowy wygląd: podniesione cienie, miękkie kolory i delikatne ciepłe zabarwienie."
+  },
+  "tags": {
+    "en": ["warm", "film", "soft", "vintage"],
+    "pl": ["ciepły", "filmowy", "miękki", "vintage"]
+  },
+  "params": [
+    {
+      "id": "strength",
+      "type": "float",
+      "default": 0.6,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": { "en": "Strength", "pl": "Siła" }
+    },
+    {
+      "id": "temperature",
+      "type": "float",
+      "default": 0.3,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": { "en": "Temperature", "pl": "Temperatura" }
+    },
+    {
+      "id": "fade",
+      "type": "float",
+      "default": 0.25,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": { "en": "Fade", "pl": "Przysłona" }
+    }
+  ]
+}

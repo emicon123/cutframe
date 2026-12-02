@@ -118,6 +118,7 @@ released, and `edit` only publishes when the closure reports a change (`state.rs
 | `listFonts` | — | `FontFamilyInfo[]` | Task 0510; async, waits for the start-up font scan; `{ family, source: bundled \| imported \| system, styles: { weight, italic }[] }`, sorted by name |
 | `importFonts` | `paths: string[]` | `FontImport` | Task 0510; copies to `<app data>/fonts/` (dedup by blake3), new library generation; `{ families, rejected: { path, reason: notAFont \| unreadable }[] }`; `io` when the folder cannot be written; not an undoable edit |
 | `importFontsDialog` | `filterLabel` | `FontImport \| null` | Task 0510; `.ttf .otf .ttc` file dialog, then `importFonts` |
+| `listEffects` | — | `EffectInfo[]` | Task 0530; the installed effect packages, immutable for the session (call once, filter locally), sorted by id; `hidden` packages are left out and a broken one was logged at start-up; `{ id, version, kind, category, name, description?, tags, params: ParamInfo[], preview?, defaultDuration?, slots }`, `ParamInfo.spec` is tagged by `type` |
 | `removeTrack` | `id` | — | Refuses the main track |
 | `renameTrack` | `id`, `name` | — | Non-empty |
 | `renameProject` | `name` | — | Non-empty |

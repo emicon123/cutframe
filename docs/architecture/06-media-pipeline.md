@@ -166,6 +166,7 @@ media/v1/<first 2 hex>/<hash>/poster.jpg
 | `/filmstrip/<mediaId>?tile=<n>&v=<version>` | `image/jpeg` | video |
 | `/waveform/<mediaId>?v=<version>` | `application/octet-stream` (`CFWF`) | audio, video with audio |
 | `/cover/<hash>` | `image/jpeg` | recent-project cover ([04](04-persistence-and-lifecycle.md) §7) |
+| `/effect/<id>/preview?v=<version>` | `image/png` | effect package preview strip (task 0530) |
 | `/preview/frame?w=<px>&h=<px>` | `application/octet-stream` (8-byte header + RGBA8) | legacy `frames` preview mode ([07](07-preview-and-render.md)) |
 
 ```mermaid
@@ -202,6 +203,11 @@ sequenceDiagram
 - Status codes: `200`, `400` (malformed id/tile, missing `v`, bad cover hash), `404` (unknown id,
   stale `v`, a product the kind does not have, a tile out of range), `503` (queue full, file
   unreachable with nothing cached), `500` (generation failed, remembered for the session).
+- `/effect/<id>/preview` is the one route that does not touch the project: `src-tauri` reads the
+  bundled `effects/` folder once at start-up into an immutable `app_core::effects::EffectCatalog`
+  (`src-tauri/src/effects.rs`, [05](05-ipc-contract.md) §4) and the handler answers from it. A
+  package version different from `v` or a package without `preview.png` is `404`; nothing is
+  generated on demand (the strips are committed with the packages, design `effects.md` §9.2).
 
 `ui/src/ipc/media.ts` builds the URLs with `convertFileSrc("", "media")`, which knows whether the
 platform serves `http://media.localhost/` or `media://localhost/`, and appends `?v=` from

@@ -1,0 +1,131 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it } from "vitest";
+
+import {
+  type EffectInfo_Serialize,
+  type EffectKind,
+  mockCommands,
+  type Preferences_Deserialize,
+  type Preferences_Serialize,
+} from "@/bindings";
+import { usePreferencesStore } from "@/features/preferences/preferencesStore";
+import { t } from "@/i18n";
+
+import { LIBRARY_MIME } from "./effects";
+import { LibraryPanel } from "./LibraryPanel";
+import { useLibraryStore } from "./libraryStore";
+
+let calls: [string, unknown][];
+
+function effect(
+  id: string,
+  kind: EffectKind,
+  category: string,
+  name: Record<string, string>,
+  tags: Record<string, string[]> = {},
+): EffectInfo_Serialize {
+  return {
+    id,
+    version: 1,
+    kind,
+    category,
+    name,
+    description: null,
+    tags,
+    params: [],
+    preview: null,
+    defaultDuration: null,
+    slots: [],
+  };
+}
+
+const EFFECTS: EffectInfo_Serialize[] = [
+  effect("warm-film", "filter", "warm", { en: "Warm film" }, { en: ["vintage", "soft"] }),
+  effect("gaussian-blur", "effect", "blur", { en: "Blur" }, { en: ["soft"] }),
+  effect("old-tv", "filter", "vintage", { en: "Old TV" }),
+];
+
+const PREFERENCES: Preferences_Serialize = {
+  schemaVersion: 3,
+  autosaveInterval: null,
+  defaultImageDuration: 3_528_000_000,
+  defaultTransitionDuration: 352_800_000,
+  language: "en",
+  cacheDir: null,
+  favoriteEffects: [],
+};
+
+const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+const saved = () => calls.filter(([name]) => name === "setPreferences").map(([, args]) => args);
+
+beforeEach(() => {
+  calls = [];
+  useLibraryStore.setState({ effects: null, status: "idle" });
+  usePreferencesStore.setState({ preferences: { ...PREFERENCES }, cacheInfo: null });
+  mockCommands({
+    listEffects: () => EFFECTS,
+    setPreferences: (args: { preferences: Preferences_Deserialize }) => {
+      calls.push(["setPreferences", args]);
+      return args.preferences as Preferences_Serialize;
+    },
+  });
+});
+
+describe("LibraryPanel (F2.44–F2.46)", () => {
+  it("lists the packages of the first kind and switches tabs", async () => {
+    render(<LibraryPanel />);
+    expect(await screen.findByText("Warm film")).toBeTruthy();
+    expect(screen.getByText("Old TV")).toBeTruthy();
+    expect(screen.queryByText("Blur")).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: t.library.kinds.effect }));
+    expect(screen.getByText("Blur")).toBeTruthy();
+    expect(screen.queryByText("Warm film")).toBeNull();
+  });
+
+  it("narrows by a tag and says when nothing matches", async () => {
+    render(<LibraryPanel />);
+    await screen.findByText("Warm film");
+    const search = screen.getByRole("searchbox", { name: t.library.search });
+    fireEvent.change(search, { target: { value: "vintage" } });
+    expect(screen.getByText("Warm film")).toBeTruthy();
+    expect(screen.queryByText("Old TV")).toBeNull();
+
+    fireEvent.change(search, { target: { value: "nothing-like-this" } });
+    expect(screen.getByText(t.library.noMatches)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: t.library.clearFilters }));
+    expect(screen.getByText("Warm film")).toBeTruthy();
+  });
+
+  it("stars a package in preferences and shows favourites only", async () => {
+    render(<LibraryPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: t.library.addFavorite("Warm film") }));
+    await settle();
+    expect(saved()[0]).toEqual({
+      preferences: { ...PREFERENCES, favoriteEffects: ["warm-film"] },
+    });
+    expect(screen.getByRole("button", { name: t.library.removeFavorite("Warm film") })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("tab", { name: t.library.kinds.effect }));
+    fireEvent.click(screen.getByRole("button", { name: t.library.favouritesOnly }));
+    expect(screen.getByText(t.library.noMatches)).toBeTruthy();
+  });
+
+  it("puts the typed payload on a drag", async () => {
+    render(<LibraryPanel />);
+    const tile = await screen.findByTitle(t.library.dragHint("Warm film"));
+    const data = new Map<string, string>();
+    fireEvent.dragStart(tile, {
+      dataTransfer: {
+        effectAllowed: "none",
+        setData: (type: string, value: string) => void data.set(type, value),
+        getData: (type: string) => data.get(type) ?? "",
+      },
+    });
+    expect(JSON.parse(data.get(LIBRARY_MIME) ?? "null")).toEqual({
+      kind: "filter",
+      effectId: "warm-film",
+    });
+  });
+});

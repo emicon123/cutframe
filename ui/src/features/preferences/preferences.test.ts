@@ -21,12 +21,13 @@ import {
 } from "./preferences";
 
 const prefs = (overrides: Partial<Preferences> = {}): Preferences => ({
-  schemaVersion: 2,
+  schemaVersion: 3,
   autosaveInterval: 60 * FLICKS_PER_SECOND,
   defaultImageDuration: 5 * FLICKS_PER_SECOND,
   defaultTransitionDuration: FLICKS_PER_SECOND / 2,
   language: "en",
   cacheDir: "D:\\Cache",
+  favoriteEffects: [],
   ...overrides,
 });
 
@@ -122,12 +123,13 @@ describe("preferencesFromForm", () => {
       initial,
     );
     expect(result).toEqual({
-      schemaVersion: 2,
+      schemaVersion: 3,
       autosaveInterval: 120 * FLICKS_PER_SECOND,
       defaultImageDuration: 2.5 * FLICKS_PER_SECOND,
       defaultTransitionDuration: FLICKS_PER_SECOND,
       language: "en",
       cacheDir: "D:\\Cache",
+      favoriteEffects: [],
     });
   });
 

@@ -11,7 +11,7 @@
 |---|---|---|---|
 | `<name>.cutframe` | wherever the user saves | project, `schemaVersion` 7 | Save / Save As |
 | `<name>.cutframe.v<n>.bak` | next to the project | the untouched older file | first save over a file loaded from version `n` |
-| `preferences.json` | app **config** dir (roaming) | preferences, version 2 | Preferences → Save |
+| `preferences.json` | app **config** dir (roaming) | preferences, version 3 | Preferences → Save |
 | `recent.json` | app **data** dir (roaming) | recent list, version 1 | open, save, duplicate, rename, remove |
 | `covers/<hash>.jpg` | app data dir | a JPEG copy of a project's first poster | home screen, on demand |
 | `covers/<id>.jpg` | app data dir | the home-size cover of a project's last export with a cover | export job, on `done` |
@@ -222,16 +222,18 @@ sequenceDiagram
 
 | Field | Type | Range / default |
 |---|---|---|
-| `schemaVersion` | `u32` | must equal 2 when sent or written; v1 → v2 turns `language: "en"` into `"system"` |
+| `schemaVersion` | `u32` | must equal 3 when sent or written; v1 → v2 turns `language: "en"` into `"system"`, v2 → v3 adds `favoriteEffects` |
 | `autosaveInterval` | `Time` or `null` | whole seconds in 15..=3600; default 60 s; `null` = off |
 | `defaultImageDuration` | `Time` | 0.1 s..=600 s; default 5 s |
 | `defaultTransitionDuration` | `Time` | 0.1 s..=10 s; default 0.5 s |
 | `language` | `UiLanguage` | `system` (Windows display language), `en` or `pl`; default `system` |
 | `cacheDir` | absolute path or `null` | `null` = the app's cache directory |
+| `favoriteEffects` | `string[]` | unique kebab-case effect package ids, in the order starred; default `[]`; an id whose package is not installed is kept (reinstalling restores the star) |
 
 - `validate()` rejects out-of-range values with a message naming the camelCase field;
   `sanitize()` is used when reading a file, so a hand-edited value falls back to the default instead
-  of blocking start-up.
+  of blocking start-up. An invalid or repeated `favoriteEffects` id is dropped instead of the list
+  being reset.
 - A file from another schema version is kept as a backup on the next write, like a project.
 - `cache_root()` = `<cacheDir or app_cache_dir>/cutframe-cache`. `CacheInfo` reports the path, size
   as a decimal string (64-bit values do not survive a JS number) and file count; Clear cache only

@@ -6,6 +6,7 @@
 pub mod captions;
 pub mod command;
 pub mod document;
+pub mod effects;
 pub mod media;
 pub mod model;
 pub mod props;

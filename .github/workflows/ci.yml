@@ -209,9 +209,11 @@ jobs:
 
       # Bundled fonts (ADR-0009 §4): the shell reads resource_dir()/fonts, and Noto Sans is the
       # default family of new titles, so a missing file means titles render with no font.
-      - name: Installed bundled fonts are present
+      - name: Installed bundled fonts and effect packages are present
         run: |
-          foreach ($f in 'fonts\NotoSans\NotoSans-Regular.ttf', 'fonts\NotoSans\OFL.txt') {
+          foreach ($f in 'fonts\NotoSans\NotoSans-Regular.ttf', 'fonts\NotoSans\OFL.txt',
+              'effects\warm-film\effect.json', 'effects\warm-film\shader.wgsl',
+              'effects\gaussian-blur\effect.json', 'effects\gaussian-blur\shader.wgsl') {
             $p = Join-Path (Join-Path $env:LOCALAPPDATA 'Cutframe') $f
             if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "missing $p" }
           }
@@ -495,13 +497,13 @@ jobs:
         if: ${{ !cancelled() && steps.app.outcome == 'success' }}
         run: node scripts/check-ffmpeg-license.mjs "${{ steps.app.outputs.app }}/Contents/Frameworks" --platform macos-arm64
 
-      - name: Bundled FFmpeg licence, notice and fonts are present
+      - name: Bundled FFmpeg licence, notice, fonts and effect packages are present
         if: ${{ !cancelled() && steps.app.outcome == 'success' }}
         env:
           RES: ${{ steps.app.outputs.app }}/Contents/Resources
         run: |
           fail=0
-          for f in licenses/ffmpeg/LICENSE.txt licenses/ffmpeg/NOTICE.txt fonts/NotoSans/NotoSans-Regular.ttf fonts/NotoSans/OFL.txt; do
+          for f in licenses/ffmpeg/LICENSE.txt licenses/ffmpeg/NOTICE.txt fonts/NotoSans/NotoSans-Regular.ttf fonts/NotoSans/OFL.txt effects/warm-film/effect.json effects/gaussian-blur/effect.json; do
             [ -f "$RES/$f" ] || { echo "::error title=Bundle resources::missing Contents/Resources/$f"; fail=1; }
           done
           if [ -f "$RES/licenses/ffmpeg/LICENSE.txt" ] && ! grep -q 'GNU LESSER GENERAL PUBLIC LICENSE' "$RES/licenses/ffmpeg/LICENSE.txt"; then

@@ -1,9 +1,14 @@
 //! Data shapes sent to the UI. These are views of the model, not the model itself: they contain
 //! what the UI needs to draw and nothing that would tie the UI to internal structures.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use app_core::command::HistoryLabel;
+use app_core::effects::{
+    AnimationSlot, EffectId, EffectKind, LocalizedText, PREVIEW_FRAMES, Package, ParamType,
+    ParamUi, ParamUnit, ParamValue,
+};
 use app_core::media::{FilmstripLayout, HdrTransfer, MediaAsset};
 use app_core::{
     AudioProps, CanvasBackground, Clip, ClipId, ClipSource, Document, FrameRate, LinkId, Marker,
@@ -1871,4 +1876,160 @@ pub struct SubtitleImport {
     pub captions: u32,
     /// Blocks or lines of the file skipped for unusable times.
     pub skipped: u32,
+}
+
+/// One effect package as the library shows it (`list_effects`, design `effects.md` §6). The
+/// catalogue is immutable for the session, so the UI asks once and filters locally.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct EffectInfo {
+    pub id: EffectId,
+    pub version: u32,
+    pub kind: EffectKind,
+    /// One of the fixed keys per kind (design §9.1); the UI translates it.
+    pub category: String,
+    pub name: LocalizedText,
+    pub description: Option<LocalizedText>,
+    /// Search-only tags, by locale.
+    pub tags: BTreeMap<String, Vec<String>>,
+    pub params: Vec<ParamInfo>,
+    /// The preview strip, when the package has one.
+    pub preview: Option<EffectPreview>,
+    /// The suggested duration of a transition or an animation.
+    pub default_duration: Option<Time>,
+    /// The slots an animation package fills; empty for the other kinds.
+    pub slots: Vec<AnimationSlot>,
+}
+
+/// The preview strip of a package: `frames` tiles of 160 x 90 side by side, served by
+/// `/effect/<id>/preview?v=<version>` (design §9.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct EffectPreview {
+    pub frames: u32,
+    /// The package version the strip belongs to; the `v` of its `media://` URL.
+    pub version: String,
+}
+
+/// One parameter of a package, with everything a widget needs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ParamInfo {
+    pub id: String,
+    pub name: LocalizedText,
+    /// The type and its limits, tagged by `type`.
+    pub spec: ParamSpecView,
+    /// The value an instance uses when the user did not change it.
+    pub default: ParamValue,
+    /// Whether keyframes may animate it (task 0520).
+    pub animatable: bool,
+    /// Widget hint for a `float` parameter.
+    pub ui: Option<ParamUi>,
+    /// Unit hint for a `float` parameter.
+    pub unit: Option<ParamUnit>,
+}
+
+/// The type of a parameter with its limits (design §3.2), tagged by `type`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum ParamSpecView {
+    Float {
+        min: f32,
+        max: f32,
+        step: Option<f32>,
+    },
+    Int {
+        min: i32,
+        max: i32,
+    },
+    Bool {},
+    Choice {
+        options: Vec<ChoiceOptionView>,
+    },
+    Color {},
+    Point {},
+}
+
+/// One option of a `choice` parameter.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ChoiceOptionView {
+    pub id: String,
+    pub name: LocalizedText,
+}
+
+impl EffectInfo {
+    /// The library's view of a loaded package.
+    pub fn from_package(package: &Package) -> Self {
+        let manifest = &package.manifest;
+        Self {
+            id: manifest.id.clone(),
+            version: manifest.version,
+            kind: manifest.kind,
+            category: manifest.category.clone(),
+            name: manifest.name.clone(),
+            description: manifest.description.clone(),
+            tags: manifest.tags.clone(),
+            params: manifest.params.iter().map(ParamInfo::from_spec).collect(),
+            preview: package.preview().map(|_| EffectPreview {
+                frames: PREVIEW_FRAMES,
+                version: manifest.version.to_string(),
+            }),
+            default_duration: manifest.default_duration_ms().map(millis),
+            slots: manifest.slots().to_vec(),
+        }
+    }
+}
+
+impl ParamInfo {
+    fn from_spec(spec: &app_core::effects::ParamSpec) -> Self {
+        Self {
+            id: spec.id.clone(),
+            name: spec.name.clone(),
+            spec: match &spec.kind {
+                ParamType::Float {
+                    min,
+                    max,
+                    step,
+                    default: _,
+                } => ParamSpecView::Float {
+                    min: *min,
+                    max: *max,
+                    step: *step,
+                },
+                ParamType::Int {
+                    min,
+                    max,
+                    default: _,
+                } => ParamSpecView::Int {
+                    min: *min,
+                    max: *max,
+                },
+                ParamType::Bool { default: _ } => ParamSpecView::Bool {},
+                ParamType::Choice {
+                    default: _,
+                    options,
+                } => ParamSpecView::Choice {
+                    options: options
+                        .iter()
+                        .map(|option| ChoiceOptionView {
+                            id: option.id.clone(),
+                            name: option.name.clone(),
+                        })
+                        .collect(),
+                },
+                ParamType::Color { default: _ } => ParamSpecView::Color {},
+                ParamType::Point { default: _ } => ParamSpecView::Point {},
+            },
+            default: spec.default_value(),
+            animatable: spec.kind.animatable(),
+            ui: spec.ui,
+            unit: spec.unit,
+        }
+    }
+}
+
+/// Milliseconds as `Time` (flicks), rounded down: durations are whole frames in the end.
+fn millis(milliseconds: u32) -> Time {
+    Time::from_flicks(i64::from(milliseconds) * app_core::FLICKS_PER_SECOND / 1000)
 }

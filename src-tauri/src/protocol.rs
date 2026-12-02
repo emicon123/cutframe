@@ -15,6 +15,9 @@
 //! - `/cover/<hash>`: JPEG cover of a recent project (home screen), by content hash (no `v`: the
 //!   hash is the content key). From the covers folder, else copied there from the preview cache's
 //!   poster; `400` unless 32 lowercase hex characters, `404` when neither has it.
+//! - `/effect/<id>/preview?v=<version>`: PNG preview strip of an installed effect package (task
+//!   0530), served from the immutable catalogue; `404` for an unknown id, a stale `v` or a package
+//!   with no strip.
 //! - `/preview/frame?w=<px>&h=<px>`: one preview frame (legacy `frames` preview mode). Body: width
 //!   and height as little-endian `u32`, followed by tightly packed RGBA8 rows.
 //!
@@ -24,8 +27,10 @@
 //! session).
 
 use std::path::PathBuf;
+use std::str::FromStr;
 use std::sync::Arc;
 
+use app_core::effects::{EffectCatalog, EffectId};
 use app_core::{MediaAsset, MediaId, Project};
 use crossbeam_channel::{Sender, TrySendError};
 use engine::media::cache::{Product, valid_hash};
@@ -59,6 +64,11 @@ pub enum Route {
     Cover {
         hash: String,
     },
+    /// An effect package's preview strip, by package id and version (task 0530).
+    EffectPreview {
+        id: EffectId,
+        version: u32,
+    },
     PreviewFrame,
 }
 
@@ -80,6 +90,13 @@ pub fn parse(path: &str, query: &str) -> Result<Route, StatusCode> {
             });
         }
         ["cover", _] => return Err(StatusCode::BAD_REQUEST),
+        ["effect", id, "preview"] => {
+            let id = EffectId::from_str(id).map_err(|_| StatusCode::BAD_REQUEST)?;
+            let version = param("v")
+                .and_then(|v| v.parse::<u32>().ok())
+                .ok_or(StatusCode::BAD_REQUEST)?;
+            return Ok(Route::EffectPreview { id, version });
+        }
         [kind @ ("poster" | "filmstrip" | "waveform"), id] => (*kind, *id),
         _ => return Err(StatusCode::NOT_FOUND),
     };
@@ -114,6 +131,8 @@ pub type FrameServer = dyn Fn(&str) -> Response<Vec<u8>> + Send + Sync;
 pub struct ServerContext {
     pub snapshot: Box<dyn Fn() -> Arc<Project> + Send + Sync>,
     pub previews: Arc<Previews>,
+    /// The installed effect packages (`/effect/<id>/preview`), immutable for the session.
+    pub effects: Arc<EffectCatalog>,
     pub spawner: JobSpawner,
     /// Serves `/preview/frame` (legacy `frames` mode); its query string is passed in.
     pub preview_frame: Box<FrameServer>,
@@ -202,6 +221,9 @@ fn serve(context: &ServerContext, pending: Pending) {
     let (id, product, version) = match route {
         Route::PreviewFrame => return respond((context.preview_frame)(&query)),
         Route::Cover { hash } => return respond(cover(context, &hash)),
+        Route::EffectPreview { id, version } => {
+            return respond(effect_preview(context, &id, version));
+        }
         Route::Product {
             id,
             product,
@@ -261,10 +283,33 @@ fn ok(product: Product, body: Vec<u8>) -> Response<Vec<u8>> {
         .expect("static response parts are valid")
 }
 
+/// A package's preview strip, by id and version (task 0530): the catalogue is immutable, so the
+/// response never changes either. An unknown id, a version the installed package does not have and
+/// a package without a strip are all `404`.
+fn effect_preview(context: &ServerContext, id: &EffectId, version: u32) -> Response<Vec<u8>> {
+    let Some(package) = context.effects.package(id) else {
+        return error(StatusCode::NOT_FOUND, "unknown effect");
+    };
+    if package.manifest.version != version {
+        return error(StatusCode::NOT_FOUND, "no such preview");
+    }
+    let Some(preview) = package.preview() else {
+        return error(StatusCode::NOT_FOUND, "no preview");
+    };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header("Content-Type", "image/png")
+        .header("Cache-Control", "max-age=31536000, immutable")
+        .header("Access-Control-Allow-Origin", "*")
+        .body(preview.to_vec())
+        .expect("static response parts are valid")
+}
+
 /// The Tauri side: the server's context for the running app.
 pub fn context(
     app: &tauri::AppHandle,
     previews: Arc<Previews>,
+    effects: Arc<EffectCatalog>,
     spawner: JobSpawner,
     covers: PathBuf,
 ) -> ServerContext {
@@ -273,6 +318,7 @@ pub fn context(
     ServerContext {
         snapshot: Box::new(move || snapshot_app.state::<AppState>().snapshot()),
         previews,
+        effects,
         spawner,
         preview_frame: Box::new(move |query| preview_frame(&frame_app, query)),
         covers,
@@ -345,6 +391,7 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
+    use app_core::effects::PackageSource;
     use app_core::media::samples;
 
     use super::*;
@@ -383,6 +430,31 @@ mod tests {
             Ok(true)
         );
         assert_eq!(parse("/preview/frame", "w=1&h=1"), Ok(Route::PreviewFrame));
+        assert_eq!(
+            parse("/effect/warm-film/preview", "v=2"),
+            Ok(Route::EffectPreview {
+                id: "warm-film".parse().unwrap(),
+                version: 2
+            })
+        );
+        assert_eq!(
+            parse("/effect/Warm%20Film/preview", "v=2"),
+            Err(StatusCode::BAD_REQUEST),
+            "ids are kebab-case"
+        );
+        assert_eq!(
+            parse("/effect/warm-film/preview", ""),
+            Err(StatusCode::BAD_REQUEST),
+            "v is required"
+        );
+        assert_eq!(
+            parse("/effect/warm-film/preview", "v=two"),
+            Err(StatusCode::BAD_REQUEST)
+        );
+        assert_eq!(
+            parse("/effect/warm-film/other", "v=2"),
+            Err(StatusCode::NOT_FOUND)
+        );
         let hash = "0123456789abcdef0123456789abcdef";
         assert_eq!(
             parse(&format!("/cover/{hash}"), ""),
@@ -447,6 +519,15 @@ mod tests {
     }
 
     fn fixture(name: &str, media: Vec<MediaAsset>, delay: Duration) -> Fixture {
+        fixture_with(Arc::default(), name, media, delay)
+    }
+
+    fn fixture_with(
+        effects: Arc<EffectCatalog>,
+        name: &str,
+        media: Vec<MediaAsset>,
+        delay: Duration,
+    ) -> Fixture {
         let calls: Arc<Mutex<Vec<Product>>> = Arc::default();
         let (root, cache) = temp_cache(name);
         let previews = Arc::new(Previews::with_generator(
@@ -463,6 +544,7 @@ mod tests {
             ServerContext {
                 snapshot: Box::new(move || Arc::clone(&snapshot.lock().unwrap())),
                 previews,
+                effects,
                 spawner: jobs.spawner(),
                 preview_frame: Box::new(|_| error(StatusCode::SERVICE_UNAVAILABLE, "no preview")),
                 covers: root.join("covers"),
@@ -653,6 +735,7 @@ mod tests {
                     Arc::clone(&project)
                 }),
                 previews,
+                effects: Arc::default(),
                 spawner: jobs.spawner(),
                 preview_frame: Box::new(|_| error(StatusCode::SERVICE_UNAVAILABLE, "no preview")),
                 covers: root.join("covers"),
@@ -676,6 +759,66 @@ mod tests {
         }
         std::fs::remove_dir_all(root).ok();
     }
+    #[test]
+    fn effect_previews_are_served_by_id_and_version() {
+        const FILTER: &str = r#"{
+            "id": "warm-film",
+            "version": 2,
+            "kind": "filter",
+            "category": "warm",
+            "name": { "en": "Warm film" },
+            "migrations": [ { "from": 1 } ]
+        }"#;
+        let catalog = |preview: Option<Vec<u8>>| {
+            let (catalog, errors) = EffectCatalog::from_packages(vec![PackageSource {
+                id: "warm-film".to_owned(),
+                manifest: FILTER.to_owned(),
+                shader: Some(
+                    "fn fx_main(uv: vec2<f32>) -> vec4<f32> { return vec4<f32>(); }".to_owned(),
+                ),
+                preview,
+            }]);
+            assert!(errors.is_empty(), "{errors:?}");
+            Arc::new(catalog)
+        };
+
+        let f = fixture_with(
+            catalog(Some(b"png".to_vec())),
+            "effect-preview",
+            Vec::new(),
+            Duration::ZERO,
+        );
+        let (code, body) = status(&get(&f.server, "/effect/warm-film/preview?v=2"));
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(body, b"png");
+
+        let not_found = |url: &str| {
+            assert_eq!(
+                status(&get(&f.server, url)).0,
+                StatusCode::NOT_FOUND,
+                "{url}"
+            );
+        };
+        not_found("/effect/warm-film/preview?v=1");
+        not_found("/effect/glitch/preview?v=2");
+        assert_eq!(
+            status(&get(&f.server, "/effect/warm-film/preview")).0,
+            StatusCode::BAD_REQUEST
+        );
+
+        // A package without a strip shows its name only (design §9.2).
+        let f = fixture_with(
+            catalog(None),
+            "effect-no-preview",
+            Vec::new(),
+            Duration::ZERO,
+        );
+        assert_eq!(
+            status(&get(&f.server, "/effect/warm-film/preview?v=2")).0,
+            StatusCode::NOT_FOUND
+        );
+    }
+
     #[test]
     fn covers_are_served_from_the_covers_folder_then_the_preview_cache() {
         let video = samples::video(1);
