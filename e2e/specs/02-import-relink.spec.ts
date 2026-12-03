@@ -4,7 +4,7 @@
  * `CUTFRAME_TEST_MEDIA` is set.
  */
 import { existsSync, readdirSync, renameSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 import { expect, test, workDir } from "../src/fixtures.ts";
 import { fixture } from "../src/paths.ts";
@@ -15,6 +15,7 @@ import {
   menu,
   newProject,
   queueDialogs,
+  snapshot,
   waitForSnapshot,
 } from "../src/ui.ts";
 
@@ -89,13 +90,23 @@ test("a moved file is found again with Relink", async ({ page }) => {
 test("real phone footage from CUTFRAME_TEST_MEDIA imports", async ({ page }) => {
   const dir = process.env.CUTFRAME_TEST_MEDIA;
   test.skip(!dir || !existsSync(dir), "CUTFRAME_TEST_MEDIA is not set to the owner's test media folder");
-  const files = readdirSync(dir!, { withFileTypes: true })
+  const all = readdirSync(dir!, { withFileTypes: true })
     .filter((e) => e.isFile() && /\.(mov|mp4|m4v|mkv|heic|jpe?g|png|mp3|wav|m4a)$/i.test(e.name))
     .map((e) => join(dir!, e.name));
+  // `truncated-*` files are damaged on purpose (F1.13): the import rejects them.
+  const damaged = all.filter((path) => basename(path).startsWith("truncated-"));
+  const files = all.filter((path) => !damaged.includes(path));
   await newProject(page);
   const state = await importMedia(page, files);
   for (const media of state.project.media) {
     expect.soft(media.status, `${media.fileName} imports`).toBe("online");
+  }
+  for (const path of damaged) {
+    await queueDialogs(page, { kind: "open", value: [path] });
+    await page.getByTestId("media-import").click();
+    // The media bin reports the rejected file by name.
+    await expect(page.getByText(basename(path), { exact: false }).first()).toBeVisible();
+    expect((await snapshot(page)).project.media.map((m) => m.fileName)).not.toContain(basename(path));
   }
   await goHome(page);
 });

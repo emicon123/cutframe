@@ -37,6 +37,7 @@ import {
   pressMarks,
 } from "./keyframeMarks";
 import { type ClickModifiers, clickSelection, pressSelection, withLinked } from "./selection";
+import { toFrameGrid } from "./snapping";
 
 /** What the canvas draws on top of the model while the pointer is busy. */
 export type PointerOverlay = { marquee: Rect | null; snapLine: number | null };
@@ -91,6 +92,12 @@ export function attachPointerInteraction(canvas: HTMLCanvasElement, deps: Pointe
       if (x >= left && x <= left + 8) return marker.time;
     }
     return null;
+  };
+  /** The time under `x` on the ruler, on the project frame grid so cuts at the playhead land on frames. */
+  const rulerTime = (x: number): Time => {
+    const time = xToTime(x, deps.viewport());
+    const p = project();
+    return p ? toFrameGrid(time, frameDuration(p.settings.frameRate)) : time;
   };
   const modifiers = (event: PointerEvent): ClickModifiers => ({
     ctrl: event.ctrlKey || event.metaKey,
@@ -300,7 +307,7 @@ export function attachPointerInteraction(canvas: HTMLCanvasElement, deps: Pointe
     // A plain press elsewhere on the lanes drops the selected diamonds.
     if (hit.kind !== "ruler" && !press.mods.ctrl && !press.mods.shift) clearKeyframeSelection();
     if (hit.kind === "ruler") {
-      const time = markerTimeAt(x) ?? xToTime(x, deps.viewport());
+      const time = markerTimeAt(x) ?? rulerTime(x);
       state = { mode: "seek", last: time, moved: false };
       seekTo(time, "exact");
     } else if (hit.kind === "clip") {
@@ -319,7 +326,7 @@ export function attachPointerInteraction(canvas: HTMLCanvasElement, deps: Pointe
     const s = state;
     switch (s.mode) {
       case "seek": {
-        const time = xToTime(local(event).x, deps.viewport());
+        const time = rulerTime(local(event).x);
         state = { ...s, last: time, moved: true };
         seekTo(time, "scrub");
         return;
@@ -378,7 +385,7 @@ export function attachPointerInteraction(canvas: HTMLCanvasElement, deps: Pointe
     const s = state;
     if (s.mode === "seek") {
       // The drag ends on the exact frame; a plain click already sent it.
-      if (s.moved) seekTo(xToTime(local(event).x, deps.viewport()), "exact");
+      if (s.moved) seekTo(rulerTime(local(event).x), "exact");
     } else if (s.mode === "clip") {
       setSelection(clickSelection(tracks(), s.before, s.hit.clip.id, s.mods));
     } else if (s.mode === "lane" && !s.marquee) {

@@ -1195,6 +1195,17 @@ export const en = {
     clipColor: "Colour",
     clipDuration: "Length",
     noColor: "No colour",
+    /** Accessible names of the clip colour swatches, by `CLIP_COLORS` id. */
+    colorNames: {
+      red: "Red",
+      orange: "Orange",
+      amber: "Amber",
+      green: "Green",
+      teal: "Teal",
+      blue: "Blue",
+      violet: "Violet",
+      pink: "Pink",
+    } as Record<string, string>,
   },
   /** Titles (F2.01-F2.13): the docked editor and the font picker. */
   text: {

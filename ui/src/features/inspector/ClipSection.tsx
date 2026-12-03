@@ -84,7 +84,7 @@ function ClipColorField({ clip, disabled }: { clip: ClipView; disabled: boolean 
           <button
             key={color.id}
             type="button"
-            aria-label={color.id}
+            aria-label={t.inspector.colorNames[color.id] ?? color.id}
             aria-pressed={clip.color === color.value}
             disabled={disabled}
             className={cn(

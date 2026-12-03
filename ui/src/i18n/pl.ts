@@ -1100,6 +1100,16 @@ export const pl: Translations = {
     clipColor: "Kolor",
     clipDuration: "Długość",
     noColor: "Bez koloru",
+    colorNames: {
+      red: "Czerwony",
+      orange: "Pomarańczowy",
+      amber: "Bursztynowy",
+      green: "Zielony",
+      teal: "Morski",
+      blue: "Niebieski",
+      violet: "Fioletowy",
+      pink: "Różowy",
+    },
   },
   text: {
     placeholder: "Twój tekst",
