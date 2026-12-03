@@ -3,6 +3,20 @@
 **Tier:** 2 · **Agents:** `devops`, `backend`, `frontend` · **Depends on:** none
 **Spec:** `docs/design/e2e-testing.md`, ADR-0005 (native preview), `CLAUDE.md`
 
+## Status (2026-12-03)
+
+**Done** (backend `de0e052`, frontend `a385a1f`, devops `8943783`, `8cd1c5c`, `8d04374`).
+
+- `pnpm e2e` passes on the Windows PC: 10 tests pass, 1 is skipped because `CUTFRAME_TEST_MEDIA`
+  is not set; the preview readback PNGs show the expected frames.
+- A Playwright script connected over CDP to `pnpm e2e:app` exactly as Playwright MCP does, imported
+  a clip and took a snapshot; the real MCP server was not run (registration is documented).
+- A build without the feature ignores `CUTFRAME_DATA_DIR` and opens no CDP port (checked on a debug
+  build; `release.yml` never passes `--features`).
+- **Not done (needs the owner):** the real test media folder and `CUTFRAME_TEST_MEDIA`; the
+  computer-use checklist (results in `docs/testing-e2e.md` say "not run yet"); a CI run with
+  `-f e2e=true`.
+
 ## Why
 
 Many feature-catalog rows end with "manual check in `pnpm dev` on Windows pending". An AI agent
