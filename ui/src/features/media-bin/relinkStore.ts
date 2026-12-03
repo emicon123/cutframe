@@ -1,9 +1,9 @@
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { create } from "zustand";
 
 import { commands, type JobId, MEDIA_EXTENSIONS, type MediaId } from "@/bindings";
 import { t } from "@/i18n";
 import { waitForJob } from "@/ipc/jobResults";
+import { openDialog } from "@/lib/dialogs";
 import { run } from "@/stores/appStore";
 import { useProjectStore } from "@/stores/projectStore";
 

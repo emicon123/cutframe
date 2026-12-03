@@ -37,7 +37,12 @@ export function ExportProgress() {
   const encoding = stage === "exportEncoding";
 
   return (
-    <div role="group" aria-label={t.export.progress.label} className="flex items-center gap-2 text-xs">
+    <div
+      role="group"
+      aria-label={t.export.progress.label}
+      data-testid="export-progress"
+      className="flex items-center gap-2 text-xs"
+    >
       <span className="text-muted-foreground">
         {stage ? jobStageText(stage) : jobStageText("exportPreparing")}
       </span>
@@ -74,7 +79,13 @@ export function ExportProgress() {
 
 function ExportDone({ path }: { path: string }) {
   return (
-    <div role="group" aria-label={t.export.progress.doneLabel} className="flex items-center gap-2 text-xs">
+    <div
+      role="group"
+      aria-label={t.export.progress.doneLabel}
+      data-testid="export-done"
+      data-path={path}
+      className="flex items-center gap-2 text-xs"
+    >
       <CircleCheck className="size-4 shrink-0 text-success" aria-hidden />
       <span className="max-w-48 truncate" title={path}>
         {t.export.doneTitle(baseName(path))}

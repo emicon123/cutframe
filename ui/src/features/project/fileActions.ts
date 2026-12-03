@@ -1,11 +1,10 @@
-import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-
 import { commands, PROJECT_FILE_EXTENSION } from "@/bindings";
 import { exportRunning, stopExport } from "@/features/export/exportStore";
 import { askCancelExport } from "@/features/export/quitPrompt";
 import { type FailureContext, showErrorDialog } from "@/features/notifications/errorDialogStore";
 import { t } from "@/i18n";
 import { logError } from "@/ipc/errors";
+import { openDialog, saveDialog } from "@/lib/dialogs";
 import { safeFileStem } from "@/lib/fileName";
 import { useAppStore } from "@/stores/appStore";
 import { useProjectStore } from "@/stores/projectStore";

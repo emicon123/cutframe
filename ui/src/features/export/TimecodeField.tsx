@@ -16,6 +16,8 @@ type Props = {
   onChange: (time: Time) => void;
   /** Accessible name of the Set from playhead button. */
   playheadLabel: string;
+  /** `data-testid` of the input (e2e specs). */
+  testId?: string;
 };
 
 /**
@@ -23,7 +25,7 @@ type Props = {
  * the field has focus; every readable value goes to `onChange` at once, and leaving the field shows
  * the value again (so unreadable text falls back to the last good time).
  */
-export function TimecodeField({ id, value, rate, onChange, playheadLabel }: Props) {
+export function TimecodeField({ id, value, rate, onChange, playheadLabel, testId }: Props) {
   const [draft, setDraft] = useState<string | null>(null);
   const [shownValue, setShownValue] = useState(value);
   // A new value from outside (the playhead button) replaces a draft that meant something else.
@@ -37,6 +39,7 @@ export function TimecodeField({ id, value, rate, onChange, playheadLabel }: Prop
     <div className="flex gap-1.5">
       <Input
         id={id}
+        data-testid={testId}
         value={draft ?? formatTimecode(value, rate)}
         inputMode="numeric"
         spellCheck={false}

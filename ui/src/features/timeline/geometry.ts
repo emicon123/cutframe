@@ -5,6 +5,9 @@
 import { FLICKS_PER_SECOND } from "@/lib/time";
 
 export const RULER_HEIGHT = 28;
+
+/** `data-testid` of the timeline canvas, which e2e geometry measures (`src/e2e/`). */
+export const TIMELINE_CANVAS_TEST_ID = "timeline-canvas";
 export const TRACK_HEIGHT = 56;
 export const TRACK_GAP = 2;
 

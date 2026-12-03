@@ -67,6 +67,7 @@ export function PresetField({ form, label, presets, onPresetsChange, onFormChang
         <div className="flex gap-2">
           <NativeSelect
             id={ids.select}
+            data-testid="export-preset"
             value={label}
             onChange={(e) => {
               const value = e.target.value;

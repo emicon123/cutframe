@@ -93,6 +93,8 @@ function Poster({ item }: { item: MediaView_Serialize }) {
         loading="lazy"
         decoding="async"
         draggable={false}
+        data-testid="media-poster"
+        data-state={state.phase}
         className={cn("absolute inset-0 size-full object-contain", state.phase !== "loaded" && "opacity-0")}
         onLoad={() => setState((s) => ({ phase: "loaded", attempt: s.attempt }))}
         onError={() => setState((s) => ({ phase: "error", attempt: s.attempt }))}

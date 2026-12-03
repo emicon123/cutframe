@@ -1,4 +1,3 @@
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { ChevronDown, CircleAlert, TriangleAlert } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 
@@ -31,6 +30,7 @@ import { openRelink } from "@/features/media-bin/relinkStore";
 import { usePreviewOccluder } from "@/features/preview/occlusion";
 import { t } from "@/i18n";
 import { describeError, isIpcError, logError } from "@/ipc/errors";
+import { openDialog } from "@/lib/dialogs";
 import { formatFrameRate, formatTimecode } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { playheadStore } from "@/stores/playheadStore";
@@ -90,6 +90,7 @@ export function ExportDialog() {
       <DialogContent
         className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-xl"
         closeLabel={t.export.close}
+        data-testid="export-dialog"
       >
         <DialogHeader>
           <DialogTitle>{t.export.title}</DialogTitle>
@@ -262,7 +263,7 @@ function ExportFormView({ project }: { project: ProjectView }) {
       >
         <TabsList aria-label={t.export.target} className="w-full">
           {EXPORT_KINDS.map((kind) => (
-            <TabsTrigger key={kind} value={kind}>
+            <TabsTrigger key={kind} value={kind} data-testid={`export-target-${kind}`}>
               {t.export.targets[kind]}
             </TabsTrigger>
           ))}
@@ -335,6 +336,7 @@ function ExportFormView({ project }: { project: ProjectView }) {
         <div className="flex items-center gap-1.5">
           <Input
             id={ids.name}
+            data-testid="export-file-name"
             value={form.name}
             spellCheck={false}
             aria-invalid={request.ok ? undefined : request.error === "name"}
@@ -348,12 +350,13 @@ function ExportFormView({ project }: { project: ProjectView }) {
         <div className="flex gap-2">
           <Input
             id={ids.folder}
+            data-testid="export-folder"
             value={form.folder}
             spellCheck={false}
             aria-invalid={request.ok ? undefined : request.error === "folder"}
             onChange={(e) => setForm((f) => ({ ...f, folder: e.target.value }))}
           />
-          <Button type="button" variant="outline" onClick={() => void browse()}>
+          <Button type="button" variant="outline" data-testid="export-browse" onClick={() => void browse()}>
             {t.export.browse}
           </Button>
         </div>
@@ -373,6 +376,7 @@ function ExportFormView({ project }: { project: ProjectView }) {
           <button
             type="button"
             aria-expanded={customOpen}
+            data-testid="export-custom-toggle"
             onClick={() => setCustomOpen((o) => !o)}
             className="flex w-fit items-center gap-1 rounded-sm text-sm text-muted-foreground hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
           >
@@ -387,6 +391,7 @@ function ExportFormView({ project }: { project: ProjectView }) {
               <Field label={t.export.resolution} htmlFor={ids.resolution}>
                 <NativeSelect
                   id={ids.resolution}
+                  data-testid="export-resolution"
                   value={form.video.resolution}
                   onChange={(e) =>
                     setVideo({ ...form.video, resolution: e.target.value as ExportResolution })
@@ -402,6 +407,7 @@ function ExportFormView({ project }: { project: ProjectView }) {
               <Field label={t.export.frameRate} htmlFor={ids.rate}>
                 <NativeSelect
                   id={ids.rate}
+                  data-testid="export-frame-rate"
                   value={frameRateValue(form.video.frameRate)}
                   onChange={(e) =>
                     setVideo({ ...form.video, frameRate: parseFrameRateValue(e.target.value) })
@@ -420,6 +426,7 @@ function ExportFormView({ project }: { project: ProjectView }) {
               <Field label={t.export.codec} htmlFor={ids.codec}>
                 <NativeSelect
                   id={ids.codec}
+                  data-testid="export-codec"
                   value={form.video.codec}
                   onChange={(e) =>
                     setVideo(withCodec(form.video, e.target.value as VideoCodec, capabilities))
@@ -492,7 +499,11 @@ function ExportFormView({ project }: { project: ProjectView }) {
         </div>
       )}
 
-      <section aria-live="polite" className="grid min-h-12 gap-1.5 rounded-md border bg-muted/40 p-3 text-sm">
+      <section
+        aria-live="polite"
+        data-testid="export-summary"
+        className="grid min-h-12 gap-1.5 rounded-md border bg-muted/40 p-3 text-sm"
+      >
         {fieldError ? (
           <p className="text-destructive">{fieldError}</p>
         ) : checkError !== null ? (
@@ -537,16 +548,16 @@ function ExportFormView({ project }: { project: ProjectView }) {
             <Button type="button" variant="ghost" onClick={() => setReplaceKey(null)}>
               {t.export.back}
             </Button>
-            <Button type="submit" variant="destructive" disabled={!canStart}>
+            <Button type="submit" variant="destructive" disabled={!canStart} data-testid="export-replace">
               {t.export.replace}
             </Button>
           </>
         ) : (
           <>
-            <Button type="button" variant="ghost" onClick={closeExportDialog}>
+            <Button type="button" variant="ghost" data-testid="export-cancel" onClick={closeExportDialog}>
               {t.export.cancel}
             </Button>
-            <Button type="submit" disabled={!canStart}>
+            <Button type="submit" disabled={!canStart} data-testid="export-start">
               {t.export.start}
             </Button>
           </>

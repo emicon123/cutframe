@@ -1,4 +1,3 @@
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useId } from "react";
 
 import type { FrameRate, Time } from "@/bindings";
@@ -6,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
 import { t } from "@/i18n";
 import { describeError, logError } from "@/ipc/errors";
+import { openDialog } from "@/lib/dialogs";
 import { baseName } from "@/lib/fileName";
 import { playheadStore } from "@/stores/playheadStore";
 
@@ -41,6 +41,7 @@ export function RangeFields({
       <Field label={t.export.range} htmlFor={ids.kind}>
         <NativeSelect
           id={ids.kind}
+          data-testid="export-range"
           value={range.kind}
           onChange={(e) =>
             onChange(
@@ -62,6 +63,7 @@ export function RangeFields({
               value={range.start}
               rate={rate}
               playheadLabel={t.export.setStartFromPlayhead}
+              testId="export-range-start"
               onChange={(start) => onChange({ ...range, start })}
             />
           </Field>
@@ -71,6 +73,7 @@ export function RangeFields({
               value={range.end}
               rate={rate}
               playheadLabel={t.export.setEndFromPlayhead}
+              testId="export-range-end"
               onChange={(end) => onChange({ ...range, end })}
             />
           </Field>

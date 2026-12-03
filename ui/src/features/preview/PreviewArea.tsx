@@ -277,6 +277,7 @@ function TransportBar() {
         )}
       </span>
       <TransportButton
+        testId="action-play-pause"
         label={actionLabel(play, ctx)}
         tooltip={actionTooltip(play, ctx)}
         disabled={!isEnabled(play, ctx)}
@@ -289,6 +290,7 @@ function TransportBar() {
         <ZoomMenu />
         <QualityMenu />
         <TransportButton
+          testId="action-loop"
           label={actionLabel(loop, ctx)}
           tooltip={actionTooltip(loop, ctx)}
           disabled={!isEnabled(loop, ctx)}
@@ -299,6 +301,7 @@ function TransportBar() {
           <Repeat className="size-4" aria-hidden />
         </TransportButton>
         <TransportButton
+          testId="action-full-screen"
           label={actionLabel(fullScreen, ctx)}
           tooltip={actionTooltip(fullScreen, ctx)}
           disabled={!isEnabled(fullScreen, ctx)}
@@ -318,6 +321,7 @@ function TransportBar() {
 }
 
 function TransportButton({
+  testId,
   label,
   tooltip,
   disabled,
@@ -326,6 +330,7 @@ function TransportButton({
   variant,
   children,
 }: {
+  testId: string;
   label: string;
   tooltip: string;
   disabled: boolean;
@@ -342,6 +347,7 @@ function TransportButton({
           size="icon"
           aria-label={label}
           aria-pressed={pressed}
+          data-testid={testId}
           className={cn(pressed && "bg-accent text-primary")}
           disabled={disabled}
           onClick={onClick}

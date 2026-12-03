@@ -1,6 +1,7 @@
 import { commands, type JobId, type MediaId } from "@/bindings";
 import { t } from "@/i18n";
 import { waitForJob } from "@/ipc/jobResults";
+import { takeQueuedPaths } from "@/lib/dialogs";
 import { run } from "@/stores/appStore";
 import { isImportJob, useImportStore } from "@/stores/importStore";
 
@@ -8,8 +9,13 @@ function track(id: JobId | null | undefined): void {
   if (id) useImportStore.getState().dispatch({ type: "started", id });
 }
 
-/** Opens the native file dialog (from Rust) and imports the chosen files. */
+/**
+ * Opens the native file dialog (from Rust) and imports the chosen files. In an e2e build a queued
+ * open answer stands in for the dialog (`lib/dialogs.ts`).
+ */
 export async function importFromDialog(): Promise<void> {
+  const queued = takeQueuedPaths({ rustDialog: "importMediaDialog" });
+  if (queued !== undefined) return importPaths(queued);
   track(await run(commands.importMediaDialog(t.mediaBin.filterLabel)));
 }
 

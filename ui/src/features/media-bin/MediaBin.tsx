@@ -49,6 +49,7 @@ export function MediaBin({ tabs }: { tabs?: ReactNode }) {
       ref={panel}
       className={cn("relative flex h-full flex-col bg-panel", hovering && "ring-2 ring-primary ring-inset")}
       aria-label={t.mediaBin.title}
+      data-testid="media-bin"
       // Timeline shortcuts (Delete, Ctrl+C/X/V/D, Ctrl+A) do not act while focus is in here.
       data-shortcut-scope="media-bin"
       onKeyDown={onKeyDown}
@@ -59,6 +60,7 @@ export function MediaBin({ tabs }: { tabs?: ReactNode }) {
           variant="ghost"
           size="sm"
           title={t.mediaBin.importTip(shortcutLabel(getAction("import-media")))}
+          data-testid="media-import"
           onClick={() => void importFromDialog()}
         >
           <Upload className="size-3.5" aria-hidden />
@@ -89,11 +91,12 @@ function MissingNotice({ media }: { media: MediaView_Serialize[] }) {
   return (
     <div
       role="status"
+      data-testid="media-missing-notice"
       className="flex shrink-0 items-center gap-2 border-b bg-destructive/10 px-3 py-1.5 text-xs"
     >
       <CircleAlert className="size-4 shrink-0 text-destructive" aria-hidden />
       <span className="min-w-0 flex-1 truncate font-medium">{t.mediaBin.notice.text(offline, changed)}</span>
-      <Button variant="outline" size="xs" onClick={() => openRelink(null)}>
+      <Button variant="outline" size="xs" data-testid="media-relink-open" onClick={() => openRelink(null)}>
         {t.mediaBin.notice.relink}
       </Button>
       <Button

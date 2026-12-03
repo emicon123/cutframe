@@ -36,6 +36,7 @@ function ContentField({ clip, content, disabled }: { clip: string; content: stri
   return (
     <textarea
       aria-label={t.inspector.text.content}
+      data-testid="inspector-text-content"
       rows={4}
       value={editor.value}
       disabled={disabled}

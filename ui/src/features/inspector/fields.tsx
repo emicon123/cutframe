@@ -45,6 +45,8 @@ export type SliderFieldProps = {
   actions?: ReactNode;
   /** Sends one absolute model value with a phase: dragging is a gesture, typing one commit. */
   send: GestureSender<number>;
+  /** `data-testid` of the number field; the slider gets `<testId>-slider`. */
+  testId?: string;
 };
 
 export function SliderField({
@@ -63,6 +65,7 @@ export function SliderField({
   readout,
   actions,
   send,
+  testId,
 }: SliderFieldProps) {
   const id = useId();
   const [gesture] = useState(createSliderGesture);
@@ -84,6 +87,7 @@ export function SliderField({
       <div className="flex items-center gap-3">
         <Slider
           aria-label={label}
+          data-testid={testId && `${testId}-slider`}
           min={min}
           max={max}
           step={step}
@@ -108,6 +112,7 @@ export function SliderField({
           format={format}
           parse={parse}
           unit={unit}
+          testId={testId}
           onCommit={(next) => void beginGesture(send).commit(next)}
         />
       </div>
@@ -132,6 +137,8 @@ export type ValueFieldProps<T> = {
   inputMode?: "decimal" | "text";
   /** A typed value, sent on Enter or when the field loses focus; not sent when it is unchanged. */
   onCommit: (value: T) => void;
+  /** `data-testid` of the input (e2e specs). */
+  testId?: string;
 };
 
 /**
@@ -150,6 +157,7 @@ export function ValueField<T>({
   unit,
   inputMode = "decimal",
   onCommit,
+  testId,
 }: ValueFieldProps<T>) {
   const [draft, setDraft] = useState<string | null>(null);
   // Escape blurs the field; its blur must not send the text Escape threw away.
@@ -171,6 +179,7 @@ export function ValueField<T>({
       <Input
         id={id}
         aria-label={ariaLabel}
+        data-testid={testId}
         value={draft ?? (mixed ? "" : format(value))}
         placeholder={mixed ? t.inspector.mixed : undefined}
         inputMode={inputMode}
@@ -285,6 +294,8 @@ export type ColorFieldProps = {
   disabled?: boolean;
   /** The native picker keeps the alpha of `color`; a typed hex may carry its own. */
   send: GestureSender<Rgba8>;
+  /** `data-testid` of the hex field; the native picker gets `<testId>-picker`. */
+  testId?: string;
 };
 
 /**
@@ -298,6 +309,7 @@ export function ColorField({
   mixed = false,
   disabled = false,
   send,
+  testId,
 }: ColorFieldProps) {
   const [gesture] = useState(createColorGesture<Rgba8>);
   // A pick still open when the field goes away (selection changed) is cancelled.
@@ -319,6 +331,7 @@ export function ColorField({
         ref={pickerRef}
         type="color"
         aria-label={label}
+        data-testid={testId && `${testId}-picker`}
         value={colorToInput(color)}
         disabled={disabled}
         className="h-7 w-10 shrink-0 cursor-pointer rounded-md border border-input bg-transparent focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default disabled:opacity-50"
@@ -334,6 +347,7 @@ export function ColorField({
         disabled={disabled}
         format={formatColor}
         parse={parseColor}
+        testId={testId}
         onCommit={(value) => void beginGesture(send).commit(value)}
       />
     </div>

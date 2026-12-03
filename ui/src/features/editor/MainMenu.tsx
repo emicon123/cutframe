@@ -41,7 +41,7 @@ function MenuDropdown({ menu }: { menu: MenuView }) {
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm">
+        <Button variant="ghost" size="sm" data-testid={`menu-${menu.id}`}>
           {menu.label}
         </Button>
       </DropdownMenuTrigger>
@@ -51,7 +51,12 @@ function MenuDropdown({ menu }: { menu: MenuView }) {
           const onSelect = () => getAction(item.id).run();
           const shortcut = item.shortcut && <DropdownMenuShortcut>{item.shortcut}</DropdownMenuShortcut>;
           return item.checked === undefined ? (
-            <DropdownMenuItem key={item.id} disabled={item.disabled} onSelect={onSelect}>
+            <DropdownMenuItem
+              key={item.id}
+              disabled={item.disabled}
+              onSelect={onSelect}
+              data-testid={`menu-item-${item.id}`}
+            >
               {item.label}
               {shortcut}
             </DropdownMenuItem>
@@ -61,6 +66,7 @@ function MenuDropdown({ menu }: { menu: MenuView }) {
               checked={item.checked}
               disabled={item.disabled}
               onSelect={onSelect}
+              data-testid={`menu-item-${item.id}`}
             >
               {item.label}
               {shortcut}

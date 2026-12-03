@@ -109,6 +109,8 @@ export const MediaItem = memo(function MediaItem({ item, layout, selected, tabba
     role: "option",
     "aria-selected": selected,
     "data-media-id": item.id,
+    "data-testid": "media-item",
+    "data-status": item.status,
     tabIndex: tabbable ? 0 : -1,
     title: item.path,
   } as const;

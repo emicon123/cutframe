@@ -107,6 +107,7 @@ function ScaledSlider({
   sliderMax,
   unit,
   send,
+  testId,
 }: {
   label: string;
   value: Shared<number>;
@@ -116,6 +117,7 @@ function ScaledSlider({
   sliderMax?: number;
   unit: string;
   send: GestureSender<number>;
+  testId?: string;
 }) {
   const [min, max] = scaled.range;
   const step = 10 ** -scaled.digits;
@@ -134,6 +136,7 @@ function ScaledSlider({
       parse={(text) => parseScaled(text, scaled)}
       unit={unit}
       send={send}
+      testId={testId}
     />
   );
 }
@@ -144,11 +147,14 @@ function ColorOpacity({
   color,
   disabled,
   send,
+  testId,
 }: {
   labels: { color: string; colorHex: string; opacity: string };
   color: Shared<Rgba8>;
   disabled: boolean;
   send: GestureSender<Rgba8>;
+  /** Prefix of the fields' `data-testid`s: `<testId>-color` and `<testId>-opacity`. */
+  testId?: string;
 }) {
   const opacity = { value: alphaOf(color.value), mixed: color.mixed };
   return (
@@ -160,6 +166,7 @@ function ColorOpacity({
         mixed={color.mixed}
         disabled={disabled}
         send={send}
+        testId={testId && `${testId}-color`}
       />
       <ScaledSlider
         label={labels.opacity}
@@ -168,6 +175,7 @@ function ColorOpacity({
         scaled={PERCENT_OF_ONE}
         unit={t.inspector.units.percent}
         send={(alpha, phase) => send(withAlpha(color.value, alpha), phase)}
+        testId={testId && `${testId}-opacity`}
       />
     </>
   );
@@ -180,6 +188,7 @@ function ToggleButton({
   disabled,
   onClick,
   children,
+  testId,
 }: {
   label: string;
   pressed: boolean;
@@ -187,6 +196,7 @@ function ToggleButton({
   disabled: boolean;
   onClick: () => void;
   children: ReactNode;
+  testId?: string;
 }) {
   const on = pressed && !mixed;
   return (
@@ -196,6 +206,7 @@ function ToggleButton({
       aria-label={label}
       title={label}
       aria-pressed={mixed ? "mixed" : on}
+      data-testid={testId}
       className={cn(on && "text-primary")}
       disabled={disabled}
       onClick={onClick}
@@ -241,16 +252,19 @@ export function FontSection({ targets, project }: SectionProps) {
         sliderMax={SIZE_SLIDER_MAX}
         unit={t.inspector.units.pixels}
         send={(next, phase) => send({ key: "size", value: next }, phase)}
+        testId="inspector-text-size"
       />
       <ColorOpacity
         labels={tf}
         color={color}
         disabled={disabled}
         send={(next, phase) => send(subStyleValue(primary, "fill", "color", next), phase)}
+        testId="inspector-text-fill"
       />
       <div className="flex items-center justify-between gap-2">
         <div role="group" aria-label={tf.style} className="flex gap-1">
           <ToggleButton
+            testId="inspector-text-bold"
             label={tf.bold}
             pressed={bold.value}
             mixed={bold.mixed}
@@ -265,6 +279,7 @@ export function FontSection({ targets, project }: SectionProps) {
             <Bold aria-hidden />
           </ToggleButton>
           <ToggleButton
+            testId="inspector-text-italic"
             label={tf.italic}
             pressed={italic.value}
             mixed={italic.mixed}
@@ -274,6 +289,7 @@ export function FontSection({ targets, project }: SectionProps) {
             <Italic aria-hidden />
           </ToggleButton>
           <ToggleButton
+            testId="inspector-text-underline"
             label={tf.underline}
             pressed={underline.value}
             mixed={underline.mixed}

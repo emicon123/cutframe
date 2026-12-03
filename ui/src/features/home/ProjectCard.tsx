@@ -84,6 +84,8 @@ export function ProjectCard({
             className="block w-full rounded-lg text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-default"
             aria-label={t.home.openItem(project.name)}
             title={project.path}
+            data-testid="recent-project"
+            data-path={project.path}
             disabled={missing}
             onClick={() => run("open")}
           >

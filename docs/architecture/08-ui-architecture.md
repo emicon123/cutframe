@@ -608,6 +608,19 @@ Vitest (`ui/`), colocated `*.test.ts(x)`:
 - `bindings.ts` mocks (`commands.*.mock`) come from tauri-specta's `.mocks()`; no test invents a Rust
   type.
 
+**E2E hooks** (task 0490, design [e2e-testing](../design/e2e-testing.md) §4). Every
+`@tauri-apps/plugin-dialog` call goes through `lib/dialogs.ts` (`openDialog`, `saveDialog`,
+`askDialog`, `confirmDialog`, `messageDialog`; ESLint's `no-restricted-imports` keeps the plugin out
+of other modules). A `VITE_E2E=1` build loads `src/e2e/hooks.ts` from `main.tsx` and sets
+`window.__cutframeE2E`: the dialog answer queue the wrappers take from before opening a native
+dialog (also used by `importFromDialog` in place of Rust's `importMediaDialog`), read-only timeline
+geometry in client px (`e2e/timelineGeometry.ts`, built on `features/timeline/geometry.ts` and the
+`timeline-canvas` element; `hitTest` agrees with it in its test), the `projectStore` snapshot and
+the playhead. A normal build folds the `VITE_E2E` checks away and contains none of it. Controls the
+specs use carry `data-testid`s (`action-<id>` for action buttons, `menu-<menu>` and
+`menu-item-<id>` for the main menu, `home-*`, `media-*`, `relink-*`, `inspector-*`, `export-*`,
+`preferences-*`, `unsaved-*`). The specs live in `e2e/` and drive the app over CDP.
+
 `pnpm check` runs typecheck, ESLint, Prettier check, Vitest and a production build
 ([00](00-repository-and-stack.md) §9). `pnpm --dir ui test:coverage` adds a v8 coverage report in
 `ui/coverage/` (not committed).

@@ -27,7 +27,7 @@ export function Inspector() {
   const title = items.length > 0 ? t.inspector.clip(items.length) : t.inspector.title;
 
   return (
-    <section className="flex h-full flex-col bg-panel" aria-label={title}>
+    <section className="flex h-full flex-col bg-panel" aria-label={title} data-testid="inspector">
       <header className="flex h-9 shrink-0 items-center border-b px-3">
         <h2 className="font-semibold">{title}</h2>
       </header>

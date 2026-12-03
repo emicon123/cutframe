@@ -1,4 +1,3 @@
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useEffect, useId, useState, type ReactNode } from "react";
 
 import type { UiLanguage } from "@/bindings";
@@ -18,6 +17,7 @@ import { resetPanelLayout } from "@/features/editor/layout";
 import { usePreviewOccluder } from "@/features/preview/occlusion";
 import { LOCALES, locale, localeFor, t } from "@/i18n";
 import { describeError, logError } from "@/ipc/errors";
+import { openDialog } from "@/lib/dialogs";
 import { useAppStore } from "@/stores/appStore";
 import { useUiStore } from "@/stores/uiStore";
 
@@ -83,7 +83,11 @@ export function PreferencesDialog() {
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="sm:max-w-xl" closeLabel={t.preferences.close}>
+      <DialogContent
+        className="sm:max-w-xl"
+        closeLabel={t.preferences.close}
+        data-testid="preferences-dialog"
+      >
         <DialogHeader>
           <DialogTitle>{t.preferences.title}</DialogTitle>
           <DialogDescription>{t.preferences.description}</DialogDescription>
@@ -181,10 +185,10 @@ function PreferencesBody({ base, onDone }: { base: Preferences; onDone: () => vo
       )}
 
       <DialogFooter>
-        <Button type="button" variant="ghost" onClick={onDone}>
+        <Button type="button" variant="ghost" data-testid="preferences-cancel" onClick={onDone}>
           {t.preferences.cancel}
         </Button>
-        <Button type="submit" disabled={pending}>
+        <Button type="submit" disabled={pending} data-testid="preferences-save">
           {t.preferences.save}
         </Button>
       </DialogFooter>
@@ -218,6 +222,7 @@ function GeneralTab(props: FormTabProps) {
       <Field label={t.preferences.general.language} htmlFor={ids.language}>
         <NativeSelect
           id={ids.language}
+          data-testid="preferences-language"
           value={form.language}
           onChange={(e) => edit({ language: e.target.value as UiLanguage })}
         >

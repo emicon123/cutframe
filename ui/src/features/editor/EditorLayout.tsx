@@ -32,7 +32,7 @@ export function EditorLayout() {
   // without a preview in it.
   useEffect(() => exitFullScreen, []);
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col" data-testid="editor">
       <TopBar />
       <PanelGroups key={layoutVersion} />
       <StatusBar />

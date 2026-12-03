@@ -47,7 +47,7 @@ export function HomeScreen({ recent = appRecent }: { recent?: Recent }) {
   };
 
   return (
-    <div className="flex h-full flex-col bg-background">
+    <div className="flex h-full flex-col bg-background" data-testid="home-screen">
       <header className="flex h-11 shrink-0 items-center gap-2 border-b bg-panel px-3">
         <img src="/logo.svg" alt="" className="size-6" />
         <span className="font-semibold">{t.app.name}</span>
@@ -56,11 +56,15 @@ export function HomeScreen({ recent = appRecent }: { recent?: Recent }) {
         <div className="mx-auto grid max-w-6xl gap-6 p-6">
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="mr-auto text-lg font-semibold">{t.home.title}</h1>
-            <Button onClick={() => void fileActions.newProject()}>
+            <Button data-testid="home-new-project" onClick={() => void fileActions.newProject()}>
               <Plus className="size-4" aria-hidden />
               {t.home.newProject}
             </Button>
-            <Button variant="secondary" onClick={() => void fileActions.openProject()}>
+            <Button
+              variant="secondary"
+              data-testid="home-open-project"
+              onClick={() => void fileActions.openProject()}
+            >
               <FolderOpen className="size-4" aria-hidden />
               {t.home.open}
             </Button>

@@ -147,6 +147,7 @@ export function TransformSection({ targets, project }: SectionProps) {
       aria-label={t.inspector.transform.lockAspect}
       title={t.inspector.transform.lockAspect}
       aria-pressed={aspectLocked}
+      data-testid="inspector-scale-lock"
       onClick={() => setAspectLocked((locked) => !locked)}
     >
       {aspectLocked ? <Link2 aria-hidden /> : <Link2Off aria-hidden />}
@@ -170,6 +171,7 @@ export function TransformSection({ targets, project }: SectionProps) {
         unit={t.inspector.units.percent}
         actions={actions}
         send={sendScale(axis)}
+        testId={`inspector-scale-${axis}`}
       />
     );
   };
@@ -210,6 +212,7 @@ export function TransformSection({ targets, project }: SectionProps) {
               format={(x) => formatPosition(x, width)}
               parse={(text) => parsePosition(text, width)}
               unit={t.inspector.units.pixels}
+              testId="inspector-position-x"
               onCommit={(x) => commitOnce(sendPositionX, x)}
             />
           </AxisField>
@@ -223,6 +226,7 @@ export function TransformSection({ targets, project }: SectionProps) {
               format={(y) => formatPosition(y, height)}
               parse={(text) => parsePosition(text, height)}
               unit={t.inspector.units.pixels}
+              testId="inspector-position-y"
               onCommit={(y) => commitOnce(sendPositionY, y)}
             />
           </AxisField>
@@ -281,6 +285,7 @@ export function TransformSection({ targets, project }: SectionProps) {
           </>
         }
         send={sendRotation}
+        testId="inspector-rotation"
       />
 
       <SliderField
@@ -302,6 +307,7 @@ export function TransformSection({ targets, project }: SectionProps) {
           </>
         }
         send={sendOpacity}
+        testId="inspector-opacity"
       />
 
       <FieldGroup label={t.inspector.transform.flip} actions={resetButton("flip")}>

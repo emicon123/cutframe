@@ -26,19 +26,19 @@ export function UnsavedChangesDialog() {
         if (!next) answerUnsaved("cancel");
       }}
     >
-      <DialogContent className="sm:max-w-md" closeLabel={t.unsaved.cancel}>
+      <DialogContent className="sm:max-w-md" closeLabel={t.unsaved.cancel} data-testid="unsaved-dialog">
         <DialogHeader>
           <DialogTitle>{t.unsaved.title(name)}</DialogTitle>
           <DialogDescription>{t.unsaved.description}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Button variant="ghost" onClick={() => answerUnsaved("cancel")}>
+          <Button variant="ghost" data-testid="unsaved-cancel" onClick={() => answerUnsaved("cancel")}>
             {t.unsaved.cancel}
           </Button>
-          <Button variant="secondary" onClick={() => answerUnsaved("discard")}>
+          <Button variant="secondary" data-testid="unsaved-discard" onClick={() => answerUnsaved("discard")}>
             {t.unsaved.discard}
           </Button>
-          <Button autoFocus onClick={() => answerUnsaved("save")}>
+          <Button autoFocus data-testid="unsaved-save" onClick={() => answerUnsaved("save")}>
             {t.unsaved.save}
           </Button>
         </DialogFooter>

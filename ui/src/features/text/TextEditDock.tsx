@@ -98,6 +98,7 @@ function DockEditor({
     >
       <textarea
         aria-label={t.text.editor}
+        data-testid="text-edit-dock-input"
         rows={3}
         value={editor.value}
         disabled={locked}

@@ -71,6 +71,7 @@ import {
 
 import {
   DEFAULT_VIEWPORT,
+  TIMELINE_CANVAS_TEST_ID,
   TRACK_GAP,
   ZOOM_SLIDER_STEPS,
   scrollBy,
@@ -158,9 +159,9 @@ function TimelineToolbar() {
   const addTrack = (kind: TrackKind) => void run(commands.addTrack(kind, null));
   return (
     <div className="flex h-9 shrink-0 items-center gap-1 border-b px-2">
-      <AddTrackButton label={t.timeline.addVideoTrack} icon={Film} onClick={() => addTrack("video")} />
-      <AddTrackButton label={t.timeline.addAudioTrack} icon={AudioLines} onClick={() => addTrack("audio")} />
-      <AddTrackButton label={t.timeline.addTextTrack} icon={Type} onClick={() => addTrack("text")} />
+      <AddTrackButton kind="video" label={t.timeline.addVideoTrack} icon={Film} onClick={addTrack} />
+      <AddTrackButton kind="audio" label={t.timeline.addAudioTrack} icon={AudioLines} onClick={addTrack} />
+      <AddTrackButton kind="text" label={t.timeline.addTextTrack} icon={Type} onClick={addTrack} />
       <div className="mx-1 h-5 w-px bg-border" aria-hidden />
       <ActionButton id="add-text" icon={LetterText} />
       <div className="mx-1 h-5 w-px bg-border" aria-hidden />
@@ -185,18 +186,26 @@ function TimelineToolbar() {
 }
 
 function AddTrackButton({
+  kind,
   label,
   icon: Icon,
   onClick,
 }: {
+  kind: TrackKind;
   label: string;
   icon: ComponentType<{ className?: string }>;
-  onClick: () => void;
+  onClick: (kind: TrackKind) => void;
 }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button variant="ghost" size="sm" onClick={onClick} aria-label={label}>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => onClick(kind)}
+          aria-label={label}
+          data-testid={`timeline-add-track-${kind}`}
+        >
           <Plus className="size-3.5" aria-hidden />
           <Icon className="size-3.5" aria-hidden />
         </Button>
@@ -223,6 +232,7 @@ function ActionButton({ id, icon: Icon }: { id: ActionId; icon: ComponentType<{ 
           size="sm"
           aria-label={actionLabel(action, ctx)}
           aria-pressed={checked}
+          data-testid={`action-${id}`}
           className={cn(checked && "bg-accent text-primary")}
           disabled={!isEnabled(action, ctx)}
           onClick={action.run}
@@ -641,7 +651,11 @@ function TimelineCanvas({
         className={cn("relative min-w-0 flex-1", hoveringFiles && "ring-2 ring-primary ring-inset")}
         style={{ minHeight: contentHeight }}
       >
-        <canvas ref={canvasRef} className="absolute inset-0 size-full" />
+        <canvas
+          ref={canvasRef}
+          className="absolute inset-0 size-full"
+          data-testid={TIMELINE_CANVAS_TEST_ID}
+        />
         {hoveringFiles && (
           <div className="pointer-events-none absolute inset-x-0 top-8 flex justify-center">
             <span className="rounded-md bg-popover px-2 py-1 text-xs font-medium text-primary shadow-md">

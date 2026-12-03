@@ -25,7 +25,7 @@ function ExportButton({ ctx }: { ctx: ActionContext }) {
       <TooltipTrigger asChild>
         {/* The span keeps the tooltip working while the button is disabled. */}
         <span tabIndex={disabled ? 0 : -1}>
-          <Button size="sm" disabled={disabled} onClick={action.run}>
+          <Button size="sm" disabled={disabled} onClick={action.run} data-testid="action-export">
             <Download className="size-4" aria-hidden />
             {t.topBar.export}
           </Button>
@@ -88,6 +88,7 @@ function ActionButton({
             variant="ghost"
             size="icon"
             aria-label={action.label}
+            data-testid={`action-${id}`}
             disabled={disabled}
             onClick={action.run}
           >

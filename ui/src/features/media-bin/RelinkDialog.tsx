@@ -62,7 +62,7 @@ export function RelinkDialog() {
         if (!next) closeRelink();
       }}
     >
-      <DialogContent className="sm:max-w-lg" closeLabel={t.mediaBin.relink.close}>
+      <DialogContent className="sm:max-w-lg" closeLabel={t.mediaBin.relink.close} data-testid="relink-dialog">
         <DialogHeader>
           <DialogTitle>
             {focused ? t.mediaBin.relink.titleOne(focused.fileName) : t.mediaBin.relink.titleAll}
@@ -111,10 +111,15 @@ export function RelinkDialog() {
         {result && !busy && !mismatch && <RelinkResultLines result={result} media={media} />}
 
         <DialogFooter>
-          <Button variant="secondary" disabled={busy || !anyOffline} onClick={() => void searchFolder()}>
+          <Button
+            variant="secondary"
+            disabled={busy || !anyOffline}
+            data-testid="relink-search-folder"
+            onClick={() => void searchFolder()}
+          >
             {t.mediaBin.relink.searchFolder}
           </Button>
-          <Button variant="ghost" onClick={closeRelink}>
+          <Button variant="ghost" data-testid="relink-close" onClick={closeRelink}>
             {t.mediaBin.relink.close}
           </Button>
         </DialogFooter>
@@ -158,6 +163,8 @@ function RelinkRow({ item, disabled }: { item: MediaView_Serialize; disabled: bo
         size="xs"
         disabled={disabled}
         aria-label={t.mediaBin.relink.locateItem(item.fileName)}
+        data-testid="relink-locate"
+        data-media-id={item.id}
         onClick={() => void locateFile(item.id)}
       >
         {t.mediaBin.relink.locate}
