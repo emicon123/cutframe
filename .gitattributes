@@ -16,3 +16,4 @@
 *.woff binary
 *.woff2 binary
 *.mp4 binary
+graphify-out/graph.json merge=graphify

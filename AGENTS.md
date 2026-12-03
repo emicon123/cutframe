@@ -1,4 +1,4 @@
-# CLAUDE.md
+# AGENTS.md
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
@@ -9,6 +9,8 @@ For any task that leads to code changes:
 - then spawn `backend` / `frontend` / `devops` agents with the design as context
 
 See "Agent orchestration" and "Task workflow" below.
+
+Whatever can be done locally, prefer to do it locally. E.g. local tests are faster than on CI
 
 ## What this is
 
@@ -132,6 +134,9 @@ area's agent.
   export, preferences, dialogs) and before every release tag. Specs needing the owner's real media
   skip unless `CUTFRAME_TEST_MEDIA` is set. A change that renames or removes a `data-testid` or
   the `window.__cutframeE2E` hooks updates the specs in the same commit.
+- Media-facing tests (import, decode, scrub, preview, export, HDR, audio) must use the real test media
+  from `%CUTFRAME_TEST_MEDIA%` (`D:\cutframe-testmedia\` on this PC, see "Test media" below); specs
+  skip with a reason when it is unset. Never commit that folder.
 
 ## Task workflow
 
@@ -181,6 +186,29 @@ cargo test -p app-core         # fast model tests, no GPU needed
 
 Windows installers (and, from task 0470, the macOS `.dmg` files) are built in CI; a `v*` tag triggers `.github/workflows/release.yml` (builds a draft GitHub
 Release and publishes it once all assets are uploaded), and the tag must match the workspace version in `Cargo.toml`.
+
+## Test media (outside the repository, not committed)
+
+Realistic-size media for manual and end-to-end tests lives outside the checkout, at
+`%CUTFRAME_TEST_MEDIA%` (on this PC `D:\cutframe-testmedia\`), and is never committed: it is
+~525 MB and two clips exceed GitHub's 100 MB file limit. Specs skip with a reason when the variable
+is unset. `scripts/generate-testmedia.ps1` regenerates the folder (needs `pnpm setup:ffmpeg`,
+Python 3 and NVENC):
+
+| Files | Checks |
+|---|---|
+| `phone-iphone-4k-hevc-hlg-dv84-30s.mov`, `phone-android-4k60-hevc-30s.mp4`, `phone-android-4k-hevc-hdr10-pq-20s.mp4` | 4K HEVC SDR/HLG/DV/PQ: decode, tone mapping, playback load |
+| `phone-portrait-rotation-30s.mp4`, `phone-slowmo-1080p120-10s.mp4` | rotation metadata, Shorts, high frame rate |
+| `phone-1080p-h264-sdr-30s.mp4`, `long-1080p-h264-5min.mp4` | common SDR, scrubbing, thumbnails, waveforms, autosave |
+| `photo-iphone-4032x3024.heic`, `photo-exif-rotation-6.jpg`, `photo-alpha-1920x1080.png` | HEIC grid, EXIF rotation, alpha |
+| `audio-song-44k-stereo-2min.mp3`, `audio-voiceover-48k-mono-60s.wav`, `audio-voicememo-44k-stereo-60s.m4a` | music, voice-over, mixing, waveforms |
+| `testy wideo\źdźbło ąę\źdźbło ąę.mp4`, `truncated-long-1080p-h264.mp4` | non-ASCII paths, damaged file handling |
+
+**Rule:** tests that import, decode, scrub, preview or export media must use these files (manual
+checks in `pnpm dev` and the Playwright specs, which read `CUTFRAME_TEST_MEDIA`). Do not commit them
+or add generated media to the repository; the committed format fixtures stay tiny
+(`crates/engine/tests/fixtures/media/`). The set is synthetic (`testsrc2`/`sine`), so also test with
+real phone footage when touching HDR/Dolby Vision/VFR handling.
 
 ## Git
 
