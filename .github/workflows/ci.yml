@@ -4,6 +4,7 @@ name: CI
 # not run on push or pull requests. Start it with `gh workflow run ci.yml` when a clean-checkout run
 # is wanted (before a release, after packaging changes). The macOS job (ADR-0010 decision 10) is the
 # gate for macOS-specific changes: `gh workflow run ci.yml -f platforms=macos` runs it alone.
+# `-f e2e=true` adds the end-to-end suite to the Windows installer job (docs/testing-e2e.md).
 on:
   workflow_dispatch:
     inputs:
@@ -12,6 +13,10 @@ on:
         type: choice
         options: [both, windows, macos]
         default: both
+      e2e:
+        description: Also run the e2e suite (pnpm e2e, docs/testing-e2e.md) after the Windows smoke test
+        type: boolean
+        default: false
 
 # Keyed by the input too, so a macOS-only run does not cancel a Windows-only run on the same ref.
 concurrency:
@@ -109,6 +114,7 @@ jobs:
       - run: pnpm --dir ui exec prettier --check .
       - run: pnpm --dir ui test
       - run: pnpm --dir ui build
+      - run: pnpm --dir e2e typecheck
 
       # Covers cfg(windows) code too (preview/windows.rs, the MSVC branch of build.rs). Runs before
       # the tests to fail fast; it shares build scripts and proc macros with them.
@@ -354,6 +360,20 @@ jobs:
           path: target/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
 
+      # Optional (input `e2e`, off by default): the Playwright suite over CDP against the e2e build
+      # (debug profile, `--features e2e`, own target/e2e folder; design e2e-testing.md §6). It builds
+      # the app a second time, so it adds several minutes; the runner has no GPU, so the app renders
+      # on WARP like the smoke test. Specs that need the owner's real media (CUTFRAME_TEST_MEDIA) skip.
+      - name: End-to-end suite (pnpm e2e)
+        if: inputs.e2e
+        run: pnpm e2e
+      - uses: actions/upload-artifact@v7
+        if: ${{ inputs.e2e && !cancelled() }}
+        with:
+          name: cutframe-e2e-results
+          path: e2e/results/
+          if-no-files-found: warn
+
   # macOS 13+ on Apple Silicon (ADR-0010). No Mac is available, so these jobs are the macOS gate
   # (decision 10): FFmpeg setup, the `pnpm check` steps, the .app bundle, bundle checks (rpaths,
   # Frameworks, minimum OS, ad-hoc signature, licences) and the smoke test.
@@ -425,6 +445,8 @@ jobs:
         run: pnpm --dir ui test
       - if: ${{ !cancelled() && steps.ffmpeg.outcome == 'success' }}
         run: pnpm --dir ui build
+      - if: ${{ !cancelled() && steps.ffmpeg.outcome == 'success' }}
+        run: pnpm --dir e2e typecheck
 
       # Covers the cfg(target_os = "macos") code.
       - if: ${{ !cancelled() && steps.ffmpeg.outcome == 'success' }}
