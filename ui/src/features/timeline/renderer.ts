@@ -21,6 +21,7 @@ import {
 } from "./clipVisuals";
 import type { DropPreview } from "./drop";
 import { normalizeRect, type Rect } from "./hitTest";
+import { type ClipMarks, DIAMOND_RADIUS, diamondY } from "./keyframeMarks";
 import { clipBadges } from "./retime";
 import { trackDimmed } from "./tracks";
 import {
@@ -120,6 +121,8 @@ export type Scene = {
   marquee: Rect | null;
   /** Time of the snap indicator while a move or trim snapped. */
   snapLine: number | null;
+  /** Keyframe diamonds of the selected clips (F2.58), by clip id. */
+  keyframes?: ReadonlyMap<ClipId, ClipMarks>;
   /** Label text for a clip's length. */
   durationText: (flicks: number) => string;
   /** The project's media by id, for clip filmstrips and waveforms. */
@@ -291,7 +294,37 @@ function drawClips(ctx: CanvasRenderingContext2D, track: TrackView, top: number,
       ctx.roundRect(x + 1.5, top + BODY_TOP + 1, Math.max(2, w - 3), body - 2, 5);
       ctx.stroke();
     }
+    const marks = scene.keyframes?.get(clip.id);
+    if (marks) drawDiamonds(ctx, clip.start, marks, diamondY(top, height), scene);
   }
+}
+
+/** Keyframe diamonds (F2.58): filled in the text colour, selected ones in the selection colour. */
+function drawDiamonds(
+  ctx: CanvasRenderingContext2D,
+  start: number,
+  marks: ClipMarks,
+  y: number,
+  { width, viewport, theme }: Scene,
+) {
+  const r = DIAMOND_RADIUS;
+  ctx.save();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = theme.background;
+  for (const time of marks.times) {
+    const x = Math.round(timeToX(start + time, viewport)) + 0.5;
+    if (x < -r || x > width + r) continue;
+    ctx.fillStyle = marks.selected.has(time) ? theme.selected : theme.clipText;
+    ctx.beginPath();
+    ctx.moveTo(x, y - r);
+    ctx.lineTo(x + r, y);
+    ctx.lineTo(x, y + r);
+    ctx.lineTo(x - r, y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 /** Small ticks along a clip's bottom edge: its markers (F2.89). */

@@ -15,6 +15,7 @@ import { run } from "@/stores/appStore";
 import { useProjectStore } from "@/stores/projectStore";
 import { selectionStore } from "@/stores/selectionStore";
 
+import { AnimationContext, useAnimationState } from "./animation";
 import { CanvasSection } from "./CanvasSection";
 import { SECTIONS } from "./registry";
 import { anyLocked, type InspectorItem, inspectorItems, visibleSections } from "./sections";
@@ -42,27 +43,31 @@ export function Inspector() {
 
 function ClipInspector({ items, project }: { items: InspectorItem[]; project: ProjectView_Serialize }) {
   const sections = visibleSections(SECTIONS, items);
+  // Keyframed values and the playhead the keyframe diamonds compare against (task 0520).
+  const animation = useAnimationState(items, project.settings.frameRate);
   if (sections.length === 0) return <p className="p-3 text-muted-foreground">{t.inspector.noCommon}</p>;
   return (
-    <div className="flex flex-col overflow-y-auto">
-      {anyLocked(items) && <p className="px-3 pt-3 text-xs text-muted-foreground">{t.inspector.locked}</p>}
-      {sections.map(({ section, targets }, index) => (
-        <Fragment key={section.id}>
-          {index > 0 && <Separator />}
-          <section aria-label={section.title} className="flex flex-col gap-3 p-3">
-            <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-              {section.title}
-            </h3>
-            {/* Remount for another selection, so a half-typed value never jumps to other clips. */}
-            <section.Component
-              key={targets.map((item) => item.clip.id).join()}
-              targets={targets}
-              project={project}
-            />
-          </section>
-        </Fragment>
-      ))}
-    </div>
+    <AnimationContext value={animation}>
+      <div className="flex flex-col overflow-y-auto">
+        {anyLocked(items) && <p className="px-3 pt-3 text-xs text-muted-foreground">{t.inspector.locked}</p>}
+        {sections.map(({ section, targets }, index) => (
+          <Fragment key={section.id}>
+            {index > 0 && <Separator />}
+            <section aria-label={section.title} className="flex flex-col gap-3 p-3">
+              <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                {section.title}
+              </h3>
+              {/* Remount for another selection, so a half-typed value never jumps to other clips. */}
+              <section.Component
+                key={targets.map((item) => item.clip.id).join()}
+                targets={targets}
+                project={project}
+              />
+            </section>
+          </Fragment>
+        ))}
+      </div>
+    </AnimationContext>
   );
 }
 

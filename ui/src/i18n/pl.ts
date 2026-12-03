@@ -1301,6 +1301,41 @@ export const pl: Translations = {
       statusPercent: (stage: string, percent: number) => `Automatyczne napisy: ${stage} ${percent}%`,
     },
   },
+  keyframes: {
+    title: "Klatki kluczowe",
+    add: (property: string) => `${property}: dodaj klatkę kluczową`,
+    remove: (property: string) => `${property}: usuń klatkę kluczową`,
+    outside: "Przesuń głowicę nad klip, aby edytować jego klatki kluczowe",
+    addHere: "Dodaj klatkę kluczową w miejscu głowicy",
+    removeHere: "Usuń klatki kluczowe w miejscu głowicy",
+    toggle: "Dodaj / usuń klatkę kluczową",
+    previous: "Poprzednia klatka kluczowa",
+    next: "Następna klatka kluczowa",
+    deleteSelected: "Usuń klatki kluczowe",
+    clear: "Wyczyść animację",
+    hint: "Kliknij romb przy właściwości, aby dodać klatkę kluczową w miejscu głowicy.",
+    easing: {
+      title: "Wygładzanie",
+      presets: "Gotowe wygładzania",
+      names: {
+        linear: "Liniowe",
+        easeIn: "Łagodny start",
+        easeOut: "Łagodny koniec",
+        easeInOut: "Łagodne oba",
+        hold: "Przytrzymanie",
+        custom: "Własne",
+      },
+      graph: "Krzywa wygładzania",
+      handle: (n: number, x: string, y: string) => `Punkt krzywej ${n}: czas ${x}, wartość ${y}`,
+      applies: (n: number) =>
+        n === 1
+          ? "Dotyczy 1 klatki kluczowej, aż do następnej."
+          : `Dotyczy ${count(n, "klatki kluczowej", "klatek kluczowych", "klatek kluczowych")}, każdej aż do następnej.`,
+      mixed: "Klatki kluczowe mają różne wygładzania.",
+      none: "Zaznacz klatkę kluczową na osi czasu lub przesuń na nią głowicę, aby ustawić wygładzanie.",
+      editCurve: "Własna krzywa…",
+    },
+  },
   timeline: {
     addVideoTrack: "Dodaj ścieżkę wideo",
     addAudioTrack: "Dodaj ścieżkę dźwiękową",

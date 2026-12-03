@@ -7,6 +7,7 @@ import { t } from "@/i18n";
 import { AudioSection } from "./AudioSection";
 import { ClipSection } from "./ClipSection";
 import { DurationSection } from "./DurationSection";
+import { KeyframesSection } from "./KeyframesSection";
 import {
   hasAudio,
   hasStillDuration,
@@ -53,6 +54,14 @@ export const SECTIONS: readonly InspectorSection[] = [
   { id: "highlight", title: t.captions.highlight.title, applies: isCaption, Component: HighlightSection },
   { id: "transform", title: t.inspector.transform.title, applies: hasVisual, Component: TransformSection },
   { id: "audio", title: t.inspector.audio.title, applies: hasAudio, Component: AudioSection },
+  // Keyframe navigation, add / remove at the playhead and easing (task 0520) of one clip or group.
+  {
+    id: "keyframes",
+    title: t.keyframes.title,
+    applies: (item) => hasVisual(item) || hasAudio(item),
+    oneGroup: true,
+    Component: KeyframesSection,
+  },
   { id: "speed", title: t.inspector.speed.title, applies: isRetimableItem, Component: SpeedSection },
   {
     id: "duration",

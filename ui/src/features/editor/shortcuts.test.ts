@@ -8,7 +8,7 @@ import { type ProjectState, useProjectStore } from "@/stores/projectStore";
 import { selectionStore } from "@/stores/selectionStore";
 import { useUiStore } from "@/stores/uiStore";
 
-import type { Action } from "./actions";
+import { type Action, actionContext } from "./actions";
 
 const setFullscreen = vi.fn<(on: boolean) => Promise<void>>(() => Promise.resolve());
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ setFullscreen }) }));
@@ -435,6 +435,35 @@ describe("isInOverlay", () => {
     expect(isInOverlay(button)).toBe(true);
     expect(isInOverlay(document.createElement("button"))).toBe(false);
     expect(isInOverlay(null)).toBe(false);
+  });
+});
+
+describe("keyframe shortcuts (F2.57, F2.58)", () => {
+  it("toggles keyframes with Alt+K and moves between them with Alt+[ and Alt+]", () => {
+    expect(findShortcut(key("k", { altKey: true, code: "KeyK" }))?.id).toBe("toggle-keyframe");
+    expect(findShortcut(key("[", { altKey: true, code: "BracketLeft" }))?.id).toBe("previous-keyframe");
+    expect(findShortcut(key("]", { altKey: true, code: "BracketRight" }))?.id).toBe("next-keyframe");
+    // The transport keeps K; brackets without Alt stay free.
+    expect(findShortcut(key("k"))?.id).toBe("shuttle-pause");
+    expect(findShortcut(key("[", { code: "BracketLeft" }))).toBeUndefined();
+  });
+
+  it("matches the physical key when ⌥ changes the character on macOS", () => {
+    setPlatform("mac");
+    try {
+      expect(findShortcut(key("“", { altKey: true, code: "BracketLeft" }))?.id).toBe("previous-keyframe");
+      expect(findShortcut(key("‘", { altKey: true, code: "BracketRight" }))?.id).toBe("next-keyframe");
+      expect(findShortcut(key("˚", { altKey: true, code: "KeyK" }))?.id).toBe("toggle-keyframe");
+    } finally {
+      setPlatform("other");
+    }
+  });
+
+  it("deletes the selected keyframes instead of their clips", () => {
+    const withKeys = { ...actionContext(null), keyframesSelected: true };
+    expect(findShortcut(key("Delete"), undefined, withKeys)?.id).toBe("delete-keyframes");
+    expect(findShortcut(key("Delete"), undefined, actionContext(null))?.id).toBe("delete");
+    expect(findShortcut(key("Delete", { shiftKey: true }), undefined, withKeys)?.id).toBe("ripple-delete");
   });
 });
 

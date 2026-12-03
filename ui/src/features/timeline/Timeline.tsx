@@ -58,6 +58,7 @@ import { run } from "@/stores/appStore";
 import { mediaDragStore, registerDropZone } from "@/stores/mediaDragStore";
 import { displayTime, playheadStore } from "@/stores/playheadStore";
 import { useProjectStore } from "@/stores/projectStore";
+import { keyframeSelectionStore } from "@/stores/keyframeSelectionStore";
 import { selectionStore } from "@/stores/selectionStore";
 import { setLaneWidth, setViewport, timelineViewStore } from "@/stores/timelineViewStore";
 import {
@@ -90,6 +91,7 @@ import { MarkersPanel } from "./MarkersPanel";
 import { TrackHeaders } from "./TrackHeaders";
 import { locateGap } from "./gap";
 import { dropPayload, dropPlacement, dropPreview, type DropPreview } from "./drop";
+import { keyframeHit, keyframeMarks } from "./keyframeMarks";
 import { createClipMedia } from "./clipMedia";
 import { setZoomLevel } from "./navActions";
 import { attachPointerInteraction, type PointerOverlay } from "./pointer";
@@ -452,6 +454,7 @@ function TimelineCanvas({
       const dpr = window.devicePixelRatio;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       products.beginFrame();
+      const selected = new Set(selectionStore.getState().clips);
       drawTimeline(ctx, {
         ...size,
         ...sceneRef.current,
@@ -464,10 +467,11 @@ function TimelineCanvas({
         range: timelineViewStore.getState().range,
         offlineLabel: t.timeline.offline,
         drop: dropRef.current,
-        selected: new Set(selectionStore.getState().clips),
+        selected,
         gap: locateGap(sceneRef.current.tracks, selectionStore.getState().gap),
         marquee: overlayRef.current.marquee,
         snapLine: overlayRef.current.snapLine,
+        keyframes: keyframeMarks(sceneRef.current.tracks, selected, keyframeSelectionStore.getState().marks),
         durationText: formatClipDuration,
       });
       products.endFrame();
@@ -512,6 +516,7 @@ function TimelineCanvas({
         skimmer.reset();
     });
     const unsubscribeSelection = selectionStore.subscribe(requestDraw);
+    const unsubscribeKeyframes = keyframeSelectionStore.subscribe(requestDraw);
     const unsubscribeView = timelineViewStore.subscribe(requestDraw);
     // Track height and thumbnail size are preferences; changing them only redraws (F2.93).
     const unsubscribeUi = useUiStore.subscribe((s, prev) => {
@@ -583,6 +588,7 @@ function TimelineCanvas({
       unsubscribeSkimming();
       unsubscribePlayhead();
       unsubscribeSelection();
+      unsubscribeKeyframes();
       unsubscribeView();
       unsubscribeUi();
       products.clear();
@@ -613,8 +619,23 @@ function TimelineCanvas({
     );
   };
 
+  /** The keyframe diamond of a selected clip under the client point (F2.58). */
+  const keyframeAt = (clientX: number, clientY: number) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    return keyframeHit(
+      clientX - rect.left,
+      clientY - rect.top,
+      useProjectStore.getState().state?.project.tracks ?? [],
+      new Set(selectionStore.getState().clips),
+      timelineViewStore.getState().viewport,
+      useUiStore.getState().trackHeight,
+    );
+  };
+
   return (
-    <ClipContextMenu hitAt={hitAt}>
+    <ClipContextMenu hitAt={hitAt} keyframeAt={keyframeAt}>
       <div
         ref={containerRef}
         className={cn("relative min-w-0 flex-1", hoveringFiles && "ring-2 ring-primary ring-inset")}

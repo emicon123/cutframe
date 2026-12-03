@@ -51,6 +51,7 @@ describe("visibleSections", () => {
   it("shows Audio and Speed for a sounding video clip, Duration for stills", () => {
     expect(ids(["sounding"])).toEqual([
       ["audio", ["sounding"]],
+      ["keyframes", ["sounding"]],
       ["speed", ["sounding"]],
       ["clip", ["sounding"]],
     ]);
@@ -71,6 +72,7 @@ describe("visibleSections", () => {
   it("treats a link group as one item: a video with its detached audio keeps Audio", () => {
     expect(ids(["video", "detached"])).toEqual([
       ["audio", ["detached"]],
+      ["keyframes", ["detached"]],
       ["speed", ["video", "detached"]],
       ["clip", ["video", "detached"]],
     ]);
@@ -117,6 +119,7 @@ describe("visibleSections", () => {
     expect(shown(["video"])).toEqual([
       ["transform", ["video"]],
       ["audio", ["video"]],
+      ["keyframes", ["video"]],
       ["speed", ["video"]],
       ["clip", ["video"]],
     ]);

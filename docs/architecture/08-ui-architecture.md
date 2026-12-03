@@ -261,6 +261,7 @@ registered once.
 | `editActions.ts` | split, delete, ripple delete, trim to playhead, copy/cut/paste/duplicate, magnetic, freeze frame, reverse |
 | `renderer.ts` | canvas 2D drawing: ruler, lanes, clips (filmstrip, waveform, label shade, speed/reverse/freeze badges), gap, offline hatch, drop ghost, snap line, marquee |
 | `clipVisuals.ts` | source range → filmstrip frame/tile mapping (`clipSourceMap`: `sourceIn .. sourceEnd`, mirrored when reversed, one frame for a freeze), waveform zoom levels (`buildPeakLevels`), filmstrip and waveform drawing |
+| `keyframeMarks.ts` | **pure** keyframe diamonds of the selected clips (task 0520, F2.58): one per clip-local time (all properties), drawing position, hit-testing, press selection (`pressMarks`), and the `moveKeyframes` offset of a drag (`keyDragOffset`: whole frames rounded like Rust, snapped to playhead / markers / clip edges, `clipOffset` clamps per clip as Rust does) |
 | `retime.ts` | which clips can be retimed (video and audio media), badge texts, freeze-frame target, reverse toggle state |
 | `productCache.ts` / `clipMedia.ts` | bounded LRU caches of decoded filmstrip tiles (`ImageBitmap`) and waveform levels, keyed by media id + `previewVersion` + tile; loads off the draw path, `503` backoff |
 | `Timeline.tsx` | track headers, toolbar, canvas, subscriptions, `ResizeObserver` |
@@ -273,6 +274,10 @@ stateDiagram-v2
   idle --> lane: pointerdown on empty lane
   clip --> move: move past DRAG_THRESHOLD (body, unlocked)
   clip --> trim: move past DRAG_THRESHOLD (edge, unlocked)
+  idle --> key: pointerdown on a keyframe diamond
+  key --> keyDrag: move past DRAG_THRESHOLD (unlocked)
+  key --> idle: pointerup (selects the diamond, seeks to it)
+  keyDrag --> done: pointerup (commit) / Escape / blur (cancel)
   lane --> lane: marquee while held
   move --> done: pointerup (commit) / Escape / blur (cancel)
   trim --> done: pointerup (commit) / Escape / blur (cancel)
@@ -305,6 +310,16 @@ stateDiagram-v2
   (no decoding, no awaiting, no allocation on a hit); a miss queues a load, the most recently drawn
   products load first (at most 4 at once), products scrolled away before loading are dropped from
   the queue, and a finished load requests a redraw. Tiles hold at most 128 MB, waveform levels 48 MB.
+- Keyframes (task 0520): the selected clips draw a diamond per keyframe time near their bottom
+  edge; selected diamonds (`stores/keyframeSelectionStore.ts`, UI-only, dropped with their clip's
+  selection) use the selection colour. A diamond drag is one `moveKeyframes` gesture of every
+  property's keyframe at the dragged times; the selection follows each accepted update and goes back
+  on cancel. Right-click on a diamond: easing presets, "Custom curve…" (opens the inspector) and
+  delete. Delete with diamonds selected removes their keyframes (`delete-keyframes`, a `when`
+  binding ahead of `delete`); Alt+K toggles keyframes at the playhead and Alt+[ / Alt+] go to the
+  previous / next keyframe (bindings also match `KeyboardEvent.code`, because ⌥ changes the typed
+  character on macOS). The motion path is drawn by the native overlay for the one selected clip
+  with handles whose position has two or more keyframes; the UI only sends the selection.
 - Zoom: Ctrl+wheel anchors at the pointer; the toolbar slider (logarithmic) and `+`/`-` anchor at the
   playhead while it is visible, else the lanes' middle; zoom to fit (Shift+Z, toolbar) shows 0 to the
   timeline end.
@@ -395,6 +410,25 @@ whether the others differ, shown as "Mixed"); clips on a locked track disable th
   gestures, toggles, selects and typed values one commit; `ColorField` (`fields.tsx`, shared with
   Canvas) is the native picker plus hex field. The slider limits mirror Rust's ranges
   (`TEXT_RANGES`); Rust validates.
+- **Keyframes** (task 0520, design `effects.md` §2; `features/keyframes/` holds the pure logic
+  and the actions, `inspector/animation.tsx` the inspector glue). `ClipInspector` provides an
+  `AnimationContext`: the playhead (throttled by `createPlayheadThrottle`: once per animation frame
+  paused or scrubbing, every 100 ms playing; not followed at all while nothing selected is
+  animated, then only "is the playhead over a clip" re-renders) and the `evaluateClip` values of
+  the animated clips (`createClipEvaluator`: one batch in flight, newest request waits; again after
+  every revision). Keyframed properties show the evaluated values (`displayVisual`,
+  `displayVolume`); the UI never interpolates. A diamond (`KeyframeButton`) beside position, scale,
+  rotation, opacity, crop and volume shows `static` / `between` / `on` (`keyframeToggle`, matching
+  the playhead to keyframes as Rust's `keyframe_time` does) and sends `toggleKeyframe` or
+  `removeKeyframes`. Edits go through `propertySender`: `at` is the playhead when the edited
+  property is keyframed on a target, else `null`; a keyframed property's fields are read-only while
+  the playhead is outside an animated clip (the edit would fail). The *Keyframes* section
+  (`oneGroup`, clips with `visual` or `audio`) has previous / next, add / remove at the playhead
+  (`clipKeyframeToggle`: animated properties, or the transform / volume of a clip without
+  animation), "Clear animation" (`clearAnimation` at the playhead) and the easing of the selected
+  diamonds or else the keyframes at the playhead: preset buttons and `BezierEditor` (two control
+  points, `x` clamped to 0..=1, `y` to the graph's −0.5..=1.5; a drag previews locally and sends one
+  `setKeyframeEasing` on release, arrow keys one per step).
 - Audio: `setClipProperty` volume / fadeIn / fadeOut. Speed: `setClipSpeed` (slider, field, presets
   0.25/0.5/1/2/4), `setClipProperty(preservePitch)` on the clips with sound, `setClipReverse`, the
   resulting duration and "muted above 4×". Duration (images, colour, freeze): seconds field →

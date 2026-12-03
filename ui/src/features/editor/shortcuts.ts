@@ -9,19 +9,26 @@ import {
   type KeyBinding,
 } from "./actions";
 
-export type KeyInput = Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey">;
+export type KeyInput = Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey"> & {
+  /** The physical key, for bindings with a `code` (⌥ changes `key` on macOS). */
+  code?: string;
+};
 
 /**
  * `mod` is Ctrl on Windows and ⌘ on macOS (`lib/platform.ts`). On macOS ⌃ never matches: ⌃-keys
  * are text-editing keys there and ⌃⌘F belongs to the native menu (full screen). macOS also maps
  * Backspace (the ⌫ "delete" key) to `Delete` bindings. A binding with `alt` requires Alt; one
- * without it never matches while Alt is held (Alt bypasses snapping while dragging).
+ * without it never matches while Alt is held (Alt bypasses snapping while dragging). A binding
+ * with a `code` also matches that physical key, whatever character it types.
  */
 export function matchesBinding(input: KeyInput, binding: KeyBinding, mac = isMac()): boolean {
   if (mac && input.ctrlKey) return false;
   const key = isDeleteKey(input.key, mac) ? "Delete" : input.key;
+  const sameKey =
+    binding.key.toLowerCase() === key.toLowerCase() ||
+    (binding.code !== undefined && input.code === binding.code);
   return (
-    binding.key.toLowerCase() === key.toLowerCase() &&
+    sameKey &&
     Boolean(binding.mod) === isModDown(input, mac) &&
     Boolean(binding.alt) === input.altKey &&
     (binding.shift === "any" || Boolean(binding.shift) === input.shiftKey)

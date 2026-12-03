@@ -8,7 +8,7 @@
  * that differ keep their other components. Crop handles in the preview are task 0360.
  */
 import { FlipHorizontal2, FlipVertical2, Link2, Link2Off, RotateCw } from "lucide-react";
-import { Fragment, type ReactNode, useState } from "react";
+import { Fragment, type ReactNode, use, useState } from "react";
 
 import {
   type ClipId,
@@ -23,6 +23,13 @@ import { t } from "@/i18n";
 import { beginGesture, type GestureSender } from "@/ipc/gesture";
 import { run } from "@/stores/appStore";
 
+import {
+  AnimationContext,
+  displayVisual,
+  KeyframeButton,
+  propertySender,
+  useKeyframeToggle,
+} from "./animation";
 import { FieldGroup, NumberField, ResetButton, SliderField } from "./fields";
 import { anyLocked, hasPicture, type InspectorItem, type SectionProps, shared } from "./sections";
 import {
@@ -56,17 +63,28 @@ import {
 } from "./transformValues";
 import { parseNumber } from "./values";
 
-const visualOf = (item: InspectorItem) => item.clip.visual ?? DEFAULT_VISUAL;
+/**
+ * A clip's visual properties as the fields show them: keyframed ones evaluated at the playhead
+ * (`evaluateClip`, task 0520), the others as stored.
+ */
+function useVisualOf() {
+  const { values } = use(AnimationContext);
+  return (item: InspectorItem) =>
+    displayVisual(item.clip.visual ?? DEFAULT_VISUAL, values.get(item.clip.id)?.visual);
+}
 
 /** A typed value, toggle or preset: one commit, one history entry. */
 function commitOnce<V>(send: GestureSender<V>, value: V) {
   void beginGesture(send).commit(value);
 }
 
-const sender = (clips: ClipId[]) => (value: PropertyValue, phase: EditPhase) =>
-  commands.setClipProperty(clips, value, null, phase);
-
 export function TransformSection({ targets, project }: SectionProps) {
+  const visualOf = useVisualOf();
+  // Keyframed properties take edits at the playhead only while it is over every animated clip.
+  const positionKeys = useKeyframeToggle(targets, "position");
+  const scaleKeys = useKeyframeToggle(targets, "scale");
+  const rotationKeys = useKeyframeToggle(targets, "rotation");
+  const opacityKeys = useKeyframeToggle(targets, "opacity");
   // The lock is UI state; it starts on when every clip is scaled uniformly.
   const [aspectLocked, setAspectLocked] = useState(() =>
     targets.every((item) => {
@@ -78,10 +96,12 @@ export function TransformSection({ targets, project }: SectionProps) {
   // with a picture from a file.
   const pictured = targets.filter(hasPicture);
   const ids = targets.map((item) => item.clip.id);
-  const pictureIds = pictured.map((item) => item.clip.id);
   const disabled = anyLocked(targets);
   const { width, height } = project.settings;
-  const set = sender(ids);
+  const set = propertySender(targets);
+  const keyframeButton = (property: "position" | "scale" | "rotation" | "opacity", label: string) => (
+    <KeyframeButton items={targets} property={property} label={label} disabled={disabled} />
+  );
 
   const reset = (keys: VisualKey[], clips: ClipId[]) => void run(commands.resetClipProperties(clips, keys));
   const canReset = (key: VisualKey, items: readonly InspectorItem[]) =>
@@ -139,7 +159,7 @@ export function TransformSection({ targets, project }: SectionProps) {
         label={label}
         value={value.value}
         mixed={value.mixed || (aspectLocked && scaleY.mixed)}
-        disabled={disabled}
+        disabled={disabled || scaleKeys.outside}
         min={0}
         max={SCALE_SLIDER_MAX}
         toSlider={scaleToSlider}
@@ -170,7 +190,15 @@ export function TransformSection({ targets, project }: SectionProps) {
 
   return (
     <>
-      <FieldGroup label={t.inspector.transform.position} actions={resetButton("position")}>
+      <FieldGroup
+        label={t.inspector.transform.position}
+        actions={
+          <>
+            {keyframeButton("position", t.inspector.transform.position)}
+            {resetButton("position")}
+          </>
+        }
+      >
         <div className="grid grid-cols-2 gap-2">
           <AxisField axis={t.inspector.transform.axisX}>
             <NumberField
@@ -178,7 +206,7 @@ export function TransformSection({ targets, project }: SectionProps) {
               className="w-auto flex-1"
               value={posX.value}
               mixed={posX.mixed}
-              disabled={disabled}
+              disabled={disabled || positionKeys.outside}
               format={(x) => formatPosition(x, width)}
               parse={(text) => parsePosition(text, width)}
               unit={t.inspector.units.pixels}
@@ -191,7 +219,7 @@ export function TransformSection({ targets, project }: SectionProps) {
               className="w-auto flex-1"
               value={posY.value}
               mixed={posY.mixed}
-              disabled={disabled}
+              disabled={disabled || positionKeys.outside}
               format={(y) => formatPosition(y, height)}
               parse={(text) => parsePosition(text, height)}
               unit={t.inspector.units.pixels}
@@ -206,6 +234,7 @@ export function TransformSection({ targets, project }: SectionProps) {
           "x",
           t.inspector.transform.scale,
           <>
+            {keyframeButton("scale", t.inspector.transform.scale)}
             {lockButton}
             {resetButton("scale")}
           </>,
@@ -228,7 +257,7 @@ export function TransformSection({ targets, project }: SectionProps) {
         label={t.inspector.transform.rotation}
         value={rotation.value}
         mixed={rotation.mixed}
-        disabled={disabled}
+        disabled={disabled || rotationKeys.outside}
         min={-ROTATION_SLIDER_LIMIT}
         max={ROTATION_SLIDER_LIMIT}
         format={formatRotation}
@@ -236,12 +265,13 @@ export function TransformSection({ targets, project }: SectionProps) {
         unit={t.inspector.units.degrees}
         actions={
           <>
+            {keyframeButton("rotation", t.inspector.transform.rotation)}
             <Button
               size="icon-xs"
               variant="ghost"
               aria-label={t.inspector.transform.rotate90}
               title={t.inspector.transform.rotate90}
-              disabled={disabled}
+              disabled={disabled || rotationKeys.outside}
               // Each clip turns from its own angle; Rust wraps past a whole turn.
               onClick={() => commitOnce(sendRotateBy, 90)}
             >
@@ -257,7 +287,7 @@ export function TransformSection({ targets, project }: SectionProps) {
         label={t.inspector.transform.opacity}
         value={opacity.value}
         mixed={opacity.mixed}
-        disabled={disabled}
+        disabled={disabled || opacityKeys.outside}
         min={0}
         max={100}
         toSlider={(value) => value * 100}
@@ -265,7 +295,12 @@ export function TransformSection({ targets, project }: SectionProps) {
         format={formatOpacity}
         parse={parseOpacity}
         unit={t.inspector.units.percent}
-        actions={resetButton("opacity")}
+        actions={
+          <>
+            {keyframeButton("opacity", t.inspector.transform.opacity)}
+            {resetButton("opacity")}
+          </>
+        }
         send={sendOpacity}
       />
 
@@ -299,16 +334,20 @@ export function TransformSection({ targets, project }: SectionProps) {
         <>
           <CropFields
             items={pictured}
-            clips={pictureIds}
             disabled={disabled}
-            actions={resetButton("crop", pictured)}
+            actions={
+              <>
+                <KeyframeButton
+                  items={pictured}
+                  property="crop"
+                  label={t.inspector.transform.crop}
+                  disabled={disabled}
+                />
+                {resetButton("crop", pictured)}
+              </>
+            }
           />
-          <FitField
-            items={pictured}
-            clips={pictureIds}
-            disabled={disabled}
-            actions={resetButton("fit", pictured)}
-          />
+          <FitField items={pictured} disabled={disabled} actions={resetButton("fit", pictured)} />
         </>
       )}
 
@@ -342,7 +381,6 @@ function AxisField({ axis, children }: { axis: string; children: ReactNode }) {
 
 type PictureFieldProps = {
   items: readonly InspectorItem[];
-  clips: ClipId[];
   disabled: boolean;
   actions: ReactNode;
 };
@@ -369,7 +407,10 @@ const CROP_PROPERTY = {
   bottom: "cropBottom",
 } as const satisfies Record<keyof CropInsets, PropertyValue["property"]>;
 
-function CropFields({ items, clips, disabled, actions }: PictureFieldProps) {
+function CropFields({ items, disabled: locked, actions }: PictureFieldProps) {
+  const visualOf = useVisualOf();
+  const cropKeys = useKeyframeToggle(items, "crop");
+  const disabled = locked || cropKeys.outside;
   const sides = Object.fromEntries(
     CROP_SIDES.map((side) => [side, shared(items, (item) => num(visualOf(item).crop.value[side], 0), 0)]),
   ) as Record<keyof CropInsets, { value: number; mixed: boolean }>;
@@ -380,7 +421,7 @@ function CropFields({ items, clips, disabled, actions }: PictureFieldProps) {
     bottom: sides.bottom.value,
   };
   const mixed = CROP_SIDES.some((side) => sides[side].mixed);
-  const sendCrop = sender(clips);
+  const sendCrop = propertySender(items);
   // A preset sets the whole crop on every clip.
   const commitCrop = (value: CropInsets) =>
     commitOnce((v: CropInsets, phase) => sendCrop({ property: "crop", value: v }, phase), value);
@@ -441,9 +482,9 @@ function CropFields({ items, clips, disabled, actions }: PictureFieldProps) {
   );
 }
 
-function FitField({ items, clips, disabled, actions }: PictureFieldProps) {
-  const fit = shared(items, (item) => visualOf(item).fit, "fit");
-  const send = sender(clips);
+function FitField({ items, disabled, actions }: PictureFieldProps) {
+  const fit = shared(items, (item) => (item.clip.visual ?? DEFAULT_VISUAL).fit, "fit");
+  const send = propertySender(items);
   const sendFit = (value: FitMode, phase: EditPhase) => send({ property: "fit", value }, phase);
   return (
     <FieldGroup label={t.inspector.transform.fit} actions={actions}>

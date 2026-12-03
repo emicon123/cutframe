@@ -11,6 +11,13 @@ import {
 import { captionTracks, mergeForSelection, pickTrack } from "@/features/captions/captions";
 import { openTranscriptionDialog, useCaptionStore } from "@/features/captions/captionStore";
 import { openExportDialog } from "@/features/export/exportStore";
+import {
+  deleteSelectedKeyframes,
+  jumpToKeyframe,
+  selectedKeyframeRefs,
+  toggleClipKeyframes,
+} from "@/features/keyframes/keyframeActions";
+import { hasAnimation } from "@/features/keyframes/keyframes";
 import { importFromDialog } from "@/features/media-bin/importActions";
 import { openLogsFolder } from "@/features/notifications/logs";
 import {
@@ -67,6 +74,7 @@ import {
 import { historyLabelText, t } from "@/i18n";
 import { isMac } from "@/lib/platform";
 import { run } from "@/stores/appStore";
+import { keyframeSelectionStore } from "@/stores/keyframeSelectionStore";
 import { playheadStore, previewTimeline } from "@/stores/playheadStore";
 import { type ProjectState, useProjectStore } from "@/stores/projectStore";
 import { clearSelection, selectAll, selectionStore } from "@/stores/selectionStore";
@@ -84,6 +92,11 @@ import { resetPanelLayout, togglePanel } from "./layout";
 export type KeyBinding = {
   /** `KeyboardEvent.key`, compared case-insensitively. */
   key: string;
+  /**
+   * `KeyboardEvent.code` that also matches (the physical key). For Alt bindings: on macOS ⌥
+   * changes the character a key types (⌥[ types “), so `key` alone would never match there.
+   */
+  code?: string;
   /** Ctrl on Windows, ⌘ on macOS. */
   mod?: boolean;
   /** Alt must be held; absent means Alt must not be held. */
@@ -150,6 +163,12 @@ export type ActionContext = {
   canMergeCaptions: boolean;
   /** A caption field's caret can split its caption (F3.02). */
   canSplitCaption: boolean;
+  /** A selected clip draws or makes sound, so it can get keyframes (task 0520). */
+  canKeyframe: boolean;
+  /** A selected clip has keyframes: previous / next keyframe apply (F2.57). */
+  hasKeyframes: boolean;
+  /** Keyframe diamonds are selected on the timeline: Delete removes them (F2.58). */
+  keyframesSelected: boolean;
 };
 
 /** The selection-store part of the context. */
@@ -158,8 +177,19 @@ export type SelectionFlags = Pick<ActionContext, "clipsSelected" | "gapSelected"
 /** The part that depends on both the selection and the clips it names. */
 export type ClipFlags = Pick<
   ActionContext,
-  "linkToggle" | "canDetach" | "canReplace" | "canReverse" | "reversed" | "textClip" | "canMergeCaptions"
+  | "linkToggle"
+  | "canDetach"
+  | "canReplace"
+  | "canReverse"
+  | "reversed"
+  | "textClip"
+  | "canMergeCaptions"
+  | "canKeyframe"
+  | "hasKeyframes"
 >;
+
+/** The keyframe-selection part of the context. */
+export type KeyframeFlags = Pick<ActionContext, "keyframesSelected">;
 
 /** The captions-store part of the context. */
 export type CaptionFlags = Pick<ActionContext, "canSplitCaption">;
@@ -193,6 +223,7 @@ export type ActionId =
   | "deselect"
   | "split"
   | "delete"
+  | "delete-keyframes"
   | "ripple-delete"
   | "trim-left"
   | "trim-right"
@@ -205,6 +236,9 @@ export type ActionId =
   | "nudge-clip-up"
   | "nudge-clip-down"
   | "add-marker"
+  | "toggle-keyframe"
+  | "previous-keyframe"
+  | "next-keyframe"
   | "copy-attributes"
   | "paste-attributes"
   | "set-in"
@@ -461,6 +495,15 @@ export const ACTIONS: readonly Action[] = [
     enabled: editing,
     run: () => void splitAtPlayhead(),
   },
+  // F2.58: Delete removes the selected keyframe diamonds instead of their clips.
+  {
+    id: "delete-keyframes",
+    label: t.keyframes.deleteSelected,
+    shortcuts: [{ key: "Delete", when: (ctx) => ctx.keyframesSelected }],
+    scope: "timeline",
+    enabled: (ctx) => editing(ctx) && ctx.keyframesSelected,
+    run: deleteSelectedKeyframes,
+  },
   {
     id: "delete",
     label: t.edit.delete,
@@ -568,6 +611,32 @@ export const ACTIONS: readonly Action[] = [
     scope: "timeline",
     enabled: editing,
     run: () => void addTimelineMarker(),
+  },
+  // F2.57 (design `effects.md` §2): Alt+K toggles keyframes at the playhead, Alt+[ / Alt+] move
+  // the playhead to the selected clip's previous / next keyframe of any property.
+  {
+    id: "toggle-keyframe",
+    label: t.keyframes.toggle,
+    shortcuts: [{ key: "k", alt: true, code: "KeyK" }],
+    scope: "timeline",
+    enabled: (ctx) => clipsSelected(ctx) && ctx.canKeyframe,
+    run: () => toggleClipKeyframes(),
+  },
+  {
+    id: "previous-keyframe",
+    label: t.keyframes.previous,
+    shortcuts: [{ key: "[", alt: true, code: "BracketLeft" }],
+    scope: "timeline",
+    enabled: (ctx) => clipsSelected(ctx) && ctx.hasKeyframes,
+    run: () => jumpToKeyframe(-1),
+  },
+  {
+    id: "next-keyframe",
+    label: t.keyframes.next,
+    shortcuts: [{ key: "]", alt: true, code: "BracketRight" }],
+    scope: "timeline",
+    enabled: (ctx) => clipsSelected(ctx) && ctx.hasKeyframes,
+    run: () => jumpToKeyframe(1),
   },
   // F2.96: attributes go through the session clipboard in Rust; the first selected clip is the source.
   {
@@ -999,6 +1068,7 @@ export const MENUS: readonly Menu[] = [
       "split",
       "delete",
       "ripple-delete",
+      "delete-keyframes",
       "trim-left",
       "trim-right",
       "nudge-clip-left",
@@ -1009,6 +1079,10 @@ export const MENUS: readonly Menu[] = [
       "add-marker",
       "copy-attributes",
       "paste-attributes",
+      SEPARATOR,
+      "toggle-keyframe",
+      "previous-keyframe",
+      "next-keyframe",
       SEPARATOR,
       "set-in",
       "set-out",
@@ -1110,7 +1184,11 @@ const NO_CLIP_FLAGS: ClipFlags = {
   reversed: false,
   textClip: null,
   canMergeCaptions: false,
+  canKeyframe: false,
+  hasKeyframes: false,
 };
+
+const NO_KEYFRAMES: KeyframeFlags = { keyframesSelected: false };
 
 const NO_CAPTIONS: CaptionFlags = { canSplitCaption: false };
 
@@ -1126,6 +1204,7 @@ export function actionContext(
   playback: PlaybackFlags = NO_PLAYBACK,
   preview: PreviewFlags = NO_PREVIEW,
   captions: CaptionFlags = NO_CAPTIONS,
+  keyframes: KeyframeFlags = NO_KEYFRAMES,
 ): ActionContext {
   const history = state?.history;
   return {
@@ -1143,6 +1222,7 @@ export function actionContext(
     ...playback,
     ...preview,
     ...captions,
+    ...keyframes,
   };
 }
 
@@ -1181,6 +1261,10 @@ export function clipFlags(state: ProjectState | null, selected: readonly ClipId[
   const reverse =
     state && selected.length > 0 ? reverseState(tracks, mediaKinds(state.project.media), selected) : null;
   const first = selected[0] === undefined ? null : findClip(tracks, selected[0]);
+  const chosen = new Set(selected);
+  const animatable = tracks.flatMap((track) =>
+    track.clips.filter((clip) => chosen.has(clip.id) && (clip.visual != null || clip.audio != null)),
+  );
   return {
     linkToggle: linkToggle(tracks, selected),
     canDetach: canDetachAudio(tracks, selected),
@@ -1189,7 +1273,14 @@ export function clipFlags(state: ProjectState | null, selected: readonly ClipId[
     reversed: reverse?.reversed ?? false,
     textClip: selectedTextClip(tracks, selected),
     canMergeCaptions: mergeForSelection(tracks, selected) !== null,
+    canKeyframe: animatable.length > 0,
+    hasKeyframes: animatable.some(hasAnimation),
   };
+}
+
+/** Whether the selected diamonds still name keyframes of the selected clips. */
+function keyframeFlags(): KeyframeFlags {
+  return { keyframesSelected: selectedKeyframeRefs().length > 0 };
 }
 
 type CaptionStoreState = ReturnType<typeof useCaptionStore.getState>;
@@ -1217,6 +1308,7 @@ export function currentActionContext(): ActionContext {
     playbackFlags(playheadStore.getState()),
     previewFlags(usePreviewStore.getState()),
     captionFlags(useCaptionStore.getState()),
+    keyframeFlags(),
   );
 }
 
@@ -1232,7 +1324,10 @@ export function useActionContext(): ActionContext {
   const playback = useStore(playheadStore, useShallow(playbackFlags));
   const preview = usePreviewStore(useShallow(previewFlags));
   const captions = useCaptionStore(useShallow(captionFlags));
-  return { ...project, ...flags, ...selection, ...clips, ...playback, ...preview, ...captions };
+  // Re-evaluated on keyframe-selection and project changes (a deleted keyframe unselects it).
+  useStore(keyframeSelectionStore, (s) => s.marks);
+  const keyframes = useProjectStore(useShallow(() => keyframeFlags()));
+  return { ...project, ...flags, ...selection, ...clips, ...playback, ...preview, ...captions, ...keyframes };
 }
 
 export function getAction(id: ActionId, actions: readonly Action[] = ACTIONS): Action {

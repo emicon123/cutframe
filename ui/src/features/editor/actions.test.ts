@@ -53,6 +53,9 @@ const ctx = (overrides: Partial<ActionContext> = {}): ActionContext => ({
   hasCaptions: false,
   canMergeCaptions: false,
   canSplitCaption: false,
+  canKeyframe: false,
+  hasKeyframes: false,
+  keyframesSelected: false,
   ...overrides,
 });
 
@@ -243,6 +246,7 @@ describe("shortcutGroups", () => {
       { id: "split", label: t.edit.split, keys: ["Ctrl+B"] },
       { id: "delete", label: t.edit.delete, keys: ["Del"] },
       { id: "ripple-delete", label: t.edit.rippleDelete, keys: ["Shift+Del"] },
+      { id: "delete-keyframes", label: t.keyframes.deleteSelected, keys: ["Del"] },
       { id: "trim-left", label: t.edit.trimLeft, keys: ["Q"] },
       { id: "trim-right", label: t.edit.trimRight, keys: ["W"] },
       { id: "nudge-clip-left", label: t.edit.nudgeLeft, keys: ["Alt+Left"] },
@@ -252,6 +256,9 @@ describe("shortcutGroups", () => {
       { id: "add-marker", label: t.edit.addMarker, keys: ["M"] },
       { id: "copy-attributes", label: t.edit.copyAttributes, keys: ["Ctrl+Alt+C"] },
       { id: "paste-attributes", label: t.edit.pasteAttributes, keys: ["Ctrl+Alt+V"] },
+      { id: "toggle-keyframe", label: t.keyframes.toggle, keys: ["Alt+K"] },
+      { id: "previous-keyframe", label: t.keyframes.previous, keys: ["Alt+["] },
+      { id: "next-keyframe", label: t.keyframes.next, keys: ["Alt+]"] },
       { id: "set-in", label: t.edit.setIn, keys: ["I"] },
       { id: "set-out", label: t.edit.setOut, keys: ["O"] },
       { id: "clear-range", label: t.edit.clearRange, keys: ["Shift+I", "Shift+O"] },
@@ -566,6 +573,8 @@ describe("clipFlags", () => {
       reversed: false,
       textClip: null,
       canMergeCaptions: false,
+      canKeyframe: false,
+      hasKeyframes: false,
     });
   });
 

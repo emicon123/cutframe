@@ -1420,6 +1420,46 @@ export const en = {
       statusPercent: (stage: string, percent: number) => `Auto captions: ${stage} ${percent}%`,
     },
   },
+  /** Keyframes and easing (task 0520; design `effects.md` §2). */
+  keyframes: {
+    title: "Keyframes",
+    /** The diamond beside a property, e.g. "Position: add keyframe". */
+    add: (property: string) => `${property}: add keyframe`,
+    remove: (property: string) => `${property}: remove keyframe`,
+    /** An animated clip does not contain the playhead, so its fields are read-only. */
+    outside: "Move the playhead over the clip to edit its keyframes",
+    addHere: "Add keyframe at playhead",
+    removeHere: "Remove keyframes at playhead",
+    /** Static name of the shortcut (menus, reference panel). */
+    toggle: "Add / remove keyframe",
+    previous: "Previous keyframe",
+    next: "Next keyframe",
+    deleteSelected: "Delete keyframes",
+    clear: "Clear animation",
+    hint: "Click a property's diamond to add a keyframe at the playhead.",
+    easing: {
+      title: "Easing",
+      presets: "Easing presets",
+      names: {
+        linear: "Linear",
+        easeIn: "Ease in",
+        easeOut: "Ease out",
+        easeInOut: "Ease in-out",
+        hold: "Hold",
+        custom: "Custom",
+      },
+      graph: "Easing curve",
+      handle: (n: number, x: string, y: string) => `Curve point ${n}: time ${x}, value ${y}`,
+      applies: (count: number) =>
+        count === 1
+          ? "Applies to 1 keyframe, up to the next one."
+          : `Applies to ${count} keyframes, each up to the next one.`,
+      mixed: "The keyframes have different easings.",
+      none: "Select a keyframe on the timeline, or move the playhead onto one, to set its easing.",
+      /** Timeline menu: opens the inspector, where the graph is. */
+      editCurve: "Custom curve…",
+    },
+  },
   timeline: {
     addVideoTrack: "Add video track",
     addAudioTrack: "Add audio track",

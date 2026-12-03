@@ -1,7 +1,8 @@
 /**
  * The right-click menu of the timeline lanes (F1.56): the clip actions of the registry for the
  * clip under the pointer (selected first, with its link group), or paste and select all on an
- * empty lane. Replace media opens a picker of compatible media from the media panel (F1.51).
+ * empty lane. Replace media opens a picker of compatible media from the media panel (F1.51). On a
+ * keyframe diamond of a selected clip (F2.58, F2.59): the easing presets and delete.
  */
 import { Pencil } from "lucide-react";
 import { type MouseEvent, type ReactNode, useState } from "react";
@@ -23,8 +24,17 @@ import {
   useActionContext,
 } from "@/features/editor/actions";
 import { openPanel } from "@/features/editor/layout";
+import { EASING_PRESETS, easingKind, sharedEasing } from "@/features/keyframes/easing";
+import {
+  deleteSelectedKeyframes,
+  selectedAnimClips,
+  selectedKeyframeRefs,
+  setEasing,
+} from "@/features/keyframes/keyframeActions";
+import { easingsOf, type KeyMark, sameMark } from "@/features/keyframes/keyframes";
 import { usePreviewOccluder } from "@/features/preview/occlusion";
 import { t } from "@/i18n";
+import { keyframeSelectionStore, setKeyframeSelection } from "@/stores/keyframeSelectionStore";
 import { useProjectStore } from "@/stores/projectStore";
 import { selectionStore, setSelection } from "@/stores/selectionStore";
 import { useUiStore } from "@/stores/uiStore";
@@ -35,19 +45,32 @@ import { pressSelection } from "./selection";
 
 const NO_MODIFIERS = { ctrl: false, shift: false };
 
+type Target = MenuTarget | { kind: "keyframes" };
+
 export function ClipContextMenu({
   hitAt,
+  keyframeAt,
   children,
 }: {
   /** What is under the client point, `null` outside the lanes. */
   hitAt: (clientX: number, clientY: number) => Hit | null;
+  /** The keyframe diamond under the client point, if any. */
+  keyframeAt: (clientX: number, clientY: number) => KeyMark | null;
   children: ReactNode;
 }) {
-  const [target, setTarget] = useState<MenuTarget>({ kind: "lane" });
+  const [target, setTarget] = useState<Target>({ kind: "lane" });
   const [menuOpen, setMenuOpen] = useState(false);
   usePreviewOccluder(menuOpen);
 
   const onContextMenu = (event: MouseEvent) => {
+    const mark = keyframeAt(event.clientX, event.clientY);
+    if (mark) {
+      // An unselected diamond is selected first; a selected one keeps the diamond selection.
+      const marks = keyframeSelectionStore.getState().marks;
+      if (!marks.some((m) => sameMark(m, mark))) setKeyframeSelection([{ clip: mark.clip, time: mark.time }]);
+      setTarget({ kind: "keyframes" });
+      return;
+    }
     const hit = hitAt(event.clientX, event.clientY);
     if (!hit || hit.kind === "ruler") {
       // No menu on the ruler, and never the WebView's own menu.
@@ -70,11 +93,55 @@ export function ClipContextMenu({
         {children}
       </ContextMenuTrigger>
       <ContextMenuContent className="min-w-56">
-        {contextMenuItems(target.kind).map((entry, index) => (
-          <MenuItem key={entry === "-" ? `sep-${index}` : entry} entry={entry} />
-        ))}
+        {target.kind === "keyframes" ? (
+          <KeyframeItems />
+        ) : (
+          contextMenuItems(target.kind).map((entry, index) => (
+            <MenuItem key={entry === "-" ? `sep-${index}` : entry} entry={entry} />
+          ))
+        )}
       </ContextMenuContent>
     </ContextMenu>
+  );
+}
+
+/** The selected diamonds' easing presets, the custom curve (in the inspector) and delete. */
+function KeyframeItems() {
+  const ctx = useActionContext();
+  const refs = selectedKeyframeRefs();
+  const easing = sharedEasing(easingsOf(selectedAnimClips(), refs));
+  const kind = easing === null ? null : easingKind(easing);
+  const remove = getAction("delete-keyframes");
+  const disabled = refs.length === 0;
+  return (
+    <>
+      {EASING_PRESETS.map((preset) => (
+        <ContextMenuCheckboxItem
+          key={preset}
+          checked={kind === preset}
+          disabled={disabled}
+          onSelect={() => setEasing(refs, preset)}
+        >
+          {t.keyframes.easing.names[preset]}
+        </ContextMenuCheckboxItem>
+      ))}
+      <ContextMenuCheckboxItem
+        checked={kind === "custom"}
+        disabled={disabled}
+        onSelect={() => openPanel("inspector")}
+      >
+        {t.keyframes.easing.editCurve}
+      </ContextMenuCheckboxItem>
+      <ContextMenuSeparator />
+      <ContextMenuItem
+        variant="destructive"
+        disabled={!isEnabled(remove, ctx)}
+        onSelect={deleteSelectedKeyframes}
+      >
+        {actionLabel(remove, ctx)}
+        <ContextMenuShortcut>{shortcutLabel(remove)}</ContextMenuShortcut>
+      </ContextMenuItem>
+    </>
   );
 }
 
