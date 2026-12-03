@@ -104,20 +104,20 @@ pub fn expand_links(project: &Project, ids: &[ClipId]) -> Result<Vec<ClipId>, Co
         .collect())
 }
 
-/// Keeps a clip's props valid after its duration or content changed: keyframe offsets move by
-/// `-content_shift` (a start trim by `d` shifts the content under the clip start by `d`), those that
-/// end up outside `0..=duration` are dropped, and fades are shortened to fit the new duration.
-/// Tier 1 writes no keyframes, so only the fades ever change; task 0520 adds interpolated boundary
-/// keyframes here. Caption word timings shift the same way and are clamped into the clip
+/// Keeps a clip's props valid after its duration or content changed (design `effects.md` §4.3):
+/// the clip now shows the old clip-local range `content_shift..=content_shift + duration` (a start
+/// trim by `d` shifts it by `d`; a split's right half by the split offset). Keyframes are windowed
+/// to that range ([`crate::props::Animated::window`]): where keyframes are dropped on a side, a
+/// keyframe with the value evaluated at the new edge is inserted first, so the animation inside
+/// the clip is unchanged. Fades are shortened to fit the new duration. Clip markers and caption
+/// word timings shift the same way and are dropped or clamped at the edges
 /// ([`crate::captions::shift_words`]).
 pub fn retime_keyframes(clip: &mut Clip, content_shift: Time) {
-    fn retime<T>(animated: &mut crate::props::Animated<T>, shift: Time, duration: Time) {
-        for keyframe in &mut animated.keyframes {
-            keyframe.time = keyframe.time - shift;
+    struct Window(Time, Time);
+    impl crate::animation::AnimatedVisitor for Window {
+        fn visit<T: crate::animation::Interpolate>(&mut self, a: &mut crate::props::Animated<T>) {
+            a.window(self.0, self.1);
         }
-        animated
-            .keyframes
-            .retain(|k| Time::ZERO <= k.time && k.time <= duration);
     }
     let duration = clip.duration;
     for marker in &mut clip.markers {
@@ -128,18 +128,24 @@ pub fn retime_keyframes(clip: &mut Clip, content_shift: Time) {
     if let crate::model::ClipSource::Text { words, .. } = &mut clip.source {
         crate::captions::shift_words(words, content_shift, duration);
     }
-    if let Some(visual) = &mut clip.visual {
-        retime(&mut visual.position, content_shift, duration);
-        retime(&mut visual.scale, content_shift, duration);
-        retime(&mut visual.rotation, content_shift, duration);
-        retime(&mut visual.opacity, content_shift, duration);
-        retime(&mut visual.crop, content_shift, duration);
-    }
+    clip.visit_animated(&mut Window(content_shift, content_shift + duration));
     if let Some(audio) = &mut clip.audio {
-        retime(&mut audio.volume, content_shift, duration);
         audio.fade_in = audio.fade_in.min(duration);
         audio.fade_out = audio.fade_out.min(duration - audio.fade_in);
     }
+}
+
+/// Scales every keyframe offset of `clip` by `clip.duration / old_duration` after a speed change
+/// (design `effects.md` §4.3), so the keyframes stay on the same content.
+pub fn scale_keyframes(clip: &mut Clip, old_duration: Time) {
+    struct Scale(Time, Time);
+    impl crate::animation::AnimatedVisitor for Scale {
+        fn visit<T: crate::animation::Interpolate>(&mut self, a: &mut crate::props::Animated<T>) {
+            a.scale_times(self.0, self.1);
+        }
+    }
+    let new = clip.duration;
+    clip.visit_animated(&mut Scale(old_duration, new));
 }
 
 /// Whether the main track's clips differ in position or content range between `before` and

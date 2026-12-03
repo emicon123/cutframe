@@ -292,8 +292,13 @@ record where 0320 differs. The parts that constrain every other document:
   size and `ConvertParams`), the background, then a layer pass per clip bottom to top (affine quad,
   crop UV sub-rectangle, opacity, premultiplied over; colour clips; striped placeholders for offline
   and decode error), then the present pass or the offline output pass.
-- **Layer placement (task 0350, `render/plan.rs` module docs).** Every property is evaluated with
-  `Animated::at` at the clip-local time. Crop first: insets cut fractions of the display-oriented
+- **Layer placement (task 0350, `render/plan.rs` module docs).** Every property is evaluated at
+  the clip-local time of the frame start by `VisualProps::values_at` (keyframe interpolation and
+  easing through `Animated::at`, then clamped into range, task 0520), so a keyframed layer moves
+  per frame identically in preview and export (pinned by the plan test
+  `animated_position_and_opacity_follow_the_keyframes_per_frame`, the golden
+  `keyframed_position_and_opacity_animate_per_frame` and the keyframed overlay of the offline
+  parity scene `the_preview_path_gives_the_offline_pixels`). Crop first: insets cut fractions of the display-oriented
   source, and only the visible part is fitted (`fit` contain, `fill` cover, `stretch`), centred.
   Then, about the layer's centre, `position + R · S · F · local`: flip mirrors in the layer's own
   axes, non-uniform scale stretches along them, rotation turns clockwise (degrees, y down), and

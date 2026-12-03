@@ -97,8 +97,12 @@ flowchart LR
 - `mix_block(project, start, frames, sample_rate, sources, out)` mixes every clip with `audio`
   props on an unmuted track (main-track video clips with audio included; hidden tracks still sound;
   voices faster than 4x, `MAX_SOUNDING_SPEED`, are skipped and not even read):
-  gain `volume.at(local) × linear fade`, evaluated at block start and end and ramped per sample,
-  sample-accurate clip boundaries, sum then clamp to −1..=1. Playback calls it at the device rate,
+  gain `volume_at(local) × linear fade`, evaluated at the ends of pieces and ramped per sample.
+  Pieces end at the fade knees, at every volume keyframe (its first sample: keyframes are
+  sample-accurate) and, inside an animated (non-hold) volume segment, every 64 frames, so eased
+  curves and keyframed volume under a fade stay within 0.1 dB of the per-sample value; a `hold`
+  segment keeps its value up to the next keyframe's sample (task 0520). The cut points come from
+  binary searches over the sorted keyframes: no allocation. Sample-accurate clip boundaries, sum then clamp to −1..=1. Playback calls it at the device rate,
   export (0390) at the project rate with `MIX_CHUNK_FRAMES = 1024`.
 - `AudioReader` decodes one audio stream with its own `AVFormatContext`, resamples to stereo `f32`
   with `swresample` (mono plays on both channels at full level), seeks sample-accurately (decoding

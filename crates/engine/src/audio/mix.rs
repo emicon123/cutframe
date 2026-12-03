@@ -3,8 +3,9 @@
 //!
 //! Voices are the clips with `audio` props on unmuted tracks (hidden tracks still sound),
 //! main-track video clips with audio included. Each voice's PCM comes from a [`PcmProvider`],
-//! times `volume.at(local) x fade(local)`, the gain evaluated at the ends of each linear piece
-//! and ramped per sample; clip boundaries are sample-accurate. The voices are summed, then
+//! times `volume.at(local) x fade(local)`, the gain evaluated at the ends of each piece and
+//! ramped per sample (pieces end at fade knees, volume keyframes and every 64 frames inside an
+//! animated volume segment); clip boundaries and keyframes are sample-accurate. The voices are summed, then
 //! clamped to -1..=1. `mix_block` itself never allocates (the per-voice scratch is on the stack).
 //!
 //! Each voice carries its clip's [`AudioPace`] (clip-speed-audio.md §5.3): a chunk still asks
@@ -14,7 +15,7 @@
 
 use app_core::media::MediaAsset;
 use app_core::model::{ClipId, ClipSource};
-use app_core::{AudioProps, Clip, Project, Time};
+use app_core::{AudioProps, Clip, Easing, Project, Time};
 
 use super::stretch::AudioPace;
 use super::{sample_offset, samples_before};
@@ -160,8 +161,8 @@ impl Gain<'_> {
         self.start + sample_offset(k as i64, self.sample_rate) - self.clip.start
     }
 
-    /// `volume.at(local) x fade_in x fade_out`, the fades linear.
-    fn at(&self, local: Time) -> f32 {
+    /// `fade_in x fade_out` at `local`, both linear.
+    fn fade(&self, local: Time) -> f32 {
         let fraction = |num: Time, den: Time| -> f32 {
             (num.flicks() as f64 / den.flicks() as f64).clamp(0.0, 1.0) as f32
         };
@@ -175,31 +176,52 @@ impl Gain<'_> {
         } else {
             1.0
         };
-        self.props.volume.at(local) * fade_in * fade_out
+        fade_in * fade_out
     }
 
-    /// Adds `pcm` (the voice's frames `a..b` of the block) times the gain into `out`. The gain
-    /// is linear between the knees of the fades, so it is evaluated at the ends of each piece and
-    /// ramped per sample.
+    /// The first block frame at or after the clip-local time `at`, clamped into `a..=b`.
+    fn frame_of(&self, at: Time, a: usize, b: usize) -> usize {
+        let k = samples_before(self.clip.start + at - self.start, self.sample_rate);
+        usize::try_from(k.max(0)).unwrap_or(usize::MAX).clamp(a, b)
+    }
+
+    /// Adds `pcm` (the voice's frames `a..b` of the block) times the gain into `out`.
+    ///
+    /// The gain `volume x fade_in x fade_out` is evaluated at the ends of pieces and ramped
+    /// linearly per sample (design `effects.md` §5.6). Pieces end at the fade knees, at every
+    /// volume keyframe (sample-accurate: the first sample at or after it) and, inside an animated
+    /// volume segment, every [`ANIMATED_CUT_FRAMES`] frames, so eased curves and a keyframed
+    /// volume under a fade are followed within 0.1 dB. A `hold` segment keeps its value up to
+    /// the next keyframe's sample. The cuts come from the sorted keyframes by binary search: no
+    /// allocation.
     fn apply(&self, a: usize, b: usize, pcm: &[f32], out: &mut [f32]) {
-        let knee = |at: Time| {
-            let k = samples_before(self.clip.start + at - self.start, self.sample_rate);
-            usize::try_from(k.max(0)).unwrap_or(usize::MAX).clamp(a, b)
-        };
-        let mut cuts = [
-            a,
-            knee(self.props.fade_in),
-            knee(self.clip.duration - self.props.fade_out),
-            b,
+        let volume = &self.props.volume;
+        let knees = [
+            self.frame_of(self.props.fade_in, a, b),
+            self.frame_of(self.clip.duration - self.props.fade_out, a, b),
         ];
-        cuts.sort_unstable();
-        for piece in cuts.windows(2) {
-            let (p, q) = (piece[0], piece[1]);
-            if p == q {
-                continue;
+        let mut p = a;
+        while p < b {
+            let local = self.local(p);
+            let easing = volume.easing_at(local);
+            let mut q = b;
+            for knee in knees.into_iter().filter(|&k| k > p) {
+                q = q.min(knee);
             }
-            let g0 = self.at(self.local(p));
-            let g1 = self.at(self.local(q));
+            if let Some(key) = volume.next_key_after(local) {
+                q = q.min(self.frame_of(key, a, b).max(p + 1));
+            }
+            if easing.is_some_and(|e| e != Easing::Hold) {
+                q = q.min(p + ANIMATED_CUT_FRAMES);
+            }
+            let v0 = self.props.volume_at(local);
+            let v1 = if easing == Some(Easing::Hold) {
+                v0
+            } else {
+                self.props.volume_at(self.local(q))
+            };
+            let g0 = v0 * self.fade(local);
+            let g1 = v1 * self.fade(self.local(q));
             let step = (g1 - g0) / (q - p) as f32;
             for j in p..q {
                 let g = g0 + step * (j - p) as f32;
@@ -207,9 +229,14 @@ impl Gain<'_> {
                 out[2 * j] += pcm[i] * g;
                 out[2 * j + 1] += pcm[i + 1] * g;
             }
+            p = q;
         }
     }
 }
+
+/// Inside an animated (non-hold) volume segment the gain is re-evaluated every this many frames
+/// (1.3 ms at 48 kHz).
+const ANIMATED_CUT_FRAMES: usize = 64;
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -412,6 +439,81 @@ pub(crate) mod tests {
             assert!(close(v, expected), "sample {k}: {v} != {expected}");
         }
         assert!(left[1_000..].iter().all(|&v| v == 0.0));
+    }
+
+    /// The left channel of `project` mixed in blocks of 256 frames (not aligned with keyframes).
+    fn mixed_left(project: &Project, frames: i64) -> Vec<f32> {
+        let mut left = Vec::new();
+        for block in 0..(frames + 255) / 256 {
+            let out = mix(
+                project,
+                sample_offset(block * 256, SR),
+                256,
+                &mut Constant::default(),
+            );
+            left.extend(out.as_chunks::<2>().0.iter().map(|f| f[0]));
+        }
+        left
+    }
+
+    fn keyed(frame: i64, value: f32, easing: Easing) -> app_core::Keyframe<f32> {
+        app_core::Keyframe {
+            time: sample_offset(frame, SR),
+            value,
+            easing,
+        }
+    }
+
+    /// Keyframed volume (task 0520): linear ramps are sample-exact from the keyframe's sample on,
+    /// a hold jumps exactly at the next keyframe's sample.
+    #[test]
+    fn keyframed_volume_ramps_are_sample_exact() {
+        let asset = audio_asset(10);
+        let mut clip = audio_clip(asset.id, Time::ZERO, sample_offset(1_000, SR), Time::ZERO);
+        clip.audio.as_mut().unwrap().volume.keyframes = vec![
+            keyed(100, 0.0, Easing::Linear),
+            keyed(300, 2.0, Easing::Hold),
+            keyed(700, 0.5, Easing::Linear),
+        ];
+        let project = project_with(vec![clip], asset);
+        let left = mixed_left(&project, 1_000);
+        for (k, &v) in left.iter().enumerate().take(1_000) {
+            let expected = match k {
+                0..100 => 0.0,
+                100..300 => 2.0 * (k - 100) as f32 / 200.0,
+                300..700 => 2.0,
+                _ => 0.5,
+            };
+            // Clamped to 1 by the final mix.
+            let expected = expected.min(1.0);
+            assert!((v - expected).abs() < 1e-5, "sample {k}: {v} != {expected}");
+        }
+    }
+
+    /// An eased volume curve under a fade-in follows the per-sample reference within 0.1 dB.
+    #[test]
+    fn eased_volume_under_a_fade_follows_the_curve_within_a_tenth_of_a_db() {
+        let asset = audio_asset(10);
+        let mut clip = audio_clip(asset.id, Time::ZERO, sample_offset(4_800, SR), Time::ZERO);
+        let props = clip.audio.as_mut().unwrap();
+        props.fade_in = sample_offset(1_000, SR);
+        props.volume.keyframes = vec![
+            keyed(0, 0.1, Easing::EaseInOut),
+            keyed(4_000, 0.9, Easing::Linear),
+        ];
+        let reference = |k: i64| {
+            let local = sample_offset(k, SR);
+            let fade = (k as f32 / 1_000.0).min(1.0);
+            props.volume.at(local) * fade
+        };
+        let reference: Vec<f32> = (0..4_800).map(reference).collect();
+        let project = project_with(vec![clip], asset);
+        let left = mixed_left(&project, 4_800);
+        for k in 10..4_800 {
+            let (got, want) = (left[k], reference[k]);
+            let db = 20.0 * (got / want).log10();
+            assert!(db.abs() < 0.1, "sample {k}: {got} vs {want} ({db} dB)");
+        }
     }
 
     #[test]

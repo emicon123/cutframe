@@ -945,6 +945,60 @@ fn opacity_blends_the_picture_over_the_background() {
     }
 }
 
+/// Keyframed position (linear) and opacity (ease-in-out) at the first, a middle and the last
+/// keyed frame (task 0520). A keyed frame renders exactly like the same values set statically.
+#[test]
+fn keyframed_position_and_opacity_animate_per_frame() {
+    use app_core::{Easing, Keyframe};
+    let _serial = serial();
+    let animate = |v: &mut VisualProps| {
+        v.scale.value = Vec2 { x: 0.5, y: 0.5 };
+        v.position.keyframes = vec![
+            Keyframe {
+                time: Time::ZERO,
+                value: Vec2 { x: -0.25, y: 0.0 },
+                easing: Easing::Linear,
+            },
+            Keyframe {
+                time: ms(900),
+                value: Vec2 { x: 0.25, y: 0.0 },
+                easing: Easing::Linear,
+            },
+        ];
+        v.opacity.keyframes = vec![
+            Keyframe {
+                time: Time::ZERO,
+                value: 0.25,
+                easing: Easing::EaseInOut,
+            },
+            Keyframe {
+                time: ms(900),
+                value: 1.0,
+                easing: Easing::Linear,
+            },
+        ];
+    };
+    let project = transformed(animate);
+    let first = golden("keyframes_frame_0", &project, 0);
+    let middle = golden("keyframes_frame_15", &project, 15);
+    let last = golden("keyframes_frame_27", &project, 27);
+    // The half-size picture (36 x 36) moves from x = 32 to x = 96 (centres).
+    assert!(!is_background(first.pixel(32, 36)) && is_background(first.pixel(96, 36)));
+    assert!(!is_background(last.pixel(96, 36)) && is_background(last.pixel(32, 36)));
+    assert!(!is_background(middle.pixel(67, 36)));
+    // Frame 0 equals the static values of its first keyframes.
+    let still = transformed(|v| {
+        v.scale.value = Vec2 { x: 0.5, y: 0.5 };
+        v.position.value = Vec2 { x: -0.25, y: 0.0 };
+        v.opacity.value = 0.25;
+    });
+    assert_eq!(
+        first.rgba,
+        render(&still, 0),
+        "keyed frame 0 == static values"
+    );
+}
+
 #[test]
 fn fill_and_stretch_cover_the_canvas() {
     let _serial = serial();

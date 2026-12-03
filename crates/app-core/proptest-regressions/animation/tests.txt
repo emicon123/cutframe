@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 380101e11b8b66c32051528109f42a6534cd17d64ed6791347dba28dafa27428 # shrinks to keys = [Keyframe { time: Time(5884), value: 0.0, easing: Bezier { x1: 0.74116904, y1: 0.0, x2: 0.0, y2: 0.0 } }, Keyframe { time: Time(8019), value: -3.520474, easing: Linear }], from = 5896, len = 413

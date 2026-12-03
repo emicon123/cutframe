@@ -76,7 +76,12 @@ each one repeating the "apply to a draft" code.
 | `TrimToPlayhead` | `trimToPlayhead` | Q / W: cuts the part of clips left or right of the playhead | nothing changed, locked track |
 | `SetMagnetic` | `setMagnetic` | turns the magnetic main track on or off (on = repack) | — |
 | `PasteClips` | `pasteClips` / `duplicateClips` | paste at the playhead, or duplicate after the selection | empty clipboard, removed media |
-| `SetClipProperty` | `setClipProperty` | one inspector property (visual or audio) on every listed clip that has it; whole values (`position`, `crop`, ...) or one field of each clip's own value (`positionX`, `scaleXKeepRatio`, `rotateBy`, `cropLeft`, `flipHorizontal`, ...) so a multi-clip edit keeps each clip's other fields; fades and crop edges clamp per clip; a gesture for sliders | no clip has it, out-of-range value, locked track |
+| `SetClipProperty` | `setClipProperty` | one inspector property (visual or audio) on every listed clip that has it; whole values (`position`, `crop`, ...) or one field of each clip's own value (`positionX`, `scaleXKeepRatio`, `rotateBy`, `cropLeft`, `flipHorizontal`, ...) so a multi-clip edit keeps each clip's other fields; fades and crop edges clamp per clip; a gesture for sliders. With `at` (the playhead) a keyframed property gets the keyframe at the frame-snapped `at` written or created (field values edit the value evaluated there); static properties ignore `at` | no clip has it, out-of-range value, locked track, `at` outside a clip whose property is keyframed |
+| `ToggleKeyframe` | `toggleKeyframe` | per `AnimRef` (`{ clip, target: { kind: "clip", property } }`): removes the keyframe at the frame-snapped playhead or adds one with the value evaluated there; removing the last keeps its value | no targets, not animatable (`flip`, `fit`, fades, `preservePitch`) or missing on the clip, `at` outside the clip, locked track |
+| `MoveKeyframes` | `moveKeyframes` | gesture: listed keyframes move by an absolute offset from the base, rounded to whole frames, clamped per clip into `0..=duration` | unknown keyframe, collision with a keyframe that stays, locked track |
+| `SetKeyframeEasing` | `setKeyframeEasing` | easing of listed keyframes (named or `bezier`) | unknown keyframe, Bézier out of range, locked track |
+| `RemoveKeyframes` | `removeKeyframes` | deletes listed keyframes; a property left without keyframes keeps the earliest removed value | unknown keyframe, locked track |
+| `ClearAnimation` | `clearAnimation` | "Remove animation": drops the targets' keyframes, static value = value at the playhead (clamped into the clip) | not animatable, locked track |
 | `SetClipSpeed` | `setClipSpeed` | speed of video/audio clips and their links: start and used range stay, duration = range / speed, main track ripples, followers keep their content moment; a gesture for the slider | no video/audio clip, under one frame, overlap off the magnetic track, locked track |
 | `SetClipReverse` | `setClipReverse` | reverse on/off for video/audio clips and their links; nothing moves | no video/audio clip, locked track |
 | `InsertFreezeFrame` | `insertFreezeFrame` | splits a video clip at the playhead frame and inserts a `freeze` still of the shown frame; later clips ripple | no clip there, not a video clip, locked track, overlap |
@@ -224,15 +229,25 @@ at least one project frame, to neighbouring clips (except on
 the magnetic main track) and to the same limits of linked members that shared the edge. A start trim
 moves `source_in` with the edge so the picture stays put (`Clip::sub_source_in`; on a reversed clip the end edge moves
 `source_in`); on the magnetic main track the clip keeps
-its start and the content shifts instead. Keyframes are retimed, fades shortened.
+its start and the content shifts instead. Keyframes are retimed (`Animated::window`): where a trim
+drops keyframes on a side, a keyframe with the value evaluated at the new edge is inserted first
+(the curve of an eased segment is split by de Casteljau subdivision), so the visible animation
+inside the clip is unchanged; extending an edge holds the edge value. Fades are shortened.
 
 **Split (`SplitClips`).** A clip splits only when the playhead lies strictly inside with both halves
 at least one project frame long. Both halves get the `source_in` of their part (`Clip::sub_source_in`, video and
-audio; images keep 0; speed and reverse are kept), the same props with keyframes partitioned, no fade-in; the left half loses its
+audio; images keep 0; speed and reverse are kept), the same props with keyframes windowed to each half (boundary keyframes at the cut on both halves, as for a trim), no fade-in; the left half loses its
 fade-out. Right halves of one link group share one new link. Nothing moves, so nothing follows.
 A caption with word timings divides its text at the first word that starts at or after the cut
 (left: the text before it, trimmed; right: the rest, words shifted in time and bytes); when every
 word is on one side both halves keep the text and the other half has no words.
+
+**Keyframes in other edits (task 0520).** A speed change scales keyframe offsets by
+`new_duration / old_duration` (rounded to flicks; keyframes that collide keep the first), so they
+stay on the same content (`timeline::scale_keyframes`). A freeze frame holds every animated
+property at its value at the freeze point (`Clip::hold_animation`). A pasted attribute set is
+windowed to the target's length like a trim. Keyframe times written by commands are the playhead
+quantised down to its project frame, minus `clip.start` (`command::keyframe_time`).
 
 **Word timings in other edits.** Trims, ripples and follower shifts (`timeline::retime_keyframes`)
 shift words with the content and clamp them into the clip; `SetText` re-times them

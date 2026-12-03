@@ -152,25 +152,55 @@ same value.
 
 ## 6. Properties
 
-`crates/app-core/src/props.rs` stores every animatable value as `Animated<T>` from schema v3 on, so
-keyframe editing later needs no migration:
+`crates/app-core/src/props.rs` stores every animatable value as `Animated<T>` (schema v3 on):
 
 ```jsonc
-"opacity": { "value": 1.0, "keyframes": [] }        // keyframes omitted when empty
+"opacity": { "value": 1.0 }                          // static: keyframes omitted when empty
+"opacity": { "value": 1.0, "keyframes": [            // animated (task 0520): `value` is unused
+  { "time": 0, "value": 0.0, "easing": "easeInOut" },
+  { "time": 705600000, "value": 1.0, "easing": { "bezier": { "x1": 0.25, "y1": 0.1, "x2": 0.25, "y2": 1.0 } } }
+] }
 ```
 
-`Animated::at(local)` is the single evaluation point (preview, export and tests share it). Today it
-returns `value`; task 0520 replaces the body with interpolation. **Target.** Interpolation and
-easing, effect stacks, transitions, animations, text style and caption words:
-[effects design](../design/effects.md) §4, [ADR-0008](../adr/0008-effects-as-data.md).
+**Keyframes (task 0520, `crates/app-core/src/animation.rs`, design
+[effects](../design/effects.md) §4.3).** `Animated::at(local)` is the single evaluation point: the
+render plan, the mixer, `evaluate_clip` and the commands all call it. No keyframes: `value`; before
+the first / after the last keyframe: that keyframe's value; between `k[i]` and `k[i+1]`:
+`lerp(v_i, v_{i+1}, k[i].easing.ease(s))` with `s` the time fraction in `f64` from the integer
+flicks, exactly `v_i` at `t_i`. Lookup is a binary search.
+
+- `Easing`: `linear`, `easeIn` / `easeOut` / `easeInOut` (the CSS cubic-bezier constants), `hold`
+  (keeps `v_i` until `t_{i+1}`), `bezier { x1, y1, x2, y2 }` (schema v8; `x` in `0..=1`, `y` in
+  `-1..=2`, checked by `check`). `x(u) = s` is solved with 8 Newton steps and a bisection fallback in
+  `f64`.
+- `Interpolate` (`lerp(a, b, e)`, exact at `e = 0`): `f32`, `Vec2`, `CropInsets` per component,
+  `Rgba8` per channel rounded. Rotation lerps raw degrees (0 to 720 spins twice). A new animatable
+  type needs only this impl.
+- Overshooting curves can leave a range; consumers clamp: `VisualProps::values_at(local)` returns
+  `VisualValues` (opacity `0..=1`, scale magnitude `MIN_SCALE..=MAX_SCALE` keeping the sign, crop
+  `>= 0` leaving `MIN_CROP_VISIBLE`), `AudioProps::volume_at` clamps to `0..=MAX_VOLUME`.
+- Generic access: `Clip::visit_animated(&mut impl AnimatedVisitor)` runs on every animated
+  property (retiming, speed scaling, freeze); `Clip::animated_mut(PropertyKey)` returns an
+  `AnimatedMut` (`Scalar` / `Point` / `Insets`) for the keyframe commands. Effect parameters (0540)
+  and masks (0560) join by adding their fields there and a variant to `AnimatedMut` /
+  `AnimTarget`.
+- Edits on `Animated`: `set_at` (static value, or the keyframe at a time), `add_key` (value
+  evaluated there), `remove_key` (the last one's value becomes the static value), `clear(local)`,
+  `cut_at` (a keyframe that changes nothing: the segment's curve split by de Casteljau
+  subdivision), `window(from, to)` (trim/split), `scale_times` (speed), `held_at` (freeze).
+
+**Target.** Effect stacks, transitions, animations: [effects design](../design/effects.md) §4,
+[ADR-0008](../adr/0008-effects-as-data.md).
 
 | Type | Fields | Range checked by `check(duration)` |
 |---|---|---|
 | `VisualProps` | `position`, `scale`, `rotation`, `opacity`, `crop`, `flip`, `fit` | finite position; scale `0.01 <= abs <= 100` per axis (`MIN_SCALE`, `MAX_SCALE`; negative mirrors); opacity `0..=1`; crop insets `>= 0` with `left+right < 1`, `top+bottom < 1` |
 | `AudioProps` | `volume`, `fade_in`, `fade_out`, `preserve_pitch` (time-stretch vs. tape-style resample off 1x, default true) | volume `0..=MAX_VOLUME` (4, i.e. +12 dB); fades `>= 0`, sum `<= duration` |
 
-Keyframes are sorted, unique in `time` and inside `0..=duration` — the same invariant is used when a
-trim retimes them (`timeline::retime_keyframes`, [03](03-edit-model.md) §7).
+Keyframes are sorted, unique in `time` and inside `0..=duration`, with valid easings — the same
+invariant holds after a trim or split retimes them (`timeline::retime_keyframes`, which inserts
+boundary keyframes so the animation inside the clip is unchanged, and `timeline::scale_keyframes`
+for speed changes; [03](03-edit-model.md) §7).
 
 `fit` is `Fit` (contain), `Fill` (cover) or `Stretch`; `visual` is `None` on audio-track clips and
 `audio` is `None` on colour and text clips.

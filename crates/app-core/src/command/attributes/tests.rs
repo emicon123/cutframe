@@ -37,7 +37,7 @@ fn attributes_carry_transform_and_sound_to_matching_clips() {
 }
 
 #[test]
-fn fitting_drops_keyframes_past_the_target_and_clamps_fades() {
+fn fitting_cuts_keyframes_at_the_target_end_and_clamps_fades() {
     let mut p = crate::command::test_support::empty();
     let source = p.push_clip(MAIN, video(&p, 0.0, 5.0, 0.0));
     let target = p.push_clip(0, video(&p, 0.0, 2.0, 0.0));
@@ -61,8 +61,11 @@ fn fitting_drops_keyframes_past_the_target_and_clamps_fades() {
 
     let pasted = attributes.fitted_to(p.clip(target).unwrap().1).unwrap();
     let keyframes = &pasted.visual.as_ref().unwrap().opacity.keyframes;
-    assert_eq!(keyframes.len(), 1);
+    // The key at 4 s is past the 2 s target: a boundary key at 2 s keeps the ramp's value there.
+    assert_eq!(keyframes.len(), 2);
     assert_eq!(keyframes[0].time, t(1.0));
+    assert_eq!(keyframes[1].time, t(2.0));
+    assert!((keyframes[1].value - (0.5 + 0.25 / 3.0)).abs() < 1e-6);
     let audio = pasted.audio.as_ref().unwrap();
     assert_eq!(audio.fade_in, t(1.0));
     assert_eq!(audio.fade_out, t(1.0));
