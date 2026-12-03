@@ -196,18 +196,47 @@ fn max_difference(a: &CpuFrame, b: &CpuFrame) -> f64 {
     assert_eq!(a.visible, b.visible);
     let (width, height) = (a.visible.0 as usize, a.visible.1 as usize);
     let mut max = 0f64;
+    // Diagnostics for a failure: where the largest difference is, per plane, and the mean.
+    let (mut luma_max, mut luma_at, mut luma_sum) = (0f64, (0, 0), 0f64);
     for y in 0..height {
         for x in 0..width {
-            max = max.max((sample(a, 0, x, y, 0) - sample(b, 0, x, y, 0)).abs());
-        }
-    }
-    for y in 0..height.div_ceil(2) {
-        for x in 0..width.div_ceil(2) {
-            for component in 0..2 {
-                max = max.max((chroma(a, component, x, y) - chroma(b, component, x, y)).abs());
+            let d = (sample(a, 0, x, y, 0) - sample(b, 0, x, y, 0)).abs();
+            luma_sum += d;
+            if d > luma_max {
+                (luma_max, luma_at) = (d, (x, y));
             }
         }
     }
+    let (mut chroma_max, mut chroma_at, mut chroma_sum) = (0f64, (0, 0, 0), 0f64);
+    for y in 0..height.div_ceil(2) {
+        for x in 0..width.div_ceil(2) {
+            for component in 0..2 {
+                let d = (chroma(a, component, x, y) - chroma(b, component, x, y)).abs();
+                chroma_sum += d;
+                if d > chroma_max {
+                    (chroma_max, chroma_at) = (d, (component, x, y));
+                }
+            }
+        }
+    }
+    let chroma_count = (2 * height.div_ceil(2) * width.div_ceil(2)) as f64;
+    eprintln!(
+        "  luma: max {:.2}/255 at {luma_at:?}, mean {:.3}/255; chroma: max {:.2}/255 at \
+         (component, x, y) {chroma_at:?}, mean {:.3}/255; strides {:?} vs {:?}",
+        luma_max * 255.0,
+        luma_sum / (width * height) as f64 * 255.0,
+        chroma_max * 255.0,
+        chroma_sum / chroma_count * 255.0,
+        a.planes
+            .iter()
+            .map(|p| p.as_ref().map(|p| (p.stride, p.bytes.len())))
+            .collect::<Vec<_>>(),
+        b.planes
+            .iter()
+            .map(|p| p.as_ref().map(|p| (p.stride, p.bytes.len())))
+            .collect::<Vec<_>>(),
+    );
+    max = max.max(luma_max).max(chroma_max);
     max
 }
 
