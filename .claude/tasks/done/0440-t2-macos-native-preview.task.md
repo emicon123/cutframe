@@ -36,3 +36,17 @@ development path and too slow for 4K playback.
   the native macOS preview to the friend (a failure switches macOS to the `frames` default)
 - the smoke test passes on a macOS runner if it has a Metal device, otherwise the reason is recorded
 - no frames over JSON IPC; Windows preview unchanged; `pnpm check` passes on Windows
+
+## Status (2026-12-03)
+
+Done, **not manually tested** (no Mac; the user tests on Windows only).
+
+- [x] `src-tauri/src/preview/macos.rs`: `CutframePreviewView` (NSView subclass, CAMetalLayer backing
+  layer, `hitTest:` → nil) above the WKWebView; the engine renders through
+  `SurfaceTargetUnsafe::CoreAnimationLayer` on `preview-render`; same rect/visibility contract
+  as Windows; SDR; automatic `frames` fallback with a logged reason
+- [x] smoke test on the macOS CI VM: `mode=Native backend=Metal presented=31` (ci.yml run
+  46510397836); Windows smoke test unchanged (`mode=Native backend=Dx12 presented=30`)
+- [x] `pnpm check`, `cargo deny` and bindings drift pass on Windows; no frames over JSON IPC
+- [ ] ADR-0005 §7 checks on a real Mac (z-order, Retina/non-Retina and display moves, minimise /
+  full screen, hiding for dialogs, 1080p60 present rate): not manually tested
