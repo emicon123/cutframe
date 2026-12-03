@@ -566,13 +566,17 @@ Vitest (`ui/`), colocated `*.test.ts(x)`:
   sections (shell, Transform, Canvas, Audio, Speed, Duration, the title sections in
   `TextInspector.test.tsx`, the caption sections in `CaptionInspector.test.tsx`), `TextEditDock`,
   `CaptionsPanel`, `TranscriptionDialog` (with `finishTranscription`), the dialogs,
-  `StatusBar`, `MainMenu`, `HistoryPanel`, `Toaster`, `ErrorDialog`, `AboutDialog`; the toast queue,
-  error-toast mapping and licence search/paging are pure and tested directly;
+  `StatusBar`, `MainMenu`, `HistoryPanel`, `Toaster`, `ErrorDialog`, `CrashScreen`, `AboutDialog`; the
+  toast queue, error-toast mapping and licence search/paging are pure and tested directly;
+- interactions use `@testing-library/user-event` and its assertions come from
+  `@testing-library/jest-dom` (imported in `src/test/setup.ts`), so a test reads
+  `await userEvent.click(...)` and `expect(x).toBeInTheDocument()`;
 - `bindings.ts` mocks (`commands.*.mock`) come from tauri-specta's `.mocks()`; no test invents a Rust
   type.
 
 `pnpm check` runs typecheck, ESLint, Prettier check, Vitest and a production build
-([00](00-repository-and-stack.md) §9).
+([00](00-repository-and-stack.md) §9). `pnpm --dir ui test:coverage` adds a v8 coverage report in
+`ui/coverage/` (not committed).
 
 ## 11. Adding UI
 

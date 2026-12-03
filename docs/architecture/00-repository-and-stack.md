@@ -85,18 +85,19 @@ coupled (`rsmpeg`, `rusty_ffmpeg`).
 | Toolchain | Rust | `1.100`, edition 2024, `rust-version = 1.100` |
 | GPU | `wgpu` | 30; Windows uses D3D12 only, WARP as the software fallback |
 | Media | `rsmpeg` / `rusty_ffmpeg` | `rsmpeg =0.17.0` with the `ffmpeg7_1` feature, `rusty_ffmpeg =0.16.4` (FFmpeg 7.1) |
-| Shell | `tauri` | 2.12, `tauri-build` 2.7 |
+| Shell | `tauri` | 2.13, `tauri-build` 2.8 |
 | IPC | `tauri-specta` / `specta` | `=2.0.0-rc.29` / `=2.0.0-rc.28`, `specta-typescript =0.0.15` |
 | UI | React / Vite / TypeScript | React 19.3, Vite 8, TypeScript 6 (with a TypeScript 7 alias for checks) |
 | UI | Tailwind / Radix / Zustand | Tailwind v4 via `@tailwindcss/vite`, `radix-ui` 1.8, Zustand 5 |
 | UI | Panels / icons / fonts | `react-resizable-panels` 4, `lucide-react`, `@fontsource-variable/inter` |
-| Tooling | Node / pnpm | Node ≥ 26, `pnpm@12.21.0` (Node 26 ships no corepack) |
-| Tests | `proptest`, `tempfile`, Vitest, Testing Library, jsdom | `cargo test`, `vitest run` |
+| Tooling | Node / pnpm | Node ≥ 26, `pnpm@12.25.1` (Node 26 ships no corepack) |
+| Tests | Rust: `insta`, `proptest`, `tempfile`; UI: Vitest, Testing Library (`user-event`, `jest-dom`), jsdom | `cargo test`, `vitest run`; `pnpm --dir ui test:coverage` (v8). `cargo-nextest` is an optional faster local runner, not part of CI |
 | Speech | `whisper-rs` | 0.16 (`raw-api`, `tracing_backend`); builds whisper.cpp with CMake through the `cmake` crate: `CMAKE`, else the first `cmake.exe` on `PATH`, else the Visual Studio IDE's bundled CMake; generator = newest Visual Studio (VS 18 needs CMake ≥ 4.2, VS 2022 Build Tools' 3.31 lacks it). `pnpm check:toolchain` (`scripts/check-toolchain.ps1`) checks the pair; CI runs it as a step |
 
-There is no `insta` snapshot crate in the workspace. Format stability is pinned by explicit fixture
-tests instead: `serialization.rs` keeps a v1, v2 and v3 project fixture, `preferences.rs` and
-`recent.rs` keep one fixture per schema version, and `bindings.ts` itself is the committed contract.
+`insta` (1.49) keeps the debug snapshot of the render plan (`engine/src/render/plan.rs`). Project-file
+stability is pinned by explicit fixture tests instead: `serialization.rs` keeps a v1, v2 and v3 project
+fixture, `preferences.rs` and `recent.rs` keep one fixture per schema version, and `bindings.ts` itself
+is the committed contract.
 
 ## 3. Profiles and lints
 
