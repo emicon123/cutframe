@@ -710,6 +710,13 @@ export const en = {
     /** Shown for an unknown kind or a failure that is not an `IpcError`. */
     unknown: "Something went wrong",
   },
+  /** Last-resort screen when a render throws and the app cannot continue. */
+  crash: {
+    title: "The window hit an error",
+    message: "Reload the window to continue. Unsaved changes are recovered only when autosave is on.",
+    details: "Details",
+    reload: "Reload window",
+  },
   /** Non-blocking notifications (F0.08). */
   toasts: {
     region: "Notifications",

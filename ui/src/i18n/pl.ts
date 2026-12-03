@@ -636,6 +636,13 @@ export const pl: Translations = {
     },
     unknown: "Coś poszło nie tak",
   },
+  crash: {
+    title: "Wystąpił błąd okna",
+    message:
+      "Przeładuj okno, żeby kontynuować. Niezapisane zmiany odzyskasz tylko przy włączonym autozapisie.",
+    details: "Szczegóły",
+    reload: "Przeładuj okno",
+  },
   toasts: {
     region: "Powiadomienia",
     dismiss: "Zamknij powiadomienie",
