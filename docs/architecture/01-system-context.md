@@ -140,6 +140,32 @@ The cache root is `<cacheDir or app_cache_dir>/cutframe-cache`, so Clear cache c
 inside a folder this app created. Editor panel sizes live in WebView `localStorage`, not on disk in
 the Rust sense ([04](04-persistence-and-lifecycle.md) §7).
 
+### The `e2e` build
+
+`src-tauri` has a cargo feature `e2e` (off by default; built only by the e2e scripts, never by
+`release.yml`) for scripted and AI-driven end-to-end tests ([design](../design/e2e-testing.md),
+`src-tauri/src/e2e.rs`). With it, `CUTFRAME_DATA_DIR=<dir>` (a relative path is taken from the
+working directory) moves every per-user folder under `<dir>` through Tauri's
+`app.appDirectoriesOverride`, set on the context before the app is built, so Tauri, the
+window-state plugin and the WebView2 profile all follow:
+
+| Folder | Normal build | e2e build with `CUTFRAME_DATA_DIR` |
+|---|---|---|
+| `app_config_dir` (`preferences.json`, window state) | `%APPDATA%\app.cutframe.editor` | `<dir>\config` |
+| `app_data_dir` (`recent.json`, `covers/`, `recovery/`, imported fonts, speech models) | `%APPDATA%\app.cutframe.editor` | `<dir>\data` |
+| `app_local_data_dir` (WebView2 user data, `localStorage`) | `%LOCALAPPDATA%\app.cutframe.editor` | `<dir>\local` |
+| `app_cache_dir` (default cache root) | `%LOCALAPPDATA%\app.cutframe.editor` | `<dir>\cache` |
+| log folder (`logging.rs`, opened before Tauri starts) | `%LOCALAPPDATA%\app.cutframe.editor\logs` | `<dir>\logs` |
+
+Its own WebView2 profile also lets the test app's `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` (the CDP
+port) take effect while the user's app runs: WebView2 shares one browser process per profile, so the
+arguments only apply to a profile no other running app uses. The e2e build
+also never registers the single-instance plugin and `checkForUpdate` always answers `unavailable`
+(no network). Without the feature `CUTFRAME_DATA_DIR` is ignored (unit test in `e2e.rs`). The preview
+readback the specs use is the existing `media://…/preview/frame?w=&h=` route
+([07](07-preview-and-render.md) §7); the UI-side hooks (`VITE_E2E`, `window.__cutframeE2E`) are in
+[08](08-ui-architecture.md).
+
 ## 6. Start-up
 
 The order matters and is enforced by `src-tauri/src/lib.rs:143`:
@@ -172,8 +198,8 @@ Details that are easy to break:
 
 - The single-instance plugin is registered **first** in the builder, so a second process hands its
   arguments over and exits inside the plugin, before `setup` takes a recovery lock or reads
-  preferences. It is skipped for `--smoke-test` and, in debug builds, enabled only with
-  `CUTFRAME_SINGLE_INSTANCE=1` (otherwise `pnpm dev` would forward to an installed build).
+  preferences. It is skipped for `--smoke-test` and in the `e2e` build and, in debug builds, enabled
+  only with `CUTFRAME_SINGLE_INSTANCE=1` (otherwise `pnpm dev` would forward to an installed build).
 - A second launch brings the main window forward and emits `open-file-requested` with the path; the
   UI treats it like File → Open, after the unsaved-changes prompt. On macOS the system sends files
   to the running app instead (`RunEvent::Opened`): before the UI has called `take_launch_path` the

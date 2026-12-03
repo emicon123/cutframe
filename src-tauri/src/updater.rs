@@ -39,12 +39,19 @@ const READ_TIMEOUT: Duration = Duration::from_secs(30);
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Why checks are off, or `Ok` when they may run: always in release builds, in debug builds only
-/// with [`UPDATER_ENV`]` = 1`, and never without a valid public key (the placeholder is not one).
+/// with [`UPDATER_ENV`]` = 1`, never in the e2e build (no network in tests) and never without a
+/// valid public key (the placeholder is not one).
 pub fn availability(
+    e2e_build: bool,
     debug_build: bool,
     env: Option<&str>,
     pubkey: Option<&str>,
 ) -> Result<(), IpcError> {
+    if e2e_build {
+        return Err(IpcError::Unavailable(
+            "update checks are off in the e2e build".into(),
+        ));
+    }
     if debug_build && env != Some("1") {
         return Err(IpcError::Unavailable(format!(
             "update checks are off in debug builds; set {UPDATER_ENV}=1 to turn them on"
@@ -261,7 +268,12 @@ fn emit(app: &AppHandle, event: UpdateProgress) {
 pub async fn check(app: &AppHandle) -> Result<Option<UpdateInfo>, IpcError> {
     let env = std::env::var(UPDATER_ENV).ok();
     let pubkey = configured_pubkey(app);
-    availability(cfg!(debug_assertions), env.as_deref(), pubkey.as_deref())?;
+    availability(
+        crate::e2e::ENABLED,
+        cfg!(debug_assertions),
+        env.as_deref(),
+        pubkey.as_deref(),
+    )?;
     let updates = app.state::<Updates>();
     if let Some(update) = updates.lock().busy() {
         return Ok(Some(info(update)));
@@ -479,11 +491,22 @@ mod tests {
     fn debug_builds_check_only_with_the_env_opt_in() {
         let key = sample_pubkey();
         let key = Some(key.as_str());
-        assert!(availability(false, None, key).is_ok());
-        assert!(availability(true, Some("1"), key).is_ok());
+        assert!(availability(false, false, None, key).is_ok());
+        assert!(availability(false, true, Some("1"), key).is_ok());
         for env in [None, Some("0"), Some("true"), Some("")] {
             assert_eq!(
-                kind(availability(true, env, key).unwrap_err()),
+                kind(availability(false, true, env, key).unwrap_err()),
+                "unavailable"
+            );
+        }
+    }
+
+    #[test]
+    fn the_e2e_build_never_checks() {
+        let key = sample_pubkey();
+        for (debug, env) in [(false, None), (true, Some("1"))] {
+            assert_eq!(
+                kind(availability(true, debug, env, Some(&key)).unwrap_err()),
                 "unavailable"
             );
         }
@@ -500,7 +523,7 @@ mod tests {
         ] {
             assert!(!key.is_some_and(pubkey_is_valid), "{key:?}");
             assert_eq!(
-                kind(availability(false, None, key).unwrap_err()),
+                kind(availability(false, false, None, key).unwrap_err()),
                 "unavailable"
             );
         }

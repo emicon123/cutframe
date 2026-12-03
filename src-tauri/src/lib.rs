@@ -2,6 +2,7 @@
 
 mod autosave;
 mod captions;
+mod e2e;
 mod effects;
 mod export;
 mod ffmpeg_check;
@@ -240,9 +241,20 @@ pub fn export_bindings() -> Result<(), specta_typescript::Error> {
 }
 
 pub fn run() {
-    let context = tauri::generate_context!();
+    let mut context = tauri::generate_context!();
+    // e2e build only (`--features e2e`): every app folder under `CUTFRAME_DATA_DIR`.
+    let e2e_root = e2e::data_dir(std::env::var_os(e2e::DATA_DIR_ENV).as_deref());
+    if let Some(root) = &e2e_root {
+        context.config_mut().app.app_directories_override = Some(e2e::directories(root));
+    }
     // First: the FFmpeg check and early panics already go to the log file.
-    let log_dir = logging::init(logging::log_dir(&context.config().identifier));
+    let log_dir = logging::init(match &e2e_root {
+        Some(root) => Some(e2e::log_dir(root)),
+        None => logging::log_dir(&context.config().identifier),
+    });
+    if let Some(root) = &e2e_root {
+        tracing::info!(root = %root.display(), "e2e build: app folders redirected");
+    }
 
     // LGPL-only rule: log the linked FFmpeg, refuse a GPL/nonfree build in release.
     ffmpeg_check::check();
@@ -263,10 +275,11 @@ pub fn run() {
 
     let mut builder = tauri::Builder::default();
     // First plugin: a second process hands its arguments over and exits inside plugin init,
-    // before `setup`, so it never takes a recovery lock or reads preferences.
+    // before `setup`, so it never takes a recovery lock or reads preferences. Off for the smoke
+    // test and in the e2e build (a test app runs next to the user's own).
     let single_instance_env = std::env::var(launch::SINGLE_INSTANCE_ENV).ok();
     if launch::single_instance_enabled(
-        smoke_test,
+        smoke_test || e2e::ENABLED,
         cfg!(debug_assertions),
         single_instance_env.as_deref(),
     ) {

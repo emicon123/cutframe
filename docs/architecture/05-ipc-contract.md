@@ -185,7 +185,7 @@ to touch arbitrary files.
 
 | Command | Arguments | Returns | Notes |
 |---|---|---|---|
-| `checkForUpdate` | — | `UpdateInfo \| null` | `unavailable` when checks are off (debug build without `CUTFRAME_UPDATER=1`, placeholder or invalid updater key) or the server cannot be reached; while a download runs or is ready it returns that update without a request |
+| `checkForUpdate` | — | `UpdateInfo \| null` | `unavailable` when checks are off (debug build without `CUTFRAME_UPDATER=1`, the `e2e` build, placeholder or invalid updater key) or the server cannot be reached; while a download runs or is ready it returns that update without a request |
 | `installUpdate` | — | — | Starts the download of the checked update and returns at once; progress via `update-progress`; a second call is a no-op (after `ready` it re-sends `ready`); `internal` when nothing was found |
 | `restartApp` | — | — (only on failure) | With a `ready` update: re-verifies, then on Windows starts the NSIS installer (`passive`, `/R` restarts the app) and exits; on macOS replaces `Cutframe.app` in place (an admin prompt only where its folder is not writable) and restarts; `updateNotWritable` (macOS) when the app runs translocated or its folder cannot be written; otherwise a plain restart. No unsaved-changes check: the UI prompts first, as for `confirmClose` |
 

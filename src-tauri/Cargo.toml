@@ -11,6 +11,11 @@ publish.workspace = true
 name = "cutframe_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+# End-to-end test build (design `e2e-testing.md`, task 0490): honours `CUTFRAME_DATA_DIR`, no update
+# check, no single instance. Built only by the e2e scripts; never by `release.yml`.
+e2e = []
+
 [build-dependencies]
 tauri-build = { workspace = true, features = [] }
 
