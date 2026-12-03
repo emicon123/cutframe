@@ -1,0 +1,199 @@
+# End-to-end and AI-driven testing (Windows)
+
+How to run the end-to-end suite, how an agent explores the running app with Playwright MCP, and
+the checklist for what only the real screen shows. Design: [e2e-testing](design/e2e-testing.md)
+(task 0490). Windows only; macOS is not tested end to end.
+
+## 1. What is where
+
+| Piece | Where |
+|---|---|
+| Rust test hooks: cargo feature `e2e` (`CUTFRAME_DATA_DIR`, no update check, no single instance) | `src-tauri/src/e2e.rs`, [architecture 01](architecture/01-system-context.md) |
+| UI test hooks: `VITE_E2E=1`, `window.__cutframeE2E` (dialog queue, timeline geometry, snapshot, playhead), `data-testid`s | `ui/src/e2e/`, `ui/src/lib/dialogs.ts`, [architecture 08](architecture/08-ui-architecture.md) |
+| Playwright Test suite (`@playwright/test`, exact version in `e2e/package.json`) | `e2e/` (workspace package `@cutframe/e2e`) |
+| Runner behind `pnpm e2e` / `pnpm e2e:app` | `e2e/run.ts` (run by Node directly, no build step) |
+| Results, screenshots, preview readbacks, app logs (git-ignored) | `e2e/results/` |
+
+### The e2e build
+
+`pnpm e2e` and `pnpm e2e:app` first build the app the way the tests need it:
+
+1. `pnpm gen:licenses` (the About dialog imports the generated notices);
+2. the UI with `VITE_E2E=1` into `target/e2e/ui/` (not `ui/dist/`);
+3. `tauri build --debug --no-bundle --features e2e --config e2e/tauri.e2e.conf.json` with
+   `CARGO_TARGET_DIR=target/e2e`, giving `target/e2e/debug/cutframe.exe`.
+
+**Debug profile**, because it builds in a fraction of the release time (no thin LTO, no single
+codegen unit) and the workspace's `profile.dev` already compiles dependencies (FFmpeg bindings,
+wgpu, decoders) at `opt-level = 3`, so decoding, rendering and export are fast enough for the specs.
+The first build compiles every dependency once into `target/e2e/` (about 5 minutes on the dev PC);
+later builds only rebuild what changed.
+
+**Own output folders**, so a test build never replaces a normal one: `pnpm dev` keeps using
+`target/debug/`, `pnpm build` / `tauri build` `target/release/` and `ui/dist/`. The e2e UI build is
+never embedded into a normal binary, and the e2e binary is never `target/debug/cutframe.exe`.
+
+`FFMPEG_DIR`, `FFMPEG_INCLUDE_DIR` and `FFMPEG_LIBS_DIR` default to the provisioned `.ffmpeg/`
+(`pnpm setup:ffmpeg`) when the shell does not set them.
+
+### How the app is started
+
+`e2e/src/app.ts` starts `target/e2e/debug/cutframe.exe` with
+
+- `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`: WebView2's DevTools
+  protocol (CDP). Chromium binds it to `127.0.0.1` only (checked with `netstat`: `127.0.0.1:9222
+  LISTENING`). Nothing in the app sets this variable; only these scripts do, so a normal or release
+  build never opens a debugging port.
+- `CUTFRAME_DATA_DIR=<fresh temp folder>`: preferences, recent list, autosave, window state, the
+  WebView2 profile (`localStorage`) and logs all go there, never to the user's
+  `%APPDATA%\app.cutframe.editor`. Only the e2e build honours it. Because the profile is separate,
+  the CDP port works even while the user's own Cutframe is open, and single instance is off.
+
+It is stopped by pid with `taskkill /PID <pid> /T /F` (the app and its WebView2 processes), never by
+image name, so another Cutframe the user has open is not touched.
+
+## 2. Running the suite: `pnpm e2e`
+
+```bash
+pnpm e2e                                # build, then run every spec
+pnpm e2e --no-build                     # reuse the last e2e build
+pnpm e2e --no-build -- specs/04         # Playwright arguments after `--` (a file, -g "<title>", --headed is meaningless here)
+```
+
+The Playwright global setup (`e2e/src/global-setup.ts`) starts the app once with a new temp
+`CUTFRAME_DATA_DIR`, waits for the CDP endpoint, checks that `chromium.connectOverCDP` finds the
+Cutframe page with `window.__cutframeE2E`, and records the pid in `e2e/results/app.json`. Each
+worker attaches over CDP (`e2e/src/fixtures.ts`); specs run one at a time (one app, `workers: 1`).
+The returned teardown stops the app's process tree, also when specs failed, copies the app logs to
+`e2e/results/app-logs/` and deletes the temp folder. `run.ts` stops a leftover app after Playwright
+exits, and the next global setup stops one a killed run left behind.
+
+Not part of `pnpm check`: it needs a built app and takes minutes. Run it after changes to
+user-facing flows and before a release tag (CLAUDE.md quality gates). It takes about 35 s plus the
+build on the dev PC.
+
+### Results
+
+| Path in `e2e/results/` | What |
+|---|---|
+| `html/index.html` | Playwright HTML report (attachments, annotations such as the ffprobe streams) |
+| `report.json` | machine-readable results |
+| `screenshots/<test>.png` | webview screenshot after every test; the native preview shows as an empty (black) area there |
+| `preview/<name>.png` | preview readbacks (below) |
+| `artifacts/` | per-test output, `error-context.md` (accessibility snapshot) on failure |
+| `app-logs/` | the app's log files of the run |
+
+### Helpers for specs (`e2e/src/`)
+
+| Module | Use |
+|---|---|
+| `fixtures.ts` | `test`/`expect`; `page` is the app's page; `app.restart(quitApp)` quits (File → Exit) and starts the app again with the same data folder; `workDir()` is the run's scratch folder (projects, exports, copied fixtures) |
+| `ui.ts` | `newProject`, `goHome`, `menu(page, "file", "save")`, `queueDialogs`, `importMedia`, `appendToTimeline`, `clickClip`, `drag`, `clickRuler`, `snapshot`, `waitForSnapshot`, `playhead`, `copyFixture`, `quitApp` |
+| `preview.ts` | `readPreview(page, w, h)` fetches `http://media.localhost/preview/frame?w=&h=` from the page (retries while `503`), `savePreview` writes a PNG and attaches it, `compareFrames`/`expectFramesMatch` use the tolerance of `crates/engine/tests/golden.rs` (max channel difference 2, at most 0.1 % of pixels off by more than 1), `litShare`, `meanColor`, `meanLitColor` |
+| `ffprobe.ts` | `ffprobe(file)` with `.ffmpeg/bin/ffprobe.exe` (JSON streams and format) |
+| `paths.ts` | `fixture(name)`: `crates/engine/tests/fixtures/media/` (generated, licence-clean media) |
+
+Rules for specs: drive the UI through `data-testid`s; queue dialog answers **before** the action
+that opens the dialog (an empty queue opens the real native dialog); read state through
+`__cutframeE2E.snapshot()`; never put model logic in TypeScript and never change the project except
+through the UI or an existing tauri-specta command. Dialogs that Rust opens (fonts, subtitle
+import/export) are not covered by the queue.
+
+### Real test media: `CUTFRAME_TEST_MEDIA`
+
+Specs that need real phone footage read the folder from `CUTFRAME_TEST_MEDIA` (design §5, "Real test
+media"; outside the repository) and call `test.skip` with a reason when it is not set. Today that is
+`02-import-relink.spec.ts` › "real phone footage from CUTFRAME_TEST_MEDIA imports". Set it once for
+the user (PowerShell): `[Environment]::SetEnvironmentVariable('CUTFRAME_TEST_MEDIA', 'D:\cutframe-testmedia', 'User')`.
+
+### Scenarios
+
+| Spec | Design §5 scenario | Checks |
+|---|---|---|
+| `01-project-lifecycle` | 1 | home screen; new project, import + append, Save through the dialog queue, back home, reopen from the recent card: same project id, clips and media |
+| `02-import-relink` | 2 | five fixtures (H.264, HEVC HLG + Dolby Vision box, portrait VFR HEVC, PNG, WAV) import with kind/HDR, posters load; a renamed file shows the missing notice after reopening and is relinked through Locate; real media (skips without `CUTFRAME_TEST_MEDIA`) |
+| `03-timeline-editing` | 3 | append twice, select, magnetic off, move by drag, trim by the edge, split at the playhead, delete, undo/redo, undo back to the start; all checked in the snapshot |
+| `04-transform-preview` | 4 | inspector scale 50 % and position X; preview readback shows the smaller, then moved picture; undo gives back the original frame within the golden tolerance |
+| `05-text-title` | 5 | add a title, type in the docked editor, bold, double size, red fill; each step visible in the readback |
+| `06-playback` | 6 | Space plays, the playhead advances in real time, Space pauses and the playhead stays |
+| `07-export` | 7 | 2-second timeline exported at 1080p H.264 into the work folder; ffprobe: 1920x1080 H.264 at 30 fps, stereo AAC, duration 2 s |
+| `08-preferences-locale` | 8 | language Polish, File → Exit, restart: Polish; English, restart: English; back to System |
+
+## 3. Interactive testing with Playwright MCP: `pnpm e2e:app`
+
+```bash
+pnpm e2e:app                 # build, start with CDP on 127.0.0.1:9222 and a fresh temp data folder
+pnpm e2e:app --no-build      # reuse the last e2e build
+pnpm e2e:app --port=9333     # another port
+pnpm e2e:app --stop          # from another shell: stop the app a running `pnpm e2e:app` started
+```
+
+It prints the pid, the CDP endpoint and the data folder, and keeps running until Ctrl+C, the app
+window is closed or `pnpm e2e:app --stop` (the pid is kept in `e2e/results/e2e-app.json`). An agent
+starts it as a background command. The data folder stays after the stop (its `logs/` may help).
+
+Register Playwright MCP **locally** (user scope, not committed to the repository) once:
+
+```bash
+claude mcp add --scope user playwright-cutframe -- npx -y @playwright/mcp@0.0.86 --cdp-endpoint http://127.0.0.1:9222
+```
+
+Playwright MCP then attaches to the running app instead of launching a browser: accessibility
+snapshots, clicks and typing on the real UI, console and network logs, and `browser_evaluate` for
+`window.__cutframeE2E` (dialog queue, snapshot, timeline geometry). Start `pnpm e2e:app` before the
+MCP tools are used; restart the MCP server (or the session) if the app was restarted. Findings worth
+keeping become specs in `e2e/specs/`.
+
+### Verified steps (2026-12-03, dev PC)
+
+The same steps as the MCP tools, done with a plain Playwright script over CDP:
+
+1. `pnpm e2e:app --no-build` in the background; it printed pid, `http://127.0.0.1:9222` and the
+   data folder; `netstat -ano` showed `127.0.0.1:9222 LISTENING` only.
+2. `chromium.connectOverCDP("http://127.0.0.1:9222")`, page `http://tauri.localhost/` found in the
+   default context, `window.__cutframeE2E.version === 1`.
+3. Click `home-new-project`; `__cutframeE2E.dialogs.push({ kind: "open", value: ["…\\h264-aac.mp4"] })`;
+   click `media-import`; no native dialog opened.
+4. `__cutframeE2E.snapshot().project.media` → `h264-aac.mp4`, `video`, `online`, duration
+   705600000 flicks (1 s); the accessibility snapshot of `media-bin` listed the item; screenshot
+   taken.
+5. `browser.close()` only disconnected (the CDP endpoint still answered); `pnpm e2e:app --stop`
+   stopped the app's process tree and the port closed.
+
+With MCP the same is: `browser_click` on the New project button, `browser_evaluate` with the
+`dialogs.push` call, `browser_click` on Import, `browser_evaluate` of `__cutframeE2E.snapshot()`,
+`browser_snapshot`.
+
+## 4. Computer-use checklist (presentation)
+
+The preview is a native child window over WebView2 (ADR-0005), so a webview screenshot shows an
+empty area there, and the preview readback checks the render graph, not how the frame reaches the
+screen. These checks need the real screen: Claude with computer use through the Claude desktop app
+on the PC, on demand (before a release that touches the preview or playback), not on every change.
+Start the app with `pnpm e2e:app` (isolated data) or `pnpm dev`, and use media from
+`CUTFRAME_TEST_MEDIA` (the iPhone HDR clip, a 4K60 clip, a portrait clip).
+
+| # | Check | Pass when |
+|---|---|---|
+| 1 | Preview z-order and alignment | with a clip on the timeline, the preview image sits exactly inside the preview area (no offset, no gap, no overlap with the panels, toolbar or timeline); stays aligned after resizing the window, dragging the panel splitters, maximising and restoring, collapsing the media bin and inspector, and moving the window between two monitors (if present) |
+| 2 | Hide for overlays (ADR-0005 §4) | every overlay that covers the preview area hides the native preview while open and shows it again on close: main menus (File, Edit, View, Help), the export dialog, preferences, the shortcut reference (`?`), the unsaved-changes prompt, a context menu over the preview, a dropdown (preview zoom / quality) and a toast over it; no flicker of the preview over an overlay |
+| 3 | HDR look | the iPhone HLG / Dolby Vision clip and (if available) an HDR10 PQ clip look like the phone's SDR rendering: no washed-out greys, no clipped highlights, natural skin tones, same look in the preview and in a short H.264 export played in the Windows player |
+| 4 | Playback smoothness | a 4K60 HEVC clip and a 1080p clip play from the timeline for 20 s with sound in sync (clap or speech), no visible stutter, `dropped-frames` stays near 0 on the dev PC's GPU; play/pause with Space responds at once; full screen (F) plays smoothly too |
+| 5 | Portrait and rotated media | the portrait 9:16 clip shows upright in a 9:16 project and pillarboxed in a 16:9 project |
+
+### Results
+
+Fill in a row per run (date, who: owner or an agent with computer use, build, result per check
+1–5, notes).
+
+| Date | By | Build | 1 | 2 | 3 | 4 | 5 | Notes |
+|---|---|---|---|---|---|---|---|---|
+| — | — | — | not run yet | not run yet | not run yet | not run yet | not run yet | needs computer use and the `CUTFRAME_TEST_MEDIA` folder |
+
+## 5. CI
+
+`ci.yml` is manual only. `gh workflow run ci.yml -f e2e=true` adds `pnpm e2e` at the end of the
+Windows installer job (after the smoke test and the installer checks) and uploads `e2e/results/` as
+the `cutframe-e2e-results` artifact. The runner has no GPU, so the app renders on WARP like the
+smoke test; specs that need `CUTFRAME_TEST_MEDIA` skip. The e2e package's type check
+(`pnpm --dir e2e typecheck`) is part of `pnpm check` and of both checks jobs.

@@ -29,6 +29,7 @@ cutframe/
 ├─ .cargo/config.toml         `GGML_*` (portable AVX2 + FMA build) and the `CMAKE_*_FLAGS_*` fix
 ├─ src-tauri/                 `cutframe` crate: Tauri shell, IPC, preview window, media://
 ├─ ui/                        React 19 application (`@cutframe/ui`)
+├─ e2e/                       Playwright end-to-end suite over CDP (`@cutframe/e2e`, `pnpm e2e`, docs/testing-e2e.md)
 ├─ effects/                   data-only effect packages, `effect.json` + `shader.wgsl` (ADR-0008, design `effects.md`); read at start-up (0530), the effect passes themselves are task 0540/0570
 ├─ scripts/                   `fetch-ffmpeg.ps1` + the FFmpeg pin
 └─ .github/workflows/         `ci.yml` (manual), `release.yml` (v* tag)
@@ -204,6 +205,16 @@ Extra gates before committing:
 | Dependencies | `cargo deny --all-features check` |
 | Packaging, installer, CI | the manual CI run below |
 
+`pnpm --dir e2e typecheck` (the e2e package, `tsc --noEmit`) runs right after the UI build.
+
+**End-to-end suite** (task 0490, design `e2e-testing.md`, guide `docs/testing-e2e.md`): `pnpm e2e`
+builds the e2e app (UI with `VITE_E2E=1` into `target/e2e/ui/`, then `tauri build --debug
+--no-bundle --features e2e` with `CARGO_TARGET_DIR=target/e2e`, so normal build outputs are never
+replaced), starts it with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`
+(127.0.0.1) and a temporary `CUTFRAME_DATA_DIR`, and runs `e2e/specs/` with Playwright Test
+attached through `chromium.connectOverCDP`; `pnpm e2e:app` starts the same build for Playwright
+MCP. It is not part of `pnpm check`; run it for user-facing flow changes and before a release tag.
+
 `pnpm bindings` is `cargo test -p cutframe export_typescript_bindings`: the test writes
 `ui/src/bindings.ts` from `ipc_builder()`. Debug builds also write it at start-up, so `pnpm dev`
 never drifts. CI fails when the committed file differs from the generated one.
@@ -216,7 +227,8 @@ caches LLVM 20.1.8, provisions the pinned FFmpeg, runs the checks, asserts the b
 runs `cargo deny`, builds the NSIS installer, installs it silently, runs `--smoke-test`, checks the
 installed DLLs are the pinned LGPL build with licence and notice files, verifies the `.cutframe`
 association is per-user (`HKCU`, no admin), then uninstalls silently and checks the association is
-gone.
+gone. With `-f e2e=true` the installer job then also runs `pnpm e2e` (on WARP) and uploads
+`e2e/results/`.
 
 Each platform runs as two parallel jobs: a checks job (`windows`, `macos`: the `pnpm check` steps,
 the bindings check and, on Windows, `cargo deny`) and a package job (`windows-installer`,

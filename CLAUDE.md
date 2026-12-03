@@ -126,6 +126,12 @@ area's agent.
 - Secrets never enter the repository; signing keys and tokens live in GitHub Actions secrets.
 - Tests: `cargo test` (including `insta` snapshots and golden-frame tests), Vitest for the UI.
   `cargo test -p app-core` is the fast model loop with no GPU.
+- **End-to-end:** `pnpm e2e` (Playwright over CDP against the e2e build of the real app,
+  `docs/testing-e2e.md`) is not part of `pnpm check`; run it on the Windows PC after changes to
+  user-facing flows (home/project files, import, timeline editing, inspector, text, playback,
+  export, preferences, dialogs) and before every release tag. Specs needing the owner's real media
+  skip unless `CUTFRAME_TEST_MEDIA` is set. A change that renames or removes a `data-testid` or
+  the `window.__cutframeE2E` hooks updates the specs in the same commit.
 
 ## Task workflow
 
@@ -168,6 +174,8 @@ pnpm dev                       # tauri dev: Vite + Rust app with the native prev
 
 pnpm check                     # cargo fmt, UI typecheck/lint/Prettier/test/build, clippy, cargo test
 pnpm bindings                  # regenerate ui/src/bindings.ts after any IPC change
+pnpm e2e                       # build the e2e app (target/e2e/) and run the Playwright suite (docs/testing-e2e.md)
+pnpm e2e:app                   # start that build with CDP on 127.0.0.1:9222 for Playwright MCP
 cargo test -p app-core         # fast model tests, no GPU needed
 ```
 
