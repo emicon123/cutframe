@@ -14,7 +14,9 @@
     "gen:licenses": "node scripts/gen-licenses.mjs",
     "test:scripts": "node --test scripts/check-ffmpeg-license.test.mjs scripts/latest-json.test.mjs",
     "bindings": "cargo test -p cutframe export_typescript_bindings",
-    "check": "cargo fmt --all --check && pnpm gen:licenses && pnpm test:scripts && pnpm --dir ui typecheck && pnpm --dir ui lint && pnpm --dir ui exec prettier --check . && pnpm --dir ui test && pnpm --dir ui build && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace"
+    "e2e": "node e2e/run.ts",
+    "e2e:app": "node e2e/run.ts app",
+    "check": "cargo fmt --all --check && pnpm gen:licenses && pnpm test:scripts && pnpm --dir ui typecheck && pnpm --dir ui lint && pnpm --dir ui exec prettier --check . && pnpm --dir ui test && pnpm --dir ui build && pnpm --dir e2e typecheck && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.0"

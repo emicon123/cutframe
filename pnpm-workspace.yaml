@@ -1,4 +1,5 @@
 packages:
   - ui
+  - e2e
 minimumReleaseAgeExclude:
   - '@vitejs/plugin-react@6.3.1'

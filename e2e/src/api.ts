@@ -1,0 +1,93 @@
+/**
+ * The shape of `window.__cutframeE2E` (ui/src/e2e/hooks.ts, VITE_E2E builds only) as the specs
+ * use it, and the part of the project snapshot they read. Kept here instead of importing the UI
+ * sources so the e2e package type-checks on its own; `version` guards against drift.
+ */
+
+export type DialogAnswer =
+  | { kind: "open"; value: string | string[] | null }
+  | { kind: "save"; value: string | null }
+  | { kind: "ask"; value: boolean }
+  | { kind: "confirm"; value: boolean }
+  | { kind: "message"; value: string };
+export type DialogRequest = { kind: DialogAnswer["kind"]; options: unknown; answered: boolean };
+
+export type Box = { x: number; y: number; width: number; height: number };
+export type TrackBox = Box & { id: string; index: number; centerY: number };
+export type ClipBox = Box & {
+  id: string;
+  track: string;
+  trackIndex: number;
+  start: number;
+  duration: number;
+  centerX: number;
+  centerY: number;
+  visible: boolean;
+};
+
+/** Time in flicks (1/705,600,000 s), as in the model and IPC. */
+export const FLICKS_PER_SECOND = 705_600_000;
+
+export type ClipSnapshot = {
+  id: string;
+  name: string;
+  start: number;
+  duration: number;
+  source: { kind: string; [key: string]: unknown };
+  visual: { [key: string]: unknown } | null;
+};
+export type TrackSnapshot = { id: string; kind: string; name: string; clips: ClipSnapshot[] };
+export type MediaSnapshot = {
+  id: string;
+  kind: string;
+  fileName: string;
+  path: string;
+  duration: number | null;
+  displayWidth: number | null;
+  displayHeight: number | null;
+  hdr: unknown;
+  status: string;
+};
+export type ProjectSnapshot = {
+  revision: number;
+  project: {
+    id: string;
+    name: string;
+    settings: { width: number; height: number; frameRate: unknown; sampleRate: number };
+    duration: number;
+    mainTrack: string;
+    tracks: TrackSnapshot[];
+    media: MediaSnapshot[];
+  };
+  history: { canUndo: boolean; canRedo: boolean; entries: unknown[]; current: number };
+  filePath: string | null;
+  dirty: boolean;
+};
+
+export type CutframeE2E = {
+  version: 1;
+  dialogs: {
+    push(...answers: DialogAnswer[]): void;
+    clear(): void;
+    pending(): DialogAnswer[];
+    requests(): DialogRequest[];
+  };
+  timeline: {
+    canvas(): Box | null;
+    viewport(): { scroll: number; flicksPerPixel: number; trackHeight: number } | null;
+    timeToX(time: number): number | null;
+    xToTime(x: number): number | null;
+    track(index: number): TrackBox | null;
+    trackAtY(y: number): number | null;
+    clips(): ClipBox[];
+    clip(id: string): ClipBox | null;
+  };
+  snapshot(): ProjectSnapshot | null;
+  playhead(): { time: number; state: "paused" | "playing"; rate: number };
+};
+
+declare global {
+  interface Window {
+    __cutframeE2E?: CutframeE2E;
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "build": {
+    "beforeBuildCommand": "",
+    "frontendDist": "../target/e2e/ui"
+  }
+}
