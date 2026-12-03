@@ -1,2 +1,4 @@
 packages:
   - ui
+minimumReleaseAgeExclude:
+  - '@vitejs/plugin-react@6.3.1'
