@@ -54,6 +54,11 @@ pub enum IpcError {
     /// key (or the file is not an installer). Nothing was installed.
     #[error("{0}")]
     UpdateRejected(String),
+    /// Update (macOS): the app cannot replace itself where it is: it runs from the disk image or
+    /// from Downloads (App Translocation, read-only), or the user has no write access to its folder
+    /// and declined the password prompt. Nothing was installed; the update stays ready.
+    #[error("{0}")]
+    UpdateNotWritable(String),
     /// Export: the target file exists and the call did not ask to overwrite it. Nothing was
     /// written; ask the user, then call again with `overwrite`.
     #[error("{0}")]
@@ -141,6 +146,7 @@ mod tests {
             (IpcError::TrackLocked("x".into()), "trackLocked"),
             (IpcError::MediaTooShort("x".into()), "mediaTooShort"),
             (IpcError::UpdateRejected("x".into()), "updateRejected"),
+            (IpcError::UpdateNotWritable("x".into()), "updateNotWritable"),
             (IpcError::FileExists("x".into()), "fileExists"),
             (IpcError::Busy("x".into()), "busy"),
             (IpcError::Network("x".into()), "network"),

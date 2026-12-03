@@ -740,10 +740,12 @@ export const commands = {
 	 */
 	installUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<null>("install_update", undefined, options),
 	/**
-	 *  Closes the app without asking and starts it again: with a `ready` update, the installer runs
-	 *  in between (passive, no admin) and starts the new version. Call it after the unsaved-changes
-	 *  prompt (Save succeeded, or Don't save), like `confirmClose`. Returns only on failure: the
-	 *  update stays ready (`updateRejected`, `io`, `internal`; `unavailable` outside Windows).
+	 *  Closes the app without asking and starts it again: with a `ready` update, the update is
+	 *  installed in between (Windows: the installer runs passive, no admin, and starts the new
+	 *  version; macOS: the app bundle is replaced in place, then the app restarts). Call it after the
+	 *  unsaved-changes prompt (Save succeeded, or Don't save), like `confirmClose`. Returns only on
+	 *  failure: the update stays ready (`updateRejected`, `updateNotWritable` on macOS, `io`,
+	 *  `internal`; `unavailable` on other platforms).
 	 */
 	restartApp: (options?: InvokeOptions) => __TAURI_INVOKE<null>("restart_app", undefined, options),
 	/**
@@ -2150,6 +2152,12 @@ export type IpcError =
  *  key (or the file is not an installer). Nothing was installed.
  */
 { kind: "updateRejected"; message: string } | 
+/**
+ *  Update (macOS): the app cannot replace itself where it is: it runs from the disk image or
+ *  from Downloads (App Translocation, read-only), or the user has no write access to its folder
+ *  and declined the password prompt. Nothing was installed; the update stays ready.
+ */
+{ kind: "updateNotWritable"; message: string } | 
 /**
  *  Export: the target file exists and the call did not ask to overwrite it. Nothing was
  *  written; ask the user, then call again with `overwrite`.

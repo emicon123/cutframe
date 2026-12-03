@@ -204,7 +204,8 @@ prompt appear on the next start.
 
 `restartApp` (after the same prompt) shuts the autosave down itself: before a plain restart, or, when
 an update is ready, in the updater's exit hook right before the NSIS installer starts and the process
-exits ([05](05-ipc-contract.md) §4.5).
+exits (Windows), or after the new bundle has been swapped in, before the restart (macOS)
+([05](05-ipc-contract.md) §4.5).
 
 ## 8. What exists today
 
@@ -217,7 +218,7 @@ exits ([05](05-ipc-contract.md) §4.5).
 | Playback with audio, transport, A/V sync | implemented (task 0330) |
 | Video export (MP4, H.264/HEVC, AAC; encoder probe and fallback; backend and IPC) | implemented (task 0390); the export dialog (UI) follows |
 | Skimming and source preview, effects | **Target** (`docs/design/playback.md`, `render-graph.md`) |
-| Updater: check, download, install on restart (backend, `updater.rs`) | implemented; signed artifacts + `latest.json` publishing in `release.yml` (`docs/updates.md`): implemented, untested until the first tagged release; release key: user step; update prompt (UI): task 0170. Code signing: dropped (ADR-0001 amendment) |
+| Updater: check, download, install on restart (backend, `updater.rs`) | implemented on Windows (NSIS installer) and macOS (bundle swap in place, task 0470; not tested on a real Mac); signed artifacts + one `latest.json` for both platforms in `release.yml` (`docs/updates.md`); release key: user step. Code signing: dropped on Windows (ADR-0001 amendment); macOS is ad-hoc signed, not notarized (`docs/install-macos.md`) |
 
 ## Links
 

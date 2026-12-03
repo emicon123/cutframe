@@ -16,7 +16,7 @@ for (see [Trademarks](#trademarks)).
 - Made for everyday creators: phone footage (4K, HEVC, HDR), vertical Shorts and quick YouTube cuts.
 - Fast and native: GPU-rendered preview (wgpu), the same render graph for preview and export.
 - Easy to install and keep current: a per-user Windows installer (no admin rights) that updates
-  itself.
+  itself, and a `.dmg` for Apple Silicon Macs (macOS 13 or later) that updates itself too.
 
 ## Status
 
@@ -24,7 +24,9 @@ Early development: not yet ready for real projects. The project model with undo/
 the editor layout and a GPU-rendered preview exist; media import, timeline editing, playback and
 export are being built. See
 [`docs/feature-catalog.md`](docs/feature-catalog.md) for what works today. Installers are published
-on the [Releases](https://github.com/emicon123/cutframe/releases) page.
+on the [Releases](https://github.com/emicon123/cutframe/releases) page: the Windows
+`*_x64-setup.exe` and, for Apple Silicon Macs, the `*_aarch64.dmg` (first install on a Mac:
+[`docs/install-macos.md`](docs/install-macos.md), because the app is not notarized by Apple).
 
 ## Development
 

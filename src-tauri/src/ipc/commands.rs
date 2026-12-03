@@ -2404,10 +2404,12 @@ pub fn install_update(app: AppHandle) -> Result<(), IpcError> {
     updater::install(&app)
 }
 
-/// Closes the app without asking and starts it again: with a `ready` update, the installer runs
-/// in between (passive, no admin) and starts the new version. Call it after the unsaved-changes
-/// prompt (Save succeeded, or Don't save), like `confirmClose`. Returns only on failure: the
-/// update stays ready (`updateRejected`, `io`, `internal`; `unavailable` outside Windows).
+/// Closes the app without asking and starts it again: with a `ready` update, the update is
+/// installed in between (Windows: the installer runs passive, no admin, and starts the new
+/// version; macOS: the app bundle is replaced in place, then the app restarts). Call it after the
+/// unsaved-changes prompt (Save succeeded, or Don't save), like `confirmClose`. Returns only on
+/// failure: the update stays ready (`updateRejected`, `updateNotWritable` on macOS, `io`,
+/// `internal`; `unavailable` on other platforms).
 #[tauri::command]
 #[specta::specta]
 #[tracing::instrument(skip_all, err(Debug, level = "warn"))]

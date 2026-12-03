@@ -1,5 +1,13 @@
 name: Release
 
+# A `vX.Y.Z` tag builds Windows (NSIS) and macOS arm64 (.dmg + updater bundle, ADR-0010) into ONE
+# draft release, writes one latest.json for both platforms, checks it and only then publishes the
+# release (docs/updates.md). Any failure leaves the draft unpublished: installed copies see nothing.
+#
+#   prepare  (windows)  tag = Cargo.toml version, updater secrets and public key, notes, the draft
+#   windows  (windows)  NSIS installer + .sig            -> draft
+#   macos    (macos)    .dmg, .app.tar.gz + .sig          -> draft (ad-hoc signed, verified)
+#   publish  (windows)  latest.json (written once, validated, uploaded), then publish
 on:
   push:
     tags: ["v*"]
@@ -7,9 +15,21 @@ on:
 permissions:
   contents: write
 
+# Never two runs for the same tag at once: both would upload into the same draft.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
-  windows:
+  prepare:
+    name: Version, updater secrets, draft release
     runs-on: windows-latest
+    outputs:
+      release_id: ${{ steps.draft.outputs.release_id }}
+      notes: ${{ steps.notes.outputs.text }}
     steps:
       - uses: actions/checkout@v7
 
@@ -37,6 +57,70 @@ jobs:
           try { $decoded = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($pubkey)) } catch { }
           if ($decoded -notmatch 'minisign public key') { throw "plugins.updater.pubkey in src-tauri/tauri.conf.json is not a minisign public key (still the placeholder?). Paste the .pub file contents printed by 'pnpm tauri signer generate' (docs/updates.md)." }
           Write-Host "Updater public key: $(($decoded -split "`n")[0])"
+
+      # Release notes: the message of the annotated tag (git tag -a vX.Y.Z -m "..."), else a default.
+      # They become the `notes` the app shows in its update prompt (latest.json) and, with the
+      # download hints below, the release body.
+      - name: Release notes from the tag
+        id: notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = '${{ github.ref_name }}'
+          $notes = "Cutframe $tag"
+          $ref = gh api "repos/${{ github.repository }}/git/ref/tags/$tag" | ConvertFrom-Json
+          if ($ref.object.type -eq 'tag') {
+            $message = (gh api "repos/${{ github.repository }}/git/tags/$($ref.object.sha)" | ConvertFrom-Json).message
+            # Drop an SSH/GPG signature block a signed tag carries.
+            $message = ($message -split '-----BEGIN ')[0].Trim()
+            if ($message) { $notes = $message }
+          }
+          $delimiter = "NOTES_$([guid]::NewGuid().ToString('N'))"
+          "text<<$delimiter`n$notes`n$delimiter" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      # One draft release for both build jobs (they upload into it by id, so they cannot race to
+      # create two). A re-run reuses the draft of this tag; a published release for it is an error.
+      - name: Create or reuse the draft release
+        id: draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NOTES: ${{ steps.notes.outputs.text }}
+        run: |
+          $tag = '${{ github.ref_name }}'
+          $repo = '${{ github.repository }}'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json'; 'X-GitHub-Api-Version' = '2022-11-28' }
+          $body = @"
+          $env:NOTES
+
+          ## Download
+
+          - **Windows 10/11 (x64):** ``Cutframe_*_x64-setup.exe``. Installs for your user, no admin rights.
+          - **macOS 13+ on Apple Silicon (M1 or later):** ``Cutframe_*_aarch64.dmg``. The app is not notarized by Apple: read [Installing Cutframe on a Mac](https://github.com/$repo/blob/$tag/docs/install-macos.md) before the first launch.
+
+          Installed copies update themselves; ``latest.json``, ``*.sig`` and ``*.app.tar.gz`` are the files the updater uses.
+          "@
+          $fields = @{ name = "Cutframe $tag"; body = $body; draft = $true; prerelease = $false }
+          $releases = @(Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$repo/releases?per_page=100")
+          $existing = @($releases | Where-Object { $_.tag_name -eq $tag })
+          if ($existing | Where-Object { -not $_.draft }) { throw "Release $tag is already published; bump the version and tag again." }
+          if ($existing.Count -gt 0) {
+            $release = Invoke-RestMethod -Method Patch -Headers $headers -ContentType 'application/json; charset=utf-8' `
+              -Body ($fields | ConvertTo-Json) -Uri "https://api.github.com/repos/$repo/releases/$($existing[0].id)"
+            Write-Host "Reusing draft release $($release.id)"
+          } else {
+            $fields.tag_name = $tag
+            $release = Invoke-RestMethod -Method Post -Headers $headers -ContentType 'application/json; charset=utf-8' `
+              -Body ($fields | ConvertTo-Json) -Uri "https://api.github.com/repos/$repo/releases"
+            Write-Host "Created draft release $($release.id)"
+          }
+          "release_id=$($release.id)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+  windows:
+    name: Windows x64 (NSIS installer)
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
 
       - uses: actions-rust-lang/setup-rust-toolchain@v2
       - uses: pnpm/action-setup@v6
@@ -92,31 +176,11 @@ jobs:
       - name: Third-party licence notices
         run: pnpm gen:licenses
 
-      # Release notes: the message of the annotated tag (git tag -a vX.Y.Z -m "..."), else a default.
-      # They become the release body and the `notes` the app shows in its update prompt.
-      - name: Release notes from the tag
-        id: notes
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          $tag = '${{ github.ref_name }}'
-          $notes = "Cutframe $tag"
-          $ref = gh api "repos/${{ github.repository }}/git/ref/tags/$tag" | ConvertFrom-Json
-          if ($ref.object.type -eq 'tag') {
-            $message = (gh api "repos/${{ github.repository }}/git/tags/$($ref.object.sha)" | ConvertFrom-Json).message
-            # Drop an SSH/GPG signature block a signed tag carries.
-            $message = ($message -split '-----BEGIN ')[0].Trim()
-            if ($message) { $notes = $message }
-          }
-          $delimiter = "NOTES_$([guid]::NewGuid().ToString('N'))"
-          "text<<$delimiter`n$notes`n$delimiter" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-
-      # Build the NSIS installer and upload it with its updater signature to a draft release.
+      # Build the NSIS installer and upload it with its updater signature to the draft release.
       # Updater artifacts (the .sig) are enabled only here, via src-tauri/tauri.updater.conf.json
       # merged with --config, so a local `pnpm tauri build` works without the private key. The
-      # installer and .exe stay unsigned (private use, no Authenticode).
-      # tauri-action's own latest.json is off: it points at api.github.com asset URLs (rate-limited
-      # for unauthenticated clients); the next step writes one with github.com download URLs.
+      # installer and .exe stay unsigned (private use, no Authenticode). tauri-action's own
+      # latest.json is off: the publish job writes one for both platforms.
       - uses: tauri-apps/tauri-action@v1
         id: tauri
         env:
@@ -124,74 +188,171 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: Cutframe ${{ github.ref_name }}
-          releaseBody: ${{ steps.notes.outputs.text }}
-          releaseDraft: true
+          releaseId: ${{ needs.prepare.outputs.release_id }}
           args: --config src-tauri/tauri.updater.conf.json
           uploadUpdaterJson: false
           uploadUpdaterSignatures: true
 
-      # latest.json for tauri-plugin-updater, uploaded to the same draft release. The installed app
-      # reads https://github.com/<repo>/releases/latest/download/latest.json, which resolves only
-      # once the draft is published (GitHub's "latest" ignores drafts and prereleases); the next
-      # step publishes it.
-      - name: Write and upload latest.json
+      - name: Built version matches the tag
+        run: |
+          if ('v${{ steps.tauri.outputs.appVersion }}' -ne '${{ github.ref_name }}') { throw "Built version ${{ steps.tauri.outputs.appVersion }} does not match tag ${{ github.ref_name }}" }
+
+  macos:
+    name: macOS arm64 (.dmg and updater bundle)
+    needs: prepare
+    runs-on: macos-latest # arm64 (Apple Silicon); ADR-0010: no Intel or universal build
+    timeout-minutes: 120
+    env:
+      # Same as the macOS job in ci.yml (the macOS gate, run before every tag).
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+      # whisper.cpp (crate speech, ADR-0011): .cargo/config.toml sets MSVC optimisation flags for
+      # Windows; a variable set here wins over cargo's [env], so clang gets its own.
+      CMAKE_C_FLAGS_RELEASE: "-O3 -DNDEBUG"
+      CMAKE_CXX_FLAGS_RELEASE: "-O3 -DNDEBUG"
+      CMAKE_C_FLAGS_RELWITHDEBINFO: "-O2 -g -DNDEBUG"
+      CMAKE_CXX_FLAGS_RELWITHDEBINFO: "-O2 -g -DNDEBUG"
+    steps:
+      - uses: actions/checkout@v7
+
+      # The tag was checked against Cargo.toml in `prepare`; the job checks the version it built too.
+      - name: Updater signing secrets are set
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] || { echo "::error::Missing Actions secret TAURI_SIGNING_PRIVATE_KEY (docs/updates.md)"; exit 1; }
+          [ -n "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" ] || { echo "::error::Missing Actions secret TAURI_SIGNING_PRIVATE_KEY_PASSWORD (docs/updates.md)"; exit 1; }
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Toolchain versions
+        run: |
+          sw_vers
+          uname -m
+          clang --version
+          rustc --version
+
+      # Pinned LGPL shared FFmpeg (scripts/ffmpeg.json "macos-arm64"): download, SHA-256 check,
+      # licence gate; sets FFMPEG_* in GITHUB_ENV. src-tauri/tauri.macos.conf.json copies the dylibs
+      # into Contents/Frameworks.
+      - name: Provision FFmpeg (pinned, SHA-256 and LGPL checked)
+        run: pnpm setup:ffmpeg
+
+      - name: Third-party licence notices
+        run: pnpm gen:licenses
+
+      # src-tauri/tauri.macos.conf.json (merged automatically on macOS) builds the `app` and `dmg`
+      # bundles, ad-hoc signed (signingIdentity "-": Tauri signs the Frameworks dylibs, then the
+      # bundle). tauri.updater.conf.json adds Cutframe.app.tar.gz + .sig, signed with the same
+      # minisign key as Windows. tauri-action uploads the .dmg, the .app.tar.gz and its .sig
+      # (named Cutframe_<version>_aarch64.*) to the draft release.
+      - uses: tauri-apps/tauri-action@v1
+        id: tauri
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          releaseId: ${{ needs.prepare.outputs.release_id }}
+          args: --config src-tauri/tauri.updater.conf.json
+          uploadUpdaterJson: false
+          uploadUpdaterSignatures: true
+
+      - name: Built version matches the tag
+        run: |
+          [ "v${{ steps.tauri.outputs.appVersion }}" = "${{ github.ref_name }}" ] || {
+            echo "::error::Built version ${{ steps.tauri.outputs.appVersion }} does not match tag ${{ github.ref_name }}"; exit 1; }
+
+      # Checks on what was uploaded. A failure here leaves the release a draft (publish needs this
+      # job), so nobody gets a broken build.
+      - name: App bundle signature is valid (ad-hoc)
+        run: |
+          app=target/release/bundle/macos/Cutframe.app
+          codesign -dv --verbose=2 "$app" 2>&1
+          codesign --verify --deep --strict --verbose=2 "$app"
+
+      # What the updater installs: tauri-plugin-updater drops the archive's first path component
+      # and swaps the rest in as the bundle, so it must hold exactly Cutframe.app, still validly
+      # signed after the tar round trip (a broken signature makes macOS call the app "damaged").
+      - name: Updater bundle holds a validly signed Cutframe.app
+        run: |
+          archive=target/release/bundle/macos/Cutframe.app.tar.gz
+          [ -s "$archive" ] && [ -s "$archive.sig" ] || { echo "::error::missing $archive or its .sig"; exit 1; }
+          tops=$(tar -tzf "$archive" | cut -d/ -f1 | sort -u)
+          [ "$tops" = "Cutframe.app" ] || { echo "::error::archive top level is '$tops', expected Cutframe.app"; exit 1; }
+          dir=$(mktemp -d)
+          tar -xzf "$archive" -C "$dir"
+          codesign --verify --deep --strict --verbose=2 "$dir/Cutframe.app"
+
+      - name: Disk image holds a validly signed Cutframe.app and an Applications link
+        run: |
+          dmg=$(ls target/release/bundle/dmg/*.dmg)
+          echo "Disk image: $dmg"
+          hdiutil verify "$dmg"
+          mnt=$(mktemp -d)
+          hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mnt"
+          trap 'hdiutil detach "$mnt" -force || true' EXIT
+          ls -la "$mnt"
+          codesign --verify --deep --strict --verbose=2 "$mnt/Cutframe.app"
+          [ -L "$mnt/Applications" ] || { echo "::error::no Applications link in the disk image"; exit 1; }
+
+      # Licence gate on what users get (CLAUDE.md rule 7): the dylibs inside the bundle.
+      - name: Bundled FFmpeg dylibs are the pinned LGPL build
+        run: node scripts/check-ffmpeg-license.mjs target/release/bundle/macos/Cutframe.app/Contents/Frameworks --platform macos-arm64
+
+  # latest.json is written ONCE, from the assets both build jobs uploaded, checked by
+  # scripts/latest-json.mjs (both platforms, this tag's URLs, minisign signatures), uploaded, and
+  # only then is the release published. The installed app reads
+  # https://github.com/<repo>/releases/latest/download/latest.json, which resolves only for a
+  # published release (GitHub's "latest" ignores drafts and prereleases).
+  publish:
+    name: latest.json and publish
+    needs: [prepare, windows, macos]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+
+      - name: Write latest.json
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ARTIFACT_PATHS: ${{ steps.tauri.outputs.artifactPaths }}
-          RELEASE_ID: ${{ steps.tauri.outputs.releaseId }}
-          NOTES: ${{ steps.notes.outputs.text }}
+          NOTES: ${{ needs.prepare.outputs.notes }}
+        run: node scripts/latest-json.mjs write "$env:RUNNER_TEMP/latest.json" --repo '${{ github.repository }}' --tag '${{ github.ref_name }}' --release-id '${{ needs.prepare.outputs.release_id }}'
+
+      - name: Check latest.json (both platforms, this tag's assets, signatures)
+        run: node scripts/latest-json.mjs validate "$env:RUNNER_TEMP/latest.json" --repo '${{ github.repository }}' --tag '${{ github.ref_name }}'
+
+      - name: Upload latest.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
         run: |
-          $tag = '${{ github.ref_name }}'
           $repo = '${{ github.repository }}'
-          $version = $tag.TrimStart('v')
-          $paths = $env:ARTIFACT_PATHS | ConvertFrom-Json
-          $setup = @($paths | Where-Object { $_ -like '*-setup.exe' })
-          $sig = @($paths | Where-Object { $_ -like '*-setup.exe.sig' })
-          if ($setup.Count -ne 1 -or $sig.Count -ne 1) { throw "Expected one -setup.exe and one -setup.exe.sig, got: $($paths -join ', ')" }
-          $setupName = Split-Path -Leaf $setup[0]
-          $sigName = Split-Path -Leaf $sig[0]
-
-          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json'; 'X-GitHub-Api-Version' = '2022-11-28' }
-
-          # The release must carry both files under exactly these names, or the URL below is dead.
-          $assets = @(Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$repo/releases/$env:RELEASE_ID/assets?per_page=100")
-          foreach ($name in @($setupName, $sigName)) {
-            if (@($assets.name) -notcontains $name) { throw "Release asset '$name' not found; assets: $(@($assets.name) -join ', ')" }
-          }
-
-          $entry = [ordered]@{
-            signature = (Get-Content -Raw -LiteralPath $sig[0]).Trim()
-            url       = "https://github.com/$repo/releases/download/$tag/$([uri]::EscapeDataString($setupName))"
-          }
-          $latest = [ordered]@{
-            version   = $version
-            notes     = $env:NOTES
-            pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-            platforms = [ordered]@{
-              'windows-x86_64'      = $entry
-              'windows-x86_64-nsis' = $entry
-            }
-          }
           $file = Join-Path $env:RUNNER_TEMP 'latest.json'
-          [IO.File]::WriteAllText($file, ($latest | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
-          Get-Content -Raw $file
-
-          # A re-run reuses the existing draft for the tag: replace its latest.json.
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json'; 'X-GitHub-Api-Version' = '2022-11-28' }
+          $assets = @(Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$repo/releases/$env:RELEASE_ID/assets?per_page=100")
+          # A re-run reuses the draft: replace its latest.json.
           foreach ($old in @($assets | Where-Object { $_.name -eq 'latest.json' })) {
             Invoke-RestMethod -Method Delete -Headers $headers -Uri "https://api.github.com/repos/$repo/releases/assets/$($old.id)" | Out-Null
           }
           Invoke-RestMethod -Method Post -Headers $headers -ContentType 'application/json' -InFile $file `
             -Uri "https://uploads.github.com/repos/$repo/releases/$env:RELEASE_ID/assets?name=latest.json" | Out-Null
-          Write-Host "Draft release complete: installer, signature and latest.json uploaded."
+          Write-Host "Draft release complete: Windows installer, macOS .dmg and updater bundle, signatures and latest.json uploaded."
 
       # Publish only now, with every asset in place: a published release is what installed copies
       # update from (releases/latest), so it must never be visible without latest.json.
       - name: Publish the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_ID: ${{ steps.tauri.outputs.releaseId }}
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
         run: |
           $repo = '${{ github.repository }}'
           $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json'; 'X-GitHub-Api-Version' = '2022-11-28' }

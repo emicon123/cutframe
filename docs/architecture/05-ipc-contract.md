@@ -187,7 +187,7 @@ to touch arbitrary files.
 |---|---|---|---|
 | `checkForUpdate` | — | `UpdateInfo \| null` | `unavailable` when checks are off (debug build without `CUTFRAME_UPDATER=1`, placeholder or invalid updater key) or the server cannot be reached; while a download runs or is ready it returns that update without a request |
 | `installUpdate` | — | — | Starts the download of the checked update and returns at once; progress via `update-progress`; a second call is a no-op (after `ready` it re-sends `ready`); `internal` when nothing was found |
-| `restartApp` | — | — (only on failure) | With a `ready` update: re-verifies, starts the NSIS installer (`passive`, `/R` restarts the app) and exits; otherwise a plain restart. No unsaved-changes check: the UI prompts first, as for `confirmClose` |
+| `restartApp` | — | — (only on failure) | With a `ready` update: re-verifies, then on Windows starts the NSIS installer (`passive`, `/R` restarts the app) and exits; on macOS replaces `Cutframe.app` in place (an admin prompt only where its folder is not writable) and restarts; `updateNotWritable` (macOS) when the app runs translocated or its folder cannot be written; otherwise a plain restart. No unsaved-changes check: the UI prompts first, as for `confirmClose` |
 
 Backend: `src-tauri/src/updater.rs` (`UpdateSlot`: idle → available → downloading → ready →
 installing; a failed download goes back to available, a failed install back to ready). The plugin's
@@ -349,6 +349,7 @@ Every fallible command rejects with `IpcError`, serialized as `{ kind, message }
 | `internal` | A bug in the backend | "Report this"; log has the message |
 | `cancelled` | Only as a `job-finished` result | Remove the job's UI |
 | `updateRejected` | The downloaded update or its signature did not verify (or it is not an installer) | "Could not be verified"; nothing installed |
+| `updateNotWritable` | macOS: the app cannot replace itself where it is (started from the `.dmg` or Downloads, i.e. translocated, or no write access and the password prompt declined) | "Move it to Applications"; nothing installed, the update stays ready |
 | `fileExists` | Export: the target exists and `overwrite` was not set | Ask "Replace?", then call again with `overwrite` |
 | `busy` | Export or transcription: one is already running | The start button stays disabled while one runs |
 | `network` | A speech-model download failed | "Check the connection"; starting again resumes the download |

@@ -80,8 +80,9 @@ export function hideUpdatePrompt(): void {
 }
 
 /**
- * Restart to update: the unsaved-changes prompt first (`restartApp` does not ask), then Rust runs
- * the installer and exits. Cancel, or a failed save, keeps the app running with the update ready.
+ * Restart to update: the unsaved-changes prompt first (`restartApp` does not ask), then Rust installs
+ * the update (Windows: runs the installer and exits; macOS: replaces the app bundle and restarts).
+ * Cancel, a failed save or a failed install keeps the app running with the update ready.
  */
 export async function restartToUpdate(): Promise<void> {
   if (useUpdateStore.getState().restarting) return;

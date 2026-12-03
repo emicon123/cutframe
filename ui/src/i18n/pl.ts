@@ -627,6 +627,7 @@ export const pl: Translations = {
       trackLocked: "Ta ścieżka jest zablokowana",
       mediaTooShort: "Te multimedia są krótsze niż klip",
       updateRejected: "Nie udało się zweryfikować aktualizacji, więc nie została zainstalowana",
+      updateNotWritable: `${APP_NAME} nie może zastąpić się w miejscu, w którym jest. Przenieś go do folderu Aplikacje, uruchom stamtąd i spróbuj ponownie.`,
       fileExists: "Plik o tej nazwie już istnieje",
       busy: "Eksport już trwa",
       network:
@@ -678,6 +679,7 @@ export const pl: Translations = {
       `${downloaded} z ${total} (${percent}%)`,
     ready: (version: string) => `Wersja ${version} jest gotowa do instalacji`,
     readyHint: `${APP_NAME} zamknie się, zainstaluje aktualizację i uruchomi ponownie.`,
+    readyHintMac: `${APP_NAME} zastąpi się nową wersją i uruchomi ponownie. Jeśli jest w folderze, którego nie możesz zmieniać, macOS poprosi o hasło.`,
     restart: "Uruchom ponownie i zaktualizuj",
     failed: "Nie udało się pobrać aktualizacji",
     retry: "Spróbuj ponownie",

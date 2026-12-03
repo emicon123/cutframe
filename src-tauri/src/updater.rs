@@ -3,7 +3,10 @@
 //! The UI only uses the typed commands in `ipc/commands.rs`; the plugin's JS API gets no
 //! capability. One update is held between `check_for_update` and `restart_app` ([`UpdateSlot`]).
 //! On Windows the NSIS installer replaces the app while it is closed: `install` starts it in
-//! `passive` mode with `/R` (start the app again afterwards) and exits this process.
+//! `passive` mode with `/R` (start the app again afterwards) and exits this process. On macOS
+//! (ADR-0010) `install` swaps the new `Cutframe.app` (from the signed `.app.tar.gz`) into the
+//! running bundle's place, asking for an admin password only where the user cannot write; the app
+//! then restarts itself into the new bundle.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -340,6 +343,11 @@ pub async fn restart(app: AppHandle) -> Result<(), IpcError> {
         return install_ready(&app, update, bytes).await;
     }
     tracing::info!("restarting the app");
+    restart_now(&app).await
+}
+
+/// Stops autosave, then restarts through the normal exit path (`RunEvent::Exit` cleanup).
+async fn restart_now(app: &AppHandle) -> Result<(), IpcError> {
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || handle.state::<AppState>().shutdown_autosave())
         .await?;
@@ -366,13 +374,80 @@ async fn install_ready(app: &AppHandle, update: Update, bytes: Vec<u8>) -> Resul
     Err(error)
 }
 
-/// Only the Windows NSIS build installs updates.
-#[cfg(not(windows))]
+/// Verifies again and replaces the app bundle in place (`Update::install`: extract next to the
+/// bundle, atomic swap, an admin prompt only where the folder is not writable), then restarts into
+/// the new bundle. The running process keeps its already loaded code until it exits.
+#[cfg(target_os = "macos")]
+async fn install_ready(app: &AppHandle, update: Update, bytes: Vec<u8>) -> Result<(), IpcError> {
+    tracing::info!(version = %update.version, "installing the update");
+    let exe = std::env::current_exe().unwrap_or_default();
+    if let Some(reason) = translocation_problem(&exe) {
+        tracing::error!(%reason, "cannot install the update");
+        app.state::<Updates>().lock().install_failed(update, bytes);
+        return Err(IpcError::UpdateNotWritable(reason));
+    }
+    let (update, bytes, result) = tauri::async_runtime::spawn_blocking(move || {
+        let result = update.install(&bytes);
+        (update, bytes, result)
+    })
+    .await?;
+    match result {
+        Ok(()) => {
+            tracing::info!(version = %update.version, "update installed; restarting");
+            restart_now(app).await
+        }
+        Err(err) => {
+            let error = install_error(err);
+            tracing::error!(?error, "cannot install the update");
+            app.state::<Updates>().lock().install_failed(update, bytes);
+            Err(error)
+        }
+    }
+}
+
+/// Only the Windows NSIS build and the macOS app bundle install updates.
+#[cfg(not(any(windows, target_os = "macos")))]
 async fn install_ready(app: &AppHandle, update: Update, bytes: Vec<u8>) -> Result<(), IpcError> {
     app.state::<Updates>().lock().install_failed(update, bytes);
     Err(IpcError::Unavailable(
-        "installing updates is only supported on Windows".into(),
+        "installing updates is only supported on Windows and macOS".into(),
     ))
+}
+
+/// macOS: why the bundle that holds `exe` cannot be replaced, judged from its path alone. A
+/// quarantined app started from the disk image or Downloads runs translocated: from a read-only
+/// copy under a random `.../AppTranslocation/...` path, which an update can never replace.
+#[cfg(any(target_os = "macos", test))]
+fn translocation_problem(exe: &std::path::Path) -> Option<String> {
+    exe.components()
+        .any(|part| part.as_os_str() == "AppTranslocation")
+        .then(|| {
+            format!(
+                "the app runs translocated from {} (started from the disk image or Downloads); \
+                 move Cutframe.app to Applications and start it from there",
+                exe.display()
+            )
+        })
+}
+
+/// macOS: an install failure. A read-only location (the disk image, a translocated copy), a
+/// folder the user cannot write to (and the password prompt was declined), or a folder on another
+/// volume than any usable temp folder becomes `updateNotWritable`; the rest maps as downloads do.
+#[cfg(any(target_os = "macos", test))]
+fn install_error(err: UpdaterError) -> IpcError {
+    use std::io::ErrorKind;
+    match &err {
+        UpdaterError::Io(io)
+            if matches!(
+                io.kind(),
+                ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem
+            ) =>
+        {
+            IpcError::UpdateNotWritable(err.to_string())
+        }
+        UpdaterError::TempDirNotOnSameMountPoint => IpcError::UpdateNotWritable(err.to_string()),
+        _ => to_ipc_error(err),
+    }
 }
 
 #[cfg(test)]
@@ -494,6 +569,54 @@ mod tests {
         ];
         for (error, expected) in cases {
             assert_eq!(kind(to_ipc_error(error)), expected);
+        }
+    }
+
+    #[test]
+    fn macos_install_errors_name_an_unwritable_app_folder() {
+        use std::io::{Error, ErrorKind};
+        let cases = [
+            (
+                UpdaterError::Io(Error::from(ErrorKind::PermissionDenied)),
+                "updateNotWritable",
+            ),
+            (
+                UpdaterError::Io(Error::from(ErrorKind::ReadOnlyFilesystem)),
+                "updateNotWritable",
+            ),
+            (
+                UpdaterError::TempDirNotOnSameMountPoint,
+                "updateNotWritable",
+            ),
+            (UpdaterError::Io(Error::from(ErrorKind::StorageFull)), "io"),
+            (UpdaterError::InvalidUpdaterFormat, "updateRejected"),
+            (
+                UpdaterError::PreviousAppNotRestored("/Users/a/Cutframe.app".into()),
+                "internal",
+            ),
+        ];
+        for (error, expected) in cases {
+            assert_eq!(kind(install_error(error)), expected);
+        }
+    }
+
+    #[test]
+    fn a_translocated_app_cannot_update_itself() {
+        use std::path::Path;
+        let translocated = Path::new(
+            "/private/var/folders/x/T/AppTranslocation/0A1B/d/Cutframe.app/Contents/MacOS/cutframe",
+        );
+        assert!(translocation_problem(translocated).is_some());
+        for installed in [
+            "/Applications/Cutframe.app/Contents/MacOS/cutframe",
+            "/Users/a/Applications/Cutframe.app/Contents/MacOS/cutframe",
+            "",
+        ] {
+            assert_eq!(
+                translocation_problem(Path::new(installed)),
+                None,
+                "{installed}"
+            );
         }
     }
 

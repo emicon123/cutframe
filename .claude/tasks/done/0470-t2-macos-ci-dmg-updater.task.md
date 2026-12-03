@@ -43,3 +43,34 @@ it once.
 - an installed older macOS build updates itself to a newer release on the friend's Mac
   (manual; mark "not manually tested" if it is not available), and Windows updating still works
 - no key or token in the repository; the CI run on both runners is green
+
+## Status (2026-12-03)
+
+- **ci.yml macOS job: done** (earlier; green). It stays the macOS gate before every tag.
+- **release.yml: done, not yet run.** Four jobs: `prepare` (tag = `Cargo.toml` version, updater
+  secrets + public key, notes from the tag, one draft release created or reused), `windows` (NSIS
+  `Cutframe_<v>_x64-setup.exe` + `.sig`, names unchanged) and `macos` (`macos-latest` arm64, same env
+  as the CI macOS job; `Cutframe_<v>_aarch64.dmg`, `Cutframe_<v>_aarch64.app.tar.gz` + `.sig`), both
+  uploading into the draft by id and checking the built version against the tag, then `publish`
+  (writes `latest.json` once with `windows-x86_64`, `windows-x86_64-nsis`, `darwin-aarch64`,
+  `darwin-aarch64-app`, validates it, uploads it, publishes). The macOS job verifies
+  `codesign --verify --deep --strict` on the `.app`, on the app inside the updater archive and
+  inside the mounted `.dmg`, and the LGPL check on the bundled dylibs. `tauri.macos.conf.json`:
+  `bundle.targets` `app` + `dmg`. The release body links `docs/install-macos.md`.
+- **latest.json check:** `scripts/latest-json.mjs` (write + validate), tests in
+  `scripts/latest-json.test.mjs`, part of `pnpm test:scripts`.
+- **Updater (backend):** `install_ready` on macOS: refuses a translocated app
+  (`updateNotWritable`), otherwise `Update::install` (bundle swap, admin prompt only where needed),
+  then restart; unwritable-folder errors map to the new IPC error kind `updateNotWritable`. Windows
+  path unchanged.
+- **UI:** macOS wording of the ready hint (`readyHintMac`), `updateNotWritable` message, Polish
+  strings, tests.
+- **Docs:** `docs/install-macos.md` (linked from README and the release notes), `docs/updates.md`,
+  `docs/architecture/{00,01,05}`.
+- **Verified in the Linux container only:** UI typecheck, lint, Prettier, Vitest; `pnpm test:scripts`;
+  `cargo fmt --check`; clippy `-D warnings` for `aarch64-apple-darwin` and the host. Still to run on
+  Windows: `pnpm check` and the bindings drift check (`ui/src/bindings.ts` was edited by hand to
+  match tauri-specta's output).
+- **Not manually tested:** first install from the `.dmg` on a real Mac ("Open Anyway"), and an
+  installed older macOS build updating itself to a newer release. The first real run of the
+  release workflow needs a `v*` tag, which only the user pushes.

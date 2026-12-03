@@ -229,14 +229,28 @@ check on the bundled dylibs, licence/notice/font resources, and runs `--smoke-te
 no GPU adapter, is a warning for now). The zipped `.app` is uploaded as an artifact. Unlike the
 Windows job, its checks keep running after a failure, so one run shows everything still broken.
 
-Release (`.github/workflows/release.yml`) runs on a `v*` tag, refuses a tag that does not match the
-workspace version in `Cargo.toml`, and checks the updater prerequisites first (signing-key secrets
-present, `plugins.updater.pubkey` a real minisign key). It builds the NSIS installer with
-`--config src-tauri/tauri.updater.conf.json` (`bundle.createUpdaterArtifacts: true`, CI only, so a
-local `tauri build` needs no private key), signs the updater artifact with
-`TAURI_SIGNING_PRIVATE_KEY`, and uploads `*-setup.exe`, `*-setup.exe.sig` and a `latest.json`
-(`windows-x86_64` entry with a `github.com/.../releases/download/<tag>/` URL) to a **draft** release,
-then publishes it as the latest release; installed copies see the update from then on. No Authenticode signing.
+Release (`.github/workflows/release.yml`) runs on a `v*` tag in four jobs. `prepare`
+(`windows-latest`) refuses a tag that does not match the workspace version in `Cargo.toml`, checks the
+updater prerequisites (signing-key secrets present, `plugins.updater.pubkey` a real minisign key),
+takes the notes from the annotated tag and creates (or, on a re-run, reuses) one **draft** release.
+`windows` and `macos` then build in parallel and upload into that draft by id (`tauri-action`
+`releaseId`), both with `--config src-tauri/tauri.updater.conf.json` (`bundle.createUpdaterArtifacts:
+true`, CI only, so a local `tauri build` needs no private key) and the same
+`TAURI_SIGNING_PRIVATE_KEY`, and each checks that the version it built equals the tag:
+
+- `windows`: `Cutframe_<v>_x64-setup.exe` + `.sig` (NSIS, no Authenticode signing).
+- `macos` (`macos-latest`, arm64, ADR-0010; the environment of the CI macOS job): `Cutframe_<v>_aarch64.dmg`,
+  `Cutframe_<v>_aarch64.app.tar.gz` + `.sig` (`bundle.targets` `app` + `dmg` from
+  `tauri.macos.conf.json`, ad-hoc signed). It verifies `codesign --verify --deep --strict` on the
+  bundle, on the `Cutframe.app` inside the updater archive and inside the mounted `.dmg` (which must
+  also hold the `Applications` link), and runs the LGPL check on the bundled dylibs.
+
+`publish` (`windows-latest`, after both) writes `latest.json` once with `scripts/latest-json.mjs`
+from the draft's assets and signatures (`windows-x86_64`, `windows-x86_64-nsis`, `darwin-aarch64`,
+`darwin-aarch64-app`, all `github.com/.../releases/download/<tag>/` URLs), validates it (both
+platforms, this tag's assets, minisign signatures; tests in `scripts/latest-json.test.mjs`, run by
+`pnpm test:scripts`), uploads it and only then publishes the release as the latest one; installed
+copies see the update from then on. A failure anywhere leaves the draft unpublished.
 User steps and the end-to-end test: `docs/updates.md`.
 
 ## 8. Packaging facts that constrain code
@@ -250,7 +264,9 @@ From `src-tauri/tauri.conf.json`:
   [08](08-ui-architecture.md)).
 - CSP allows `media:` and `http://media.localhost` for images and fetches; the `media://` scheme is
   the only way binary data reaches the UI.
-- Bundle target is NSIS with `installMode: currentUser` (no admin rights) and one file association
+- Bundle target is NSIS with `installMode: currentUser` (no admin rights); on macOS
+  `tauri.macos.conf.json` replaces it with `app` + `dmg` (ad-hoc signed, minimum macOS 13.0, the
+  FFmpeg dylibs in `Contents/Frameworks`). One file association
   for `.cutframe`. A test in `src-tauri/src/lib.rs:339` ties the association to
   `app_core::PROJECT_FILE_EXTENSION`, so the two can never drift.
 

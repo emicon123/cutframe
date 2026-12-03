@@ -700,6 +700,7 @@ export const en = {
       trackLocked: "That track is locked",
       mediaTooShort: "That media is shorter than the clip",
       updateRejected: "The update could not be verified and was not installed",
+      updateNotWritable: `${APP_NAME} cannot replace itself where it is. Move it to the Applications folder, start it from there and try again.`,
       fileExists: "A file with that name already exists",
       busy: "An export is already running",
       network:
@@ -759,6 +760,8 @@ export const en = {
       `${downloaded} of ${total} (${percent}%)`,
     ready: (version: string) => `Version ${version} is ready to install`,
     readyHint: `${APP_NAME} closes, installs the update and starts again.`,
+    /** macOS: the app bundle is replaced in place (no installer); a password only where needed. */
+    readyHintMac: `${APP_NAME} replaces itself with the new version and starts again. If it is in a folder you cannot change, macOS asks for your password.`,
     restart: "Restart to update",
     failed: "The update could not be downloaded",
     retry: "Retry",

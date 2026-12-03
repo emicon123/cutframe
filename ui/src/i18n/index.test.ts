@@ -63,6 +63,7 @@ describe("errorKindText", () => {
     "trackLocked",
     "mediaTooShort",
     "updateRejected",
+    "updateNotWritable",
   ])("translates %s", (kind) => {
     expect(errorKindText(kind)).toBe(t.errors.kinds[kind]);
     expect(errorKindText(kind)).not.toBe(kind);

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { events, type IpcError, mockCommands, type UpdateInfo_Serialize } from "@/bindings";
 import { answerUnsaved, useUnsavedPrompt } from "@/features/project/unsavedPrompt";
 import { t } from "@/i18n";
+import { setPlatform } from "@/lib/platform";
 import { type ProjectState, useProjectStore } from "@/stores/projectStore";
 import { useToastStore } from "@/stores/toastStore";
 
@@ -248,6 +249,49 @@ describe("UpdatePrompt", () => {
     expect(await screen.findByText(t.errors.kinds.updateRejected)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: t.updater.retry }));
     await vi.waitFor(() => expect(calls).toEqual(["install", "install"]));
+  });
+
+  it.each([
+    ["other", t.updater.readyHint],
+    ["mac", t.updater.readyHintMac],
+  ] as const)("describes the install for platform %s", async (platform, hint) => {
+    setPlatform(platform);
+    try {
+      mockCommands({ checkForUpdate: () => info, installUpdate: () => null });
+      stop = startUpdateSync();
+      render(<UpdatePrompt />);
+      await checkForUpdates({ manual: false });
+      await installUpdate();
+      await events.updateProgress.emit({ state: "ready" });
+      expect(await screen.findByText(hint)).toBeTruthy();
+    } finally {
+      setPlatform("other");
+    }
+  });
+
+  it("explains an app folder the update cannot replace (macOS)", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const notWritable: IpcError = { kind: "updateNotWritable", message: "translocated" };
+    mockCommands({
+      checkForUpdate: () => info,
+      installUpdate: () => null,
+      restartApp: () => rejectAsTauri(notWritable),
+    });
+    stop = startUpdateSync();
+    render(<UpdatePrompt />);
+    await checkForUpdates({ manual: false });
+    await installUpdate();
+    await events.updateProgress.emit({ state: "ready" });
+    await userEvent.click(await screen.findByRole("button", { name: t.updater.restart }));
+    await vi.waitFor(() =>
+      expect(useToastStore.getState().toasts.at(-1)).toMatchObject({
+        tone: "error",
+        text: t.updater.restartFailed,
+        detail: t.errors.kinds.updateNotWritable,
+      }),
+    );
+    // The update stays ready for another try.
+    expect(screen.getByRole("button", { name: t.updater.restart })).toBeTruthy();
   });
 
   it("asks about unsaved changes before restarting, and Cancel keeps the app", async () => {

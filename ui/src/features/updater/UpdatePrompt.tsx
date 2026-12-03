@@ -5,6 +5,7 @@ import type { UpdateInfo_Serialize } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { formatBytes } from "@/features/preferences/preferences";
 import { t } from "@/i18n";
+import { isMac } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
 import { downloadPercent, type UpdateStatus } from "./updateState";
@@ -98,7 +99,11 @@ function Body({ status }: { status: Exclude<UpdateStatus, { phase: "none" }> }) 
     case "downloading":
       return <DownloadProgress downloaded={status.downloaded} total={status.total} />;
     case "ready":
-      return <p className="text-xs text-muted-foreground">{t.updater.readyHint}</p>;
+      return (
+        <p className="text-xs text-muted-foreground">
+          {isMac() ? t.updater.readyHintMac : t.updater.readyHint}
+        </p>
+      );
     case "failed":
       return <p className="text-xs break-words text-muted-foreground">{updateErrorText(status.error)}</p>;
   }
