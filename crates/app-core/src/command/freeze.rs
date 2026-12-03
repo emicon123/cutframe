@@ -9,8 +9,7 @@ use crate::media::MediaKind;
 use crate::model::{Clip, ClipId, ClipSource, Project, Track, TrackId, TrackKind};
 use crate::time::Time;
 use crate::timeline::{
-    Follow, IdPool, expand_links, follow_main, main_changed, place_clip, repack_main,
-    retime_keyframes, shift_clips,
+    Follow, IdPool, expand_links, follow_main, main_changed, place_clip, repack_main, shift_clips,
 };
 
 /// Inserts a freeze frame of a video clip at the playhead (`insertFreezeFrame`).
@@ -131,7 +130,8 @@ impl InsertFreezeFrame {
             visual: clip.visual.clone(),
             audio: None,
         };
-        retime_keyframes(&mut freeze, point - clip.start);
+        // A still keeps the props of its moment; the animation goes on in the right half.
+        freeze.hold_animation(point - clip.start);
 
         // The split is the state the ripple and the following start from, so the right halves
         // it creates follow like any other clip.

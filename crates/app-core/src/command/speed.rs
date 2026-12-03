@@ -10,6 +10,7 @@ use crate::model::{ClipId, ClipSource, Project, Track, TrackId};
 use crate::time::{Speed, Time};
 use crate::timeline::{
     Follow, IdPool, expand_links, follow_main, main_changed, repack_main, retime_keyframes,
+    scale_keyframes,
 };
 
 /// The video and audio media clips among `clips` and their linked members, in track order then
@@ -123,7 +124,9 @@ impl SetClipSpeed {
                 *source_in = *source_in + span - self.speed.source_ceil(duration);
             }
             *speed = self.speed;
+            let old_duration = clip.duration;
             clip.duration = duration;
+            scale_keyframes(clip, old_duration);
             retime_keyframes(clip, Time::ZERO);
         }
         let main = next.main_index().ok_or(CommandError::MainTrack)?;

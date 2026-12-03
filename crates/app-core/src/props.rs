@@ -1,8 +1,7 @@
 //! Keyframe-ready clip properties (design `timeline-editing.md` §3.6).
 //!
-//! Every property that keyframes may animate later is stored as [`Animated<T>`] from schema v3 on,
-//! so task 0520 adds keyframe editing and evaluation without a migration. Tier 1 only ever writes
-//! `keyframes: []`, and [`Animated::at`] returns the plain value.
+//! Every animatable property is stored as [`Animated<T>`] (schema v3 on). Evaluation, easing and
+//! keyframe edits live in [`crate::animation`] (design `effects.md` §4.3, task 0520).
 
 use serde::{Deserialize, Serialize};
 
@@ -41,15 +40,6 @@ impl<T> Animated<T> {
     }
 }
 
-impl<T: Copy> Animated<T> {
-    /// The value at `local` (offset from the clip start). Pure; preview, export and tests share
-    /// it. Tier 1 returns `value`; task 0520 adds interpolation between keyframes.
-    pub fn at(&self, local: Time) -> T {
-        let _ = local;
-        self.value
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
@@ -61,15 +51,30 @@ pub struct Keyframe<T> {
     pub easing: Easing,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// How a keyframe's value runs into the next keyframe's. Externally tagged: the unit variants are
+/// plain strings (`"easeIn"`), `Bezier` is `{ "bezier": { "x1": .. } }` (schema v8).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub enum Easing {
     Linear,
+    /// CSS `ease-in`: cubic Bézier (0.42, 0, 1, 1).
     EaseIn,
+    /// CSS `ease-out`: cubic Bézier (0, 0, 0.58, 1).
     EaseOut,
+    /// CSS `ease-in-out`: cubic Bézier (0.42, 0, 0.58, 1).
     EaseInOut,
+    /// Keeps this keyframe's value until the next keyframe, then jumps.
     Hold,
+    /// A custom timing curve from (0, 0) to (1, 1), as CSS `cubic-bezier(x1, y1, x2, y2)`:
+    /// `x1`, `x2` in `0..=1` (time stays monotonic), `y1`, `y2` in `-1..=2` (overshoot allowed;
+    /// consumers clamp the evaluated value).
+    Bezier {
+        x1: f32,
+        y1: f32,
+        x2: f32,
+        y2: f32,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
@@ -192,7 +197,11 @@ fn check_animated<T>(
     let mut previous: Option<Time> = None;
     for keyframe in &animated.keyframes {
         let in_clip = keyframe.time >= Time::ZERO && keyframe.time <= duration;
-        if !in_clip || previous.is_some_and(|p| p >= keyframe.time) || !ok(&keyframe.value) {
+        if !in_clip
+            || previous.is_some_and(|p| p >= keyframe.time)
+            || !ok(&keyframe.value)
+            || !keyframe.easing.is_valid()
+        {
             return Err(name);
         }
         previous = Some(keyframe.time);
@@ -251,17 +260,6 @@ mod tests {
         let duration = Time::from_seconds(1);
         assert_eq!(VisualProps::default().check(duration), Ok(()));
         assert_eq!(AudioProps::default().check(duration), Ok(()));
-    }
-
-    #[test]
-    fn animated_at_returns_the_value_in_tier_1() {
-        let mut opacity = Animated::constant(0.5_f32);
-        opacity.keyframes.push(Keyframe {
-            time: Time::ZERO,
-            value: 1.0,
-            easing: Easing::Hold,
-        });
-        assert_eq!(opacity.at(Time::from_seconds(3)), 0.5);
     }
 
     #[test]

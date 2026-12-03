@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::model::Project;
 use crate::validate::ValidationError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 7;
+pub const CURRENT_SCHEMA_VERSION: u32 = 8;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
@@ -111,6 +111,9 @@ fn migrate(mut value: Value, version: u32) -> Result<Value, LoadError> {
     if version < 7 {
         value = caption_step(value, 7);
     }
+    if version < 8 {
+        value = keyframe_step(value, 8);
+    }
     Ok(value)
 }
 
@@ -120,6 +123,16 @@ fn migrate(mut value: Value, version: u32) -> Result<Value, LoadError> {
 fn v5_to_v6(mut value: Value) -> Value {
     if let Some(project) = value.as_object_mut() {
         project.insert("schemaVersion".to_owned(), Value::from(6));
+    }
+    value
+}
+
+/// Keyframes (design `effects.md` §8, task 0520): `Easing` gains the `bezier` variant. No existing
+/// data uses it, so this step only sets `schemaVersion` to `to`. Self-contained, so a parallel
+/// schema change only renumbers it.
+fn keyframe_step(mut value: Value, to: u32) -> Value {
+    if let Some(project) = value.as_object_mut() {
+        project.insert("schemaVersion".to_owned(), Value::from(to));
     }
     value
 }
@@ -770,11 +783,11 @@ mod tests {
         assert_eq!(clips[2]["source"].get("style"), None);
     }
 
-    /// The v7 fixture is exactly what this version writes: load → save gives the same JSON. It
-    /// has a caption track with a timed Polish line (highlight on), a line without word timings
+    /// The v7 fixture migrates with only `schemaVersion` changed (the keyframe step). It has a
+    /// caption track with a timed Polish line (highlight on), a line without word timings
     /// and a line with the highlight box on, above a plain text track.
     #[test]
-    fn loads_v7_fixture_and_writes_it_back_unchanged() {
+    fn loads_v7_fixture_and_migrates_it_to_current() {
         use crate::model::{ClipSource, TrackKind};
 
         let text = include_str!("../tests/fixtures/project-v7.json");
@@ -782,7 +795,8 @@ mod tests {
         assert_eq!(loaded.source_version, 7);
         let project = loaded.project;
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
-        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        let expected = serde_json::from_str::<Value>(text).unwrap();
+        assert_eq!(written, keyframe_step(expected, CURRENT_SCHEMA_VERSION));
         assert_eq!(from_json(&to_json(&project)).unwrap(), project);
 
         let captions = &project.tracks[0];
@@ -807,6 +821,57 @@ mod tests {
             panic!("a caption");
         };
         assert!(style.highlight.box_enabled && words.len() == 4);
+    }
+
+    /// The v8 fixture is exactly what this version writes: load → save gives the same JSON. It
+    /// has keyframed position (linear, custom Bézier, hold) and opacity on a colour card, scale
+    /// and rotation (an overshooting Bézier) on a title, and keyframed volume on an audio clip.
+    #[test]
+    fn loads_v8_fixture_and_writes_it_back_unchanged() {
+        use crate::props::Easing;
+        use crate::time::Time;
+
+        let text = include_str!("../tests/fixtures/project-v8.json");
+        let loaded = load(text).unwrap();
+        assert_eq!(loaded.source_version, 8);
+        let project = loaded.project;
+        let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
+        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(from_json(&to_json(&project)).unwrap(), project);
+
+        let card = project.main().unwrap().clips[0].visual.as_ref().unwrap();
+        assert_eq!(
+            card.position.keyframes[1].easing,
+            Easing::Bezier {
+                x1: 0.25,
+                y1: 0.1,
+                x2: 0.25,
+                y2: 1.0
+            }
+        );
+        assert_eq!(card.position.keyframes[2].easing, Easing::Hold);
+        let half = Time(705_600_000 / 2);
+        assert!(
+            (card.opacity.at(half) - 0.5).abs() < 1e-6,
+            "ease-in-out midpoint"
+        );
+        let song = project.tracks[2].clips[0].audio.as_ref().unwrap();
+        assert!((song.volume.at(half) - 0.5).abs() < 1e-6, "linear midpoint");
+        let bezier = &written["tracks"][1]["clips"][0]["visual"]["position"]["keyframes"][1];
+        assert_eq!(
+            bezier["easing"],
+            serde_json::json!({ "bezier": { "x1": 0.25, "y1": 0.1, "x2": 0.25, "y2": 1.0 } })
+        );
+    }
+
+    /// The keyframe step only bumps the version.
+    #[test]
+    fn the_keyframe_step_only_sets_the_version() {
+        let file = serde_json::json!({ "schemaVersion": 7, "tracks": [] });
+        assert_eq!(
+            keyframe_step(file, 8),
+            serde_json::json!({ "schemaVersion": 8, "tracks": [] })
+        );
     }
 
     /// The caption step adds `words` and `highlight` only where missing, to text sources only.

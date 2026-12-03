@@ -350,7 +350,7 @@ mod tests {
 
     use app_core::media::MediaPath;
     use app_core::props::{CropInsets, Vec2};
-    use app_core::{Clip, ClipSource, FrameRate, Rgba8, Track, TrackKind};
+    use app_core::{Clip, ClipSource, Easing, FrameRate, Keyframe, Rgba8, Track, TrackKind};
 
     use super::*;
     use crate::media::readers::ReaderOptions;
@@ -373,7 +373,7 @@ mod tests {
     }
 
     /// Every 0350 property and a blurred background: a cropped, flipped, rotated video on the
-    /// main track and a scaled, moved, half-transparent image above it.
+    /// main track and a scaled image above it whose position and opacity are keyframed (0520).
     fn scene() -> Project {
         let video = asset("h264-aac.mp4");
         let image = asset("image-alpha.png");
@@ -396,8 +396,36 @@ mod tests {
         };
         let visual = overlay.visual.as_mut().expect("visual");
         visual.scale.value = Vec2 { x: 0.6, y: 0.4 };
-        visual.position.value = Vec2 { x: 0.2, y: 0.25 };
-        visual.opacity.value = 0.5;
+        // Keyframed position and opacity (task 0520): frame 10 is inside eased segments.
+        visual.position.keyframes = vec![
+            Keyframe {
+                time: Time::ZERO,
+                value: Vec2 { x: 0.2, y: 0.25 },
+                easing: Easing::EaseInOut,
+            },
+            Keyframe {
+                time: Time::from_frames(20, FrameRate::FPS_30),
+                value: Vec2 { x: -0.2, y: -0.1 },
+                easing: Easing::Linear,
+            },
+        ];
+        visual.opacity.keyframes = vec![
+            Keyframe {
+                time: Time::ZERO,
+                value: 0.2,
+                easing: Easing::Bezier {
+                    x1: 0.3,
+                    y1: 0.0,
+                    x2: 0.2,
+                    y2: 1.0,
+                },
+            },
+            Keyframe {
+                time: Time::from_frames(15, FrameRate::FPS_30),
+                value: 0.9,
+                easing: Easing::Hold,
+            },
+        ];
         let mut project = Project::new("Parity");
         project.settings.width = 128;
         project.settings.height = 72;

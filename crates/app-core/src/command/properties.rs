@@ -6,15 +6,17 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use super::{Command, CommandError, HistoryLabel};
+use crate::animation::Interpolate;
 use crate::model::{Clip, ClipId, Project};
 use crate::props::{
-    AudioProps, CropInsets, FitMode, Flip, MAX_SCALE, MIN_CROP_VISIBLE, MIN_SCALE, Vec2,
+    Animated, AudioProps, CropInsets, FitMode, Flip, MAX_SCALE, MIN_CROP_VISIBLE, MIN_SCALE, Vec2,
     VisualProps,
 };
 use crate::time::Time;
 
-/// One property and its new value. Animatable properties set `Animated.value`; tier 1 writes no
-/// keyframes (task 0520 defines "set at playhead" when keyframes exist).
+/// One property and its new value. On an animated property (one with keyframes) and with an `at`
+/// ([`SetClipProperty::at`]) the value is written as the keyframe at `at` (design `effects.md`
+/// §4.4); otherwise it sets the static `Animated.value`.
 ///
 /// Whole-value variants (`Position`, `Scale`, `Crop`, `Flip`, ...) give every clip the same value.
 /// Field variants (`PositionX`, `ScaleX`, `CropLeft`, `FlipHorizontal`, `RotateBy`, ...) change one
@@ -78,7 +80,7 @@ pub enum PropertyValue {
 
 /// Names a property, e.g. for resetting it (task 0350). Exported to TypeScript as
 /// `ClipPropertyKey`: `PropertyKey` is a built-in TypeScript type.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 // The container name does not change the JSON of a unit-variant enum.
 #[serde(rename = "ClipPropertyKey", rename_all = "camelCase")]
@@ -138,9 +140,9 @@ impl PropertyValue {
         }
     }
 
-    /// `visual` with this value set (field variants on top of its current value); `None` if it is
-    /// not a visual property.
-    fn set_visual(self, visual: &VisualProps) -> Option<VisualProps> {
+    /// `visual` with this value set (field variants on top of its current value), ignoring
+    /// keyframes; `None` if it is not a visual property.
+    fn set_visual_value(self, visual: &VisualProps) -> Option<VisualProps> {
         let mut v = visual.clone();
         let scale = &mut v.scale.value;
         let crop = &mut v.crop.value;
@@ -184,8 +186,8 @@ impl PropertyValue {
     }
 
     /// `audio` of a clip of `duration` with this value set (fades clamped to the room the other
-    /// fade leaves); `None` if it is not an audio property.
-    fn set_audio(self, audio: &AudioProps, duration: Time) -> Option<AudioProps> {
+    /// fade leaves), ignoring keyframes; `None` if it is not an audio property.
+    fn set_audio_value(self, audio: &AudioProps, duration: Time) -> Option<AudioProps> {
         let mut a = audio.clone();
         match self {
             PropertyValue::Volume(v) => a.volume.value = v,
@@ -196,6 +198,108 @@ impl PropertyValue {
         }
         Some(a)
     }
+
+    /// `visual` with this value set at `local`: field variants change one field of the value
+    /// evaluated there; an animated property gets the keyframe at `local` ([`Animated::set_at`]).
+    fn set_visual(
+        self,
+        visual: &VisualProps,
+        local: Local,
+    ) -> Option<Result<VisualProps, CommandError>> {
+        let evaluated = VisualProps {
+            position: local.evaluated(&visual.position),
+            scale: local.evaluated(&visual.scale),
+            rotation: local.evaluated(&visual.rotation),
+            opacity: local.evaluated(&visual.opacity),
+            crop: local.evaluated(&visual.crop),
+            flip: visual.flip,
+            fit: visual.fit,
+        };
+        let changed = self.set_visual_value(&evaluated)?;
+        let mut v = visual.clone();
+        v.flip = changed.flip;
+        v.fit = changed.fit;
+        let written = local
+            .write(&mut v.position, &evaluated.position, changed.position)
+            .and_then(|()| local.write(&mut v.scale, &evaluated.scale, changed.scale))
+            .and_then(|()| local.write(&mut v.rotation, &evaluated.rotation, changed.rotation))
+            .and_then(|()| local.write(&mut v.opacity, &evaluated.opacity, changed.opacity))
+            .and_then(|()| local.write(&mut v.crop, &evaluated.crop, changed.crop));
+        Some(written.map(|()| v))
+    }
+
+    /// `audio` with this value set at `local`, as [`PropertyValue::set_visual`].
+    fn set_audio(
+        self,
+        audio: &AudioProps,
+        duration: Time,
+        local: Local,
+    ) -> Option<Result<AudioProps, CommandError>> {
+        let evaluated = AudioProps {
+            volume: local.evaluated(&audio.volume),
+            ..audio.clone()
+        };
+        let changed = self.set_audio_value(&evaluated, duration)?;
+        let mut a = AudioProps {
+            volume: audio.volume.clone(),
+            ..changed.clone()
+        };
+        let written = local.write(&mut a.volume, &evaluated.volume, changed.volume);
+        Some(written.map(|()| a))
+    }
+}
+
+/// Where a [`SetClipProperty`] writes on one clip.
+#[derive(Debug, Clone, Copy)]
+enum Local {
+    /// No `at`: the static value.
+    Static,
+    /// The clip-local keyframe time of `at`.
+    At(Time),
+    /// `at` lies outside the clip: static properties are set, animated ones fail.
+    Outside,
+}
+
+impl Local {
+    /// `animated` reduced to its value at this time (no keyframes), for computing field edits.
+    fn evaluated<T: Interpolate>(self, animated: &Animated<T>) -> Animated<T> {
+        match self {
+            Local::At(local) => Animated::constant(animated.at(local)),
+            Local::Static | Local::Outside => Animated::constant(animated.value.clone()),
+        }
+    }
+
+    /// Writes `changed`'s value into `animated` if it differs from `evaluated`'s: the static value,
+    /// or the keyframe at this time when `animated` has keyframes.
+    fn write<T: Interpolate>(
+        self,
+        animated: &mut Animated<T>,
+        evaluated: &Animated<T>,
+        changed: Animated<T>,
+    ) -> Result<(), CommandError> {
+        if changed.value == evaluated.value {
+            return Ok(());
+        }
+        match self {
+            Local::At(local) => animated.set_at(local, changed.value),
+            Local::Outside if animated.is_animated() => {
+                return Err(CommandError::KeyframeOutOfRange);
+            }
+            Local::Static | Local::Outside => animated.value = changed.value,
+        }
+        Ok(())
+    }
+}
+
+/// The clip-local keyframe time for timeline time `at` (design §4.3): `at` quantised down to its
+/// project frame (but not before the clip start), minus `clip.start`. `None` when `at` is outside
+/// `clip.start..=clip.end()`.
+pub fn keyframe_time(clip: &Clip, at: Time, rate: crate::time::FrameRate) -> Option<Time> {
+    if at < clip.start || at > clip.end() {
+        return None;
+    }
+    let snapped = Time::from_frames(at.to_frames(rate), rate).max(clip.start);
+    Some(snapped - clip.start)
 }
 
 /// A scale factor with its magnitude clamped into `MIN_SCALE..=MAX_SCALE`, sign kept; NaN stays
@@ -236,26 +340,34 @@ fn crop_inset(inset: f32, opposite: f32) -> f32 {
 /// so a drag stops at the limit. In a gesture every update applies to the gesture's base, so
 /// [`PropertyValue::RotateBy`] stays relative to the rotation before the drag.
 ///
+/// With [`SetClipProperty::at`] (the playhead, a timeline time) an animated property (one with
+/// keyframes) gets the keyframe at [`keyframe_time`] written or created, field variants editing
+/// the value evaluated there (design `effects.md` §4.4). Static properties and the non-animatable
+/// ones (`flip`, `fit`, fades, `preservePitch`) ignore `at`. Without `at` the static value is set,
+/// which an animated property does not show.
+///
 /// Fails, changing nothing, with [`CommandError::NothingToEdit`] (no clips),
 /// [`CommandError::ClipNotFound`], [`CommandError::PropertyNotApplicable`] (no listed clip has the
 /// property), [`CommandError::TrackLocked`] (a clip that has it is on a locked track) and
 /// [`CommandError::InvalidValue`] (a non-finite or out-of-range value on any clip, a negative
-/// fade or crop inset; the whole edit fails then). A value
-/// every clip already has changes nothing ([`SetClipProperty::changes`]).
+/// fade or crop inset; the whole edit fails then) and [`CommandError::KeyframeOutOfRange`] (`at`
+/// outside a clip whose property is animated). A value every clip already has changes nothing
+/// ([`SetClipProperty::changes`]).
 #[derive(Debug)]
 pub struct SetClipProperty {
     clips: Vec<ClipId>,
     value: PropertyValue,
+    at: Option<Time>,
     /// The props before `apply` of every changed clip.
     previous: Vec<Props>,
 }
 
 /// A clip's props, by clip id.
 #[derive(Debug)]
-struct Props {
-    clip: ClipId,
-    visual: Option<VisualProps>,
-    audio: Option<AudioProps>,
+pub(super) struct Props {
+    pub(super) clip: ClipId,
+    pub(super) visual: Option<VisualProps>,
+    pub(super) audio: Option<AudioProps>,
 }
 
 impl SetClipProperty {
@@ -263,8 +375,15 @@ impl SetClipProperty {
         Self {
             clips,
             value,
+            at: None,
             previous: Vec::new(),
         }
+    }
+
+    /// Writes animated properties as keyframes at the timeline time `at` (the playhead).
+    pub fn at(mut self, at: Option<Time>) -> Self {
+        self.at = at;
+        self
     }
 
     /// Whether applying to `project` would change anything. Fails as `apply` would.
@@ -277,17 +396,31 @@ impl SetClipProperty {
         if !self.value.is_valid_input() {
             return Err(CommandError::InvalidValue);
         }
-        updates(project, &self.clips, |clip| self.updated(clip))
+        let rate = project.settings.frame_rate;
+        updates(project, &self.clips, |clip| self.updated(clip, rate))
     }
 
     /// `clip`'s props with the value set and range-checked; `None` if it lacks the property.
-    fn updated(&self, clip: &Clip) -> Result<Option<Props>, CommandError> {
+    fn updated(
+        &self,
+        clip: &Clip,
+        rate: crate::time::FrameRate,
+    ) -> Result<Option<Props>, CommandError> {
+        let local = match self.at {
+            None => Local::Static,
+            Some(at) => keyframe_time(clip, at, rate).map_or(Local::Outside, Local::At),
+        };
         let mut props = Props {
             clip: clip.id,
             visual: clip.visual.clone(),
             audio: clip.audio.clone(),
         };
-        if let Some(visual) = clip.visual.as_ref().and_then(|v| self.value.set_visual(v)) {
+        if let Some(visual) = clip
+            .visual
+            .as_ref()
+            .and_then(|v| self.value.set_visual(v, local))
+        {
+            let visual = visual?;
             visual
                 .check(clip.duration)
                 .map_err(|_| CommandError::InvalidValue)?;
@@ -295,8 +428,9 @@ impl SetClipProperty {
         } else if let Some(audio) = clip
             .audio
             .as_ref()
-            .and_then(|a| self.value.set_audio(a, clip.duration))
+            .and_then(|a| self.value.set_audio(a, clip.duration, local))
         {
+            let audio = audio?;
             audio
                 .check(clip.duration)
                 .map_err(|_| CommandError::InvalidValue)?;
@@ -499,7 +633,7 @@ fn updates(
 
 /// Swaps `props` into their clips; returns the props they replaced (for `revert`, which swaps
 /// them back).
-fn swap_props(project: &mut Project, props: Vec<Props>) -> Vec<Props> {
+pub(super) fn swap_props(project: &mut Project, props: Vec<Props>) -> Vec<Props> {
     props
         .into_iter()
         .map(|update| {

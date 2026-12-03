@@ -1,7 +1,8 @@
 //! Editing chrome over the preview (task 0360, `docs/design/preview-manipulation.md` §5;
 //! ADR-0005 amendment 2026-11-22 §4): the **layout** of the frame on screen that the UI
 //! hit-tests and computes drags with, and the **overlay** the engine draws over the picture
-//! (selection outlines, corner and rotation handles, snapping guides).
+//! (selection outlines, corner and rotation handles, snapping guides, and the motion path of a
+//! clip with keyframed position, F2.61).
 //!
 //! - [`layout`] (pure) maps every layer's visible quad and pivot ([`LayerPlan::visible_quad`],
 //!   [`LayerPlan::pivot`]) from canvas pixels into preview-window pixels through the present
@@ -50,6 +51,10 @@ const ROTATE_RADIUS: f32 = 5.0;
 const DISC_SEGMENTS: usize = 16;
 /// Width of a guide, logical pixels.
 const GUIDE_WIDTH: f32 = 1.0;
+/// Width of the motion path line, logical pixels.
+const PATH_WIDTH: f32 = 1.0;
+/// Radius of a keyframe dot on the motion path, logical pixels.
+const PATH_KEY_RADIUS: f32 = 3.0;
 
 const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 /// Straight alpha over the picture.
@@ -122,6 +127,11 @@ pub struct PreviewLayout {
     pub layers: Vec<LayoutLayer>,
     /// The clip with handles, if any; its corner handles are its layer's corners.
     pub handles: Option<LayoutHandles>,
+    /// The motion path of the handle clip when its position has two or more keyframes: the
+    /// centre at each position keyframe, in time order (task 0520, F2.61). Both axes share a
+    /// keyframe's easing, so the path between two keyframes is the straight line between them
+    /// (an overshooting curve runs a little past its ends). Empty otherwise.
+    pub motion_path: Vec<Point>,
 }
 
 /// One layer of a [`PreviewLayout`].
@@ -196,11 +206,25 @@ pub fn layout(
         }),
         _ => None,
     };
+    let (w, h) = (canvas.0 as f32, canvas.1 as f32);
+    let motion_path = handles
+        .and_then(|handles| project.clip(handles.clip))
+        .and_then(|(_, clip)| clip.visual.as_ref())
+        .filter(|visual| visual.position.keyframes.len() >= 2)
+        .map_or_else(Vec::new, |visual| {
+            visual
+                .position
+                .keyframes
+                .iter()
+                .map(|k| to_window((w * (0.5 + k.value.x), h * (0.5 + k.value.y))))
+                .collect()
+        });
     PreviewLayout {
         canvas,
         canvas_rect: rect,
         layers,
         handles,
+        motion_path,
     }
 }
 
@@ -226,8 +250,9 @@ pub struct OverlayVertex {
 }
 
 /// The overlay's triangles (a triangle list) in window pixels, drawn in order: the selection
-/// outlines of every selected layer (a 1 px white line on a dark halo), the guides (1 px
-/// magenta across the canvas rectangle, on whole pixels), then the handles of
+/// outlines of every selected layer (a 1 px white line on a dark halo), the motion path (a 1 px
+/// white polyline on a halo with a dot per keyframe), the guides (1 px magenta across the canvas
+/// rectangle, on whole pixels), then the handles of
 /// [`PreviewLayout::handles`] (the stem and disc of the rotation handle, white squares with a
 /// dark border on the four corners). Sizes are logical pixels times the pixel ratio.
 pub fn tessellate(layout: &PreviewLayout, overlay: &PreviewOverlay) -> Vec<OverlayVertex> {
@@ -246,6 +271,18 @@ pub fn tessellate(layout: &PreviewLayout, overlay: &PreviewOverlay) -> Vec<Overl
     }
     for layer in selected() {
         mesh.outline(&layer.corners, OUTLINE_WIDTH * ratio, WHITE);
+    }
+
+    let path = &layout.motion_path;
+    let path_halo = (PATH_WIDTH + 2.0 * HALO_WIDTH) * ratio;
+    for (width, colour) in [(path_halo, HALO), (PATH_WIDTH * ratio, WHITE)] {
+        for pair in path.windows(2) {
+            mesh.line(pair[0], pair[1], width, colour);
+        }
+    }
+    for &key in path {
+        mesh.disc(key, (PATH_KEY_RADIUS + HALO_WIDTH) * ratio, HALO);
+        mesh.disc(key, PATH_KEY_RADIUS * ratio, WHITE);
     }
 
     let [rx, ry, rw, rh] = layout.canvas_rect;

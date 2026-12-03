@@ -266,10 +266,16 @@ export const commands = {
 	 *  listed clip has the property; a value out of range on any clip, which fails the whole edit:
 	 *  volume 0..=4, opacity 0..=1, each scale axis 0.01..=100 in size (`CLIP_SCALE_MIN`,
 	 *  `CLIP_SCALE_MAX`), crop insets >= 0 with left + right and top + bottom < 1, finite numbers,
-	 *  fades >= 0; no clips, unknown clip, a time outside ±2^53 flicks). A failed `update` keeps the
-	 *  last valid value.
+	 *  fades >= 0; no clips, unknown clip, a time outside ±2^53 flicks; `at` outside a clip whose
+	 *  property is animated). A failed `update` keeps the last valid value.
+	 * 
+	 *  Keyframes (task 0520): pass the playhead as `at`. On a property that has keyframes the value
+	 *  is written as the keyframe at `at` (quantised down to its project frame), created if there is
+	 *  none; field values edit the value evaluated there. Static properties and the non-animatable
+	 *  ones (`flip`, `fit`, fades, `preservePitch`) ignore `at`. With `at: null` the static value is
+	 *  set, which an animated property does not show.
 	 */
-	setClipProperty: (clips: ClipId[], value: PropertyValue, phase: EditPhase, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_clip_property", { clips, value, phase }, options),
+	setClipProperty: (clips: ClipId[], value: PropertyValue, at: Time | null, phase: EditPhase, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_clip_property", { clips, value, at, phase }, options),
 	/**
 	 *  Puts clip properties back to their defaults as one undo step (`resetClipProperties`, F1.84):
 	 *  `properties: null` resets everything (position 0,0; scale 1,1; rotation 0; opacity 1; no
@@ -282,6 +288,68 @@ export const commands = {
 	 *  (no listed clip has any listed property, no clips, an empty list, unknown clip).
 	 */
 	resetClipProperties: (clips: ClipId[], properties: ClipPropertyKey[] | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("reset_clip_properties", { clips, properties }, options),
+	/**
+	 *  The keyframe diamond (`toggleKeyframe`, F2.57): per target, removes the keyframe at the
+	 *  playhead `at` (a timeline time, quantised down to its project frame) or adds one there with the
+	 *  value shown there. The first keyframe turns a property animated without a visible change;
+	 *  removing the last one keeps its value as the static value. A target is `{ clip, target: {
+	 *  kind: "clip", property } }` with `position`, `scale`, `rotation`, `opacity`, `crop` or
+	 *  `volume`. One undo step.
+	 * 
+	 *  Errors: `trackLocked`, `invalidEdit` (no targets, unknown clip, a property that is not
+	 *  animatable or that the clip lacks, `at` outside a target's clip or outside ±2^53 flicks).
+	 */
+	toggleKeyframe: (targets: AnimRef[], at: Time, options?: InvokeOptions) => __TAURI_INVOKE<null>("toggle_keyframe", { targets, at }, options),
+	/**
+	 *  Drags keyframes in time (`moveKeyframes`, F2.58), an ADR-0006 gesture: `update` per animation
+	 *  frame with the absolute `offset` from where the drag started, `commit` on release,
+	 *  `cancelGesture` on Escape. `keys` name the keyframes as they were before the drag (clip-local
+	 *  `time`). The offset is rounded to whole project frames and clamped per clip so its keyframes
+	 *  stay inside the clip.
+	 * 
+	 *  Errors: `trackLocked`, `invalidEdit` (no keys, unknown clip or keyframe, a property that is not
+	 *  animatable, a keyframe landing on another keyframe of the same property, a time outside ±2^53
+	 *  flicks). A failed `update` keeps the last valid state.
+	 */
+	moveKeyframes: (keys: KeyframeRef[], offset: Time, phase: EditPhase, options?: InvokeOptions) => __TAURI_INVOKE<null>("move_keyframes", { keys, offset, phase }, options),
+	/**
+	 *  Sets the easing of keyframes (`setKeyframeEasing`, F2.59, F2.60): the curve from each listed
+	 *  keyframe to the next one. `linear`, `easeIn`, `easeOut`, `easeInOut`, `hold`, or `{ bezier: {
+	 *  x1, y1, x2, y2 } }` (CSS `cubic-bezier`: `x` in 0..=1, `y` in -1..=2). One undo step.
+	 * 
+	 *  Errors: `trackLocked`, `invalidEdit` (no keys, unknown clip or keyframe, a property that is not
+	 *  animatable, a Bézier point out of range).
+	 */
+	setKeyframeEasing: (keys: KeyframeRef[], easing: Easing, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_keyframe_easing", { keys, easing }, options),
+	/**
+	 *  Deletes keyframes (`removeKeyframes`, F2.57, F2.58). A property that loses its last keyframe
+	 *  keeps the value of the earliest removed one as its static value. One undo step.
+	 * 
+	 *  Errors: `trackLocked`, `invalidEdit` (no keys, unknown clip or keyframe, a property that is not
+	 *  animatable).
+	 */
+	removeKeyframes: (keys: KeyframeRef[], options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_keyframes", { keys }, options),
+	/**
+	 *  "Remove animation" (`clearAnimation`): drops every keyframe of the targets; each static value
+	 *  becomes the value at the playhead `at` (clamped into the clip), so the picture there does not
+	 *  change. Targets without keyframes record nothing. One undo step.
+	 * 
+	 *  Errors: `trackLocked`, `invalidEdit` (no targets, unknown clip, a property that is not
+	 *  animatable or that the clip lacks, `at` outside ±2^53 flicks).
+	 */
+	clearAnimation: (targets: AnimRef[], at: Time, options?: InvokeOptions) => __TAURI_INVOKE<null>("clear_animation", { targets, at }, options),
+	/**
+	 *  A clip's animatable properties evaluated at the timeline time `at` (`evaluateClip`), for the
+	 *  inspector while the playhead moves: the UI never interpolates. `at` is quantised down to its
+	 *  project frame like the render plan, values are clamped into range as the renderer and the
+	 *  mixer use them, and outside the clip the edge values hold. Reads the published snapshot
+	 *  (an open gesture's live state included) without locking the document: cheap and synchronous.
+	 *  Call it at most once per animation frame while paused or scrubbing, and about every 100 ms
+	 *  while playing.
+	 * 
+	 *  Errors: `invalidEdit` (unknown clip, `at` outside ±2^53 flicks).
+	 */
+	evaluateClip: (clip: ClipId, at: Time, options?: InvokeOptions) => __TAURI_INVOKE<ClipValues_Serialize>("evaluate_clip", { clip, at }, options),
 	/**
 	 *  Sets what fills the canvas behind the main track (`setCanvasBackground`, F1.76): a `color`,
 	 *  `blur` (the main-track clip's own picture, blurred, `amount` 0..=1; black where no main clip
@@ -905,6 +973,21 @@ export type AboutInfo_Serialize = {
 	logDir: string | null,
 };
 
+/**  One animated property of one clip. */
+export type AnimRef = {
+	clip: ClipId,
+	target: AnimTarget,
+};
+
+/**  What is animated on a clip. */
+export type AnimTarget = 
+/**
+ *  A clip property: `position`, `scale`, `rotation`, `opacity`, `crop` or `volume`; the other
+ *  keys fail with [`CommandError::PropertyNotApplicable`]. (Effect parameters join as an
+ *  `effect` variant when `Clip.effects` lands, 0540/0570.)
+ */
+{ kind: "clip"; property: ClipPropertyKey };
+
 /**  A property value that may be animated. */
 export type Animated<T> = Animated_Serialize<T> | Animated_Deserialize<T>;
 
@@ -1088,6 +1171,34 @@ reverse: boolean } |
  */
 words: CaptionWord[] };
 
+/**
+ *  A clip's animatable properties at one time (`evaluateClip`), clamped as the renderer and
+ *  the mixer use them.
+ */
+export type ClipValues = ClipValues_Serialize | ClipValues_Deserialize;
+
+/**
+ *  A clip's animatable properties at one time (`evaluateClip`), clamped as the renderer and
+ *  the mixer use them.
+ */
+export type ClipValues_Deserialize = {
+	/**  Position, scale, rotation, opacity and crop; present on clips of video and text tracks. */
+	visual?: VisualValues | null,
+	/**  Linear gain; present on clips that make sound. */
+	volume?: number | null,
+};
+
+/**
+ *  A clip's animatable properties at one time (`evaluateClip`), clamped as the renderer and
+ *  the mixer use them.
+ */
+export type ClipValues_Serialize = {
+	/**  Position, scale, rotation, opacity and crop; present on clips of video and text tracks. */
+	visual: VisualValues | null,
+	/**  Linear gain; present on clips that make sound. */
+	volume: number | null,
+};
+
 export type ClipView = ClipView_Serialize | ClipView_Deserialize;
 
 export type ClipView_Deserialize = {
@@ -1164,7 +1275,30 @@ export type CropInsets = {
 	bottom: number | null,
 };
 
-export type Easing = "linear" | "easeIn" | "easeOut" | "easeInOut" | "hold";
+/**
+ *  How a keyframe's value runs into the next keyframe's. Externally tagged: the unit variants are
+ *  plain strings (`"easeIn"`), `Bezier` is `{ "bezier": { "x1": .. } }` (schema v8).
+ */
+export type Easing = "linear" | 
+/**  CSS `ease-in`: cubic Bézier (0.42, 0, 1, 1). */
+"easeIn" | 
+/**  CSS `ease-out`: cubic Bézier (0, 0, 0.58, 1). */
+"easeOut" | 
+/**  CSS `ease-in-out`: cubic Bézier (0.42, 0, 0.58, 1). */
+"easeInOut" | 
+/**  Keeps this keyframe's value until the next keyframe, then jumps. */
+"hold" | 
+/**
+ *  A custom timing curve from (0, 0) to (1, 1), as CSS `cubic-bezier(x1, y1, x2, y2)`:
+ *  `x1`, `x2` in `0..=1` (time stays monotonic), `y1`, `y2` in `-1..=2` (overshoot allowed;
+ *  consumers clamp the evaluated value).
+ */
+{ bezier: {
+	x1: number | null,
+	y1: number | null,
+	x2: number | null,
+	y2: number | null,
+} };
 
 /**  Which edge of a clip a trim moves. */
 export type Edge = "start" | "end";
@@ -1822,7 +1956,17 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 /**  Splitting one caption line in two (captions panel). */
 "splitCaption" | 
 /**  Merging consecutive caption lines into one (captions panel). */
-"mergeCaptions";
+"mergeCaptions" | 
+/**  Adding or removing keyframes at the playhead (the diamond button). */
+"toggleKeyframe" | 
+/**  Dragging keyframes in time (one drag on the timeline). */
+"moveKeyframes" | 
+/**  Choosing the easing of keyframes. */
+"setKeyframeEasing" | 
+/**  Deleting keyframes. */
+"removeKeyframes" | 
+/**  Dropping all keyframes of properties ("Remove animation"). */
+"clearAnimation";
 
 export type HistoryState = HistoryState_Serialize | HistoryState_Deserialize;
 
@@ -1991,6 +2135,14 @@ export type Keyframe<T> = {
 	value: T,
 	/**  Interpolation from this keyframe to the next one. */
 	easing: Easing,
+};
+
+/**  One keyframe: of `target` on `clip`, at the clip-local `time`. */
+export type KeyframeRef = {
+	clip: ClipId,
+	target: AnimTarget,
+	/**  Offset from the clip start, as in the keyframe list. */
+	time: Time,
 };
 
 /**
@@ -2673,8 +2825,9 @@ export type ProjectView_Serialize = {
 };
 
 /**
- *  One property and its new value. Animatable properties set `Animated.value`; tier 1 writes no
- *  keyframes (task 0520 defines "set at playhead" when keyframes exist).
+ *  One property and its new value. On an animated property (one with keyframes) and with an `at`
+ *  ([`SetClipProperty::at`]) the value is written as the keyframe at `at` (design `effects.md`
+ *  §4.4); otherwise it sets the static `Animated.value`.
  * 
  *  Whole-value variants (`Position`, `Scale`, `Crop`, `Flip`, ...) give every clip the same value.
  *  Field variants (`PositionX`, `ScaleX`, `CropLeft`, `FlipHorizontal`, `RotateBy`, ...) change one
@@ -3346,6 +3499,19 @@ export type VisualProps_Serialize = {
 	fit: FitMode,
 };
 
+/**
+ *  A clip's visual properties evaluated at one time and clamped into their ranges (overshooting
+ *  curves can leave them): what the render plan draws and what the inspector shows
+ *  (`evaluate_clip`).
+ */
+export type VisualValues = {
+	position: Vec2,
+	scale: Vec2,
+	rotation: number | null,
+	opacity: number | null,
+	crop: CropInsets,
+};
+
 /* Tauri Specta runtime */
 type EventEmit<T> = [T] extends [null] ? () => Promise<void> : (payload: T) => Promise<void>;
 
@@ -3402,8 +3568,14 @@ export type MockCommandHandlers = {
     unlinkClips: (args: { clips: ClipId[] }) => null | Promise<null>,
     detachAudio: (args: { clips: ClipId[] }) => ClipId[] | Promise<ClipId[]>,
     replaceClipMedia: (args: { clip: ClipId; media: MediaId }) => null | Promise<null>,
-    setClipProperty: (args: { clips: ClipId[]; value: PropertyValue; phase: EditPhase }) => null | Promise<null>,
+    setClipProperty: (args: { clips: ClipId[]; value: PropertyValue; at: Time | null; phase: EditPhase }) => null | Promise<null>,
     resetClipProperties: (args: { clips: ClipId[]; properties: ClipPropertyKey[] | null }) => null | Promise<null>,
+    toggleKeyframe: (args: { targets: AnimRef[]; at: Time }) => null | Promise<null>,
+    moveKeyframes: (args: { keys: KeyframeRef[]; offset: Time; phase: EditPhase }) => null | Promise<null>,
+    setKeyframeEasing: (args: { keys: KeyframeRef[]; easing: Easing }) => null | Promise<null>,
+    removeKeyframes: (args: { keys: KeyframeRef[] }) => null | Promise<null>,
+    clearAnimation: (args: { targets: AnimRef[]; at: Time }) => null | Promise<null>,
+    evaluateClip: (args: { clip: ClipId; at: Time }) => ClipValues_Serialize | Promise<ClipValues_Serialize>,
     setCanvasBackground: (args: { background: CanvasBackground; phase: EditPhase }) => null | Promise<null>,
     setClipSpeed: (args: { clips: ClipId[]; speed: Speed; phase: EditPhase }) => null | Promise<null>,
     setClipReverse: (args: { clips: ClipId[]; reverse: boolean }) => null | Promise<null>,
@@ -3536,6 +3708,12 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "replace_clip_media": return mockCommandHandler(mockHandlers.replaceClipMedia, "replace_clip_media", args);
             case "set_clip_property": return mockCommandHandler(mockHandlers.setClipProperty, "set_clip_property", args);
             case "reset_clip_properties": return mockCommandHandler(mockHandlers.resetClipProperties, "reset_clip_properties", args);
+            case "toggle_keyframe": return mockCommandHandler(mockHandlers.toggleKeyframe, "toggle_keyframe", args);
+            case "move_keyframes": return mockCommandHandler(mockHandlers.moveKeyframes, "move_keyframes", args);
+            case "set_keyframe_easing": return mockCommandHandler(mockHandlers.setKeyframeEasing, "set_keyframe_easing", args);
+            case "remove_keyframes": return mockCommandHandler(mockHandlers.removeKeyframes, "remove_keyframes", args);
+            case "clear_animation": return mockCommandHandler(mockHandlers.clearAnimation, "clear_animation", args);
+            case "evaluate_clip": return mockCommandHandler(mockHandlers.evaluateClip, "evaluate_clip", args);
             case "set_canvas_background": return mockCommandHandler(mockHandlers.setCanvasBackground, "set_canvas_background", args);
             case "set_clip_speed": return mockCommandHandler(mockHandlers.setClipSpeed, "set_clip_speed", args);
             case "set_clip_reverse": return mockCommandHandler(mockHandlers.setClipReverse, "set_clip_reverse", args);

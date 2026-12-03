@@ -107,6 +107,17 @@ impl TrackView {
     }
 }
 
+/// A clip's animatable properties at one time (`evaluateClip`), clamped as the renderer and
+/// the mixer use them.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipValues {
+    /// Position, scale, rotation, opacity and crop; present on clips of video and text tracks.
+    pub visual: Option<app_core::VisualValues>,
+    /// Linear gain; present on clips that make sound.
+    pub volume: Option<f32>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ClipView {

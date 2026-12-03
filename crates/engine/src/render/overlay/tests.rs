@@ -231,12 +231,13 @@ fn the_rotation_handle_sits_beyond_the_top_edge_in_logical_pixels() {
         "rotated",
     );
 
-    // A quad without height has no "away from the pivot": the edge normal, up.
+    // A zero scale (outside the valid range) is clamped to `MIN_SCALE` by the plan (task 0520),
+    // so the quad keeps 1 % of its height (7.2 px): the handle is 24 px above its top edge.
     let project = video_project(visual(|v| v.scale.value = Vec2 { x: 0.5, y: 0.0 }));
     let layout = layout_of(&project, fit(), &selecting(&[MAIN]));
     assert_near(
         layout.handles.expect("handles").rotate,
-        (640.0, 336.0),
+        (640.0, 332.4),
         "flat",
     );
 }
@@ -680,4 +681,45 @@ mod warp {
             "export",
         );
     }
+}
+
+/// A selected clip with keyframed position shows its motion path through the keyframe centres;
+/// without handles (two selected) or with fewer than two position keyframes there is none.
+#[test]
+fn the_motion_path_runs_through_the_position_keyframes() {
+    use app_core::{Easing, Keyframe};
+    let key = |t: i64, x: f32, y: f32| Keyframe {
+        time: Time::from_seconds(t),
+        value: Vec2 { x, y },
+        easing: Easing::EaseInOut,
+    };
+    let project = video_project(visual(|v| {
+        v.scale.value = Vec2 { x: 0.5, y: 0.5 };
+        v.position.keyframes = vec![key(0, -0.25, 0.0), key(2, 0.25, -0.25), key(4, 0.0, 0.25)];
+    }));
+    let layout = layout_of(&project, fit(), &selecting(&[MAIN]));
+    assert_eq!(layout.motion_path.len(), 3);
+    for (actual, expected) in
+        layout
+            .motion_path
+            .iter()
+            .zip([(320.0, 360.0), (960.0, 180.0), (640.0, 540.0)])
+    {
+        assert_near(*actual, expected, "path point");
+    }
+    let mesh = tessellate(&layout, &selecting(&[MAIN]));
+    let without = PreviewLayout {
+        motion_path: Vec::new(),
+        ..layout.clone()
+    };
+    assert!(mesh.len() > tessellate(&without, &selecting(&[MAIN])).len());
+
+    let unselected = layout_of(&project, fit(), &PreviewOverlay::default());
+    assert!(unselected.motion_path.is_empty());
+    let still = video_project(visual(|v| v.position.keyframes = vec![key(0, 0.1, 0.1)]));
+    assert!(
+        layout_of(&still, fit(), &selecting(&[MAIN]))
+            .motion_path
+            .is_empty()
+    );
 }

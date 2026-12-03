@@ -977,3 +977,60 @@ and a visible job list stay in 0700.
 - **Keyframe UX in an easy editor**: "a change at the playhead writes a keyframe" once a property is
   animated is the familiar behaviour of consumer editors, but it surprises users who forget a
   property is animated; the filled/hollow diamond and the inspector's animated tint must be clear.
+
+## As built (task 0520 backend, 2026-11-30)
+
+Keyframes and easing are implemented as §4.3, §4.4, §5.6 and §6 describe, for the clip properties
+(`position`, `scale`, `rotation`, `opacity`, `crop`, `volume`) of every clip with `visual` or
+`audio`, text and caption clips included. How it works today: `docs/architecture/02-domain-model.md`
+§6, `03-edit-model.md` §3 and §7, `05-ipc-contract.md`, `07-preview-and-render.md`,
+`09-audio-and-playback.md`. Differences from the text above:
+
+- **Where the code lives.** Evaluation, easing, `Interpolate` and the edits on `Animated` are in
+  `crates/app-core/src/animation.rs` (not `props.rs`); the commands in `command/keyframes.rs`.
+  `Easing` lost `Eq`/`Hash` (the Bézier carries `f32`).
+- **Generic mechanism.** `Clip::visit_animated(&mut impl AnimatedVisitor)` runs on every animated
+  property (retime, speed scaling, freeze) and `Clip::animated_mut(PropertyKey)` returns an
+  `AnimatedMut` (`Scalar` / `Point` / `Insets`) for the commands. 0540/0570 add their `mix` and
+  parameters to the visitor, an `AnimatedMut` variant for `ParamValue` (with its `Interpolate`
+  impl) and `AnimTarget::Effect`; 0560 adds masks the same way. No other keyframe code changes.
+- **`AnimTarget` has only `Clip { property }`** for now; `Effect { effect, param }` lands with
+  `Clip.effects`. `ClipValues` (`evaluate_clip`) has `visual` and `volume`, no `effects` yet.
+- **`set_clip_property` takes `at: Option<Time>`**, not `Time`: `null` sets the static value (the
+  old behaviour, which an animated property does not show); the UI passes the playhead. An `at`
+  outside a clip whose property is keyframed fails (`KeyframeOutOfRange` → `invalidEdit`); static
+  clips in the same selection ignore it.
+- **Boundary keyframes keep the curve exactly.** A trim or split that drops keyframes inserts the
+  boundary keyframe with `Animated::cut_at`: the segment's curve is split by de Casteljau
+  subdivision of its cubic Bézier and each half renormalised, so the animation inside the clip is
+  unchanged (proptest `window_keeps_the_values_inside`). A split named curve becomes a custom
+  `bezier` on the halves. A half whose value does not change becomes `linear`, and points are
+  clamped into range; only then is the result approximate. `linear` and `hold` split into
+  themselves.
+- **Toggle does not split curves.** A keyframe added between two keyframes (`toggle_keyframe`,
+  `set_clip_property` with `at`) takes the evaluated value and the easing of the segment it lands
+  in; the earlier keyframe keeps its easing. Inside an eased segment the motion therefore changes
+  slightly (it is a user edit), but the easing menu keeps showing the named curves.
+- **`move_keyframes`** rounds the offset to whole project frames (halves away from zero) and clamps
+  it per clip so the clip's moved keyframes stay inside `0..=duration`.
+- **`remove_keyframes`** emptying a property makes the **earliest** removed keyframe's value the
+  static value. **`clear_animation`** clamps `at` into the clip.
+- **Speed change:** keyframe offsets are scaled by `new_duration / old_duration`, rounded to the
+  nearest flick; keyframes that collide after rounding keep the first.
+- **Not in the design:** a freeze frame holds every animated property at its value at the freeze
+  point (no keyframes on the still); pasted attributes (F2.96) are windowed to the target like a
+  trim (boundary keyframe at the target's end) instead of dropping keyframes past it. Reversing a
+  clip leaves its keyframes where they are on the timeline.
+- **Mixer cut points:** pieces end at every volume keyframe's first sample and at the fade knees,
+  and every 64 frames inside any animated non-hold segment, linear included (a linear volume under
+  a linear fade is quadratic). A `hold` segment keeps its value up to the next keyframe's sample
+  instead of ramping into it.
+- **Consumers clamp** through `VisualProps::values_at` (`VisualValues`) and
+  `AudioProps::volume_at`; `evaluate_clip` returns those clamped values at the frame that
+  contains `at` (the render plan's quantisation), so the inspector shows what is drawn.
+- **Motion path (F2.61)** is drawn by the engine overlay (`render/overlay.rs`) for the clip with
+  handles when its position has two or more keyframes: a polyline through the keyframe centres
+  with a dot per keyframe. Both axes share a keyframe's easing, so each segment is a straight line;
+  the small run past the ends of an overshooting curve is not drawn. The path is not sent over
+  IPC (`PreviewLayout` in the bindings is unchanged).
+- **Schema:** v7 → v8 (`keyframe_step`, version bump only), fixture `project-v8.json`.

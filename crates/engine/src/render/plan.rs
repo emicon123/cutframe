@@ -5,7 +5,9 @@
 //! redundant work.
 //!
 //! **Placement of a layer** (task 0350, timeline-editing.md §3.6 and §7: crop, fit, transform),
-//! with every animatable property evaluated by `Animated::at` at the clip-local time:
+//! with every animatable property evaluated at the clip-local time of the frame start by
+//! `VisualProps::values_at` (keyframe interpolation and easing, then clamped into range; design
+//! `effects.md` §4.3), so preview and export animate identically:
 //!
 //! 1. **Crop.** The insets cut fractions of the display-oriented source; the visible part is
 //!    `w x (1 - left - right)` by `h x (1 - top - bottom)`. Colour clips and placeholders ignore
@@ -402,10 +404,10 @@ fn layer(
     };
     let defaults = VisualProps::default();
     let visual = clip.visual.as_ref().unwrap_or(&defaults);
-    let local = t - clip.start;
+    let values = visual.values_at(t - clip.start);
     // Colour cards and placeholders have no source of their own: canvas-sized, never cropped.
     let (size, crop) = match source_size {
-        Some(size) => (size, visual.crop.at(local)),
+        Some(size) => (size, values.crop),
         None => (canvas, CropInsets::default()),
     };
     let visible = (
@@ -416,9 +418,9 @@ fn layer(
         visible,
         canvas,
         visual.fit,
-        visual.scale.at(local),
-        visual.rotation.at(local),
-        visual.position.at(local),
+        values.scale,
+        values.rotation,
+        values.position,
         visual.flip,
     );
     let plan = LayerPlan {
@@ -426,7 +428,7 @@ fn layer(
         content,
         transform,
         crop,
-        opacity: visual.opacity.at(local),
+        opacity: values.opacity,
     };
     let shape = Shape {
         visible,
@@ -445,12 +447,12 @@ fn text_layer(
 ) -> (LayerPlan, Shape) {
     let defaults = VisualProps::default();
     let visual = clip.visual.as_ref().unwrap_or(&defaults);
-    let local = t - clip.start;
+    let values = visual.values_at(t - clip.start);
     let size = (f64::from(size.0.max(1.0)), f64::from(size.1.max(1.0)));
     let transform = place_box(
         size,
-        (visual.scale.at(local), visual.rotation.at(local)),
-        visual.position.at(local),
+        (values.scale, values.rotation),
+        values.position,
         visual.flip,
         canvas,
     );
@@ -459,7 +461,7 @@ fn text_layer(
         content: LayerContent::Text(layer),
         transform,
         crop: CropInsets::default(),
-        opacity: visual.opacity.at(local),
+        opacity: values.opacity,
     };
     let shape = Shape {
         visible: size,
@@ -1089,6 +1091,55 @@ mod tests {
         assert_eq!(layer.crop, CropInsets::default());
         assert_eq!(layer.content, LayerContent::Color(Rgba8::rgb(1, 2, 3)));
         assert_eq!(layer.transform, Affine2::rect(0.0, 0.0, 1920.0, 1080.0));
+    }
+
+    /// Keyframed position and opacity are evaluated at each frame start (task 0520): exact at
+    /// keyframes, interpolated between, clamped when a curve overshoots.
+    #[test]
+    fn animated_position_and_opacity_follow_the_keyframes_per_frame() {
+        use app_core::{Easing, Keyframe};
+        let clip = colour_with(|v| {
+            v.position.keyframes = vec![
+                Keyframe {
+                    time: Time::ZERO,
+                    value: Vec2 { x: -0.25, y: 0.0 },
+                    easing: Easing::Linear,
+                },
+                Keyframe {
+                    time: ms(600),
+                    value: Vec2 { x: 0.25, y: 0.0 },
+                    easing: Easing::Linear,
+                },
+            ];
+            v.opacity.keyframes = vec![
+                Keyframe {
+                    time: Time::ZERO,
+                    value: 0.0,
+                    easing: Easing::Bezier {
+                        x1: 0.5,
+                        y1: 2.0,
+                        x2: 0.5,
+                        y2: 2.0,
+                    },
+                },
+                Keyframe {
+                    time: ms(600),
+                    value: 1.0,
+                    easing: Easing::Hold,
+                },
+            ];
+        });
+        let project = single(clip);
+        let at = |t: Time| build_plan(&project, t, FULL_HD, &mut NoText).layers[0].clone();
+        let start = at(Time::ZERO);
+        assert_eq!(start.opacity, 0.0);
+        assert_eq!(start.transform, Affine2::rect(-480.0, 0.0, 1920.0, 1080.0));
+        let middle = at(ms(300));
+        assert_eq!(middle.opacity, 1.0, "the overshoot is clamped");
+        assert_eq!(middle.transform, Affine2::rect(0.0, 0.0, 1920.0, 1080.0));
+        let end = at(ms(900));
+        assert_eq!(end.opacity, 1.0);
+        assert_eq!(end.transform, Affine2::rect(480.0, 0.0, 1920.0, 1080.0));
     }
 
     #[test]

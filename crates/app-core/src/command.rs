@@ -8,6 +8,7 @@ mod clipboard;
 mod clips;
 mod cut;
 mod freeze;
+mod keyframes;
 mod linking;
 mod markers;
 mod properties;
@@ -31,9 +32,15 @@ pub use clips::{
 };
 pub use cut::{DeleteClips, DeleteGap, SetMagnetic, Side, SplitClips, TrimToPlayhead};
 pub use freeze::InsertFreezeFrame;
+pub use keyframes::{
+    AnimRef, AnimTarget, ClearAnimation, KeyframeRef, MoveKeyframes, RemoveKeyframes,
+    SetKeyframeEasing, ToggleKeyframe,
+};
 pub use linking::{DetachAudio, LinkClips, UnlinkClips};
 pub use markers::{AddMarker, MarkerTarget, RemoveMarker, RenameClip, SetClipColor, UpdateMarker};
-pub use properties::{PropertyKey, PropertyValue, ResetClipProperties, SetClipProperty};
+pub use properties::{
+    PropertyKey, PropertyValue, ResetClipProperties, SetClipProperty, keyframe_time,
+};
 pub use speed::{SetClipReverse, SetClipSpeed};
 pub use text::{SetText, SetTextStyle, TextStyleValue};
 pub use tracks::{MoveTrack, SetTrackFlag, TrackFlag};
@@ -145,6 +152,16 @@ pub enum HistoryLabel {
     SplitCaption,
     /// Merging consecutive caption lines into one (captions panel).
     MergeCaptions,
+    /// Adding or removing keyframes at the playhead (the diamond button).
+    ToggleKeyframe,
+    /// Dragging keyframes in time (one drag on the timeline).
+    MoveKeyframes,
+    /// Choosing the easing of keyframes.
+    SetKeyframeEasing,
+    /// Deleting keyframes.
+    RemoveKeyframes,
+    /// Dropping all keyframes of properties ("Remove animation").
+    ClearAnimation,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -236,6 +253,19 @@ pub enum CommandError {
     /// A marker time outside the timeline or the clip.
     #[error("the marker time is outside the timeline or the clip")]
     MarkerOutOfRange,
+    /// A keyframe edit at a time outside the clip.
+    #[error("the keyframe time is outside the clip")]
+    KeyframeOutOfRange,
+    /// No keyframe at that time of that property.
+    #[error("no keyframe of {property:?} at {time:?} on clip {clip:?}")]
+    KeyframeNotFound {
+        clip: crate::model::ClipId,
+        property: PropertyKey,
+        time: crate::time::Time,
+    },
+    /// Moved keyframes would land on another keyframe of the same property.
+    #[error("the keyframe would land on another keyframe")]
+    KeyframeCollision,
 }
 
 /// A reversible edit.

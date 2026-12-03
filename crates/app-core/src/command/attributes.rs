@@ -36,8 +36,9 @@ impl ClipAttributes {
     /// length, fades short enough. Fails if a value is out of range for the target's length.
     pub fn fitted_to(&self, clip: &Clip) -> Result<Self, CommandError> {
         let duration = clip.duration;
-        fn fit<T>(animated: &mut Animated<T>, duration: Time) {
-            animated.keyframes.retain(|k| k.time <= duration);
+        // Keyframes past the end are cut there, keeping the animation inside the target.
+        fn fit<T: crate::animation::Interpolate>(animated: &mut Animated<T>, duration: Time) {
+            animated.window(Time::ZERO, duration);
         }
         let visual = self
             .visual

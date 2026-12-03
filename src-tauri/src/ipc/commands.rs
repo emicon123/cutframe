@@ -4,20 +4,21 @@ use std::path::{Path, PathBuf};
 
 use app_core::command::{AddCaptions, CaptionOrigin, MergeCaptions, SplitCaption};
 use app_core::command::{
-    AddClips, AddMarker, AddTrack, Batch, Command, CommandError, DeleteClips, DeleteGap,
-    DetachAudio, Edge, HistoryLabel, InsertFreezeFrame, LinkClips, MarkerTarget, MoveClips,
-    MoveTrack, NewClipSource, PasteClips, Placement, PropertyKey, PropertyValue,
-    RemoveClipsOfMedia, RemoveMarker, RemoveMedia, RemoveTrack, RenameClip, RenameProject,
-    RenameTrack, ReplaceClipMedia, ResetClipProperties, SetCanvasBackground, SetClipColor,
-    SetClipProperty, SetClipReverse, SetClipSpeed, SetMagnetic, SetProjectSettings, SetText,
-    SetTextStyle, SetTrackFlag, Side, SplitClips, TextStyleValue, TrackFlag, TrackTarget, TrimClip,
-    TrimToPlayhead, UnlinkClips, UpdateMarker,
+    AddClips, AddMarker, AddTrack, AnimRef, Batch, ClearAnimation, Command, CommandError,
+    DeleteClips, DeleteGap, DetachAudio, Edge, HistoryLabel, InsertFreezeFrame, KeyframeRef,
+    LinkClips, MarkerTarget, MoveClips, MoveKeyframes, MoveTrack, NewClipSource, PasteClips,
+    Placement, PropertyKey, PropertyValue, RemoveClipsOfMedia, RemoveKeyframes, RemoveMarker,
+    RemoveMedia, RemoveTrack, RenameClip, RenameProject, RenameTrack, ReplaceClipMedia,
+    ResetClipProperties, SetCanvasBackground, SetClipColor, SetClipProperty, SetClipReverse,
+    SetClipSpeed, SetKeyframeEasing, SetMagnetic, SetProjectSettings, SetText, SetTextStyle,
+    SetTrackFlag, Side, SplitClips, TextStyleValue, ToggleKeyframe, TrackFlag, TrackTarget,
+    TrimClip, TrimToPlayhead, UnlinkClips, UpdateMarker,
 };
 use app_core::serialization::{self, CURRENT_SCHEMA_VERSION};
 use app_core::subtitles::{self, SubtitleFormat};
 use app_core::{
-    CanvasBackground, ClipId, Document, EditPhase, FrameRate, MAX_IPC_FLICKS, Marker, MarkerId,
-    MediaId, Project, ProjectSettings, Rgba8, Speed, Time, TrackId, TrackKind,
+    CanvasBackground, ClipId, Document, Easing, EditPhase, FrameRate, MAX_IPC_FLICKS, Marker,
+    MarkerId, MediaId, Project, ProjectSettings, Rgba8, Speed, Time, TrackId, TrackKind,
 };
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -26,10 +27,11 @@ use uuid::Uuid;
 use super::IpcError;
 use super::events::{PlaybackTick, PreviewLayout};
 use super::types::{
-    AboutInfo, AppInfo, BuildProfile, CacheInfo, ExportCapabilities, ExportCheck, ExportSettings,
-    ExportTarget, FontFamilyInfo, FontImport, JobId, PlaybackTarget, PreviewMode, PreviewOverlay,
-    PreviewQuality, PreviewRect, PreviewView, ProjectState, RecentProject, RecoveryEntry, SeekMode,
-    ShuttleKey, SpeechModel, SpeechModelInfo, SubtitleImport, TranscriptionSettings, UpdateInfo,
+    AboutInfo, AppInfo, BuildProfile, CacheInfo, ClipValues, ExportCapabilities, ExportCheck,
+    ExportSettings, ExportTarget, FontFamilyInfo, FontImport, JobId, PlaybackTarget, PreviewMode,
+    PreviewOverlay, PreviewQuality, PreviewRect, PreviewView, ProjectState, RecentProject,
+    RecoveryEntry, SeekMode, ShuttleKey, SpeechModel, SpeechModelInfo, SubtitleImport,
+    TranscriptionSettings, UpdateInfo,
 };
 use crate::captions::{self, ModelStore, TranscriptionEnv};
 use crate::export;
@@ -709,8 +711,14 @@ pub fn replace_clip_media(
 /// listed clip has the property; a value out of range on any clip, which fails the whole edit:
 /// volume 0..=4, opacity 0..=1, each scale axis 0.01..=100 in size (`CLIP_SCALE_MIN`,
 /// `CLIP_SCALE_MAX`), crop insets >= 0 with left + right and top + bottom < 1, finite numbers,
-/// fades >= 0; no clips, unknown clip, a time outside ±2^53 flicks). A failed `update` keeps the
-/// last valid value.
+/// fades >= 0; no clips, unknown clip, a time outside ±2^53 flicks; `at` outside a clip whose
+/// property is animated). A failed `update` keeps the last valid value.
+///
+/// Keyframes (task 0520): pass the playhead as `at`. On a property that has keyframes the value
+/// is written as the keyframe at `at` (quantised down to its project frame), created if there is
+/// none; field values edit the value evaluated there. Static properties and the non-animatable
+/// ones (`flip`, `fit`, fades, `preservePitch`) ignore `at`. With `at: null` the static value is
+/// set, which an animated property does not show.
 #[tauri::command]
 #[specta::specta]
 #[tracing::instrument(skip_all, err(Debug, level = "warn"))]
@@ -719,12 +727,14 @@ pub fn set_clip_property(
     state: State<'_, AppState>,
     clips: Vec<ClipId>,
     value: PropertyValue,
+    at: Option<Time>,
     phase: EditPhase,
 ) -> Result<(), IpcError> {
     if let PropertyValue::FadeIn(time) | PropertyValue::FadeOut(time) = value {
         ipc_time(time)?;
     }
-    let command = SetClipProperty::new(clips, value);
+    at.map(ipc_time).transpose()?;
+    let command = SetClipProperty::new(clips, value).at(at);
     state.edit(&app, |doc| {
         let changes = command.changes(&doc.committed())?;
         edit_if_changed(doc, phase, changes, Box::new(command))
@@ -756,6 +766,165 @@ pub fn reset_clip_properties(
         edit_if_changed(doc, EditPhase::Commit, changes, Box::new(command))
     })?;
     Ok(())
+}
+
+/// The keyframe diamond (`toggleKeyframe`, F2.57): per target, removes the keyframe at the
+/// playhead `at` (a timeline time, quantised down to its project frame) or adds one there with the
+/// value shown there. The first keyframe turns a property animated without a visible change;
+/// removing the last one keeps its value as the static value. A target is `{ clip, target: {
+/// kind: "clip", property } }` with `position`, `scale`, `rotation`, `opacity`, `crop` or
+/// `volume`. One undo step.
+///
+/// Errors: `trackLocked`, `invalidEdit` (no targets, unknown clip, a property that is not
+/// animatable or that the clip lacks, `at` outside a target's clip or outside ±2^53 flicks).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn toggle_keyframe(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    targets: Vec<AnimRef>,
+    at: Time,
+) -> Result<(), IpcError> {
+    let command = ToggleKeyframe::new(targets, ipc_time(at)?);
+    state.edit(&app, |doc| {
+        let changes = command.changes(doc.project())?;
+        edit_if_changed(doc, EditPhase::Commit, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
+/// Drags keyframes in time (`moveKeyframes`, F2.58), an ADR-0006 gesture: `update` per animation
+/// frame with the absolute `offset` from where the drag started, `commit` on release,
+/// `cancelGesture` on Escape. `keys` name the keyframes as they were before the drag (clip-local
+/// `time`). The offset is rounded to whole project frames and clamped per clip so its keyframes
+/// stay inside the clip.
+///
+/// Errors: `trackLocked`, `invalidEdit` (no keys, unknown clip or keyframe, a property that is not
+/// animatable, a keyframe landing on another keyframe of the same property, a time outside ±2^53
+/// flicks). A failed `update` keeps the last valid state.
+#[tauri::command]
+#[specta::specta]
+// Gesture updates are rejected (collision) many times a second during a drag: debug, not warn.
+#[tracing::instrument(skip_all, err(Debug, level = "debug"))]
+pub fn move_keyframes(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    keys: Vec<KeyframeRef>,
+    offset: Time,
+    phase: EditPhase,
+) -> Result<(), IpcError> {
+    for key in &keys {
+        ipc_time(key.time)?;
+    }
+    let command = MoveKeyframes::new(keys, ipc_time(offset)?);
+    state.edit(&app, |doc| {
+        let changes = command.changes(&doc.committed())?;
+        edit_if_changed(doc, phase, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
+/// Sets the easing of keyframes (`setKeyframeEasing`, F2.59, F2.60): the curve from each listed
+/// keyframe to the next one. `linear`, `easeIn`, `easeOut`, `easeInOut`, `hold`, or `{ bezier: {
+/// x1, y1, x2, y2 } }` (CSS `cubic-bezier`: `x` in 0..=1, `y` in -1..=2). One undo step.
+///
+/// Errors: `trackLocked`, `invalidEdit` (no keys, unknown clip or keyframe, a property that is not
+/// animatable, a Bézier point out of range).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn set_keyframe_easing(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    keys: Vec<KeyframeRef>,
+    easing: Easing,
+) -> Result<(), IpcError> {
+    for key in &keys {
+        ipc_time(key.time)?;
+    }
+    let command = SetKeyframeEasing::new(keys, easing);
+    state.edit(&app, |doc| {
+        let changes = command.changes(doc.project())?;
+        edit_if_changed(doc, EditPhase::Commit, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
+/// Deletes keyframes (`removeKeyframes`, F2.57, F2.58). A property that loses its last keyframe
+/// keeps the value of the earliest removed one as its static value. One undo step.
+///
+/// Errors: `trackLocked`, `invalidEdit` (no keys, unknown clip or keyframe, a property that is not
+/// animatable).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn remove_keyframes(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    keys: Vec<KeyframeRef>,
+) -> Result<(), IpcError> {
+    for key in &keys {
+        ipc_time(key.time)?;
+    }
+    let command = RemoveKeyframes::new(keys);
+    state.edit(&app, |doc| {
+        let changes = command.changes(doc.project())?;
+        edit_if_changed(doc, EditPhase::Commit, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
+/// "Remove animation" (`clearAnimation`): drops every keyframe of the targets; each static value
+/// becomes the value at the playhead `at` (clamped into the clip), so the picture there does not
+/// change. Targets without keyframes record nothing. One undo step.
+///
+/// Errors: `trackLocked`, `invalidEdit` (no targets, unknown clip, a property that is not
+/// animatable or that the clip lacks, `at` outside ±2^53 flicks).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn clear_animation(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    targets: Vec<AnimRef>,
+    at: Time,
+) -> Result<(), IpcError> {
+    let command = ClearAnimation::new(targets, ipc_time(at)?);
+    state.edit(&app, |doc| {
+        let changes = command.changes(doc.project())?;
+        edit_if_changed(doc, EditPhase::Commit, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
+/// A clip's animatable properties evaluated at the timeline time `at` (`evaluateClip`), for the
+/// inspector while the playhead moves: the UI never interpolates. `at` is quantised down to its
+/// project frame like the render plan, values are clamped into range as the renderer and the
+/// mixer use them, and outside the clip the edge values hold. Reads the published snapshot
+/// (an open gesture's live state included) without locking the document: cheap and synchronous.
+/// Call it at most once per animation frame while paused or scrubbing, and about every 100 ms
+/// while playing.
+///
+/// Errors: `invalidEdit` (unknown clip, `at` outside ±2^53 flicks).
+#[tauri::command]
+#[specta::specta]
+pub fn evaluate_clip(
+    state: State<'_, AppState>,
+    clip: ClipId,
+    at: Time,
+) -> Result<ClipValues, IpcError> {
+    let at = ipc_time(at)?;
+    let project = state.snapshot();
+    let (_, found) = project
+        .clip(clip)
+        .ok_or_else(|| IpcError::from(CommandError::ClipNotFound(clip)))?;
+    let rate = project.settings.frame_rate;
+    let local = Time::from_frames(at.to_frames(rate), rate) - found.start;
+    Ok(ClipValues {
+        visual: found.visual.as_ref().map(|v| v.values_at(local)),
+        volume: found.audio.as_ref().map(|a| a.volume_at(local)),
+    })
 }
 
 /// Sets what fills the canvas behind the main track (`setCanvasBackground`, F1.76): a `color`,
