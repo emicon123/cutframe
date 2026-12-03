@@ -17,7 +17,8 @@ pub(crate) const HWDECODE_ENV: &str = "CUTFRAME_HWDECODE";
 pub enum DecodePath {
     /// D3D12VA surfaces sampled in place (`FrameData::Gpu`).
     ZeroCopy,
-    /// D3D12VA decode with a download to CPU planes (NV12 or P010).
+    /// Hardware decode with a download to CPU planes (NV12 or P010): D3D12VA when zero-copy is
+    /// not available, VideoToolbox on macOS (task 0450 step 1).
     Download,
     /// Software decode.
     Software,
@@ -53,7 +54,8 @@ pub(crate) fn software_threads_here() -> i32 {
 pub(crate) struct PathInputs {
     /// `CUTFRAME_HWDECODE` allows hardware decode.
     pub hw_allowed: bool,
-    /// A D3D12VA device exists on the render device (not WARP, not another backend).
+    /// A hardware decode device exists: D3D12VA on the render device (not WARP, not another
+    /// backend), or VideoToolbox on macOS.
     pub hw_device: bool,
     /// The device samples NV12 and P010 textures (`GpuContext::supports_zero_copy_video`).
     pub zero_copy: bool,
@@ -87,12 +89,12 @@ pub(crate) fn initial_path(inputs: PathInputs) -> DecodePath {
 #[derive(Debug)]
 pub(crate) struct HwSlots {
     used: AtomicUsize,
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
     max: usize,
 }
 
 /// One hardware decoder; frees its slot when dropped.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 #[derive(Debug)]
 pub(crate) struct HwSlot(Arc<HwSlots>);
 
@@ -105,7 +107,7 @@ impl HwSlots {
     }
 
     /// A slot, or `None` when `max` readers already decode in hardware.
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
     pub fn try_acquire(self: &Arc<Self>) -> Option<HwSlot> {
         self.used
             .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {

@@ -28,10 +28,14 @@ use crate::media::frame::{CpuFrameConverter, DecodedVideoFrame, FrameData};
 use crate::media::reader::VideoReader;
 use crate::render::frames::{FetchPolicy, FrameId, FrameLookup, FrameRef, PlaceholderKind};
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use super::decode_path::HwSlot;
 #[cfg(windows)]
 use crate::media::d3d12::{self, FrameWrapper, HwDevice};
+#[cfg(any(windows, target_os = "macos"))]
+use crate::media::decode::download_hw_frame;
+#[cfg(target_os = "macos")]
+use crate::media::videotoolbox::{self, HwDevice};
 #[cfg(windows)]
 use crate::render::GpuContext;
 
@@ -62,13 +66,21 @@ pub(crate) struct HwContext {
     pub slot: HwSlot,
 }
 
+/// The hardware decoder a reader may open: VideoToolbox, frames copied back (task 0450 step 1).
+#[cfg(target_os = "macos")]
+#[derive(Debug)]
+pub(crate) struct HwContext {
+    pub device: Arc<HwDevice>,
+    pub slot: HwSlot,
+}
+
 /// Everything a reader thread starts with.
 #[derive(Debug)]
 pub(crate) struct ReaderConfig {
     pub source: ReaderSource,
     /// The path to try first; `Software` unless `hw` is set.
     pub path: DecodePath,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub hw: Option<HwContext>,
     pub software_threads: i32,
     pub depth: usize,
@@ -560,7 +572,7 @@ struct Decoder<'c> {
     #[cfg(windows)]
     wrapper: Option<FrameWrapper>,
     /// Held while this decoder uses hardware.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     _slot: Option<HwSlot>,
 }
 
@@ -611,6 +623,37 @@ impl<'c> Decoder<'c> {
                 }
             }
         }
+        #[cfg(target_os = "macos")]
+        if let Some(hw) = config.hw.take() {
+            let source = &config.source;
+            match VideoReader::open_with(
+                &source.path,
+                source.stream,
+                source.origin,
+                abandon,
+                |stream| videotoolbox::open_hw_decoder(stream, &hw.device),
+            ) {
+                Ok(reader) => {
+                    return Ok(Self {
+                        reader,
+                        path: DecodePath::Download,
+                        converter: CpuFrameConverter::new(),
+                        _slot: Some(hw.slot),
+                    });
+                }
+                Err(err) if err.kind == MediaErrorKind::Cancelled => {
+                    // Interrupted by a seek request: try the same path again.
+                    config.hw = Some(hw);
+                    return Err(err);
+                }
+                Err(err) if placeholder_for(&err) == PlaceholderKind::Offline => return Err(err),
+                Err(err) => {
+                    if config.memory.fall_back(source.media, DecodePath::Software) {
+                        tracing::info!(media = %source.media, %err, "no VideoToolbox decoder for this stream; decoding in software");
+                    }
+                }
+            }
+        }
         Self::open_software(config, abandon)
     }
 
@@ -630,7 +673,7 @@ impl<'c> Decoder<'c> {
             converter: CpuFrameConverter::new(),
             #[cfg(windows)]
             wrapper: None,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             _slot: None,
         })
     }
@@ -682,7 +725,16 @@ impl<'c> Decoder<'c> {
                     }
                 }
             }
-            let cpu = d3d12::download(&frame).map_err(Failure::Hardware)?;
+            let cpu = download_hw_frame(&frame).map_err(Failure::Hardware)?;
+            return self
+                .converter
+                .convert(&cpu)
+                .map(FrameData::Cpu)
+                .map_err(Failure::Hardware);
+        }
+        #[cfg(target_os = "macos")]
+        if videotoolbox::is_hw_frame(&frame) {
+            let cpu = download_hw_frame(&frame).map_err(Failure::Hardware)?;
             return self
                 .converter
                 .convert(&cpu)
@@ -700,6 +752,10 @@ impl<'c> Decoder<'c> {
         #[cfg(windows)]
         if self.path != DecodePath::Software {
             return d3d12::hw_active(self.reader.decoder());
+        }
+        #[cfg(target_os = "macos")]
+        if self.path != DecodePath::Software {
+            return videotoolbox::hw_active(self.reader.decoder());
         }
         false
     }

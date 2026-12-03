@@ -11,7 +11,8 @@
 //!    [`hw_active`] tells the reader to reopen the stream in software.
 //! 3. On the decode thread, [`FrameWrapper::wrap`] waits on the frame's decode fence and wraps its
 //!    `ID3D12Resource` as an `NV12` or `P010` [`GpuFrame`]. If the device lacks those formats or
-//!    the wrap fails, [`download`] copies the frame to CPU memory (`NV12` or `P010` planes).
+//!    the wrap fails, [`download_hw_frame`](super::decode::download_hw_frame) copies the frame to
+//!    CPU memory (`NV12` or `P010` planes).
 //! 4. On the render thread, the frame is sampled through [`GpuFrame::plane_views`];
 //!    [`GpuFrame::record_release`] goes into the same command encoder after the last use, and the
 //!    frame is dropped only after that submission has completed. Dropping it returns the surface
@@ -531,24 +532,6 @@ pub(crate) fn surface_id(frame: &AVFrame) -> Option<usize> {
     hw_parts(frame).ok().map(|hw| hw.texture as usize)
 }
 
-/// Copies a hardware frame to CPU memory (`NV12` or `P010` planes), with its properties (pts).
-/// FFmpeg orders the copy after the decode on the GPU, so no fence wait is needed first.
-pub(crate) fn download(frame: &AVFrame) -> Result<AVFrame, MediaError> {
-    let mut cpu = AVFrame::new();
-    cpu.hwframe_transfer_data(frame).map_err(|err| {
-        MediaError::new(
-            MediaErrorKind::Damaged,
-            format!("hardware frame download: {err}"),
-        )
-    })?;
-    // SAFETY: two valid frames.
-    let ret = unsafe { ffi::av_frame_copy_props(cpu.as_mut_ptr(), frame.as_ptr()) };
-    if ret < 0 {
-        return Err(map_error(ret, "frame properties"));
-    }
-    Ok(cpu)
-}
-
 // ---- Zero-copy frames -----------------------------------------------------------------------
 
 /// Keeps an `AVFrame` reference, so FFmpeg does not reuse its surface.
@@ -683,7 +666,7 @@ impl FrameWrapper {
     }
 
     /// Waits for `frame`'s decode and wraps its surface. On failure the frame comes back with the
-    /// reason, so the caller can [`download`] it instead.
+    /// reason, so the caller can download it instead ([`super::decode::download_hw_frame`]).
     pub(crate) fn wrap(&self, frame: AVFrame) -> Result<GpuFrame, (AVFrame, HwError)> {
         match self.try_wrap(&frame) {
             Ok((texture, coded)) => {

@@ -30,3 +30,26 @@ VideoToolbox equivalent.
   with step 2 if it was needed; mark "not manually tested" if no Mac is available
 - colour matches the CPU path within the existing parity tolerance (tests)
 - Windows D3D12 decode unchanged; `pnpm check` passes on Windows; macOS tests pass on the runner
+
+## Status (2026-12-03)
+
+- **Step 1 (copy back): implemented**, awaiting the manual macOS CI job.
+  `crates/engine/src/media/videotoolbox.rs` (device, decoder, `get_format`, capability query),
+  the macOS branches in `media/readers/{mod,worker,decode_path}.rs`, the shared
+  `media::decode::download_hw_frame` (also used by D3D12VA), and `engine::media::video_acceleration`
+  behind `GpuInfoView.videoAcceleration` (Preferences → Performance lists the codecs
+  `VTIsHardwareDecodeSupported` reports plus the VideoToolbox encoders of our FFmpeg; Windows
+  still reports `null`). Fallbacks as on Windows: below 256 px, not 4:2:0 8/10-bit, no
+  VideoToolbox hwaccel for the codec, a session that does not open (H.264 without a hardware
+  decoder) or a mid-stream error → software, remembered per media and logged once;
+  `CUTFRAME_HWDECODE=off` applies; pools without a GPU decode in software.
+- **Tests:** `tests/readers_videotoolbox.rs` (macOS, runs in CI) exports a 640 x 360 H.264 clip
+  with OpenH264 (plus HEVC when the VideoToolbox encoder opens, which it does not on the CI VM)
+  and compares every looked-up frame with software decode within 2/255; when VideoToolbox cannot
+  open a session it logs why and checks the software fallback instead. `CUTFRAME_HW_CLIPS` adds
+  clips on a real Mac (HDR parity: 4K HEVC Main 10 HLG phone clips). `tests/playback_hw.rs` now
+  also builds on macOS (ignored, manual).
+- **Step 2 (zero copy): deferred** per ADR-0010 decision 5: only if copy-back misses the playback
+  budget on the friend's Mac.
+- **Not manually tested:** the 4K HEVC 10-bit HDR measurements on a real Mac (fps, dropped
+  frames, CPU load) and HDR colour parity with real phone clips.

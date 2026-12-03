@@ -8,6 +8,7 @@
 //!   [`picture`] (RGB pictures, JPEG), [`still`] (HEIF tile grids) and [`waveform`].
 //! - [`cache`]: the content-keyed preview cache on disk.
 //! - `d3d12` (Windows): D3D12VA hardware decode on the render device and zero-copy frames.
+//! - `videotoolbox` (macOS): VideoToolbox hardware decode with frames copied back to the CPU.
 //! - [`readers`]: the video reader threads and the frame provider of the render graph.
 //!
 //! FFmpeg 4+ registers its codecs and formats on its own, so there is no global init step.
@@ -30,6 +31,8 @@ mod reader;
 pub mod readers;
 pub mod still;
 mod tonemap;
+#[cfg(target_os = "macos")]
+mod videotoolbox;
 pub mod waveform;
 
 #[cfg(windows)]
@@ -39,6 +42,36 @@ pub use ffmpeg::{FfmpegInfo, FfmpegProblem, LibraryInfo};
 pub use fingerprint::{fingerprint, modified_millis};
 pub use frame::{CpuFrame, DecodedVideoFrame, FrameData, PlaneBuf, PlaneLayout, SampleDepth};
 pub use probe::{Probed, probe, probe_cancellable};
+
+/// The hardware video decoders and encoders this machine has, by FFmpeg name (Preferences →
+/// Performance, F0.13).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VideoAcceleration {
+    pub decoders: Vec<String>,
+    pub encoders: Vec<String>,
+}
+
+/// The hardware video codecs of this machine, or `None` where they are not detected (Windows for
+/// now). On macOS: the codecs VideoToolbox decodes in hardware (`VTIsHardwareDecodeSupported`)
+/// and the VideoToolbox encoders our FFmpeg has; whether the media engine accepts an encoder is
+/// decided per export (`export::encoders`). Detected once per process.
+pub fn video_acceleration() -> Option<VideoAcceleration> {
+    #[cfg(target_os = "macos")]
+    {
+        static DETECTED: std::sync::OnceLock<VideoAcceleration> = std::sync::OnceLock::new();
+        let detected = DETECTED.get_or_init(|| VideoAcceleration {
+            decoders: videotoolbox::hardware_decoders(),
+            encoders: crate::export::encoders::PLATFORM_ENCODERS
+                .iter()
+                .filter(|name| rsmpeg::avcodec::AVCodec::find_encoder_by_name(name).is_some())
+                .map(|name| name.to_string_lossy().into_owned())
+                .collect(),
+        });
+        Some(detected.clone())
+    }
+    #[cfg(not(target_os = "macos"))]
+    None
+}
 
 /// File extensions (lowercase, without the dot) that import takes from a folder and the file
 /// dialog offers. A file named explicitly is always tried, whatever its extension.

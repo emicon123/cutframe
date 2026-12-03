@@ -23,7 +23,7 @@ UI mirrors it from `playback-tick` (task 0330, `docs/design/playback.md`).
 | `build_plan` (pure) | `crates/engine/src/render/plan.rs` | implemented |
 | `Compositor`, source cache, layer and present passes | `render/compositor.rs`, `present.rs`, `shaders/layer.wgsl`, `present.wgsl` | implemented |
 | Source convert + HDR tone map | `render/convert.rs`, `shaders/convert.wgsl`, `crates/engine/src/color.rs` | implemented |
-| Video readers, hardware decode (D3D12VA zero-copy) | `crates/engine/src/media/readers/`, `media/d3d12.rs` | implemented |
+| Video readers, hardware decode (D3D12VA zero-copy; macOS: VideoToolbox copy-back) | `crates/engine/src/media/readers/`, `media/d3d12.rs`, `media/videotoolbox.rs` | implemented (macOS: task 0450 step 1) |
 | Clip speed, reverse (GOP-reverse reader mode), freeze frames | `render/plan.rs`, `render/frames.rs` (`Pace`), `media/readers/window.rs`, `playback/scheduler.rs` | implemented (task 0370, [§9.1](#91-speed-reverse-and-freeze-frames-task-0370)) |
 | `OfflineRenderer` (export entry point) | `render/offline.rs` | implemented; the export loop drives it (`engine::export::run`, [06](06-media-pipeline.md) §11) |
 | Offscreen read-back | `crates/engine/src/render/offscreen.rs` | implemented |
@@ -325,6 +325,14 @@ record where 0320 differs. The parts that constrain every other document:
   `NV12`/`P010`; per-stream fallback to hardware decode with download, then software;
   `CUTFRAME_HWDECODE=off` forces software. A sampled hardware frame is transitioned back to `COMMON`
   and released only after its submission completed. Reverse readers always download (§9.1).
+  **macOS** (task 0450 step 1, ADR-0010 decision 5): one `AV_HWDEVICE_TYPE_VIDEOTOOLBOX`
+  device context per pool (pools without a GPU decode in software, as on Windows); `get_format`
+  takes `AV_PIX_FMT_VIDEOTOOLBOX` for 4:2:0 8/10-bit streams of at least 256 x 256, and every
+  frame is copied back with `av_hwframe_transfer_data` to `NV12`/`P010` CPU planes
+  (`DecodePath::Download`). Other formats, a codec without a VideoToolbox hwaccel, a session
+  that fails to open (H.264 without a hardware decoder, e.g. on a VM) or a mid-stream error
+  reopen the stream in software, remembered per media and logged once. Zero copy is step 2,
+  only if copy-back misses the playback budget on a real Mac.
 - **Threads.** `AppState.snapshot` is an `Arc<ArcSwap<Project>>` shared with the engine, so engine
   threads never take the document lock (ADR-0004). The preview thread owns its compositor and reader
   pool; an `OfflineRenderer` has its own on the same device.

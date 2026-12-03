@@ -17,14 +17,15 @@
 //! source seconds of the main clip). In `main`, `CUTFRAME_PLAYBACK_SPEED` (percent, default 100)
 //! and `CUTFRAME_PLAYBACK_REVERSE=1` set the main clip's speed and direction
 //! (`clip-speed-audio.md` §8: 2x and 0.5x, reverse 1080p and 4K through the GOP-reverse reader).
-//! The run prints the process's working set before and its peak after.
+//! The run prints the process's working set before and its peak after (macOS: the resident set
+//! size before and after; VideoToolbox decode with copy-back, task 0450).
 //!
 //! `CUTFRAME_PLAYBACK_EXPORT=1` runs a 1080p export of the same project (YouTube 1080p,
 //! Recommended, the encoders of `CUTFRAME_ENCODERS`) on a below-normal thread on the same device
 //! while playing, throttled by the transport as in the app (export.md §4.7, §10: playback keeps
 //! its budget).
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 use std::path::Path;
 use std::sync::Arc;
@@ -460,6 +461,7 @@ fn playback_drops_no_frames() {
 
 /// A memory counter of this process (`WorkingSet64`, `PeakWorkingSet64`) in bytes, read with
 /// PowerShell outside the timed loop; 0 when it cannot be read.
+#[cfg(windows)]
 fn working_set(counter: &str) -> u64 {
     let script = format!("(Get-Process -Id {}).{counter}", std::process::id());
     std::process::Command::new("powershell")
@@ -468,6 +470,24 @@ fn working_set(counter: &str) -> u64 {
         .ok()
         .and_then(|out| String::from_utf8_lossy(&out.stdout).trim().parse().ok())
         .unwrap_or(0)
+}
+
+/// The resident set size of this process in bytes (`ps -o rss=`; macOS has no peak counter
+/// there, so both counters read the current size), outside the timed loop; 0 when it cannot be
+/// read.
+#[cfg(target_os = "macos")]
+fn working_set(_counter: &str) -> u64 {
+    std::process::Command::new("ps")
+        .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+        .output()
+        .ok()
+        .and_then(|out| {
+            String::from_utf8_lossy(&out.stdout)
+                .trim()
+                .parse::<u64>()
+                .ok()
+        })
+        .map_or(0, |kib| kib * 1024)
 }
 
 /// Main-thread time per transport command (playback.md §11: <= 0.1 ms).

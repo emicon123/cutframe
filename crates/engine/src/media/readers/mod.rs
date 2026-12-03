@@ -4,8 +4,9 @@
 //! [`ReaderPool`] implements [`FrameProvider`] over a project snapshot. It opens a reader thread
 //! per (media, video stream) on first use, at most [`ReaderOptions::max_readers`] of them, of
 //! which at most [`ReaderOptions::max_hw_readers`] decode in hardware (D3D12VA on the render
-//! device, zero-copy when the device samples NV12/P010). Readers that the frames of the last
-//! 5 s did not use are closed. Images are decoded once on a worker thread.
+//! device, zero-copy when the device samples NV12/P010; VideoToolbox with frames copied back on
+//! macOS). Readers that the frames of the last 5 s did not use are closed. Images are decoded
+//! once on a worker thread.
 //!
 //! Each reader runs forward (decode ahead from a seek point) or, for reversed clips, in
 //! GOP-reverse mode (`clip-speed-audio.md` §5.2, `window.rs`): the pool binds readers per media
@@ -52,9 +53,11 @@ use crate::render::frames::{FetchPolicy, FrameLookup, FrameProvider, Pace, Place
 
 #[cfg(windows)]
 use super::d3d12::{HwDevice, MIN_HW_EXTENT, READER_QUEUE_DEPTH};
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+use super::videotoolbox::{HwDevice, MIN_HW_EXTENT, READER_QUEUE_DEPTH};
+#[cfg(not(any(windows, target_os = "macos")))]
 const READER_QUEUE_DEPTH: usize = 6;
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 const MIN_HW_EXTENT: i32 = 256;
 
 /// Readers in GOP-reverse mode at most (counted against [`ReaderOptions::max_readers`]): each
@@ -254,7 +257,7 @@ pub struct ReaderPool {
     options: ReaderOptions,
     #[cfg(windows)]
     gpu: Option<Arc<GpuContext>>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     hw_device: Option<Arc<HwDevice>>,
     hw_allowed: bool,
     zero_copy: bool,
@@ -314,13 +317,26 @@ impl ReaderPool {
             },
             _ => None,
         };
+        // VideoToolbox copies frames back, so it needs no GPU; a pool without one still decodes
+        // everything in software, as on Windows.
+        #[cfg(target_os = "macos")]
+        let hw_device = match &gpu {
+            Some(_) if hw_allowed && options.max_hw_readers > 0 => match HwDevice::new() {
+                Ok(device) => Some(Arc::new(device)),
+                Err(err) => {
+                    tracing::info!(%err, "no VideoToolbox decode; decoding in software");
+                    None
+                }
+            },
+            _ => None,
+        };
         let zero_copy = gpu.as_ref().is_some_and(|g| g.supports_zero_copy_video());
         let notifier = Arc::new(Notifier::new(Box::new(events)));
         Self {
             options,
             #[cfg(windows)]
             gpu,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             hw_device,
             hw_allowed,
             zero_copy,
@@ -540,8 +556,23 @@ impl ReaderPool {
         } else {
             DecodePath::Software
         };
-        // Hardware decode is D3D12VA only (VideoToolbox: task 0450).
-        #[cfg(not(windows))]
+        // VideoToolbox copy-back (task 0450 step 1): `zero_copy` is false on Metal, so a hardware
+        // path is always `Download`.
+        #[cfg(target_os = "macos")]
+        let hw = match (path, &self.hw_device) {
+            (DecodePath::Software, _) | (_, None) => None,
+            (_, Some(device)) => self.hw_slots.try_acquire().map(|slot| worker::HwContext {
+                device: Arc::clone(device),
+                slot,
+            }),
+        };
+        #[cfg(target_os = "macos")]
+        let path = if hw.is_some() {
+            DecodePath::Download
+        } else {
+            DecodePath::Software
+        };
+        #[cfg(not(any(windows, target_os = "macos")))]
         let path = {
             let _ = path;
             DecodePath::Software
@@ -567,7 +598,7 @@ impl ReaderPool {
                 frame: binding.source_frame(),
             },
             path,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             hw,
             software_threads: self.software_threads,
             depth: READER_QUEUE_DEPTH,
@@ -589,9 +620,9 @@ impl ReaderPool {
     }
 
     fn has_hw_device(&self) -> bool {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         return self.hw_device.is_some();
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         false
     }
 

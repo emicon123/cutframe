@@ -33,7 +33,7 @@ use windows::Win32::Foundation::FILETIME;
 use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
 
 use super::*;
-use crate::media::decode::open_decoder_with_threads;
+use crate::media::decode::{download_hw_frame as download, open_decoder_with_threads};
 use crate::media::reader::VideoReader;
 
 static ERRORS: AtomicUsize = AtomicUsize::new(0);

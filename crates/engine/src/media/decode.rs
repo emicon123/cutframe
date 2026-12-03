@@ -75,6 +75,27 @@ pub(crate) fn send_and_receive(
     }
 }
 
+/// Copies a hardware frame (D3D12VA on Windows, VideoToolbox on macOS) to CPU memory (`NV12` or
+/// `P010` planes), with its properties (pts, colour). FFmpeg orders the copy after the decode
+/// (D3D12VA: on the GPU; VideoToolbox: the frame is output only once decoded), so no wait is
+/// needed first.
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) fn download_hw_frame(frame: &AVFrame) -> Result<AVFrame, MediaError> {
+    let mut cpu = AVFrame::new();
+    cpu.hwframe_transfer_data(frame).map_err(|err| {
+        MediaError::new(
+            MediaErrorKind::Damaged,
+            format!("hardware frame download: {err}"),
+        )
+    })?;
+    // SAFETY: two valid frames.
+    let ret = unsafe { ffi::av_frame_copy_props(cpu.as_mut_ptr(), frame.as_ptr()) };
+    if ret < 0 {
+        return Err(map_error(ret, "frame properties"));
+    }
+    Ok(cpu)
+}
+
 /// Media times (container time minus `info.origin`) of every frame of the video stream of `info`,
 /// in presentation order, decoded in software. For tests and diagnostics: it decodes the whole
 /// stream.

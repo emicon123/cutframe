@@ -1253,7 +1253,7 @@ pub struct GpuInfoView {
     pub presents_to_window: bool,
     /// Why this is not the first-choice adapter; `None` = it is.
     pub fallback: Option<GpuFallback>,
-    /// Hardware video decoders/encoders. Always `None` until media decoding exists.
+    /// Hardware video decoders/encoders; `None` where they are not detected (Windows for now).
     pub video_acceleration: Option<VideoAccelerationView>,
 }
 
@@ -1282,7 +1282,7 @@ pub enum GpuFallback {
     DeviceLost,
 }
 
-/// Hardware video codecs, by FFmpeg name (e.g. `h264_d3d11va`). Not filled yet.
+/// Hardware video codecs, by FFmpeg name (e.g. `hevc_videotoolbox`); filled on macOS only.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct VideoAccelerationView {
@@ -1312,7 +1312,16 @@ impl From<&engine::render::GpuInfo> for GpuInfoView {
                 FallbackReason::NoHardwareAdapter => GpuFallback::NoHardwareAdapter,
                 FallbackReason::DeviceLost => GpuFallback::DeviceLost,
             }),
-            video_acceleration: None,
+            video_acceleration: engine::media::video_acceleration().map(Into::into),
+        }
+    }
+}
+
+impl From<engine::media::VideoAcceleration> for VideoAccelerationView {
+    fn from(acceleration: engine::media::VideoAcceleration) -> Self {
+        Self {
+            decoders: acceleration.decoders,
+            encoders: acceleration.encoders,
         }
     }
 }
@@ -1548,7 +1557,11 @@ mod tests {
                 "driver": "",
                 "presentsToWindow": true,
                 "fallback": "noHardwareAdapter",
-                "videoAcceleration": null,
+                // `null` on Windows; detected on this machine on macOS.
+                "videoAcceleration": engine::media::video_acceleration().map(|a| serde_json::json!({
+                    "decoders": a.decoders,
+                    "encoders": a.encoders,
+                })),
             })
         );
         let keys = [

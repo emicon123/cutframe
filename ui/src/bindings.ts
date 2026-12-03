@@ -1927,7 +1927,7 @@ export type GpuInfoView_Deserialize = {
 	presentsToWindow: boolean,
 	/**  Why this is not the first-choice adapter; `None` = it is. */
 	fallback?: GpuFallback | null,
-	/**  Hardware video decoders/encoders. Always `None` until media decoding exists. */
+	/**  Hardware video decoders/encoders; `None` where they are not detected (Windows for now). */
 	videoAcceleration?: VideoAccelerationView | null,
 };
 
@@ -1946,7 +1946,7 @@ export type GpuInfoView_Serialize = {
 	presentsToWindow: boolean,
 	/**  Why this is not the first-choice adapter; `None` = it is. */
 	fallback: GpuFallback | null,
-	/**  Hardware video decoders/encoders. Always `None` until media decoding exists. */
+	/**  Hardware video decoders/encoders; `None` where they are not detected (Windows for now). */
 	videoAcceleration: VideoAccelerationView | null,
 };
 
@@ -3583,7 +3583,7 @@ export type Vec2 = {
 	y: number | null,
 };
 
-/**  Hardware video codecs, by FFmpeg name (e.g. `h264_d3d11va`). Not filled yet. */
+/**  Hardware video codecs, by FFmpeg name (e.g. `hevc_videotoolbox`); filled on macOS only. */
 export type VideoAccelerationView = {
 	decoders: string[],
 	encoders: string[],
