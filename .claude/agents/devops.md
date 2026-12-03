@@ -28,7 +28,7 @@ with no updater (open review item F31; code signing, F32, is dropped: private us
 
 ```
 .github/workflows/
-├── ci.yml                  manual only (workflow_dispatch): one Windows job (fmt, ui gates, clippy, tests, bindings, deny, installer, smoke test)
+├── ci.yml                  manual only (workflow_dispatch): per platform two parallel jobs, checks (fmt, ui gates, clippy, tests, bindings, deny) and package (installer/bundle, smoke test)
 └── release.yml             on tag v*: Windows build → NSIS → updater artifacts → draft release
 scripts/
 ├── setup-dev-windows.ps1   (target) winget: Rustup, LLVM, Node, pnpm; then fetch-ffmpeg

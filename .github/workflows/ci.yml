@@ -23,10 +23,17 @@ env:
 
 jobs:
   # Windows is the primary platform (CLAUDE.md, ADR-0010). Local checks on the developer's Windows
-  # machine are the gate; this job is an optional, manually started clean-checkout run.
-  # Cheap checks run first so a formatting or UI error fails within minutes, before the Rust build.
+  # machine are the gate; these jobs are an optional, manually started clean-checkout run.
+  #
+  # Each platform runs two jobs in parallel (same checks as one job, about half the wall time): the
+  # checks job (`pnpm check` steps, cargo-deny) and the package job (release build, installer or
+  # bundle checks, smoke test). The package job does not need the checks job's output, so it does not
+  # wait for it; the release build has its own cargo profile and would not reuse the debug build
+  # anyway. Each job has its own rust-cache entry (the key includes the job id), so the release
+  # target does not evict the dev/test target. Cheap checks run first so a formatting or UI error
+  # fails within minutes, before the Rust build.
   windows:
-    name: Windows (checks, tests, licences, installer, smoke test)
+    name: Windows (checks, tests, licences)
     if: inputs.platforms != 'macos'
     runs-on: windows-latest
     steps:
@@ -125,6 +132,68 @@ jobs:
       # deny.toml's [graph] defaults to the default feature set for a plain local `cargo deny check`.
       - name: Licences, advisories, bans and sources (cargo-deny)
         run: cargo deny --all-features check
+
+  windows-installer:
+    name: Windows (installer, smoke test)
+    if: inputs.platforms != 'macos'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions-rust-lang/setup-rust-toolchain@v2 # reads rust-toolchain.toml (rustfmt, clippy), caches cargo
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      # bindgen 0.71 (rusty_ffmpeg 0.16, FFmpeg 7.1) turns AVFormatContext & co. into opaque types
+      # with libclang 21+, so rsmpeg needs LLVM 20 (README). The runner image may ship a newer LLVM,
+      # so install the pinned 20.1.8 into the cache dir and point LIBCLANG_PATH at it before the
+      # FFmpeg step (fetch-ffmpeg.ps1 keeps an existing LIBCLANG_PATH).
+      - uses: actions/cache@v5
+        id: llvm-cache
+        with:
+          path: ${{ runner.temp }}\llvm-20.1.8
+          key: llvm-20.1.8-win64
+      - name: Install LLVM 20.1.8 (libclang for bindgen)
+        if: steps.llvm-cache.outputs.cache-hit != 'true'
+        run: |
+          $exe = Join-Path $env:RUNNER_TEMP 'LLVM-20.1.8-win64.exe'
+          Invoke-WebRequest -Uri 'https://github.com/llvm/llvm-project/releases/download/llvmorg-20.1.8/LLVM-20.1.8-win64.exe' -OutFile $exe
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash.ToLowerInvariant()
+          if ($hash -ne '3197846a2b19063687dd56e93e34cd941e3548d907f23a6131571321bdf9fe7b') { throw "LLVM installer SHA-256 mismatch: $hash" }
+          $dest = Join-Path $env:RUNNER_TEMP 'llvm-20.1.8'
+          $p = Start-Process -FilePath $exe -ArgumentList '/S', "/D=$dest" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "LLVM installer exited with $($p.ExitCode)" }
+      - name: Use LLVM 20.1.8 for bindgen
+        run: |
+          $bin = Join-Path $env:RUNNER_TEMP 'llvm-20.1.8\bin'
+          if (-not (Test-Path -LiteralPath (Join-Path $bin 'libclang.dll'))) { throw "libclang.dll not found in $bin" }
+          "LIBCLANG_PATH=$bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      # Pinned LGPL shared FFmpeg (scripts/ffmpeg.json): download, SHA-256 check, licence gate
+      # (scripts/check-ffmpeg-license.ps1 fails on any non-LGPL DLL or GPL configure flag), then
+      # FFMPEG_DIR / FFMPEG_INCLUDE_DIR / FFMPEG_LIBS_DIR / FFMPEG_LINK_MODE / LIBCLANG_PATH go to
+      # GITHUB_ENV and .ffmpeg\bin to GITHUB_PATH. Must run before any cargo step: src-tauri's
+      # bundle.resources glob needs .ffmpeg\bin\*.dll and rsmpeg links against .ffmpeg\lib.
+      - name: Provision FFmpeg (pinned, SHA-256 and LGPL checked)
+        run: ./scripts/fetch-ffmpeg.ps1
+
+      # whisper.cpp (crate speech, ADR-0011) is built by whisper-rs-sys through the cmake crate on every
+      # cargo build. Show which CMake and Visual Studio generator that build will use, and fail here,
+      # with the fix, if the image ever pairs a newer Visual Studio with a CMake that lacks its
+      # generator. The GGML_* / CMAKE_*_FLAGS_* settings come from .cargo/config.toml, which cargo reads
+      # on its own; nothing needs to be exported.
+      - name: CMake for whisper.cpp
+        run: ./scripts/check-toolchain.ps1
+
+      # Third-party licence notices for the About dialog (ui/src/generated/licenses.json): Rust crates
+      # linked into the app, bundled npm packages, the Rust std and the FFmpeg LGPL notice + source
+      # offer. Runs after the FFmpeg step (it reads .ffmpeg\NOTICE.txt) and before the UI build; it
+      # fails on a package without licence or licence text and on GPL/AGPL/LGPL-only npm packages.
+      - name: Third-party licence notices
+        run: pnpm gen:licenses
 
       - name: Build NSIS installer
         run: pnpm tauri build
@@ -285,17 +354,17 @@ jobs:
           path: target/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
 
-  # macOS 13+ on Apple Silicon (ADR-0010). No Mac is available, so this job is the macOS gate
+  # macOS 13+ on Apple Silicon (ADR-0010). No Mac is available, so these jobs are the macOS gate
   # (decision 10): FFmpeg setup, the `pnpm check` steps, the .app bundle, bundle checks (rpaths,
   # Frameworks, minimum OS, ad-hoc signature, licences) and the smoke test.
   #
-  # Unlike the Windows job, the checks do not stop at the first failure: while the port is in
+  # Unlike the Windows jobs, the checks do not stop at the first failure: while the port is in
   # progress (tasks 0430-0470) a run should show everything that is still broken. Every check after
   # the FFmpeg setup runs as long as that setup succeeded (`!cancelled()`), and the bundle checks run
   # as long as the bundle was built; any failed step still fails the job. Nothing is skipped
   # because it is "not ready on macOS yet".
   macos:
-    name: macOS arm64 (checks, tests, licences, app bundle, smoke test)
+    name: macOS arm64 (checks, tests)
     if: inputs.platforms != 'windows'
     runs-on: macos-latest # arm64 (Apple Silicon); ADR-0010: no Intel or universal build
     timeout-minutes: 120
@@ -373,8 +442,59 @@ jobs:
       # cargo-deny is not repeated here: the Windows job runs it with --all-features, and its result
       # does not depend on the host.
 
+  # The macOS app bundle, its checks and the smoke test, in parallel with `macos` (see the
+  # Windows jobs). Same env as `macos`: the release build compiles whisper.cpp and Rust code too.
+  macos-bundle:
+    name: macOS arm64 (app bundle, smoke test)
+    if: inputs.platforms != 'windows'
+    runs-on: macos-latest # arm64 (Apple Silicon); ADR-0010: no Intel or universal build
+    timeout-minutes: 120
+    env:
+      # ADR-0010 decision 2: the deployment target is 13.0 for the Rust build too (the bundle's
+      # LSMinimumSystemVersion comes from src-tauri/tauri.macos.conf.json).
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+      # whisper.cpp (crate speech, ADR-0011): .cargo/config.toml sets MSVC optimisation flags for
+      # Windows; a variable set here wins over cargo's [env], so clang gets its own.
+      CMAKE_C_FLAGS_RELEASE: "-O3 -DNDEBUG"
+      CMAKE_CXX_FLAGS_RELEASE: "-O3 -DNDEBUG"
+      CMAKE_C_FLAGS_RELWITHDEBINFO: "-O2 -g -DNDEBUG"
+      CMAKE_CXX_FLAGS_RELWITHDEBINFO: "-O2 -g -DNDEBUG"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions-rust-lang/setup-rust-toolchain@v2 # reads rust-toolchain.toml (rustfmt, clippy), caches cargo
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      # bindgen 0.71 (rusty_ffmpeg 0.16) needs libclang 20 or older. It finds the Command Line
+      # Tools' libclang through xcode-select; logged so a runner image change is easy to spot.
+      - name: Toolchain versions
+        run: |
+          sw_vers
+          uname -m
+          xcode-select -p
+          clang --version
+          rustc --version
+          node --version
+          pnpm --version
+
+      # Pinned LGPL shared FFmpeg (scripts/ffmpeg.json "macos-arm64"): download, SHA-256 check,
+      # licence gate, then FFMPEG_DIR / FFMPEG_INCLUDE_DIR / FFMPEG_LIBS_DIR / FFMPEG_LINK_MODE go to
+      # GITHUB_ENV and .ffmpeg/bin to GITHUB_PATH. Must run before any cargo step.
+      - name: Provision FFmpeg (pinned, SHA-256 and LGPL checked)
+        id: ffmpeg
+        run: pnpm setup:ffmpeg
+
+      # Generates ui/src/generated/licenses.json, which the UI build inside `tauri build` bundles.
+      - name: Third-party licence notices
+        if: ${{ !cancelled() && steps.ffmpeg.outcome == 'success' }}
+        run: pnpm gen:licenses
+
       # Only the .app (the .dmg and the updater bundle belong to release.yml, task 0470). As in the
-      # Windows job, src-tauri/tauri.updater.conf.json is NOT merged, so createUpdaterArtifacts stays
+      # Windows installer job, src-tauri/tauri.updater.conf.json is NOT merged, so createUpdaterArtifacts stays
       # off and the build needs no TAURI_SIGNING_PRIVATE_KEY. src-tauri/tauri.macos.conf.json is
       # merged automatically on macOS: it copies the FFmpeg dylibs into Contents/Frameworks and signs
       # ad-hoc (signingIdentity "-"; Tauri signs nothing without an identity).
