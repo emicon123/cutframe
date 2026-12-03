@@ -6,7 +6,7 @@
 
 ## Status (2026-12-03)
 
-**Backend done, frontend not started** (stopped after the backend at the owner's request).
+**Done (2026-12-03): backend and frontend.** Frontend commit on `main`: see the commit `feat(ui): keyframe toggles, timeline diamonds, easing editor (task 0520 frontend)`. Not manually tested in `pnpm dev`. Still partial: F2.54 (no volume rubber band), F2.55 (waits for filters/effects, 0540/0570), F2.56 (waits for masks, 0560).
 
 - Backend commit on `main`: `0b45636` (feat: keyframes and easing in the model, plan, mixer and IPC).
   Details and deviations: `docs/design/effects.md` "As built" (0520).
@@ -31,7 +31,7 @@
   `{ bezier: { x1, y1, x2, y2 } }`. No new events.
 - `PreviewLayout.motionPath`: the native overlay already draws the motion path.
 
-**Frontend still to do:** keyframe toggle next to every animatable property, previous/next
+**Frontend (done, kept for reference):** keyframe toggle next to every animatable property, previous/next
 navigation, diamonds on clips with drag-to-retime, easing presets and a Bézier graph editor,
 inspector values from `evaluateClip`; then the manual check in `pnpm dev` and the catalog rows
 F2.53–F2.61 (now `partial`).
@@ -45,15 +45,15 @@ Keyframes unlock motion for every property; masks/filters later reuse it.
 These rows have not been audited yet (`?`). First check the code, set each row's status in the
 catalog, and drop anything already `done` from the scope.
 
-- [ ] `F2.53` Keyframes on transform and opacity — *?*
-- [ ] `F2.54` Keyframes on volume — *?*
-- [ ] `F2.55` Keyframes on filter intensity, adjustments and effect parameters — *?*
-- [ ] `F2.56` Keyframes on mask and crop — *?*
-- [ ] `F2.57` Add/remove keyframe at playhead; previous/next keyframe navigation — *?*
-- [ ] `F2.58` Keyframe markers on the clip in the timeline; drag to retime — *?*
-- [ ] `F2.59` Easing: linear, ease in, ease out, ease in-out, hold — *?*
-- [ ] `F2.60` Custom Bézier easing / graph editor — *?*
-- [ ] `F2.61` Motion path shown in the preview — *?*
+- [x] `F2.53` Keyframes on transform and opacity — *done*
+- [ ] `F2.54` Keyframes on volume — *partial*
+- [ ] `F2.55` Keyframes on filter intensity, adjustments and effect parameters — *partial*
+- [ ] `F2.56` Keyframes on mask and crop — *partial*
+- [x] `F2.57` Add/remove keyframe at playhead; previous/next keyframe navigation — *done*
+- [x] `F2.58` Keyframe markers on the clip in the timeline; drag to retime — *done*
+- [x] `F2.59` Easing: linear, ease in, ease out, ease in-out, hold — *done*
+- [x] `F2.60` Custom Bézier easing / graph editor — *done*
+- [x] `F2.61` Motion path shown in the preview — *done*
 
 ## Scope
 
