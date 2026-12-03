@@ -182,9 +182,11 @@ impl Easing {
     /// The two curves that together run exactly like this one when a keyframe is inserted at the
     /// time fraction `s` (in `0 < s < 1`) of its segment: de Casteljau subdivision of the Bézier,
     /// each half renormalised to the unit square. `Linear` and `Hold` split into themselves. A
-    /// half whose value does not change (a flat piece of the curve) becomes `Linear`, and points
-    /// are clamped into the valid ranges, so the halves are close to (not always exactly) the
-    /// original in those rare cases.
+    /// half whose value does not change (a flat piece of the curve) becomes `Linear`. A piece of
+    /// a custom curve can need control points outside the valid ranges (x outside 0..=1 when the
+    /// curve's speed in x changes sharply, y beyond -1..=2 when its value barely changes); those
+    /// are clamped, so such halves only approximate the original. Trims and splits still keep
+    /// the values at the cut exactly ([`Animated::window`] sets them).
     pub fn split(self, s: f64) -> (Easing, Easing) {
         let Some([x1, y1, x2, y2]) = self.control_points() else {
             return (self, self);
@@ -356,11 +358,19 @@ impl<T: Interpolate> Animated<T> {
         if self.keyframes.is_empty() {
             return;
         }
+        // Both edge values come from the original curves: the second cut evaluates a curve the
+        // first one split, whose f32 control points are only close to the original.
+        let edges = [(from, self.at(from)), (to, self.at(to))];
         if self.keyframes.first().is_some_and(|k| k.time < from) {
             self.cut_at(from);
         }
         if self.keyframes.last().is_some_and(|k| k.time > to) {
             self.cut_at(to);
+        }
+        for (time, value) in edges {
+            if let Some(i) = self.key_index(time) {
+                self.keyframes[i].value = value;
+            }
         }
         for key in &mut self.keyframes {
             key.time = key.time - from;

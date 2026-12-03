@@ -326,15 +326,38 @@ proptest! {
 
     /// Windowing (a trim or a split half) keeps the animation inside the window: `at` there
     /// equals the original `at` (exactly for linear and hold, within float error for split
-    /// curves). Custom curves are drawn with y in 0..=1 so that split halves need no clamping.
+    /// curves). Custom curves are drawn with a linear x (x1 = 1/3, x2 = 2/3) and a rising y in
+    /// 0..=1, whose pieces are always representable; other custom curves can have pieces whose
+    /// control points need clamping (see `Easing::split`), checked by the next test.
     #[test]
     fn window_keeps_the_values_inside(
         keys in keys(prop_oneof![
             Just(Easing::Linear), Just(Easing::EaseIn), Just(Easing::EaseOut),
             Just(Easing::EaseInOut), Just(Easing::Hold),
-            (0.0f32..=1.0, 0.0f32..=1.0, 0.0f32..=1.0, 0.0f32..=1.0)
-                .prop_map(|(x1, y1, x2, y2)| Easing::Bezier { x1, y1, x2, y2 }),
+            (0.0f32..=1.0, 0.0f32..=1.0).prop_map(|(a, b)| Easing::Bezier {
+                x1: 1.0 / 3.0, y1: a.min(b), x2: 2.0 / 3.0, y2: a.max(b),
+            }),
         ]),
+        from in 0i64..=10_000,
+        len in 1i64..=10_000,
+    ) {
+        let original = animated(keys);
+        let to = from + len;
+        let mut cut = original.clone();
+        cut.window(Time(from), Time(to));
+        for t in (from..=to).step_by((len as usize / 37).max(1)) {
+            let want = original.at(Time(t));
+            let got = cut.at(Time(t - from));
+            let tolerance = 1e-2 * (1.0 + want.abs());
+            prop_assert!((want - got).abs() <= tolerance, "at {}: {} vs {}", t, want, got);
+        }
+    }
+
+    /// For every valid curve, windowing keeps the keyframes inside the window with valid curves,
+    /// and the values at both edges exactly.
+    #[test]
+    fn window_keeps_the_edge_values_exactly(
+        keys in keys(easing()),
         from in 0i64..=10_000,
         len in 1i64..=10_000,
     ) {
@@ -346,13 +369,9 @@ proptest! {
             prop_assert!(Time::ZERO <= k.time && k.time <= Time(len));
             prop_assert!(k.easing.is_valid());
         }
-        for t in (from..=to).step_by((len as usize / 37).max(1)) {
-            let want = original.at(Time(t));
-            let got = cut.at(Time(t - from));
-            let tolerance = 1e-2 * (1.0 + want.abs());
-            prop_assert!((want - got).abs() <= tolerance, "at {}: {} vs {}", t, want, got);
+        for t in (0..=len).step_by((len as usize / 37).max(1)) {
+            prop_assert!(cut.at(Time(t)).is_finite());
         }
-        // The edges themselves are exact.
         prop_assert!((cut.at(Time::ZERO) - original.at(Time(from))).abs() <= 1e-5);
         prop_assert!((cut.at(Time(len)) - original.at(Time(to))).abs() <= 1e-5);
     }

@@ -1487,6 +1487,7 @@ mod tests {
                 clip,
                 rotate: (32.0, -24.0),
             }),
+            motion_path: Vec::new(),
         };
         let json = serde_json::to_value(crate::ipc::events::PreviewLayout::from(&layout)).unwrap();
         let point = |x: f32, y: f32| serde_json::json!({ "x": x, "y": y });

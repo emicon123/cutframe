@@ -1004,9 +1004,11 @@ Keyframes and easing are implemented as §4.3, §4.4, §5.6 and §6 describe, fo
   boundary keyframe with `Animated::cut_at`: the segment's curve is split by de Casteljau
   subdivision of its cubic Bézier and each half renormalised, so the animation inside the clip is
   unchanged (proptest `window_keeps_the_values_inside`). A split named curve becomes a custom
-  `bezier` on the halves. A half whose value does not change becomes `linear`, and points are
-  clamped into range; only then is the result approximate. `linear` and `hold` split into
-  themselves.
+  `bezier` on the halves. A half whose value does not change becomes `linear`. A piece of a
+  custom curve can need control points out of range (x outside 0..=1 where the curve's x speed
+  changes sharply, y beyond -1..=2 where its value barely changes); those are clamped and only
+  then is the piece approximate. The values at the cut stay exact in every case (proptest
+  `window_keeps_the_edge_values_exactly`). `linear` and `hold` split into themselves.
 - **Toggle does not split curves.** A keyframe added between two keyframes (`toggle_keyframe`,
   `set_clip_property` with `at`) takes the evaluated value and the easing of the segment it lands
   in; the earlier keyframe keeps its easing. Inside an eased segment the motion therefore changes

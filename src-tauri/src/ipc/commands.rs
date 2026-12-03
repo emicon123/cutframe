@@ -909,6 +909,7 @@ pub fn clear_animation(
 /// Errors: `invalidEdit` (unknown clip, `at` outside ±2^53 flicks).
 #[tauri::command]
 #[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
 pub fn evaluate_clip(
     state: State<'_, AppState>,
     clip: ClipId,
