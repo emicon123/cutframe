@@ -4,7 +4,7 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist", "src/bindings.ts", "src/components/ui"] },
+  { ignores: ["dist", "coverage", "src/bindings.ts", "src/components/ui"] },
   {
     files: ["**/*.{ts,tsx}"],
     extends: [

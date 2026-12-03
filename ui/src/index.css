@@ -124,7 +124,7 @@
     @apply h-full overflow-hidden;
   }
   body {
-    @apply bg-background text-foreground font-sans text-[13px] antialiased select-none;
+    @apply bg-background font-sans text-[13px] text-foreground antialiased select-none;
   }
   input,
   textarea {

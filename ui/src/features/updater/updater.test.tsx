@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { events, type IpcError, mockCommands, type UpdateInfo_Serialize } from "@/bindings";
@@ -205,19 +206,19 @@ describe("UpdatePrompt", () => {
     render(<UpdatePrompt />);
     await checkForUpdates({ manual: false });
 
-    expect(await screen.findByRole("heading", { name: t.updater.available("0.2.0") })).toBeTruthy();
-    expect(screen.queryByText("Faster export")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: t.updater.showNotes }));
-    expect(screen.getByText("Faster export")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: t.updater.available("0.2.0") })).toBeInTheDocument();
+    expect(screen.queryByText("Faster export")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: t.updater.showNotes }));
+    expect(screen.getByText("Faster export")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: t.updater.update }));
+    await userEvent.click(screen.getByRole("button", { name: t.updater.update }));
     await vi.waitFor(() => expect(calls).toEqual(["install"]));
     await events.updateProgress.emit({ state: "downloading", downloaded: "1048576", total: "4194304" });
     const bar = await screen.findByRole("progressbar", { name: t.updater.progressLabel });
-    expect(bar.getAttribute("aria-valuenow")).toBe("25");
+    expect(bar).toHaveAttribute("aria-valuenow", "25");
 
     await events.updateProgress.emit({ state: "ready" });
-    fireEvent.click(await screen.findByRole("button", { name: t.updater.restart }));
+    await userEvent.click(await screen.findByRole("button", { name: t.updater.restart }));
     await vi.waitFor(() => expect(calls).toEqual(["install", "restart"]));
   });
 
@@ -229,10 +230,10 @@ describe("UpdatePrompt", () => {
     await installUpdate();
     await events.updateProgress.emit({ state: "downloading", downloaded: "2048", total: null });
     const bar = await screen.findByRole("progressbar");
-    expect(bar.getAttribute("aria-valuenow")).toBeNull();
-    expect(screen.getByText("2.0 KB")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: t.updater.later }));
-    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(bar).not.toHaveAttribute("aria-valuenow");
+    expect(screen.getByText("2.0 KB")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: t.updater.later }));
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
   });
 
   it("shows a failed download with its reason and Retry", async () => {
@@ -244,8 +245,8 @@ describe("UpdatePrompt", () => {
     await checkForUpdates({ manual: false });
     await installUpdate();
     await events.updateProgress.emit({ state: "failed", error: rejected });
-    expect(await screen.findByText(t.errors.kinds.updateRejected)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: t.updater.retry }));
+    expect(await screen.findByText(t.errors.kinds.updateRejected)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: t.updater.retry }));
     await vi.waitFor(() => expect(calls).toEqual(["install", "install"]));
   });
 

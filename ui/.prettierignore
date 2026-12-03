@@ -1,4 +1,5 @@
 dist
+coverage
 src/bindings.ts
 pnpm-lock.yaml
 src/generated
