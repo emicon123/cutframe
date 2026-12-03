@@ -64,7 +64,7 @@ function commitOnce<V>(send: GestureSender<V>, value: V) {
 }
 
 const sender = (clips: ClipId[]) => (value: PropertyValue, phase: EditPhase) =>
-  commands.setClipProperty(clips, value, phase);
+  commands.setClipProperty(clips, value, null, phase);
 
 export function TransformSection({ targets, project }: SectionProps) {
   // The lock is UI state; it starts on when every clip is scaled uniformly.

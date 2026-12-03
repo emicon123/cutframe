@@ -123,7 +123,7 @@ export const appPointerDeps: PreviewPointerDeps = {
     return settings ? { width: settings.width, height: settings.height } : null;
   },
   setGuides: setPreviewGuides,
-  send: (clip, value, phase) => commands.setClipProperty([clip], value, phase),
+  send: (clip, value, phase) => commands.setClipProperty([clip], value, null, phase),
   editText: (clip) => void editTextClip(useProjectStore.getState().state?.project.tracks ?? [], clip),
 };
 

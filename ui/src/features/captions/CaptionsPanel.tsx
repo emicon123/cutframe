@@ -235,7 +235,9 @@ function TrackCaptions({
           format={formatPercent}
           parse={parsePercent}
           unit={t.inspector.units.percent}
-          send={(value, phase) => commands.setClipProperty(ids, { property: "positionY", value }, phase)}
+          send={(value, phase) =>
+            commands.setClipProperty(ids, { property: "positionY", value }, null, phase)
+          }
         />
         {track.locked && <p className="text-xs text-muted-foreground">{t.captions.locked}</p>}
       </div>

@@ -28,11 +28,10 @@ use super::IpcError;
 use super::events::{PlaybackTick, PreviewLayout};
 use super::types::{
     AboutInfo, AppInfo, BuildProfile, CacheInfo, ClipValues, EffectInfo, ExportCapabilities,
-    ExportCheck,
-    ExportSettings, ExportTarget, FontFamilyInfo, FontImport, JobId, PlaybackTarget, PreviewMode,
-    PreviewOverlay, PreviewQuality, PreviewRect, PreviewView, ProjectState, RecentProject,
-    RecoveryEntry, SeekMode, ShuttleKey, SpeechModel, SpeechModelInfo, SubtitleImport,
-    TranscriptionSettings, UpdateInfo,
+    ExportCheck, ExportSettings, ExportTarget, FontFamilyInfo, FontImport, JobId, PlaybackTarget,
+    PreviewMode, PreviewOverlay, PreviewQuality, PreviewRect, PreviewView, ProjectState,
+    RecentProject, RecoveryEntry, SeekMode, ShuttleKey, SpeechModel, SpeechModelInfo,
+    SubtitleImport, TranscriptionSettings, UpdateInfo,
 };
 use crate::captions::{self, ModelStore, TranscriptionEnv};
 use crate::export;

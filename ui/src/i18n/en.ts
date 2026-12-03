@@ -675,6 +675,11 @@ export const en = {
       importSubtitles: "Import Subtitles",
       splitCaption: "Split Caption",
       mergeCaptions: "Merge Captions",
+      toggleKeyframe: "Toggle Keyframe",
+      moveKeyframes: "Move Keyframes",
+      setKeyframeEasing: "Change Keyframe Easing",
+      removeKeyframes: "Remove Keyframes",
+      clearAnimation: "Clear Animation",
     } satisfies Record<HistoryLabel, string>,
     /** Shown for a key this UI build does not know. */
     unknown: "Last Action",

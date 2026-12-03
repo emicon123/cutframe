@@ -32,11 +32,11 @@ export function AudioSection({ targets, project }: SectionProps) {
   const fadeOutMax = Math.max(...targets.map((i) => fadeLimit(i.clip.duration, i.clip.audio?.fadeIn ?? 0)));
 
   const sendVolume = (gain: number, phase: EditPhase) =>
-    commands.setClipProperty(ids, { property: "volume", value: gain }, phase);
+    commands.setClipProperty(ids, { property: "volume", value: gain }, null, phase);
   const sendFadeIn = (fade: Time, phase: EditPhase) =>
-    commands.setClipProperty(ids, { property: "fadeIn", value: Math.round(fade) }, phase);
+    commands.setClipProperty(ids, { property: "fadeIn", value: Math.round(fade) }, null, phase);
   const sendFadeOut = (fade: Time, phase: EditPhase) =>
-    commands.setClipProperty(ids, { property: "fadeOut", value: Math.round(fade) }, phase);
+    commands.setClipProperty(ids, { property: "fadeOut", value: Math.round(fade) }, null, phase);
 
   return (
     <>

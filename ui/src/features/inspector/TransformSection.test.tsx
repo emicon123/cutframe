@@ -79,7 +79,10 @@ function type(input: HTMLElement, text: string) {
 /** Lets the gesture queue send its calls. */
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
-const property = (clips: string[], value: unknown) => ["setClipProperty", { clips, value, phase: "commit" }];
+const property = (clips: string[], value: unknown) => [
+  "setClipProperty",
+  { clips, value, at: null, phase: "commit" },
+];
 
 beforeEach(() => {
   calls = [];

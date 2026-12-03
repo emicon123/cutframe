@@ -88,6 +88,7 @@ export function SpeedSection({ targets, project }: SectionProps) {
             commands.setClipProperty(
               sounding.map((item) => item.clip.id),
               { property: "preservePitch", value },
+              null,
               "commit",
             ),
           )

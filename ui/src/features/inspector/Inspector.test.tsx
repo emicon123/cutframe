@@ -129,7 +129,7 @@ describe("Audio section (F1.77, F1.78)", () => {
     expect(calls).toEqual([
       [
         "setClipProperty",
-        { clips: ["video", "fast"], value: { property: "volume", value: 4 }, phase: "commit" },
+        { clips: ["video", "fast"], value: { property: "volume", value: 4 }, at: null, phase: "commit" },
       ],
     ]);
   });
@@ -139,7 +139,10 @@ describe("Audio section (F1.77, F1.78)", () => {
     type(screen.getByLabelText(t.inspector.audio.fadeIn, { selector: "input" }), "5");
     await settle();
     expect(calls).toEqual([
-      ["setClipProperty", { clips: ["video"], value: { property: "fadeIn", value: S }, phase: "commit" }],
+      [
+        "setClipProperty",
+        { clips: ["video"], value: { property: "fadeIn", value: S }, at: null, phase: "commit" },
+      ],
     ]);
   });
 
@@ -149,7 +152,10 @@ describe("Audio section (F1.77, F1.78)", () => {
     fireEvent.keyDown(thumb, { key: "ArrowRight" });
     await settle();
     expect(calls).toEqual([
-      ["setClipProperty", { clips: ["video"], value: { property: "volume", value: 0.51 }, phase: "commit" }],
+      [
+        "setClipProperty",
+        { clips: ["video"], value: { property: "volume", value: 0.51 }, at: null, phase: "commit" },
+      ],
     ]);
   });
 
@@ -196,7 +202,7 @@ describe("Speed section (F1.79–F1.81)", () => {
       ["setClipReverse", { clips: ["video"], reverse: true }],
       [
         "setClipProperty",
-        { clips: ["video"], value: { property: "preservePitch", value: false }, phase: "commit" },
+        { clips: ["video"], value: { property: "preservePitch", value: false }, at: null, phase: "commit" },
       ],
     ]);
   });
