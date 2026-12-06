@@ -1,0 +1,25 @@
+{
+  "id": "slide-out-right",
+  "version": 1,
+  "kind": "animation",
+  "category": "slide",
+  "name": { "en": "Slide out to right", "pl": "Wyjazd w prawo" },
+  "description": {
+    "en": "Slides the clip out past the right edge.",
+    "pl": "Wysuwa klip za prawą krawędź."
+  },
+  "tags": {
+    "en": ["slide", "right", "move", "exit"],
+    "pl": ["wyjazd", "prawo", "przesunięcie", "wyjście"]
+  },
+  "animation": {
+    "slots": ["out"],
+    "defaultDurationMs": 600,
+    "motion": {
+      "position": [
+        { "p": 0.0, "v": { "x": 0.0, "y": 0.0 }, "easing": "easeIn" },
+        { "p": 1.0, "v": { "x": 1.0, "y": 0.0 } }
+      ]
+    }
+  }
+}

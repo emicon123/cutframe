@@ -1,0 +1,31 @@
+{
+  "id": "bounce-in",
+  "version": 1,
+  "kind": "animation",
+  "category": "bounce",
+  "name": { "en": "Bounce in", "pl": "Odbicie na wejściu" },
+  "description": {
+    "en": "Drops the clip in with a small bounce.",
+    "pl": "Wrzuca klip z lekkim odbiciem."
+  },
+  "tags": {
+    "en": ["bounce", "drop", "elastic", "enter"],
+    "pl": ["odbicie", "upadek", "elastyczny", "wejście"]
+  },
+  "animation": {
+    "slots": ["in"],
+    "defaultDurationMs": 700,
+    "motion": {
+      "scale": [
+        { "p": 0.0, "v": { "x": 0.4, "y": 0.4 } },
+        { "p": 0.6, "v": { "x": 1.1, "y": 1.1 }, "easing": "easeOut" },
+        { "p": 0.8, "v": { "x": 0.95, "y": 0.95 }, "easing": "easeInOut" },
+        { "p": 1.0, "v": { "x": 1.0, "y": 1.0 }, "easing": "easeInOut" }
+      ],
+      "opacity": [
+        { "p": 0.0, "v": 0.0 },
+        { "p": 0.4, "v": 1.0, "easing": "easeOut" }
+      ]
+    }
+  }
+}

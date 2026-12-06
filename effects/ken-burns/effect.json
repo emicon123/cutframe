@@ -1,0 +1,29 @@
+{
+  "id": "ken-burns",
+  "version": 1,
+  "kind": "animation",
+  "category": "other",
+  "name": { "en": "Ken Burns", "pl": "Ken Burns" },
+  "description": {
+    "en": "A slow pan and zoom across the whole clip, for photos.",
+    "pl": "Powolny ruch i przybliżenie przez cały klip, do zdjęć."
+  },
+  "tags": {
+    "en": ["ken burns", "pan", "photo", "slow", "zoom"],
+    "pl": ["ken burns", "panorama", "zdjęcie", "powoli", "zbliżenie"]
+  },
+  "animation": {
+    "slots": ["combo"],
+    "defaultDurationMs": 4000,
+    "motion": {
+      "scale": [
+        { "p": 0.0, "v": { "x": 1.02, "y": 1.02 } },
+        { "p": 1.0, "v": { "x": 1.12, "y": 1.12 }, "easing": "easeInOut" }
+      ],
+      "position": [
+        { "p": 0.0, "v": { "x": -0.02, "y": 0.015 } },
+        { "p": 1.0, "v": { "x": 0.02, "y": -0.015 }, "easing": "easeInOut" }
+      ]
+    }
+  }
+}

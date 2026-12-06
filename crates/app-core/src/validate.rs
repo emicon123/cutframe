@@ -93,6 +93,11 @@ pub enum ValidationError {
     /// A blur amount outside 0..=1, or an image background that is not an image asset.
     #[error("the canvas background is invalid")]
     Background,
+    /// A clip's in/out/combo animations break their rules (design `effects.md` §4.2): a slot on a
+    /// clip without `visual`, a duration that is not positive, an effect version below 1, or a
+    /// combo together with an in or an out animation.
+    #[error("clip {clip:?} has invalid animations")]
+    ClipAnimations { clip: ClipId },
     /// Markers are sorted, unique and inside their range (timeline or the clip).
     #[error("marker {0:?} is out of order or out of range")]
     Marker(crate::model::MarkerId),
@@ -399,6 +404,27 @@ fn validate_clip(
         }
         _ => return Err(mismatch),
     }
+    // In/out/combo animations are structure-checked here; whether the package exists is the
+    // catalogue's business (design `effects.md` §4.2, §4.6).
+    if !clip.animations.is_empty() {
+        let animations = &clip.animations;
+        let combo_conflict =
+            animations.combo.is_some() && (animations.r#in.is_some() || animations.out.is_some());
+        let slots_valid = [
+            crate::effects::AnimationSlot::In,
+            crate::effects::AnimationSlot::Out,
+            crate::effects::AnimationSlot::Combo,
+        ]
+        .into_iter()
+        .all(|slot| {
+            animations.slot(slot).is_none_or(|animation| {
+                animation.duration > Time::ZERO && animation.effect.version >= 1
+            })
+        });
+        if clip.visual.is_none() || combo_conflict || !slots_valid {
+            return Err(ValidationError::ClipAnimations { clip: clip.id });
+        }
+    }
     let property = |property| ValidationError::PropertyRange {
         clip: clip.id,
         property,
@@ -450,6 +476,60 @@ mod tests {
             with_clips(vec![clip(0, 10), clip(10, 5), clip(20, 1)]).validate(),
             Ok(())
         );
+    }
+
+    #[test]
+    fn validates_clip_animation_structure() {
+        use std::str::FromStr;
+
+        use crate::effects::{ClipAnimation, EffectId, EffectRef};
+
+        let effect = |version| EffectRef {
+            id: EffectId::from_str("fade-in").unwrap(),
+            version,
+        };
+        let mut project = with_clips(vec![clip(0, 1000)]);
+        let animations = &mut project.tracks[0].clips[0].animations;
+        animations.r#in = Some(ClipAnimation {
+            effect: effect(1),
+            duration: Time(100),
+        });
+        assert_eq!(project.validate(), Ok(()));
+
+        // A non-positive duration.
+        project.tracks[0].clips[0].animations.r#in = Some(ClipAnimation {
+            effect: effect(1),
+            duration: Time::ZERO,
+        });
+        assert!(matches!(
+            project.validate(),
+            Err(ValidationError::ClipAnimations { .. })
+        ));
+
+        // An effect version below 1.
+        project.tracks[0].clips[0].animations.r#in = Some(ClipAnimation {
+            effect: effect(0),
+            duration: Time(100),
+        });
+        assert!(matches!(
+            project.validate(),
+            Err(ValidationError::ClipAnimations { .. })
+        ));
+
+        // A combo together with an in animation.
+        let clip = &mut project.tracks[0].clips[0];
+        clip.animations.r#in = Some(ClipAnimation {
+            effect: effect(1),
+            duration: Time(100),
+        });
+        clip.animations.combo = Some(ClipAnimation {
+            effect: effect(1),
+            duration: Time(100),
+        });
+        assert!(matches!(
+            project.validate(),
+            Err(ValidationError::ClipAnimations { .. })
+        ));
     }
 
     #[test]

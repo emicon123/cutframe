@@ -1,0 +1,25 @@
+{
+  "id": "fade-in",
+  "version": 1,
+  "kind": "animation",
+  "category": "fade",
+  "name": { "en": "Fade in", "pl": "Pojawienie się" },
+  "description": {
+    "en": "Fades the clip in from transparent.",
+    "pl": "Płynnie pojawia klip z przezroczystości."
+  },
+  "tags": {
+    "en": ["fade", "appear", "dissolve"],
+    "pl": ["przenikanie", "pojawienie", "zanikanie"]
+  },
+  "animation": {
+    "slots": ["in"],
+    "defaultDurationMs": 500,
+    "motion": {
+      "opacity": [
+        { "p": 0.0, "v": 0.0 },
+        { "p": 1.0, "v": 1.0, "easing": "easeOut" }
+      ]
+    }
+  }
+}

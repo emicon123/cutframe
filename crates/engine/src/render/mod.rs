@@ -39,7 +39,7 @@ pub use overlay::{
 };
 pub use plan::{
     Affine2, BackgroundPlan, BlurSource, FillSpan, FixedMeasure, LayerContent, LayerPlan, NoText,
-    RenderPlan, TextLayer, TextMeasure, build_plan, render_size,
+    RenderPlan, TextLayer, TextMeasure, build_plan, build_plan_with, render_size,
 };
 pub use view::{
     MAX_ZOOM_PERCENT, MIN_ZOOM_PERCENT, PreviewQuality, PreviewView, PreviewZoom, present_rect,

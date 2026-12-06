@@ -118,12 +118,16 @@ describe("visibleSections", () => {
       ]);
     expect(shown(["video"])).toEqual([
       ["transform", ["video"]],
+      ["animation", ["video"]],
       ["audio", ["video"]],
       ["keyframes", ["video"]],
       ["speed", ["video"]],
       ["clip", ["video"]],
     ]);
-    expect(shown(["video", "color"])).toEqual([["transform", ["video", "color"]]]);
+    expect(shown(["video", "color"])).toEqual([
+      ["transform", ["video", "color"]],
+      ["animation", ["video", "color"]],
+    ]);
     expect(shown(["song"]).map(([id]) => id)).not.toContain("transform");
   });
 });

@@ -1,0 +1,25 @@
+{
+  "id": "slide-in-right",
+  "version": 1,
+  "kind": "animation",
+  "category": "slide",
+  "name": { "en": "Slide in from right", "pl": "Wjazd z prawej" },
+  "description": {
+    "en": "Slides the clip in from the right edge.",
+    "pl": "Wjeżdża klipem od prawej krawędzi."
+  },
+  "tags": {
+    "en": ["slide", "right", "move", "enter"],
+    "pl": ["wjazd", "prawo", "przesunięcie", "wejście"]
+  },
+  "animation": {
+    "slots": ["in"],
+    "defaultDurationMs": 600,
+    "motion": {
+      "position": [
+        { "p": 0.0, "v": { "x": 1.0, "y": 0.0 } },
+        { "p": 1.0, "v": { "x": 0.0, "y": 0.0 }, "easing": "easeOut" }
+      ]
+    }
+  }
+}

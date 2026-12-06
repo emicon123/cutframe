@@ -9,11 +9,12 @@ use app_core::command::{
     LinkClips, MarkerTarget, MoveClips, MoveKeyframes, MoveTrack, NewClipSource, PasteClips,
     Placement, PropertyKey, PropertyValue, RemoveClipsOfMedia, RemoveKeyframes, RemoveMarker,
     RemoveMedia, RemoveTrack, RenameClip, RenameProject, RenameTrack, ReplaceClipMedia,
-    ResetClipProperties, SetCanvasBackground, SetClipColor, SetClipProperty, SetClipReverse,
-    SetClipSpeed, SetKeyframeEasing, SetMagnetic, SetProjectSettings, SetText, SetTextStyle,
-    SetTrackFlag, Side, SplitClips, TextStyleValue, ToggleKeyframe, TrackFlag, TrackTarget,
-    TrimClip, TrimToPlayhead, UnlinkClips, UpdateMarker,
+    ResetClipProperties, SetCanvasBackground, SetClipAnimation, SetClipAnimationDuration,
+    SetClipColor, SetClipProperty, SetClipReverse, SetClipSpeed, SetKeyframeEasing, SetMagnetic,
+    SetProjectSettings, SetText, SetTextStyle, SetTrackFlag, Side, SplitClips, TextStyleValue,
+    ToggleKeyframe, TrackFlag, TrackTarget, TrimClip, TrimToPlayhead, UnlinkClips, UpdateMarker,
 };
+use app_core::effects::{AnimationSlot, ClipAnimation, EffectId, EffectKind, EffectRef};
 use app_core::serialization::{self, CURRENT_SCHEMA_VERSION};
 use app_core::subtitles::{self, SubtitleFormat};
 use app_core::{
@@ -2504,6 +2505,7 @@ pub async fn start_export(
         transport,
         files: std::sync::Arc::clone(&state.exported_files),
         fonts: state.fonts.handle.clone(),
+        catalog: std::sync::Arc::clone(&state.effects),
     };
     export::start(&state.jobs, env, prepared)
 }
@@ -2806,4 +2808,107 @@ pub fn list_effects(state: State<'_, AppState>) -> Vec<EffectInfo> {
         .filter(|package| !package.manifest.hidden)
         .map(EffectInfo::from_package)
         .collect()
+}
+
+/// Sets or clears a clip's `in`, `out` or `combo` animation (`setClipAnimation`, F2.48–F2.50,
+/// F2.52; design `effects.md` §4.6): `effect` is the package to apply, or `null` to clear the slot.
+/// One undo step for every listed clip.
+///
+/// The package must exist, be an `animation` and fill `slot` (a package may offer only some slots).
+/// `duration` is the slot's length; `null` uses the package's `defaultDurationMs`. Either way it is
+/// rounded to the nearest whole project frame, at least one frame — a shorter clip is allowed: the
+/// in and out windows scale at evaluation instead of failing the edit. Setting a combo clears the
+/// clip's in and out animations, and setting either clears a combo (one undo step).
+///
+/// Errors: `trackLocked` (a listed clip with `visual` is on a locked track), `invalidEdit` (no
+/// clips, unknown package, a package of another kind or one without the slot, a duration outside
+/// ±2^53 flicks; no listed clip draws). A failed edit changes nothing.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn set_clip_animation(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clips: Vec<ClipId>,
+    slot: AnimationSlot,
+    effect: Option<EffectId>,
+    duration: Option<Time>,
+) -> Result<(), IpcError> {
+    if clips.is_empty() {
+        return Err(IpcError::InvalidEdit("no clips".to_owned()));
+    }
+    let rate = state.snapshot().settings.frame_rate;
+    let animation = match effect {
+        None => None,
+        Some(id) => {
+            let manifest = state
+                .effects
+                .get(&id)
+                .ok_or_else(|| IpcError::InvalidEdit(format!("unknown effect {}", id.as_str())))?;
+            if manifest.kind != EffectKind::Animation {
+                return Err(IpcError::InvalidEdit(format!(
+                    "{} is not an animation",
+                    id.as_str()
+                )));
+            }
+            if !manifest.slots().contains(&slot) {
+                return Err(IpcError::InvalidEdit(format!(
+                    "{} does not fill the {:?} slot",
+                    id.as_str(),
+                    slot
+                )));
+            }
+            let duration = match duration {
+                Some(time) => still_duration(ipc_time(time)?, rate),
+                None => {
+                    let millis = i64::from(manifest.default_duration_ms().unwrap_or(1000));
+                    still_duration(
+                        Time::from_flicks(millis * app_core::FLICKS_PER_SECOND / 1000),
+                        rate,
+                    )
+                }
+            };
+            Some(ClipAnimation {
+                effect: EffectRef {
+                    id,
+                    version: manifest.version,
+                },
+                duration,
+            })
+        }
+    };
+    let command = SetClipAnimation::new(clips, slot, animation);
+    state.edit(&app, |doc| {
+        let changes = command.changes(doc.project())?;
+        edit_if_changed(doc, EditPhase::Commit, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
+/// Changes the length of an already set animation slot (`setClipAnimationDuration`, F2.51), as an
+/// ADR-0006 gesture: `update` while dragging the duration, `commit` on release, `cancelGesture` on
+/// Escape. The duration is absolute and rounded to the nearest whole project frame (at least one);
+/// a shorter clip is allowed and scales the windows at evaluation. Clips without the slot are
+/// skipped; one undo step for every listed clip.
+///
+/// Errors: `trackLocked`, `invalidEdit` (no clips, no listed clip has the slot, a duration outside
+/// ±2^53 flicks). A failed `update` keeps the last valid value.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "debug"))]
+pub fn set_clip_animation_duration(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clips: Vec<ClipId>,
+    slot: AnimationSlot,
+    duration: Time,
+    phase: EditPhase,
+) -> Result<(), IpcError> {
+    let duration = ipc_time(duration)?;
+    let command = SetClipAnimationDuration::new(clips, slot, duration);
+    state.edit(&app, |doc| {
+        let changes = command.changes(&doc.committed())?;
+        edit_if_changed(doc, phase, changes, Box::new(command))
+    })?;
+    Ok(())
 }

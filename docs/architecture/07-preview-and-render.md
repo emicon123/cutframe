@@ -298,7 +298,12 @@ record where 0320 differs. The parts that constrain every other document:
   per frame identically in preview and export (pinned by the plan test
   `animated_position_and_opacity_follow_the_keyframes_per_frame`, the golden
   `keyframed_position_and_opacity_animate_per_frame` and the keyframed overlay of the offline
-  parity scene `the_preview_path_gives_the_offline_pixels`). Crop first: insets cut fractions of the display-oriented
+  parity scene `the_preview_path_gives_the_offline_pixels`). Clip animations (task 0580) then
+  modify the same values: `ClipAnimations::values_at(local)` resolves each slot's package in the
+  session catalog and applies its motion curves (opacity multiplies, scale and rotation compose,
+  position adds) before the transform is built. The plan test
+  `clip_animations_modify_the_plan_only_with_the_catalog` pins it, and the goldens
+  `animation_fade_in_mid` / `animation_zoom_in_mid` render the real bundled packages. Crop first: insets cut fractions of the display-oriented
   source, and only the visible part is fitted (`fit` contain, `fill` cover, `stretch`), centred.
   Then, about the layer's centre, `position + R · S · F · local`: flip mirrors in the layer's own
   axes, non-uniform scale stretches along them, rotation turns clockwise (degrees, y down), and

@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::effects::ClipAnimations;
 use crate::media::{MediaAsset, MediaId};
 use crate::props::{AudioProps, VisualProps};
 use crate::time::{FrameRate, Speed, Time};
@@ -201,6 +202,9 @@ pub struct Clip {
     /// Clip markers (F2.89): sorted by `time`, unique ids, offsets from the clip's start.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub markers: Vec<Marker>,
+    /// In, out and combo motion presets (design `effects.md` §4.6); clips with `visual` only.
+    #[serde(default, skip_serializing_if = "ClipAnimations::is_empty")]
+    pub animations: ClipAnimations,
 }
 
 /// What a clip shows or plays.
@@ -271,6 +275,7 @@ impl Clip {
             audio: None,
             color: None,
             markers: Vec::new(),
+            animations: ClipAnimations::default(),
         }
     }
 

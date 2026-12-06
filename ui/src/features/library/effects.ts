@@ -3,7 +3,7 @@
  * shows, how search and categories narrow them, the favourites list and the drag payload. No React
  * and no IPC, so everything here is testable without a window.
  */
-import type { EffectInfo_Serialize, EffectKind, EffectPreview } from "@/bindings";
+import type { AnimationSlot, EffectInfo_Serialize, EffectKind, EffectPreview } from "@/bindings";
 import type { Locale } from "@/i18n";
 import { mediaUrl } from "@/ipc/media";
 
@@ -116,4 +116,12 @@ export function readLibraryDrag(transfer: Pick<DataTransfer, "getData">): Librar
     // Not JSON: some other application's drag.
   }
   return null;
+}
+
+/**
+ * The slot a click on a library tile fills: the first slot of an animation package, `null` for
+ * the other kinds (they wait for a drop target). Task 0580: one click applies a motion preset.
+ */
+export function animationSlotFor(effect: Pick<EffectInfo_Serialize, "kind" | "slots">): AnimationSlot | null {
+  return effect.kind === "animation" ? (effect.slots[0] ?? null) : null;
 }

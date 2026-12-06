@@ -1,0 +1,29 @@
+{
+  "id": "zoom-out",
+  "version": 1,
+  "kind": "animation",
+  "category": "zoom",
+  "name": { "en": "Zoom out", "pl": "Oddalenie" },
+  "description": {
+    "en": "Zooms in and fades the clip out at its end.",
+    "pl": "Przybliża i wygasza klip na jego końcu."
+  },
+  "tags": {
+    "en": ["zoom", "scale", "pull", "fade"],
+    "pl": ["oddalenie", "skala", "wygaszenie"]
+  },
+  "animation": {
+    "slots": ["out"],
+    "defaultDurationMs": 600,
+    "motion": {
+      "scale": [
+        { "p": 0.0, "v": { "x": 1.0, "y": 1.0 }, "easing": "easeIn" },
+        { "p": 1.0, "v": { "x": 1.4, "y": 1.4 } }
+      ],
+      "opacity": [
+        { "p": 0.0, "v": 1.0, "easing": "easeIn" },
+        { "p": 1.0, "v": 0.0 }
+      ]
+    }
+  }
+}

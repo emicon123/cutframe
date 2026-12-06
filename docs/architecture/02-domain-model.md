@@ -192,6 +192,19 @@ flicks, exactly `v_i` at `t_i`. Lookup is a binary search.
 **Target.** Effect stacks, transitions, animations: [effects design](../design/effects.md) §4,
 [ADR-0008](../adr/0008-effects-as-data.md).
 
+**Clip animations (task 0580, `crates/app-core/src/effects.rs`, design §4.6).** `Clip.animations`
+is `ClipAnimations { in?, out?, combo? }`; each `ClipAnimation { effect: EffectRef, duration }`
+names an installed animation package and the window's length in flicks. A package's
+`animation.motion` is data: curves over the window's progress `p` for `opacity`, `scale`,
+`position` and `rotation` (the same `Easing` as keyframes). The render plan evaluates them per
+frame at `local = t - clip.start` as modifiers on top of `VisualProps`: the in window runs from
+the start, the out window ends at the clip's end (authored rest to gone), a looping combo repeats
+every `duration`, a non-looping combo runs for the whole clip. When `d_in + d_out > duration`
+(including one window longer than the clip) both windows scale by `duration / (d_in + d_out)` so
+they never overlap incorrectly. A missing package or a package that does not fill the slot is
+skipped (identity), never an error; setting a combo clears in and out (and either replaces a
+combo) in one undo step. Schema v9 stores the three slots.
+
 | Type | Fields | Range checked by `check(duration)` |
 |---|---|---|
 | `VisualProps` | `position`, `scale`, `rotation`, `opacity`, `crop`, `flip`, `fit` | finite position; scale `0.01 <= abs <= 100` per axis (`MIN_SCALE`, `MAX_SCALE`; negative mirrors); opacity `0..=1`; crop insets `>= 0` with `left+right < 1`, `top+bottom < 1` |

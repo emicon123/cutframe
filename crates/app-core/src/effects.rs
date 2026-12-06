@@ -21,8 +21,10 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::animation::{Interpolate, VisualValues, clamp_scale};
 use crate::model::Rgba8;
 use crate::props::{Easing, Vec2};
+use crate::time::Time;
 
 /// Longest effect id, in bytes. Ids are `^[a-z0-9]+(-[a-z0-9]+)*$` and never renamed or reused
 /// (ADR-0008 §1).
@@ -421,6 +423,230 @@ pub struct AnimationSpec {
     pub motion: Motion,
 }
 
+/// The evaluated motion modifiers of one animation at progress `p` (design `effects.md` §4.6),
+/// before they are composed with the clip's own properties. The identity leaves the clip alone.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct MotionValues {
+    /// Multiplied into the clip's opacity.
+    pub opacity: f32,
+    /// Multiplied per axis into the clip's scale.
+    pub scale: Vec2,
+    /// Added to the clip's position, in canvas widths and heights.
+    pub position: Vec2,
+    /// Added to the clip's rotation, in degrees.
+    pub rotation: f32,
+}
+
+impl Default for MotionValues {
+    fn default() -> Self {
+        Self {
+            opacity: 1.0,
+            scale: Vec2::ONE,
+            position: Vec2::ZERO,
+            rotation: 0.0,
+        }
+    }
+}
+
+impl MotionValues {
+    /// Composes the modifiers with `values` (design §4.6): position adds, scale multiplies per
+    /// axis, rotation adds, opacity multiplies. The result is clamped like
+    /// [`VisualProps::values_at`](crate::props::VisualProps::values_at), so a motion curve cannot
+    /// leave the ranges the renderer expects.
+    pub fn apply(&self, values: &mut VisualValues) {
+        values.position.x += self.position.x;
+        values.position.y += self.position.y;
+        values.scale.x = clamp_scale(values.scale.x * self.scale.x);
+        values.scale.y = clamp_scale(values.scale.y * self.scale.y);
+        values.rotation += self.rotation;
+        values.opacity = (values.opacity * self.opacity).clamp(0.0, 1.0);
+    }
+}
+
+/// One curve evaluated at progress `p`: the first key's value before it, the last key's after it,
+/// the eased interpolation between two keys. `None` for an empty curve (the property is left
+/// alone).
+fn sample_curve<T: Interpolate>(keys: &[MotionKey<T>], p: f32) -> Option<T> {
+    let first = keys.first()?;
+    if p <= first.p {
+        return Some(first.value.clone());
+    }
+    let last = keys.last().expect("a non-empty curve");
+    if p >= last.p {
+        return Some(last.value.clone());
+    }
+    let index = keys
+        .windows(2)
+        .position(|pair| p < pair[1].p)
+        .expect("p is between the first and the last key");
+    let (a, b) = (&keys[index], &keys[index + 1]);
+    let s = f64::from((p - a.p) / (b.p - a.p));
+    Some(T::lerp(&a.value, &b.value, a.easing.ease(s)))
+}
+
+impl Motion {
+    /// The modifiers at progress `p` in `0..=1`; a property without a curve keeps its identity.
+    pub fn values_at(&self, p: f32) -> MotionValues {
+        let p = p.clamp(0.0, 1.0);
+        MotionValues {
+            opacity: sample_curve(&self.opacity, p).unwrap_or(1.0),
+            scale: sample_curve(&self.scale, p).unwrap_or(Vec2::ONE),
+            position: sample_curve(&self.position, p).unwrap_or(Vec2::ZERO),
+            rotation: sample_curve(&self.rotation, p).unwrap_or(0.0),
+        }
+    }
+}
+
+/// One animation set on a clip: the package and how long the slot runs (design §4.6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ClipAnimation {
+    pub effect: EffectRef,
+    pub duration: Time,
+}
+
+/// The in, out and combo animation of a clip (design `effects.md` §4.6). Absent slots are not
+/// serialized; an animation set is empty when all three are absent.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ClipAnimations {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#in: Option<ClipAnimation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub out: Option<ClipAnimation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub combo: Option<ClipAnimation>,
+}
+
+impl ClipAnimations {
+    /// Whether the clip has no animation at all (the field is then not serialized).
+    pub fn is_empty(&self) -> bool {
+        self.r#in.is_none() && self.out.is_none() && self.combo.is_none()
+    }
+
+    /// The animation of `slot`, if set.
+    pub fn slot(&self, slot: AnimationSlot) -> Option<&ClipAnimation> {
+        match slot {
+            AnimationSlot::In => self.r#in.as_ref(),
+            AnimationSlot::Out => self.out.as_ref(),
+            AnimationSlot::Combo => self.combo.as_ref(),
+        }
+    }
+
+    /// The animation of `slot` mutably (a missing value is created empty on set).
+    pub fn slot_mut(&mut self, slot: AnimationSlot) -> &mut Option<ClipAnimation> {
+        match slot {
+            AnimationSlot::In => &mut self.r#in,
+            AnimationSlot::Out => &mut self.out,
+            AnimationSlot::Combo => &mut self.combo,
+        }
+    }
+
+    /// The composed motion modifiers at clip-local time `local` (design §4.6):
+    ///
+    /// - `in` runs over `[0, d_in)`, `out` over `[D - d_out, D)`, `combo` over the whole clip.
+    /// - When `d_in + d_out > D`, both windows scale by `D / (d_in + d_out)`, so a trimmed clip
+    ///   keeps both animations without overlapping incorrectly.
+    /// - A looping `combo` repeats every `d`; a non-looping one spans the clip whatever its stored
+    ///   duration.
+    /// - An unknown effect, a package of another kind or one without the slot is skipped (the
+    ///   renderer draws the clip as if the slot were absent).
+    pub fn values_at(
+        &self,
+        clip_duration: Time,
+        local: Time,
+        catalog: &EffectCatalog,
+    ) -> MotionValues {
+        let mut values = MotionValues::default();
+        let duration = clip_duration.flicks();
+        if duration <= 0 {
+            return values;
+        }
+        let local = local.flicks();
+        // Resolve the slots first: an unknown package or one without the slot is skipped, and a
+        // skipped slot does not take room in the windows below.
+        let resolve = |animation: Option<&ClipAnimation>, slot| {
+            animation.and_then(|animation| {
+                animation_motion(animation, slot, catalog)
+                    .map(|(motion, looping)| (animation.duration.flicks().max(0), motion, looping))
+            })
+        };
+        let in_slot = resolve(self.r#in.as_ref(), AnimationSlot::In);
+        let out_slot = resolve(self.out.as_ref(), AnimationSlot::Out);
+        let combo_slot = resolve(self.combo.as_ref(), AnimationSlot::Combo);
+
+        // In and out: scale the windows proportionally when they would not fit together (a
+        // lonely window longer than the clip scales to the whole clip).
+        let in_d = in_slot.map_or(0, |(duration, _, _)| duration);
+        let out_d = out_slot.map_or(0, |(duration, _, _)| duration);
+        let (in_d, out_d) = if in_d.saturating_add(out_d) > duration {
+            let scale = duration as f64 / (in_d as f64 + out_d as f64);
+            (
+                (in_d as f64 * scale).round() as i64,
+                (out_d as f64 * scale).round() as i64,
+            )
+        } else {
+            (in_d, out_d)
+        };
+
+        if let (Some((_, motion, _)), true) = (in_slot, in_d > 0)
+            && local >= 0
+            && local < in_d
+        {
+            let p = local as f32 / in_d as f32;
+            compose(&mut values, &motion.values_at(p));
+        }
+        if let (Some((_, motion, _)), true) = (out_slot, out_d > 0) {
+            let start = duration - out_d;
+            if local >= start {
+                let p = (local - start) as f32 / out_d as f32;
+                compose(&mut values, &motion.values_at(p));
+            }
+        }
+        if let Some((d, motion, looping)) = combo_slot {
+            let p = if looping && d > 0 {
+                (local.rem_euclid(d)) as f32 / d as f32
+            } else {
+                local as f32 / duration as f32
+            };
+            compose(&mut values, &motion.values_at(p));
+        }
+        values
+    }
+}
+
+/// The manifest of an animation's package when it exists, is an animation and fills `slot`.
+fn animation_motion<'a>(
+    animation: &ClipAnimation,
+    slot: AnimationSlot,
+    catalog: &'a EffectCatalog,
+) -> Option<(&'a Motion, bool)> {
+    let manifest = catalog.get(&animation.effect.id)?;
+    if manifest.kind != EffectKind::Animation {
+        return None;
+    }
+    let spec = manifest.animation.as_ref()?;
+    if !spec.slots.contains(&slot) {
+        return None;
+    }
+    Some((&spec.motion, spec.looping))
+}
+
+/// Composes `motion` into `values`: add position and rotation, multiply scale per axis and
+/// opacity. `MotionValues::apply` clamps; the intermediate composition must too, so a motion
+/// cannot push a value past the range the next motion multiplies.
+fn compose(values: &mut MotionValues, motion: &MotionValues) {
+    values.position.x += motion.position.x;
+    values.position.y += motion.position.y;
+    values.scale.x *= motion.scale.x;
+    values.scale.y *= motion.scale.y;
+    values.rotation += motion.rotation;
+    values.opacity *= motion.opacity;
+}
+
 /// The `transition` block of a transition package.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TransitionSpec {
@@ -597,6 +823,13 @@ impl EffectManifest {
         self.animation
             .as_ref()
             .map_or(&[], |animation| &animation.slots)
+    }
+
+    /// Whether a `combo` animation repeats every duration (design §4.6); `false` otherwise.
+    pub fn looping(&self) -> bool {
+        self.animation
+            .as_ref()
+            .is_some_and(|animation| animation.looping)
     }
 
     /// Runs the migration steps for every `from` in `from..self.version` over `params` (design
@@ -2203,5 +2436,251 @@ mod tests {
             catalog.check(&reference(1), &extra),
             Err(EffectIssue::UnknownParam { .. })
         ));
+    }
+
+    const FADE: &str = r#"{
+        "id": "fade-in",
+        "version": 1,
+        "kind": "animation",
+        "category": "fade",
+        "name": { "en": "Fade in", "pl": "Wjazd" },
+        "animation": {
+            "slots": ["in"],
+            "defaultDurationMs": 500,
+            "motion": {
+                "opacity": [
+                    { "p": 0.0, "v": 0.0 },
+                    { "p": 1.0, "v": 1.0, "easing": "easeOut" }
+                ]
+            }
+        }
+    }"#;
+
+    const FADE_OUT: &str = r#"{
+        "id": "fade-out",
+        "version": 1,
+        "kind": "animation",
+        "category": "fade",
+        "name": { "en": "Fade out" },
+        "animation": {
+            "slots": ["out"],
+            "defaultDurationMs": 500,
+            "motion": {
+                "opacity": [
+                    { "p": 0.0, "v": 1.0 },
+                    { "p": 1.0, "v": 0.0 }
+                ]
+            }
+        }
+    }"#;
+
+    const PULSE: &str = r#"{
+        "id": "pulse",
+        "version": 1,
+        "kind": "animation",
+        "category": "other",
+        "name": { "en": "Pulse" },
+        "animation": {
+            "slots": ["combo"],
+            "defaultDurationMs": 1000,
+            "loop": true,
+            "motion": {
+                "scale": [
+                    { "p": 0.0, "v": { "x": 1.0, "y": 1.0 } },
+                    { "p": 0.5, "v": { "x": 1.5, "y": 1.5 } },
+                    { "p": 1.0, "v": { "x": 1.0, "y": 1.0 } }
+                ]
+            }
+        }
+    }"#;
+
+    fn animation_catalog() -> EffectCatalog {
+        let (catalog, errors) = EffectCatalog::from_packages(vec![
+            source("fade-in", FADE),
+            source("fade-out", FADE_OUT),
+            source("pulse", PULSE),
+        ]);
+        assert!(errors.is_empty(), "{errors:?}");
+        catalog
+    }
+
+    fn animation(effect: &str, duration: i64) -> ClipAnimation {
+        ClipAnimation {
+            effect: EffectRef {
+                id: EffectId::from_str(effect).unwrap(),
+                version: 1,
+            },
+            duration: Time(duration),
+        }
+    }
+
+    #[test]
+    fn motion_curves_interpolate_with_easing_and_hold_their_edges() {
+        let motion = Motion {
+            opacity: vec![
+                MotionKey {
+                    p: 0.0,
+                    value: 0.0,
+                    easing: Easing::Linear,
+                },
+                MotionKey {
+                    p: 1.0,
+                    value: 1.0,
+                    easing: Easing::Linear,
+                },
+            ],
+            rotation: vec![MotionKey {
+                p: 0.0,
+                value: -90.0,
+                easing: Easing::Linear,
+            }],
+            ..Motion::default()
+        };
+        assert_eq!(motion.values_at(-1.0).opacity, 0.0);
+        assert_eq!(motion.values_at(2.0).opacity, 1.0);
+        assert!(motion.values_at(0.5).opacity == 0.5);
+        assert_eq!(motion.values_at(0.5).rotation, -90.0);
+        assert_eq!(motion.values_at(0.5).scale, Vec2::ONE);
+    }
+
+    #[test]
+    fn in_runs_at_the_start_out_at_the_end_and_short_clips_scale_both() {
+        let catalog = animation_catalog();
+        let animations = ClipAnimations {
+            r#in: Some(animation("fade-in", 500)),
+            // `fade-in` fills only the in slot, so this out animation is skipped.
+            out: Some(animation("fade-in", 500)),
+            combo: None,
+        };
+        let duration = Time(2000);
+        assert_eq!(
+            animations.values_at(duration, Time(0), &catalog).opacity,
+            0.0
+        );
+        assert!(animations.values_at(duration, Time(499), &catalog).opacity > 0.99);
+        assert_eq!(
+            animations.values_at(duration, Time(1900), &catalog).opacity,
+            1.0,
+            "the out slot is skipped"
+        );
+
+        // Both valid windows scale by D / (d_in + d_out): the in window ends at 450.
+        let scaled = ClipAnimations {
+            r#in: Some(animation("fade-in", 900)),
+            out: Some(animation("fade-out", 900)),
+            combo: None,
+        };
+        let short = Time(900);
+        assert!(scaled.values_at(short, Time(449), &catalog).opacity < 1.0);
+        assert_eq!(scaled.values_at(short, Time(450), &catalog).opacity, 1.0);
+    }
+
+    #[test]
+    fn a_lone_in_window_longer_than_the_clip_scales_to_fit() {
+        let catalog = animation_catalog();
+        let animations = ClipAnimations {
+            r#in: Some(animation("fade-in", 2000)),
+            ..ClipAnimations::default()
+        };
+        let duration = Time(1000);
+        assert_eq!(
+            animations.values_at(duration, Time(0), &catalog).opacity,
+            0.0
+        );
+        assert!(animations.values_at(duration, Time(500), &catalog).opacity > 0.49);
+        assert!(animations.values_at(duration, Time(999), &catalog).opacity > 0.99);
+    }
+
+    #[test]
+    fn out_runs_at_the_end_and_reaches_gone() {
+        let catalog = animation_catalog();
+        let animations = ClipAnimations {
+            out: Some(animation("fade-out", 500)),
+            ..ClipAnimations::default()
+        };
+        let duration = Time(2000);
+        assert_eq!(
+            animations.values_at(duration, Time(0), &catalog).opacity,
+            1.0
+        );
+        assert_eq!(
+            animations.values_at(duration, Time(1500), &catalog).opacity,
+            1.0,
+            "the out window starts at the clip's end minus its duration"
+        );
+        assert!(animations.values_at(duration, Time(1750), &catalog).opacity < 1.0);
+        assert_eq!(
+            animations.values_at(duration, Time(2000), &catalog).opacity,
+            0.0,
+            "an out animation is authored rest to gone"
+        );
+    }
+
+    #[test]
+    fn a_looping_combo_repeats_every_duration() {
+        let catalog = animation_catalog();
+        let animations = ClipAnimations {
+            combo: Some(animation("pulse", 400)),
+            ..ClipAnimations::default()
+        };
+        let duration = Time(10_000);
+        // At the start of each 400-flick period the scale is 1 again; halfway it is 1.5.
+        assert_eq!(
+            animations.values_at(duration, Time(0), &catalog).scale.x,
+            1.0
+        );
+        assert!(animations.values_at(duration, Time(200), &catalog).scale.x > 1.4);
+        assert_eq!(
+            animations.values_at(duration, Time(400), &catalog).scale.x,
+            1.0
+        );
+        assert_eq!(
+            animations.values_at(duration, Time(800), &catalog).scale.x,
+            1.0
+        );
+    }
+
+    #[test]
+    fn a_missing_package_or_slot_leaves_the_clip_alone() {
+        let catalog = animation_catalog();
+        let unknown = ClipAnimations {
+            r#in: Some(animation("nope", 500)),
+            ..ClipAnimations::default()
+        };
+        assert_eq!(
+            unknown.values_at(Time(1000), Time(100), &catalog),
+            MotionValues::default()
+        );
+        // fade-in is an in package: an out slot of it is ignored.
+        let wrong_slot = ClipAnimations {
+            out: Some(animation("fade-in", 500)),
+            ..ClipAnimations::default()
+        };
+        assert_eq!(
+            wrong_slot.values_at(Time(1000), Time(900), &catalog),
+            MotionValues::default()
+        );
+    }
+
+    #[test]
+    fn motion_values_compose_and_clamp_into_visual_ranges() {
+        let mut values = VisualValues {
+            position: Vec2::ZERO,
+            scale: Vec2 { x: 0.5, y: 0.5 },
+            rotation: 0.0,
+            opacity: 0.9,
+            crop: crate::props::CropInsets::default(),
+        };
+        let motion = MotionValues {
+            opacity: 0.5,
+            scale: Vec2 { x: 1.0, y: -1.0 },
+            position: Vec2 { x: 0.25, y: 0.0 },
+            rotation: 90.0,
+        };
+        motion.apply(&mut values);
+        assert_eq!(values.opacity, 0.45);
+        assert_eq!(values.scale, Vec2 { x: 0.5, y: -0.5 });
+        assert_eq!(values.rotation, 90.0);
+        assert_eq!(values.position.x, 0.25);
     }
 }

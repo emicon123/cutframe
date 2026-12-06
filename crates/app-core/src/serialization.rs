@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::model::Project;
 use crate::validate::ValidationError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 8;
+pub const CURRENT_SCHEMA_VERSION: u32 = 9;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
@@ -114,7 +114,20 @@ fn migrate(mut value: Value, version: u32) -> Result<Value, LoadError> {
     if version < 8 {
         value = keyframe_step(value, 8);
     }
+    if version < 9 {
+        value = animations_step(value, 9);
+    }
     Ok(value)
+}
+
+/// Clip animations (design `effects.md` §8, task 0580): `Clip.animations` is optional on read, so
+/// this step only sets `schemaVersion` to `to`. Self-contained, so a parallel schema change only
+/// renumbers it.
+fn animations_step(mut value: Value, to: u32) -> Value {
+    if let Some(project) = value.as_object_mut() {
+        project.insert("schemaVersion".to_owned(), Value::from(to));
+    }
+    value
 }
 
 /// v6 adds timeline and clip markers and the clip colour label (design
@@ -823,11 +836,11 @@ mod tests {
         assert!(style.highlight.box_enabled && words.len() == 4);
     }
 
-    /// The v8 fixture is exactly what this version writes: load → save gives the same JSON. It
-    /// has keyframed position (linear, custom Bézier, hold) and opacity on a colour card, scale
+    /// The v8 fixture migrates with only `schemaVersion` changed (the animations step). It has
+    /// keyframed position (linear, custom Bézier, hold) and opacity on a colour card, scale
     /// and rotation (an overshooting Bézier) on a title, and keyframed volume on an audio clip.
     #[test]
-    fn loads_v8_fixture_and_writes_it_back_unchanged() {
+    fn loads_v8_fixture_and_migrates_it_to_current() {
         use crate::props::Easing;
         use crate::time::Time;
 
@@ -836,7 +849,8 @@ mod tests {
         assert_eq!(loaded.source_version, 8);
         let project = loaded.project;
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
-        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        let expected = serde_json::from_str::<Value>(text).unwrap();
+        assert_eq!(written, animations_step(expected, CURRENT_SCHEMA_VERSION));
         assert_eq!(from_json(&to_json(&project)).unwrap(), project);
 
         let card = project.main().unwrap().clips[0].visual.as_ref().unwrap();
@@ -861,6 +875,58 @@ mod tests {
         assert_eq!(
             bezier["easing"],
             serde_json::json!({ "bezier": { "x1": 0.25, "y1": 0.1, "x2": 0.25, "y2": 1.0 } })
+        );
+    }
+
+    /// The v9 fixture is exactly what this version writes: load → save gives the same JSON. It
+    /// has a colour card with in and out animations and a title with a combo animation.
+    #[test]
+    fn loads_v9_fixture_and_writes_it_back_unchanged() {
+        use crate::effects::AnimationSlot;
+        use crate::time::Time;
+
+        let text = include_str!("../tests/fixtures/project-v9.json");
+        let loaded = load(text).unwrap();
+        assert_eq!(loaded.source_version, 9);
+        let project = loaded.project;
+        let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
+        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(from_json(&to_json(&project)).unwrap(), project);
+
+        let card = &project.main().unwrap().clips[0];
+        let fade_in = card.animations.slot(AnimationSlot::In).unwrap();
+        assert_eq!(fade_in.effect.id.as_str(), "fade-in");
+        assert_eq!(fade_in.duration, Time(352_800_000));
+        assert_eq!(
+            card.animations
+                .slot(AnimationSlot::Out)
+                .unwrap()
+                .effect
+                .id
+                .as_str(),
+            "fade-out"
+        );
+        let title = &project.tracks[0].clips[0];
+        assert_eq!(
+            title
+                .animations
+                .slot(AnimationSlot::Combo)
+                .unwrap()
+                .effect
+                .id
+                .as_str(),
+            "ken-burns"
+        );
+        assert!(title.animations.r#in.is_none() && title.animations.out.is_none());
+    }
+
+    /// The animations step only bumps the version.
+    #[test]
+    fn the_animations_step_only_sets_the_version() {
+        let file = serde_json::json!({ "schemaVersion": 8, "tracks": [] });
+        assert_eq!(
+            animations_step(file, 9),
+            serde_json::json!({ "schemaVersion": 9, "tracks": [] })
         );
     }
 

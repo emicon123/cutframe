@@ -129,6 +129,7 @@ impl InsertFreezeFrame {
             link: None,
             visual: clip.visual.clone(),
             audio: None,
+            animations: crate::effects::ClipAnimations::default(),
         };
         // A still keeps the props of its moment; the animation goes on in the right half.
         freeze.hold_animation(point - clip.start);

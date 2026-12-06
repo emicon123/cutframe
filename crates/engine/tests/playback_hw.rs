@@ -119,6 +119,7 @@ fn start_export(
         overwrite: true,
         cover: None,
         fonts: Default::default(),
+        catalog: Default::default(),
     };
     eprintln!(
         "background export with {:?}",

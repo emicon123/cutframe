@@ -669,6 +669,8 @@ export const en = {
       renameClip: "Rename Clip",
       setClipColor: "Change Clip Colour",
       setClipDuration: "Set Clip Length",
+      setClipAnimation: "Change Clip Animation",
+      setClipAnimationDuration: "Change Animation Duration",
       rippleTrimClip: "Ripple Trim Clip",
       pasteAttributes: "Paste Attributes",
       addCaptions: "Auto Captions",
@@ -1108,6 +1110,17 @@ export const en = {
       resetAll: "Reset all",
       resetAllLabel: "Reset all transform properties",
     },
+    /** Clip motion presets (F2.48-F2.52, task 0580; design `effects.md` §4.6, §7). */
+    animation: {
+      title: "Animation",
+      slots: { in: "In", out: "Out", combo: "Combo" },
+      none: "None",
+      hint: "In and out animate the clip's start and end; a combo runs for the whole clip and replaces them.",
+      clear: (name: string) => `Clear ${name} animation`,
+      duration: (name: string) => `${name} duration`,
+      wholeClip: "This combo runs for the whole clip; its length is not used.",
+      scaled: "The clip is shorter than in + out, so both are scaled to fit.",
+    },
     /** Title sections (F2.02-F2.12). Lengths in em show as % of the font size. */
     text: {
       title: "Text",
@@ -1244,6 +1257,7 @@ export const en = {
     all: "All",
     kindsLabel: "Kinds",
     dragHint: (name: string) => `Drag ${name} onto a clip`,
+    applyToSelection: (name: string) => `Apply ${name} to the selection`,
     empty: "No effects installed",
     emptyHint: "Effect packages placed in the effects folder appear here.",
     noMatches: "No effects match",

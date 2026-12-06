@@ -35,6 +35,7 @@
 use std::ops::Range;
 
 use app_core::captions::{CaptionWord, active_word};
+use app_core::effects::EffectCatalog;
 use app_core::media::MediaKind;
 use app_core::props::{CropInsets, Flip, Vec2, VisualProps};
 use app_core::{
@@ -247,6 +248,19 @@ pub fn build_plan(
     render_size: (u32, u32),
     text: &mut dyn TextMeasure,
 ) -> RenderPlan {
+    build_plan_with(project, t, render_size, text, &EffectCatalog::default())
+}
+
+/// [`build_plan`] with the effect catalogue that resolves clip animations (design `effects.md`
+/// §4.6). An empty catalogue draws clips as if they had no animation; the preview, export, the
+/// golden tests and `--smoke-test` pass the session's catalogue.
+pub fn build_plan_with(
+    project: &Project,
+    t: Time,
+    render_size: (u32, u32),
+    text: &mut dyn TextMeasure,
+    catalog: &EffectCatalog,
+) -> RenderPlan {
     let rate = project.settings.frame_rate;
     let frame = t.to_frames(rate);
     let time = Time::from_frames(frame, rate);
@@ -265,7 +279,9 @@ pub fn build_plan(
         let Some(clip) = active_clip(track, time) else {
             continue;
         };
-        let Some((layer, shape)) = layer(project, clip, time, frame_duration, canvas, text) else {
+        let Some((layer, shape)) =
+            layer(project, clip, time, frame_duration, canvas, text, catalog)
+        else {
             continue;
         };
         if Some(index) == main {
@@ -349,6 +365,7 @@ fn layer(
     frame_duration: Time,
     canvas: (u32, u32),
     text: &mut dyn TextMeasure,
+    catalog: &EffectCatalog,
 ) -> Option<(LayerPlan, Shape)> {
     let (content, source_size) = match &clip.source {
         ClipSource::Color { color } => (LayerContent::Color(*color), None),
@@ -365,7 +382,7 @@ fn layer(
                     .collect(),
             };
             let size = text.measure(&layer, canvas);
-            return Some(text_layer(clip, t, layer, size, canvas));
+            return Some(text_layer(clip, t, layer, size, canvas, catalog));
         }
         // A freeze frame is a video layer held at its source time (`frame_sample_time`).
         ClipSource::Freeze { media, .. } => match project.media_asset(*media) {
@@ -404,7 +421,11 @@ fn layer(
     };
     let defaults = VisualProps::default();
     let visual = clip.visual.as_ref().unwrap_or(&defaults);
-    let values = visual.values_at(t - clip.start);
+    let local = t - clip.start;
+    let mut values = visual.values_at(local);
+    clip.animations
+        .values_at(clip.duration, local, catalog)
+        .apply(&mut values);
     // Colour cards and placeholders have no source of their own: canvas-sized, never cropped.
     let (size, crop) = match source_size {
         Some(size) => (size, values.crop),
@@ -444,10 +465,15 @@ fn text_layer(
     layer: TextLayer,
     size: (f32, f32),
     canvas: (u32, u32),
+    catalog: &EffectCatalog,
 ) -> (LayerPlan, Shape) {
     let defaults = VisualProps::default();
     let visual = clip.visual.as_ref().unwrap_or(&defaults);
-    let values = visual.values_at(t - clip.start);
+    let local = t - clip.start;
+    let mut values = visual.values_at(local);
+    clip.animations
+        .values_at(clip.duration, local, catalog)
+        .apply(&mut values);
     let size = (f64::from(size.0.max(1.0)), f64::from(size.1.max(1.0)));
     let transform = place_box(
         size,
@@ -1140,6 +1166,85 @@ mod tests {
         let end = at(ms(900));
         assert_eq!(end.opacity, 1.0);
         assert_eq!(end.transform, Affine2::rect(480.0, 0.0, 1920.0, 1080.0));
+    }
+
+    /// In/out/combo animations modify the evaluated transform and opacity per frame (task 0580),
+    /// and an empty catalogue draws the clip as if it had none.
+    #[test]
+    fn clip_animations_modify_the_plan_only_with_the_catalog() {
+        use app_core::effects::{ClipAnimation, EffectCatalog, EffectRef, PackageSource};
+
+        let fade = r#"{
+            "id": "fade-in",
+            "version": 1,
+            "kind": "animation",
+            "category": "fade",
+            "name": { "en": "Fade in" },
+            "animation": {
+                "slots": ["in"],
+                "defaultDurationMs": 500,
+                "motion": {
+                    "opacity": [
+                        { "p": 0.0, "v": 0.0 },
+                        { "p": 1.0, "v": 1.0 }
+                    ]
+                }
+            }
+        }"#;
+        let slide = r#"{
+            "id": "slide-in-left",
+            "version": 1,
+            "kind": "animation",
+            "category": "slide",
+            "name": { "en": "Slide in from left" },
+            "animation": {
+                "slots": ["in"],
+                "defaultDurationMs": 500,
+                "motion": {
+                    "position": [
+                        { "p": 0.0, "v": { "x": -1.0, "y": 0.0 } },
+                        { "p": 1.0, "v": { "x": 0.0, "y": 0.0 } }
+                    ]
+                }
+            }
+        }"#;
+        let (catalog, errors) = EffectCatalog::from_packages(vec![
+            PackageSource::new("fade-in", fade),
+            PackageSource::new("slide-in-left", slide),
+        ]);
+        assert!(errors.is_empty(), "{errors:?}");
+
+        let animation = |id: &str| ClipAnimation {
+            effect: EffectRef {
+                id: id.parse().unwrap(),
+                version: 1,
+            },
+            duration: ms(500),
+        };
+        let mut clip = colour_with(|_| {});
+        clip.animations.r#in = Some(animation("fade-in"));
+        let project = single(clip);
+        let at = |t: Time| {
+            build_plan_with(&project, t, FULL_HD, &mut NoText, &catalog).layers[0].clone()
+        };
+        assert_eq!(at(Time::ZERO).opacity, 0.0);
+        // Frame 6 of 30 fps is 200 ms: 0.4 of the 500 ms window.
+        assert_eq!(at(Time::from_frames(6, FrameRate::FPS_30)).opacity, 0.4);
+        assert_eq!(at(ms(500)).opacity, 1.0);
+        // Without the catalogue the package cannot be resolved: no animation.
+        let plain = build_plan(&project, Time::ZERO, FULL_HD, &mut NoText).layers[0].clone();
+        assert_eq!(plain.opacity, 1.0);
+        assert_eq!(plain.transform, Affine2::rect(0.0, 0.0, 1920.0, 1080.0));
+
+        let mut clip = colour_with(|_| {});
+        clip.animations.r#in = Some(animation("slide-in-left"));
+        let project = single(clip);
+        let start =
+            build_plan_with(&project, Time::ZERO, FULL_HD, &mut NoText, &catalog).layers[0].clone();
+        assert_eq!(start.transform, Affine2::rect(-1920.0, 0.0, 1920.0, 1080.0));
+        let end =
+            build_plan_with(&project, ms(500), FULL_HD, &mut NoText, &catalog).layers[0].clone();
+        assert_eq!(end.transform, Affine2::rect(0.0, 0.0, 1920.0, 1080.0));
     }
 
     #[test]

@@ -100,6 +100,8 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::remove_keyframes,
             commands::clear_animation,
             commands::evaluate_clip,
+            commands::set_clip_animation,
+            commands::set_clip_animation_duration,
             commands::set_canvas_background,
             commands::set_clip_speed,
             commands::set_clip_reverse,
@@ -366,7 +368,12 @@ pub fn run() {
             );
             let state = AppState::new(project, recovery.clone(), jobs, previews);
             // The engine reads the state's snapshot; every publish wakes it.
-            let preview = Preview::create(&main, state.shared_snapshot(), fonts.handle.clone());
+            let preview = Preview::create(
+                &main,
+                state.shared_snapshot(),
+                fonts.handle.clone(),
+                Arc::clone(&effects),
+            );
             app.manage(
                 state
                     .with_fonts(fonts)

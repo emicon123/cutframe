@@ -9,7 +9,7 @@
 
 | File | Folder | Schema | Written by |
 |---|---|---|---|
-| `<name>.cutframe` | wherever the user saves | project, `schemaVersion` 8 | Save / Save As |
+| `<name>.cutframe` | wherever the user saves | project, `schemaVersion` 9 | Save / Save As |
 | `<name>.cutframe.v<n>.bak` | next to the project | the untouched older file | first save over a file loaded from version `n` |
 | `preferences.json` | app **config** dir (roaming) | preferences, version 3 | Preferences → Save |
 | `recent.json` | app **data** dir (roaming) | recent list, version 1 | open, save, duplicate, rename, remove |
@@ -36,7 +36,7 @@ The project is pretty-printed JSON of the model in camelCase, tagged unions for 
 
 ```jsonc
 {
-  "schemaVersion": 8,
+  "schemaVersion": 9,
   "id": "0193…",                     // UUID v7
   "name": "Trip 2026",
   "settings": { "width": 1920, "height": 1080,
@@ -85,6 +85,7 @@ Key rules:
   `easing` is a string for the named curves and `{ "bezier": { .. } }` for a custom curve (v8).
 - `markers` (project and clip) and a clip's `color` are omitted when empty/`None`, so older-looking
   projects stay small ([02](02-domain-model.md) §3).
+- A clip's `animations` is omitted when no slot is set (v9), like the keyframe lists.
 - Fingerprints are stored: they key the media cache and decide whether a file changed since import
   ([06](06-media-pipeline.md) §6).
 
@@ -95,9 +96,9 @@ Key rules:
 ```mermaid
 flowchart LR
   read["read UTF-8 text"] --> json["parse JSON"]
-  json --> version{"schemaVersion present and 1..=8?"}
+  json --> version{"schemaVersion present and 1..=9?"}
   version -- "no" --> malformed["malformedProject"]
-  version -- "> 8" --> newer["projectTooNew"]
+  version -- "> 9" --> newer["projectTooNew"]
   version -- "yes" --> migrate["migrate step by step"]
   migrate --> deser["deserialize into Project"]
   deser --> validate{"Project::validate"}
@@ -111,7 +112,7 @@ project, records the recent entry and starts the background media check and prev
 
 ## 4. Schema history
 
-`CURRENT_SCHEMA_VERSION = 8`. Each step is a function on `serde_json::Value` with a fixture test that
+`CURRENT_SCHEMA_VERSION = 9`. Each step is a function on `serde_json::Value` with a fixture test that
 loads a file written by the previous version (`crates/app-core/tests/fixtures/project-vN.json`).
 
 | Step | Adds | Notes |
@@ -123,6 +124,7 @@ loads a file written by the previous version (`crates/app-core/tests/fixtures/pr
 | v5 → v6 | timeline markers, clip markers and the clip colour label (design `timeline-productivity.md` §8) | only the version is bumped: the new fields are optional on read, so an older file loads with no markers and no colour (`crates/app-core/tests/fixtures/project-v6.json`) |
 | v6 → v7 | captions (design `captions.md` §7) | every text source gets `words: []` and, in its `style`, the frozen `V7_DEFAULT_HIGHLIGHT` when missing (`caption_step`, self-contained); `TrackKind::Caption` needs no migration |
 | v7 → v8 | keyframes (design `effects.md` §8, task 0520) | only the version is bumped (`keyframe_step`, self-contained): `Easing` gains `{ "bezier": { x1, y1, x2, y2 } }`, which no older file uses; fixture `project-v8.json` has keyframed position, opacity, scale, rotation and volume |
+| v8 → v9 | clip animations (design `effects.md` §4.6, §8, task 0580) | only the version is bumped (`animations_step`): a clip's `animations` (`in`/`out`/`combo`, each an effect ref and a duration) is optional and omitted when empty, so an older file loads with no animations; fixture `project-v9.json` has all three slots |
 
 Steps that write a source shape write it as a **literal** of their own version (v2 → v3 writes
 `{ "kind": "text", "content" }`), never by serializing today's model types, so later model changes

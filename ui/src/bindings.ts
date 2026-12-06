@@ -351,6 +351,33 @@ export const commands = {
 	 */
 	evaluateClip: (clip: ClipId, at: Time, options?: InvokeOptions) => __TAURI_INVOKE<ClipValues_Serialize>("evaluate_clip", { clip, at }, options),
 	/**
+	 *  Sets or clears a clip's `in`, `out` or `combo` animation (`setClipAnimation`, F2.48–F2.50,
+	 *  F2.52; design `effects.md` §4.6): `effect` is the package to apply, or `null` to clear the slot.
+	 *  One undo step for every listed clip.
+	 * 
+	 *  The package must exist, be an `animation` and fill `slot` (a package may offer only some slots).
+	 *  `duration` is the slot's length; `null` uses the package's `defaultDurationMs`. Either way it is
+	 *  rounded to the nearest whole project frame, at least one frame — a shorter clip is allowed: the
+	 *  in and out windows scale at evaluation instead of failing the edit. Setting a combo clears the
+	 *  clip's in and out animations, and setting either clears a combo (one undo step).
+	 * 
+	 *  Errors: `trackLocked` (a listed clip with `visual` is on a locked track), `invalidEdit` (no
+	 *  clips, unknown package, a package of another kind or one without the slot, a duration outside
+	 *  ±2^53 flicks; no listed clip draws). A failed edit changes nothing.
+	 */
+	setClipAnimation: (clips: ClipId[], slot: AnimationSlot, effect: EffectId | null, duration: Time | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_clip_animation", { clips, slot, effect, duration }, options),
+	/**
+	 *  Changes the length of an already set animation slot (`setClipAnimationDuration`, F2.51), as an
+	 *  ADR-0006 gesture: `update` while dragging the duration, `commit` on release, `cancelGesture` on
+	 *  Escape. The duration is absolute and rounded to the nearest whole project frame (at least one);
+	 *  a shorter clip is allowed and scales the windows at evaluation. Clips without the slot are
+	 *  skipped; one undo step for every listed clip.
+	 * 
+	 *  Errors: `trackLocked`, `invalidEdit` (no clips, no listed clip has the slot, a duration outside
+	 *  ±2^53 flicks). A failed `update` keeps the last valid value.
+	 */
+	setClipAnimationDuration: (clips: ClipId[], slot: AnimationSlot, duration: Time, phase: EditPhase, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_clip_animation_duration", { clips, slot, duration, phase }, options),
+	/**
 	 *  Sets what fills the canvas behind the main track (`setCanvasBackground`, F1.76): a `color`,
 	 *  `blur` (the main-track clip's own picture, blurred, `amount` 0..=1; black where no main clip
 	 *  is showing) or an `image` media item drawn with fill. The colour picker and the blur slider are
@@ -1149,6 +1176,38 @@ export type ChoiceOptionView = {
 	name: { [key in string]: string },
 };
 
+/**  One animation set on a clip: the package and how long the slot runs (design §4.6). */
+export type ClipAnimation = {
+	effect: EffectRef,
+	duration: Time,
+};
+
+/**
+ *  The in, out and combo animation of a clip (design `effects.md` §4.6). Absent slots are not
+ *  serialized; an animation set is empty when all three are absent.
+ */
+export type ClipAnimations = ClipAnimations_Serialize | ClipAnimations_Deserialize;
+
+/**
+ *  The in, out and combo animation of a clip (design `effects.md` §4.6). Absent slots are not
+ *  serialized; an animation set is empty when all three are absent.
+ */
+export type ClipAnimations_Deserialize = {
+	in?: ClipAnimation | null,
+	out?: ClipAnimation | null,
+	combo?: ClipAnimation | null,
+};
+
+/**
+ *  The in, out and combo animation of a clip (design `effects.md` §4.6). Absent slots are not
+ *  serialized; an animation set is empty when all three are absent.
+ */
+export type ClipAnimations_Serialize = {
+	in?: ClipAnimation,
+	out?: ClipAnimation,
+	combo?: ClipAnimation,
+};
+
 /**  Identifies a clip within a project. */
 export type ClipId = string;
 
@@ -1238,6 +1297,8 @@ export type ClipView_Deserialize = {
 	color?: Rgba8 | null,
 	/**  Clip markers (F2.89), as offsets from the clip's start, in time order. */
 	markers: Marker[],
+	/**  In, out and combo animations (F2.48-F2.52); empty when the clip has none. */
+	animations: ClipAnimations_Deserialize,
 	/**
 	 *  Length of the clip's media, for trim limits; `None` for images, colour and text clips.
 	 *  Freeze frames report their video's length.
@@ -1271,6 +1332,8 @@ export type ClipView_Serialize = {
 	color: Rgba8 | null,
 	/**  Clip markers (F2.89), as offsets from the clip's start, in time order. */
 	markers: Marker[],
+	/**  In, out and combo animations (F2.48-F2.52); empty when the clip has none. */
+	animations: ClipAnimations_Serialize,
 	/**
 	 *  Length of the clip's media, for trim limits; `None` for images, colour and text clips.
 	 *  Freeze frames report their video's length.
@@ -1360,6 +1423,8 @@ export type EffectInfo_Deserialize = {
 	defaultDuration?: Time | null,
 	/**  The slots an animation package fills; empty for the other kinds. */
 	slots: AnimationSlot[],
+	/**  Whether a `combo` animation repeats every duration (design §4.6). */
+	looping: boolean,
 };
 
 /**
@@ -1383,6 +1448,8 @@ export type EffectInfo_Serialize = {
 	defaultDuration: Time | null,
 	/**  The slots an animation package fills; empty for the other kinds. */
 	slots: AnimationSlot[],
+	/**  Whether a `combo` animation repeats every duration (design §4.6). */
+	looping: boolean,
 };
 
 /**
@@ -1409,6 +1476,15 @@ export type EffectPreview = {
 	frames: number,
 	/**  The package version the strip belongs to; the `v` of its `media://` URL. */
 	version: string,
+};
+
+/**
+ *  What a project stores to name an effect: the id and the version the values were written
+ *  against (ADR-0002 §6).
+ */
+export type EffectRef = {
+	id: EffectId,
+	version: number,
 };
 
 /**
@@ -2068,7 +2144,11 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 /**  Deleting keyframes. */
 "removeKeyframes" | 
 /**  Dropping all keyframes of properties ("Remove animation"). */
-"clearAnimation";
+"clearAnimation" | 
+/**  Choosing or clearing a clip's in, out or combo animation (F2.48-F2.50, F2.52). */
+"setClipAnimation" | 
+/**  Changing the duration of a clip's animation (F2.51). */
+"setClipAnimationDuration";
 
 export type HistoryState = HistoryState_Serialize | HistoryState_Deserialize;
 
@@ -3755,6 +3835,8 @@ export type MockCommandHandlers = {
     removeKeyframes: (args: { keys: KeyframeRef[] }) => null | Promise<null>,
     clearAnimation: (args: { targets: AnimRef[]; at: Time }) => null | Promise<null>,
     evaluateClip: (args: { clip: ClipId; at: Time }) => ClipValues_Serialize | Promise<ClipValues_Serialize>,
+    setClipAnimation: (args: { clips: ClipId[]; slot: AnimationSlot; effect: EffectId | null; duration: Time | null }) => null | Promise<null>,
+    setClipAnimationDuration: (args: { clips: ClipId[]; slot: AnimationSlot; duration: Time; phase: EditPhase }) => null | Promise<null>,
     setCanvasBackground: (args: { background: CanvasBackground; phase: EditPhase }) => null | Promise<null>,
     setClipSpeed: (args: { clips: ClipId[]; speed: Speed; phase: EditPhase }) => null | Promise<null>,
     setClipReverse: (args: { clips: ClipId[]; reverse: boolean }) => null | Promise<null>,
@@ -3894,6 +3976,8 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "remove_keyframes": return mockCommandHandler(mockHandlers.removeKeyframes, "remove_keyframes", args);
             case "clear_animation": return mockCommandHandler(mockHandlers.clearAnimation, "clear_animation", args);
             case "evaluate_clip": return mockCommandHandler(mockHandlers.evaluateClip, "evaluate_clip", args);
+            case "set_clip_animation": return mockCommandHandler(mockHandlers.setClipAnimation, "set_clip_animation", args);
+            case "set_clip_animation_duration": return mockCommandHandler(mockHandlers.setClipAnimationDuration, "set_clip_animation_duration", args);
             case "set_canvas_background": return mockCommandHandler(mockHandlers.setCanvasBackground, "set_canvas_background", args);
             case "set_clip_speed": return mockCommandHandler(mockHandlers.setClipSpeed, "set_clip_speed", args);
             case "set_clip_reverse": return mockCommandHandler(mockHandlers.setClipReverse, "set_clip_reverse", args);

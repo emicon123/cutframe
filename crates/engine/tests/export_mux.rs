@@ -385,6 +385,7 @@ fn sine_project() -> Project {
             volume: Animated::constant(0.5),
             ..AudioProps::default()
         }),
+        animations: app_core::effects::ClipAnimations::default(),
     }];
     project.media.push(sine);
     project.validate().expect("a valid project");

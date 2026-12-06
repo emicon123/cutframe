@@ -141,17 +141,46 @@ mod tests {
 
     #[test]
     fn the_bundled_packages_load() {
+        use app_core::effects::{AnimationSlot, EffectId, EffectKind};
+
         let dir = repository_dir();
         assert!(dir.is_dir(), "{} is missing", dir.display());
         let catalog = load(Some(&dir));
         assert!(catalog.len() >= 2, "expected the two sample packages");
         for id in ["warm-film", "gaussian-blur"] {
-            let id: app_core::effects::EffectId = id.parse().unwrap();
+            let id: EffectId = id.parse().unwrap();
             let package = catalog
                 .package(&id)
                 .unwrap_or_else(|| panic!("{id} is missing"));
             assert_eq!(package.manifest.id, id);
             assert!(package.shader().is_some(), "{id} has no shader");
+        }
+        // The animation packages (task 0580) are motion only: no shader, one slot each.
+        for (id, slot) in [
+            ("fade-in", AnimationSlot::In),
+            ("fade-out", AnimationSlot::Out),
+            ("zoom-in", AnimationSlot::In),
+            ("zoom-out", AnimationSlot::Out),
+            ("slide-in-left", AnimationSlot::In),
+            ("slide-in-right", AnimationSlot::In),
+            ("slide-out-left", AnimationSlot::Out),
+            ("slide-out-right", AnimationSlot::Out),
+            ("spin-in", AnimationSlot::In),
+            ("spin-out", AnimationSlot::Out),
+            ("bounce-in", AnimationSlot::In),
+            ("pulse", AnimationSlot::Combo),
+            ("ken-burns", AnimationSlot::Combo),
+        ] {
+            let id: EffectId = id.parse().unwrap();
+            let package = catalog
+                .package(&id)
+                .unwrap_or_else(|| panic!("{id} is missing"));
+            let manifest = &package.manifest;
+            assert_eq!(manifest.kind, EffectKind::Animation, "{id}");
+            assert_eq!(manifest.slots(), &[slot], "{id}");
+            assert!(package.shader().is_none(), "{id} needs no shader");
+            let animation = manifest.animation.as_ref().expect("an animation block");
+            assert!(animation.default_duration_ms > 0, "{id}");
         }
     }
 

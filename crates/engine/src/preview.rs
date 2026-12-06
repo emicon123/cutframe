@@ -83,8 +83,8 @@ use crate::render::overlay::{self, OverlayPass, PreviewLayout, PreviewOverlay};
 use crate::render::present::PresentPass;
 use crate::render::{
     AdapterMode, Compositor, FallbackReason, GpuContext, GpuError, GpuInfo, MissingLayers,
-    OUTPUT_FORMAT, OffscreenFrame, PreviewQuality, PreviewView, Readback, RenderPlan, build_plan,
-    create_canvas, present_rect, preview_render_size, render_size,
+    OUTPUT_FORMAT, OffscreenFrame, PreviewQuality, PreviewView, Readback, RenderPlan,
+    build_plan_with, create_canvas, present_rect, preview_render_size, render_size,
 };
 use crate::transport::{PlayState, SeekMode, TransportShared};
 
@@ -128,6 +128,8 @@ pub struct PreviewSetup {
     /// The fonts titles are drawn with (empty: titles draw no glyphs). The shell passes its
     /// library and calls [`PreviewHandle::request_redraw`] when a new generation is published.
     pub fonts: crate::text::FontLibraryHandle,
+    /// The effect packages clip animations resolve against (empty: no animations).
+    pub catalog: Arc<app_core::effects::EffectCatalog>,
 }
 
 impl std::fmt::Debug for PreviewSetup {
@@ -172,6 +174,7 @@ impl PreviewSetup {
             on_tick: Box::new(|_| {}),
             on_layout: Box::new(|_| {}),
             fonts: crate::text::FontLibraryHandle::empty(),
+            catalog: Arc::new(app_core::effects::EffectCatalog::default()),
         }
     }
 }
@@ -395,6 +398,7 @@ impl PreviewHandle {
             on_tick: setup.on_tick,
             layout: LayoutPublisher::new(Arc::clone(&layout), setup.on_layout),
             fonts: setup.fonts,
+            catalog: setup.catalog,
         };
         let mut handle = Self {
             tx,
@@ -728,6 +732,7 @@ struct Shared {
     on_tick: PlaybackTicks,
     layout: LayoutPublisher,
     fonts: crate::text::FontLibraryHandle,
+    catalog: Arc<app_core::effects::EffectCatalog>,
 }
 
 /// Publishes the layout of the paused frame on screen: only when it differs from the last one
@@ -989,6 +994,8 @@ struct Scene {
     compositor: Compositor,
     readers: ReaderPool,
     project: Option<Arc<Project>>,
+    /// The effect packages clip animations resolve against.
+    catalog: Arc<app_core::effects::EffectCatalog>,
     /// The project frame whose missing layer keeps the previous canvas, and since when.
     missing: Option<(i64, Instant)>,
 }
@@ -1022,6 +1029,7 @@ impl Scene {
             compositor,
             readers,
             project: None,
+            catalog: Arc::clone(&shared.catalog),
             missing: None,
         }
     }
@@ -1049,7 +1057,13 @@ impl Scene {
             self.project = Some(Arc::clone(project));
         }
         let canvas = Canvas::ensure(slot, gpu, size);
-        let plan = build_plan(project, time, size, self.compositor.text_engine());
+        let plan = build_plan_with(
+            project,
+            time,
+            size,
+            self.compositor.text_engine(),
+            &self.catalog,
+        );
         let now = Instant::now();
         let since = match self.missing {
             Some((frame, since)) if frame == plan.frame => since,

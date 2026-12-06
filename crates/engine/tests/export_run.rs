@@ -110,6 +110,7 @@ fn audio_clip(asset: &MediaAsset, start: Time, duration: Time, volume: f32) -> C
             volume: Animated::constant(volume),
             ..AudioProps::default()
         }),
+        animations: app_core::effects::ClipAnimations::default(),
     }
 }
 
@@ -237,6 +238,7 @@ fn request(project: Project, quality: ExportQuality, output: PathBuf) -> ExportR
         overwrite: false,
         cover: None,
         fonts: Default::default(),
+        catalog: Default::default(),
     }
 }
 
@@ -620,6 +622,7 @@ fn a_60_fps_project_exports_at_30_fps_on_the_30_fps_grid() {
         overwrite: false,
         cover: None,
         fonts: Default::default(),
+        catalog: Default::default(),
     };
     run_export(Arc::clone(&gpu), req, &Observer::default()).expect("the export");
     let (decoded, time_base) = decode(&target, 0);

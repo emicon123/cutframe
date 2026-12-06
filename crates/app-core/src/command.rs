@@ -1,5 +1,6 @@
 //! Edit commands. Every change to a [`Project`] is a command so it can be undone.
 
+mod animation;
 mod arrange;
 mod attributes;
 mod background;
@@ -20,6 +21,7 @@ mod test_support;
 mod text;
 mod tracks;
 
+pub use animation::{SetClipAnimation, SetClipAnimationDuration};
 pub use arrange::{Edge, MoveClips, TrimClip};
 pub use attributes::{ApplyClipAttributes, ClipAttributes};
 pub use background::SetCanvasBackground;
@@ -162,6 +164,10 @@ pub enum HistoryLabel {
     RemoveKeyframes,
     /// Dropping all keyframes of properties ("Remove animation").
     ClearAnimation,
+    /// Choosing or clearing a clip's in, out or combo animation (F2.48-F2.50, F2.52).
+    SetClipAnimation,
+    /// Changing the duration of a clip's animation (F2.51).
+    SetClipAnimationDuration,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

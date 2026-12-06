@@ -5,6 +5,7 @@
 import { t } from "@/i18n";
 
 import { AudioSection } from "./AudioSection";
+import { AnimationSection } from "./AnimationSection";
 import { ClipSection } from "./ClipSection";
 import { DurationSection } from "./DurationSection";
 import { KeyframesSection } from "./KeyframesSection";
@@ -53,6 +54,13 @@ export const SECTIONS: readonly InspectorSection[] = [
   { id: "glow", title: tt.glow.title, applies: isText, Component: GlowSection },
   { id: "highlight", title: t.captions.highlight.title, applies: isCaption, Component: HighlightSection },
   { id: "transform", title: t.inspector.transform.title, applies: hasVisual, Component: TransformSection },
+  // In/out/combo motion presets (F2.48-F2.52, task 0580): only clips that draw.
+  {
+    id: "animation",
+    title: t.inspector.animation.title,
+    applies: hasVisual,
+    Component: AnimationSection,
+  },
   { id: "audio", title: t.inspector.audio.title, applies: hasAudio, Component: AudioSection },
   // Keyframe navigation, add / remove at the playhead and easing (task 0520) of one clip or group.
   {

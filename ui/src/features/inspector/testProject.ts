@@ -35,6 +35,7 @@ export function clip(id: string, overrides: Partial<ClipView_Serialize> = {}): C
     source: { kind: "media", media: "v", sourceIn: 0, speed: 100, reverse: false },
     link: null,
     visual: null,
+    animations: {},
     audio: audio(),
     sourceDuration: 10 * S,
     sourceEnd: 2 * S,

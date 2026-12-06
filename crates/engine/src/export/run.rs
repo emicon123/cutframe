@@ -114,6 +114,8 @@ pub struct ExportRequest {
     pub cover: Option<CoverSource>,
     /// The fonts titles are drawn with: the preview's library, so export matches it.
     pub fonts: crate::text::FontLibraryHandle,
+    /// The effect packages clip animations resolve against.
+    pub catalog: Arc<app_core::effects::EffectCatalog>,
 }
 
 /// An audio-only export, everything decided before it starts.
@@ -296,6 +298,7 @@ pub fn run_export_with(
 
     let mut renderer = OfflineRenderer::new(Arc::clone(&gpu), OfflineOptions::default());
     renderer.set_fonts(req.fonts.clone());
+    renderer.set_catalog(Arc::clone(&req.catalog));
     let mut stats = Stats::default();
     let cover = match &req.cover {
         Some(source) => {

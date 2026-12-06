@@ -1,0 +1,27 @@
+{
+  "id": "pulse",
+  "version": 1,
+  "kind": "animation",
+  "category": "other",
+  "name": { "en": "Pulse", "pl": "Pulsowanie" },
+  "description": {
+    "en": "A gentle repeating pulse for the whole clip.",
+    "pl": "Delikatne, powtarzające się pulsowanie przez cały klip."
+  },
+  "tags": {
+    "en": ["pulse", "beat", "loop", "zoom"],
+    "pl": ["puls", "rytm", "pętla", "zbliżenie"]
+  },
+  "animation": {
+    "slots": ["combo"],
+    "defaultDurationMs": 1000,
+    "loop": true,
+    "motion": {
+      "scale": [
+        { "p": 0.0, "v": { "x": 1.0, "y": 1.0 } },
+        { "p": 0.5, "v": { "x": 1.05, "y": 1.05 }, "easing": "easeInOut" },
+        { "p": 1.0, "v": { "x": 1.0, "y": 1.0 }, "easing": "easeInOut" }
+      ]
+    }
+  }
+}

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { EffectInfo_Serialize, EffectKind } from "@/bindings";
 
 import {
+  animationSlotFor,
   beginLibraryDrag,
   categoriesOf,
   effectPreviewUrl,
@@ -35,6 +36,7 @@ function effect(
     params: [],
     preview: null,
     defaultDuration: null,
+    looping: false,
     slots: [],
   };
 }
@@ -177,5 +179,15 @@ describe("effectPreviewUrl", () => {
     expect(effectPreviewUrl("warm-film", { frames: 8, version: "2" })).toBe(
       "http://media.localhost/effect/warm-film/preview?v=2",
     );
+  });
+});
+
+describe("animationSlotFor", () => {
+  it("is the animation package's first slot, null for the other kinds", () => {
+    expect(animationSlotFor({ kind: "animation", slots: ["out"] })).toBe("out");
+    expect(animationSlotFor({ kind: "animation", slots: ["combo"] })).toBe("combo");
+    expect(animationSlotFor({ kind: "animation", slots: [] })).toBeNull();
+    expect(animationSlotFor({ kind: "filter", slots: ["in"] })).toBeNull();
+    expect(animationSlotFor({ kind: "effect", slots: [] })).toBeNull();
   });
 });

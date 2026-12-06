@@ -592,6 +592,8 @@ pub struct ExportEnv {
     pub files: Arc<ExportedFiles>,
     /// The preview's font library, so titles export as they preview.
     pub fonts: engine::text::FontLibraryHandle,
+    /// The effect packages clip animations resolve against.
+    pub catalog: Arc<app_core::effects::EffectCatalog>,
 }
 
 impl std::fmt::Debug for ExportEnv {
@@ -682,6 +684,7 @@ fn run_target(
                 overwrite,
                 cover: cover.clone(),
                 fonts: env.fonts.clone(),
+                catalog: Arc::clone(&env.catalog),
             };
             tracing::info!(
                 path = %request.output.display(),
@@ -712,6 +715,7 @@ fn run_target(
                     project,
                     plan: *plan,
                     fonts: env.fonts.clone(),
+                    catalog: Arc::clone(&env.catalog),
                     output,
                     overwrite,
                 },

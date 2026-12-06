@@ -10,6 +10,7 @@ import {
 } from "@/bindings";
 import { usePreferencesStore } from "@/features/preferences/preferencesStore";
 import { t } from "@/i18n";
+import { selectionStore } from "@/stores/selectionStore";
 
 import { LIBRARY_MIME } from "./effects";
 import { LibraryPanel } from "./LibraryPanel";
@@ -23,6 +24,7 @@ function effect(
   category: string,
   name: Record<string, string>,
   tags: Record<string, string[]> = {},
+  slots: EffectInfo_Serialize["slots"] = [],
 ): EffectInfo_Serialize {
   return {
     id,
@@ -35,7 +37,8 @@ function effect(
     params: [],
     preview: null,
     defaultDuration: null,
-    slots: [],
+    looping: false,
+    slots,
   };
 }
 
@@ -43,6 +46,7 @@ const EFFECTS: EffectInfo_Serialize[] = [
   effect("warm-film", "filter", "warm", { en: "Warm film" }, { en: ["vintage", "soft"] }),
   effect("gaussian-blur", "effect", "blur", { en: "Blur" }, { en: ["soft"] }),
   effect("old-tv", "filter", "vintage", { en: "Old TV" }),
+  effect("fade-in", "animation", "fade", { en: "Fade in" }, {}, ["in"]),
 ];
 
 const PREFERENCES: Preferences_Serialize = {
@@ -63,6 +67,7 @@ beforeEach(() => {
   calls = [];
   useLibraryStore.setState({ effects: null, status: "idle" });
   usePreferencesStore.setState({ preferences: { ...PREFERENCES }, cacheInfo: null });
+  selectionStore.setState({ clips: [], gap: null });
   mockCommands({
     listEffects: () => EFFECTS,
     setPreferences: (args: { preferences: Preferences_Deserialize }) => {
@@ -127,5 +132,24 @@ describe("LibraryPanel (F2.44–F2.46)", () => {
       kind: "filter",
       effectId: "warm-film",
     });
+  });
+
+  it("applies an animation to the selection on click", async () => {
+    selectionStore.setState({ clips: ["clip-1", "clip-2"], gap: null });
+    mockCommands({
+      listEffects: () => EFFECTS,
+      setClipAnimation: (args) => {
+        calls.push(["setClipAnimation", args]);
+        return null;
+      },
+    });
+    render(<LibraryPanel />);
+    fireEvent.click(await screen.findByRole("tab", { name: t.library.kinds.animation }));
+    fireEvent.click(await screen.findByRole("button", { name: t.library.applyToSelection("Fade in") }));
+    await settle();
+    expect(calls).toContainEqual([
+      "setClipAnimation",
+      { clips: ["clip-1", "clip-2"], slot: "in", effect: "fade-in", duration: null },
+    ]);
   });
 });

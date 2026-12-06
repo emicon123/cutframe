@@ -368,6 +368,22 @@ fn golden(name: &str, project: &Project, n: i64) -> Picture {
     picture
 }
 
+/// Like [`golden`], with the effect catalogue the render plan resolves clip animations against
+/// (task 0580).
+fn golden_with_catalog(
+    name: &str,
+    project: &Project,
+    n: i64,
+    catalog: Arc<app_core::effects::EffectCatalog>,
+) -> Picture {
+    let size = (project.settings.width, project.settings.height);
+    let mut renderer = renderer(scene_gpu(), FailedMedia::Placeholder);
+    renderer.set_catalog(catalog);
+    let picture = Picture::new(size, render_with(&mut renderer, project, n, size));
+    check(name, &picture);
+    picture
+}
+
 /// Rec.709 luma of an R'G'B' pixel, 0..=1.
 fn luma([r, g, b, _]: [u8; 4]) -> f64 {
     (0.2126 * f64::from(r) + 0.7152 * f64::from(g) + 0.0722 * f64::from(b)) / 255.0
@@ -999,6 +1015,78 @@ fn keyframed_position_and_opacity_animate_per_frame() {
     );
 }
 
+/// The bundled manifest of `id` (the golden tests build a catalogue from the real packages).
+fn animation_manifest(id: &str) -> &'static str {
+    match id {
+        "fade-in" => include_str!("../../../effects/fade-in/effect.json"),
+        "zoom-in" => include_str!("../../../effects/zoom-in/effect.json"),
+        other => panic!("no bundled animation {other}"),
+    }
+}
+
+fn animation_catalog(ids: &[&str]) -> Arc<app_core::effects::EffectCatalog> {
+    let sources = ids
+        .iter()
+        .map(|id| app_core::effects::PackageSource::new(*id, animation_manifest(id)))
+        .collect();
+    let (catalog, errors) = app_core::effects::EffectCatalog::from_packages(sources);
+    assert!(errors.is_empty(), "{errors:?}");
+    Arc::new(catalog)
+}
+
+fn clip_animation(id: &str, duration: Time) -> app_core::effects::ClipAnimation {
+    app_core::effects::ClipAnimation {
+        effect: app_core::effects::EffectRef {
+            id: id.parse().unwrap(),
+            version: 1,
+        },
+        duration,
+    }
+}
+
+/// A `WIDE` video clip with `edit` applied to the clip, for animation scenes.
+fn animated(edit: impl FnOnce(&mut Clip)) -> Project {
+    let video = asset("h264-aac.mp4");
+    let mut clip = media_clip(&video, Time::ZERO, ms(1000), Time::ZERO);
+    edit(&mut clip);
+    project(WIDE, vec![video], vec![clip], Vec::new())
+}
+
+/// The bundled `fade-in` (task 0580) at its middle: frame 15 (500 ms) is exactly the static
+/// half opacity of the same frame.
+#[test]
+fn animation_fade_in_mid() {
+    let _serial = serial();
+    let project = animated(|clip| {
+        clip.animations.r#in = Some(clip_animation("fade-in", ms(1000)));
+    });
+    let picture = golden_with_catalog(
+        "animation_fade_in_mid",
+        &project,
+        15,
+        animation_catalog(&["fade-in"]),
+    );
+    let still = transformed(|v| v.opacity.value = 0.5);
+    assert_eq!(picture.rgba, render(&still, 15), "half opacity at mid");
+}
+
+/// The bundled `zoom-in` at frame 9 (300 ms of 600): scale 0.8, exactly the static value.
+#[test]
+fn animation_zoom_in_mid() {
+    let _serial = serial();
+    let project = animated(|clip| {
+        clip.animations.r#in = Some(clip_animation("zoom-in", ms(600)));
+    });
+    let picture = golden_with_catalog(
+        "animation_zoom_in_mid",
+        &project,
+        9,
+        animation_catalog(&["zoom-in"]),
+    );
+    let still = transformed(|v| v.scale.value = Vec2 { x: 0.8, y: 0.8 });
+    assert_eq!(picture.rgba, render(&still, 9), "80% scale at mid");
+}
+
 #[test]
 fn fill_and_stretch_cover_the_canvas() {
     let _serial = serial();
@@ -1226,6 +1314,7 @@ fn a_png_still_export_matches_the_golden_frame() {
             project: Arc::new(project),
             plan,
             fonts: test_fonts(),
+            catalog: Default::default(),
             output: target.clone(),
             overwrite: false,
         },

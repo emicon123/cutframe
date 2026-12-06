@@ -1,0 +1,33 @@
+{
+  "id": "spin-in",
+  "version": 1,
+  "kind": "animation",
+  "category": "spin",
+  "name": { "en": "Spin in", "pl": "Obrót na wejściu" },
+  "description": {
+    "en": "Spins and scales the clip in.",
+    "pl": "Wkręca i skaluje klip na wejściu."
+  },
+  "tags": {
+    "en": ["spin", "rotate", "turn", "enter"],
+    "pl": ["obrót", "wirowanie", "wejście"]
+  },
+  "animation": {
+    "slots": ["in"],
+    "defaultDurationMs": 700,
+    "motion": {
+      "rotation": [
+        { "p": 0.0, "v": -180.0 },
+        { "p": 1.0, "v": 0.0, "easing": "easeOut" }
+      ],
+      "scale": [
+        { "p": 0.0, "v": { "x": 0.6, "y": 0.6 } },
+        { "p": 1.0, "v": { "x": 1.0, "y": 1.0 }, "easing": "easeOut" }
+      ],
+      "opacity": [
+        { "p": 0.0, "v": 0.0 },
+        { "p": 0.6, "v": 1.0, "easing": "easeOut" }
+      ]
+    }
+  }
+}

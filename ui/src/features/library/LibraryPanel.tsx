@@ -1,8 +1,8 @@
 /**
  * The *Library* tab of the left panel (F2.44–F2.47, design `effects.md` §7): the installed effect
  * packages, grouped by kind and category, searchable by localized name and tags, with favourites.
- * A tile is a drag source with a typed payload; the drop targets arrive with the commands of tasks
- * 0540/0550/0580, so a dragged tile changes nothing yet.
+ * A tile is a drag source with a typed payload; an animation tile also applies its preset to the
+ * selected clips on click (task 0580). The other kinds' drop targets arrive with tasks 0540/0550.
  *
  * Package names, descriptions and tags come from the catalog (ADR-0008 §7): only category and kind
  * keys are translated here.
@@ -10,15 +10,19 @@
 import { CircleAlert, Loader, Search, Sparkles, Star, X } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { useStore } from "zustand";
 
-import type { EffectInfo_Serialize, EffectKind } from "@/bindings";
+import { commands, type EffectInfo_Serialize, type EffectKind } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { usePreferencesStore } from "@/features/preferences/preferencesStore";
 import { locale, t } from "@/i18n";
 import { cn } from "@/lib/utils";
+import { run } from "@/stores/appStore";
+import { selectionStore } from "@/stores/selectionStore";
 
 import {
+  animationSlotFor,
   beginLibraryDrag,
   categoriesOf,
   effectPreviewUrl,
@@ -196,13 +200,38 @@ function Browser({ effects }: { effects: EffectInfo_Serialize[] }) {
 function EffectTile({ effect, favorite }: { effect: EffectInfo_Serialize; favorite: boolean }) {
   const name = localized(effect.name, locale);
   const star = favorite ? t.library.removeFavorite(name) : t.library.addFavorite(name);
+  // Animations apply to the selection on click (task 0580); every kind still drags.
+  const selected = useStore(selectionStore, (state) => state.clips);
+  const slot = animationSlotFor(effect);
+  const apply =
+    slot !== null && selected.length > 0
+      ? () => void run(commands.setClipAnimation([...selected], slot, effect.id, null))
+      : null;
+  const hint = apply ? t.library.applyToSelection(name) : t.library.dragHint(name);
   return (
     <li className="group relative flex min-w-0 flex-col overflow-hidden rounded-md border bg-card">
       <div
         draggable
         onDragStart={(event) => beginLibraryDrag(event.dataTransfer, effect)}
-        title={t.library.dragHint(name)}
-        className="aspect-video w-full cursor-grab bg-timeline active:cursor-grabbing"
+        onClick={apply ?? undefined}
+        onKeyDown={
+          apply
+            ? (event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  apply();
+                }
+              }
+            : undefined
+        }
+        role={apply ? "button" : undefined}
+        tabIndex={apply ? 0 : undefined}
+        aria-label={apply ? hint : undefined}
+        title={hint}
+        className={cn(
+          "aspect-video w-full cursor-grab bg-timeline active:cursor-grabbing",
+          apply && "hover:ring-2 hover:ring-ring focus-visible:ring-2 focus-visible:outline-none",
+        )}
       >
         {effect.preview !== null ? (
           <div

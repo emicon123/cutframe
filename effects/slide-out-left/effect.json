@@ -1,0 +1,25 @@
+{
+  "id": "slide-out-left",
+  "version": 1,
+  "kind": "animation",
+  "category": "slide",
+  "name": { "en": "Slide out to left", "pl": "Wyjazd w lewo" },
+  "description": {
+    "en": "Slides the clip out past the left edge.",
+    "pl": "Wysuwa klip za lewą krawędź."
+  },
+  "tags": {
+    "en": ["slide", "left", "move", "exit"],
+    "pl": ["wyjazd", "lewo", "przesunięcie", "wyjście"]
+  },
+  "animation": {
+    "slots": ["out"],
+    "defaultDurationMs": 600,
+    "motion": {
+      "position": [
+        { "p": 0.0, "v": { "x": 0.0, "y": 0.0 }, "easing": "easeIn" },
+        { "p": 1.0, "v": { "x": -1.0, "y": 0.0 } }
+      ]
+    }
+  }
+}

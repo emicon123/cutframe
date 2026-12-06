@@ -59,6 +59,7 @@ impl Preview {
         main: &WebviewWindow,
         snapshot: Arc<ArcSwap<Project>>,
         fonts: engine::text::FontLibraryHandle,
+        catalog: Arc<app_core::effects::EffectCatalog>,
     ) -> Option<Self> {
         let visibility = Mutex::new(Visibility::INITIAL);
         let native = Arc::new(AtomicBool::new(cfg!(windows)));
@@ -69,6 +70,7 @@ impl Preview {
             on_tick: report_ticks(app.clone()),
             on_layout: report_layouts(app),
             fonts,
+            catalog,
             ..PreviewSetup::with_sound(snapshot)
         };
 

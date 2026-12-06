@@ -513,7 +513,7 @@ pub struct VisualValues {
 }
 
 /// A scale factor with its magnitude clamped into `MIN_SCALE..=MAX_SCALE`, sign kept.
-fn clamp_scale(s: f32) -> f32 {
+pub(crate) fn clamp_scale(s: f32) -> f32 {
     s.abs().clamp(MIN_SCALE, MAX_SCALE).copysign(s)
 }
 

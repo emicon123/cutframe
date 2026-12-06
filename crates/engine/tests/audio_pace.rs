@@ -71,6 +71,7 @@ fn paced_clip(
             preserve_pitch,
             ..AudioProps::default()
         }),
+        animations: app_core::effects::ClipAnimations::default(),
     }
 }
 

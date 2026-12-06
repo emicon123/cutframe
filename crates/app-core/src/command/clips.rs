@@ -233,6 +233,7 @@ fn new_clip(
         audio: has_audio.then(AudioProps::default),
         color: None,
         markers: Vec::new(),
+        animations: crate::effects::ClipAnimations::default(),
     };
     Ok((clip, lane))
 }

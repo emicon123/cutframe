@@ -143,6 +143,8 @@ pub struct ClipView {
     pub color: Option<Rgba8>,
     /// Clip markers (F2.89), as offsets from the clip's start, in time order.
     pub markers: Vec<Marker>,
+    /// In, out and combo animations (F2.48-F2.52); empty when the clip has none.
+    pub animations: app_core::effects::ClipAnimations,
     /// Length of the clip's media, for trim limits; `None` for images, colour and text clips.
     /// Freeze frames report their video's length.
     pub source_duration: Option<Time>,
@@ -165,6 +167,7 @@ impl ClipView {
             audio: clip.audio.clone(),
             color: clip.color,
             markers: clip.markers.clone(),
+            animations: clip.animations.clone(),
             source_duration: clip
                 .source
                 .media()
@@ -1942,6 +1945,8 @@ pub struct EffectInfo {
     pub default_duration: Option<Time>,
     /// The slots an animation package fills; empty for the other kinds.
     pub slots: Vec<AnimationSlot>,
+    /// Whether a `combo` animation repeats every duration (design §4.6).
+    pub looping: bool,
 }
 
 /// The preview strip of a package: `frames` tiles of 160 x 90 side by side, served by
@@ -2020,6 +2025,7 @@ impl EffectInfo {
             }),
             default_duration: manifest.default_duration_ms().map(millis),
             slots: manifest.slots().to_vec(),
+            looping: manifest.looping(),
         }
     }
 }

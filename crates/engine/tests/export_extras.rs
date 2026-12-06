@@ -183,6 +183,7 @@ fn sine_project(sample_rate: u32) -> Project {
             volume: Animated::constant(0.5),
             ..AudioProps::default()
         }),
+        animations: app_core::effects::ClipAnimations::default(),
     }];
     project.media.push(sine);
     project.validate().expect("a valid project");
@@ -505,6 +506,7 @@ fn a_jpeg_still_decodes_at_the_canvas_size_with_close_colours() {
             project: Arc::clone(&project),
             plan,
             fonts: Default::default(),
+            catalog: Default::default(),
             output: target.clone(),
             overwrite: false,
         },

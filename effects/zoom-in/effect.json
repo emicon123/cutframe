@@ -1,0 +1,25 @@
+{
+  "id": "zoom-in",
+  "version": 1,
+  "kind": "animation",
+  "category": "zoom",
+  "name": { "en": "Zoom in", "pl": "Przybliżenie" },
+  "description": {
+    "en": "Starts small and zooms in to full size.",
+    "pl": "Zaczyna od pomniejszenia i przybliża do pełnego rozmiaru."
+  },
+  "tags": {
+    "en": ["zoom", "scale", "push"],
+    "pl": ["zbliżenie", "skala", "najazd"]
+  },
+  "animation": {
+    "slots": ["in"],
+    "defaultDurationMs": 600,
+    "motion": {
+      "scale": [
+        { "p": 0.0, "v": { "x": 0.6, "y": 0.6 } },
+        { "p": 1.0, "v": { "x": 1.0, "y": 1.0 }, "easing": "easeOut" }
+      ]
+    }
+  }
+}

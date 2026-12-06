@@ -201,6 +201,11 @@ fn split_clip(left: &mut Clip, at: Time, id: ClipId, shifts_source: bool) -> Cli
     right.id = id;
     right.start = at;
     right.duration = rest;
+    // Animations follow the part they belong to (design `effects.md` §4.2): `in` stays on the
+    // left half, `out` goes to the right half, and a combo (which spans the whole clip) goes on
+    // both, its window scaling to each half.
+    left.animations.out = None;
+    right.animations.r#in = None;
     if shifts_source {
         set_source_in(left, left_in);
         set_source_in(&mut right, right_in);

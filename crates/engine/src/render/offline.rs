@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use app_core::effects::EffectCatalog;
 use app_core::media::MediaId;
 use app_core::{CanvasBackground, MediaAsset, Project, Time};
 
@@ -15,7 +16,7 @@ use super::GpuContext;
 use super::compositor::{Compositor, CompositorConfig, create_canvas};
 use super::frames::{FetchPolicy, FrameLookup, FrameProvider, Pace, PlaceholderKind};
 use super::offscreen::{OUTPUT_FORMAT, Readback};
-use super::plan::{BackgroundPlan, LayerContent, RenderPlan, build_plan};
+use super::plan::{BackgroundPlan, LayerContent, RenderPlan, build_plan_with};
 use super::present::PresentPass;
 use crate::media::readers::{DecodePath, ReaderOptions, ReaderPool};
 
@@ -102,6 +103,8 @@ pub struct OfflineRenderer {
     readers: ReaderPool,
     /// What the readers were last given (`ReaderPool::set_project` runs when it changes).
     media: Option<(Vec<MediaAsset>, (u32, u32))>,
+    /// The effect packages the plan resolves clip animations against.
+    catalog: Arc<EffectCatalog>,
     targets: Option<Targets>,
     failures: Vec<(MediaId, PlaceholderKind)>,
 }
@@ -137,6 +140,7 @@ impl OfflineRenderer {
             options,
             readers,
             media: None,
+            catalog: Arc::new(EffectCatalog::default()),
             targets: None,
             failures: Vec::new(),
         }
@@ -145,6 +149,12 @@ impl OfflineRenderer {
     /// The device this renderer draws on.
     pub fn gpu(&self) -> &Arc<GpuContext> {
         &self.gpu
+    }
+
+    /// Resolves clip animations against `catalog` (an empty catalogue draws clips as if they had
+    /// no animation).
+    pub fn set_catalog(&mut self, catalog: Arc<EffectCatalog>) {
+        self.catalog = catalog;
     }
 
     /// Draws text with `fonts` (the same library as the preview, so titles match; a new
@@ -177,11 +187,12 @@ impl OfflineRenderer {
             self.readers.set_project(project);
             self.media = Some((project.media.clone(), canvas));
         }
-        let plan = build_plan(
+        let plan = build_plan_with(
             project,
             Time::from_frames(n, project.settings.frame_rate),
             size,
             self.compositor.text_engine(),
+            &self.catalog,
         );
         if self.options.failed_media == FailedMedia::Error
             && let Some(media) = unknown_media(project, &plan)
@@ -357,6 +368,7 @@ mod tests {
     use crate::media::{fingerprint, probe};
     use crate::render::Readback;
     use crate::render::compositor::MissingLayers;
+    use crate::render::plan::build_plan;
 
     fn asset(name: &str) -> MediaAsset {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -350,7 +350,7 @@ until read (or 4 s when every file was added); a missing-media notice that opens
 the project (name, settings, length) and the **Canvas** section; otherwise the clip sections in
 `registry.ts` (`SECTIONS`: Text, Captions (caption clips only), Font, Paragraph, Gradient, Stroke,
 Shadow, Background, Glow, Highlight (caption clips only) for titles and captions, then Transform,
-Audio, Speed, Duration). `sections.ts` decides which show: a link group counts as one selected item, a section shows when every item has a clip it
+Animation, Audio, Speed, Duration). `sections.ts` decides which show: a link group counts as one selected item, a section shows when every item has a clip it
 applies to (`applies`), and it edits every selected clip it applies to; `single` sections (Duration,
 sent as `trimClip`) need exactly one. Values come from the model (`shared`: the first value and
 whether the others differ, shown as "Mixed"); clips on a locked track disable the controls.
@@ -389,6 +389,14 @@ whether the others differ, shown as "Mixed"); clips on a locked track disable th
   clip is off the default) sending `resetClipProperties(clips, [key])`; **Reset all** sends the
   seven visual keys (`VISUAL_KEYS`), never the audio ones. The preview moves, scales and rotates
   with the same values (task 0360, below); crop stays an inspector feature.
+- **Animation** (F2.48-F2.52, task 0580; `applies`: `clip.visual != null`, after Transform):
+  three rows (`in`, `out`, `combo`), each a native select of the installed animation packages that
+  fill the slot (`clipAnimation.ts` filters and sorts by localized name) plus a clear button; the
+  package's `defaultDurationMs` is used on apply, and a duration field (`setClipAnimationDuration`,
+  a gesture) shows for in/out and a looping combo. Setting a combo replaces in and out (and either
+  replaces a combo) in Rust, one undo step; a non-looping combo runs for the whole clip (no
+  duration field); a short clip's in + out windows are noted as scaled. Library tiles of animation
+  packages apply to the selection on click (`LibraryPanel.tsx`).
 - **Canvas** (F1.76, `CanvasSection.tsx`): kind buttons Colour / Blur / Image (one
   `setCanvasBackground` commit each; switching starts from black, blur 50 % or the first image;
   Image is disabled without image media). Colour: a native `<input type="color">` driven by

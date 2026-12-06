@@ -1,0 +1,25 @@
+{
+  "id": "fade-out",
+  "version": 1,
+  "kind": "animation",
+  "category": "fade",
+  "name": { "en": "Fade out", "pl": "Zniknięcie" },
+  "description": {
+    "en": "Fades the clip out to transparent.",
+    "pl": "Płynnie ukrywa klip do przezroczystości."
+  },
+  "tags": {
+    "en": ["fade", "disappear", "dissolve"],
+    "pl": ["przenikanie", "zniknięcie", "zanikanie"]
+  },
+  "animation": {
+    "slots": ["out"],
+    "defaultDurationMs": 500,
+    "motion": {
+      "opacity": [
+        { "p": 0.0, "v": 1.0, "easing": "easeIn" },
+        { "p": 1.0, "v": 0.0 }
+      ]
+    }
+  }
+}
