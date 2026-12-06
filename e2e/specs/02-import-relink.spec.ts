@@ -89,8 +89,12 @@ test("a moved file is found again with Relink", async ({ page }) => {
 test("real phone footage from CUTFRAME_TEST_MEDIA imports", async ({ page }) => {
   const dir = process.env.CUTFRAME_TEST_MEDIA;
   test.skip(!dir || !existsSync(dir), "CUTFRAME_TEST_MEDIA is not set to the owner's test media folder");
+  // The folder also holds files the app must refuse (scripts/generate-testmedia.ps1 truncates one
+  // on purpose: "readable error, no crash"); a refused file never becomes a media item, so it is
+  // not part of this "everything imports" check (the importer's failure summary covers it).
   const files = readdirSync(dir!, { withFileTypes: true })
     .filter((e) => e.isFile() && /\.(mov|mp4|m4v|mkv|heic|jpe?g|png|mp3|wav|m4a)$/i.test(e.name))
+    .filter((e) => !e.name.startsWith("truncated-"))
     .map((e) => join(dir!, e.name));
   await newProject(page);
   const state = await importMedia(page, files);
