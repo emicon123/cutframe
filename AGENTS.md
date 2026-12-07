@@ -147,7 +147,8 @@ next item. Big features get one or more task files there.
 2. Spawn the appropriate agent(s) per the table above.
 3. Verify with `pnpm check` (and the installer/CI path for packaging changes).
 4. Move the task file to `.claude/tasks/done/` (or delete it if history is not useful), and bump the
-   patch version in `Cargo.toml` (plus `Cargo.lock`).
+   patch version in `Cargo.toml` (plus `Cargo.lock`) — or bump the minor version when closing a
+   whole topic / series of tasks.
 
 Add tasks by dropping a `<name>.task.md` file into `.claude/tasks/`.
 
