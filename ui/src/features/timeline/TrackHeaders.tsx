@@ -7,6 +7,7 @@ import {
   ArrowUp,
   AudioLines,
   Captions,
+  SlidersHorizontal,
   Download,
   Eye,
   EyeOff,
@@ -42,7 +43,13 @@ import { boundaryY, moveRange, type TrackDrop, trackDropAt, trackFlags } from ".
 
 type Icon = ComponentType<{ className?: string }>;
 
-const KIND_ICONS: Record<TrackKind, Icon> = { video: Film, audio: AudioLines, text: Type, caption: Captions };
+const KIND_ICONS: Record<TrackKind, Icon> = {
+  video: Film,
+  audio: AudioLines,
+  text: Type,
+  caption: Captions,
+  adjustment: SlidersHorizontal,
+};
 
 /** Icon when the flag is on / off. */
 const FLAG_ICONS: Record<TrackFlag, { on: Icon; off: Icon }> = {

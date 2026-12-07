@@ -7,6 +7,7 @@
  */
 import type {
   AnimRef,
+  AnimTarget,
   AudioProps,
   ClipId,
   ClipPropertyKey,
@@ -280,12 +281,18 @@ export function marksAt(clips: readonly AnimClip[], at: Time, frame: number): Ke
   });
 }
 
+/** The clip property `target` names; `null` for an effect parameter. */
+export function targetProperty(target: AnimTarget): ClipPropertyKey | null {
+  return target.kind === "clip" ? target.property : null;
+}
+
 /** The easing of each keyframe `refs` names, in order (missing keyframes are skipped). */
 export function easingsOf(clips: readonly AnimClip[], refs: readonly KeyframeRef[]): Easing[] {
   const byId = new Map(clips.map((clip) => [clip.id, clip]));
   return refs.flatMap((ref) => {
     const clip = byId.get(ref.clip);
-    const key = clip && keyframesOf(clip, ref.target.property as AnimKey).find((k) => k.time === ref.time);
+    const property = targetProperty(ref.target);
+    const key = clip && property && keyframesOf(clip, property as AnimKey).find((k) => k.time === ref.time);
     return key ? [key.easing] : [];
   });
 }

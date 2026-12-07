@@ -6,8 +6,8 @@ use std::path::Path;
 
 use app_core::command::HistoryLabel;
 use app_core::effects::{
-    AnimationSlot, EffectId, EffectKind, LocalizedText, PREVIEW_FRAMES, Package, ParamType,
-    ParamUi, ParamUnit, ParamValue,
+    AnimationSlot, EffectId, EffectKind, EffectRef, LocalizedText, PREVIEW_FRAMES, Package,
+    ParamType, ParamUi, ParamUnit, ParamValue,
 };
 use app_core::media::{FilmstripLayout, HdrTransfer, MediaAsset};
 use app_core::{
@@ -80,6 +80,59 @@ pub struct ProjectView {
     pub tracks: Vec<TrackView>,
     /// Imported media in import order. The media panel sorts and filters its own view of it.
     pub media: Vec<MediaView>,
+    /// Imported LUTs (task 0540 §B), in import order: the "LUTs in this project" list of the
+    /// LUT picker. Unused entries are kept.
+    pub luts: Vec<LutView>,
+}
+
+/// An imported `.cube` LUT of the project.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LutView {
+    pub id: app_core::LutId,
+    /// The file stem at import.
+    pub name: String,
+    /// The absolute path of the file.
+    pub path: String,
+    /// The file is missing or does not parse: `adjust` renders without it. Offer "Locate…"
+    /// (`relinkLut`).
+    pub missing: bool,
+}
+
+/// One filter, adjustment or effect on a clip, as stored, plus whether its package is installed.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct EffectInstanceView {
+    pub id: app_core::effects::EffectInstanceId,
+    pub effect: EffectRef,
+    /// The eye toggle; a disabled instance renders as if it were absent.
+    pub enabled: bool,
+    /// Intensity `0..=1` (keyframes included); ignored by packages without `mix` (`adjust`).
+    pub mix: app_core::Animated<f32>,
+    /// Only the values that differ from the manifest defaults; absent = default.
+    pub params: BTreeMap<String, app_core::Animated<ParamValue>>,
+    /// The imported LUT of an `adjust` instance.
+    pub lut: Option<app_core::LutId>,
+    /// The package is not installed, or only an older version is: the instance is skipped when
+    /// rendering and kept in the project.
+    pub missing: bool,
+}
+
+impl EffectInstanceView {
+    fn new(
+        instance: &app_core::effects::EffectInstance,
+        catalog: &app_core::effects::EffectCatalog,
+    ) -> Self {
+        Self {
+            id: instance.id,
+            effect: instance.effect.clone(),
+            enabled: instance.enabled,
+            mix: instance.mix.clone(),
+            params: instance.params.clone(),
+            lut: instance.lut,
+            missing: catalog.check_instance(instance).is_err(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
@@ -95,7 +148,7 @@ pub struct TrackView {
 }
 
 impl TrackView {
-    fn new(track: &Track, project: &Project) -> Self {
+    fn new(track: &Track, project: &Project, catalog: &app_core::effects::EffectCatalog) -> Self {
         Self {
             id: track.id,
             kind: track.kind,
@@ -106,7 +159,7 @@ impl TrackView {
             clips: track
                 .clips
                 .iter()
-                .map(|c| ClipView::new(c, project))
+                .map(|c| ClipView::new(c, project, catalog))
                 .collect(),
         }
     }
@@ -121,6 +174,9 @@ pub struct ClipValues {
     pub visual: Option<app_core::VisualValues>,
     /// Linear gain; present on clips that make sound.
     pub volume: Option<f32>,
+    /// Every effect instance of the clip, in stack order: `mix` and every parameter (defaults
+    /// filled in, numbers clamped to the manifest range).
+    pub effects: Vec<app_core::effects::EffectValues>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
@@ -145,6 +201,8 @@ pub struct ClipView {
     pub markers: Vec<Marker>,
     /// In, out and combo animations (F2.48-F2.52); empty when the clip has none.
     pub animations: app_core::effects::ClipAnimations,
+    /// Filters, `adjust` and effects, in render order (task 0540); empty when the clip has none.
+    pub effects: Vec<EffectInstanceView>,
     /// Length of the clip's media, for trim limits; `None` for images, colour and text clips.
     /// Freeze frames report their video's length.
     pub source_duration: Option<Time>,
@@ -155,7 +213,7 @@ pub struct ClipView {
 }
 
 impl ClipView {
-    fn new(clip: &Clip, project: &Project) -> Self {
+    fn new(clip: &Clip, project: &Project, catalog: &app_core::effects::EffectCatalog) -> Self {
         Self {
             id: clip.id,
             name: clip.name.clone(),
@@ -168,6 +226,11 @@ impl ClipView {
             color: clip.color,
             markers: clip.markers.clone(),
             animations: clip.animations.clone(),
+            effects: clip
+                .effects
+                .iter()
+                .map(|e| EffectInstanceView::new(e, catalog))
+                .collect(),
             source_duration: clip
                 .source
                 .media()
@@ -188,6 +251,8 @@ impl ProjectState {
         file_path: Option<&Path>,
         dirty: bool,
         statuses: &MediaStatuses,
+        catalog: &app_core::effects::EffectCatalog,
+        luts: &engine::render::LutStore,
     ) -> Self {
         let project = doc.project();
         Self {
@@ -204,7 +269,17 @@ impl ProjectState {
                 tracks: project
                     .tracks
                     .iter()
-                    .map(|t| TrackView::new(t, project))
+                    .map(|t| TrackView::new(t, project, catalog))
+                    .collect(),
+                luts: project
+                    .luts
+                    .iter()
+                    .map(|l| LutView {
+                        id: l.id,
+                        name: l.name.clone(),
+                        path: l.path.absolute.clone(),
+                        missing: !luts.contains(l.id),
+                    })
                     .collect(),
                 media: {
                     let mut used_by: std::collections::HashMap<MediaId, u32> =
@@ -1628,6 +1703,8 @@ mod tests {
             None,
             false,
             &crate::media_status::MediaStatuses::default(),
+            &app_core::effects::EffectCatalog::default(),
+            &engine::render::LutStore::default(),
         )
         .project;
         assert_eq!(

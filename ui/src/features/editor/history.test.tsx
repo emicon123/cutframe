@@ -53,6 +53,7 @@ const state = (h: Pick<HistoryState, "entries" | "current">): ProjectState => ({
     tracks: [],
     media: [],
     markers: [],
+    luts: [],
   },
   history: {
     canUndo: h.current > 0,

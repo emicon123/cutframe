@@ -853,6 +853,145 @@ export const commands = {
 	 */
 	listEffects: (options?: InvokeOptions) => __TAURI_INVOKE<EffectInfo_Serialize[]>("list_effects", undefined, options),
 	/**
+	 *  Adds a filter, `adjust` or effect to every listed clip that draws (`addEffect`, F2.28-F2.31):
+	 *  one undo step. A filter or `adjust` replaces the clip's instance of the same kind (one per
+	 *  clip); an effect is inserted at `index` (`null` appends). `settings` are static starting
+	 *  values (`null` = the package defaults, intensity 1). Clips that cannot hold effects (audio)
+	 *  are skipped.
+	 * 
+	 *  Errors: `trackLocked`, `invalidEdit` (no clips, unknown package or one that does not go on
+	 *  clips, a parameter unknown, mistyped or out of range, a LUT on a package without one, an
+	 *  unknown LUT; no listed clip holds effects).
+	 */
+	addEffect: (clips: ClipId[], effect: EffectId, settings: EffectSettings_Deserialize | null, index: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("add_effect", { clips, effect, settings, index }, options),
+	/**
+	 *  Removes effect instances (`removeEffects`): one undo step.
+	 * 
+	 *  Errors: `trackLocked`, `invalidEdit` (no refs, an unknown clip or instance).
+	 */
+	removeEffects: (refs: EffectInstanceRef[], options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_effects", { refs }, options),
+	/**
+	 *  Turns instances on or off (`setEffectEnabled`, the eye toggle): a disabled instance renders as
+	 *  if it were absent. One undo step; nothing is recorded when nothing changes.
+	 * 
+	 *  Errors: `trackLocked`, `invalidEdit` (no refs, an unknown clip or instance).
+	 */
+	setEffectEnabled: (refs: EffectInstanceRef[], enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_effect_enabled", { refs, enabled }, options),
+	/**
+	 *  Sets one parameter of instances (`setEffectParam`), an ADR-0006 gesture for sliders: `update`
+	 *  per animation frame with the absolute value, `commit` on release, `cancelGesture` on Escape.
+	 *  `param` `"mix"` is the intensity of packages with `mix` (filters). A parameter with keyframes
+	 *  gets a keyframe at the timeline time `at`; a static one gets the value (the default removes
+	 *  the stored entry).
+	 * 
+	 *  Errors: `trackLocked`, `invalidEdit` (no refs, unknown clip, instance or parameter, a missing
+	 *  package, a value of the wrong type or outside the manifest range, `at` outside the clip for a
+	 *  keyframed parameter or outside ±2^53 flicks). A failed `update` keeps the last valid value.
+	 */
+	setEffectParam: (refs: EffectInstanceRef[], param: string, value: ParamValue, at: Time, phase: EditPhase, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_effect_param", { refs, param, value, at, phase }, options),
+	/**
+	 *  Puts instances back to their package defaults, intensity 1 and no keyframes (`resetEffect`).
+	 *  The LUT of an `adjust` instance stays. One undo step.
+	 * 
+	 *  Errors: `trackLocked`, `invalidEdit` (no refs, an unknown clip or instance).
+	 */
+	resetEffect: (refs: EffectInstanceRef[], options?: InvokeOptions) => __TAURI_INVOKE<null>("reset_effect", { refs }, options),
+	/**
+	 *  Creates an adjustment clip holding one filter, `adjust` or effect (`addAdjustmentClip`): it
+	 *  grades everything below it on the canvas for its time range. On `track` (an adjustment
+	 *  track) or, with `null`, on a new adjustment track at the top of the overlays. `duration`
+	 *  `null` is 5 s; it is rounded to whole project frames. Returns the new clip's id.
+	 * 
+	 *  Errors: `overlap` (the span on `track` is occupied), `trackLocked`, `invalidEdit` (unknown
+	 *  package or one that does not go on clips, invalid settings, `track` not an adjustment track,
+	 *  a time outside ±2^53 flicks or a negative start).
+	 */
+	addAdjustmentClip: (track: TrackId | null, start: Time, duration: Time | null, effect: EffectId, settings: EffectSettings_Deserialize | null, options?: InvokeOptions) => __TAURI_INVOKE<ClipId>("add_adjustment_clip", { track, start, duration, effect, settings }, options),
+	/**
+	 *  Auto adjust (F2.32, addendum §C): for each listed media or freeze clip, renders the clip alone
+	 *  at `at` (clamped into the clip; its own looks left out) at 256 px, analyses it and sets
+	 *  `temperature`, `tint`, `exposure`, `blacks` and `whites` of its `adjust` instance (added when
+	 *  the clip has none; keyframed parameters get a keyframe at `at`). The user's other adjust
+	 *  values stay. One undo step for every clip. Colour, text and adjustment clips are skipped.
+	 * 
+	 *  Errors: `invalidEdit` (no listed clip shows media), `unavailable` (no GPU, or `adjust` is not
+	 *  installed), `io` (no frame could be rendered, e.g. the media is offline), `trackLocked`.
+	 */
+	autoAdjust: (clips: ClipId[], at: Time, options?: InvokeOptions) => __TAURI_INVOKE<null>("auto_adjust", { clips, at }, options),
+	/**
+	 *  Copies a filter's or `adjust`'s static values at `at` (no keyframes) to every other clip on
+	 *  the video tracks (`applyEffectToAll`, F2.33, addendum §D): hidden tracks included, locked
+	 *  ones skipped; text, caption, audio and adjustment tracks are not targets. Each target's
+	 *  instance of the same kind is replaced. One undo step.
+	 * 
+	 *  Errors: `invalidEdit` (unknown clip or instance, an instance that is not a filter or
+	 *  `adjust`, no other clip to apply to, `at` outside ±2^53 flicks).
+	 */
+	applyEffectToAll: (source: EffectInstanceRef, at: Time, options?: InvokeOptions) => __TAURI_INVOKE<null>("apply_effect_to_all", { source, at }, options),
+	/**
+	 *  Imports a `.cube` LUT (F2.36, addendum §B) and puts it on the `adjust` instance of every listed
+	 *  clip (added where a clip has none). The file is read and parsed off the main thread; a LUT
+	 *  already in the project with the same file is reused. One undo step (`importLut`); with no
+	 *  clips only the project's LUT list changes. Returns the LUT's id.
+	 * 
+	 *  Errors: `fileNotFound`, `io`, `invalidLut` (the message names the line), `unavailable`
+	 *  (`adjust` is not installed), `trackLocked`, `invalidEdit`.
+	 */
+	importLut: (clips: ClipId[], path: string, options?: InvokeOptions) => __TAURI_INVOKE<LutId>("import_lut", { clips, path }, options),
+	/**
+	 *  Sets (`lut`) or clears (`null`) the LUT of each listed clip's `adjust` instance
+	 *  (`setEffectLut`); a clip without one gets an `adjust` instance when a LUT is set. One undo
+	 *  step; nothing is recorded when nothing changes.
+	 * 
+	 *  Errors: `trackLocked`, `invalidEdit` (no clips, unknown clip or LUT), `unavailable` (`adjust`
+	 *  is not installed).
+	 */
+	setEffectLut: (clips: ClipId[], lut: LutId | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_effect_lut", { clips, lut }, options),
+	/**
+	 *  Points the project's LUT `id` at another file ("Locate…" on a missing LUT, `relinkLut`): the
+	 *  file is parsed first, then the path changes as one undo step and every instance using the LUT
+	 *  renders with the new table.
+	 * 
+	 *  Errors: `fileNotFound`, `io`, `invalidLut`, `invalidEdit` (unknown LUT).
+	 */
+	relinkLut: (id: LutId, path: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("relink_lut", { id, path }, options),
+	/**
+	 *  The user's saved `adjust` presets (F2.35, addendum §F), oldest first. Not part of the
+	 *  project; the list is the same in every project.
+	 */
+	listPresets: (options?: InvokeOptions) => __TAURI_INVOKE<UserPreset[]>("list_presets", undefined, options),
+	/**
+	 *  Saves the static non-default parameters of an `adjust` instance at `at` as a preset named
+	 *  `name` (trimmed, 1..=64 characters; at most 200 presets). No keyframes, no intensity, no LUT.
+	 *  Not an undo step. Returns the new list.
+	 * 
+	 *  Errors: `invalidEdit` (unknown clip or instance, not an `adjust` instance, a bad name, too many
+	 *  presets), `io`.
+	 */
+	savePreset: (source: EffectInstanceRef, at: Time, name: string, options?: InvokeOptions) => __TAURI_INVOKE<UserPreset[]>("save_preset", { source, at, name }, options),
+	/**
+	 *  Deletes the preset `id`. Not an undo step. Returns the new list.
+	 * 
+	 *  Errors: `invalidEdit` (unknown preset), `io`.
+	 */
+	deletePreset: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<UserPreset[]>("delete_preset", { id }, options),
+	/**
+	 *  Applies the preset `id` to every listed clip (`addEffect`: replaces the clip's `adjust`
+	 *  instance, keeping no LUT). An older preset is migrated with the package's steps. One undo
+	 *  step.
+	 * 
+	 *  Errors: `invalidEdit` (unknown preset, a preset of a newer package version or of a package
+	 *  that is not installed, no listed clip holds effects), `trackLocked`.
+	 */
+	applyPreset: (clips: ClipId[], id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("apply_preset", { clips, id }, options),
+	/**
+	 *  The before/after split of the preview (F2.37, addendum §G): left of the centre divider the
+	 *  frame without filters, `adjust`, effects and adjustment clips, right of it with them.
+	 *  Preview only: never saved, never exported. Reset it to off when the project closes.
+	 *  Fire-and-forget; nothing happens without a preview engine.
+	 */
+	setPreviewCompare: (enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("set_preview_compare", { enabled }, options),
+	/**
 	 *  Copies font files (`.ttf`, `.otf`, `.ttc`) into `<app data>/fonts/` (deduplicated by content;
 	 *  a name clash gets a numeric suffix) and adds them to the font library. Not an undoable edit:
 	 *  fonts are app data, not part of the project. Per-file failures are in `rejected`.
@@ -1018,10 +1157,15 @@ export type AnimRef = {
 export type AnimTarget = 
 /**
  *  A clip property: `position`, `scale`, `rotation`, `opacity`, `crop` or `volume`; the other
- *  keys fail with [`CommandError::PropertyNotApplicable`]. (Effect parameters join as an
- *  `effect` variant when `Clip.effects` lands, 0540/0570.)
+ *  keys fail with [`CommandError::PropertyNotApplicable`].
  */
-{ kind: "clip"; property: ClipPropertyKey };
+{ kind: "clip"; property: ClipPropertyKey } | 
+/**
+ *  A parameter of the effect instance `effect` on the clip; `param: "mix"` is the instance's
+ *  intensity (task 0540 §H). A parameter that is not animatable is the handler's check (it
+ *  knows the manifest); here a missing instance or parameter is `PropertyNotApplicable`.
+ */
+{ kind: "effect"; effect: EffectInstanceId; param: string };
 
 /**  A property value that may be animated. */
 export type Animated<T> = Animated_Serialize<T> | Animated_Deserialize<T>;
@@ -1245,7 +1389,12 @@ reverse: boolean } |
  *  Word timings (captions, [`crate::captions::words_valid`]); empty for titles and for
  *  captions without timings.
  */
-words: CaptionWord[] };
+words: CaptionWord[] } | 
+/**
+ *  An adjustment segment (design `effects.md` §4.2): draws nothing itself; its clip's
+ *  `effects` run over the canvas composited below it. Adjustment tracks only.
+ */
+{ kind: "adjustment" };
 
 /**
  *  A clip's animatable properties at one time (`evaluateClip`), clamped as the renderer and
@@ -1262,6 +1411,11 @@ export type ClipValues_Deserialize = {
 	visual?: VisualValues | null,
 	/**  Linear gain; present on clips that make sound. */
 	volume?: number | null,
+	/**
+	 *  Every effect instance of the clip, in stack order: `mix` and every parameter (defaults
+	 *  filled in, numbers clamped to the manifest range).
+	 */
+	effects: EffectValues[],
 };
 
 /**
@@ -1273,6 +1427,11 @@ export type ClipValues_Serialize = {
 	visual: VisualValues | null,
 	/**  Linear gain; present on clips that make sound. */
 	volume: number | null,
+	/**
+	 *  Every effect instance of the clip, in stack order: `mix` and every parameter (defaults
+	 *  filled in, numbers clamped to the manifest range).
+	 */
+	effects: EffectValues[],
 };
 
 export type ClipView = ClipView_Serialize | ClipView_Deserialize;
@@ -1299,6 +1458,8 @@ export type ClipView_Deserialize = {
 	markers: Marker[],
 	/**  In, out and combo animations (F2.48-F2.52); empty when the clip has none. */
 	animations: ClipAnimations_Deserialize,
+	/**  Filters, `adjust` and effects, in render order (task 0540); empty when the clip has none. */
+	effects: EffectInstanceView_Deserialize[],
 	/**
 	 *  Length of the clip's media, for trim limits; `None` for images, colour and text clips.
 	 *  Freeze frames report their video's length.
@@ -1334,6 +1495,8 @@ export type ClipView_Serialize = {
 	markers: Marker[],
 	/**  In, out and combo animations (F2.48-F2.52); empty when the clip has none. */
 	animations: ClipAnimations_Serialize,
+	/**  Filters, `adjust` and effects, in render order (task 0540); empty when the clip has none. */
+	effects: EffectInstanceView_Serialize[],
 	/**
 	 *  Length of the clip's media, for trim limits; `None` for images, colour and text clips.
 	 *  Freeze frames report their video's length.
@@ -1452,6 +1615,56 @@ export type EffectInfo_Serialize = {
 	looping: boolean,
 };
 
+/**  Identifies an effect instance; unique within the project (its own namespace, design §4.2). */
+export type EffectInstanceId = string;
+
+/**  One effect instance on one clip. */
+export type EffectInstanceRef = {
+	clip: ClipId,
+	effect: EffectInstanceId,
+};
+
+/**  One filter, adjustment or effect on a clip, as stored, plus whether its package is installed. */
+export type EffectInstanceView = EffectInstanceView_Serialize | EffectInstanceView_Deserialize;
+
+/**  One filter, adjustment or effect on a clip, as stored, plus whether its package is installed. */
+export type EffectInstanceView_Deserialize = {
+	id: EffectInstanceId,
+	effect: EffectRef,
+	/**  The eye toggle; a disabled instance renders as if it were absent. */
+	enabled: boolean,
+	/**  Intensity `0..=1` (keyframes included); ignored by packages without `mix` (`adjust`). */
+	mix: Animated_Deserialize<number | null>,
+	/**  Only the values that differ from the manifest defaults; absent = default. */
+	params: { [key in string]: Animated_Deserialize<ParamValue> },
+	/**  The imported LUT of an `adjust` instance. */
+	lut?: LutId | null,
+	/**
+	 *  The package is not installed, or only an older version is: the instance is skipped when
+	 *  rendering and kept in the project.
+	 */
+	missing: boolean,
+};
+
+/**  One filter, adjustment or effect on a clip, as stored, plus whether its package is installed. */
+export type EffectInstanceView_Serialize = {
+	id: EffectInstanceId,
+	effect: EffectRef,
+	/**  The eye toggle; a disabled instance renders as if it were absent. */
+	enabled: boolean,
+	/**  Intensity `0..=1` (keyframes included); ignored by packages without `mix` (`adjust`). */
+	mix: Animated_Serialize<number | null>,
+	/**  Only the values that differ from the manifest defaults; absent = default. */
+	params: { [key in string]: Animated_Serialize<ParamValue> },
+	/**  The imported LUT of an `adjust` instance. */
+	lut: LutId | null,
+	/**
+	 *  The package is not installed, or only an older version is: the instance is skipped when
+	 *  rendering and kept in the project.
+	 */
+	missing: boolean,
+};
+
 /**
  *  What a package is for. The library has a tab per kind and validation treats them differently
  *  (design §3.1).
@@ -1485,6 +1698,41 @@ export type EffectPreview = {
 export type EffectRef = {
 	id: EffectId,
 	version: number,
+};
+
+/**  Static values for a new instance: user presets, apply-to-all and auto adjust (task 0540 §E). */
+export type EffectSettings = EffectSettings_Serialize | EffectSettings_Deserialize;
+
+/**  Static values for a new instance: user presets, apply-to-all and auto adjust (task 0540 §E). */
+export type EffectSettings_Deserialize = {
+	/**  Parameter values; absent = the manifest default. */
+	params?: { [key in string]: ParamValue },
+	/**  `None` = 1. */
+	mix?: number | null,
+	/**  `adjust` only; must name an entry of `Project.luts`. */
+	lut?: LutId | null,
+};
+
+/**  Static values for a new instance: user presets, apply-to-all and auto adjust (task 0540 §E). */
+export type EffectSettings_Serialize = {
+	/**  Parameter values; absent = the manifest default. */
+	params: { [key in string]: ParamValue },
+	/**  `None` = 1. */
+	mix: number | null,
+	/**  `adjust` only; must name an entry of `Project.luts`. */
+	lut: LutId | null,
+};
+
+/**  An instance's values at one time, for the inspector (`evaluate_clip`, design §6). */
+export type EffectValues = {
+	effect: EffectInstanceId,
+	/**  Clamped to `0..=1`. */
+	mix: number | null,
+	/**
+	 *  Every parameter of the package (defaults filled in, numbers clamped to the manifest
+	 *  range); only the stored ones when the package is not installed.
+	 */
+	params: { [key in string]: ParamValue },
 };
 
 /**
@@ -2148,7 +2396,29 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 /**  Choosing or clearing a clip's in, out or combo animation (F2.48-F2.50, F2.52). */
 "setClipAnimation" | 
 /**  Changing the duration of a clip's animation (F2.51). */
-"setClipAnimationDuration";
+"setClipAnimationDuration" | 
+/**  Putting a filter, adjustment or effect on clips (a library drop or tile click, a preset). */
+"addEffect" | 
+/**  Removing effect instances ("None" in the filter grid, the remove button). */
+"removeEffects" | 
+/**  The eye toggle of effect instances. */
+"setEffectEnabled" | 
+/**  Changing one effect parameter or intensity (one drag, typed value or toggle). */
+"setEffectParam" | 
+/**  Putting an effect's parameters and intensity back to their defaults. */
+"resetEffect" | 
+/**  Adding an adjustment layer clip. */
+"addAdjustmentClip" | 
+/**  Auto adjust: the analysed white balance, exposure and levels (F2.32). */
+"autoAdjust" | 
+/**  Copying a filter or adjustment to every clip on video tracks (F2.33). */
+"applyEffectToAll" | 
+/**  Importing a `.cube` LUT and applying it (F2.36). */
+"importLut" | 
+/**  Choosing or clearing the LUT of adjustments. */
+"setEffectLut" | 
+/**  Pointing a project LUT at another file. */
+"relinkLut";
 
 export type HistoryState = HistoryState_Serialize | HistoryState_Deserialize;
 
@@ -2250,7 +2520,12 @@ export type IpcError =
 /**  A downloaded speech model failed its size or SHA-256 check; the file was deleted. */
 { kind: "modelRejected"; message: string } | 
 /**  A subtitle file had nothing usable (not SRT/ASS/LRC, or no caption with valid times). */
-{ kind: "invalidSubtitles"; message: string };
+{ kind: "invalidSubtitles"; message: string } | 
+/**
+ *  A `.cube` LUT file was rejected (1D, another domain, wrong row count, bad numbers); the
+ *  message names the line. Nothing changed.
+ */
+{ kind: "invalidLut"; message: string };
 
 /**  The end of a job. After `cancel_job` the result is `{ Err: { kind: "cancelled" } }`. */
 export type JobFinished = {
@@ -2338,6 +2613,23 @@ export type KeyframeRef = {
  *  (design `timeline-editing.md` §3.5). Not a unique id: every member carries the same value.
  */
 export type LinkId = string;
+
+/**  Identifies an imported `.cube` LUT in [`Project::luts`] (design `effects.md`, task 0540 §B). */
+export type LutId = string;
+
+/**  An imported `.cube` LUT of the project. */
+export type LutView = {
+	id: LutId,
+	/**  The file stem at import. */
+	name: string,
+	/**  The absolute path of the file. */
+	path: string,
+	/**
+	 *  The file is missing or does not parse: `adjust` renders without it. Offer "Locate…"
+	 *  (`relinkLut`).
+	 */
+	missing: boolean,
+};
 
 /**
  *  A timeline or clip marker (F2.88, F2.89; design `timeline-productivity.md` §3.1).
@@ -3058,6 +3350,11 @@ export type ProjectView_Deserialize = {
 	tracks: TrackView_Deserialize[],
 	/**  Imported media in import order. The media panel sorts and filters its own view of it. */
 	media: MediaView_Deserialize[],
+	/**
+	 *  Imported LUTs (task 0540 §B), in import order: the "LUTs in this project" list of the
+	 *  LUT picker. Unused entries are kept.
+	 */
+	luts: LutView[],
 };
 
 export type ProjectView_Serialize = {
@@ -3081,6 +3378,11 @@ export type ProjectView_Serialize = {
 	tracks: TrackView_Serialize[],
 	/**  Imported media in import order. The media panel sorts and filters its own view of it. */
 	media: MediaView_Serialize[],
+	/**
+	 *  Imported LUTs (task 0540 §B), in import order: the "LUTs in this project" list of the
+	 *  LUT picker. Unused entries are kept.
+	 */
+	luts: LutView[],
 };
 
 /**
@@ -3497,7 +3799,12 @@ export type TrackKind = "video" | "audio" | "text" |
  *  Captions: text clips with optional word timings, in the overlay section (design
  *  `captions.md` §3.1). Created by transcription and subtitle import only.
  */
-"caption";
+"caption" | 
+/**
+ *  Adjustment segments (design `effects.md` §4.2, task 0540): an overlay track of adjustment
+ *  clips whose effects run over everything composited below them.
+ */
+"adjustment";
 
 /**  The track a drop lands on. */
 export type TrackTarget = { kind: "existing"; track: TrackId } | 
@@ -3665,6 +3972,17 @@ export type UpdateProgress_Serialize =
  *  is `unavailable` (network), `updateRejected` (bad signature or file) or `io`/`internal`.
  */
 { state: "failed"; error: IpcError };
+
+/**  One saved preset. */
+export type UserPreset = {
+	/**  A UUID, as text. */
+	id: string,
+	/**  The user's name for it, 1..=64 characters, trimmed. */
+	name: string,
+	effect: EffectRef,
+	/**  Static values that differ from the package defaults. */
+	params: { [key in string]: ParamValue },
+};
 
 export type Vec2 = {
 	x: number | null,
@@ -3907,6 +4225,22 @@ export type MockCommandHandlers = {
     setTextStyle: (args: { clips: ClipId[]; value: TextStyleValue; phase: EditPhase }) => null | Promise<null>,
     listFonts: () => FontFamilyInfo[] | Promise<FontFamilyInfo[]>,
     listEffects: () => EffectInfo_Serialize[] | Promise<EffectInfo_Serialize[]>,
+    addEffect: (args: { clips: ClipId[]; effect: EffectId; settings: EffectSettings_Deserialize | null; index: number | null }) => null | Promise<null>,
+    removeEffects: (args: { refs: EffectInstanceRef[] }) => null | Promise<null>,
+    setEffectEnabled: (args: { refs: EffectInstanceRef[]; enabled: boolean }) => null | Promise<null>,
+    setEffectParam: (args: { refs: EffectInstanceRef[]; param: string; value: ParamValue; at: Time; phase: EditPhase }) => null | Promise<null>,
+    resetEffect: (args: { refs: EffectInstanceRef[] }) => null | Promise<null>,
+    addAdjustmentClip: (args: { track: TrackId | null; start: Time; duration: Time | null; effect: EffectId; settings: EffectSettings_Deserialize | null }) => ClipId | Promise<ClipId>,
+    autoAdjust: (args: { clips: ClipId[]; at: Time }) => null | Promise<null>,
+    applyEffectToAll: (args: { source: EffectInstanceRef; at: Time }) => null | Promise<null>,
+    importLut: (args: { clips: ClipId[]; path: string }) => LutId | Promise<LutId>,
+    setEffectLut: (args: { clips: ClipId[]; lut: LutId | null }) => null | Promise<null>,
+    relinkLut: (args: { id: LutId; path: string }) => null | Promise<null>,
+    listPresets: () => UserPreset[] | Promise<UserPreset[]>,
+    savePreset: (args: { source: EffectInstanceRef; at: Time; name: string }) => UserPreset[] | Promise<UserPreset[]>,
+    deletePreset: (args: { id: string }) => UserPreset[] | Promise<UserPreset[]>,
+    applyPreset: (args: { clips: ClipId[]; id: string }) => null | Promise<null>,
+    setPreviewCompare: (args: { enabled: boolean }) => void | Promise<void>,
     importFonts: (args: { paths: string[] }) => FontImport | Promise<FontImport>,
     importFontsDialog: (args: { filterLabel: string }) => FontImport | null | Promise<FontImport | null>,
     listSpeechModels: () => SpeechModelInfo_Serialize[] | Promise<SpeechModelInfo_Serialize[]>,
@@ -4048,6 +4382,22 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "set_text_style": return mockCommandHandler(mockHandlers.setTextStyle, "set_text_style", args);
             case "list_fonts": return mockCommandHandler(mockHandlers.listFonts, "list_fonts", args);
             case "list_effects": return mockCommandHandler(mockHandlers.listEffects, "list_effects", args);
+            case "add_effect": return mockCommandHandler(mockHandlers.addEffect, "add_effect", args);
+            case "remove_effects": return mockCommandHandler(mockHandlers.removeEffects, "remove_effects", args);
+            case "set_effect_enabled": return mockCommandHandler(mockHandlers.setEffectEnabled, "set_effect_enabled", args);
+            case "set_effect_param": return mockCommandHandler(mockHandlers.setEffectParam, "set_effect_param", args);
+            case "reset_effect": return mockCommandHandler(mockHandlers.resetEffect, "reset_effect", args);
+            case "add_adjustment_clip": return mockCommandHandler(mockHandlers.addAdjustmentClip, "add_adjustment_clip", args);
+            case "auto_adjust": return mockCommandHandler(mockHandlers.autoAdjust, "auto_adjust", args);
+            case "apply_effect_to_all": return mockCommandHandler(mockHandlers.applyEffectToAll, "apply_effect_to_all", args);
+            case "import_lut": return mockCommandHandler(mockHandlers.importLut, "import_lut", args);
+            case "set_effect_lut": return mockCommandHandler(mockHandlers.setEffectLut, "set_effect_lut", args);
+            case "relink_lut": return mockCommandHandler(mockHandlers.relinkLut, "relink_lut", args);
+            case "list_presets": return mockCommandHandler(mockHandlers.listPresets, "list_presets", args);
+            case "save_preset": return mockCommandHandler(mockHandlers.savePreset, "save_preset", args);
+            case "delete_preset": return mockCommandHandler(mockHandlers.deletePreset, "delete_preset", args);
+            case "apply_preset": return mockCommandHandler(mockHandlers.applyPreset, "apply_preset", args);
+            case "set_preview_compare": return mockCommandHandler(mockHandlers.setPreviewCompare, "set_preview_compare", args);
             case "import_fonts": return mockCommandHandler(mockHandlers.importFonts, "import_fonts", args);
             case "import_fonts_dialog": return mockCommandHandler(mockHandlers.importFontsDialog, "import_fonts_dialog", args);
             case "list_speech_models": return mockCommandHandler(mockHandlers.listSpeechModels, "list_speech_models", args);

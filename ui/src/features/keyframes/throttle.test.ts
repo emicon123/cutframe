@@ -112,6 +112,7 @@ const values = (opacity: number): ClipValues => ({
     },
   },
   volume: null,
+  effects: [],
 });
 
 describe("createClipEvaluator", () => {

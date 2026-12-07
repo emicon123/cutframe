@@ -70,6 +70,8 @@ pub struct AppState {
     /// The open project's parsed LUTs (task 0540 §B), shared with the preview and exports.
     /// Filled when a project opens and on `import_lut` / `relink_lut`.
     pub luts: engine::render::LutStore,
+    /// The user's `adjust` presets (`presets.json`, task 0540 §F).
+    pub presets: crate::presets::PresetStore,
     /// The running transcription (one at a time, design `captions.md` §4.1).
     pub transcription: Arc<crate::captions::TranscriptionSlot>,
 }
@@ -193,7 +195,8 @@ impl AppState {
         jobs: JobManager,
         previews: Arc<Previews>,
     ) -> Self {
-        let session = Session::new(project);
+        let luts = engine::render::LutStore::default();
+        let session = Session::new(project, luts.clone());
         let snapshot = Arc::new(ArcSwap::new(session.document.snapshot()));
         Self {
             session: Mutex::new(session),
@@ -220,7 +223,8 @@ impl AppState {
             exported_files: Arc::default(),
             fonts: Fonts::default(),
             effects: Arc::new(app_core::effects::EffectCatalog::default()),
-            luts: engine::render::LutStore::default(),
+            luts,
+            presets: crate::presets::PresetStore::new(PathBuf::new()),
             transcription: Arc::default(),
         }
     }
@@ -233,8 +237,28 @@ impl AppState {
 
     /// Uses the catalogue read from the bundled `effects/` folder in `setup`.
     pub fn with_effects(mut self, effects: Arc<app_core::effects::EffectCatalog>) -> Self {
+        self.lock().catalog = Arc::clone(&effects);
         self.effects = effects;
         self
+    }
+
+    /// Keeps the user presets in `path` (`presets.json` in the app config folder).
+    pub fn with_presets(mut self, path: PathBuf) -> Self {
+        self.presets = crate::presets::PresetStore::new(path);
+        self
+    }
+
+    /// Replaces the LUT store's contents (a project opened, restored or created; task 0540 §B)
+    /// and redraws the preview.
+    pub fn set_luts(&self, luts: Vec<(app_core::LutId, Arc<app_core::lut::CubeLut>)>) {
+        crate::luts::replace(&self.luts, luts);
+        self.redraw_preview();
+    }
+
+    /// Adds or replaces one parsed LUT (import, relink) and redraws the preview.
+    pub fn insert_lut(&self, id: app_core::LutId, lut: Arc<app_core::lut::CubeLut>) {
+        self.luts.insert(id, lut);
+        self.redraw_preview();
     }
 
     /// Asks the preview to draw again although the project did not change (a new font library
@@ -746,6 +770,10 @@ struct Session {
     cover_override: Option<String>,
     /// Copied clip attributes (F2.96). Cleared with the document like the clip clipboard.
     attributes: Option<ClipAttributes>,
+    /// The installed packages, for the view's `missing` flags.
+    catalog: Arc<app_core::effects::EffectCatalog>,
+    /// The parsed LUTs, for `LutView.missing` (shared with `AppState::luts`).
+    luts: engine::render::LutStore,
 }
 
 /// `time` within ±2^53 flicks (ADR-0003 §3), else `invalidEdit` naming `what`.
@@ -760,7 +788,7 @@ fn check_ipc_time(time: Time, what: &str) -> Result<(), IpcError> {
 }
 
 impl Session {
-    fn new(project: Project) -> Self {
+    fn new(project: Project, luts: engine::render::LutStore) -> Self {
         let document = Document::new(project);
         Self {
             saved_at: Some(document.position()),
@@ -773,6 +801,8 @@ impl Session {
             clipboard: None,
             cover_override: None,
             attributes: None,
+            catalog: Arc::default(),
+            luts,
         }
     }
 
@@ -783,6 +813,8 @@ impl Session {
             self.file_path.as_deref(),
             self.dirty(),
             &self.media_status,
+            &self.catalog,
+            &self.luts,
         )
     }
 
@@ -1037,7 +1069,7 @@ mod tests {
         let mut project = Project::new("Test");
         project.media.push(samples::video(1));
         let asset = project.media[0].clone();
-        let mut session = Session::new(project.clone());
+        let mut session = Session::new(project.clone(), Default::default());
         let offline = || vec![(StatusKey::of(&asset), MediaStatus::Offline)];
 
         assert_eq!(session.state().project.media[0].status, MediaStatus::Online);
@@ -1057,7 +1089,7 @@ mod tests {
 
     #[test]
     fn revision_increases_only_when_something_changed() {
-        let mut session = Session::new(Project::new("Test"));
+        let mut session = Session::new(Project::new("Test"), Default::default());
         assert_eq!(session.state().revision, 0);
 
         rename(&mut session, "A");
@@ -1082,7 +1114,7 @@ mod tests {
 
     #[test]
     fn every_gesture_step_bumps_the_revision() {
-        let mut session = Session::new(Project::new("Test"));
+        let mut session = Session::new(Project::new("Test"), Default::default());
         for (i, name) in ["A", "AB", "ABC"].into_iter().enumerate() {
             session
                 .edit(|doc| {
@@ -1111,7 +1143,7 @@ mod tests {
 
     #[test]
     fn replacing_the_document_never_lowers_the_revision() {
-        let mut session = Session::new(Project::new("First"));
+        let mut session = Session::new(Project::new("First"), Default::default());
         let mut emitted = vec![session.state().revision];
         for name in ["A", "B", "C"] {
             rename(&mut session, name);
@@ -1156,7 +1188,7 @@ mod tests {
 
     #[test]
     fn a_history_jump_is_one_revision_and_keeps_dirty_tracking() {
-        let mut session = Session::new(Project::new("Test"));
+        let mut session = Session::new(Project::new("Test"), Default::default());
         for name in ["A", "B", "C"] {
             rename(&mut session, name);
         }
@@ -1206,7 +1238,7 @@ mod tests {
 
     #[test]
     fn a_new_session_is_clean_and_has_no_file() {
-        let session = Session::new(Project::new("Test"));
+        let session = Session::new(Project::new("Test"), Default::default());
         let state = session.state();
         assert!(!state.dirty);
         assert_eq!(state.file_path, None);
@@ -1214,7 +1246,7 @@ mod tests {
 
     #[test]
     fn saving_marks_clean_and_undo_back_to_the_save_is_clean() {
-        let mut session = Session::new(Project::new("Test"));
+        let mut session = Session::new(Project::new("Test"), Default::default());
         rename(&mut session, "A");
         assert!(session.state().dirty);
 
@@ -1235,7 +1267,7 @@ mod tests {
 
     #[test]
     fn an_edit_during_the_write_keeps_the_project_dirty() {
-        let mut session = Session::new(Project::new("Test"));
+        let mut session = Session::new(Project::new("Test"), Default::default());
         rename(&mut session, "Saved");
         let saved = session.save_snapshot();
         rename(&mut session, "Edited while writing");
@@ -1249,7 +1281,7 @@ mod tests {
 
     #[test]
     fn saving_during_a_gesture_writes_the_base_and_stays_dirty() {
-        let mut session = Session::new(Project::new("Base"));
+        let mut session = Session::new(Project::new("Base"), Default::default());
         session
             .edit(|doc| {
                 doc.gesture_update(Box::new(RenameProject::new("Live")))
@@ -1268,7 +1300,7 @@ mod tests {
 
     #[test]
     fn a_save_that_finishes_after_a_replace_marks_nothing() {
-        let mut session = Session::new(Project::new("First"));
+        let mut session = Session::new(Project::new("First"), Default::default());
         let saved = session.save_snapshot();
         session.replace(Project::new("Second"), None, CURRENT_SCHEMA_VERSION);
         rename(&mut session, "Edited");
@@ -1283,7 +1315,7 @@ mod tests {
 
     #[test]
     fn a_restored_session_is_dirty_until_saved() {
-        let mut session = Session::new(Project::new("Test"));
+        let mut session = Session::new(Project::new("Test"), Default::default());
         let original = PathBuf::from("/p/original.cutframe");
         session.replace_restored(Project::new("Restored"), Some(original.clone()), 0);
         let state = session.state();
@@ -1312,7 +1344,7 @@ mod tests {
 
     #[test]
     fn snapshot_key_and_dirty_follow_the_document() {
-        let mut session = Session::new(Project::new("Test"));
+        let mut session = Session::new(Project::new("Test"), Default::default());
         let clean = session.save_snapshot();
         assert!(!clean.dirty);
         rename(&mut session, "A");
@@ -1336,7 +1368,7 @@ mod tests {
 
     #[test]
     fn backups_only_when_overwriting_an_older_version_file() {
-        let mut session = Session::new(Project::new("Test"));
+        let mut session = Session::new(Project::new("Test"), Default::default());
         let opened = PathBuf::from("/p/old.cutframe");
         session.replace(Project::new("Old"), Some(opened.clone()), 0);
         let saved = session.save_snapshot();
@@ -1574,7 +1606,7 @@ mod tests {
     /// A project with two colour cards on the main track.
     fn with_clips() -> (Session, [ClipId; 2]) {
         use app_core::command::{AddClips, NewClipSource, Placement};
-        let mut session = Session::new(Project::new("Clips"));
+        let mut session = Session::new(Project::new("Clips"), Default::default());
         let color = NewClipSource::Color {
             color: app_core::Rgba8::BLACK,
         };
@@ -1670,7 +1702,7 @@ mod tests {
         let (source, target) = (first.id, second.id);
         project.tracks[main].clips.extend([first, second]);
         assert_eq!(project.validate(), Ok(()));
-        let mut session = Session::new(project);
+        let mut session = Session::new(project, Default::default());
 
         let revision = session.revision;
         session.copy_attributes(source).unwrap();

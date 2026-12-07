@@ -17,6 +17,7 @@ import {
   marksAt,
   refsForMarks,
   timelineKeyTimes,
+  targetProperty,
 } from "./keyframes";
 
 /** One frame at 30 fps. */
@@ -104,14 +105,14 @@ describe("clipKeyframeToggle (Alt+K)", () => {
   });
 
   it("adds the transform to a still clip and the volume to a sound-only clip", () => {
-    expect(clipKeyframeToggle([still], S, F).add.map((ref) => ref.target.property)).toEqual([
+    expect(clipKeyframeToggle([still], S, F).add.map((ref) => targetProperty(ref.target))).toEqual([
       "position",
       "scale",
       "rotation",
       "opacity",
     ]);
     const song = clip("song", { audio: audio() });
-    expect(clipKeyframeToggle([song], 0, F).add.map((ref) => ref.target.property)).toEqual(["volume"]);
+    expect(clipKeyframeToggle([song], 0, F).add.map((ref) => targetProperty(ref.target))).toEqual(["volume"]);
   });
 
   it("removes every keyframe at the playhead instead when there is one", () => {
@@ -175,7 +176,7 @@ describe("keyframes by time", () => {
         { clip: "gone", time: 0 },
       ],
     );
-    expect(refs.map((ref) => [ref.clip, ref.target.property, ref.time])).toEqual([
+    expect(refs.map((ref) => [ref.clip, targetProperty(ref.target), ref.time])).toEqual([
       ["both", "position", 0],
       ["both", "opacity", 0],
     ]);
@@ -184,6 +185,9 @@ describe("keyframes by time", () => {
       { clip: "both", time: S },
       { clip: "moving", time: 0 },
     ]);
-    expect(animatedTargets([both, still]).map((ref) => ref.target.property)).toEqual(["position", "opacity"]);
+    expect(animatedTargets([both, still]).map((ref) => targetProperty(ref.target))).toEqual([
+      "position",
+      "opacity",
+    ]);
   });
 });

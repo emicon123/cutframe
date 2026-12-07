@@ -106,7 +106,8 @@ fn lexical(path: &Path) -> PathBuf {
     out
 }
 
-/// `project` as it is written to `file`: every media path gets its `relative` form (or `None`).
+/// `project` as it is written to `file`: every media and LUT path gets its `relative` form (or
+/// `None`).
 /// Borrows when nothing changes. Without a file the project is written as it is.
 pub fn with_relative_paths<'a>(project: &'a Project, file: Option<&Path>) -> Cow<'a, Project> {
     let Some(dir) = file.and_then(Path::parent) else {
@@ -115,16 +116,19 @@ pub fn with_relative_paths<'a>(project: &'a Project, file: Option<&Path>) -> Cow
     let relative = |absolute: &str| {
         relative_to(dir, Path::new(absolute)).map(|p| p.to_string_lossy().into_owned())
     };
-    if project
-        .media
-        .iter()
-        .all(|m| m.path.relative == relative(&m.path.absolute))
+    let current = |path: &app_core::media::MediaPath| path.relative == relative(&path.absolute);
+    if project.media.iter().all(|m| current(&m.path))
+        && project.luts.iter().all(|l| current(&l.path))
     {
         return Cow::Borrowed(project);
     }
     let mut written = project.clone();
     for asset in &mut written.media {
         asset.path.relative = relative(&asset.path.absolute);
+    }
+    // Imported LUTs are referenced like media (task 0540 §B).
+    for lut in &mut written.luts {
+        lut.path.relative = relative(&lut.path.absolute);
     }
     Cow::Owned(written)
 }
@@ -140,7 +144,7 @@ fn stored_relative(relative: &str) -> PathBuf {
     }
 }
 
-/// Load-time resolution for a project read from (or last saved to) `file`: an asset whose
+/// Load-time resolution for a project read from (or last saved to) `file`: an asset or LUT whose
 /// relative path names an existing file there gets that file as its `absolute` path; otherwise
 /// `absolute` stays as stored. Returns how many paths changed.
 pub fn resolve_paths(project: &mut Project, file: &Path) -> usize {
@@ -148,8 +152,13 @@ pub fn resolve_paths(project: &mut Project, file: &Path) -> usize {
         return 0;
     };
     let mut changed = 0;
-    for asset in &mut project.media {
-        let Some(relative) = &asset.path.relative else {
+    let paths = project
+        .media
+        .iter_mut()
+        .map(|asset| &mut asset.path)
+        .chain(project.luts.iter_mut().map(|lut| &mut lut.path));
+    for path in paths {
+        let Some(relative) = &path.relative else {
             continue;
         };
         let candidate = lexical(&dir.join(stored_relative(relative)));
@@ -159,9 +168,9 @@ pub fn resolve_paths(project: &mut Project, file: &Path) -> usize {
         let Some(found) = candidate.to_str() else {
             continue;
         };
-        if path_key(Path::new(found)) != path_key(Path::new(&asset.path.absolute)) {
-            tracing::info!(media = %asset.id, from = %asset.path.absolute, to = found, "media found by its relative path");
-            asset.path.absolute = found.to_owned();
+        if path_key(Path::new(found)) != path_key(Path::new(&path.absolute)) {
+            tracing::info!(from = %path.absolute, to = found, "file found by its relative path");
+            path.absolute = found.to_owned();
             changed += 1;
         }
     }

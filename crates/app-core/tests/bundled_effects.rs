@@ -14,8 +14,8 @@ fn every_bundled_manifest_parses() {
             continue;
         }
         let text = std::fs::read_to_string(&path).expect("readable");
-        let manifest = EffectManifest::parse(&text)
-            .unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+        let manifest =
+            EffectManifest::parse(&text).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
         assert_eq!(
             manifest.id.as_str(),
             folder.file_name().unwrap().to_string_lossy(),

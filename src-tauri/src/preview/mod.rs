@@ -282,6 +282,11 @@ impl Preview {
         self.engine.set_quality(quality);
     }
 
+    /// The before/after split (`set_preview_compare`, task 0540 §G); preview only.
+    pub fn set_compare(&self, on: bool) {
+        self.engine.set_compare(on);
+    }
+
     /// The preview's zoom and pan (`set_preview_view`), clamped by the engine; the next frame
     /// uses it.
     pub fn set_view(&self, view: PreviewView) {

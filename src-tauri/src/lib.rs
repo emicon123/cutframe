@@ -12,11 +12,13 @@ mod ipc;
 mod jobs;
 mod launch;
 mod logging;
+mod luts;
 #[cfg(target_os = "macos")]
 mod macos_menu;
 mod media_paths;
 mod media_status;
 mod preferences;
+mod presets;
 mod preview;
 mod previews;
 mod project_file;
@@ -172,6 +174,22 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::set_text_style,
             commands::list_fonts,
             commands::list_effects,
+            commands::add_effect,
+            commands::remove_effects,
+            commands::set_effect_enabled,
+            commands::set_effect_param,
+            commands::reset_effect,
+            commands::add_adjustment_clip,
+            commands::auto_adjust,
+            commands::apply_effect_to_all,
+            commands::import_lut,
+            commands::set_effect_lut,
+            commands::relink_lut,
+            commands::list_presets,
+            commands::save_preset,
+            commands::delete_preset,
+            commands::apply_preset,
+            commands::set_preview_compare,
             commands::import_fonts,
             commands::import_fonts_dialog,
             commands::list_speech_models,
@@ -379,6 +397,7 @@ pub fn run() {
                 state
                     .with_fonts(fonts)
                     .with_effects(effects)
+                    .with_presets(presets_path(app.handle()))
                     .with_preview(preview)
                     .with_preferences(preferences)
                     .with_recent(recent),
@@ -422,6 +441,14 @@ fn check_log_dir(app: &AppHandle, log_dir: Option<&Path>) {
         ),
         _ => {}
     }
+}
+
+/// `presets.json` next to the preferences (task 0540 §F); read on first use.
+fn presets_path(app: &AppHandle) -> PathBuf {
+    app.path()
+        .app_config_dir()
+        .map(|dir| dir.join(presets::FILE_NAME))
+        .unwrap_or_default()
 }
 
 /// Reads the preferences (defaults when missing or invalid) and creates the cache root. A < 1 KB

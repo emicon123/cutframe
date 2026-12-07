@@ -75,6 +75,10 @@ pub enum IpcError {
     /// A subtitle file had nothing usable (not SRT/ASS/LRC, or no caption with valid times).
     #[error("{0}")]
     InvalidSubtitles(String),
+    /// A `.cube` LUT file was rejected (1D, another domain, wrong row count, bad numbers); the
+    /// message names the line. Nothing changed.
+    #[error("{0}")]
+    InvalidLut(String),
 }
 
 impl IpcError {

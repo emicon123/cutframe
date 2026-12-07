@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Easing } from "@/bindings";
 import { clip, S, visual } from "@/features/inspector/testProject";
+import { targetProperty } from "@/features/keyframes/keyframes";
 
 import { trackTop, type Viewport } from "./geometry";
 import {
@@ -91,7 +92,7 @@ describe("keyframe drag (F2.58)", () => {
 
   it("moves every property's keyframe of the dragged diamonds", () => {
     const plan = planKeyDrag([a, b], [{ clip: "a", time: S }]);
-    expect(plan.refs.map((ref) => [ref.target.property, ref.time])).toEqual([
+    expect(plan.refs.map((ref) => [targetProperty(ref.target), ref.time])).toEqual([
       ["position", S],
       ["opacity", S],
     ]);

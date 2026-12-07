@@ -85,6 +85,7 @@ export function readTheme(element: Element): TimelineTheme {
       audio: v("--clip-audio"),
       text: v("--clip-text"),
       caption: v("--clip-caption"),
+      adjustment: v("--clip-adjustment"),
     },
     wave: v("--clip-wave"),
     waveBand: v("--clip-wave-band"),

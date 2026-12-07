@@ -23,6 +23,7 @@ const state: ProjectState = {
     tracks: [],
     media: [],
     markers: [],
+    luts: [],
   },
   history: { canUndo: false, canRedo: false, undoLabel: null, redoLabel: null, entries: [], current: 0 },
   filePath: null,

@@ -68,6 +68,7 @@ beforeEach(() => {
       },
     },
     volume: 0.75,
+    effects: [],
   };
   vi.stubGlobal(
     "ResizeObserver",

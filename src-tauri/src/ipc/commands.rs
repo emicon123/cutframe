@@ -787,7 +787,9 @@ pub fn toggle_keyframe(
     targets: Vec<AnimRef>,
     at: Time,
 ) -> Result<(), IpcError> {
-    let command = ToggleKeyframe::new(targets, ipc_time(at)?);
+    let at = ipc_time(at)?;
+    let defaults = effect_targets(&state.snapshot(), &state.effects, &targets)?;
+    let command = ToggleKeyframe::new(targets, at).with_defaults(defaults);
     state.edit(&app, |doc| {
         let changes = command.changes(doc.project())?;
         edit_if_changed(doc, EditPhase::Commit, changes, Box::new(command))
@@ -926,6 +928,11 @@ pub fn evaluate_clip(
     Ok(ClipValues {
         visual: found.visual.as_ref().map(|v| v.values_at(local)),
         volume: found.audio.as_ref().map(|a| a.volume_at(local)),
+        effects: found
+            .effects
+            .iter()
+            .map(|e| e.values_at(state.effects.check_instance(e).ok(), local))
+            .collect(),
     })
 }
 
@@ -1569,6 +1576,7 @@ pub fn new_project(
             .map_err(|err| IpcError::InvalidEdit(err.to_string()))?;
         project.settings = settings;
     }
+    state.set_luts(Vec::new());
     state.replace_project(&app, project, None, CURRENT_SCHEMA_VERSION)
 }
 
@@ -1588,13 +1596,16 @@ pub async fn open_project(
         let loaded = project_file::read_project_file(&path).map(|mut loaded| {
             // ADR-0002 §7: media next to the project (relative path) wins over the absolute path.
             media_paths::resolve_paths(&mut loaded.project, &path);
-            loaded
+            // The project's LUTs (task 0540 §B); a missing or broken file is left out.
+            let luts = crate::luts::read_all(&loaded.project);
+            (loaded, luts)
         });
         (path, loaded)
     })
     .await?;
-    let loaded = loaded?;
+    let (loaded, luts) = loaded?;
     let entry = RecentEntry::new(&loaded.project, &path);
+    state.set_luts(luts);
     state.replace_project(&app, loaded.project, Some(path), loaded.source_version)?;
     // Missing or changed media files, in the background.
     state.check_media();
@@ -1714,10 +1725,13 @@ pub async fn restore_recovery(
             if let Some(file) = &restored.file_path {
                 media_paths::resolve_paths(&mut restored.project, file);
             }
-            restored
+            let luts = crate::luts::read_all(&restored.project);
+            (restored, luts)
         })
     })
     .await??;
+    let (restored, luts) = restored;
+    state.set_luts(luts);
     state.replace_restored(&app, restored, id)?;
     state.check_media();
     // A restored project may hold media whose previews are not cached yet.
@@ -2912,4 +2926,864 @@ pub fn set_clip_animation_duration(
         edit_if_changed(doc, phase, changes, Box::new(command))
     })?;
     Ok(())
+}
+
+// ---- Filters, adjustments and LUTs (task 0540; design `effects.md`, addendum A-I) ----
+
+/// Checks the effect targets of `targets` (addendum §H): the instance's package is installed,
+/// `mix` only on packages with an intensity, other parameters animatable. Returns each effect
+/// parameter's default, which a keyframe on a parameter without a stored value starts from.
+fn effect_targets(
+    project: &Project,
+    catalog: &app_core::effects::EffectCatalog,
+    targets: &[AnimRef],
+) -> Result<
+    Vec<(
+        app_core::effects::EffectInstanceId,
+        String,
+        app_core::effects::ParamValue,
+    )>,
+    IpcError,
+> {
+    let mut defaults = Vec::new();
+    for target in targets {
+        let app_core::command::AnimTarget::Effect { effect, param } = &target.target else {
+            continue;
+        };
+        let r = app_core::command::EffectInstanceRef {
+            clip: target.clip,
+            effect: *effect,
+        };
+        let manifest = instance_manifest(project, catalog, &r)?;
+        if param == app_core::command::MIX_PARAM {
+            if !manifest.mix {
+                return Err(IpcError::InvalidEdit(format!(
+                    "{} has no intensity",
+                    manifest.id.as_str()
+                )));
+            }
+            continue;
+        }
+        let spec = manifest
+            .param(param)
+            .filter(|spec| spec.kind.animatable())
+            .ok_or_else(|| {
+                IpcError::InvalidEdit(format!(
+                    "{} has no animatable parameter {param}",
+                    manifest.id.as_str()
+                ))
+            })?;
+        defaults.push((*effect, param.clone(), spec.default_value()));
+    }
+    Ok(defaults)
+}
+
+/// The package id of the basic adjustments.
+const ADJUST_ID: &str = "adjust";
+
+/// The installed manifest of `id`, or `invalidEdit`.
+fn manifest_of<'a>(
+    catalog: &'a app_core::effects::EffectCatalog,
+    id: &EffectId,
+) -> Result<&'a app_core::effects::EffectManifest, IpcError> {
+    catalog
+        .get(id)
+        .ok_or_else(|| IpcError::InvalidEdit(format!("unknown effect {}", id.as_str())))
+}
+
+/// The `adjust` package's reference, or `unavailable` when it is not installed.
+fn adjust_ref(catalog: &app_core::effects::EffectCatalog) -> Result<EffectRef, IpcError> {
+    let id: EffectId = ADJUST_ID.parse().expect("a valid id");
+    let manifest = catalog
+        .get(&id)
+        .ok_or_else(|| IpcError::Unavailable("the adjust package is not installed".into()))?;
+    Ok(EffectRef {
+        id,
+        version: manifest.version,
+    })
+}
+
+/// A package that goes on clips (`filter`, `adjust`, `effect`), or `invalidEdit`.
+fn clip_effect<'a>(
+    catalog: &'a app_core::effects::EffectCatalog,
+    id: &EffectId,
+) -> Result<&'a app_core::effects::EffectManifest, IpcError> {
+    let manifest = manifest_of(catalog, id)?;
+    if !matches!(
+        manifest.kind,
+        EffectKind::Filter | EffectKind::Adjust | EffectKind::Effect
+    ) {
+        return Err(IpcError::InvalidEdit(format!(
+            "{} does not go on clips",
+            id.as_str()
+        )));
+    }
+    Ok(manifest)
+}
+
+/// The packages an instance of `manifest` replaces on a clip: every installed package of the same
+/// kind for `filter` and `adjust` (one per clip, addendum §A), none for `effect`.
+fn replaced_by(
+    catalog: &app_core::effects::EffectCatalog,
+    manifest: &app_core::effects::EffectManifest,
+) -> Vec<EffectId> {
+    if !matches!(manifest.kind, EffectKind::Filter | EffectKind::Adjust) {
+        return Vec::new();
+    }
+    catalog
+        .packages()
+        .filter(|p| p.manifest.kind == manifest.kind)
+        .map(|p| p.manifest.id.clone())
+        .collect()
+}
+
+/// `settings` checked against `manifest`: known parameters of the right type inside their range,
+/// `mix` in `0..=1` (only on packages with `mix`), a LUT only on packages that take one.
+fn check_settings(
+    manifest: &app_core::effects::EffectManifest,
+    settings: &app_core::effects::EffectSettings,
+) -> Result<(), IpcError> {
+    for (name, value) in &settings.params {
+        check_param(manifest, name, value)?;
+    }
+    if let Some(mix) = settings.mix
+        && (!manifest.mix || !(0.0..=1.0).contains(&mix))
+    {
+        return Err(IpcError::InvalidEdit(format!(
+            "mix {mix} is not allowed here"
+        )));
+    }
+    if settings.lut.is_some() && !manifest.lut {
+        return Err(IpcError::InvalidEdit(format!(
+            "{} takes no LUT",
+            manifest.id.as_str()
+        )));
+    }
+    Ok(())
+}
+
+/// `value` for the parameter `name` of `manifest` (or `mix`), or `invalidEdit`.
+fn check_param(
+    manifest: &app_core::effects::EffectManifest,
+    name: &str,
+    value: &app_core::effects::ParamValue,
+) -> Result<(), IpcError> {
+    if name == app_core::command::MIX_PARAM {
+        return match value {
+            app_core::effects::ParamValue::Number(n)
+                if manifest.mix && n.is_finite() && (0.0..=1.0).contains(n) =>
+            {
+                Ok(())
+            }
+            _ => Err(IpcError::InvalidEdit(format!(
+                "{} has no intensity, or it is outside 0..=1",
+                manifest.id.as_str()
+            ))),
+        };
+    }
+    let spec = manifest.param(name).ok_or_else(|| {
+        IpcError::InvalidEdit(format!("{} has no parameter {name}", manifest.id.as_str()))
+    })?;
+    spec.kind
+        .fits(value)
+        .map_err(|err| IpcError::InvalidEdit(format!("{name}: {err}")))
+}
+
+/// The installed manifest of the instance `r` names in `project`, or `invalidEdit`.
+fn instance_manifest<'a>(
+    project: &Project,
+    catalog: &'a app_core::effects::EffectCatalog,
+    r: &app_core::command::EffectInstanceRef,
+) -> Result<&'a app_core::effects::EffectManifest, IpcError> {
+    let (_, clip) = project
+        .clip(r.clip)
+        .ok_or_else(|| IpcError::from(CommandError::ClipNotFound(r.clip)))?;
+    let instance = clip
+        .effect(r.effect)
+        .ok_or_else(|| IpcError::from(CommandError::EffectNotFound(r.effect)))?;
+    catalog
+        .check_instance(instance)
+        .map_err(|err| IpcError::InvalidEdit(err.to_string()))
+}
+
+/// Adds a filter, `adjust` or effect to every listed clip that draws (`addEffect`, F2.28-F2.31):
+/// one undo step. A filter or `adjust` replaces the clip's instance of the same kind (one per
+/// clip); an effect is inserted at `index` (`null` appends). `settings` are static starting
+/// values (`null` = the package defaults, intensity 1). Clips that cannot hold effects (audio)
+/// are skipped.
+///
+/// Errors: `trackLocked`, `invalidEdit` (no clips, unknown package or one that does not go on
+/// clips, a parameter unknown, mistyped or out of range, a LUT on a package without one, an
+/// unknown LUT; no listed clip holds effects).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn add_effect(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clips: Vec<ClipId>,
+    effect: EffectId,
+    settings: Option<app_core::effects::EffectSettings>,
+    index: Option<u32>,
+) -> Result<(), IpcError> {
+    let manifest = clip_effect(&state.effects, &effect)?;
+    let settings = settings.unwrap_or_default();
+    check_settings(manifest, &settings)?;
+    let command = app_core::command::AddEffect::new(
+        clips,
+        EffectRef {
+            id: effect,
+            version: manifest.version,
+        },
+        settings,
+    )
+    .at_index(index.map(|i| i as usize))
+    .replacing(replaced_by(&state.effects, manifest));
+    state.edit(&app, |doc| {
+        let changes = command.changes(doc.project())?;
+        edit_if_changed(doc, EditPhase::Commit, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
+/// Removes effect instances (`removeEffects`): one undo step.
+///
+/// Errors: `trackLocked`, `invalidEdit` (no refs, an unknown clip or instance).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn remove_effects(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    refs: Vec<app_core::command::EffectInstanceRef>,
+) -> Result<(), IpcError> {
+    let command = app_core::command::RemoveEffects::new(refs);
+    state.edit(&app, |doc| {
+        let changes = command.changes(doc.project())?;
+        edit_if_changed(doc, EditPhase::Commit, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
+/// Turns instances on or off (`setEffectEnabled`, the eye toggle): a disabled instance renders as
+/// if it were absent. One undo step; nothing is recorded when nothing changes.
+///
+/// Errors: `trackLocked`, `invalidEdit` (no refs, an unknown clip or instance).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn set_effect_enabled(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    refs: Vec<app_core::command::EffectInstanceRef>,
+    enabled: bool,
+) -> Result<(), IpcError> {
+    let command = app_core::command::SetEffectEnabled::new(refs, enabled);
+    state.edit(&app, |doc| {
+        let changes = command.changes(doc.project())?;
+        edit_if_changed(doc, EditPhase::Commit, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
+/// Sets one parameter of instances (`setEffectParam`), an ADR-0006 gesture for sliders: `update`
+/// per animation frame with the absolute value, `commit` on release, `cancelGesture` on Escape.
+/// `param` `"mix"` is the intensity of packages with `mix` (filters). A parameter with keyframes
+/// gets a keyframe at the timeline time `at`; a static one gets the value (the default removes
+/// the stored entry).
+///
+/// Errors: `trackLocked`, `invalidEdit` (no refs, unknown clip, instance or parameter, a missing
+/// package, a value of the wrong type or outside the manifest range, `at` outside the clip for a
+/// keyframed parameter or outside ±2^53 flicks). A failed `update` keeps the last valid value.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "debug"))]
+pub fn set_effect_param(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    refs: Vec<app_core::command::EffectInstanceRef>,
+    param: String,
+    value: app_core::effects::ParamValue,
+    at: Time,
+    phase: EditPhase,
+) -> Result<(), IpcError> {
+    let at = ipc_time(at)?;
+    let project = state.snapshot();
+    let mut default = None;
+    for r in &refs {
+        let manifest = instance_manifest(&project, &state.effects, r)?;
+        check_param(manifest, &param, &value)?;
+        default = manifest.param(&param).map(|spec| spec.default_value());
+    }
+    let mut command = app_core::command::SetEffectParam::new(refs, param, value, at);
+    if let Some(default) = default {
+        command = command.with_default(default);
+    }
+    state.edit(&app, |doc| {
+        let changes = command.changes(&doc.committed())?;
+        edit_if_changed(doc, phase, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
+/// Puts instances back to their package defaults, intensity 1 and no keyframes (`resetEffect`).
+/// The LUT of an `adjust` instance stays. One undo step.
+///
+/// Errors: `trackLocked`, `invalidEdit` (no refs, an unknown clip or instance).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn reset_effect(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    refs: Vec<app_core::command::EffectInstanceRef>,
+) -> Result<(), IpcError> {
+    let command = app_core::command::ResetEffect::new(refs);
+    state.edit(&app, |doc| {
+        let changes = command.changes(doc.project())?;
+        edit_if_changed(doc, EditPhase::Commit, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
+/// Creates an adjustment clip holding one filter, `adjust` or effect (`addAdjustmentClip`): it
+/// grades everything below it on the canvas for its time range. On `track` (an adjustment
+/// track) or, with `null`, on a new adjustment track at the top of the overlays. `duration`
+/// `null` is 5 s; it is rounded to whole project frames. Returns the new clip's id.
+///
+/// Errors: `overlap` (the span on `track` is occupied), `trackLocked`, `invalidEdit` (unknown
+/// package or one that does not go on clips, invalid settings, `track` not an adjustment track,
+/// a time outside ±2^53 flicks or a negative start).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn add_adjustment_clip(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    track: Option<TrackId>,
+    start: Time,
+    duration: Option<Time>,
+    effect: EffectId,
+    settings: Option<app_core::effects::EffectSettings>,
+) -> Result<ClipId, IpcError> {
+    let manifest = clip_effect(&state.effects, &effect)?;
+    let settings = settings.unwrap_or_default();
+    check_settings(manifest, &settings)?;
+    let rate = state.snapshot().settings.frame_rate;
+    let start = ipc_time(start)?;
+    let duration = duration
+        .map(ipc_time)
+        .transpose()?
+        .map(|d| still_duration(d, rate));
+    let command = app_core::command::AddAdjustmentClip::new(
+        track,
+        start,
+        duration,
+        EffectRef {
+            id: effect,
+            version: manifest.version,
+        },
+        settings,
+    );
+    let id = command.clip_id();
+    state.edit(&app, |doc| doc.execute(Box::new(command)).map(Some))?;
+    Ok(id)
+}
+
+/// Auto adjust (F2.32, addendum §C): for each listed media or freeze clip, renders the clip alone
+/// at `at` (clamped into the clip; its own looks left out) at 256 px, analyses it and sets
+/// `temperature`, `tint`, `exposure`, `blacks` and `whites` of its `adjust` instance (added when
+/// the clip has none; keyframed parameters get a keyframe at `at`). The user's other adjust
+/// values stay. One undo step for every clip. Colour, text and adjustment clips are skipped.
+///
+/// Errors: `invalidEdit` (no listed clip shows media), `unavailable` (no GPU, or `adjust` is not
+/// installed), `io` (no frame could be rendered, e.g. the media is offline), `trackLocked`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn auto_adjust(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clips: Vec<ClipId>,
+    at: Time,
+) -> Result<(), IpcError> {
+    let at = ipc_time(at)?;
+    let adjust = adjust_ref(&state.effects)?;
+    let project = state.snapshot();
+    let media: Vec<ClipId> = clips
+        .into_iter()
+        .filter(|id| {
+            project
+                .clip(*id)
+                .is_some_and(|(_, clip)| clip.source.media().is_some() && clip.visual.is_some())
+        })
+        .collect();
+    if media.is_empty() {
+        return Err(IpcError::InvalidEdit("no listed clip shows media".into()));
+    }
+    let gpu = state
+        .preview
+        .as_ref()
+        .filter(|preview| preview.is_available())
+        .and_then(|preview| preview.gpu())
+        .ok_or_else(|| IpcError::Unavailable("no GPU for auto adjust".into()))?;
+    let sampled = {
+        let project = std::sync::Arc::clone(&project);
+        let media = media.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            media
+                .into_iter()
+                .map(|clip| {
+                    let frame = engine::render::sample_clip(
+                        std::sync::Arc::clone(&gpu),
+                        &project,
+                        clip,
+                        at,
+                    )?;
+                    Some((
+                        clip,
+                        app_core::adjust::auto(&frame.rgba, frame.width, frame.height),
+                    ))
+                })
+                .collect::<Option<Vec<_>>>()
+        })
+        .await?
+    }
+    .ok_or_else(|| IpcError::Io("no frame of the clip could be rendered".into()))?;
+    let mut commands: Vec<Box<dyn Command>> = Vec::new();
+    for (clip, values) in sampled {
+        let existing = project
+            .clip(clip)
+            .and_then(|(_, c)| c.effects.iter().find(|e| e.effect.id == adjust.id))
+            .map(|e| e.id);
+        match existing {
+            None => {
+                let settings = app_core::effects::EffectSettings {
+                    params: values
+                        .into_iter()
+                        .filter(|(_, v)| *v != 0.0)
+                        .map(|(k, v)| (k, app_core::effects::ParamValue::Number(v)))
+                        .collect(),
+                    mix: None,
+                    lut: None,
+                };
+                commands.push(Box::new(app_core::command::AddEffect::new(
+                    vec![clip],
+                    adjust.clone(),
+                    settings,
+                )));
+            }
+            Some(effect) => {
+                for (param, value) in values {
+                    commands.push(Box::new(
+                        app_core::command::SetEffectParam::new(
+                            vec![app_core::command::EffectInstanceRef { clip, effect }],
+                            param,
+                            app_core::effects::ParamValue::Number(value),
+                            at,
+                        )
+                        .with_default(app_core::effects::ParamValue::Number(0.0)),
+                    ));
+                }
+            }
+        }
+    }
+    let batch = Batch::new(HistoryLabel::AutoAdjust, commands);
+    state.edit(&app, |doc| doc.execute(Box::new(batch)).map(Some))?;
+    Ok(())
+}
+
+/// Copies a filter's or `adjust`'s static values at `at` (no keyframes) to every other clip on
+/// the video tracks (`applyEffectToAll`, F2.33, addendum §D): hidden tracks included, locked
+/// ones skipped; text, caption, audio and adjustment tracks are not targets. Each target's
+/// instance of the same kind is replaced. One undo step.
+///
+/// Errors: `invalidEdit` (unknown clip or instance, an instance that is not a filter or
+/// `adjust`, no other clip to apply to, `at` outside ±2^53 flicks).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn apply_effect_to_all(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    source: app_core::command::EffectInstanceRef,
+    at: Time,
+) -> Result<(), IpcError> {
+    let at = ipc_time(at)?;
+    let project = state.snapshot();
+    let manifest = instance_manifest(&project, &state.effects, &source)?;
+    if !matches!(manifest.kind, EffectKind::Filter | EffectKind::Adjust) {
+        return Err(IpcError::InvalidEdit(
+            "only filters and adjust apply to all clips".into(),
+        ));
+    }
+    let command = app_core::command::ApplyEffectToAll::new(source, at)
+        .replacing(replaced_by(&state.effects, manifest));
+    state.edit(&app, |doc| {
+        let changes = command.changes(doc.project())?;
+        edit_if_changed(doc, EditPhase::Commit, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
+/// Imports a `.cube` LUT (F2.36, addendum §B) and puts it on the `adjust` instance of every listed
+/// clip (added where a clip has none). The file is read and parsed off the main thread; a LUT
+/// already in the project with the same file is reused. One undo step (`importLut`); with no
+/// clips only the project's LUT list changes. Returns the LUT's id.
+///
+/// Errors: `fileNotFound`, `io`, `invalidLut` (the message names the line), `unavailable`
+/// (`adjust` is not installed), `trackLocked`, `invalidEdit`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn import_lut(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clips: Vec<ClipId>,
+    path: String,
+) -> Result<app_core::LutId, IpcError> {
+    let adjust = adjust_ref(&state.effects)?;
+    let path = std::path::absolute(PathBuf::from(path)).map_err(|err| IpcError::io(&err))?;
+    let (path, lut) = tauri::async_runtime::spawn_blocking(move || {
+        let lut = crate::luts::read(&path);
+        (path, lut)
+    })
+    .await?;
+    let lut = std::sync::Arc::new(lut?);
+    let absolute = path.to_string_lossy().into_owned();
+    let key = media_paths::path_key(&path);
+    let project = state.snapshot();
+    let existing = project
+        .luts
+        .iter()
+        .find(|l| media_paths::path_key(Path::new(&l.path.absolute)) == key)
+        .map(|l| l.id);
+    let mut commands: Vec<Box<dyn Command>> = Vec::new();
+    let id = match existing {
+        Some(id) => id,
+        None => {
+            let add = app_core::command::AddLut::new(
+                crate::luts::name_of(&path),
+                app_core::media::MediaPath::absolute(absolute),
+            );
+            let id = add.lut_id();
+            commands.push(Box::new(add));
+            id
+        }
+    };
+    if !clips.is_empty() {
+        commands.push(Box::new(
+            app_core::command::SetEffectLut::new(clips, Some(id), adjust)
+                .labelled(HistoryLabel::ImportLut),
+        ));
+    }
+    state.insert_lut(id, lut);
+    if commands.is_empty() {
+        return Ok(id);
+    }
+    let batch = Batch::new(HistoryLabel::ImportLut, commands);
+    state.edit(&app, |doc| doc.execute(Box::new(batch)).map(Some))?;
+    Ok(id)
+}
+
+/// Sets (`lut`) or clears (`null`) the LUT of each listed clip's `adjust` instance
+/// (`setEffectLut`); a clip without one gets an `adjust` instance when a LUT is set. One undo
+/// step; nothing is recorded when nothing changes.
+///
+/// Errors: `trackLocked`, `invalidEdit` (no clips, unknown clip or LUT), `unavailable` (`adjust`
+/// is not installed).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn set_effect_lut(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clips: Vec<ClipId>,
+    lut: Option<app_core::LutId>,
+) -> Result<(), IpcError> {
+    let command = app_core::command::SetEffectLut::new(clips, lut, adjust_ref(&state.effects)?);
+    state.edit(&app, |doc| {
+        let changes = command.changes(doc.project())?;
+        edit_if_changed(doc, EditPhase::Commit, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
+/// Points the project's LUT `id` at another file ("Locate…" on a missing LUT, `relinkLut`): the
+/// file is parsed first, then the path changes as one undo step and every instance using the LUT
+/// renders with the new table.
+///
+/// Errors: `fileNotFound`, `io`, `invalidLut`, `invalidEdit` (unknown LUT).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn relink_lut(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: app_core::LutId,
+    path: String,
+) -> Result<(), IpcError> {
+    if state.snapshot().lut(id).is_none() {
+        return Err(IpcError::InvalidEdit(format!("unknown LUT {}", id.0)));
+    }
+    let path = std::path::absolute(PathBuf::from(path)).map_err(|err| IpcError::io(&err))?;
+    let (path, lut) = tauri::async_runtime::spawn_blocking(move || {
+        let lut = crate::luts::read(&path);
+        (path, lut)
+    })
+    .await?;
+    let lut = std::sync::Arc::new(lut?);
+    state.insert_lut(id, lut);
+    let command = app_core::command::SetLutPath::new(
+        id,
+        app_core::media::MediaPath::absolute(path.to_string_lossy()),
+    );
+    state.edit(&app, |doc| doc.execute(Box::new(command)).map(Some))?;
+    Ok(())
+}
+
+/// The user's saved `adjust` presets (F2.35, addendum §F), oldest first. Not part of the
+/// project; the list is the same in every project.
+#[tauri::command]
+#[specta::specta]
+pub fn list_presets(state: State<'_, AppState>) -> Vec<crate::presets::UserPreset> {
+    state.presets.list()
+}
+
+/// Saves the static non-default parameters of an `adjust` instance at `at` as a preset named
+/// `name` (trimmed, 1..=64 characters; at most 200 presets). No keyframes, no intensity, no LUT.
+/// Not an undo step. Returns the new list.
+///
+/// Errors: `invalidEdit` (unknown clip or instance, not an `adjust` instance, a bad name, too many
+/// presets), `io`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn save_preset(
+    state: State<'_, AppState>,
+    source: app_core::command::EffectInstanceRef,
+    at: Time,
+    name: String,
+) -> Result<Vec<crate::presets::UserPreset>, IpcError> {
+    let at = ipc_time(at)?;
+    let project = state.snapshot();
+    let manifest = instance_manifest(&project, &state.effects, &source)?;
+    if manifest.kind != EffectKind::Adjust {
+        return Err(IpcError::InvalidEdit(
+            "only adjust instances are presets".into(),
+        ));
+    }
+    let (_, clip) = project
+        .clip(source.clip)
+        .ok_or_else(|| IpcError::from(CommandError::ClipNotFound(source.clip)))?;
+    let instance = clip
+        .effect(source.effect)
+        .ok_or_else(|| IpcError::from(CommandError::EffectNotFound(source.effect)))?;
+    let local = (at - clip.start).clamp(Time::ZERO, clip.duration);
+    let params = instance
+        .params_at(manifest, local)
+        .into_iter()
+        .filter(|(name, value)| {
+            manifest
+                .param(name)
+                .is_some_and(|spec| spec.default_value() != *value)
+        })
+        .collect();
+    state.presets.save(crate::presets::UserPreset {
+        id: Uuid::now_v7().to_string(),
+        name,
+        effect: instance.effect.clone(),
+        params,
+    })
+}
+
+/// Deletes the preset `id`. Not an undo step. Returns the new list.
+///
+/// Errors: `invalidEdit` (unknown preset), `io`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn delete_preset(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<crate::presets::UserPreset>, IpcError> {
+    state.presets.delete(&id)
+}
+
+/// Applies the preset `id` to every listed clip (`addEffect`: replaces the clip's `adjust`
+/// instance, keeping no LUT). An older preset is migrated with the package's steps. One undo
+/// step.
+///
+/// Errors: `invalidEdit` (unknown preset, a preset of a newer package version or of a package
+/// that is not installed, no listed clip holds effects), `trackLocked`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn apply_preset(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clips: Vec<ClipId>,
+    id: String,
+) -> Result<(), IpcError> {
+    let preset = state
+        .presets
+        .get(&id)
+        .ok_or_else(|| IpcError::InvalidEdit(format!("unknown preset {id}")))?;
+    let manifest = clip_effect(&state.effects, &preset.effect.id)?;
+    if preset.effect.version > manifest.version {
+        return Err(IpcError::InvalidEdit(format!(
+            "the preset needs {} version {}",
+            manifest.id.as_str(),
+            preset.effect.version
+        )));
+    }
+    let mut params = preset.params;
+    manifest.migrate_params(preset.effect.version, &mut params);
+    // Values the package no longer knows or accepts are dropped, not an error.
+    params.retain(|name, value| check_param(manifest, name, value).is_ok());
+    let settings = app_core::effects::EffectSettings {
+        params,
+        mix: None,
+        lut: None,
+    };
+    let command = app_core::command::AddEffect::new(
+        clips,
+        EffectRef {
+            id: manifest.id.clone(),
+            version: manifest.version,
+        },
+        settings,
+    )
+    .replacing(replaced_by(&state.effects, manifest));
+    state.edit(&app, |doc| {
+        let changes = command.changes(doc.project())?;
+        edit_if_changed(doc, EditPhase::Commit, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
+/// The before/after split of the preview (F2.37, addendum §G): left of the centre divider the
+/// frame without filters, `adjust`, effects and adjustment clips, right of it with them.
+/// Preview only: never saved, never exported. Reset it to off when the project closes.
+/// Fire-and-forget; nothing happens without a preview engine.
+#[tauri::command]
+#[specta::specta]
+pub fn set_preview_compare(state: State<'_, AppState>, enabled: bool) {
+    if let Some(preview) = &state.preview {
+        preview.set_compare(enabled);
+    }
+}
+
+#[cfg(test)]
+mod effect_tests {
+    use app_core::command::{AnimTarget, EffectInstanceRef};
+    use app_core::effects::{EffectInstance, EffectInstanceId, EffectSettings, ParamValue};
+    use app_core::{Clip, Rgba8};
+
+    use super::*;
+
+    fn catalog() -> app_core::effects::EffectCatalog {
+        crate::effects::load(Some(&crate::effects::repository_dir()))
+    }
+
+    fn id(text: &str) -> EffectId {
+        text.parse().unwrap()
+    }
+
+    #[test]
+    fn settings_are_checked_against_the_manifest() {
+        let catalog = catalog();
+        let adjust = catalog.get(&id("adjust")).unwrap();
+        let mut settings = EffectSettings::default();
+        settings
+            .params
+            .insert("exposure".into(), ParamValue::Number(0.5));
+        assert!(check_settings(adjust, &settings).is_ok());
+        settings
+            .params
+            .insert("exposure".into(), ParamValue::Number(1.5));
+        assert!(check_settings(adjust, &settings).is_err(), "out of range");
+        let mix = EffectSettings {
+            mix: Some(0.5),
+            ..Default::default()
+        };
+        assert!(check_settings(adjust, &mix).is_err(), "adjust has no mix");
+        let filter = catalog.get(&id("mono-noir")).unwrap();
+        assert!(check_settings(filter, &mix).is_ok());
+        let lut = EffectSettings {
+            lut: Some(app_core::LutId::new()),
+            ..Default::default()
+        };
+        assert!(check_settings(filter, &lut).is_err(), "filters take no LUT");
+        assert!(check_param(filter, "mix", &ParamValue::Number(1.2)).is_err());
+    }
+
+    #[test]
+    fn filters_replace_filters_and_effects_stack() {
+        let catalog = catalog();
+        let filters = replaced_by(&catalog, catalog.get(&id("mono-noir")).unwrap());
+        assert!(filters.contains(&id("warm-film")) && filters.contains(&id("vivid-pop")));
+        assert!(!filters.contains(&id("adjust")));
+        assert_eq!(
+            replaced_by(&catalog, catalog.get(&id("adjust")).unwrap()),
+            vec![id("adjust")]
+        );
+        assert!(replaced_by(&catalog, catalog.get(&id("gaussian-blur")).unwrap()).is_empty());
+        assert!(
+            clip_effect(&catalog, &id("fade-in")).is_err(),
+            "animations are not clip effects"
+        );
+    }
+
+    #[test]
+    fn keyframe_targets_need_an_animatable_parameter() {
+        let catalog = catalog();
+        let mut project = Project::new("Effects");
+        let mut clip = Clip::color("C", Time::ZERO, Time::from_seconds(2), Rgba8::BLACK);
+        let adjust = EffectInstance::new(
+            EffectInstanceId::new(),
+            EffectRef {
+                id: id("adjust"),
+                version: 1,
+            },
+            &EffectSettings::default(),
+        );
+        let filter = EffectInstance::new(
+            EffectInstanceId::new(),
+            EffectRef {
+                id: id("mono-noir"),
+                version: 1,
+            },
+            &EffectSettings::default(),
+        );
+        let (adjust_id, filter_id) = (adjust.id, filter.id);
+        clip.effects = vec![adjust, filter];
+        let clip_id = clip.id;
+        project.tracks[0].clips.push(clip);
+        let target = |effect, param: &str| AnimRef {
+            clip: clip_id,
+            target: AnimTarget::Effect {
+                effect,
+                param: param.into(),
+            },
+        };
+        let defaults =
+            effect_targets(&project, &catalog, &[target(adjust_id, "exposure")]).unwrap();
+        assert_eq!(
+            defaults,
+            vec![(adjust_id, "exposure".to_owned(), ParamValue::Number(0.0))]
+        );
+        assert!(
+            effect_targets(&project, &catalog, &[target(filter_id, "mix")])
+                .unwrap()
+                .is_empty()
+        );
+        assert!(effect_targets(&project, &catalog, &[target(adjust_id, "mix")]).is_err());
+        assert!(effect_targets(&project, &catalog, &[target(adjust_id, "nope")]).is_err());
+        let gone = EffectInstanceRef {
+            clip: clip_id,
+            effect: EffectInstanceId::new(),
+        };
+        assert!(instance_manifest(&project, &catalog, &gone).is_err());
+    }
 }
