@@ -302,16 +302,16 @@ inserted between existing ones.
 
 | ID | Feature | Notes | Status |
 |---|---|---|---|
-| F2.28 | Filter library (look presets) with intensity slider | | ? |
-| F2.29 | Basic adjustments: brightness, contrast, saturation, exposure, temperature, tint | | ? |
-| F2.30 | More adjustments: highlights, shadows, whites, blacks, vibrance, fade | | ? |
-| F2.31 | Detail: sharpen, clarity, vignette, grain | | ? |
-| F2.32 | Auto adjust (one-click auto exposure/colour) | | ? |
-| F2.33 | Apply filter/adjustment to all clips | | ? |
-| F2.34 | Filter or adjustment as its own segment on a track (adjustment layer affecting everything below for its duration) | Render-graph decision | ? |
-| F2.35 | Save own adjustment preset | | ? |
-| F2.36 | Import LUT (`.cube`) | | ? |
-| F2.37 | Before/after comparison in the preview | | ? |
+| F2.28 | Filter library (look presets) with intensity slider | 12 `filter` packages (`effects/<id>/`, e.g. `warm-film`, `teal-orange`, `mono-noir`) with preview strips; intensity = instance `mix`, keyframable. Inspector Filter section (`FilterSection.tsx`), library click/drag. Golden frame per filter (`tests/golden/effects/filter-*.png`), mix 0.5 and disabled scenes; Vitest `looks.test.ts`, `LookInspector.test.tsx`. Manual check in `pnpm dev` pending | done |
+| F2.29 | Basic adjustments: brightness, contrast, saturation, exposure, temperature, tint | `adjust` package (one per clip), sliders with keyframes in the Adjust section; `SetEffectParam` gesture. Golden frame per parameter (`adjust-*.png`) plus default-identity check | done |
+| F2.30 | More adjustments: highlights, shadows, whites, blacks, vibrance, fade | Same `adjust` package; golden frame per parameter | done |
+| F2.31 | Detail: sharpen, clarity, vignette, grain | Same `adjust` package; clarity as two quarter-scale blur passes, grain from `fx_hash` (deterministic); golden frame per parameter | done |
+| F2.32 | Auto adjust (one-click auto exposure/colour) | `auto_adjust`: renders the clip alone at 256 px (`engine::render::sample`), `app_core::adjust::auto` sets temperature, tint, exposure, blacks, whites; one `autoAdjust` undo step. Media and freeze clips only | done |
+| F2.33 | Apply filter/adjustment to all clips | `apply_effect_to_all`: copies the filter or adjust instance (static values at the playhead, mix, LUT) to every other clip on unlocked video tracks; one undo step. Keyframes are not copied | done |
+| F2.34 | Filter or adjustment as its own segment on a track (adjustment layer affecting everything below for its duration) | `TrackKind::Adjustment` + `ClipSource::Adjustment` (schema 10); runs its stack over the canvas composited so far. `add_adjustment_clip`, library drop on empty track space, "Add adjustment layer" action. Golden `adjustment-layer.png` checks it affects only tracks below | done |
+| F2.35 | Save own adjustment preset | `presets.json` in app data (`src-tauri/src/presets.rs`): save/list/delete/apply adjust presets; preset list in the Adjust section. Not undoable (app data, not project) | done |
+| F2.36 | Import LUT (`.cube`) | `app_core::lut::parse_cube` (3D, size 2..=65); LUTs referenced by path in `Project.luts` like media, relinkable (`relink_lut`), missing LUT renders as identity with a badge and an export notice; 3D texture in the `adjust` pass with `lutAmount`. Goldens `adjust-lut*.png` | done |
+| F2.37 | Before/after comparison in the preview | `set_preview_compare`: preview-only split (left without filters/adjust/effects/adjustment clips, right full), `\` shortcut and transport button; never in export. Pixel-exact test against offline renders | done |
 
 ### Video effects
 

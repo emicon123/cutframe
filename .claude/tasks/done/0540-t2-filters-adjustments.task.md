@@ -4,6 +4,17 @@
 **Spec:** `docs/feature-catalog.md` (feature IDs below), `docs/adr/`, `docs/design/`, `CLAUDE.md`
 **Design:** `docs/design/effects.md` §4.2 (effect stacks, adjustment clips), §4.4, §5.1-5.3 (plan, passes, WGSL contract), §9.3 (user presets). Whichever of 0540 / 0570 lands first adds `Clip.effects`, `TrackKind::Adjustment` and the compositor effect path (schema bump)
 
+## Status (2026-12-07)
+
+**Done** (app-core `234e5c3`, engine `61945bb`, IPC `7c8b412`, docs `eed9ff3`, UI `88d8361`). Design
+addendum: `docs/design/effects.md` "Task 0540 decisions" and "As built (task 0540 backend)".
+`pnpm check` and `pnpm e2e` (12 specs incl. `09-filters-adjust`) pass.
+
+- **Not manually tested:** the new panels in `pnpm dev` with real footage (auto adjust, LUT import of a
+  real `.cube`, before/after during playback).
+- **Left for later:** effect-parameter keyframes are not shown as timeline diamonds or in keyframe
+  navigation (inspector diamonds work); no drop preview on the timeline while a look is dragged.
+
 ## Why
 
 Colour looks are expected on day one.
@@ -13,16 +24,16 @@ Colour looks are expected on day one.
 These rows have not been audited yet (`?`). First check the code, set each row's status in the
 catalog, and drop anything already `done` from the scope.
 
-- [ ] `F2.28` Filter library (look presets) with intensity slider — *?*
-- [ ] `F2.29` Basic adjustments: brightness, contrast, saturation, exposure, temperature, tint — *?*
-- [ ] `F2.30` More adjustments: highlights, shadows, whites, blacks, vibrance, fade — *?*
-- [ ] `F2.31` Detail: sharpen, clarity, vignette, grain — *?*
-- [ ] `F2.32` Auto adjust (one-click auto exposure/colour) — *?*
-- [ ] `F2.33` Apply filter/adjustment to all clips — *?*
-- [ ] `F2.34` Filter or adjustment as its own segment on a track (adjustment layer affecting everything below for its duration) — *?*
-- [ ] `F2.35` Save own adjustment preset — *?*
-- [ ] `F2.36` Import LUT (`.cube`) — *?*
-- [ ] `F2.37` Before/after comparison in the preview — *?*
+- [x] `F2.28` Filter library (look presets) with intensity slider — *done*
+- [x] `F2.29` Basic adjustments: brightness, contrast, saturation, exposure, temperature, tint — *done*
+- [x] `F2.30` More adjustments: highlights, shadows, whites, blacks, vibrance, fade — *done*
+- [x] `F2.31` Detail: sharpen, clarity, vignette, grain — *done*
+- [x] `F2.32` Auto adjust (one-click auto exposure/colour) — *done*
+- [x] `F2.33` Apply filter/adjustment to all clips — *done*
+- [x] `F2.34` Filter or adjustment as its own segment on a track (adjustment layer affecting everything below for its duration) — *done*
+- [x] `F2.35` Save own adjustment preset — *done*
+- [x] `F2.36` Import LUT (`.cube`) — *done*
+- [x] `F2.37` Before/after comparison in the preview — *done*
 
 ## Scope
 
