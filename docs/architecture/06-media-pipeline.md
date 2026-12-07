@@ -275,6 +275,17 @@ platform serves `http://media.localhost/` or `media://localhost/`, and appends `
 Both report `media-job-report` (one `MediaFileResult` per file, or per missing asset for a folder)
 and then `job-finished`; relinking is one undo step.
 
+### 10.1 LUT files (task 0540)
+
+Imported `.cube` LUTs are project references like media (`Project.luts`, `MediaPath` with the
+relative form written on save and tried first on open, `media_paths.rs`). `src-tauri/src/luts.rs`
+reads and parses them off the main thread (`app_core::lut::parse_cube`; at most 64 MB) when a
+project opens or is restored, on `import_lut` and on `relink_lut`, into the session's `LutStore`
+that the preview and every export share. A file that is missing or does not parse is left out:
+the `adjust` instance renders without it and `LutView.missing` is true; it never fails the load.
+`import_lut` reuses a project LUT with the same file (`path_key`); `relink_lut` parses the new
+file first, then records an undoable `SetLutPath`. Errors: `fileNotFound`, `io`, `invalidLut`.
+
 ## 11. Export encoders
 
 `engine::export` is the export pipeline (tasks 0390 and 0400, [export design](../design/export.md)):

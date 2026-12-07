@@ -112,14 +112,14 @@ released, and `edit` only publishes when the closure reports a change (`state.rs
 | `pasteClipAttributes` | `clips` | — | One `Batch` per paste, fitted per target; `invalidEdit` when the clipboard is empty |
 | `setClipProperty` | `clips`, `value: PropertyValue`, `at: Time \| null`, `phase` | — | Task 0520 `at`: the playhead; a keyframed property gets the keyframe at `at` (frame-snapped) written or created, field values edit the value evaluated there; static and non-animatable properties ignore it; `invalidEdit` when `at` is outside a clip whose property is keyframed. Gesture for sliders; scale axes clamped by the UI to `CLIP_SCALE_MIN..=CLIP_SCALE_MAX` (0.01–100) in size. Field values (`positionX`/`Y`, `scaleX`/`Y`, `scaleXKeepRatio`/`scaleYKeepRatio`, `rotateBy`, `cropLeft`/`Top`/`Right`/`Bottom`, `flipHorizontal`/`Vertical`) change one field of each clip's own value; crop edges clamp per clip to leave `CLIP_CROP_MIN_VISIBLE`; any clip out of range fails the whole edit |
 | `resetClipProperties` | `clips`, `properties: ClipPropertyKey[] \| null` | — | Task 0350; `null` = every property, incl. `preservePitch`; one undo step |
-| `toggleKeyframe` | `targets: AnimRef[]`, `at` | — | Task 0520; `AnimRef = { clip, target: { kind: "clip", property: ClipPropertyKey } }` (`position`, `scale`, `rotation`, `opacity`, `crop`, `volume`); removes the keyframe at the frame-snapped `at` or adds one with the value shown there; one undo step; `invalidEdit` for a non-animatable property or `at` outside a clip |
+| `toggleKeyframe` | `targets: AnimRef[]`, `at` | — | Task 0520; `AnimRef = { clip, target: { kind: "clip", property: ClipPropertyKey } \| { kind: "effect", effect: EffectInstanceId, param } }` (`position`, `scale`, `rotation`, `opacity`, `crop`, `volume`; task 0540: an effect instance's `mix` on packages with an intensity, or any animatable parameter); removes the keyframe at the frame-snapped `at` or adds one with the value shown there (an unstored effect parameter starts from its default); one undo step; `invalidEdit` for a non-animatable property or `at` outside a clip |
 | `moveKeyframes` | `keys: KeyframeRef[]`, `offset`, `phase` | — | Task 0520; `KeyframeRef = { clip, target, time }` (clip-local, as before the drag); gesture with the absolute offset, rounded to frames, clamped per clip; `invalidEdit` on a collision or an unknown keyframe |
 | `setKeyframeEasing` | `keys`, `easing: Easing` | — | Task 0520; `"linear" \| "easeIn" \| "easeOut" \| "easeInOut" \| "hold" \| { bezier: { x1, y1, x2, y2 } }` (`x` 0..=1, `y` -1..=2) |
 | `removeKeyframes` | `keys` | — | Task 0520; a property losing its last keyframe keeps the earliest removed value |
 | `clearAnimation` | `targets`, `at` | — | Task 0520; "Remove animation": static value = value at `at` (clamped into the clip) |
 | `setClipAnimation` | `clips`, `slot: AnimationSlot`, `effect: EffectId \| null`, `duration: Time \| null` | — | Task 0580; `slot` is `in` / `out` / `combo`, `effect` a package to apply or `null` to clear; `duration` `null` uses the package's `defaultDurationMs`; either way rounded to the nearest project frame (at least one, a shorter clip is allowed). A combo replaces in and out, and setting in or out replaces a combo (one undo step). `invalidEdit` for an unknown package, a non-animation package or a package that does not fill the slot |
 | `setClipAnimationDuration` | `clips`, `slot`, `duration`, `phase` | — | Task 0580; absolute length of an already set slot, snapped to frames; a gesture for the duration field; `invalidEdit` when no listed clip has the slot |
-| `evaluateClip` | `clip`, `at` | `ClipValues` | Task 0520; `{ visual: VisualValues \| null, volume: number \| null }` at the frame of `at`, clamped as rendered; reads the published snapshot (no document lock); call at most once per animation frame while scrubbing, ~10 Hz while playing |
+| `evaluateClip` | `clip`, `at` | `ClipValues` | Task 0520; `{ visual: VisualValues \| null, volume: number \| null, effects: EffectValues[] }` at the frame of `at`, clamped as rendered (task 0540: `effects` is `{ effect, mix, params }` per instance, every parameter with defaults filled in); reads the published snapshot (no document lock); call at most once per animation frame while scrubbing, ~10 Hz while playing |
 | `setCanvasBackground` | `background: CanvasBackground`, `phase` | — | Task 0350; gesture for the blur slider and colour picker; `invalidEdit` for blur outside 0..=1 or non-image media |
 | `setText` | `clip`, `content`, `phase` | — | Task 0510; gesture (`update` per frame while typing, `commit` on blur/Ctrl+Enter = one `setText` entry); equal content records nothing; `invalidEdit` for a non-text clip or over `MAX_TEXT_LEN` bytes |
 | `setTextStyle` | `clips`, `value: TextStyleValue`, `phase` | — | Task 0510; `{ key, value }` with one key per style field (`fontFamily` keeps weight/italic) or `style` (the whole `TextStyle`); sub-styles (`fill`, `stroke`, `shadow`, `background`, `glow`) are set whole; non-text clips skipped; `invalidEdit` when no text clip is listed or a value is out of range |
@@ -127,6 +127,19 @@ released, and `edit` only publishes when the closure reports a change (`state.rs
 | `importFonts` | `paths: string[]` | `FontImport` | Task 0510; copies to `<app data>/fonts/` (dedup by blake3), new library generation; `{ families, rejected: { path, reason: notAFont \| unreadable }[] }`; `io` when the folder cannot be written; not an undoable edit |
 | `importFontsDialog` | `filterLabel` | `FontImport \| null` | Task 0510; `.ttf .otf .ttc` file dialog, then `importFonts` |
 | `listEffects` | — | `EffectInfo[]` | Task 0530; the installed effect packages, immutable for the session (call once, filter locally), sorted by id; `hidden` packages are left out and a broken one was logged at start-up; `{ id, version, kind, category, name, description?, tags, params: ParamInfo[], preview?, defaultDuration?, looping, slots }`, `ParamInfo.spec` is tagged by `type`; animations (0580) fill `slots` (`in` / `out` / `combo`) and `looping` marks a combo that repeats every duration |
+| `addEffect` | `clips`, `effect: EffectId`, `settings: EffectSettings \| null`, `index: number \| null` | — | Task 0540; `filter`, `adjust` or `effect` on every listed clip that draws; a filter or `adjust` replaces the clip's instance of the same kind; `settings` `{ params, mix, lut }` static starting values; `invalidEdit` for a wrong package, value or LUT |
+| `removeEffects` | `refs: EffectInstanceRef[]` | — | Task 0540; `{ clip, effect }` |
+| `setEffectEnabled` | `refs`, `enabled` | — | Task 0540; the eye toggle |
+| `setEffectParam` | `refs`, `param`, `value: ParamValue`, `at`, `phase` | — | Task 0540; gesture; `param` `"mix"` is the intensity; keyframed params get the keyframe at `at`; checked against the manifest |
+| `resetEffect` | `refs` | — | Task 0540; defaults, intensity 1, no keyframes; keeps the LUT |
+| `addAdjustmentClip` | `track: TrackId \| null`, `start`, `duration \| null`, `effect`, `settings \| null` | `ClipId` | Task 0540; `null` track = new adjustment track at the top of the overlays; `overlap` on an occupied span |
+| `autoAdjust` | `clips`, `at` | — | Task 0540, async; renders each media clip alone at 256 px, sets `temperature`, `tint`, `exposure`, `blacks`, `whites` of its `adjust` (added if absent); one `autoAdjust` entry; `invalidEdit` without a media clip, `io` without a frame, `unavailable` without a GPU |
+| `applyEffectToAll` | `source: EffectInstanceRef`, `at` | — | Task 0540; a filter or `adjust`'s static values at `at` onto every other clip of the unlocked video tracks |
+| `importLut` | `clips`, `path` | `LutId` | Task 0540, async; parses the `.cube` off the main thread (`invalidLut`, `fileNotFound`, `io`), reuses a LUT with the same file, sets it on each clip's `adjust` (added if absent); one `importLut` entry |
+| `setEffectLut` | `clips`, `lut: LutId \| null` | — | Task 0540; set or clear the `adjust` LUT |
+| `relinkLut` | `id: LutId`, `path` | — | Task 0540, async; "Locate…" for a missing LUT; undoable path change |
+| `listPresets` / `savePreset` / `deletePreset` | — / `source`, `at`, `name` / `id` | `UserPreset[]` | Task 0540; `presets.json` in the app config folder, not undoable; a preset holds an `adjust` instance's static non-default params (no keyframes, intensity or LUT) |
+| `applyPreset` | `clips`, `id` | — | Task 0540; `addEffect` with the preset (migrated; `invalidEdit` for a newer package version) |
 | `removeTrack` | `id` | — | Refuses the main track |
 | `renameTrack` | `id`, `name` | — | Non-empty |
 | `renameProject` | `name` | — | Non-empty |
@@ -289,6 +302,7 @@ download, the job), `app_core::{captions, subtitles}`, `engine::speech`, `crates
 | `setPreviewRect` | `rect: PreviewRect` | — | Physical pixels, webview-relative |
 | `setPreviewVisible` | `visible: bool` | — | Native window show/hide |
 | `setPreviewQuality` | `quality: PreviewQuality` (`full` / `half` / `quarter`) | — | Render size divided by 1, 2, 4 (render-graph §8); a UI preference, next frame, also while playing |
+| `setPreviewCompare` | `enabled: bool` | — | Task 0540; the before/after split (left without filters, `adjust`, effects and adjustment clips, right with them, a white divider); preview and `renderFrame` only, never saved or exported; reset to off on project close |
 | `setPreviewView` | `view: PreviewView { zoom: { kind: "fit" } \| { kind: "percent", percent }, panX, panY }` | — | `percent` clamped to `PREVIEW_ZOOM_MIN_PERCENT..=PREVIEW_ZOOM_MAX_PERCENT` (25–400), pan in canvas fractions from the centre clamped to ±0.5 (`null` = 0), ignored at `fit`; black outside the canvas |
 | `setPreviewOverlay` | `overlay: PreviewOverlay { selected: ClipId[], guides: ({ axis: "vertical", x } \| { axis: "horizontal", y })[], pixelRatio }` | — | Task 0360. What the engine draws over the paused picture: outlines on the selected clips' layers, handles on the handle clip, guides in canvas pixels. `pixelRatio` (`devicePixelRatio`) clamped to 0.5–8, `null` = 1; a `null` guide coordinate drops the guide; at most 32 guides. Send on selection change, guide change (≤ once per animation frame), DPR change and start-up |
 | `getPreviewLayout` | — | `PreviewLayout` | Task 0360. The last `preview-layout` (start-up, webview reload); empty without an engine or before the first paused frame |
@@ -357,6 +371,7 @@ Every fallible command rejects with `IpcError`, serialized as `{ kind, message }
 | `network` | A speech-model download failed | "Check the connection"; starting again resumes the download |
 | `modelRejected` | A downloaded speech model failed its size or SHA-256 check (deleted) | "Download failed verification"; start again to re-download |
 | `invalidSubtitles` | A subtitle file had nothing usable | "Not a subtitle file / no captions" |
+| `invalidLut` | `importLut` / `relinkLut`: the `.cube` file is not a usable 3D LUT (the message names the line) | "Not a usable LUT" |
 
 `message` is English diagnostics for the log. It is **never** shown to the user: the UI translates
 `kind` (ADR-0003 §4-5). `ipc/error.rs` has a test that asserts the exact `kind` strings, so renaming
@@ -410,7 +425,8 @@ report. A `mediaOffline` failure also marks the media offline (`project-changed`
 |---|---|---|
 | `ProjectView` | `duration` | `schemaVersion` |
 | `TrackView` | — | — |
-| `ClipView` | `sourceDuration` (trim limit) | — |
+| `ClipView` | `sourceDuration` (trim limit); `effects[].missing` (task 0540) | — |
+| `LutView` | `missing` (the file did not read or parse this session) | `relative` path |
 | `MediaView` | `fileName`, `displayWidth/Height` (upright), `status`, `usedBy`, `previewVersion`, `filmstrip` | `fingerprint`, `size`, `modified`, `relative` path |
 | `HistoryState` | `entries`, `current` for the history panel | command payloads |
 

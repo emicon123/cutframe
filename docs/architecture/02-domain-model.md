@@ -37,7 +37,7 @@ flowchart LR
 
 | Field | Type | Meaning and invariant |
 |---|---|---|
-| `schema_version` | `u32` | Always `CURRENT_SCHEMA_VERSION` (5) in memory; a loaded older file was migrated first ([04](04-persistence-and-lifecycle.md) §4) |
+| `schema_version` | `u32` | Always `CURRENT_SCHEMA_VERSION` (10) in memory; a loaded older file was migrated first ([04](04-persistence-and-lifecycle.md) §4) |
 | `id` | `ProjectId` | UUID v7, stable across saves; the home screen and recovery use it |
 | `name` | `String` | Not empty (`ValidationError::EmptyName`); shown in the window title |
 | `settings` | `ProjectSettings` | Canvas size, frame rate, sample rate — the render/export target, not an edit |
@@ -47,6 +47,7 @@ flowchart LR
 | `tracks` | `Vec<Track>` | Top to bottom as drawn: overlays (video and text), then the main track, then audio |
 | `media` | `Vec<MediaAsset>` | Import order; the media panel sorts its own view |
 | `markers` | `Vec<Marker>` | Timeline markers (F2.88): sorted by `time`, unique ids, times from the timeline start |
+| `luts` | `Vec<LutItem>` | Imported `.cube` LUTs (task 0540): `{ id: LutId, name, path: MediaPath }`, unique ids, non-blank names; referenced like media (relative path written on save), unused entries kept |
 
 `Project::new(name)` creates exactly one magnetic video main track ("Video 1") and one audio track
 ("Audio 1"), an empty media list and the default settings (1920×1080, 30 fps, 48 kHz).
@@ -57,7 +58,7 @@ The order of `tracks` is not cosmetic; it decides where a new track may go and w
 composite over which:
 
 ```
-index 0 .. main_index-1     overlay tracks: TrackKind::Video, TrackKind::Text or TrackKind::Caption
+index 0 .. main_index-1     overlay tracks: TrackKind::Video, Text, Caption or Adjustment
 index main_index            the main track (always TrackKind::Video)
 index main_index+1 .. end   audio tracks: TrackKind::Audio
 ```
@@ -83,8 +84,25 @@ never follow the main track.
 | `start`, `duration` | Timeline position and length in flicks; `end() = start + duration` |
 | `source` | What it shows or plays: `media { media, source_in, speed, reverse }`, `freeze { media, source_time }` (a held still of a video, video tracks only, no sound), `color { color }`, `text { content, style: TextStyle, words: Vec<CaptionWord> }` (§6.1, §6.2) |
 | `link` | `Option<LinkId>`: every clip of one link group moves, trims, splits and deletes together. A group with fewer than two members is normalised away |
-| `visual` | Present **exactly** on clips of video, text and caption tracks |
+| `visual` | Present **exactly** on clips of video, text and caption tracks (never on adjustment clips) |
 | `audio` | Present on clips that make sound: audio-track clips, and video-track media clips whose media has audio that was not detached |
+| `effects` | `Vec<EffectInstance>` in render order (task 0540): filters, `adjust` and effects. Only clips that draw (`visual`) and adjustment clips hold them; instance ids are unique in the project |
+
+**Effects on clips (task 0540, `crates/app-core/src/effects/instance.rs`, design `effects.md` §4.2
+and the 0540 addendum).** An `EffectInstance` is `{ id: EffectInstanceId, effect: EffectRef,
+enabled, mix: Animated<f32>, params: BTreeMap<String, Animated<ParamValue>>, lut: Option<LutId> }`.
+`params` is sparse: only values that differ from the manifest default are stored. `mix` (0..=1) is
+the filter intensity; packages with `"mix": false` (`adjust`) ignore it. `lut` names a
+`Project.luts` entry and is allowed only on packages with `"lut": true`. Copies of a clip (split,
+paste, duplicate, freeze) get instance ids derived from the clip and the original id
+(`derive_instance_id`), so redo recreates the same ids. `ClipSource::Adjustment {}` is an
+**adjustment clip**: it lives on a `TrackKind::Adjustment` track, has neither `visual` nor `audio`,
+and its effects grade everything composited below it for its time range. Commands are in
+`command/effects.rs` (`AddEffect`, `RemoveEffects`, `SetEffectEnabled`, `SetEffectParam`,
+`ResetEffect`, `AddAdjustmentClip`, `ApplyEffectToAll`, `AddLut`, `SetEffectLut`, `SetLutPath`);
+keyframes on effect parameters are `AnimTarget::Effect { effect, param }` (`param` `"mix"` is the
+intensity). `app_core::lut::parse_cube` parses `.cube` text; `app_core::adjust` holds the CPU
+formulas of white balance, exposure and levels and the auto-adjust analysis.
 
 `Marker` (`model.rs:70`) is `{ id, time, label, color }`. A project marker's `time` is a timeline
 position; a clip marker's `time` is an offset from its clip's start, so it follows the clip through
@@ -181,9 +199,9 @@ flicks, exactly `v_i` at `t_i`. Lookup is a binary search.
   `>= 0` leaving `MIN_CROP_VISIBLE`), `AudioProps::volume_at` clamps to `0..=MAX_VOLUME`.
 - Generic access: `Clip::visit_animated(&mut impl AnimatedVisitor)` runs on every animated
   property (retiming, speed scaling, freeze); `Clip::animated_mut(PropertyKey)` returns an
-  `AnimatedMut` (`Scalar` / `Point` / `Insets`) for the keyframe commands. Effect parameters (0540)
-  and masks (0560) join by adding their fields there and a variant to `AnimatedMut` /
-  `AnimTarget`.
+  `AnimatedMut` (`Scalar` / `Point` / `Insets`) for the keyframe commands, and
+  `Clip::animated_target_mut(&AnimTarget)` also reaches effect parameters (`AnimatedMut::Param`,
+  task 0540). Masks (0560) join the same way.
 - Edits on `Animated`: `set_at` (static value, or the keyframe at a time), `add_key` (value
   evaluated there), `remove_key` (the last one's value becomes the static value), `clear(local)`,
   `cut_at` (a keyframe that changes nothing: the segment's curve split by de Casteljau
@@ -310,13 +328,15 @@ every command result must satisfy. It returns the first violation, never repairs
 | Settings | `CanvasSize` (even, `16..=8192`), `FrameRateRange` (`1..=240`), `SampleRate` |
 | Properties | `BadProperty` (first property name out of range), `BadBackground` |
 | Text | `TextTooLong` (content over `MAX_TEXT_LEN`), `TextStyle { field }` (first style field out of range, also for disabled sub-styles), `CaptionWords` (word timings break §6.2) |
+| Effects | `ClipEffects` (effects on a clip that cannot hold them, a bad `mix` or value), `DuplicateEffect` (an instance id used twice), `Lut` (duplicate LUT id, blank name, an instance naming an unknown LUT) |
 | Media | `Media(MediaProblem)` — `DuplicateId`, `EmptyPath`, `InvalidHash`, `MissingVideo`, `UnexpectedVideo`, `MissingDuration`, `UnexpectedDuration`, `MissingFrameRate`, `MissingAudio`, `UnexpectedAudio`, `EmptySize`, `InvalidBitDepth`, `InvalidAudioStream`, `HdrMismatch` |
 
 Rules worth spelling out because they drive UI behaviour:
 
 - `visual.is_some() == (kind != Audio)`, and an audio-track clip must have `audio`.
 - A `Media` clip on a video track is allowed for video and image media; on an audio track only for
-  media that actually has audio; a colour clip only on video, a text clip only on text and caption tracks (nothing else on a caption track).
+  media that actually has audio; a colour clip only on video, a text clip only on text and caption tracks (nothing else on a caption track),
+  an adjustment clip only on an adjustment track (and nothing else there).
 - Images have no duration, no frame rate and no audio; audio media has no video stream.
 - Media validation runs at import (`AddMedia`, `RelinkMedia`) and at load, so a project can never
   contain a half-probed asset.
@@ -332,6 +352,9 @@ Rules worth spelling out because they drive UI behaviour:
   UI's business (design `media-import.md` §4).
 - `MediaView.filmstrip` is a layout description, not pixels; pixels come over `media://`
   ([06](06-media-pipeline.md)).
+- `ClipView.effects` is `EffectInstanceView` (the instance plus `missing`: package not installed
+  or older than the instance) and `ProjectView.luts` is `LutView { id, name, path, missing }`
+  (`missing`: the file did not read or parse this session).
 
 Anything the UI needs but the view lacks is a missing field in `types.rs`, not a reason to parse the
 project JSON in TypeScript.

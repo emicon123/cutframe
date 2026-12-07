@@ -443,6 +443,45 @@ flowchart TB
   export --> gpu
 ```
 
+### 9.2 Filters, adjust, LUTs and adjustment clips (task 0540, design `effects.md` §5 + addendum)
+
+- **Plan data.** `build_plan_with` gives every drawn layer `effects: Vec<EffectPass>`: one pass
+  per enabled instance whose package is installed (kind `filter`, `adjust`, `effect`; `mix <= 0`
+  and missing packages are skipped) with its `Params` bytes, `mix`, clip time, progress, frame,
+  seed and `lut`. An active adjustment clip becomes a `LayerContent::Adjustment` layer in
+  `RenderPlan.layers` at its track's place. `PlanOptions { bypass_looks }` drops all of them
+  (the before/after split); `build_plan_with` is `build_plan_options` with the defaults.
+- **Running packages** (`render/fx.rs`). The engine generates every pass module: a prelude
+  (`FxFrame` uniform, `src`/`prev`/`src_b`/`fx_lut_tex` bindings, `fx_sample`, `fx_luma`,
+  `fx_(un)premultiply`, `fx_hash`, `fx_to_linear`/`fx_to_display` (2.2), `fx_saturation`,
+  `fx_lut`), the `Params` struct laid out from the manifest (f32/i32/u32, `vec2`, `vec4` colours,
+  at most 256 bytes), the package's `shader.wgsl`, and a fullscreen-triangle wrapper that calls the
+  pass's entry (and blends the last pass with `fx.mix` for packages with `mix`). Pipelines are
+  cached per package and pass; intermediate textures come from a pool. `compile_catalog` compiles
+  every bundled package on WARP in a test.
+- **Where they run.** Clip effects run in **source space**: the layer's picture (convert output,
+  text or a solid colour filled into a pool texture) goes through its passes before the layer quad
+  is drawn, so transform, crop and opacity apply to the graded picture. Adjustment layers run in
+  **canvas space**: the compositor splits the layer pass at the marker, copies the canvas drawn so
+  far into a pool texture, runs the passes into the canvas and continues with the layers above.
+- **LUTs.** `LutStore` (`Arc<RwLock<HashMap<LutId, Arc<CubeLut>>>>` plus a generation) is filled by
+  the shell and shared by the preview and every `OfflineRenderer` (`set_luts`). A pass with a LUT
+  binds an `Rgba16Float` 3D texture uploaded on first use and cached per LUT `Arc`; without one (or
+  with a missing one) a 2x2x2 identity texture, which is exact under trilinear filtering. A new
+  store generation redraws the paused preview.
+- **Before/after** (`PreviewHandle::set_compare`): after composing the frame, the preview
+  composites the `bypass_looks` plan into a second canvas, copies its left half over the first
+  and copies a 2-pixel white divider column into the centre. The offscreen `render_frame` honours
+  it; export never sees it.
+- **Auto adjust sampling** (`render/sample.rs`): `sample_clip` renders one clip alone (no effects,
+  transform or animations, fill) at 256 px through its own `OfflineRenderer` on the preview's
+  device, on a worker thread.
+- **Tests.** `tests/golden/effects/` (the 18 adjust scenes, the LUT, 12 filters, the adjustment
+  layer), the CPU oracle of white balance / exposure / levels, identity and missing LUTs, mix
+  linearity and keyframes, disabled = absent, and a headless-preview test that checks
+  preview/export parity and the split frame pixel by pixel against offline renders on the same
+  device.
+
 ## 10. Failure handling summary
 
 | Failure | Behaviour |

@@ -1036,3 +1036,364 @@ Keyframes and easing are implemented as §4.3, §4.4, §5.6 and §6 describe, fo
   the small run past the ends of an overshooting curve is not drawn. The path is not sent over
   IPC (`PreviewLayout` in the bindings is unchanged).
 - **Schema:** v7 → v8 (`keyframe_step`, version bump only), fixture `project-v8.json`.
+
+## Task 0540 decisions (2026-12-07)
+
+Addendum for F2.28-F2.37. Everything in §3-§9 still holds; this section only decides what was
+open. 0570 has not landed, so 0540 builds the whole clip-effect path (§4.2 model, §4.4 commands
+marked 0540/0570 plus `SetEffectEnabled`, §5.1-§5.3 plan, passes, prelude and wrapper,
+`AnimTarget::Effect`, `ClipValues.effects`). `MoveEffect` and the Effects tab stay in 0570.
+
+### A. Packages
+
+**`adjust`** (kind `adjust`, category `adjust`, `"mix": false`, new manifest flag `"lut": true`).
+One instance per clip holds F2.29-F2.31 and the LUT (§B). All params are `float`, `ui: slider`,
+`unit: percent` (UI shows x100), animatable, and **neutral at the default**, so a default
+instance renders the input unchanged.
+
+| Group (UI) | Param ids | Range | Meaning at the extreme (shader, display-referred unless noted) |
+|---|---|---|---|
+| Light (F2.29) | `exposure` | -1..1 | ±2 stops, applied in linear light |
+| | `brightness` | -1..1 | mid-tone lift/drop (gamma-like, ends stay fixed) |
+| | `contrast` | -1..1 | S-curve around 0.5; -1 flat, +1 strong |
+| Colour (F2.29) | `temperature`, `tint` | -1..1 | linear gains: `r *= 1 + 0.3t`, `b *= 1 - 0.3t`; `g *= 1 - 0.3k` (+ = magenta) |
+| | `saturation` | -1..1 | -1 grey, +1 double |
+| Tone (F2.30) | `highlights`, `shadows` | -1..1 | luma-masked curves on the upper / lower half |
+| | `whites`, `blacks` | -1..1 | levels: white point `1 - 0.2*whites`, black point `-0.2*blacks` |
+| | `vibrance` | -1..1 | saturation weighted towards low-saturation pixels |
+| | `fade` | 0..1 | lifts blacks, lowers contrast (matte) |
+| Detail (F2.31) | `sharpen` | 0..1 | unsharp mask, 5 taps from `src`, radius 0.001 of the input height |
+| | `clarity` | -1..1 | mid-tone local contrast against the blurred `prev` |
+| | `vignette` | 0..1 | darkens the edges, aspect-aware, radius in input heights |
+| | `grain` | 0..1 | luma noise from `fx_hash(cell, fx.seed + fx.frame)`, cell = 1/1080 of the input height |
+| LUT (F2.36) | `lutAmount` | 0..1, default 1 | blend of the LUT result; no LUT = identity |
+
+Order in `fx_main`: LUT, white balance, exposure, whites/blacks, highlights/shadows, contrast,
+brightness, saturation/vibrance, clarity/sharpen, fade, vignette, grain. Passes:
+`clarity_h` (scale 0.25), `clarity_v` (scale 0.25), `fx_main` (separable Gaussian of radius 0.02
+input heights, at most 25 taps per pass; well inside the 64-tap rule). The constants above are the
+contract for auto adjust (§C); the backend may tune the others, and the golden frames freeze them.
+`app_core::adjust` holds the CPU formulas for white balance, exposure and levels (used by auto
+adjust and as the oracle of a GPU-vs-CPU test).
+
+Prelude additions (generated, available to every package): `@group(1) @binding(3) var fx_lut_tex:
+texture_3d<f32>` (always bound; a 2x2x2 identity texture when the instance has no LUT, which is an
+exact identity under trilinear filtering), `fn fx_lut(rgb) -> vec3<f32>` (texel-centre mapping
+`c * (n-1)/n + 0.5/n`), `fx_to_linear`, `fx_to_display` (sRGB-like 2.2 transfer, matching
+render-graph §5.1), `fx_saturation(rgb, s)`. The manifest parser accepts `"lut": true` on `adjust`
+only.
+
+**Filters** (kind `filter`, `params: []`, intensity = instance `mix`, new instances start at
+`mix` 1). `warm-film` stays as is (v1, its own params). New, version 1:
+
+| Id | Category | Look |
+|---|---|---|
+| `clean-bright` | natural | slight lift, a touch of contrast and vibrance |
+| `portrait-soft` | natural | low contrast, warm mid-tones, soft highlights |
+| `golden-hour` | warm | orange highlights, warm white balance |
+| `cool-breeze` | cool | blue cast, crisp contrast |
+| `teal-orange` | film | teal shadows, orange skin/highlights (cinematic) |
+| `faded-matte` | vintage | lifted blacks, low saturation |
+| `retro-70s` | vintage | yellow-brown cast, faded, soft contrast |
+| `mono-classic` | blackWhite | neutral black and white, gentle contrast |
+| `mono-noir` | blackWhite | hard black and white, crushed blacks |
+| `vivid-pop` | vivid | stronger saturation and contrast |
+| `moody` | other | darker, desaturated greens, cool shadows |
+
+Each is a single-pass per-pixel grade (no neighbourhood taps), with a `preview.png` from the
+generator.
+
+### B. LUT import (F2.36)
+
+- **Reference:** a project-level table, like media (ADR-0002 §7 applies unchanged, so no new
+  ADR): `Project.luts: Vec<LutItem>`, `LutItem { id: LutId, name: String, path: MediaPath }`
+  (name = file stem; `relative` written on save by the same helpers as media). The `adjust`
+  instance names it with a new field `EffectInstance.lut: Option<LutId>` (serde default, skipped
+  when `None`). Not a parameter: `ParamValue` stays as is. Unused table entries are kept; they are
+  the "LUTs in this project" list of the picker. Not copied into app data (not portable) and not
+  embedded (a 65³ cube is ~8 MB of JSON per autosave).
+- **Parser** (`app_core::lut`, pure, from `&str`): `parse_cube(text) -> Result<CubeLut, LutError>`,
+  `CubeLut { size: u32, data: Vec<[f32; 3]> }` (R fastest, then G, then B). Accepts `TITLE`,
+  comments, `LUT_3D_SIZE` 2..=65, `DOMAIN_MIN 0 0 0` / `DOMAIN_MAX 1 1 1` only; rejects 1D LUTs
+  (`LUT_1D_SIZE`), other domains, `LUT_3D_INPUT_RANGE` other than `0 1`, wrong row count and
+  non-finite values. Rare in creative LUTs; YAGNI.
+- **Data path:** `src-tauri/src/luts.rs` keeps a `LutStore` (`Arc<RwLock<HashMap<LutId,
+  Arc<CubeLut>>>>`), filled when a project opens (in the open path next to the media status check;
+  relative path first, then absolute), on import and on relink. The preview compositor and every
+  `OfflineRenderer` get the store handle like the fonts (`set_luts`). `EffectPass` gains
+  `lut: Option<LutId>`; the compositor uploads an `Rgba16Float` 3D texture on first use and caches
+  it per `(LutId, Arc pointer)`, so a relink re-uploads.
+- **Missing or unreadable file:** the LUT is skipped (identity), the rest of `adjust` still
+  renders, `LutView.missing` is true; the inspector shows a badge with "Locate…", the export
+  dialog's missing-files notice counts missing LUTs. Never a load error.
+- **Schema:** 9 → 10 bumps once for `Clip.effects`, `TrackKind::Adjustment`,
+  `ClipSource::Adjustment`, `EffectInstance.lut` and `Project.luts` (step `effects_step`: bump
+  only), fixture `project-v10.json` with a filter, an adjust instance with a keyframed param and a
+  LUT, an adjustment track, and a filter instance at an old package version for the catalog
+  migration test (§8). Validation: LUT ids unique, every `EffectInstance.lut` names a table entry.
+
+### C. Auto adjust (F2.32)
+
+- Media and freeze clips only (the UI disables it for colour, text and adjustment clips).
+- **Frame:** the preview thread renders the clip alone at the playhead (clamped into the clip),
+  its own effects bypassed, fitted, no transform, at 256 px wide, and returns RGBA8
+  (`PreviewHandle::sample_clip(clip, at) -> Option<OffscreenFrame>`, the same mechanism as
+  `render_frame`, 5 s timeout). One frame is enough for a hobby editor; HDR is already tone mapped.
+- **Analysis** (`app_core::adjust::auto(rgba, w, h) -> BTreeMap<String, f32>`, pure): white
+  balance by grey world over pixels with luma 0.15..0.85 (linear), solved for `temperature` and
+  `tint` with the gains of §A, each clamped to ±0.6; then `exposure` that puts the median luma at
+  0.42, clamped to ±0.5 (±1 stop); then `blacks` / `whites` that map the 0.5 % / 99.5 % luma
+  percentiles of the corrected pixels to 0 / 1, clamped to -0.6..0 / 0..0.6. It sets exactly these
+  five params; the user's other adjust values stay.
+- **IPC:** `async fn auto_adjust(clips: Vec<ClipId>, at: Time) -> Result<(), IpcError>`: analyses
+  each media clip's frame, then runs one `Batch` (ADR-0006) labelled `autoAdjust`: `AddEffect` of
+  `adjust` where a clip has none, then `SetEffectParam` per value with `at` (keyframed params get a
+  keyframe there). Errors: `invalidEdit` when no listed clip is a media clip; `io` when the
+  preview thread gives no frame.
+
+```mermaid
+sequenceDiagram
+  participant UI as Adjust tab
+  participant IPC as auto_adjust (async)
+  participant Rnd as preview-render thread
+  participant Doc as Document (main thread)
+  UI->>IPC: auto_adjust([clip], playhead)
+  IPC->>Rnd: sample_clip(clip, at) at 256 px, effects bypassed
+  Rnd-->>IPC: RGBA8 frame
+  IPC->>IPC: app_core::adjust::auto -> 5 values
+  IPC->>Doc: Batch autoAdjust: AddEffect adjust if absent + SetEffectParam x5 at playhead
+  Doc-->>UI: project-changed (one history entry)
+```
+
+### D. Apply to all (F2.33)
+
+`apply_effect_to_all(source: EffectInstanceRef, at: Time) -> Result<(), IpcError>`: the source
+must be a `filter` or `adjust` instance on a clip with `visual`. "All" = every other clip on
+**video tracks** (main and overlay video tracks, media, freeze and colour clips; hidden tracks
+included); text, caption, audio and adjustment tracks and locked tracks are skipped. Each target
+gets `AddEffect` with the source's `EffectSettings` evaluated at `at` (clip-local of the source):
+static `params`, `mix` and `lut`; keyframes are not copied (they are timed to the source clip).
+Existing instances of that kind are replaced (one per clip). One history entry, label
+`applyEffectToAll`.
+
+### E. Shared settings type and changed `add_effect`
+
+```rust
+/// Static values for a new instance: presets, apply-to-all, auto adjust.
+pub struct EffectSettings {
+    #[serde(default)] pub params: BTreeMap<String, ParamValue>,
+    pub mix: Option<f32>,        // None = 1
+    pub lut: Option<LutId>,      // adjust only; must be in Project.luts
+}
+pub fn add_effect(clips: Vec<ClipId>, effect: EffectId, settings: Option<EffectSettings>,
+                  index: Option<u32>) -> Result<(), IpcError>;
+pub fn add_adjustment_clip(track: Option<TrackId>, start: Time, duration: Option<Time>,
+                           effect: EffectId, settings: Option<EffectSettings>)
+                           -> Result<ClipId, IpcError>;
+```
+
+`AddEffect.preset` becomes `settings: Option<EffectSettings>` accordingly.
+
+### F. User presets (F2.35)
+
+App-data file `presets.json` (next to preferences, same atomic write, own `version` and load
+steps like `preferences.rs`), owned by `src-tauri/src/presets.rs`:
+
+```jsonc
+{ "version": 1,
+  "presets": [ { "id": "0193…uuid", "name": "My vlog look",
+                 "effect": { "id": "adjust", "version": 1 },
+                 "params": { "exposure": 0.12, "contrast": 0.2 } } ] }
+```
+
+A preset holds an `adjust` instance's static non-default params evaluated at the playhead: no
+keyframes, no `mix`, **no LUT** (LUT ids are per project). Name: trimmed, 1..=64 chars; at most
+200 presets; an unreadable file starts empty and is kept as `presets.json.bak`. Not part of
+undo.
+
+```rust
+pub struct UserPreset { pub id: String, pub name: String, pub effect: EffectRef,
+                        pub params: BTreeMap<String, ParamValue> }
+pub fn list_presets(state: State<AppState>) -> Vec<UserPreset>;
+pub fn save_preset(source: EffectInstanceRef, at: Time, name: String)
+                   -> Result<Vec<UserPreset>, IpcError>;
+pub fn delete_preset(id: String) -> Result<Vec<UserPreset>, IpcError>;
+```
+
+Applying a preset is its own command, which builds `EffectSettings` and runs `AddEffect`:
+`apply_preset(clips: Vec<ClipId>, id: String) -> Result<(), IpcError>` migrates `params` with the
+package's steps (§3.2) and fails with `invalidEdit` for a newer package version. Renaming is out of
+scope (delete and save again).
+
+### G. Before/after (F2.37)
+
+- Preview-only state, never in the project, never in export: `set_preview_compare(enabled: bool)`
+  (like `set_preview_quality`); the UI resets it to off on project close.
+- **Split view with a fixed centre divider:** left half "before", right half "after". The engine
+  overlay draws a 1-logical-pixel divider; no draggable handle (the DOM cannot draw over the
+  preview, and a drag gesture on the native preview is not worth it). Toolbar toggle button in the
+  preview toolbar and the `\` shortcut.
+- **Rendering:** the engine builds a second plan with `PlanOptions { bypass_looks: true }`
+  (`build_plan_with` gains the options): it drops clip instances of kind `filter`, `adjust` and
+  `effect` and every `PlanItem::Adjustment`, and keeps transforms, keyframes, animations and
+  transitions. Both plans composite into canvas textures; the present pass samples "before" left
+  of the divider. Works paused and during playback (twice the composite cost, compare mode only).
+  The offscreen `render_frame` honours it (e2e can check it); `OfflineRenderer` has no compare.
+
+### H. Keyframes (`AnimTarget::Effect`)
+
+In scope: `AnimTarget::Effect { effect, param }` for filter `mix` (intensity) and every `adjust`
+param (all float). `mix` on `adjust` is rejected (`"mix": false`). Diamonds on the intensity
+slider and on every adjust slider; `evaluate_clip` returns `ClipValues.effects`. Retime, split,
+speed and freeze go through `Clip::visit_animated` (as built, 0520).
+
+### I. Other commands and IPC in 0540
+
+```rust
+pub fn set_effect_enabled(refs: Vec<EffectInstanceRef>, enabled: bool) -> Result<(), IpcError>;
+/// Parses the file (off the main thread), then one Batch `importLut`: adds a LutItem (or reuses
+/// the item with the same absolute path), adds `adjust` where a clip has none, sets its `lut`.
+pub async fn import_lut(clips: Vec<ClipId>, path: String) -> Result<LutId, IpcError>;
+/// Sets (or clears) the LUT of each clip's adjust instance, adding one if absent. `setEffectLut`.
+pub fn set_effect_lut(clips: Vec<ClipId>, lut: Option<LutId>) -> Result<(), IpcError>;
+/// Parses the new file, then `SetLutPath` (`relinkLut`, undoable) and refreshes the LutStore.
+pub async fn relink_lut(id: LutId, path: String) -> Result<(), IpcError>;
+pub fn auto_adjust(..), apply_effect_to_all(..), list_presets(..), save_preset(..),
+    delete_preset(..), apply_preset(..), set_preview_compare(..);   // above
+```
+
+New `IpcError` kind `invalidLut` (any `LutError`; the message names the line); file errors use
+`fileNotFound` / `io`. View: `ProjectState.luts: Vec<LutView { id, name, path, missing }>`;
+`ClipView.effects` as §6 (instance incl. `lut`, plus `missing`); `TrackKind` gains `adjustment`.
+New history label keys: `addEffect`, `removeEffects`, `setEffectEnabled`, `setEffectParam`,
+`resetEffect`, `addAdjustmentClip`, `autoAdjust`, `applyEffectToAll`, `importLut`,
+`setEffectLut`, `relinkLut` (en + pl).
+
+### J. Parity and UI
+
+- **Parity:** filters, adjust, LUTs and adjustment items are plan data (`EffectPass` with `lut`),
+  rendered by the same compositor code for preview and `OfflineRenderer`; the LUT store is shared.
+  Compare mode is a preview engine flag outside the plan. Golden scenes render through the offline
+  path and one through the preview path (identical pixels).
+- **Frontend:** Inspector **Filter** tab (grid of filter tiles by category, "None", intensity
+  slider with diamond, Apply to all); **Adjust** tab (groups Light, Colour, Tone, Detail, LUT as
+  in §A, collapsible; each slider a gesture with a diamond; buttons Auto, Reset, Save preset,
+  Apply to all; preset list with apply and delete; LUT picker of project LUTs + "Import .cube…" +
+  missing badge with "Locate…"); library Filters and Adjust tabs (drop on clip, or on empty track
+  space to create an adjustment clip); timeline adjustment track kind with its own colour and an
+  "Add adjustment layer" action (`add_adjustment_clip` with `adjust` defaults at the playhead);
+  adjustment clips show the Filter and Adjust tabs only; preview toolbar compare toggle. Every
+  string gets its Polish translation.
+
+### K. Tests
+
+**app-core:** `parse_cube` (valid 2/17/65, comments and TITLE, 1D rejected, non-default domain
+rejected, wrong row count, NaN); `adjust::auto` on synthetic frames (dark → exposure > 0, blue cast
+→ temperature > 0, green cast → tint > 0, well-exposed neutral → all |v| < 0.05, clamps hold);
+commands: `AddEffect` replaces the filter/adjust of the same kind, `SetEffectParam` sparse
+default removal and keyframe at `at`, `ResetEffect`, `SetEffectEnabled`, `AddAdjustmentClip`
+(new track at the top of the overlays, overlap fails), apply-to-all target set (skips text,
+caption, audio, adjustment and locked tracks; one entry), `importLut` batch (dedupe by path, one
+entry, undo removes the item), `SetLutPath`; split/paste/duplicate give new instance ids;
+validation (adjustment clips only on adjustment tracks without `visual`/`audio`, unique instance
+ids, `mix` 0..=1, LUT ids exist); migration v9 → v10 with the fixture; catalog migration of the
+old-version instance. Every bundled manifest parses (`lut` only on `adjust`).
+
+**engine (golden frames on WARP, offline path, `golden/effects/`):**
+
+- `adjust-identity`: default `adjust` (no LUT) equals the input within 1/255.
+- One per adjust param at a non-neutral value (`+0.5`, or `0.5` for 0..1 params, plus `-0.5` for
+  `exposure` and `contrast`): 16 params + `lutAmount` 0.5 with the sample LUT.
+- `adjust-cpu-oracle`: white balance, exposure and levels on a gradient match `app_core::adjust`
+  within 1/255.
+- One per filter package at `mix` 1 (12, warm-film included).
+- LUT: identity `.cube` (size 17, generated in the test) equals the input within 1/255; a sample
+  committed 9³ LUT (`crates/engine/tests/fixtures/luts/sample-9.cube`, self-made) golden.
+- Filter at `mix` 0.5 equals the per-pixel midpoint of `mix` 0 and `mix` 1 within 1/255;
+  keyframed `mix` at three frames.
+- Disabled instance equals no instance (exact).
+- Adjustment clip (mono-classic) between two video tracks: the lower track is affected, the upper
+  is not; outside the clip's time range nothing changes.
+- Missing LUT renders as no LUT (exact).
+- Before/after: `build_plan` insta snapshot with `bypass_looks`; one split-frame golden.
+- Preview/export parity for the adjustment scene.
+
+**ui (Vitest):** filter grid applies and shows the selected filter; intensity and adjust sliders
+send gesture phases with `at`; adjust groups built from `ParamInfo`; Auto/Reset/Apply-to-all call
+the right commands; preset save/delete/apply store; LUT picker states incl. missing; compare
+toggle and shortcut. **e2e:** apply a filter, change one adjust slider, add an adjustment layer,
+toggle compare (`window.__cutframeE2E` hooks as needed).
+
+### L. Task order
+
+1. backend: model + schema 10 + commands + `AnimTarget::Effect` + `lut` parser + `adjust::auto`
+   (app-core); 2. backend: prelude/wrapper, effect passes, adjustment items, LUT textures, compare
+   mode, `sample_clip` (engine); 3. backend: packages + previews + goldens; 4. backend: IPC,
+   presets.json, LutStore, `pnpm bindings`; 5. frontend: Filter/Adjust tabs, presets, LUT picker,
+   adjustment track, compare toggle, i18n; 6. catalog rows F2.28-F2.37 and
+   `docs/architecture/` (02, 06, 07) updated.
+
+## As built (task 0540 backend, 2026-12-07)
+
+The model, commands, engine passes, packages, LUTs, compare mode, auto adjust and IPC of the 0540
+addendum are implemented. How it works today: `docs/architecture/02-domain-model.md` §3,
+`05-ipc-contract.md` §4.1, `06-media-pipeline.md` §10.1 and `07-preview-and-render.md` §9.2.
+Differences from the text above:
+
+- **Adjustment items** are `LayerContent::Adjustment` entries in `RenderPlan.layers` (at their
+  track's place in the bottom-to-top order, with the canvas as transform), not a separate
+  `PlanItem` list. An adjustment clip without an active pass (no effects, all disabled or
+  missing) adds no layer.
+- **Instance ids of copies** (split, paste, duplicate, freeze) are derived from the new clip id
+  and the original instance id (`derive_instance_id`), so redo recreates the same ids.
+- **Replacing one instance per kind.** `AddEffect` and `ApplyEffectToAll` replace instances of the
+  packages the handler lists (`replacing`: every installed package of the same kind for `filter`
+  and `adjust`); app-core does not read the catalog.
+- **Keyframes.** `AnimTarget::Effect { effect, param }` with `param` `"mix"` for the intensity;
+  `SetEffectParam` with `"mix"` sets it (keyframe at `at` when keyed). `toggle_keyframe` checks
+  effect targets against the manifest in the handler and passes each parameter's default
+  (`ToggleKeyframe::with_defaults`), so a keyframe on an unstored parameter starts from it.
+- **Fixture.** `project-v10.json` has no instance at an old package version: the catalog
+  migration is tested in `effects/instance.rs` with a synthetic two-version manifest.
+- **Engine limits.** Pass `pad > 0` is not supported (no package uses it); a package whose
+  `Params` exceed 256 bytes is bypassed (the bundled ones are far below). Effect results are not
+  cached across frames; bind groups are made per composite. Half floats out of range saturate to
+  infinity in LUT texels (values come from parsed, finite LUTs).
+- **Compare mode.** The divider is a 2-render-pixel white column copied into the canvas (not a
+  1-logical-pixel overlay line), so `render_frame` shows it too; the left half of the "before"
+  canvas is copied over the "after" canvas with `copy_texture_to_texture` instead of a present
+  pass that samples two textures. Turning compare off invalidates the compositor's last canvas.
+- **`sample_clip`** is `engine::render::sample_clip(gpu, project, clip, at)`: a synthetic project
+  holding only the clip (no effects, animations or transform, `fill` so no letterbox bars bias the
+  analysis) rendered by its own `OfflineRenderer` on the preview's device in `spawn_blocking`,
+  not a message to the preview thread (the preview never stalls, and the frame is exact). No 5 s
+  timeout: it blocks the worker while decoding.
+- **`auto_adjust`.** A clip without `adjust` gets `AddEffect` with the analysed values as static
+  settings (zeros omitted, sparse) instead of `AddEffect` followed by `SetEffectParam`; a clip
+  with one gets `SetEffectParam` per value at `at` (default 0, so a zero removes the stored
+  value). Also fails with `unavailable` without a GPU or without the `adjust` package. Media and
+  freeze clips on video tracks qualify (`source.media()` and `visual`).
+- **`import_lut`** with no clips only adds the LUT to the project (or does nothing when the file
+  is already there) and still returns its id. The LUT store is filled before the edit, so the
+  `project-changed` after it already reports `missing: false`.
+- **Presets.** `presets.json` is read on first use (`PresetStore`); an unreadable, invalid or
+  other-version file is copied to `presets.json.bak` and the list starts empty. `apply_preset`
+  drops values that no longer fit the package after migration instead of failing; a preset of a
+  newer version fails with `invalidEdit`.
+- **Export notice for missing LUTs.** No new `ExportIssue`: a missing LUT never blocks an export,
+  and the UI already has `project.luts[].missing` and each clip's `effects[].lut` to count them.
+- **Adjust constants** beyond §A's contract (frozen by the goldens): highlights/shadows add
+  `±0.25` masked by `smoothstep` on the upper/lower luma half; contrast mixes towards
+  `smoothstep` (+) or grey 0.5 (-); brightness is `pow(c, 2^-b)`; vibrance scales saturation by
+  `1 + v (1 - chroma)`; clarity adds `1.5 · clarity · (luma - blurred luma) · midtone mask`;
+  sharpen adds `2 · sharpen` times the difference to the 4-neighbour mean; fade mixes towards
+  `0.78 c + 0.12`; vignette darkens by `0.8 · v · smoothstep(0.35, 1.0, d)` with `d` in input
+  heights; grain adds `0.2 · g · (hash - 0.5)`.
+- **Goldens** live in `crates/engine/tests/golden_effects/scenes.rs` (a module of
+  `tests/golden.rs`, references in `tests/golden/effects/`): a 128 x 72 `testsrc2` scene with
+  fixed clip and instance ids (grain is seeded by them). The split frame and preview/export
+  parity are checked pixel by pixel against offline renders on the headless preview's own device
+  instead of a WARP golden, because the preview may pick a hardware adapter.
+- **Preview strips** are generated by `cargo test -p engine --test effect_previews -- --ignored`
+  over the committed `testsrc2` fixture (no separate sample image); `adjust` has none (it is
+  neutral at its defaults).
