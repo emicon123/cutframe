@@ -413,6 +413,8 @@ pub enum AnimatedMut<'a> {
     Scalar(&'a mut Animated<f32>),
     Point(&'a mut Animated<Vec2>),
     Insets(&'a mut Animated<CropInsets>),
+    /// An effect parameter (task 0540).
+    Param(&'a mut Animated<crate::effects::ParamValue>),
 }
 
 impl AnimatedMut<'_> {
@@ -422,6 +424,7 @@ impl AnimatedMut<'_> {
             AnimatedMut::Scalar(a) => visitor.visit(a),
             AnimatedMut::Point(a) => visitor.visit(a),
             AnimatedMut::Insets(a) => visitor.visit(a),
+            AnimatedMut::Param(a) => visitor.visit(a),
         }
     }
 
@@ -434,6 +437,7 @@ impl AnimatedMut<'_> {
             AnimatedMut::Scalar(a) => times(a),
             AnimatedMut::Point(a) => times(a),
             AnimatedMut::Insets(a) => times(a),
+            AnimatedMut::Param(a) => times(a),
         }
     }
 }
@@ -445,6 +449,7 @@ macro_rules! with_animated {
             $crate::animation::AnimatedMut::Scalar($a) => $body,
             $crate::animation::AnimatedMut::Point($a) => $body,
             $crate::animation::AnimatedMut::Insets($a) => $body,
+            $crate::animation::AnimatedMut::Param($a) => $body,
         }
     };
 }
@@ -462,6 +467,12 @@ impl Clip {
         }
         if let Some(audio) = &mut self.audio {
             visitor.visit(&mut audio.volume);
+        }
+        for effect in &mut self.effects {
+            visitor.visit(&mut effect.mix);
+            for param in effect.params.values_mut() {
+                visitor.visit(param);
+            }
         }
     }
 

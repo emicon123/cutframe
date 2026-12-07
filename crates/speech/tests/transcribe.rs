@@ -70,6 +70,7 @@ fn samples(path: &Path, repeat: i64) -> Vec<f32> {
             color: None,
             markers: Vec::new(),
             animations: app_core::effects::ClipAnimations::default(),
+            effects: Vec::new(),
         })
         .collect();
     mix_speech_audio(&project, &AtomicBool::new(false), &mut |_, _| {}).expect("not cancelled")

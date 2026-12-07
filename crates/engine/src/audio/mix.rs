@@ -309,6 +309,7 @@ pub(crate) mod tests {
             visual: None,
             audio: Some(AudioProps::default()),
             animations: app_core::effects::ClipAnimations::default(),
+            effects: Vec::new(),
         }
     }
 

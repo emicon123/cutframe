@@ -3,11 +3,13 @@
 //! This crate is pure: no GPU, media, UI or file-system dependencies. Everything here is testable
 //! with plain `cargo test`.
 
+pub mod adjust;
 pub mod animation;
 pub mod captions;
 pub mod command;
 pub mod document;
 pub mod effects;
+pub mod lut;
 pub mod media;
 pub mod model;
 pub mod props;
@@ -23,8 +25,8 @@ pub use captions::CaptionWord;
 pub use document::{Document, EditPhase, HistoryPosition};
 pub use media::{MediaAsset, MediaId, MediaKind, cover_hash};
 pub use model::{
-    CanvasBackground, Clip, ClipId, ClipSource, LinkId, Marker, MarkerId, Project, ProjectId,
-    ProjectSettings, Rgba8, Track, TrackId, TrackKind,
+    CanvasBackground, Clip, ClipId, ClipSource, LinkId, LutId, LutItem, Marker, MarkerId, Project,
+    ProjectId, ProjectSettings, Rgba8, Track, TrackId, TrackKind,
 };
 pub use props::{
     Animated, AudioProps, CropInsets, Easing, FitMode, Flip, Keyframe, Vec2, VisualProps,

@@ -130,7 +130,10 @@ impl InsertFreezeFrame {
             visual: clip.visual.clone(),
             audio: None,
             animations: crate::effects::ClipAnimations::default(),
+            effects: clip.effects.clone(),
         };
+        // Its effects carry on with ids of their own (derived from the freeze's id).
+        freeze.renew_effect_ids();
         // A still keeps the props of its moment; the animation goes on in the right half.
         freeze.hold_animation(point - clip.start);
 

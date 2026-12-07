@@ -72,6 +72,7 @@ fn paced_clip(
             ..AudioProps::default()
         }),
         animations: app_core::effects::ClipAnimations::default(),
+        effects: Vec::new(),
     }
 }
 

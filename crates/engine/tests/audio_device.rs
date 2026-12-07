@@ -46,6 +46,7 @@ fn plays_two_seconds_on_the_default_device() {
             ..AudioProps::default()
         }),
         animations: app_core::effects::ClipAnimations::default(),
+        effects: Vec::new(),
     };
     let mut project = Project::new("device");
     project.tracks[1].clips = vec![clip(0), clip(1)];

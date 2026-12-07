@@ -150,6 +150,7 @@ fn track(kind: TrackKind, contiguous: bool, song: MediaId) -> impl Strategy<Valu
                         TrackKind::Text | TrackKind::Caption => {
                             Clip::text(name.clone(), start, duration, name)
                         }
+                        TrackKind::Adjustment => Clip::adjustment(name, start, duration),
                         TrackKind::Audio => {
                             let mut audio = AudioProps::default();
                             audio.volume.value = volume;
@@ -172,8 +173,12 @@ fn track(kind: TrackKind, contiguous: bool, song: MediaId) -> impl Strategy<Valu
 fn project() -> impl Strategy<Value = Project> {
     let song = song();
     let id = song.id;
-    let overlay = prop::sample::select(vec![TrackKind::Video, TrackKind::Text])
-        .prop_flat_map(move |kind| track(kind, false, id));
+    let overlay = prop::sample::select(vec![
+        TrackKind::Video,
+        TrackKind::Text,
+        TrackKind::Adjustment,
+    ])
+    .prop_flat_map(move |kind| track(kind, false, id));
     (
         "\\PC{0,16}",
         valid_settings(),

@@ -2,8 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::effects::ClipAnimations;
-use crate::media::{MediaAsset, MediaId};
+use crate::effects::{ClipAnimations, EffectInstance};
+use crate::media::{MediaAsset, MediaId, MediaPath};
 use crate::props::{AudioProps, VisualProps};
 use crate::time::{FrameRate, Speed, Time};
 
@@ -52,6 +52,23 @@ id_type!(
     /// Identifies a timeline or clip marker (design `timeline-productivity.md` §3.1).
     MarkerId
 );
+id_type!(
+    /// Identifies an imported `.cube` LUT in [`Project::luts`] (design `effects.md`, task 0540 §B).
+    LutId
+);
+
+/// An imported 3D LUT (`.cube`, F2.36): a project-level table entry like a media item (ADR-0002
+/// §7 applies: the file is referenced, never embedded or copied). Entries stay when no clip uses
+/// them; they are the "LUTs in this project" list of the picker.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LutItem {
+    pub id: LutId,
+    /// The file stem at import, shown in the picker.
+    pub name: String,
+    /// `relative` is written on save by the same helpers as media paths.
+    pub path: MediaPath,
+}
 
 /// Default length of a new image clip and of a freeze frame; the shell passes the user's
 /// preference instead (F1.83, [`crate::command::AddClips::with_image_duration`]).
@@ -111,6 +128,9 @@ pub struct Project {
     /// Timeline markers (F2.88): sorted by `time`, unique ids. Omitted from JSON when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub markers: Vec<Marker>,
+    /// Imported LUTs (F2.36, schema v10), in import order, unique ids. Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub luts: Vec<LutItem>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -144,6 +164,9 @@ pub enum TrackKind {
     /// Captions: text clips with optional word timings, in the overlay section (design
     /// `captions.md` §3.1). Created by transcription and subtitle import only.
     Caption,
+    /// Adjustment segments (design `effects.md` §4.2, task 0540): an overlay track of adjustment
+    /// clips whose effects run over everything composited below them.
+    Adjustment,
 }
 
 impl TrackKind {
@@ -205,6 +228,10 @@ pub struct Clip {
     /// In, out and combo motion presets (design `effects.md` §4.6); clips with `visual` only.
     #[serde(default, skip_serializing_if = "ClipAnimations::is_empty")]
     pub animations: ClipAnimations,
+    /// Filters, adjustments and effects, applied first to last (design `effects.md` §4.2, schema
+    /// v10). Allowed on clips with `visual` and on adjustment clips. Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<EffectInstance>,
 }
 
 /// What a clip shows or plays.
@@ -239,6 +266,9 @@ pub enum ClipSource {
         /// captions without timings.
         words: Vec<crate::captions::CaptionWord>,
     },
+    /// An adjustment segment (design `effects.md` §4.2): draws nothing itself; its clip's
+    /// `effects` run over the canvas composited below it. Adjustment tracks only.
+    Adjustment {},
 }
 
 impl ClipSource {
@@ -276,6 +306,16 @@ impl Clip {
             color: None,
             markers: Vec::new(),
             animations: ClipAnimations::default(),
+            effects: Vec::new(),
+        }
+    }
+
+    /// An adjustment segment for an adjustment track: no `visual`, no `audio`, no effects yet.
+    pub fn adjustment(name: impl Into<String>, start: Time, duration: Time) -> Self {
+        Self {
+            source: ClipSource::Adjustment {},
+            visual: None,
+            ..Self::color(name, start, duration, Rgba8::BLACK)
         }
     }
 
@@ -599,6 +639,7 @@ impl Project {
             tracks: vec![main, Track::new(TrackKind::Audio, "Audio 1")],
             media: Vec::new(),
             markers: Vec::new(),
+            luts: Vec::new(),
         }
     }
 
@@ -644,6 +685,11 @@ impl Project {
         self.media.iter().find(|m| m.id == id)
     }
 
+    /// The imported LUT with `id`.
+    pub fn lut(&self, id: LutId) -> Option<&LutItem> {
+        self.luts.iter().find(|l| l.id == id)
+    }
+
     /// End of the last clip on any track.
     pub fn duration(&self) -> Time {
         self.tracks
@@ -660,6 +706,7 @@ impl Project {
             TrackKind::Audio => "Audio",
             TrackKind::Text => "Text",
             TrackKind::Caption => "Captions",
+            TrackKind::Adjustment => "Adjustment",
         };
         let count = self.tracks.iter().filter(|t| t.kind == kind).count();
         (count + 1..)

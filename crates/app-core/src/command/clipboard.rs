@@ -152,6 +152,7 @@ impl PasteClips {
             }
             let mut clip = item.clip.clone();
             clip.id = id;
+            clip.renew_effect_ids();
             clip.link = clip.link.map(|l| self.links[&l]);
             clips.push((item, clip));
         }
@@ -229,9 +230,10 @@ impl PasteClips {
                 let main = next.main_index().expect("main track exists");
                 let index = match kind {
                     TrackKind::Audio => main + 1,
-                    TrackKind::Video | TrackKind::Text | TrackKind::Caption => {
-                        section_index(&next, kind, None)
-                    }
+                    TrackKind::Video
+                    | TrackKind::Text
+                    | TrackKind::Caption
+                    | TrackKind::Adjustment => section_index(&next, kind, None),
                 };
                 next.tracks.insert(index, track);
                 created.push(id);

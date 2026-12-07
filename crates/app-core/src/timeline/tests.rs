@@ -55,6 +55,7 @@ fn add(project: &mut Project, track: &str, name: &str, start: i64, duration: i64
         TrackKind::Video => Clip::color(name, Time(start), Time(duration), Rgba8::BLACK),
         TrackKind::Text | TrackKind::Caption => Clip::text(name, Time(start), Time(duration), name),
         TrackKind::Audio => media_clip(name, project.media[1].id, start, duration, false),
+        TrackKind::Adjustment => Clip::adjustment(name, Time(start), Time(duration)),
     };
     let id = clip.id;
     place_clip(&mut project.tracks[index], clip).unwrap();

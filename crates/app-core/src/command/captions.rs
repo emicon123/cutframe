@@ -294,6 +294,7 @@ impl SplitCaption {
         left.duration = offset;
         let mut right = clip.clone();
         right.id = self.right;
+        right.renew_effect_ids();
         right.start = cut;
         right.duration = right_duration;
         right.link = None;

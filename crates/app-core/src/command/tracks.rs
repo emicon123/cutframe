@@ -125,7 +125,9 @@ impl MoveTrack {
         let last = project.tracks.len() - 1;
         let (first, last) = match project.tracks[from].kind {
             TrackKind::Audio => (main + 1, last),
-            TrackKind::Video | TrackKind::Text | TrackKind::Caption => (0, main),
+            TrackKind::Video | TrackKind::Text | TrackKind::Caption | TrackKind::Adjustment => {
+                (0, main)
+            }
         };
         Ok((from, self.index.clamp(first, last)))
     }

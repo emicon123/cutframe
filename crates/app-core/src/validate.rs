@@ -103,6 +103,18 @@ pub enum ValidationError {
     Marker(crate::model::MarkerId),
     #[error("marker id {0:?} is used more than once")]
     DuplicateMarker(crate::model::MarkerId),
+    /// A clip's effect stack breaks its rules (task 0540 §J): effects on a clip that neither
+    /// draws nor is an adjustment clip, a version below 1, a `mix` outside `0..=1`, a
+    /// non-finite number, keyframes outside the clip or out of order, or a LUT that is not in
+    /// `Project.luts`. Whether the package exists is the catalogue's business (`missing`).
+    #[error("clip {clip:?} has an invalid effect stack")]
+    ClipEffects { clip: ClipId },
+    /// Effect instance ids are unique within the project (their own id space).
+    #[error("effect instance id {0:?} is used more than once")]
+    DuplicateEffect(crate::effects::EffectInstanceId),
+    /// A LUT id used more than once, or a blank LUT name.
+    #[error("LUT {0:?} is invalid or used more than once")]
+    Lut(crate::model::LutId),
 }
 
 impl ProjectSettings {
@@ -161,6 +173,23 @@ impl Project {
             }
         }
         validate_markers(&self.markers, MAX_IPC_FLICKS)?;
+        let mut luts = HashSet::new();
+        for lut in &self.luts {
+            if !luts.insert(lut.id) || lut.name.trim().is_empty() {
+                return Err(ValidationError::Lut(lut.id));
+            }
+        }
+        let mut instances = HashSet::new();
+        for clip in self.tracks.iter().flat_map(|t| &t.clips) {
+            for instance in &clip.effects {
+                if !instances.insert(instance.id) {
+                    return Err(ValidationError::DuplicateEffect(instance.id));
+                }
+                if instance.lut.is_some_and(|id| !luts.contains(&id)) {
+                    return Err(ValidationError::ClipEffects { clip: clip.id });
+                }
+            }
+        }
 
         self.validate_sections()?;
         let media: HashMap<MediaId, &crate::media::MediaAsset> =
@@ -290,6 +319,37 @@ fn validate_clip_times(track: &Track) -> Result<(), ValidationError> {
     Ok(())
 }
 
+/// The effect stack of `clip` (task 0540 §J): structure only, the catalogue decides `missing`.
+fn validate_effects(clip: &Clip) -> Result<(), ValidationError> {
+    if clip.effects.is_empty() {
+        return Ok(());
+    }
+    let error = ValidationError::ClipEffects { clip: clip.id };
+    let adjustment = matches!(clip.source, ClipSource::Adjustment {});
+    if clip.visual.is_none() && !adjustment {
+        return Err(error);
+    }
+    let finite = |value: &crate::effects::ParamValue| match value {
+        crate::effects::ParamValue::Number(n) => n.is_finite(),
+        crate::effects::ParamValue::Point(p) => p.x.is_finite() && p.y.is_finite(),
+        _ => true,
+    };
+    for instance in &clip.effects {
+        let ok = instance.effect.version >= 1
+            && crate::props::check_animated(&instance.mix, clip.duration, "mix", |m| {
+                (0.0..=1.0).contains(m)
+            })
+            .is_ok()
+            && instance.params.values().all(|animated| {
+                crate::props::check_animated(animated, clip.duration, "param", finite).is_ok()
+            });
+        if !ok {
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
 /// The clip/track compatibility table (§3.3), the media references and ranges, and the props.
 fn validate_clip(
     kind: TrackKind,
@@ -300,12 +360,21 @@ fn validate_clip(
         clip: clip.id,
         kind,
     };
-    // `visual` is Some exactly on video, text and caption tracks; audio-track clips always make sound.
-    let draws = kind != TrackKind::Audio;
+    // `visual` is Some exactly on video, text and caption tracks; audio-track clips always make
+    // sound; adjustment clips (task 0540 §J) have neither.
+    let draws = matches!(
+        kind,
+        TrackKind::Video | TrackKind::Text | TrackKind::Caption
+    );
     if clip.visual.is_some() != draws || (kind == TrackKind::Audio && clip.audio.is_none()) {
         return Err(mismatch);
     }
     match (&clip.source, kind) {
+        (ClipSource::Adjustment {}, TrackKind::Adjustment) => {
+            if clip.audio.is_some() {
+                return Err(mismatch);
+            }
+        }
         (ClipSource::Color { .. }, TrackKind::Video) => {
             if clip.audio.is_some() {
                 return Err(mismatch);
@@ -425,6 +494,7 @@ fn validate_clip(
             return Err(ValidationError::ClipAnimations { clip: clip.id });
         }
     }
+    validate_effects(clip)?;
     let property = |property| ValidationError::PropertyRange {
         clip: clip.id,
         property,

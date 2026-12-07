@@ -11,32 +11,52 @@ use serde::{Deserialize, Serialize};
 
 use super::properties::{Props, swap_props};
 use super::{Command, CommandError, HistoryLabel, PropertyKey, keyframe_time};
-use crate::animation::with_animated;
+use crate::animation::{AnimatedMut, with_animated};
+use crate::effects::{EffectInstanceId, ParamValue};
 use crate::model::{Clip, ClipId, Project};
-use crate::props::Easing;
+use crate::props::{Animated, Easing};
 use crate::time::Time;
 
 /// What is animated on a clip.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum AnimTarget {
     /// A clip property: `position`, `scale`, `rotation`, `opacity`, `crop` or `volume`; the other
-    /// keys fail with [`CommandError::PropertyNotApplicable`]. (Effect parameters join as an
-    /// `effect` variant when `Clip.effects` lands, 0540/0570.)
+    /// keys fail with [`CommandError::PropertyNotApplicable`].
     Clip { property: PropertyKey },
+    /// A parameter of the effect instance `effect` on the clip; `param: "mix"` is the instance's
+    /// intensity (task 0540 §H). A parameter that is not animatable is the handler's check (it
+    /// knows the manifest); here a missing instance or parameter is `PropertyNotApplicable`.
+    #[serde(rename_all = "camelCase")]
+    Effect {
+        effect: EffectInstanceId,
+        param: String,
+    },
 }
 
-impl AnimTarget {
-    fn property(self) -> PropertyKey {
-        match self {
-            AnimTarget::Clip { property } => property,
+/// The `param` name of an instance's intensity in [`AnimTarget::Effect`].
+pub const MIX_PARAM: &str = "mix";
+
+impl Clip {
+    /// The animated value `target` names; `None` when the clip lacks it.
+    pub fn animated_target_mut(&mut self, target: &AnimTarget) -> Option<AnimatedMut<'_>> {
+        match target {
+            AnimTarget::Clip { property } => self.animated_mut(*property),
+            AnimTarget::Effect { effect, param } => {
+                let instance = self.effects.iter_mut().find(|e| e.id == *effect)?;
+                if param == MIX_PARAM {
+                    Some(AnimatedMut::Scalar(&mut instance.mix))
+                } else {
+                    instance.params.get_mut(param).map(AnimatedMut::Param)
+                }
+            }
         }
     }
 }
 
 /// One animated property of one clip.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct AnimRef {
@@ -45,7 +65,7 @@ pub struct AnimRef {
 }
 
 /// One keyframe: of `target` on `clip`, at the clip-local `time`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct KeyframeRef {
@@ -105,11 +125,15 @@ impl<'a> Edit<'a> {
                     .check(clip.duration)
                     .map_err(|_| CommandError::InvalidValue)?;
             }
-            if clip.visual != original.visual || clip.audio != original.audio {
+            if clip.visual != original.visual
+                || clip.audio != original.audio
+                || clip.effects != original.effects
+            {
                 changed.push(Props {
                     clip: clip.id,
                     visual: clip.visual,
                     audio: clip.audio,
+                    effects: clip.effects,
                 });
             }
         }
@@ -127,9 +151,31 @@ fn not_empty<T>(items: &[T]) -> Result<(), CommandError> {
 }
 
 /// `items` without repeats, in their first order.
-fn unique<T: Copy + Eq + std::hash::Hash>(items: &[T]) -> Vec<T> {
+fn unique<T: Clone + Eq + std::hash::Hash>(items: &[T]) -> Vec<T> {
     let mut seen = HashSet::new();
-    items.iter().copied().filter(|i| seen.insert(*i)).collect()
+    items
+        .iter()
+        .filter(|i| seen.insert((*i).clone()))
+        .cloned()
+        .collect()
+}
+
+/// The animated value `target` names on `clip`, or `PropertyNotApplicable`.
+fn target_mut<'a>(
+    clip: &'a mut Clip,
+    target: &AnimTarget,
+) -> Result<AnimatedMut<'a>, CommandError> {
+    clip.animated_target_mut(target)
+        .ok_or(CommandError::PropertyNotApplicable)
+}
+
+/// `KeyframeNotFound` for `target` on `clip` at `time`.
+fn not_found(clip: ClipId, target: &AnimTarget, time: Time) -> CommandError {
+    CommandError::KeyframeNotFound {
+        clip,
+        target: target.clone(),
+        time,
+    }
 }
 
 macro_rules! props_command {
@@ -172,6 +218,9 @@ macro_rules! props_command {
 pub struct ToggleKeyframe {
     targets: Vec<AnimRef>,
     at: Time,
+    /// Values of effect parameters that are not stored yet (at their default), by instance and
+    /// name: the handler takes them from the manifest (`apply` stays catalogue-free).
+    defaults: Vec<(EffectInstanceId, String, ParamValue)>,
     previous: Vec<Props>,
 }
 
@@ -180,8 +229,15 @@ impl ToggleKeyframe {
         Self {
             targets,
             at,
+            defaults: Vec::new(),
             previous: Vec::new(),
         }
+    }
+
+    /// Effect parameters at their default (not stored) start from these values.
+    pub fn with_defaults(mut self, defaults: Vec<(EffectInstanceId, String, ParamValue)>) -> Self {
+        self.defaults = defaults;
+        self
     }
 
     fn updates(&self, project: &Project) -> Result<Vec<Props>, CommandError> {
@@ -192,9 +248,20 @@ impl ToggleKeyframe {
             let clip = edit.clip(target.clip)?;
             let local =
                 keyframe_time(clip, self.at, rate).ok_or(CommandError::KeyframeOutOfRange)?;
-            let animated = clip
-                .animated_mut(target.target.property())
-                .ok_or(CommandError::PropertyNotApplicable)?;
+            if let AnimTarget::Effect { effect, param } = &target.target
+                && let Some(instance) = clip.effects.iter_mut().find(|e| e.id == *effect)
+                && param != MIX_PARAM
+                && !instance.params.contains_key(param)
+                && let Some((_, _, value)) = self
+                    .defaults
+                    .iter()
+                    .find(|(id, name, _)| id == effect && name == param)
+            {
+                instance
+                    .params
+                    .insert(param.clone(), Animated::constant(value.clone()));
+            }
+            let animated = target_mut(clip, &target.target)?;
             with_animated!(animated, a => {
                 if !a.remove_key(local) {
                     a.add_key(local);
@@ -248,7 +315,7 @@ impl MoveKeyframes {
             groups
                 .entry(key.clip)
                 .or_default()
-                .entry(key.target)
+                .entry(key.target.clone())
                 .or_default()
                 .push(key.time);
         }
@@ -261,18 +328,11 @@ impl MoveKeyframes {
             let hi = times.map(|t| (duration - *t).flicks()).min().unwrap_or(0);
             let d = Time(offset.flicks().clamp(lo.min(0), hi.max(0)));
             for (target, times) in targets {
-                let property = target.property();
-                let animated = clip
-                    .animated_mut(property)
-                    .ok_or(CommandError::PropertyNotApplicable)?;
+                let animated = target_mut(clip, &target)?;
                 with_animated!(animated, a => {
                     let mut moved = Vec::with_capacity(times.len());
                     for &time in &times {
-                        let index = a.key_index(time).ok_or(CommandError::KeyframeNotFound {
-                            clip: id,
-                            property,
-                            time,
-                        })?;
+                        let index = a.key_index(time).ok_or_else(|| not_found(id, &target, time))?;
                         moved.push(a.keyframes.remove(index));
                     }
                     for mut key in moved {
@@ -319,17 +379,11 @@ impl SetKeyframeEasing {
         }
         let mut edit = Edit::new(project);
         for key in unique(&self.keys) {
-            let property = key.target.property();
-            let animated = edit
-                .clip(key.clip)?
-                .animated_mut(property)
-                .ok_or(CommandError::PropertyNotApplicable)?;
+            let animated = target_mut(edit.clip(key.clip)?, &key.target)?;
             with_animated!(animated, a => {
-                let index = a.key_index(key.time).ok_or(CommandError::KeyframeNotFound {
-                    clip: key.clip,
-                    property,
-                    time: key.time,
-                })?;
+                let index = a
+                    .key_index(key.time)
+                    .ok_or_else(|| not_found(key.clip, &key.target, key.time))?;
                 a.keyframes[index].easing = self.easing;
             });
         }
@@ -365,18 +419,10 @@ impl RemoveKeyframes {
         keys.sort_by_key(|k| std::cmp::Reverse(k.time));
         let mut edit = Edit::new(project);
         for key in keys {
-            let property = key.target.property();
-            let animated = edit
-                .clip(key.clip)?
-                .animated_mut(property)
-                .ok_or(CommandError::PropertyNotApplicable)?;
+            let animated = target_mut(edit.clip(key.clip)?, &key.target)?;
             with_animated!(animated, a => {
                 if !a.remove_key(key.time) {
-                    return Err(CommandError::KeyframeNotFound {
-                        clip: key.clip,
-                        property,
-                        time: key.time,
-                    });
+                    return Err(not_found(key.clip, &key.target, key.time));
                 }
             });
         }
@@ -416,9 +462,7 @@ impl ClearAnimation {
             let clip = edit.clip(target.clip)?;
             let at = self.at.clamp(clip.start, clip.end());
             let local = keyframe_time(clip, at, rate).unwrap_or(Time::ZERO);
-            let animated = clip
-                .animated_mut(target.target.property())
-                .ok_or(CommandError::PropertyNotApplicable)?;
+            let animated = target_mut(clip, &target.target)?;
             with_animated!(animated, a => a.clear(local));
         }
         edit.finish()

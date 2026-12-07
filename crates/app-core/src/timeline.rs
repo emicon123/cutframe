@@ -38,7 +38,9 @@ pub fn section_index(project: &Project, kind: TrackKind, index: Option<usize>) -
     let main = project.main_index().unwrap_or(len);
     let (first, last) = match kind {
         TrackKind::Audio => ((main + 1).min(len), len),
-        TrackKind::Video | TrackKind::Text | TrackKind::Caption => (0, main),
+        TrackKind::Video | TrackKind::Text | TrackKind::Caption | TrackKind::Adjustment => {
+            (0, main)
+        }
     };
     index.unwrap_or(last).clamp(first, last)
 }

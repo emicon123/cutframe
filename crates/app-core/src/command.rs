@@ -8,6 +8,7 @@ mod captions;
 mod clipboard;
 mod clips;
 mod cut;
+mod effects;
 mod freeze;
 mod keyframes;
 mod linking;
@@ -33,9 +34,13 @@ pub use clips::{
     AddClips, NewClipSource, Placement, RemoveClipsOfMedia, ReplaceClipMedia, TrackTarget,
 };
 pub use cut::{DeleteClips, DeleteGap, SetMagnetic, Side, SplitClips, TrimToPlayhead};
+pub use effects::{
+    AddAdjustmentClip, AddEffect, AddLut, ApplyEffectToAll, EffectInstanceRef, RemoveEffects,
+    ResetEffect, SetEffectEnabled, SetEffectLut, SetEffectParam, SetLutPath,
+};
 pub use freeze::InsertFreezeFrame;
 pub use keyframes::{
-    AnimRef, AnimTarget, ClearAnimation, KeyframeRef, MoveKeyframes, RemoveKeyframes,
+    AnimRef, AnimTarget, ClearAnimation, KeyframeRef, MIX_PARAM, MoveKeyframes, RemoveKeyframes,
     SetKeyframeEasing, ToggleKeyframe,
 };
 pub use linking::{DetachAudio, LinkClips, UnlinkClips};
@@ -168,6 +173,28 @@ pub enum HistoryLabel {
     SetClipAnimation,
     /// Changing the duration of a clip's animation (F2.51).
     SetClipAnimationDuration,
+    /// Putting a filter, adjustment or effect on clips (a library drop or tile click, a preset).
+    AddEffect,
+    /// Removing effect instances ("None" in the filter grid, the remove button).
+    RemoveEffects,
+    /// The eye toggle of effect instances.
+    SetEffectEnabled,
+    /// Changing one effect parameter or intensity (one drag, typed value or toggle).
+    SetEffectParam,
+    /// Putting an effect's parameters and intensity back to their defaults.
+    ResetEffect,
+    /// Adding an adjustment layer clip.
+    AddAdjustmentClip,
+    /// Auto adjust: the analysed white balance, exposure and levels (F2.32).
+    AutoAdjust,
+    /// Copying a filter or adjustment to every clip on video tracks (F2.33).
+    ApplyEffectToAll,
+    /// Importing a `.cube` LUT and applying it (F2.36).
+    ImportLut,
+    /// Choosing or clearing the LUT of adjustments.
+    SetEffectLut,
+    /// Pointing a project LUT at another file.
+    RelinkLut,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -263,15 +290,21 @@ pub enum CommandError {
     #[error("the keyframe time is outside the clip")]
     KeyframeOutOfRange,
     /// No keyframe at that time of that property.
-    #[error("no keyframe of {property:?} at {time:?} on clip {clip:?}")]
+    #[error("no keyframe of {target:?} at {time:?} on clip {clip:?}")]
     KeyframeNotFound {
         clip: crate::model::ClipId,
-        property: PropertyKey,
+        target: AnimTarget,
         time: crate::time::Time,
     },
     /// Moved keyframes would land on another keyframe of the same property.
     #[error("the keyframe would land on another keyframe")]
     KeyframeCollision,
+    /// No effect instance with this id on the clip it was looked up on.
+    #[error("effect instance {0:?} does not exist")]
+    EffectNotFound(crate::effects::EffectInstanceId),
+    /// No project LUT with this id.
+    #[error("LUT {0:?} does not exist")]
+    LutNotFound(crate::model::LutId),
 }
 
 /// A reversible edit.

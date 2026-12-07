@@ -234,6 +234,7 @@ fn new_clip(
         color: None,
         markers: Vec::new(),
         animations: crate::effects::ClipAnimations::default(),
+        effects: Vec::new(),
     };
     Ok((clip, lane))
 }
@@ -572,7 +573,7 @@ impl Command for ReplaceClipMedia {
         let fits = match track.kind {
             TrackKind::Video => asset.kind != MediaKind::Audio,
             TrackKind::Audio => sound,
-            TrackKind::Text | TrackKind::Caption => false,
+            TrackKind::Text | TrackKind::Caption | TrackKind::Adjustment => false,
         };
         if !fits {
             return Err(CommandError::TrackKindMismatch);

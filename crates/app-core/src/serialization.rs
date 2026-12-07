@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::model::Project;
 use crate::validate::ValidationError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 9;
+pub const CURRENT_SCHEMA_VERSION: u32 = 10;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
@@ -117,7 +117,20 @@ fn migrate(mut value: Value, version: u32) -> Result<Value, LoadError> {
     if version < 9 {
         value = animations_step(value, 9);
     }
+    if version < 10 {
+        value = effects_step(value, 10);
+    }
     Ok(value)
+}
+
+/// Filters, adjustments and LUTs (task 0540): `Clip.effects`, `Project.luts`, the adjustment
+/// track kind and clip source are new and optional on read, so this step only sets
+/// `schemaVersion` to `to`. Self-contained, so a parallel schema change only renumbers it.
+fn effects_step(mut value: Value, to: u32) -> Value {
+    if let Some(project) = value.as_object_mut() {
+        project.insert("schemaVersion".to_owned(), Value::from(to));
+    }
+    value
 }
 
 /// Clip animations (design `effects.md` §8, task 0580): `Clip.animations` is optional on read, so
@@ -878,10 +891,50 @@ mod tests {
         );
     }
 
-    /// The v9 fixture is exactly what this version writes: load → save gives the same JSON. It
-    /// has a colour card with in and out animations and a title with a combo animation.
+    /// The v10 fixture is exactly what this version writes: load → save gives the same JSON. It
+    /// has an adjustment track with an `adjust` instance (keyframed exposure, a LUT), a colour
+    /// card with a keyframed-intensity filter and a disabled blur, and the project LUT list.
     #[test]
-    fn loads_v9_fixture_and_writes_it_back_unchanged() {
+    fn loads_v10_fixture_and_writes_it_back_unchanged() {
+        use crate::command::MIX_PARAM;
+        use crate::effects::ParamValue;
+        use crate::model::{ClipSource, TrackKind};
+        use crate::time::Time;
+
+        let text = include_str!("../tests/fixtures/project-v10.json");
+        let loaded = load(text).unwrap();
+        assert_eq!(loaded.source_version, 10);
+        let project = loaded.project;
+        let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
+        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(from_json(&to_json(&project)).unwrap(), project);
+
+        let adjustment = &project.tracks[0];
+        assert_eq!(adjustment.kind, TrackKind::Adjustment);
+        let clip = &adjustment.clips[0];
+        assert_eq!(clip.source, ClipSource::Adjustment {});
+        assert!(clip.visual.is_none() && clip.audio.is_none());
+        let adjust = &clip.effects[0];
+        assert_eq!(adjust.effect.id.as_str(), "adjust");
+        assert_eq!(adjust.lut, Some(project.luts[0].id));
+        assert_eq!(project.luts[0].name, "Teal Look");
+        let half = Time(705_600_000);
+        assert_eq!(
+            adjust.params["exposure"].at(half),
+            ParamValue::Number(0.0),
+            "ease-in-out midpoint"
+        );
+        let card = &project.main().unwrap().clips[0];
+        assert_eq!(card.effects.len(), 2);
+        assert!((card.effects[0].mix_at(Time(352_800_000)) - 0.4).abs() < 1e-6);
+        assert!(!card.effects[1].enabled);
+        assert_eq!(MIX_PARAM, "mix");
+    }
+
+    /// The v9 fixture migrates with only `schemaVersion` changed (the effects step). It has a
+    /// colour card with in and out animations and a title with a combo animation.
+    #[test]
+    fn loads_v9_fixture_and_migrates_it_to_current() {
         use crate::effects::AnimationSlot;
         use crate::time::Time;
 
@@ -890,7 +943,8 @@ mod tests {
         assert_eq!(loaded.source_version, 9);
         let project = loaded.project;
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
-        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        let expected = serde_json::from_str::<Value>(text).unwrap();
+        assert_eq!(written, effects_step(expected, CURRENT_SCHEMA_VERSION));
         assert_eq!(from_json(&to_json(&project)).unwrap(), project);
 
         let card = &project.main().unwrap().clips[0];
@@ -918,6 +972,16 @@ mod tests {
             "ken-burns"
         );
         assert!(title.animations.r#in.is_none() && title.animations.out.is_none());
+    }
+
+    /// The effects step only bumps the version.
+    #[test]
+    fn the_effects_step_only_sets_the_version() {
+        let file = serde_json::json!({ "schemaVersion": 9, "tracks": [] });
+        assert_eq!(
+            effects_step(file, 10),
+            serde_json::json!({ "schemaVersion": 10, "tracks": [] })
+        );
     }
 
     /// The animations step only bumps the version.

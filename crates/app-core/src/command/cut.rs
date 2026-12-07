@@ -199,6 +199,7 @@ fn split_clip(left: &mut Clip, at: Time, id: ClipId, shifts_source: bool) -> Cli
     );
     let mut right = left.clone();
     right.id = id;
+    right.renew_effect_ids();
     right.start = at;
     right.duration = rest;
     // Animations follow the part they belong to (design `effects.md` §4.2): `in` stays on the

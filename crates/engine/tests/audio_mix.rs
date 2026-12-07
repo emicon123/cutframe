@@ -43,6 +43,7 @@ fn clip(media: MediaId, start: Time, duration: Time, source_in: Time) -> Clip {
         visual: None,
         audio: Some(AudioProps::default()),
         animations: app_core::effects::ClipAnimations::default(),
+        effects: Vec::new(),
     }
 }
 

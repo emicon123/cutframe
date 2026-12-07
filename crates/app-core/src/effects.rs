@@ -6,12 +6,17 @@
 //! `effects/` folder into [`PackageSource`]s once at start-up (ADR-0008 §2) and the engine
 //! compiles the shaders on first use (design §5.3).
 //!
-//! **`EffectCatalog::migrate(&mut Project)` lands with `Clip.effects` in task 0540.** No project
-//! data can reference an effect before then, so there is nothing to walk today. What exists is the
-//! value-level half: [`EffectManifest::migrate_params`] runs the declarative steps over an
-//! instance's parameter map, and [`EffectCatalog::check`] is what turns an unknown id, a newer
-//! version or values that do not fit into an instance the view flags `missing` (ADR-0008 §6).
-//! 0540's `migrate` is a walk over `Clip.effects` that calls these two per instance.
+//! Instances on clips (`Clip.effects`, task 0540) live in [`instance`]: the stored
+//! [`EffectInstance`], its evaluation at a clip-local time, and the catalogue-side checks
+//! ([`EffectCatalog::check_instance`], [`EffectCatalog::migrate`]) that turn an unknown id, a
+//! newer version or values that do not fit into an instance the view flags `missing` (ADR-0008
+//! §6).
+
+mod instance;
+
+pub use instance::{
+    EffectInstance, EffectInstanceId, EffectSettings, EffectValues, derive_instance_id,
+};
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -184,6 +189,13 @@ pub enum ParamValue {
     Color(Rgba8),
     Point(Vec2),
     Choice(String),
+}
+
+impl Default for ParamValue {
+    /// `0`: only there so `Animated<ParamValue>` deserializes like the other animated values.
+    fn default() -> Self {
+        ParamValue::Number(0.0)
+    }
 }
 
 /// A locale map: `en` is required, other locales are optional (ADR-0008 §7).
@@ -673,6 +685,9 @@ pub struct EffectManifest {
     pub pad: f32,
     /// The engine blends the output with the input by the instance's `mix`; transitions ignore it.
     pub mix: bool,
+    /// The instance may name an imported LUT (`EffectInstance.lut`); `adjust` packages only
+    /// (task 0540 §A). The engine binds the LUT texture for every package anyway.
+    pub lut: bool,
     /// One to [`MAX_PASSES`] passes; at least one of them is `fx_main`.
     pub passes: Vec<PassSpec>,
     pub params: Vec<ParamSpec>,
@@ -702,6 +717,7 @@ impl EffectManifest {
                 "hidden",
                 "pad",
                 "mix",
+                "lut",
                 "passes",
                 "params",
                 "migrations",
@@ -761,6 +777,16 @@ impl EffectManifest {
             None => true,
             Some(value) => boolean(value, "mix")?,
         };
+        let lut = match object.get("lut") {
+            None => false,
+            Some(value) => boolean(value, "lut")?,
+        };
+        if lut && kind != EffectKind::Adjust {
+            return Err(PackageError::manifest(
+                "lut",
+                "only an adjust package may take a LUT",
+            ));
+        }
         let passes = match object.get("passes") {
             None => vec![PassSpec {
                 entry: "fx_main".to_owned(),
@@ -790,6 +816,7 @@ impl EffectManifest {
             hidden,
             pad,
             mix,
+            lut,
             passes,
             params,
             migrations,
@@ -839,6 +866,17 @@ impl EffectManifest {
     /// Values are not re-typed here: the caller checks the result with [`EffectCatalog::check`],
     /// and an instance that no longer fits becomes `missing` (ADR-0008 §6), never a load error.
     pub fn migrate_params(&self, from: u32, params: &mut ParamMap) -> bool {
+        self.migrate_map(from, params, Clone::clone)
+    }
+
+    /// [`Self::migrate_params`] over any map of stored values (an instance stores
+    /// `Animated<ParamValue>`): `set_if_absent` values become stored values through `make`.
+    pub fn migrate_map<V>(
+        &self,
+        from: u32,
+        params: &mut BTreeMap<String, V>,
+        make: impl Fn(&ParamValue) -> V,
+    ) -> bool {
         if from >= self.version {
             return false;
         }
@@ -855,7 +893,7 @@ impl EffectManifest {
             }
             for (name, value) in &step.set_if_absent {
                 if !params.contains_key(name) {
-                    params.insert(name.clone(), value.clone());
+                    params.insert(name.clone(), make(value));
                     changed = true;
                 }
             }

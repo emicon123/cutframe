@@ -185,7 +185,7 @@ impl Default for AudioProps {
 pub type PropertyName = &'static str;
 
 /// Checks the keyframe list shape and every value (the `value` and each keyframe's) with `ok`.
-fn check_animated<T>(
+pub(crate) fn check_animated<T>(
     animated: &Animated<T>,
     duration: Time,
     name: PropertyName,

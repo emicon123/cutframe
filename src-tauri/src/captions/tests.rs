@@ -216,6 +216,7 @@ fn audible() -> Project {
         color: None,
         markers: Vec::new(),
         animations: app_core::effects::ClipAnimations::default(),
+        effects: Vec::new(),
     }];
     project.validate().unwrap();
     project

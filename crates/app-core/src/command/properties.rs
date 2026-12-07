@@ -368,6 +368,8 @@ pub(super) struct Props {
     pub(super) clip: ClipId,
     pub(super) visual: Option<VisualProps>,
     pub(super) audio: Option<AudioProps>,
+    /// Effect instances: keyframes of effect parameters (task 0540) live here.
+    pub(super) effects: Vec<crate::effects::EffectInstance>,
 }
 
 impl SetClipProperty {
@@ -414,6 +416,7 @@ impl SetClipProperty {
             clip: clip.id,
             visual: clip.visual.clone(),
             audio: clip.audio.clone(),
+            effects: clip.effects.clone(),
         };
         if let Some(visual) = clip
             .visual
@@ -525,6 +528,7 @@ impl ResetClipProperties {
             clip: clip.id,
             visual: clip.visual.clone(),
             audio: clip.audio.clone(),
+            effects: clip.effects.clone(),
         };
         let mut applicable = false;
         for &key in self.keys() {
@@ -621,7 +625,10 @@ fn updates(
         if track.locked {
             return Err(CommandError::TrackLocked(track.id));
         }
-        if update.visual != clip.visual || update.audio != clip.audio {
+        if update.visual != clip.visual
+            || update.audio != clip.audio
+            || update.effects != clip.effects
+        {
             updates.push(update);
         }
     }
@@ -647,6 +654,7 @@ pub(super) fn swap_props(project: &mut Project, props: Vec<Props>) -> Vec<Props>
                 clip: update.clip,
                 visual: std::mem::replace(&mut clip.visual, update.visual),
                 audio: std::mem::replace(&mut clip.audio, update.audio),
+                effects: std::mem::replace(&mut clip.effects, update.effects),
             }
         })
         .collect()
