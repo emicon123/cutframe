@@ -31,15 +31,23 @@
 //! The base rectangle of a title is its measured size ([`TextMeasure`]: text block, background
 //! padding and effect margins, centred), `fit` and `crop` are ignored, then flip, scale, rotation,
 //! position and opacity apply as for every layer.
+//!
+//! **Effects** (task 0540, design `effects.md` §5.1): a layer's enabled, available filter,
+//! adjust and effect instances become [`EffectPass`]es in stack order ([`LayerPlan::effects`]),
+//! run in source space before the layer is placed. An adjustment clip is a
+//! [`LayerContent::Adjustment`] layer whose passes run over the canvas drawn so far. Instances
+//! that are disabled, missing (unknown package, newer version, invalid values) or at intensity 0
+//! are left out. [`PlanOptions::bypass_looks`] (the preview's before/after split) leaves out
+//! every clip instance and every adjustment layer.
 
 use std::ops::Range;
 
 use app_core::captions::{CaptionWord, active_word};
-use app_core::effects::EffectCatalog;
+use app_core::effects::{EffectCatalog, EffectKind, EffectRef};
 use app_core::media::MediaKind;
 use app_core::props::{CropInsets, Flip, Vec2, VisualProps};
 use app_core::{
-    CanvasBackground, Clip, ClipId, ClipSource, FitMode, MediaId, Project, Rgba8, TextFill,
+    CanvasBackground, Clip, ClipId, ClipSource, FitMode, LutId, MediaId, Project, Rgba8, TextFill,
     TextGradient, TextStyle, Time, Track, TrackKind,
 };
 
@@ -108,6 +116,40 @@ pub struct LayerPlan {
     pub crop: CropInsets,
     /// 0..=1, `VisualProps::opacity` at the plan's time. Applied to the premultiplied layer.
     pub opacity: f32,
+    /// The clip's effect stack at the plan's time, in order (module docs). For an adjustment
+    /// layer, the passes over the canvas.
+    pub effects: Vec<EffectPass>,
+}
+
+/// One effect instance evaluated at a frame (design `effects.md` §5.1): plain data, so plans
+/// still compare.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EffectPass {
+    /// The installed package (its version, not the stored one: older instances were migrated).
+    pub effect: EffectRef,
+    /// The `Params` uniform bytes (`fx::pack_params`), every value at the frame, defaults filled
+    /// in.
+    pub params: Vec<u8>,
+    /// 0..=1; 1 for packages without `mix`.
+    pub mix: f32,
+    /// Clip-local seconds at the frame.
+    pub time: f32,
+    /// 0..=1 over the clip.
+    pub progress: f32,
+    /// Stable per instance (`fx::seed_of`).
+    pub seed: u32,
+    /// Project frames since the clip start.
+    pub frame: u32,
+    /// The LUT of an `adjust` instance (looked up in the compositor's LUT store).
+    pub lut: Option<LutId>,
+}
+
+/// Choices of [`build_plan_options`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PlanOptions {
+    /// Leave out every clip instance and adjustment layer: the "before" half of the preview's
+    /// before/after split (task 0540 §G). Transforms, keyframes, animations stay.
+    pub bypass_looks: bool,
 }
 
 impl LayerPlan {
@@ -152,6 +194,9 @@ pub enum LayerContent {
     Placeholder(PlaceholderKind),
     /// A title, rastered by the compositor's text engine (design `text.md` §5.2).
     Text(TextLayer),
+    /// An adjustment clip: draws nothing itself, its [`LayerPlan::effects`] run over the canvas
+    /// composited so far (task 0540). Placed over the whole canvas; not hit-tested.
+    Adjustment,
 }
 
 /// What a text layer shows: the clip's content and style, plus fill overrides.
@@ -261,6 +306,25 @@ pub fn build_plan_with(
     text: &mut dyn TextMeasure,
     catalog: &EffectCatalog,
 ) -> RenderPlan {
+    build_plan_options(
+        project,
+        t,
+        render_size,
+        text,
+        catalog,
+        PlanOptions::default(),
+    )
+}
+
+/// [`build_plan_with`] with [`PlanOptions`].
+pub fn build_plan_options(
+    project: &Project,
+    t: Time,
+    render_size: (u32, u32),
+    text: &mut dyn TextMeasure,
+    catalog: &EffectCatalog,
+    options: PlanOptions,
+) -> RenderPlan {
     let rate = project.settings.frame_rate;
     let frame = t.to_frames(rate);
     let time = Time::from_frames(frame, rate);
@@ -279,11 +343,31 @@ pub fn build_plan_with(
         let Some(clip) = active_clip(track, time) else {
             continue;
         };
-        let Some((layer, shape)) =
+        if track.kind == TrackKind::Adjustment {
+            if options.bypass_looks {
+                continue;
+            }
+            let effects = effect_passes(clip, time, rate, catalog);
+            if !effects.is_empty() {
+                layers.push(LayerPlan {
+                    clip: clip.id,
+                    content: LayerContent::Adjustment,
+                    transform: Affine2::rect(0.0, 0.0, canvas.0 as f32, canvas.1 as f32),
+                    crop: CropInsets::default(),
+                    opacity: 1.0,
+                    effects,
+                });
+            }
+            continue;
+        }
+        let Some((mut layer, shape)) =
             layer(project, clip, time, frame_duration, canvas, text, catalog)
         else {
             continue;
         };
+        if !options.bypass_looks && !matches!(layer.content, LayerContent::Placeholder(_)) {
+            layer.effects = effect_passes(clip, time, rate, catalog);
+        }
         if Some(index) == main {
             main_layer = Some((layers.len(), shape));
         }
@@ -344,6 +428,63 @@ fn karaoke_span(style: &TextStyle, words: &[CaptionWord], local: Time) -> Option
     })
 }
 
+/// The enabled, available filter, adjust and effect instances of `clip` at `t` (module docs).
+fn effect_passes(
+    clip: &Clip,
+    t: Time,
+    rate: app_core::FrameRate,
+    catalog: &EffectCatalog,
+) -> Vec<EffectPass> {
+    if clip.effects.is_empty() {
+        return Vec::new();
+    }
+    let local = (t - clip.start).max(Time::ZERO);
+    let progress = if clip.duration > Time::ZERO {
+        (local.flicks() as f64 / clip.duration.flicks() as f64).clamp(0.0, 1.0) as f32
+    } else {
+        0.0
+    };
+    let frame = u32::try_from(local.to_frames(rate).max(0)).unwrap_or(u32::MAX);
+    clip.effects
+        .iter()
+        .filter(|instance| instance.enabled)
+        .filter_map(|instance| {
+            let manifest = catalog.check_instance(instance).ok()?;
+            if !matches!(
+                manifest.kind,
+                EffectKind::Filter | EffectKind::Adjust | EffectKind::Effect
+            ) {
+                return None;
+            }
+            let mix = if manifest.mix {
+                instance.mix_at(local)
+            } else {
+                1.0
+            };
+            if mix <= 0.0 {
+                return None;
+            }
+            let params = super::fx::pack_params(manifest, &instance.params_at(manifest, local));
+            if params.is_empty() {
+                return None;
+            }
+            Some(EffectPass {
+                effect: EffectRef {
+                    id: manifest.id.clone(),
+                    version: manifest.version,
+                },
+                params,
+                mix,
+                time: local.as_seconds_f64() as f32,
+                progress,
+                seed: super::fx::seed_of(instance.id, clip.id),
+                frame,
+                lut: if manifest.lut { instance.lut } else { None },
+            })
+        })
+        .collect()
+}
+
 /// The clip of `track` active at `t`. Clips are sorted by start and never overlap.
 fn active_clip(track: &Track, t: Time) -> Option<&Clip> {
     let started = track.clips.partition_point(|c| c.start <= t);
@@ -368,6 +509,7 @@ fn layer(
     catalog: &EffectCatalog,
 ) -> Option<(LayerPlan, Shape)> {
     let (content, source_size) = match &clip.source {
+        ClipSource::Adjustment {} => return None,
         ClipSource::Color { color } => (LayerContent::Color(*color), None),
         ClipSource::Text {
             content,
@@ -450,6 +592,7 @@ fn layer(
         transform,
         crop,
         opacity: values.opacity,
+        effects: Vec::new(),
     };
     let shape = Shape {
         visible,
@@ -488,6 +631,7 @@ fn text_layer(
         transform,
         crop: CropInsets::default(),
         opacity: values.opacity,
+        effects: Vec::new(),
     };
     let shape = Shape {
         visible: size,
@@ -1882,5 +2026,130 @@ mod tests {
             (960, 540),
             &mut FixedMeasure(320.0, 90.0)
         ));
+    }
+
+    /// A catalog with one filter (`look`, mix on) and one adjust-kind package (`tone`).
+    fn look_catalog() -> EffectCatalog {
+        use app_core::effects::PackageSource;
+        let package = |id: &str, kind: &str, category: &str, extra: &str| {
+            let mut source = PackageSource::new(
+                id,
+                format!(
+                    r#"{{"id":"{id}","version":1,"kind":"{kind}","category":"{category}"{extra},
+                    "name":{{"en":"{id}"}},"params":[{{"id":"amount","type":"float",
+                    "default":0.5,"min":0,"max":1,"name":{{"en":"Amount"}}}}]}}"#
+                ),
+            );
+            source.shader = Some(
+                "fn fx_main(uv: vec2<f32>) -> vec4<f32> { return fx_sample(src, uv); }".into(),
+            );
+            source
+        };
+        let (catalog, errors) = EffectCatalog::from_packages(vec![
+            package("look", "filter", "warm", ""),
+            package("tone", "adjust", "adjust", r#","mix":false"#),
+        ]);
+        assert!(errors.is_empty(), "{errors:?}");
+        catalog
+    }
+
+    fn instance(id: u128, effect: &str, mix: f32) -> app_core::effects::EffectInstance {
+        app_core::effects::EffectInstance::new(
+            app_core::effects::EffectInstanceId(Uuid::from_u128(id)),
+            EffectRef {
+                id: effect.parse().unwrap(),
+                version: 1,
+            },
+            &app_core::effects::EffectSettings {
+                mix: Some(mix),
+                ..Default::default()
+            },
+        )
+    }
+
+    #[test]
+    fn clip_effects_become_passes_and_bypass_leaves_them_out() {
+        let catalog = look_catalog();
+        let mut clip = color_clip(100, Time::ZERO, long(4), Rgba8::BLACK);
+        let mut disabled = instance(2, "look", 1.0);
+        disabled.enabled = false;
+        clip.effects = vec![
+            instance(1, "look", 0.75),
+            disabled,
+            instance(3, "look", 0.0),
+            instance(4, "tone", 0.0),
+            instance(5, "missing-package", 1.0),
+        ];
+        let project = project(
+            Vec::new(),
+            track(10, TrackKind::Video, vec![clip]),
+            Vec::new(),
+        );
+        let plan = build_plan_with(&project, long(1), FULL_HD, &mut NoText, &catalog);
+        let passes = &plan.layers[0].effects;
+        // Disabled, zero-mix and missing instances are left out; `tone` ignores mix.
+        assert_eq!(passes.len(), 2);
+        assert_eq!(passes[0].effect.id.as_str(), "look");
+        assert_eq!(passes[0].mix, 0.75);
+        assert_eq!(passes[0].params.len(), 16);
+        assert_eq!(
+            f32::from_le_bytes(passes[0].params[0..4].try_into().unwrap()),
+            0.5
+        );
+        assert!((passes[0].progress - 0.25).abs() < 1e-6);
+        assert_eq!(passes[0].frame, 30);
+        assert_eq!(passes[1].effect.id.as_str(), "tone");
+        assert_eq!(passes[1].mix, 1.0);
+
+        let bypass = build_plan_options(
+            &project,
+            long(1),
+            FULL_HD,
+            &mut NoText,
+            &catalog,
+            PlanOptions { bypass_looks: true },
+        );
+        assert!(bypass.layers[0].effects.is_empty());
+    }
+
+    #[test]
+    fn an_adjustment_clip_is_a_canvas_layer_above_the_tracks_below() {
+        let catalog = look_catalog();
+        let mut adjustment = Clip {
+            id: ClipId(Uuid::from_u128(101)),
+            ..Clip::adjustment("Adjustment", Time::ZERO, long(2))
+        };
+        adjustment.effects = vec![instance(1, "tone", 1.0)];
+        let mut empty = Clip {
+            id: ClipId(Uuid::from_u128(102)),
+            ..Clip::adjustment("Empty", long(2), long(2))
+        };
+        empty.effects.clear();
+        let project = project(
+            vec![track(11, TrackKind::Adjustment, vec![adjustment, empty])],
+            track(
+                10,
+                TrackKind::Video,
+                vec![color_clip(100, Time::ZERO, long(4), Rgba8::BLACK)],
+            ),
+            Vec::new(),
+        );
+        let plan = build_plan_with(&project, long(1), FULL_HD, &mut NoText, &catalog);
+        assert_eq!(clip_ids(&plan), [100, 101]);
+        assert!(matches!(plan.layers[1].content, LayerContent::Adjustment));
+        assert_eq!(plan.layers[1].effects.len(), 1);
+        // Without passes (no effects) the adjustment clip draws nothing.
+        let later = build_plan_with(&project, long(3), FULL_HD, &mut NoText, &catalog);
+        assert_eq!(clip_ids(&later), [100]);
+        // The before/after split leaves adjustment layers out.
+        let bypass = build_plan_options(
+            &project,
+            long(1),
+            FULL_HD,
+            &mut NoText,
+            &catalog,
+            PlanOptions { bypass_looks: true },
+        );
+        assert_eq!(clip_ids(&bypass), [100]);
     }
 }

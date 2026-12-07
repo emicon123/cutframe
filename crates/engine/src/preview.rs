@@ -128,8 +128,11 @@ pub struct PreviewSetup {
     /// The fonts titles are drawn with (empty: titles draw no glyphs). The shell passes its
     /// library and calls [`PreviewHandle::request_redraw`] when a new generation is published.
     pub fonts: crate::text::FontLibraryHandle,
-    /// The effect packages clip animations resolve against (empty: no animations).
+    /// The effect packages clip animations and effects resolve against (empty: none).
     pub catalog: Arc<app_core::effects::EffectCatalog>,
+    /// The project's parsed LUTs (task 0540 §B); the shell fills it and calls
+    /// [`PreviewHandle::request_redraw`] after a change.
+    pub luts: crate::render::LutStore,
 }
 
 impl std::fmt::Debug for PreviewSetup {
@@ -175,6 +178,7 @@ impl PreviewSetup {
             on_layout: Box::new(|_| {}),
             fonts: crate::text::FontLibraryHandle::empty(),
             catalog: Arc::new(app_core::effects::EffectCatalog::default()),
+            luts: crate::render::LutStore::default(),
         }
     }
 }
@@ -219,6 +223,7 @@ enum Message {
     SetQuality(PreviewQuality),
     SetView(PreviewView),
     SetOverlay(PreviewOverlay),
+    SetCompare(bool),
     /// The shell published a new project snapshot.
     SnapshotChanged,
     /// The playhead moved ([`TransportShared`] already holds the new time).
@@ -254,6 +259,7 @@ impl std::fmt::Debug for Message {
             Message::SetQuality(_) => "SetQuality",
             Message::SetView(_) => "SetView",
             Message::SetOverlay(_) => "SetOverlay",
+            Message::SetCompare(_) => "SetCompare",
             Message::SnapshotChanged => "SnapshotChanged",
             Message::Seek { .. } => "Seek",
             Message::Transport => "Transport",
@@ -399,6 +405,7 @@ impl PreviewHandle {
             layout: LayoutPublisher::new(Arc::clone(&layout), setup.on_layout),
             fonts: setup.fonts,
             catalog: setup.catalog,
+            luts: setup.luts,
         };
         let mut handle = Self {
             tx,
@@ -498,6 +505,12 @@ impl PreviewHandle {
         self.send(Message::SetView(view.clamped()));
     }
 
+    /// The before/after split (task 0540 §G): the left half without looks, the right half with
+    /// them. Preview only: export never draws it. Never blocks.
+    pub fn set_compare(&self, on: bool) {
+        self.send(Message::SetCompare(on));
+    }
+
     /// What to draw over the paused picture (selection, guides, pixel ratio), clamped
     /// ([`PreviewOverlay::clamped`]). Presents again while paused; never drawn during playback.
     /// Never blocks.
@@ -594,6 +607,7 @@ pub enum Wake {
     SetQuality(PreviewQuality),
     SetView(PreviewView),
     SetOverlay(PreviewOverlay),
+    SetCompare(bool),
     SnapshotChanged,
     Seek {
         generation: u32,
@@ -627,6 +641,7 @@ impl WakeProbe {
             Message::SetQuality(quality) => Wake::SetQuality(quality),
             Message::SetView(view) => Wake::SetView(view),
             Message::SetOverlay(overlay) => Wake::SetOverlay(overlay),
+            Message::SetCompare(on) => Wake::SetCompare(on),
             Message::SnapshotChanged => Wake::SnapshotChanged,
             Message::Seek { generation, mode } => Wake::Seek { generation, mode },
             Message::Transport => Wake::Transport,
@@ -733,6 +748,7 @@ struct Shared {
     layout: LayoutPublisher,
     fonts: crate::text::FontLibraryHandle,
     catalog: Arc<app_core::effects::EffectCatalog>,
+    luts: crate::render::LutStore,
 }
 
 /// Publishes the layout of the paused frame on screen: only when it differs from the last one
@@ -959,7 +975,7 @@ enum Handled {
 /// An `Rgba16Float` canvas of one size.
 struct Canvas {
     size: (u32, u32),
-    _texture: wgpu::Texture,
+    texture: wgpu::Texture,
     view: wgpu::TextureView,
     /// Holds a composited frame (false until the first composite into it).
     drawn: bool,
@@ -978,7 +994,7 @@ impl Canvas {
             let (texture, view) = create_canvas(&gpu.device, size);
             *slot = Some(Canvas {
                 size,
-                _texture: texture,
+                texture,
                 view,
                 drawn: false,
                 plan: None,
@@ -998,7 +1014,12 @@ struct Scene {
     catalog: Arc<app_core::effects::EffectCatalog>,
     /// The project frame whose missing layer keeps the previous canvas, and since when.
     missing: Option<(i64, Instant)>,
+    /// The before/after divider: a white column of [`DIVIDER_WIDTH`] x this height.
+    divider: Option<wgpu::Texture>,
 }
+
+/// Width of the before/after divider in render pixels.
+const DIVIDER_WIDTH: u32 = 2;
 
 /// What [`Scene::compose`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1025,12 +1046,15 @@ impl Scene {
         );
         let mut compositor = Compositor::new(gpu);
         compositor.set_fonts(shared.fonts.clone());
+        compositor.set_catalog(Arc::clone(&shared.catalog));
+        compositor.set_luts(shared.luts.clone());
         Self {
             compositor,
             readers,
             project: None,
             catalog: Arc::clone(&shared.catalog),
             missing: None,
+            divider: None,
         }
     }
 
@@ -1047,6 +1071,7 @@ impl Scene {
         time: Time,
         size: (u32, u32),
         hold: bool,
+        compare: Option<&mut Option<Canvas>>,
     ) -> Composed {
         if self
             .project
@@ -1084,6 +1109,11 @@ impl Scene {
             missing,
         );
         let frame = plan.frame;
+        if outcome.drawn
+            && let Some(before) = compare
+        {
+            self.split(gpu, encoder, before, canvas, project, time);
+        }
         if outcome.drawn {
             canvas.drawn = true;
             canvas.plan = Some(plan);
@@ -1115,10 +1145,119 @@ impl Scene {
     }
 }
 
+impl Scene {
+    /// The before/after split (task 0540 §G): composites the frame without looks
+    /// (`PlanOptions::bypass_looks`) into `before`, then copies its left half over `canvas` (which
+    /// holds the frame with looks) and draws the divider. The compositor's last canvas is then
+    /// `before`, so the next compose of `canvas` draws again.
+    fn split(
+        &mut self,
+        gpu: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
+        before: &mut Option<Canvas>,
+        canvas: &Canvas,
+        project: &Arc<Project>,
+        time: Time,
+    ) {
+        let size = canvas.size;
+        let slot = Canvas::ensure(before, gpu, size);
+        let plan = crate::render::build_plan_options(
+            project,
+            time,
+            size,
+            self.compositor.text_engine(),
+            &self.catalog,
+            crate::render::PlanOptions { bypass_looks: true },
+        );
+        self.compositor.render_with(
+            gpu,
+            encoder,
+            &plan,
+            &mut self.readers,
+            &slot.view,
+            MissingLayers::LeaveOut,
+        );
+        let half = size.0 / 2;
+        if half > 0 {
+            encoder.copy_texture_to_texture(
+                slot.texture.as_image_copy(),
+                canvas.texture.as_image_copy(),
+                wgpu::Extent3d {
+                    width: half,
+                    height: size.1,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        let divider = self.divider(gpu, size.1);
+        let width = DIVIDER_WIDTH.min(size.0);
+        encoder.copy_texture_to_texture(
+            divider.as_image_copy(),
+            wgpu::TexelCopyTextureInfo {
+                origin: wgpu::Origin3d {
+                    x: half.saturating_sub(width / 2).min(size.0 - width),
+                    y: 0,
+                    z: 0,
+                },
+                ..canvas.texture.as_image_copy()
+            },
+            wgpu::Extent3d {
+                width,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+
+    /// The white divider texture, at least `height` tall.
+    fn divider(&mut self, gpu: &GpuContext, height: u32) -> &wgpu::Texture {
+        if self
+            .divider
+            .as_ref()
+            .is_none_or(|texture| texture.height() < height)
+        {
+            let size = wgpu::Extent3d {
+                width: DIVIDER_WIDTH,
+                height: height.max(1),
+                depth_or_array_layers: 1,
+            };
+            let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("preview.divider"),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: crate::render::CANVAS_FORMAT,
+                usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let one = crate::render::fx::f16_bits(1.0).to_le_bytes();
+            let texels: Vec<u8> =
+                std::iter::repeat_n(one, (DIVIDER_WIDTH * size.height * 4) as usize)
+                    .flatten()
+                    .collect();
+            gpu.queue.write_texture(
+                texture.as_image_copy(),
+                &texels,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(DIVIDER_WIDTH * 8),
+                    rows_per_image: Some(size.height),
+                },
+                size,
+            );
+            self.divider = Some(texture);
+        }
+        self.divider.as_ref().expect("made above")
+    }
+}
+
 /// The offscreen frames of [`PreviewHandle::render_frame`]: their own canvas and read-back
 /// target, so they do not disturb the window's canvas.
 struct Offscreen {
     canvas: Option<Canvas>,
+    /// The "before" canvas of the before/after split.
+    before: Option<Canvas>,
     output: PresentPass,
     readback: Option<Readback>,
 }
@@ -1148,6 +1287,10 @@ struct RenderLoop {
     scene: Option<Scene>,
     /// The canvas presented into the window.
     canvas: Option<Canvas>,
+    /// The before/after split is on (task 0540 §G): preview only, never in export.
+    compare: bool,
+    /// The "before" canvas of the split.
+    before: Option<Canvas>,
     offscreen: Option<Offscreen>,
     /// The surface needs a present even if the canvas does not change (resized, shown, redraw
     /// requested, recreated).
@@ -1240,6 +1383,8 @@ impl RenderLoop {
             overlay: PreviewOverlay::default(),
             scene: None,
             canvas: None,
+            compare: false,
+            before: None,
             offscreen: None,
             force_present: true,
             shared,
@@ -1260,6 +1405,7 @@ impl RenderLoop {
         self.window = None;
         self.scene = None;
         self.canvas = None;
+        self.before = None;
         self.offscreen = None;
         self.force_present = true;
         self.present_stats.reset();
@@ -1592,6 +1738,21 @@ impl RenderLoop {
                 self.force_present = true;
                 Handled::Redraw
             }
+            Message::SetCompare(on) => {
+                if on == self.compare {
+                    return Handled::Done;
+                }
+                self.compare = on;
+                if !on {
+                    self.before = None;
+                }
+                // The window's canvas holds the other picture: draw it again.
+                if let Some(scene) = &mut self.scene {
+                    scene.compositor.invalidate();
+                }
+                self.force_present = true;
+                Handled::Redraw
+            }
             Message::SetOverlay(overlay) => {
                 if overlay == self.overlay {
                     return Handled::Done;
@@ -1669,17 +1830,32 @@ impl RenderLoop {
             });
         let offscreen = self.offscreen.get_or_insert_with(|| Offscreen {
             canvas: None,
+            before: None,
             output: PresentPass::new(&gpu.device, OUTPUT_FORMAT),
             readback: None,
         });
         let mut canvas = offscreen.canvas.take();
+        let mut before = offscreen.before.take();
+        let compare = self.compare;
         let scene = {
             let (gpu, shared) = (&self.gpu, &self.shared);
             self.scene.get_or_insert_with(|| Scene::new(gpu, shared))
         };
-        scene.compose(&gpu, &mut encoder, &mut canvas, &project, time, size, false);
+        // Another canvas than the window's: the compositor draws it whatever it drew last.
+        scene.compositor.invalidate();
+        scene.compose(
+            &gpu,
+            &mut encoder,
+            &mut canvas,
+            &project,
+            time,
+            size,
+            false,
+            compare.then_some(&mut before),
+        );
         let offscreen = self.offscreen.as_mut()?;
         offscreen.canvas = canvas;
+        offscreen.before = before;
         let canvas = offscreen.canvas.as_ref()?;
         if offscreen
             .readback
@@ -1748,10 +1924,20 @@ impl RenderLoop {
                 label: Some("preview"),
             });
         let mut canvas = self.canvas.take();
-        let composed =
-            self.scene()
-                .compose(&gpu, &mut encoder, &mut canvas, &project, time, size, true);
+        let mut before = self.before.take();
+        let compare = self.compare;
+        let composed = self.scene().compose(
+            &gpu,
+            &mut encoder,
+            &mut canvas,
+            &project,
+            time,
+            size,
+            true,
+            compare.then_some(&mut before),
+        );
         self.canvas = canvas;
+        self.before = before;
         let late_layers = composed.late_layers;
         let rect = present_rect(canvas_size, surface_size, self.view);
         let layout = (!always).then(|| self.layout(&project, rect));

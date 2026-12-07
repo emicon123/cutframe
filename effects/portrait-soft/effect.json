@@ -1,0 +1,27 @@
+{
+  "id": "portrait-soft",
+  "version": 1,
+  "kind": "filter",
+  "category": "natural",
+  "name": {
+    "en": "Soft portrait",
+    "pl": "Miękki portret"
+  },
+  "description": {
+    "en": "Low contrast, warm mid-tones and soft highlights.",
+    "pl": "Niski kontrast, ciepłe półtony i miękkie światła."
+  },
+  "tags": {
+    "en": [
+      "portrait",
+      "soft",
+      "skin"
+    ],
+    "pl": [
+      "portret",
+      "miękki",
+      "skóra"
+    ]
+  },
+  "params": []
+}

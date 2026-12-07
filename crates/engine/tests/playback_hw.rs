@@ -120,6 +120,7 @@ fn start_export(
         cover: None,
         fonts: Default::default(),
         catalog: Default::default(),
+        luts: Default::default(),
     };
     eprintln!(
         "background export with {:?}",

@@ -49,6 +49,8 @@ pub struct StillExportRequest {
     pub fonts: crate::text::FontLibraryHandle,
     /// The effect packages clip animations resolve against.
     pub catalog: Arc<app_core::effects::EffectCatalog>,
+    /// The project's parsed LUTs: the preview's store, so the still matches it.
+    pub luts: crate::render::LutStore,
     /// The final path, validated (`output::validate_output_path`).
     pub output: PathBuf,
     /// Replace an existing file at `output`.
@@ -118,6 +120,7 @@ fn render_and_encode(
     let mut renderer = OfflineRenderer::new(gpu, OfflineOptions::default());
     renderer.set_fonts(req.fonts.clone());
     renderer.set_catalog(Arc::clone(&req.catalog));
+    renderer.set_luts(req.luts.clone());
     obs.stage(ExportStage::Encoding);
     obs.set_total(1);
     let rgba = match renderer.render_frame(&req.project, plan.frame, size, OutputFormat::Rgba8) {

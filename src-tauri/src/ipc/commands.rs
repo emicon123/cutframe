@@ -2506,6 +2506,7 @@ pub async fn start_export(
         files: std::sync::Arc::clone(&state.exported_files),
         fonts: state.fonts.handle.clone(),
         catalog: std::sync::Arc::clone(&state.effects),
+        luts: state.luts.clone(),
     };
     export::start(&state.jobs, env, prepared)
 }

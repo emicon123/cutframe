@@ -1,0 +1,27 @@
+{
+  "id": "golden-hour",
+  "version": 1,
+  "kind": "filter",
+  "category": "warm",
+  "name": {
+    "en": "Golden hour",
+    "pl": "Złota godzina"
+  },
+  "description": {
+    "en": "Orange highlights and a warm white balance.",
+    "pl": "Pomarańczowe światła i ciepły balans bieli."
+  },
+  "tags": {
+    "en": [
+      "sunset",
+      "golden",
+      "warm"
+    ],
+    "pl": [
+      "zachód",
+      "złoty",
+      "ciepły"
+    ]
+  },
+  "params": []
+}

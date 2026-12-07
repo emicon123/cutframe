@@ -1,0 +1,29 @@
+{
+  "id": "teal-orange",
+  "version": 1,
+  "kind": "filter",
+  "category": "film",
+  "name": {
+    "en": "Teal & orange",
+    "pl": "Turkus i pomarańcz"
+  },
+  "description": {
+    "en": "Teal shadows with orange skin and highlights, a cinematic look.",
+    "pl": "Turkusowe cienie oraz pomarańczowa skóra i światła, filmowy wygląd."
+  },
+  "tags": {
+    "en": [
+      "cinematic",
+      "teal",
+      "orange",
+      "film"
+    ],
+    "pl": [
+      "kinowy",
+      "turkus",
+      "pomarańcz",
+      "film"
+    ]
+  },
+  "params": []
+}

@@ -67,6 +67,9 @@ pub struct AppState {
     /// The installed effect packages (ADR-0008, design `effects.md` §3.1): immutable per session,
     /// shared by `list_effects`, the `media://effect` route and, from task 0540, the render plan.
     pub effects: Arc<app_core::effects::EffectCatalog>,
+    /// The open project's parsed LUTs (task 0540 §B), shared with the preview and exports.
+    /// Filled when a project opens and on `import_lut` / `relink_lut`.
+    pub luts: engine::render::LutStore,
     /// The running transcription (one at a time, design `captions.md` §4.1).
     pub transcription: Arc<crate::captions::TranscriptionSlot>,
 }
@@ -217,6 +220,7 @@ impl AppState {
             exported_files: Arc::default(),
             fonts: Fonts::default(),
             effects: Arc::new(app_core::effects::EffectCatalog::default()),
+            luts: engine::render::LutStore::default(),
             transcription: Arc::default(),
         }
     }

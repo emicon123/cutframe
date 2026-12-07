@@ -508,6 +508,7 @@ fn a_jpeg_still_decodes_at_the_canvas_size_with_close_colours() {
             plan,
             fonts: Default::default(),
             catalog: Default::default(),
+            luts: Default::default(),
             output: target.clone(),
             overwrite: false,
         },

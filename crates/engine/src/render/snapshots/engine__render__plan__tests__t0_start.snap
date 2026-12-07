@@ -75,6 +75,7 @@ RenderPlan {
                 bottom: 0.0,
             },
             opacity: 1.0,
+            effects: [],
         },
         LayerPlan {
             clip: ClipId(
@@ -117,6 +118,7 @@ RenderPlan {
                 bottom: 0.0,
             },
             opacity: 0.5,
+            effects: [],
         },
         LayerPlan {
             clip: ClipId(
@@ -241,6 +243,7 @@ RenderPlan {
                 bottom: 0.0,
             },
             opacity: 1.0,
+            effects: [],
         },
     ],
 }

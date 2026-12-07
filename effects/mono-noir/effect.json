@@ -1,0 +1,27 @@
+{
+  "id": "mono-noir",
+  "version": 1,
+  "kind": "filter",
+  "category": "blackWhite",
+  "name": {
+    "en": "Noir",
+    "pl": "Noir"
+  },
+  "description": {
+    "en": "Hard black and white with crushed blacks.",
+    "pl": "Twarda czerń i biel z głębokimi czerniami."
+  },
+  "tags": {
+    "en": [
+      "noir",
+      "black and white",
+      "dramatic"
+    ],
+    "pl": [
+      "noir",
+      "czarno-białe",
+      "dramatyczny"
+    ]
+  },
+  "params": []
+}

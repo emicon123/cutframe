@@ -369,6 +369,7 @@ fn plan_of(provider: &Synthetic, canvas: (u32, u32), render: (u32, u32), n: i64)
                 ),
                 crop: Default::default(),
                 opacity: if i == 0 { 1.0 } else { 0.5 },
+                effects: Vec::new(),
             }
         })
         .collect();

@@ -1315,6 +1315,7 @@ fn a_png_still_export_matches_the_golden_frame() {
             plan,
             fonts: test_fonts(),
             catalog: Default::default(),
+            luts: Default::default(),
             output: target.clone(),
             overwrite: false,
         },
@@ -1769,3 +1770,7 @@ fn text_at_half_render_size_matches_the_full_size_layout() {
         "{f1} {h1}"
     );
 }
+
+/// Filters, `adjust`, LUTs and adjustment layers (task 0540).
+#[path = "golden_effects/scenes.rs"]
+mod effects;

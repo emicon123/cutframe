@@ -594,6 +594,8 @@ pub struct ExportEnv {
     pub fonts: engine::text::FontLibraryHandle,
     /// The effect packages clip animations resolve against.
     pub catalog: Arc<app_core::effects::EffectCatalog>,
+    /// The project's parsed LUTs (task 0540 §B).
+    pub luts: engine::render::LutStore,
 }
 
 impl std::fmt::Debug for ExportEnv {
@@ -685,6 +687,7 @@ fn run_target(
                 cover: cover.clone(),
                 fonts: env.fonts.clone(),
                 catalog: Arc::clone(&env.catalog),
+                luts: env.luts.clone(),
             };
             tracing::info!(
                 path = %request.output.display(),
@@ -716,6 +719,7 @@ fn run_target(
                     plan: *plan,
                     fonts: env.fonts.clone(),
                     catalog: Arc::clone(&env.catalog),
+                    luts: env.luts.clone(),
                     output,
                     overwrite,
                 },

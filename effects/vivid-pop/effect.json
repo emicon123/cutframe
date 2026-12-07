@@ -1,0 +1,27 @@
+{
+  "id": "vivid-pop",
+  "version": 1,
+  "kind": "filter",
+  "category": "vivid",
+  "name": {
+    "en": "Vivid pop",
+    "pl": "Żywe kolory"
+  },
+  "description": {
+    "en": "Stronger saturation and contrast.",
+    "pl": "Mocniejsze nasycenie i kontrast."
+  },
+  "tags": {
+    "en": [
+      "vivid",
+      "saturated",
+      "pop"
+    ],
+    "pl": [
+      "żywy",
+      "nasycony",
+      "pop"
+    ]
+  },
+  "params": []
+}

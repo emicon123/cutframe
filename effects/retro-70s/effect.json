@@ -1,0 +1,29 @@
+{
+  "id": "retro-70s",
+  "version": 1,
+  "kind": "filter",
+  "category": "vintage",
+  "name": {
+    "en": "Retro 70s",
+    "pl": "Retro lata 70."
+  },
+  "description": {
+    "en": "A yellow-brown cast, faded with soft contrast.",
+    "pl": "Żółto-brązowe zabarwienie, wyblakłe, z miękkim kontrastem."
+  },
+  "tags": {
+    "en": [
+      "retro",
+      "70s",
+      "vintage",
+      "warm"
+    ],
+    "pl": [
+      "retro",
+      "lata 70.",
+      "vintage",
+      "ciepły"
+    ]
+  },
+  "params": []
+}

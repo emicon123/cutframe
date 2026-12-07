@@ -10,12 +10,14 @@ pub(crate) mod convert;
 #[cfg(test)]
 mod convert_parity;
 pub mod frames;
+pub mod fx;
 mod gpu;
 pub mod offline;
 mod offscreen;
 pub mod overlay;
 pub mod plan;
 pub(crate) mod present;
+pub mod sample;
 #[cfg(test)]
 mod timing;
 pub mod view;
@@ -28,6 +30,7 @@ pub use convert::{AlphaMode, ConvertParams, TransferPath};
 pub use frames::{
     FetchPolicy, FrameId, FrameLookup, FrameProvider, FrameRef, Pace, PlaceholderKind,
 };
+pub use fx::LutStore;
 pub use gpu::{AdapterMode, DeviceKind, FallbackReason, GpuContext, GpuError, GpuInfo};
 pub use offline::{
     FailedMedia, OfflineOptions, OfflineRenderer, OutputFormat, RenderError, RenderedFrame,
@@ -38,9 +41,11 @@ pub use overlay::{
     Guide, LayoutHandles, LayoutLayer, PreviewLayout, PreviewOverlay, layout as preview_layout,
 };
 pub use plan::{
-    Affine2, BackgroundPlan, BlurSource, FillSpan, FixedMeasure, LayerContent, LayerPlan, NoText,
-    RenderPlan, TextLayer, TextMeasure, build_plan, build_plan_with, render_size,
+    Affine2, BackgroundPlan, BlurSource, EffectPass, FillSpan, FixedMeasure, LayerContent,
+    LayerPlan, NoText, PlanOptions, RenderPlan, TextLayer, TextMeasure, build_plan,
+    build_plan_options, build_plan_with, render_size,
 };
+pub use sample::{SAMPLE_WIDTH, SampledFrame, sample_clip};
 pub use view::{
     MAX_ZOOM_PERCENT, MIN_ZOOM_PERCENT, PreviewQuality, PreviewView, PreviewZoom, present_rect,
     preview_render_size,

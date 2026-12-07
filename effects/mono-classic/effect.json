@@ -1,0 +1,27 @@
+{
+  "id": "mono-classic",
+  "version": 1,
+  "kind": "filter",
+  "category": "blackWhite",
+  "name": {
+    "en": "Classic mono",
+    "pl": "Klasyczna czerń i biel"
+  },
+  "description": {
+    "en": "Neutral black and white with gentle contrast.",
+    "pl": "Neutralna czerń i biel z łagodnym kontrastem."
+  },
+  "tags": {
+    "en": [
+      "black and white",
+      "mono",
+      "classic"
+    ],
+    "pl": [
+      "czarno-białe",
+      "mono",
+      "klasyczny"
+    ]
+  },
+  "params": []
+}

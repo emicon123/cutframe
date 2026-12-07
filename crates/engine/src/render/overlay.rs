@@ -186,6 +186,7 @@ pub fn layout(
     let layers: Vec<LayoutLayer> = plan.map_or_else(Vec::new, |plan| {
         plan.layers
             .iter()
+            .filter(|layer| !matches!(layer.content, super::plan::LayerContent::Adjustment))
             .map(|layer| LayoutLayer {
                 clip: layer.clip,
                 corners: layer.visible_quad().map(to_window),

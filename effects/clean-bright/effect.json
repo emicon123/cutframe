@@ -1,0 +1,27 @@
+{
+  "id": "clean-bright",
+  "version": 1,
+  "kind": "filter",
+  "category": "natural",
+  "name": {
+    "en": "Clean & bright",
+    "pl": "Czysty i jasny"
+  },
+  "description": {
+    "en": "A slight lift, a touch of contrast and vibrance.",
+    "pl": "Lekkie rozjaśnienie, odrobina kontrastu i jaskrawości."
+  },
+  "tags": {
+    "en": [
+      "bright",
+      "clean",
+      "natural"
+    ],
+    "pl": [
+      "jasny",
+      "czysty",
+      "naturalny"
+    ]
+  },
+  "params": []
+}

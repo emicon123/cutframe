@@ -373,6 +373,7 @@ pub fn run() {
                 state.shared_snapshot(),
                 fonts.handle.clone(),
                 Arc::clone(&effects),
+                state.luts.clone(),
             );
             app.manage(
                 state

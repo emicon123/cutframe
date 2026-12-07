@@ -154,7 +154,13 @@ impl OfflineRenderer {
     /// Resolves clip animations against `catalog` (an empty catalogue draws clips as if they had
     /// no animation).
     pub fn set_catalog(&mut self, catalog: Arc<EffectCatalog>) {
+        self.compositor.set_catalog(Arc::clone(&catalog));
         self.catalog = catalog;
+    }
+
+    /// Looks the LUTs of `adjust` instances up in `luts` (the preview's store, so exports match).
+    pub fn set_luts(&mut self, luts: super::fx::LutStore) {
+        self.compositor.set_luts(luts);
     }
 
     /// Draws text with `fonts` (the same library as the preview, so titles match; a new

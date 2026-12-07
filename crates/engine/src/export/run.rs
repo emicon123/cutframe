@@ -116,6 +116,8 @@ pub struct ExportRequest {
     pub fonts: crate::text::FontLibraryHandle,
     /// The effect packages clip animations resolve against.
     pub catalog: Arc<app_core::effects::EffectCatalog>,
+    /// The project's parsed LUTs: the preview's store, so export matches it.
+    pub luts: crate::render::LutStore,
 }
 
 /// An audio-only export, everything decided before it starts.
@@ -299,6 +301,7 @@ pub fn run_export_with(
     let mut renderer = OfflineRenderer::new(Arc::clone(&gpu), OfflineOptions::default());
     renderer.set_fonts(req.fonts.clone());
     renderer.set_catalog(Arc::clone(&req.catalog));
+    renderer.set_luts(req.luts.clone());
     let mut stats = Stats::default();
     let cover = match &req.cover {
         Some(source) => {

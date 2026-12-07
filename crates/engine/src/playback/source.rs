@@ -220,6 +220,7 @@ pub fn source_project(timeline: &Project, asset: &MediaAsset) -> Project {
         visual: Some(VisualProps::default()),
         audio: sounds.then(AudioProps::default),
         animations: app_core::effects::ClipAnimations::default(),
+        effects: Vec::new(),
     };
     let track = Track {
         id: TrackId(id),
@@ -237,6 +238,7 @@ pub fn source_project(timeline: &Project, asset: &MediaAsset) -> Project {
         markers: Vec::new(),
         tracks: vec![track],
         media: vec![asset.clone()],
+        luts: Vec::new(),
     }
 }
 

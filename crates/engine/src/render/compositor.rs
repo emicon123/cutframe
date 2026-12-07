@@ -25,6 +25,15 @@
 //!    rotated, mirrored and non-uniformly scaled quads are plain draws), showing the crop's UV
 //!    sub-rectangle, opacity applied to the premultiplied colour, blended premultiplied-over.
 //!
+//! **Effects** (task 0540, design `effects.md` §5.2): before the layer pass, each layer with
+//! [`LayerPlan::effects`] runs them over its converted source, text raster or (colour clips) a
+//! texture filled with the colour, at that texture's size, through the [`FxRunner`]; the layer
+//! pass then draws the result in place of the source (so effects move, scale and rotate with the
+//! clip, and a blurred background shows the main clip after its effects). An adjustment layer
+//! ends the layer pass: the canvas so far is copied into a pooled texture, the adjustment's
+//! passes run over that copy and the last one writes the canvas, then the layer pass continues
+//! with the canvas loaded. Effect textures are pooled; nothing is cached across frames.
+//!
 //! **Text layers** (design `text.md` §5.2, §5.3): the compositor's [`TextEngine`] rasters a title
 //! on the CPU into a premultiplied RGBA8 texture, which the layer pass draws like a converted
 //! source. Rasters are cached by layer content, style, spans and canvas plus the raster-scale
@@ -49,6 +58,7 @@ use bytemuck::{Pod, Zeroable};
 use super::GpuContext;
 use super::convert::{CONVERT_FORMAT, ConvertParams, ConvertPass, SourceTextures, convert_size};
 use super::frames::{FetchPolicy, FrameId, FrameLookup, FrameProvider, FrameRef, PlaceholderKind};
+use super::fx::{FxRunner, LutStore};
 use super::plan::{Affine2, BackgroundPlan, LayerContent, LayerPlan, RenderPlan, TextMeasure};
 use crate::media::FrameData;
 use crate::text::{FontLibraryHandle, TextEngine, layer_key};
@@ -108,7 +118,8 @@ pub fn create_canvas(
         format: CANVAS_FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT
             | wgpu::TextureUsages::TEXTURE_BINDING
-            | wgpu::TextureUsages::COPY_SRC,
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -224,6 +235,7 @@ struct TextKey {
 #[derive(Debug)]
 struct TextEntry {
     view: wgpu::TextureView,
+    size: (u32, u32),
     bind_group: Option<wgpu::BindGroup>,
     bytes: u64,
     last_used: u64,
@@ -647,6 +659,10 @@ enum Bind {
     Text(TextKey),
     /// The blurred background.
     Blurred,
+    /// The effect output of layer `n` (this composite's `fx_out`).
+    Fx(usize),
+    /// Not a draw: the adjustment layer `n` runs here, between two layer passes.
+    Adjust(usize),
 }
 
 /// The shader's `Blur` uniform.
@@ -868,6 +884,8 @@ struct Last {
     canvas: wgpu::TextureView,
     plan: RenderPlan,
     keys: Vec<LayerKey>,
+    /// The LUT store's generation: a relinked LUT redraws an otherwise unchanged plan.
+    luts: u64,
 }
 
 /// Pipelines, the source-texture cache and the hold list of one consumer (the preview, or one
@@ -878,6 +896,9 @@ pub struct Compositor {
     convert: ConvertPass,
     layers: LayerPass,
     blur: BlurPass,
+    fx: FxRunner,
+    /// The layer bind group of each layer's effect output in the current composite.
+    fx_out: Vec<Option<wgpu::BindGroup>>,
     cache: SourceCache,
     /// Lays out and rasters text layers; also the plan's [`TextMeasure`] (`text_engine`).
     text: TextEngine,
@@ -917,6 +938,8 @@ impl Compositor {
             convert: ConvertPass::new(&gpu.device),
             layers: LayerPass::new(&gpu.device),
             blur: BlurPass::new(&gpu.device),
+            fx: FxRunner::new(&gpu.device, &gpu.queue),
+            fx_out: Vec::new(),
             cache: SourceCache::new(config.budget),
             text: TextEngine::new(FontLibraryHandle::empty()),
             texts: TextCache::default(),
@@ -944,6 +967,19 @@ impl Compositor {
     pub fn set_fonts(&mut self, fonts: FontLibraryHandle) {
         self.text.set_fonts(fonts);
         self.texts.clear();
+        self.last = None;
+    }
+
+    /// Runs effect passes with `catalog`'s packages (a new compositor has none: every pass is
+    /// bypassed). Pass the catalogue the plans are built with.
+    pub fn set_catalog(&mut self, catalog: Arc<app_core::effects::EffectCatalog>) {
+        self.fx.set_catalog(catalog);
+        self.last = None;
+    }
+
+    /// Looks LUTs up in `luts` (a new compositor has an empty store: LUTs render as none).
+    pub fn set_luts(&mut self, luts: LutStore) {
+        self.fx.set_luts(luts);
         self.last = None;
     }
 
@@ -985,8 +1021,12 @@ impl Compositor {
         }
         let outcome = self.fetch(plan, frames);
         let keep = outcome.missing_layers > 0 && missing == MissingLayers::KeepCanvas;
+        let luts = self.fx.lut_generation();
         let unchanged = self.last.as_ref().is_some_and(|last| {
-            last.canvas == *canvas && last.plan == *plan && last.keys == self.keys
+            last.canvas == *canvas
+                && last.plan == *plan
+                && last.keys == self.keys
+                && last.luts == luts
         });
         if keep || unchanged {
             self.resolved.clear();
@@ -1012,6 +1052,7 @@ impl Compositor {
             Some(last) => {
                 last.canvas = canvas.clone();
                 last.plan.clone_from(plan);
+                last.luts = luts;
                 self.keys = std::mem::replace(&mut last.keys, keys);
             }
             None => {
@@ -1019,6 +1060,7 @@ impl Compositor {
                     canvas: canvas.clone(),
                     plan: plan.clone(),
                     keys,
+                    luts,
                 });
             }
         }
@@ -1142,8 +1184,9 @@ impl Compositor {
                 self.keys.push(LayerKey::Plan);
                 return Resolved::Stripes(*kind);
             }
-            // Text layers are resolved by `fetch` (they need the layer's transform).
-            LayerContent::Text(_) => {
+            // Text layers are resolved by `fetch` (they need the layer's transform); adjustment
+            // layers have no source.
+            LayerContent::Text(_) | LayerContent::Adjustment => {
                 self.keys.push(LayerKey::Plan);
                 return Resolved::Skip;
             }
@@ -1286,6 +1329,7 @@ impl Compositor {
                 key,
                 TextEntry {
                     view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
+                    size: (image.width, image.height),
                     bind_group: None,
                     bytes,
                     last_used: now,
@@ -1316,6 +1360,7 @@ impl Compositor {
             }
         }
         let render = plan.render_size;
+        self.run_layer_effects(gpu, encoder, plan);
         let period = (plan.canvas.0.max(plan.canvas.1) as f32 / STRIPES_PER_LONG_SIDE)
             .round()
             .max(2.0);
@@ -1362,15 +1407,19 @@ impl Compositor {
                 if let Some(main) = main
                     && let (Some(resolved), Some(layer)) =
                         (self.resolved.get(main.layer), plan.layers.get(main.layer))
-                    && let Some((uniforms, bind)) = layer_uniforms(
-                        resolved,
-                        &self.targets,
-                        main.transform,
-                        layer.crop,
-                        1.0,
-                        size,
-                        plan.canvas,
-                        period,
+                    && let Some((uniforms, bind)) = with_fx(
+                        &self.fx_out,
+                        main.layer,
+                        layer_uniforms(
+                            resolved,
+                            &self.targets,
+                            main.transform,
+                            layer.crop,
+                            1.0,
+                            size,
+                            plan.canvas,
+                            period,
+                        ),
                     )
                 {
                     let offset = put(&mut self.layers.staging, &uniforms);
@@ -1384,16 +1433,24 @@ impl Compositor {
             }
         }
 
-        for (layer, resolved) in plan.layers.iter().zip(&self.resolved) {
-            if let Some((uniforms, bind)) = layer_uniforms(
-                resolved,
-                &self.targets,
-                layer.transform,
-                layer.crop,
-                layer.opacity,
-                render,
-                plan.canvas,
-                period,
+        for (index, (layer, resolved)) in plan.layers.iter().zip(&self.resolved).enumerate() {
+            if matches!(layer.content, LayerContent::Adjustment) {
+                self.draws.push((0, Bind::Adjust(index)));
+                continue;
+            }
+            if let Some((uniforms, bind)) = with_fx(
+                &self.fx_out,
+                index,
+                layer_uniforms(
+                    resolved,
+                    &self.targets,
+                    layer.transform,
+                    layer.crop,
+                    layer.opacity,
+                    render,
+                    plan.canvas,
+                    period,
+                ),
             ) {
                 let offset = put(&mut self.layers.staging, &uniforms);
                 self.draws.push((offset, bind));
@@ -1432,7 +1489,14 @@ impl Compositor {
                 gpu.queue
                     .write_buffer(buffer, 0, bytemuck::bytes_of(&uniforms));
             }
-            let fill_group = bind_group_of(&self.cache, &self.layers, fill_bind);
+            let fill_group = match fill_bind {
+                Bind::Fx(index) => self
+                    .fx_out
+                    .get(index)
+                    .and_then(Option::as_ref)
+                    .unwrap_or(&self.layers.solid),
+                other => bind_group_of(&self.cache, &self.layers, other),
+            };
             self.blur.ensure_targets(device, size);
             let targets = self
                 .blur
@@ -1459,28 +1523,151 @@ impl Compositor {
             }
         }
 
-        let mut pass = canvas_pass(encoder, "compositor.layers", canvas, clear);
-        pass.set_pipeline(&self.layers.pipeline);
-        for &(offset, bind) in &self.draws {
-            let group = match bind {
-                Bind::Blurred => self
-                    .blur
-                    .targets
-                    .as_ref()
-                    .and_then(|t| t.composite.as_ref())
-                    .unwrap_or(&self.layers.solid),
-                Bind::Text(key) => self
-                    .texts
-                    .entries
-                    .get(&key)
-                    .and_then(|e| e.bind_group.as_ref())
-                    .unwrap_or(&self.layers.solid),
-                other => bind_group_of(&self.cache, &self.layers, other),
+        // Layer passes, split at adjustment layers (module docs).
+        let mut load = Some(clear);
+        let mut start = 0;
+        let draws = std::mem::take(&mut self.draws);
+        for end in 0..=draws.len() {
+            let adjust = match draws.get(end) {
+                Some(&(_, Bind::Adjust(index))) => Some(index),
+                Some(_) => continue,
+                None => None,
             };
-            pass.set_bind_group(0, group, &[offset]);
-            pass.draw(0..6, 0..1);
+            if load.is_some() || start < end {
+                let mut pass = canvas_pass_with(encoder, "compositor.layers", canvas, load);
+                pass.set_pipeline(&self.layers.pipeline);
+                for &(offset, bind) in &draws[start..end] {
+                    pass.set_bind_group(0, self.group_of(bind), &[offset]);
+                    pass.draw(0..6, 0..1);
+                }
+            }
+            load = None;
+            start = end + 1;
+            if let Some(index) = adjust
+                && let Some(layer) = plan.layers.get(index)
+            {
+                let size = (render.0.max(1), render.1.max(1));
+                let copy = self.fx.target(device, size);
+                encoder.copy_texture_to_texture(
+                    canvas.texture().as_image_copy(),
+                    copy.texture().as_image_copy(),
+                    wgpu::Extent3d {
+                        width: size.0,
+                        height: size.1,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                self.fx.run(
+                    device,
+                    &gpu.queue,
+                    encoder,
+                    &layer.effects,
+                    &copy,
+                    size,
+                    Some(canvas),
+                );
+            }
+        }
+        self.draws = draws;
+        self.fx.finish(&gpu.queue);
+    }
+
+    /// The layer-pipeline bind group of a draw.
+    fn group_of(&self, bind: Bind) -> &wgpu::BindGroup {
+        match bind {
+            Bind::Blurred => self
+                .blur
+                .targets
+                .as_ref()
+                .and_then(|t| t.composite.as_ref())
+                .unwrap_or(&self.layers.solid),
+            Bind::Text(key) => self
+                .texts
+                .entries
+                .get(&key)
+                .and_then(|e| e.bind_group.as_ref())
+                .unwrap_or(&self.layers.solid),
+            Bind::Fx(index) => self
+                .fx_out
+                .get(index)
+                .and_then(Option::as_ref)
+                .unwrap_or(&self.layers.solid),
+            other => bind_group_of(&self.cache, &self.layers, other),
         }
     }
+
+    /// Runs each layer's effects over its source (module docs); fills `fx_out`. Also starts the
+    /// effect runner's composite (adjustment layers run later, in [`Self::draw_layers`]).
+    fn run_layer_effects(
+        &mut self,
+        gpu: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
+        plan: &RenderPlan,
+    ) {
+        let device = &gpu.device;
+        let slots = plan
+            .layers
+            .iter()
+            .map(|layer| self.fx.slots_of(&layer.effects))
+            .sum();
+        self.fx.begin(device, slots);
+        self.fx_out.clear();
+        self.fx_out.resize_with(plan.layers.len(), || None);
+        let scale = render_scale(plan.render_size, plan.canvas);
+        for (index, (layer, resolved)) in plan.layers.iter().zip(&self.resolved).enumerate() {
+            if layer.effects.is_empty() || matches!(layer.content, LayerContent::Adjustment) {
+                continue;
+            }
+            let input = match resolved {
+                Resolved::Source(target) => self.targets[*target].key.and_then(|key| {
+                    self.cache
+                        .entries
+                        .get(&key)
+                        .map(|entry| (entry.view.clone(), key.size))
+                }),
+                Resolved::Text(key) => self
+                    .texts
+                    .entries
+                    .get(key)
+                    .map(|entry| (entry.view.clone(), entry.size)),
+                Resolved::Solid(color) => {
+                    let size = on_canvas_size(layer.transform, layer.crop, scale);
+                    let view = self.fx.target(device, size);
+                    drop(canvas_pass(encoder, "compositor.fx_fill", &view, *color));
+                    Some((view, (size.0.max(1), size.1.max(1))))
+                }
+                Resolved::Stripes(_) | Resolved::Skip => None,
+            };
+            let Some((view, size)) = input else {
+                continue;
+            };
+            if let Some(out) = self.fx.run(
+                device,
+                &gpu.queue,
+                encoder,
+                &layer.effects,
+                &view,
+                size,
+                None,
+            ) {
+                self.fx_out[index] = Some(self.layers.bind_group(device, &out));
+            }
+        }
+    }
+}
+
+/// `drawn` with the effect output of layer `index` in place of its source, when there is one.
+fn with_fx(
+    fx_out: &[Option<wgpu::BindGroup>],
+    index: usize,
+    drawn: Option<(LayerUniforms, Bind)>,
+) -> Option<(LayerUniforms, Bind)> {
+    let (mut uniforms, bind) = drawn?;
+    if fx_out.get(index).is_some_and(Option::is_some) {
+        uniforms.mode = [MODE_TEXTURE, 0, 0, 0];
+        return Some((uniforms, Bind::Fx(index)));
+    }
+    Some((uniforms, bind))
 }
 
 /// A render pass over `view` that clears it to the premultiplied colour `clear`.
@@ -1488,8 +1675,27 @@ fn canvas_pass<'e>(
     encoder: &'e mut wgpu::CommandEncoder,
     label: &str,
     view: &wgpu::TextureView,
-    [r, g, b, a]: [f32; 4],
+    clear: [f32; 4],
 ) -> wgpu::RenderPass<'e> {
+    canvas_pass_with(encoder, label, view, Some(clear))
+}
+
+/// A render pass over `view` that clears it to `clear`, or keeps its contents (`None`).
+fn canvas_pass_with<'e>(
+    encoder: &'e mut wgpu::CommandEncoder,
+    label: &str,
+    view: &wgpu::TextureView,
+    clear: Option<[f32; 4]>,
+) -> wgpu::RenderPass<'e> {
+    let load = match clear {
+        Some([r, g, b, a]) => wgpu::LoadOp::Clear(wgpu::Color {
+            r: f64::from(r),
+            g: f64::from(g),
+            b: f64::from(b),
+            a: f64::from(a),
+        }),
+        None => wgpu::LoadOp::Load,
+    };
     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some(label),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1497,12 +1703,7 @@ fn canvas_pass<'e>(
             depth_slice: None,
             resolve_target: None,
             ops: wgpu::Operations {
-                load: wgpu::LoadOp::Clear(wgpu::Color {
-                    r: f64::from(r),
-                    g: f64::from(g),
-                    b: f64::from(b),
-                    a: f64::from(a),
-                }),
+                load,
                 store: wgpu::StoreOp::Store,
             },
         })],
@@ -1522,7 +1723,9 @@ fn bind_group_of<'a>(
             .get(&key)
             .and_then(|entry| entry.bind_group.as_ref())
             .unwrap_or(&layers.solid),
-        Bind::Solid | Bind::Blurred | Bind::Text(_) => &layers.solid,
+        Bind::Solid | Bind::Blurred | Bind::Text(_) | Bind::Fx(_) | Bind::Adjust(_) => {
+            &layers.solid
+        }
     }
 }
 
@@ -1676,6 +1879,7 @@ mod tests {
             transform,
             crop: Default::default(),
             opacity: 1.0,
+            effects: Vec::new(),
         };
         let plan = RenderPlan {
             frame: 0,

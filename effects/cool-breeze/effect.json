@@ -1,0 +1,27 @@
+{
+  "id": "cool-breeze",
+  "version": 1,
+  "kind": "filter",
+  "category": "cool",
+  "name": {
+    "en": "Cool breeze",
+    "pl": "Chłodna bryza"
+  },
+  "description": {
+    "en": "A blue cast with crisp contrast.",
+    "pl": "Niebieskie zabarwienie i wyraźny kontrast."
+  },
+  "tags": {
+    "en": [
+      "cool",
+      "blue",
+      "crisp"
+    ],
+    "pl": [
+      "chłodny",
+      "niebieski",
+      "wyraźny"
+    ]
+  },
+  "params": []
+}

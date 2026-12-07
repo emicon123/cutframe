@@ -60,6 +60,7 @@ impl Preview {
         snapshot: Arc<ArcSwap<Project>>,
         fonts: engine::text::FontLibraryHandle,
         catalog: Arc<app_core::effects::EffectCatalog>,
+        luts: engine::render::LutStore,
     ) -> Option<Self> {
         let visibility = Mutex::new(Visibility::INITIAL);
         let native = Arc::new(AtomicBool::new(cfg!(windows)));
@@ -71,6 +72,7 @@ impl Preview {
             on_layout: report_layouts(app),
             fonts,
             catalog,
+            luts,
             ..PreviewSetup::with_sound(snapshot)
         };
 

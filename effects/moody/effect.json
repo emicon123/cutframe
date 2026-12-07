@@ -1,0 +1,27 @@
+{
+  "id": "moody",
+  "version": 1,
+  "kind": "filter",
+  "category": "other",
+  "name": {
+    "en": "Moody",
+    "pl": "Nastrojowy"
+  },
+  "description": {
+    "en": "Darker, with muted greens and cool shadows.",
+    "pl": "Ciemniejszy, ze stonowaną zielenią i chłodnymi cieniami."
+  },
+  "tags": {
+    "en": [
+      "moody",
+      "dark",
+      "muted"
+    ],
+    "pl": [
+      "nastrojowy",
+      "ciemny",
+      "stonowany"
+    ]
+  },
+  "params": []
+}

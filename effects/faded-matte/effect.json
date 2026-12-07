@@ -1,0 +1,27 @@
+{
+  "id": "faded-matte",
+  "version": 1,
+  "kind": "filter",
+  "category": "vintage",
+  "name": {
+    "en": "Faded matte",
+    "pl": "Matowy wyblakły"
+  },
+  "description": {
+    "en": "Lifted blacks and low saturation.",
+    "pl": "Podniesione czernie i niskie nasycenie."
+  },
+  "tags": {
+    "en": [
+      "matte",
+      "faded",
+      "vintage"
+    ],
+    "pl": [
+      "matowy",
+      "wyblakły",
+      "vintage"
+    ]
+  },
+  "params": []
+}
