@@ -35,6 +35,12 @@ export type ClipSnapshot = {
   duration: number;
   source: { kind: string; [key: string]: unknown };
   visual: { [key: string]: unknown } | null;
+  /** Filters, `adjust` and effects (task 0540). */
+  effects?: {
+    id: string;
+    effect: { id: string; version: number };
+    params: { [key: string]: { value: unknown } };
+  }[];
 };
 export type TrackSnapshot = { id: string; kind: string; name: string; clips: ClipSnapshot[] };
 export type MediaSnapshot = {

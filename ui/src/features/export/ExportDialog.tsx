@@ -26,6 +26,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { burnInSummary } from "@/features/captions/captions";
+import { missingLutsInUse } from "@/features/looks/looks";
 import { openRelink } from "@/features/media-bin/relinkStore";
 import { usePreviewOccluder } from "@/features/preview/occlusion";
 import { t } from "@/i18n";
@@ -523,6 +524,7 @@ function ExportFormView({ project }: { project: ProjectView }) {
           <p className="text-muted-foreground">{t.export.checking}</p>
         )}
         {form.kind === "video" && <CaptionsLine project={project} />}
+        {form.kind !== "audio" && <MissingLutsLine project={project} />}
         {busy && <p className="text-xs text-muted-foreground">{t.export.slotBusy}</p>}
         {!fieldError && checkError === null && issues.length > 0 && (
           <ul className="grid gap-1">
@@ -578,6 +580,21 @@ function CaptionsLine({ project }: { project: ProjectView }) {
   return (
     <p className="text-xs text-muted-foreground" title={t.captions.burnIn.hint}>
       {text}
+    </p>
+  );
+}
+
+/**
+ * F2.36: LUTs some clip uses whose file is missing. Never a blocker: the export renders those
+ * clips without the LUT, as the preview does (addendum §B).
+ */
+function MissingLutsLine({ project }: { project: ProjectView }) {
+  const count = missingLutsInUse(project).length;
+  if (count === 0) return null;
+  return (
+    <p className="flex items-start gap-1.5 text-xs" data-testid="export-missing-luts">
+      <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
+      <span className="flex-1">{t.export.missingLuts(count)}</span>
     </p>
   );
 }

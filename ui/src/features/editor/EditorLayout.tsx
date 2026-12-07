@@ -4,7 +4,7 @@ import { type PanelSize, useDefaultLayout } from "react-resizable-panels";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { Inspector } from "@/features/inspector/Inspector";
 import { PreviewArea } from "@/features/preview/PreviewArea";
-import { exitFullScreen } from "@/features/preview/previewStore";
+import { exitFullScreen, setPreviewCompare } from "@/features/preview/previewStore";
 import { Timeline } from "@/features/timeline/Timeline";
 import { type PanelKey, useUiStore } from "@/stores/uiStore";
 
@@ -31,6 +31,8 @@ export function EditorLayout() {
   // Leaving the editor (Home) leaves full screen too: the window must not stay full screen
   // without a preview in it.
   useEffect(() => exitFullScreen, []);
+  // Closing the project (Home) turns the before/after split off (F2.37).
+  useEffect(() => () => setPreviewCompare(false), []);
   return (
     <div className="flex h-full flex-col" data-testid="editor">
       <TopBar />

@@ -7,6 +7,8 @@
  * - Zoom and pan last for the session; `fit` drops the pan.
  * - Full screen is the main window in full-screen mode with the preview area over the whole
  *   webview (ADR-0005 amendment §5); the native preview follows the reported rectangle.
+ * - Before/after compare (F2.37, task 0540 §G): a split of the preview, never saved or exported;
+ *   off again whenever the project closes or another one opens.
  * - The layout of the paused frame on screen (`previewLayout`, preview-manipulation.md §4) for
  *   hit-testing and drag math in `pointer.ts`; fed by `overlaySync.ts`.
  */
@@ -59,6 +61,8 @@ type PreviewStore = {
   /** Canvas fractions from the centre; always zero at `fit`. */
   pan: Pan;
   fullScreen: boolean;
+  /** Before (left of the centre) / after (right) split of the preview (F2.37). */
+  compare: boolean;
   /** The last `previewLayout` from the engine, with non-finite coordinates dropped. */
   layout: ScreenLayout;
 };
@@ -68,6 +72,7 @@ export const usePreviewStore = create<PreviewStore>()(() => ({
   zoom: FIT,
   pan: NO_PAN,
   fullScreen: false,
+  compare: false,
   layout: EMPTY_LAYOUT,
 }));
 
@@ -186,3 +191,20 @@ export function exitFullScreen(): void {
   usePreviewStore.setState({ fullScreen: false });
   applyWindowFullScreen(false);
 }
+
+/** Turns the before/after split on or off (fire-and-forget, like the quality). */
+export function setPreviewCompare(compare: boolean): void {
+  if (usePreviewStore.getState().compare === compare) return;
+  usePreviewStore.setState({ compare });
+  commands.setPreviewCompare(compare).catch(logTransportError("setPreviewCompare"));
+}
+
+/** `\` and the transport bar button (F2.37). */
+export function togglePreviewCompare(): void {
+  setPreviewCompare(!usePreviewStore.getState().compare);
+}
+
+// Compare is a per-project view: another project (or none, after Home) starts without it.
+useProjectStore.subscribe((s, prev) => {
+  if (s.state?.project.id !== prev.state?.project.id) setPreviewCompare(false);
+});

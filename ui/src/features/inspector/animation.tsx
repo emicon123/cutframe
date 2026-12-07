@@ -36,6 +36,7 @@ import {
   createClipEvaluator,
   createPlayheadThrottle,
 } from "@/features/keyframes/throttle";
+import { hasEffectAnimation } from "@/features/looks/looks";
 import { t } from "@/i18n";
 import { frameDuration } from "@/lib/time";
 import { cn } from "@/lib/utils";
@@ -104,7 +105,10 @@ function useClipValues(ids: readonly ClipId[], time: Time | null): ReadonlyMap<C
 export function useAnimationState(items: readonly InspectorItem[], frameRate: { num: number; den: number }) {
   const frame = frameDuration(frameRate);
   const clips = items.map((item) => item.clip);
-  const animatedIds = clips.filter(hasAnimation).map((clip) => clip.id);
+  // Clip properties or look parameters (task 0540) with keyframes: their values come from Rust.
+  const animatedIds = clips
+    .filter((clip) => hasAnimation(clip) || hasEffectAnimation(clip))
+    .map((clip) => clip.id);
   const throttled = useThrottledPlayhead(animatedIds.length > 0);
   // Without animation only "is the playhead over a clip" matters (a diamond can add a keyframe
   // or not): re-render when that flips, never per frame.

@@ -350,7 +350,7 @@ until read (or 4 s when every file was added); a missing-media notice that opens
 the project (name, settings, length) and the **Canvas** section; otherwise the clip sections in
 `registry.ts` (`SECTIONS`: Text, Captions (caption clips only), Font, Paragraph, Gradient, Stroke,
 Shadow, Background, Glow, Highlight (caption clips only) for titles and captions, then Transform,
-Animation, Audio, Speed, Duration). `sections.ts` decides which show: a link group counts as one selected item, a section shows when every item has a clip it
+Animation, Filter, Adjust, Audio, Speed, Duration). `sections.ts` decides which show: a link group counts as one selected item, a section shows when every item has a clip it
 applies to (`applies`), and it edits every selected clip it applies to; `single` sections (Duration,
 sent as `trimClip`) need exactly one. Values come from the model (`shared`: the first value and
 whether the others differ, shown as "Mixed"); clips on a locked track disable the controls.
@@ -397,6 +397,31 @@ whether the others differ, shown as "Mixed"); clips on a locked track disable th
   replaces a combo) in Rust, one undo step; a non-looping combo runs for the whole clip (no
   duration field); a short clip's in + out windows are noted as scaled. Library tiles of animation
   packages apply to the selection on click (`LibraryPanel.tsx`).
+- **Filter** and **Adjust** (F2.28-F2.36, task 0540, design `effects.md` "Task 0540 decisions";
+  `applies`: `hasLooks`, clips that draw and adjustment clips, which show only these two and Clip).
+  Pure logic in `features/looks/looks.ts` (tested): the clip's filter / `adjust` instance by package
+  kind from the catalog (`lookOf`; `adjust` is also recognised by id when the package is missing),
+  the Adjust groups Light / Colour / Tone / Detail / LUT built from the package's `ParamInfo`
+  (`adjustGroups`; an unknown float parameter goes to Other), percent sliders ×100
+  (`sliderScale`), displayed values (evaluated when keyframed), `effectKeyframeToggle` (the
+  diamond of `AnimTarget::Effect`, `mix` for a filter's intensity), the missing-LUT count, preset
+  names and where a library drop lands (`lookDrop`, `adjustmentTrackFor`). Commands in
+  `looks/lookActions.ts`; refs are looked up from the latest project state when a value is sent.
+  *Filter* (`FilterSection.tsx`): "None" (`removeEffects`) and the filter tiles by category (preview
+  strip, `addEffect`, which replaces the clip's filter), the intensity slider (`setEffectParam`
+  `"mix"`, a gesture with the playhead as `at`) with its diamond, the eye toggle
+  (`setEffectEnabled`) and Apply to all (`applyEffectToAll`, one clip that draws). *Adjust*
+  (`AdjustSection.tsx`): Auto (`autoAdjust`, media and freeze clips only), Reset (`resetEffect`,
+  the LUT stays), Apply to all, the eye toggle, collapsible groups of sliders with diamonds, the
+  LUT picker (project LUTs, `setEffectLut`; "Import .cube…" through `openDialog` → `importLut`;
+  a missing LUT shows a badge and "Locate…" → `relinkLut`) and the user's presets
+  (`looks/presetStore.ts`: `listPresets` once, an inline name field for `savePreset`,
+  `applyPreset`, `deletePreset`; not undoable). On a clip without `adjust` the sliders show the
+  neutral defaults: a typed value is one `addEffect` with that value as a setting, a drag first
+  adds a neutral `adjust` (its own undo step) and the drag's updates start once it exists.
+  `lookFields.tsx` holds the shared slider, diamond and eye toggle; `useAnimationState` also
+  evaluates clips whose look parameters are keyframed (`hasEffectAnimation`). Effect keyframes do
+  not appear as timeline diamonds yet.
 - **Canvas** (F1.76, `CanvasSection.tsx`): kind buttons Colour / Blur / Image (one
   `setCanvasBackground` commit each; switching starts from black, blur 50 % or the first image;
   Image is disabled without image media). Colour: a native `<input type="color">` driven by
@@ -447,7 +472,20 @@ a message by `previewMode`. The native slot reports its rectangle in physical pi
 `ResizeObserver` (and on window resize, for DPR changes) and requests visibility; it is the **only**
 place that calls `setPreviewVisible`. Dialogs and menus register with `usePreviewOccluder`, and the
 preview is hidden while any is open, because a native child window always sits above the DOM
-(ADR-0005).
+(ADR-0005). The transport bar's compare button and `\` (action `compare`, F2.37) toggle the
+before/after split (`previewStore.setPreviewCompare` → fire-and-forget `setPreviewCompare`); it is
+turned off when the project id changes and when the editor closes.
+
+**Looks on the timeline** (task 0540): Filter and Adjust tiles of the library apply to the
+selected clips on click (`applyLookPackage`: a filter replaces the clips' filter, `adjust` is only
+added where missing) and drag with pointer events (`library/effectDragStore.ts`, like media drags:
+WebView2 gives no HTML5 drop with native file drop on). The timeline registers a drop zone
+(`dropLook` in `Timeline.tsx`): a clip under the pointer takes the look, empty lane space, the
+space below the lanes or the ruler gets an adjustment clip (`addAdjustmentClip`) at that time on
+the adjustment track under the pointer, or the first one with room, or a new one. The action
+`add-adjustment-layer` (timeline toolbar, Edit menu, lane context menu) adds a neutral `adjust`
+clip at the playhead the same way and selects it. The export dialog lists LUTs that a clip uses
+and whose file is missing (`missingLutsInUse`) as a warning; they never block the export.
 
 **Titles: adding and the docked editor** (task 0510, `features/text/`; F2.01-F2.05):
 

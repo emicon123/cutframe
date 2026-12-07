@@ -4,13 +4,16 @@
  */
 import { t } from "@/i18n";
 
+import { AdjustSection } from "./AdjustSection";
 import { AudioSection } from "./AudioSection";
 import { AnimationSection } from "./AnimationSection";
 import { ClipSection } from "./ClipSection";
 import { DurationSection } from "./DurationSection";
+import { FilterSection } from "./FilterSection";
 import { KeyframesSection } from "./KeyframesSection";
 import {
   hasAudio,
+  hasLooks,
   hasStillDuration,
   hasVisual,
   type InspectorSection,
@@ -61,6 +64,9 @@ export const SECTIONS: readonly InspectorSection[] = [
     applies: hasVisual,
     Component: AnimationSection,
   },
+  // Looks (F2.28-F2.36, task 0540): clips that draw and adjustment clips (which show only these).
+  { id: "filter", title: t.inspector.filter.title, applies: hasLooks, Component: FilterSection },
+  { id: "adjust", title: t.inspector.adjust.title, applies: hasLooks, Component: AdjustSection },
   { id: "audio", title: t.inspector.audio.title, applies: hasAudio, Component: AudioSection },
   // Keyframe navigation, add / remove at the playhead and easing (task 0520) of one clip or group.
   {

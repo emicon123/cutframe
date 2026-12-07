@@ -2,19 +2,31 @@
  * The *Library* tab of the left panel (F2.44–F2.47, design `effects.md` §7): the installed effect
  * packages, grouped by kind and category, searchable by localized name and tags, with favourites.
  * A tile is a drag source with a typed payload; an animation tile also applies its preset to the
- * selected clips on click (task 0580). The other kinds' drop targets arrive with tasks 0540/0550.
+ * selected clips on click (task 0580). Filter and Adjust tiles (task 0540) apply to the selected
+ * clips on click and drag with pointer events onto the timeline (a clip takes the look, empty
+ * space becomes an adjustment layer). The other kinds' drop targets arrive with task 0550.
  *
  * Package names, descriptions and tags come from the catalog (ADR-0008 §7): only category and kind
  * keys are translated here.
  */
 import { CircleAlert, Loader, Search, Sparkles, Star, X } from "lucide-react";
-import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
+import {
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
 import { useStore } from "zustand";
 
 import { commands, type EffectInfo_Serialize, type EffectKind } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { applyLookPackage } from "@/features/looks/lookActions";
+import { isLookKind } from "@/features/looks/looks";
 import { usePreferencesStore } from "@/features/preferences/preferencesStore";
 import { locale, t } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -30,7 +42,17 @@ import {
   localized,
   visibleEffects,
 } from "./effects";
+import {
+  cancelEffectDrag,
+  effectDragStore,
+  finishEffectDrag,
+  moveEffectDrag,
+  startEffectDrag,
+} from "./effectDragStore";
 import { retryEffects, toggleFavoriteEffect, useLibraryStore } from "./libraryStore";
+
+/** A press becomes a drag after this many px (as in the media panel). */
+const DRAG_THRESHOLD = 4;
 
 /** Referentially stable: an empty favourites list for the selectors. */
 const NO_FAVORITES: readonly string[] = [];
@@ -170,6 +192,7 @@ function Browser({ effects }: { effects: EffectInfo_Serialize[] }) {
         </div>
       )}
 
+      <EffectDragChip />
       {visible.length > 0 ? (
         <ul className="grid min-h-0 flex-1 auto-rows-min grid-cols-2 gap-2 overflow-y-auto p-2">
           {visible.map((effect) => (
@@ -203,17 +226,34 @@ function EffectTile({ effect, favorite }: { effect: EffectInfo_Serialize; favori
   // Animations apply to the selection on click (task 0580); every kind still drags.
   const selected = useStore(selectionStore, (state) => state.clips);
   const slot = animationSlotFor(effect);
+  const look = isLookKind(effect.kind) ? effect.kind : null;
   const apply =
-    slot !== null && selected.length > 0
+    selected.length > 0 && slot !== null
       ? () => void run(commands.setClipAnimation([...selected], slot, effect.id, null))
-      : null;
-  const hint = apply ? t.library.applyToSelection(name) : t.library.dragHint(name);
+      : selected.length > 0 && look !== null
+        ? () => applyLookPackage(selected, effect.id, look)
+        : null;
+  const drag = useLookDrag(effect, name);
+  const hint = apply
+    ? t.library.applyToSelection(name)
+    : look !== null
+      ? t.library.lookDragHint(name)
+      : t.library.dragHint(name);
   return (
     <li className="group relative flex min-w-0 flex-col overflow-hidden rounded-md border bg-card">
       <div
-        draggable
-        onDragStart={(event) => beginLibraryDrag(event.dataTransfer, effect)}
-        onClick={apply ?? undefined}
+        // Filters and Adjust drag with pointer events (no HTML5 drop inside WebView2 with file drop on).
+        draggable={look === null}
+        onDragStart={look === null ? (event) => beginLibraryDrag(event.dataTransfer, effect) : undefined}
+        {...(look !== null ? drag.handlers : {})}
+        data-testid={`library-tile-${effect.id}`}
+        onClick={
+          apply
+            ? () => {
+                if (!drag.consumeClick()) apply();
+              }
+            : undefined
+        }
         onKeyDown={
           apply
             ? (event) => {
@@ -265,6 +305,109 @@ function EffectTile({ effect, favorite }: { effect: EffectInfo_Serialize; favori
         </Button>
       </div>
     </li>
+  );
+}
+
+/**
+ * Pointer drag of a filter or `adjust` tile to the timeline (`effectDragStore`). `consumeClick`
+ * tells the tile's click handler that the press was a drag, so it does not also apply the look.
+ */
+function useLookDrag(effect: EffectInfo_Serialize, name: string) {
+  const state = useRef<{ start: { x: number; y: number } | null; dragging: boolean; suppressClick: boolean }>(
+    {
+      start: null,
+      dragging: false,
+      suppressClick: false,
+    },
+  );
+  useEffect(() => {
+    const cancel = () => {
+      if (!state.current.dragging) return;
+      state.current = { start: null, dragging: false, suppressClick: true };
+      cancelEffectDrag();
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") cancel();
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("blur", cancel);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("blur", cancel);
+    };
+  }, []);
+
+  const handlers = {
+    onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0 || !isLookKind(effect.kind)) return;
+      state.current = {
+        start: { x: event.clientX, y: event.clientY },
+        dragging: false,
+        suppressClick: false,
+      };
+    },
+    onPointerMove: (event: ReactPointerEvent<HTMLDivElement>) => {
+      const current = state.current;
+      if (current.dragging) {
+        moveEffectDrag(event.clientX, event.clientY);
+        return;
+      }
+      if (!current.start || (event.buttons & 1) === 0 || !isLookKind(effect.kind)) return;
+      if (Math.hypot(event.clientX - current.start.x, event.clientY - current.start.y) < DRAG_THRESHOLD)
+        return;
+      current.dragging = true;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      startEffectDrag({ kind: effect.kind, effectId: effect.id, name, x: event.clientX, y: event.clientY });
+    },
+    onPointerUp: () => {
+      const current = state.current;
+      if (current.dragging) {
+        finishEffectDrag();
+        current.suppressClick = true;
+      }
+      current.start = null;
+      current.dragging = false;
+    },
+  };
+
+  return {
+    handlers,
+    consumeClick: () => {
+      const suppressed = state.current.suppressClick;
+      state.current.suppressClick = false;
+      return suppressed;
+    },
+  };
+}
+
+const CHIP_OFFSET = 12;
+
+/** The name that follows the pointer while a filter or `adjust` tile is dragged. */
+function EffectDragChip() {
+  const chip = useRef<HTMLDivElement>(null);
+  const name = useStore(effectDragStore, (s) => s.drag?.name ?? null);
+  useEffect(
+    () =>
+      effectDragStore.subscribe(({ drag }) => {
+        if (drag && chip.current)
+          chip.current.style.transform = `translate(${drag.x + CHIP_OFFSET}px, ${drag.y + CHIP_OFFSET}px)`;
+      }),
+    [],
+  );
+  if (name === null) return null;
+  const start = effectDragStore.getState().drag;
+  return createPortal(
+    <div
+      ref={chip}
+      aria-hidden
+      className="pointer-events-none fixed top-0 left-0 z-50 max-w-60 truncate rounded-md border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md"
+      style={
+        start ? { transform: `translate(${start.x + CHIP_OFFSET}px, ${start.y + CHIP_OFFSET}px)` } : undefined
+      }
+    >
+      {name}
+    </div>,
+    document.body,
   );
 }
 

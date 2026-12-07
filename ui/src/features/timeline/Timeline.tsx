@@ -1,5 +1,6 @@
 import {
   AudioLines,
+  Blend,
   Film,
   Flag,
   FoldHorizontal,
@@ -49,6 +50,9 @@ import {
 import { t } from "@/i18n";
 import { modKeyLabel } from "@/features/editor/actions";
 import { importPathsForPlacement } from "@/features/media-bin/importActions";
+import { registerEffectDropZone, type EffectDrag } from "@/features/library/effectDragStore";
+import { addAdjustmentLayer, applyLookPackage } from "@/features/looks/lookActions";
+import { isLookKind, lookDrop } from "@/features/looks/looks";
 import { editTextClip } from "@/features/text/addText";
 import { useFileDrop } from "@/features/media-bin/useFileDrop";
 import { isZoomWheel } from "@/lib/platform";
@@ -98,6 +102,7 @@ import { setZoomLevel } from "./navActions";
 import { attachPointerInteraction, type PointerOverlay } from "./pointer";
 import { drawTimeline, readTheme, type TimelineTheme } from "./renderer";
 import { createTimelineSkimmer } from "./skimming";
+import { toFrameGrid } from "./snapping";
 
 const EMPTY_TRACKS: TrackView[] = [];
 const EMPTY_MEDIA: MediaView_Serialize[] = [];
@@ -164,6 +169,7 @@ function TimelineToolbar() {
       <AddTrackButton kind="text" label={t.timeline.addTextTrack} icon={Type} onClick={addTrack} />
       <div className="mx-1 h-5 w-px bg-border" aria-hidden />
       <ActionButton id="add-text" icon={LetterText} />
+      <ActionButton id="add-adjustment-layer" icon={Blend} />
       <div className="mx-1 h-5 w-px bg-border" aria-hidden />
       <ActionButton id="split" icon={Scissors} />
       <ActionButton id="delete" icon={Trash2} />
@@ -550,6 +556,9 @@ function TimelineCanvas({
       return true;
     });
 
+    // Filter and Adjust tiles from the library (task 0540): onto a clip, or empty space.
+    const unregisterEffectDrop = registerEffectDropZone((drag) => dropLook(canvas, viewport(), drag));
+
     const onWheel = (event: WheelEvent) => {
       const zoom = isZoomWheel(event);
       if (zoom || event.deltaX !== 0 || event.shiftKey) autoScroll.scrolled(performance.now());
@@ -605,6 +614,7 @@ function TimelineCanvas({
       detachPointer();
       unsubscribeDrag();
       unregisterDrop();
+      unregisterEffectDrop();
       canvas.removeEventListener("wheel", onWheel);
       canvas.removeEventListener("dblclick", onDoubleClick);
       canvas.removeEventListener("pointerdown", onPointerDown);
@@ -666,6 +676,31 @@ function TimelineCanvas({
       </div>
     </ClipContextMenu>
   );
+}
+
+/**
+ * A filter or `adjust` tile released at the drag's client point: a clip under it takes the look;
+ * empty lane space, the space below the lanes or the ruler gets an adjustment clip there (F2.34).
+ * `false` when the point is not over the canvas or the package is not a look.
+ */
+function dropLook(canvas: HTMLCanvasElement, viewport: Viewport, drag: EffectDrag): boolean {
+  if (!isLookKind(drag.kind)) return false;
+  const rect = canvas.getBoundingClientRect();
+  const x = drag.x - rect.left;
+  const y = drag.y - rect.top;
+  if (x < 0 || y < 0 || x >= rect.width || y >= rect.height) return false;
+  const project = useProjectStore.getState().state?.project;
+  if (!project) return false;
+  const hit = hitTest(x, y, project.tracks, viewport, useUiStore.getState().trackHeight);
+  const lane = hit.kind === "clip" || hit.kind === "lane" ? hit.track : null;
+  const track = lane === null ? null : (project.tracks[lane] ?? null);
+  const clip = hit.kind === "clip" ? track?.clips.find((item) => item.id === hit.clip.id) : undefined;
+  const start = toFrameGrid(xToTime(x, viewport), frameDuration(project.settings.frameRate));
+  const action = lookDrop(clip ? { kind: "clip", clip } : { kind: "empty", track }, project.tracks, start);
+  if (action?.kind === "addEffect") applyLookPackage(action.clips, drag.effectId, drag.kind);
+  else if (action?.kind === "addAdjustmentClip")
+    void addAdjustmentLayer(drag.effectId, action.start, action.track);
+  return true;
 }
 
 /**

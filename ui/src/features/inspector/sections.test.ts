@@ -119,6 +119,8 @@ describe("visibleSections", () => {
     expect(shown(["video"])).toEqual([
       ["transform", ["video"]],
       ["animation", ["video"]],
+      ["filter", ["video"]],
+      ["adjust", ["video"]],
       ["audio", ["video"]],
       ["keyframes", ["video"]],
       ["speed", ["video"]],
@@ -127,6 +129,8 @@ describe("visibleSections", () => {
     expect(shown(["video", "color"])).toEqual([
       ["transform", ["video", "color"]],
       ["animation", ["video", "color"]],
+      ["filter", ["video", "color"]],
+      ["adjust", ["video", "color"]],
     ]);
     expect(shown(["song"]).map(([id]) => id)).not.toContain("transform");
   });

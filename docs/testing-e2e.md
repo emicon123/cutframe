@@ -118,6 +118,7 @@ the user (PowerShell): `[Environment]::SetEnvironmentVariable('CUTFRAME_TEST_MED
 | `06-playback` | 6 | Space plays, the playhead advances in real time, Space pauses and the playhead stays |
 | `07-export` | 7 | 2-second timeline exported at 1080p H.264 into the work folder; ffprobe: 1920x1080 H.264 at 30 fps, stereo AAC, duration 2 s |
 | `08-preferences-locale` | 8 | language Polish, File → Exit, restart: Polish; English, restart: English; back to System |
+| `09-filters-adjust` | task 0540 | the Mono classic filter from the inspector makes the readback grey; exposure typed into the Adjust tab is stored; the compare toggle shows colour left of the divider and grey right of it; "Add adjustment layer" puts a neutral `adjust` clip on a new adjustment track |
 
 ## 3. Interactive testing with Playwright MCP: `pnpm e2e:app`
 

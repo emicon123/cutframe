@@ -25,11 +25,13 @@ import {
   setPreviewQuality,
   setPreviewZoom,
   toggleFullScreen,
+  togglePreviewCompare,
   usePreviewStore,
   zoomPreview,
 } from "@/features/preview/previewStore";
 import { FIT } from "@/features/preview/previewView";
 import { shuttle, toggleLoop, togglePlayback } from "@/features/preview/transport";
+import { addAdjustmentLayer } from "@/features/looks/lookActions";
 import { fileActions } from "@/features/project/fileActions";
 import { checkForUpdates } from "@/features/updater/updater";
 import {
@@ -155,6 +157,8 @@ export type ActionContext = {
   /** The preview fills the full-screen window (F1.63). */
   fullScreen: boolean;
   previewQuality: PreviewQuality;
+  /** The preview shows the before/after split (F2.37). */
+  compare: boolean;
   /** Hover skimming on the timeline is on (F1.55). */
   skimming: boolean;
   /** The project has a caption track, so subtitles can be exported (F3.06). */
@@ -198,7 +202,7 @@ export type CaptionFlags = Pick<ActionContext, "canSplitCaption">;
 export type PlaybackFlags = Pick<ActionContext, "playing" | "looping" | "previewingMedia">;
 
 /** The preview-store part of the context. */
-export type PreviewFlags = Pick<ActionContext, "fullScreen" | "previewQuality">;
+export type PreviewFlags = Pick<ActionContext, "fullScreen" | "previewQuality" | "compare">;
 
 /** The UI-store part of the context. */
 export type UiFlags = Pick<
@@ -252,6 +256,7 @@ export type ActionId =
   | "freeze-frame"
   | "reverse"
   | "add-text"
+  | "add-adjustment-layer"
   | "edit-text"
   | "auto-captions"
   | "merge-captions"
@@ -292,7 +297,8 @@ export type ActionId =
   | "preview-quality-full"
   | "preview-quality-half"
   | "preview-quality-quarter"
-  | "skimming";
+  | "skimming"
+  | "compare";
 
 /**
  * A user command. Register it once in `ACTIONS`; the main menu, the shortcut reference panel,
@@ -757,6 +763,14 @@ export const ACTIONS: readonly Action[] = [
     enabled: editing,
     run: () => void addTextAtPlayhead(),
   },
+  // F2.34 (design `effects.md` task 0540 §J): a neutral adjustment clip at the playhead.
+  {
+    id: "add-adjustment-layer",
+    label: t.edit.addAdjustmentLayer,
+    scope: "timeline",
+    enabled: editing,
+    run: () => void addAdjustmentLayer(),
+  },
   {
     id: "edit-text",
     label: t.edit.editText,
@@ -1018,6 +1032,15 @@ export const ACTIONS: readonly Action[] = [
     checked: (ctx) => ctx.skimming,
     run: () => ui().setSkimming(!ui().skimming),
   },
+  // F2.37 (design `effects.md` task 0540 §G): before/after split of the preview.
+  {
+    id: "compare",
+    label: t.view.compare,
+    shortcuts: [{ key: "\\" }],
+    enabled: editing,
+    checked: (ctx) => ctx.compare,
+    run: togglePreviewCompare,
+  },
 ];
 
 export const SEPARATOR = "-";
@@ -1100,6 +1123,7 @@ export const MENUS: readonly Menu[] = [
       SEPARATOR,
       "add-text",
       "edit-text",
+      "add-adjustment-layer",
       SEPARATOR,
       "auto-captions",
       "merge-captions",
@@ -1139,6 +1163,7 @@ export const MENUS: readonly Menu[] = [
       "preview-quality-full",
       "preview-quality-half",
       "preview-quality-quarter",
+      "compare",
       SEPARATOR,
       "skimming",
       "zoom-in",
@@ -1194,7 +1219,7 @@ const NO_CAPTIONS: CaptionFlags = { canSplitCaption: false };
 
 const NO_PLAYBACK: PlaybackFlags = { playing: false, looping: false, previewingMedia: false };
 
-const NO_PREVIEW: PreviewFlags = { fullScreen: false, previewQuality: "full" };
+const NO_PREVIEW: PreviewFlags = { fullScreen: false, previewQuality: "full", compare: false };
 
 export function actionContext(
   state: ProjectState | null,
@@ -1247,7 +1272,7 @@ function playbackFlags(s: ReturnType<typeof playheadStore.getState>): PlaybackFl
 type PreviewStoreState = ReturnType<typeof usePreviewStore.getState>;
 
 function previewFlags(s: PreviewStoreState): PreviewFlags {
-  return { fullScreen: s.fullScreen, previewQuality: s.quality };
+  return { fullScreen: s.fullScreen, previewQuality: s.quality, compare: s.compare };
 }
 
 type SelectionStoreState = ReturnType<typeof selectionStore.getState>;

@@ -75,6 +75,12 @@ export const hasVisual = (item: InspectorItem): boolean => item.clip.visual != n
  */
 export const hasPicture = (item: InspectorItem): boolean => hasVisual(item) && item.media != null;
 
+/** Adjustment clips (F2.34): they draw nothing; only their Filter and Adjust tabs edit them. */
+export const isAdjustment = (item: InspectorItem): boolean => item.clip.source.kind === "adjustment";
+
+/** The clips a filter and `adjust` go on: clips that draw, and adjustment clips (task 0540). */
+export const hasLooks = (item: InspectorItem): boolean => hasVisual(item) || isAdjustment(item);
+
 /** The clips that play sound: volume and fades (Audio section). */
 export const hasAudio = (item: InspectorItem): boolean => item.clip.audio != null;
 

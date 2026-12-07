@@ -12,6 +12,7 @@ import { usePreferencesStore } from "@/features/preferences/preferencesStore";
 import { t } from "@/i18n";
 import { selectionStore } from "@/stores/selectionStore";
 
+import { registerEffectDropZone, type EffectDrag } from "./effectDragStore";
 import { LIBRARY_MIME } from "./effects";
 import { LibraryPanel } from "./LibraryPanel";
 import { useLibraryStore } from "./libraryStore";
@@ -47,6 +48,7 @@ const EFFECTS: EffectInfo_Serialize[] = [
   effect("gaussian-blur", "effect", "blur", { en: "Blur" }, { en: ["soft"] }),
   effect("old-tv", "filter", "vintage", { en: "Old TV" }),
   effect("fade-in", "animation", "fade", { en: "Fade in" }, {}, ["in"]),
+  effect("adjust", "adjust", "adjust", { en: "Adjust" }),
 ];
 
 const PREFERENCES: Preferences_Serialize = {
@@ -119,7 +121,8 @@ describe("LibraryPanel (F2.44–F2.46)", () => {
 
   it("puts the typed payload on a drag", async () => {
     render(<LibraryPanel />);
-    const tile = await screen.findByTitle(t.library.dragHint("Warm film"));
+    fireEvent.click(await screen.findByRole("tab", { name: t.library.kinds.effect }));
+    const tile = await screen.findByTitle(t.library.dragHint("Blur"));
     const data = new Map<string, string>();
     fireEvent.dragStart(tile, {
       dataTransfer: {
@@ -129,8 +132,8 @@ describe("LibraryPanel (F2.44–F2.46)", () => {
       },
     });
     expect(JSON.parse(data.get(LIBRARY_MIME) ?? "null")).toEqual({
-      kind: "filter",
-      effectId: "warm-film",
+      kind: "effect",
+      effectId: "gaussian-blur",
     });
   });
 
@@ -151,5 +154,38 @@ describe("LibraryPanel (F2.44–F2.46)", () => {
       "setClipAnimation",
       { clips: ["clip-1", "clip-2"], slot: "in", effect: "fade-in", duration: null },
     ]);
+  });
+
+  it("applies a filter to the selection on click (task 0540)", async () => {
+    selectionStore.setState({ clips: ["clip-1"], gap: null });
+    mockCommands({
+      listEffects: () => EFFECTS,
+      addEffect: (args) => {
+        calls.push(["addEffect", args]);
+        return null;
+      },
+    });
+    render(<LibraryPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: t.library.applyToSelection("Old TV") }));
+    await settle();
+    expect(calls).toContainEqual([
+      "addEffect",
+      { clips: ["clip-1"], effect: "old-tv", settings: null, index: null },
+    ]);
+  });
+
+  it("drags a filter tile with the pointer to a drop zone", async () => {
+    const dropped: EffectDrag[] = [];
+    const unregister = registerEffectDropZone((drag) => (dropped.push(drag), true));
+    render(<LibraryPanel />);
+    const tile = await screen.findByTestId("library-tile-warm-film");
+    expect(tile.getAttribute("draggable")).toBe("false");
+    tile.setPointerCapture = () => undefined;
+    fireEvent.pointerDown(tile, { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
+    fireEvent.pointerMove(tile, { buttons: 1, clientX: 40, clientY: 30, pointerId: 1 });
+    fireEvent.pointerMove(tile, { buttons: 1, clientX: 200, clientY: 300, pointerId: 1 });
+    fireEvent.pointerUp(tile, { clientX: 200, clientY: 300, pointerId: 1 });
+    unregister();
+    expect(dropped).toEqual([{ kind: "filter", effectId: "warm-film", name: "Warm film", x: 200, y: 300 }]);
   });
 });

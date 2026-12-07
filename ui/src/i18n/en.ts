@@ -229,6 +229,8 @@ export const en = {
     autoCaptions: "Auto captions…",
     mergeCaptions: "Merge captions",
     splitCaption: "Split caption at the cursor",
+    /** F2.34: a neutral adjustment clip at the playhead (design `effects.md` task 0540 §J). */
+    addAdjustmentLayer: "Add adjustment layer",
   },
   view: {
     historyPanel: "History panel",
@@ -261,6 +263,8 @@ export const en = {
     } satisfies Record<PreviewQuality, string>,
     /** F1.55: hovering the timeline shows that frame in the preview. */
     skimming: "Skimming",
+    /** F2.37: the preview splits into before (left) and after (right) the looks. */
+    compare: "Compare before and after",
   },
   /** Transport actions (playback design §2); in the View menu and the shortcut reference. */
   playback: {
@@ -399,6 +403,11 @@ export const en = {
   },
   /** Export dialog, progress card and results (export.md §2, §7). */
   export: {
+    /** F2.36: LUTs some clip uses whose file is missing; the export renders without them. */
+    missingLuts: (count: number) =>
+      count === 1
+        ? "1 LUT file is missing. The clips that use it export without it."
+        : `${count} LUT files are missing. The clips that use them export without them.`,
     title: "Export",
     description:
       "A video for YouTube, the audio only or the current frame. You can keep editing while it exports.",
@@ -1133,6 +1142,57 @@ export const en = {
       wholeClip: "This combo runs for the whole clip; its length is not used.",
       scaled: "The clip is shorter than in + out, so both are scaled to fit.",
     },
+    /** Filter tab (F2.28, F2.33; design `effects.md` task 0540 §J). Package names come from the catalog. */
+    filter: {
+      title: "Filter",
+      none: "None",
+      noneHint: "Remove the filter",
+      apply: (name: string) => `Apply ${name}`,
+      intensity: "Intensity",
+      applyToAll: "Apply to all",
+      applyToAllHint: "Put this filter, as it is at the playhead, on every clip of the video tracks",
+      turnOn: "Turn the filter on",
+      turnOff: "Turn the filter off",
+      missing: "This filter is not installed. It is kept, but not shown.",
+      loading: "Loading filters",
+    },
+    /** Adjust tab (F2.29-F2.36; design `effects.md` task 0540 §A, §J). Parameter names come from the catalog. */
+    adjust: {
+      title: "Adjust",
+      groups: {
+        light: "Light",
+        colour: "Colour",
+        tone: "Tone",
+        detail: "Detail",
+        lut: "LUT",
+        other: "Other",
+      },
+      auto: "Auto",
+      autoHint: "Correct white balance, exposure and levels from the frame at the playhead",
+      autoUnavailable: "Auto adjust needs a video, image or freeze frame clip",
+      reset: "Reset",
+      resetHint: "Put every adjustment back to neutral. The LUT stays.",
+      applyToAll: "Apply to all",
+      applyToAllHint: "Put these adjustments, as they are at the playhead, on every clip of the video tracks",
+      turnOn: "Turn the adjustments on",
+      turnOff: "Turn the adjustments off",
+      savePreset: "Save preset",
+      presetName: "Preset name",
+      presetNameHint: "1 to 64 characters",
+      save: "Save",
+      cancel: "Cancel",
+      presets: "My presets",
+      noPresets: "No saved presets yet. Save the current adjustments to reuse them on other clips.",
+      applyPreset: (name: string) => `Apply preset ${name}`,
+      deletePreset: (name: string) => `Delete preset ${name}`,
+      lut: "LUT",
+      lutNone: "None",
+      importLut: "Import .cube…",
+      lutFiles: "3D LUT",
+      lutMissing: "Missing",
+      lutMissingHint: (name: string) => `${name} was not found. The clips render without it.`,
+      locateLut: "Locate…",
+    },
     /** Title sections (F2.02-F2.12). Lengths in em show as % of the font size. */
     text: {
       title: "Text",
@@ -1270,6 +1330,9 @@ export const en = {
     kindsLabel: "Kinds",
     dragHint: (name: string) => `Drag ${name} onto a clip`,
     applyToSelection: (name: string) => `Apply ${name} to the selection`,
+    /** Filters and Adjust (task 0540): a clip takes the look, empty space becomes an adjustment layer. */
+    lookDragHint: (name: string) =>
+      `Drag ${name} onto a clip, or onto empty timeline space for an adjustment layer`,
     empty: "No effects installed",
     emptyHint: "Effect packages placed in the effects folder appear here.",
     noMatches: "No effects match",

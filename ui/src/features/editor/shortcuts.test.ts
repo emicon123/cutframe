@@ -379,6 +379,15 @@ describe("handleShortcut", () => {
       selectionStore.setState({ clips: [], gap: null });
     });
 
+    it("toggles the before/after compare with backslash (F2.37)", () => {
+      editor();
+      mockCommands({ setPreviewCompare: () => undefined });
+      handleShortcut(press("\\"));
+      expect(usePreviewStore.getState().compare).toBe(true);
+      handleShortcut(press("\\"));
+      expect(usePreviewStore.getState().compare).toBe(false);
+    });
+
     it("enters full screen with F and leaves it with Escape, which deselects only afterwards", () => {
       editor();
       handleShortcut(press("f"));

@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronDown, Maximize, Minimize, Pause, Play, Repeat } from "lucide-react";
+import { ArrowLeft, ChevronDown, Columns2, Maximize, Minimize, Pause, Play, Repeat } from "lucide-react";
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 
@@ -258,6 +258,7 @@ function TransportBar() {
   const play = getAction("play-pause");
   const loop = getAction("loop");
   const fullScreen = getAction("full-screen");
+  const compare = getAction("compare");
   const rate = source ? (source.media?.frameRate ?? projectRate) : projectRate;
   const length = source ? (source.media?.duration ?? null) : timelineLength;
 
@@ -289,6 +290,17 @@ function TransportBar() {
       <div className="flex items-center justify-end gap-1">
         <ZoomMenu />
         <QualityMenu />
+        <TransportButton
+          testId="action-compare"
+          label={actionLabel(compare, ctx)}
+          tooltip={actionTooltip(compare, ctx)}
+          disabled={!isEnabled(compare, ctx)}
+          onClick={compare.run}
+          pressed={ctx.compare}
+          variant="ghost"
+        >
+          <Columns2 className="size-4" aria-hidden />
+        </TransportButton>
         <TransportButton
           testId="action-loop"
           label={actionLabel(loop, ctx)}

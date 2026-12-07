@@ -30,7 +30,7 @@ const CLIP_MENU: readonly MenuEntry[] = [
   "ripple-delete",
 ];
 
-const LANE_MENU: readonly MenuEntry[] = ["paste", "split", "-", "select-all"];
+const LANE_MENU: readonly MenuEntry[] = ["paste", "split", "-", "add-adjustment-layer", "-", "select-all"];
 
 /** The entries of the menu for a right-click on a clip or on an empty lane spot. */
 export function contextMenuItems(target: MenuTarget["kind"]): readonly MenuEntry[] {

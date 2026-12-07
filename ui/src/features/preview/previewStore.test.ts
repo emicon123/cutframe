@@ -32,6 +32,9 @@ function mockPreview() {
     setPreviewView: ({ view }) => {
       sent.push(viewText(view));
     },
+    setPreviewCompare: ({ enabled }: { enabled: boolean }) => {
+      sent.push(`compare ${enabled}`);
+    },
   });
 }
 
@@ -168,5 +171,25 @@ describe("full screen", () => {
     setFullscreen.mockRejectedValue(new Error("not allowed"));
     store.toggleFullScreen();
     await vi.waitFor(() => expect(store.usePreviewStore.getState().fullScreen).toBe(false));
+  });
+});
+
+describe("before/after compare (F2.37)", () => {
+  it("toggles and tells the engine, and is never on for a newly opened project", async () => {
+    const { useProjectStore } = await import("@/stores/projectStore");
+    useProjectStore.setState({ state: { project: { id: "a" } } as unknown as ProjectState });
+    store.togglePreviewCompare();
+    expect(store.usePreviewStore.getState().compare).toBe(true);
+    // Setting the same state again sends nothing.
+    store.setPreviewCompare(true);
+    await vi.waitFor(() => expect(sent).toEqual(["compare true"]));
+
+    // A project-changed of the same project keeps it.
+    useProjectStore.setState({ state: { project: { id: "a" }, revision: 2 } as unknown as ProjectState });
+    expect(store.usePreviewStore.getState().compare).toBe(true);
+
+    useProjectStore.setState({ state: { project: { id: "b" } } as unknown as ProjectState });
+    expect(store.usePreviewStore.getState().compare).toBe(false);
+    await vi.waitFor(() => expect(sent).toEqual(["compare true", "compare false"]));
   });
 });
