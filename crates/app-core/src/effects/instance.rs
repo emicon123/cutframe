@@ -277,10 +277,10 @@ impl EffectCatalog {
         Ok(manifest)
     }
 
-    /// Runs the migration steps of every instance in `project` stored at an older version than
-    /// the installed package (design §3.3, ADR-0008 §5) and stores the installed version. Returns
-    /// whether anything changed (the shell's backup-on-first-save rule). Unknown packages and
-    /// newer versions are left alone (they stay `missing` and round-trip unchanged).
+    /// Runs the migration steps of every instance and transition in `project` stored at an older
+    /// version than the installed package (design §3.3, ADR-0008 §5) and stores the installed
+    /// version. Returns whether anything changed (the shell's backup-on-first-save rule). Unknown
+    /// packages and newer versions are left alone (they stay `missing` and round-trip unchanged).
     pub fn migrate(&self, project: &mut Project) -> bool {
         let mut changed = false;
         let instances = project
@@ -299,6 +299,23 @@ impl EffectCatalog {
                 Animated::constant(value.clone())
             });
             instance.effect.version = manifest.version;
+            changed = true;
+        }
+        // Transitions (task 0550) store static values only.
+        let transitions = project
+            .tracks
+            .iter_mut()
+            .flat_map(|track| track.clips.iter_mut())
+            .filter_map(|clip| clip.transition.as_mut());
+        for transition in transitions {
+            let Some(manifest) = self.get(&transition.effect.id) else {
+                continue;
+            };
+            if transition.effect.version >= manifest.version {
+                continue;
+            }
+            manifest.migrate_params(transition.effect.version, &mut transition.params);
+            transition.effect.version = manifest.version;
             changed = true;
         }
         changed
@@ -408,6 +425,33 @@ mod tests {
         assert!(catalog.check_instance(&effects[0]).is_ok());
         assert!(effects[1].params.is_empty(), "current instances untouched");
         assert!(!catalog.migrate(&mut project), "nothing left to do");
+    }
+
+    /// Transitions migrate like instances (static values only).
+    #[test]
+    fn the_catalogue_migrates_old_transitions() {
+        let catalog = catalog();
+        let mut project = Project::new("p");
+        let index = project.main_index().unwrap();
+        let second = Time(705_600_000);
+        let mut left = Clip::color("a", Time::ZERO, second, Rgba8::BLACK);
+        let right = Clip::color("b", second, second, Rgba8::BLACK);
+        left.transition = Some(crate::transition::Transition {
+            effect: EffectRef {
+                id: "blur".parse().unwrap(),
+                version: 1,
+            },
+            duration: Time(352_800_000),
+            params: [("amount".to_owned(), ParamValue::Number(0.05))].into(),
+        });
+        project.tracks[index].clips = vec![left, right];
+
+        assert!(catalog.migrate(&mut project));
+        let transition = project.tracks[index].clips[0].transition.as_ref().unwrap();
+        assert_eq!(transition.effect.version, 3);
+        assert_eq!(transition.params["radius"], ParamValue::Number(0.05));
+        assert_eq!(transition.params["mode"], ParamValue::Choice("soft".into()));
+        assert!(!catalog.migrate(&mut project));
     }
 
     #[test]

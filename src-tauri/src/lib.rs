@@ -104,6 +104,9 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::evaluate_clip,
             commands::set_clip_animation,
             commands::set_clip_animation_duration,
+            commands::set_transition,
+            commands::set_transition_duration,
+            commands::set_transition_param,
             commands::set_canvas_background,
             commands::set_clip_speed,
             commands::set_clip_reverse,
@@ -250,6 +253,12 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
         // the style ranges, which the commands enforce.
         .constant("MAX_TEXT_LEN", app_core::text::MAX_TEXT_LEN)
         .constant("DEFAULT_FONT_FAMILY", app_core::text::DEFAULT_FONT_FAMILY)
+        // The shortest transition the commands keep, in project frames (design `effects.md`
+        // §4.5); the timeline stops an edge drag there.
+        .constant(
+            "MIN_TRANSITION_FRAMES",
+            app_core::transition::MIN_TRANSITION_FRAMES,
+        )
         // Time (flicks) and revisions are 64-bit; both stay far below 2^53 in practice.
         .dangerously_cast_bigints_to_number()
         .mocks()

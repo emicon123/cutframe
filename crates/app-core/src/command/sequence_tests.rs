@@ -87,6 +87,15 @@ enum Op {
         value: usize,
         drag: bool,
     },
+    /// Set (`ms` as duration, 0 = default) or remove (`ms < 0`) a transition after a clip.
+    Transition {
+        clip: usize,
+        ms: i64,
+    },
+    TransitionDuration {
+        clip: usize,
+        ms: i64,
+    },
     Undo,
     Redo,
 }
@@ -118,6 +127,8 @@ fn op() -> impl Strategy<Value = Op> {
         2 => (prop::option::of(0..64usize), 0..12_000i64).prop_map(|(clip, ms)| Op::Freeze { clip, ms }),
         2 => (0..64usize, 0..PROPERTY_VALUES.len(), any::<bool>())
             .prop_map(|(clip, value, drag)| Op::Property { clip, value, drag }),
+        2 => (0..64usize, -500..3_000i64).prop_map(|(clip, ms)| Op::Transition { clip, ms }),
+        1 => (0..64usize, 1..4_000i64).prop_map(|(clip, ms)| Op::TransitionDuration { clip, ms }),
         1 => Just(Op::Undo),
         1 => Just(Op::Redo),
     ]
@@ -177,8 +188,21 @@ fn sample(magnetic: bool, lengths: &[u8]) -> Project {
             at += len;
         }
     }
+    // A 0.5 s dissolve on every cut of the main track, so every edit meets transitions.
+    let main: Vec<ClipId> = p.tracks[MAIN].clips.iter().map(|c| c.id).collect();
+    let _ = SetTransition::new(main, Some(dissolve()), None).apply(&mut p);
     assert_eq!(p.validate(), Ok(()));
     p
+}
+
+fn dissolve() -> TransitionChoice {
+    TransitionChoice {
+        effect: crate::effects::EffectRef {
+            id: "cross-dissolve".parse().expect("a valid id"),
+            version: 1,
+        },
+        default_duration: ms(500),
+    }
 }
 
 fn pick(project: &Project, i: usize) -> Option<ClipId> {
@@ -290,6 +314,14 @@ fn command(
             vec![pick(project, clip)?],
             PROPERTY_VALUES[value],
         )),
+        Op::Transition { clip, ms: m } => Box::new(SetTransition::new(
+            vec![pick(project, clip)?],
+            (m >= 0).then(dissolve),
+            (m > 0).then(|| ms(m)),
+        )),
+        Op::TransitionDuration { clip, ms: m } => {
+            Box::new(SetTransitionDuration::new(pick(project, clip)?, ms(m)))
+        }
         Op::Undo | Op::Redo => return None,
     })
 }
@@ -332,7 +364,7 @@ proptest! {
                     let before = doc.project().clone();
                     let Some(command) = command(&before, op, &mut clipboard) else { continue };
                     let gesture = matches!(op, Op::Move { .. } | Op::Trim { .. });
-                    let drag = matches!(op, Op::Speed { drag: true, .. } | Op::Property { drag: true, .. });
+                    let drag = matches!(op, Op::Speed { drag: true, .. } | Op::Property { drag: true, .. } | Op::TransitionDuration { .. });
                     let result = if drag {
                         // An update, then the same value committed: one entry from the base.
                         let again = super::sequence_tests::command(&before, op, &mut clipboard.clone());

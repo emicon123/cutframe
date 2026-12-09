@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::model::Project;
 use crate::validate::ValidationError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 10;
+pub const CURRENT_SCHEMA_VERSION: u32 = 11;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
@@ -120,7 +120,21 @@ fn migrate(mut value: Value, version: u32) -> Result<Value, LoadError> {
     if version < 10 {
         value = effects_step(value, 10);
     }
+    if version < 11 {
+        value = transitions_step(value, 11);
+    }
     Ok(value)
+}
+
+/// Transitions (design `effects.md` §8, task 0550): `Clip.transition` is optional on read, so this
+/// step only sets `schemaVersion` to `to`. Self-contained, so a parallel schema change (another
+/// branch also bumps to 11) only renumbers it: whoever lands second moves this step and its
+/// fixture to the next version.
+fn transitions_step(mut value: Value, to: u32) -> Value {
+    if let Some(project) = value.as_object_mut() {
+        project.insert("schemaVersion".to_owned(), Value::from(to));
+    }
+    value
 }
 
 /// Filters, adjustments and LUTs (task 0540): `Clip.effects`, `Project.luts`, the adjustment
@@ -891,11 +905,45 @@ mod tests {
         );
     }
 
-    /// The v10 fixture is exactly what this version writes: load → save gives the same JSON. It
-    /// has an adjustment track with an `adjust` instance (keyframed exposure, a LUT), a colour
-    /// card with a keyframed-intensity filter and a disabled blur, and the project LUT list.
+    /// The v11 fixture is exactly what this version writes: load → save gives the same JSON. It
+    /// is the v10 fixture plus a second card on the main track and a dissolve (with parameters)
+    /// on the cut between the two cards.
     #[test]
-    fn loads_v10_fixture_and_writes_it_back_unchanged() {
+    fn loads_v11_fixture_and_writes_it_back_unchanged() {
+        use crate::effects::ParamValue;
+        use crate::time::Time;
+
+        let text = include_str!("../tests/fixtures/project-v11.json");
+        let loaded = load(text).unwrap();
+        assert_eq!(loaded.source_version, 11);
+        let project = loaded.project;
+        let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
+        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(from_json(&to_json(&project)).unwrap(), project);
+
+        let main = project.main().unwrap();
+        let transition = main.clips[0].transition.as_ref().unwrap();
+        assert_eq!(transition.effect.id.as_str(), "cross-dissolve");
+        assert_eq!(transition.duration, Time(352_800_000));
+        assert_eq!(transition.params["softness"], ParamValue::Number(0.25));
+        assert_eq!(
+            transition.params["direction"],
+            ParamValue::Choice("left".into())
+        );
+        assert_eq!(main.clips[1].start, main.clips[0].end());
+        assert!(main.clips[1].transition.is_none());
+        let written_clip = &written["tracks"][2]["clips"][1];
+        assert!(
+            written_clip.get("transition").is_none(),
+            "no transition is omitted"
+        );
+    }
+
+    /// The v10 fixture migrates with only `schemaVersion` changed (the transitions step). It has
+    /// an adjustment track with an `adjust` instance (keyframed exposure, a LUT), a colour card
+    /// with a keyframed-intensity filter and a disabled blur, and the project LUT list.
+    #[test]
+    fn loads_v10_fixture_and_migrates_it_to_current() {
         use crate::command::MIX_PARAM;
         use crate::effects::ParamValue;
         use crate::model::{ClipSource, TrackKind};
@@ -906,7 +954,8 @@ mod tests {
         assert_eq!(loaded.source_version, 10);
         let project = loaded.project;
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
-        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        let expected = serde_json::from_str::<Value>(text).unwrap();
+        assert_eq!(written, transitions_step(expected, CURRENT_SCHEMA_VERSION));
         assert_eq!(from_json(&to_json(&project)).unwrap(), project);
 
         let adjustment = &project.tracks[0];
@@ -972,6 +1021,16 @@ mod tests {
             "ken-burns"
         );
         assert!(title.animations.r#in.is_none() && title.animations.out.is_none());
+    }
+
+    /// The transitions step only bumps the version.
+    #[test]
+    fn the_transitions_step_only_sets_the_version() {
+        let file = serde_json::json!({ "schemaVersion": 10, "tracks": [] });
+        assert_eq!(
+            transitions_step(file, 11),
+            serde_json::json!({ "schemaVersion": 11, "tracks": [] })
+        );
     }
 
     /// The effects step only bumps the version.

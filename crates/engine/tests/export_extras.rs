@@ -185,6 +185,7 @@ fn sine_project(sample_rate: u32) -> Project {
         }),
         animations: app_core::effects::ClipAnimations::default(),
         effects: Vec::new(),
+        transition: None,
     }];
     project.media.push(sine);
     project.validate().expect("a valid project");

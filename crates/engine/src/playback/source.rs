@@ -221,6 +221,7 @@ pub fn source_project(timeline: &Project, asset: &MediaAsset) -> Project {
         audio: sounds.then(AudioProps::default),
         animations: app_core::effects::ClipAnimations::default(),
         effects: Vec::new(),
+        transition: None,
     };
     let track = Track {
         id: TrackId(id),

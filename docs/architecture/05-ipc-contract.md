@@ -119,6 +119,9 @@ released, and `edit` only publishes when the closure reports a change (`state.rs
 | `clearAnimation` | `targets`, `at` | — | Task 0520; "Remove animation": static value = value at `at` (clamped into the clip) |
 | `setClipAnimation` | `clips`, `slot: AnimationSlot`, `effect: EffectId \| null`, `duration: Time \| null` | — | Task 0580; `slot` is `in` / `out` / `combo`, `effect` a package to apply or `null` to clear; `duration` `null` uses the package's `defaultDurationMs`; either way rounded to the nearest project frame (at least one, a shorter clip is allowed). A combo replaces in and out, and setting in or out replaces a combo (one undo step). `invalidEdit` for an unknown package, a non-animation package or a package that does not fill the slot |
 | `setClipAnimationDuration` | `clips`, `slot`, `duration`, `phase` | — | Task 0580; absolute length of an already set slot, snapped to frames; a gesture for the duration field; `invalidEdit` when no listed clip has the slot |
+| `setTransition` | `clips`, `effect: EffectId \| null`, `duration: Time \| null` | — | Task 0550; sets, replaces (keeping the duration unless given, and the params for the same package) or, with `null`, removes the transition on the cut after each listed clip; "apply to all cuts" passes every clip of the track. Duration `null` = the replaced one or the package's `defaultDurationMs`; rounded to frames (at least `MIN_TRANSITION_FRAMES`), clamped so no other transition changes. Clips without an adjacent next clip on a video track are skipped; `invalidEdit` when none applies, for an unknown or non-transition package |
+| `setTransitionDuration` | `clip`, `duration`, `phase` | — | Task 0550; absolute, snapped and clamped like `setTransition`; a gesture for the edge drag; `invalidEdit` when the clip has no transition |
+| `setTransitionParam` | `clips`, `param`, `value: ParamValue`, `phase` | — | Task 0550; sparse (the default removes the entry), not animatable; a gesture for sliders; `invalidEdit` for a missing package, an unknown parameter or a value of the wrong type or range; clips without a transition are skipped |
 | `evaluateClip` | `clip`, `at` | `ClipValues` | Task 0520; `{ visual: VisualValues \| null, volume: number \| null, effects: EffectValues[] }` at the frame of `at`, clamped as rendered (task 0540: `effects` is `{ effect, mix, params }` per instance, every parameter with defaults filled in); reads the published snapshot (no document lock); call at most once per animation frame while scrubbing, ~10 Hz while playing |
 | `setCanvasBackground` | `background: CanvasBackground`, `phase` | — | Task 0350; gesture for the blur slider and colour picker; `invalidEdit` for blur outside 0..=1 or non-image media |
 | `setText` | `clip`, `content`, `phase` | — | Task 0510; gesture (`update` per frame while typing, `commit` on blur/Ctrl+Enter = one `setText` entry); equal content records nothing; `invalidEdit` for a non-text clip or over `MAX_TEXT_LEN` bytes |
@@ -425,7 +428,7 @@ report. A `mediaOffline` failure also marks the media offline (`project-changed`
 |---|---|---|
 | `ProjectView` | `duration` | `schemaVersion` |
 | `TrackView` | — | — |
-| `ClipView` | `sourceDuration` (trim limit); `effects[].missing` (task 0540) | — |
+| `ClipView` | `sourceDuration` (trim limit); `effects[].missing` (task 0540); `transition` (`TransitionView` with `missing`) and `handles` (video-track clips; task 0550) | — |
 | `LutView` | `missing` (the file did not read or parse this session) | `relative` path |
 | `MediaView` | `fileName`, `displayWidth/Height` (upright), `status`, `usedBy`, `previewVersion`, `filmstrip` | `fingerprint`, `size`, `modified`, `relative` path |
 | `HistoryState` | `entries`, `current` for the history panel | command payloads |

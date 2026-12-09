@@ -87,6 +87,7 @@ never follow the main track.
 | `visual` | Present **exactly** on clips of video, text and caption tracks (never on adjustment clips) |
 | `audio` | Present on clips that make sound: audio-track clips, and video-track media clips whose media has audio that was not detached |
 | `effects` | `Vec<EffectInstance>` in render order (task 0540): filters, `adjust` and effects. Only clips that draw (`visual`) and adjustment clips hold them; instance ids are unique in the project |
+| `transition` | `Option<Transition>` (task 0550, schema v11): the transition into the next clip of the track. Only on video-track clips whose next clip starts exactly at `end()` |
 
 **Effects on clips (task 0540, `crates/app-core/src/effects/instance.rs`, design `effects.md` §4.2
 and the 0540 addendum).** An `EffectInstance` is `{ id: EffectInstanceId, effect: EffectRef,
@@ -103,6 +104,27 @@ and its effects grade everything composited below it for its time range. Command
 keyframes on effect parameters are `AnimTarget::Effect { effect, param }` (`param` `"mix"` is the
 intensity). `app_core::lut::parse_cube` parses `.cube` text; `app_core::adjust` holds the CPU
 formulas of white balance, exposure and levels and the auto-adjust analysis.
+
+**Transitions (task 0550, `crates/app-core/src/transition.rs`, design `effects.md` §4.2, §4.5).**
+A `Transition` is `{ effect: EffectRef, duration, params: BTreeMap<String, ParamValue> }` (sparse,
+static: transitions are driven by progress, not keyframes), stored on the **left** clip of a cut.
+Its window is centred on the cut `c = left.end()`: `a = floor(duration / 2)` before it,
+`b = duration - a` after it, `[c - a, c + b)`. The timeline never changes length: in the window
+the left clip continues past its end and the right clip starts before its start (handles,
+`Clip::handle_sample_time(t_n, frame, media_len)`: `frame_sample_time` inside the clip, the same
+speed/direction mapping outside it, clamped to `0..=media_len - 1` so missing media holds the edge
+frame; freeze frames return their still, images run on from 0). A side's properties evaluate at
+`Clip::handle_local_time(t)` (`t - start` clamped into the clip). `active_transition(track, t)`
+returns the transition whose window contains `t` with both sides, the window start and the
+progress. Invariants: the next clip starts exactly at `end()`, video tracks only, positive
+duration, and for every clip `incoming b + outgoing a <= duration`. Commands keep at least
+`MIN_TRANSITION_FRAMES` (2) frames and never change a neighbouring transition
+(`allowed_durations`); validation does not check the frame grid, so a frame-rate change never
+invalidates a project. Every command that changes track contents ends with
+`timeline::finish_tracks`, which runs `transition::normalize_transitions` (drops transitions whose
+cut is gone, shortens ones that no longer fit, earlier transitions first, dropping below two
+frames) and then validates. Split gives the transition to the right half. Commands are in
+`command/transitions.rs` (`SetTransition`, `SetTransitionDuration`, `SetTransitionParam`).
 
 `Marker` (`model.rs:70`) is `{ id, time, label, color }`. A project marker's `time` is a timeline
 position; a clip marker's `time` is an offset from its clip's start, so it follows the clip through
@@ -207,7 +229,7 @@ flicks, exactly `v_i` at `t_i`. Lookup is a binary search.
   `cut_at` (a keyframe that changes nothing: the segment's curve split by de Casteljau
   subdivision), `window(from, to)` (trim/split), `scale_times` (speed), `held_at` (freeze).
 
-**Target.** Effect stacks, transitions, animations: [effects design](../design/effects.md) §4,
+**Design.** Effect stacks, transitions, animations: [effects design](../design/effects.md) §4,
 [ADR-0008](../adr/0008-effects-as-data.md).
 
 **Clip animations (task 0580, `crates/app-core/src/effects.rs`, design §4.6).** `Clip.animations`
@@ -329,6 +351,7 @@ every command result must satisfy. It returns the first violation, never repairs
 | Properties | `BadProperty` (first property name out of range), `BadBackground` |
 | Text | `TextTooLong` (content over `MAX_TEXT_LEN`), `TextStyle { field }` (first style field out of range, also for disabled sub-styles), `CaptionWords` (word timings break §6.2) |
 | Effects | `ClipEffects` (effects on a clip that cannot hold them, a bad `mix` or value), `DuplicateEffect` (an instance id used twice), `Lut` (duplicate LUT id, blank name, an instance naming an unknown LUT) |
+| Transitions | `ClipTransition` (not on a video track, no adjacent next clip, a duration that is not positive, version 0, a non-finite value, or the halves into and out of a clip longer than the clip) |
 | Media | `Media(MediaProblem)` — `DuplicateId`, `EmptyPath`, `InvalidHash`, `MissingVideo`, `UnexpectedVideo`, `MissingDuration`, `UnexpectedDuration`, `MissingFrameRate`, `MissingAudio`, `UnexpectedAudio`, `EmptySize`, `InvalidBitDepth`, `InvalidAudioStream`, `HdrMismatch` |
 
 Rules worth spelling out because they drive UI behaviour:
@@ -355,6 +378,10 @@ Rules worth spelling out because they drive UI behaviour:
 - `ClipView.effects` is `EffectInstanceView` (the instance plus `missing`: package not installed
   or older than the instance) and `ProjectView.luts` is `LutView { id, name, path, missing }`
   (`missing`: the file did not read or parse this session).
+- `ClipView.transition` is `TransitionView` (the transition plus `missing`: package not installed,
+  not a transition, newer than installed, or a value that no longer fits) and `ClipView.handles`
+  is `Handles { before, after }` on video-track clips: the media beyond each edge in timeline
+  flicks (`Clip::extend_room`), `MAX_IPC_FLICKS` for images, colour cards and freeze frames.
 
 Anything the UI needs but the view lacks is a missing field in `types.rs`, not a reason to parse the
 project JSON in TypeScript.

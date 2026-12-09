@@ -31,6 +31,8 @@ export function clip(id: string, overrides: Partial<ClipView_Serialize> = {}): C
     color: null,
     markers: [],
     effects: [],
+    transition: null,
+    handles: null,
     start: 0,
     duration: 2 * S,
     source: { kind: "media", media: "v", sourceIn: 0, speed: 100, reverse: false },

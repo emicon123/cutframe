@@ -232,6 +232,12 @@ pub struct Clip {
     /// v10). Allowed on clips with `visual` and on adjustment clips. Omitted when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<EffectInstance>,
+    /// The transition from this clip into the next clip of its track (design `effects.md` §4.2,
+    /// §4.5, schema v11): video-track clips whose next clip starts exactly at [`Clip::end`].
+    /// Every command that changes track contents keeps it consistent
+    /// ([`crate::transition::normalize_transitions`]). Omitted when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transition: Option<crate::transition::Transition>,
 }
 
 /// What a clip shows or plays.
@@ -307,6 +313,7 @@ impl Clip {
             markers: Vec::new(),
             animations: ClipAnimations::default(),
             effects: Vec::new(),
+            transition: None,
         }
     }
 
@@ -423,6 +430,53 @@ impl Clip {
         }
         let centre = Time(t_n.flicks().saturating_add(frame.flicks() / 2));
         self.source_time(centre.min(self.end() - Time(1)))
+    }
+
+    /// [`Clip::frame_sample_time`] extended outside `start..end()` for transition handles (design
+    /// `effects.md` §4.5): inside the clip it is exactly `frame_sample_time`; outside, the same
+    /// mapping (speed and direction included) continues past the clip's edges and is clamped to
+    /// the media, `0..=media_len - 1 flick`, so where the media runs out the edge frame is held.
+    /// `media_len` is the media's duration (`None` = unknown or an image: no upper clamp). Freeze
+    /// frames return their `source_time` at any time; colour, text and adjustment clips `None`.
+    pub fn handle_sample_time(
+        &self,
+        t_n: Time,
+        frame: Time,
+        media_len: Option<Time>,
+    ) -> Option<Time> {
+        if t_n >= self.start && t_n < self.end() {
+            return self.frame_sample_time(t_n, frame);
+        }
+        match self.source {
+            ClipSource::Media {
+                source_in,
+                speed,
+                reverse,
+                ..
+            } => {
+                let centre = Time(t_n.flicks().saturating_add(frame.flicks() / 2));
+                let k = speed.source_floor(centre - self.start);
+                let mapped = if reverse {
+                    self.source_end()? - Time(1) - k
+                } else {
+                    source_in + k
+                };
+                let mapped = match media_len {
+                    Some(len) => mapped.min(len - Time(1)),
+                    None => mapped,
+                };
+                Some(mapped.max(Time::ZERO))
+            }
+            ClipSource::Freeze { source_time, .. } => Some(source_time),
+            _ => None,
+        }
+    }
+
+    /// The clip-local time at which a side of a transition evaluates its properties at timeline
+    /// time `t` (design `effects.md` §4.5): `t - start` clamped to `0..=duration`, so keyframes
+    /// hold their edge values in the handle.
+    pub fn handle_local_time(&self, t: Time) -> Time {
+        (t - self.start).clamp(Time::ZERO, self.duration)
     }
 
     /// `source_in` of the part of this media clip that starts `offset` after its start and

@@ -1,0 +1,16 @@
+{
+  "id": "cross-dissolve",
+  "version": 1,
+  "kind": "transition",
+  "category": "basic",
+  "name": { "en": "Cross dissolve", "pl": "Przenikanie" },
+  "description": {
+    "en": "Blends the first clip into the next one.",
+    "pl": "Płynnie przenika pierwszy klip w następny."
+  },
+  "tags": {
+    "en": ["dissolve", "fade", "blend", "mix"],
+    "pl": ["przenikanie", "zanikanie", "mieszanie"]
+  },
+  "transition": { "defaultDurationMs": 500 }
+}

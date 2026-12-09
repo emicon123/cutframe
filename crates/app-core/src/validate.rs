@@ -115,6 +115,12 @@ pub enum ValidationError {
     /// A LUT id used more than once, or a blank LUT name.
     #[error("LUT {0:?} is invalid or used more than once")]
     Lut(crate::model::LutId),
+    /// A clip's transition breaks its rules (design `effects.md` §4.2): not on a video track, no
+    /// next clip starting exactly at the clip's end, a duration that is not positive, a version
+    /// below 1, a non-finite parameter, or the halves of the transitions into and out of a clip
+    /// that do not fit inside it. Whether the package exists is the catalogue's business.
+    #[error("clip {clip:?} has an invalid transition")]
+    ClipTransition { clip: ClipId },
 }
 
 impl ProjectSettings {
@@ -200,6 +206,7 @@ impl Project {
                 validate_clip(track.kind, clip, &media)?;
                 validate_markers(&clip.markers, clip.duration.flicks())?;
             }
+            validate_transitions(track)?;
         }
         if self.magnetic
             && let Some(main) = self.main()
@@ -315,6 +322,40 @@ fn validate_clip_times(track: &Track) -> Result<(), ValidationError> {
             }
         }
         previous = Some(clip);
+    }
+    Ok(())
+}
+
+/// The transitions of `track` (design `effects.md` §4.2), once its clip times are known valid.
+fn validate_transitions(track: &Track) -> Result<(), ValidationError> {
+    let mut incoming = Time::ZERO;
+    for (index, clip) in track.clips.iter().enumerate() {
+        let error = ValidationError::ClipTransition { clip: clip.id };
+        let outgoing = match &clip.transition {
+            None => Time::ZERO,
+            Some(transition) => {
+                let finite = transition.params.values().all(|value| match value {
+                    crate::effects::ParamValue::Number(n) => n.is_finite(),
+                    crate::effects::ParamValue::Point(p) => p.x.is_finite() && p.y.is_finite(),
+                    _ => true,
+                });
+                let ok = crate::transition::has_cut(track, index)
+                    && transition.duration > Time::ZERO
+                    && transition.effect.version >= 1
+                    && finite;
+                if !ok {
+                    return Err(error);
+                }
+                transition.before_cut()
+            }
+        };
+        if incoming.flicks().saturating_add(outgoing.flicks()) > clip.duration.flicks() {
+            return Err(error);
+        }
+        incoming = clip
+            .transition
+            .as_ref()
+            .map_or(Time::ZERO, crate::transition::Transition::after_cut);
     }
     Ok(())
 }

@@ -74,6 +74,7 @@ pub fn video(project: &Project, start: f64, duration: f64, source_in: f64) -> Cl
         markers: Vec::new(),
         animations: crate::effects::ClipAnimations::default(),
         effects: Vec::new(),
+        transition: None,
     }
 }
 

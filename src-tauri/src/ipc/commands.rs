@@ -2928,6 +2928,148 @@ pub fn set_clip_animation_duration(
     Ok(())
 }
 
+// ---- Transitions (task 0550; design `effects.md` §4.4, §4.5, §6) ----
+
+/// The installed transition package `id`, or `invalidEdit` (unknown, or another kind).
+fn transition_manifest<'a>(
+    catalog: &'a app_core::effects::EffectCatalog,
+    id: &EffectId,
+) -> Result<&'a app_core::effects::EffectManifest, IpcError> {
+    let manifest = manifest_of(catalog, id)?;
+    if manifest.kind != EffectKind::Transition {
+        return Err(IpcError::InvalidEdit(format!(
+            "{} is not a transition",
+            id.as_str()
+        )));
+    }
+    Ok(manifest)
+}
+
+/// Puts a transition on the cut after each listed clip, replaces it, or removes it
+/// (`setTransition`, F2.21; F2.25 "apply to all cuts" passes every clip of the track). One undo
+/// step for every listed clip.
+///
+/// `effect` is the package (kind `transition`), or `null` to remove the transitions. `duration`
+/// is the whole window centred on the cut; `null` keeps a replaced transition's duration, else
+/// uses the package's `defaultDurationMs`. It is rounded to whole project frames (at least two)
+/// and clamped to what the two clips leave next to their other transitions; it never changes
+/// another transition. Replacing with the same package keeps its parameters. Clips without a
+/// next clip starting exactly at their end on a video track (or too short for two frames) are
+/// skipped.
+///
+/// Errors: `trackLocked`, `invalidEdit` (no clips, an unknown clip, unknown package or one that
+/// is not a transition, a duration not positive or outside ±2^53 flicks; no listed clip has a
+/// cut after it, or, when removing, a transition). A failed edit changes nothing.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn set_transition(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clips: Vec<ClipId>,
+    effect: Option<EffectId>,
+    duration: Option<Time>,
+) -> Result<(), IpcError> {
+    let duration = duration.map(ipc_time).transpose()?;
+    let choice = match effect {
+        None => None,
+        Some(id) => {
+            let manifest = transition_manifest(&state.effects, &id)?;
+            let millis = i64::from(manifest.default_duration_ms().unwrap_or(500));
+            Some(app_core::command::TransitionChoice {
+                effect: EffectRef {
+                    id,
+                    version: manifest.version,
+                },
+                default_duration: Time::from_flicks(millis * app_core::FLICKS_PER_SECOND / 1000),
+            })
+        }
+    };
+    let command = app_core::command::SetTransition::new(clips, choice, duration);
+    state.edit(&app, |doc| {
+        let changes = command.changes(doc.project())?;
+        edit_if_changed(doc, EditPhase::Commit, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
+/// Changes the length of the transition after `clip` (`setTransitionDuration`, F2.24) as an
+/// ADR-0006 gesture: `update` while dragging its edges, `commit` on release, `cancelGesture` on
+/// Escape. The duration is absolute, rounded to whole project frames (at least two) and clamped
+/// so neither clip's other transition has to change; the media beyond the cut that is missing
+/// (`ClipView.handles`) is shown as a held frame, never a reason to shorten.
+///
+/// Errors: `trackLocked`, `invalidEdit` (unknown clip, a clip without a transition, a duration
+/// not positive or outside ±2^53 flicks). A failed `update` keeps the last valid value.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "debug"))]
+pub fn set_transition_duration(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clip: ClipId,
+    duration: Time,
+    phase: EditPhase,
+) -> Result<(), IpcError> {
+    let duration = ipc_time(duration)?;
+    let command = app_core::command::SetTransitionDuration::new(clip, duration);
+    state.edit(&app, |doc| {
+        let changes = command.changes(&doc.committed())?;
+        edit_if_changed(doc, phase, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
+/// Sets one parameter of the transitions after the listed clips (`setTransitionParam`, F2.27),
+/// an ADR-0006 gesture for sliders: `update` with the absolute value, `commit` on release,
+/// `cancelGesture` on Escape. Transition parameters are not animatable. A value equal to the
+/// package default removes the stored entry. Clips without a transition are skipped.
+///
+/// Errors: `trackLocked`, `invalidEdit` (no clips, an unknown clip, no listed clip has a
+/// transition, a transition whose package is missing, an unknown parameter, a value of the
+/// wrong type or outside the manifest range). A failed `update` keeps the last valid value.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "debug"))]
+pub fn set_transition_param(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clips: Vec<ClipId>,
+    param: String,
+    value: app_core::effects::ParamValue,
+    phase: EditPhase,
+) -> Result<(), IpcError> {
+    let project = state.snapshot();
+    let mut defaults = std::collections::BTreeMap::new();
+    for &id in &clips {
+        let (_, clip) = project
+            .clip(id)
+            .ok_or_else(|| IpcError::from(CommandError::ClipNotFound(id)))?;
+        let Some(transition) = &clip.transition else {
+            continue;
+        };
+        let manifest = transition_manifest(&state.effects, &transition.effect.id)?;
+        state
+            .effects
+            .check(&transition.effect, &transition.params)
+            .map_err(|err| IpcError::InvalidEdit(err.to_string()))?;
+        let spec = manifest.param(&param).ok_or_else(|| {
+            IpcError::InvalidEdit(format!("{} has no parameter {param}", manifest.id.as_str()))
+        })?;
+        spec.kind
+            .fits(&value)
+            .map_err(|err| IpcError::InvalidEdit(format!("{param}: {err}")))?;
+        defaults.insert(manifest.id.clone(), spec.default_value());
+    }
+    let command =
+        app_core::command::SetTransitionParam::new(clips, param, value).with_defaults(defaults);
+    state.edit(&app, |doc| {
+        let changes = command.changes(&doc.committed())?;
+        edit_if_changed(doc, phase, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
 // ---- Filters, adjustments and LUTs (task 0540; design `effects.md`, addendum A-I) ----
 
 /// Checks the effect targets of `targets` (addendum §H): the instance's package is installed,

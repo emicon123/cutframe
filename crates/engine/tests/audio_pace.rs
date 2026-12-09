@@ -73,6 +73,7 @@ fn paced_clip(
         }),
         animations: app_core::effects::ClipAnimations::default(),
         effects: Vec::new(),
+        transition: None,
     }
 }
 

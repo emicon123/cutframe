@@ -1,7 +1,7 @@
 //! Shared timeline helpers for edit commands (design `timeline-editing.md` §3.3, §3.5, §3.7, §4).
 //!
 //! Commands combine these: they change the main track, call [`repack_main`] and [`follow_main`],
-//! then [`normalize_links`]. Each helper keeps the §3.4 invariants it is responsible for.
+//! then [`normalize_links`], and end with [`finish_tracks`]. Each helper keeps the §3.4 invariants it is responsible for.
 
 use std::collections::HashMap;
 
@@ -89,6 +89,16 @@ pub fn normalize_links(project: &mut Project) {
             clip.link = None;
         }
     }
+}
+
+/// The last step of every command that changes track contents (move, trim, split, delete,
+/// ripple, speed, insert, paste, replace media, freeze, link edits): fixes the transitions the
+/// edit broke ([`crate::transition::normalize_transitions`]), then validates the result. Funnelling
+/// the commands' final check through here is what keeps a new command from forgetting the
+/// transitions: a broken transition would otherwise fail validation (`InvalidResult`).
+pub fn finish_tracks(next: &mut Project) -> Result<(), CommandError> {
+    crate::transition::normalize_transitions(next);
+    next.validate().map_err(CommandError::InvalidResult)
 }
 
 /// `ids` and every clip linked to one of them (design §3.5), each once, in track order then

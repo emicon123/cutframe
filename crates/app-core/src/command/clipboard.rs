@@ -247,7 +247,7 @@ impl PasteClips {
             place_clip(track, clip)?;
         }
         normalize_links(&mut next);
-        next.validate().map_err(CommandError::InvalidResult)?;
+        crate::timeline::finish_tracks(&mut next)?;
         Ok(next)
     }
 }

@@ -131,6 +131,7 @@ impl InsertFreezeFrame {
             audio: None,
             animations: crate::effects::ClipAnimations::default(),
             effects: clip.effects.clone(),
+            transition: None,
         };
         // Its effects carry on with ids of their own (derived from the freeze's id).
         freeze.renew_effect_ids();
@@ -192,7 +193,7 @@ impl InsertFreezeFrame {
                 )?;
             }
         }
-        next.validate().map_err(CommandError::InvalidResult)?;
+        crate::timeline::finish_tracks(&mut next)?;
         Ok(next)
     }
 }

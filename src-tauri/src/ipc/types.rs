@@ -135,6 +135,81 @@ impl EffectInstanceView {
     }
 }
 
+/// The transition from a clip into the next clip of its track (task 0550, design `effects.md`
+/// §4.5), as stored, plus whether its package is installed.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TransitionView {
+    /// A package of kind `transition`.
+    pub effect: EffectRef,
+    /// The whole window, centred on the cut: `floor(duration / 2)` before it (inside this clip),
+    /// the rest after it (inside the next clip).
+    pub duration: Time,
+    /// Only the values that differ from the manifest defaults; absent = default.
+    pub params: BTreeMap<String, ParamValue>,
+    /// The package is not installed, not a transition, or only an older version is, or a stored
+    /// value no longer fits: the cut renders as a plain cut and the transition is kept.
+    pub missing: bool,
+}
+
+impl TransitionView {
+    fn new(transition: &app_core::Transition, catalog: &app_core::effects::EffectCatalog) -> Self {
+        let is_transition = catalog
+            .get(&transition.effect.id)
+            .is_some_and(|m| m.kind == EffectKind::Transition);
+        Self {
+            effect: transition.effect.clone(),
+            duration: transition.duration,
+            params: transition.params.clone(),
+            missing: !is_transition
+                || catalog
+                    .check(&transition.effect, &transition.params)
+                    .is_err(),
+        }
+    }
+}
+
+/// How much media a video-track clip has beyond its edges, in timeline flicks (its speed
+/// applied): what a transition can show of it before its start and after its end (design
+/// `effects.md` §4.5). Where a transition's half is longer, the renderer holds the edge frame:
+/// draw that part hatched. Images, colour cards and freeze frames have unlimited handles
+/// (`MAX_IPC_FLICKS`).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Handles {
+    /// Media available before the clip's start.
+    pub before: Time,
+    /// Media available after the clip's end.
+    pub after: Time,
+}
+
+impl Handles {
+    /// The handles of `clip` on a track of `kind`: `None` off video tracks.
+    fn of(clip: &Clip, kind: TrackKind, project: &Project) -> Option<Self> {
+        if kind != TrackKind::Video {
+            return None;
+        }
+        let unlimited = Time::from_flicks(app_core::MAX_IPC_FLICKS);
+        let asset = clip.source.media().and_then(|id| project.media_asset(id));
+        let (before, after) = match (&clip.source, asset) {
+            (ClipSource::Media { .. }, Some(asset)) if asset.kind != MediaKind::Image => {
+                // An unknown length: only the used range is known to exist.
+                let len = asset
+                    .info
+                    .duration
+                    .or_else(|| clip.source_end())
+                    .unwrap_or(Time::ZERO);
+                clip.extend_room(len)
+            }
+            _ => (unlimited, unlimited),
+        };
+        Some(Self {
+            before: before.min(unlimited),
+            after: after.min(unlimited),
+        })
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackView {
@@ -159,7 +234,7 @@ impl TrackView {
             clips: track
                 .clips
                 .iter()
-                .map(|c| ClipView::new(c, project, catalog))
+                .map(|c| ClipView::new(c, track.kind, project, catalog))
                 .collect(),
         }
     }
@@ -203,6 +278,12 @@ pub struct ClipView {
     pub animations: app_core::effects::ClipAnimations,
     /// Filters, `adjust` and effects, in render order (task 0540); empty when the clip has none.
     pub effects: Vec<EffectInstanceView>,
+    /// The transition into the next clip of the track (task 0550); `None` when the cut after
+    /// this clip is a plain cut (or there is no cut).
+    pub transition: Option<TransitionView>,
+    /// Media beyond the clip's edges, for the hatched no-handle band of a transition; present
+    /// on clips of video tracks.
+    pub handles: Option<Handles>,
     /// Length of the clip's media, for trim limits; `None` for images, colour and text clips.
     /// Freeze frames report their video's length.
     pub source_duration: Option<Time>,
@@ -213,7 +294,12 @@ pub struct ClipView {
 }
 
 impl ClipView {
-    fn new(clip: &Clip, project: &Project, catalog: &app_core::effects::EffectCatalog) -> Self {
+    fn new(
+        clip: &Clip,
+        kind: TrackKind,
+        project: &Project,
+        catalog: &app_core::effects::EffectCatalog,
+    ) -> Self {
         Self {
             id: clip.id,
             name: clip.name.clone(),
@@ -231,6 +317,11 @@ impl ClipView {
                 .iter()
                 .map(|e| EffectInstanceView::new(e, catalog))
                 .collect(),
+            transition: clip
+                .transition
+                .as_ref()
+                .map(|t| TransitionView::new(t, catalog)),
+            handles: Handles::of(clip, kind, project),
             source_duration: clip
                 .source
                 .media()

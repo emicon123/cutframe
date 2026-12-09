@@ -378,6 +378,46 @@ export const commands = {
 	 */
 	setClipAnimationDuration: (clips: ClipId[], slot: AnimationSlot, duration: Time, phase: EditPhase, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_clip_animation_duration", { clips, slot, duration, phase }, options),
 	/**
+	 *  Puts a transition on the cut after each listed clip, replaces it, or removes it
+	 *  (`setTransition`, F2.21; F2.25 "apply to all cuts" passes every clip of the track). One undo
+	 *  step for every listed clip.
+	 * 
+	 *  `effect` is the package (kind `transition`), or `null` to remove the transitions. `duration`
+	 *  is the whole window centred on the cut; `null` keeps a replaced transition's duration, else
+	 *  uses the package's `defaultDurationMs`. It is rounded to whole project frames (at least two)
+	 *  and clamped to what the two clips leave next to their other transitions; it never changes
+	 *  another transition. Replacing with the same package keeps its parameters. Clips without a
+	 *  next clip starting exactly at their end on a video track (or too short for two frames) are
+	 *  skipped.
+	 * 
+	 *  Errors: `trackLocked`, `invalidEdit` (no clips, an unknown clip, unknown package or one that
+	 *  is not a transition, a duration not positive or outside ±2^53 flicks; no listed clip has a
+	 *  cut after it, or, when removing, a transition). A failed edit changes nothing.
+	 */
+	setTransition: (clips: ClipId[], effect: EffectId | null, duration: Time | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_transition", { clips, effect, duration }, options),
+	/**
+	 *  Changes the length of the transition after `clip` (`setTransitionDuration`, F2.24) as an
+	 *  ADR-0006 gesture: `update` while dragging its edges, `commit` on release, `cancelGesture` on
+	 *  Escape. The duration is absolute, rounded to whole project frames (at least two) and clamped
+	 *  so neither clip's other transition has to change; the media beyond the cut that is missing
+	 *  (`ClipView.handles`) is shown as a held frame, never a reason to shorten.
+	 * 
+	 *  Errors: `trackLocked`, `invalidEdit` (unknown clip, a clip without a transition, a duration
+	 *  not positive or outside ±2^53 flicks). A failed `update` keeps the last valid value.
+	 */
+	setTransitionDuration: (clip: ClipId, duration: Time, phase: EditPhase, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_transition_duration", { clip, duration, phase }, options),
+	/**
+	 *  Sets one parameter of the transitions after the listed clips (`setTransitionParam`, F2.27),
+	 *  an ADR-0006 gesture for sliders: `update` with the absolute value, `commit` on release,
+	 *  `cancelGesture` on Escape. Transition parameters are not animatable. A value equal to the
+	 *  package default removes the stored entry. Clips without a transition are skipped.
+	 * 
+	 *  Errors: `trackLocked`, `invalidEdit` (no clips, an unknown clip, no listed clip has a
+	 *  transition, a transition whose package is missing, an unknown parameter, a value of the
+	 *  wrong type or outside the manifest range). A failed `update` keeps the last valid value.
+	 */
+	setTransitionParam: (clips: ClipId[], param: string, value: ParamValue, phase: EditPhase, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_transition_param", { clips, param, value, phase }, options),
+	/**
 	 *  Sets what fills the canvas behind the main track (`setCanvasBackground`, F1.76): a `color`,
 	 *  `blur` (the main-track clip's own picture, blurred, `amount` 0..=1; black where no main clip
 	 *  is showing) or an `image` media item drawn with fill. The colour picker and the blur slider are
@@ -1103,6 +1143,8 @@ export const MAX_TEXT_LEN = 10000 as const;
 
 export const MEDIA_EXTENSIONS = ["mp4","mov","m4v","mkv","webm","avi","mpg","mpeg","mts","m2ts","3gp","mp3","wav","m4a","aac","flac","ogg","opus","jpg","jpeg","png","webp","bmp","tif","tiff","gif","heic","heif"] as const;
 
+export const MIN_TRANSITION_FRAMES = 2 as const;
+
 export const POSTER_LONG_SIDE = 320 as const;
 
 export const PREVIEW_ZOOM_MAX_PERCENT = 400 as const;
@@ -1461,6 +1503,16 @@ export type ClipView_Deserialize = {
 	/**  Filters, `adjust` and effects, in render order (task 0540); empty when the clip has none. */
 	effects: EffectInstanceView_Deserialize[],
 	/**
+	 *  The transition into the next clip of the track (task 0550); `None` when the cut after
+	 *  this clip is a plain cut (or there is no cut).
+	 */
+	transition?: TransitionView | null,
+	/**
+	 *  Media beyond the clip's edges, for the hatched no-handle band of a transition; present
+	 *  on clips of video tracks.
+	 */
+	handles?: Handles | null,
+	/**
 	 *  Length of the clip's media, for trim limits; `None` for images, colour and text clips.
 	 *  Freeze frames report their video's length.
 	 */
@@ -1497,6 +1549,16 @@ export type ClipView_Serialize = {
 	animations: ClipAnimations_Serialize,
 	/**  Filters, `adjust` and effects, in render order (task 0540); empty when the clip has none. */
 	effects: EffectInstanceView_Serialize[],
+	/**
+	 *  The transition into the next clip of the track (task 0550); `None` when the cut after
+	 *  this clip is a plain cut (or there is no cut).
+	 */
+	transition: TransitionView | null,
+	/**
+	 *  Media beyond the clip's edges, for the hatched no-handle band of a transition; present
+	 *  on clips of video tracks.
+	 */
+	handles: Handles | null,
 	/**
 	 *  Length of the clip's media, for trim limits; `None` for images, colour and text clips.
 	 *  Freeze frames report their video's length.
@@ -2276,6 +2338,20 @@ export type GpuInfoView_Serialize = {
 	videoAcceleration: VideoAccelerationView | null,
 };
 
+/**
+ *  How much media a video-track clip has beyond its edges, in timeline flicks (its speed
+ *  applied): what a transition can show of it before its start and after its end (design
+ *  `effects.md` §4.5). Where a transition's half is longer, the renderer holds the edge frame:
+ *  draw that part hatched. Images, colour cards and freeze frames have unlimited handles
+ *  (`MAX_IPC_FLICKS`).
+ */
+export type Handles = {
+	/**  Media available before the clip's start. */
+	before: Time,
+	/**  Media available after the clip's end. */
+	after: Time,
+};
+
 export type HdrTransfer = "pq" | "hlg" | 
 /**
  *  Dolby Vision without a compatible base layer (profile 5): the simple tone map shows wrong
@@ -2418,7 +2494,16 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 /**  Choosing or clearing the LUT of adjustments. */
 "setEffectLut" | 
 /**  Pointing a project LUT at another file. */
-"relinkLut";
+"relinkLut" | 
+/**
+ *  Putting a transition on cuts, replacing or removing it (a library drop or click, "apply to
+ *  all cuts").
+ */
+"setTransition" | 
+/**  Dragging a transition's edges (one drag or typed value). */
+"setTransitionDuration" | 
+/**  Changing one transition parameter (one drag, typed value or toggle). */
+"setTransitionParam";
 
 export type HistoryState = HistoryState_Serialize | HistoryState_Deserialize;
 
@@ -3893,6 +3978,27 @@ export type TranscriptionSettings_Serialize = {
 };
 
 /**
+ *  The transition from a clip into the next clip of its track (task 0550, design `effects.md`
+ *  §4.5), as stored, plus whether its package is installed.
+ */
+export type TransitionView = {
+	/**  A package of kind `transition`. */
+	effect: EffectRef,
+	/**
+	 *  The whole window, centred on the cut: `floor(duration / 2)` before it (inside this clip),
+	 *  the rest after it (inside the next clip).
+	 */
+	duration: Time,
+	/**  Only the values that differ from the manifest defaults; absent = default. */
+	params: { [key in string]: ParamValue },
+	/**
+	 *  The package is not installed, not a transition, or only an older version is, or a stored
+	 *  value no longer fits: the cut renders as a plain cut and the transition is kept.
+	 */
+	missing: boolean,
+};
+
+/**
  *  Whether the transport plays (playback.md §8). Preroll (frames and sound being prepared,
  *  usually well under 250 ms) already counts as playing.
  */
@@ -4155,6 +4261,9 @@ export type MockCommandHandlers = {
     evaluateClip: (args: { clip: ClipId; at: Time }) => ClipValues_Serialize | Promise<ClipValues_Serialize>,
     setClipAnimation: (args: { clips: ClipId[]; slot: AnimationSlot; effect: EffectId | null; duration: Time | null }) => null | Promise<null>,
     setClipAnimationDuration: (args: { clips: ClipId[]; slot: AnimationSlot; duration: Time; phase: EditPhase }) => null | Promise<null>,
+    setTransition: (args: { clips: ClipId[]; effect: EffectId | null; duration: Time | null }) => null | Promise<null>,
+    setTransitionDuration: (args: { clip: ClipId; duration: Time; phase: EditPhase }) => null | Promise<null>,
+    setTransitionParam: (args: { clips: ClipId[]; param: string; value: ParamValue; phase: EditPhase }) => null | Promise<null>,
     setCanvasBackground: (args: { background: CanvasBackground; phase: EditPhase }) => null | Promise<null>,
     setClipSpeed: (args: { clips: ClipId[]; speed: Speed; phase: EditPhase }) => null | Promise<null>,
     setClipReverse: (args: { clips: ClipId[]; reverse: boolean }) => null | Promise<null>,
@@ -4312,6 +4421,9 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "evaluate_clip": return mockCommandHandler(mockHandlers.evaluateClip, "evaluate_clip", args);
             case "set_clip_animation": return mockCommandHandler(mockHandlers.setClipAnimation, "set_clip_animation", args);
             case "set_clip_animation_duration": return mockCommandHandler(mockHandlers.setClipAnimationDuration, "set_clip_animation_duration", args);
+            case "set_transition": return mockCommandHandler(mockHandlers.setTransition, "set_transition", args);
+            case "set_transition_duration": return mockCommandHandler(mockHandlers.setTransitionDuration, "set_transition_duration", args);
+            case "set_transition_param": return mockCommandHandler(mockHandlers.setTransitionParam, "set_transition_param", args);
             case "set_canvas_background": return mockCommandHandler(mockHandlers.setCanvasBackground, "set_canvas_background", args);
             case "set_clip_speed": return mockCommandHandler(mockHandlers.setClipSpeed, "set_clip_speed", args);
             case "set_clip_reverse": return mockCommandHandler(mockHandlers.setClipReverse, "set_clip_reverse", args);

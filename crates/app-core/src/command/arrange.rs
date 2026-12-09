@@ -247,7 +247,7 @@ impl MoveClips {
         if self.remove_emptied_tracks {
             remove_emptied_tracks(project, &mut next);
         }
-        next.validate().map_err(CommandError::InvalidResult)?;
+        crate::timeline::finish_tracks(&mut next)?;
         Ok(next)
     }
 
@@ -520,7 +520,7 @@ impl TrimClip {
         if self.remove_emptied_tracks {
             remove_emptied_tracks(project, &mut next);
         }
-        next.validate().map_err(CommandError::InvalidResult)?;
+        crate::timeline::finish_tracks(&mut next)?;
         Ok(next)
     }
 }

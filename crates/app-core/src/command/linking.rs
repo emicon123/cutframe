@@ -76,7 +76,7 @@ impl Command for LinkClips {
             clip_mut(&mut next, track, id).link = Some(self.link);
         }
         normalize_links(&mut next);
-        next.validate().map_err(CommandError::InvalidResult)?;
+        crate::timeline::finish_tracks(&mut next)?;
         self.previous = Some(std::mem::replace(&mut project.tracks, next.tracks));
         Ok(())
     }
@@ -123,7 +123,7 @@ impl Command for UnlinkClips {
             return Err(CommandError::NothingToEdit);
         }
         normalize_links(&mut next);
-        next.validate().map_err(CommandError::InvalidResult)?;
+        crate::timeline::finish_tracks(&mut next)?;
         self.previous = Some(std::mem::replace(&mut project.tracks, next.tracks));
         Ok(())
     }
@@ -207,7 +207,7 @@ impl Command for DetachAudio {
         if !detached {
             return Err(CommandError::NothingToEdit);
         }
-        next.validate().map_err(CommandError::InvalidResult)?;
+        crate::timeline::finish_tracks(&mut next)?;
         self.previous = Some(std::mem::replace(&mut project.tracks, next.tracks));
         Ok(())
     }

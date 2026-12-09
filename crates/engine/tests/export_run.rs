@@ -112,6 +112,7 @@ fn audio_clip(asset: &MediaAsset, start: Time, duration: Time, volume: f32) -> C
         }),
         animations: app_core::effects::ClipAnimations::default(),
         effects: Vec::new(),
+        transition: None,
     }
 }
 

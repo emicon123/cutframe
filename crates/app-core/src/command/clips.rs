@@ -235,6 +235,7 @@ fn new_clip(
         markers: Vec::new(),
         animations: crate::effects::ClipAnimations::default(),
         effects: Vec::new(),
+        transition: None,
     };
     Ok((clip, lane))
 }
@@ -273,7 +274,7 @@ impl Command for AddClips {
             )?;
         }
         remove_emptied_tracks(project, &mut next);
-        next.validate().map_err(CommandError::InvalidResult)?;
+        crate::timeline::finish_tracks(&mut next)?;
         self.previous = Some(std::mem::replace(&mut project.tracks, next.tracks));
         Ok(())
     }
@@ -501,6 +502,7 @@ impl Command for RemoveClipsOfMedia {
         )?;
         normalize_links(&mut next);
         remove_emptied_tracks(project, &mut next);
+        crate::transition::normalize_transitions(&mut next);
         self.previous = Some((
             std::mem::replace(&mut project.tracks, next.tracks),
             std::mem::replace(&mut project.background, next.background),
@@ -645,7 +647,7 @@ impl Command for ReplaceClipMedia {
             .find(|c| c.id == self.clip)
             .expect("clip is on its track");
         let previous = std::mem::replace(slot, clip);
-        next.validate().map_err(CommandError::InvalidResult)?;
+        crate::timeline::finish_tracks(&mut next)?;
         project.tracks = next.tracks;
         self.previous = Some(previous);
         Ok(())

@@ -82,8 +82,9 @@ fn has_source_in(project: &Project, clip: &Clip) -> bool {
 /// A clip splits only when `at` lies inside it with both halves at least one project frame long;
 /// others are skipped. The right half gets a new id and, for video and audio, the source range of
 /// its part (speed and reverse kept; [`Clip::sub_source_in`]), the same props with keyframes
-/// partitioned, and no fade-in; the left half loses its fade-out. The right halves of one link group share one new link. Nothing
-/// moves, so nothing follows. Fails with [`CommandError::NothingToSplit`] when no clip split.
+/// partitioned, and no fade-in; the left half loses its fade-out and its transition (the right
+/// half keeps it: it ends at the old cut). The right halves of one link group share one new
+/// link. Nothing moves, so nothing follows. Fails with [`CommandError::NothingToSplit`] when no clip split.
 #[derive(Debug)]
 pub struct SplitClips {
     clips: Vec<ClipId>,
@@ -167,7 +168,7 @@ impl Command for SplitClips {
             track.clips = split;
         }
         normalize_links(&mut next);
-        next.validate().map_err(CommandError::InvalidResult)?;
+        crate::timeline::finish_tracks(&mut next)?;
         self.previous = Some(std::mem::replace(&mut project.tracks, next.tracks));
         Ok(())
     }
@@ -207,6 +208,9 @@ fn split_clip(left: &mut Clip, at: Time, id: ClipId, shifts_source: bool) -> Cli
     // both, its window scaling to each half.
     left.animations.out = None;
     right.animations.r#in = None;
+    // The transition belongs to the cut at the clip's end, which is now the right half's end
+    // (design `effects.md` §4.4); `finish_tracks` shortens it if the right half is too short.
+    left.transition = None;
     if shifts_source {
         set_source_in(left, left_in);
         set_source_in(&mut right, right_in);
@@ -353,7 +357,7 @@ impl DeleteClips {
         }
         normalize_links(&mut next);
         remove_emptied_tracks(project, &mut next);
-        next.validate().map_err(CommandError::InvalidResult)?;
+        crate::timeline::finish_tracks(&mut next)?;
         Ok(next)
     }
 }
@@ -504,7 +508,7 @@ impl DeleteGap {
                 },
             )?;
         }
-        next.validate().map_err(CommandError::InvalidResult)?;
+        crate::timeline::finish_tracks(&mut next)?;
         Ok(next)
     }
 }
@@ -674,7 +678,7 @@ impl Command for SetMagnetic {
                 )?;
             }
         }
-        next.validate().map_err(CommandError::InvalidResult)?;
+        crate::timeline::finish_tracks(&mut next)?;
         self.previous = Some((
             std::mem::replace(&mut project.tracks, next.tracks),
             std::mem::replace(&mut project.magnetic, next.magnetic),

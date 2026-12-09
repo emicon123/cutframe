@@ -150,7 +150,7 @@ impl SetClipSpeed {
         if next.tracks.iter().any(overlaps) {
             return Err(CommandError::Overlap);
         }
-        next.validate().map_err(CommandError::InvalidResult)?;
+        crate::timeline::finish_tracks(&mut next)?;
         Ok(next)
     }
 }
@@ -219,7 +219,7 @@ impl Command for SetClipReverse {
                 *reverse = self.reverse;
             }
         }
-        next.validate().map_err(CommandError::InvalidResult)?;
+        crate::timeline::finish_tracks(&mut next)?;
         self.previous = Some(std::mem::replace(&mut project.tracks, next.tracks));
         Ok(())
     }

@@ -21,6 +21,7 @@ mod speed;
 mod test_support;
 mod text;
 mod tracks;
+mod transitions;
 
 pub use animation::{SetClipAnimation, SetClipAnimationDuration};
 pub use arrange::{Edge, MoveClips, TrimClip};
@@ -51,6 +52,7 @@ pub use properties::{
 pub use speed::{SetClipReverse, SetClipSpeed};
 pub use text::{SetText, SetTextStyle, TextStyleValue};
 pub use tracks::{MoveTrack, SetTrackFlag, TrackFlag};
+pub use transitions::{SetTransition, SetTransitionDuration, SetTransitionParam, TransitionChoice};
 
 use serde::{Deserialize, Serialize};
 
@@ -195,6 +197,13 @@ pub enum HistoryLabel {
     SetEffectLut,
     /// Pointing a project LUT at another file.
     RelinkLut,
+    /// Putting a transition on cuts, replacing or removing it (a library drop or click, "apply to
+    /// all cuts").
+    SetTransition,
+    /// Dragging a transition's edges (one drag or typed value).
+    SetTransitionDuration,
+    /// Changing one transition parameter (one drag, typed value or toggle).
+    SetTransitionParam,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

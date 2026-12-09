@@ -18,6 +18,7 @@ pub mod subtitles;
 pub mod text;
 pub mod time;
 pub mod timeline;
+pub mod transition;
 pub mod validate;
 
 pub use animation::{Interpolate, VisualValues};
@@ -38,6 +39,7 @@ pub use text::{
 pub use time::{
     FLICKS_PER_SECOND, FrameRate, MAX_IPC_FLICKS, MAX_SOUNDING_SPEED, Rational, Speed, Time,
 };
+pub use transition::Transition;
 pub use validate::ValidationError;
 
 /// Extension of project files, without the leading dot (ADR-0002 amendment §1).
