@@ -290,13 +290,13 @@ inserted between existing ones.
 
 | ID | Feature | Notes | Status |
 |---|---|---|---|
-| F2.21 | Add a transition on the cut between two adjacent clips (drag from library or click on cut) | | ? |
-| F2.22 | Basic set: cross dissolve, fade to black/white, wipe, slide, push, zoom, blur, spin | `effect.json` + `shader.wgsl` | ? |
-| F2.23 | Stylised set: glitch, flash, light leak, page curl, ink, shape reveals | | ? |
-| F2.24 | Adjustable duration (handles/overlap uses media beyond the cut) | Model decision | ? |
-| F2.25 | Apply transition to all cuts | | ? |
-| F2.26 | Animated preview thumbnails in the transitions library | | ? |
-| F2.27 | Transition parameters (direction, softness, colour) | | ? |
+| F2.21 | Add a transition on the cut between two adjacent clips (drag from library or click on cut) | `Clip.transition` on the left clip (schema v11), `SetTransition` with undo; library tile drag onto a highlighted cut (pointer drag), click a cut then a tile or pick in the inspector grid; Delete removes. app-core command tests, Vitest `transitions.test.ts`, `LibraryPanel.test.tsx`, e2e `10-transitions.spec.ts`. Manual check in `pnpm dev` pending | done |
+| F2.22 | Basic set: cross dissolve, fade to black/white, wipe, slide, push, zoom, blur, spin | 9 `transition` packages (`cross-dissolve`, `fade-black`, `fade-white`, `wipe`, `slide`, `push`, `zoom`, `blur`, `spin`), golden frame per package (`golden_effects/transitions.rs`), preview/export parity (`wipe`) | done |
+| F2.23 | Stylised set: glitch, flash, light leak, page curl, ink, shape reveals | 6 packages (`glitch`, `flash`, `light-leak`, `page-curl`, `ink`, `shape-reveal` with circle/diamond/star/heart), golden frames; page curl is a 2D approximation | done |
+| F2.24 | Adjustable duration (handles/overlap uses media beyond the cut) | Window centred on the cut, handles via `Clip::handle_sample_time`; where media runs out the edge frame is held for the full duration (hatched band on the timeline). Edge drag and inspector field (`SetTransitionDuration` gesture), clamps and `normalize_transitions` after every track edit; goldens at progress 0.25/0.5/0.75 with and without handles; 4K playback scenario `CUTFRAME_PLAYBACK=transitions` | done |
+| F2.25 | Apply transition to all cuts | Inspector "Apply to all cuts": one `setTransition` with package, duration and params on every cut of the track, one undo step (app-core test, Vitest) | done |
+| F2.26 | Animated preview thumbnails in the transitions library | 8-frame `preview.png` strips for all 15 transitions from the `effect_previews` generator, animated on hover in the library and inspector grid | done |
+| F2.27 | Transition parameters (direction, softness, colour) | Manifest params (choice/float/color) per package, inspector widgets from `ParamInfo`, `SetTransitionParam` gesture; Vitest `params.test.ts`, `TransitionInspector.test.tsx` | done |
 
 ### Filters and adjustments
 

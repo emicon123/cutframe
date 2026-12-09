@@ -33,3 +33,7 @@ catalog, and drop anything already `done` from the scope.
 - each row above is updated in `docs/feature-catalog.md` (status + short evidence note); partial rows say what is missing
 - `pnpm check` passes; after any IPC change `pnpm bindings` is re-run and `ui/src/bindings.ts` committed
 - architecture rules in `CLAUDE.md` hold (model changes are undoable commands, no frames over JSON IPC, integer flicks, LGPL-only FFmpeg, no reference-product names or assets)
+
+## Status (2026-12-09)
+
+Done: model, commands, IPC, engine, 15 packages with preview strips, UI and tests (`pnpm check`, `pnpm e2e` 13/13 green). Not manually tested in `pnpm dev`. Real-media playback (`playback_hw`, `CUTFRAME_PLAYBACK=transitions`): no late or skipped frame inside any transition window at 1080p30, 4K HLG 30 and 4K60; the late frames at playback start are a pre-existing reader re-seek issue (see design effects.md, As built 0550 phase 2 notes).
