@@ -22,6 +22,8 @@
 //! The run prints the process's working set before and its peak after (macOS: the resident set
 //! size before and after; VideoToolbox decode with copy-back, task 0450).
 //!
+//! `CUTFRAME_PLAYBACK_FRAMES=1` prints every late and skipped frame.
+//!
 //! `CUTFRAME_PLAYBACK_EXPORT=1` runs a 1080p export of the same project (YouTube 1080p,
 //! Recommended, the encoders of `CUTFRAME_ENCODERS`) on a below-normal thread on the same device
 //! while playing, throttled by the transport as in the app (export.md §4.7, §10: playback keeps
@@ -305,6 +307,7 @@ fn playback_drops_no_frames() {
     let (mut skipped, mut late, mut composites) = (0u32, 0u32, 0u32);
     let mut last: Option<i64> = None;
     let mut late_frames = Vec::new();
+    let mut skipped_frames = Vec::new();
     let mut busy_max = Duration::ZERO;
     let mut busy_total = Duration::ZERO;
     let mut overruns = 0u32;
@@ -339,7 +342,12 @@ fn playback_drops_no_frames() {
     playback.preroll_done(seek_gen);
     let mut motion = None;
 
-    let start = Instant::now();
+    // The fake vsync ticks half a period after the clock's frame boundaries. The wall clock
+    // starts at its first reading; were that the first tick, every later tick would land on a
+    // frame boundary and a millisecond of sleep jitter would turn into a skipped frame plus a
+    // repeated one, which is not what a decode or composite budget measures.
+    let _ = audio.audible();
+    let start = Instant::now() - vsync / 2;
     let mut submission = None;
     for n in 1u32.. {
         let deadline = start + vsync * n;
@@ -402,6 +410,7 @@ fn playback_drops_no_frames() {
                 && pick.frame > last + 1
             {
                 skipped += (pick.frame - last - 1) as u32;
+                skipped_frames.extend(last + 1..pick.frame);
             }
             if outcome.stale_layers + outcome.missing_layers > 0 {
                 late += 1;
@@ -470,6 +479,10 @@ fn playback_drops_no_frames() {
         peak.saturating_sub(working_set_before) / 1_000_000,
         pool.reverse_readers()
     );
+    if env("CUTFRAME_PLAYBACK_FRAMES").is_some() {
+        eprintln!("late frames: {late_frames:?}");
+        eprintln!("skipped frames: {skipped_frames:?}");
+    }
     if !late_frames.is_empty() {
         eprintln!(
             "late frames: {:?}",
