@@ -202,6 +202,7 @@ fn dissolve() -> TransitionChoice {
             version: 1,
         },
         default_duration: ms(500),
+        params: None,
     }
 }
 

@@ -192,7 +192,7 @@ describe("LibraryPanel (F2.44–F2.46)", () => {
     await settle();
     expect(calls).toContainEqual([
       "setTransition",
-      { clips: ["clip-1"], effect: "cross-dissolve", duration: null },
+      { clips: ["clip-1"], effect: "cross-dissolve", duration: null, params: null },
     ]);
 
     const tile = screen.getByTestId("library-tile-cross-dissolve");

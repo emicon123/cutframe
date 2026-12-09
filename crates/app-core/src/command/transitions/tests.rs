@@ -25,6 +25,7 @@ fn dissolve() -> Option<TransitionChoice> {
     Some(TransitionChoice {
         effect: effect("cross-dissolve"),
         default_duration: t(0.5),
+        params: None,
     })
 }
 
@@ -32,6 +33,7 @@ fn wipe() -> Option<TransitionChoice> {
     Some(TransitionChoice {
         effect: effect("wipe"),
         default_duration: t(1.0),
+        params: None,
     })
 }
 
@@ -155,6 +157,64 @@ fn replacing_keeps_the_duration_and_same_package_params() {
     assert_eq!(transition_of(&after, a).unwrap().params, params);
     assert_eq!(duration_of(&after, a), Some(frames(30)));
     assert!(same.apply(&mut p.clone()).is_ok());
+}
+
+#[test]
+fn given_params_replace_the_stored_ones_on_every_cut_in_one_entry() {
+    // "Apply to all cuts": A → B has a softened wipe, B → C a dissolve with its own params.
+    let (mut p, [a, b, c]) = three_on_main();
+    let mut source = BTreeMap::new();
+    source.insert("softness".to_owned(), ParamValue::Number(0.4));
+    p.tracks[MAIN].clips[0].transition = Some(Transition {
+        effect: effect("wipe"),
+        duration: frames(12),
+        params: source.clone(),
+    });
+    let mut stale = BTreeMap::new();
+    stale.insert("direction".to_owned(), ParamValue::Choice("up".to_owned()));
+    p.tracks[MAIN].clips[1].transition = Some(Transition {
+        effect: effect("wipe"),
+        duration: frames(6),
+        params: stale,
+    });
+
+    let mut doc = Document::new(p.clone());
+    let choice = TransitionChoice {
+        params: Some(source.clone()),
+        ..wipe().unwrap()
+    };
+    doc.execute(Box::new(SetTransition::new(
+        vec![a, b, c],
+        Some(choice.clone()),
+        Some(frames(12)),
+    )))
+    .unwrap();
+    for id in [a, b] {
+        let transition = transition_of(doc.project(), id).unwrap();
+        assert_eq!(transition.params, source, "params replaced, not kept");
+        assert_eq!(transition.duration, frames(12));
+    }
+    assert_eq!(transition_of(doc.project(), c), None, "no cut after C");
+    assert!(doc.undo());
+    assert_eq!(doc.project(), &p, "one history entry restores both cuts");
+
+    // An empty map clears same-package params; a non-finite value is rejected.
+    let clear = TransitionChoice {
+        params: Some(BTreeMap::new()),
+        ..wipe().unwrap()
+    };
+    let after = assert_reversible(&mut SetTransition::new(vec![a], Some(clear), None), &p);
+    assert!(transition_of(&after, a).unwrap().params.is_empty());
+    let mut nan = BTreeMap::new();
+    nan.insert("softness".to_owned(), ParamValue::Number(f32::NAN));
+    let bad = TransitionChoice {
+        params: Some(nan),
+        ..wipe().unwrap()
+    };
+    assert!(matches!(
+        SetTransition::new(vec![a], Some(bad), None).apply(&mut p.clone()),
+        Err(CommandError::InvalidValue)
+    ));
 }
 
 #[test]

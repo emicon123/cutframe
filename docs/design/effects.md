@@ -383,7 +383,7 @@ stays catalog-free.
 | `SetEffectParam { refs, param, value, at }` | `setEffectParam` | 0540/0570 | G | Sets a parameter (`param = "mix"` sets intensity). Static parameter: the value (stored sparse: setting the default removes the entry). Animated: writes the keyframe at `at`. Range-checked against the manifest by the handler. |
 | `ResetEffect { refs }` | `resetEffect` | 0540/0570 | | Clears `params`, sets `mix` to 1, drops their keyframes. |
 | `AddAdjustmentClip { track: Option<TrackId>, start, duration, effect, preset }` | `addAdjustmentClip` | 0540/0570 | | Creates an adjustment clip (on a new adjustment track at the top of the overlays when `track` is `None`) with one instance. Default duration `DEFAULT_COLOR_DURATION`. Moves, trims, splits, deletes and copies like any clip. |
-| `SetTransition { clips, effect: Option<EffectId>, duration: Option<Time> }` | `setTransition` | 0550 | | On each listed left clip with an adjacent next clip: sets, replaces (keeps the duration unless given) or removes (`None`) the transition. Default duration from the manifest, clamped (§4.5). "Apply to all cuts" (F2.25) passes every left clip of the track. |
+| `SetTransition { clips, effect: Option<EffectId>, duration: Option<Time>, params: Option<ParamMap> }` | `setTransition` | 0550 | | On each listed left clip with an adjacent next clip: sets, replaces (keeps the duration unless given) or removes (`None`) the transition. Default duration from the manifest, clamped (§4.5). `params` replaces the parameters (sparse). "Apply to all cuts" (F2.25) passes every left clip of the track and the source's params (one history entry). |
 | `SetTransitionDuration { clip, duration }` | `setTransitionDuration` | 0550 | G | Edge drag; clamped to the allowed range, snapped to frames. |
 | `SetTransitionParam { clips, param, value }` | `setTransitionParam` | 0550 | G | |
 | `SetClipAnimation { clips, slot, effect: Option<EffectId>, duration: Option<Time> }` | `setClipAnimation` | 0580 | | Sets or clears one slot; setting `combo` clears `in`/`out` and vice versa. |
@@ -713,7 +713,7 @@ pub fn add_adjustment_clip(track: Option<TrackId>, start: Time, duration: Option
                            -> Result<ClipId, IpcError>;
 
 // Transitions (0550)
-pub fn set_transition(clips: Vec<ClipId>, effect: Option<EffectId>, duration: Option<Time>)
+pub fn set_transition(clips: Vec<ClipId>, effect: Option<EffectId>, duration: Option<Time>, params: Option<ParamMap>)
                       -> Result<(), IpcError>;
 pub fn set_transition_duration(clip: ClipId, duration: Time, phase: EditPhase) -> Result<(), IpcError>;
 pub fn set_transition_param(clips: Vec<ClipId>, param: String, value: ParamValue, phase: EditPhase)
@@ -1538,3 +1538,17 @@ strips and goldens are implemented. How it works today: `docs/architecture/07-pr
   `t6_transition` snapshot. The ignored hardware test `playback_hw` gained the scenario
   `CUTFRAME_PLAYBACK=transitions` (jump cuts with a 1 s cross dissolve on every cut) for the two-
   reader budget of §10 on real clips; it has not been run on 4K HEVC yet.
+
+## As built (task 0550 follow-up: one-step "apply to all cuts", 2026-12-09)
+
+`setTransition` gained a fourth argument `params: { [key]: ParamValue } | null`
+(`TransitionChoice.params: Option<ParamMap>` in `SetTransition`). When given (only with `effect`;
+`params` without one is `invalidEdit`), the handler checks it against the manifest like
+`setTransitionParam` (`EffectCatalog::check`: known parameters, values that fit), drops values
+equal to the package default (stored sparse), and the command replaces the parameters of every
+transition it sets instead of the keep/clear rule above; `{}` resets them to the defaults.
+`SetTransition` fails with `InvalidValue` for a non-finite value. `null` keeps the old rule. "Apply
+to all cuts" (F2.25, `applyTransitionToAll` in `ui/src/features/transitions/transitionActions.ts`)
+now sends the source's effect, duration and params in one call, so it is one history entry instead
+of 1 + N (one `setTransitionParam` per changed parameter). Test:
+`given_params_replace_the_stored_ones_on_every_cut_in_one_entry`.

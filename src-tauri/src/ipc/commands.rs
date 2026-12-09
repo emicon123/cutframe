@@ -2953,13 +2953,17 @@ fn transition_manifest<'a>(
 /// is the whole window centred on the cut; `null` keeps a replaced transition's duration, else
 /// uses the package's `defaultDurationMs`. It is rounded to whole project frames (at least two)
 /// and clamped to what the two clips leave next to their other transitions; it never changes
-/// another transition. Replacing with the same package keeps its parameters. Clips without a
-/// next clip starting exactly at their end on a video track (or too short for two frames) are
-/// skipped.
+/// another transition. `params` (only with `effect`) replaces every set transition's
+/// parameters; values equal to the package default are dropped, so `{}` resets them. `null`
+/// keeps a replaced transition's parameters when it is the same package and starts from the
+/// defaults otherwise. "Apply to all cuts" passes the source's effect, duration and params in one
+/// call, so it is one undo step. Clips without a next clip starting exactly at their end on a
+/// video track (or too short for two frames) are skipped.
 ///
 /// Errors: `trackLocked`, `invalidEdit` (no clips, an unknown clip, unknown package or one that
-/// is not a transition, a duration not positive or outside ±2^53 flicks; no listed clip has a
-/// cut after it, or, when removing, a transition). A failed edit changes nothing.
+/// is not a transition, a duration not positive or outside ±2^53 flicks, `params` without
+/// `effect`, an unknown parameter or a value that does not fit it; no listed clip has a cut
+/// after it, or, when removing, a transition). A failed edit changes nothing.
 #[tauri::command]
 #[specta::specta]
 #[tracing::instrument(skip_all, err(Debug, level = "warn"))]
@@ -2969,19 +2973,41 @@ pub fn set_transition(
     clips: Vec<ClipId>,
     effect: Option<EffectId>,
     duration: Option<Time>,
+    params: Option<std::collections::BTreeMap<String, app_core::effects::ParamValue>>,
 ) -> Result<(), IpcError> {
     let duration = duration.map(ipc_time).transpose()?;
     let choice = match effect {
+        None if params.is_some() => {
+            return Err(IpcError::InvalidEdit(
+                "params need a transition effect".to_owned(),
+            ));
+        }
         None => None,
         Some(id) => {
             let manifest = transition_manifest(&state.effects, &id)?;
             let millis = i64::from(manifest.default_duration_ms().unwrap_or(500));
+            let effect = EffectRef {
+                id,
+                version: manifest.version,
+            };
+            let params = params
+                .map(|mut params| {
+                    state
+                        .effects
+                        .check(&effect, &params)
+                        .map_err(|err| IpcError::InvalidEdit(err.to_string()))?;
+                    params.retain(|name, value| {
+                        manifest
+                            .param(name)
+                            .is_none_or(|spec| spec.default_value() != *value)
+                    });
+                    Ok::<_, IpcError>(params)
+                })
+                .transpose()?;
             Some(app_core::command::TransitionChoice {
-                effect: EffectRef {
-                    id,
-                    version: manifest.version,
-                },
+                effect,
                 default_duration: Time::from_flicks(millis * app_core::FLICKS_PER_SECOND / 1000),
+                params,
             })
         }
     };

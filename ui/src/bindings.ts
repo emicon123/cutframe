@@ -386,15 +386,19 @@ export const commands = {
 	 *  is the whole window centred on the cut; `null` keeps a replaced transition's duration, else
 	 *  uses the package's `defaultDurationMs`. It is rounded to whole project frames (at least two)
 	 *  and clamped to what the two clips leave next to their other transitions; it never changes
-	 *  another transition. Replacing with the same package keeps its parameters. Clips without a
-	 *  next clip starting exactly at their end on a video track (or too short for two frames) are
-	 *  skipped.
+	 *  another transition. `params` (only with `effect`) replaces every set transition's
+	 *  parameters; values equal to the package default are dropped, so `{}` resets them. `null`
+	 *  keeps a replaced transition's parameters when it is the same package and starts from the
+	 *  defaults otherwise. "Apply to all cuts" passes the source's effect, duration and params in one
+	 *  call, so it is one undo step. Clips without a next clip starting exactly at their end on a
+	 *  video track (or too short for two frames) are skipped.
 	 * 
 	 *  Errors: `trackLocked`, `invalidEdit` (no clips, an unknown clip, unknown package or one that
-	 *  is not a transition, a duration not positive or outside ±2^53 flicks; no listed clip has a
-	 *  cut after it, or, when removing, a transition). A failed edit changes nothing.
+	 *  is not a transition, a duration not positive or outside ±2^53 flicks, `params` without
+	 *  `effect`, an unknown parameter or a value that does not fit it; no listed clip has a cut
+	 *  after it, or, when removing, a transition). A failed edit changes nothing.
 	 */
-	setTransition: (clips: ClipId[], effect: EffectId | null, duration: Time | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_transition", { clips, effect, duration }, options),
+	setTransition: (clips: ClipId[], effect: EffectId | null, duration: Time | null, params: { [key in string]: ParamValue } | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_transition", { clips, effect, duration, params }, options),
 	/**
 	 *  Changes the length of the transition after `clip` (`setTransitionDuration`, F2.24) as an
 	 *  ADR-0006 gesture: `update` while dragging its edges, `commit` on release, `cancelGesture` on
@@ -4261,7 +4265,7 @@ export type MockCommandHandlers = {
     evaluateClip: (args: { clip: ClipId; at: Time }) => ClipValues_Serialize | Promise<ClipValues_Serialize>,
     setClipAnimation: (args: { clips: ClipId[]; slot: AnimationSlot; effect: EffectId | null; duration: Time | null }) => null | Promise<null>,
     setClipAnimationDuration: (args: { clips: ClipId[]; slot: AnimationSlot; duration: Time; phase: EditPhase }) => null | Promise<null>,
-    setTransition: (args: { clips: ClipId[]; effect: EffectId | null; duration: Time | null }) => null | Promise<null>,
+    setTransition: (args: { clips: ClipId[]; effect: EffectId | null; duration: Time | null; params: { [key in string]: ParamValue } | null }) => null | Promise<null>,
     setTransitionDuration: (args: { clip: ClipId; duration: Time; phase: EditPhase }) => null | Promise<null>,
     setTransitionParam: (args: { clips: ClipId[]; param: string; value: ParamValue; phase: EditPhase }) => null | Promise<null>,
     setCanvasBackground: (args: { background: CanvasBackground; phase: EditPhase }) => null | Promise<null>,

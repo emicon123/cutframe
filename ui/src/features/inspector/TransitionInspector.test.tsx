@@ -105,7 +105,7 @@ describe("transition inspector", () => {
     expect(screen.getByText(tt.plainCut)).toBeTruthy();
     fireEvent.click(screen.getByTestId("inspector-transition-package-push"));
     await settle();
-    expect(sent("setTransition")).toEqual([{ clips: ["a"], effect: "push", duration: null }]);
+    expect(sent("setTransition")).toEqual([{ clips: ["a"], effect: "push", duration: null, params: null }]);
   });
 
   it("sends a typed duration as one commit, snapped to frames", async () => {
@@ -130,21 +130,21 @@ describe("transition inspector", () => {
     ]);
   });
 
-  it("applies to every cut of the track, then copies the changed parameters", async () => {
+  it("applies to every cut of the track with its parameters in one call", async () => {
     show({ transition: fade("push", { direction: "right" }) });
     fireEvent.click(screen.getByTestId("inspector-transition-apply-all"));
     await settle();
-    expect(sent("setTransition")).toEqual([{ clips: ["a", "b"], effect: "push", duration: S / 2 }]);
-    expect(sent("setTransitionParam")).toEqual([
-      { clips: ["a", "b"], param: "direction", value: "right", phase: "commit" },
+    expect(sent("setTransition")).toEqual([
+      { clips: ["a", "b"], effect: "push", duration: S / 2, params: { direction: "right" } },
     ]);
+    expect(sent("setTransitionParam")).toEqual([]);
   });
 
   it("removes the transition", async () => {
     show({ transition: fade() });
     fireEvent.click(screen.getByTestId("inspector-transition-remove"));
     await settle();
-    expect(sent("setTransition")).toEqual([{ clips: ["a"], effect: null, duration: null }]);
+    expect(sent("setTransition")).toEqual([{ clips: ["a"], effect: null, duration: null, params: null }]);
   });
 
   it("notes a missing package and media that runs out", () => {

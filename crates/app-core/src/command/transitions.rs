@@ -82,6 +82,11 @@ pub struct TransitionChoice {
     pub effect: EffectRef,
     /// The manifest's `defaultDurationMs` as time; rounded to frames and clamped on apply.
     pub default_duration: Time,
+    /// The parameters every transition set gets, sparse (the handler checked them against the
+    /// manifest and dropped default values). `None` keeps the replaced transition's parameters
+    /// when it is the same package and starts from the defaults otherwise; `Some` replaces them,
+    /// so "apply to all cuts" copies the source's parameters in the same history entry.
+    pub params: Option<BTreeMap<String, ParamValue>>,
 }
 
 /// Sets, replaces or removes the transition on the cut after each listed clip (`setTransition`;
@@ -90,13 +95,14 @@ pub struct TransitionChoice {
 /// - **Set** (`choice` is `Some`): a clip on a video track whose next clip starts exactly at its
 ///   end gets the package. The duration is `duration` if given, else the replaced transition's,
 ///   else the package default; rounded to whole frames (at least two) and clamped to what the
-///   two clips leave next to their other transitions. Replacing with the same package keeps its
-///   parameters; another package starts from its defaults. Clips without such a cut, or where
+///   two clips leave next to their other transitions. The parameters are `choice.params` if
+///   given; otherwise replacing with the same package keeps its parameters and another package
+///   starts from its defaults. Clips without such a cut, or where
 ///   not even two frames fit, are skipped.
 /// - **Remove** (`choice` is `None`): clips with a transition lose it; others are skipped.
 ///
 /// Fails, changing nothing, with `NothingToEdit` (no clips), `ClipNotFound`, `InvalidValue` (a
-/// version below 1 or a duration that is not positive), `TrackLocked` (a clip it applies to is on
+/// version below 1, a duration that is not positive or a parameter that is not finite), `TrackLocked` (a clip it applies to is on
 /// a locked track) and `PropertyNotApplicable` when it applies to none of the clips.
 #[derive(Debug)]
 pub struct SetTransition {
@@ -132,7 +138,11 @@ impl SetTransition {
                 .into_iter()
                 .flatten()
                 .any(|d| d <= Time::ZERO);
-            if choice.effect.version == 0 || bad_duration {
+            let bad_params = choice
+                .params
+                .as_ref()
+                .is_some_and(|params| !params.values().all(finite));
+            if choice.effect.version == 0 || bad_duration || bad_params {
                 return Err(CommandError::InvalidValue);
             }
         }
@@ -160,10 +170,13 @@ impl SetTransition {
                         .duration
                         .or(old.map(|t| t.duration))
                         .unwrap_or(choice.default_duration);
-                    let params = old
-                        .filter(|t| t.effect.id == choice.effect.id)
-                        .map(|t| t.params.clone())
-                        .unwrap_or_default();
+                    let params = match &choice.params {
+                        Some(params) => params.clone(),
+                        None => old
+                            .filter(|t| t.effect.id == choice.effect.id)
+                            .map(|t| t.params.clone())
+                            .unwrap_or_default(),
+                    };
                     Some(Transition {
                         effect: choice.effect.clone(),
                         duration: snap_duration(wanted, rate).clamp(min, max),

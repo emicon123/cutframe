@@ -90,7 +90,7 @@ export async function deleteSelection(ripple: boolean) {
     // A bare cut has nothing to delete.
     const tracks = useProjectStore.getState().state?.project.tracks ?? [];
     if (locateCut(tracks, request.clip)?.left.transition)
-      await run(commands.setTransition([request.clip], null, null));
+      await run(commands.setTransition([request.clip], null, null, null));
   } else {
     await run(commands.deleteClips(request.clips, request.ripple));
   }
