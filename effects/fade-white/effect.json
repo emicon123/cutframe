@@ -1,0 +1,40 @@
+{
+  "id": "fade-white",
+  "version": 1,
+  "kind": "transition",
+  "category": "basic",
+  "name": {
+    "en": "Fade to white",
+    "pl": "Przez biel"
+  },
+  "description": {
+    "en": "Fades the first clip to a colour, then the colour into the next clip.",
+    "pl": "Wygasza pierwszy klip do koloru, a potem kolor w następny klip."
+  },
+  "tags": {
+    "en": [
+      "fade",
+      "dip",
+      "white"
+    ],
+    "pl": [
+      "zanikanie",
+      "biel",
+      "rozjaśnienie"
+    ]
+  },
+  "params": [
+    {
+      "id": "color",
+      "type": "color",
+      "default": "#ffffffff",
+      "name": {
+        "en": "Colour",
+        "pl": "Kolor"
+      }
+    }
+  ],
+  "transition": {
+    "defaultDurationMs": 800
+  }
+}

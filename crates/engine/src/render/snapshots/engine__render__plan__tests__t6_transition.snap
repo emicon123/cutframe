@@ -1,0 +1,173 @@
+---
+source: crates/engine/src/render/plan.rs
+expression: "build_plan_with(&project, ms(2100), (960, 540), &mut NoText, &catalog)"
+---
+RenderPlan {
+    frame: 63,
+    time: Time(
+        1481760000,
+    ),
+    canvas: (
+        1920,
+        1080,
+    ),
+    render_size: (
+        960,
+        540,
+    ),
+    background: Color(
+        Rgba8 {
+            r: 0,
+            g: 0,
+            b: 0,
+            a: 255,
+        },
+    ),
+    layers: [
+        LayerPlan {
+            clip: ClipId(
+                00000000-0000-0000-0000-000000000104,
+            ),
+            content: Video {
+                media: MediaId(
+                    00000000-0000-0000-0000-000000000050,
+                ),
+                sample_time: Time(
+                    2199120000,
+                ),
+                pace: Forward {
+                    speed: Speed(
+                        100,
+                    ),
+                },
+                convert: ConvertParams {
+                    matrix: Some(
+                        Bt709,
+                    ),
+                    range: Limited,
+                    transfer: Sdr,
+                    rotation: None,
+                    alpha: Opaque,
+                    display_size: (
+                        1920,
+                        1080,
+                    ),
+                },
+            },
+            transform: Affine2 {
+                rows: [
+                    [
+                        1920.0,
+                        0.0,
+                        0.0,
+                    ],
+                    [
+                        0.0,
+                        1080.0,
+                        0.0,
+                    ],
+                ],
+            },
+            crop: CropInsets {
+                left: 0.0,
+                top: 0.0,
+                right: 0.0,
+                bottom: 0.0,
+            },
+            opacity: 1.0,
+            effects: [],
+        },
+        LayerPlan {
+            clip: ClipId(
+                00000000-0000-0000-0000-000000000105,
+            ),
+            content: Video {
+                media: MediaId(
+                    00000000-0000-0000-0000-000000000050,
+                ),
+                sample_time: Time(
+                    1846320000,
+                ),
+                pace: Forward {
+                    speed: Speed(
+                        100,
+                    ),
+                },
+                convert: ConvertParams {
+                    matrix: Some(
+                        Bt709,
+                    ),
+                    range: Limited,
+                    transfer: Sdr,
+                    rotation: None,
+                    alpha: Opaque,
+                    display_size: (
+                        1920,
+                        1080,
+                    ),
+                },
+            },
+            transform: Affine2 {
+                rows: [
+                    [
+                        1920.0,
+                        0.0,
+                        0.0,
+                    ],
+                    [
+                        0.0,
+                        1080.0,
+                        0.0,
+                    ],
+                ],
+            },
+            crop: CropInsets {
+                left: 0.0,
+                top: 0.0,
+                right: 0.0,
+                bottom: 0.0,
+            },
+            opacity: 1.0,
+            effects: [],
+        },
+    ],
+    transitions: [
+        TransitionPlan {
+            from: 0,
+            to: 1,
+            pass: EffectPass {
+                effect: EffectRef {
+                    id: EffectId(
+                        "dissolve",
+                    ),
+                    version: 1,
+                },
+                params: [
+                    0,
+                    0,
+                    128,
+                    62,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                ],
+                mix: 1.0,
+                time: 0.6,
+                progress: 0.6,
+                seed: 1,
+                frame: 18,
+                lut: None,
+            },
+            after_cut: true,
+        },
+    ],
+}

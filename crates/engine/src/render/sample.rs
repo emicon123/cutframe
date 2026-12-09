@@ -38,6 +38,7 @@ pub fn sample_project(project: &Project, clip: ClipId) -> Option<Project> {
         ..VisualProps::default()
     });
     clip.link = None;
+    clip.transition = None;
     let mut sample = project.clone();
     let track = Track {
         clips: vec![clip],

@@ -9,9 +9,14 @@
 //! half after it). Reversed clips are primed at their first sample time, near the end of their
 //! source range, on a reverse reader (`clip-speed-audio.md` §5.2); freeze frames at their
 //! source time.
+//!
+//! A clip with an incoming transition (design `effects.md` §5.4) starts at the window start,
+//! before its own start: it is primed for its handle's first sample time there, also when it
+//! continues the previous clip's source (both sides are drawn at once, so the left clip's reader
+//! cannot serve it). The left clip's reader simply decodes on into its own handle.
 
 use app_core::media::MediaKind;
-use app_core::{Clip, ClipSource, FrameRate, MediaId, Project, Time, TrackKind};
+use app_core::{Clip, ClipSource, FrameRate, MediaAsset, MediaId, Project, Time, TrackKind};
 
 use super::transport::Rate;
 use crate::render::Pace;
@@ -70,48 +75,63 @@ fn collect(
         .iter()
         .filter(|track| track.kind == TrackKind::Video && !track.hidden)
     {
+        // A window starts at or after its left clip's start, so clips starting before `from`
+        // are never first drawn after it.
         let first = track.clips.partition_point(|c| c.start < from);
         for (index, clip) in track.clips.iter().enumerate().skip(first) {
-            if clip.start > to {
+            let previous = index.checked_sub(1).map(|i| &track.clips[i]);
+            // Where the clip is first drawn: its window start when a transition leads into it.
+            let incoming = previous.and_then(|left| {
+                let transition = left.transition.as_ref()?;
+                (left.end() == clip.start).then(|| transition.window(left.end()).0)
+            });
+            let starts = incoming.unwrap_or(clip.start);
+            if starts > to {
                 break;
             }
-            if !inclusive && clip.start == from {
+            if starts < from || (!inclusive && starts == from) {
                 continue;
             }
             let (ClipSource::Media { media, .. } | ClipSource::Freeze { media, .. }) = clip.source
             else {
                 continue;
             };
-            if !is_video(project, media) {
+            let Some(asset) = video_asset(project, media) else {
+                continue;
+            };
+            if incoming.is_none() && previous.is_some_and(|left| continues(left, clip, rate)) {
                 continue;
             }
-            if index > 0 && continues(&track.clips[index - 1], clip, rate) {
-                continue;
-            }
-            let Some(sample_time) = clip.frame_sample_time(first_frame(clip, rate), frame) else {
+            let first_frame = first_frame_from(starts, rate);
+            let length = asset.info.duration.or_else(|| clip.source_end());
+            let Some(sample_time) = clip.handle_sample_time(first_frame, frame, length) else {
                 continue;
             };
             needs.push(Need {
                 media,
                 sample_time,
                 pace: Pace::of(clip),
-                starts: clip.start + offset,
+                starts: starts + offset,
             });
         }
     }
 }
 
-fn is_video(project: &Project, media: MediaId) -> bool {
+fn video_asset(project: &Project, media: MediaId) -> Option<&MediaAsset> {
     project
         .media_asset(media)
-        .is_some_and(|asset| asset.kind == MediaKind::Video && asset.info.video.is_some())
+        .filter(|asset| asset.kind == MediaKind::Video && asset.info.video.is_some())
 }
 
 /// The first project frame whose start lies inside `clip`.
 fn first_frame(clip: &Clip, rate: FrameRate) -> Time {
+    first_frame_from(clip.start, rate)
+}
+
+/// The first project frame that starts at or after `t`.
+fn first_frame_from(t: Time, rate: FrameRate) -> Time {
     let frame = rate.frame_duration().flicks();
-    let n = clip.start.flicks().div_euclid(frame)
-        + i64::from(clip.start.flicks().rem_euclid(frame) != 0);
+    let n = t.flicks().div_euclid(frame) + i64::from(t.flicks().rem_euclid(frame) != 0);
     Time::from_frames(n, rate)
 }
 
@@ -396,5 +416,49 @@ mod tests {
         project.tracks[main].clips.extend([still, right]);
         assert_eq!(needs(&project, 1.0, 1, false), []);
         assert_eq!(needs(&project, 2.5, 1, false), []);
+    }
+
+    fn with_transition(project: &mut Project, seconds: f64) {
+        let main = project.main_index().unwrap();
+        project.tracks[main].clips[0].transition = Some(app_core::Transition {
+            effect: app_core::effects::EffectRef {
+                id: "cross-dissolve".parse().unwrap(),
+                version: 1,
+            },
+            duration: s(seconds),
+            params: Default::default(),
+        });
+    }
+
+    #[test]
+    fn a_clip_with_an_incoming_transition_is_primed_for_its_handle_at_the_window_start() {
+        // A jump cut at 2 s to source 3 s (of 5 s) with a 1 s transition: the window starts at
+        // 1.5 s, where the right clip shows source 2.5 s.
+        let (mut project, media) = one_media(&[(0.0, 2.0, 0.0), (2.0, 2.0, 3.0)]);
+        with_transition(&mut project, 1.0);
+        assert_eq!(
+            needs(&project, 0.1, 1, false),
+            [need(media, s(2.5) + Time(HALF), s(1.5))]
+        );
+        assert_eq!(needs(&project, 1.5, 1, false), [], "the window has started");
+        // Without handle media the first frame is the held first frame.
+        let (mut project, media) = one_media(&[(0.0, 2.0, 0.0), (2.0, 2.0, 0.2)]);
+        with_transition(&mut project, 1.0);
+        assert_eq!(
+            needs(&project, 0.1, 1, false),
+            [need(media, Time::ZERO, s(1.5))]
+        );
+    }
+
+    #[test]
+    fn a_split_point_with_a_transition_needs_a_second_reader() {
+        // Both halves are drawn at once inside the window: the left reader cannot serve both.
+        let (mut project, media) = one_media(&[(0.0, 2.0, 1.0), (2.0, 2.0, 3.0)]);
+        assert_eq!(needs(&project, 1.0, 1, false), []);
+        with_transition(&mut project, 1.0);
+        assert_eq!(
+            needs(&project, 1.0, 1, false),
+            [need(media, s(2.5) + Time(HALF), s(1.5))]
+        );
     }
 }

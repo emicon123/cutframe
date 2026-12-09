@@ -1,0 +1,40 @@
+{
+  "id": "fade-black",
+  "version": 1,
+  "kind": "transition",
+  "category": "basic",
+  "name": {
+    "en": "Fade to black",
+    "pl": "Przez czerń"
+  },
+  "description": {
+    "en": "Fades the first clip to a colour, then the colour into the next clip.",
+    "pl": "Wygasza pierwszy klip do koloru, a potem kolor w następny klip."
+  },
+  "tags": {
+    "en": [
+      "fade",
+      "dip",
+      "black"
+    ],
+    "pl": [
+      "zanikanie",
+      "czerń",
+      "ściemnienie"
+    ]
+  },
+  "params": [
+    {
+      "id": "color",
+      "type": "color",
+      "default": "#000000ff",
+      "name": {
+        "en": "Colour",
+        "pl": "Kolor"
+      }
+    }
+  ],
+  "transition": {
+    "defaultDurationMs": 800
+  }
+}

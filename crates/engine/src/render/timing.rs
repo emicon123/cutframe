@@ -380,6 +380,7 @@ fn plan_of(provider: &Synthetic, canvas: (u32, u32), render: (u32, u32), n: i64)
         render_size: render,
         background: BackgroundPlan::Color(Rgba8::BLACK),
         layers,
+        transitions: Vec::new(),
     }
 }
 

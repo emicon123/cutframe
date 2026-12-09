@@ -34,6 +34,13 @@
 //! passes run over that copy and the last one writes the canvas, then the layer pass continues
 //! with the canvas loaded. Effect textures are pooled; nothing is cached across frames.
 //!
+//! **Transitions** (task 0550, design `effects.md` §5.2): the two sides of each
+//! [`super::plan::TransitionPlan`] are not drawn into the canvas. Before the layer pass each side's
+//! quad (after its effects, with its own transform and opacity) is drawn into its own transparent
+//! render-sized pool texture, the transition package runs with `src` = side A and `src_b` = side B,
+//! and the layer pass draws its premultiplied result over the whole canvas where side A would have
+//! been drawn. When the package cannot run, the side a plain cut shows is drawn instead.
+//!
 //! **Text layers** (design `text.md` §5.2, §5.3): the compositor's [`TextEngine`] rasters a title
 //! on the CPU into a premultiplied RGBA8 texture, which the layer pass draws like a converted
 //! source. Rasters are cached by layer content, style, spans and canvas plus the raster-scale
@@ -663,6 +670,8 @@ enum Bind {
     Fx(usize),
     /// Not a draw: the adjustment layer `n` runs here, between two layer passes.
     Adjust(usize),
+    /// The result of transition `n` of the plan (this composite's `transition_out`).
+    Transition(usize),
 }
 
 /// The shader's `Blur` uniform.
@@ -924,6 +933,10 @@ pub struct Compositor {
     draws: Vec<(u32, Bind)>,
     /// The fill draw into the blur texture of a `Blur` background.
     blur_fill: Option<(u32, Bind)>,
+    /// The draws of side A and side B of each transition of the plan, into their own textures.
+    sides: Vec<[Option<(u32, Bind)>; 2]>,
+    /// The layer bind group of each transition's result in the current composite.
+    transition_out: Vec<Option<wgpu::BindGroup>>,
 }
 
 impl Compositor {
@@ -956,6 +969,8 @@ impl Compositor {
             draws: Vec::new(),
             blur_fill: None,
             background: None,
+            sides: Vec::new(),
+            transition_out: Vec::new(),
         }
     }
 
@@ -1348,8 +1363,9 @@ impl Compositor {
         canvas: &wgpu::TextureView,
     ) {
         let device = &gpu.device;
-        // Every layer, the background image or blur composite, and the blur fill.
-        let slots = plan.layers.len() + 2;
+        // Every layer, the background image or blur composite, the blur fill and the result of
+        // each transition.
+        let slots = plan.layers.len() + 2 + plan.transitions.len();
         if self.layers.reserve(device, slots) {
             self.cache.forget_bind_groups();
             for entry in self.texts.entries.values_mut() {
@@ -1369,6 +1385,8 @@ impl Compositor {
         self.layers.staging.resize(stride * slots, 0);
         self.draws.clear();
         self.blur_fill = None;
+        self.sides.clear();
+        self.sides.resize(plan.transitions.len(), [None, None]);
         let mut slot = 0;
         let mut put = |staging: &mut Vec<u8>, uniforms: &LayerUniforms| {
             let offset = slot * stride;
@@ -1438,6 +1456,38 @@ impl Compositor {
                 self.draws.push((0, Bind::Adjust(index)));
                 continue;
             }
+            // A transition side is drawn into its own texture; the result goes where side A is.
+            let side = plan.transitions.iter().enumerate().find_map(|(n, t)| {
+                (t.from == index)
+                    .then_some((n, 0))
+                    .or_else(|| (t.to == index).then_some((n, 1)))
+            });
+            if let Some((n, which)) = side {
+                if let Some((uniforms, bind)) = with_fx(
+                    &self.fx_out,
+                    index,
+                    layer_uniforms(
+                        resolved,
+                        &self.targets,
+                        layer.transform,
+                        layer.crop,
+                        layer.opacity,
+                        render,
+                        plan.canvas,
+                        period,
+                    ),
+                ) {
+                    let offset = put(&mut self.layers.staging, &uniforms);
+                    self.sides[n][which] = Some((offset, bind));
+                }
+                if which == 0 {
+                    let whole = Affine2::rect(0.0, 0.0, plan.canvas.0 as f32, plan.canvas.1 as f32);
+                    let uniforms = texture_uniforms(whole, render, plan.canvas);
+                    let offset = put(&mut self.layers.staging, &uniforms);
+                    self.draws.push((offset, Bind::Transition(n)));
+                }
+                continue;
+            }
             if let Some((uniforms, bind)) = with_fx(
                 &self.fx_out,
                 index,
@@ -1458,7 +1508,8 @@ impl Compositor {
         }
         gpu.queue
             .write_buffer(&self.layers.uniforms, 0, &self.layers.staging);
-        for (_, bind) in self.draws.iter().chain(&self.blur_fill) {
+        let side_draws = self.sides.iter().flatten().flatten();
+        for (_, bind) in self.draws.iter().chain(&self.blur_fill).chain(side_draws) {
             if let Bind::Source(key) = bind
                 && let Some(entry) = self.cache.entries.get_mut(key)
                 && entry.bind_group.is_none()
@@ -1522,6 +1573,8 @@ impl Compositor {
                 pass.draw(0..3, 0..1);
             }
         }
+
+        self.run_transitions(gpu, encoder, plan);
 
         // Layer passes, split at adjustment layers (module docs).
         let mut load = Some(clear);
@@ -1592,6 +1645,11 @@ impl Compositor {
                 .get(index)
                 .and_then(Option::as_ref)
                 .unwrap_or(&self.layers.solid),
+            Bind::Transition(index) => self
+                .transition_out
+                .get(index)
+                .and_then(Option::as_ref)
+                .unwrap_or(&self.layers.solid),
             other => bind_group_of(&self.cache, &self.layers, other),
         }
     }
@@ -1609,6 +1667,11 @@ impl Compositor {
             .layers
             .iter()
             .map(|layer| self.fx.slots_of(&layer.effects))
+            .chain(
+                plan.transitions
+                    .iter()
+                    .map(|t| self.fx.slots_of(std::slice::from_ref(&t.pass))),
+            )
             .sum();
         self.fx.begin(device, slots);
         self.fx_out.clear();
@@ -1652,6 +1715,52 @@ impl Compositor {
             ) {
                 self.fx_out[index] = Some(self.layers.bind_group(device, &out));
             }
+        }
+    }
+}
+
+impl Compositor {
+    /// Draws both sides of each transition into transparent render-sized textures and runs its
+    /// pass over them (module docs); fills `transition_out`. Where the pass cannot run (its
+    /// package is broken), the side a plain cut shows is used.
+    fn run_transitions(
+        &mut self,
+        gpu: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
+        plan: &RenderPlan,
+    ) {
+        let device = &gpu.device;
+        let size = (plan.render_size.0.max(1), plan.render_size.1.max(1));
+        self.transition_out.clear();
+        for (n, transition) in plan.transitions.iter().enumerate() {
+            let mut views = Vec::with_capacity(2);
+            for draw in self.sides[n] {
+                let view = self.fx.target(device, size);
+                {
+                    let mut pass =
+                        canvas_pass(encoder, "compositor.transition_side", &view, [0.0; 4]);
+                    if let Some((offset, bind)) = draw {
+                        pass.set_pipeline(&self.layers.pipeline);
+                        pass.set_bind_group(0, self.group_of(bind), &[offset]);
+                        pass.draw(0..6, 0..1);
+                    }
+                }
+                views.push(view);
+            }
+            let out = self
+                .fx
+                .run_transition(
+                    device,
+                    &gpu.queue,
+                    encoder,
+                    &transition.pass,
+                    &views[0],
+                    &views[1],
+                    size,
+                )
+                .unwrap_or_else(|| views[usize::from(transition.after_cut)].clone());
+            self.transition_out
+                .push(Some(self.layers.bind_group(device, &out)));
         }
     }
 }
@@ -1723,9 +1832,12 @@ fn bind_group_of<'a>(
             .get(&key)
             .and_then(|entry| entry.bind_group.as_ref())
             .unwrap_or(&layers.solid),
-        Bind::Solid | Bind::Blurred | Bind::Text(_) | Bind::Fx(_) | Bind::Adjust(_) => {
-            &layers.solid
-        }
+        Bind::Solid
+        | Bind::Blurred
+        | Bind::Text(_)
+        | Bind::Fx(_)
+        | Bind::Adjust(_)
+        | Bind::Transition(_) => &layers.solid,
     }
 }
 
@@ -1888,6 +2000,7 @@ mod tests {
             render_size: render,
             background: BackgroundPlan::Color(app_core::Rgba8::BLACK),
             layers: vec![layer.clone()],
+            transitions: Vec::new(),
         };
         (plan, layer)
     }

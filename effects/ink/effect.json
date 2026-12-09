@@ -1,0 +1,46 @@
+{
+  "id": "ink",
+  "version": 1,
+  "kind": "transition",
+  "category": "shape",
+  "name": {
+    "en": "Ink",
+    "pl": "Atrament"
+  },
+  "description": {
+    "en": "The next clip bleeds in like ink on paper.",
+    "pl": "Następny klip rozlewa się jak atrament na papierze."
+  },
+  "tags": {
+    "en": [
+      "ink",
+      "bleed",
+      "organic",
+      "paint"
+    ],
+    "pl": [
+      "atrament",
+      "plama",
+      "farba"
+    ]
+  },
+  "params": [
+    {
+      "id": "softness",
+      "type": "float",
+      "default": 0.08,
+      "min": 0.0,
+      "max": 0.5,
+      "step": 0.005,
+      "unit": "fraction",
+      "ui": "slider",
+      "name": {
+        "en": "Softness",
+        "pl": "Miękkość"
+      }
+    }
+  ],
+  "transition": {
+    "defaultDurationMs": 900
+  }
+}

@@ -226,8 +226,21 @@ fn play(
     policy: FetchPolicy,
     pace: Duration,
 ) -> Vec<FrameLookup> {
+    let catalog = app_core::effects::EffectCatalog::default();
+    play_with(pool, project, frames, policy, pace, &catalog)
+}
+
+/// [`play`] with plans built against `catalog` (transitions need their package).
+fn play_with(
+    pool: &mut ReaderPool,
+    project: &Project,
+    frames: std::ops::Range<i64>,
+    policy: FetchPolicy,
+    pace: Duration,
+    catalog: &app_core::effects::EffectCatalog,
+) -> Vec<FrameLookup> {
     use crate::playback::{Rate, scheduler};
-    use crate::render::{LayerContent, NoText, build_plan};
+    use crate::render::{LayerContent, NoText, build_plan_with};
     pool.set_project(project);
     pool.set_rate(1);
     let rate = project.settings.frame_rate;
@@ -235,7 +248,7 @@ fn play(
     let mut lookups = Vec::new();
     for n in frames {
         let t = Time::from_frames(n, rate);
-        let plan = build_plan(project, t, (64, 64), &mut NoText);
+        let plan = build_plan_with(project, t, (64, 64), &mut NoText, catalog);
         pool.begin_frame();
         for layer in &plan.layers {
             if let LayerContent::Video {
@@ -304,6 +317,61 @@ fn a_jump_cut_is_primed_before_it_starts() {
         assert!(matches!(lookup, FrameLookup::Exact(_)), "{lookup:?}");
     }
     assert_eq!(pool.seek_count(clip.id), before, "no seek at the cut");
+}
+
+#[test]
+fn a_transition_is_primed_before_its_window_and_plays_without_waiting() {
+    use app_core::effects::{EffectCatalog, EffectRef, PackageSource};
+    let clip = asset("h264-aac.mp4");
+    // Source 100..500 ms, then a jump to source 600..1000 ms, with a 200 ms transition on the
+    // cut at 400 ms: the window [300, 500) ms draws both clips, the right one from source 500 ms.
+    let mut project = edit(&clip, &[(0, 400, 100), (400, 400, 600)]);
+    let main = project.main_index().expect("main track");
+    project.tracks[main].clips[0].transition = Some(app_core::Transition {
+        effect: EffectRef {
+            id: "dissolve".parse().unwrap(),
+            version: 1,
+        },
+        duration: ms(200),
+        params: Default::default(),
+    });
+    project.validate().expect("valid");
+    let mut package = PackageSource::new(
+        "dissolve",
+        r#"{"id":"dissolve","version":1,"kind":"transition","category":"basic",
+        "name":{"en":"Dissolve"},"transition":{"defaultDurationMs":500}}"#,
+    );
+    package.shader =
+        Some("fn fx_main(uv: vec2<f32>) -> vec4<f32> { return vec4<f32>(0.0); }".into());
+    let (catalog, errors) = EffectCatalog::from_packages(vec![package]);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (mut pool, _) = pool_with(std::slice::from_ref(&clip), ReaderOptions::default());
+    // The frames before the window (frame 9 is 300 ms), at about real time.
+    play_with(
+        &mut pool,
+        &project,
+        0..9,
+        FetchPolicy::Exact,
+        Duration::from_millis(30),
+        &catalog,
+    );
+    assert_eq!(pool.reader_count(), 2, "the right clip's reader is primed");
+    let before = pool.seek_count(clip.id);
+    // Through the window and past it: every frame of both sides is ready without waiting.
+    let lookups = play_with(
+        &mut pool,
+        &project,
+        9..18,
+        FetchPolicy::BestAvailable,
+        Duration::from_millis(30),
+        &catalog,
+    );
+    // Frames 9..15 draw two layers, 15..18 one.
+    assert_eq!(lookups.len(), 6 * 2 + 3);
+    for lookup in &lookups {
+        assert!(matches!(lookup, FrameLookup::Exact(_)), "{lookup:?}");
+    }
+    assert_eq!(pool.seek_count(clip.id), before, "no seek in the window");
 }
 
 #[test]

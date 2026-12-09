@@ -1,0 +1,56 @@
+{
+  "id": "spin",
+  "version": 1,
+  "kind": "transition",
+  "category": "basic",
+  "name": {
+    "en": "Spin",
+    "pl": "Obrót"
+  },
+  "description": {
+    "en": "Spins the first clip away and the next one in.",
+    "pl": "Obraca pierwszy klip i wkręca następny."
+  },
+  "tags": {
+    "en": [
+      "spin",
+      "rotate",
+      "turn"
+    ],
+    "pl": [
+      "obrót",
+      "wirowanie",
+      "kręcenie"
+    ]
+  },
+  "params": [
+    {
+      "id": "direction",
+      "type": "choice",
+      "default": "clockwise",
+      "options": [
+        {
+          "id": "clockwise",
+          "name": {
+            "en": "Clockwise",
+            "pl": "W prawo"
+          }
+        },
+        {
+          "id": "counterclockwise",
+          "name": {
+            "en": "Counterclockwise",
+            "pl": "W lewo"
+          }
+        }
+      ],
+      "name": {
+        "en": "Direction",
+        "pl": "Kierunek"
+      }
+    }
+  ],
+  "transition": {
+    "defaultDurationMs": 600
+  }
+}

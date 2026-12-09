@@ -13,7 +13,9 @@
 //!
 //! Scenarios (`CUTFRAME_PLAYBACK`): `main` (the main clip, plus the overlay clip on a track above
 //! it when given; project rate `CUTFRAME_PLAYBACK_FPS`, default 30), `jumpcuts` (2 s clips of
-//! the main clip at scattered source times). `CUTFRAME_PLAYBACK_SECONDS` limits the run (in
+//! the main clip at scattered source times), `transitions` (the jump cuts with a 1 s cross
+//! dissolve on every cut: two readers of the main track decode at once for half of the time, the
+//! heaviest frame of design `effects.md` §10). `CUTFRAME_PLAYBACK_SECONDS` limits the run (in
 //! source seconds of the main clip). In `main`, `CUTFRAME_PLAYBACK_SPEED` (percent, default 100)
 //! and `CUTFRAME_PLAYBACK_REVERSE=1` set the main clip's speed and direction
 //! (`clip-speed-audio.md` §8: 2x and 0.5x, reverse 1080p and 4K through the GOP-reverse reader).
@@ -45,7 +47,7 @@ use engine::playback::{
     AudioSink, EngineAudio, NoAudio, PlaySource, Playback, Rate, ShuttleKey, Timeline,
 };
 use engine::render::{
-    Compositor, GpuContext, MissingLayers, NoText, build_plan, create_canvas, render_size,
+    Compositor, GpuContext, MissingLayers, NoText, build_plan_with, create_canvas, render_size,
 };
 use engine::transport::{SeekMode, TransportShared};
 
@@ -119,7 +121,7 @@ fn start_export(
         overwrite: true,
         cover: None,
         fonts: Default::default(),
-        catalog: Default::default(),
+        catalog: catalog(),
         luts: Default::default(),
     };
     eprintln!(
@@ -164,7 +166,7 @@ fn project() -> Project {
     });
     let main_index = project.main_index().unwrap();
     match env("CUTFRAME_PLAYBACK").as_deref().unwrap_or("main") {
-        "jumpcuts" => {
+        scenario @ ("jumpcuts" | "transitions") => {
             // 2 s clips whose source times jump around the file, never continuing.
             let cut = Time::from_seconds(2);
             let slots = (length.flicks() / cut.flicks()).max(2);
@@ -172,12 +174,18 @@ fn project() -> Project {
             for n in 0..count {
                 let slot = (n * 7 + 3) % slots;
                 let source_in = Time(slot * cut.flicks()).min(length - cut);
-                project.tracks[main_index].clips.push(media_clip(
-                    main.id,
-                    Time(n * cut.flicks()),
-                    cut,
-                    source_in,
-                ));
+                let mut clip = media_clip(main.id, Time(n * cut.flicks()), cut, source_in);
+                if scenario == "transitions" && n + 1 < count {
+                    clip.transition = Some(app_core::Transition {
+                        effect: app_core::effects::EffectRef {
+                            id: "cross-dissolve".parse().unwrap(),
+                            version: 1,
+                        },
+                        duration: Time::from_seconds(1),
+                        params: Default::default(),
+                    });
+                }
+                project.tracks[main_index].clips.push(clip);
             }
         }
         _ => {
@@ -212,6 +220,18 @@ fn project() -> Project {
     }
     project.media.push(main);
     project
+}
+
+/// The bundled `cross-dissolve` (the `transitions` scenario).
+fn catalog() -> Arc<app_core::effects::EffectCatalog> {
+    let mut source = app_core::effects::PackageSource::new(
+        "cross-dissolve",
+        include_str!("../../../effects/cross-dissolve/effect.json"),
+    );
+    source.shader = Some(include_str!("../../../effects/cross-dissolve/shader.wgsl").into());
+    let (catalog, errors) = app_core::effects::EffectCatalog::from_packages(vec![source]);
+    assert!(errors.is_empty(), "{errors:?}");
+    Arc::new(catalog)
 }
 
 #[test]
@@ -256,7 +276,9 @@ fn playback_drops_no_frames() {
     let mut pool = ReaderPool::new(Some(Arc::clone(&gpu)), ReaderOptions::default(), |_| {});
     pool.set_project(&project);
     pool.set_rate(1);
+    let catalog = catalog();
     let mut compositor = Compositor::new(&gpu);
+    compositor.set_catalog(Arc::clone(&catalog));
     let size = render_size(
         (project.settings.width, project.settings.height),
         (1280, 720),
@@ -294,7 +316,7 @@ fn playback_drops_no_frames() {
     let space = Instant::now();
     playback.toggle();
     let seek_gen = transport.seek_generation();
-    let first = build_plan(&project, Time::ZERO, size, &mut NoText);
+    let first = build_plan_with(&project, Time::ZERO, size, &mut NoText, &catalog);
     loop {
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         let outcome = compositor.render_with(
@@ -359,7 +381,7 @@ fn playback_drops_no_frames() {
             ring_min = ring_min.min(stats.ring_min_fill);
             underruns = underruns.max(stats.underruns);
         }
-        let plan = build_plan(&project, pick.time, size, &mut NoText);
+        let plan = build_plan_with(&project, pick.time, size, &mut NoText, &catalog);
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         let composing = Instant::now();
         let outcome = compositor.render_with(

@@ -42,7 +42,7 @@ pub use overlay::{
 };
 pub use plan::{
     Affine2, BackgroundPlan, BlurSource, EffectPass, FillSpan, FixedMeasure, LayerContent,
-    LayerPlan, NoText, PlanOptions, RenderPlan, TextLayer, TextMeasure, build_plan,
+    LayerPlan, NoText, PlanOptions, RenderPlan, TextLayer, TextMeasure, TransitionPlan, build_plan,
     build_plan_options, build_plan_with, render_size,
 };
 pub use sample::{SAMPLE_WIDTH, SampledFrame, sample_clip};

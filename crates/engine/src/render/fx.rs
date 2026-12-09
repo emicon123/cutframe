@@ -28,7 +28,9 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
-use app_core::effects::{EffectCatalog, EffectId, EffectManifest, ParamMap, ParamType, ParamValue};
+use app_core::effects::{
+    EffectCatalog, EffectId, EffectKind, EffectManifest, ParamMap, ParamType, ParamValue,
+};
 use app_core::lut::CubeLut;
 use app_core::{ClipId, LutId};
 use bytemuck::{Pod, Zeroable};
@@ -239,7 +241,7 @@ pub fn shader_source(manifest: &EffectManifest, package: &str, pass: usize) -> O
     let layout = ParamsLayout::of(manifest)?;
     let entry = &manifest.passes.get(pass)?.entry;
     let last = pass + 1 == manifest.passes.len();
-    let result = if last && manifest.mix {
+    let result = if last && blends(manifest) {
         "mix(fx_sample(src, in.uv), out, fx.mix)"
     } else {
         "out"
@@ -257,6 +259,12 @@ pub fn shader_source(manifest: &EffectManifest, package: &str, pass: usize) -> O
          \x20 let out = {entry}(in.uv);\n  return {result};\n}}\n",
         layout.wgsl
     ))
+}
+
+/// Whether the wrapper blends the last pass with the input by `fx.mix`: packages with `mix`,
+/// except transitions, which ignore it (design §3.2).
+fn blends(manifest: &EffectManifest) -> bool {
+    manifest.mix && manifest.kind != EffectKind::Transition
 }
 
 /// A stable per-instance seed for `fx_hash` (design §5.1): the low bits of the id's hash.
@@ -558,6 +566,48 @@ impl FxRunner {
         size: (u32, u32),
         output: Option<&wgpu::TextureView>,
     ) -> Option<wgpu::TextureView> {
+        self.run_with(device, queue, encoder, passes, input, None, size, output)
+    }
+
+    /// Runs the transition `pass` with side A as `src` and side B as `src_b` (both `size`
+    /// pixels) into a pooled texture. `None` when the package is missing or broken.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_transition(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        pass: &EffectPass,
+        side_a: &wgpu::TextureView,
+        side_b: &wgpu::TextureView,
+        size: (u32, u32),
+    ) -> Option<wgpu::TextureView> {
+        self.run_with(
+            device,
+            queue,
+            encoder,
+            std::slice::from_ref(pass),
+            side_a,
+            Some(side_b),
+            size,
+            None,
+        )
+    }
+
+    /// [`Self::run`] with `src_b` bound to `input_b` (a transparent texel when `None`).
+    #[allow(clippy::too_many_arguments)]
+    fn run_with(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        passes: &[EffectPass],
+        input: &wgpu::TextureView,
+        input_b: Option<&wgpu::TextureView>,
+        size: (u32, u32),
+        output: Option<&wgpu::TextureView>,
+    ) -> Option<wgpu::TextureView> {
+        let src_b = input_b.unwrap_or(&self.clear).clone();
         let catalog = Arc::clone(&self.catalog);
         let runnable: Vec<(usize, &EffectManifest)> = passes
             .iter()
@@ -600,7 +650,7 @@ impl FxRunner {
                     texel: [1.0 / pass_size.0 as f32, 1.0 / pass_size.1 as f32],
                     time: pass.time,
                     progress: pass.progress,
-                    mix: if manifest.mix { pass.mix } else { 1.0 },
+                    mix: if blends(manifest) { pass.mix } else { 1.0 },
                     frame: pass.frame,
                     seed: pass.seed,
                     pad: [0; 3],
@@ -625,7 +675,7 @@ impl FxRunner {
                         },
                         wgpu::BindGroupEntry {
                             binding: 2,
-                            resource: wgpu::BindingResource::TextureView(&self.clear),
+                            resource: wgpu::BindingResource::TextureView(&src_b),
                         },
                         wgpu::BindGroupEntry {
                             binding: 3,

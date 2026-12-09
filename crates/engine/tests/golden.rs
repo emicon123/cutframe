@@ -1774,3 +1774,6 @@ fn text_at_half_render_size_matches_the_full_size_layout() {
 /// Filters, `adjust`, LUTs and adjustment layers (task 0540).
 #[path = "golden_effects/scenes.rs"]
 mod effects;
+
+#[path = "golden_effects/transitions.rs"]
+mod transitions;

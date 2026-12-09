@@ -1,6 +1,6 @@
 ---
 source: crates/engine/src/render/plan.rs
-expression: "build_plan(&project, t, (960, 540))"
+expression: "build_plan(&project, t, (960, 540), &mut NoText)"
 ---
 RenderPlan {
     frame: 180,
@@ -24,4 +24,5 @@ RenderPlan {
         },
     ),
     layers: [],
+    transitions: [],
 }

@@ -313,4 +313,5 @@ RenderPlan {
             effects: [],
         },
     ],
+    transitions: [],
 }

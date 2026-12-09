@@ -1,0 +1,42 @@
+{
+  "id": "light-leak",
+  "version": 1,
+  "kind": "transition",
+  "category": "light",
+  "name": {
+    "en": "Light leak",
+    "pl": "Prześwietlenie"
+  },
+  "description": {
+    "en": "A warm light leak sweeps across the cut.",
+    "pl": "Ciepła smuga światła przesuwa się przez cięcie."
+  },
+  "tags": {
+    "en": [
+      "light leak",
+      "film",
+      "warm",
+      "glow"
+    ],
+    "pl": [
+      "prześwietlenie",
+      "film",
+      "ciepły",
+      "poświata"
+    ]
+  },
+  "params": [
+    {
+      "id": "color",
+      "type": "color",
+      "default": "#ff8c3cff",
+      "name": {
+        "en": "Colour",
+        "pl": "Kolor"
+      }
+    }
+  ],
+  "transition": {
+    "defaultDurationMs": 1000
+  }
+}

@@ -39,13 +39,25 @@
 //! that are disabled, missing (unknown package, newer version, invalid values) or at intensity 0
 //! are left out. [`PlanOptions::bypass_looks`] (the preview's before/after split) leaves out
 //! every clip instance and every adjustment layer.
+//!
+//! **Transitions** (task 0550, design `effects.md` §4.5, §5.1): on a video track whose frame lies
+//! in a transition window ([`app_core::transition::active_transition`]) both clips are drawn, the
+//! left clip as side A, the next clip as side B, each with its own effects and placement, as
+//! consecutive layers plus a [`TransitionPlan`]. Outside its own range a side shows its handle:
+//! the source is sampled by [`Clip::handle_sample_time`] (clamped to the media, so where the media
+//! runs out the edge frame is held for the rest of the window), its properties and effect
+//! parameters are evaluated at [`Clip::handle_local_time`] (keyframes hold their edge values) and
+//! its in / out / combo animations do not run. A transition whose package is unknown, of another
+//! kind, of a newer version or with values that no longer fit is a plain cut (the clip under the
+//! frame alone), and so is one whose side draws nothing (media without a picture).
 
 use std::ops::Range;
 
 use app_core::captions::{CaptionWord, active_word};
-use app_core::effects::{EffectCatalog, EffectKind, EffectRef};
+use app_core::effects::{EffectCatalog, EffectInstanceId, EffectKind, EffectRef};
 use app_core::media::MediaKind;
 use app_core::props::{CropInsets, Flip, Vec2, VisualProps};
+use app_core::transition::{ActiveTransition, active_transition};
 use app_core::{
     CanvasBackground, Clip, ClipId, ClipSource, FitMode, LutId, MediaId, Project, Rgba8, TextFill,
     TextGradient, TextStyle, Time, Track, TrackKind,
@@ -67,8 +79,40 @@ pub struct RenderPlan {
     pub render_size: (u32, u32),
     /// What fills the canvas before the layers.
     pub background: BackgroundPlan,
-    /// Bottom to top.
+    /// Bottom to top. Both sides of a transition are ordinary layers, side A right below side B
+    /// ([`Self::transitions`]).
     pub layers: Vec<LayerPlan>,
+    /// The transitions of this frame, bottom to top (module docs): design `effects.md` §5.1's
+    /// `PlanItem::Transition`, with the sides kept in [`Self::layers`] so that fetching, effects,
+    /// readers and hit-testing treat them like every other layer.
+    pub transitions: Vec<TransitionPlan>,
+}
+
+/// A transition between two clips of one track at this frame (design `effects.md` §4.5, §5.2):
+/// the compositor draws layer `from` (side A) and layer `to` (side B, always `from + 1`) each
+/// into its own transparent canvas-sized texture, runs [`Self::pass`] with `src` = A and
+/// `src_b` = B, and draws the premultiplied result over the canvas where side A would have been
+/// drawn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TransitionPlan {
+    /// Index of side A (the clip the transition is stored on) in [`RenderPlan::layers`].
+    pub from: usize,
+    /// Index of side B (the next clip), `from + 1`.
+    pub to: usize,
+    /// The transition package at this frame: `progress` is the window progress, `time` the
+    /// seconds and `frame` the project frames since the window start, `mix` 1.
+    pub pass: EffectPass,
+    /// The frame lies at or after the cut: a plain cut would show side B. Used when the pass
+    /// cannot run (a shader that does not compile), for the blurred background and for
+    /// hit-testing when neither side is selected.
+    pub after_cut: bool,
+}
+
+impl TransitionPlan {
+    /// The layer a plain cut shows at this frame.
+    pub fn cut_layer(&self) -> usize {
+        if self.after_cut { self.to } else { self.from }
+    }
 }
 
 /// The canvas background of a plan.
@@ -328,16 +372,37 @@ pub fn build_plan_options(
     let rate = project.settings.frame_rate;
     let frame = t.to_frames(rate);
     let time = Time::from_frames(frame, rate);
-    let frame_duration = rate.frame_duration();
     let canvas = (project.settings.width, project.settings.height);
     let main = project.main_index();
     // The main track and everything above it; without a main track (a broken project) all tracks.
     let drawn = main.map_or(project.tracks.len(), |main| main + 1);
     let mut layers = Vec::with_capacity(drawn);
+    let mut transitions = Vec::new();
     // The main-track layer's index and shape, for a blurred background.
     let mut main_layer = None;
     for (index, track) in project.tracks[..drawn].iter().enumerate().rev() {
         if track.kind == TrackKind::Audio || track.hidden {
+            continue;
+        }
+        if let Some(active) = active_transition(track, time)
+            && let Some((from, to, pass)) =
+                transition_sides(project, &active, time, rate, canvas, text, catalog, options)
+        {
+            let after_cut = time >= active.left.end();
+            let at = layers.len();
+            let plan = TransitionPlan {
+                from: at,
+                to: at + 1,
+                pass,
+                after_cut,
+            };
+            if Some(index) == main {
+                let (_, shape) = if after_cut { &to } else { &from };
+                main_layer = Some((plan.cut_layer(), *shape));
+            }
+            layers.push(from.0);
+            layers.push(to.0);
+            transitions.push(plan);
             continue;
         }
         let Some(clip) = active_clip(track, time) else {
@@ -360,14 +425,11 @@ pub fn build_plan_options(
             }
             continue;
         }
-        let Some((mut layer, shape)) =
-            layer(project, clip, time, frame_duration, canvas, text, catalog)
+        let Some((layer, shape)) =
+            clip_layer(project, clip, time, rate, canvas, text, catalog, options)
         else {
             continue;
         };
-        if !options.bypass_looks && !matches!(layer.content, LayerContent::Placeholder(_)) {
-            layer.effects = effect_passes(clip, time, rate, catalog);
-        }
         if Some(index) == main {
             main_layer = Some((layers.len(), shape));
         }
@@ -380,7 +442,102 @@ pub fn build_plan_options(
         render_size,
         background: background(project, canvas, main_layer),
         layers,
+        transitions,
     }
+}
+
+/// The layer of `clip` at `t` with its effect passes (none for placeholders, none with
+/// [`PlanOptions::bypass_looks`]). `t` may lie in the clip's transition handle.
+#[allow(clippy::too_many_arguments)]
+fn clip_layer(
+    project: &Project,
+    clip: &Clip,
+    t: Time,
+    rate: app_core::FrameRate,
+    canvas: (u32, u32),
+    text: &mut dyn TextMeasure,
+    catalog: &EffectCatalog,
+    options: PlanOptions,
+) -> Option<(LayerPlan, Shape)> {
+    let (mut layer, shape) = layer(
+        project,
+        clip,
+        t,
+        rate.frame_duration(),
+        canvas,
+        text,
+        catalog,
+    )?;
+    if !options.bypass_looks && !matches!(layer.content, LayerContent::Placeholder(_)) {
+        layer.effects = effect_passes(clip, t, rate, catalog);
+    }
+    Some((layer, shape))
+}
+
+/// One side of a transition: its layer and its shape (for a blurred background).
+type Side = (LayerPlan, Shape);
+
+/// Both sides and the pass of `active` at `t` (module docs), or `None` for a plain cut: the
+/// package is not an installed, valid transition, or a side draws nothing.
+#[allow(clippy::too_many_arguments)]
+fn transition_sides(
+    project: &Project,
+    active: &ActiveTransition<'_>,
+    t: Time,
+    rate: app_core::FrameRate,
+    canvas: (u32, u32),
+    text: &mut dyn TextMeasure,
+    catalog: &EffectCatalog,
+    options: PlanOptions,
+) -> Option<(Side, Side, EffectPass)> {
+    let transition = active.transition;
+    let manifest = catalog.get(&transition.effect.id)?;
+    if manifest.kind != EffectKind::Transition
+        || catalog
+            .check(&transition.effect, &transition.params)
+            .is_err()
+    {
+        return None;
+    }
+    let params = super::fx::pack_params(manifest, &transition.params);
+    if params.is_empty() {
+        return None;
+    }
+    let from = clip_layer(
+        project,
+        active.left,
+        t,
+        rate,
+        canvas,
+        text,
+        catalog,
+        options,
+    )?;
+    let to = clip_layer(
+        project,
+        active.right,
+        t,
+        rate,
+        canvas,
+        text,
+        catalog,
+        options,
+    )?;
+    let since = t - active.start;
+    let pass = EffectPass {
+        effect: EffectRef {
+            id: manifest.id.clone(),
+            version: manifest.version,
+        },
+        params,
+        mix: 1.0,
+        time: since.as_seconds_f64() as f32,
+        progress: active.progress,
+        seed: super::fx::seed_of(EffectInstanceId(active.left.id.0), active.right.id),
+        frame: u32::try_from(since.to_frames(rate).max(0)).unwrap_or(u32::MAX),
+        lut: None,
+    };
+    Some((from, to, pass))
 }
 
 /// The preview's render size (§8): `canvas` fitted into `bounds` (the preview rectangle times the
@@ -429,6 +586,8 @@ fn karaoke_span(style: &TextStyle, words: &[CaptionWord], local: Time) -> Option
 }
 
 /// The enabled, available filter, adjust and effect instances of `clip` at `t` (module docs).
+/// In a transition handle (`t` outside the clip) parameters and intensity hold their values at
+/// the clip's edge; `time` and `frame` run on (not below 0), so moving effects keep moving.
 fn effect_passes(
     clip: &Clip,
     t: Time,
@@ -438,13 +597,14 @@ fn effect_passes(
     if clip.effects.is_empty() {
         return Vec::new();
     }
-    let local = (t - clip.start).max(Time::ZERO);
+    let running = (t - clip.start).max(Time::ZERO);
+    let local = clip.handle_local_time(t);
     let progress = if clip.duration > Time::ZERO {
         (local.flicks() as f64 / clip.duration.flicks() as f64).clamp(0.0, 1.0) as f32
     } else {
         0.0
     };
-    let frame = u32::try_from(local.to_frames(rate).max(0)).unwrap_or(u32::MAX);
+    let frame = u32::try_from(running.to_frames(rate).max(0)).unwrap_or(u32::MAX);
     clip.effects
         .iter()
         .filter(|instance| instance.enabled)
@@ -475,7 +635,7 @@ fn effect_passes(
                 },
                 params,
                 mix,
-                time: local.as_seconds_f64() as f32,
+                time: running.as_seconds_f64() as f32,
                 progress,
                 seed: super::fx::seed_of(instance.id, clip.id),
                 frame,
@@ -533,7 +693,7 @@ fn layer(
                 let info = asset.info.video.as_ref()?;
                 let content = LayerContent::Video {
                     media: *media,
-                    sample_time: clip.frame_sample_time(t, frame_duration)?,
+                    sample_time: clip.handle_sample_time(t, frame_duration, None)?,
                     pace: Pace::Still,
                     convert: ConvertParams::for_video(info),
                 };
@@ -547,7 +707,11 @@ fn layer(
                 let content = match asset.kind {
                     MediaKind::Video => LayerContent::Video {
                         media: *media,
-                        sample_time: clip.frame_sample_time(t, frame_duration)?,
+                        sample_time: clip.handle_sample_time(
+                            t,
+                            frame_duration,
+                            media_length(asset, clip),
+                        )?,
                         pace: Pace::of(clip),
                         convert: ConvertParams::for_video(info),
                     },
@@ -561,13 +725,9 @@ fn layer(
             }
         },
     };
+    let values = visual_values(clip, t, catalog);
     let defaults = VisualProps::default();
     let visual = clip.visual.as_ref().unwrap_or(&defaults);
-    let local = t - clip.start;
-    let mut values = visual.values_at(local);
-    clip.animations
-        .values_at(clip.duration, local, catalog)
-        .apply(&mut values);
     // Colour cards and placeholders have no source of their own: canvas-sized, never cropped.
     let (size, crop) = match source_size {
         Some(size) => (size, values.crop),
@@ -601,6 +761,33 @@ fn layer(
     Some((plan, shape))
 }
 
+/// The clip's visual properties at `t` with its animations applied. In a transition handle
+/// (`t` outside the clip) the properties are evaluated at the clip's edge
+/// ([`Clip::handle_local_time`]) and animations do not run (design `effects.md` §4.5).
+fn visual_values(
+    clip: &Clip,
+    t: Time,
+    catalog: &EffectCatalog,
+) -> app_core::animation::VisualValues {
+    let defaults = VisualProps::default();
+    let visual = clip.visual.as_ref().unwrap_or(&defaults);
+    let local = clip.handle_local_time(t);
+    let mut values = visual.values_at(local);
+    if t >= clip.start && t < clip.end() {
+        clip.animations
+            .values_at(clip.duration, local, catalog)
+            .apply(&mut values);
+    }
+    values
+}
+
+/// The length [`Clip::handle_sample_time`] clamps a video clip's handle to: the media's duration,
+/// or the clip's own source range when the duration is unknown (only that is known to exist, as
+/// in the timeline's handle band).
+fn media_length(asset: &app_core::MediaAsset, clip: &Clip) -> Option<Time> {
+    asset.info.duration.or_else(|| clip.source_end())
+}
+
 /// A text layer of `size` canvas pixels: the measured box, centred, never cropped (module docs).
 fn text_layer(
     clip: &Clip,
@@ -610,13 +797,9 @@ fn text_layer(
     canvas: (u32, u32),
     catalog: &EffectCatalog,
 ) -> (LayerPlan, Shape) {
+    let values = visual_values(clip, t, catalog);
     let defaults = VisualProps::default();
     let visual = clip.visual.as_ref().unwrap_or(&defaults);
-    let local = t - clip.start;
-    let mut values = visual.values_at(local);
-    clip.animations
-        .values_at(clip.duration, local, catalog)
-        .apply(&mut values);
     let size = (f64::from(size.0.max(1.0)), f64::from(size.1.max(1.0)));
     let transform = place_box(
         size,
@@ -2151,5 +2334,237 @@ mod tests {
             PlanOptions { bypass_looks: true },
         );
         assert_eq!(clip_ids(&bypass), [100]);
+    }
+
+    /// A catalogue with the transition `dissolve` (one float parameter) and the out animation
+    /// `fade-out`.
+    fn transition_catalog() -> EffectCatalog {
+        use app_core::effects::PackageSource;
+        let mut dissolve = PackageSource::new(
+            "dissolve",
+            r#"{"id":"dissolve","version":1,"kind":"transition","category":"basic",
+            "name":{"en":"Dissolve"},"params":[{"id":"softness","type":"float","default":0.25,
+            "min":0,"max":1,"name":{"en":"Softness"}}],"transition":{"defaultDurationMs":500}}"#,
+        );
+        dissolve.shader =
+            Some("fn fx_main(uv: vec2<f32>) -> vec4<f32> { return fx_sample(src_b, uv); }".into());
+        let fade = PackageSource::new(
+            "fade-out",
+            r#"{"id":"fade-out","version":1,"kind":"animation","category":"fade",
+            "name":{"en":"Fade out"},"animation":{"slots":["out"],"defaultDurationMs":500,
+            "motion":{"opacity":[{"p":0.0,"v":1.0},{"p":1.0,"v":0.0}]}}}"#,
+        );
+        let (catalog, errors) = EffectCatalog::from_packages(vec![dissolve, fade]);
+        assert!(errors.is_empty(), "{errors:?}");
+        catalog
+    }
+
+    fn transition(effect: &str, duration: Time) -> app_core::Transition {
+        app_core::Transition {
+            effect: EffectRef {
+                id: effect.parse().unwrap(),
+                version: 1,
+            },
+            duration,
+            params: Default::default(),
+        }
+    }
+
+    /// The 5 s sample video on the main track: clip 0x104 at 0..2 s from source `left_in`, clip
+    /// 0x105 at 2..4 s from source `right_in`, a 1 s `dissolve` on the cut at 2 s.
+    fn transition_project(left_in: Time, right_in: Time) -> Project {
+        let video = with_id(samples::video(1), 0x50);
+        let mut left = media_clip(0x104, Time::ZERO, long(2), video.id, left_in);
+        left.transition = Some(transition("dissolve", long(1)));
+        let right = media_clip(0x105, long(2), long(2), video.id, right_in);
+        let mut project = project(
+            Vec::new(),
+            track(0x14, TrackKind::Video, vec![left, right]),
+            Vec::new(),
+        );
+        project.media = vec![video];
+        project.validate().expect("valid");
+        project
+    }
+
+    fn sample_time(layer: &LayerPlan) -> Time {
+        match layer.content {
+            LayerContent::Video { sample_time, .. } => sample_time,
+            ref other => panic!("not a video layer: {other:?}"),
+        }
+    }
+
+    const HALF_FRAME: Time = Time(SECOND / 60);
+
+    #[test]
+    fn a_transition_draws_both_sides_with_their_handles() {
+        let catalog = transition_catalog();
+        let project = transition_project(long(1), ms(2500));
+        let frame = |n: i64| Time::from_frames(n, FrameRate::FPS_30);
+        // Before the window: the left clip alone.
+        let before = build_plan_with(&project, ms(1400), FULL_HD, &mut NoText, &catalog);
+        assert_eq!(clip_ids(&before), [0x104]);
+        assert!(before.transitions.is_empty());
+
+        // Frame 48 (1.6 s): 0.1 s into the window [1.5 s, 2.5 s).
+        let plan = build_plan_with(&project, frame(48), FULL_HD, &mut NoText, &catalog);
+        assert_eq!(clip_ids(&plan), [0x104, 0x105]);
+        let [transition] = plan.transitions.as_slice() else {
+            panic!("one transition: {:?}", plan.transitions);
+        };
+        assert_eq!((transition.from, transition.to), (0, 1));
+        assert!(!transition.after_cut);
+        assert_eq!(transition.cut_layer(), 0);
+        assert_eq!(transition.pass.effect.id.as_str(), "dissolve");
+        assert!((transition.pass.progress - 0.1).abs() < 1e-6);
+        assert!((transition.pass.time - 0.1).abs() < 1e-6);
+        assert_eq!(transition.pass.frame, 3);
+        assert_eq!(transition.pass.mix, 1.0);
+        assert_eq!(
+            f32::from_le_bytes(transition.pass.params[0..4].try_into().unwrap()),
+            0.25
+        );
+        // The left side plays its own range; the right side its handle 0.4 s before its start.
+        assert_eq!(sample_time(&plan.layers[0]), ms(2600) + HALF_FRAME);
+        assert_eq!(sample_time(&plan.layers[1]), ms(2100) + HALF_FRAME);
+
+        // Frame 69 (2.3 s): after the cut, the left side runs on into its handle.
+        let plan = build_plan_with(&project, frame(69), FULL_HD, &mut NoText, &catalog);
+        assert!(plan.transitions[0].after_cut);
+        assert_eq!(plan.transitions[0].cut_layer(), 1);
+        assert_eq!(sample_time(&plan.layers[0]), ms(3300) + HALF_FRAME);
+        assert_eq!(sample_time(&plan.layers[1]), ms(2800) + HALF_FRAME);
+
+        // The window ends at 2.5 s: the right clip alone.
+        let after = build_plan_with(&project, ms(2500), FULL_HD, &mut NoText, &catalog);
+        assert_eq!(clip_ids(&after), [0x105]);
+        assert!(after.transitions.is_empty());
+    }
+
+    #[test]
+    fn without_handle_media_a_side_holds_its_edge_frame() {
+        let catalog = transition_catalog();
+        // The left clip ends at the media's end (source 3..5 s), the right one starts at 0.
+        let project = transition_project(long(3), Time::ZERO);
+        let frame = |n: i64| Time::from_frames(n, FrameRate::FPS_30);
+        for n in 45..60 {
+            let plan = build_plan_with(&project, frame(n), FULL_HD, &mut NoText, &catalog);
+            assert_eq!(plan.transitions.len(), 1, "frame {n}");
+            assert_eq!(sample_time(&plan.layers[1]), Time::ZERO, "frame {n}");
+        }
+        let last = long(5) - Time(1);
+        for n in 60..75 {
+            let plan = build_plan_with(&project, frame(n), FULL_HD, &mut NoText, &catalog);
+            assert_eq!(plan.transitions.len(), 1, "frame {n}");
+            assert_eq!(sample_time(&plan.layers[0]), last, "frame {n}");
+        }
+        // Progress still runs over the whole window.
+        let plan = build_plan_with(&project, frame(72), FULL_HD, &mut NoText, &catalog);
+        assert!((plan.transitions[0].pass.progress - 0.9).abs() < 1e-6);
+    }
+
+    #[test]
+    fn in_the_handle_keyframes_hold_and_animations_do_not_run() {
+        let catalog = transition_catalog();
+        let mut project = transition_project(long(1), ms(2500));
+        let main = project.main_index().unwrap();
+        let left = &mut project.tracks[main].clips[0];
+        // Opacity keyed 0.2 at the start and 0.6 at the end; a 0.5 s fade-out animation.
+        left.visual.as_mut().unwrap().opacity = app_core::props::Animated {
+            value: 1.0,
+            keyframes: vec![
+                app_core::props::Keyframe {
+                    time: Time::ZERO,
+                    value: 0.2,
+                    easing: app_core::props::Easing::Linear,
+                },
+                app_core::props::Keyframe {
+                    time: long(2),
+                    value: 0.6,
+                    easing: app_core::props::Easing::Linear,
+                },
+            ],
+        };
+        left.animations.out = Some(app_core::effects::ClipAnimation {
+            effect: EffectRef {
+                id: "fade-out".parse().unwrap(),
+                version: 1,
+            },
+            duration: ms(500),
+        });
+        let opacity = |t: Time| {
+            build_plan_with(&project, t, FULL_HD, &mut NoText, &catalog).layers[0].opacity
+        };
+        // 1.8 s: inside the clip, keyframes 0.56 times the animation at 0.6 of its window (0.4).
+        assert!(
+            (opacity(ms(1800)) - 0.224).abs() < 1e-5,
+            "{}",
+            opacity(ms(1800))
+        );
+        // 2.2 s: in the handle the keyframes hold their end value and the animation is off.
+        assert!((opacity(ms(2200)) - 0.6).abs() < 1e-6);
+    }
+
+    #[test]
+    fn an_unusable_transition_is_a_plain_cut() {
+        let catalog = transition_catalog();
+        let at = |project: &Project, t: Time| {
+            let plan = build_plan_with(project, t, FULL_HD, &mut NoText, &catalog);
+            assert!(plan.transitions.is_empty());
+            clip_ids(&plan)
+        };
+        let mut project = transition_project(long(1), ms(2500));
+        let main = project.main_index().unwrap();
+        // Unknown package.
+        project.tracks[main].clips[0].transition = Some(transition("unknown", long(1)));
+        assert_eq!(at(&project, ms(1900)), [0x104]);
+        assert_eq!(at(&project, ms(2100)), [0x105]);
+        // A package of another kind.
+        project.tracks[main].clips[0].transition = Some(transition("fade-out", long(1)));
+        assert_eq!(at(&project, ms(1900)), [0x104]);
+        // A newer version than installed.
+        let mut newer = transition("dissolve", long(1));
+        newer.effect.version = 2;
+        project.tracks[main].clips[0].transition = Some(newer);
+        assert_eq!(at(&project, ms(1900)), [0x104]);
+        // A value that does not fit.
+        let mut invalid = transition("dissolve", long(1));
+        invalid.params.insert(
+            "softness".into(),
+            app_core::effects::ParamValue::Number(4.0),
+        );
+        project.tracks[main].clips[0].transition = Some(invalid);
+        assert_eq!(at(&project, ms(2100)), [0x105]);
+        // Without a catalogue (`build_plan`): a plain cut too.
+        let project = transition_project(long(1), ms(2500));
+        let plan = build_plan(&project, ms(1900), FULL_HD, &mut NoText);
+        assert_eq!(clip_ids(&plan), [0x104]);
+    }
+
+    #[test]
+    fn a_blurred_background_follows_the_side_a_cut_would_show() {
+        let catalog = transition_catalog();
+        let mut project = transition_project(long(1), ms(2500));
+        project.background = CanvasBackground::Blur { amount: 0.5 };
+        let main_of = |t: Time| match build_plan_with(&project, t, FULL_HD, &mut NoText, &catalog)
+            .background
+        {
+            BackgroundPlan::Blur {
+                main: Some(main), ..
+            } => main.layer,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(main_of(ms(1900)), 0);
+        assert_eq!(main_of(ms(2100)), 1);
+    }
+
+    #[test]
+    fn a_transition_snapshot() {
+        let catalog = transition_catalog();
+        let project = transition_project(long(1), ms(2500));
+        insta::assert_debug_snapshot!(
+            "t6_transition",
+            build_plan_with(&project, ms(2100), (960, 540), &mut NoText, &catalog)
+        );
     }
 }

@@ -1,0 +1,41 @@
+{
+  "id": "flash",
+  "version": 1,
+  "kind": "transition",
+  "category": "light",
+  "name": {
+    "en": "Flash",
+    "pl": "Błysk"
+  },
+  "description": {
+    "en": "A bright flash hides the cut.",
+    "pl": "Jasny błysk ukrywa cięcie."
+  },
+  "tags": {
+    "en": [
+      "flash",
+      "light",
+      "white",
+      "bright"
+    ],
+    "pl": [
+      "błysk",
+      "światło",
+      "biel"
+    ]
+  },
+  "params": [
+    {
+      "id": "color",
+      "type": "color",
+      "default": "#ffffffff",
+      "name": {
+        "en": "Colour",
+        "pl": "Kolor"
+      }
+    }
+  ],
+  "transition": {
+    "defaultDurationMs": 400
+  }
+}

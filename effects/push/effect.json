@@ -1,0 +1,70 @@
+{
+  "id": "push",
+  "version": 1,
+  "kind": "transition",
+  "category": "slide",
+  "name": {
+    "en": "Push",
+    "pl": "Wypchnięcie"
+  },
+  "description": {
+    "en": "The next clip pushes the first one out of the frame.",
+    "pl": "Następny klip wypycha pierwszy z kadru."
+  },
+  "tags": {
+    "en": [
+      "push",
+      "slide",
+      "move"
+    ],
+    "pl": [
+      "wypchnięcie",
+      "przesunięcie",
+      "ruch"
+    ]
+  },
+  "params": [
+    {
+      "id": "direction",
+      "type": "choice",
+      "default": "left",
+      "options": [
+        {
+          "id": "left",
+          "name": {
+            "en": "Left",
+            "pl": "W lewo"
+          }
+        },
+        {
+          "id": "right",
+          "name": {
+            "en": "Right",
+            "pl": "W prawo"
+          }
+        },
+        {
+          "id": "up",
+          "name": {
+            "en": "Up",
+            "pl": "W górę"
+          }
+        },
+        {
+          "id": "down",
+          "name": {
+            "en": "Down",
+            "pl": "W dół"
+          }
+        }
+      ],
+      "name": {
+        "en": "Direction",
+        "pl": "Kierunek"
+      }
+    }
+  ],
+  "transition": {
+    "defaultDurationMs": 600
+  }
+}

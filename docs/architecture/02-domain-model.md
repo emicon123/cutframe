@@ -125,6 +125,8 @@ invalidates a project. Every command that changes track contents ends with
 cut is gone, shortens ones that no longer fit, earlier transitions first, dropping below two
 frames) and then validates. Split gives the transition to the right half. Commands are in
 `command/transitions.rs` (`SetTransition`, `SetTransitionDuration`, `SetTransitionParam`).
+The render plan draws both sides and runs the transition package over them
+([07](07-preview-and-render.md) §9.3).
 
 `Marker` (`model.rs:70`) is `{ id, time, label, color }`. A project marker's `time` is a timeline
 position; a clip marker's `time` is an offset from its clip's start, so it follows the clip through

@@ -299,4 +299,5 @@ RenderPlan {
             effects: [],
         },
     ],
+    transitions: [],
 }

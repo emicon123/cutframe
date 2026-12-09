@@ -1459,3 +1459,82 @@ the text above left room:
   strip yet.
 - **Schema:** v10 → v11 (`transitions_step`, version bump only), fixture `project-v11.json`. Another
   unmerged branch also bumps to 11; whoever lands second renumbers the step and the fixture.
+
+## As built (task 0550 backend phase 2, 2026-12-09)
+
+The render plan, compositor pass, reader priming, the 15 transition packages, their preview
+strips and goldens are implemented. How it works today: `docs/architecture/07-preview-and-render.md`
+§9.3. Differences from §5 and decisions where it left room:
+
+- **No `PlanItem`.** `RenderPlan.layers` stays a flat list (as for adjustment items in 0540): both
+  sides of a transition are ordinary consecutive layers, and `RenderPlan.transitions:
+  Vec<TransitionPlan { from, to, pass, after_cut }>` names them. Fetch, convert, clip effects, the
+  reader lookups and the preview layout need no transition-specific code. `after_cut` (the frame
+  is at or after the cut) gives `TransitionPlan::cut_layer`, the side a plain cut shows.
+- **Plain cut.** A transition draws as a plain cut (the clip under the frame alone, exactly as
+  without one) when its package is unknown, not of kind `transition`, of a newer version, or has a
+  value that no longer fits (`EffectCatalog::check`), when a side draws nothing (media without a
+  picture), and with `build_plan` (no catalogue). A shader that fails to compile shows the cut
+  side for the session. `PlanOptions::bypass_looks` keeps transitions (they are not looks); the
+  sides' own effects are bypassed as usual.
+- **Handles and the documented degradation.** A side outside its own range samples
+  `Clip::handle_sample_time(t_n, frame, len)` with `len` = the media's duration, or the clip's used
+  source range when the duration is unknown (only that is known to exist, as in the handle band of
+  the view). **Where the media runs out, the side holds its edge frame** (the left clip's last
+  frame after the cut, the right clip's first frame before it) and the transition still runs its
+  full duration and progress: a transition between two clips that use their whole media is a
+  blend of two stills on either side of the cut. Pinned by the plan test
+  `without_handle_media_a_side_holds_its_edge_frame` and the goldens
+  `transition-dissolve-held-{25,50,75}`, which also check each frame as the exact mix of the
+  sides rendered alone at their edge frames.
+- **Side properties.** Visual properties and effect parameters / intensity at
+  `handle_local_time` (keyframes hold); animations only inside the clip's own range; effect
+  `time` and `frame` keep running in the handle (from 0 for the right side), so grain and other
+  moving effects do not freeze for half the window.
+- **Transition pass.** `progress` = window progress, `time` / `frame` since the window start,
+  `mix` 1 (the wrapper never blends a transition with `fx.mix`, `blends()` in `fx.rs`), `seed` =
+  `seed_of(left clip id, right clip id)`, the `Params` from the stored sparse params with
+  manifest defaults filled in. Multi-pass transitions see side A as `src` and side B as `src_b` in
+  every pass.
+- **Compositor.** Side textures are transparent, render-sized pool textures; each side is drawn
+  with its normal layer uniforms (so transform, crop and opacity apply), the pass runs into a pool
+  texture and a whole-canvas quad draws it over the canvas at side A's place in the order. Cost
+  per active transition: two side clears + draws, the package's passes and one quad.
+- **Blurred background** during a transition on the main track uses the cut side; **hit-testing**
+  exposes one side per transition, the selected one (B when both are), else the cut side.
+- **Readers.** `scheduler::lookahead` treats a clip with an incoming transition as starting at the
+  window start (`Need.starts`, its handle's first `sample_time`), also when it continues the left
+  clip's source (a transition on a split point needs two readers). The left clip's reader decodes
+  on into its handle. No new limits: two readers of one track count like an overlay; export
+  (`max_readers` 4) opens the right side's reader at the first window frame with an exact seek.
+- **Packages** (all version 1, en + pl, `transition.defaultDurationMs` in brackets; F2.27
+  parameters where they make sense):
+
+  | id | category | parameters (default) |
+  |---|---|---|
+  | `cross-dissolve` (500) | basic | none |
+  | `fade-black` (800) | basic | `color` (`#000000ff`) |
+  | `fade-white` (800) | basic | `color` (`#ffffffff`) |
+  | `wipe` (600) | basic | `direction` choice left/right/up/down (`right`), `softness` float 0..0.5 heights (0.05) |
+  | `slide` (600) | slide | `direction` (`left`): B slides in over a still A |
+  | `push` (600) | slide | `direction` (`left`): B pushes A out |
+  | `zoom` (500) | zoom | `mode` choice in/out (`in`); 8-tap radial motion blur |
+  | `blur` (600) | blur | `radius` float 0..0.15 heights (0.05); two half-scale passes of 26 taps + `fx_main` |
+  | `spin` (600) | basic | `direction` choice clockwise/counterclockwise (`clockwise`); mirrored corners |
+  | `glitch` (400) | glitch | `strength` float 0..1 (0.6); randomness from `fx_hash` with `fx.seed` and `fx.frame` only |
+  | `flash` (400) | light | `color` (`#ffffffff`) |
+  | `light-leak` (1000) | light | `color` (`#ff8c3cff`) |
+  | `page-curl` (800) | other | `direction` (`left`); cylinder radius 0.12 heights, approximated from above |
+  | `ink` (900) | shape | `softness` float 0..0.5 (0.08); value-noise edge with a dark rim |
+  | `shape-reveal` (700) | shape | `shape` choice circle/diamond/star/heart (`circle`), `softness` float 0..0.3 (0.02) |
+
+  The star and heart signed distance functions follow Inigo Quilez's (MIT) formulas.
+- **Preview strips** (F2.26): `effect_previews` renders each transition from the `testsrc2`
+  clip into the committed `image.png` (colour bars) with a 14-frame window sampled every other
+  frame (progress 0, 1/7, ..., 6/7) plus the first frame after it (progress 1).
+- **Tests.** Goldens `tests/golden/effects/transition-<id>.png` per package at progress 0.35 and
+  six parameter variants; cross dissolve at 0.25 / 0.5 / 0.75 with and without handles; a
+  headless-preview parity test (`wipe`); plan, overlay, scheduler and reader tests; the
+  `t6_transition` snapshot. The ignored hardware test `playback_hw` gained the scenario
+  `CUTFRAME_PLAYBACK=transitions` (jump cuts with a 1 s cross dissolve on every cut) for the two-
+  reader budget of §10 on real clips; it has not been run on 4K HEVC yet.

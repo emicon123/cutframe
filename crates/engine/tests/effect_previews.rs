@@ -3,6 +3,9 @@
 //! `OfflineRenderer`. Filters and effects are drawn at their default parameters over the
 //! committed `testsrc2` fixture (FFmpeg's own test pattern, `tests/fixtures/media/README.md`),
 //! one frame every 4 project frames. `adjust` is neutral at its defaults and gets no strip.
+//! Transitions run from the `testsrc2` clip into the committed `image.png` (colour bars) at their
+//! defaults: a 14-frame window sampled every other frame gives progress 0, 1/7, ..., 6/7, and the
+//! eighth frame, the first after the window, is progress 1.
 //!
 //! ```text
 //! cargo test -p engine --test effect_previews -- --ignored
@@ -23,6 +26,7 @@ use app_core::media::MediaPath;
 use app_core::props::FitMode;
 use app_core::{
     CanvasBackground, Clip, ClipSource, FrameRate, MediaAsset, MediaId, Project, Rgba8, Time,
+    Transition,
 };
 use engine::media::{fingerprint, probe};
 use engine::render::{
@@ -72,6 +76,62 @@ fn video() -> MediaAsset {
     }
 }
 
+fn image() -> MediaAsset {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/media/image.png");
+    let probed = probe(&path).expect("probe");
+    MediaAsset {
+        id: MediaId::new(),
+        kind: probed.kind,
+        path: MediaPath::absolute(path.to_string_lossy()),
+        fingerprint: fingerprint(&path).expect("fingerprint"),
+        info: probed.info,
+    }
+}
+
+/// Project frames of a transition window in a strip, and the cut.
+const WINDOW: i64 = 14;
+const CUT: i64 = 30;
+
+/// The video for one second, then the image for one second, with `effect` on the cut.
+fn transition_project(video: &MediaAsset, image: &MediaAsset, effect: EffectRef) -> Project {
+    let mut project = Project::new("Preview");
+    project.settings.width = FRAME.0;
+    project.settings.height = FRAME.1;
+    project.settings.frame_rate = FrameRate::FPS_30;
+    project.background = CanvasBackground::Color {
+        color: Rgba8::BLACK,
+    };
+    project.media = vec![video.clone(), image.clone()];
+    let fill = |mut clip: Clip| {
+        if let Some(visual) = clip.visual.as_mut() {
+            visual.fit = FitMode::Fill;
+        }
+        clip
+    };
+    let mut left = fill(Clip {
+        source: ClipSource::media_at(video.id, Time::ZERO),
+        ..Clip::color("A", Time::ZERO, Time::from_seconds(1), Rgba8::BLACK)
+    });
+    left.transition = Some(Transition {
+        effect,
+        duration: Time::from_frames(WINDOW, FrameRate::FPS_30),
+        params: Default::default(),
+    });
+    let right = fill(Clip {
+        source: ClipSource::media_at(image.id, Time::ZERO),
+        ..Clip::color(
+            "B",
+            Time::from_seconds(1),
+            Time::from_seconds(1),
+            Rgba8::BLACK,
+        )
+    });
+    let main = project.main_index().unwrap();
+    project.tracks[main].clips = vec![left, right];
+    project.validate().expect("valid");
+    project
+}
+
 fn project(video: &MediaAsset, effect: EffectRef) -> Project {
     let mut project = Project::new("Preview");
     project.settings.width = FRAME.0;
@@ -115,19 +175,24 @@ fn generate_preview_strips() {
     let gpu = Arc::new(GpuContext::for_tests().expect("the test GPU"));
     let catalog = Arc::new(catalog());
     let video = video();
+    let image = image();
     let strip_width = (FRAME.0 * PREVIEW_FRAMES) as usize;
     for package in catalog.packages() {
         let manifest = &package.manifest;
-        if !matches!(manifest.kind, EffectKind::Filter | EffectKind::Effect) {
-            continue;
-        }
-        let project = project(
-            &video,
-            EffectRef {
-                id: manifest.id.clone(),
-                version: manifest.version,
-            },
-        );
+        let effect = EffectRef {
+            id: manifest.id.clone(),
+            version: manifest.version,
+        };
+        // The project frame of strip frame `i`.
+        let (project, frame_of): (Project, fn(u32) -> i64) = match manifest.kind {
+            EffectKind::Filter | EffectKind::Effect => {
+                (project(&video, effect), |i| i64::from(i) * 4)
+            }
+            EffectKind::Transition => (transition_project(&video, &image, effect), |i| {
+                CUT - WINDOW / 2 + 2 * i64::from(i)
+            }),
+            _ => continue,
+        };
         let mut renderer = OfflineRenderer::new(
             Arc::clone(&gpu),
             OfflineOptions {
@@ -139,8 +204,7 @@ fn generate_preview_strips() {
         let mut rgb = vec![0u8; strip_width * FRAME.1 as usize * 3];
         for i in 0..PREVIEW_FRAMES {
             let rgba =
-                match renderer.render_frame(&project, i64::from(i) * 4, FRAME, OutputFormat::Rgba8)
-                {
+                match renderer.render_frame(&project, frame_of(i), FRAME, OutputFormat::Rgba8) {
                     Ok(RenderedFrame::Rgba8(rgba)) => rgba.to_vec(),
                     other => panic!("{}: {other:?}", manifest.id),
                 };

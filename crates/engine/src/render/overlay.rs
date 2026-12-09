@@ -186,8 +186,12 @@ pub fn layout(
     let layers: Vec<LayoutLayer> = plan.map_or_else(Vec::new, |plan| {
         plan.layers
             .iter()
-            .filter(|layer| !matches!(layer.content, super::plan::LayerContent::Adjustment))
-            .map(|layer| LayoutLayer {
+            .enumerate()
+            .filter(|(index, layer)| {
+                !matches!(layer.content, super::plan::LayerContent::Adjustment)
+                    && exposed(plan, *index, overlay)
+            })
+            .map(|(_, layer)| LayoutLayer {
                 clip: layer.clip,
                 corners: layer.visible_quad().map(to_window),
                 pivot: to_window(layer.pivot()),
@@ -227,6 +231,32 @@ pub fn layout(
         handles,
         motion_path,
     }
+}
+
+/// Whether layer `index` of `plan` is hit-tested and gets handles: every layer except one side
+/// of a transition (design `effects.md` §5.1). A transition exposes the side whose clip is
+/// selected (side B when both are), else the side a plain cut would show.
+fn exposed(plan: &RenderPlan, index: usize, overlay: &PreviewOverlay) -> bool {
+    let Some(transition) = plan
+        .transitions
+        .iter()
+        .find(|t| t.from == index || t.to == index)
+    else {
+        return true;
+    };
+    let selected = |side: usize| {
+        plan.layers
+            .get(side)
+            .is_some_and(|layer| overlay.selected.contains(&layer.clip))
+    };
+    let shown = if selected(transition.to) {
+        transition.to
+    } else if selected(transition.from) {
+        transition.from
+    } else {
+        transition.cut_layer()
+    };
+    shown == index
 }
 
 /// The rotation handle of `layer` (see [`LayoutHandles::rotate`]).

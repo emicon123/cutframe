@@ -271,6 +271,7 @@ mod warp_tests {
                 quadrant(3, 0.0, 32.0, BLUE),
                 quadrant(4, 32.0, 32.0, WHITE),
             ],
+            transitions: Vec::new(),
         };
         let (_texture, canvas) = create_canvas(&gpu.device, size);
         let mut compositor = Compositor::new(gpu);

@@ -1,0 +1,87 @@
+{
+  "id": "shape-reveal",
+  "version": 1,
+  "kind": "transition",
+  "category": "shape",
+  "name": {
+    "en": "Shape reveal",
+    "pl": "Odsłonięcie kształtem"
+  },
+  "description": {
+    "en": "A growing shape reveals the next clip.",
+    "pl": "Rosnący kształt odsłania następny klip."
+  },
+  "tags": {
+    "en": [
+      "shape",
+      "circle",
+      "iris",
+      "heart",
+      "star"
+    ],
+    "pl": [
+      "kształt",
+      "koło",
+      "serce",
+      "gwiazda"
+    ]
+  },
+  "params": [
+    {
+      "id": "shape",
+      "type": "choice",
+      "default": "circle",
+      "options": [
+        {
+          "id": "circle",
+          "name": {
+            "en": "Circle",
+            "pl": "Koło"
+          }
+        },
+        {
+          "id": "diamond",
+          "name": {
+            "en": "Diamond",
+            "pl": "Romb"
+          }
+        },
+        {
+          "id": "star",
+          "name": {
+            "en": "Star",
+            "pl": "Gwiazda"
+          }
+        },
+        {
+          "id": "heart",
+          "name": {
+            "en": "Heart",
+            "pl": "Serce"
+          }
+        }
+      ],
+      "name": {
+        "en": "Shape",
+        "pl": "Kształt"
+      }
+    },
+    {
+      "id": "softness",
+      "type": "float",
+      "default": 0.02,
+      "min": 0.0,
+      "max": 0.3,
+      "step": 0.005,
+      "unit": "fraction",
+      "ui": "slider",
+      "name": {
+        "en": "Softness",
+        "pl": "Miękkość"
+      }
+    }
+  ],
+  "transition": {
+    "defaultDurationMs": 700
+  }
+}

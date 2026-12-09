@@ -58,7 +58,7 @@ const FILTERS: &[&str] = &[
 ];
 
 /// The repository's packages.
-fn bundled() -> Arc<EffectCatalog> {
+pub(super) fn bundled() -> Arc<EffectCatalog> {
     static CATALOG: OnceLock<Arc<EffectCatalog>> = OnceLock::new();
     Arc::clone(CATALOG.get_or_init(|| {
         let dir = manifest().join("../../effects");
@@ -132,7 +132,7 @@ fn golden_fx(name: &str, project: &Project, luts: &LutStore) -> Picture {
 }
 
 /// The largest channel difference between two pictures.
-fn max_diff(a: &Picture, b: &Picture) -> u8 {
+pub(super) fn max_diff(a: &Picture, b: &Picture) -> u8 {
     assert_eq!(a.size, b.size);
     a.rgba
         .iter()
@@ -392,7 +392,7 @@ fn an_adjustment_clip_affects_only_the_tracks_below() {
 }
 
 /// A headless preview of `project` with the bundled catalogue and `luts`.
-fn preview_of(project: Project, luts: &LutStore) -> engine::preview::PreviewHandle {
+pub(super) fn preview_of(project: Project, luts: &LutStore) -> engine::preview::PreviewHandle {
     let snapshot = Arc::new(arc_swap::ArcSwap::from_pointee(project));
     let setup = engine::preview::PreviewSetup {
         catalog: bundled(),
@@ -404,7 +404,7 @@ fn preview_of(project: Project, luts: &LutStore) -> engine::preview::PreviewHand
 }
 
 /// Renders `project` frame 0 offline on `gpu` (the preview's device).
-fn offline_on(gpu: Arc<GpuContext>, project: &Project, luts: &LutStore) -> Picture {
+pub(super) fn offline_on(gpu: Arc<GpuContext>, project: &Project, luts: &LutStore) -> Picture {
     let size = (project.settings.width, project.settings.height);
     let mut renderer = renderer(gpu, FailedMedia::Placeholder);
     renderer.set_catalog(bundled());

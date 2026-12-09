@@ -1,0 +1,70 @@
+{
+  "id": "slide",
+  "version": 1,
+  "kind": "transition",
+  "category": "slide",
+  "name": {
+    "en": "Slide",
+    "pl": "Wsunięcie"
+  },
+  "description": {
+    "en": "The next clip slides in over the first one.",
+    "pl": "Następny klip wsuwa się na pierwszy."
+  },
+  "tags": {
+    "en": [
+      "slide",
+      "move",
+      "cover"
+    ],
+    "pl": [
+      "wsunięcie",
+      "przesunięcie",
+      "zakrycie"
+    ]
+  },
+  "params": [
+    {
+      "id": "direction",
+      "type": "choice",
+      "default": "left",
+      "options": [
+        {
+          "id": "left",
+          "name": {
+            "en": "Left",
+            "pl": "W lewo"
+          }
+        },
+        {
+          "id": "right",
+          "name": {
+            "en": "Right",
+            "pl": "W prawo"
+          }
+        },
+        {
+          "id": "up",
+          "name": {
+            "en": "Up",
+            "pl": "W górę"
+          }
+        },
+        {
+          "id": "down",
+          "name": {
+            "en": "Down",
+            "pl": "W dół"
+          }
+        }
+      ],
+      "name": {
+        "en": "Direction",
+        "pl": "Kierunek"
+      }
+    }
+  ],
+  "transition": {
+    "defaultDurationMs": 600
+  }
+}

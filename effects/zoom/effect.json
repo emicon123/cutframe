@@ -1,0 +1,56 @@
+{
+  "id": "zoom",
+  "version": 1,
+  "kind": "transition",
+  "category": "zoom",
+  "name": {
+    "en": "Zoom",
+    "pl": "Zbliżenie"
+  },
+  "description": {
+    "en": "Zooms through the cut with a short motion blur.",
+    "pl": "Przybliża lub oddala przez cięcie z krótkim rozmyciem ruchu."
+  },
+  "tags": {
+    "en": [
+      "zoom",
+      "scale",
+      "fly"
+    ],
+    "pl": [
+      "zbliżenie",
+      "oddalenie",
+      "skala"
+    ]
+  },
+  "params": [
+    {
+      "id": "mode",
+      "type": "choice",
+      "default": "in",
+      "options": [
+        {
+          "id": "in",
+          "name": {
+            "en": "In",
+            "pl": "Przybliż"
+          }
+        },
+        {
+          "id": "out",
+          "name": {
+            "en": "Out",
+            "pl": "Oddal"
+          }
+        }
+      ],
+      "name": {
+        "en": "Mode",
+        "pl": "Tryb"
+      }
+    }
+  ],
+  "transition": {
+    "defaultDurationMs": 500
+  }
+}

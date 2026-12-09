@@ -1,0 +1,72 @@
+{
+  "id": "page-curl",
+  "version": 1,
+  "kind": "transition",
+  "category": "other",
+  "name": {
+    "en": "Page curl",
+    "pl": "Zawinięcie strony"
+  },
+  "description": {
+    "en": "The first clip curls away like a page and shows the next one.",
+    "pl": "Pierwszy klip zawija się jak kartka i odsłania następny."
+  },
+  "tags": {
+    "en": [
+      "page",
+      "curl",
+      "peel",
+      "book"
+    ],
+    "pl": [
+      "strona",
+      "zawinięcie",
+      "kartka",
+      "książka"
+    ]
+  },
+  "params": [
+    {
+      "id": "direction",
+      "type": "choice",
+      "default": "left",
+      "options": [
+        {
+          "id": "left",
+          "name": {
+            "en": "Left",
+            "pl": "W lewo"
+          }
+        },
+        {
+          "id": "right",
+          "name": {
+            "en": "Right",
+            "pl": "W prawo"
+          }
+        },
+        {
+          "id": "up",
+          "name": {
+            "en": "Up",
+            "pl": "W górę"
+          }
+        },
+        {
+          "id": "down",
+          "name": {
+            "en": "Down",
+            "pl": "W dół"
+          }
+        }
+      ],
+      "name": {
+        "en": "Direction",
+        "pl": "Kierunek"
+      }
+    }
+  ],
+  "transition": {
+    "defaultDurationMs": 800
+  }
+}

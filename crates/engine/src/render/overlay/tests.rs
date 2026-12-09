@@ -723,3 +723,58 @@ fn the_motion_path_runs_through_the_position_keyframes() {
             .is_empty()
     );
 }
+
+/// Two colour clips on the main track with a 1 s transition on the cut at 2 s, the layout at `t`.
+fn transition_layout(t: Time, selected: &[ClipId]) -> PreviewLayout {
+    use app_core::effects::{EffectCatalog, EffectRef, PackageSource};
+    let mut package = PackageSource::new(
+        "dissolve",
+        r#"{"id":"dissolve","version":1,"kind":"transition","category":"basic",
+        "name":{"en":"Dissolve"},"transition":{"defaultDurationMs":500}}"#,
+    );
+    package.shader =
+        Some("fn fx_main(uv: vec2<f32>) -> vec4<f32> { return fx_sample(src, uv); }".into());
+    let (catalog, errors) = EffectCatalog::from_packages(vec![package]);
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut project = Project::new("Transition");
+    let main = project.main_index().expect("a main track");
+    let mut left = Clip {
+        id: MAIN,
+        ..Clip::color("A", Time::ZERO, Time::from_seconds(2), Rgba8::BLACK)
+    };
+    left.transition = Some(app_core::Transition {
+        effect: EffectRef {
+            id: "dissolve".parse().unwrap(),
+            version: 1,
+        },
+        duration: Time::from_seconds(1),
+        params: Default::default(),
+    });
+    let right = Clip {
+        id: TOP,
+        ..Clip::color(
+            "B",
+            Time::from_seconds(2),
+            Time::from_seconds(2),
+            Rgba8::BLACK,
+        )
+    };
+    project.tracks[main].clips = vec![left, right];
+    let plan = crate::render::plan::build_plan_with(&project, t, FULL_HD, &mut NoText, &catalog);
+    assert_eq!(plan.transitions.len(), 1);
+    layout(Some(&plan), &project, fit(), &selecting(selected))
+}
+
+#[test]
+fn a_transition_exposes_the_selected_side_else_the_side_of_the_cut() {
+    let before = Time(app_core::FLICKS_PER_SECOND * 18 / 10);
+    let after = Time(app_core::FLICKS_PER_SECOND * 22 / 10);
+    let clips = |layout: &PreviewLayout| layout.layers.iter().map(|l| l.clip).collect::<Vec<_>>();
+    assert_eq!(clips(&transition_layout(before, &[])), [MAIN]);
+    assert_eq!(clips(&transition_layout(after, &[])), [TOP]);
+    // The selected side gets the hit-testing and the handles.
+    let layout = transition_layout(after, &[MAIN]);
+    assert_eq!(clips(&layout), [MAIN]);
+    assert_eq!(layout.handles.map(|h| h.clip), Some(MAIN));
+    assert_eq!(clips(&transition_layout(before, &[TOP])), [TOP]);
+}

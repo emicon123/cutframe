@@ -35,6 +35,7 @@ UI mirrors it from `playback-tick` (task 0330, `docs/design/playback.md`).
 | Quality, zoom and pan (`preview_render_size`, `present_rect`) | `crates/engine/src/render/view.rs`, `present.rs` | implemented (task 0340, [§4](#4-the-preview-thread)) |
 | Skim, source preview (`PlaySource`, `source_project`) | `crates/engine/src/playback/source.rs`, `playback/mod.rs`, `preview.rs` | implemented (task 0340, [09](09-audio-and-playback.md) §8) |
 | Preview layout and editing overlay (outlines, handles, guides) | `crates/engine/src/render/overlay.rs`, `shaders/overlay.wgsl`, `preview.rs` | implemented (task 0360, [§4.1](#41-layout-and-overlay-task-0360)) |
+| Transitions (both sides, handles, transition pass, reader priming) | `render/plan.rs` (`TransitionPlan`), `render/compositor.rs`, `render/fx.rs`, `playback/scheduler.rs`, `effects/` | implemented (task 0550, [§9.3](#93-transitions-task-0550-design-effectsmd-45-51-54)) |
 
 ## 2. Two ways to put a frame on screen
 
@@ -481,6 +482,50 @@ flowchart TB
   linearity and keyframes, disabled = absent, and a headless-preview test that checks
   preview/export parity and the split frame pixel by pixel against offline renders on the same
   device.
+
+### 9.3 Transitions (task 0550, design `effects.md` §4.5, §5.1-§5.4)
+
+- **Plan data.** `RenderPlan.transitions: Vec<TransitionPlan>` is the design's
+  `PlanItem::Transition` with the sides kept in `RenderPlan.layers`: for a video track whose frame
+  lies in a transition window (`app_core::transition::active_transition`), the left clip (side A)
+  and the next clip (side B) are two consecutive ordinary layers, and `TransitionPlan { from, to,
+  pass, after_cut }` names them. Fetching, conversion, clip effects, the reader lookahead and
+  hit-testing therefore see both sides like any other layer. `pass` is an `EffectPass` of the
+  transition package: `progress` = window progress, `time` / `frame` since the window start, `mix`
+  1, `seed` from both clip ids. A package that is unknown, of another kind, of a newer version or
+  with values that no longer fit (`EffectCatalog::check`) is a plain cut: the clip under the frame
+  alone, as without a transition; `build_plan` without a catalogue never draws transitions.
+- **Handles.** A side outside its own range samples its source with `Clip::handle_sample_time`,
+  clamped to the media (`MediaInfo.duration`, else the used source range): where the media runs
+  out the edge frame is **held** for the rest of the window, which keeps running for its full
+  duration (the documented degradation; goldens `transition-dissolve-held-*`). Its properties and
+  effect parameters are evaluated at `Clip::handle_local_time` (keyframes hold their edge values),
+  its in / out / combo animations do not run, and effect `time` / `frame` run on.
+- **Compositing.** `Compositor::run_transitions` draws each side's layer quad (effects, crop,
+  transform and opacity included) into its own transparent render-sized pool texture, runs the
+  pass with `src` = A and `src_b` = B (`FxRunner::run_transition`; the wrapper never blends a
+  transition with `fx.mix`) and draws the premultiplied result over the canvas, at side A's place
+  in the layer order, with a whole-canvas quad. A pass that cannot run (a shader that does not
+  compile) shows the side a plain cut would. Preview and `OfflineRenderer` share this code.
+- **Background and hit-testing.** A blurred background uses the side a plain cut would show
+  (`TransitionPlan::cut_layer`); the preview layout exposes one side per transition: the selected
+  one (B when both are), else the cut side.
+- **Readers.** The lookahead (`playback/scheduler.rs`) treats a clip with an incoming transition
+  as starting at the window start and primes its reader for the handle's first sample time, also
+  when it continues the left clip's source (both sides are drawn at once). The left clip's reader
+  decodes on into its handle. During a window a track uses two readers, counted against the
+  pool's limits like an overlay.
+- **Packages.** 15 transition packages in `effects/` (basic: `cross-dissolve`, `fade-black`,
+  `fade-white`, `wipe`, `spin`; slide: `slide`, `push`; zoom: `zoom`; blur: `blur`; glitch:
+  `glitch`; light: `flash`, `light-leak`; shape: `ink`, `shape-reveal`; other: `page-curl`), each
+  with a golden frame (`tests/golden/effects/transition-*.png`) and a preview strip.
+- **Tests.** Plan tests (both sides and their sample times, held edge frames, keyframes holding
+  and animations off in the handle, plain-cut fallbacks, blurred background, the `t6_transition`
+  snapshot), the overlay exposure test, scheduler and reader tests (priming before the window, no
+  waiting through it), goldens per package and parameter set, cross dissolve at progress 0.25 /
+  0.5 / 0.75 with and without handles checked as the exact mix of the sides rendered alone, and a
+  headless-preview parity test. The ignored `playback_hw` scenario `transitions` measures playback
+  with two decoding readers on real clips.
 
 ## 10. Failure handling summary
 

@@ -1,0 +1,84 @@
+{
+  "id": "wipe",
+  "version": 1,
+  "kind": "transition",
+  "category": "basic",
+  "name": {
+    "en": "Wipe",
+    "pl": "Wycieranie"
+  },
+  "description": {
+    "en": "A moving edge reveals the next clip.",
+    "pl": "Przesuwająca się krawędź odsłania następny klip."
+  },
+  "tags": {
+    "en": [
+      "wipe",
+      "edge",
+      "reveal"
+    ],
+    "pl": [
+      "wycieranie",
+      "krawędź",
+      "odsłonięcie"
+    ]
+  },
+  "params": [
+    {
+      "id": "direction",
+      "type": "choice",
+      "default": "right",
+      "options": [
+        {
+          "id": "left",
+          "name": {
+            "en": "Left",
+            "pl": "W lewo"
+          }
+        },
+        {
+          "id": "right",
+          "name": {
+            "en": "Right",
+            "pl": "W prawo"
+          }
+        },
+        {
+          "id": "up",
+          "name": {
+            "en": "Up",
+            "pl": "W górę"
+          }
+        },
+        {
+          "id": "down",
+          "name": {
+            "en": "Down",
+            "pl": "W dół"
+          }
+        }
+      ],
+      "name": {
+        "en": "Direction",
+        "pl": "Kierunek"
+      }
+    },
+    {
+      "id": "softness",
+      "type": "float",
+      "default": 0.05,
+      "min": 0.0,
+      "max": 0.5,
+      "step": 0.005,
+      "unit": "fraction",
+      "ui": "slider",
+      "name": {
+        "en": "Softness",
+        "pl": "Miękkość"
+      }
+    }
+  ],
+  "transition": {
+    "defaultDurationMs": 600
+  }
+}
