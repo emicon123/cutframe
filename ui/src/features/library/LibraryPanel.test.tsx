@@ -69,7 +69,7 @@ beforeEach(() => {
   calls = [];
   useLibraryStore.setState({ effects: null, status: "idle" });
   usePreferencesStore.setState({ preferences: { ...PREFERENCES }, cacheInfo: null });
-  selectionStore.setState({ clips: [], gap: null });
+  selectionStore.setState({ clips: [], gap: null, cut: null });
   mockCommands({
     listEffects: () => EFFECTS,
     setPreferences: (args: { preferences: Preferences_Deserialize }) => {
@@ -171,6 +171,39 @@ describe("LibraryPanel (F2.44–F2.46)", () => {
     expect(calls).toContainEqual([
       "addEffect",
       { clips: ["clip-1"], effect: "old-tv", settings: null, index: null },
+    ]);
+  });
+
+  it("puts a transition on the selected cut on click, and drags it with the pointer (task 0550)", async () => {
+    const withTransition = [...EFFECTS, effect("cross-dissolve", "transition", "basic", { en: "Dissolve" })];
+    selectionStore.setState({ clips: [], gap: null, cut: { clip: "clip-1" } });
+    mockCommands({
+      listEffects: () => withTransition,
+      setTransition: (args) => {
+        calls.push(["setTransition", args]);
+        return null;
+      },
+    });
+    const dropped: EffectDrag[] = [];
+    const unregister = registerEffectDropZone((drag) => (dropped.push(drag), true));
+    render(<LibraryPanel />);
+    fireEvent.click(await screen.findByRole("tab", { name: t.library.kinds.transition }));
+    fireEvent.click(await screen.findByRole("button", { name: t.library.applyToCut("Dissolve") }));
+    await settle();
+    expect(calls).toContainEqual([
+      "setTransition",
+      { clips: ["clip-1"], effect: "cross-dissolve", duration: null },
+    ]);
+
+    const tile = screen.getByTestId("library-tile-cross-dissolve");
+    expect(tile.getAttribute("draggable")).toBe("false");
+    tile.setPointerCapture = () => undefined;
+    fireEvent.pointerDown(tile, { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
+    fireEvent.pointerMove(tile, { buttons: 1, clientX: 200, clientY: 300, pointerId: 1 });
+    fireEvent.pointerUp(tile, { clientX: 200, clientY: 300, pointerId: 1 });
+    unregister();
+    expect(dropped).toEqual([
+      { kind: "transition", effectId: "cross-dissolve", name: "Dissolve", x: 200, y: 300 },
     ]);
   });
 

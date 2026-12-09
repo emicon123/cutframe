@@ -1061,6 +1061,23 @@ export const pl: Translations = {
       missing: "Ten filtr nie jest zainstalowany. Zostaje w projekcie, ale nie jest widoczny.",
       loading: "Wczytywanie filtrów",
     },
+    transition: {
+      title: "Przejście",
+      plainCut: "Zwykłe cięcie. Wybierz przejście tutaj albo przeciągnij je z biblioteki na cięcie.",
+      apply: (name: string) => `Użyj „${name}”`,
+      packages: "Przejścia",
+      duration: "Czas trwania",
+      settings: "Ustawienia",
+      applyToAll: "Zastosuj do wszystkich cięć",
+      applyToAllHint: "Nałóż to przejście, z jego czasem trwania i ustawieniami, na każde cięcie tej ścieżki",
+      remove: "Usuń",
+      removeHint: "Usuń przejście; w tym miejscu zostaje zwykłe cięcie",
+      missing:
+        "To przejście nie jest zainstalowane. Zostaje w projekcie, ale w tym miejscu jest zwykłe cięcie.",
+      held: "Część przejścia nie ma materiału za cięciem i zatrzymuje skrajną klatkę (zakreskowane na osi czasu).",
+      loading: "Wczytywanie przejść",
+      colorHex: (name: string) => `${name} (hex)`,
+    },
     adjust: {
       title: "Korekta",
       groups: {
@@ -1226,6 +1243,9 @@ export const pl: Translations = {
     kindsLabel: "Rodzaje",
     dragHint: (name: string) => `Przeciągnij „${name}” na klip`,
     applyToSelection: (name: string) => `Zastosuj „${name}” do zaznaczenia`,
+    applyToCut: (name: string) => `Nałóż „${name}” na zaznaczone cięcie`,
+    transitionDragHint: (name: string) =>
+      `Przeciągnij „${name}” na cięcie między dwoma klipami albo zaznacz cięcie i kliknij`,
     lookDragHint: (name: string) =>
       `Przeciągnij „${name}” na klip albo na puste miejsce osi czasu, aby dodać warstwę korekty`,
     empty: "Brak zainstalowanych efektów",

@@ -40,7 +40,7 @@ export function FilterSection({ targets }: SectionProps) {
       <div className="flex flex-col gap-2" data-testid="inspector-filter-grid">
         <ul className="grid grid-cols-3 gap-1.5">
           <li>
-            <Tile
+            <PackageTile
               name={tf.none}
               title={tf.noneHint}
               selected={selected === null}
@@ -58,7 +58,7 @@ export function FilterSection({ targets }: SectionProps) {
             <ul className="grid grid-cols-3 gap-1.5">
               {group.effects.map((effect) => (
                 <li key={effect.id}>
-                  <Tile
+                  <PackageTile
                     name={localized(effect.name, locale)}
                     title={tf.apply(localized(effect.name, locale))}
                     effect={effect}
@@ -107,7 +107,8 @@ export function FilterSection({ targets }: SectionProps) {
   );
 }
 
-function Tile({
+/** A package tile of an inspector grid (filters, transitions): its preview strip and name. */
+export function PackageTile({
   name,
   title,
   effect,
@@ -161,7 +162,7 @@ function Tile({
 }
 
 /** A category key from the package, in the UI language. */
-function categoryText(key: string): string {
+export function categoryText(key: string): string {
   const categories: Readonly<Record<string, string>> = t.library.categories;
   return categories[key] ?? key;
 }

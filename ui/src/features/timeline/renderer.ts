@@ -24,6 +24,7 @@ import { normalizeRect, type Rect } from "./hitTest";
 import { type ClipMarks, DIAMOND_RADIUS, diamondY } from "./keyframeMarks";
 import { clipBadges } from "./retime";
 import { trackDimmed } from "./tracks";
+import { blockRows, blockSpan, cutsOf, missingBands } from "./transitions";
 import {
   RULER_HEIGHT,
   TRACK_HEIGHT,
@@ -59,6 +60,8 @@ export type TimelineTheme = {
   labelShade: string;
   /** Pill behind the speed, reverse and freeze badges (text in `clipText`). */
   badge: string;
+  /** Transition blocks on cuts (task 0550). */
+  transition: string;
 };
 
 /** Reads the colour tokens from CSS custom properties defined in `index.css`. */
@@ -91,6 +94,7 @@ export function readTheme(element: Element): TimelineTheme {
     waveBand: v("--clip-wave-band"),
     labelShade: v("--clip-label-shade"),
     badge: v("--clip-badge"),
+    transition: v("--clip-transition"),
   };
 }
 
@@ -122,6 +126,10 @@ export type Scene = {
   marquee: Rect | null;
   /** Time of the snap indicator while a move or trim snapped. */
   snapLine: number | null;
+  /** The selected cut (task 0550): the clip before it. */
+  cut?: ClipId | null;
+  /** The cut a dragged transition tile would land on: track index and time. */
+  cutDrop?: { track: number; time: number } | null;
   /** Keyframe diamonds of the selected clips (F2.58), by clip id. */
   keyframes?: ReadonlyMap<ClipId, ClipMarks>;
   /** Label text for a clip's length. */
@@ -179,6 +187,7 @@ export function drawTimeline(ctx: CanvasRenderingContext2D, scene: Scene) {
     }
     if (scene.gap?.index === index) drawGap(ctx, scene.gap, top, scene);
     drawClips(ctx, track, top, scene);
+    drawTransitions(ctx, track, index, top, scene);
   });
 
   if (scene.range) drawRange(ctx, scene.range, scene);
@@ -297,6 +306,86 @@ function drawClips(ctx: CanvasRenderingContext2D, track: TrackView, top: number,
     }
     const marks = scene.keyframes?.get(clip.id);
     if (marks) drawDiamonds(ctx, clip.start, marks, diamondY(top, height), scene);
+  }
+}
+
+/**
+ * The transitions of a video track (task 0550): a block over each window in the lower half of the
+ * clips, with the parts that no source media covers hatched (held frame, §4.5), a missing package
+ * in the error colour, and the selected cut outlined (a bare cut as a short bar). The cut a
+ * dragged transition tile would land on is highlighted.
+ */
+function drawTransitions(
+  ctx: CanvasRenderingContext2D,
+  track: TrackView,
+  index: number,
+  top: number,
+  scene: Scene,
+) {
+  const { width, viewport, theme } = scene;
+  const height = sceneTrackHeight(scene);
+  const rows = blockRows(top, height);
+  const rowHeight = rows.y1 - rows.y0;
+  const alpha = trackDimmed(track) ? DIMMED_ALPHA : 1;
+  for (const cut of cutsOf(track, index)) {
+    const transition = cut.left.transition;
+    const selected = scene.cut === cut.left.id;
+    const dropping = scene.cutDrop?.track === index && scene.cutDrop.time === cut.time;
+    const cx = timeToX(cut.time, viewport);
+    if (!transition) {
+      if (!selected && !dropping) continue;
+      if (cx < -8 || cx > width + 8) continue;
+      ctx.save();
+      ctx.fillStyle = dropping ? theme.accent : theme.selected;
+      ctx.fillRect(Math.round(cx) - 2, top + BODY_TOP, 4, bodyHeight(height));
+      ctx.restore();
+      continue;
+    }
+    const { x0, x1 } = blockSpan(cut.time, transition.duration, viewport);
+    if (x1 < 0 || x0 > width) continue;
+    const color = transition.missing ? theme.invalid : theme.transition;
+    ctx.save();
+    ctx.globalAlpha = 0.85 * alpha;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.roundRect(x0, rows.y0, x1 - x0, rowHeight, 4);
+    ctx.fill();
+    ctx.clip();
+    ctx.globalAlpha = alpha;
+    for (const band of missingBands(cut.time, transition.duration, cut.left.handles, cut.right.handles)) {
+      const bx = timeToX(band.start, viewport);
+      const bw = (band.end - band.start) / viewport.flicksPerPixel;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(bx, rows.y0, bw, rowHeight);
+      ctx.clip();
+      drawHatch(ctx, bx, rows.y0, bw, theme.background, rowHeight);
+      ctx.restore();
+    }
+    if (transition.missing) drawHatch(ctx, x0, rows.y0, x1 - x0, theme.background, rowHeight);
+    // Two triangles meeting at the cut: the cross-over.
+    ctx.globalAlpha = 0.9 * alpha;
+    ctx.fillStyle = theme.background;
+    const mid = (rows.y0 + rows.y1) / 2;
+    const r = Math.min(5, (x1 - x0) / 4, rowHeight / 3);
+    ctx.beginPath();
+    ctx.moveTo(cx - r, mid - r);
+    ctx.lineTo(cx, mid);
+    ctx.lineTo(cx - r, mid + r);
+    ctx.moveTo(cx + r, mid - r);
+    ctx.lineTo(cx, mid);
+    ctx.lineTo(cx + r, mid + r);
+    ctx.fill();
+    ctx.restore();
+    if (selected || dropping) {
+      ctx.save();
+      ctx.strokeStyle = dropping ? theme.accent : theme.selected;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(x0 + 1, rows.y0 + 1, x1 - x0 - 2, rowHeight - 2, 3);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 }
 

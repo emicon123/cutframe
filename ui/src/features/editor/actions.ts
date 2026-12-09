@@ -134,6 +134,8 @@ export type ActionContext = {
   clipsSelected: boolean;
   /** A gap on the timeline is selected. */
   gapSelected: boolean;
+  /** A cut (with or without a transition) on the timeline is selected (task 0550). */
+  cutSelected: boolean;
   /** What the link toggle would do with the selected clips (F1.49). */
   linkToggle: LinkToggle;
   /** A selected clip still plays its own sound, so detach audio applies (F1.50). */
@@ -176,7 +178,7 @@ export type ActionContext = {
 };
 
 /** The selection-store part of the context. */
-export type SelectionFlags = Pick<ActionContext, "clipsSelected" | "gapSelected">;
+export type SelectionFlags = Pick<ActionContext, "clipsSelected" | "gapSelected" | "cutSelected">;
 
 /** The part that depends on both the selection and the clips it names. */
 export type ClipFlags = Pick<
@@ -515,7 +517,7 @@ export const ACTIONS: readonly Action[] = [
     label: t.edit.delete,
     shortcuts: [{ key: "Delete" }],
     scope: "timeline",
-    enabled: (ctx) => editing(ctx) && (ctx.clipsSelected || ctx.gapSelected),
+    enabled: (ctx) => editing(ctx) && (ctx.clipsSelected || ctx.gapSelected || ctx.cutSelected),
     run: () => void deleteSelection(false),
   },
   {
@@ -1199,7 +1201,7 @@ const NO_UI_FLAGS: UiFlags = {
   skimming: false,
 };
 
-const NO_SELECTION: SelectionFlags = { clipsSelected: false, gapSelected: false };
+const NO_SELECTION: SelectionFlags = { clipsSelected: false, gapSelected: false, cutSelected: false };
 
 const NO_CLIP_FLAGS: ClipFlags = {
   linkToggle: null,
@@ -1278,7 +1280,7 @@ function previewFlags(s: PreviewStoreState): PreviewFlags {
 type SelectionStoreState = ReturnType<typeof selectionStore.getState>;
 
 function selectionFlags(s: SelectionStoreState): SelectionFlags {
-  return { clipsSelected: s.clips.length > 0, gapSelected: s.gap !== null };
+  return { clipsSelected: s.clips.length > 0, gapSelected: s.gap !== null, cutSelected: s.cut !== null };
 }
 
 export function clipFlags(state: ProjectState | null, selected: readonly ClipId[]): ClipFlags {

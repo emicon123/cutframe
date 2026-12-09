@@ -50,7 +50,8 @@ import {
 import { t } from "@/i18n";
 import { modKeyLabel } from "@/features/editor/actions";
 import { importPathsForPlacement } from "@/features/media-bin/importActions";
-import { registerEffectDropZone, type EffectDrag } from "@/features/library/effectDragStore";
+import { effectDragStore, registerEffectDropZone, type EffectDrag } from "@/features/library/effectDragStore";
+import { applyTransition } from "@/features/transitions/transitionActions";
 import { addAdjustmentLayer, applyLookPackage } from "@/features/looks/lookActions";
 import { isLookKind, lookDrop } from "@/features/looks/looks";
 import { editTextClip } from "@/features/text/addText";
@@ -103,6 +104,7 @@ import { attachPointerInteraction, type PointerOverlay } from "./pointer";
 import { drawTimeline, readTheme, type TimelineTheme } from "./renderer";
 import { createTimelineSkimmer } from "./skimming";
 import { toFrameGrid } from "./snapping";
+import { cutDropTarget } from "./transitions";
 
 const EMPTY_TRACKS: TrackView[] = [];
 const EMPTY_MEDIA: MediaView_Serialize[] = [];
@@ -408,6 +410,7 @@ function TimelineCanvas({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sceneRef = useRef({ tracks, mainTrack, markers, offline, media });
   const dropRef = useRef<DropPreview | null>(null);
+  const cutDropRef = useRef<{ track: number; time: number } | null>(null);
   const overlayRef = useRef<PointerOverlay>({ marquee: null, snapLine: null });
   const requestDrawRef = useRef<() => void>(() => undefined);
 
@@ -470,7 +473,8 @@ function TimelineCanvas({
       const dpr = window.devicePixelRatio;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       products.beginFrame();
-      const selected = new Set(selectionStore.getState().clips);
+      const selection = selectionStore.getState();
+      const selected = new Set(selection.clips);
       drawTimeline(ctx, {
         ...size,
         ...sceneRef.current,
@@ -484,7 +488,9 @@ function TimelineCanvas({
         offlineLabel: t.timeline.offline,
         drop: dropRef.current,
         selected,
-        gap: locateGap(sceneRef.current.tracks, selectionStore.getState().gap),
+        cut: selection.cut?.clip ?? null,
+        cutDrop: cutDropRef.current,
+        gap: locateGap(sceneRef.current.tracks, selection.gap),
         marquee: overlayRef.current.marquee,
         snapLine: overlayRef.current.snapLine,
         keyframes: keyframeMarks(sceneRef.current.tracks, selected, keyframeSelectionStore.getState().marks),
@@ -558,6 +564,24 @@ function TimelineCanvas({
 
     // Filter and Adjust tiles from the library (task 0540): onto a clip, or empty space.
     const unregisterEffectDrop = registerEffectDropZone((drag) => dropLook(canvas, viewport(), drag));
+    // Transition tiles (task 0550): the cut nearest the pointer on a video lane lights up.
+    const unsubscribeEffectDrag = effectDragStore.subscribe(({ drag }) => {
+      const cut = drag?.kind === "transition" ? cutUnder(canvas, viewport(), drag.x, drag.y) : null;
+      const next = cut ? { track: cut.track, time: cut.time } : null;
+      const current = cutDropRef.current;
+      if (next?.track === current?.track && next?.time === current?.time) return;
+      cutDropRef.current = next;
+      requestDraw();
+    });
+    const unregisterTransitionDrop = registerEffectDropZone((drag) => {
+      if (drag.kind !== "transition") return false;
+      cutDropRef.current = null;
+      requestDraw();
+      const cut = cutUnder(canvas, viewport(), drag.x, drag.y);
+      if (!cut) return false;
+      applyTransition(cut.left.id, drag.effectId);
+      return true;
+    });
 
     const onWheel = (event: WheelEvent) => {
       const zoom = isZoomWheel(event);
@@ -615,6 +639,8 @@ function TimelineCanvas({
       unsubscribeDrag();
       unregisterDrop();
       unregisterEffectDrop();
+      unsubscribeEffectDrag();
+      unregisterTransitionDrop();
       canvas.removeEventListener("wheel", onWheel);
       canvas.removeEventListener("dblclick", onDoubleClick);
       canvas.removeEventListener("pointerdown", onPointerDown);
@@ -701,6 +727,16 @@ function dropLook(canvas: HTMLCanvasElement, viewport: Viewport, drag: EffectDra
   else if (action?.kind === "addAdjustmentClip")
     void addAdjustmentLayer(drag.effectId, action.start, action.track);
   return true;
+}
+
+/** The cut a transition tile at client (`clientX`, `clientY`) lands on; `null` off the canvas. */
+function cutUnder(canvas: HTMLCanvasElement, viewport: Viewport, clientX: number, clientY: number) {
+  const rect = canvas.getBoundingClientRect();
+  const x = clientX - rect.left;
+  const y = clientY - rect.top;
+  if (x < 0 || y < 0 || x >= rect.width || y >= rect.height) return null;
+  const tracks = useProjectStore.getState().state?.project.tracks ?? [];
+  return cutDropTarget(x, y, tracks, viewport, useUiStore.getState().trackHeight);
 }
 
 /**

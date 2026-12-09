@@ -4,7 +4,8 @@
  * A tile is a drag source with a typed payload; an animation tile also applies its preset to the
  * selected clips on click (task 0580). Filter and Adjust tiles (task 0540) apply to the selected
  * clips on click and drag with pointer events onto the timeline (a clip takes the look, empty
- * space becomes an adjustment layer). The other kinds' drop targets arrive with task 0550.
+ * space becomes an adjustment layer). Transition tiles (task 0550) drag the same way onto a cut
+ * between two clips, and apply to the selected cut on click.
  *
  * Package names, descriptions and tags come from the catalog (ADR-0008 §7): only category and kind
  * keys are translated here.
@@ -27,6 +28,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { applyLookPackage } from "@/features/looks/lookActions";
 import { isLookKind } from "@/features/looks/looks";
+import { applyTransition } from "@/features/transitions/transitionActions";
 import { usePreferencesStore } from "@/features/preferences/preferencesStore";
 import { locale, t } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -225,27 +227,36 @@ function EffectTile({ effect, favorite }: { effect: EffectInfo_Serialize; favori
   const star = favorite ? t.library.removeFavorite(name) : t.library.addFavorite(name);
   // Animations apply to the selection on click (task 0580); every kind still drags.
   const selected = useStore(selectionStore, (state) => state.clips);
+  const cut = useStore(selectionStore, (state) => state.cut);
   const slot = animationSlotFor(effect);
   const look = isLookKind(effect.kind) ? effect.kind : null;
+  const transition = effect.kind === "transition";
+  // Filters, Adjust and transitions drag with pointer events (no HTML5 drop inside WebView2 with file drop on).
+  const pointerDrag = look !== null || transition;
   const apply =
-    selected.length > 0 && slot !== null
-      ? () => void run(commands.setClipAnimation([...selected], slot, effect.id, null))
-      : selected.length > 0 && look !== null
-        ? () => applyLookPackage(selected, effect.id, look)
-        : null;
-  const drag = useLookDrag(effect, name);
+    transition && cut !== null
+      ? () => applyTransition(cut.clip, effect.id)
+      : selected.length > 0 && slot !== null
+        ? () => void run(commands.setClipAnimation([...selected], slot, effect.id, null))
+        : selected.length > 0 && look !== null
+          ? () => applyLookPackage(selected, effect.id, look)
+          : null;
+  const drag = usePointerDrag(effect, name, pointerDrag);
   const hint = apply
-    ? t.library.applyToSelection(name)
+    ? transition
+      ? t.library.applyToCut(name)
+      : t.library.applyToSelection(name)
     : look !== null
       ? t.library.lookDragHint(name)
-      : t.library.dragHint(name);
+      : transition
+        ? t.library.transitionDragHint(name)
+        : t.library.dragHint(name);
   return (
     <li className="group relative flex min-w-0 flex-col overflow-hidden rounded-md border bg-card">
       <div
-        // Filters and Adjust drag with pointer events (no HTML5 drop inside WebView2 with file drop on).
-        draggable={look === null}
-        onDragStart={look === null ? (event) => beginLibraryDrag(event.dataTransfer, effect) : undefined}
-        {...(look !== null ? drag.handlers : {})}
+        draggable={!pointerDrag}
+        onDragStart={pointerDrag ? undefined : (event) => beginLibraryDrag(event.dataTransfer, effect)}
+        {...(pointerDrag ? drag.handlers : {})}
         data-testid={`library-tile-${effect.id}`}
         onClick={
           apply
@@ -309,10 +320,11 @@ function EffectTile({ effect, favorite }: { effect: EffectInfo_Serialize; favori
 }
 
 /**
- * Pointer drag of a filter or `adjust` tile to the timeline (`effectDragStore`). `consumeClick`
- * tells the tile's click handler that the press was a drag, so it does not also apply the look.
+ * Pointer drag of a filter, `adjust` or transition tile to the timeline (`effectDragStore`), when
+ * `enabled`. `consumeClick` tells the tile's click handler that the press was a drag, so it does
+ * not also apply the package.
  */
-function useLookDrag(effect: EffectInfo_Serialize, name: string) {
+function usePointerDrag(effect: EffectInfo_Serialize, name: string, enabled: boolean) {
   const state = useRef<{ start: { x: number; y: number } | null; dragging: boolean; suppressClick: boolean }>(
     {
       start: null,
@@ -339,7 +351,7 @@ function useLookDrag(effect: EffectInfo_Serialize, name: string) {
 
   const handlers = {
     onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => {
-      if (event.button !== 0 || !isLookKind(effect.kind)) return;
+      if (event.button !== 0 || !enabled) return;
       state.current = {
         start: { x: event.clientX, y: event.clientY },
         dragging: false,
@@ -352,7 +364,7 @@ function useLookDrag(effect: EffectInfo_Serialize, name: string) {
         moveEffectDrag(event.clientX, event.clientY);
         return;
       }
-      if (!current.start || (event.buttons & 1) === 0 || !isLookKind(effect.kind)) return;
+      if (!current.start || (event.buttons & 1) === 0 || !enabled) return;
       if (Math.hypot(event.clientX - current.start.x, event.clientY - current.start.y) < DRAG_THRESHOLD)
         return;
       current.dragging = true;
@@ -382,7 +394,7 @@ function useLookDrag(effect: EffectInfo_Serialize, name: string) {
 
 const CHIP_OFFSET = 12;
 
-/** The name that follows the pointer while a filter or `adjust` tile is dragged. */
+/** The name that follows the pointer while a filter, `adjust` or transition tile is dragged. */
 function EffectDragChip() {
   const chip = useRef<HTMLDivElement>(null);
   const name = useStore(effectDragStore, (s) => s.drag?.name ?? null);

@@ -2,9 +2,10 @@
  * Pointer interaction on the timeline canvas (timeline design §12.2): seek on the ruler (exact on
  * press, scrub while dragging, exact on release; playback.md §8), select
  * clips, a gap (§4.6) or a marquee on the lanes, move and trim clips as ADR-0006 gestures, and select and
- * drag the keyframe diamonds of the selected clips (F2.58, `moveKeyframes`). The values come from the
- * pure functions in `editDrag.ts` and `keyframeMarks.ts`; this module only wires pointer events,
- * stores and IPC.
+ * drag the keyframe diamonds of the selected clips (F2.58, `moveKeyframes`), and select cuts and
+ * drag the edges of their transitions (task 0550, `setTransitionDuration`). The values come from
+ * the pure functions in `editDrag.ts`, `keyframeMarks.ts` and `transitions.ts`; this module only
+ * wires pointer events, stores and IPC.
  *
  * A press becomes a drag only past `DRAG_THRESHOLD`, so a click never sends a gesture. Once a
  * drag starts, `update` goes out at most once per frame (through `beginGesture`) and `commit` on
@@ -21,7 +22,13 @@ import {
   setKeyframeSelection,
 } from "@/stores/keyframeSelectionStore";
 import { useProjectStore } from "@/stores/projectStore";
-import { clearSelection, selectionStore, setGapSelection, setSelection } from "@/stores/selectionStore";
+import {
+  clearSelection,
+  selectionStore,
+  setCutSelection,
+  setGapSelection,
+  setSelection,
+} from "@/stores/selectionStore";
 import { useUiStore } from "@/stores/uiStore";
 
 import { type DragContext, moveValue, type MoveValue, planMove, planTrim, trimValue } from "./editDrag";
@@ -37,6 +44,7 @@ import {
   pressMarks,
 } from "./keyframeMarks";
 import { type ClickModifiers, clickSelection, pressSelection, withLinked } from "./selection";
+import { cutAtEdge, edgeDragDuration, transitionHit, type TransitionHit } from "./transitions";
 
 /** What the canvas draws on top of the model while the pointer is busy. */
 export type PointerOverlay = { marquee: Rect | null; snapLine: number | null };
@@ -65,6 +73,9 @@ type State =
   | ({ mode: "lane"; marquee: boolean; track: number | null } & Press)
   | { mode: "move"; drag: Drag<MoveValue> }
   | { mode: "trim"; drag: Drag<number> }
+  /** A press on a transition block: a click selects its cut, a drag on an edge changes its length. */
+  | ({ mode: "transition"; hit: TransitionHit; locked: boolean } & Press)
+  | { mode: "transitionDrag"; drag: Drag<number> }
   /** A press on a keyframe diamond: a click selects it and seeks there, a drag retimes. */
   | ({ mode: "key"; mark: MarkHit } & Press)
   /** Dragging diamonds; `base` is the diamond selection to restore if the drag is cancelled. */
@@ -108,6 +119,12 @@ export function attachPointerInteraction(canvas: HTMLCanvasElement, deps: Pointe
 
   const hoverCursor = (event: PointerEvent) => {
     const { x, y } = local(event);
+    const block = transitionHit(x, y, tracks(), deps.viewport(), trackHeight());
+    if (block) {
+      const locked = tracks()[block.cut.track]?.locked;
+      setCursor(block.zone !== "body" && !locked ? "ew-resize" : "");
+      return;
+    }
     const hit = hitTest(x, y, tracks(), deps.viewport(), trackHeight());
     const locked = hit.kind === "clip" && tracks()[hit.track]?.locked;
     setCursor(hit.kind === "clip" && hit.zone !== "body" && !locked ? "ew-resize" : "");
@@ -252,6 +269,29 @@ export function attachPointerInteraction(canvas: HTMLCanvasElement, deps: Pointe
     return { mode: "keyDrag", drag, base, end };
   };
 
+  /** Drags an edge of a transition: absolute durations, symmetric around the cut (§4.5). */
+  const startTransitionDrag = (s: Extract<State, { mode: "transition" }>): State => {
+    const ctx = dragContext();
+    const transition = s.hit.cut.left.transition;
+    if (!ctx || !transition || s.hit.zone === "body") return { mode: "done" };
+    const edge = s.hit.zone;
+    const clip = s.hit.cut.left.id;
+    const valueAt = (event: PointerEvent) =>
+      edgeDragDuration(
+        edge,
+        transition.duration,
+        local(event).x - s.x0,
+        ctx.viewport.flicksPerPixel,
+        ctx.frame,
+      );
+    const drag = startDrag<number>(
+      (duration, phase) => commands.setTransitionDuration(clip, duration, phase),
+      valueAt,
+      "ew-resize",
+    );
+    return { mode: "transitionDrag", drag };
+  };
+
   const marqueeTo = (s: Extract<State, { mode: "lane" }>, event: PointerEvent) => {
     const { x, y } = local(event);
     const marquee = { x0: s.x0, y0: s.y0, x1: x, y1: y };
@@ -299,6 +339,12 @@ export function attachPointerInteraction(canvas: HTMLCanvasElement, deps: Pointe
     }
     // A plain press elsewhere on the lanes drops the selected diamonds.
     if (hit.kind !== "ruler" && !press.mods.ctrl && !press.mods.shift) clearKeyframeSelection();
+    const block = hit.kind === "ruler" ? null : transitionHit(x, y, tracks(), deps.viewport(), trackHeight());
+    if (block) {
+      setCutSelection({ clip: block.cut.left.id });
+      state = { mode: "transition", hit: block, locked: tracks()[block.cut.track]?.locked ?? true, ...press };
+      return;
+    }
     if (hit.kind === "ruler") {
       const time = markerTimeAt(x) ?? xToTime(x, deps.viewport());
       state = { mode: "seek", last: time, moved: false };
@@ -331,6 +377,13 @@ export function attachPointerInteraction(canvas: HTMLCanvasElement, deps: Pointe
         onPointerMove(event);
         return;
       }
+      case "transition": {
+        const { x, y } = local(event);
+        if (s.locked || s.hit.zone === "body" || !pastThreshold(x - s.x0, y - s.y0)) return;
+        state = startTransitionDrag(s);
+        onPointerMove(event);
+        return;
+      }
       case "key": {
         const { x, y } = local(event);
         if (s.mark.locked || !pastThreshold(x - s.x0, y - s.y0)) return;
@@ -358,6 +411,7 @@ export function attachPointerInteraction(canvas: HTMLCanvasElement, deps: Pointe
       }
       case "move":
       case "trim":
+      case "transitionDrag":
         if (!s.drag.gesture.active) {
           state = { mode: "done" };
           setOverlay({ snapLine: null });
@@ -380,12 +434,18 @@ export function attachPointerInteraction(canvas: HTMLCanvasElement, deps: Pointe
       // The drag ends on the exact frame; a plain click already sent it.
       if (s.moved) seekTo(xToTime(local(event).x, deps.viewport()), "exact");
     } else if (s.mode === "clip") {
-      setSelection(clickSelection(tracks(), s.before, s.hit.clip.id, s.mods));
+      // A plain click on a trim zone next to a cut selects the cut (task 0550); a drag trims.
+      const cut =
+        s.hit.zone === "body" || s.mods.ctrl || s.mods.shift
+          ? null
+          : cutAtEdge(tracks(), s.hit.track, s.hit.clip.id, s.hit.zone);
+      if (cut) setCutSelection({ clip: cut.left.id });
+      else setSelection(clickSelection(tracks(), s.before, s.hit.clip.id, s.mods));
     } else if (s.mode === "lane" && !s.marquee) {
       if (!s.mods.ctrl && !s.mods.shift) selectGapOrClear(s);
     } else if (s.mode === "move") {
       finishDrag(s.drag, event);
-    } else if (s.mode === "trim") {
+    } else if (s.mode === "trim" || s.mode === "transitionDrag") {
       finishDrag(s.drag, event);
     } else if (s.mode === "key") {
       // A plain click selects just this diamond and puts the playhead on it.
@@ -412,7 +472,7 @@ export function attachPointerInteraction(canvas: HTMLCanvasElement, deps: Pointe
   /** Capture lost (another window, a system dialog) or pointer cancelled: abandon the gesture. */
   const onLost = () => {
     const s = state;
-    if (s.mode === "move" || s.mode === "trim") void s.drag.gesture.cancel();
+    if (s.mode === "move" || s.mode === "trim" || s.mode === "transitionDrag") void s.drag.gesture.cancel();
     if (s.mode === "keyDrag") {
       void s.drag.gesture.cancel();
       s.end();

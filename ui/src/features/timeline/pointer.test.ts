@@ -63,6 +63,10 @@ beforeEach(() => {
       log.push(`${phase} move ${clips.join(",")} ${anchor} ${start / S} ${JSON.stringify(track)}`);
       return null;
     },
+    setTransitionDuration: ({ clip, duration, phase }) => {
+      log.push(`${phase} transition ${clip} ${duration / S}`);
+      return null;
+    },
     trimClip: ({ clip, edge, time, phase }) => {
       log.push(`${phase} trim ${clip} ${edge} ${time / S}`);
       return null;
@@ -147,11 +151,11 @@ describe("timeline pointer", () => {
     selectionStore.setState({ clips: ["m1"] });
     pointer("pointerdown", 250, mid(0));
     pointer("pointerup", 250, mid(0));
-    expect(selectionStore.getState()).toEqual({ clips: [], gap: { track: "main", at: 2.5 * S } });
+    expect(selectionStore.getState()).toEqual({ clips: [], gap: { track: "main", at: 2.5 * S }, cut: null });
 
     pointer("pointerdown", 50, mid(1));
     pointer("pointerup", 50, mid(1));
-    expect(selectionStore.getState()).toEqual({ clips: [], gap: null });
+    expect(selectionStore.getState()).toEqual({ clips: [], gap: null, cut: null });
     expect(log).toEqual([]);
   });
 
@@ -173,6 +177,84 @@ describe("timeline pointer", () => {
     await vi.waitFor(() =>
       expect(log).toEqual([`update move m2 m2 2.5 ${track}`, `commit move m2 m2 2.6 ${track}`]),
     );
+  });
+
+  it("selects the cut on a click at a clip edge next to it; a drag still trims", () => {
+    pointer("pointerdown", 198, mid(0));
+    pointer("pointerup", 198, mid(0));
+    expect(selectionStore.getState()).toMatchObject({ clips: [], cut: { clip: "m1" } });
+    pointer("pointerdown", 201, mid(0));
+    pointer("pointerup", 201, mid(0));
+    expect(selectionStore.getState().cut).toEqual({ clip: "m1" });
+    // The start of the first clip is no cut: the click selects the clip.
+    pointer("pointerdown", 1, mid(0));
+    pointer("pointerup", 1, mid(0));
+    expect(selectionStore.getState()).toMatchObject({ clips: ["m1"], cut: null });
+    expect(log).toEqual([]);
+  });
+
+  describe("with a transition on the cut", () => {
+    // Window of 0.5 s around the cut at 200 px: 175..225 px, drawn in the lower half of the lane.
+    const low = trackTop(0) + TRACK_HEIGHT - 10;
+    beforeEach(() => {
+      const [main, ...rest] = project.project.tracks;
+      useProjectStore.setState({
+        state: {
+          ...project,
+          project: {
+            ...project.project,
+            tracks: [
+              {
+                ...main,
+                clips: main?.clips.map((clip) =>
+                  clip.id === "m1"
+                    ? {
+                        ...clip,
+                        transition: {
+                          effect: { id: "cross-dissolve", version: 1 },
+                          duration: S / 2,
+                          params: {},
+                          missing: false,
+                        },
+                      }
+                    : clip,
+                ),
+              },
+              ...rest,
+            ],
+          },
+        } as unknown as ProjectState,
+      });
+    });
+
+    it("selects the transition on a click without a gesture", () => {
+      pointer("pointerdown", 205, low);
+      pointer("pointerup", 205, low);
+      expect(selectionStore.getState()).toMatchObject({ clips: [], cut: { clip: "m1" } });
+      expect(log).toEqual([]);
+    });
+
+    it("drags an edge as absolute durations, symmetric around the cut", async () => {
+      pointer("pointerdown", 224, low);
+      pointer("pointermove", 234, low);
+      nextFrame();
+      await vi.waitFor(() => expect(log).toEqual(["update transition m1 0.7"]));
+      pointer("pointerup", 234, low);
+      await vi.waitFor(() => expect(log).toEqual(["update transition m1 0.7", "commit transition m1 0.7"]));
+    });
+
+    it("shortens from the left edge and keeps at least two frames", async () => {
+      pointer("pointerdown", 176, low);
+      pointer("pointermove", 300, low);
+      pointer("pointerup", 300, low);
+      await vi.waitFor(() => expect(log).toEqual(["commit transition m1 0.02"]));
+    });
+
+    it("leaves the upper half of the clips to clip edits", () => {
+      pointer("pointerdown", 215, mid(0) - 10);
+      pointer("pointerup", 215, mid(0) - 10);
+      expect(selectionStore.getState()).toMatchObject({ clips: ["m2"], cut: null });
+    });
   });
 
   it("trims from an edge and snaps to the playhead unless Alt is held", async () => {

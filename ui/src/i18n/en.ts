@@ -1159,6 +1159,23 @@ export const en = {
       missing: "This filter is not installed. It is kept, but not shown.",
       loading: "Loading filters",
     },
+    /** A selected cut (task 0550, F2.21-F2.27). Package and parameter names come from the catalog. */
+    transition: {
+      title: "Transition",
+      plainCut: "Plain cut. Pick a transition here, or drag one from the library onto the cut.",
+      apply: (name: string) => `Use ${name}`,
+      packages: "Transitions",
+      duration: "Duration",
+      settings: "Settings",
+      applyToAll: "Apply to all cuts",
+      applyToAllHint: "Put this transition, with its duration and settings, on every cut of this track",
+      remove: "Remove",
+      removeHint: "Remove the transition; the cut plays as a plain cut",
+      missing: "This transition is not installed. It is kept, but the cut plays as a plain cut.",
+      held: "Part of the transition has no media beyond the cut and holds the edge frame (hatched on the timeline).",
+      loading: "Loading transitions",
+      colorHex: (name: string) => `${name} (hex)`,
+    },
     /** Adjust tab (F2.29-F2.36; design `effects.md` task 0540 §A, §J). Parameter names come from the catalog. */
     adjust: {
       title: "Adjust",
@@ -1333,6 +1350,10 @@ export const en = {
     kindsLabel: "Kinds",
     dragHint: (name: string) => `Drag ${name} onto a clip`,
     applyToSelection: (name: string) => `Apply ${name} to the selection`,
+    /** Transitions (task 0550): a click applies to the selected cut. */
+    applyToCut: (name: string) => `Put ${name} on the selected cut`,
+    transitionDragHint: (name: string) =>
+      `Drag ${name} onto a cut between two clips, or select a cut and click`,
     /** Filters and Adjust (task 0540): a clip takes the look, empty space becomes an adjustment layer. */
     lookDragHint: (name: string) =>
       `Drag ${name} onto a clip, or onto empty timeline space for an adjustment layer`,

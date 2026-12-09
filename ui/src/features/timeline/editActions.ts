@@ -25,16 +25,24 @@ import type { HitTrack } from "./hitTest";
 import { findClip, linkToggle } from "./linking";
 import { freezeTarget, mediaKinds, reverseState } from "./retime";
 import { clipsBeyond } from "./selection";
+import { type CutSelection, locateCut } from "./transitions";
 
 export type DeleteRequest =
-  { kind: "gap"; track: TrackId; at: number } | { kind: "clips"; clips: ClipId[]; ripple: boolean };
+  | { kind: "gap"; track: TrackId; at: number }
+  | { kind: "clips"; clips: ClipId[]; ripple: boolean }
+  /** The transition after `clip` (a selected cut, task 0550). */
+  | { kind: "transition"; clip: ClipId };
 
-/** What Delete (or Shift+Delete with `ripple`) removes: the selected gap, else the selected clips. */
+/**
+ * What Delete (or Shift+Delete with `ripple`) removes: the selected gap, else the transition of
+ * the selected cut (plain Delete only), else the selected clips.
+ */
 export function deleteRequest(
-  selection: { clips: readonly ClipId[]; gap: GapSelection | null },
+  selection: { clips: readonly ClipId[]; gap: GapSelection | null; cut?: CutSelection | null },
   ripple: boolean,
 ): DeleteRequest | null {
   if (selection.gap) return { kind: "gap", ...selection.gap };
+  if (selection.cut) return ripple ? null : { kind: "transition", clip: selection.cut.clip };
   if (selection.clips.length > 0) return { kind: "clips", clips: [...selection.clips], ripple };
   return null;
 }
@@ -78,6 +86,11 @@ export async function deleteSelection(ripple: boolean) {
   if (request.kind === "gap") {
     const done = await run(commands.deleteGap(request.track, request.at));
     if (done !== undefined) clearSelection();
+  } else if (request.kind === "transition") {
+    // A bare cut has nothing to delete.
+    const tracks = useProjectStore.getState().state?.project.tracks ?? [];
+    if (locateCut(tracks, request.clip)?.left.transition)
+      await run(commands.setTransition([request.clip], null, null));
   } else {
     await run(commands.deleteClips(request.clips, request.ripple));
   }

@@ -41,6 +41,14 @@ describe("deleteRequest", () => {
     });
     expect(deleteRequest({ clips: [], gap: null }, false)).toBeNull();
   });
+
+  it("deletes the transition of a selected cut; Shift+Delete leaves it", () => {
+    expect(deleteRequest({ clips: [], gap: null, cut: { clip: "a" } }, false)).toEqual({
+      kind: "transition",
+      clip: "a",
+    });
+    expect(deleteRequest({ clips: [], gap: null, cut: { clip: "a" } }, true)).toBeNull();
+  });
 });
 
 describe("playheadAfterTrimLeft", () => {

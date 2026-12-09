@@ -41,6 +41,13 @@ export type ClipSnapshot = {
     effect: { id: string; version: number };
     params: { [key: string]: { value: unknown } };
   }[];
+  /** The transition into the next clip (task 0550). */
+  transition?: {
+    effect: { id: string; version: number };
+    duration: number;
+    params: { [key: string]: unknown };
+    missing: boolean;
+  } | null;
 };
 export type TrackSnapshot = { id: string; kind: string; name: string; clips: ClipSnapshot[] };
 export type MediaSnapshot = {

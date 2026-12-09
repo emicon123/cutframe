@@ -133,7 +133,7 @@ directly, so a drag or a playhead move does not re-render React.
 | `toastStore` | `stores/toastStore.ts` | `create` | the shown toasts (oldest first, at most 4; a repeated message moves to the end with a count) |
 | `uiStore` | `stores/uiStore.ts` | `create` | `view`, `started`, dialog flags, the left panel tab (`leftTab`), media panel layout/sort/filter, panel collapse mirror, `layoutVersion`, timeline `snapping`, track height, thumbnail size, ripple trim, markers panel open, rename request (persisted preferences in `localStorage`) |
 | `useCaptionStore` | `features/captions/captionStore.ts` | `create` | the auto captions dialog, the running transcription, the captions panel's track, *Apply to all captions*, the caption field caret |
-| `selectionStore` | `stores/selectionStore.ts` | `createStore` | selected clip ids **or** one selected gap; pruned after every `project-changed` |
+| `selectionStore` | `stores/selectionStore.ts` | `createStore` | selected clip ids **or** one selected gap **or** one selected cut (`{ clip }`, the clip before it; task 0550); pruned after every `project-changed` |
 | `playheadStore` | `stores/playheadStore.ts` | `createStore` | mirror of the engine transport from `playback-tick`: time (flicks), state, rate, loop, dropped frames, the newest seek generation; `seekTo` / `stepTo` move it optimistically and send `seek` / `stepFrames` |
 | `timelineViewStore` | `stores/timelineViewStore.ts` | `createStore` | timeline viewport (scroll, zoom), lane width and the in/out `range`; read by the canvas, the zoom slider and the navigation/zoom actions |
 | `importStore` | `stores/importStore.ts` | `create` | running import/background jobs, per-file results, the last import summary |
@@ -261,6 +261,7 @@ registered once.
 | `editActions.ts` | split, delete, ripple delete, trim to playhead, copy/cut/paste/duplicate, magnetic, freeze frame, reverse |
 | `renderer.ts` | canvas 2D drawing: ruler, lanes, clips (filmstrip, waveform, label shade, speed/reverse/freeze badges), gap, offline hatch, drop ghost, snap line, marquee |
 | `clipVisuals.ts` | source range → filmstrip frame/tile mapping (`clipSourceMap`: `sourceIn .. sourceEnd`, mirrored when reversed, one frame for a freeze), waveform zoom levels (`buildPeakLevels`), filmstrip and waveform drawing |
+| `transitions.ts` | **pure** transitions (task 0550): cuts of a video track (`cutsOf`, `locateCut`), the window `[cut - floor(d/2), cut + ceil(d/2))`, the no-handle bands from `ClipView.handles` (`missingBands`), block span and rows (lower half of the clip body, at least 12 px), `transitionHit` (edges / body), `cutAtEdge`, `cutDropTarget` (nearest cut within 32 px for a library drag), `edgeDragDuration` (absolute duration, twice the drag, whole frames, at least `MIN_TRANSITION_FRAMES`) and `applyToAllClips` |
 | `keyframeMarks.ts` | **pure** keyframe diamonds of the selected clips (task 0520, F2.58): one per clip-local time (all properties), drawing position, hit-testing, press selection (`pressMarks`), and the `moveKeyframes` offset of a drag (`keyDragOffset`: whole frames rounded like Rust, snapped to playhead / markers / clip edges, `clipOffset` clamps per clip as Rust does) |
 | `retime.ts` | which clips can be retimed (video and audio media), badge texts, freeze-frame target, reverse toggle state |
 | `productCache.ts` / `clipMedia.ts` | bounded LRU caches of decoded filmstrip tiles (`ImageBitmap`) and waveform levels, keyed by media id + `previewVersion` + tile; loads off the draw path, `503` backoff |
@@ -275,6 +276,9 @@ stateDiagram-v2
   clip --> move: move past DRAG_THRESHOLD (body, unlocked)
   clip --> trim: move past DRAG_THRESHOLD (edge, unlocked)
   idle --> key: pointerdown on a keyframe diamond
+  idle --> transition: pointerdown on a transition block (selects its cut)
+  transition --> transitionDrag: move past DRAG_THRESHOLD (edge, unlocked)
+  transitionDrag --> done: pointerup (commit) / Escape / blur (cancel)
   key --> keyDrag: move past DRAG_THRESHOLD (unlocked)
   key --> idle: pointerup (selects the diamond, seeks to it)
   keyDrag --> done: pointerup (commit) / Escape / blur (cancel)
@@ -282,7 +286,7 @@ stateDiagram-v2
   move --> done: pointerup (commit) / Escape / blur (cancel)
   trim --> done: pointerup (commit) / Escape / blur (cancel)
   seek --> idle: pointerup
-  clip --> idle: pointerup (a click selects)
+  clip --> idle: pointerup (a click selects; on a trim zone next to a cut it selects the cut)
   lane --> idle: pointerup (selection)
   done --> idle: pointer released
 ```
@@ -486,6 +490,29 @@ the adjustment track under the pointer, or the first one with room, or a new one
 `add-adjustment-layer` (timeline toolbar, Edit menu, lane context menu) adds a neutral `adjust`
 clip at the playhead the same way and selects it. The export dialog lists LUTs that a clip uses
 and whose file is missing (`missingLutsInUse`) as a warning; they never block the export.
+
+**Transitions on the timeline** (task 0550, F2.21-F2.27): video tracks draw a block over each
+transition's window in the lower half of the two clips (the upper half stays for clip moves and
+trims), the parts of the window without source media hatched (`missingBands`: the right clip
+needs `handles.before >= floor(d/2)`, the left clip `handles.after >= ceil(d/2)`; the engine holds
+the edge frame there), a missing package in the error colour, the selected cut outlined (a bare
+cut as a bar). A click on a block, or a plain click on a trim zone next to a cut, selects the cut
+(`setCutSelection`; a drag on that zone still trims); dragging a block edge is one
+`setTransitionDuration` gesture of absolute durations symmetric around the cut (Rust clamps and
+snaps). Delete on a selected cut removes its transition (`deleteRequest` kind `transition`;
+Shift+Delete does nothing). Transition tiles in the library drag with pointer events like looks:
+while dragging, the cut nearest the pointer on a video lane is highlighted, and a drop there sends
+`setTransition([left], id, null)`; a click on a tile applies it to the selected cut. Actions in
+`features/transitions/transitionActions.ts`.
+
+**Transition inspector** (`inspector/TransitionSection.tsx`): with a cut selected the inspector
+shows the transition (package name, missing and held-frame notes, duration in seconds as one
+`setTransitionDuration` commit rounded to frames, parameters from `ParamInfo` via `paramWidget`
+in `features/transitions/params.ts`: float / int sliders as gestures, toggle, native select for a
+choice, colour field; Remove; *Apply to all cuts*) and the transition packages by category; a tile
+puts that package on the cut or replaces it. *Apply to all cuts* sends one `setTransition` with
+every left clip of the track's cuts (package and duration), then one `setTransitionParam` commit
+per changed parameter, so with changed parameters it is more than one undo step.
 
 **Titles: adding and the docked editor** (task 0510, `features/text/`; F2.01-F2.05):
 

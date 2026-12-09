@@ -37,6 +37,7 @@ const ctx = (overrides: Partial<ActionContext> = {}): ActionContext => ({
   magnetic: true,
   clipsSelected: false,
   gapSelected: false,
+  cutSelected: false,
   linkToggle: null,
   canDetach: false,
   canReplace: false,

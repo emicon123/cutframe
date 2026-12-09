@@ -1,7 +1,8 @@
 /**
  * The inspector panel (clip-speed-audio design §6): project info and the canvas background with
  * no clip selected, otherwise the clip sections the selection has in common (`SECTIONS`), each
- * editing every selected clip it applies to. Values come from the model; mixed values show as such.
+ * editing every selected clip it applies to, or the transition of a selected cut (task 0550).
+ * Values come from the model; mixed values show as such.
  */
 import { Fragment, type ReactNode, useState } from "react";
 import { useStore } from "zustand";
@@ -18,13 +19,20 @@ import { selectionStore } from "@/stores/selectionStore";
 import { AnimationContext, useAnimationState } from "./animation";
 import { CanvasSection } from "./CanvasSection";
 import { SECTIONS } from "./registry";
+import { TransitionInspector } from "./TransitionSection";
 import { anyLocked, type InspectorItem, inspectorItems, visibleSections } from "./sections";
 
 export function Inspector() {
   const project = useProjectStore((s) => s.state?.project);
   const selected = useStore(selectionStore, (s) => s.clips);
+  const cut = useStore(selectionStore, (s) => s.cut);
   const items = project ? inspectorItems(project, selected) : [];
-  const title = items.length > 0 ? t.inspector.clip(items.length) : t.inspector.title;
+  const title =
+    cut !== null
+      ? t.inspector.transition.title
+      : items.length > 0
+        ? t.inspector.clip(items.length)
+        : t.inspector.title;
 
   return (
     <section className="flex h-full flex-col bg-panel" aria-label={title} data-testid="inspector">
@@ -32,7 +40,9 @@ export function Inspector() {
         <h2 className="font-semibold">{title}</h2>
       </header>
       {project &&
-        (items.length > 0 ? (
+        (cut !== null ? (
+          <TransitionInspector cut={cut} project={project} />
+        ) : items.length > 0 ? (
           <ClipInspector items={items} project={project} />
         ) : (
           <ProjectInfo project={project} />
