@@ -192,7 +192,36 @@ Fill in a row per run (date, who: owner or an agent with computer use, build, re
 
 | Date | By | Build | 1 | 2 | 3 | 4 | 5 | Notes |
 |---|---|---|---|---|---|---|---|---|
-| — | — | — | not run yet | not run yet | not run yet | not run yet | not run yet | needs computer use and the `CUTFRAME_TEST_MEDIA` folder |
+| 2026-12-10 | Claude (computer use + CDP) | e2e build of `a2ac34b` (0.7.5), RTX 3070 Ti, one monitor at 125 % | pass | pass | partly | pass, see notes | pass | see the notes below the table |
+
+Notes for the 2026-12-10 run (media from `D:\cutframe-testmedia`, the synthetic set of
+`scripts/generate-testmedia.ps1`):
+
+1. The `CutframePreview` child window matched the DOM preview area to 1 px (the area minus the
+   transport row) at the default size, maximised, restored, at 1200×800, after dragging the
+   preview/timeline and media-bin/preview splitters and with the media bin and inspector hidden.
+   Only one monitor, so moving between monitors was not checked. Finding: at about 1190 CSS px
+   window width (the minimum is 1100) the preview transport row overflows: horizontal scrollbars
+   appear under the media bin and the preview, and the full-screen button is cut off.
+2. File, Edit, View and Help menus, the export dialog, project settings, preferences (Ctrl+,), the
+   shortcut reference (`?`), the unsaved-changes prompt and the zoom dropdown each hid the preview
+   while open and showed it again on close. There is no context menu over the preview, and the
+   toast (Help → check for updates) opens bottom right over the timeline, not over the preview.
+   Flicker cannot be judged from still screenshots.
+3. Synthetic colour bars only, so skin tones were not checked and no phone SDR rendering exists to
+   compare with. HLG / Dolby Vision clip: the preview readback and a frame of a 1080p H.264
+   export (decoded with the pinned FFmpeg instead of the Windows player) match, with no washed-out
+   greys. HDR10 PQ clip: the saturated yellow bar turns orange in the preview (255, 177, 0); the
+   bars are full BT.2020 primaries, so this may be gamut clipping rather than a tone-mapping bug.
+   Check again with real phone footage.
+4. 4K60 HEVC clip in a 30 fps project: 20 s in real time, `dropped-frames` 5. 1080p H.264
+   clip: 0 dropped. After Space, the playhead moved about 0.4 s later (1080p) and about 0.9 s later
+   (4K60), measured over CDP, sampling overhead included. Full screen (F) plays, and the clip's
+   burnt-in timecode follows the UI timecode. Audio sync was not checked, because the agent cannot
+   hear the sound. Once, after pausing in full screen and pressing Escape, the webview stayed black
+   for about 1 s, with the preview at a stale position. This did not happen again.
+5. The portrait clip (display matrix −90°) is upright, the same as FFmpeg's autorotate. It is
+   pillarboxed in a 16:9 project and fills the frame in a 1080×1920 project.
 
 ## 5. CI
 
