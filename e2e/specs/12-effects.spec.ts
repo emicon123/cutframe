@@ -89,7 +89,8 @@ test("effects stack on a clip, reorder, turn off and go away", async ({
   );
   await expect
     .poll(async () => corner(await readPreview(page)))
-    .toBeLessThan(plain + 20);
+    // Mirror stays on, so the pixel is the mirrored picture: no longer white.
+    .toBeLessThan(180);
 
   await page.getByTestId("inspector-effect-1-remove").click();
   await waitForSnapshot(
