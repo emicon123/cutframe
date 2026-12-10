@@ -456,6 +456,15 @@ jobs:
         if: ${{ !cancelled() && steps.ffmpeg.outcome == 'success' }}
         run: cargo test --workspace
 
+      # A failing golden frame writes `<name>.actual.png` and an amplified `<name>.diff.png` here:
+      # with no Mac, this is the only way to see what Metal rendered.
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: golden-frames-macos
+          path: target/golden/
+          if-no-files-found: ignore
+
       # The contract must not depend on the platform: a cfg-gated command or type shows up here.
       - name: Generated bindings are up to date
         if: ${{ !cancelled() && steps.ffmpeg.outcome == 'success' }}

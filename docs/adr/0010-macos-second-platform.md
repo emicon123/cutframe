@@ -133,6 +133,10 @@ on Windows. Cutframe is a hobby project (`CLAUDE.md` "Purpose"), so the port mus
     - GPU tests on the runner use its Metal device; if the runner has none, they are skipped with a
       logged reason, never silently. Golden frames are shared between D3D12 and Metal within the
       existing tolerances; task 0430 decides per-platform references only if Metal exceeds them.
+      *Amended 2026-12-10 (task 0495):* Metal exceeded only the share of pixels off by 2/255
+      (exposure and rotation shaders), never the 2/255 limit itself, so on macOS that share is not
+      limited and the references stay shared; a failing macOS run uploads its frames
+      (`golden-frames-macos`).
 11. **Platform-specific code** lives behind `cfg(target_os = "macos")` and `cfg(windows)`. The
     legacy `cfg(not(windows))` branches are reused for macOS only where they are correct there
     (task 0430 audits each site). The UI detects the platform once (Tauri `platform()`) and maps

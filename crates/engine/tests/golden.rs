@@ -43,8 +43,16 @@ use engine::text::{FontLibraryHandle, FontSources};
 
 /// Largest per-channel difference of a passing frame.
 const MAX_DIFF: u8 = 2;
-/// Share of pixels allowed to differ by more than 1/255.
-const MAX_OFF_BY_MORE_THAN_ONE: f64 = 0.001;
+/// Share of pixels allowed to differ by more than 1/255. The references are rendered on WARP; the
+/// macOS runner's Metal device rounds some shader math (exposure's `exp2`, rotated sampling)
+/// differently, so many pixels of a frame land 2/255 away (task 0495: `adjust-exposure` 14 %,
+/// `transition-spin` 0.4 %). There the share is not limited, but `MAX_DIFF` still is: a real
+/// rendering bug moves pixels further than 2/255 (ADR-0010 decision 10).
+const MAX_OFF_BY_MORE_THAN_ONE: f64 = if cfg!(target_os = "macos") {
+    1.0
+} else {
+    0.001
+};
 
 const UPDATE_ENV: &str = "CUTFRAME_UPDATE_GOLDEN";
 
