@@ -78,6 +78,17 @@ export const en = {
     view: "View",
     help: "Help",
   },
+  /** Names Rust stores for new projects and tracks, shown translated (lib/defaultNames.ts). */
+  defaultNames: {
+    project: "Untitled project",
+    tracks: {
+      video: "Video",
+      audio: "Audio",
+      text: "Text",
+      captions: "Captions",
+      adjustment: "Adjustment",
+    },
+  },
   file: {
     /** File → Home: closes the project (unsaved prompt) and shows the home screen. */
     home: "Home",
@@ -481,6 +492,7 @@ export const en = {
     range: "Range",
     ranges: {
       whole: "Whole timeline",
+      inOut: "In to out",
       custom: "Custom",
     },
     rangeStart: "Start",

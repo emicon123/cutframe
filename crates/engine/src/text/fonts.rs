@@ -116,6 +116,28 @@ impl FontLibrary {
     pub fn family(&self, name: &str) -> Option<&str> {
         self.names.get(&name.to_lowercase()).map(String::as_str)
     }
+
+    /// The weight of `family`'s face closest to `requested`, among faces of the requested slant
+    /// when the family has any (else among all its faces). Ties go to the heavier face. `None`
+    /// when the family is not in the library.
+    ///
+    /// Layout asks for this weight instead of `requested`, so a family without a face of that
+    /// weight (an imported regular-only font asked for bold) keeps its own face and is emboldened,
+    /// instead of the shaper matching the weight in another family.
+    pub fn nearest_weight(&self, family: &str, italic: bool, requested: u16) -> Option<u16> {
+        let key = family.to_lowercase();
+        let family = self
+            .families
+            .iter()
+            .find(|f| f.family.to_lowercase() == key)?;
+        let slanted = family.styles.iter().any(|s| s.italic == italic);
+        family
+            .styles
+            .iter()
+            .filter(|s| !slanted || s.italic == italic)
+            .map(|s| s.weight)
+            .min_by_key(|&w| (w.abs_diff(requested), std::cmp::Reverse(w)))
+    }
 }
 
 /// Why an imported file was not added.

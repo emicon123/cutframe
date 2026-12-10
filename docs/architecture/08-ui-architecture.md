@@ -645,6 +645,11 @@ comes back from `set_preferences`.
   the raw key, so an older UI build cannot display `addTrack`.
 - Adding a new backend key means adding a translation in the same change; a missing one is a bug, not
   a crash.
+- **Default names** Rust stores (`Untitled project`, track names `Video 1`, `Audio 2`, `Text 1`,
+  `Captions 1`, `Adjustment 1`) stay English in the project file, so a file reads the same in every
+  UI language. `lib/defaultNames.ts` shows them translated (`t.defaultNames`) wherever a project or
+  track name is displayed or proposed (top bar, window title, inspector name field, unsaved prompt,
+  Save As and export file names, track headers); a name the user typed is shown as stored.
 - `describeError` is the only user-facing error text; diagnostics stay in the console (and Rust
   writes every failed command with its kind and message to the log file).
 - **Toasts** (`features/notifications/Toaster.tsx`, F0.08): non-blocking, stacked bottom-right above

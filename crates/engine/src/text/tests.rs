@@ -240,6 +240,52 @@ fn a_missing_family_falls_back_to_the_default() {
 }
 
 #[test]
+fn bold_on_a_regular_only_family_keeps_the_family_and_emboldens() {
+    let fonts = test_fonts();
+    let mut engine = TextEngine::new(fonts.clone());
+    let library = fonts.library();
+    let mut bold = layer("Lobster");
+    bold.style.font.family = "Lobster".into();
+    bold.style.font.weight = 700;
+    assert_eq!(library.nearest_weight("Lobster", false, 700), Some(400));
+    let layout = engine.layout(&bold, CANVAS);
+    assert!(!layout.glyphs.is_empty());
+    for glyph in &layout.glyphs {
+        let face = library.db.face(glyph.font).unwrap();
+        assert_eq!(face.families[0].0, "Lobster", "bold switched family");
+        assert!(
+            glyph.embolden > 0.0,
+            "a regular face asked for bold is emboldened"
+        );
+        // The shaper is asked for the weight the family has: asked for 700, cosmic-text would
+        // match a bold face of another family first when the machine has one (system fonts).
+        assert_eq!(glyph.weight.0, 400);
+    }
+    // Italic as well: still the family, with the synthetic slant.
+    bold.style.font.italic = true;
+    let layout = engine.layout(&bold, CANVAS);
+    for glyph in &layout.glyphs {
+        assert_eq!(
+            library.db.face(glyph.font).unwrap().families[0].0,
+            "Lobster"
+        );
+        assert!(glyph.fake_italic && glyph.embolden > 0.0);
+    }
+}
+
+#[test]
+fn nearest_weight_prefers_the_slant_and_the_heavier_tie() {
+    let library = test_fonts().library();
+    // Montserrat ships several weights; a request between two picks the nearest.
+    let montserrat = library.nearest_weight("montserrat", false, 700).unwrap();
+    assert!(montserrat >= 600, "{montserrat}");
+    assert_eq!(
+        library.nearest_weight("Not Installed Anywhere", false, 700),
+        None
+    );
+}
+
+#[test]
 fn colour_emoji_from_the_fixture_keep_their_colours() {
     let mut engine = TextEngine::new(test_fonts());
     let mut emoji = layer("🎉");

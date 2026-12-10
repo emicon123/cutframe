@@ -21,18 +21,22 @@ import {
 import { TimecodeField } from "./TimecodeField";
 
 /**
- * Whole timeline or a custom start and end (export-extended.md §2), for video and audio. Switching
- * to Custom starts at the playhead and ends at the timeline end; Rust checks and clamps the values.
+ * Whole timeline, the timeline's in/out marks (offered only when there are marks) or a custom start
+ * and end (export-extended.md §2), for video and audio. Switching to Custom starts at the playhead
+ * and ends at the timeline end; Rust checks and clamps the values.
  */
 export function RangeFields({
   range,
   duration,
   rate,
+  inOut,
   onChange,
 }: {
   range: RangeChoice;
   duration: Time;
   rate: FrameRate;
+  /** The in/out marks' range, `null` when the timeline has none. */
+  inOut: RangeChoice | null;
   onChange: (range: RangeChoice) => void;
 }) {
   const ids = { kind: useId(), start: useId(), end: useId() };
@@ -47,15 +51,18 @@ export function RangeFields({
             onChange(
               e.target.value === "custom"
                 ? customRange(playheadStore.getState().time, duration)
-                : { kind: "whole" },
+                : e.target.value === "inOut" && inOut
+                  ? inOut
+                  : { kind: "whole" },
             )
           }
         >
           <option value="whole">{t.export.ranges.whole}</option>
+          {(inOut || range.kind === "inOut") && <option value="inOut">{t.export.ranges.inOut}</option>}
           <option value="custom">{t.export.ranges.custom}</option>
         </NativeSelect>
       </Field>
-      {range.kind === "custom" && (
+      {range.kind !== "whole" && (
         <div className="grid grid-cols-2 gap-3">
           <Field label={t.export.rangeStart} htmlFor={ids.start}>
             <TimecodeField

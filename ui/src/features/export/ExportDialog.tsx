@@ -36,6 +36,7 @@ import { formatFrameRate, formatTimecode } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { playheadStore } from "@/stores/playheadStore";
 import { useProjectStore } from "@/stores/projectStore";
+import { timelineViewStore } from "@/stores/timelineViewStore";
 
 import { closeExportDialog, mediaName, setCapabilities, startExportJob, useExportStore } from "./exportStore";
 import { defaultExportFolder, rememberFolder } from "./folder";
@@ -55,6 +56,7 @@ import {
   frameRateValue,
   hevcAvailable,
   initialForm,
+  inOutRange,
   parseFrameRateValue,
   parseMbps,
   projectExportRate,
@@ -119,6 +121,7 @@ function ExportFormView({ project }: { project: ProjectView }) {
       "",
       playheadStore.getState().time,
       useExportStore.getState().job === null ? "video" : "still",
+      inOutRange(timelineViewStore.getState().range, project.duration) ?? { kind: "whole" },
     ),
   );
   const [customOpen, setCustomOpen] = useState(false);
@@ -329,6 +332,7 @@ function ExportFormView({ project }: { project: ProjectView }) {
           range={form.range}
           duration={project.duration}
           rate={project.settings.frameRate}
+          inOut={inOutRange(timelineViewStore.getState().range, project.duration)}
           onChange={(range) => setForm((f) => ({ ...f, range }))}
         />
       )}

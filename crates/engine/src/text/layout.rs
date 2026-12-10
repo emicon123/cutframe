@@ -151,9 +151,14 @@ impl Layout {
             .or_else(|| library.family(DEFAULT_FONT_FAMILY))
             .unwrap_or(DEFAULT_FONT_FAMILY)
             .to_owned();
+        // The weight the family really has (nearest), so the shaper keeps this family; a lighter
+        // face than a bold request is emboldened below.
+        let weight = library
+            .nearest_weight(&family, style.font.italic, style.font.weight)
+            .unwrap_or(style.font.weight);
         let mut attrs = Attrs::new()
             .family(Family::Name(&family))
-            .weight(Weight(style.font.weight))
+            .weight(Weight(weight))
             .style(if style.font.italic {
                 Style::Italic
             } else {

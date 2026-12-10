@@ -67,8 +67,10 @@ embedding a cover in audio files; F2.97 in/out points themselves (0630).
 Nothing here is an edit: no history entry, no `project-changed`, no dirty flag. The range and
 cover reset to *Whole timeline* and *None* each time the dialog opens; presets persist.
 
-**After F2.97 lands (0630):** the Range select gains *In to out*, which is the default when the
-timeline has in/out points; the dialog fills `range` from them. No IPC change is needed then.
+**In to out (F2.97, task 0495):** when the timeline has an in or out mark, the Range select also
+offers *In to out* and opens on it, filled from the marks (a missing in mark means the timeline
+start, a missing out mark the timeline end); its start and end stay editable. Without marks the
+choice is not listed. No IPC change: it sends the same `range`.
 
 ## 3. Engine (`crates/engine/src/export/`)
 

@@ -18,6 +18,7 @@ import { t } from "@/i18n";
 import { useAppStore } from "@/stores/appStore";
 import { playheadStore } from "@/stores/playheadStore";
 import { useProjectStore } from "@/stores/projectStore";
+import { clearRange, setRangeEnd } from "@/stores/timelineViewStore";
 
 import { ExportDialog } from "./ExportDialog";
 import { type ExportJob, initialExportState, useExportStore } from "./exportStore";
@@ -110,6 +111,7 @@ afterEach(() => {
   useProjectStore.setState({ state: null });
   useRelinkStore.setState({ open: false, focus: null });
   vi.mocked(openDialog).mockReset();
+  clearRange();
 });
 
 describe("ExportDialog", () => {
@@ -447,6 +449,28 @@ describe("ExportDialog range, cover and presets", () => {
 
     fireEvent.change(screen.getByLabelText(t.export.range), { target: { value: "whole" } });
     await waitFor(() => expect(lastTarget(calls)).toMatchObject({ range: null }));
+  });
+
+  it("opens on the timeline's in/out marks and offers them only when there are marks", async () => {
+    setRangeEnd("in", 2 * S);
+    setRangeEnd("out", 7 * S);
+    const calls = setup();
+    await screen.findByRole("dialog");
+    expect(screen.getByLabelText(t.export.range)).toHaveProperty("value", "inOut");
+    expect(screen.getByLabelText(t.export.rangeStart)).toHaveProperty("value", "00:00:02:00");
+    expect(screen.getByLabelText(t.export.rangeEnd)).toHaveProperty("value", "00:00:07:00");
+    await waitFor(() => expect(lastTarget(calls)).toMatchObject({ range: { start: 2 * S, end: 7 * S } }));
+    fireEvent.change(screen.getByLabelText(t.export.range), { target: { value: "whole" } });
+    await waitFor(() => expect(lastTarget(calls)).toMatchObject({ range: null }));
+    fireEvent.change(screen.getByLabelText(t.export.range), { target: { value: "inOut" } });
+    await waitFor(() => expect(lastTarget(calls)).toMatchObject({ range: { start: 2 * S, end: 7 * S } }));
+  });
+
+  it("has no in/out choice without marks", async () => {
+    setup();
+    await screen.findByRole("dialog");
+    const options = [...screen.getByLabelText<HTMLSelectElement>(t.export.range).options].map((o) => o.value);
+    expect(options).toEqual(["whole", "custom"]);
   });
 
   it("shows invalidRange from Rust as a blocking issue", async () => {

@@ -343,7 +343,14 @@ fn finish(ctx: JobContext, planned: &[Planned], mut results: HashMap<usize, File
             },
             outcome: outcome.expect("every entry has an outcome"),
         })
-        .collect();
+        .collect::<Vec<_>>();
+    // A refused file is a user-facing outcome, not an app error: one warning each, so a support
+    // log says which file failed and why (FFmpeg's detail only reaches the log).
+    for file in &files {
+        if let MediaFileOutcome::Failed { error, detail } = &file.outcome {
+            tracing::warn!(path = %file.path, ?error, %detail, "import refused a file");
+        }
+    }
     ctx.host().media_job_report(MediaJobReport {
         job_id: ctx.id(),
         files,

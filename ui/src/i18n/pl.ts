@@ -55,6 +55,16 @@ export const pl: Translations = {
     view: "Widok",
     help: "Pomoc",
   },
+  defaultNames: {
+    project: "Projekt bez nazwy",
+    tracks: {
+      video: "Wideo",
+      audio: "Audio",
+      text: "Tekst",
+      captions: "Napisy",
+      adjustment: "Korekta",
+    },
+  },
   file: {
     home: "Ekran startowy",
     new: "Nowy",
@@ -415,6 +425,7 @@ export const pl: Translations = {
     range: "Zakres",
     ranges: {
       whole: "Cała oś czasu",
+      inOut: "Od I do O",
       custom: "Własny",
     },
     rangeStart: "Początek",

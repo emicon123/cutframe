@@ -4,6 +4,7 @@ import { askCancelExport } from "@/features/export/quitPrompt";
 import { type FailureContext, showErrorDialog } from "@/features/notifications/errorDialogStore";
 import { t } from "@/i18n";
 import { logError } from "@/ipc/errors";
+import { displayProjectName } from "@/lib/defaultNames";
 import { openDialog, saveDialog } from "@/lib/dialogs";
 import { safeFileStem } from "@/lib/fileName";
 import { useAppStore } from "@/stores/appStore";
@@ -17,7 +18,7 @@ import { askUnsaved, type UnsavedChoice } from "./unsavedPrompt";
  * `_`, plus the project extension. Trailing dots and spaces are dropped (Windows strips them).
  */
 export function defaultFileName(projectName: string): string {
-  return `${safeFileStem(projectName, t.file.untitled)}.${PROJECT_FILE_EXTENSION}`;
+  return `${safeFileStem(displayProjectName(projectName), t.file.untitled)}.${PROJECT_FILE_EXTENSION}`;
 }
 
 /**
@@ -33,7 +34,7 @@ export function defaultSavePath(projectName: string, filePath: string | null): s
 
 /** Window title for the current state: `*<name> - Cutframe` when dirty. */
 export function formatWindowTitle(state: { name: string; dirty: boolean } | null): string {
-  return state ? t.app.windowTitle(state.name, state.dirty) : t.app.name;
+  return state ? t.app.windowTitle(displayProjectName(state.name), state.dirty) : t.app.name;
 }
 
 /** Everything the file actions touch, so the decision logic is testable without Tauri. */

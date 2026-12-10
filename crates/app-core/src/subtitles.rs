@@ -633,14 +633,20 @@ fn srt_clock(ms: i64) -> String {
     format!("{h:02}:{m:02}:{s:02},{millis:03}")
 }
 
-/// SubRip of every caption of `track` in order, numbered from 1: start rounded down and end up to
-/// the millisecond (a line never gets shorter), line breaks kept, CRLF line endings, UTF-8
+/// `time` to the nearest millisecond (halves up). Both edges of a cue round the same way, so a cue
+/// that starts where the previous one ends gets the same millisecond and the two never overlap.
+fn nearest_ms(time: Time) -> i64 {
+    (time.flicks() + FLICKS_PER_MS / 2).div_euclid(FLICKS_PER_MS)
+}
+
+/// SubRip of every caption of `track` in order, numbered from 1: both edges rounded to the nearest
+/// millisecond (touching captions stay touching), line breaks kept, CRLF line endings, UTF-8
 /// without BOM. Blank captions are skipped; hidden or locked does not matter.
 pub fn write_srt(track: &Track) -> String {
     let mut out = String::new();
     for (index, (start, end, content)) in track_captions(track).enumerate() {
-        let start_ms = start.flicks().div_euclid(FLICKS_PER_MS);
-        let end_ms = (end.flicks() + FLICKS_PER_MS - 1).div_euclid(FLICKS_PER_MS);
+        let start_ms = nearest_ms(start);
+        let end_ms = nearest_ms(end).max(start_ms + 1);
         let content = content.trim().replace("\r\n", "\n").replace('\n', "\r\n");
         out.push_str(&format!(
             "{}\r\n{} --> {}\r\n{content}\r\n\r\n",

@@ -285,6 +285,22 @@ fn broken_files_are_rejected_without_panicking() {
 }
 
 #[test]
+fn an_mp4_cut_short_after_its_index_is_damaged() {
+    // The index (moov) is at the start, so the cut file opens and its first frame may decode;
+    // the samples the index lists past the cut are missing.
+    let data = std::fs::read(fixture("h264-aac.mp4")).unwrap();
+    let dir = std::env::temp_dir().join(format!("cutframe-cut-short-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for percent in [40, 60, 90] {
+        let path = dir.join(format!("cut-{percent}.mp4"));
+        std::fs::write(&path, &data[..data.len() * percent / 100]).unwrap();
+        let err = probe(&path).unwrap_err();
+        assert_eq!(err.kind, MediaErrorKind::Damaged, "{percent} %: {err:?}");
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn a_set_cancel_flag_stops_the_probe() {
     let cancel = AtomicBool::new(true);
     let err = probe_cancellable(&fixture("h264-aac.mp4"), &cancel).unwrap_err();

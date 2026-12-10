@@ -10,6 +10,7 @@ import {
   buildRequest,
   coverOfKind,
   customRange,
+  inOutRange,
   exportFileName,
   fixedRateOptions,
   frameRateValue,
@@ -267,6 +268,21 @@ describe("range and cover", () => {
     expect(customRange(3 * S, 10 * S)).toEqual({ kind: "custom", start: 3 * S, end: 10 * S });
     expect(customRange(10 * S, 10 * S)).toEqual({ kind: "custom", start: 0, end: 10 * S });
     expect(customRange(-1, 10 * S)).toEqual({ kind: "custom", start: 0, end: 10 * S });
+  });
+
+  it("take the in/out marks as a range, filling a missing end from the timeline", () => {
+    expect(inOutRange({ in: null, out: null }, 10 * S)).toBeNull();
+    expect(inOutRange({ in: 2 * S, out: 7 * S }, 10 * S)).toEqual({
+      kind: "inOut",
+      start: 2 * S,
+      end: 7 * S,
+    });
+    expect(inOutRange({ in: 2 * S, out: null }, 10 * S)).toEqual({
+      kind: "inOut",
+      start: 2 * S,
+      end: 10 * S,
+    });
+    expect(inOutRange({ in: null, out: 7 * S }, 10 * S)).toEqual({ kind: "inOut", start: 0, end: 7 * S });
   });
 
   it("pick a cover kind, a frame at the playhead, keeping the current one", () => {

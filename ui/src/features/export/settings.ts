@@ -14,6 +14,7 @@ import type {
   VideoCodec,
 } from "@/bindings";
 import { t } from "@/i18n";
+import { displayProjectName } from "@/lib/defaultNames";
 import { safeFileStem } from "@/lib/fileName";
 
 import {
@@ -45,7 +46,12 @@ const AUDIO_EXTENSIONS: Readonly<Record<AudioExportFormat, string>> = {
 const STILL_EXTENSIONS: Readonly<Record<StillFormat, string>> = { png: ".png", jpeg: ".jpg" };
 
 /** The part of the timeline a video or audio export covers (export-extended.md §2). */
-export type RangeChoice = { kind: "whole" } | { kind: "custom"; start: Time; end: Time };
+/**
+ * The exported part of the timeline: all of it, the timeline's in/out marks (F2.97), or a custom
+ * start and end. `inOut` keeps its own kind so the select shows it; its fields stay editable.
+ */
+export type RangeChoice =
+  { kind: "whole" } | { kind: "inOut"; start: Time; end: Time } | { kind: "custom"; start: Time; end: Time };
 
 /** The cover of a video export: none, the frame at a time, or an image file (`path` "" until chosen). */
 export type CoverChoice = { kind: "none" } | { kind: "frame"; time: Time } | { kind: "image"; path: string };
@@ -108,11 +114,12 @@ export function initialForm(
   folder: string,
   stillTime: Time = 0,
   kind: ExportKind = "video",
+  range: RangeChoice = { kind: "whole" },
 ): ExportForm {
   const preset = defaultPreset(settings);
   return {
     kind,
-    name: safeFileStem(projectName, t.file.untitled),
+    name: safeFileStem(displayProjectName(projectName), t.file.untitled),
     folder,
     preset,
     video: PRESETS[preset],
@@ -120,9 +127,19 @@ export function initialForm(
     audioFormat: "wav",
     stillFormat: "png",
     stillTime,
-    range: { kind: "whole" },
+    range,
     cover: { kind: "none" },
   };
+}
+
+/**
+ * The range of the timeline's in/out marks (export-extended.md "After F2.97 lands"): `null` with
+ * no mark; a missing in mark starts at 0 and a missing out mark ends at the timeline end. The
+ * dialog opens with it when the timeline has marks. Rust validates and clamps.
+ */
+export function inOutRange(marks: { in: Time | null; out: Time | null }, duration: Time): RangeChoice | null {
+  if (marks.in === null && marks.out === null) return null;
+  return { kind: "inOut", start: marks.in ?? 0, end: marks.out ?? duration };
 }
 
 /**
@@ -313,7 +330,7 @@ function buildTarget(form: ExportForm): ExportTarget_Deserialize | null {
 }
 
 function rangeOf(range: RangeChoice): ExportRange | null {
-  return range.kind === "custom" ? { start: range.start, end: range.end } : null;
+  return range.kind === "whole" ? null : { start: range.start, end: range.end };
 }
 
 function coverOf(cover: CoverChoice): ExportCover | null {

@@ -34,6 +34,7 @@ import {
 import { exportSubtitles } from "@/features/captions/captionActions";
 import { usePreviewOccluder } from "@/features/preview/occlusion";
 import { t } from "@/i18n";
+import { displayTrackName } from "@/lib/defaultNames";
 import { cn } from "@/lib/utils";
 
 import { moveTrack, removeTrack, setTrackFlag } from "./editActions";
@@ -203,7 +204,7 @@ function TrackHeader({
   const Icon = KIND_ICONS[track.kind];
   const main = track.id === mainTrack;
   const range = moveRange(tracks, mainTrack, index);
-  const removeLabel = t.timeline.removeTrack(track.name);
+  const removeLabel = t.timeline.removeTrack(displayTrackName(track.name));
   const flags = trackFlags(track.kind);
   return (
     <ContextMenu onOpenChange={onMenuOpenChange}>
@@ -223,7 +224,7 @@ function TrackHeader({
           <span
             className={cn("min-w-0 flex-1 truncate font-medium", track.hidden && "text-muted-foreground")}
           >
-            {track.name}
+            {displayTrackName(track.name)}
           </span>
           {main && (
             <span
@@ -308,7 +309,7 @@ function FlagButton({ track, flag }: { track: TrackView; flag: TrackFlag }) {
     <Button
       variant="ghost"
       size="icon-xs"
-      aria-label={text.label(track.name)}
+      aria-label={text.label(displayTrackName(track.name))}
       aria-pressed={on}
       title={on ? text.on : text.off}
       className={cn(

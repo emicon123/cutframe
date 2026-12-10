@@ -240,6 +240,18 @@ fn writes_srt_and_txt() {
     assert_eq!(SubtitleFormat::Srt.extension(), "srt");
 }
 
+#[test]
+fn touching_srt_cues_off_the_millisecond_grid_do_not_overlap() {
+    // Cuts on a 30 fps grid fall between milliseconds (one frame is 33.33 ms).
+    let frame = 705_600_000 / 30;
+    let track = caption_track(&[(0, 136 * frame, "one"), (136 * frame, 200 * frame, "two")]);
+    let srt = write_srt(&track);
+    assert!(
+        srt.contains("00:00:04,533\r\n") && srt.contains("00:00:04,533 --> "),
+        "{srt}"
+    );
+}
+
 proptest! {
     /// Writing SRT and parsing it back gives the track's captions at millisecond precision.
     #[test]

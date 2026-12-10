@@ -11,6 +11,7 @@ import { commands, type ProjectView_Serialize } from "@/bindings";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { t } from "@/i18n";
+import { displayProjectName } from "@/lib/defaultNames";
 import { formatFrameRate, formatTimecode } from "@/lib/time";
 import { run } from "@/stores/appStore";
 import { useProjectStore } from "@/stores/projectStore";
@@ -111,7 +112,9 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function ProjectNameField({ name }: { name: ProjectView_Serialize["name"] }) {
+function ProjectNameField({ name: stored }: { name: ProjectView_Serialize["name"] }) {
+  // The default name shows translated; leaving it unchanged keeps the stored name.
+  const name = displayProjectName(stored);
   const [draft, setDraft] = useState(name);
   const commit = () => {
     const next = draft.trim();

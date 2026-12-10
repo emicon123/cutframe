@@ -98,6 +98,14 @@ pub fn probe_cancellable(path: &Path, cancel: &AtomicBool) -> Result<Probed, Med
         None
     } else {
         let known = known_end(&input, &used);
+        if index_past_end(&input, &used) {
+            // An MP4/MOV cut short after its index: seeking into the missing part finds no
+            // packet, so the tail scan alone does not notice it.
+            return Err(MediaError::new(
+                MediaErrorKind::Damaged,
+                "the file is shorter than its index (truncated)",
+            ));
+        }
         // Always read the tail: it finds the end when the container states none, and it catches
         // truncated files whose index points past the end of the data.
         let scanned = scan_tail(&mut input, &used, cancel, known.is_none())?;
@@ -433,6 +441,35 @@ fn known_end(input: &Input<'_>, used: &[usize]) -> Option<Time> {
         let ctx = input.ctx();
         let start = ts_to_time(ctx.start_time, AV_TIME_BASE_Q).unwrap_or(Time::ZERO);
         ts_to_time(ctx.duration, AV_TIME_BASE_Q).map(|d| start + d)
+    })
+}
+
+/// Whether the last index entry of a used stream starts at or past the end of the file: the
+/// container lists samples the file does not hold. Only containers that index their samples (MP4,
+/// MOV, MKV cues) have entries; others never match.
+fn index_past_end(input: &Input<'_>, used: &[usize]) -> bool {
+    let pb = input.ctx().pb;
+    if pb.is_null() {
+        return false;
+    }
+    // SAFETY: the context's own, open I/O context.
+    let size = unsafe { ffi::avio_size(pb) };
+    if size <= 0 {
+        return false;
+    }
+    let streams = input.streams();
+    used.iter().any(|&i| {
+        let stream: *const ffi::AVStream = streams[i];
+        // SAFETY: a stream of the open context; the entry pointer is read before any other call
+        // on the stream or the context.
+        unsafe {
+            let count = ffi::avformat_index_get_entries_count(stream);
+            if count <= 0 {
+                return false;
+            }
+            let last = ffi::avformat_index_get_entry(stream.cast_mut(), count - 1);
+            !last.is_null() && (*last).pos >= size
+        }
     })
 }
 

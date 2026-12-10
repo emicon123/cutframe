@@ -9,6 +9,7 @@ import {
 } from "@/components/ui/dialog";
 import { usePreviewOccluder } from "@/features/preview/occlusion";
 import { t } from "@/i18n";
+import { displayProjectName } from "@/lib/defaultNames";
 import { useProjectStore } from "@/stores/projectStore";
 
 import { answerUnsaved, useUnsavedPrompt } from "./unsavedPrompt";
@@ -16,7 +17,7 @@ import { answerUnsaved, useUnsavedPrompt } from "./unsavedPrompt";
 /** Save / Don't save / Cancel, shown while `askUnsaved()` waits. Escape and ✕ mean Cancel. */
 export function UnsavedChangesDialog() {
   const open = useUnsavedPrompt((s) => s.resolve !== null);
-  const name = useProjectStore((s) => s.state?.project.name ?? "");
+  const name = displayProjectName(useProjectStore((s) => s.state?.project.name ?? ""));
   usePreviewOccluder(open);
 
   return (

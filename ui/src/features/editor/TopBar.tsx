@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ExportProgress } from "@/features/export/ExportProgress";
 import { t } from "@/i18n";
+import { displayProjectName } from "@/lib/defaultNames";
 import { useProjectStore } from "@/stores/projectStore";
 
 import {
@@ -45,7 +46,7 @@ export function TopBar() {
       <img src="/logo.svg" alt="" className="size-6" />
       <span className="font-semibold">{t.app.name}</span>
       <span className="text-muted-foreground">/</span>
-      <span className="truncate">{name}</span>
+      <span className="truncate">{name === undefined ? name : displayProjectName(name)}</span>
 
       <div className="ml-4">
         <MainMenu />
