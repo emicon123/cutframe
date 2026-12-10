@@ -3324,10 +3324,15 @@ export type PreviewMask_Deserialize = {
 	/**  The centre handle: drag to move the mask. */
 	center: PreviewPoint,
 	/**
-	 *  The size handle (the corner of the mask box, or a mirror band's edge); `null` for a linear
-	 *  mask.
+	 *  The width handle (the middle of the mask's right edge); `null` for a linear or mirror
+	 *  mask. Dragging it sets `width` to twice the pointer's distance along the mask's x axis.
 	 */
-	size?: PreviewPoint | null,
+	width?: PreviewPoint | null,
+	/**
+	 *  The height handle (the middle of the bottom edge, a mirror band's lower edge); `null` for a
+	 *  linear mask.
+	 */
+	height?: PreviewPoint | null,
 	/**  The rotation handle. */
 	rotate: PreviewPoint,
 };
@@ -3348,10 +3353,15 @@ export type PreviewMask_Serialize = {
 	/**  The centre handle: drag to move the mask. */
 	center: PreviewPoint,
 	/**
-	 *  The size handle (the corner of the mask box, or a mirror band's edge); `null` for a linear
-	 *  mask.
+	 *  The width handle (the middle of the mask's right edge); `null` for a linear or mirror
+	 *  mask. Dragging it sets `width` to twice the pointer's distance along the mask's x axis.
 	 */
-	size: PreviewPoint | null,
+	width: PreviewPoint | null,
+	/**
+	 *  The height handle (the middle of the bottom edge, a mirror band's lower edge); `null` for a
+	 *  linear mask.
+	 */
+	height: PreviewPoint | null,
 	/**  The rotation handle. */
 	rotate: PreviewPoint,
 };
