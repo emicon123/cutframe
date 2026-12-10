@@ -274,6 +274,7 @@ fn overlays_are_clamped() {
             Guide::Vertical(f32::INFINITY),
         ],
         pixel_ratio: f32::NAN,
+        ..PreviewOverlay::default()
     }
     .clamped();
     assert_eq!(overlay.guides, [Guide::Horizontal(10.0)]);

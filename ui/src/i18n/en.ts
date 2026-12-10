@@ -705,6 +705,7 @@ export const en = {
       setKeyframeEasing: "Change Keyframe Easing",
       removeKeyframes: "Remove Keyframes",
       clearAnimation: "Clear Animation",
+      applySplitLayout: "Apply Split Layout",
     } satisfies Record<HistoryLabel, string>,
     /** Shown for a key this UI build does not know. */
     unknown: "Last Action",

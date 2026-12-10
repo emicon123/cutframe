@@ -289,6 +289,25 @@ export const commands = {
 	 */
 	resetClipProperties: (clips: ClipId[], properties: ClipPropertyKey[] | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("reset_clip_properties", { clips, properties }, options),
 	/**
+	 *  Places 2-4 clips in a split-screen layout (`applySplitLayout`, F2.69, design
+	 *  `compositing.md` §6): bottom track first, each clip fills one cell (fit, rotation 0, crop
+	 *  centred to the cell's aspect, scale, position; keyframes of those are replaced). One undo
+	 *  step; nothing is recorded when nothing changes.
+	 * 
+	 *  Errors: `invalidEdit` (no clips, an unknown clip, a clip count other than the layout's cells,
+	 *  a clip without a picture), `trackLocked`.
+	 */
+	applySplitLayout: (clips: ClipId[], layout: SplitLayout, options?: InvokeOptions) => __TAURI_INVOKE<null>("apply_split_layout", { clips, layout }, options),
+	/**
+	 *  The chroma key's colour picker (`pickPreviewColor`, F2.66, design `compositing.md` §4): the
+	 *  colour of `clip` alone, with its effects left out, at canvas pixel `point` (project pixels,
+	 *  origin top left) of the frame at `at`. Renders off screen at most 960 px wide; no edit.
+	 * 
+	 *  Errors: `invalidEdit` (unknown clip, a clip that draws nothing, a non-finite point),
+	 *  `unavailable` (no GPU), `io` (nothing of the clip at that point, or its media is offline).
+	 */
+	pickPreviewColor: (clip: ClipId, at: Time, point: Vec2, options?: InvokeOptions) => __TAURI_INVOKE<Rgba8>("pick_preview_color", { clip, at, point }, options),
+	/**
 	 *  The keyframe diamond (`toggleKeyframe`, F2.57): per target, removes the keyframe at the
 	 *  playhead `at` (a timeline time, quantised down to its project frame) or adds one there with the
 	 *  value shown there. The first keyframe turns a property animated without a visible change;
@@ -891,9 +910,11 @@ export const commands = {
 	 */
 	listFonts: (options?: InvokeOptions) => __TAURI_INVOKE<FontFamilyInfo[]>("list_fonts", undefined, options),
 	/**
-	 *  Every installed effect package, for the library panel (design `effects.md` §6, task 0530).
-	 *  Immutable for the session: call once, filter and search locally. Packages that failed to load
-	 *  are not listed (a warning with the reason was logged at start-up).
+	 *  Every installed effect package, for the library panel (design `effects.md` §6, task 0530)
+	 *  and the inspector. Immutable for the session: call once, filter and search locally. `hidden`
+	 *  packages (mask, chroma key) are listed too, for their inspector sections; the library leaves
+	 *  them out. Packages that failed to load are not listed (a warning with the reason was logged at
+	 *  start-up).
 	 */
 	listEffects: (options?: InvokeOptions) => __TAURI_INVOKE<EffectInfo_Serialize[]>("list_effects", undefined, options),
 	/**
@@ -1328,6 +1349,12 @@ export type AudioSummary = {
 	streamCount: number,
 };
 
+/**
+ *  How a layer's colour combines with the layers below it (design `compositing.md` §1, F2.63).
+ *  The separable modes of W3C Compositing Level 1, plus `add` (linear dodge).
+ */
+export type BlendMode = "normal" | "darken" | "multiply" | "colorBurn" | "lighten" | "screen" | "colorDodge" | "add" | "overlay" | "softLight" | "hardLight" | "difference" | "exclusion";
+
 /**  How the running binary was built. A stable key; the UI translates it. */
 export type BuildProfile = "debug" | "release";
 
@@ -1346,6 +1373,18 @@ export type CanvasBackground = { kind: "color"; color: Rgba8 } |
 { kind: "blur"; amount: number | null } | 
 /**  An image media asset. */
 { kind: "image"; media: MediaId };
+
+/**  Which canvas guides the preview draws (preference `preview.guides`, F2.71). */
+export type CanvasGuides = {
+	/**  Action-safe (93 %) and title-safe (90 %) rectangles. */
+	safeAreas: boolean,
+	/**  Rule-of-thirds grid. */
+	thirds: boolean,
+	/**  Centre lines. */
+	center: boolean,
+	/**  Shaded areas where vertical short-video apps put their buttons and captions. */
+	socialUi: boolean,
+};
 
 /**
  *  When one word of a caption is spoken, relative to the clip start, and which bytes of the
@@ -1405,7 +1444,7 @@ export type ClipId = string;
  *  Names a property, e.g. for resetting it (task 0350). Exported to TypeScript as
  *  `ClipPropertyKey`: `PropertyKey` is a built-in TypeScript type.
  */
-export type ClipPropertyKey = "position" | "scale" | "rotation" | "opacity" | "crop" | "flip" | "fit" | "volume" | "fadeIn" | "fadeOut" | "preservePitch";
+export type ClipPropertyKey = "position" | "scale" | "rotation" | "opacity" | "crop" | "flip" | "fit" | "blend" | "volume" | "fadeIn" | "fadeOut" | "preservePitch";
 
 /**  What a clip shows or plays. */
 export type ClipSource = 
@@ -1654,6 +1693,11 @@ export type EffectInfo_Deserialize = {
 	slots: AnimationSlot[],
 	/**  Whether a `combo` animation repeats every duration (design §4.6). */
 	looping: boolean,
+	/**
+	 *  Not shown in the library: a package with its own inspector section (`mask`,
+	 *  `chroma-key`) or an internal helper.
+	 */
+	hidden: boolean,
 };
 
 /**
@@ -1679,6 +1723,11 @@ export type EffectInfo_Serialize = {
 	slots: AnimationSlot[],
 	/**  Whether a `combo` animation repeats every duration (design §4.6). */
 	looping: boolean,
+	/**
+	 *  Not shown in the library: a package with its own inspector section (`mask`,
+	 *  `chroma-key`) or an internal helper.
+	 */
+	hidden: boolean,
 };
 
 /**  Identifies an effect instance; unique within the project (its own namespace, design §4.2). */
@@ -2507,7 +2556,9 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 /**  Dragging a transition's edges (one drag or typed value). */
 "setTransitionDuration" | 
 /**  Changing one transition parameter (one drag, typed value or toggle). */
-"setTransitionParam";
+"setTransitionParam" | 
+/**  Placing clips in a split-screen layout (F2.69). */
+"applySplitLayout";
 
 export type HistoryState = HistoryState_Serialize | HistoryState_Deserialize;
 
@@ -3212,6 +3263,8 @@ export type PreviewLayout_Deserialize = {
 	 *  unlocked track) and its rotation handle; `None` otherwise.
 	 */
 	handles?: PreviewHandles | null,
+	/**  The handles of the mask named by `setPreviewOverlay.mask`, when its clip has handles. */
+	mask?: PreviewMask_Deserialize | null,
 };
 
 /**
@@ -3237,6 +3290,70 @@ export type PreviewLayout_Serialize = {
 	 *  unlocked track) and its rotation handle; `None` otherwise.
 	 */
 	handles: PreviewHandles | null,
+	/**  The handles of the mask named by `setPreviewOverlay.mask`, when its clip has handles. */
+	mask: PreviewMask_Serialize | null,
+};
+
+/**
+ *  The mask handles of `PreviewLayout` (design `compositing.md` §5), in preview-window pixels.
+ *  The source UV `(u, v)` of the clip (0..1 over the whole upright source, before crop) is at
+ *  `origin + u * uAxis + v * vAxis`. The mask's sizes are in input heights; one input width is
+ *  `aspect` input heights.
+ */
+export type PreviewMask = PreviewMask_Serialize | PreviewMask_Deserialize;
+
+/**  A mask instance of a clip (`setPreviewOverlay.mask`). */
+export type PreviewMaskTarget = {
+	clip: ClipId,
+	instance: EffectInstanceId,
+};
+
+/**
+ *  The mask handles of `PreviewLayout` (design `compositing.md` §5), in preview-window pixels.
+ *  The source UV `(u, v)` of the clip (0..1 over the whole upright source, before crop) is at
+ *  `origin + u * uAxis + v * vAxis`. The mask's sizes are in input heights; one input width is
+ *  `aspect` input heights.
+ */
+export type PreviewMask_Deserialize = {
+	clip: ClipId,
+	instance: EffectInstanceId,
+	origin: PreviewPoint,
+	uAxis: PreviewPoint,
+	vAxis: PreviewPoint,
+	aspect: number | null,
+	/**  The centre handle: drag to move the mask. */
+	center: PreviewPoint,
+	/**
+	 *  The size handle (the corner of the mask box, or a mirror band's edge); `null` for a linear
+	 *  mask.
+	 */
+	size?: PreviewPoint | null,
+	/**  The rotation handle. */
+	rotate: PreviewPoint,
+};
+
+/**
+ *  The mask handles of `PreviewLayout` (design `compositing.md` §5), in preview-window pixels.
+ *  The source UV `(u, v)` of the clip (0..1 over the whole upright source, before crop) is at
+ *  `origin + u * uAxis + v * vAxis`. The mask's sizes are in input heights; one input width is
+ *  `aspect` input heights.
+ */
+export type PreviewMask_Serialize = {
+	clip: ClipId,
+	instance: EffectInstanceId,
+	origin: PreviewPoint,
+	uAxis: PreviewPoint,
+	vAxis: PreviewPoint,
+	aspect: number | null,
+	/**  The centre handle: drag to move the mask. */
+	center: PreviewPoint,
+	/**
+	 *  The size handle (the corner of the mask box, or a mirror band's edge); `null` for a linear
+	 *  mask.
+	 */
+	size: PreviewPoint | null,
+	/**  The rotation handle. */
+	rotate: PreviewPoint,
 };
 
 /**  How the preview reaches the screen on this platform. */
@@ -3273,6 +3390,13 @@ export type PreviewOverlay_Deserialize = {
 	 *  Clamped to 0.5..=8; `null` (what JSON makes of a non-finite number) counts as 1.
 	 */
 	pixelRatio?: number | null,
+	/**  The canvas guides to draw (design `compositing.md` §7); also drawn while playing. */
+	canvasGuides?: CanvasGuides,
+	/**
+	 *  The mask whose outline and handles are drawn (the inspector's mask section is open); its
+	 *  clip must be the handle clip. `null`: none.
+	 */
+	mask?: PreviewMaskTarget | null,
 };
 
 /**
@@ -3293,6 +3417,13 @@ export type PreviewOverlay_Serialize = {
 	 *  Clamped to 0.5..=8; `null` (what JSON makes of a non-finite number) counts as 1.
 	 */
 	pixelRatio: number | null,
+	/**  The canvas guides to draw (design `compositing.md` §7); also drawn while playing. */
+	canvasGuides: CanvasGuides,
+	/**
+	 *  The mask whose outline and handles are drawn (the inspector's mask section is open); its
+	 *  clip must be the handle clip. `null`: none.
+	 */
+	mask: PreviewMaskTarget | null,
 };
 
 /**
@@ -3531,6 +3662,8 @@ export type PropertyValue =
 { property: "flipHorizontal"; value: boolean } | 
 /**  Only the vertical flip; each clip keeps its horizontal one. */
 { property: "flipVertical"; value: boolean } | { property: "fit"; value: FitMode } | 
+/**  How the clip combines with the layers below (F2.63). Not animatable. */
+{ property: "blend"; value: BlendMode } | 
 /**  Linear gain, 0..=4. */
 { property: "volume"; value: number | null } | 
 /**  Fade-in length, >= 0; clamped per clip to its duration minus its fade-out. */
@@ -3714,6 +3847,19 @@ export type SpeechModelInfo_Serialize = {
  *  preview, export and edits agree to the flick. TypeScript sees it as a `number` (percent).
  */
 export type Speed = number;
+
+/**  A split-screen layout: the cells, as canvas fractions, in the order clips fill them. */
+export type SplitLayout = 
+/**  Two halves, left and right. */
+"sideBySide" | 
+/**  Two halves, top and bottom. */
+"topBottom" | 
+/**  Three columns. */
+"threeColumns" | 
+/**  One half on the left, two quarters stacked on the right. */
+"oneTwo" | 
+/**  Four quarters, row by row. */
+"grid";
 
 /**  The format of a still-frame export, at the canvas size. */
 export type StillFormat = 
@@ -4162,6 +4308,8 @@ export type VisualProps_Deserialize = {
 	crop: Animated_Deserialize<CropInsets>,
 	flip: Flip,
 	fit: FitMode,
+	/**  Not animatable. Omitted from JSON when normal (schema v12). */
+	blend?: BlendMode,
 };
 
 /**  Visual properties of a clip that draws (everything on video and text tracks). */
@@ -4184,6 +4332,8 @@ export type VisualProps_Serialize = {
 	crop: Animated_Serialize<CropInsets>,
 	flip: Flip,
 	fit: FitMode,
+	/**  Not animatable. Omitted from JSON when normal (schema v12). */
+	blend?: BlendMode,
 };
 
 /**
@@ -4257,6 +4407,8 @@ export type MockCommandHandlers = {
     replaceClipMedia: (args: { clip: ClipId; media: MediaId }) => null | Promise<null>,
     setClipProperty: (args: { clips: ClipId[]; value: PropertyValue; at: Time | null; phase: EditPhase }) => null | Promise<null>,
     resetClipProperties: (args: { clips: ClipId[]; properties: ClipPropertyKey[] | null }) => null | Promise<null>,
+    applySplitLayout: (args: { clips: ClipId[]; layout: SplitLayout }) => null | Promise<null>,
+    pickPreviewColor: (args: { clip: ClipId; at: Time; point: Vec2 }) => Rgba8 | Promise<Rgba8>,
     toggleKeyframe: (args: { targets: AnimRef[]; at: Time }) => null | Promise<null>,
     moveKeyframes: (args: { keys: KeyframeRef[]; offset: Time; phase: EditPhase }) => null | Promise<null>,
     setKeyframeEasing: (args: { keys: KeyframeRef[]; easing: Easing }) => null | Promise<null>,
@@ -4417,6 +4569,8 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "replace_clip_media": return mockCommandHandler(mockHandlers.replaceClipMedia, "replace_clip_media", args);
             case "set_clip_property": return mockCommandHandler(mockHandlers.setClipProperty, "set_clip_property", args);
             case "reset_clip_properties": return mockCommandHandler(mockHandlers.resetClipProperties, "reset_clip_properties", args);
+            case "apply_split_layout": return mockCommandHandler(mockHandlers.applySplitLayout, "apply_split_layout", args);
+            case "pick_preview_color": return mockCommandHandler(mockHandlers.pickPreviewColor, "pick_preview_color", args);
             case "toggle_keyframe": return mockCommandHandler(mockHandlers.toggleKeyframe, "toggle_keyframe", args);
             case "move_keyframes": return mockCommandHandler(mockHandlers.moveKeyframes, "move_keyframes", args);
             case "set_keyframe_easing": return mockCommandHandler(mockHandlers.setKeyframeEasing, "set_keyframe_easing", args);

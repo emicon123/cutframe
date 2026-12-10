@@ -34,6 +34,7 @@ function effect(
     defaultDuration: 500,
     looping,
     slots,
+    hidden: false,
   };
 }
 

@@ -40,6 +40,10 @@ pub(crate) struct VideoReader<'c> {
     /// an exact index can land inside a GOP, and those frames miss their references.
     need_key: bool,
     skipped: usize,
+    /// The decoder sets `AV_FRAME_FLAG_KEY`. libvpx (VP8/VP9 with an alpha layer) never does,
+    /// so its frames are not held back after a seek (libvpx itself rejects inter frames
+    /// without their keyframe).
+    marks_keyframes: bool,
 }
 
 impl std::fmt::Debug for VideoReader<'_> {
@@ -48,6 +52,20 @@ impl std::fmt::Debug for VideoReader<'_> {
             .field("path", &self.path)
             .field("index", &self.index)
             .finish_non_exhaustive()
+    }
+}
+
+/// The name of the codec of an opened decoder (`h264`, `libvpx-vp9`, ...).
+fn decoder_name(decoder: &AVCodecContext) -> String {
+    // SAFETY: an opened decoder context has a codec with a static NUL-terminated name.
+    unsafe {
+        let codec = (*decoder.as_ptr()).codec;
+        if codec.is_null() {
+            return String::new();
+        }
+        std::ffi::CStr::from_ptr((*codec).name)
+            .to_string_lossy()
+            .into_owned()
     }
 }
 
@@ -83,6 +101,7 @@ impl<'c> VideoReader<'c> {
             .ok_or_else(|| MediaError::new(MediaErrorKind::Damaged, "the video stream is gone"))?;
         let time_base = stream.time_base;
         let decoder = open_decoder(stream)?;
+        let marks_keyframes = !decoder_name(&decoder).starts_with("libvpx");
         Ok(Self {
             path: path.to_owned(),
             cancel,
@@ -95,6 +114,7 @@ impl<'c> VideoReader<'c> {
             flushed: false,
             need_key: false,
             skipped: 0,
+            marks_keyframes,
         })
     }
 
@@ -122,7 +142,7 @@ impl<'c> VideoReader<'c> {
         loop {
             match self.decoder.receive_frame() {
                 Ok(frame) => {
-                    if self.need_key {
+                    if self.need_key && self.marks_keyframes {
                         let key = frame.flags & ffi::AV_FRAME_FLAG_KEY as i32 != 0;
                         self.skipped += 1;
                         if !key && self.skipped <= MAX_SKIPPED_TO_KEY {

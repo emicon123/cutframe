@@ -38,7 +38,11 @@ fn render_c(project: &Project, n: i64) -> Picture {
 }
 
 fn golden_c(name: &str, project: &Project) -> Picture {
-    let picture = render_c(project, 10);
+    golden_c_at(name, project, 10)
+}
+
+fn golden_c_at(name: &str, project: &Project, n: i64) -> Picture {
+    let picture = render_c(project, n);
     check(&format!("compositing/{name}"), &picture);
     picture
 }
@@ -115,25 +119,11 @@ fn blend_modes_match_the_formulas_on_flat_colours() {
         let top = with_visual(color_clip(Time::ZERO, ms(1000), to8(s)), |v| v.blend = mode);
         let project = project(SMALL, Vec::new(), vec![base], vec![(vec![top], false)]);
         let actual = render_c(&project, 0).pixel(32, 18);
-        // The blend runs on linear light in the canvas; the formulas on the 8-bit values
-        // after decoding them to linear and encoding the result again.
-        let lin = |c: f32| {
-            if c <= 0.04045 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        let enc = |c: f32| {
-            if c <= 0.003_130_8 {
-                c * 12.92
-            } else {
-                1.055 * c.powf(1.0 / 2.4) - 0.055
-            }
-        };
+        // The canvas holds display-referred R'G'B' (render-graph.md §5.1), so the formulas
+        // apply to the 8-bit values as they are, like a browser's mix-blend-mode.
         for i in 0..3 {
             let q = |c: f32| (c * 255.0).round() / 255.0;
-            let expected = enc(formula(lin(q(b[i])), lin(q(s[i])))) * 255.0;
+            let expected = formula(q(b[i]), q(s[i])) * 255.0;
             assert!(
                 (f32::from(actual[i]) - expected).abs() <= 2.0,
                 "{mode:?} channel {i}: {actual:?} vs {expected}"
@@ -167,7 +157,13 @@ fn every_mask_shape() {
     let _serial = serial();
     let plain = render_c(&masked(Vec::new()), 10);
     for shape in ["linear", "mirror", "circle", "rectangle", "heart", "star"] {
-        let picture = golden_c(&format!("mask-{shape}"), &masked(vec![mask(shape, &[])]));
+        // The square video filling the wide canvas shows only its middle 56 % in height, all
+        // inside the default 0.6 band: narrow the mirror band so it hides a part.
+        let extra = match shape {
+            "mirror" => vec![("height", ParamValue::Number(0.3))],
+            _ => Vec::new(),
+        };
+        let picture = golden_c(&format!("mask-{shape}"), &masked(vec![mask(shape, &extra)]));
         assert!(max_diff(&plain, &picture) > 8, "{shape} hides a part");
         // Every shape keeps the centre (the linear one is the half below the centre line:
         // look just below it).
@@ -266,11 +262,11 @@ fn chroma_key_removes_the_key_colour() {
     );
 }
 
-/// The alpha fixture (left half transparent) over a colour card.
+/// The alpha fixture (0.3 s, left half transparent) over a colour card; render frame 5.
 fn alpha_scene(name: &str) -> Project {
     let video = asset(name);
-    let base = color_clip(Time::ZERO, ms(1000), Rgba8::rgb(0xc0, 0x70, 0x30));
-    let top = with_visual(media_clip(&video, Time::ZERO, ms(1000), Time::ZERO), |v| {
+    let base = color_clip(Time::ZERO, ms(300), Rgba8::rgb(0xc0, 0x70, 0x30));
+    let top = with_visual(media_clip(&video, Time::ZERO, ms(300), Time::ZERO), |v| {
         v.fit = FitMode::Fill;
     });
     project(WIDE, vec![video], vec![base], vec![(vec![top], false)])
@@ -295,7 +291,7 @@ fn check_alpha(name: &str, picture: &Picture) {
 #[test]
 fn prores_4444_with_alpha() {
     let _serial = serial();
-    let picture = golden_c("alpha-prores4444", &alpha_scene("prores4444-alpha.mov"));
+    let picture = golden_c_at("alpha-prores4444", &alpha_scene("prores4444-alpha.mov"), 5);
     check_alpha("prores", &picture);
 }
 
@@ -304,6 +300,6 @@ fn prores_4444_with_alpha() {
 #[cfg_attr(target_os = "macos", ignore = "no libvpx in the macOS FFmpeg build")]
 fn vp9_with_alpha() {
     let _serial = serial();
-    let picture = golden_c("alpha-vp9", &alpha_scene("vp9-alpha.webm"));
+    let picture = golden_c_at("alpha-vp9", &alpha_scene("vp9-alpha.webm"), 5);
     check_alpha("vp9", &picture);
 }

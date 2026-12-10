@@ -38,6 +38,7 @@ const initial: PreviewLayout_Serialize = {
   canvasRect: { x: 0, y: 0, width: 100, height: 50 },
   layers: [layer("a")],
   handles: null,
+  mask: null,
 };
 
 beforeEach(() => {

@@ -631,6 +631,7 @@ export const pl: Translations = {
       setKeyframeEasing: "Zmiana wygładzenia klatki kluczowej",
       removeKeyframes: "Usunięcie klatek kluczowych",
       clearAnimation: "Wyczyszczenie animacji",
+      applySplitLayout: "Zastosowanie układu podziału ekranu",
     },
     unknown: "Ostatnia czynność",
   },

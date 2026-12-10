@@ -108,6 +108,8 @@ fn exact_frames_follow_sample_and_hold_including_vfr() {
     // 50 frames at 30 fps with frames 10-19 dropped: one frame lasts 11/30 s.
     check_exact_frames("hevc-portrait-cw90-vfr.mov", None);
     check_exact_frames("h264-aac.mp4", None);
+    // libvpx (VP9 with an alpha layer) never flags keyframes: frames after a seek still come.
+    check_exact_frames("vp9-alpha.webm", None);
 }
 
 #[test]
@@ -123,6 +125,8 @@ fn every_video_fixture_decodes_in_software_on_warp() {
         "vp8.webm",
         "vp9-opus-no-duration.webm",
         "prores.mov",
+        "prores4444-alpha.mov",
+        "vp9-alpha.webm",
         "mjpeg.avi",
         "mpeg4.m4v",
         "mpeg2-anamorphic.mpg",

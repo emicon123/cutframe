@@ -38,6 +38,7 @@ function effect(
     defaultDuration: null,
     looping: false,
     slots: [],
+    hidden: false,
   };
 }
 

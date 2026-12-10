@@ -58,6 +58,7 @@ function pkg(
     defaultDuration: null,
     looping: false,
     slots: [],
+    hidden: false,
   };
 }
 

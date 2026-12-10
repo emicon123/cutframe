@@ -1,7 +1,7 @@
 //! Mask (design `compositing.md` §2, F2.64, F2.65): keeps the part of the clip inside a shape.
 //! Distances are in input heights (y down) in the mask's own frame: centred on `params.center`
 //! (input UV), rotated clockwise by `params.rotation` degrees, sized by `params.width` x
-//! `params.height`. `params.shape`: 0 linear (the half above a line through the centre),
+//! `params.height`. `params.shape`: 0 linear (the half below a line through the centre),
 //! 1 mirror (a band `height` wide), 2 circle (an ellipse), 3 rectangle (corners rounded by
 //! `params.roundness`), 4 heart, 5 star. The edge is `params.feather` wide; `params.invert`
 //! keeps the outside instead. Premultiplied throughout; the engine's `mix` is the strength.
@@ -35,7 +35,7 @@ fn mask_distance(l: vec2<f32>) -> f32 {
   let half = max(vec2<f32>(params.width, params.height) * 0.5, vec2<f32>(1e-4));
   let small = min(half.x, half.y);
   switch params.shape {
-    case 0u: { return l.y; }
+    case 0u: { return -l.y; }
     case 1u: { return abs(l.y) - half.y; }
     case 3u: {
       let r = clamp(params.roundness, 0.0, 1.0) * small;
