@@ -1,0 +1,70 @@
+{
+  "id": "fisheye",
+  "version": 1,
+  "kind": "effect",
+  "category": "distort",
+  "name": {
+    "en": "Fisheye",
+    "pl": "Rybie oko"
+  },
+  "description": {
+    "en": "Bulges the picture out from a centre, or pinches it in.",
+    "pl": "Wybrzusza obraz od środka albo go ściska."
+  },
+  "tags": {
+    "en": [
+      "fisheye",
+      "bulge",
+      "pinch",
+      "lens"
+    ],
+    "pl": [
+      "rybie oko",
+      "wybrzuszenie",
+      "ściśnięcie",
+      "obiektyw"
+    ]
+  },
+  "params": [
+    {
+      "id": "amount",
+      "type": "float",
+      "default": 0.5,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Bulge",
+        "pl": "Wybrzuszenie"
+      }
+    },
+    {
+      "id": "radius",
+      "type": "float",
+      "default": 0.6,
+      "min": 0.1,
+      "max": 1.5,
+      "step": 0.01,
+      "unit": "fraction",
+      "ui": "slider",
+      "name": {
+        "en": "Radius",
+        "pl": "Promień"
+      }
+    },
+    {
+      "id": "center",
+      "type": "point",
+      "default": {
+        "x": 0.5,
+        "y": 0.5
+      },
+      "name": {
+        "en": "Centre",
+        "pl": "Środek"
+      }
+    }
+  ]
+}

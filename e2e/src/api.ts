@@ -10,7 +10,11 @@ export type DialogAnswer =
   | { kind: "ask"; value: boolean }
   | { kind: "confirm"; value: boolean }
   | { kind: "message"; value: string };
-export type DialogRequest = { kind: DialogAnswer["kind"]; options: unknown; answered: boolean };
+export type DialogRequest = {
+  kind: DialogAnswer["kind"];
+  options: unknown;
+  answered: boolean;
+};
 
 export type Box = { x: number; y: number; width: number; height: number };
 export type TrackBox = Box & { id: string; index: number; centerY: number };
@@ -39,6 +43,8 @@ export type ClipSnapshot = {
   effects?: {
     id: string;
     effect: { id: string; version: number };
+    /** The eye toggle (task 0570); a disabled instance renders as if absent. */
+    enabled?: boolean;
     params: { [key: string]: { value: unknown } };
   }[];
   /** The transition into the next clip (task 0550). */
@@ -49,7 +55,12 @@ export type ClipSnapshot = {
     missing: boolean;
   } | null;
 };
-export type TrackSnapshot = { id: string; kind: string; name: string; clips: ClipSnapshot[] };
+export type TrackSnapshot = {
+  id: string;
+  kind: string;
+  name: string;
+  clips: ClipSnapshot[];
+};
 export type MediaSnapshot = {
   id: string;
   kind: string;
@@ -66,13 +77,23 @@ export type ProjectSnapshot = {
   project: {
     id: string;
     name: string;
-    settings: { width: number; height: number; frameRate: unknown; sampleRate: number };
+    settings: {
+      width: number;
+      height: number;
+      frameRate: unknown;
+      sampleRate: number;
+    };
     duration: number;
     mainTrack: string;
     tracks: TrackSnapshot[];
     media: MediaSnapshot[];
   };
-  history: { canUndo: boolean; canRedo: boolean; entries: unknown[]; current: number };
+  history: {
+    canUndo: boolean;
+    canRedo: boolean;
+    entries: unknown[];
+    current: number;
+  };
   filePath: string | null;
   dirty: boolean;
 };
@@ -87,7 +108,11 @@ export type CutframeE2E = {
   };
   timeline: {
     canvas(): Box | null;
-    viewport(): { scroll: number; flicksPerPixel: number; trackHeight: number } | null;
+    viewport(): {
+      scroll: number;
+      flicksPerPixel: number;
+      trackHeight: number;
+    } | null;
     timeToX(time: number): number | null;
     xToTime(x: number): number | null;
     track(index: number): TrackBox | null;

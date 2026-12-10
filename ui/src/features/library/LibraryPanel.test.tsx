@@ -122,8 +122,8 @@ describe("LibraryPanel (F2.44–F2.46)", () => {
 
   it("puts the typed payload on a drag", async () => {
     render(<LibraryPanel />);
-    fireEvent.click(await screen.findByRole("tab", { name: t.library.kinds.effect }));
-    const tile = await screen.findByTitle(t.library.dragHint("Blur"));
+    fireEvent.click(await screen.findByRole("tab", { name: t.library.kinds.animation }));
+    const tile = await screen.findByTitle(t.library.dragHint("Fade in"));
     const data = new Map<string, string>();
     fireEvent.dragStart(tile, {
       dataTransfer: {
@@ -133,9 +133,40 @@ describe("LibraryPanel (F2.44–F2.46)", () => {
       },
     });
     expect(JSON.parse(data.get(LIBRARY_MIME) ?? "null")).toEqual({
-      kind: "effect",
-      effectId: "gaussian-blur",
+      kind: "animation",
+      effectId: "fade-in",
     });
+  });
+
+  it("adds an effect to the selection on click and drags it with the pointer (task 0570)", async () => {
+    selectionStore.setState({ clips: ["clip-1"], gap: null });
+    mockCommands({
+      listEffects: () => EFFECTS,
+      addEffect: (args) => {
+        calls.push(["addEffect", args]);
+        return null;
+      },
+    });
+    render(<LibraryPanel />);
+    fireEvent.click(await screen.findByRole("tab", { name: t.library.kinds.effect }));
+    fireEvent.click(await screen.findByRole("button", { name: t.library.applyToSelection("Blur") }));
+    await settle();
+    expect(calls).toContainEqual([
+      "addEffect",
+      { clips: ["clip-1"], effect: "gaussian-blur", settings: null, index: null },
+    ]);
+
+    act(() => selectionStore.setState({ clips: [], gap: null }));
+    const dropped: EffectDrag[] = [];
+    const unregister = registerEffectDropZone((drag) => (dropped.push(drag), true));
+    const tile = screen.getByTestId("library-tile-gaussian-blur");
+    expect(tile.getAttribute("title")).toBe(t.library.effectDragHint("Blur"));
+    tile.setPointerCapture = () => undefined;
+    fireEvent.pointerDown(tile, { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
+    fireEvent.pointerMove(tile, { buttons: 1, clientX: 200, clientY: 300, pointerId: 1 });
+    fireEvent.pointerUp(tile, { clientX: 200, clientY: 300, pointerId: 1 });
+    unregister();
+    expect(dropped).toEqual([{ kind: "effect", effectId: "gaussian-blur", name: "Blur", x: 200, y: 300 }]);
   });
 
   it("applies an animation to the selection on click", async () => {

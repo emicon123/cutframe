@@ -1,0 +1,74 @@
+{
+  "id": "mirror",
+  "version": 1,
+  "kind": "effect",
+  "category": "distort",
+  "name": {
+    "en": "Mirror",
+    "pl": "Lustro"
+  },
+  "description": {
+    "en": "Reflects one half of the picture onto the other, or tiles four mirrored copies.",
+    "pl": "Odbija jedną połowę obrazu na drugą albo układa cztery lustrzane kopie."
+  },
+  "tags": {
+    "en": [
+      "mirror",
+      "reflect",
+      "symmetry"
+    ],
+    "pl": [
+      "lustro",
+      "odbicie",
+      "symetria"
+    ]
+  },
+  "params": [
+    {
+      "id": "mode",
+      "type": "choice",
+      "default": "left",
+      "options": [
+        {
+          "id": "left",
+          "name": {
+            "en": "Left onto right",
+            "pl": "Lewa na prawą"
+          }
+        },
+        {
+          "id": "right",
+          "name": {
+            "en": "Right onto left",
+            "pl": "Prawa na lewą"
+          }
+        },
+        {
+          "id": "top",
+          "name": {
+            "en": "Top onto bottom",
+            "pl": "Góra na dół"
+          }
+        },
+        {
+          "id": "bottom",
+          "name": {
+            "en": "Bottom onto top",
+            "pl": "Dół na górę"
+          }
+        },
+        {
+          "id": "quad",
+          "name": {
+            "en": "Four copies",
+            "pl": "Cztery kopie"
+          }
+        }
+      ],
+      "name": {
+        "en": "Mode",
+        "pl": "Tryb"
+      }
+    }
+  ]
+}

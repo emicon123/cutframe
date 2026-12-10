@@ -1,0 +1,76 @@
+{
+  "id": "border",
+  "version": 1,
+  "kind": "effect",
+  "category": "frame",
+  "name": {
+    "en": "Border",
+    "pl": "Obramowanie"
+  },
+  "description": {
+    "en": "A solid border with optional rounded corners; the picture shrinks to fit inside.",
+    "pl": "Jednolita ramka z opcjonalnie zaokrąglonymi rogami; obraz zmniejsza się, by zmieścić się w środku."
+  },
+  "tags": {
+    "en": [
+      "border",
+      "frame",
+      "outline",
+      "rounded"
+    ],
+    "pl": [
+      "obramowanie",
+      "ramka",
+      "kontur",
+      "zaokrąglone"
+    ]
+  },
+  "params": [
+    {
+      "id": "width",
+      "type": "float",
+      "default": 0.03,
+      "min": 0.0,
+      "max": 0.2,
+      "step": 0.001,
+      "unit": "fraction",
+      "ui": "slider",
+      "name": {
+        "en": "Width",
+        "pl": "Szerokość"
+      }
+    },
+    {
+      "id": "colour",
+      "type": "color",
+      "default": "#ffffffff",
+      "name": {
+        "en": "Colour",
+        "pl": "Kolor"
+      }
+    },
+    {
+      "id": "corner",
+      "type": "float",
+      "default": 0.0,
+      "min": 0.0,
+      "max": 0.3,
+      "step": 0.005,
+      "unit": "fraction",
+      "ui": "slider",
+      "name": {
+        "en": "Corner radius",
+        "pl": "Promień rogów"
+      }
+    },
+    {
+      "id": "fit",
+      "type": "bool",
+      "default": true,
+      "name": {
+        "en": "Shrink the picture inside",
+        "pl": "Zmniejsz obraz do środka"
+      }
+    }
+  ]
+}

@@ -182,6 +182,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::add_effect,
             commands::remove_effects,
             commands::set_effect_enabled,
+            commands::move_effect,
             commands::set_effect_param,
             commands::reset_effect,
             commands::add_adjustment_clip,

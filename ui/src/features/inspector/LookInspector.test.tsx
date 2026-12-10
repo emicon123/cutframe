@@ -329,7 +329,7 @@ describe("presets (F2.35)", () => {
 });
 
 describe("adjustment clips (F2.34)", () => {
-  it("show only the Filter and Adjust tabs besides Clip", () => {
+  it("show only the Filter, Adjust and Effects tabs besides Clip", () => {
     const state = projectState([
       track("main", "video", [clip("video", { visual: visual() })]),
       track("fx", "adjustment", [
@@ -345,7 +345,7 @@ describe("adjustment clips (F2.34)", () => {
     act(() => setSelection(["layer"]));
     render(<Inspector />);
     const titles = screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent);
-    expect(titles).toEqual([tf.title, ta.title, t.inspector.clipSection]);
+    expect(titles).toEqual([tf.title, ta.title, t.inspector.effects.title, t.inspector.clipSection]);
     expect(screen.getByTestId<HTMLButtonElement>("inspector-adjust-auto").disabled).toBe(true);
     // Apply to all copies from a clip that draws; an adjustment clip does not.
     expect(screen.getByTestId<HTMLButtonElement>("inspector-adjust-apply-all").disabled).toBe(true);

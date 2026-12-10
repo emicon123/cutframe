@@ -1,0 +1,72 @@
+{
+  "id": "digital-glitch",
+  "version": 1,
+  "kind": "effect",
+  "category": "glitch",
+  "name": {
+    "en": "Glitch",
+    "pl": "Glitch"
+  },
+  "description": {
+    "en": "Digital errors: torn rows, split colour channels and inverted blocks.",
+    "pl": "Cyfrowe zakłócenia: przesunięte rzędy, rozszczepione kanały kolorów i odwrócone bloki."
+  },
+  "tags": {
+    "en": [
+      "glitch",
+      "digital",
+      "error",
+      "distortion"
+    ],
+    "pl": [
+      "glitch",
+      "cyfrowy",
+      "błąd",
+      "zakłócenia"
+    ]
+  },
+  "params": [
+    {
+      "id": "amount",
+      "type": "float",
+      "default": 0.5,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Amount",
+        "pl": "Siła"
+      }
+    },
+    {
+      "id": "blockSize",
+      "type": "float",
+      "default": 0.06,
+      "min": 0.01,
+      "max": 0.3,
+      "step": 0.005,
+      "unit": "fraction",
+      "ui": "slider",
+      "name": {
+        "en": "Block size",
+        "pl": "Rozmiar bloku"
+      }
+    },
+    {
+      "id": "speed",
+      "type": "float",
+      "default": 12.0,
+      "min": 1.0,
+      "max": 30.0,
+      "step": 1.0,
+      "unit": "none",
+      "ui": "slider",
+      "name": {
+        "en": "Changes per second",
+        "pl": "Zmiany na sekundę"
+      }
+    }
+  ]
+}

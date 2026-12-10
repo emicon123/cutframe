@@ -120,6 +120,8 @@ the user (PowerShell): `[Environment]::SetEnvironmentVariable('CUTFRAME_TEST_MED
 | `08-preferences-locale` | 8 | language Polish, File → Exit, restart: Polish; English, restart: English; back to System |
 | `09-filters-adjust` | task 0540 | the Mono classic filter from the inspector makes the readback grey; exposure typed into the Adjust tab is stored; the compare toggle shows colour left of the divider and grey right of it; "Add adjustment layer" puts a neutral `adjust` clip on a new adjustment track |
 | `10-transitions` | task 0550 | a click next to the cut selects it; the cross dissolve from the inspector's package grid goes on the left clip; a typed 1 s duration is stored as one history entry; undo restores the duration, then removes the transition |
+| `11-compositing` | task 0560 | the circle mask from the inspector darkens the top edge and keeps the centre; "None" removes it |
+| `12-effects` | task 0570 | "Add effect" puts a white `border` on the clip (the readback corner turns white); a second effect moves above it; the eye turns the border off; remove takes it away |
 
 ## 3. Interactive testing with Playwright MCP: `pnpm e2e:app`
 

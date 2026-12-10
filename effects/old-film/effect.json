@@ -1,0 +1,88 @@
+{
+  "id": "old-film",
+  "version": 1,
+  "kind": "effect",
+  "category": "retro",
+  "name": {
+    "en": "Old film",
+    "pl": "Stary film"
+  },
+  "description": {
+    "en": "Sepia tone, flicker, scratches and dust of an old film reel.",
+    "pl": "Sepia, migotanie, rysy i kurz starej taśmy filmowej."
+  },
+  "tags": {
+    "en": [
+      "film",
+      "sepia",
+      "vintage",
+      "scratches",
+      "retro"
+    ],
+    "pl": [
+      "film",
+      "sepia",
+      "vintage",
+      "rysy",
+      "retro"
+    ]
+  },
+  "params": [
+    {
+      "id": "sepia",
+      "type": "float",
+      "default": 0.8,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Sepia",
+        "pl": "Sepia"
+      }
+    },
+    {
+      "id": "scratches",
+      "type": "float",
+      "default": 0.5,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Scratches",
+        "pl": "Rysy"
+      }
+    },
+    {
+      "id": "dust",
+      "type": "float",
+      "default": 0.5,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Dust",
+        "pl": "Kurz"
+      }
+    },
+    {
+      "id": "flicker",
+      "type": "float",
+      "default": 0.5,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Flicker",
+        "pl": "Migotanie"
+      }
+    }
+  ]
+}

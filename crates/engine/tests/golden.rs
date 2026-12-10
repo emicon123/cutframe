@@ -1781,3 +1781,7 @@ mod transitions;
 /// Blend modes, masks, chroma key and alpha video (task 0560).
 #[path = "golden_effects/compositing.rs"]
 mod compositing;
+
+/// The video effects library, effect stacks, region blur and effect segments (task 0570).
+#[path = "golden_effects/video_effects.rs"]
+mod video_effects;

@@ -1,0 +1,69 @@
+{
+  "id": "light-leaks",
+  "version": 1,
+  "kind": "effect",
+  "category": "light",
+  "name": {
+    "en": "Light leaks",
+    "pl": "Prześwietlenia"
+  },
+  "description": {
+    "en": "Warm light drifting in from the edges, as from a leaky film camera.",
+    "pl": "Ciepłe światło napływające od krawędzi, jak z nieszczelnego aparatu."
+  },
+  "tags": {
+    "en": [
+      "light",
+      "leak",
+      "glow",
+      "warm",
+      "film"
+    ],
+    "pl": [
+      "światło",
+      "prześwietlenie",
+      "poświata",
+      "ciepły",
+      "film"
+    ]
+  },
+  "params": [
+    {
+      "id": "amount",
+      "type": "float",
+      "default": 0.8,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Amount",
+        "pl": "Siła"
+      }
+    },
+    {
+      "id": "colour",
+      "type": "color",
+      "default": "#ff7a33ff",
+      "name": {
+        "en": "Colour",
+        "pl": "Kolor"
+      }
+    },
+    {
+      "id": "speed",
+      "type": "float",
+      "default": 0.3,
+      "min": 0.0,
+      "max": 2.0,
+      "step": 0.05,
+      "unit": "none",
+      "ui": "slider",
+      "name": {
+        "en": "Speed",
+        "pl": "Szybkość"
+      }
+    }
+  ]
+}

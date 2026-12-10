@@ -185,8 +185,10 @@ fn finite_value(value: &ParamValue) -> bool {
 /// Adds an instance of one package to every listed clip that may hold effects (`addEffect`).
 ///
 /// A clip that already has an instance of one of the [`AddEffect::replacing`] packages (the
-/// handler passes every installed package of the same kind for `filter` and `adjust`: one per
-/// clip, addendum §A) gets the new instance in its place; otherwise it is inserted at `index`
+/// handler passes every installed package of the same kind for `filter` and `adjust`, one per
+/// clip, addendum §A, and the package itself for `single` ones) gets the new instance in its
+/// place; otherwise it is inserted at `index`. Stackable effects replace nothing, so the same
+/// effect may sit on a clip twice (F2.41)
 /// (clamped; `None` appends). Instance ids are derived from a seed fixed in [`AddEffect::new`],
 /// so redo recreates them and [`AddEffect::instance_id`] names them before `apply`.
 #[derive(Debug)]
@@ -255,9 +257,9 @@ impl AddEffect {
                 &self.settings,
             );
             let mut effects = clip.effects.clone();
-            let replaced = effects.iter().position(|e| {
-                e.effect.id == self.effect.id || self.replacing.contains(&e.effect.id)
-            });
+            let replaced = effects
+                .iter()
+                .position(|e| self.replacing.contains(&e.effect.id));
             match replaced {
                 Some(at) => effects[at] = instance,
                 None => {
@@ -317,6 +319,42 @@ impl RemoveEffects {
 }
 
 stack_command!(RemoveEffects, HistoryLabel::RemoveEffects);
+
+/// Moves one instance to `index` of its clip's stack (`moveEffect`, F2.41); `index` is the
+/// position in the stack after the move, clamped to its end. Fails with `EffectNotFound` for an
+/// unknown instance; moving to its own place changes nothing.
+#[derive(Debug)]
+pub struct MoveEffect {
+    r: EffectInstanceRef,
+    index: usize,
+    previous: Stacks,
+}
+
+impl MoveEffect {
+    pub fn new(r: EffectInstanceRef, index: usize) -> Self {
+        Self {
+            r,
+            index,
+            previous: Vec::new(),
+        }
+    }
+
+    fn updates(&self, project: &Project) -> Result<Stacks, CommandError> {
+        stacks(project, [self.r.clip], |clip| {
+            let mut effects = clip.effects.clone();
+            let from = effects
+                .iter()
+                .position(|e| e.id == self.r.effect)
+                .ok_or(CommandError::EffectNotFound(self.r.effect))?;
+            let instance = effects.remove(from);
+            let to = self.index.min(effects.len());
+            effects.insert(to, instance);
+            Ok(Some(effects))
+        })
+    }
+}
+
+stack_command!(MoveEffect, HistoryLabel::MoveEffect);
 
 /// The eye toggle (`setEffectEnabled`).
 #[derive(Debug)]

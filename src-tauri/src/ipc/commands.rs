@@ -3397,6 +3397,28 @@ pub fn remove_effects(
     Ok(())
 }
 
+/// Moves one effect instance to `index` of its clip's stack (`moveEffect`, F2.41): `index` is
+/// its position after the move, clamped to the end. One undo step; nothing is recorded when it
+/// is already there.
+///
+/// Errors: `trackLocked`, `invalidEdit` (an unknown clip or instance).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn move_effect(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    effect: app_core::command::EffectInstanceRef,
+    index: u32,
+) -> Result<(), IpcError> {
+    let command = app_core::command::MoveEffect::new(effect, index as usize);
+    state.edit(&app, |doc| {
+        let changes = command.changes(doc.project())?;
+        edit_if_changed(doc, EditPhase::Commit, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
 /// Turns instances on or off (`setEffectEnabled`, the eye toggle): a disabled instance renders as
 /// if it were absent. One undo step; nothing is recorded when nothing changes.
 ///

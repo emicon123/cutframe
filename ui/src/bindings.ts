@@ -941,6 +941,7 @@ export const commands = {
 	 * 
 	 *  Errors: `trackLocked`, `invalidEdit` (no refs, an unknown clip or instance).
 	 */
+	moveEffect: (effect: EffectInstanceRef, index: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("move_effect", { effect, index }, options),
 	setEffectEnabled: (refs: EffectInstanceRef[], enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_effect_enabled", { refs, enabled }, options),
 	/**
 	 *  Sets one parameter of instances (`setEffectParam`), an ADR-0006 gesture for sliders: `update`
@@ -2531,7 +2532,7 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 /**  Removing effect instances ("None" in the filter grid, the remove button). */
 "removeEffects" | 
 /**  The eye toggle of effect instances. */
-"setEffectEnabled" | 
+"moveEffect" | "setEffectEnabled" | 
 /**  Changing one effect parameter or intensity (one drag, typed value or toggle). */
 "setEffectParam" | 
 /**  Putting an effect's parameters and intensity back to their defaults. */
@@ -4502,6 +4503,7 @@ export type MockCommandHandlers = {
     listEffects: () => EffectInfo_Serialize[] | Promise<EffectInfo_Serialize[]>,
     addEffect: (args: { clips: ClipId[]; effect: EffectId; settings: EffectSettings_Deserialize | null; index: number | null }) => null | Promise<null>,
     removeEffects: (args: { refs: EffectInstanceRef[] }) => null | Promise<null>,
+    moveEffect: (args: { effect: EffectInstanceRef; index: number }) => null | Promise<null>,
     setEffectEnabled: (args: { refs: EffectInstanceRef[]; enabled: boolean }) => null | Promise<null>,
     setEffectParam: (args: { refs: EffectInstanceRef[]; param: string; value: ParamValue; at: Time; phase: EditPhase }) => null | Promise<null>,
     resetEffect: (args: { refs: EffectInstanceRef[] }) => null | Promise<null>,
@@ -4664,6 +4666,7 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "list_effects": return mockCommandHandler(mockHandlers.listEffects, "list_effects", args);
             case "add_effect": return mockCommandHandler(mockHandlers.addEffect, "add_effect", args);
             case "remove_effects": return mockCommandHandler(mockHandlers.removeEffects, "remove_effects", args);
+            case "move_effect": return mockCommandHandler(mockHandlers.moveEffect, "move_effect", args);
             case "set_effect_enabled": return mockCommandHandler(mockHandlers.setEffectEnabled, "set_effect_enabled", args);
             case "set_effect_param": return mockCommandHandler(mockHandlers.setEffectParam, "set_effect_param", args);
             case "reset_effect": return mockCommandHandler(mockHandlers.resetEffect, "reset_effect", args);

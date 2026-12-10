@@ -10,6 +10,7 @@ import { ChromaKeySection } from "./ChromaKeySection";
 import { AnimationSection } from "./AnimationSection";
 import { ClipSection } from "./ClipSection";
 import { DurationSection } from "./DurationSection";
+import { EffectsSection } from "./EffectsSection";
 import { FilterSection } from "./FilterSection";
 import { KeyframesSection } from "./KeyframesSection";
 import { MaskSection } from "./MaskSection";
@@ -69,6 +70,14 @@ export const SECTIONS: readonly InspectorSection[] = [
   // Looks (F2.28-F2.36, task 0540): clips that draw and adjustment clips (which show only these).
   { id: "filter", title: t.inspector.filter.title, applies: hasLooks, Component: FilterSection },
   { id: "adjust", title: t.inspector.adjust.title, applies: hasLooks, Component: AdjustSection },
+  // The effect stack (F2.38-F2.43, task 0570): one clip's stack at a time, also on effect segments.
+  {
+    id: "effects",
+    title: t.inspector.effects.title,
+    applies: hasLooks,
+    single: true,
+    Component: EffectsSection,
+  },
   // Masks and chroma key (F2.64-F2.66, task 0560): clips that draw.
   { id: "mask", title: t.inspector.mask.title, applies: hasVisual, Component: MaskSection },
   { id: "chromaKey", title: t.inspector.chromaKey.title, applies: hasVisual, Component: ChromaKeySection },

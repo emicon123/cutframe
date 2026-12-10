@@ -1,0 +1,67 @@
+{
+  "id": "film-grain",
+  "version": 1,
+  "kind": "effect",
+  "category": "retro",
+  "name": {
+    "en": "Film grain",
+    "pl": "Ziarno filmowe"
+  },
+  "description": {
+    "en": "Moving film grain, strongest in the mid-tones.",
+    "pl": "Ruchome ziarno filmowe, najsilniejsze w półcieniach."
+  },
+  "tags": {
+    "en": [
+      "grain",
+      "noise",
+      "film",
+      "texture"
+    ],
+    "pl": [
+      "ziarno",
+      "szum",
+      "film",
+      "tekstura"
+    ]
+  },
+  "params": [
+    {
+      "id": "amount",
+      "type": "float",
+      "default": 0.5,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Amount",
+        "pl": "Siła"
+      }
+    },
+    {
+      "id": "size",
+      "type": "float",
+      "default": 1.5,
+      "min": 0.5,
+      "max": 4.0,
+      "step": 0.1,
+      "unit": "none",
+      "ui": "slider",
+      "name": {
+        "en": "Grain size",
+        "pl": "Wielkość ziarna"
+      }
+    },
+    {
+      "id": "colour",
+      "type": "bool",
+      "default": false,
+      "name": {
+        "en": "Colour grain",
+        "pl": "Kolorowe ziarno"
+      }
+    }
+  ]
+}

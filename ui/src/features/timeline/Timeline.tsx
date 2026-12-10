@@ -52,6 +52,8 @@ import { modKeyLabel } from "@/features/editor/actions";
 import { importPathsForPlacement } from "@/features/media-bin/importActions";
 import { effectDragStore, registerEffectDropZone, type EffectDrag } from "@/features/library/effectDragStore";
 import { applyTransition } from "@/features/transitions/transitionActions";
+import { applyEffect } from "@/features/effects/effectActions";
+import { STACK_KIND } from "@/features/effects/effectStack";
 import { addAdjustmentLayer, applyLookPackage } from "@/features/looks/lookActions";
 import { isLookKind, lookDrop } from "@/features/looks/looks";
 import { editTextClip } from "@/features/text/addText";
@@ -705,12 +707,14 @@ function TimelineCanvas({
 }
 
 /**
- * A filter or `adjust` tile released at the drag's client point: a clip under it takes the look;
- * empty lane space, the space below the lanes or the ruler gets an adjustment clip there (F2.34).
- * `false` when the point is not over the canvas or the package is not a look.
+ * A filter, `adjust` or effect tile released at the drag's client point: a clip under it takes
+ * the look or adds the effect to its stack; empty lane space, the space below the lanes or the
+ * ruler gets an adjustment clip (an effect segment) there (F2.34, F2.40). `false` when the point
+ * is not over the canvas or the package does not go on clips.
  */
 function dropLook(canvas: HTMLCanvasElement, viewport: Viewport, drag: EffectDrag): boolean {
-  if (!isLookKind(drag.kind)) return false;
+  const look = isLookKind(drag.kind) ? drag.kind : null;
+  if (look === null && drag.kind !== STACK_KIND) return false;
   const rect = canvas.getBoundingClientRect();
   const x = drag.x - rect.left;
   const y = drag.y - rect.top;
@@ -723,8 +727,10 @@ function dropLook(canvas: HTMLCanvasElement, viewport: Viewport, drag: EffectDra
   const clip = hit.kind === "clip" ? track?.clips.find((item) => item.id === hit.clip.id) : undefined;
   const start = toFrameGrid(xToTime(x, viewport), frameDuration(project.settings.frameRate));
   const action = lookDrop(clip ? { kind: "clip", clip } : { kind: "empty", track }, project.tracks, start);
-  if (action?.kind === "addEffect") applyLookPackage(action.clips, drag.effectId, drag.kind);
-  else if (action?.kind === "addAdjustmentClip")
+  if (action?.kind === "addEffect") {
+    if (look === null) void applyEffect(action.clips, drag.effectId);
+    else applyLookPackage(action.clips, drag.effectId, look);
+  } else if (action?.kind === "addAdjustmentClip")
     void addAdjustmentLayer(drag.effectId, action.start, action.track);
   return true;
 }

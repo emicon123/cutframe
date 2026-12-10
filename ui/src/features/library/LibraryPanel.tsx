@@ -26,6 +26,8 @@ import { useStore } from "zustand";
 import { commands, type EffectInfo_Serialize, type EffectKind } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { applyEffect } from "@/features/effects/effectActions";
+import { STACK_KIND } from "@/features/effects/effectStack";
 import { applyLookPackage } from "@/features/looks/lookActions";
 import { isLookKind } from "@/features/looks/looks";
 import { applyTransition } from "@/features/transitions/transitionActions";
@@ -231,8 +233,10 @@ function EffectTile({ effect, favorite }: { effect: EffectInfo_Serialize; favori
   const slot = animationSlotFor(effect);
   const look = isLookKind(effect.kind) ? effect.kind : null;
   const transition = effect.kind === "transition";
-  // Filters, Adjust and transitions drag with pointer events (no HTML5 drop inside WebView2 with file drop on).
-  const pointerDrag = look !== null || transition;
+  const stackable = effect.kind === STACK_KIND;
+  // Filters, Adjust, effects and transitions drag with pointer events (no HTML5 drop inside
+  // WebView2 with file drop on).
+  const pointerDrag = look !== null || transition || stackable;
   const apply =
     transition && cut !== null
       ? () => applyTransition(cut.clip, effect.id)
@@ -240,7 +244,9 @@ function EffectTile({ effect, favorite }: { effect: EffectInfo_Serialize; favori
         ? () => void run(commands.setClipAnimation([...selected], slot, effect.id, null))
         : selected.length > 0 && look !== null
           ? () => applyLookPackage(selected, effect.id, look)
-          : null;
+          : selected.length > 0 && stackable
+            ? () => void applyEffect(selected, effect.id)
+            : null;
   const drag = usePointerDrag(effect, name, pointerDrag);
   const hint = apply
     ? transition
@@ -248,9 +254,11 @@ function EffectTile({ effect, favorite }: { effect: EffectInfo_Serialize; favori
       : t.library.applyToSelection(name)
     : look !== null
       ? t.library.lookDragHint(name)
-      : transition
-        ? t.library.transitionDragHint(name)
-        : t.library.dragHint(name);
+      : stackable
+        ? t.library.effectDragHint(name)
+        : transition
+          ? t.library.transitionDragHint(name)
+          : t.library.dragHint(name);
   return (
     <li className="group relative flex min-w-0 flex-col overflow-hidden rounded-md border bg-card">
       <div

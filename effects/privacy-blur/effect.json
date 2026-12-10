@@ -1,0 +1,174 @@
+{
+  "id": "privacy-blur",
+  "version": 1,
+  "kind": "effect",
+  "category": "blur",
+  "name": {
+    "en": "Blur or pixelate region",
+    "pl": "Rozmycie lub pikseloza obszaru"
+  },
+  "description": {
+    "en": "Hides a face, a number plate or a screen: blurs or pixelates a rectangle or an ellipse. Keyframe the centre to follow it.",
+    "pl": "Ukrywa twarz, tablicę rejestracyjną lub ekran: rozmywa albo pikselizuje prostokąt lub elipsę. Dodaj klatki kluczowe środka, żeby go śledzić."
+  },
+  "tags": {
+    "en": [
+      "privacy",
+      "censor",
+      "mosaic",
+      "face",
+      "hide",
+      "region"
+    ],
+    "pl": [
+      "prywatność",
+      "cenzura",
+      "mozaika",
+      "twarz",
+      "ukryj",
+      "obszar"
+    ]
+  },
+  "passes": [
+    {
+      "entry": "blur_h",
+      "scale": 0.5
+    },
+    {
+      "entry": "blur_v",
+      "scale": 0.5
+    },
+    {
+      "entry": "fx_main"
+    }
+  ],
+  "params": [
+    {
+      "id": "mode",
+      "type": "choice",
+      "default": "blur",
+      "options": [
+        {
+          "id": "blur",
+          "name": {
+            "en": "Blur",
+            "pl": "Rozmycie"
+          }
+        },
+        {
+          "id": "mosaic",
+          "name": {
+            "en": "Mosaic",
+            "pl": "Mozaika"
+          }
+        }
+      ],
+      "name": {
+        "en": "Mode",
+        "pl": "Tryb"
+      }
+    },
+    {
+      "id": "shape",
+      "type": "choice",
+      "default": "ellipse",
+      "options": [
+        {
+          "id": "ellipse",
+          "name": {
+            "en": "Ellipse",
+            "pl": "Elipsa"
+          }
+        },
+        {
+          "id": "rectangle",
+          "name": {
+            "en": "Rectangle",
+            "pl": "Prostokąt"
+          }
+        }
+      ],
+      "name": {
+        "en": "Shape",
+        "pl": "Kształt"
+      }
+    },
+    {
+      "id": "center",
+      "type": "point",
+      "default": {
+        "x": 0.5,
+        "y": 0.5
+      },
+      "name": {
+        "en": "Centre",
+        "pl": "Środek"
+      }
+    },
+    {
+      "id": "width",
+      "type": "float",
+      "default": 0.3,
+      "min": 0.02,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Width",
+        "pl": "Szerokość"
+      }
+    },
+    {
+      "id": "height",
+      "type": "float",
+      "default": 0.4,
+      "min": 0.02,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Height",
+        "pl": "Wysokość"
+      }
+    },
+    {
+      "id": "strength",
+      "type": "float",
+      "default": 0.04,
+      "min": 0.005,
+      "max": 0.15,
+      "step": 0.001,
+      "unit": "fraction",
+      "ui": "slider",
+      "name": {
+        "en": "Strength",
+        "pl": "Siła"
+      }
+    },
+    {
+      "id": "feather",
+      "type": "float",
+      "default": 0.01,
+      "min": 0.0,
+      "max": 0.1,
+      "step": 0.001,
+      "unit": "fraction",
+      "ui": "slider",
+      "name": {
+        "en": "Feather",
+        "pl": "Wtapianie"
+      }
+    },
+    {
+      "id": "invert",
+      "type": "bool",
+      "default": false,
+      "name": {
+        "en": "Outside the shape",
+        "pl": "Poza kształtem"
+      }
+    }
+  ]
+}

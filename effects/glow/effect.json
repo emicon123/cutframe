@@ -1,0 +1,85 @@
+{
+  "id": "glow",
+  "version": 1,
+  "kind": "effect",
+  "category": "light",
+  "name": {
+    "en": "Glow",
+    "pl": "Poświata"
+  },
+  "description": {
+    "en": "Bright parts of the picture bloom into a soft glow.",
+    "pl": "Jasne części obrazu rozlewają się w miękką poświatę."
+  },
+  "tags": {
+    "en": [
+      "glow",
+      "bloom",
+      "dreamy",
+      "soft"
+    ],
+    "pl": [
+      "poświata",
+      "bloom",
+      "marzycielski",
+      "miękki"
+    ]
+  },
+  "passes": [
+    {
+      "entry": "glow_h",
+      "scale": 0.25
+    },
+    {
+      "entry": "glow_v",
+      "scale": 0.25
+    },
+    {
+      "entry": "fx_main"
+    }
+  ],
+  "params": [
+    {
+      "id": "threshold",
+      "type": "float",
+      "default": 0.6,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Threshold",
+        "pl": "Próg"
+      }
+    },
+    {
+      "id": "intensity",
+      "type": "float",
+      "default": 0.8,
+      "min": 0.0,
+      "max": 2.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Intensity",
+        "pl": "Intensywność"
+      }
+    },
+    {
+      "id": "radius",
+      "type": "float",
+      "default": 0.04,
+      "min": 0.005,
+      "max": 0.15,
+      "step": 0.005,
+      "unit": "fraction",
+      "ui": "slider",
+      "name": {
+        "en": "Radius",
+        "pl": "Promień"
+      }
+    }
+  ]
+}

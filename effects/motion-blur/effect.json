@@ -1,0 +1,58 @@
+{
+  "id": "motion-blur",
+  "version": 1,
+  "kind": "effect",
+  "category": "blur",
+  "name": {
+    "en": "Motion blur",
+    "pl": "Rozmycie ruchu"
+  },
+  "description": {
+    "en": "Smears the picture along one direction, as if moving fast.",
+    "pl": "Rozmazuje obraz w jednym kierunku, jak w szybkim ruchu."
+  },
+  "tags": {
+    "en": [
+      "motion",
+      "blur",
+      "speed",
+      "directional"
+    ],
+    "pl": [
+      "ruch",
+      "rozmycie",
+      "szybkość",
+      "kierunkowe"
+    ]
+  },
+  "params": [
+    {
+      "id": "distance",
+      "type": "float",
+      "default": 0.04,
+      "min": 0.0,
+      "max": 0.2,
+      "step": 0.005,
+      "unit": "fraction",
+      "ui": "slider",
+      "name": {
+        "en": "Distance",
+        "pl": "Odległość"
+      }
+    },
+    {
+      "id": "angle",
+      "type": "float",
+      "default": 0.0,
+      "min": -180.0,
+      "max": 180.0,
+      "step": 1.0,
+      "unit": "degrees",
+      "ui": "angle",
+      "name": {
+        "en": "Angle",
+        "pl": "Kąt"
+      }
+    }
+  ]
+}

@@ -37,8 +37,8 @@ pub use clips::{
 };
 pub use cut::{DeleteClips, DeleteGap, SetMagnetic, Side, SplitClips, TrimToPlayhead};
 pub use effects::{
-    AddAdjustmentClip, AddEffect, AddLut, ApplyEffectToAll, EffectInstanceRef, RemoveEffects,
-    ResetEffect, SetEffectEnabled, SetEffectLut, SetEffectParam, SetLutPath,
+    AddAdjustmentClip, AddEffect, AddLut, ApplyEffectToAll, EffectInstanceRef, MoveEffect,
+    RemoveEffects, ResetEffect, SetEffectEnabled, SetEffectLut, SetEffectParam, SetLutPath,
 };
 pub use freeze::InsertFreezeFrame;
 pub use keyframes::{
@@ -181,6 +181,8 @@ pub enum HistoryLabel {
     AddEffect,
     /// Removing effect instances ("None" in the filter grid, the remove button).
     RemoveEffects,
+    /// Moving an effect up or down its clip's stack (F2.41).
+    MoveEffect,
     /// The eye toggle of effect instances.
     SetEffectEnabled,
     /// Changing one effect parameter or intensity (one drag, typed value or toggle).

@@ -624,6 +624,7 @@ export const pl: Translations = {
       setClipAnimationDuration: "Zmiana długości animacji",
       addEffect: "Dodanie efektu",
       removeEffects: "Usunięcie efektów",
+      moveEffect: "Zmiana kolejności efektów",
       setEffectEnabled: "Włączenie lub wyłączenie efektu",
       setEffectParam: "Zmiana ustawienia efektu",
       resetEffect: "Przywrócenie efektu",
@@ -1117,6 +1118,26 @@ export const pl: Translations = {
       params: { intensity: "Intensywność", edge: "Miękkość krawędzi", spill: "Usuwanie przebarwień" },
       reset: "Przywróć kluczowanie",
     },
+    /** Zakładka Efekty (F2.38-F2.43, zadanie 0570): stos efektów klipu. Nazwy pakietów są z katalogu. */
+    effects: {
+      title: "Efekty",
+      add: "Dodaj efekt",
+      addPlaceholder: "Dodaj efekt…",
+      empty: "Brak efektów. Dodaj efekt tutaj albo przeciągnij go z Biblioteki na klip.",
+      intensity: "Intensywność",
+      moveUp: (name: string) => `Przesuń „${name}” w górę`,
+      moveDown: (name: string) => `Przesuń „${name}” w dół`,
+      remove: (name: string) => `Usuń „${name}”`,
+      turnOn: (name: string) => `Włącz „${name}”`,
+      turnOff: (name: string) => `Wyłącz „${name}”`,
+      expand: (name: string) => `Pokaż ustawienia „${name}”`,
+      collapse: (name: string) => `Ukryj ustawienia „${name}”`,
+      reset: "Przywróć",
+      missing: "Niezainstalowany: ten efekt jest pomijany przy renderowaniu.",
+      pointX: (name: string) => `${name} X`,
+      pointY: (name: string) => `${name} Y`,
+      order: "Efekty działają od góry do dołu.",
+    },
     /** Presety ruchu klipu (F2.48-F2.52, zadanie 0580; design `effects.md` §4.6, §7). */
     animation: {
       title: "Animacja",
@@ -1328,6 +1349,8 @@ export const pl: Translations = {
       `Przeciągnij „${name}” na cięcie między dwoma klipami albo zaznacz cięcie i kliknij`,
     lookDragHint: (name: string) =>
       `Przeciągnij „${name}” na klip albo na puste miejsce osi czasu, aby dodać warstwę korekty`,
+    effectDragHint: (name: string) =>
+      `Przeciągnij „${name}” na klip albo na puste miejsce osi czasu, by dodać segment efektu`,
     empty: "Brak zainstalowanych efektów",
     emptyHint: "Pakiety efektów umieszczone w folderze effects pojawią się tutaj.",
     noMatches: "Brak pasujących efektów",

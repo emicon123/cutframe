@@ -597,3 +597,57 @@ proptest! {
         prop_assert_eq!(doc.project(), &p);
     }
 }
+
+#[test]
+fn the_same_effect_stacks_twice_unless_it_replaces_itself() {
+    let (p, [a, ..]) = project();
+    let (p, first) = with_filter(&p, a, "shake");
+    let (p, second) = with_filter(&p, a, "shake");
+    assert_ne!(first.effect, second.effect);
+    assert_eq!(clip(&p, a).effects.len(), 2, "effects stack (F2.41)");
+    let mut single = AddEffect::new(vec![a], filter("shake"), EffectSettings::default())
+        .replacing(vec!["shake".parse().unwrap()]);
+    let after = assert_reversible(&mut single, &p);
+    assert_eq!(
+        clip(&after, a).effects.len(),
+        2,
+        "replaces the first in place"
+    );
+    assert_eq!(clip(&after, a).effects[1].id, second.effect);
+}
+
+#[test]
+fn move_effect_reorders_one_stack() {
+    let (p, [a, b, ..]) = project();
+    let (p, blur) = with_filter(&p, a, "gaussian-blur");
+    let (p, shake) = with_filter(&p, a, "shake");
+    let (p, vhs) = with_filter(&p, a, "vhs");
+    let order = |p: &Project| -> Vec<EffectInstanceId> {
+        clip(p, a).effects.iter().map(|e| e.id).collect()
+    };
+
+    let mut up = MoveEffect::new(vhs, 0);
+    let after = assert_reversible(&mut up, &p);
+    assert_eq!(order(&after), [vhs.effect, blur.effect, shake.effect]);
+    assert_eq!(up.label(), HistoryLabel::MoveEffect);
+
+    let mut down = MoveEffect::new(blur, 99);
+    let after = assert_reversible(&mut down, &p);
+    assert_eq!(order(&after), [shake.effect, vhs.effect, blur.effect]);
+
+    assert!(!MoveEffect::new(shake, 1).changes(&p).unwrap());
+    let elsewhere = EffectInstanceRef {
+        clip: b,
+        effect: shake.effect,
+    };
+    assert_eq!(
+        try_apply(&p, MoveEffect::new(elsewhere, 0)),
+        Err(CommandError::EffectNotFound(shake.effect))
+    );
+    let mut locked = p.clone();
+    locked.tracks[MAIN].locked = true;
+    assert_eq!(
+        try_apply(&locked, MoveEffect::new(vhs, 0)),
+        Err(CommandError::TrackLocked(locked.tracks[MAIN].id))
+    );
+}

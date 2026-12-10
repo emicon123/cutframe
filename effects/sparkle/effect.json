@@ -1,0 +1,95 @@
+{
+  "id": "sparkle",
+  "version": 1,
+  "kind": "effect",
+  "category": "light",
+  "name": {
+    "en": "Sparkle",
+    "pl": "Iskierki"
+  },
+  "description": {
+    "en": "Twinkling star glints on the bright parts of the picture.",
+    "pl": "Migoczące gwiazdki na jasnych częściach obrazu."
+  },
+  "tags": {
+    "en": [
+      "sparkle",
+      "glitter",
+      "stars",
+      "shine"
+    ],
+    "pl": [
+      "iskierki",
+      "brokat",
+      "gwiazdki",
+      "błysk"
+    ]
+  },
+  "params": [
+    {
+      "id": "amount",
+      "type": "float",
+      "default": 0.8,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Amount",
+        "pl": "Siła"
+      }
+    },
+    {
+      "id": "threshold",
+      "type": "float",
+      "default": 0.6,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Brightness threshold",
+        "pl": "Próg jasności"
+      }
+    },
+    {
+      "id": "size",
+      "type": "float",
+      "default": 0.03,
+      "min": 0.005,
+      "max": 0.08,
+      "step": 0.001,
+      "unit": "fraction",
+      "ui": "slider",
+      "name": {
+        "en": "Size",
+        "pl": "Rozmiar"
+      }
+    },
+    {
+      "id": "density",
+      "type": "float",
+      "default": 0.5,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Density",
+        "pl": "Gęstość"
+      }
+    },
+    {
+      "id": "colour",
+      "type": "color",
+      "default": "#ffffffff",
+      "name": {
+        "en": "Colour",
+        "pl": "Kolor"
+      }
+    }
+  ]
+}

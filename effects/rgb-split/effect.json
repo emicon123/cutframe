@@ -1,0 +1,72 @@
+{
+  "id": "rgb-split",
+  "version": 1,
+  "kind": "effect",
+  "category": "glitch",
+  "name": {
+    "en": "RGB split",
+    "pl": "Rozszczepienie RGB"
+  },
+  "description": {
+    "en": "Shifts the red and blue channels apart (chromatic aberration).",
+    "pl": "Rozsuwa kanał czerwony i niebieski (aberracja chromatyczna)."
+  },
+  "tags": {
+    "en": [
+      "chromatic",
+      "aberration",
+      "rgb",
+      "split"
+    ],
+    "pl": [
+      "aberracja",
+      "chromatyczna",
+      "rgb",
+      "rozszczepienie"
+    ]
+  },
+  "params": [
+    {
+      "id": "distance",
+      "type": "float",
+      "default": 0.012,
+      "min": 0.0,
+      "max": 0.08,
+      "step": 0.001,
+      "unit": "fraction",
+      "ui": "slider",
+      "name": {
+        "en": "Distance",
+        "pl": "Odległość"
+      }
+    },
+    {
+      "id": "angle",
+      "type": "float",
+      "default": 0.0,
+      "min": -180.0,
+      "max": 180.0,
+      "step": 1.0,
+      "unit": "degrees",
+      "ui": "angle",
+      "name": {
+        "en": "Angle",
+        "pl": "Kąt"
+      }
+    },
+    {
+      "id": "wobble",
+      "type": "float",
+      "default": 0.0,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Wobble",
+        "pl": "Drganie"
+      }
+    }
+  ]
+}

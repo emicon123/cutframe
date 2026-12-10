@@ -1,0 +1,74 @@
+{
+  "id": "vhs",
+  "version": 1,
+  "kind": "effect",
+  "category": "retro",
+  "name": {
+    "en": "VHS",
+    "pl": "VHS"
+  },
+  "description": {
+    "en": "Old videotape: wobbling lines, colour bleed, scan lines, noise and a tracking band.",
+    "pl": "Stara kaseta wideo: falujące linie, rozmyty kolor, linie skanowania, szum i pas śledzenia."
+  },
+  "tags": {
+    "en": [
+      "vhs",
+      "tape",
+      "retro",
+      "90s",
+      "analog"
+    ],
+    "pl": [
+      "vhs",
+      "kaseta",
+      "retro",
+      "lata 90",
+      "analog"
+    ]
+  },
+  "params": [
+    {
+      "id": "amount",
+      "type": "float",
+      "default": 0.7,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Amount",
+        "pl": "Siła"
+      }
+    },
+    {
+      "id": "noise",
+      "type": "float",
+      "default": 0.3,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Noise",
+        "pl": "Szum"
+      }
+    },
+    {
+      "id": "scanlines",
+      "type": "float",
+      "default": 0.4,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Scan lines",
+        "pl": "Linie skanowania"
+      }
+    }
+  ]
+}

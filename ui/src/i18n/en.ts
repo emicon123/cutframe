@@ -701,6 +701,7 @@ export const en = {
       setClipAnimationDuration: "Change Animation Duration",
       addEffect: "Add Effect",
       removeEffects: "Remove Effects",
+      moveEffect: "Reorder Effects",
       setEffectEnabled: "Turn Effect On or Off",
       setEffectParam: "Change Effect Setting",
       resetEffect: "Reset Effect",
@@ -1221,6 +1222,26 @@ export const en = {
       params: { intensity: "Intensity", edge: "Edge softness", spill: "Spill removal" },
       reset: "Reset chroma key",
     },
+    /** Effects tab (F2.38-F2.43, task 0570): the clip's stack. Package names come from the catalog. */
+    effects: {
+      title: "Effects",
+      add: "Add effect",
+      addPlaceholder: "Add an effect…",
+      empty: "No effects yet. Add one here or drag one from the Library onto the clip.",
+      intensity: "Intensity",
+      moveUp: (name: string) => `Move ${name} up`,
+      moveDown: (name: string) => `Move ${name} down`,
+      remove: (name: string) => `Remove ${name}`,
+      turnOn: (name: string) => `Turn ${name} on`,
+      turnOff: (name: string) => `Turn ${name} off`,
+      expand: (name: string) => `Show the settings of ${name}`,
+      collapse: (name: string) => `Hide the settings of ${name}`,
+      reset: "Reset",
+      missing: "Not installed: this effect is skipped when rendering.",
+      pointX: (name: string) => `${name} X`,
+      pointY: (name: string) => `${name} Y`,
+      order: "Effects run from top to bottom.",
+    },
     /** Clip motion presets (F2.48-F2.52, task 0580; design `effects.md` §4.6, §7). */
     animation: {
       title: "Animation",
@@ -1444,6 +1465,9 @@ export const en = {
     /** Filters and Adjust (task 0540): a clip takes the look, empty space becomes an adjustment layer. */
     lookDragHint: (name: string) =>
       `Drag ${name} onto a clip, or onto empty timeline space for an adjustment layer`,
+    /** Effects (task 0570): a clip adds it to its stack, empty space becomes an effect segment. */
+    effectDragHint: (name: string) =>
+      `Drag ${name} onto a clip, or onto empty timeline space for an effect segment`,
     empty: "No effects installed",
     emptyHint: "Effect packages placed in the effects folder appear here.",
     noMatches: "No effects match",

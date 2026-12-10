@@ -1,0 +1,93 @@
+{
+  "id": "kaleidoscope",
+  "version": 1,
+  "kind": "effect",
+  "category": "distort",
+  "name": {
+    "en": "Kaleidoscope",
+    "pl": "Kalejdoskop"
+  },
+  "description": {
+    "en": "Repeats a wedge of the picture around a centre.",
+    "pl": "Powtarza wycinek obrazu wokół środka."
+  },
+  "tags": {
+    "en": [
+      "kaleidoscope",
+      "symmetry",
+      "psychedelic"
+    ],
+    "pl": [
+      "kalejdoskop",
+      "symetria",
+      "psychodeliczny"
+    ]
+  },
+  "params": [
+    {
+      "id": "segments",
+      "type": "int",
+      "default": 6,
+      "min": 2,
+      "max": 16,
+      "name": {
+        "en": "Segments",
+        "pl": "Segmenty"
+      }
+    },
+    {
+      "id": "angle",
+      "type": "float",
+      "default": 0.0,
+      "min": -180.0,
+      "max": 180.0,
+      "step": 1.0,
+      "unit": "degrees",
+      "ui": "angle",
+      "name": {
+        "en": "Angle",
+        "pl": "Kąt"
+      }
+    },
+    {
+      "id": "spin",
+      "type": "float",
+      "default": 0.0,
+      "min": -90.0,
+      "max": 90.0,
+      "step": 1.0,
+      "unit": "degrees",
+      "ui": "slider",
+      "name": {
+        "en": "Spin per second",
+        "pl": "Obrót na sekundę"
+      }
+    },
+    {
+      "id": "zoom",
+      "type": "float",
+      "default": 1.0,
+      "min": 0.5,
+      "max": 3.0,
+      "step": 0.05,
+      "unit": "none",
+      "ui": "slider",
+      "name": {
+        "en": "Zoom",
+        "pl": "Powiększenie"
+      }
+    },
+    {
+      "id": "center",
+      "type": "point",
+      "default": {
+        "x": 0.5,
+        "y": 0.5
+      },
+      "name": {
+        "en": "Centre",
+        "pl": "Środek"
+      }
+    }
+  ]
+}

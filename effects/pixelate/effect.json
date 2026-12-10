@@ -1,0 +1,44 @@
+{
+  "id": "pixelate",
+  "version": 1,
+  "kind": "effect",
+  "category": "distort",
+  "name": {
+    "en": "Pixelate",
+    "pl": "Pikseloza"
+  },
+  "description": {
+    "en": "Turns the whole picture into large square pixels.",
+    "pl": "Zamienia cały obraz w duże kwadratowe piksele."
+  },
+  "tags": {
+    "en": [
+      "pixel",
+      "mosaic",
+      "8-bit",
+      "retro"
+    ],
+    "pl": [
+      "piksel",
+      "mozaika",
+      "8-bit",
+      "retro"
+    ]
+  },
+  "params": [
+    {
+      "id": "size",
+      "type": "float",
+      "default": 0.03,
+      "min": 0.005,
+      "max": 0.2,
+      "step": 0.001,
+      "unit": "fraction",
+      "ui": "slider",
+      "name": {
+        "en": "Pixel size",
+        "pl": "Rozmiar piksela"
+      }
+    }
+  ]
+}

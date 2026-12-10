@@ -1,0 +1,64 @@
+{
+  "id": "film-frame",
+  "version": 1,
+  "kind": "effect",
+  "category": "frame",
+  "name": {
+    "en": "Film strip",
+    "pl": "Taśma filmowa"
+  },
+  "description": {
+    "en": "A strip of film with sprocket holes along the sides.",
+    "pl": "Taśma filmowa z perforacją po bokach."
+  },
+  "tags": {
+    "en": [
+      "film",
+      "strip",
+      "frame",
+      "sprocket",
+      "cinema"
+    ],
+    "pl": [
+      "film",
+      "taśma",
+      "ramka",
+      "perforacja",
+      "kino"
+    ]
+  },
+  "params": [
+    {
+      "id": "width",
+      "type": "float",
+      "default": 0.1,
+      "min": 0.03,
+      "max": 0.25,
+      "step": 0.005,
+      "unit": "fraction",
+      "ui": "slider",
+      "name": {
+        "en": "Edge width",
+        "pl": "Szerokość brzegu"
+      }
+    },
+    {
+      "id": "colour",
+      "type": "color",
+      "default": "#141414ff",
+      "name": {
+        "en": "Film colour",
+        "pl": "Kolor taśmy"
+      }
+    },
+    {
+      "id": "holes",
+      "type": "bool",
+      "default": true,
+      "name": {
+        "en": "Sprocket holes",
+        "pl": "Perforacja"
+      }
+    }
+  ]
+}
