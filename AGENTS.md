@@ -149,6 +149,11 @@ next item. Big features get one or more task files there.
 4. Move the task file to `.claude/tasks/done/` (or delete it if history is not useful), and bump the
    patch version in `Cargo.toml` (plus `Cargo.lock`) — or bump the minor version when closing a
    whole topic / series of tasks (e.g. all `05xx`, or `10xxx`).
+5. Every version bump ends in a release: once the bump is on `main` and the release checks pass
+   (`pnpm e2e`, and the manual `ci.yml` run including the macOS job, see "Quality gates"), push an
+   annotated tag `v<version>` on that commit whose message is the in-app update notes
+   (`git tag -a v0.7.6 -m "<notes>" && git push origin v0.7.6`). The tag starts `release.yml`, which
+   builds, signs and publishes the release. Creating this tag is pre-approved (see "Git").
 
 Add tasks by dropping a `<name>.task.md` file into `.claude/tasks/`.
 
@@ -228,5 +233,7 @@ real phone footage when touching HDR/Dolby Vision/VFR handling.
 - Several sessions share this checkout: stage only the files your task changed (`git add <paths>`,
   never `git add -A` / `git add .`), and do not commit other sessions' uncommitted work.
 - Before pushing, `git pull --rebase origin main`; if the rebase conflicts, stop and ask.
-- Still ask first: force pushes, rewriting pushed history, deleting branches, and creating, moving
-  or deleting `v*` tags (a tag starts a release).
+- Still ask first: force pushes, rewriting pushed history, deleting branches, and moving or
+  deleting `v*` tags. Creating the `v<version>` tag for a version bump just pushed to `main` is
+  pre-approved (Task workflow step 5); any other new `v*` tag still needs asking (a tag starts a
+  release).
