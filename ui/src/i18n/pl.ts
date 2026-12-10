@@ -1341,6 +1341,7 @@ export const pl: Translations = {
       blue: "Niebieski",
       violet: "Fioletowy",
       pink: "Różowy",
+    },
     /** Kształty wektorowe (F2.75). */
     shape: {
       title: "Kształt",

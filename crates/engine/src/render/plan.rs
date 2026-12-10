@@ -876,6 +876,7 @@ fn shape_layer(
         transform,
         crop: CropInsets::default(),
         opacity: values.opacity,
+        blend: visual.blend,
         effects: Vec::new(),
     };
     let shape = Shape {
