@@ -42,8 +42,9 @@ test("effects stack on a clip, reorder, turn off and go away", async ({
   const added = await appendToTimeline(page, file);
   const clip = mainTrack(added).clips[0]!;
   // The top edge in the middle is on the clip even when the preview pillarboxes it.
-  const corner = (frame: Frame) => whiteness(frame, 0.5, 0.008);
-  expect(corner(await readPreview(page)), "no border yet").toBeLessThan(200);
+  const corner = (frame: Frame) => whiteness(frame, 0.5, 0.005);
+  const plain = corner(await readPreview(page));
+  expect(plain, "no border yet").toBeLessThan(200);
 
   await clickClip(page, clip.id);
   await expect(page.getByTestId("inspector-effects-empty")).toBeVisible();
