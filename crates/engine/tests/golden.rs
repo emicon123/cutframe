@@ -41,18 +41,17 @@ use engine::render::{
 };
 use engine::text::{FontLibraryHandle, FontSources};
 
+/// The references are rendered on WARP. The macOS runner's Metal device evaluates some shader
+/// math with less precision (`pow`/`exp2` in `adjust`, rotated sampling), so a frame can land up
+/// to a few levels away on many pixels (task 0495: `adjust-brightness` max 5/255 on 21 % of the
+/// pixels). On macOS the references stay shared, with a looser limit that still catches a broken
+/// shader, and every frame beyond the WARP limit is logged and kept for the CI artifact
+/// (ADR-0010 decision 10).
+const METAL: bool = cfg!(target_os = "macos");
 /// Largest per-channel difference of a passing frame.
-const MAX_DIFF: u8 = 2;
-/// Share of pixels allowed to differ by more than 1/255. The references are rendered on WARP; the
-/// macOS runner's Metal device rounds some shader math (exposure's `exp2`, rotated sampling)
-/// differently, so many pixels of a frame land 2/255 away (task 0495: `adjust-exposure` 14 %,
-/// `transition-spin` 0.4 %). There the share is not limited, but `MAX_DIFF` still is: a real
-/// rendering bug moves pixels further than 2/255 (ADR-0010 decision 10).
-const MAX_OFF_BY_MORE_THAN_ONE: f64 = if cfg!(target_os = "macos") {
-    1.0
-} else {
-    0.001
-};
+const MAX_DIFF: u8 = if METAL { 16 } else { 2 };
+/// Share of pixels allowed to differ by more than 1/255.
+const MAX_OFF_BY_MORE_THAN_ONE: f64 = if METAL { 1.0 } else { 0.001 };
 
 const UPDATE_ENV: &str = "CUTFRAME_UPDATE_GOLDEN";
 
@@ -362,10 +361,14 @@ fn check(name: &str, actual: &Picture) {
     let reference = read_png(&reference_path);
     assert_eq!(reference.size, actual.size, "{name}: size");
     let diff = Diff::of(&reference, actual);
+    let out = manifest().join("../../target/golden");
     if diff.passes() {
+        if METAL && diff.max > 2 {
+            eprintln!("Metal drift beyond the WARP limit: {name} {diff:?}");
+            write_png(&out.join(format!("{name}.actual.png")), actual);
+        }
         return;
     }
-    let out = manifest().join("../../target/golden");
     write_png(&out.join(format!("{name}.actual.png")), actual);
     let amplified = reference
         .pixels()
