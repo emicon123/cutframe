@@ -16,6 +16,12 @@ export const RESOLUTION_PRESETS: readonly {
   { id: "landscape4k", width: 3840, height: 2160 },
   { id: "shorts", width: 1080, height: 1920 },
   { id: "square", width: 1080, height: 1080 },
+  // F2.70 (task 0560): the other common aspect ratios at 1080 px on the short side.
+  { id: "classic", width: 1440, height: 1080 },
+  { id: "classicPortrait", width: 1080, height: 1440 },
+  { id: "portrait45", width: 1080, height: 1350 },
+  { id: "ultrawide", width: 2520, height: 1080 },
+  { id: "cinema", width: 2538, height: 1080 },
 ];
 
 /** Offered frame rates, as exact rationals (NTSC rates are x000/1001, never 29.97). */

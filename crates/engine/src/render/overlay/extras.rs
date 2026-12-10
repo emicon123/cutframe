@@ -22,7 +22,7 @@ pub struct MaskTarget {
     pub instance: EffectInstanceId,
 }
 
-/// Which canvas guides are shown (preference `preview.guides`).
+/// Which canvas guides are shown (a UI preference in `localStorage`, `preview.guides.v1`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CanvasGuides {
     /// Action-safe (93 %) and title-safe (90 %) rectangles.
@@ -56,9 +56,12 @@ pub struct LayoutMask {
     pub aspect: f32,
     /// The centre handle (moves the mask).
     pub center: Point,
-    /// The size handle (the corner of the mask box; on a mirror mask the band edge); `None` for a
+    /// The width handle (the middle of the mask's right edge); `None` for a linear or mirror mask.
+    pub width: Option<Point>,
+    /// The height handle (the middle of the mask's bottom edge, a mirror band's lower edge); `None`
+    /// for a linear mask.
     /// linear mask.
-    pub size: Option<Point>,
+    pub height: Option<Point>,
     /// The rotation handle.
     pub rotate: Point,
     /// The outline: closed polylines in window pixels (the shape, or for a linear / mirror mask
@@ -150,18 +153,18 @@ pub(super) fn layout_mask(
     };
     let (hx, hy) = values.half;
     let center = window((0.0, 0.0));
-    let (size, top, outline) = match values.shape.as_str() {
+    let (width, height, top, outline) = match values.shape.as_str() {
         "linear" => {
             let reach = 2.0 * aspect.max(1.0);
             let line = vec![window((-reach, 0.0)), window((reach, 0.0))];
-            (None, 0.2, vec![line])
+            (None, None, 0.2, vec![line])
         }
         "mirror" => {
             let reach = 2.0 * aspect.max(1.0);
             let lines = [-hy, hy]
                 .map(|y| vec![window((-reach, y)), window((reach, y))])
                 .to_vec();
-            (Some(window((0.0, hy))), hy, lines)
+            (None, Some(window((0.0, hy))), hy, lines)
         }
         shape => {
             let local = shape_outline(shape, (hx, hy), values.roundness);
@@ -169,7 +172,12 @@ pub(super) fn layout_mask(
             if let Some(&first) = ring.first() {
                 ring.push(first);
             }
-            (Some(window((hx, hy))), hy, vec![ring])
+            (
+                Some(window((hx, 0.0))),
+                Some(window((0.0, hy))),
+                hy,
+                vec![ring],
+            )
         }
     };
     let top_point = window((0.0, -top));
@@ -185,7 +193,8 @@ pub(super) fn layout_mask(
         v,
         aspect,
         center,
-        size,
+        width,
+        height,
         rotate,
         outline,
     })
@@ -322,13 +331,13 @@ pub(super) fn draw_mask(mesh: &mut Mesh, mask: &LayoutMask, ratio: f32) {
     };
     disc(mesh, mask.center, 5.0);
     disc(mesh, mask.rotate, super::ROTATE_RADIUS);
-    if let Some(size) = mask.size {
+    for handle in [mask.width, mask.height].into_iter().flatten() {
         mesh.square(
-            size,
+            handle,
             (super::CORNER_SIZE + 2.0 * super::HALO_WIDTH) * ratio,
             super::HALO,
         );
-        mesh.square(size, super::CORNER_SIZE * ratio, super::WHITE);
+        mesh.square(handle, super::CORNER_SIZE * ratio, super::WHITE);
     }
 }
 

@@ -249,7 +249,7 @@ combo) in one undo step. Schema v9 stores the three slots.
 
 | Type | Fields | Range checked by `check(duration)` |
 |---|---|---|
-| `VisualProps` | `position`, `scale`, `rotation`, `opacity`, `crop`, `flip`, `fit` | finite position; scale `0.01 <= abs <= 100` per axis (`MIN_SCALE`, `MAX_SCALE`; negative mirrors); opacity `0..=1`; crop insets `>= 0` with `left+right < 1`, `top+bottom < 1` |
+| `VisualProps` | `position`, `scale`, `rotation`, `opacity`, `crop`, `flip`, `fit`, `blend` (task 0560, not animated, omitted when normal) | finite position; scale `0.01 <= abs <= 100` per axis (`MIN_SCALE`, `MAX_SCALE`; negative mirrors); opacity `0..=1`; crop insets `>= 0` with `left+right < 1`, `top+bottom < 1` |
 | `AudioProps` | `volume`, `fade_in`, `fade_out`, `preserve_pitch` (time-stretch vs. tape-style resample off 1x, default true) | volume `0..=MAX_VOLUME` (4, i.e. +12 dB); fades `>= 0`, sum `<= duration` |
 
 Keyframes are sorted, unique in `time` and inside `0..=duration`, with valid easings — the same
@@ -257,7 +257,7 @@ invariant holds after a trim or split retimes them (`timeline::retime_keyframes`
 boundary keyframes so the animation inside the clip is unchanged, and `timeline::scale_keyframes`
 for speed changes; [03](03-edit-model.md) §7).
 
-`fit` is `Fit` (contain), `Fill` (cover) or `Stretch`; `visual` is `None` on audio-track clips and
+`fit` is `Fit` (contain), `Fill` (cover) or `Stretch`; `blend` is one of 13 `BlendMode`s (schema v12); `visual` is `None` on audio-track clips and
 `audio` is `None` on colour and text clips.
 
 ### 6.1 Text style (task 0510, `crates/app-core/src/text.rs`)

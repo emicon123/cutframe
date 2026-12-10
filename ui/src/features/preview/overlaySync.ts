@@ -3,33 +3,69 @@
  * paused picture, and what the UI hit-tests against.
  *
  * - `setPreviewOverlay` (fire-and-forget) carries the selection, the snapping guides of the
- *   current move and `devicePixelRatio`. It goes out at start-up (also after a webview reload,
+ *   current move, `devicePixelRatio`, the canvas guides and the mask whose handles to draw (the
+ *   mask of the one selected clip that draws, task 0560). It goes out at start-up (also after a webview reload,
  *   when the engine still has the old overlay), on every selection change, on a DPR change, and
  *   on a guide change at most once per animation frame.
  * - `previewLayout` events land in `previewStore.layout`; `getPreviewLayout` fills it once at
  *   start-up unless an event came first.
  */
-import { commands, events, type PreviewGuide_Deserialize } from "@/bindings";
+import {
+  type ClipId,
+  commands,
+  events,
+  type PreviewGuide_Deserialize,
+  type PreviewMaskTarget,
+  type TrackView_Serialize,
+} from "@/bindings";
+import { instanceOf, MASK_ID } from "@/features/compositing/mask";
 import { logError } from "@/ipc/errors";
 import { watchDevicePixelRatio } from "@/lib/pixelRatio";
 import { logTransportError } from "@/stores/playheadStore";
+import { useProjectStore } from "@/stores/projectStore";
 import { selectionStore } from "@/stores/selectionStore";
 
-import { setPreviewLayout } from "./previewStore";
+import { setPreviewLayout, usePreviewStore } from "./previewStore";
 
 let guides: readonly PreviewGuide_Deserialize[] = [];
 let frame: number | null = null;
 let sentRatio = 1;
+let sentMask: string | null = null;
+
+/**
+ * The mask of the one selected clip that draws (its linked audio aside), or `null`: its handles
+ * show while the clip is the handle clip.
+ */
+export function maskTarget(
+  tracks: readonly TrackView_Serialize[],
+  selected: readonly ClipId[],
+): PreviewMaskTarget | null {
+  const wanted = new Set(selected);
+  const visual = tracks.flatMap((track) =>
+    track.clips.filter((clip) => wanted.has(clip.id) && clip.visual != null),
+  );
+  const [only] = visual;
+  if (visual.length !== 1 || !only) return null;
+  const mask = instanceOf(only, MASK_ID);
+  return mask?.enabled ? { clip: only.id, instance: mask.id } : null;
+}
+
+const currentMask = () =>
+  maskTarget(useProjectStore.getState().state?.project.tracks ?? [], selectionStore.getState().clips);
 
 function sendOverlay(): void {
   if (frame !== null) cancelAnimationFrame(frame);
   frame = null;
   sentRatio = window.devicePixelRatio;
+  const mask = currentMask();
+  sentMask = JSON.stringify(mask);
   commands
     .setPreviewOverlay({
       selected: [...selectionStore.getState().clips],
       guides: [...guides],
       pixelRatio: sentRatio,
+      canvasGuides: { ...usePreviewStore.getState().guides },
+      mask,
     })
     .catch(logTransportError("setPreviewOverlay"));
 }
@@ -75,6 +111,13 @@ export function startPreviewSync(): () => void {
     lastClips = s.clips;
     sendOverlay();
   });
+  // A mask added, removed or turned off (the selection stays) and a canvas guide toggled.
+  const stopProject = useProjectStore.subscribe(() => {
+    if (JSON.stringify(currentMask()) !== sentMask) sendOverlay();
+  });
+  const stopGuides = usePreviewStore.subscribe((s, before) => {
+    if (s.guides !== before.guides) sendOverlay();
+  });
   // A DPR change (another monitor, display scaling) also resizes the window on Windows; macOS
   // fires no `resize` for it, so watch the ratio too.
   const onResize = () => {
@@ -88,6 +131,8 @@ export function startPreviewSync(): () => void {
     disposed = true;
     stopLayout?.();
     unsubscribe();
+    stopProject();
+    stopGuides();
     window.removeEventListener("resize", onResize);
     stopRatio();
     if (frame !== null) cancelAnimationFrame(frame);

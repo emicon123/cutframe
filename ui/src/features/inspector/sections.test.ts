@@ -121,6 +121,8 @@ describe("visibleSections", () => {
       ["animation", ["video"]],
       ["filter", ["video"]],
       ["adjust", ["video"]],
+      ["mask", ["video"]],
+      ["chromaKey", ["video"]],
       ["audio", ["video"]],
       ["keyframes", ["video"]],
       ["speed", ["video"]],
@@ -131,6 +133,8 @@ describe("visibleSections", () => {
       ["animation", ["video", "color"]],
       ["filter", ["video", "color"]],
       ["adjust", ["video", "color"]],
+      ["mask", ["video", "color"]],
+      ["chromaKey", ["video", "color"]],
     ]);
     expect(shown(["song"]).map(([id]) => id)).not.toContain("transform");
   });

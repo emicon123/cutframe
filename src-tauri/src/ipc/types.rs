@@ -1393,9 +1393,12 @@ pub struct PreviewMask {
     pub aspect: f32,
     /// The centre handle: drag to move the mask.
     pub center: PreviewPoint,
-    /// The size handle (the corner of the mask box, or a mirror band's edge); `null` for a linear
-    /// mask.
-    pub size: Option<PreviewPoint>,
+    /// The width handle (the middle of the mask's right edge); `null` for a linear or mirror
+    /// mask. Dragging it sets `width` to twice the pointer's distance along the mask's x axis.
+    pub width: Option<PreviewPoint>,
+    /// The height handle (the middle of the bottom edge, a mirror band's lower edge); `null` for a
+    /// linear mask.
+    pub height: Option<PreviewPoint>,
     /// The rotation handle.
     pub rotate: PreviewPoint,
 }
@@ -1410,7 +1413,8 @@ impl From<&engine::render::LayoutMask> for PreviewMask {
             v_axis: mask.v.into(),
             aspect: mask.aspect,
             center: mask.center.into(),
-            size: mask.size.map(Into::into),
+            width: mask.width.map(Into::into),
+            height: mask.height.map(Into::into),
             rotate: mask.rotate.into(),
         }
     }

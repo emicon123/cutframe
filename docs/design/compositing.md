@@ -19,7 +19,7 @@
 | Chroma key | A hidden `effect` package `chroma-key` (`single`), inserted first in the stack: key colour, intensity, edge softness, spill suppression, in Y'CbCr chroma distance | Canvas-space keying (would key the layers below too) |
 | One per clip | New optional manifest flag `"single": true`: `addEffect` replaces an existing instance of the same package | Hard-coded ids in the IPC handler |
 | Colour picker | `pickPreviewColor(clip, point)` renders the current frame of that clip alone with its effect stack left out (the `OfflineRenderer`, small size) and returns the colour at a canvas point. The UI arms the picker, the next press on the preview picks | Reading the preview canvas (the key is already applied there, so the picked colour would be transparent) |
-| Mask handles | Drawn by the engine (overlay pass) for the mask the inspector is editing: the shape outline, a centre handle (move), a size handle (corner of the mask box) and a rotation handle. Their window positions and the source-UV-to-window mapping are published in the preview layout, and the UI does the drag math there (view math, as for the transform handles) | A DOM layer (impossible, ADR-0005 rule 4); engine-side drags (design `preview-manipulation.md`) |
+| Mask handles | Drawn by the engine (overlay pass) for the mask the inspector is editing: the shape outline, a centre handle (move), width and height handles (the middles of the mask box's right and bottom edges, each one parameter, so each drag is one `setEffectParam` gesture) and a rotation handle. Their window positions and the source-UV-to-window mapping are published in the preview layout, and the UI does the drag math there (view math, as for the transform handles) | A DOM layer (impossible, ADR-0005 rule 4); engine-side drags (design `preview-manipulation.md`) |
 | Video with alpha | A stream whose pixel format has alpha converts with straight alpha like an image. VP9 in WebM with `alpha_mode=1` decodes with `libvpx-vp9` when the FFmpeg build has it (the Windows build does), in software | Ignoring alpha in video (the old rule) |
 | Split screen | `ApplySplitLayout { clips, layout }`: one undo step that sets position, scale, crop and fit of 2-4 clips so that each fills one cell of the layout, cropped centre to the cell's aspect | A layout object in the model (YAGNI: after applying, the clips are ordinary clips the user can tweak) |
 | Canvas presets | More presets in Project settings: 16:9, 9:16, 1:1, 4:3, 3:4, 4:5, 21:9, 2.35:1, custom | A ratio picker independent of the resolution (the size is the real setting) |
@@ -92,21 +92,21 @@ has no picture at the playhead.
 
 ## 5. Mask handles
 
-`setPreviewOverlay` gains `mask: { clip, instance } | null` (the mask section of the inspector is
-open and the clip is the handle clip). The layout gains `mask: LayoutMask | null`:
+`setPreviewOverlay` gains `mask: { clip, instance } | null`: the enabled mask of the one selected
+clip that draws (its linked audio aside); the handles show while that clip is the handle clip. The layout gains `mask: LayoutMask | null`:
 
 ```ts
 type LayoutMask = {
   instance: EffectInstanceId;
   // Window pixels of input UV (0,0), and the window vectors of +1 u and +1 v.
   origin: Point; u: Point; v: Point;
-  center: Point; size: Point; rotate: Point;   // handle positions
+  center: Point; width: Point | null; height: Point | null; rotate: Point;   // handle positions
 };
 ```
 
 The engine computes it from the handle clip's layer (`transform`, `crop`: the unit quad shows the
 UV rectangle of the crop, so UV (0,0) is extrapolated) and the instance's evaluated parameters,
-and draws the outline (polyline of the shape) plus three handles. The UI hit-tests the handles
+and draws the outline (polyline of the shape) plus the centre, width, height and rotation handles. The UI hit-tests the handles
 and, with the inverse of `origin/u/v`, turns a drag into `center`, `width`/`height` or `rotation`
 parameter values in one gesture (`setEffectParam`). Effects with `pad` before the mask shift the
 mapping slightly; the mask runs last so this only happens when a padded effect is added after it.
@@ -133,7 +133,7 @@ on position, scale, rotation and crop are replaced by the static values. One his
 ## 7. Preview guides
 
 `PreviewOverlay.guides_shown: { safeAreas, thirds, center, socialUi }` (all false by default),
-persisted in preferences (`preview.guides`). Drawn in window pixels over the canvas rectangle,
+remembered as a per-user UI preference in `localStorage` (`preview.guides.v1`, like preview quality). Drawn in window pixels over the canvas rectangle,
 semi-transparent white with the dark halo:
 
 - safe areas: action safe 93 % and title safe 90 % rectangles (EBU R 95), centred;

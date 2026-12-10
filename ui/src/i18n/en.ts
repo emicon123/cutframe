@@ -1,5 +1,6 @@
 import {
   type AudioExportFormat,
+  type BlendMode,
   type BuildProfile,
   type EffectKind,
   type EncoderKind,
@@ -20,6 +21,7 @@ import {
   type MediaStatus,
   type PreviewQuality,
   type SpeechModel,
+  type SplitLayout,
   type StillFormat,
   type SubtitleFormat,
   type UiLanguage,
@@ -162,6 +164,11 @@ export const en = {
       landscape4k: "3840 × 2160 (16:9 4K)",
       shorts: "1080 × 1920 (9:16 Shorts)",
       square: "1080 × 1080 (1:1)",
+      classic: "1440 × 1080 (4:3)",
+      classicPortrait: "1080 × 1440 (3:4)",
+      portrait45: "1080 × 1350 (4:5)",
+      ultrawide: "2520 × 1080 (21:9)",
+      cinema: "2538 × 1080 (2.35:1 cinema)",
       custom: "Custom",
     },
     width: "Width",
@@ -225,6 +232,18 @@ export const en = {
     selectForward: "Select clips forward",
     selectBackward: "Select clips backward",
     renameClip: "Rename clip",
+    /** F2.69 (task 0560): places 2-4 selected clips side by side, in rows or a grid. */
+    splitScreen: {
+      hint: "Split screen: select 2 to 4 clips that draw",
+      layout: (name: string) => `Split screen: ${name}`,
+      layouts: {
+        sideBySide: "Side by side",
+        topBottom: "Top and bottom",
+        threeColumns: "Three columns",
+        oneTwo: "One large, two small",
+        grid: "2 × 2 grid",
+      } satisfies Record<SplitLayout, string>,
+    },
     /** F3.01-F3.02 (design `captions.md` §2). */
     autoCaptions: "Auto captions…",
     mergeCaptions: "Merge captions",
@@ -1035,6 +1054,19 @@ export const en = {
       levels: { full: "Full", half: "Half", quarter: "Quarter" } satisfies Record<PreviewQuality, string>,
       hint: "Lower quality plays more smoothly; export is always full quality",
     },
+    /** F2.71 (task 0560): guides drawn over the preview, never exported. */
+    guides: {
+      menu: "Preview guides",
+      button: "Guides",
+      on: (count: number) => `Guides (${count})`,
+      kinds: {
+        safeAreas: "Safe areas",
+        thirds: "Rule of thirds",
+        center: "Centre lines",
+        socialUi: "Short-video app UI",
+      },
+      hint: "Guides only show in the preview; exports never contain them.",
+    },
     /** F1.17: a media item plays in the preview on its own. */
     source: {
       previewing: (name: string) => `Previewing ${name}`,
@@ -1131,9 +1163,63 @@ export const en = {
         crop: "Reset crop",
         flip: "Reset flip",
         fit: "Reset fit",
+        blend: "Reset blend mode",
       },
       resetAll: "Reset all",
       resetAllLabel: "Reset all transform properties",
+      /** F2.63 (task 0560): how the clip mixes with the tracks below. */
+      blend: "Blend mode",
+      blendModes: {
+        normal: "Normal",
+        darken: "Darken",
+        multiply: "Multiply",
+        colorBurn: "Colour burn",
+        lighten: "Lighten",
+        screen: "Screen",
+        colorDodge: "Colour dodge",
+        add: "Add",
+        overlay: "Overlay",
+        softLight: "Soft light",
+        hardLight: "Hard light",
+        difference: "Difference",
+        exclusion: "Exclusion",
+      } satisfies Record<BlendMode, string>,
+    },
+    /** Masks (F2.64, F2.65, task 0560; design `compositing.md` §2, §5). */
+    mask: {
+      title: "Mask",
+      shapes: "Mask shape",
+      none: "None",
+      shape: {
+        linear: "Linear",
+        mirror: "Mirror",
+        circle: "Circle",
+        rectangle: "Rectangle",
+        heart: "Heart",
+        star: "Star",
+      },
+      params: {
+        width: "Width",
+        height: "Height",
+        rotation: "Rotation",
+        roundness: "Roundness",
+        feather: "Feather",
+      },
+      invert: "Invert",
+      hint: "Drag the mask's centre, size and rotation handles in the preview.",
+      reset: "Reset mask",
+      missing: "The mask effect is not installed; the clip shows without it.",
+    },
+    /** Chroma key (F2.66, task 0560; design `compositing.md` §3, §4). */
+    chromaKey: {
+      title: "Chroma key",
+      enable: "Remove a background colour",
+      color: "Key colour",
+      colorHex: "Key colour hex",
+      pick: "Pick the colour in the preview",
+      picking: "Click the colour to remove in the preview. Esc cancels.",
+      params: { intensity: "Intensity", edge: "Edge softness", spill: "Spill removal" },
+      reset: "Reset chroma key",
     },
     /** Clip motion presets (F2.48-F2.52, task 0580; design `effects.md` §4.6, §7). */
     animation: {

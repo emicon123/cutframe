@@ -532,6 +532,41 @@ flowchart TB
   headless-preview parity test. The ignored `playback_hw` scenario `transitions` measures playback
   with two decoding readers on real clips.
 
+### 9.4 Blend modes, masks, chroma key and alpha video (task 0560, design `compositing.md`)
+
+- **Blend modes.** `VisualProps.blend` (`BlendMode`, 13 modes, not animated) reaches
+  `LayerPlan.blend`; adjustment layers are always normal. In the layer pass a non-normal layer ends
+  the current canvas pass: the layer quad is drawn into a transparent pool texture, the canvas is
+  copied to a backdrop texture, and `BlendPass` (`shaders/blend.wgsl`, one pipeline per mode via
+  the `MODE` override constant, in `BlendMode::ALL` order) writes the W3C separable blend of the
+  premultiplied layer over the backdrop back into the canvas. A transition draw uses side A's
+  mode. Normal layers keep the plain premultiplied-over path, so projects without blend modes
+  render exactly as before.
+- **Masks and chroma key** are hidden, `single` effect packages (`effects/mask`,
+  `effects/chroma-key`): they run in source space like every clip effect, so crop, transform and
+  animation apply after them. `single` makes `add_effect` replace an existing instance of the
+  same package. The mask is an SDF per shape (linear, mirror, circle, rectangle with roundness,
+  heart, star) with feather in source heights and invert; chroma key keys on CbCr distance with
+  intensity, edge softness and spill reduction.
+- **Mask handles.** `PreviewOverlay.mask` names a clip and mask instance; when it is the handle
+  clip, `PreviewLayout.mask` (`overlay/extras.rs`, `LayoutMask`) gives the mask's origin and
+  u/v axes in window pixels, its centre, size and rotation handles, and the engine draws the
+  shape outline. The UI does the drag math on these axes.
+- **Canvas guides.** `PreviewOverlay.canvas_guides` (safe areas 93 % / 90 %, thirds, centre lines,
+  a generic social-app UI frame) are drawn by `tessellate_guides`, also during playback, never in
+  export.
+- **Colour picker.** `render::pick_color` renders one clip alone (transform kept, effects
+  cleared) at most 960 px on the long side and reads the pixel under a canvas point
+  (`pick_preview_color`).
+- **Alpha video.** `frame::has_alpha` (pixel format flags) makes `ConvertParams::for_video` treat
+  the frame as straight-alpha full-range RGB; ProRes 4444 decodes with FFmpeg's decoder, VP8/VP9
+  with an alpha layer (`alpha_mode = 1`) with `libvpx-vp9` / `libvpx` where the FFmpeg build has
+  them (Windows; the macOS build has no libvpx, so VP9 alpha shows opaque there), and never with a
+  hardware decoder.
+- **Tests.** `tests/golden/compositing/` (every blend mode, every mask shape, feather, invert, a
+  moved rotated rectangle, chroma key, ProRes 4444 and VP9 alpha), the flat-colour formula test,
+  overlay mask layout tests.
+
 ## 10. Failure handling summary
 
 | Failure | Behaviour |

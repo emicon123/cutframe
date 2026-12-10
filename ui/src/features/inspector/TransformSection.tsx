@@ -19,6 +19,8 @@ import {
   type PropertyValue,
 } from "@/bindings";
 import { Button } from "@/components/ui/button";
+import { NativeSelect } from "@/components/ui/native-select";
+import { setBlendMode } from "@/features/compositing/compositingActions";
 import { t } from "@/i18n";
 import { beginGesture, type GestureSender } from "@/ipc/gesture";
 import { run } from "@/stores/appStore";
@@ -34,6 +36,7 @@ import { FieldGroup, NumberField, ResetButton, SliderField } from "./fields";
 import { anyLocked, hasPicture, type InspectorItem, type SectionProps, shared } from "./sections";
 import {
   activeCropPreset,
+  BLEND_MODES,
   CROP_PRESETS,
   CROP_SIDES,
   cropForRatio,
@@ -183,6 +186,7 @@ export function TransformSection({ targets, project }: SectionProps) {
   const sendRotateBy = (value: number, phase: EditPhase) => set({ property: "rotateBy", value }, phase);
   const opacity = shared(targets, (item) => num(visualOf(item).opacity.value, 1), 1);
   const sendOpacity = (value: number, phase: EditPhase) => set({ property: "opacity", value }, phase);
+  const blend = shared(targets, (item) => item.clip.visual?.blend ?? "normal", "normal");
   const flipH = shared(targets, (item) => visualOf(item).flip.horizontal, false);
   const flipV = shared(targets, (item) => visualOf(item).flip.vertical, false);
   const sendFlip =
@@ -309,6 +313,27 @@ export function TransformSection({ targets, project }: SectionProps) {
         send={sendOpacity}
         testId="inspector-opacity"
       />
+
+      <FieldGroup label={t.inspector.transform.blend} actions={resetButton("blend")}>
+        <NativeSelect
+          aria-label={t.inspector.transform.blend}
+          className="h-7 text-xs"
+          value={blend.mixed ? "" : blend.value}
+          disabled={disabled}
+          data-testid="inspector-blend"
+          onChange={(event) => {
+            const mode = BLEND_MODES.find((m) => m === event.target.value);
+            if (mode) setBlendMode(ids, mode);
+          }}
+        >
+          {blend.mixed && <option value="">{t.inspector.mixed}</option>}
+          {BLEND_MODES.map((mode) => (
+            <option key={mode} value={mode}>
+              {t.inspector.transform.blendModes[mode]}
+            </option>
+          ))}
+        </NativeSelect>
+      </FieldGroup>
 
       <FieldGroup label={t.inspector.transform.flip} actions={resetButton("flip")}>
         <div className="flex gap-1">

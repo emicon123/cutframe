@@ -21,9 +21,22 @@ import {
   type ClipId,
   commands,
   type EditPhase,
+  type EffectInstanceRef,
+  type ParamValue,
   type PreviewGuide_Deserialize,
   type PropertyValue,
 } from "@/bindings";
+import {
+  hitMaskHandle,
+  type MaskHandle,
+  maskRotation,
+  maskSizeAt,
+  movedMaskCenter,
+  rotatedMask,
+  type ScreenMask,
+} from "@/features/compositing/mask";
+import { pickKeyColor } from "@/features/compositing/compositingActions";
+import { canvasPointAt, disarmEyedropper, eyedropperStore } from "@/features/compositing/eyedropper";
 import { editTextClip } from "@/features/text/addText";
 import { DRAG_THRESHOLD } from "@/features/timeline/hitTest";
 import { withLinked } from "@/features/timeline/selection";
@@ -38,6 +51,7 @@ import {
   boundsOf,
   cornerCursor,
   freeScale,
+  HANDLE_RADIUS,
   hitHandle,
   hitLayer,
   lockAxis,
@@ -80,6 +94,18 @@ export type PreviewPointerDeps = {
   canvasSize: () => { width: number; height: number } | null;
   setGuides: (guides: readonly PreviewGuide_Deserialize[]) => void;
   send: (clip: ClipId, value: PropertyValue, phase: EditPhase) => Promise<unknown>;
+  /** One mask parameter (task 0560), at the playhead. */
+  sendEffect: (
+    ref: EffectInstanceRef,
+    param: string,
+    value: ParamValue,
+    phase: EditPhase,
+  ) => Promise<unknown>;
+  /** The clips the armed chroma key picker sets the key of, or `null` (task 0560). */
+  eyedropper?: () => readonly ClipId[] | null;
+  /** A pick at canvas pixel `point` on `clip`'s picture, for the key of `clips`; disarms. */
+  pick?: (clips: readonly ClipId[], clip: ClipId, point: Point) => void;
+  disarm?: () => void;
   /** A double-click on `clip`'s layer: opens the text editor when it is a title. */
   editText?: (clip: ClipId) => void;
 };
@@ -124,6 +150,11 @@ export const appPointerDeps: PreviewPointerDeps = {
   },
   setGuides: setPreviewGuides,
   send: (clip, value, phase) => commands.setClipProperty([clip], value, null, phase),
+  sendEffect: (ref, param, value, phase) =>
+    commands.setEffectParam([ref], param, value, playheadStore.getState().time, phase),
+  eyedropper: () => eyedropperStore.getState().clips,
+  pick: (clips, clip, point) => void pickKeyColor(clips, clip, point),
+  disarm: disarmEyedropper,
   editText: (clip) => void editTextClip(useProjectStore.getState().state?.project.tracks ?? [], clip),
 };
 
@@ -141,12 +172,16 @@ const ROTATE_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
 type Target =
   | { kind: "move"; layer: ScreenLayer }
   | { kind: "corner"; layer: ScreenLayer; index: 0 | 1 | 2 | 3 }
-  | { kind: "rotate"; layer: ScreenLayer };
+  | { kind: "rotate"; layer: ScreenLayer }
+  | { kind: "mask"; layer: ScreenLayer; mask: ScreenMask; handle: MaskHandle };
+
+/** What a drag sends: a clip property, or one parameter of the edited mask. */
+type DragValue = PropertyValue | { param: string; value: ParamValue };
 
 type Drag = {
   pointerId: number;
-  gesture: Gesture<PropertyValue>;
-  valueAt: (event: PointerEvent) => PropertyValue;
+  gesture: Gesture<DragValue>;
+  valueAt: (event: PointerEvent) => DragValue | null;
   /** The last value sent, as JSON: an unchanged value is not sent again. */
   last: string | null;
   move: boolean;
@@ -183,6 +218,12 @@ export function attachPreviewPointer(
   const idleCursor = () => (deps.zoomed() ? "grab" : "");
 
   const targetAt = (layout: ScreenLayout, p: Point): Target | null => {
+    const mask = layout.mask;
+    const maskLayer = mask && layout.layers.find((l) => l.clip === mask.clip);
+    if (mask && maskLayer && !maskLayer.locked) {
+      const handle = hitMaskHandle(mask, p, HANDLE_RADIUS * deps.dpr());
+      if (handle) return { kind: "mask", layer: maskLayer, mask, handle };
+    }
     const handle = hitHandle(layout, p, deps.dpr());
     if (handle) return handle;
     const layer = hitLayer(layout, p, deps.selection());
@@ -192,10 +233,16 @@ export function attachPreviewPointer(
   const cursorFor = (target: Target): string => {
     if (target.kind === "corner") return cornerCursor(target.layer, target.index);
     if (target.kind === "rotate") return ROTATE_CURSOR;
+    if (target.kind === "mask")
+      return target.handle === "rotate" ? ROTATE_CURSOR : target.handle === "center" ? "move" : "ew-resize";
     return target.layer.locked ? "" : "move";
   };
 
   const hover = (event: PointerEvent) => {
+    if (deps.eyedropper?.()) {
+      setCursor("crosshair");
+      return;
+    }
     if (deps.playing()) {
       setCursor(idleCursor());
       return;
@@ -258,8 +305,50 @@ export function attachPreviewPointer(
     };
   };
 
+  /** A mask handle: the centre moves, the width / height handles size, the top handle rotates. */
+  const maskValue = (mask: ScreenMask, handle: MaskHandle, p0: Point) => {
+    const rotation = maskRotation(mask);
+    return (event: PointerEvent): DragValue | null => {
+      const p = here(event);
+      switch (handle) {
+        case "center": {
+          const center = movedMaskCenter(mask, p0, p);
+          return center && { param: "center", value: center };
+        }
+        case "width":
+        case "height": {
+          const size = maskSizeAt(mask, handle, p);
+          return size === null ? null : { param: handle, value: size };
+        }
+        case "rotate": {
+          const angle = rotatedMask(mask, rotation, p0, p, event.shiftKey);
+          return angle === null ? null : { param: "rotation", value: angle };
+        }
+      }
+    };
+  };
+
+  const startMaskDrag = (
+    s: Extract<State, { mode: "pressed" }>,
+    target: Extract<Target, { kind: "mask" }>,
+  ) => {
+    const ref = { clip: target.mask.clip, effect: target.mask.instance };
+    const drag: Drag = {
+      pointerId: s.pointerId,
+      gesture: beginGesture<DragValue>((value, phase) =>
+        "param" in value ? deps.sendEffect(ref, value.param, value.value, phase) : Promise.resolve(),
+      ),
+      valueAt: maskValue(target.mask, target.handle, s.p0),
+      last: null,
+      move: false,
+    };
+    setCursor(cursorFor(target));
+    return { mode: "drag" as const, drag };
+  };
+
   const startDrag = (s: Extract<State, { mode: "pressed" }>): State => {
     const { target, p0, layout } = s;
+    if (target.kind === "mask") return startMaskDrag(s, target);
     const { layer } = target;
     const start = deps.values(layer.clip);
     if (!start) return { mode: "done", pointerId: s.pointerId };
@@ -272,7 +361,9 @@ export function attachPreviewPointer(
     const clip = layer.clip;
     const drag: Drag = {
       pointerId: s.pointerId,
-      gesture: beginGesture<PropertyValue>((value, phase) => deps.send(clip, value, phase)),
+      gesture: beginGesture<DragValue>((value, phase) =>
+        "property" in value ? deps.send(clip, value, phase) : Promise.resolve(),
+      ),
       valueAt,
       last: null,
       move: target.kind === "move",
@@ -283,6 +374,7 @@ export function attachPreviewPointer(
 
   const updateDrag = (drag: Drag, event: PointerEvent) => {
     const value = drag.valueAt(event);
+    if (value === null) return;
     const key = JSON.stringify(value);
     if (key === drag.last) return;
     drag.last = key;
@@ -314,6 +406,17 @@ export function attachPreviewPointer(
     }
     const layout = deps.layout();
     const p0 = here(event);
+    const armed = deps.eyedropper?.();
+    if (armed) {
+      event.preventDefault();
+      const canvas = deps.canvasSize();
+      const point = canvas && canvasPointAt(p0, layout.canvasRect, canvas);
+      const layer = layout.layers.find((l) => armed.includes(l.clip));
+      deps.disarm?.();
+      setCursor(idleCursor());
+      if (point && layer) deps.pick?.(armed, layer.clip, point);
+      return;
+    }
     const target = targetAt(layout, p0);
     if (!target) {
       deps.clear();
@@ -392,7 +495,11 @@ export function attachPreviewPointer(
     const s = state;
     if (s.mode === "drag") {
       const { drag } = s;
-      if (drag.gesture.active) void drag.gesture.commit(drag.valueAt(event));
+      const value = drag.valueAt(event);
+      if (drag.gesture.active) {
+        if (value !== null) void drag.gesture.commit(value);
+        else void drag.gesture.cancel();
+      }
       endDrag(drag, { mode: "idle" });
     }
     reset();
@@ -408,6 +515,12 @@ export function attachPreviewPointer(
   // Capture phase: before the gesture's own Escape handler and the shortcut registry, so the
   // drag ends here and Escape does nothing else (full screen stays).
   const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Escape" && state.mode === "idle" && deps.eyedropper?.()) {
+      event.preventDefault();
+      deps.disarm?.();
+      setCursor(idleCursor());
+      return;
+    }
     if (event.key !== "Escape" || state.mode !== "drag") return;
     event.preventDefault();
     cancelDrag({ mode: "done", pointerId: state.drag.pointerId });

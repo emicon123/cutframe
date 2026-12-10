@@ -9,6 +9,9 @@
  *   webview (ADR-0005 amendment §5); the native preview follows the reported rectangle.
  * - Before/after compare (F2.37, task 0540 §G): a split of the preview, never saved or exported;
  *   off again whenever the project closes or another one opens.
+ * - Canvas guides (F2.71, task 0560): safe areas, thirds, centre lines and a vertical-video UI
+ *   frame drawn by the engine over the preview, never exported; a per-user preference in
+ *   `localStorage` like quality.
  * - The layout of the paused frame on screen (`previewLayout`, preview-manipulation.md §4) for
  *   hit-testing and drag math in `pointer.ts`; fed by `overlaySync.ts`.
  */
@@ -55,6 +58,25 @@ function writeQuality(quality: PreviewQuality) {
   }
 }
 
+/** The canvas guides (`setPreviewOverlay.canvasGuides`). */
+export const CANVAS_GUIDES = ["safeAreas", "thirds", "center", "socialUi"] as const;
+export type CanvasGuideKey = (typeof CANVAS_GUIDES)[number];
+export type CanvasGuideState = Readonly<Record<CanvasGuideKey, boolean>>;
+
+const GUIDES_KEY = "preview.guides.v1";
+const NO_GUIDES: CanvasGuideState = { safeAreas: false, thirds: false, center: false, socialUi: false };
+
+function readGuides(): CanvasGuideState {
+  try {
+    const stored: unknown = JSON.parse(window.localStorage.getItem(GUIDES_KEY) ?? "null");
+    if (typeof stored !== "object" || stored === null) return NO_GUIDES;
+    const record = stored as Record<string, unknown>;
+    return Object.fromEntries(CANVAS_GUIDES.map((key) => [key, record[key] === true])) as CanvasGuideState;
+  } catch {
+    return NO_GUIDES;
+  }
+}
+
 type PreviewStore = {
   quality: PreviewQuality;
   zoom: PreviewZoom;
@@ -65,6 +87,7 @@ type PreviewStore = {
   compare: boolean;
   /** The last `previewLayout` from the engine, with non-finite coordinates dropped. */
   layout: ScreenLayout;
+  guides: CanvasGuideState;
 };
 
 export const usePreviewStore = create<PreviewStore>()(() => ({
@@ -74,7 +97,19 @@ export const usePreviewStore = create<PreviewStore>()(() => ({
   fullScreen: false,
   compare: false,
   layout: EMPTY_LAYOUT,
+  guides: readGuides(),
 }));
+
+/** Shows or hides one canvas guide; remembered for the next start. */
+export function setCanvasGuide(key: CanvasGuideKey, on: boolean): void {
+  const guides = { ...usePreviewStore.getState().guides, [key]: on };
+  usePreviewStore.setState({ guides });
+  try {
+    window.localStorage.setItem(GUIDES_KEY, JSON.stringify(guides));
+  } catch {
+    // Blocked storage: the choice lasts for this session only.
+  }
+}
 
 /** A `previewLayout` event or the `getPreviewLayout` answer. */
 export function setPreviewLayout(layout: PreviewLayout): void {

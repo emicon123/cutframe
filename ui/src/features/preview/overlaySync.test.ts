@@ -69,7 +69,15 @@ describe("preview overlay sync", () => {
     await vi.waitFor(() =>
       expect(usePreviewStore.getState().layout.layers.map((l) => l.clip)).toEqual(["a"]),
     );
-    expect(sent).toEqual([{ selected: ["a"], guides: [], pixelRatio: 1.5 }]);
+    expect(sent).toEqual([
+      {
+        selected: ["a"],
+        guides: [],
+        pixelRatio: 1.5,
+        canvasGuides: { safeAreas: false, thirds: false, center: false, socialUi: false },
+        mask: null,
+      },
+    ]);
   });
 
   it("follows previewLayout events", async () => {

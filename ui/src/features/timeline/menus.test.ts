@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { ACTIONS } from "@/features/editor/actions";
 
-import { contextMenuItems } from "./menus";
+import { contextMenuItems, splitLayoutsFor } from "./menus";
 
 describe("contextMenuItems", () => {
   it("lists the clip edits, link, detach and replace for a clip", () => {
@@ -36,6 +36,15 @@ describe("contextMenuItems", () => {
   it("names only registered actions", () => {
     const ids = new Set<string>(ACTIONS.map((a) => a.id));
     for (const entry of [...contextMenuItems("clip"), ...contextMenuItems("lane")])
-      if (entry !== "-" && entry !== "rename-clip") expect(ids.has(entry)).toBe(true);
+      if (entry !== "-" && entry !== "rename-clip" && entry !== "split-screen")
+        expect(ids.has(entry)).toBe(true);
+  });
+
+  it("offers split-screen layouts for two to four clips (F2.69)", () => {
+    expect(contextMenuItems("clip")).toContain("split-screen");
+    expect(splitLayoutsFor(1)).toEqual([]);
+    expect(splitLayoutsFor(2)).toEqual(["sideBySide", "topBottom"]);
+    expect(splitLayoutsFor(3)).toEqual(["threeColumns", "oneTwo"]);
+    expect(splitLayoutsFor(4)).toEqual(["grid"]);
   });
 });

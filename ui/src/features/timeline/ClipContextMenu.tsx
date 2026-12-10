@@ -5,6 +5,7 @@
  * keyframe diamond of a selected clip (F2.58, F2.59): the easing presets and delete.
  */
 import { Pencil } from "lucide-react";
+import { useStore } from "zustand";
 import { type MouseEvent, type ReactNode, useState } from "react";
 
 import {
@@ -23,6 +24,7 @@ import {
   shortcutLabel,
   useActionContext,
 } from "@/features/editor/actions";
+import { applySplitLayout } from "@/features/compositing/compositingActions";
 import { openPanel } from "@/features/editor/layout";
 import { EASING_PRESETS, easingKind, sharedEasing } from "@/features/keyframes/easing";
 import {
@@ -40,7 +42,7 @@ import { selectionStore, setSelection } from "@/stores/selectionStore";
 import { useUiStore } from "@/stores/uiStore";
 
 import type { Hit } from "./hitTest";
-import { contextMenuItems, type MenuEntry, type MenuTarget } from "./menus";
+import { contextMenuItems, type MenuEntry, type MenuTarget, splitLayoutsFor } from "./menus";
 import { pressSelection } from "./selection";
 
 const NO_MODIFIERS = { ctrl: false, shift: false };
@@ -148,7 +150,34 @@ function KeyframeItems() {
 function MenuItem({ entry }: { entry: MenuEntry }) {
   if (entry === "-") return <ContextMenuSeparator />;
   if (entry === "rename-clip") return <RenameClipItem />;
+  if (entry === "split-screen") return <SplitScreenItems />;
   return <ActionItem id={entry} />;
+}
+
+/**
+ * Split screen (F2.69): the layouts for the number of selected clips that draw (2-4), bottom
+ * track first; one disabled hint otherwise.
+ */
+function SplitScreenItems() {
+  const selected = useStore(selectionStore, (s) => s.clips);
+  const tracks = useProjectStore((s) => s.state?.project.tracks ?? []);
+  const wanted = new Set(selected);
+  const clips = tracks.flatMap((track) =>
+    track.clips.filter((clip) => wanted.has(clip.id) && clip.visual != null).map((clip) => clip.id),
+  );
+  const layouts = splitLayoutsFor(clips.length);
+  const locked = tracks.some((track) => track.locked && track.clips.some((clip) => wanted.has(clip.id)));
+  if (layouts.length === 0) return <ContextMenuItem disabled>{t.edit.splitScreen.hint}</ContextMenuItem>;
+  return layouts.map((layout) => (
+    <ContextMenuItem
+      key={layout}
+      disabled={locked}
+      data-testid={`split-screen-${layout}`}
+      onSelect={() => applySplitLayout(clips, layout)}
+    >
+      {t.edit.splitScreen.layout(t.edit.splitScreen.layouts[layout])}
+    </ContextMenuItem>
+  ));
 }
 
 /** "Rename clip" (F2.92) opens the Inspector and focuses its clip name field. */
@@ -167,7 +196,7 @@ function RenameClipItem() {
 }
 
 /** A registered action: the same label, shortcut and enabled state as in the Edit menu. */
-function ActionItem({ id }: { id: Exclude<MenuEntry, "-" | "rename-clip"> }) {
+function ActionItem({ id }: { id: Exclude<MenuEntry, "-" | "rename-clip" | "split-screen"> }) {
   const ctx = useActionContext();
   const action = getAction(id);
   const shortcut = shortcutLabel(action);

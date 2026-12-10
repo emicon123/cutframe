@@ -8,6 +8,7 @@ import {
   CLIP_CROP_MIN_VISIBLE,
   CLIP_SCALE_MAX,
   CLIP_SCALE_MIN,
+  type BlendMode,
   type ClipPropertyKey,
   type CropInsets,
   type FitMode,
@@ -40,7 +41,25 @@ export const DEFAULT_VISUAL: VisualProps_Serialize = {
   crop: { value: NO_CROP },
   flip: { horizontal: false, vertical: false },
   fit: "fit",
+  blend: "normal",
 };
+
+/** The blend modes (F2.63) in menu order: `BlendMode::ALL`. */
+export const BLEND_MODES = [
+  "normal",
+  "darken",
+  "multiply",
+  "colorBurn",
+  "lighten",
+  "screen",
+  "colorDodge",
+  "add",
+  "overlay",
+  "softLight",
+  "hardLight",
+  "difference",
+  "exclusion",
+] as const satisfies readonly BlendMode[];
 
 /** The visual keys the Transform section owns; "Reset all" resets these (not the audio ones). */
 export const VISUAL_KEYS = [
@@ -51,6 +70,7 @@ export const VISUAL_KEYS = [
   "crop",
   "flip",
   "fit",
+  "blend",
 ] as const satisfies readonly ClipPropertyKey[];
 
 export type VisualKey = (typeof VISUAL_KEYS)[number];
@@ -82,6 +102,8 @@ export function isOffDefault(visual: VisualProps_Serialize, key: VisualKey): boo
       return visual.flip.horizontal || visual.flip.vertical;
     case "fit":
       return visual.fit !== "fit";
+    case "blend":
+      return (visual.blend ?? "normal") !== "normal";
   }
 }
 

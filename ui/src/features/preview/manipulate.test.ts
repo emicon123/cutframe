@@ -56,6 +56,7 @@ const layout = (layers: ScreenLayer[], handles: ScreenLayout["handles"] = null):
   canvasRect,
   layers,
   handles,
+  mask: null,
 });
 
 describe("normalizeLayout", () => {

@@ -361,16 +361,16 @@ inserted between existing ones.
 
 | ID | Feature | Notes | Status |
 |---|---|---|---|
-| F2.62 | Picture-in-picture overlays on overlay tracks | | ? |
-| F2.63 | Blend modes: normal, darken, multiply, colour burn, lighten, screen, colour dodge, add, overlay, soft light, hard light, difference, exclusion | | ? |
-| F2.64 | Masks: linear, mirror (band), circle, rectangle with rounded corners, heart, star | | ? |
-| F2.65 | Mask position, size, rotation, feather, invert | | ? |
-| F2.66 | Chroma key (colour picker, intensity, edge/shadow, spill) | | ? |
-| F2.67 | Images with transparency (PNG, WebP) composite correctly | | ? |
-| F2.68 | Video with alpha channel (ProRes 4444, VP9 alpha WebM) | | ? |
-| F2.69 | Split-screen layout presets | | ? |
-| F2.70 | Canvas aspect ratio presets: 16:9, 9:16, 1:1, 4:3, 3:4, 4:5, 21:9, 2.35:1, custom | | ? |
-| F2.71 | Preview guides: safe areas, rule-of-thirds grid, centre lines, social-app UI overlay | | ? |
+| F2.62 | Picture-in-picture overlays on overlay tracks | Overlay tracks with position, scale, rotation, crop and opacity per clip (F1.70-F1.75), drawn above the main track (`overlays_draw_above_main_and_hidden_tracks_not_at_all` golden); audited in 0560, nothing missing | done |
+| F2.63 | Blend modes: normal, darken, multiply, colour burn, lighten, screen, colour dodge, add, overlay, soft light, hard light, difference, exclusion | Backend (0560): `VisualProps.blend` (13 modes, schema v12), blend pass after each non-normal layer on the R'G'B' canvas (`shaders/blend.wgsl`), goldens per mode and a flat-colour formula test (`golden/compositing/blend-*`). UI (0560): Blend mode select in Transform with reset (`CompositingInspector.test.tsx`); not manually tested in `pnpm dev` | done |
+| F2.64 | Masks: linear, mirror (band), circle, rectangle with rounded corners, heart, star | Backend (0560): hidden single-instance package `effects/mask` (SDF per shape: linear, mirror, circle, rounded rectangle, heart, star), goldens per shape. UI (0560): Mask section with shape tiles and None (`CompositingInspector.test.tsx`); not manually tested in `pnpm dev` | done |
+| F2.65 | Mask position, size, rotation, feather, invert | Backend (0560): centre, width, height, rotation, roundness, feather and invert parameters (keyframable), goldens for feather, invert and a moved rotated rectangle; `PreviewLayout.mask` with engine-drawn outline and handles. UI (0560): sliders with keyframe diamonds, Invert, preview handle drags for centre, width, height and rotation (`mask.test.ts`, `pointer.test.ts`); not manually tested in `pnpm dev` | done |
+| F2.66 | Chroma key (colour picker, intensity, edge/shadow, spill) | Backend (0560): hidden package `effects/chroma-key` (CbCr distance, intensity, edge softness, spill removal), first in the stack; `pickPreviewColor` renders the clip alone and reads a pixel; goldens. UI (0560): Chroma key section with on/off, colour field, preview eyedropper (Esc cancels) and sliders (`CompositingInspector.test.tsx`, `pointer.test.ts`); not manually tested in `pnpm dev` | done |
+| F2.67 | Images with transparency (PNG, WebP) composite correctly | PNG/WebP straight alpha is premultiplied on upload and composited over (`image_alpha_over_colour` golden); audited in 0560, nothing missing | done |
+| F2.68 | Video with alpha channel (ProRes 4444, VP9 alpha WebM) | Backend (0560): alpha pixel formats decode as straight-alpha full-range RGB, VP8/VP9 with `alpha_mode=1` decode through libvpx, never in hardware; ProRes 4444 and VP9 alpha fixtures with goldens and seek tests. Partial on macOS: its FFmpeg build has no libvpx, so VP9 alpha shows opaque there (ProRes 4444 works) | partial |
+| F2.69 | Split-screen layout presets | Backend (0560): `applySplitLayout` (side by side, top/bottom, three columns, one+two, 2x2 grid; bottom track first, centre crop to the cell, one undo step; app-core tests). UI (0560): layouts in the clip context menu for 2-4 selected clips (`menus.test.ts`); not manually tested in `pnpm dev` | done |
+| F2.70 | Canvas aspect ratio presets: 16:9, 9:16, 1:1, 4:3, 3:4, 4:5, 21:9, 2.35:1, custom | UI (0560): project settings presets 16:9, 4K, 9:16, 1:1, 4:3, 3:4, 4:5, 21:9, 2.35:1 and custom (`settings.ts`); canvas sizes were already free-form | done |
+| F2.71 | Preview guides: safe areas, rule-of-thirds grid, centre lines, social-app UI overlay | Backend (0560): `PreviewOverlay.canvasGuides` drawn by the engine over the preview (also while playing, never exported). UI (0560): Guides menu in the preview bar (safe areas, thirds, centre lines, short-video app UI), remembered in `localStorage`; not manually tested in `pnpm dev` | done |
 
 ### Stickers and overlays
 

@@ -72,6 +72,13 @@ const deps: PreviewPointerDeps = {
     log.push(`${phase} ${clip} ${value.property} ${text}`);
     return Promise.resolve(null);
   },
+  sendEffect: (ref, param, value, phase) => {
+    const text = JSON.stringify(value, (_, v: unknown) =>
+      typeof v === "number" ? Math.round(v * 1e4) / 1e4 : v,
+    );
+    log.push(`${phase} ${ref.clip}/${ref.effect} ${param} ${text}`);
+    return Promise.resolve(null);
+  },
 };
 
 const pointer = (type: string, x: number, y: number, init: PointerEventInit = {}) => {
@@ -98,7 +105,7 @@ beforeEach(() => {
   log = [];
   guides = [];
   frames = [];
-  layout = { canvasRect, layers: [bg, logo, lockedLayer], handles: null };
+  layout = { canvasRect, layers: [bg, logo, lockedLayer], handles: null, mask: null };
   selection = [];
   playing = false;
   zoomed = false;
@@ -135,7 +142,7 @@ describe("preview pointer: double-click (F2.02)", () => {
   });
 
   it("does nothing off every layer", () => {
-    layout = { canvasRect, layers: [logo], handles: null };
+    layout = { canvasRect, layers: [logo], handles: null, mask: null };
     dblclick(900, 50);
     expect(log).toEqual([]);
   });
@@ -157,7 +164,7 @@ describe("preview pointer: selection", () => {
   });
 
   it("clears the selection on a press on no layer and does not pan at fit", () => {
-    layout = { canvasRect, layers: [logo], handles: null };
+    layout = { canvasRect, layers: [logo], handles: null, mask: null };
     selection = ["logo"];
     pointer("pointerdown", 600, 300);
     pointer("pointermove", 650, 300);
@@ -274,7 +281,7 @@ describe("preview pointer: gestures", () => {
 describe("preview pointer: zoom and pan", () => {
   it("pans a zoomed preview from a press on no layer, and moves a layer instead of panning", async () => {
     zoomed = true;
-    layout = { canvasRect, layers: [logo], handles: null };
+    layout = { canvasRect, layers: [logo], handles: null, mask: null };
     pointer("pointerdown", 600, 300);
     pointer("pointermove", 620, 310);
     pointer("pointerup", 620, 310);
@@ -326,7 +333,71 @@ describe("preview pointer: cursors", () => {
     expect(at(200, 51)).toContain("grab");
     expect(at(800, 400)).toBe("");
     zoomed = true;
-    layout = { canvasRect, layers: [], handles: null };
+    layout = { canvasRect, layers: [], handles: null, mask: null };
     expect(at(10, 10)).toBe("grab");
+  });
+});
+
+describe("preview pointer: mask handles (task 0560)", () => {
+  // The logo's source (2:1) is drawn upright over 100 x 50 px at (150, 75): one source height is
+  // 50 px. A circle mask at the centre, 0.4 x 0.6 source heights, not rotated.
+  const mask = {
+    clip: "logo",
+    instance: "m1",
+    origin: { x: 150, y: 75 },
+    u: { x: 100, y: 0 },
+    v: { x: 0, y: 50 },
+    aspect: 2,
+    center: { x: 200, y: 100 },
+    width: { x: 210, y: 100 },
+    height: { x: 200, y: 115 },
+    rotate: { x: 200, y: 50 },
+  };
+
+  beforeEach(() => {
+    selection = ["logo"];
+    layout = { canvasRect, layers: [bg, logo], handles: { clip: "logo", rotate: { x: 200, y: 51 } }, mask };
+  });
+
+  it("moves the centre in source UV", async () => {
+    drag({ x: 200, y: 100 }, { x: 225, y: 110 });
+    await vi.waitFor(() => expect(log).toEqual(['update logo/m1 center {"x":0.75,"y":0.7}']));
+  });
+
+  it("sizes along the mask's own axes, in source heights", async () => {
+    drag({ x: 210, y: 100 }, { x: 230, y: 100 });
+    pointer("pointerup", 230, 100);
+    await vi.waitFor(() => expect(log).toHaveLength(2));
+    drag({ x: 200, y: 115 }, { x: 200, y: 130 });
+    await vi.waitFor(() => expect(log).toHaveLength(3));
+    expect(log).toEqual([
+      "update logo/m1 width 1.2",
+      "commit logo/m1 width 1.2",
+      "update logo/m1 height 1.2",
+    ]);
+  });
+
+  it("rotates around the centre; the mask wins over the clip's rotation handle", async () => {
+    drag({ x: 200, y: 50 }, { x: 250, y: 100 });
+    pointer("pointerup", 250, 100);
+    await vi.waitFor(() => expect(log).toEqual(["update logo/m1 rotation 90", "commit logo/m1 rotation 90"]));
+  });
+});
+
+describe("preview pointer: chroma key picker (task 0560)", () => {
+  it("picks on the armed clip's picture at the canvas pixel, then disarms", () => {
+    let armed: ClipId[] | null = ["logo"];
+    detach();
+    detach = attachPreviewPointer(element, {
+      ...deps,
+      eyedropper: () => armed,
+      disarm: () => (armed = null),
+      pick: (clips, clip, point) => log.push(`pick ${clips.join()} ${clip} ${point.x} ${point.y}`),
+    });
+    layout = { canvasRect, layers: [bg, logo], handles: null, mask: null };
+    pointer("pointerdown", 200, 100);
+    pointer("pointerdown", 200, 100);
+    // 1000 x 500 on screen, a 2000 x 1000 canvas.
+    expect(log).toEqual(["pick logo logo 400 200", "select logo"]);
   });
 });

@@ -36,8 +36,10 @@ import { useProjectStore } from "@/stores/projectStore";
 import { usePreviewOccluder } from "./occlusion";
 import { attachPreviewPointer } from "./pointer";
 import {
+  CANVAS_GUIDES,
   QUALITIES,
   reportPreviewAreaSize,
+  setCanvasGuide,
   setPreviewQuality,
   setPreviewZoom,
   usePreviewStore,
@@ -290,6 +292,7 @@ function TransportBar() {
       <div className="flex items-center justify-end gap-1">
         <ZoomMenu />
         <QualityMenu />
+        <GuidesMenu />
         <TransportButton
           testId="action-compare"
           label={actionLabel(compare, ctx)}
@@ -454,6 +457,35 @@ function QualityMenu() {
       ))}
       <DropdownMenuSeparator />
       <p className="max-w-56 px-2 py-1 text-xs text-muted-foreground">{t.preview.quality.hint}</p>
+    </BarMenu>
+  );
+}
+
+/** F2.71: canvas guides over the preview (never exported); remembered on this computer. */
+function GuidesMenu() {
+  const guides = usePreviewStore((s) => s.guides);
+  const count = CANVAS_GUIDES.filter((key) => guides[key]).length;
+  return (
+    <BarMenu
+      label={t.preview.guides.menu}
+      text={count > 0 ? t.preview.guides.on(count) : t.preview.guides.button}
+    >
+      {CANVAS_GUIDES.map((key) => (
+        <DropdownMenuCheckboxItem
+          key={key}
+          checked={guides[key]}
+          data-testid={`preview-guide-${key}`}
+          onSelect={(event) => {
+            // Several guides are often wanted at once: keep the menu open.
+            event.preventDefault();
+            setCanvasGuide(key, !guides[key]);
+          }}
+        >
+          {t.preview.guides.kinds[key]}
+        </DropdownMenuCheckboxItem>
+      ))}
+      <DropdownMenuSeparator />
+      <p className="max-w-56 px-2 py-1 text-xs text-muted-foreground">{t.preview.guides.hint}</p>
     </BarMenu>
   );
 }

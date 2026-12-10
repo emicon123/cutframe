@@ -6,11 +6,13 @@ import { t } from "@/i18n";
 
 import { AdjustSection } from "./AdjustSection";
 import { AudioSection } from "./AudioSection";
+import { ChromaKeySection } from "./ChromaKeySection";
 import { AnimationSection } from "./AnimationSection";
 import { ClipSection } from "./ClipSection";
 import { DurationSection } from "./DurationSection";
 import { FilterSection } from "./FilterSection";
 import { KeyframesSection } from "./KeyframesSection";
+import { MaskSection } from "./MaskSection";
 import {
   hasAudio,
   hasLooks,
@@ -67,6 +69,9 @@ export const SECTIONS: readonly InspectorSection[] = [
   // Looks (F2.28-F2.36, task 0540): clips that draw and adjustment clips (which show only these).
   { id: "filter", title: t.inspector.filter.title, applies: hasLooks, Component: FilterSection },
   { id: "adjust", title: t.inspector.adjust.title, applies: hasLooks, Component: AdjustSection },
+  // Masks and chroma key (F2.64-F2.66, task 0560): clips that draw.
+  { id: "mask", title: t.inspector.mask.title, applies: hasVisual, Component: MaskSection },
+  { id: "chromaKey", title: t.inspector.chromaKey.title, applies: hasVisual, Component: ChromaKeySection },
   { id: "audio", title: t.inspector.audio.title, applies: hasAudio, Component: AudioSection },
   // Keyframe navigation, add / remove at the playhead and easing (task 0520) of one clip or group.
   {

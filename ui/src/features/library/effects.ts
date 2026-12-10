@@ -29,7 +29,7 @@ export function localized(text: Readonly<Record<string, string>>, locale: Locale
 
 /** The kinds that have at least one package, in the tab order. */
 export function kindsOf(effects: readonly EffectInfo_Serialize[]): EffectKind[] {
-  return EFFECT_KINDS.filter((kind) => effects.some((effect) => effect.kind === kind));
+  return EFFECT_KINDS.filter((kind) => effects.some((effect) => effect.kind === kind && !effect.hidden));
 }
 
 /**
@@ -37,7 +37,9 @@ export function kindsOf(effects: readonly EffectInfo_Serialize[]): EffectKind[] 
  * does not know (a newer package) alphabetically, so it is never hidden.
  */
 export function categoriesOf(effects: readonly EffectInfo_Serialize[], kind: EffectKind): string[] {
-  const present = new Set(effects.filter((effect) => effect.kind === kind).map((effect) => effect.category));
+  const present = new Set(
+    effects.filter((effect) => effect.kind === kind && !effect.hidden).map((effect) => effect.category),
+  );
   const known = CATEGORY_ORDER[kind].filter((category) => present.delete(category));
   return [...known, ...[...present].sort()];
 }
@@ -63,7 +65,8 @@ export function visibleEffects(
 ): EffectInfo_Serialize[] {
   const terms = filter.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   return effects.filter((effect) => {
-    if (effect.kind !== filter.kind) return false;
+    // Mask and chroma key have their own inspector tabs (task 0560), not library tiles.
+    if (effect.kind !== filter.kind || effect.hidden) return false;
     if (filter.category !== null && effect.category !== filter.category) return false;
     if (filter.favouritesOnly && !filter.favorites.includes(effect.id)) return false;
     if (terms.length === 0) return true;

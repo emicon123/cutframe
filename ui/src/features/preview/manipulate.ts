@@ -14,6 +14,7 @@ import {
   type PreviewGuide_Deserialize,
   type PreviewLayout,
 } from "@/bindings";
+import { normalizeMask, type ScreenMask } from "@/features/compositing/mask";
 
 export type Point = { x: number; y: number };
 export type Box = { x: number; y: number; width: number; height: number };
@@ -34,12 +35,15 @@ export type ScreenLayout = {
   /** Bottom to top. */
   layers: readonly ScreenLayer[];
   handles: { clip: ClipId; rotate: Point } | null;
+  /** The handles of the mask the inspector edits (task 0560), when its clip is the handle clip. */
+  mask: ScreenMask | null;
 };
 
 export const EMPTY_LAYOUT: ScreenLayout = {
   canvasRect: { x: 0, y: 0, width: 0, height: 0 },
   layers: [],
   handles: null,
+  mask: null,
 };
 
 /** Hit radius of the corner and rotation handles, in CSS pixels. */
@@ -72,7 +76,8 @@ export function normalizeLayout(raw: PreviewLayout): ScreenLayout {
   }
   const rotate = raw.handles ? point(raw.handles.rotate) : null;
   const handles = raw.handles && rotate ? { clip: raw.handles.clip, rotate } : null;
-  return { canvasRect, layers, handles };
+  const mask = handles ? normalizeMask(raw.mask) : null;
+  return { canvasRect, layers, handles, mask };
 }
 
 /** A pointer position in window pixels: relative to the preview area, times `devicePixelRatio`. */
