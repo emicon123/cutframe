@@ -48,6 +48,13 @@ ff -f lavfi -i "$SRC_V:duration=0.5" -c:v libvpx -deadline realtime -cpu-used 8 
 ff -f lavfi -i "$SRC_V:duration=0.5" -c:v libaom-av1 -cpu-used 8 -crf 50 -pix_fmt yuv420p \
   "${EXACT[@]}" av1.mkv
 ff -f lavfi -i "$SRC_V:duration=0.3" -c:v prores_ks -profile:v 0 "${EXACT[@]}" prores.mov
+# Video with alpha (task 0560): testsrc2 whose left half is transparent. ProRes 4444 with a
+# 16-bit alpha plane, and VP9 in WebM with an alpha layer (`alpha_mode=1`, decoded by libvpx).
+ALPHA_V="$SRC_V:duration=0.3,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(lt(X,32),0,255)'"
+ff -f lavfi -i "$ALPHA_V" -c:v prores_ks -profile:v 4 -pix_fmt yuva444p10le -alpha_bits 16 \
+  "${EXACT[@]}" prores4444-alpha.mov
+ff -f lavfi -i "$ALPHA_V" -c:v libvpx-vp9 -pix_fmt yuva420p -b:v 200k -deadline realtime \
+  -cpu-used 8 "${EXACT[@]}" vp9-alpha.webm
 ff -f lavfi -i "$SRC_V:duration=0.3" -c:v mjpeg -q:v 10 -pix_fmt yuvj420p "${EXACT[@]}" mjpeg.avi
 ff -f lavfi -i "$SRC_V:duration=0.5" -c:v mpeg4 -q:v 15 "${EXACT[@]}" -f mp4 mpeg4.m4v
 

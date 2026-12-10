@@ -196,6 +196,12 @@ pub(crate) fn open_hw_decoder(
             format!("{width}x{height} is below the hardware decode minimum"),
         ));
     }
+    if super::probe::has_alpha_layer(stream) {
+        return Err(MediaError::new(
+            MediaErrorKind::UnsupportedCodec,
+            "the hardware decoder would drop the alpha layer",
+        ));
+    }
     if !copy_back_format(par(stream).format) {
         return Err(MediaError::new(
             MediaErrorKind::UnsupportedCodec,

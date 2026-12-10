@@ -75,6 +75,7 @@ RenderPlan {
                 bottom: 0.0,
             },
             opacity: 1.0,
+            blend: Normal,
             effects: [],
         },
         LayerPlan {
@@ -128,6 +129,7 @@ RenderPlan {
                 bottom: 0.0,
             },
             opacity: 1.0,
+            blend: Normal,
             effects: [],
         },
     ],

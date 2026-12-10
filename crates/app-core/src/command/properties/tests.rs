@@ -623,3 +623,22 @@ fn field_variants_map_to_their_property_key_and_serialize_by_name() {
         serde_json::json!({ "property": "flipHorizontal", "value": true })
     );
 }
+
+#[test]
+fn blend_mode_is_set_and_reset_like_fit() {
+    use crate::props::BlendMode;
+    let (p, v, c, s) = sample();
+    let after = assert_reversible(
+        &mut set(vec![v, c, s], PropertyValue::Blend(BlendMode::Multiply)),
+        &p,
+    );
+    assert_eq!(visual(&after, v).blend, BlendMode::Multiply);
+    assert_eq!(visual(&after, c).blend, BlendMode::Multiply);
+    assert_eq!(clip(&after, s), clip(&p, s));
+    let reset = assert_reversible(
+        &mut ResetClipProperties::new(vec![v], Some(vec![PropertyKey::Blend])),
+        &after,
+    );
+    assert_eq!(visual(&reset, v).blend, BlendMode::Normal);
+    assert_eq!(visual(&reset, c).blend, BlendMode::Multiply);
+}

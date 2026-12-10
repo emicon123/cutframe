@@ -388,6 +388,20 @@ pub(crate) fn decodes_to_rgb(pixel_format: &str) -> bool {
     )
 }
 
+/// True when the FFmpeg pixel format named `pixel_format` carries alpha (`yuva444p12le` from
+/// ProRes 4444, `yuva420p` from VP9 alpha, `rgba`, ...), false for opaque and unknown names.
+pub(crate) fn has_alpha(pixel_format: &str) -> bool {
+    let Ok(name) = CString::new(pixel_format) else {
+        return false;
+    };
+    // SAFETY: `name` is a valid NUL-terminated string.
+    let format = unsafe { ffi::av_get_pix_fmt(name.as_ptr()) };
+    // SAFETY: NULL for an unknown format, a static descriptor otherwise.
+    let desc = unsafe { ffi::av_pix_fmt_desc_get(format) };
+    // SAFETY: checked for NULL; descriptors are static.
+    !desc.is_null() && unsafe { (*desc).flags } & u64::from(ffi::AV_PIX_FMT_FLAG_ALPHA) != 0
+}
+
 fn damaged(detail: impl Into<String>) -> MediaError {
     MediaError::new(MediaErrorKind::Damaged, detail)
 }
@@ -834,6 +848,8 @@ mod tests {
         assert_eq!(cpu_target(ffi::AV_PIX_FMT_D3D12), None);
         assert!(decodes_to_rgb("rgb24") && decodes_to_rgb("pal8") && decodes_to_rgb("rgba"));
         assert!(decodes_to_rgb("yuva420p"));
+        assert!(has_alpha("yuva420p") && has_alpha("yuva444p12le") && has_alpha("rgba"));
+        assert!(!has_alpha("yuv420p") && !has_alpha("p010le") && !has_alpha("nonsense"));
         assert!(
             !decodes_to_rgb("yuv420p10le") && !decodes_to_rgb("gray") && !decodes_to_rgb("nope")
         );

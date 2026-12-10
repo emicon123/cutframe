@@ -74,7 +74,13 @@ fn fit() -> [f32; 4] {
 /// The layout of `project` at 0 s drawn into `rect`.
 fn layout_of(project: &Project, rect: [f32; 4], overlay: &PreviewOverlay) -> PreviewLayout {
     let plan = build_plan(project, Time::ZERO, FULL_HD, &mut NoText);
-    layout(Some(&plan), project, rect, overlay)
+    layout(
+        Some(&plan),
+        project,
+        &app_core::effects::EffectCatalog::default(),
+        rect,
+        overlay,
+    )
 }
 
 fn assert_near(actual: Point, expected: Point, what: &str) {
@@ -245,7 +251,13 @@ fn the_rotation_handle_sits_beyond_the_top_edge_in_logical_pixels() {
 #[test]
 fn a_source_preview_or_no_frame_has_no_layers() {
     let project = two_layers(false);
-    let layout = layout(None, &project, fit(), &selecting(&[TOP]));
+    let layout = layout(
+        None,
+        &project,
+        &app_core::effects::EffectCatalog::default(),
+        fit(),
+        &selecting(&[TOP]),
+    );
     assert_eq!(layout.canvas, FULL_HD);
     assert_eq!(layout.canvas_rect, fit());
     assert!(layout.layers.is_empty());
@@ -576,7 +588,13 @@ mod warp {
     fn preview(gpu: &GpuContext, project: &Project, overlay: &PreviewOverlay) -> Vec<u8> {
         let plan = build_plan(project, Time::ZERO, SIZE, &mut NoText);
         let rect = present_rect(SIZE, SIZE, PreviewView::FIT);
-        let layout = layout(Some(&plan), project, rect, overlay);
+        let layout = layout(
+            Some(&plan),
+            project,
+            &app_core::effects::EffectCatalog::default(),
+            rect,
+            overlay,
+        );
         let (_texture, canvas) = create_canvas(&gpu.device, SIZE);
         let mut compositor = Compositor::new(gpu);
         let mut frames = ReaderPool::new(None, ReaderOptions::default(), |_| {});
@@ -762,7 +780,13 @@ fn transition_layout(t: Time, selected: &[ClipId]) -> PreviewLayout {
     project.tracks[main].clips = vec![left, right];
     let plan = crate::render::plan::build_plan_with(&project, t, FULL_HD, &mut NoText, &catalog);
     assert_eq!(plan.transitions.len(), 1);
-    layout(Some(&plan), &project, fit(), &selecting(selected))
+    layout(
+        Some(&plan),
+        &project,
+        &app_core::effects::EffectCatalog::default(),
+        fit(),
+        &selecting(selected),
+    )
 }
 
 #[test]

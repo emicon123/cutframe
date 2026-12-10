@@ -30,7 +30,7 @@ pub use model::{
     ProjectId, ProjectSettings, Rgba8, Track, TrackId, TrackKind,
 };
 pub use props::{
-    Animated, AudioProps, CropInsets, Easing, FitMode, Flip, Keyframe, Vec2, VisualProps,
+    Animated, AudioProps, BlendMode, CropInsets, Easing, FitMode, Flip, Keyframe, Vec2, VisualProps,
 };
 pub use text::{
     FontRef, TextAlign, TextBackground, TextCase, TextFill, TextGlow, TextGradient, TextHighlight,

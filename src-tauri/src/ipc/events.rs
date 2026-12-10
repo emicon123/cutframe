@@ -8,7 +8,7 @@ use engine::transport::PlayState;
 use super::IpcError;
 use super::types::{
     AppInfo, ExportCapabilities, ExportOutcome, JobId, JobStage, MediaFileResult, PlaybackTarget,
-    PreviewBox, PreviewHandles, PreviewLayer, ProjectState, TransportStateView,
+    PreviewBox, PreviewHandles, PreviewLayer, PreviewMask, ProjectState, TransportStateView,
 };
 
 /// The session's encoder probe finished (once per session, after the first
@@ -166,6 +166,8 @@ pub struct PreviewLayout {
     /// The clip with handles (exactly one selected clip with a layer at the frame, on an
     /// unlocked track) and its rotation handle; `None` otherwise.
     pub handles: Option<PreviewHandles>,
+    /// The handles of the mask named by `setPreviewOverlay.mask`, when its clip has handles.
+    pub mask: Option<PreviewMask>,
 }
 
 impl From<&engine::render::PreviewLayout> for PreviewLayout {
@@ -183,6 +185,7 @@ impl From<&engine::render::PreviewLayout> for PreviewLayout {
                 clip: handles.clip,
                 rotate: handles.rotate.into(),
             }),
+            mask: layout.mask.as_ref().map(PreviewMask::from),
         }
     }
 }

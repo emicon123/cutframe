@@ -500,6 +500,7 @@ impl Clip {
             PropertyKey::Volume => Some(AnimatedMut::Scalar(&mut self.audio.as_mut()?.volume)),
             PropertyKey::Flip
             | PropertyKey::Fit
+            | PropertyKey::Blend
             | PropertyKey::FadeIn
             | PropertyKey::FadeOut
             | PropertyKey::PreservePitch => None,

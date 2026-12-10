@@ -38,14 +38,17 @@ pub use offline::{
 pub(crate) use offscreen::Readback;
 pub use offscreen::{OUTPUT_FORMAT, OffscreenFrame};
 pub use overlay::{
-    Guide, LayoutHandles, LayoutLayer, PreviewLayout, PreviewOverlay, layout as preview_layout,
+    CanvasGuides, Guide, LayoutHandles, LayoutLayer, LayoutMask, MASK_EFFECT, MaskTarget,
+    PreviewLayout, PreviewOverlay, layout as preview_layout, tessellate_guides,
 };
 pub use plan::{
     Affine2, BackgroundPlan, BlurSource, EffectPass, FillSpan, FixedMeasure, LayerContent,
     LayerPlan, NoText, PlanOptions, RenderPlan, TextLayer, TextMeasure, TransitionPlan, build_plan,
     build_plan_options, build_plan_with, render_size,
 };
-pub use sample::{SAMPLE_WIDTH, SampledFrame, sample_clip};
+pub use sample::{
+    PICK_LONG_SIDE, SAMPLE_WIDTH, SampledFrame, pick_color, pick_project, sample_clip,
+};
 pub use view::{
     MAX_ZOOM_PERCENT, MIN_ZOOM_PERCENT, PreviewQuality, PreviewView, PreviewZoom, present_rect,
     preview_render_size,

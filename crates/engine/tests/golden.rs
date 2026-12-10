@@ -1777,3 +1777,7 @@ mod effects;
 
 #[path = "golden_effects/transitions.rs"]
 mod transitions;
+
+/// Blend modes, masks, chroma key and alpha video (task 0560).
+#[path = "golden_effects/compositing.rs"]
+mod compositing;

@@ -96,6 +96,8 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::replace_clip_media,
             commands::set_clip_property,
             commands::reset_clip_properties,
+            commands::apply_split_layout,
+            commands::pick_preview_color,
             commands::toggle_keyframe,
             commands::move_keyframes,
             commands::set_keyframe_easing,

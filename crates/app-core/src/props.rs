@@ -120,6 +120,51 @@ pub enum FitMode {
     Stretch,
 }
 
+/// How a layer's colour combines with the layers below it (design `compositing.md` §1, F2.63).
+/// The separable modes of W3C Compositing Level 1, plus `add` (linear dodge).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum BlendMode {
+    #[default]
+    Normal,
+    Darken,
+    Multiply,
+    ColorBurn,
+    Lighten,
+    Screen,
+    ColorDodge,
+    Add,
+    Overlay,
+    SoftLight,
+    HardLight,
+    Difference,
+    Exclusion,
+}
+
+impl BlendMode {
+    /// Every mode, in menu order.
+    pub const ALL: [BlendMode; 13] = [
+        BlendMode::Normal,
+        BlendMode::Darken,
+        BlendMode::Multiply,
+        BlendMode::ColorBurn,
+        BlendMode::Lighten,
+        BlendMode::Screen,
+        BlendMode::ColorDodge,
+        BlendMode::Add,
+        BlendMode::Overlay,
+        BlendMode::SoftLight,
+        BlendMode::HardLight,
+        BlendMode::Difference,
+        BlendMode::Exclusion,
+    ];
+
+    pub fn is_normal(&self) -> bool {
+        *self == BlendMode::Normal
+    }
+}
+
 /// Visual properties of a clip that draws (everything on video and text tracks).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -139,6 +184,9 @@ pub struct VisualProps {
     pub crop: Animated<CropInsets>,
     pub flip: Flip,
     pub fit: FitMode,
+    /// Not animatable. Omitted from JSON when normal (schema v12).
+    #[serde(default, skip_serializing_if = "BlendMode::is_normal")]
+    pub blend: BlendMode,
 }
 
 impl Default for VisualProps {
@@ -151,6 +199,7 @@ impl Default for VisualProps {
             crop: Animated::constant(CropInsets::default()),
             flip: Flip::default(),
             fit: FitMode::Fit,
+            blend: BlendMode::Normal,
         }
     }
 }

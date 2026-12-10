@@ -24,6 +24,9 @@
 //!    a quad (texture, solid colour or placeholder stripes) through its affine transform (so
 //!    rotated, mirrored and non-uniformly scaled quads are plain draws), showing the crop's UV
 //!    sub-rectangle, opacity applied to the premultiplied colour, blended premultiplied-over.
+//!    A layer with a blend mode other than normal (design `compositing.md` §1) ends the pass: it
+//!    is drawn alone into a transparent pool texture, the canvas so far is copied into another,
+//!    and `blend.wgsl` writes their blend over the whole canvas; then the pass continues.
 //!
 //! **Effects** (task 0540, design `effects.md` §5.2): before the layer pass, each layer with
 //! [`LayerPlan::effects`] runs them over its converted source, text raster or (colour clips) a
@@ -59,7 +62,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use app_core::MediaId;
-use app_core::props::CropInsets;
+use app_core::props::{BlendMode, CropInsets};
 use bytemuck::{Pod, Zeroable};
 
 use super::GpuContext;
@@ -72,6 +75,7 @@ use crate::text::{FontLibraryHandle, TextEngine, layer_key};
 
 const SHADER: &str = include_str!("shaders/layer.wgsl");
 const BLUR_SHADER: &str = include_str!("shaders/blur.wgsl");
+const BLEND_SHADER: &str = include_str!("shaders/blend.wgsl");
 
 /// Gaussian sigma of a blurred background at `amount` 1, as a fraction of the short side of the
 /// blur texture (a quarter of the render size): about 65 canvas pixels on a 1080p canvas.
@@ -674,6 +678,120 @@ enum Bind {
     Transition(usize),
 }
 
+/// The index of `mode` in `blend.wgsl`'s `MODE` (the order of [`BlendMode::ALL`]).
+fn blend_index(mode: BlendMode) -> u32 {
+    BlendMode::ALL
+        .iter()
+        .position(|&m| m == mode)
+        .expect("every mode is listed") as u32
+}
+
+/// The blend pass (design `compositing.md` §1): one pipeline per mode (`MODE` override constant),
+/// made when first used. Writes the whole canvas without hardware blending.
+#[derive(Debug)]
+struct BlendPass {
+    module: wgpu::ShaderModule,
+    layout: wgpu::BindGroupLayout,
+    pipeline_layout: wgpu::PipelineLayout,
+    pipelines: HashMap<BlendMode, wgpu::RenderPipeline>,
+}
+
+impl BlendPass {
+    fn new(device: &wgpu::Device) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("blend"),
+            source: wgpu::ShaderSource::Wgsl(BLEND_SHADER.into()),
+        });
+        let texture = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("blend.layout"),
+            entries: &[texture(0), texture(1)],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("blend.pipeline_layout"),
+            bind_group_layouts: &[Some(&layout)],
+            ..Default::default()
+        });
+        Self {
+            module,
+            layout,
+            pipeline_layout,
+            pipelines: HashMap::new(),
+        }
+    }
+
+    /// Draws `layer` blended with `mode` over `backdrop` (a copy of `canvas`) into `canvas`.
+    fn draw(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        mode: BlendMode,
+        layer: &wgpu::TextureView,
+        backdrop: &wgpu::TextureView,
+        canvas: &wgpu::TextureView,
+    ) {
+        let (module, pipeline_layout) = (&self.module, &self.pipeline_layout);
+        let pipeline = self.pipelines.entry(mode).or_insert_with(|| {
+            let constants = [("MODE", f64::from(blend_index(mode)))];
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("blend.pipeline"),
+                layout: Some(pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module,
+                    entry_point: Some("fs_main"),
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants: &constants,
+                        ..Default::default()
+                    },
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: CANVAS_FORMAT,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        });
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("blend.group"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(layer),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(backdrop),
+                },
+            ],
+        });
+        let mut pass = canvas_pass_with(encoder, "compositor.blend", canvas, None);
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+}
+
 /// The shader's `Blur` uniform.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
@@ -931,6 +1049,9 @@ pub struct Compositor {
     targets: Vec<Target>,
     /// (uniform offset, texture) of each draw of the canvas pass, bottom to top.
     draws: Vec<(u32, Bind)>,
+    /// The draws (index into `draws`) with a blend mode other than normal, in order.
+    blended: Vec<(usize, BlendMode)>,
+    blend: BlendPass,
     /// The fill draw into the blur texture of a `Blur` background.
     blur_fill: Option<(u32, Bind)>,
     /// The draws of side A and side B of each transition of the plan, into their own textures.
@@ -967,6 +1088,8 @@ impl Compositor {
             keys: Vec::new(),
             targets: Vec::new(),
             draws: Vec::new(),
+            blended: Vec::new(),
+            blend: BlendPass::new(&gpu.device),
             blur_fill: None,
             background: None,
             sides: Vec::new(),
@@ -1384,6 +1507,7 @@ impl Compositor {
         self.layers.staging.clear();
         self.layers.staging.resize(stride * slots, 0);
         self.draws.clear();
+        self.blended.clear();
         self.blur_fill = None;
         self.sides.clear();
         self.sides.resize(plan.transitions.len(), [None, None]);
@@ -1484,6 +1608,9 @@ impl Compositor {
                     let whole = Affine2::rect(0.0, 0.0, plan.canvas.0 as f32, plan.canvas.1 as f32);
                     let uniforms = texture_uniforms(whole, render, plan.canvas);
                     let offset = put(&mut self.layers.staging, &uniforms);
+                    if !layer.blend.is_normal() {
+                        self.blended.push((self.draws.len(), layer.blend));
+                    }
                     self.draws.push((offset, Bind::Transition(n)));
                 }
                 continue;
@@ -1503,6 +1630,9 @@ impl Compositor {
                 ),
             ) {
                 let offset = put(&mut self.layers.staging, &uniforms);
+                if !layer.blend.is_normal() {
+                    self.blended.push((self.draws.len(), layer.blend));
+                }
                 self.draws.push((offset, bind));
             }
         }
@@ -1576,13 +1706,19 @@ impl Compositor {
 
         self.run_transitions(gpu, encoder, plan);
 
-        // Layer passes, split at adjustment layers (module docs).
+        // Layer passes, split at adjustment layers and blended layers (module docs).
         let mut load = Some(clear);
         let mut start = 0;
         let draws = std::mem::take(&mut self.draws);
+        let blended = std::mem::take(&mut self.blended);
+        let mut next_blend = blended.iter().peekable();
         for end in 0..=draws.len() {
+            let blend = next_blend
+                .next_if(|&&(index, _)| index == end)
+                .map(|&(_, mode)| mode);
             let adjust = match draws.get(end) {
                 Some(&(_, Bind::Adjust(index))) => Some(index),
+                Some(_) if blend.is_some() => None,
                 Some(_) => continue,
                 None => None,
             };
@@ -1596,6 +1732,28 @@ impl Compositor {
             }
             load = None;
             start = end + 1;
+            if let (Some(mode), Some(&(offset, bind))) = (blend, draws.get(end)) {
+                let size = (render.0.max(1), render.1.max(1));
+                let layer = self.fx.target(device, size);
+                {
+                    let mut pass = canvas_pass(encoder, "compositor.blend_layer", &layer, [0.0; 4]);
+                    pass.set_pipeline(&self.layers.pipeline);
+                    pass.set_bind_group(0, self.group_of(bind), &[offset]);
+                    pass.draw(0..6, 0..1);
+                }
+                let backdrop = self.fx.target(device, size);
+                encoder.copy_texture_to_texture(
+                    canvas.texture().as_image_copy(),
+                    backdrop.texture().as_image_copy(),
+                    wgpu::Extent3d {
+                        width: size.0,
+                        height: size.1,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                self.blend
+                    .draw(device, encoder, mode, &layer, &backdrop, canvas);
+            }
             if let Some(index) = adjust
                 && let Some(layer) = plan.layers.get(index)
             {
@@ -1622,6 +1780,7 @@ impl Compositor {
             }
         }
         self.draws = draws;
+        self.blended = blended;
         self.fx.finish(&gpu.queue);
     }
 
@@ -1991,6 +2150,7 @@ mod tests {
             transform,
             crop: Default::default(),
             opacity: 1.0,
+            blend: app_core::props::BlendMode::Normal,
             effects: Vec::new(),
         };
         let plan = RenderPlan {

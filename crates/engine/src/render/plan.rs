@@ -56,7 +56,7 @@ use std::ops::Range;
 use app_core::captions::{CaptionWord, active_word};
 use app_core::effects::{EffectCatalog, EffectInstanceId, EffectKind, EffectRef};
 use app_core::media::MediaKind;
-use app_core::props::{CropInsets, Flip, Vec2, VisualProps};
+use app_core::props::{BlendMode, CropInsets, Flip, Vec2, VisualProps};
 use app_core::transition::{ActiveTransition, active_transition};
 use app_core::{
     CanvasBackground, Clip, ClipId, ClipSource, FitMode, LutId, MediaId, Project, Rgba8, TextFill,
@@ -160,6 +160,9 @@ pub struct LayerPlan {
     pub crop: CropInsets,
     /// 0..=1, `VisualProps::opacity` at the plan's time. Applied to the premultiplied layer.
     pub opacity: f32,
+    /// How the layer combines with what is below it (`VisualProps::blend`, design
+    /// `compositing.md` §1). Always normal for adjustment layers.
+    pub blend: BlendMode,
     /// The clip's effect stack at the plan's time, in order (module docs). For an adjustment
     /// layer, the passes over the canvas.
     pub effects: Vec<EffectPass>,
@@ -420,6 +423,7 @@ pub fn build_plan_options(
                     transform: Affine2::rect(0.0, 0.0, canvas.0 as f32, canvas.1 as f32),
                     crop: CropInsets::default(),
                     opacity: 1.0,
+                    blend: BlendMode::Normal,
                     effects,
                 });
             }
@@ -752,6 +756,7 @@ fn layer(
         transform,
         crop,
         opacity: values.opacity,
+        blend: visual.blend,
         effects: Vec::new(),
     };
     let shape = Shape {
@@ -814,6 +819,7 @@ fn text_layer(
         transform,
         crop: CropInsets::default(),
         opacity: values.opacity,
+        blend: visual.blend,
         effects: Vec::new(),
     };
     let shape = Shape {

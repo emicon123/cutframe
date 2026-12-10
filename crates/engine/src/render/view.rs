@@ -252,6 +252,7 @@ mod warp_tests {
             transform: Affine2::rect(x, y, 32.0, 32.0),
             crop: CropInsets::default(),
             opacity: 1.0,
+            blend: app_core::props::BlendMode::Normal,
             effects: Vec::new(),
         }
     }

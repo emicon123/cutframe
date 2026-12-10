@@ -2003,16 +2003,19 @@ impl RenderLoop {
                 &view,
                 rect,
             );
-            if let Some(layout) = &layout {
-                target.overlay.encode(
-                    &gpu.device,
-                    &gpu.queue,
-                    &mut encoder,
-                    &view,
-                    surface_size,
-                    &overlay::tessellate(layout, &self.overlay),
-                );
-            }
+            // Paused: the whole overlay. Playing: only the canvas guides (task 0560).
+            let vertices = match &layout {
+                Some(layout) => overlay::tessellate(layout, &self.overlay),
+                None => overlay::tessellate_guides(rect, &self.overlay),
+            };
+            target.overlay.encode(
+                &gpu.device,
+                &gpu.queue,
+                &mut encoder,
+                &view,
+                surface_size,
+                &vertices,
+            );
         }
         gpu.queue.submit([encoder.finish()]);
         if let Some(scene) = &mut self.scene {
@@ -2075,7 +2078,7 @@ impl RenderLoop {
             .as_ref()
             .and_then(|canvas| canvas.plan.as_ref())
             .filter(|_| selectable);
-        overlay::layout(plan, project, rect, &self.overlay)
+        overlay::layout(plan, project, &self.shared.catalog, rect, &self.overlay)
     }
 }
 
@@ -2235,6 +2238,7 @@ mod tests {
             selected: vec![clip],
             guides: vec![Guide::Vertical(f32::NAN), Guide::Horizontal(540.0)],
             pixel_ratio: 100.0,
+            ..PreviewOverlay::default()
         });
         assert_eq!(
             probe.next(SHORT),
@@ -2242,6 +2246,7 @@ mod tests {
                 selected: vec![clip],
                 guides: vec![Guide::Horizontal(540.0)],
                 pixel_ratio: crate::render::overlay::MAX_PIXEL_RATIO,
+                ..PreviewOverlay::default()
             })),
             "clamped"
         );

@@ -679,8 +679,12 @@ pub struct EffectManifest {
     pub description: Option<LocalizedText>,
     /// Search-only tags, by locale.
     pub tags: BTreeMap<String, Vec<String>>,
-    /// `true`: loaded but not listed in the library (internal helpers).
+    /// `true`: loaded but not listed in the library (internal helpers, and packages with their
+    /// own inspector section such as `mask` and `chroma-key`).
     pub hidden: bool,
+    /// `true`: at most one instance per clip; adding another replaces it (`effect` kind only,
+    /// design `compositing.md`).
+    pub single: bool,
     /// How far past the input the effect may draw, a fraction of the input height on each side.
     pub pad: f32,
     /// The engine blends the output with the input by the instance's `mix`; transitions ignore it.
@@ -715,6 +719,7 @@ impl EffectManifest {
                 "description",
                 "tags",
                 "hidden",
+                "single",
                 "pad",
                 "mix",
                 "lut",
@@ -760,6 +765,16 @@ impl EffectManifest {
             None => false,
             Some(value) => boolean(value, "hidden")?,
         };
+        let single = match object.get("single") {
+            None => false,
+            Some(value) => boolean(value, "single")?,
+        };
+        if single && kind != EffectKind::Effect {
+            return Err(PackageError::manifest(
+                "single",
+                "only an effect package may be single",
+            ));
+        }
         let pad = match object.get("pad") {
             None => 0.0,
             Some(value) => {
@@ -814,6 +829,7 @@ impl EffectManifest {
             description,
             tags,
             hidden,
+            single,
             pad,
             mix,
             lut,

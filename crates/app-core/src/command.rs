@@ -11,6 +11,7 @@ mod cut;
 mod effects;
 mod freeze;
 mod keyframes;
+mod layout;
 mod linking;
 mod markers;
 mod properties;
@@ -44,6 +45,7 @@ pub use keyframes::{
     AnimRef, AnimTarget, ClearAnimation, KeyframeRef, MIX_PARAM, MoveKeyframes, RemoveKeyframes,
     SetKeyframeEasing, ToggleKeyframe,
 };
+pub use layout::{ApplySplitLayout, Cell, SplitLayout};
 pub use linking::{DetachAudio, LinkClips, UnlinkClips};
 pub use markers::{AddMarker, MarkerTarget, RemoveMarker, RenameClip, SetClipColor, UpdateMarker};
 pub use properties::{
@@ -204,6 +206,8 @@ pub enum HistoryLabel {
     SetTransitionDuration,
     /// Changing one transition parameter (one drag, typed value or toggle).
     SetTransitionParam,
+    /// Placing clips in a split-screen layout (F2.69).
+    ApplySplitLayout,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

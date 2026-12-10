@@ -52,15 +52,25 @@ pub enum TransferPath {
 /// The alpha of a source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AlphaMode {
-    /// Video: alpha is 1 whatever the frame holds.
+    /// Video without an alpha plane: alpha is 1 whatever the frame holds.
     Opaque,
-    /// Images: straight alpha, premultiplied by the pass.
+    /// Images and video with alpha: straight alpha, premultiplied by the pass.
     Straight,
 }
 
 impl ConvertParams {
-    /// The parameters of a video stream (opaque).
+    /// The parameters of a video stream: opaque, or straight alpha when its pixel format has an
+    /// alpha plane (ProRes 4444, VP9 alpha; design `compositing.md`, F2.68). Alpha formats
+    /// reach the shader as RGBA, like images.
+    /// The CPU converter writes those as full-range RGBA, whatever the stream's range tag.
     pub fn for_video(info: &VideoStreamInfo) -> Self {
+        if frame::has_alpha(&info.pixel_format) {
+            return Self {
+                matrix: None,
+                range: ColorRange::Full,
+                ..Self::new(info, AlphaMode::Straight)
+            };
+        }
         Self::new(info, AlphaMode::Opaque)
     }
 
@@ -623,6 +633,15 @@ mod tests {
 
         let p = ConvertParams::for_video(&info("yuv420p", tags("bt2020", "bt2020nc", None), None));
         assert_eq!(p.transfer, TransferPath::SdrBt2020);
+        let p = ConvertParams::for_video(&info(
+            "yuva444p12le",
+            tags("bt709", "bt709", Some("tv")),
+            None,
+        ));
+        assert_eq!(
+            (p.matrix, p.range, p.alpha),
+            (None, ColorRange::Full, AlphaMode::Straight)
+        );
         let p = ConvertParams::for_image(&info("rgb24", ColorInfo::default(), None));
         assert_eq!((p.matrix, p.range), (None, ColorRange::Full));
         assert_eq!(

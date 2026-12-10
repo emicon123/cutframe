@@ -1336,6 +1336,84 @@ pub struct PreviewOverlay {
     /// The webview's `devicePixelRatio`: logical to window pixels for line and handle sizes.
     /// Clamped to 0.5..=8; `null` (what JSON makes of a non-finite number) counts as 1.
     pub pixel_ratio: Option<f32>,
+    /// The canvas guides to draw (design `compositing.md` §7); also drawn while playing.
+    #[serde(default)]
+    pub canvas_guides: CanvasGuides,
+    /// The mask whose outline and handles are drawn (the inspector's mask section is open); its
+    /// clip must be the handle clip. `null`: none.
+    #[serde(default)]
+    pub mask: Option<PreviewMaskTarget>,
+}
+
+/// Which canvas guides the preview draws (preference `preview.guides`, F2.71).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasGuides {
+    /// Action-safe (93 %) and title-safe (90 %) rectangles.
+    pub safe_areas: bool,
+    /// Rule-of-thirds grid.
+    pub thirds: bool,
+    /// Centre lines.
+    pub center: bool,
+    /// Shaded areas where vertical short-video apps put their buttons and captions.
+    pub social_ui: bool,
+}
+
+impl From<CanvasGuides> for engine::render::CanvasGuides {
+    fn from(g: CanvasGuides) -> Self {
+        Self {
+            safe_areas: g.safe_areas,
+            thirds: g.thirds,
+            center: g.center,
+            social_ui: g.social_ui,
+        }
+    }
+}
+
+/// A mask instance of a clip (`setPreviewOverlay.mask`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewMaskTarget {
+    pub clip: ClipId,
+    pub instance: app_core::effects::EffectInstanceId,
+}
+
+/// The mask handles of `PreviewLayout` (design `compositing.md` §5), in preview-window pixels.
+/// The source UV `(u, v)` of the clip (0..1 over the whole upright source, before crop) is at
+/// `origin + u * uAxis + v * vAxis`. The mask's sizes are in input heights; one input width is
+/// `aspect` input heights.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewMask {
+    pub clip: ClipId,
+    pub instance: app_core::effects::EffectInstanceId,
+    pub origin: PreviewPoint,
+    pub u_axis: PreviewPoint,
+    pub v_axis: PreviewPoint,
+    pub aspect: f32,
+    /// The centre handle: drag to move the mask.
+    pub center: PreviewPoint,
+    /// The size handle (the corner of the mask box, or a mirror band's edge); `null` for a linear
+    /// mask.
+    pub size: Option<PreviewPoint>,
+    /// The rotation handle.
+    pub rotate: PreviewPoint,
+}
+
+impl From<&engine::render::LayoutMask> for PreviewMask {
+    fn from(mask: &engine::render::LayoutMask) -> Self {
+        Self {
+            clip: mask.clip,
+            instance: mask.instance,
+            origin: mask.origin.into(),
+            u_axis: mask.u.into(),
+            v_axis: mask.v.into(),
+            aspect: mask.aspect,
+            center: mask.center.into(),
+            size: mask.size.map(Into::into),
+            rotate: mask.rotate.into(),
+        }
+    }
 }
 
 /// A snapping guide in canvas (project) pixels, origin at the canvas' top left. `null` (a
@@ -1364,6 +1442,11 @@ impl From<PreviewOverlay> for engine::render::PreviewOverlay {
                 })
                 .collect(),
             pixel_ratio: overlay.pixel_ratio.unwrap_or(1.0),
+            canvas_guides: overlay.canvas_guides.into(),
+            mask: overlay.mask.map(|m| engine::render::MaskTarget {
+                clip: m.clip,
+                instance: m.instance,
+            }),
         }
     }
 }
@@ -1646,6 +1729,7 @@ mod tests {
                 selected: vec![clip],
                 guides: vec![Guide::Vertical(960.5), Guide::Horizontal(0.0)],
                 pixel_ratio: 1.0,
+                ..engine::render::PreviewOverlay::default()
             }
         );
         let overlay: PreviewOverlay = serde_json::from_value(serde_json::json!({
@@ -1679,6 +1763,7 @@ mod tests {
                 rotate: (32.0, -24.0),
             }),
             motion_path: Vec::new(),
+            mask: None,
         };
         let json = serde_json::to_value(crate::ipc::events::PreviewLayout::from(&layout)).unwrap();
         let point = |x: f32, y: f32| serde_json::json!({ "x": x, "y": y });
@@ -1693,6 +1778,7 @@ mod tests {
                     "locked": false,
                 }],
                 "handles": { "clip": clip.0.to_string(), "rotate": point(32.0, -24.0) },
+                "mask": null,
             })
         );
         assert_eq!(
@@ -1701,6 +1787,7 @@ mod tests {
                 "canvasRect": { "x": 0.0, "y": 0.0, "width": 0.0, "height": 0.0 },
                 "layers": [],
                 "handles": null,
+                "mask": null,
             })
         );
     }
@@ -2115,6 +2202,9 @@ pub struct EffectInfo {
     pub slots: Vec<AnimationSlot>,
     /// Whether a `combo` animation repeats every duration (design §4.6).
     pub looping: bool,
+    /// Not shown in the library: a package with its own inspector section (`mask`,
+    /// `chroma-key`) or an internal helper.
+    pub hidden: bool,
 }
 
 /// The preview strip of a package: `frames` tiles of 160 x 90 side by side, served by
@@ -2194,6 +2284,7 @@ impl EffectInfo {
             default_duration: manifest.default_duration_ms().map(millis),
             slots: manifest.slots().to_vec(),
             looping: manifest.looping(),
+            hidden: manifest.hidden,
         }
     }
 }

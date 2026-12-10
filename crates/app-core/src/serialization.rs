@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::model::Project;
 use crate::validate::ValidationError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 11;
+pub const CURRENT_SCHEMA_VERSION: u32 = 12;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
@@ -123,7 +123,20 @@ fn migrate(mut value: Value, version: u32) -> Result<Value, LoadError> {
     if version < 11 {
         value = transitions_step(value, 11);
     }
+    if version < 12 {
+        value = blend_step(value, 12);
+    }
     Ok(value)
+}
+
+/// Blend modes (design `compositing.md` §1, task 0560): `VisualProps.blend` is optional on read
+/// (absent = normal), so this step only sets `schemaVersion` to `to`. Self-contained, so a
+/// parallel schema change only renumbers it.
+fn blend_step(mut value: Value, to: u32) -> Value {
+    if let Some(project) = value.as_object_mut() {
+        project.insert("schemaVersion".to_owned(), Value::from(to));
+    }
+    value
 }
 
 /// Transitions (design `effects.md` §8, task 0550): `Clip.transition` is optional on read, so this
@@ -905,11 +918,33 @@ mod tests {
         );
     }
 
-    /// The v11 fixture is exactly what this version writes: load → save gives the same JSON. It
-    /// is the v10 fixture plus a second card on the main track and a dissolve (with parameters)
-    /// on the cut between the two cards.
+    /// The v12 fixture is exactly what this version writes: load → save gives the same JSON. It
+    /// is the v11 fixture with the second card in `screen` blend mode.
     #[test]
-    fn loads_v11_fixture_and_writes_it_back_unchanged() {
+    fn loads_v12_fixture_and_writes_it_back_unchanged() {
+        let text = include_str!("../tests/fixtures/project-v12.json");
+        let loaded = load(text).unwrap();
+        assert_eq!(loaded.source_version, 12);
+        let project = loaded.project;
+        let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
+        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        let main = project.main().unwrap();
+        let blend = |i: usize| main.clips[i].visual.as_ref().unwrap().blend;
+        assert_eq!(blend(0), crate::props::BlendMode::Normal);
+        assert_eq!(blend(1), crate::props::BlendMode::Screen);
+        assert!(
+            written["tracks"][2]["clips"][0]["visual"]
+                .get("blend")
+                .is_none(),
+            "normal is omitted"
+        );
+    }
+
+    /// The v11 fixture migrates with only `schemaVersion` changed (the blend step). It is the
+    /// v10 fixture plus a second card on the main track and a dissolve (with parameters) on the
+    /// cut between the two cards.
+    #[test]
+    fn loads_v11_fixture_and_migrates_it_to_current() {
         use crate::effects::ParamValue;
         use crate::time::Time;
 
@@ -918,7 +953,13 @@ mod tests {
         assert_eq!(loaded.source_version, 11);
         let project = loaded.project;
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
-        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(
+            written,
+            blend_step(
+                serde_json::from_str::<Value>(text).unwrap(),
+                CURRENT_SCHEMA_VERSION
+            )
+        );
         assert_eq!(from_json(&to_json(&project)).unwrap(), project);
 
         let main = project.main().unwrap();
@@ -1021,6 +1062,16 @@ mod tests {
             "ken-burns"
         );
         assert!(title.animations.r#in.is_none() && title.animations.out.is_none());
+    }
+
+    /// The blend step only bumps the version.
+    #[test]
+    fn the_blend_step_only_sets_the_version() {
+        let file = serde_json::json!({ "schemaVersion": 11, "tracks": [] });
+        assert_eq!(
+            blend_step(file, 12),
+            serde_json::json!({ "schemaVersion": 12, "tracks": [] })
+        );
     }
 
     /// The transitions step only bumps the version.

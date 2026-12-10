@@ -25,6 +25,9 @@ use bytemuck::{Pod, Zeroable};
 
 use super::plan::RenderPlan;
 
+mod extras;
+pub use extras::{CanvasGuides, LayoutMask, MASK_EFFECT, MaskTarget};
+
 const SHADER: &str = include_str!("shaders/overlay.wgsl");
 
 /// A point in preview-window pixels (physical, origin at the window's top left, `y` down).
@@ -87,6 +90,10 @@ pub struct PreviewOverlay {
     pub guides: Vec<Guide>,
     /// The webview's `devicePixelRatio`: logical to window pixels for line and handle sizes.
     pub pixel_ratio: f32,
+    /// The canvas guides the user turned on (task 0560); also drawn while playing.
+    pub canvas_guides: CanvasGuides,
+    /// The mask whose handles are drawn (the inspector's mask section is open), if any.
+    pub mask: Option<MaskTarget>,
 }
 
 impl Default for PreviewOverlay {
@@ -96,6 +103,8 @@ impl Default for PreviewOverlay {
             selected: Vec::new(),
             guides: Vec::new(),
             pixel_ratio: 1.0,
+            canvas_guides: CanvasGuides::default(),
+            mask: None,
         }
     }
 }
@@ -132,6 +141,8 @@ pub struct PreviewLayout {
     /// keyframe's easing, so the path between two keyframes is the straight line between them
     /// (an overshooting curve runs a little past its ends). Empty otherwise.
     pub motion_path: Vec<Point>,
+    /// The handles of [`PreviewOverlay::mask`] when its clip is the handle clip (task 0560).
+    pub mask: Option<LayoutMask>,
 }
 
 /// One layer of a [`PreviewLayout`].
@@ -171,6 +182,7 @@ impl PreviewLayout {
 pub fn layout(
     plan: Option<&RenderPlan>,
     project: &Project,
+    catalog: &app_core::effects::EffectCatalog,
     rect: [f32; 4],
     overlay: &PreviewOverlay,
 ) -> PreviewLayout {
@@ -224,13 +236,40 @@ pub fn layout(
                 .map(|k| to_window((w * (0.5 + k.value.x), h * (0.5 + k.value.y))))
                 .collect()
         });
+    let mask = match (plan, overlay.mask, handles) {
+        (Some(plan), Some(target), Some(handles)) if handles.clip == target.clip => plan
+            .layers
+            .iter()
+            .enumerate()
+            .find(|(index, layer)| layer.clip == target.clip && exposed(plan, *index, overlay))
+            .and_then(|(_, layer)| {
+                extras::layout_mask(
+                    plan,
+                    project,
+                    catalog,
+                    target,
+                    layer,
+                    to_window,
+                    overlay.pixel_ratio,
+                )
+            }),
+        _ => None,
+    };
     PreviewLayout {
         canvas,
         canvas_rect: rect,
         layers,
         handles,
         motion_path,
+        mask,
     }
+}
+
+/// The overlay while playing: only the canvas guides over `rect` (window pixels).
+pub fn tessellate_guides(rect: [f32; 4], overlay: &PreviewOverlay) -> Vec<OverlayVertex> {
+    let mut mesh = Mesh(Vec::new());
+    extras::draw_guides(&mut mesh, overlay.canvas_guides, rect, overlay.pixel_ratio);
+    mesh.0
 }
 
 /// Whether layer `index` of `plan` is hit-tested and gets handles: every layer except one side
@@ -289,6 +328,7 @@ pub struct OverlayVertex {
 pub fn tessellate(layout: &PreviewLayout, overlay: &PreviewOverlay) -> Vec<OverlayVertex> {
     let ratio = overlay.pixel_ratio;
     let mut mesh = Mesh(Vec::new());
+    extras::draw_guides(&mut mesh, overlay.canvas_guides, layout.canvas_rect, ratio);
     let selected = || {
         layout
             .layers
@@ -347,6 +387,9 @@ pub fn tessellate(layout: &PreviewLayout, overlay: &PreviewOverlay) -> Vec<Overl
             mesh.square(corner, (CORNER_SIZE + 2.0 * HALO_WIDTH) * ratio, HALO);
             mesh.square(corner, CORNER_SIZE * ratio, WHITE);
         }
+    }
+    if let Some(mask) = &layout.mask {
+        extras::draw_mask(&mut mesh, mask, ratio);
     }
     mesh.0
 }

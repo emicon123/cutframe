@@ -202,7 +202,36 @@ pub(crate) fn par(stream: &ffi::AVStream) -> &ffi::AVCodecParameters {
 }
 
 pub(crate) fn decoder_for(stream: &ffi::AVStream) -> Option<rsmpeg::avcodec::AVCodecRef<'static>> {
-    AVCodec::find_decoder(par(stream).codec_id)
+    let id = par(stream).codec_id;
+    // FFmpeg's own VP8/VP9 decoders ignore the alpha layer that WebM stores beside the picture
+    // (`alpha_mode=1`); libvpx decodes it into `yuva420p` (design `compositing.md`, F2.68).
+    if has_alpha_layer(stream) {
+        let name = match id {
+            ffi::AV_CODEC_ID_VP9 => Some(c"libvpx-vp9"),
+            ffi::AV_CODEC_ID_VP8 => Some(c"libvpx"),
+            _ => None,
+        };
+        if let Some(codec) = name.and_then(AVCodec::find_decoder_by_name) {
+            return Some(codec);
+        }
+    }
+    AVCodec::find_decoder(id)
+}
+
+/// Whether `stream` is a WebM/Matroska VP8 or VP9 stream with an alpha layer (`alpha_mode=1` in
+/// its metadata). Such streams decode in software (hardware decoders drop the alpha).
+pub(crate) fn has_alpha_layer(stream: &ffi::AVStream) -> bool {
+    if !matches!(
+        par(stream).codec_id,
+        ffi::AV_CODEC_ID_VP8 | ffi::AV_CODEC_ID_VP9
+    ) {
+        return false;
+    }
+    // SAFETY: the stream's metadata dictionary, may be NULL; the key is NUL-terminated.
+    let entry =
+        unsafe { ffi::av_dict_get(stream.metadata, c"alpha_mode".as_ptr(), ptr::null(), 0) };
+    // SAFETY: a found entry has a NUL-terminated value.
+    !entry.is_null() && unsafe { CStr::from_ptr((*entry).value) }.to_bytes() == b"1"
 }
 
 pub(crate) fn codec_name(id: ffi::AVCodecID) -> String {

@@ -769,6 +769,66 @@ pub fn reset_clip_properties(
     Ok(())
 }
 
+/// Places 2-4 clips in a split-screen layout (`applySplitLayout`, F2.69, design
+/// `compositing.md` §6): bottom track first, each clip fills one cell (fit, rotation 0, crop
+/// centred to the cell's aspect, scale, position; keyframes of those are replaced). One undo
+/// step; nothing is recorded when nothing changes.
+///
+/// Errors: `invalidEdit` (no clips, an unknown clip, a clip count other than the layout's cells,
+/// a clip without a picture), `trackLocked`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn apply_split_layout(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clips: Vec<ClipId>,
+    layout: app_core::command::SplitLayout,
+) -> Result<(), IpcError> {
+    let command = app_core::command::ApplySplitLayout::new(clips, layout);
+    state.edit(&app, |doc| {
+        let changes = command.changes(doc.project())?;
+        edit_if_changed(doc, EditPhase::Commit, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
+/// The chroma key's colour picker (`pickPreviewColor`, F2.66, design `compositing.md` §4): the
+/// colour of `clip` alone, with its effects left out, at canvas pixel `point` (project pixels,
+/// origin top left) of the frame at `at`. Renders off screen at most 960 px wide; no edit.
+///
+/// Errors: `invalidEdit` (unknown clip, a clip that draws nothing, a non-finite point),
+/// `unavailable` (no GPU), `io` (nothing of the clip at that point, or its media is offline).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn pick_preview_color(
+    state: State<'_, AppState>,
+    clip: ClipId,
+    at: Time,
+    point: app_core::Vec2,
+) -> Result<app_core::Rgba8, IpcError> {
+    let at = ipc_time(at)?;
+    if !(point.x.is_finite() && point.y.is_finite()) {
+        return Err(IpcError::InvalidEdit("the point is not finite".into()));
+    }
+    let project = state.snapshot();
+    if project.clip(clip).is_none_or(|(_, c)| c.visual.is_none()) {
+        return Err(IpcError::InvalidEdit("the clip draws nothing".into()));
+    }
+    let gpu = state
+        .preview
+        .as_ref()
+        .filter(|preview| preview.is_available())
+        .and_then(|preview| preview.gpu())
+        .ok_or_else(|| IpcError::Unavailable("no GPU for the colour picker".into()))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        engine::render::pick_color(gpu, &project, clip, at, (point.x, point.y))
+    })
+    .await?
+    .ok_or_else(|| IpcError::Io("no picture of the clip at that point".into()))
+}
+
 /// The keyframe diamond (`toggleKeyframe`, F2.57): per target, removes the keyframe at the
 /// playhead `at` (a timeline time, quantised down to its project frame) or adds one there with the
 /// value shown there. The first keyframe turns a property animated without a visible change;
@@ -2811,16 +2871,17 @@ pub async fn export_subtitles_dialog(
     .map_err(|err| IpcError::Internal(err.to_string()))?
 }
 
-/// Every installed effect package, for the library panel (design `effects.md` §6, task 0530).
-/// Immutable for the session: call once, filter and search locally. Packages that failed to load
-/// are not listed (a warning with the reason was logged at start-up).
+/// Every installed effect package, for the library panel (design `effects.md` §6, task 0530)
+/// and the inspector. Immutable for the session: call once, filter and search locally. `hidden`
+/// packages (mask, chroma key) are listed too, for their inspector sections; the library leaves
+/// them out. Packages that failed to load are not listed (a warning with the reason was logged at
+/// start-up).
 #[tauri::command]
 #[specta::specta]
 pub fn list_effects(state: State<'_, AppState>) -> Vec<EffectInfo> {
     state
         .effects
         .packages()
-        .filter(|package| !package.manifest.hidden)
         .map(EffectInfo::from_package)
         .collect()
 }
@@ -3195,6 +3256,9 @@ fn replaced_by(
     catalog: &app_core::effects::EffectCatalog,
     manifest: &app_core::effects::EffectManifest,
 ) -> Vec<EffectId> {
+    if manifest.single {
+        return vec![manifest.id.clone()];
+    }
     if !matches!(manifest.kind, EffectKind::Filter | EffectKind::Adjust) {
         return Vec::new();
     }

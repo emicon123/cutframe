@@ -91,6 +91,85 @@ pub fn sample_clip(
     }
 }
 
+/// Longest side of the frame [`pick_color`] renders, in pixels.
+pub const PICK_LONG_SIDE: u32 = 960;
+
+/// The project that shows only `clip` of `project` where it is, with its transform, keyframes
+/// and animations but without its effects (so a chroma key does not hide the colour being
+/// picked; design `compositing.md` §4). `None` when the clip does not exist or draws nothing.
+pub fn pick_project(project: &Project, clip: ClipId) -> Option<Project> {
+    let (_, source) = project.clip(clip)?;
+    source.visual.as_ref()?;
+    let mut clip = source.clone();
+    clip.effects.clear();
+    clip.link = None;
+    clip.transition = None;
+    let mut sample = project.clone();
+    let track = Track {
+        clips: vec![clip],
+        ..Track::new(TrackKind::Video, "Pick")
+    };
+    sample.main_track = track.id;
+    sample.tracks = vec![track];
+    sample.background = Default::default();
+    Some(sample)
+}
+
+/// The colour of `clip` (alone, effects left out) at canvas pixel `point` of the frame at `at`
+/// (clamped into the clip): the chroma key's colour picker. `None` when the clip draws nothing
+/// there (outside its picture, offline media) or does not exist. Blocks while decoding: call it
+/// from a worker.
+pub fn pick_color(
+    gpu: Arc<GpuContext>,
+    project: &Project,
+    clip: ClipId,
+    at: Time,
+    point: (f32, f32),
+) -> Option<app_core::Rgba8> {
+    let sample = pick_project(project, clip)?;
+    let source = &sample.tracks[0].clips[0];
+    let rate = sample.settings.frame_rate;
+    let first = source.start.to_frames(rate);
+    let last = (source.end() - Time(1)).to_frames(rate).max(first);
+    let n = at.to_frames(rate).clamp(first, last);
+    let (w, h) = (sample.settings.width.max(1), sample.settings.height.max(1));
+    let scale = (PICK_LONG_SIDE as f32 / w.max(h) as f32).min(1.0);
+    let size = (
+        ((w as f32 * scale).round() as u32).max(1),
+        ((h as f32 * scale).round() as u32).max(1),
+    );
+    let (px, py) = (point.0 * scale, point.1 * scale);
+    if !(px >= 0.0 && py >= 0.0 && px < size.0 as f32 && py < size.1 as f32) {
+        return None;
+    }
+    let mut renderer = OfflineRenderer::new(
+        gpu,
+        OfflineOptions {
+            max_readers: 1,
+            max_hw_readers: 1,
+            below_normal_priority: true,
+            failed_media: FailedMedia::Error,
+        },
+    );
+    match renderer.render_frame(&sample, n, size, OutputFormat::Rgba8) {
+        Ok(RenderedFrame::Rgba8(rgba)) => {
+            let at = ((py as usize) * size.0 as usize + px as usize) * 4;
+            let p = rgba.get(at..at + 4)?;
+            Some(app_core::Rgba8 {
+                r: p[0],
+                g: p[1],
+                b: p[2],
+                a: 255,
+            })
+        }
+        Ok(RenderedFrame::Gpu(_)) => None,
+        Err(err) => {
+            tracing::warn!(%err, ?clip, "cannot pick a colour of the clip");
+            None
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use app_core::effects::{EffectInstance, EffectInstanceId, EffectRef, EffectSettings};
