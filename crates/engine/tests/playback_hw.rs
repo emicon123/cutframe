@@ -22,6 +22,10 @@
 //! The run prints the process's working set before and its peak after (macOS: the resident set
 //! size before and after; VideoToolbox decode with copy-back, task 0450).
 //!
+//! Before Space the paused frame at 0 is drawn until it is exact, as the preview shows it while
+//! paused; `CUTFRAME_PLAYBACK_COLD=1` starts playing right away instead (the reader opens and
+//! seeks during the preroll).
+//!
 //! `CUTFRAME_PLAYBACK_FRAMES=1` prints every late and skipped frame.
 //!
 //! `CUTFRAME_PLAYBACK_EXPORT=1` runs a 1080p export of the same project (YouTube 1080p,
@@ -277,7 +281,6 @@ fn playback_drops_no_frames() {
     );
     let mut pool = ReaderPool::new(Some(Arc::clone(&gpu)), ReaderOptions::default(), |_| {});
     pool.set_project(&project);
-    pool.set_rate(1);
     let catalog = catalog();
     let mut compositor = Compositor::new(&gpu);
     compositor.set_catalog(Arc::clone(&catalog));
@@ -315,11 +318,41 @@ fn playback_drops_no_frames() {
     let mut held = 0u32;
     let (mut ring_min, mut underruns) = (u32::MAX, 0u32);
 
+    let first = build_plan_with(&project, Time::ZERO, size, &mut NoText, &catalog);
+    // Paused, the preview shows the frame at the playhead before Space (as the app does), so
+    // its reader is there when playback starts. `CUTFRAME_PLAYBACK_COLD=1` skips this: Space
+    // right after the reader opened (a click on the timeline and Space at once).
+    if env("CUTFRAME_PLAYBACK_COLD").is_none() {
+        let paused = Instant::now();
+        loop {
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            let outcome = compositor.render_with(
+                &gpu,
+                &mut encoder,
+                &first,
+                &mut pool,
+                &canvas,
+                MissingLayers::KeepCanvas,
+            );
+            gpu.queue.submit([encoder.finish()]);
+            compositor.submitted(&gpu);
+            if outcome.stale_layers + outcome.missing_layers == 0 {
+                break;
+            }
+            assert!(
+                paused.elapsed() < Duration::from_secs(10),
+                "the paused frame never arrived"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        eprintln!("paused frame in {:?}", paused.elapsed());
+    }
+    pool.set_rate(1);
+
     // Space: preroll until the first frame is exact and the ring is filled (or 300 ms).
     let space = Instant::now();
     playback.toggle();
     let seek_gen = transport.seek_generation();
-    let first = build_plan_with(&project, Time::ZERO, size, &mut NoText, &catalog);
     loop {
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         let outcome = compositor.render_with(

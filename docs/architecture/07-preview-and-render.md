@@ -148,7 +148,12 @@ of a reversed clip and a freeze frame at a split point). The pool gets the trans
 (`ReaderPool::set_rate`) and steers each reader by its layer's `Pace` ([§9.1](#91-speed-reverse-and-freeze-frames-task-0370)):
 above 2x transport rate or an effective rate (transport rate x clip speed) above 4x readers decode
 keyframes only; below that a reader more than two source frames behind discards non-reference
-frames, more than 500 ms behind it jumps 250 ms ahead. With the preview hidden the loop wakes every
+frames, more than 500 ms behind it jumps 250 ms ahead. A reader seeks only when the new sample time
+is out of reach (`media/readers/queue.rs`, `FrameQueue::reachable`): reachable are times inside its
+queue, up to 1 s past its last decoded frame, and, while it still decodes forward to the target of
+its last seek, up to 1 s past that target (a seek into a long GOP lands seconds early and a playhead
+moving meanwhile must not restart it; until 0.7.3 the first clip of a playback started
+mid-GOP re-sought on every frame). Anything else, a far scrub included, seeks at once. With the preview hidden the loop wakes every
 16 ms for ticks and end detection and presents nothing. Ticks go through the `on_tick` callback (the
 shell emits `playback-tick` and pauses background jobs while playing), at most 60 Hz on average and
 always once after a change.

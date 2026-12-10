@@ -127,7 +127,20 @@ impl FrameQueue {
     }
 
     /// Whether `t` is reached from what the reader has (or is about to decode) without a seek.
+    ///
+    /// While the reader still decodes forward to the target of its last seek (`approaching`),
+    /// a target up to [`NO_SEEK_WINDOW`] past that one is on the way too: the decoder already
+    /// runs from the keyframe at or before the old target, and seeking again would mostly land
+    /// on that same keyframe and start over. Without this, a playhead that moves while the
+    /// reader decodes a long GOP (phone footage: a keyframe every 4-8 s) re-seeks on every
+    /// frame and never arrives. Targets outside the window (a far scrub) still seek at once.
     fn reachable(&self, t: Time) -> bool {
+        if self
+            .approaching
+            .is_some_and(|a| t >= a && t <= a + NO_SEEK_WINDOW)
+        {
+            return true;
+        }
         let Some(front) = self.frames.front().map(|f| f.pts) else {
             // Nothing decoded since the last seek: decode on if that seek lands close before `t`.
             return self
@@ -593,6 +606,48 @@ mod tests {
         assert!(!q.retarget(t(12 * F)), "the seek to 10 F reaches 12 F");
         assert!(q.retarget(t(9 * F)), "before the running seek's target");
         assert_eq!(q.distance(t(9 * F)), None, "a seek is pending");
+    }
+
+    /// The start-of-playback bug: a seek into a long GOP lands on a keyframe seconds before its
+    /// target, and a playhead moving meanwhile must not restart the decode with a new seek.
+    #[test]
+    fn a_moving_target_does_not_restart_a_seek_into_a_long_gop() {
+        // The seek to 6 s lands on the keyframe at 0 and decodes forward.
+        let mut q = decoded(6 * S, &[0, F, 2 * F]);
+        for n in 1..=30 {
+            assert!(
+                !q.retarget(t(6 * S + n * F)),
+                "frame {n} of playback: still decoding towards the seek target"
+            );
+        }
+        for n in 3..=(6 * 30 + 31) {
+            q.push(frame(n * F, 4));
+        }
+        assert_eq!(q.select(t(6 * S + 30 * F)), Select::Exact(0));
+        assert_eq!(q.behind(t(6 * S + 30 * F)), Some(t(-F)), "arrived");
+    }
+
+    #[test]
+    fn a_far_scrub_seeks_at_once_while_decoding_towards_a_target() {
+        let mut q = decoded(6 * S, &[0, F]);
+        assert!(
+            q.retarget(t(6 * S + S + F)),
+            "past the window of the target"
+        );
+        let mut q = decoded(6 * S, &[0, F]);
+        assert!(q.retarget(t(20 * S)), "far ahead");
+        let mut q = decoded(6 * S, &[3 * S, 3 * S + F]);
+        assert!(q.retarget(t(2 * S)), "before what the reader has");
+        // Between the decoded frames and the target the old rule applies.
+        let mut q = decoded(6 * S, &[0, F]);
+        assert!(
+            !q.retarget(t(S)),
+            "within a second of the last decoded frame"
+        );
+        assert!(
+            q.retarget(t(3 * S)),
+            "neither near the frames nor past the target"
+        );
     }
 
     #[test]
