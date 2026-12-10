@@ -205,6 +205,7 @@ fn project() -> Project {
                 source_in: Time::ZERO,
                 speed,
                 reverse,
+                loop_len: None,
             };
             eprintln!(
                 "main clip: {} s at {}%, reverse {reverse}",

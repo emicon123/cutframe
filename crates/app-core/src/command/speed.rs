@@ -26,9 +26,14 @@ fn targets(project: &Project, clips: &[ClipId]) -> Result<Vec<ClipId>, CommandEr
         .into_iter()
         .filter(|&id| {
             project.clip(id).is_some_and(|(_, clip)| match clip.source {
-                ClipSource::Media { media, .. } => project
-                    .media_asset(media)
-                    .is_some_and(|m| m.kind != MediaKind::Image),
+                ClipSource::Media {
+                    media, loop_len, ..
+                } => {
+                    loop_len.is_none()
+                        && project
+                            .media_asset(media)
+                            .is_some_and(|m| m.kind != MediaKind::Image)
+                }
                 _ => false,
             })
         })

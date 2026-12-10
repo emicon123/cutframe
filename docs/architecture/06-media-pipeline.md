@@ -39,7 +39,7 @@ it is.
 
 - The walk keeps files whose extension is in `MEDIA_EXTENSIONS` (`crates/engine/src/media/mod.rs:39`:
   mp4, mov, m4v, mkv, webm, avi, mpg, mpeg, mts, m2ts, 3gp, mp3, wav, m4a, aac, flac, ogg, opus, jpg,
-  jpeg, png, webp, bmp, tif, tiff, gif, heic, heif). A file named explicitly is tried whatever its
+  jpeg, png, webp, bmp, tif, tiff, gif, apng, heic, heif). A file named explicitly is tried whatever its
   extension.
 - More than `MAX_IMPORT_FILES = 2000` media files in **one folder** fails that folder with
   `tooManyFiles`; nothing from it is imported. Other inputs still import.
@@ -61,11 +61,13 @@ block on a cloud-only file); a cancelled import reports `cancelled` and **no** `
 ## 3. Probing
 
 `engine::media::probe` reads the container with FFmpeg and decodes the first frame of every selected
-stream (a packet budget guards a corrupt file). The result is `Probed { kind, info }`:
+stream (a packet budget guards a corrupt file). A WebP whose `VP8X`/`ANIM`/`ANMF` chunks mark an
+animation bypasses FFmpeg and is probed by `image-webp` (ADR-0012, design `stickers-shapes.md` §5).
+The result is `Probed { kind, info }`:
 
 | Question | Rule |
 |---|---|
-| Kind | a video stream with a duration → `Video`; audio streams only → `Audio`; one decoded picture and no duration → `Image` (stills from FFmpeg's image demuxers; animated GIF and APNG are video) |
+| Kind | a video stream with a duration → `Video`; audio streams only → `Audio`; one decoded picture and no duration → `Image` (stills from FFmpeg's image demuxers; animated GIF, APNG and WebP are video, `MediaInfo::animated`) |
 | Video stream | not an attached picture (cover art), default disposition first, then the largest picture |
 | Audio streams | **every** stream with a decoder, default first, then file order |
 | Origin | media time zero = the earliest start of the used streams, else the container start, else 0. Media time `t` is container time `t + origin` for every stream |

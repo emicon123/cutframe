@@ -64,6 +64,7 @@ fn paced_clip(
             source_in,
             speed,
             reverse,
+            loop_len: None,
         },
         link: None,
         visual: None,

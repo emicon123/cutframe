@@ -20,3 +20,4 @@ Sections: Status, Date, Context, Decision, Rationale (incl. rejected options), C
 | [0009](0009-text-rendering.md) | Text rendering: shaping, rasterisation and fonts | Accepted |
 | [0010](0010-macos-second-platform.md) | macOS as a second platform | Accepted |
 | [0011](0011-speech-to-text.md) | Local speech-to-text for auto captions (whisper.cpp via whisper-rs, CPU) | Proposed |
+| [0012](0012-animated-webp-decoder.md) | Animated WebP decoding outside FFmpeg (`image-webp`) | Accepted |

@@ -17,6 +17,7 @@ mod markers;
 mod properties;
 #[cfg(test)]
 mod sequence_tests;
+mod shape;
 mod speed;
 #[cfg(test)]
 mod test_support;
@@ -51,6 +52,7 @@ pub use markers::{AddMarker, MarkerTarget, RemoveMarker, RenameClip, SetClipColo
 pub use properties::{
     PropertyKey, PropertyValue, ResetClipProperties, SetClipProperty, keyframe_time,
 };
+pub use shape::{SetShapeStyle, ShapeStyleValue};
 pub use speed::{SetClipReverse, SetClipSpeed};
 pub use text::{SetText, SetTextStyle, TextStyleValue};
 pub use tracks::{MoveTrack, SetTrackFlag, TrackFlag};
@@ -139,6 +141,10 @@ pub enum HistoryLabel {
     SetText,
     /// Styling titles (one drag, typed value, toggle or pick).
     SetTextStyle,
+    /// Adding a shape (the Shape menu or Edit -> Add shape).
+    AddShape,
+    /// Styling shapes (one drag, typed value, toggle or pick).
+    SetShapeStyle,
     /// Adding a timeline or clip marker (F2.88, F2.89).
     AddMarker,
     /// Removing a timeline or clip marker.

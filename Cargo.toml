@@ -20,6 +20,8 @@ base64 = "0.23"
 # Media fingerprints (CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception).
 blake3 = "1.8"
 bytemuck = { version = "1.25", features = ["derive"] }
+# Animated WebP decoding (ADR-0012): FFmpeg 7.1 has no animated WebP demuxer (MIT OR Apache-2.0, no unsafe).
+image-webp = "0.2"
 # Text shaping, bidi, line breaking, font fallback and fontdb enumeration (ADR-0009; MIT OR Apache-2.0).
 cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash"] }
 # Audio output (WASAPI on Windows; Apache-2.0).

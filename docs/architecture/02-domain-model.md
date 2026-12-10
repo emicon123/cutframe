@@ -82,7 +82,7 @@ never follow the main track.
 | `color` | `Option<Rgba8>` colour label shown on the clip (F2.92); `None` keeps the track's default |
 | `markers` | Clip markers (F2.89): sorted by `time`, unique ids, offsets from the clip's start, always inside `0..=duration` |
 | `start`, `duration` | Timeline position and length in flicks; `end() = start + duration` |
-| `source` | What it shows or plays: `media { media, source_in, speed, reverse }`, `freeze { media, source_time }` (a held still of a video, video tracks only, no sound), `color { color }`, `text { content, style: TextStyle, words: Vec<CaptionWord> }` (§6.1, §6.2) |
+| `source` | What it shows or plays: `media { media, source_in, speed, reverse, loop_len }` (`loop_len` set only for animated stills, which repeat `0..loop_len`; design `stickers-shapes.md` §3.2), `freeze { media, source_time }` (a held still of a video, video tracks only, no sound), `color { color }`, `text { content, style: TextStyle, words: Vec<CaptionWord> }` (§6.1, §6.2), `shape { style: ShapeStyle }` (a vector rectangle, ellipse, arrow or line, video tracks only, design `stickers-shapes.md` §3.3) |
 | `link` | `Option<LinkId>`: every clip of one link group moves, trims, splits and deletes together. A group with fewer than two members is normalised away |
 | `visual` | Present **exactly** on clips of video, text and caption tracks (never on adjustment clips) |
 | `audio` | Present on clips that make sound: audio-track clips, and video-track media clips whose media has audio that was not detached |
@@ -142,7 +142,7 @@ integer percent (`10..=10_000`, 100 = 1x, rejected on load otherwise); all mappi
 math. With `p` = speed, `a = source_in`, `d = duration`, `o = t - start`:
 
 - `Clip::source_end()` = `a + ceil(d × p / 100)`, the exclusive end of the used range (`None` for
-  freeze, colour and text).
+  freeze, colour, text and shape).
 - `Clip::source_time(t)` = `a + floor(o × p / 100)` forward, `source_end - 1 - floor(o × p / 100)`
   reversed, for `t` inside the clip; a freeze clip returns its `source_time`. At 1x forward this is
   the old `source_in + (t - start)`.
@@ -153,6 +153,11 @@ math. With `p` = speed, `a = source_in`, `d = duration`, `o = t - start`:
 - `Clip::extend_room(media_len)`: how far each edge can grow before the range leaves the media
   (trim clamps).
 - `Clip::content_at(t)` / `offset_of_content(c)`: the anchor content of followers and its inverse.
+
+A media clip with `loop_len` (an `animated` GIF/APNG/WebP still) repeats its source forever: with
+`L = loop_len`, `source_time(t) = (a + o) mod L`, `source_end() == L`, `extend_room` is unlimited,
+`content_at`/`offset_of_content` wrap the same way, and speed/reverse are forbidden (design
+`stickers-shapes.md` §3.2).
 
 Images always have `speed` 1x and `reverse` false, so they still run from `source_in == 0`.
 
@@ -354,14 +359,15 @@ every command result must satisfy. It returns the first violation, never repairs
 | Text | `TextTooLong` (content over `MAX_TEXT_LEN`), `TextStyle { field }` (first style field out of range, also for disabled sub-styles), `CaptionWords` (word timings break §6.2) |
 | Effects | `ClipEffects` (effects on a clip that cannot hold them, a bad `mix` or value), `DuplicateEffect` (an instance id used twice), `Lut` (duplicate LUT id, blank name, an instance naming an unknown LUT) |
 | Transitions | `ClipTransition` (not on a video track, no adjacent next clip, a duration that is not positive, version 0, a non-finite value, or the halves into and out of a clip longer than the clip) |
-| Media | `Media(MediaProblem)` — `DuplicateId`, `EmptyPath`, `InvalidHash`, `MissingVideo`, `UnexpectedVideo`, `MissingDuration`, `UnexpectedDuration`, `MissingFrameRate`, `MissingAudio`, `UnexpectedAudio`, `EmptySize`, `InvalidBitDepth`, `InvalidAudioStream`, `HdrMismatch` |
+| Shape | `Shape { field }` (first `ShapeStyle` field out of range, or neither fill nor stroke) |
+| Media | `Media(MediaProblem)` - `DuplicateId`, `EmptyPath`, `InvalidHash`, `MissingVideo`, `UnexpectedVideo`, `MissingDuration`, `UnexpectedDuration`, `MissingFrameRate`, `MissingAudio`, `UnexpectedAudio`, `EmptySize`, `InvalidBitDepth`, `InvalidAudioStream`, `HdrMismatch`, `AnimatedWithoutVideo` |
 
 Rules worth spelling out because they drive UI behaviour:
 
 - `visual.is_some() == (kind != Audio)`, and an audio-track clip must have `audio`.
 - A `Media` clip on a video track is allowed for video and image media; on an audio track only for
   media that actually has audio; a colour clip only on video, a text clip only on text and caption tracks (nothing else on a caption track),
-  an adjustment clip only on an adjustment track (and nothing else there).
+  an adjustment clip only on an adjustment track (and nothing else there), a shape clip only on video.
 - Images have no duration, no frame rate and no audio; audio media has no video stream.
 - Media validation runs at import (`AddMedia`, `RelinkMedia`) and at load, so a project can never
   contain a half-probed asset.

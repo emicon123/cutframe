@@ -14,6 +14,7 @@ pub mod media;
 pub mod model;
 pub mod props;
 pub mod serialization;
+pub mod shape;
 pub mod subtitles;
 pub mod text;
 pub mod time;
@@ -32,6 +33,7 @@ pub use model::{
 pub use props::{
     Animated, AudioProps, BlendMode, CropInsets, Easing, FitMode, Flip, Keyframe, Vec2, VisualProps,
 };
+pub use shape::{DEFAULT_SHAPE_DURATION, ShapeKind, ShapeStroke, ShapeStyle};
 pub use text::{
     FontRef, TextAlign, TextBackground, TextCase, TextFill, TextGlow, TextGradient, TextHighlight,
     TextShadow, TextStroke, TextStyle,

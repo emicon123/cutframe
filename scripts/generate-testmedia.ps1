@@ -241,6 +241,38 @@ if (want "photo-alpha-1920x1080.png") {
     $made.Add("photo-alpha-1920x1080.png")
 }
 
+# 8b. Animated stickers (F2.73, design `stickers-shapes.md`): one looping clip in each format the
+# import accepts besides PNG. Alpha pulses so a dropped background shows through.
+if (want "sticker-animated-gif-3s.gif") {
+    Write-Host "  sticker-animated-gif-3s.gif (480x480, 12 fps, 3 s, looping)"
+    $disc = "color=c=0x000000:s=480x480:r=12:d=3,format=rgba,geq=r='255*abs(sin(2*PI*(X/480+T)))':g='255*abs(sin(2*PI*(Y/480+T)))':b='255*abs(sin(2*PI*T))':a='if(lt(hypot(X-240\,Y-240)\,120+60*abs(sin(2*PI*T)))\,255\,0)'"
+    ff @(
+        "-f", "lavfi", "-i", $disc, "-c:v", "gif", "-loop", "0",
+        (Join-Path $OutDir "sticker-animated-gif-3s.gif")
+    )
+    $made.Add("sticker-animated-gif-3s.gif")
+}
+
+if (want "sticker-animated-apng-3s.png") {
+    Write-Host "  sticker-animated-apng-3s.png (480x480 APNG, 12 fps, 3 s, looping)"
+    $disc = "color=c=0x000000:s=480x480:r=12:d=3,format=rgba,geq=r='255*abs(sin(2*PI*(X/480+T)))':g='255*abs(sin(2*PI*(Y/480+T)))':b='255*abs(sin(2*PI*T))':a='if(lt(hypot(X-240\,Y-240)\,120+60*abs(sin(2*PI*T)))\,255\,0)'"
+    ff @(
+        "-f", "lavfi", "-i", $disc, "-c:v", "apng", "-plays", "0", "-f", "apng",
+        (Join-Path $OutDir "sticker-animated-apng-3s.png")
+    )
+    $made.Add("sticker-animated-apng-3s.png")
+}
+
+if (want "sticker-animated-webp-3s.webp") {
+    Write-Host "  sticker-animated-webp-3s.webp (480x480 animated WebP, 12 fps, 3 s, looping)"
+    $disc = "color=c=0x000000:s=480x480:r=12:d=3,format=rgba,geq=r='255*abs(sin(2*PI*(X/480+T)))':g='255*abs(sin(2*PI*(Y/480+T)))':b='255*abs(sin(2*PI*T))':a='if(lt(hypot(X-240\,Y-240)\,120+60*abs(sin(2*PI*T)))\,255\,0)'"
+    ff @(
+        "-f", "lavfi", "-i", $disc, "-c:v", "libwebp_anim", "-loop", "0", "-pix_fmt", "yuva420p",
+        "-quality", "80", (Join-Path $OutDir "sticker-animated-webp-3s.webp")
+    )
+    $made.Add("sticker-animated-webp-3s.webp")
+}
+
 # 9. Audio: a two-minute MP3 "song", a WAV voice-over, an M4A voice memo.
 if (want "audio-song-44k-stereo-2min.mp3") {
     Write-Host "  audio-song-44k-stereo-2min.mp3 (44.1 kHz stereo, 2 min)"
@@ -307,7 +339,7 @@ if (want "truncated-long-1080p-h264.mp4") {
 Remove-Item $tmp -Recurse -Force
 Write-Host ""
 Write-Host "Generated in $OutDir :"
-Get-ChildItem $OutDir -Recurse -File -Include *.mp4,*.mov,*.mp3,*.wav,*.m4a,*.heic,*.jpg,*.png |
+Get-ChildItem $OutDir -Recurse -File -Include *.mp4,*.mov,*.mp3,*.wav,*.m4a,*.heic,*.jpg,*.png,*.gif,*.webp |
     Sort-Object FullName |
     ForEach-Object {
         $rel = $_.FullName.Substring($OutDir.Length).TrimStart('\')

@@ -1,4 +1,4 @@
-import { FolderSearch, Link, ListStart, MonitorPlay, Plus, Trash2, Upload } from "lucide-react";
+import { FolderSearch, Link, ListStart, MonitorPlay, Plus, Sticker, Trash2, Upload } from "lucide-react";
 import { type KeyboardEvent, type MouseEvent, type PointerEvent, useEffect, useRef, useState } from "react";
 
 import type { MediaId, MediaView_Serialize } from "@/bindings";
@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/context-menu";
 import { bindingLabel } from "@/features/editor/actions";
 import { usePreviewOccluder } from "@/features/preview/occlusion";
+import { addStickerFromDialog } from "@/features/stickers/stickerActions";
 import { t } from "@/i18n";
 import { appendMedia, insertMediaAtPlayhead } from "@/features/timeline/addActions";
 import { isDeleteKey } from "@/lib/platform";
@@ -252,6 +253,10 @@ export function MediaBrowser({ media, layout }: { media: MediaView_Serialize[]; 
           <ContextMenuItem onSelect={() => void importFromDialog()}>
             <Upload aria-hidden />
             {t.file.importMedia}
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={() => void addStickerFromDialog()} data-testid="context-add-sticker">
+            <Sticker aria-hidden />
+            {t.mediaBin.addSticker}
           </ContextMenuItem>
           <ContextMenuSeparator />
           <ContextMenuItem disabled={single === undefined} onSelect={() => single && previewMedia(single)}>

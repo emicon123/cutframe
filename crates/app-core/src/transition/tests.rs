@@ -299,6 +299,7 @@ fn media_clip(percent: u16, reverse: bool) -> Clip {
         source_in: secs(1.0),
         speed: Speed::new(percent).unwrap(),
         reverse,
+        loop_len: None,
     };
     clip
 }

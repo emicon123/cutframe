@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::effects::{ClipAnimations, EffectInstance};
 use crate::media::{MediaAsset, MediaId, MediaPath};
 use crate::props::{AudioProps, VisualProps};
+use crate::shape::ShapeStyle;
 use crate::time::{FrameRate, Speed, Time};
 
 macro_rules! id_type {
@@ -77,6 +78,8 @@ pub const DEFAULT_IMAGE_DURATION: Time = Time::from_seconds(5);
 pub const DEFAULT_COLOR_DURATION: Time = Time::from_seconds(5);
 /// Default length of a new text clip.
 pub const DEFAULT_TEXT_DURATION: Time = Time::from_seconds(3);
+/// Default length of a new shape clip (design `stickers-shapes.md` §3.3).
+pub const DEFAULT_SHAPE_DURATION: Time = DEFAULT_IMAGE_DURATION;
 /// Commands that create or shorten clips keep at least this many project frames.
 pub const MIN_CLIP_FRAMES: i64 = 1;
 
@@ -252,10 +255,16 @@ pub enum ClipSource {
     Media {
         media: MediaId,
         source_in: Time,
-        /// Playback speed; always [`Speed::NORMAL`] on image media.
+        /// Playback speed; always [`Speed::NORMAL`] on image media and on looping stills.
         speed: Speed,
-        /// Plays the used source range backwards. Always false on image media.
+        /// Plays the used source range backwards. Always false on image media and on looping
+        /// stills.
         reverse: bool,
+        /// Animated stills only: one loop of the source, in media time. The clip repeats
+        /// `0..loop_len` for its whole (freely trimmable) length; `source_in` is the phase
+        /// (design `stickers-shapes.md` §3.2).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        loop_len: Option<Time>,
     },
     /// A still of video `media` at media time `source_time`: the frame a sample-and-hold lookup
     /// at that time returns (freeze frame, F1.82). Video tracks only; no audio.
@@ -275,6 +284,9 @@ pub enum ClipSource {
     /// An adjustment segment (design `effects.md` §4.2): draws nothing itself; its clip's
     /// `effects` run over the canvas composited below it. Adjustment tracks only.
     Adjustment {},
+    /// A vector shape (design `stickers-shapes.md` §3.3). Video tracks only; no audio.
+    #[serde(rename_all = "camelCase")]
+    Shape { style: ShapeStyle },
 }
 
 impl ClipSource {
@@ -293,6 +305,15 @@ impl ClipSource {
             source_in,
             speed: Speed::NORMAL,
             reverse: false,
+            loop_len: None,
+        }
+    }
+
+    /// The loop length of an animated still, in media time; `None` for every other source.
+    pub fn loop_len(&self) -> Option<Time> {
+        match self {
+            ClipSource::Media { loop_len, .. } => *loop_len,
+            _ => None,
         }
     }
 }
@@ -343,11 +364,19 @@ impl Clip {
         }
     }
 
+    /// A vector shape for a video track, with the default visual props.
+    pub fn shape(name: impl Into<String>, start: Time, duration: Time, style: ShapeStyle) -> Self {
+        Self {
+            source: ClipSource::Shape { style },
+            ..Self::color(name, start, duration, Rgba8::BLACK)
+        }
+    }
+
     pub fn end(&self) -> Time {
         self.start + self.duration
     }
 
-    /// `source_in` of a media clip; 0 for freeze, colour and text clips.
+    /// `source_in` of a media clip; 0 for freeze, colour, text and shape clips.
     pub fn source_in(&self) -> Time {
         match self.source {
             ClipSource::Media { source_in, .. } => source_in,
@@ -378,23 +407,30 @@ impl Clip {
     // plain `source_in + (t - start)`.
 
     /// End of the used source range (exclusive) of a media clip: `source_in + ceil(duration x
-    /// speed)`. `None` for freeze, colour and text clips.
+    /// speed)`; the loop's length for an animated still. `None` for freeze, colour, text and
+    /// shape clips.
     pub fn source_end(&self) -> Option<Time> {
         match self.source {
             ClipSource::Media {
-                source_in, speed, ..
-            } => Some(Time(
-                source_in
-                    .flicks()
-                    .saturating_add(speed.source_ceil(self.duration).flicks()),
-            )),
+                source_in,
+                speed,
+                loop_len,
+                ..
+            } => Some(match loop_len {
+                Some(len) => len,
+                None => Time(
+                    source_in
+                        .flicks()
+                        .saturating_add(speed.source_ceil(self.duration).flicks()),
+                ),
+            }),
             _ => None,
         }
     }
 
     /// The media time shown or played at timeline time `t` in `start..end()`: the mapping above
     /// for media clips, `source_time` itself for freeze clips. `None` outside the clip and for
-    /// colour and text clips.
+    /// colour, text and shape clips.
     pub fn source_time(&self, t: Time) -> Option<Time> {
         if t < self.start || t >= self.end() {
             return None;
@@ -404,9 +440,13 @@ impl Clip {
                 source_in,
                 speed,
                 reverse,
+                loop_len,
                 ..
             } => {
                 let k = speed.source_floor(t - self.start);
+                if let Some(len) = loop_len.filter(|len| len > &Time::ZERO) {
+                    return Some(Self::loop_phase(source_in, len, k));
+                }
                 Some(if reverse {
                     self.source_end()? - Time(1) - k
                 } else {
@@ -416,6 +456,12 @@ impl Clip {
             ClipSource::Freeze { source_time, .. } => Some(source_time),
             _ => None,
         }
+    }
+
+    /// The source time of a looping still after `k` timeline flicks from its start: the phase
+    /// `source_in + k` wrapped into `0..loop_len`.
+    fn loop_phase(source_in: Time, loop_len: Time, k: Time) -> Time {
+        Time((source_in.flicks().saturating_add(k.flicks())).rem_euclid(loop_len.flicks()))
     }
 
     /// Media time a video layer samples for project frame `t_n` (render-graph §4.1): the source
@@ -484,6 +530,7 @@ impl Clip {
     /// content moment where it is on the timeline (within one flick):
     /// - forward: `source_in + floor(offset x p / 100)`
     /// - reverse: `source_end - floor(offset x p / 100) - ceil(duration x p / 100)`
+    /// - looping still: that phase wrapped into `0..loop_len`
     ///
     /// Split, trim and trim-to-playhead use it. Only meaningful for video and audio media
     /// (images keep `source_in == 0`); 0 for every other source.
@@ -493,8 +540,12 @@ impl Clip {
                 source_in,
                 speed,
                 reverse,
+                loop_len,
                 ..
             } => {
+                if let Some(len) = loop_len.filter(|len| len > &Time::ZERO) {
+                    return Self::loop_phase(source_in, len, speed.source_floor(offset));
+                }
                 if reverse {
                     let end = self.source_end().unwrap_or(source_in);
                     end - speed.source_floor(offset) - speed.source_ceil(duration)
@@ -509,17 +560,22 @@ impl Clip {
     /// How far the start and the end edge of a video or audio media clip can be extended, in
     /// timeline flicks, before the used source range leaves `0..media_len`. Each is at least 0.
     /// Forward, extending the start lowers `source_in` and extending the end raises
-    /// `source_end`; reversed it is the other way round. Unlimited for every other source.
+    /// `source_end`; reversed it is the other way round. Unlimited for a looping still (it
+    /// repeats) and every other source.
     pub fn extend_room(&self, media_len: Time) -> (Time, Time) {
         let ClipSource::Media {
             source_in,
             speed,
             reverse,
+            loop_len,
             ..
         } = self.source
         else {
             return (Time(i64::MAX), Time(i64::MAX));
         };
+        if loop_len.is_some() {
+            return (Time(i64::MAX), Time(i64::MAX));
+        }
         let end = self.source_end().unwrap_or(source_in);
         let room = |t: Time| t.max(Time::ZERO);
         // Exact limits: ceil(r p / 100) <= free source  <=>  r <= floor(free x 100 / p).
@@ -538,7 +594,7 @@ impl Clip {
 
     /// The content under timeline time `t`, as anchors keep it (timeline-editing §3.7): the
     /// mapped source time for media clips (images run at 1x from 0, so this is the offset), and
-    /// the offset from the start for freeze, colour and text clips.
+    /// the offset from the start for freeze, colour, text and shape clips.
     pub fn content_at(&self, t: Time) -> Time {
         let offset = t - self.start;
         match self.source {
@@ -546,9 +602,13 @@ impl Clip {
                 source_in,
                 speed,
                 reverse,
+                loop_len,
                 ..
             } => {
                 let k = speed.source_floor(offset);
+                if let Some(len) = loop_len.filter(|len| len > &Time::ZERO) {
+                    return Self::loop_phase(source_in, len, k);
+                }
                 if reverse {
                     self.source_end().unwrap_or(source_in) - Time(1) - k
                 } else {
@@ -568,8 +628,13 @@ impl Clip {
                 source_in,
                 speed,
                 reverse,
+                loop_len,
                 ..
             } => {
+                if let Some(len) = loop_len.filter(|len| len > &Time::ZERO) {
+                    let phase = (content.flicks() - source_in.flicks()).rem_euclid(len.flicks());
+                    return Time(phase).clamp(Time::ZERO, self.duration);
+                }
                 let from = if reverse {
                     self.source_end().unwrap_or(source_in) - Time(1) - content
                 } else {

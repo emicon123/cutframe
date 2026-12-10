@@ -22,8 +22,10 @@ import {
   type InspectorSection,
   isCaption,
   isRetimableItem,
+  isShape,
   isText,
 } from "./sections";
+import { ShapeSection } from "./ShapeSection";
 import { SpeedSection } from "./SpeedSection";
 import { TextSection } from "./TextSection";
 import {
@@ -99,4 +101,6 @@ export const SECTIONS: readonly InspectorSection[] = [
     Component: DurationSection,
   },
   { id: "clip", title: t.inspector.clipSection, applies: () => true, oneGroup: true, Component: ClipSection },
+  // Shapes (F2.75, design `stickers-shapes.md` §6): kind, box, fill and stroke.
+  { id: "shape", title: t.inspector.shape.title, applies: isShape, Component: ShapeSection },
 ];

@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::model::Project;
 use crate::validate::ValidationError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 12;
+pub const CURRENT_SCHEMA_VERSION: u32 = 13;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
@@ -126,6 +126,9 @@ fn migrate(mut value: Value, version: u32) -> Result<Value, LoadError> {
     if version < 12 {
         value = blend_step(value, 12);
     }
+    if version < 13 {
+        value = stickers_shapes_step(value, 13);
+    }
     Ok(value)
 }
 
@@ -147,6 +150,73 @@ fn transitions_step(mut value: Value, to: u32) -> Value {
     if let Some(project) = value.as_object_mut() {
         project.insert("schemaVersion".to_owned(), Value::from(to));
     }
+    value
+}
+
+/// Own stickers and shapes (design `stickers-shapes.md` §7, task 0600): a GIF or APNG asset
+/// becomes `animated` and clips of it gain `loopLen` (one loop of the source), so stickers of
+/// older projects start looping. Shape clips did not exist before, so `ClipSource::Shape` needs no
+/// migration; an animated WebP could not be imported before (`MediaInfo::animated` was false).
+/// Self-contained; the transitions step (0550) landed as 11 and the blend step (0560) as 12
+/// first, so this runs as 12 → 13.
+fn stickers_shapes_step(mut value: Value, to: u32) -> Value {
+    let Some(project) = value.as_object_mut() else {
+        return value;
+    };
+    // The duration of every animated GIF/APNG asset, by asset id.
+    let mut animated: Vec<(String, i64)> = Vec::new();
+    if let Some(media) = project.get_mut("media").and_then(Value::as_array_mut) {
+        for asset in media.iter_mut().filter_map(Value::as_object_mut) {
+            let kind = asset.get("kind").and_then(Value::as_str).map(str::to_owned);
+            let id = asset.get("id").and_then(Value::as_str).map(str::to_owned);
+            let Some(info) = asset.get_mut("info").and_then(Value::as_object_mut) else {
+                continue;
+            };
+            let container = info.get("container").and_then(Value::as_str);
+            let duration = info.get("duration").and_then(Value::as_i64);
+            if kind.as_deref() != Some("video")
+                || !matches!(container, Some("gif" | "apng"))
+                || duration.is_none_or(|d| d <= 0)
+            {
+                continue;
+            }
+            info.insert("animated".to_owned(), Value::Bool(true));
+            let Some(id) = id else {
+                continue;
+            };
+            animated.push((id, duration.unwrap_or_default()));
+        }
+    }
+    if animated.is_empty() {
+        if let Some(project) = value.as_object_mut() {
+            project.insert("schemaVersion".to_owned(), Value::from(to));
+        }
+        return value;
+    }
+    let clips = project
+        .get_mut("tracks")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+        .filter_map(|track| track.get_mut("clips").and_then(Value::as_array_mut))
+        .flatten()
+        .filter_map(|clip| clip.get_mut("source").and_then(Value::as_object_mut))
+        .filter(|source| source.get("kind").and_then(Value::as_str) == Some("media"));
+    for source in clips {
+        let Some(media) = source.get("media").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some((_, duration)) = animated.iter().find(|(id, _)| id == media) else {
+            continue;
+        };
+        let source_in = source.get("sourceIn").and_then(Value::as_i64).unwrap_or(0);
+        if source_in < *duration {
+            source
+                .entry("loopLen")
+                .or_insert_with(|| Value::from(*duration));
+        }
+    }
+    project.insert("schemaVersion".to_owned(), Value::from(to));
     value
 }
 
@@ -918,16 +988,22 @@ mod tests {
         );
     }
 
-    /// The v12 fixture is exactly what this version writes: load → save gives the same JSON. It
-    /// is the v11 fixture with the second card in `screen` blend mode.
+    /// The v12 fixture migrates with only `schemaVersion` changed (the stickers step: it has no
+    /// GIF/APNG assets). It is the v11 fixture with the second card in `screen` blend mode.
     #[test]
-    fn loads_v12_fixture_and_writes_it_back_unchanged() {
+    fn loads_v12_fixture_and_migrates_it_to_current() {
         let text = include_str!("../tests/fixtures/project-v12.json");
         let loaded = load(text).unwrap();
         assert_eq!(loaded.source_version, 12);
         let project = loaded.project;
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
-        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(
+            written,
+            stickers_shapes_step(
+                serde_json::from_str::<Value>(text).unwrap(),
+                CURRENT_SCHEMA_VERSION
+            )
+        );
         let main = project.main().unwrap();
         let blend = |i: usize| main.clips[i].visual.as_ref().unwrap().blend;
         assert_eq!(blend(0), crate::props::BlendMode::Normal);
@@ -940,7 +1016,8 @@ mod tests {
         );
     }
 
-    /// The v11 fixture migrates with only `schemaVersion` changed (the blend step). It is the
+    /// The v11 fixture migrates with only `schemaVersion` changed (the blend and
+    /// stickers steps). It is the
     /// v10 fixture plus a second card on the main track and a dissolve (with parameters) on the
     /// cut between the two cards.
     #[test]
@@ -955,8 +1032,8 @@ mod tests {
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
         assert_eq!(
             written,
-            blend_step(
-                serde_json::from_str::<Value>(text).unwrap(),
+            stickers_shapes_step(
+                blend_step(serde_json::from_str::<Value>(text).unwrap(), 12),
                 CURRENT_SCHEMA_VERSION
             )
         );
@@ -980,9 +1057,10 @@ mod tests {
         );
     }
 
-    /// The v10 fixture migrates with only `schemaVersion` changed (the transitions step). It has
-    /// an adjustment track with an `adjust` instance (keyframed exposure, a LUT), a colour card
-    /// with a keyframed-intensity filter and a disabled blur, and the project LUT list.
+    /// The v10 fixture migrates through the stickers step (12 → 13) with only `schemaVersion` changed:
+    /// it has no GIF/APNG assets. It has an adjustment track with an `adjust` instance (keyframed
+    /// exposure, a LUT), a colour card with a keyframed-intensity filter and a disabled blur, and
+    /// the project LUT list.
     #[test]
     fn loads_v10_fixture_and_migrates_it_to_current() {
         use crate::command::MIX_PARAM;
@@ -996,7 +1074,13 @@ mod tests {
         let project = loaded.project;
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
         let expected = serde_json::from_str::<Value>(text).unwrap();
-        assert_eq!(written, transitions_step(expected, CURRENT_SCHEMA_VERSION));
+        assert_eq!(
+            written,
+            stickers_shapes_step(
+                blend_step(transitions_step(expected, 11), 12),
+                CURRENT_SCHEMA_VERSION
+            )
+        );
         assert_eq!(from_json(&to_json(&project)).unwrap(), project);
 
         let adjustment = &project.tracks[0];
@@ -1019,6 +1103,101 @@ mod tests {
         assert!((card.effects[0].mix_at(Time(352_800_000)) - 0.4).abs() < 1e-6);
         assert!(!card.effects[1].enabled);
         assert_eq!(MIX_PARAM, "mix");
+    }
+
+    /// A v10 GIF asset becomes animated and its clip loops one source length (the stickers step).
+    #[test]
+    fn v10_gif_fixture_migrates_to_a_looping_sticker() {
+        use crate::model::ClipSource;
+        use crate::time::Time;
+
+        let text = include_str!("../tests/fixtures/project-v10-gif.json");
+        let loaded = load(text).unwrap();
+        assert_eq!(loaded.source_version, 10);
+        let project = loaded.project;
+        assert!(project.media[0].info.animated);
+        let clip = &project.tracks[0].clips[0];
+        let ClipSource::Media { loop_len, .. } = clip.source else {
+            panic!("the clip is a media clip");
+        };
+        assert_eq!(loop_len, Some(Time(1_411_200_000)));
+        assert_eq!(clip.source_time(Time::ZERO), Some(Time::ZERO));
+        assert_eq!(clip.source_time(Time(88_800_000)), Some(Time(88_800_000)));
+        let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
+        let expected = serde_json::from_str::<Value>(text).unwrap();
+        assert_eq!(
+            written,
+            stickers_shapes_step(
+                blend_step(transitions_step(expected, 11), 12),
+                CURRENT_SCHEMA_VERSION
+            )
+        );
+    }
+
+    /// The v13 fixture is exactly what this version writes: load → save gives the same JSON. It
+    /// has a GIF and an animated WebP sticker (both looping), a still PNG, a rectangle with fill,
+    /// stroke and radius plus an in-animation, an ellipse (fill only), an arrow (fill and stroke)
+    /// and a rotated line scaled 2x.
+    #[test]
+    fn loads_v13_fixture_and_writes_it_back_unchanged() {
+        use crate::shape::{ShapeKind, ShapeStyle};
+        use crate::time::Time;
+
+        let text = include_str!("../tests/fixtures/project-v13.json");
+        let loaded = load(text).unwrap();
+        assert_eq!(loaded.source_version, 13);
+        let project = loaded.project;
+        let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
+        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(from_json(&to_json(&project)).unwrap(), project);
+
+        assert!(project.media[0].info.animated);
+        assert!(!project.media[0].info.webp_animation());
+        assert!(project.media[1].info.webp_animation());
+        assert_eq!(project.media[2].kind, crate::media::MediaKind::Image);
+
+        let shapes = &project.tracks[0];
+        let kinds: Vec<_> = shapes
+            .clips
+            .iter()
+            .filter_map(|c| match &c.source {
+                crate::model::ClipSource::Shape { style } => Some(style.kind),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ShapeKind::Rectangle,
+                ShapeKind::Ellipse,
+                ShapeKind::Arrow,
+                ShapeKind::Line
+            ]
+        );
+        let crate::model::ClipSource::Shape { style } = &shapes.clips[0].source else {
+            panic!("the first clip is a shape");
+        };
+        assert_eq!(
+            *style,
+            ShapeStyle {
+                corner_radius: 0.05,
+                fill: Some(crate::model::Rgba8::rgb(255, 196, 0)),
+                stroke: Some(crate::shape::ShapeStroke {
+                    color: crate::model::Rgba8::BLACK,
+                    width: 0.002,
+                }),
+                ..ShapeStyle::new(ShapeKind::Rectangle)
+            }
+        );
+        assert!(shapes.clips[0].animations.r#in.is_some());
+        let sticker = &project.tracks[1].clips[0];
+        assert_eq!(sticker.start, Time::ZERO);
+        assert_eq!(sticker.duration, Time(7_056_000_000));
+        assert_eq!(sticker.source_end(), Some(Time(1_411_200_000)));
+        assert_eq!(
+            sticker.source_time(Time(7_000_000_000)),
+            Some(Time(7_000_000_000 % 1_411_200_000))
+        );
     }
 
     /// The v9 fixture migrates with only `schemaVersion` changed (the effects step). It has a

@@ -1,6 +1,8 @@
 import {
+  ArrowRight,
   AudioLines,
   Blend,
+  Circle,
   Film,
   Flag,
   FoldHorizontal,
@@ -8,10 +10,12 @@ import {
   Link2,
   Magnet,
   Maximize2,
+  Minus,
   Plus,
   ScanEye,
   Scissors,
   SlidersHorizontal,
+  Square,
   Trash2,
   Type,
   ZoomIn,
@@ -33,6 +37,7 @@ import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
@@ -45,6 +50,7 @@ import {
   actionTooltip,
   getAction,
   isEnabled,
+  SHAPE_ACTION_IDS,
   useActionContext,
 } from "@/features/editor/actions";
 import { t } from "@/i18n";
@@ -56,6 +62,7 @@ import { applyEffect } from "@/features/effects/effectActions";
 import { STACK_KIND } from "@/features/effects/effectStack";
 import { addAdjustmentLayer, applyLookPackage } from "@/features/looks/lookActions";
 import { isLookKind, lookDrop } from "@/features/looks/looks";
+import { SHAPE_KINDS } from "@/features/shapes/shapeStyle";
 import { editTextClip } from "@/features/text/addText";
 import { useFileDrop } from "@/features/media-bin/useFileDrop";
 import { isZoomWheel } from "@/lib/platform";
@@ -174,6 +181,7 @@ function TimelineToolbar() {
       <div className="mx-1 h-5 w-px bg-border" aria-hidden />
       <ActionButton id="add-text" icon={LetterText} />
       <ActionButton id="add-adjustment-layer" icon={Blend} />
+      <ShapeMenu />
       <div className="mx-1 h-5 w-px bg-border" aria-hidden />
       <ActionButton id="split" icon={Scissors} />
       <ActionButton id="delete" icon={Trash2} />
@@ -252,6 +260,54 @@ function ActionButton({ id, icon: Icon }: { id: ActionId; icon: ComponentType<{ 
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
     </Tooltip>
+  );
+}
+
+/** The kind icons of the Shape menu, in menu order (`SHAPE_KINDS`). */
+const SHAPE_ICONS = {
+  rectangle: Square,
+  ellipse: Circle,
+  arrow: ArrowRight,
+  line: Minus,
+} as const;
+
+/**
+ * F2.75: the Shape menu — one entry per kind, the same actions as Edit → Add shape (design
+ * `stickers-shapes.md` §6). The button itself adds nothing.
+ */
+function ShapeMenu() {
+  const ctx = useActionContext();
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label={t.timeline.addShape}
+          title={t.timeline.addShape}
+          data-testid="timeline-add-shape"
+        >
+          <Square className="size-3.5" aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-44">
+        {SHAPE_KINDS.map((kind) => {
+          const action = getAction(SHAPE_ACTION_IDS[kind]);
+          const Icon = SHAPE_ICONS[kind];
+          return (
+            <DropdownMenuItem
+              key={kind}
+              disabled={!isEnabled(action, ctx)}
+              onSelect={action.run}
+              data-testid={`timeline-add-shape-${kind}`}
+            >
+              <Icon aria-hidden />
+              {actionLabel(action, ctx)}
+            </DropdownMenuItem>
+          );
+        })}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

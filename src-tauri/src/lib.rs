@@ -177,6 +177,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::open_exported_file,
             commands::set_text,
             commands::set_text_style,
+            commands::set_shape_style,
             commands::list_fonts,
             commands::list_effects,
             commands::add_effect,

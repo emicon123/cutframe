@@ -544,7 +544,7 @@ pub struct EffectPass {
     pub frame: u32,      // project frames since the clip start
 }
 
-pub enum LayerContent { /* existing */ Text(TextLayer) /* 0510 */ }
+pub enum LayerContent { /* existing */ Text(TextLayer) /* 0510 */ Shape(ShapeStyle) /* 0600 */ }
 ```
 
 `build_plan` stays pure and deterministic; missing or invalid instances are left out of
@@ -827,6 +827,7 @@ migration step and a fixture (ADR-0008 §8):
 | 0540 or 0570 (first to land) | `Clip.effects`, `TrackKind::Adjustment`, `ClipSource::Adjustment` | none; bump only |
 | 0550 | `Clip.transition` | none; bump only |
 | 0580 | `Clip.animations` | none; bump only |
+| 0600 | `ClipSource::Shape`, `MediaInfo::animated`, `ClipSource::Media::loop_len` | `stickers_shapes_step`: marks GIF/APNG assets `animated` and gives their clips `loopLen` (`stickers-shapes.md` §7) |
 | 0710 | `TrackKind::Caption`, `Text.words`, `TextStyle.highlight` | `caption_step`: inserts `words: []` and the frozen default `highlight` (captions.md §7) |
 
 Effect parameter migrations are not schema migrations: they run from the catalog at load

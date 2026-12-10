@@ -18,6 +18,7 @@ function item(id: string, kind: MediaKind, fileName: string, seconds: number | n
     videoCodec: null,
     hdr: null,
     audio: null,
+    animated: false,
     status: "online",
     usedBy: 0,
     previewVersion: "v",

@@ -209,6 +209,8 @@ struct Binding {
     video: Option<VideoStreamInfo>,
     /// [`crate::render::frames::FrameId::source`] of its video frames.
     source: u64,
+    /// An animated WebP: served from [`ReaderPool`]'s decoded animations, not a video reader.
+    webp_animation: bool,
 }
 
 impl Binding {
@@ -223,6 +225,7 @@ impl Binding {
             origin: asset.info.origin,
             video,
             source: hasher.finish(),
+            webp_animation: asset.info.webp_animation(),
         }
     }
 
@@ -248,6 +251,21 @@ impl Binding {
     }
 }
 
+/// A decoded animated WebP in the pool.
+#[derive(Debug)]
+struct WebpEntry {
+    /// [`Binding::source`] of the file it was decoded from: a relink drops it.
+    source: u64,
+    animation: Arc<super::webp::Animation>,
+    bytes: u64,
+    last_used: u64,
+}
+
+/// Animated WebPs kept at once, and the RGBA memory they may use (design `stickers-shapes.md`
+/// §5.2).
+const WEBP_CACHE_ENTRIES: usize = 4;
+const WEBP_CACHE_BYTES: u64 = 128 << 20;
+
 /// The readers and decoded images of one consumer (the preview, or one export).
 ///
 /// Call [`FrameProvider::begin_frame`] once per composited frame (the compositor does), then
@@ -269,6 +287,10 @@ pub struct ReaderPool {
     canvas_long_side: u32,
     readers: Vec<Reader>,
     images: ImageCache,
+    /// Decoded animated WebPs, by media (design `stickers-shapes.md` §5.2).
+    webp: HashMap<MediaId, WebpEntry>,
+    /// Lookups so far (the WebP cache's clock).
+    webp_clock: u64,
     /// The transport rate: 0 paused, else the playing rate (playback.md §7).
     rate: i8,
     frame: u64,
@@ -348,6 +370,8 @@ impl ReaderPool {
             bindings: HashMap::new(),
             canvas_long_side: 0,
             readers: Vec::new(),
+            webp: HashMap::new(),
+            webp_clock: 0,
             rate: 0,
             frame: 0,
             #[cfg(test)]
@@ -372,6 +396,11 @@ impl ReaderPool {
             bindings
                 .get(&reader.media())
                 .is_some_and(|b| b.source == reader.source())
+        });
+        self.webp.retain(|media, entry| {
+            bindings
+                .get(media)
+                .is_some_and(|b| b.webp_animation && b.source == entry.source)
         });
     }
 
@@ -433,6 +462,9 @@ impl ReaderPool {
             return;
         };
         if binding.video.is_none() {
+            return;
+        }
+        if binding.webp_animation {
             return;
         }
         let source = binding.source;
@@ -706,6 +738,70 @@ fn lru(readers: &[Reader], filter: &dyn Fn(&Reader) -> bool) -> Option<usize> {
     pick(false).or_else(|| pick(true))
 }
 
+impl ReaderPool {
+    /// Answers a frame of an animated WebP (design `stickers-shapes.md` §5.2), decoding the whole
+    /// animation on first use in this pool.
+    fn webp_frame(&mut self, media: MediaId, binding: &Binding, sample_time: Time) -> FrameLookup {
+        self.webp_clock += 1;
+        let now = self.webp_clock;
+        let inserted = match self.webp.entry(media) {
+            std::collections::hash_map::Entry::Occupied(_) => false,
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                let cancel = AtomicBool::new(false);
+                match super::webp::decode_animation(&binding.path, media, binding.source, &cancel) {
+                    Ok(animation) => {
+                        let bytes = animation.frames.len() as u64
+                            * u64::from(animation.size.0)
+                            * u64::from(animation.size.1)
+                            * 4;
+                        slot.insert(WebpEntry {
+                            source: binding.source,
+                            animation: Arc::new(animation),
+                            bytes,
+                            last_used: now,
+                        });
+                        true
+                    }
+                    Err(err) => {
+                        self.notifier.decode_failed(media, &err);
+                        return FrameLookup::Failed(PlaceholderKind::DecodeError);
+                    }
+                }
+            }
+        };
+        if inserted {
+            self.evict_webp(media);
+        }
+        let entry = self.webp.get_mut(&media).expect("inserted above");
+        entry.last_used = now;
+        FrameLookup::Exact(
+            super::webp::frame_at(&entry.animation, sample_time)
+                .frame
+                .clone(),
+        )
+    }
+
+    /// Drops animations until the cache of [`WEBP_CACHE_ENTRIES`] / [`WEBP_CACHE_BYTES`] holds,
+    /// keeping `keep`.
+    fn evict_webp(&mut self, keep: MediaId) {
+        let mut bytes: u64 = self.webp.values().map(|entry| entry.bytes).sum();
+        while self.webp.len() > WEBP_CACHE_ENTRIES || bytes > WEBP_CACHE_BYTES {
+            let Some(key) = self
+                .webp
+                .iter()
+                .filter(|(media, _)| **media != keep)
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(media, _)| *media)
+            else {
+                break;
+            };
+            if let Some(entry) = self.webp.remove(&key) {
+                bytes = bytes.saturating_sub(entry.bytes);
+            }
+        }
+    }
+}
+
 impl FrameProvider for ReaderPool {
     fn begin_frame(&mut self) {
         self.frame += 1;
@@ -726,6 +822,9 @@ impl FrameProvider for ReaderPool {
         };
         if binding.video.is_none() {
             return FrameLookup::Failed(PlaceholderKind::DecodeError);
+        }
+        if binding.webp_animation {
+            return self.webp_frame(media, &binding, sample_time);
         }
         let (reverse, steering) = self.steering(policy, pace);
         let Some(index) = self.pick(media, &binding, sample_time, reverse) else {

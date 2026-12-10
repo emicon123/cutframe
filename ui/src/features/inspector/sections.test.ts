@@ -5,6 +5,24 @@ import { inspectorItems, shared, visibleSections } from "./sections";
 import { audio, clip, projectState, S, track, visual } from "./testProject";
 
 const songSource = { kind: "media", media: "a", sourceIn: 0, speed: 100, reverse: false } as const;
+const loopingSource = {
+  kind: "media",
+  media: "v",
+  sourceIn: 0,
+  speed: 100,
+  reverse: false,
+  loopLen: S,
+} as const;
+const shapeSource = {
+  kind: "shape",
+  style: {
+    kind: "rectangle",
+    size: { x: 0.4, y: 0.25 },
+    cornerRadius: 0,
+    fill: "#ffffffff",
+    stroke: null,
+  },
+} as const;
 
 const { project } = projectState([
   track("main", "video", [
@@ -17,6 +35,8 @@ const { project } = projectState([
     clip("color", { start: 4 * S, audio: null, source: { kind: "color", color: "#ff0000ff" } }),
     clip("freeze", { start: 6 * S, audio: null, source: { kind: "freeze", media: "v", sourceTime: S } }),
     clip("sounding", { start: 8 * S }),
+    clip("shape", { start: 10 * S, audio: null, source: shapeSource }),
+    clip("sticker", { start: 12 * S, audio: null, source: loopingSource }),
   ]),
   track("music", "audio", [
     clip("detached", {
@@ -76,6 +96,15 @@ describe("visibleSections", () => {
       ["speed", ["video", "detached"]],
       ["clip", ["video", "detached"]],
     ]);
+  });
+
+  it("shows Shape after Details for a shape and no Speed for a looping sticker (F2.75)", () => {
+    expect(ids(["shape"])).toEqual([
+      ["clip", ["shape"]],
+      ["shape", ["shape"]],
+    ]);
+    expect(ids(["sticker"])).toEqual([["clip", ["sticker"]]]);
+    expect(ids(["shape", "sticker"])).toEqual([]);
   });
 
   it("shows only the sections every selected item has in common", () => {

@@ -4,7 +4,8 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 
-import { FFPROBE } from "./paths.ts";
+import { FFPROBE, FFMPEG } from "./paths.ts";
+import type { Frame } from "./preview.ts";
 
 export type ProbeStream = {
   index: number;
@@ -42,4 +43,22 @@ export function ffprobe(file: string): Probe {
 export function rate(value: string | undefined): number {
   const [num, den] = (value ?? "0/1").split("/").map(Number);
   return den ? (num ?? 0) / den : 0;
+}
+
+/**
+ * The first decoded frame of `file`, packed RGBA8, for checking what an export actually contains
+ * (an e2e stand-in for a golden still).
+ */
+export function firstFrame(file: string): Frame {
+  const video = ffprobe(file).streams.find((stream) => stream.codec_type === "video");
+  const width = video?.width ?? 0;
+  const height = video?.height ?? 0;
+  if (!width || !height) throw new Error(`${file} has no video stream`);
+  if (!existsSync(FFMPEG)) throw new Error(`${FFMPEG} is missing: run \`pnpm setup:ffmpeg\``);
+  const rgba = execFileSync(
+    FFMPEG,
+    ["-v", "error", "-i", file, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-"],
+    { maxBuffer: width * height * 4 + 1024 * 1024 },
+  );
+  return { width, height, rgba };
 }

@@ -115,7 +115,16 @@ ff -f lavfi -i "$I" -frames:v 1 -vf "format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(
 ff -f lavfi -i "$I" -frames:v 1 -c:v libwebp -quality 50 "${EXACT[@]}" image.webp
 ff -f lavfi -i "$I" -frames:v 1 -pix_fmt bgr24 "${EXACT[@]}" image.bmp
 ff -f lavfi -i "$I" -frames:v 1 -pix_fmt rgb24 -compression_algo deflate "${EXACT[@]}" image.tiff
-ff -f lavfi -i "testsrc2=size=32x32:rate=5:duration=0.6" -c:v gif "${EXACT[@]}" animated.gif
+# A transparent animated sticker (golden `sticker_alpha`): a pulsing disc on a transparent
+# background, so a rendered frame shows the layer below instead of black.
+STICKER="color=c=0x000000:s=32x32:r=5:d=0.6,format=rgba,geq=r='255*abs(sin(2*PI*(X/32+T)))':g='255*abs(sin(2*PI*(Y/32+T)))':b='255*abs(sin(2*PI*T))':a='if(lt(hypot(X-16\,Y-16)\,8+4*abs(sin(2*PI*T)))\,255\,0)'"
+ff -f lavfi -i "$STICKER" -c:v gif "${EXACT[@]}" animated.gif
+# Animated stills that loop as stickers (design `stickers-shapes.md`): APNG and animated WebP.
+# The `.png` is a real APNG (the `apng` muxer, not `image2`); the WebP is `libwebp_anim`.
+ff -f lavfi -i "testsrc2=size=32x32:rate=5:duration=0.6" -c:v apng -plays 0 "${EXACT[@]}" \
+  -f apng animated.png
+ff -f lavfi -i "testsrc2=size=32x32:rate=5:duration=0.6" -c:v libwebp_anim -loop 0 \
+  -pix_fmt yuva420p -quality 50 "${EXACT[@]}" animated.webp
 
 # Phone-style HEIC: a 2x1 grid of 64x64 HEVC tiles (128x64 picture) rotated 90 degrees
 # counter-clockwise by `irot` (irot turns counter-clockwise; 90 ccw = 270 cw).

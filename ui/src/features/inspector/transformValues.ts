@@ -286,7 +286,37 @@ export function activeCropPreset(crop: CropInsets, width: number, height: number
   return match?.id ?? null;
 }
 
+/**
+ * A model number shown scaled, e.g. a fraction of the canvas width or height as pixels, or a
+ * fraction of 1 as percent: model × `scale`, `digits` decimals.
+ */
+export type Scaled = { scale: number; digits: number; range: readonly [number, number] };
+
+export function formatScaled(value: number, { scale, digits }: Scaled): string {
+  return formatDecimal(value * scale, digits);
+}
+
+/** Typed text → a model value clamped to the range; `null` when it is not a number. */
+export function parseScaled(text: string, { scale, range }: Scaled): number | null {
+  const shown = parseNumber(text);
+  return shown === null ? null : clamp(shown / scale, range[0], range[1]);
+}
+
 // ── Canvas background colour ──────────────────────────────────────────────────────────────────
+
+const HEX8 = /^#[0-9a-f]{8}$/i;
+
+/** The alpha of `#rrggbbaa` as 0..=1 (opaque for anything else). */
+export function alphaOf(color: Rgba8): number {
+  return HEX8.test(color) ? parseInt(color.slice(7), 16) / 255 : 1;
+}
+
+/** `color` with its alpha set to `opacity` (0..=1, clamped). */
+export function withAlpha(color: Rgba8, opacity: number): Rgba8 {
+  const rgb = /^#[0-9a-f]{6}/i.test(color) ? color.slice(0, 7).toLowerCase() : "#000000";
+  const alpha = Math.round(clamp(opacity, 0, 1) * 255);
+  return `${rgb}${alpha.toString(16).padStart(2, "0")}`;
+}
 
 /** `#rrggbbaa` → the `#rrggbb` a native colour input takes. */
 export function colorToInput(color: Rgba8): string {

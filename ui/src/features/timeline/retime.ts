@@ -22,10 +22,11 @@ export function mediaKinds(media: readonly { id: MediaId; kind: MediaKind }[]): 
 
 /**
  * Whether a clip can change speed and play reversed: video and audio media clips. Images, freeze
- * frames, colour and text clips cannot (`setClipSpeed` and `setClipReverse` skip them).
+ * frames, colour and text clips cannot (`setClipSpeed` and `setClipReverse` skip them), and neither
+ * can a looping animated sticker, whose mapping ignores speed and direction.
  */
 export function isRetimable(source: ClipSource, kinds: MediaKinds): boolean {
-  return source.kind === "media" && isRetimableKind(kinds.get(source.media));
+  return source.kind === "media" && source.loopLen == null && isRetimableKind(kinds.get(source.media));
 }
 
 /** Whether media of `kind` can be retimed: video and audio, not images. */

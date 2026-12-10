@@ -208,6 +208,7 @@ Python 3 and NVENC):
 | `phone-portrait-rotation-30s.mp4`, `phone-slowmo-1080p120-10s.mp4` | rotation metadata, Shorts, high frame rate |
 | `phone-1080p-h264-sdr-30s.mp4`, `long-1080p-h264-5min.mp4` | common SDR, scrubbing, thumbnails, waveforms, autosave |
 | `photo-iphone-4032x3024.heic`, `photo-exif-rotation-6.jpg`, `photo-alpha-1920x1080.png` | HEIC grid, EXIF rotation, alpha |
+| `sticker-animated-gif-3s.gif`, `sticker-animated-apng-3s.png`, `sticker-animated-webp-3s.webp` | animated stickers: looping, straight alpha, the three decoders |
 | `audio-song-44k-stereo-2min.mp3`, `audio-voiceover-48k-mono-60s.wav`, `audio-voicememo-44k-stereo-60s.m4a` | music, voice-over, mixing, waveforms |
 | `testy wideo\źdźbło ąę\źdźbło ąę.mp4`, `truncated-long-1080p-h264.mp4` | non-ASCII paths, damaged file handling |
 

@@ -1,0 +1,125 @@
+{
+  "schemaVersion": 10,
+  "id": "019a9a30-0000-7000-8000-000000000000",
+  "name": "Fixture v10 GIF",
+  "settings": {
+    "width": 1920,
+    "height": 1080,
+    "frameRate": {
+      "num": 30,
+      "den": 1
+    },
+    "sampleRate": 48000
+  },
+  "background": {
+    "kind": "color",
+    "color": "#000000ff"
+  },
+  "mainTrack": "019a9a30-0000-7000-8000-000000000010",
+  "magnetic": true,
+  "tracks": [
+    {
+      "id": "019a9a30-0000-7000-8000-000000000010",
+      "kind": "video",
+      "name": "Video 1",
+      "muted": false,
+      "hidden": false,
+      "locked": false,
+      "clips": [
+        {
+          "id": "019a9a30-0000-7000-8000-000000000020",
+          "name": "sticker",
+          "start": 0,
+          "duration": 1411200000,
+          "source": {
+            "kind": "media",
+            "media": "019a9a30-0000-7000-8000-000000000001",
+            "sourceIn": 0,
+            "speed": 100,
+            "reverse": false
+          },
+          "link": null,
+          "visual": {
+            "position": {
+              "value": {
+                "x": 0.0,
+                "y": 0.0
+              }
+            },
+            "scale": {
+              "value": {
+                "x": 1.0,
+                "y": 1.0
+              }
+            },
+            "rotation": {
+              "value": 0.0
+            },
+            "opacity": {
+              "value": 1.0
+            },
+            "crop": {
+              "value": {
+                "left": 0.0,
+                "top": 0.0,
+                "right": 0.0,
+                "bottom": 0.0
+              }
+            },
+            "flip": {
+              "horizontal": false,
+              "vertical": false
+            },
+            "fit": "fit"
+          },
+          "audio": null
+        }
+      ]
+    }
+  ],
+  "media": [
+    {
+      "id": "019a9a30-0000-7000-8000-000000000001",
+      "kind": "video",
+      "path": {
+        "absolute": "C:/Media/sticker.gif",
+        "relative": null
+      },
+      "fingerprint": {
+        "size": 2048,
+        "modified": 0,
+        "hash": "11111111111111111111111111111111"
+      },
+      "info": {
+        "container": "gif",
+        "origin": 0,
+        "duration": 1411200000,
+        "video": {
+          "streamIndex": 0,
+          "codec": "gif",
+          "width": 240,
+          "height": 240,
+          "sampleAspect": {
+            "num": 1,
+            "den": 1
+          },
+          "rotation": "none",
+          "frameRate": {
+            "num": 12,
+            "den": 1
+          },
+          "pixelFormat": "bgra",
+          "bitDepth": 8,
+          "color": {
+            "primaries": null,
+            "transfer": null,
+            "matrix": null,
+            "range": null
+          },
+          "hdr": null
+        },
+        "audio": []
+      }
+    }
+  ]
+}

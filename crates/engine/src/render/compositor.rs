@@ -47,7 +47,7 @@
 //! **Text layers** (design `text.md` §5.2, §5.3): the compositor's [`TextEngine`] rasters a title
 //! on the CPU into a premultiplied RGBA8 texture, which the layer pass draws like a converted
 //! source. Rasters are cached by layer content, style, spans and canvas plus the raster-scale
-//! bucket (LRU, at most [`TEXT_CACHE_ENTRIES`] entries and [`TEXT_CACHE_BYTES`]); a new font
+//! bucket (LRU, at most [`RASTER_CACHE_ENTRIES`] entries and [`RASTER_CACHE_BYTES`]); a new font
 //! library generation clears the cache.
 //!
 //! **Caller contract.** Submit the encoder passed to `render` before the next `render` (the
@@ -71,6 +71,7 @@ use super::frames::{FetchPolicy, FrameId, FrameLookup, FrameProvider, FrameRef, 
 use super::fx::{FxRunner, LutStore};
 use super::plan::{Affine2, BackgroundPlan, LayerContent, LayerPlan, RenderPlan, TextMeasure};
 use crate::media::FrameData;
+use crate::shape;
 use crate::text::{FontLibraryHandle, TextEngine, layer_key};
 
 const SHADER: &str = include_str!("shaders/layer.wgsl");
@@ -94,15 +95,15 @@ const TEXEL_BYTES: u64 = 8;
 const SPARE_TEXTURES: usize = 8;
 
 /// Text rasters kept (design `text.md` §5.3).
-pub const TEXT_CACHE_ENTRIES: usize = 64;
+pub const RASTER_CACHE_ENTRIES: usize = 64;
 /// GPU memory of all cached text rasters.
-pub const TEXT_CACHE_BYTES: u64 = 256 << 20;
+pub const RASTER_CACHE_BYTES: u64 = 256 << 20;
 /// A text raster not drawn for this many composites is dropped.
-const TEXT_CACHE_AGE: u64 = 300;
+const RASTER_CACHE_AGE: u64 = 300;
 /// Largest side of a text raster, in pixels.
-const MAX_TEXT_SIDE: f32 = 4096.0;
+const MAX_RASTER_SIDE: f32 = 4096.0;
 /// Smallest raster scale of a text layer.
-const MIN_TEXT_SCALE: f32 = 1.0 / 16.0;
+const MIN_RASTER_SCALE: f32 = 1.0 / 16.0;
 
 /// The two colours of each placeholder (§4.3), R'G'B' 0..=255, opaque.
 const OFFLINE_STRIPES: [[u8; 3]; 2] = [[0x40, 0x40, 0x40], [0x70, 0x70, 0x70]];
@@ -217,7 +218,7 @@ enum Resolved {
     /// Draw `targets[index]`'s converted texture.
     Source(usize),
     /// Draw the cached text raster (made in step 3 if missing).
-    Text(TextKey),
+    Raster(RasterKey),
     /// Premultiplied colour.
     Solid([f32; 4]),
     Stripes(PlaceholderKind),
@@ -235,16 +236,24 @@ struct Target {
     key: Option<CacheKey>,
 }
 
-/// A text raster: the layer's [`layer_key`] and the raster scale's bits.
+/// What a cached raster is: a title or a shape (both raster to premultiplied RGBA8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct TextKey {
+enum RasterKind {
+    Text,
+    Shape,
+}
+
+/// A cached raster: its kind, the layer's [`layer_key`] and the raster scale's bits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct RasterKey {
+    kind: RasterKind,
     layer: [u8; 32],
     scale: u32,
 }
 
-/// A cached text raster.
+/// A cached raster (text or shape).
 #[derive(Debug)]
-struct TextEntry {
+struct RasterEntry {
     view: wgpu::TextureView,
     size: (u32, u32),
     bind_group: Option<wgpu::BindGroup>,
@@ -252,29 +261,33 @@ struct TextEntry {
     last_used: u64,
 }
 
-/// The text rasters of one compositor.
+/// The rasters of one compositor.
 #[derive(Debug, Default)]
-struct TextCache {
-    entries: HashMap<TextKey, TextEntry>,
+struct RasterCache {
+    entries: HashMap<RasterKey, RasterEntry>,
     bytes: u64,
 }
 
-impl TextCache {
-    fn clear(&mut self) {
-        self.entries.clear();
-        self.bytes = 0;
-    }
-
-    /// Drops entries composite `now` does not use while over budget, and entries unused for
-    /// [`TEXT_CACHE_AGE`] composites.
-    fn evict(&mut self, now: u64) {
+impl RasterCache {
+    /// Drops the entries `keep` rejects, and entries unused for [`RASTER_CACHE_AGE`] composites.
+    fn remove(&mut self, keep: impl Fn(&RasterKey) -> bool) {
         let before = self.entries.len();
-        self.entries
-            .retain(|_, e| now.saturating_sub(e.last_used) <= TEXT_CACHE_AGE);
+        self.entries.retain(|key, _| keep(key));
         if self.entries.len() != before {
             self.bytes = self.entries.values().map(|e| e.bytes).sum();
         }
-        while self.entries.len() > TEXT_CACHE_ENTRIES || self.bytes > TEXT_CACHE_BYTES {
+    }
+
+    /// Drops entries composite `now` does not use while over budget, and entries unused for
+    /// [`RASTER_CACHE_AGE`] composites.
+    fn evict(&mut self, now: u64) {
+        let before = self.entries.len();
+        self.entries
+            .retain(|_, e| now.saturating_sub(e.last_used) <= RASTER_CACHE_AGE);
+        if self.entries.len() != before {
+            self.bytes = self.entries.values().map(|e| e.bytes).sum();
+        }
+        while self.entries.len() > RASTER_CACHE_ENTRIES || self.bytes > RASTER_CACHE_BYTES {
             let Some(key) = self
                 .entries
                 .iter()
@@ -295,7 +308,7 @@ impl TextCache {
 /// into a target with `render_scale` pixels per canvas pixel (design `text.md` §5.3): the
 /// largest on-target pixels per base pixel, rounded up to a quarter octave, kept so both sides
 /// stay at most 4096 px and at least 1/16.
-fn text_scale(layer: &LayerPlan, base: (f32, f32), render_scale: (f32, f32)) -> f32 {
+fn raster_scale(layer: &LayerPlan, base: (f32, f32), render_scale: (f32, f32)) -> f32 {
     let [x, y] = layer.transform.rows;
     let su = x[0].hypot(y[0]) / base.0.max(1.0);
     let sv = x[1].hypot(y[1]) / base.1.max(1.0);
@@ -305,8 +318,8 @@ fn text_scale(layer: &LayerPlan, base: (f32, f32), render_scale: (f32, f32)) -> 
     } else {
         1.0
     };
-    let most = MAX_TEXT_SIDE / base.0.max(base.1).max(1.0);
-    bucket.min(most).max(MIN_TEXT_SCALE)
+    let most = MAX_RASTER_SIDE / base.0.max(base.1).max(1.0);
+    bucket.min(most).max(MIN_RASTER_SCALE)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -667,7 +680,7 @@ enum Bind {
     /// A converted source in the cache.
     Source(CacheKey),
     /// A text raster in the text cache.
-    Text(TextKey),
+    Raster(RasterKey),
     /// The blurred background.
     Blurred,
     /// The effect output of layer `n` (this composite's `fx_out`).
@@ -1029,9 +1042,9 @@ pub struct Compositor {
     cache: SourceCache,
     /// Lays out and rasters text layers; also the plan's [`TextMeasure`] (`text_engine`).
     text: TextEngine,
-    texts: TextCache,
+    rasters: RasterCache,
     /// Text layers of the current composite whose raster is not cached: (layer index, key).
-    text_misses: Vec<(usize, TextKey)>,
+    raster_misses: Vec<(usize, RasterKey)>,
     /// Upload textures of CPU frames, reused by later composites (never within one).
     spare_uploads: Vec<SourceTextures>,
     used_uploads: Vec<SourceTextures>,
@@ -1076,8 +1089,8 @@ impl Compositor {
             fx_out: Vec::new(),
             cache: SourceCache::new(config.budget),
             text: TextEngine::new(FontLibraryHandle::empty()),
-            texts: TextCache::default(),
-            text_misses: Vec::new(),
+            rasters: RasterCache::default(),
+            raster_misses: Vec::new(),
             spare_uploads: Vec::new(),
             used_uploads: Vec::new(),
             unsubmitted: Vec::new(),
@@ -1104,7 +1117,7 @@ impl Compositor {
     /// Draws text with `fonts` from now on (a new compositor has no fonts).
     pub fn set_fonts(&mut self, fonts: FontLibraryHandle) {
         self.text.set_fonts(fonts);
-        self.texts.clear();
+        self.rasters.remove(|key| key.kind != RasterKind::Text);
         self.last = None;
     }
 
@@ -1154,7 +1167,7 @@ impl Compositor {
         self.submitted(gpu);
         self.release_completed();
         if self.text.refresh() {
-            self.texts.clear();
+            self.rasters.remove(|key| key.kind != RasterKind::Text);
             self.last = None;
         }
         let outcome = self.fetch(plan, frames);
@@ -1169,15 +1182,15 @@ impl Compositor {
         if keep || unchanged {
             self.resolved.clear();
             self.targets.clear();
-            self.text_misses.clear();
+            self.raster_misses.clear();
             return outcome;
         }
         self.count += 1;
         self.convert_sources(gpu, encoder);
-        self.raster_texts(gpu, plan);
+        self.raster_pending(gpu, plan);
         self.draw_layers(gpu, encoder, plan, canvas);
         self.cache.evict(self.count);
-        self.texts.evict(self.count);
+        self.rasters.evict(self.count);
         self.spare_uploads.append(&mut self.used_uploads);
         if self.spare_uploads.len() > SPARE_TEXTURES {
             let excess = self.spare_uploads.len() - SPARE_TEXTURES;
@@ -1250,22 +1263,35 @@ impl Compositor {
         self.targets.clear();
         let mut outcome = RenderOutcome::default();
         frames.begin_frame();
-        self.text_misses.clear();
+        self.raster_misses.clear();
         let scale = render_scale(plan.render_size, plan.canvas);
         for (index, layer) in plan.layers.iter().enumerate() {
-            if let LayerContent::Text(text) = &layer.content {
-                let base = self.text.measure(text, plan.canvas);
-                let key = TextKey {
-                    layer: layer_key(text, plan.canvas),
-                    scale: text_scale(layer, base, scale).to_bits(),
+            let raster = match &layer.content {
+                LayerContent::Text(text) => Some((
+                    RasterKind::Text,
+                    layer_key(text, plan.canvas),
+                    self.text.measure(text, plan.canvas),
+                )),
+                LayerContent::Shape(style) => Some((
+                    RasterKind::Shape,
+                    shape::layer_key(style, plan.canvas),
+                    shape::base_size(style, plan.canvas),
+                )),
+                _ => None,
+            };
+            if let Some((kind, layer_key, base)) = raster {
+                let key = RasterKey {
+                    kind,
+                    layer: layer_key,
+                    scale: raster_scale(layer, base, scale).to_bits(),
                 };
-                match self.texts.entries.get_mut(&key) {
+                match self.rasters.entries.get_mut(&key) {
                     // Marked used now, so an eviction in this composite keeps it.
                     Some(entry) => entry.last_used = self.count + 1,
-                    None => self.text_misses.push((index, key)),
+                    None => self.raster_misses.push((index, key)),
                 }
                 self.keys.push(LayerKey::Plan);
-                self.resolved.push(Resolved::Text(key));
+                self.resolved.push(Resolved::Raster(key));
                 continue;
             }
             let size = on_canvas_size(layer.transform, layer.crop, scale);
@@ -1322,9 +1348,9 @@ impl Compositor {
                 self.keys.push(LayerKey::Plan);
                 return Resolved::Stripes(*kind);
             }
-            // Text layers are resolved by `fetch` (they need the layer's transform); adjustment
-            // layers have no source.
-            LayerContent::Text(_) | LayerContent::Adjustment => {
+            // Text and shape layers are resolved by `fetch` (they need the layer's transform);
+            // adjustment layers have no source.
+            LayerContent::Text(_) | LayerContent::Shape(_) | LayerContent::Adjustment => {
                 self.keys.push(LayerKey::Plan);
                 return Resolved::Skip;
             }
@@ -1424,18 +1450,21 @@ impl Compositor {
     }
 
     /// Step 3 for text: rasters and uploads the text layers that are not cached.
-    fn raster_texts(&mut self, gpu: &GpuContext, plan: &RenderPlan) {
+    fn raster_pending(&mut self, gpu: &GpuContext, plan: &RenderPlan) {
         let now = self.count;
-        for (index, key) in std::mem::take(&mut self.text_misses) {
-            if self.texts.entries.contains_key(&key) {
+        for (index, key) in std::mem::take(&mut self.raster_misses) {
+            if self.rasters.entries.contains_key(&key) {
                 continue;
             }
-            let Some(LayerContent::Text(layer)) = plan.layers.get(index).map(|l| &l.content) else {
-                continue;
+            let content = plan.layers.get(index).map(|l| &l.content);
+            let scale = f32::from_bits(key.scale);
+            let image = match content {
+                Some(LayerContent::Text(layer)) => self.text.raster(layer, plan.canvas, scale),
+                Some(LayerContent::Shape(style)) => {
+                    shape::raster::raster(style, plan.canvas, scale)
+                }
+                _ => continue,
             };
-            let image = self
-                .text
-                .raster(layer, plan.canvas, f32::from_bits(key.scale));
             let size = wgpu::Extent3d {
                 width: image.width,
                 height: image.height,
@@ -1462,10 +1491,10 @@ impl Compositor {
                 size,
             );
             let bytes = u64::from(image.width) * u64::from(image.height) * 4;
-            self.texts.bytes += bytes;
-            self.texts.entries.insert(
+            self.rasters.bytes += bytes;
+            self.rasters.entries.insert(
                 key,
-                TextEntry {
+                RasterEntry {
                     view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
                     size: (image.width, image.height),
                     bind_group: None,
@@ -1491,7 +1520,7 @@ impl Compositor {
         let slots = plan.layers.len() + 2 + plan.transitions.len();
         if self.layers.reserve(device, slots) {
             self.cache.forget_bind_groups();
-            for entry in self.texts.entries.values_mut() {
+            for entry in self.rasters.entries.values_mut() {
                 entry.bind_group = None;
             }
             if let Some(targets) = self.blur.targets.as_mut() {
@@ -1646,8 +1675,8 @@ impl Compositor {
             {
                 entry.bind_group = Some(self.layers.bind_group(device, &entry.view));
             }
-            if let Bind::Text(key) = bind
-                && let Some(entry) = self.texts.entries.get_mut(key)
+            if let Bind::Raster(key) = bind
+                && let Some(entry) = self.rasters.entries.get_mut(key)
                 && entry.bind_group.is_none()
             {
                 entry.bind_group = Some(self.layers.bind_group(device, &entry.view));
@@ -1793,8 +1822,8 @@ impl Compositor {
                 .as_ref()
                 .and_then(|t| t.composite.as_ref())
                 .unwrap_or(&self.layers.solid),
-            Bind::Text(key) => self
-                .texts
+            Bind::Raster(key) => self
+                .rasters
                 .entries
                 .get(&key)
                 .and_then(|e| e.bind_group.as_ref())
@@ -1847,8 +1876,8 @@ impl Compositor {
                         .get(&key)
                         .map(|entry| (entry.view.clone(), key.size))
                 }),
-                Resolved::Text(key) => self
-                    .texts
+                Resolved::Raster(key) => self
+                    .rasters
                     .entries
                     .get(key)
                     .map(|entry| (entry.view.clone(), entry.size)),
@@ -1993,7 +2022,7 @@ fn bind_group_of<'a>(
             .unwrap_or(&layers.solid),
         Bind::Solid
         | Bind::Blurred
-        | Bind::Text(_)
+        | Bind::Raster(_)
         | Bind::Fx(_)
         | Bind::Adjust(_)
         | Bind::Transition(_) => &layers.solid,
@@ -2023,7 +2052,7 @@ fn layer_uniforms(
 ) -> Option<(LayerUniforms, Bind)> {
     let (mode, color, color2, bind) = match resolved {
         Resolved::Skip => return None,
-        Resolved::Text(key) => (MODE_TEXTURE, [0.0; 4], [0.0; 4], Bind::Text(*key)),
+        Resolved::Raster(key) => (MODE_TEXTURE, [0.0; 4], [0.0; 4], Bind::Raster(*key)),
         Resolved::Solid(color) => (MODE_SOLID, *color, [0.0; 4], Bind::Solid),
         Resolved::Stripes(kind) => {
             let [a, b] = stripes(*kind);

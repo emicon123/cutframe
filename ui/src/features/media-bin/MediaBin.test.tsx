@@ -32,6 +32,7 @@ const video: MediaView_Serialize = {
   videoCodec: "hevc",
   hdr: null,
   audio: null,
+  animated: false,
   status: "online",
   usedBy: 0,
   previewVersion: "0123456789abcdef",

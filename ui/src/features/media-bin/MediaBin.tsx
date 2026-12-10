@@ -1,10 +1,18 @@
-import { CircleAlert, FolderOpen, Loader, Upload, X } from "lucide-react";
+import { CircleAlert, FolderOpen, Loader, Plus, Sticker, Upload, X } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useDeferredValue, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import type { MediaView_Serialize } from "@/bindings";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { getAction, shortcutLabel } from "@/features/editor/actions";
+import { usePreviewOccluder } from "@/features/preview/occlusion";
+import { addStickerFromDialog } from "@/features/stickers/stickerActions";
 import { jobStageText, mediaErrorText, t } from "@/i18n";
 import { cn } from "@/lib/utils";
 import {
@@ -36,6 +44,8 @@ export function MediaBin({ tabs }: { tabs?: ReactNode }) {
   const panel = useRef<HTMLElement>(null);
   const hovering = useFileDrop(panel, (paths) => void importPaths(paths));
   const media = useProjectStore((s) => s.state?.project.media);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  usePreviewOccluder(addMenuOpen);
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === "Escape" && cancelAllImports()) {
@@ -56,16 +66,41 @@ export function MediaBin({ tabs }: { tabs?: ReactNode }) {
     >
       <header className="flex h-9 shrink-0 items-center justify-between border-b px-3">
         {tabs ?? <h2 className="font-semibold">{t.mediaBin.title}</h2>}
-        <Button
-          variant="ghost"
-          size="sm"
-          title={t.mediaBin.importTip(shortcutLabel(getAction("import-media")))}
-          data-testid="media-import"
-          onClick={() => void importFromDialog()}
-        >
-          <Upload className="size-3.5" aria-hidden />
-          {t.mediaBin.import}
-        </Button>
+        <div className="flex items-center gap-0.5">
+          <Button
+            variant="ghost"
+            size="sm"
+            title={t.mediaBin.importTip(shortcutLabel(getAction("import-media")))}
+            data-testid="media-import"
+            onClick={() => void importFromDialog()}
+          >
+            <Upload className="size-3.5" aria-hidden />
+            {t.mediaBin.import}
+          </Button>
+          <DropdownMenu onOpenChange={setAddMenuOpen}>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t.mediaBin.addMenu}
+                title={t.mediaBin.addMenu}
+                data-testid="media-add-menu"
+              >
+                <Plus className="size-3.5" aria-hidden />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-48">
+              <DropdownMenuItem onSelect={() => void importFromDialog()}>
+                <Upload aria-hidden />
+                {t.file.importMedia}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void addStickerFromDialog()} data-testid="media-add-sticker">
+                <Sticker aria-hidden />
+                {t.mediaBin.addSticker}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </header>
       <ImportJobs />
       {media && <MissingNotice media={media} />}

@@ -377,9 +377,9 @@ inserted between existing ones.
 | ID | Feature | Notes | Status |
 |---|---|---|---|
 | F2.72 | Sticker library (static and animated) | Out of scope (private hobby use): licensed content is a public-product need; use own files. Was: Content | n/a |
-| F2.73 | Import own stickers (PNG, GIF, APNG, animated WebP) | | ? |
-| F2.74 | Sticker in/out/loop animations | | ? |
-| F2.75 | Shapes (rectangle, circle, arrow, line) with fill/stroke | | ? |
+| F2.73 | Import own stickers (PNG, GIF, APNG, animated WebP) | Done (task 0600, design `docs/design/stickers-shapes.md`): animated GIF/APNG probe as video with `info.animated` and clips carry `source.loop_len`, so they repeat seamlessly at any project frame rate (golden `sticker_alpha`/`sticker_loop`); animated WebP is decoded by `image-webp` (ADR-0012) and `.apng` is in `MEDIA_EXTENSIONS`; *Add sticker…* in the media bin's `+` menu, its context menu and *File* imports through the normal job and places the clips at the playhead (`Placement::Overlay`); the media item shows an *Animated* badge; alpha is straight, so no black fringe. Verified by `e2e/specs/13-stickers-shapes.spec.ts` (sticker loop, stretch, save/reload) | done |
+| F2.74 | Sticker in/out/loop animations | Done (tasks 0580, 0600): a sticker is an image or video clip, so `Clip.animations` (F2.48-F2.52) applies unchanged, including the looping `pulse` combo; a sticker's in/out is the same fade/zoom/slide/spin/bounce. Animated stickers also repeat via `source.loop_len` (F2.73), so a long sticker clip loops its frames while a callout animation runs on top. Only F2.48's blur-in gap remains (a shader package, not sticker-specific) | done |
+| F2.75 | Shapes (rectangle, circle, arrow, line) with fill/stroke | Done (task 0600, design `docs/design/stickers-shapes.md`): `ClipSource::Shape { style }` on video tracks (`shape.rs`: kinds, defaults, ranges, `check`), rastered with `tiny-skia` into the shared text raster cache (`RasterKind::Shape`); timeline *Shape ▾*, Edit → Add shape and `add_clips`/`set_shape_style`; inspector *Shape* section (kind label, width/height % of canvas width, rectangle corner radius, fill and stroke with colour + alpha, the last paint cannot be switched off); transform, keyframes and 0580 animations work, crop/fit hidden; schema v13; goldens `shape_rect`/`ellipse`/`arrow`/`line_rotated`/`alpha_overlay`. Verified by `e2e/specs/13-stickers-shapes.spec.ts` (all kinds, stroke, undo/redo, export) | done |
 
 ### Audio basics
 

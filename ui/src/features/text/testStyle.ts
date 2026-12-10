@@ -1,5 +1,5 @@
 /** Test fixtures: a `TextStyle` like Rust's `TextStyle::default()` and text clip sources. */
-import type { ClipSource, TextStyle } from "@/bindings";
+import type { ClipSource_Serialize, TextStyle } from "@/bindings";
 
 export const TEXT_STYLE: TextStyle = {
   font: { family: "Noto Sans", weight: 400, italic: false },
@@ -20,6 +20,6 @@ export const TEXT_STYLE: TextStyle = {
 };
 
 /** A text clip source with `content` and the default style, changed by `style`. */
-export function textSource(content: string, style: Partial<TextStyle> = {}): ClipSource {
+export function textSource(content: string, style: Partial<TextStyle> = {}): ClipSource_Serialize {
   return { kind: "text", content, style: { ...TEXT_STYLE, ...style }, words: [] };
 }

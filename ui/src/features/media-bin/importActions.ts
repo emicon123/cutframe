@@ -31,7 +31,14 @@ export async function importPaths(paths: string[]): Promise<void> {
  */
 export async function importPathsForPlacement(paths: string[]): Promise<MediaId[]> {
   if (paths.length === 0) return [];
-  const id = await run(commands.importMedia(paths));
+  return importJobForPlacement(await run(commands.importMedia(paths)));
+}
+
+/**
+ * Tracks an already started import job and resolves the media it stands for, in order: added files
+ * and files that were already imported. Empty without a job or when it failed.
+ */
+export async function importJobForPlacement(id: JobId | null | undefined): Promise<MediaId[]> {
   if (!id) return [];
   track(id);
   const { files, error } = await waitForJob(id);

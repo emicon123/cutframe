@@ -7,9 +7,10 @@ use super::{Command, CommandError, HistoryLabel};
 use crate::media::{MediaId, MediaKind};
 use crate::model::{
     CanvasBackground, Clip, ClipId, ClipSource, DEFAULT_COLOR_DURATION, DEFAULT_IMAGE_DURATION,
-    DEFAULT_TEXT_DURATION, Project, Rgba8, Track, TrackId, TrackKind,
+    DEFAULT_SHAPE_DURATION, DEFAULT_TEXT_DURATION, Project, Rgba8, Track, TrackId, TrackKind,
 };
 use crate::props::{AudioProps, VisualProps};
+use crate::shape::ShapeStyle;
 use crate::text::{MAX_TEXT_LEN, TextStyle};
 use crate::time::{FrameRate, Time};
 use crate::timeline::{
@@ -33,6 +34,9 @@ pub enum NewClipSource {
         content: String,
         style: Option<TextStyle>,
     },
+    /// A vector shape for [`DEFAULT_SHAPE_DURATION`] (rounded to whole project frames) on a
+    /// video track.
+    Shape { style: ShapeStyle },
 }
 
 /// The track a drop lands on.
@@ -147,6 +151,7 @@ impl AddClips {
         let durations = Durations {
             image: self.image_duration,
             text: whole_frames(DEFAULT_TEXT_DURATION, project.settings.frame_rate),
+            shape: whole_frames(DEFAULT_SHAPE_DURATION, project.settings.frame_rate),
         };
         self.sources
             .iter()
@@ -165,6 +170,7 @@ impl AddClips {
 struct Durations {
     image: Time,
     text: Time,
+    shape: Time,
 }
 
 /// `duration` rounded to the nearest whole frame of `rate`, at least one frame.
@@ -206,6 +212,14 @@ fn new_clip(
             };
             return Ok((clip, Lane::Text));
         }
+        NewClipSource::Shape { style } => {
+            if style.check().is_err() {
+                return Err(CommandError::InvalidValue);
+            }
+            let style = *style;
+            let clip = Clip::shape(style.kind.name(), Time::ZERO, durations.shape, style);
+            return Ok((clip, Lane::Video));
+        }
         &NewClipSource::Media { media } => media,
     };
     let asset = project
@@ -222,12 +236,23 @@ fn new_clip(
         MediaKind::Video => (asset.info.duration.unwrap_or_default(), Lane::Video),
         MediaKind::Audio => (asset.info.duration.unwrap_or_default(), Lane::Audio),
     };
+    let loop_len = if asset.info.animated {
+        asset.info.duration
+    } else {
+        None
+    };
     let clip = Clip {
         id: ClipId::new(),
         name,
         start: Time::ZERO,
         duration,
-        source: ClipSource::media_at(id, Time::ZERO),
+        source: ClipSource::Media {
+            media: id,
+            source_in: Time::ZERO,
+            speed: crate::time::Speed::NORMAL,
+            reverse: false,
+            loop_len,
+        },
         link: None,
         visual: (lane == Lane::Video).then(VisualProps::default),
         audio: has_audio.then(AudioProps::default),
@@ -243,8 +268,11 @@ fn new_clip(
 impl Command for AddClips {
     fn label(&self) -> HistoryLabel {
         let text = |s: &NewClipSource| matches!(s, NewClipSource::Text { .. });
+        let shape = |s: &NewClipSource| matches!(s, NewClipSource::Shape { .. });
         if !self.sources.is_empty() && self.sources.iter().all(text) {
             HistoryLabel::AddText
+        } else if !self.sources.is_empty() && self.sources.iter().all(shape) {
+            HistoryLabel::AddShape
         } else {
             HistoryLabel::AddClips
         }
@@ -597,22 +625,43 @@ impl Command for ReplaceClipMedia {
             }
             (_, MediaKind::Image) => ClipSource::media_at(self.media, Time::ZERO),
             _ => {
-                // Speed and reverse stay, so the clip keeps its length and direction.
-                let (speed, reverse) = (old.speed(), old.reversed());
-                let span = speed.source_ceil(old.duration);
+                // Speed and reverse stay, so the clip keeps its length and direction; an animated
+                // still loops instead, so it always plays at 1x forward.
+                let mut speed = old.speed();
+                let mut reverse = old.reversed();
+                let loop_len = if asset.info.animated {
+                    speed = crate::time::Speed::NORMAL;
+                    reverse = false;
+                    asset.info.duration
+                } else {
+                    None
+                };
                 let source_in = match asset.info.duration {
+                    _ if loop_len.is_some() => match loop_len {
+                        Some(len) if len > Time::ZERO => {
+                            Time(old.source_in().flicks().rem_euclid(len.flicks()))
+                        }
+                        _ => Time::ZERO,
+                    },
                     None => Time::ZERO,
-                    Some(length) if span > length => return Err(CommandError::MediaTooShort),
-                    Some(length) if old.source_end().is_some_and(|end| end <= length) => {
-                        old.source_in()
+                    Some(length) => {
+                        let span = speed.source_ceil(old.duration);
+                        if span > length {
+                            return Err(CommandError::MediaTooShort);
+                        }
+                        if old.source_end().is_some_and(|end| end <= length) {
+                            old.source_in()
+                        } else {
+                            Time::ZERO
+                        }
                     }
-                    Some(_) => Time::ZERO,
                 };
                 ClipSource::Media {
                     media: self.media,
                     source_in,
                     speed,
                     reverse,
+                    loop_len,
                 }
             }
         };

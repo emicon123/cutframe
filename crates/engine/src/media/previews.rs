@@ -68,8 +68,14 @@ pub fn poster_image(
     {
         return Ok(grid.resized(w, h)?.rotated(video.rotation));
     }
-    let mut reader = VideoReader::open(path, video.stream_index, asset.info.origin, cancel)?;
     let t = poster_time(asset);
+    // An animated WebP is decoded by `image-webp`, not FFmpeg (ADR-0012).
+    if asset.info.webp_animation() {
+        return Ok(super::webp::still_rgb(path, t, cancel)?
+            .resized(w, h)?
+            .rotated(video.rotation));
+    }
+    let mut reader = VideoReader::open(path, video.stream_index, asset.info.origin, cancel)?;
     let (frame, _) = if t > Time::ZERO {
         reader.seek_frame_at(t, None)?
     } else {
@@ -100,6 +106,11 @@ pub fn upright_picture(
     let (w, h) = stored_size(video, upright);
     if let Some(grid) = decode_tile_grid(path, cancel)? {
         return Ok(grid.resized(w, h)?.rotated(video.rotation));
+    }
+    if probed.info.webp_animation() {
+        return Ok(super::webp::still_rgb(path, Time::ZERO, cancel)?
+            .resized(w, h)?
+            .rotated(video.rotation));
     }
     let mut reader = VideoReader::open(path, video.stream_index, probed.info.origin, cancel)?;
     let (frame, _) = reader.frame_at(Time::ZERO, None)?;
@@ -143,18 +154,32 @@ pub fn filmstrip_tile_image(
         frame_size.1,
         [0; 3],
     );
-    let mut reader = VideoReader::open(path, video.stream_index, asset.info.origin, cancel)?;
+    let mut reader = if asset.info.webp_animation() {
+        None
+    } else {
+        Some(VideoReader::open(
+            path,
+            video.stream_index,
+            asset.info.origin,
+            cancel,
+        )?)
+    };
     // Long-GOP sources (screen recordings) decode forward instead of seeking for every frame.
     let mut forward = false;
     for (slot, frame_index) in frames.enumerate() {
         let t = layout.frame_time(frame_index);
-        let (frame, decoded_forward) = if forward {
-            reader.frame_at(t, None)?
+        let picture = if asset.info.webp_animation() {
+            super::webp::still_rgb(path, t, cancel)?.resized(w, h)?
         } else {
-            reader.seek_frame_at(t, Some(Time::from_flicks(layout.interval.flicks() / 2)))?
+            let reader = reader.as_mut().expect("a reader for non-WebP media");
+            let (frame, decoded_forward) = if forward {
+                reader.frame_at(t, None)?
+            } else {
+                reader.seek_frame_at(t, Some(Time::from_flicks(layout.interval.flicks() / 2)))?
+            };
+            forward |= decoded_forward;
+            frame_to_rgb(&frame, w, h, video)?.rotated(video.rotation)
         };
-        forward |= decoded_forward;
-        let picture = frame_to_rgb(&frame, w, h, video)?.rotated(video.rotation);
         let picture = picture.cropped(
             (picture.width - frame_size.0) / 2,
             (picture.height - frame_size.1) / 2,

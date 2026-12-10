@@ -11,8 +11,9 @@ use app_core::command::{
     RemoveMedia, RemoveTrack, RenameClip, RenameProject, RenameTrack, ReplaceClipMedia,
     ResetClipProperties, SetCanvasBackground, SetClipAnimation, SetClipAnimationDuration,
     SetClipColor, SetClipProperty, SetClipReverse, SetClipSpeed, SetKeyframeEasing, SetMagnetic,
-    SetProjectSettings, SetText, SetTextStyle, SetTrackFlag, Side, SplitClips, TextStyleValue,
-    ToggleKeyframe, TrackFlag, TrackTarget, TrimClip, TrimToPlayhead, UnlinkClips, UpdateMarker,
+    SetProjectSettings, SetShapeStyle, SetText, SetTextStyle, SetTrackFlag, ShapeStyleValue, Side,
+    SplitClips, TextStyleValue, ToggleKeyframe, TrackFlag, TrackTarget, TrimClip, TrimToPlayhead,
+    UnlinkClips, UpdateMarker,
 };
 use app_core::effects::{AnimationSlot, ClipAnimation, EffectId, EffectKind, EffectRef};
 use app_core::serialization::{self, CURRENT_SCHEMA_VERSION};
@@ -1249,6 +1250,32 @@ pub fn set_text_style(
     phase: EditPhase,
 ) -> Result<(), IpcError> {
     let command = SetTextStyle::new(clips, value);
+    state.edit(&app, |doc| {
+        let changes = command.changes(&doc.committed())?;
+        edit_if_changed(doc, phase, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
+/// Sets one style field (or the whole style) on every listed shape clip (F2.75); clips that are
+/// not shapes are skipped. Sliders are gestures (`update` per frame, `commit` on release);
+/// toggles, selects and typed values send one `commit`. On a mixed selection send the primary
+/// clip's sub-style with the edited field changed. A value every clip already has records
+/// nothing.
+///
+/// Errors: `trackLocked`, `invalidEdit` (no shape clip listed, empty list, unknown clip, a value
+/// out of range, a result without paint: see the ranges on `ShapeStyle`).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn set_shape_style(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clips: Vec<ClipId>,
+    value: ShapeStyleValue,
+    phase: EditPhase,
+) -> Result<(), IpcError> {
+    let command = SetShapeStyle::new(clips, value);
     state.edit(&app, |doc| {
         let changes = command.changes(&doc.committed())?;
         edit_if_changed(doc, phase, changes, Box::new(command))

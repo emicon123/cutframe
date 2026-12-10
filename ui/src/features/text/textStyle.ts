@@ -2,10 +2,20 @@
  * What the Text inspector sections show and send (design `text.md` §2, §3.1). Pure; Rust owns
  * the style, validates every value and keeps the ranges (`app-core/src/text.rs`). The limits here
  * only bound the sliders and typed values, like the other inspector sections.
+ *
+ * The scaled-number and colour helpers live with the other inspector conversions
+ * (`transformValues.ts`); they are re-exported here because the title sections import them along
+ * with the rest of the style rules.
  */
-import type { Rgba8, TextStyle, TextStyleValue } from "@/bindings";
-import { formatDecimal } from "@/features/inspector/transformValues";
-import { clamp, parseNumber } from "@/features/inspector/values";
+import type { TextStyle, TextStyleValue } from "@/bindings";
+
+export {
+  alphaOf,
+  formatScaled,
+  parseScaled,
+  type Scaled,
+  withAlpha,
+} from "@/features/inspector/transformValues";
 
 /** Bold in the UI is 700, regular 400 (`FontRef.weight`). */
 export const BOLD_WEIGHT = 700;
@@ -30,38 +40,6 @@ export const TEXT_RANGES = {
 
 /** The size slider ends here (fraction of the canvas height); typed values go up to the range. */
 export const SIZE_SLIDER_MAX = 0.3;
-
-/**
- * A model number shown scaled, e.g. a fraction of the canvas height as pixels or an em length as
- * percent of the font size: model × `scale`, `digits` decimals.
- */
-export type Scaled = { scale: number; digits: number; range: readonly [number, number] };
-
-export function formatScaled(value: number, { scale, digits }: Scaled): string {
-  return formatDecimal(value * scale, digits);
-}
-
-/** Typed text → a model value clamped to the range; `null` when it is not a number. */
-export function parseScaled(text: string, { scale, range }: Scaled): number | null {
-  const shown = parseNumber(text);
-  return shown === null ? null : clamp(shown / scale, range[0], range[1]);
-}
-
-// ── Colours ───────────────────────────────────────────────────────────────────────────────────
-
-const HEX8 = /^#[0-9a-f]{8}$/i;
-
-/** The alpha of `#rrggbbaa` as 0..=1 (opaque for anything else). */
-export function alphaOf(color: Rgba8): number {
-  return HEX8.test(color) ? parseInt(color.slice(7), 16) / 255 : 1;
-}
-
-/** `color` with its alpha set to `opacity` (0..=1, clamped). */
-export function withAlpha(color: Rgba8, opacity: number): Rgba8 {
-  const rgb = /^#[0-9a-f]{6}/i.test(color) ? color.slice(0, 7).toLowerCase() : "#000000";
-  const alpha = Math.round(clamp(opacity, 0, 1) * 255);
-  return `${rgb}${alpha.toString(16).padStart(2, "0")}`;
-}
 
 // ── Sub-styles ────────────────────────────────────────────────────────────────────────────────
 
@@ -91,19 +69,4 @@ export function gradientValue<F extends keyof TextStyle["fill"]["gradient"]>(
   value: TextStyle["fill"]["gradient"][F],
 ): TextStyleValue {
   return { key: "fill", value: { ...primary.fill, gradient: { ...primary.fill.gradient, [field]: value } } };
-}
-
-/**
- * The primary clip of a multi-selection: the first selected one (selection order) among
- * `targets`, else the first target. Its sub-styles are the base of a sub-style edit.
- */
-export function primaryOf<T extends { clip: { id: string } }>(
-  targets: readonly T[],
-  selection: readonly string[],
-): T | undefined {
-  for (const id of selection) {
-    const target = targets.find((item) => item.clip.id === id);
-    if (target) return target;
-  }
-  return targets[0];
 }

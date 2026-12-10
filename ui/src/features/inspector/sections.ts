@@ -10,6 +10,7 @@ import type {
   ClipView_Serialize,
   MediaView_Serialize,
   ProjectView_Serialize,
+  ShapeStyle,
   TextStyle,
   TrackView_Serialize,
 } from "@/bindings";
@@ -86,10 +87,21 @@ export const hasAudio = (item: InspectorItem): boolean => item.clip.audio != nul
 
 /** Video and audio media clips: speed, preserve pitch and reverse (Speed section). */
 export const isRetimableItem = (item: InspectorItem): boolean =>
-  item.clip.source.kind === "media" && isRetimableKind(item.media?.kind);
+  item.clip.source.kind === "media" &&
+  // A looping sticker ignores speed and direction (design `stickers-shapes.md` §3.2).
+  item.clip.source.loopLen == null &&
+  isRetimableKind(item.media?.kind);
 
 /** Titles: the Text section and the style sections (design `text.md` §2). */
 export const isText = (item: InspectorItem): boolean => item.clip.source.kind === "text";
+
+/** Shapes: the Shape section (design `stickers-shapes.md` §6, F2.75). */
+export const isShape = (item: InspectorItem): boolean => item.clip.source.kind === "shape";
+
+/** A shape's style; `null` for other clips. */
+export function shapeStyleOf(item: InspectorItem): ShapeStyle | null {
+  return item.clip.source.kind === "shape" ? item.clip.source.style : null;
+}
 
 /** Captions: text clips on a caption track (batch styling, presets, highlight; F3.03, F3.04). */
 export const isCaption = (item: InspectorItem): boolean => isText(item) && item.track.kind === "caption";
@@ -153,4 +165,20 @@ export function shared<T>(
 /** Edits of clips on a locked track fail (`trackLocked`), so their controls are disabled. */
 export function anyLocked(items: readonly InspectorItem[]): boolean {
   return items.some((item) => item.track.locked);
+}
+
+/**
+ * The primary item of a multi-selection: the first selected one (selection order) among `targets`,
+ * else the first target. Sections that send a whole sub-style use its value as the base of the
+ * edit.
+ */
+export function primaryOf<T extends { clip: { id: string } }>(
+  targets: readonly T[],
+  selection: readonly string[],
+): T | undefined {
+  for (const id of selection) {
+    const target = targets.find((item) => item.clip.id === id);
+    if (target) return target;
+  }
+  return targets[0];
 }

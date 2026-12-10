@@ -37,6 +37,18 @@ describe("isRetimable", () => {
     expect(isRetimable({ kind: "color", color: "#000000ff" }, kinds)).toBe(false);
     expect(isRetimable(textSource("Hi"), kinds)).toBe(false);
   });
+
+  it("leaves a looping sticker alone: its mapping ignores speed and direction", () => {
+    const looping: ClipSource = {
+      kind: "media",
+      media: "v",
+      sourceIn: 0,
+      speed: 100,
+      reverse: false,
+      loopLen: 100,
+    };
+    expect(isRetimable(looping, kinds)).toBe(false);
+  });
 });
 
 describe("clip badges (F1.79, F1.81, F1.82)", () => {

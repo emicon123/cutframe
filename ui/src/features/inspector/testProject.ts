@@ -72,6 +72,7 @@ export function media(
     videoCodec: null,
     hdr: null,
     audio: null,
+    animated: false,
     status: "online",
     usedBy: 1,
     previewVersion: "1",

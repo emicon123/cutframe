@@ -1,7 +1,7 @@
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 
-import { type ClipId, commands, type PreviewQuality } from "@/bindings";
+import { type ClipId, commands, type PreviewQuality, type ShapeKind } from "@/bindings";
 import {
   exportSubtitles,
   importSubtitles,
@@ -63,6 +63,9 @@ import {
 } from "@/features/timeline/linking";
 import { openReplaceMedia } from "@/features/timeline/replaceMediaStore";
 import { mediaKinds, reverseState } from "@/features/timeline/retime";
+import { addShape } from "@/features/shapes/shapeActions";
+import { SHAPE_KINDS } from "@/features/shapes/shapeStyle";
+import { addStickerFromDialog } from "@/features/stickers/stickerActions";
 import { addTextAtPlayhead, editSelectedText, selectedTextClip } from "@/features/text/addText";
 import {
   fitTimeline,
@@ -259,6 +262,11 @@ export type ActionId =
   | "reverse"
   | "add-text"
   | "add-adjustment-layer"
+  | "add-shape-rectangle"
+  | "add-shape-ellipse"
+  | "add-shape-arrow"
+  | "add-shape-line"
+  | "add-sticker"
   | "edit-text"
   | "auto-captions"
   | "merge-captions"
@@ -345,6 +353,14 @@ const QUALITY_ACTION_IDS = {
   quarter: "preview-quality-quarter",
 } as const satisfies Record<PreviewQuality, ActionId>;
 
+/** F2.75: one action per shape kind (the timeline's Shape menu and Edit → Add shape). */
+export const SHAPE_ACTION_IDS = {
+  rectangle: "add-shape-rectangle",
+  ellipse: "add-shape-ellipse",
+  arrow: "add-shape-arrow",
+  line: "add-shape-line",
+} as const satisfies Record<ShapeKind, ActionId>;
+
 /** F1.61: one checked menu entry per quality level. */
 const qualityActions: Action[] = QUALITIES.map((quality) => ({
   id: QUALITY_ACTION_IDS[quality],
@@ -398,6 +414,14 @@ export const ACTIONS: readonly Action[] = [
     shortcuts: [{ key: "i", mod: true }],
     enabled: editing,
     run: () => void importFromDialog(),
+  },
+  // F2.73 (design `stickers-shapes.md` §2): an own sticker (GIF, APNG, animated WebP, PNG) at the
+  // playhead; it goes through the normal import job.
+  {
+    id: "add-sticker",
+    label: t.file.addSticker,
+    enabled: editing,
+    run: () => void addStickerFromDialog(),
   },
   // F3.05, F3.06 (design `captions.md` §2). The File menu exports SRT, YouTube's format; the
   // captions panel and the track menu also offer plain text.
@@ -773,6 +797,14 @@ export const ACTIONS: readonly Action[] = [
     enabled: editing,
     run: () => void addAdjustmentLayer(),
   },
+  // F2.75 (design `stickers-shapes.md` §2): a default shape at the playhead, selected.
+  ...SHAPE_KINDS.map((kind): Action => ({
+    id: SHAPE_ACTION_IDS[kind],
+    label: t.edit.addShapes[kind],
+    scope: "timeline",
+    enabled: editing,
+    run: () => void addShape(kind),
+  })),
   {
     id: "edit-text",
     label: t.edit.editText,
@@ -1068,6 +1100,7 @@ export const MENUS: readonly Menu[] = [
       "save-as",
       SEPARATOR,
       "import-media",
+      "add-sticker",
       "import-subtitles",
       SEPARATOR,
       "export",
@@ -1126,6 +1159,10 @@ export const MENUS: readonly Menu[] = [
       "add-text",
       "edit-text",
       "add-adjustment-layer",
+      "add-shape-rectangle",
+      "add-shape-ellipse",
+      "add-shape-arrow",
+      "add-shape-line",
       SEPARATOR,
       "auto-captions",
       "merge-captions",

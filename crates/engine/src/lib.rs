@@ -13,6 +13,7 @@ pub mod media;
 pub mod playback;
 pub mod preview;
 pub mod render;
+pub mod shape;
 pub mod speech;
 pub mod text;
 pub mod transport;

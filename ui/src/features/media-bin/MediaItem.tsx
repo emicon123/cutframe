@@ -42,6 +42,20 @@ function HdrBadge({ item }: { item: MediaView_Serialize }) {
   );
 }
 
+/** "Animated" for an animated still: its clips loop on the timeline (F2.73). */
+function AnimatedBadge({ item }: { item: MediaView_Serialize }) {
+  if (!item.animated) return null;
+  return (
+    <span
+      title={t.mediaBin.animated.tip}
+      data-testid="media-animated"
+      className="rounded-sm bg-background/80 px-1 text-2xs leading-4 font-semibold text-primary"
+    >
+      {t.mediaBin.animated.badge}
+    </span>
+  );
+}
+
 /** "Missing" or "Changed" for media that needs a relink (design §6.6). */
 function StatusBadge({ item }: { item: MediaView_Serialize }) {
   if (item.status === "online") return null;
@@ -133,6 +147,7 @@ export const MediaItem = memo(function MediaItem({ item, layout, selected, tabba
           </p>
         </div>
         <UsedBadge item={item} />
+        <AnimatedBadge item={item} />
         <StatusBadge item={item} />
         <HdrBadge item={item} />
         <AddButton
@@ -160,6 +175,7 @@ export const MediaItem = memo(function MediaItem({ item, layout, selected, tabba
           </span>
           <span className="flex gap-1">
             <UsedBadge item={item} />
+            <AnimatedBadge item={item} />
             <StatusBadge item={item} />
             <HdrBadge item={item} />
           </span>

@@ -72,6 +72,8 @@ export const pl: Translations = {
     save: "Zapisz",
     saveAs: "Zapisz jako…",
     importMedia: "Importuj multimedia…",
+    /** F2.73: własna naklejka (PNG, GIF, APNG, animowany WebP) przy kursorze odtwarzania. */
+    addSticker: "Dodaj naklejkę…",
     importSubtitles: "Importuj napisy…",
     exportSubtitles: "Eksportuj napisy…",
     export: "Eksportuj…",
@@ -219,6 +221,13 @@ export const pl: Translations = {
     mergeCaptions: "Scal napisy",
     splitCaption: "Podziel napis w miejscu kursora",
     addAdjustmentLayer: "Dodaj warstwę korekty",
+    /** F2.75: jeden domyślny kształt przy kursorze odtwarzania. */
+    addShapes: {
+      rectangle: "Dodaj prostokąt",
+      ellipse: "Dodaj elipsę",
+      arrow: "Dodaj strzałkę",
+      line: "Dodaj linię",
+    },
   },
   view: {
     historyPanel: "Panel historii",
@@ -625,6 +634,8 @@ export const pl: Translations = {
       addText: "Dodanie tekstu",
       setText: "Edycja tekstu",
       setTextStyle: "Zmiana stylu tekstu",
+      addShape: "Dodanie kształtu",
+      setShapeStyle: "Zmiana stylu kształtu",
       addMarker: "Dodanie znacznika",
       removeMarker: "Usunięcie znacznika",
       updateMarker: "Edycja znacznika",
@@ -803,6 +814,10 @@ export const pl: Translations = {
     emptyHint: "Zaimportuj wideo, dźwięk i obrazy albo upuść tu pliki i foldery.",
     import: "Importuj",
     importTip: (shortcut: string) => `Importuj multimedia (${shortcut})`,
+    /** Menu `+ ▾` obok Importuj: zaimportuj multimedia albo dodaj własną naklejkę. */
+    addMenu: "Dodaj",
+    /** F2.73: pozycje menu, które importują naklejkę przy kursorze odtwarzania. */
+    addSticker: "Dodaj naklejkę…",
     filterLabel: "Pliki multimedialne",
     dropHint: "Upuść, aby zaimportować",
     list: "Zaimportowane multimedia",
@@ -882,6 +897,11 @@ export const pl: Translations = {
       },
     },
     previewUnavailable: "Brak podglądu",
+    /** F2.73: animowana grafika (GIF, APNG, animowany WebP) zapętla się na osi czasu. */
+    animated: {
+      badge: "Animowana",
+      tip: "Animowana naklejka: jej klipy zapętlają się na osi czasu",
+    },
     actions: {
       preview: "Podgląd w odtwarzaczu",
       reveal: "Pokaż w Eksploratorze",
@@ -1321,6 +1341,32 @@ export const pl: Translations = {
       blue: "Niebieski",
       violet: "Fioletowy",
       pink: "Różowy",
+    /** Kształty wektorowe (F2.75). */
+    shape: {
+      title: "Kształt",
+      kind: "Rodzaj",
+      kinds: {
+        rectangle: "Prostokąt",
+        ellipse: "Elipsa",
+        arrow: "Strzałka",
+        line: "Linia",
+      },
+      width: "Szerokość",
+      height: "Wysokość",
+      cornerRadius: "Promień narożnika",
+      fill: {
+        enabled: "Wypełnienie",
+        color: "Kolor wypełnienia",
+        colorHex: "Kolor wypełnienia (hex)",
+        opacity: "Krycie wypełnienia",
+      },
+      stroke: {
+        enabled: "Obrys",
+        color: "Kolor obrysu",
+        colorHex: "Kolor obrysu (hex)",
+        opacity: "Krycie obrysu",
+        width: "Grubość obrysu",
+      },
     },
   },
   text: {
@@ -1572,6 +1618,8 @@ export const pl: Translations = {
     addVideoTrack: "Dodaj ścieżkę wideo",
     addAudioTrack: "Dodaj ścieżkę dźwiękową",
     addTextTrack: "Dodaj ścieżkę tekstową",
+    /** F2.75: przycisk menu Kształt, po jednej pozycji na rodzaj. */
+    addShape: "Dodaj kształt",
     removeTrack: (name: string) => `Usuń ${name}`,
     zoomHint: (mod: string) => `${mod} + kółko: powiększanie, kółko: przewijanie`,
     zoom: "Powiększenie osi czasu",

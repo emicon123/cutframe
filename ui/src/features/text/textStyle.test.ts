@@ -6,7 +6,6 @@ import {
   gradientValue,
   isBold,
   parseScaled,
-  primaryOf,
   subStyleValue,
   TEXT_RANGES,
   withAlpha,
@@ -60,13 +59,6 @@ describe("sub-style values (design text.md §3.1)", () => {
       key: "fill",
       value: { color: TEXT_STYLE.fill.color, gradient: { ...TEXT_STYLE.fill.gradient, enabled: true } },
     });
-  });
-
-  it("takes the first selected title as the primary one", () => {
-    const targets = [{ clip: { id: "a" } }, { clip: { id: "b" } }];
-    expect(primaryOf(targets, ["x", "b", "a"])?.clip.id).toBe("b");
-    expect(primaryOf(targets, [])?.clip.id).toBe("a");
-    expect(primaryOf<{ clip: { id: string } }>([], ["a"])).toBeUndefined();
   });
 
   it("counts semibold and heavier as bold", () => {

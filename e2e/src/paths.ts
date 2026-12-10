@@ -27,6 +27,7 @@ export const INTERACTIVE_STATE_FILE = join(RESULTS_DIR, "e2e-app.json");
 
 export const FFMPEG_BIN = join(ROOT, ".ffmpeg", "bin");
 export const FFPROBE = join(FFMPEG_BIN, process.platform === "win32" ? "ffprobe.exe" : "ffprobe");
+export const FFMPEG = join(FFMPEG_BIN, process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg");
 
 /** Generated, licence-clean media (`crates/engine/tests/fixtures/media/README.md`). */
 export const FIXTURES_DIR = join(ROOT, "crates", "engine", "tests", "fixtures", "media");

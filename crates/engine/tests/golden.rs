@@ -28,11 +28,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use app_core::media::MediaPath;
-use app_core::props::{CropInsets, FitMode, Flip, Vec2, VisualProps};
+use app_core::props::{Animated, CropInsets, FitMode, Flip, Vec2, VisualProps};
 use app_core::text::TextAlign;
 use app_core::{
-    CanvasBackground, Clip, ClipSource, FrameRate, MediaAsset, MediaId, Project, Rgba8, Speed,
-    TextStyle, Time, Track, TrackKind,
+    CanvasBackground, Clip, ClipSource, FrameRate, MediaAsset, MediaId, Project, Rgba8, ShapeKind,
+    ShapeStroke, ShapeStyle, Speed, TextStyle, Time, Track, TrackKind,
 };
 use engine::media::{fingerprint, probe};
 use engine::render::{
@@ -121,6 +121,25 @@ fn media_clip(asset: &MediaAsset, start: Time, duration: Time, source_in: Time) 
         source: ClipSource::media_at(asset.id, source_in),
         ..Clip::color("Media", start, duration, Rgba8::BLACK)
     }
+}
+
+/// A looping sticker clip (design `stickers-shapes.md` §3.2): `loop_len` repeats for its length.
+fn loop_clip(asset: &MediaAsset, start: Time, duration: Time, loop_len: Time) -> Clip {
+    Clip {
+        source: ClipSource::Media {
+            media: asset.id,
+            source_in: Time::ZERO,
+            speed: Speed::NORMAL,
+            reverse: false,
+            loop_len: Some(loop_len),
+        },
+        ..Clip::color("Loop", start, duration, Rgba8::BLACK)
+    }
+}
+
+/// A shape clip at the project start, long enough for every frame a golden checks.
+fn shape_clip(kind: ShapeKind, style: ShapeStyle) -> Clip {
+    Clip::shape(kind.name(), Time::ZERO, ms(2000), style)
 }
 
 /// A project of `width` x `height` at 30 fps: `main` on the main track and `overlays` above it
@@ -664,6 +683,7 @@ fn paced_clip(
             source_in,
             speed: Speed::new(percent).expect("speed"),
             reverse,
+            loop_len: None,
         },
         ..media_clip(asset, start, duration, source_in)
     }
@@ -1769,6 +1789,142 @@ fn text_at_half_render_size_matches_the_full_size_layout() {
         (f64::from(f1) / 2.0 - f64::from(h1)).abs() <= 1.5,
         "{f1} {h1}"
     );
+}
+
+/// Animated stickers loop and keep their alpha (design `stickers-shapes.md` §9, F2.73/F2.74).
+#[test]
+fn stickers_keep_alpha_and_loop() {
+    let _serial = serial();
+    let gif = asset("animated.gif");
+    let loop_len = gif.info.duration.expect("a duration");
+    let colour = Rgba8::rgb(20, 120, 200);
+    let project = project(
+        (640, 360),
+        vec![gif.clone()],
+        vec![color_clip(Time::ZERO, ms(2000), colour)],
+        vec![(vec![loop_clip(&gif, Time::ZERO, ms(1200), loop_len)], false)],
+    );
+    // The disc's transparent corners leave the colour clip untouched: no black fringe.
+    let picture = golden("sticker_alpha", &project, 0);
+    let corner = picture.pixel(0, 0);
+    assert!(
+        corner[..3]
+            .iter()
+            .zip([colour.r, colour.g, colour.b])
+            .all(|(a, b)| a.abs_diff(b) <= 2),
+        "{corner:?}"
+    );
+    // One loop later (0.6 s at 30 fps) the frame is identical.
+    let looped = Picture::new(
+        (project.settings.width, project.settings.height),
+        render(&project, 18),
+    );
+    assert_eq!(looped, picture);
+    golden("sticker_loop", &project, 3);
+}
+
+/// Vector shapes: fill, stroke, corner radius and the raster scale bucket (F2.75).
+#[test]
+fn shapes_render_fill_and_stroke() {
+    let _serial = serial();
+    let style = |kind, fill, stroke| ShapeStyle {
+        kind,
+        size: kind.default_size(),
+        corner_radius: 0.0,
+        fill,
+        stroke,
+    };
+    let rect = ShapeStyle {
+        corner_radius: 0.08,
+        ..style(
+            ShapeKind::Rectangle,
+            Some(Rgba8::rgb(255, 196, 0)),
+            Some(ShapeStroke {
+                color: Rgba8::BLACK,
+                width: 0.01,
+            }),
+        )
+    };
+    let scene = |clip: Clip| {
+        project(
+            (640, 360),
+            Vec::new(),
+            Vec::new(),
+            vec![(vec![clip], false)],
+        )
+    };
+    golden(
+        "shape_rect",
+        &scene(shape_clip(ShapeKind::Rectangle, rect)),
+        0,
+    );
+
+    let ellipse = style(ShapeKind::Ellipse, Some(Rgba8::rgb(0, 200, 180)), None);
+    golden(
+        "shape_ellipse",
+        &scene(shape_clip(ShapeKind::Ellipse, ellipse)),
+        0,
+    );
+
+    let arrow = style(
+        ShapeKind::Arrow,
+        Some(Rgba8::rgb(255, 120, 0)),
+        Some(ShapeStroke {
+            color: Rgba8::rgb(40, 40, 40),
+            width: 0.008,
+        }),
+    );
+    golden(
+        "shape_arrow",
+        &scene(shape_clip(ShapeKind::Arrow, arrow)),
+        0,
+    );
+
+    // A line scaled 2x and rotated 30 degrees: checks the raster's scale bucket and rotation.
+    let line = style(ShapeKind::Line, Some(Rgba8::rgb(255, 255, 255)), None);
+    let rotated = Clip {
+        visual: Some(VisualProps {
+            rotation: Animated::constant(30.0),
+            scale: Animated::constant(Vec2 { x: 2.0, y: 2.0 }),
+            ..Default::default()
+        }),
+        ..shape_clip(ShapeKind::Line, line)
+    };
+    golden("shape_line_rotated", &scene(rotated), 0);
+
+    // Two half-transparent shapes over the background: premultiplied blending.
+    let mut red = style(
+        ShapeKind::Rectangle,
+        Some(Rgba8 {
+            r: 255,
+            g: 40,
+            b: 40,
+            a: 128,
+        }),
+        None,
+    );
+    red.size = Vec2 { x: 0.5, y: 0.3 };
+    let mut green = style(
+        ShapeKind::Ellipse,
+        Some(Rgba8 {
+            r: 40,
+            g: 255,
+            b: 40,
+            a: 128,
+        }),
+        None,
+    );
+    green.size = Vec2 { x: 0.4, y: 0.4 };
+    let layered = project(
+        (640, 360),
+        Vec::new(),
+        Vec::new(),
+        vec![
+            (vec![shape_clip(ShapeKind::Rectangle, red)], false),
+            (vec![shape_clip(ShapeKind::Ellipse, green)], false),
+        ],
+    );
+    golden("shape_alpha_overlay", &layered, 0);
 }
 
 /// Filters, `adjust`, LUTs and adjustment layers (task 0540).

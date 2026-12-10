@@ -16,8 +16,19 @@ import { beginGesture, type GestureSender } from "@/ipc/gesture";
 import { cn } from "@/lib/utils";
 
 import { createColorGesture } from "./colorGesture";
+import type { Shared } from "./sections";
 import { createSliderGesture } from "./sliderGesture";
-import { colorFromInput, colorToInput, formatColor, parseColor } from "./transformValues";
+import {
+  alphaOf,
+  colorFromInput,
+  colorToInput,
+  formatColor,
+  formatScaled,
+  parseColor,
+  parseScaled,
+  type Scaled,
+  withAlpha,
+} from "./transformValues";
 
 const identity = (value: number) => value;
 
@@ -221,16 +232,26 @@ export type CheckFieldProps = {
   mixed?: boolean;
   disabled?: boolean;
   onChange: (checked: boolean) => void;
+  /** `data-testid` of the checkbox (e2e specs). */
+  testId?: string;
 };
 
 /** An on/off property; one change is one command (a single history entry). */
-export function CheckField({ label, checked, mixed = false, disabled = false, onChange }: CheckFieldProps) {
+export function CheckField({
+  label,
+  checked,
+  mixed = false,
+  disabled = false,
+  onChange,
+  testId,
+}: CheckFieldProps) {
   return (
     <label className="flex items-center gap-2 has-disabled:opacity-50">
       <input
         type="checkbox"
         className="size-3.5 accent-primary focus-visible:outline-2 focus-visible:outline-ring"
         checked={checked && !mixed}
+        data-testid={testId}
         ref={(element) => {
           if (element) element.indeterminate = mixed;
         }}
@@ -351,5 +372,105 @@ export function ColorField({
         onCommit={(value) => void beginGesture(send).commit(value)}
       />
     </div>
+  );
+}
+
+/** Percent of 1 (opacity, fractions of the canvas width). */
+const PERCENT_OF_ONE: Scaled = { scale: 100, digits: 0, range: [0, 1] };
+
+export type ScaledSliderProps = {
+  label: string;
+  value: Shared<number>;
+  disabled: boolean;
+  scaled: Scaled;
+  /** Where the slider ends when smaller than the range's end (typed values may go further). */
+  sliderMax?: number;
+  unit: string;
+  send: GestureSender<number>;
+  testId?: string;
+};
+
+/** A slider + number field over a model number shown scaled (pixels, percent, degrees). */
+export function ScaledSlider({ label, value, sliderMax, scaled, send, ...rest }: ScaledSliderProps) {
+  const [min, max] = scaled.range;
+  const step = 10 ** -scaled.digits;
+  return (
+    <SliderField
+      label={label}
+      value={value.value}
+      mixed={value.mixed}
+      min={min * scaled.scale}
+      max={(sliderMax ?? max) * scaled.scale}
+      step={step}
+      toSlider={(model) => model * scaled.scale}
+      fromSlider={(position) => Math.min(max, Math.max(min, position / scaled.scale))}
+      format={(model) => formatScaled(model, scaled)}
+      parse={(text) => parseScaled(text, scaled)}
+      send={send}
+      {...rest}
+    />
+  );
+}
+
+export type ColorOpacityProps = {
+  labels: { color: string; colorHex: string; opacity: string };
+  color: Shared<Rgba8>;
+  disabled: boolean;
+  send: GestureSender<Rgba8>;
+  /** Prefix of the fields' `data-testid`s: `<testId>-color` and `<testId>-opacity`. */
+  testId?: string;
+};
+
+/** A colour with its opacity (the alpha of `Rgba8`, design `text.md` decisions). */
+export function ColorOpacity({ labels, color, disabled, send, testId }: ColorOpacityProps) {
+  const opacity = { value: alphaOf(color.value), mixed: color.mixed };
+  return (
+    <>
+      <ColorField
+        label={labels.color}
+        hexLabel={labels.colorHex}
+        color={color.value}
+        mixed={color.mixed}
+        disabled={disabled}
+        send={send}
+        testId={testId && `${testId}-color`}
+      />
+      <ScaledSlider
+        label={labels.opacity}
+        value={opacity}
+        disabled={disabled}
+        scaled={PERCENT_OF_ONE}
+        unit={t.inspector.units.percent}
+        send={(alpha, phase) => send(withAlpha(color.value, alpha), phase)}
+        testId={testId && `${testId}-opacity`}
+      />
+    </>
+  );
+}
+
+export type SwitchFieldProps = {
+  label: string;
+  enabled: Shared<boolean>;
+  disabled: boolean;
+  onChange: (on: boolean) => void;
+  children: ReactNode;
+  /** `data-testid` of the on/off checkbox (e2e specs). */
+  testId?: string;
+};
+
+/** An on/off switch; its fields show while it is on for any edited item. */
+export function SwitchField({ label, enabled, disabled, onChange, children, testId }: SwitchFieldProps) {
+  return (
+    <>
+      <CheckField
+        label={label}
+        checked={enabled.value}
+        mixed={enabled.mixed}
+        disabled={disabled}
+        onChange={onChange}
+        testId={testId}
+      />
+      {(enabled.value || enabled.mixed) && children}
+    </>
   );
 }

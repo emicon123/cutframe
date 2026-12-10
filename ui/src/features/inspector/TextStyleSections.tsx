@@ -13,7 +13,6 @@ import {
   type ClipId,
   commands,
   type EditPhase,
-  type Rgba8,
   type TextAlign,
   type TextCase,
   type TextStyle,
@@ -27,30 +26,26 @@ import { setApplyToAll, useCaptionStore } from "@/features/captions/captionStore
 import { CAPTION_PRESETS, presetOf } from "@/features/captions/presets";
 import { FontPicker } from "@/features/text/FontPicker";
 import {
-  alphaOf,
   BOLD_WEIGHT,
-  formatScaled,
   gradientValue,
   isBold,
-  parseScaled,
-  primaryOf,
   REGULAR_WEIGHT,
   type Scaled,
   SIZE_SLIDER_MAX,
   type SubStyleKey,
   subStyleValue,
   TEXT_RANGES,
-  withAlpha,
 } from "@/features/text/textStyle";
 import { t } from "@/i18n";
 import { beginGesture, type GestureSender } from "@/ipc/gesture";
 import { cn } from "@/lib/utils";
 import { selectionStore } from "@/stores/selectionStore";
 
-import { CheckField, ColorField, SliderField } from "./fields";
+import { CheckField, ColorOpacity, ScaledSlider, SwitchField } from "./fields";
 import {
   anyLocked,
   type InspectorItem,
+  primaryOf,
   type SectionProps,
   shared,
   type Shared,
@@ -98,89 +93,6 @@ const commitOnce = (send: GestureSender<TextStyleValue>, value: TextStyleValue) 
 
 // ── Shared controls ───────────────────────────────────────────────────────────────────────────
 
-/** A slider + number field over a model number shown scaled (pixels, percent, degrees). */
-function ScaledSlider({
-  label,
-  value,
-  disabled,
-  scaled,
-  sliderMax,
-  unit,
-  send,
-  testId,
-}: {
-  label: string;
-  value: Shared<number>;
-  disabled: boolean;
-  scaled: Scaled;
-  /** Where the slider ends when smaller than the range's end (typed values may go further). */
-  sliderMax?: number;
-  unit: string;
-  send: GestureSender<number>;
-  testId?: string;
-}) {
-  const [min, max] = scaled.range;
-  const step = 10 ** -scaled.digits;
-  return (
-    <SliderField
-      label={label}
-      value={value.value}
-      mixed={value.mixed}
-      disabled={disabled}
-      min={min * scaled.scale}
-      max={(sliderMax ?? max) * scaled.scale}
-      step={step}
-      toSlider={(model) => model * scaled.scale}
-      fromSlider={(position) => Math.min(max, Math.max(min, position / scaled.scale))}
-      format={(model) => formatScaled(model, scaled)}
-      parse={(text) => parseScaled(text, scaled)}
-      unit={unit}
-      send={send}
-      testId={testId}
-    />
-  );
-}
-
-/** A colour with its opacity (the alpha of `Rgba8`, design `text.md` decisions). */
-function ColorOpacity({
-  labels,
-  color,
-  disabled,
-  send,
-  testId,
-}: {
-  labels: { color: string; colorHex: string; opacity: string };
-  color: Shared<Rgba8>;
-  disabled: boolean;
-  send: GestureSender<Rgba8>;
-  /** Prefix of the fields' `data-testid`s: `<testId>-color` and `<testId>-opacity`. */
-  testId?: string;
-}) {
-  const opacity = { value: alphaOf(color.value), mixed: color.mixed };
-  return (
-    <>
-      <ColorField
-        label={labels.color}
-        hexLabel={labels.colorHex}
-        color={color.value}
-        mixed={color.mixed}
-        disabled={disabled}
-        send={send}
-        testId={testId && `${testId}-color`}
-      />
-      <ScaledSlider
-        label={labels.opacity}
-        value={opacity}
-        disabled={disabled}
-        scaled={PERCENT_OF_ONE}
-        unit={t.inspector.units.percent}
-        send={(alpha, phase) => send(withAlpha(color.value, alpha), phase)}
-        testId={testId && `${testId}-opacity`}
-      />
-    </>
-  );
-}
-
 function ToggleButton({
   label,
   pressed,
@@ -217,7 +129,6 @@ function ToggleButton({
 }
 
 /** Percent of 1 (opacity, fractions of the canvas width). */
-const PERCENT_OF_ONE: Scaled = { scale: 100, digits: 0, range: [0, 1] };
 const em = (range: readonly [number, number]): Scaled => ({ scale: 100, digits: 0, range });
 const DEGREES: Scaled = { scale: 1, digits: 0, range: TEXT_RANGES.angle };
 
@@ -390,34 +301,6 @@ export function ParagraphSection({ targets }: SectionProps) {
 
 // ── Switchable effects ────────────────────────────────────────────────────────────────────────
 
-/** The on/off switch of a sub-style; its fields show while it is on for any selected title. */
-function EffectSwitch({
-  label,
-  enabled,
-  disabled,
-  onChange,
-  children,
-}: {
-  label: string;
-  enabled: Shared<boolean>;
-  disabled: boolean;
-  onChange: (on: boolean) => void;
-  children: ReactNode;
-}) {
-  return (
-    <>
-      <CheckField
-        label={label}
-        checked={enabled.value}
-        mixed={enabled.mixed}
-        disabled={disabled}
-        onChange={onChange}
-      />
-      {(enabled.value || enabled.mixed) && children}
-    </>
-  );
-}
-
 export function GradientSection({ targets }: SectionProps) {
   const { primary, send, value, disabled } = useTitles(targets);
   if (!primary) return null;
@@ -426,7 +309,7 @@ export function GradientSection({ targets }: SectionProps) {
   const to = value((s) => s.fill.gradient.to, primary.fill.gradient.to);
   const angle = value((s) => num(s.fill.gradient.angle, 90), 90);
   return (
-    <EffectSwitch
+    <SwitchField
       label={tg.enabled}
       enabled={enabled}
       disabled={disabled}
@@ -446,7 +329,7 @@ export function GradientSection({ targets }: SectionProps) {
         unit={t.inspector.units.degrees}
         send={(next, phase) => send(gradientValue(primary, "angle", next), phase)}
       />
-    </EffectSwitch>
+    </SwitchField>
   );
 }
 
@@ -469,7 +352,7 @@ export function StrokeSection({ targets }: SectionProps) {
   const ts = t.inspector.text.stroke;
   const width = value((s) => num(s.stroke.width, 0.08), 0.08);
   return (
-    <EffectSwitch
+    <SwitchField
       label={ts.enabled}
       enabled={enabled}
       disabled={disabled}
@@ -484,7 +367,7 @@ export function StrokeSection({ targets }: SectionProps) {
         unit={t.inspector.units.percent}
         send={sendField("width")}
       />
-    </EffectSwitch>
+    </SwitchField>
   );
 }
 
@@ -496,7 +379,7 @@ export function ShadowSection({ targets }: SectionProps) {
   const distance = value((s) => num(s.shadow.distance, 0), 0);
   const angle = value((s) => num(s.shadow.angle, 45), 45);
   return (
-    <EffectSwitch
+    <SwitchField
       label={ts.enabled}
       enabled={enabled}
       disabled={disabled}
@@ -527,7 +410,7 @@ export function ShadowSection({ targets }: SectionProps) {
         unit={t.inspector.units.degrees}
         send={sendField("angle")}
       />
-    </EffectSwitch>
+    </SwitchField>
   );
 }
 
@@ -538,7 +421,7 @@ export function BackgroundSection({ targets }: SectionProps) {
   const padding = value((s) => num(s.background.padding, 0), 0);
   const radius = value((s) => num(s.background.cornerRadius, 0), 0);
   return (
-    <EffectSwitch
+    <SwitchField
       label={tb.enabled}
       enabled={enabled}
       disabled={disabled}
@@ -561,7 +444,7 @@ export function BackgroundSection({ targets }: SectionProps) {
         unit={t.inspector.units.percent}
         send={sendField("cornerRadius")}
       />
-    </EffectSwitch>
+    </SwitchField>
   );
 }
 
@@ -571,7 +454,7 @@ export function GlowSection({ targets }: SectionProps) {
   const tg = t.inspector.text.glow;
   const radius = value((s) => num(s.glow.radius, 0.3), 0.3);
   return (
-    <EffectSwitch
+    <SwitchField
       label={tg.enabled}
       enabled={enabled}
       disabled={disabled}
@@ -586,7 +469,7 @@ export function GlowSection({ targets }: SectionProps) {
         unit={t.inspector.units.percent}
         send={sendField("radius")}
       />
-    </EffectSwitch>
+    </SwitchField>
   );
 }
 
@@ -642,14 +525,14 @@ export function HighlightSection({ targets }: SectionProps) {
   const timed = targets.some((item) => item.clip.source.kind === "text" && item.clip.source.words.length > 0);
   return (
     <>
-      <EffectSwitch
+      <SwitchField
         label={th.enabled}
         enabled={enabled}
         disabled={disabled}
         onChange={(on) => commitOnce(send, { key: "highlight", value: { ...highlight, enabled: on } })}
       >
         <ColorOpacity labels={th} color={color} disabled={disabled} send={field("color")} />
-        <EffectSwitch
+        <SwitchField
           label={th.box}
           enabled={box}
           disabled={disabled}
@@ -661,8 +544,8 @@ export function HighlightSection({ targets }: SectionProps) {
             disabled={disabled}
             send={field("boxColor")}
           />
-        </EffectSwitch>
-      </EffectSwitch>
+        </SwitchField>
+      </SwitchField>
       {!timed && <p className="text-xs text-muted-foreground">{th.noWords}</p>}
     </>
   );

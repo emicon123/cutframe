@@ -241,6 +241,9 @@ pub enum LayerContent {
     Placeholder(PlaceholderKind),
     /// A title, rastered by the compositor's text engine (design `text.md` §5.2).
     Text(TextLayer),
+    /// A vector shape, rastered by the compositor's raster cache (design `stickers-shapes.md`
+    /// §5.4).
+    Shape(app_core::ShapeStyle),
     /// An adjustment clip: draws nothing itself, its [`LayerPlan::effects`] run over the canvas
     /// composited so far (task 0540). Placed over the whole canvas; not hit-tested.
     Adjustment,
@@ -690,6 +693,13 @@ fn layer(
             let size = text.measure(&layer, canvas);
             return Some(text_layer(clip, t, layer, size, canvas, catalog));
         }
+        ClipSource::Shape { style } => {
+            let size = (
+                style.size.x * canvas.0 as f32,
+                style.size.y * canvas.0 as f32,
+            );
+            return Some(shape_layer(clip, t, *style, size, canvas, catalog));
+        }
         // A freeze frame is a video layer held at its source time (`frame_sample_time`).
         ClipSource::Freeze { media, .. } => match project.media_asset(*media) {
             None => (LayerContent::Placeholder(PlaceholderKind::Offline), None),
@@ -717,7 +727,13 @@ fn layer(
                             media_length(asset, clip),
                         )?,
                         pace: Pace::of(clip),
-                        convert: ConvertParams::for_video(info),
+                        // An animated still arrives as packed RGBA (design `stickers-shapes.md`
+                        // §5.3): straight alpha, no colour matrix.
+                        convert: if asset.info.animated {
+                            ConvertParams::for_image(info)
+                        } else {
+                            ConvertParams::for_video(info)
+                        },
                     },
                     MediaKind::Image => LayerContent::Image {
                         media: *media,
@@ -820,6 +836,46 @@ fn text_layer(
         crop: CropInsets::default(),
         opacity: values.opacity,
         blend: visual.blend,
+        effects: Vec::new(),
+    };
+    let shape = Shape {
+        visible: size,
+        flip: visual.flip,
+    };
+    (plan, shape)
+}
+
+/// A shape layer of `size` canvas pixels: the full box centred, never cropped (design
+/// `stickers-shapes.md` §5.4). The compositor rasters the style for this box.
+fn shape_layer(
+    clip: &Clip,
+    t: Time,
+    style: app_core::ShapeStyle,
+    size: (f32, f32),
+    canvas: (u32, u32),
+    catalog: &EffectCatalog,
+) -> (LayerPlan, Shape) {
+    let defaults = VisualProps::default();
+    let visual = clip.visual.as_ref().unwrap_or(&defaults);
+    let local = t - clip.start;
+    let mut values = visual.values_at(local);
+    clip.animations
+        .values_at(clip.duration, local, catalog)
+        .apply(&mut values);
+    let size = (f64::from(size.0.max(1.0)), f64::from(size.1.max(1.0)));
+    let transform = place_box(
+        size,
+        (values.scale, values.rotation),
+        values.position,
+        visual.flip,
+        canvas,
+    );
+    let plan = LayerPlan {
+        clip: clip.id,
+        content: LayerContent::Shape(style),
+        transform,
+        crop: CropInsets::default(),
+        opacity: values.opacity,
         effects: Vec::new(),
     };
     let shape = Shape {
@@ -1195,12 +1251,14 @@ mod tests {
                 source_in,
                 speed,
                 reverse,
+                loop_len,
                 ..
             } => ClipSource::Media {
                 media: video.id,
                 source_in,
                 speed,
                 reverse,
+                loop_len,
             },
             ClipSource::Freeze { source_time, .. } => ClipSource::Freeze {
                 media: video.id,
@@ -1243,6 +1301,7 @@ mod tests {
             source_in,
             speed: app_core::Speed::new(percent).unwrap(),
             reverse,
+            loop_len: None,
         }
     }
 

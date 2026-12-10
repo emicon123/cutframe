@@ -45,6 +45,10 @@ pub fn probe(path: &Path) -> Result<Probed, MediaError> {
 /// [`probe`] that stops with [`MediaErrorKind::Cancelled`] soon after `cancel` is set, also
 /// while FFmpeg is blocked on a slow disk, network share or cloud-only file.
 pub fn probe_cancellable(path: &Path, cancel: &AtomicBool) -> Result<Probed, MediaError> {
+    // An animated WebP bypasses FFmpeg (ADR-0012); a still WebP falls through to it.
+    if let Some(probed) = super::webp::probe_animation(path, cancel)? {
+        return Ok(probed);
+    }
     let mut input = Input::open(path, cancel)?;
     let container = input.format_name();
     let selection = select_streams(&input)?;
@@ -130,6 +134,9 @@ pub fn probe_cancellable(path: &Path, cancel: &AtomicBool) -> Result<Probed, Med
     {
         video.frame_rate = None;
     }
+    // An animated still (GIF, APNG; animated WebP never reaches this path) loops and uses
+    // straight alpha (design `stickers-shapes.md` §3.1).
+    let animated = kind == MediaKind::Video && matches!(container.as_str(), "gif" | "apng");
     Ok(Probed {
         kind,
         info: MediaInfo {
@@ -138,6 +145,7 @@ pub fn probe_cancellable(path: &Path, cancel: &AtomicBool) -> Result<Probed, Med
             duration,
             video,
             audio,
+            animated,
         },
     })
 }

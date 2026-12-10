@@ -242,6 +242,32 @@ fn animated_gif_is_video() {
     assert_eq!(p.kind, MediaKind::Video);
     assert_eq!(p.info.video.unwrap().codec, "gif");
     assert!(p.info.duration.unwrap() > Time::ZERO);
+    assert!(p.info.animated, "a GIF sticker loops");
+}
+
+#[test]
+fn animated_apng_is_video() {
+    let p = probed("animated.png");
+    assert_eq!(p.kind, MediaKind::Video);
+    assert_eq!(p.info.container, "apng");
+    assert_eq!(p.info.video.unwrap().codec, "apng");
+    seconds_approx(p.info.duration, 0.6, "animated.png");
+    assert!(p.info.animated, "an APNG sticker loops");
+}
+
+#[test]
+fn animated_webp_is_decoded_without_ffmpeg() {
+    // FFmpeg 7.1's `webp_pipe` sees only the first frame (ADR-0012), so the probe must come from
+    // `image-webp` instead.
+    let p = probed("animated.webp");
+    assert_eq!(p.kind, MediaKind::Video);
+    assert_eq!(p.info.container, "webp");
+    let video = p.info.video.unwrap();
+    assert_eq!(video.codec, "webp");
+    assert_eq!(video.display_size(), (32, 32));
+    assert_eq!(video.frame_rate, Some(rational(5, 1)));
+    seconds_approx(p.info.duration, 0.6, "animated.webp");
+    assert!(p.info.animated, "an animated WebP sticker loops");
 }
 
 #[test]

@@ -903,6 +903,17 @@ export const commands = {
 	 */
 	setTextStyle: (clips: ClipId[], value: TextStyleValue, phase: EditPhase, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_text_style", { clips, value, phase }, options),
 	/**
+	 *  Sets one style field (or the whole style) on every listed shape clip (F2.75); clips that are
+	 *  not shapes are skipped. Sliders are gestures (`update` per frame, `commit` on release);
+	 *  toggles, selects and typed values send one `commit`. On a mixed selection send the primary
+	 *  clip's sub-style with the edited field changed. A value every clip already has records
+	 *  nothing.
+	 * 
+	 *  Errors: `trackLocked`, `invalidEdit` (no shape clip listed, empty list, unknown clip, a value
+	 *  out of range, a result without paint: see the ranges on `ShapeStyle`).
+	 */
+	setShapeStyle: (clips: ClipId[], value: ShapeStyleValue_Deserialize, phase: EditPhase, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_shape_style", { clips, value, phase }, options),
+	/**
 	 *  Every font family for the font picker, sorted case-insensitively by name: bundled, imported
 	 *  (`<app data>/fonts/`) and system fonts. Waits for the start-up font scan. Fetch it again after
 	 *  `import_fonts`. A title whose family is not in the list renders with "Noto Sans" (show a
@@ -1174,7 +1185,7 @@ export const MAX_IMPORT_FILES = 2000 as const;
 
 export const MAX_TEXT_LEN = 10000 as const;
 
-export const MEDIA_EXTENSIONS = ["mp4","mov","m4v","mkv","webm","avi","mpg","mpeg","mts","m2ts","3gp","mp3","wav","m4a","aac","flac","ogg","opus","jpg","jpeg","png","webp","bmp","tif","tiff","gif","heic","heif"] as const;
+export const MEDIA_EXTENSIONS = ["mp4","mov","m4v","mkv","webm","avi","mpg","mpeg","mts","m2ts","3gp","mp3","wav","m4a","aac","flac","ogg","opus","jpg","jpeg","png","apng","webp","bmp","tif","tiff","gif","heic","heif"] as const;
 
 export const MIN_TRANSITION_FRAMES = 2 as const;
 
@@ -1455,17 +1466,29 @@ export type ClipId = string;
 export type ClipPropertyKey = "position" | "scale" | "rotation" | "opacity" | "crop" | "flip" | "fit" | "blend" | "volume" | "fadeIn" | "fadeOut" | "preservePitch";
 
 /**  What a clip shows or plays. */
-export type ClipSource = 
+export type ClipSource = ClipSource_Serialize | ClipSource_Deserialize;
+
+/**  What a clip shows or plays. */
+export type ClipSource_Deserialize = 
 /**
  *  A video, audio or image file. `source_in` is the lowest media time of the used source
  *  range, in flicks (seeked by timestamp, never a frame index); always 0 for images. The
  *  range is `source_in..`[`Clip::source_end`]; see [`Clip::source_time`] for the mapping.
  */
 { kind: "media"; media: MediaId; sourceIn: Time; 
-/**  Playback speed; always [`Speed::NORMAL`] on image media. */
+/**  Playback speed; always [`Speed::NORMAL`] on image media and on looping stills. */
 speed: Speed; 
-/**  Plays the used source range backwards. Always false on image media. */
-reverse: boolean } | 
+/**
+ *  Plays the used source range backwards. Always false on image media and on looping
+ *  stills.
+ */
+reverse: boolean; 
+/**
+ *  Animated stills only: one loop of the source, in media time. The clip repeats
+ *  `0..loop_len` for its whole (freely trimmable) length; `source_in` is the phase
+ *  (design `stickers-shapes.md` §3.2).
+ */
+loopLen?: Time | null } | 
 /**
  *  A still of video `media` at media time `source_time`: the frame a sample-and-hold lookup
  *  at that time returns (freeze frame, F1.82). Video tracks only; no audio.
@@ -1487,7 +1510,55 @@ words: CaptionWord[] } |
  *  An adjustment segment (design `effects.md` §4.2): draws nothing itself; its clip's
  *  `effects` run over the canvas composited below it. Adjustment tracks only.
  */
-{ kind: "adjustment" };
+{ kind: "adjustment" } | 
+/**  A vector shape (design `stickers-shapes.md` §3.3). Video tracks only; no audio. */
+{ kind: "shape"; style: ShapeStyle_Deserialize };
+
+/**  What a clip shows or plays. */
+export type ClipSource_Serialize = 
+/**
+ *  A video, audio or image file. `source_in` is the lowest media time of the used source
+ *  range, in flicks (seeked by timestamp, never a frame index); always 0 for images. The
+ *  range is `source_in..`[`Clip::source_end`]; see [`Clip::source_time`] for the mapping.
+ */
+{ kind: "media"; media: MediaId; sourceIn: Time; 
+/**  Playback speed; always [`Speed::NORMAL`] on image media and on looping stills. */
+speed: Speed; 
+/**
+ *  Plays the used source range backwards. Always false on image media and on looping
+ *  stills.
+ */
+reverse: boolean; 
+/**
+ *  Animated stills only: one loop of the source, in media time. The clip repeats
+ *  `0..loop_len` for its whole (freely trimmable) length; `source_in` is the phase
+ *  (design `stickers-shapes.md` §3.2).
+ */
+loopLen?: Time } | 
+/**
+ *  A still of video `media` at media time `source_time`: the frame a sample-and-hold lookup
+ *  at that time returns (freeze frame, F1.82). Video tracks only; no audio.
+ */
+{ kind: "freeze"; media: MediaId; sourceTime: Time } | 
+/**  A solid colour card. */
+{ kind: "color"; color: Rgba8 } | 
+/**
+ *  A title or a caption (design `text.md` §3, `captions.md` §3). `content` is the text as
+ *  typed; line breaks are `'\n'`.
+ */
+{ kind: "text"; content: string; style: TextStyle; 
+/**
+ *  Word timings (captions, [`crate::captions::words_valid`]); empty for titles and for
+ *  captions without timings.
+ */
+words: CaptionWord[] } | 
+/**
+ *  An adjustment segment (design `effects.md` §4.2): draws nothing itself; its clip's
+ *  `effects` run over the canvas composited below it. Adjustment tracks only.
+ */
+{ kind: "adjustment" } | 
+/**  A vector shape (design `stickers-shapes.md` §3.3). Video tracks only; no audio. */
+{ kind: "shape"; style: ShapeStyle_Serialize };
 
 /**
  *  A clip's animatable properties at one time (`evaluateClip`), clamped as the renderer and
@@ -1538,7 +1609,7 @@ export type ClipView_Deserialize = {
 	 *  Media (with `sourceIn`, `speed` in percent and `reverse`), freeze frame (`sourceTime`),
 	 *  colour or text.
 	 */
-	source: ClipSource,
+	source: ClipSource_Deserialize,
 	/**  Clips with the same link move, trim, split and delete together. */
 	link?: LinkId | null,
 	/**  Present on clips of video and text tracks. */
@@ -1585,7 +1656,7 @@ export type ClipView_Serialize = {
 	 *  Media (with `sourceIn`, `speed` in percent and `reverse`), freeze frame (`sourceTime`),
 	 *  colour or text.
 	 */
-	source: ClipSource,
+	source: ClipSource_Serialize,
 	/**  Clips with the same link move, trim, split and delete together. */
 	link: LinkId | null,
 	/**  Present on clips of video and text tracks. */
@@ -2496,6 +2567,10 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 "setText" | 
 /**  Styling titles (one drag, typed value, toggle or pick). */
 "setTextStyle" | 
+/**  Adding a shape (the Shape menu or Edit -> Add shape). */
+"addShape" | 
+/**  Styling shapes (one drag, typed value, toggle or pick). */
+"setShapeStyle" | 
 /**  Adding a timeline or clip marker (F2.88, F2.89). */
 "addMarker" | 
 /**  Removing a timeline or clip marker. */
@@ -2922,6 +2997,8 @@ export type MediaView_Deserialize = {
 	 *  `None` for audio and images.
 	 */
 	filmstrip?: FilmstripLayout | null,
+	/**  An animated still (GIF, APNG, animated WebP): its clips loop (F2.73/F2.74). */
+	animated: boolean,
 };
 
 /**
@@ -2965,6 +3042,8 @@ export type MediaView_Serialize = {
 	 *  `None` for audio and images.
 	 */
 	filmstrip: FilmstripLayout | null,
+	/**  An animated still (GIF, APNG, animated WebP): its clips loop (F2.73/F2.74). */
+	animated: boolean,
 };
 
 /**  What a new clip shows. */
@@ -2983,7 +3062,12 @@ export type NewClipSource_Deserialize =
  *  A title for [`DEFAULT_TEXT_DURATION`] (rounded to whole project frames) on a text track,
  *  with `style` or the default style. `content` is at most [`MAX_TEXT_LEN`] bytes.
  */
-{ kind: "text"; content: string; style?: TextStyle | null };
+{ kind: "text"; content: string; style?: TextStyle | null } | 
+/**
+ *  A vector shape for [`DEFAULT_SHAPE_DURATION`] (rounded to whole project frames) on a
+ *  video track.
+ */
+{ kind: "shape"; style: ShapeStyle_Deserialize };
 
 /**  What a new clip shows. */
 export type NewClipSource_Serialize = 
@@ -2998,7 +3082,12 @@ export type NewClipSource_Serialize =
  *  A title for [`DEFAULT_TEXT_DURATION`] (rounded to whole project frames) on a text track,
  *  with `style` or the default style. `content` is at most [`MAX_TEXT_LEN`] bytes.
  */
-{ kind: "text"; content: string; style: TextStyle | null };
+{ kind: "text"; content: string; style: TextStyle | null } | 
+/**
+ *  A vector shape for [`DEFAULT_SHAPE_DURATION`] (rounded to whole project frames) on a
+ *  video track.
+ */
+{ kind: "shape"; style: ShapeStyle_Serialize };
 
 /**
  *  A second launch of the app passed a project path (e.g. a double-click in Explorer). The window
@@ -3813,6 +3902,81 @@ export type SeekMode =
 /**  While the playhead is dragged: show the nearest ready frame at once. */
 "scrub";
 
+/**  The outline a shape is drawn with. */
+export type ShapeKind = "rectangle" | "ellipse" | 
+/**  A block arrow pointing right. */
+"arrow" | 
+/**  A horizontal round-capped bar. */
+"line";
+
+/**  The outline of a shape. */
+export type ShapeStroke = {
+	color: Rgba8,
+	/**  In canvas widths ([`SHAPE_STROKE_WIDTH_RANGE`]). */
+	width: number | null,
+};
+
+/**
+ *  The look of a shape clip. The kind is fixed when the shape is added; every field is
+ *  finite-checked and inside its range constant.
+ */
+export type ShapeStyle = ShapeStyle_Serialize | ShapeStyle_Deserialize;
+
+/**  One style field of [`SetShapeStyle`]. */
+export type ShapeStyleValue = ShapeStyleValue_Serialize | ShapeStyleValue_Deserialize;
+
+/**  One style field of [`SetShapeStyle`]. */
+export type ShapeStyleValue_Deserialize = 
+/**  Canvas widths, both axes, 0.001..=4. */
+{ key: "size"; value: Vec2 } | 
+/**  Fraction of the shorter box side, 0..=0.5. */
+{ key: "cornerRadius"; value: number | null } | 
+/**  The fill paint; `None` turns it off (the stroke must stay on). */
+{ key: "fill"; value?: Rgba8 | null } | 
+/**  The outline paint; `None` turns it off (the fill must stay on). */
+{ key: "stroke"; value?: ShapeStroke | null };
+
+/**  One style field of [`SetShapeStyle`]. */
+export type ShapeStyleValue_Serialize = 
+/**  Canvas widths, both axes, 0.001..=4. */
+{ key: "size"; value: Vec2 } | 
+/**  Fraction of the shorter box side, 0..=0.5. */
+{ key: "cornerRadius"; value: number | null } | 
+/**  The fill paint; `None` turns it off (the stroke must stay on). */
+{ key: "fill"; value: Rgba8 | null } | 
+/**  The outline paint; `None` turns it off (the fill must stay on). */
+{ key: "stroke"; value: ShapeStroke | null };
+
+/**
+ *  The look of a shape clip. The kind is fixed when the shape is added; every field is
+ *  finite-checked and inside its range constant.
+ */
+export type ShapeStyle_Deserialize = {
+	kind: ShapeKind,
+	/**  Box width and height as fractions of the canvas width. */
+	size: Vec2,
+	/**  Rectangles only: fraction of the shorter box side ([`SHAPE_RADIUS_RANGE`]). */
+	cornerRadius: number | null,
+	/**  Straight alpha. */
+	fill?: Rgba8 | null,
+	stroke?: ShapeStroke | null,
+};
+
+/**
+ *  The look of a shape clip. The kind is fixed when the shape is added; every field is
+ *  finite-checked and inside its range constant.
+ */
+export type ShapeStyle_Serialize = {
+	kind: ShapeKind,
+	/**  Box width and height as fractions of the canvas width. */
+	size: Vec2,
+	/**  Rectangles only: fraction of the shorter box side ([`SHAPE_RADIUS_RANGE`]). */
+	cornerRadius: number | null,
+	/**  Straight alpha. */
+	fill: Rgba8 | null,
+	stroke: ShapeStroke | null,
+};
+
 /**  J, K and L (`shuttle`, playback.md §4.2). */
 export type ShuttleKey = 
 /**  J: reverse at -1x, then faster (-2x, -4x, -8x) on repeated presses. */
@@ -4508,6 +4672,7 @@ export type MockCommandHandlers = {
     openExportedFile: (args: { path: string }) => null | Promise<null>,
     setText: (args: { clip: ClipId; content: string; phase: EditPhase }) => null | Promise<null>,
     setTextStyle: (args: { clips: ClipId[]; value: TextStyleValue; phase: EditPhase }) => null | Promise<null>,
+    setShapeStyle: (args: { clips: ClipId[]; value: ShapeStyleValue_Deserialize; phase: EditPhase }) => null | Promise<null>,
     listFonts: () => FontFamilyInfo[] | Promise<FontFamilyInfo[]>,
     listEffects: () => EffectInfo_Serialize[] | Promise<EffectInfo_Serialize[]>,
     addEffect: (args: { clips: ClipId[]; effect: EffectId; settings: EffectSettings_Deserialize | null; index: number | null }) => null | Promise<null>,
@@ -4671,6 +4836,7 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "open_exported_file": return mockCommandHandler(mockHandlers.openExportedFile, "open_exported_file", args);
             case "set_text": return mockCommandHandler(mockHandlers.setText, "set_text", args);
             case "set_text_style": return mockCommandHandler(mockHandlers.setTextStyle, "set_text_style", args);
+            case "set_shape_style": return mockCommandHandler(mockHandlers.setShapeStyle, "set_shape_style", args);
             case "list_fonts": return mockCommandHandler(mockHandlers.listFonts, "list_fonts", args);
             case "list_effects": return mockCommandHandler(mockHandlers.listEffects, "list_effects", args);
             case "add_effect": return mockCommandHandler(mockHandlers.addEffect, "add_effect", args);

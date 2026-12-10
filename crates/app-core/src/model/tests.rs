@@ -11,6 +11,7 @@ fn media_clip(start: i64, duration: i64, source_in: i64, percent: u16, reverse: 
             source_in: Time(source_in),
             speed: Speed::new(percent).expect("valid speed"),
             reverse,
+            loop_len: None,
         },
         ..Clip::color("c", Time(start), Time(duration), Rgba8::BLACK)
     }

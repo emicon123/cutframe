@@ -71,6 +71,8 @@ export type MediaSnapshot = {
   displayHeight: number | null;
   hdr: unknown;
   status: string;
+  /** An animated still (GIF, APNG, animated WebP) whose clips loop (F2.73). */
+  animated?: boolean;
 };
 export type ProjectSnapshot = {
   revision: number;

@@ -34,6 +34,7 @@ mod tonemap;
 #[cfg(target_os = "macos")]
 mod videotoolbox;
 pub mod waveform;
+mod webp;
 
 #[cfg(windows)]
 pub use d3d12::GpuFrame;
@@ -80,7 +81,7 @@ pub const MEDIA_EXTENSIONS: &[&str] = &[
     "mp4", "mov", "m4v", "mkv", "webm", "avi", "mpg", "mpeg", "mts", "m2ts", "3gp",
     // audio
     "mp3", "wav", "m4a", "aac", "flac", "ogg", "opus", // images
-    "jpg", "jpeg", "png", "webp", "bmp", "tif", "tiff", "gif", "heic", "heif",
+    "jpg", "jpeg", "png", "apng", "webp", "bmp", "tif", "tiff", "gif", "heic", "heif",
 ];
 
 /// True if `path` has one of [`MEDIA_EXTENSIONS`] (any case).

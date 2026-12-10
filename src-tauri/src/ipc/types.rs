@@ -504,6 +504,8 @@ pub struct MediaView {
     /// The filmstrip of a video (hover-scrub tiles at `media://…/filmstrip/<id>?tile=<n>`);
     /// `None` for audio and images.
     pub filmstrip: Option<FilmstripLayout>,
+    /// An animated still (GIF, APNG, animated WebP): its clips loop (F2.73/F2.74).
+    pub animated: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
@@ -554,6 +556,7 @@ impl MediaView {
             used_by,
             preview_version: crate::previews::preview_version(asset),
             filmstrip: FilmstripLayout::of(asset),
+            animated: asset.info.animated,
         }
     }
 }
@@ -1869,6 +1872,7 @@ mod tests {
             source_in: Time(5),
             speed: app_core::Speed::new(250).unwrap(),
             reverse: true,
+            loop_len: None,
         };
         project.tracks[0].clips.push(clip);
         let mut freeze = Clip::color("F", Time(10), Time(10), app_core::Rgba8::BLACK);

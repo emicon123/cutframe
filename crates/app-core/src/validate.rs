@@ -121,6 +121,17 @@ pub enum ValidationError {
     /// that do not fit inside it. Whether the package exists is the catalogue's business.
     #[error("clip {clip:?} has an invalid transition")]
     ClipTransition { clip: ClipId },
+    /// A looping still breaks its rules (design `stickers-shapes.md` §3.5): a loop on media that
+    /// is not an animated still or has sound, a loop length outside `0..=duration`, a
+    /// `source_in` outside `0..loop_len`, or speed/reverse on a loop.
+    #[error("clip {clip:?} has an invalid loop")]
+    ClipLoop { clip: ClipId },
+    /// A shape clip's style has a field out of range (design `stickers-shapes.md` §3.3).
+    #[error("shape clip {clip:?} has style field {field} out of range")]
+    Shape {
+        clip: ClipId,
+        field: crate::shape::ShapeStyleField,
+    },
 }
 
 impl ProjectSettings {
@@ -421,6 +432,15 @@ fn validate_clip(
                 return Err(mismatch);
             }
         }
+        (ClipSource::Shape { style }, TrackKind::Video) => {
+            if clip.audio.is_some() {
+                return Err(mismatch);
+            }
+            style.check().map_err(|field| ValidationError::Shape {
+                clip: clip.id,
+                field,
+            })?;
+        }
         (
             ClipSource::Text {
                 content,
@@ -449,6 +469,7 @@ fn validate_clip(
                 source_in,
                 speed,
                 reverse,
+                loop_len,
             },
             TrackKind::Video | TrackKind::Audio,
         ) => {
@@ -467,6 +488,24 @@ fn validate_clip(
                     clip: clip.id,
                     media: id,
                 });
+            }
+            if let Some(len) = loop_len {
+                let loop_ok = asset.kind == MediaKind::Video
+                    && asset.info.animated
+                    && asset.info.audio.is_empty()
+                    && clip.audio.is_none()
+                    && asset
+                        .info
+                        .duration
+                        .is_some_and(|d| *len > Time::ZERO && *len <= d)
+                    && *source_in >= Time::ZERO
+                    && *source_in < *len
+                    && *speed == Speed::NORMAL
+                    && !reverse;
+                if !loop_ok {
+                    return Err(ValidationError::ClipLoop { clip: clip.id });
+                }
+                return Ok(());
             }
             let range_ok = if asset.kind == MediaKind::Image {
                 *source_in == Time::ZERO && *speed == Speed::NORMAL && !reverse

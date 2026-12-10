@@ -155,7 +155,8 @@ impl ApplySplitLayout {
 }
 
 /// What a clip's picture is: `Some(Some(size))` for media and freeze frames with a known upright
-/// size, `Some(None)` for colour cards (no source, they fill the canvas), `None` otherwise.
+/// size, `Some(None)` for colour cards (no source, they fill the canvas), `None` otherwise (text,
+/// shapes and adjustment clips keep their place).
 fn picture_size(project: &Project, clip: &Clip) -> Option<Option<(f32, f32)>> {
     match &clip.source {
         ClipSource::Media { media, .. } | ClipSource::Freeze { media, .. } => {
@@ -164,7 +165,7 @@ fn picture_size(project: &Project, clip: &Clip) -> Option<Option<(f32, f32)>> {
             (w > 0 && h > 0).then_some(Some((w as f32, h as f32)))
         }
         ClipSource::Color { .. } => Some(None),
-        ClipSource::Text { .. } | ClipSource::Adjustment {} => None,
+        ClipSource::Text { .. } | ClipSource::Shape { .. } | ClipSource::Adjustment {} => None,
     }
 }
 

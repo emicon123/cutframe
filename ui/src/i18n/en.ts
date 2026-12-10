@@ -20,6 +20,7 @@ import {
   type MediaKind,
   type MediaStatus,
   type PreviewQuality,
+  type ShapeKind,
   type SpeechModel,
   type SplitLayout,
   type StillFormat,
@@ -97,6 +98,8 @@ export const en = {
     save: "Save",
     saveAs: "Save As…",
     importMedia: "Import Media…",
+    /** F2.73: an own sticker (PNG, GIF, APNG, animated WebP) at the playhead. */
+    addSticker: "Add sticker…",
     /** F3.05, F3.06 (design `captions.md` §2). */
     importSubtitles: "Import subtitles…",
     exportSubtitles: "Export subtitles…",
@@ -261,6 +264,13 @@ export const en = {
     splitCaption: "Split caption at the cursor",
     /** F2.34: a neutral adjustment clip at the playhead (design `effects.md` task 0540 §J). */
     addAdjustmentLayer: "Add adjustment layer",
+    /** F2.75: one default shape at the playhead (design `stickers-shapes.md` §2). */
+    addShapes: {
+      rectangle: "Add rectangle",
+      ellipse: "Add ellipse",
+      arrow: "Add arrow",
+      line: "Add line",
+    } satisfies Record<ShapeKind, string>,
   },
   view: {
     historyPanel: "History panel",
@@ -703,6 +713,8 @@ export const en = {
       addText: "Add Text",
       setText: "Edit Text",
       setTextStyle: "Change Text Style",
+      addShape: "Add Shape",
+      setShapeStyle: "Change Shape Style",
       addMarker: "Add Marker",
       removeMarker: "Remove Marker",
       updateMarker: "Edit Marker",
@@ -896,6 +908,10 @@ export const en = {
     emptyHint: "Import video, audio and images, or drop files and folders here.",
     import: "Import",
     importTip: (shortcut: string) => `Import media (${shortcut})`,
+    /** The `+ ▾` menu beside Import: import media or add an own sticker. */
+    addMenu: "Add",
+    /** F2.73: File → Add sticker… and the menus that import a sticker at the playhead. */
+    addSticker: "Add sticker…",
     /** Name of the file-type filter in the native file dialog. */
     filterLabel: "Media files",
     dropHint: "Drop to import",
@@ -974,6 +990,11 @@ export const en = {
       } satisfies Record<HdrTransfer, string>,
     },
     previewUnavailable: "No preview",
+    /** F2.73: an animated still (GIF, APNG, animated WebP) loops on the timeline. */
+    animated: {
+      badge: "Animated",
+      tip: "Animated sticker: its clips loop on the timeline",
+    },
     actions: {
       /** F1.17: plays the item alone in the preview (also double-click or Enter). */
       preview: "Preview in player",
@@ -1431,6 +1452,33 @@ export const en = {
       violet: "Violet",
       pink: "Pink",
     } as Record<string, string>,
+    /** Vector shapes (F2.75; design `stickers-shapes.md` §2, §6). */
+    shape: {
+      title: "Shape",
+      kind: "Kind",
+      kinds: {
+        rectangle: "Rectangle",
+        ellipse: "Ellipse",
+        arrow: "Arrow",
+        line: "Line",
+      } satisfies Record<ShapeKind, string>,
+      width: "Width",
+      height: "Height",
+      cornerRadius: "Corner radius",
+      fill: {
+        enabled: "Fill",
+        color: "Fill colour",
+        colorHex: "Fill colour (hex)",
+        opacity: "Fill opacity",
+      },
+      stroke: {
+        enabled: "Stroke",
+        color: "Stroke colour",
+        colorHex: "Stroke colour (hex)",
+        opacity: "Stroke opacity",
+        width: "Stroke width",
+      },
+    },
   },
   /** Titles (F2.01-F2.13): the docked editor and the font picker. */
   text: {
@@ -1714,6 +1762,8 @@ export const en = {
     addVideoTrack: "Add video track",
     addAudioTrack: "Add audio track",
     addTextTrack: "Add text track",
+    /** F2.75: the Shape menu's button, one entry per kind (`edit.addShapes`). */
+    addShape: "Add shape",
     removeTrack: (name: string) => `Remove ${name}`,
     /** `mod`: "Ctrl", or "⌘" on macOS. */
     zoomHint: (mod: string) => `${mod} + wheel to zoom, wheel to scroll`,

@@ -89,6 +89,21 @@ pub struct MediaInfo {
     /// Every decodable audio stream, default stream first. Attached pictures and data streams are
     /// not listed.
     pub audio: Vec<AudioStreamInfo>,
+    /// An animated still (GIF, APNG, animated WebP): clips from it loop and use straight alpha.
+    /// Only on [`MediaKind::Video`] (always with a duration; design `stickers-shapes.md` §3.1).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub animated: bool,
+}
+
+impl MediaInfo {
+    /// An animated WebP: decoded outside FFmpeg (ADR-0012).
+    pub fn webp_animation(&self) -> bool {
+        self.animated && self.video.as_ref().is_some_and(|v| v.codec == "webp")
+    }
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -413,6 +428,8 @@ pub enum MediaProblem {
     InvalidAudioStream,
     #[error("the HDR info does not match the colour transfer and Dolby Vision record")]
     HdrMismatch,
+    #[error("only video media can be animated")]
+    AnimatedWithoutVideo,
 }
 
 /// Checks the media invariants of a project. `Project::validate` (task 0100) calls this; until
@@ -447,6 +464,9 @@ pub fn validate_asset(asset: &MediaAsset) -> Result<(), MediaProblem> {
     }
 
     let info = &asset.info;
+    if info.animated && asset.kind != MediaKind::Video {
+        return Err(P::AnimatedWithoutVideo);
+    }
     match asset.kind {
         MediaKind::Video | MediaKind::Image if info.video.is_none() => {
             return Err(P::MissingVideo(asset.kind));
@@ -546,6 +566,7 @@ pub mod samples {
                 duration: Some(Time::from_seconds(5)),
                 video: Some(video_stream(1920, 1080)),
                 audio: vec![stereo()],
+                animated: false,
             },
         }
     }
@@ -565,6 +586,7 @@ pub mod samples {
                 codec: "mp3".into(),
                 ..stereo()
             }],
+            animated: false,
         };
         asset
     }
@@ -584,6 +606,7 @@ pub mod samples {
             duration: None,
             video: Some(stream),
             audio: Vec::new(),
+            animated: false,
         };
         asset
     }

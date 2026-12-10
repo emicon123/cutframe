@@ -1,0 +1,556 @@
+{
+  "schemaVersion": 13,
+  "id": "019a9a40-0000-7000-8000-000000000000",
+  "name": "Fixture v11",
+  "settings": {
+    "width": 1920,
+    "height": 1080,
+    "frameRate": {
+      "num": 30,
+      "den": 1
+    },
+    "sampleRate": 48000
+  },
+  "background": {
+    "kind": "color",
+    "color": "#000000ff"
+  },
+  "mainTrack": "019a9a40-0000-7000-8000-000000000013",
+  "magnetic": true,
+  "tracks": [
+    {
+      "id": "019a9a40-0000-7000-8000-000000000010",
+      "kind": "video",
+      "name": "Video 2",
+      "muted": false,
+      "hidden": false,
+      "locked": false,
+      "clips": [
+        {
+          "id": "019a9a40-0000-7000-8000-000000000020",
+          "name": "Rectangle",
+          "start": 0,
+          "duration": 1411200000,
+          "source": {
+            "kind": "shape",
+            "style": {
+              "kind": "rectangle",
+              "size": {
+                "x": 0.4,
+                "y": 0.25
+              },
+              "cornerRadius": 0.05,
+              "fill": "#ffc400ff",
+              "stroke": {
+                "color": "#000000ff",
+                "width": 0.002
+              }
+            }
+          },
+          "link": null,
+          "visual": {
+            "position": {
+              "value": {
+                "x": 0.0,
+                "y": 0.0
+              }
+            },
+            "scale": {
+              "value": {
+                "x": 1.0,
+                "y": 1.0
+              }
+            },
+            "rotation": {
+              "value": 0.0
+            },
+            "opacity": {
+              "value": 1.0
+            },
+            "crop": {
+              "value": {
+                "left": 0.0,
+                "top": 0.0,
+                "right": 0.0,
+                "bottom": 0.0
+              }
+            },
+            "flip": {
+              "horizontal": false,
+              "vertical": false
+            },
+            "fit": "fit"
+          },
+          "audio": null,
+          "animations": {
+            "in": {
+              "effect": {
+                "id": "fade-in",
+                "version": 1
+              },
+              "duration": 352800000
+            }
+          }
+        },
+        {
+          "id": "019a9a40-0000-7000-8000-000000000021",
+          "name": "Ellipse",
+          "start": 1411200000,
+          "duration": 1411200000,
+          "source": {
+            "kind": "shape",
+            "style": {
+              "kind": "ellipse",
+              "size": {
+                "x": 0.3,
+                "y": 0.3
+              },
+              "cornerRadius": 0.0,
+              "fill": "#20c060ff",
+              "stroke": null
+            }
+          },
+          "link": null,
+          "visual": {
+            "position": {
+              "value": {
+                "x": 0.25,
+                "y": -0.25
+              }
+            },
+            "scale": {
+              "value": {
+                "x": 1.0,
+                "y": 1.0
+              }
+            },
+            "rotation": {
+              "value": 0.0
+            },
+            "opacity": {
+              "value": 1.0
+            },
+            "crop": {
+              "value": {
+                "left": 0.0,
+                "top": 0.0,
+                "right": 0.0,
+                "bottom": 0.0
+              }
+            },
+            "flip": {
+              "horizontal": false,
+              "vertical": false
+            },
+            "fit": "fit"
+          },
+          "audio": null
+        },
+        {
+          "id": "019a9a40-0000-7000-8000-000000000022",
+          "name": "Arrow",
+          "start": 2822400000,
+          "duration": 1411200000,
+          "source": {
+            "kind": "shape",
+            "style": {
+              "kind": "arrow",
+              "size": {
+                "x": 0.4,
+                "y": 0.18
+              },
+              "cornerRadius": 0.0,
+              "fill": "#ffffffff",
+              "stroke": {
+                "color": "#c02020ff",
+                "width": 0.004
+              }
+            }
+          },
+          "link": null,
+          "visual": {
+            "position": {
+              "value": {
+                "x": 0.0,
+                "y": 0.0
+              }
+            },
+            "scale": {
+              "value": {
+                "x": 1.0,
+                "y": 1.0
+              }
+            },
+            "rotation": {
+              "value": 90.0
+            },
+            "opacity": {
+              "value": 1.0
+            },
+            "crop": {
+              "value": {
+                "left": 0.0,
+                "top": 0.0,
+                "right": 0.0,
+                "bottom": 0.0
+              }
+            },
+            "flip": {
+              "horizontal": false,
+              "vertical": false
+            },
+            "fit": "fit"
+          },
+          "audio": null
+        },
+        {
+          "id": "019a9a40-0000-7000-8000-000000000023",
+          "name": "Line",
+          "start": 4233600000,
+          "duration": 1411200000,
+          "source": {
+            "kind": "shape",
+            "style": {
+              "kind": "line",
+              "size": {
+                "x": 0.4,
+                "y": 0.004
+              },
+              "cornerRadius": 0.0,
+              "fill": "#ffffffff",
+              "stroke": null
+            }
+          },
+          "link": null,
+          "visual": {
+            "position": {
+              "value": {
+                "x": 0.0,
+                "y": 0.0
+              }
+            },
+            "scale": {
+              "value": {
+                "x": 2.0,
+                "y": 2.0
+              }
+            },
+            "rotation": {
+              "value": -30.0
+            },
+            "opacity": {
+              "value": 0.8
+            },
+            "crop": {
+              "value": {
+                "left": 0.0,
+                "top": 0.0,
+                "right": 0.0,
+                "bottom": 0.0
+              }
+            },
+            "flip": {
+              "horizontal": false,
+              "vertical": false
+            },
+            "fit": "fit"
+          },
+          "audio": null
+        }
+      ]
+    },
+    {
+      "id": "019a9a40-0000-7000-8000-000000000011",
+      "kind": "video",
+      "name": "Video 3",
+      "muted": false,
+      "hidden": false,
+      "locked": false,
+      "clips": [
+        {
+          "id": "019a9a40-0000-7000-8000-000000000030",
+          "name": "sticker",
+          "start": 0,
+          "duration": 7056000000,
+          "source": {
+            "kind": "media",
+            "media": "019a9a40-0000-7000-8000-000000000001",
+            "sourceIn": 0,
+            "speed": 100,
+            "reverse": false,
+            "loopLen": 1411200000
+          },
+          "link": null,
+          "visual": {
+            "position": {
+              "value": {
+                "x": -0.25,
+                "y": 0.25
+              }
+            },
+            "scale": {
+              "value": {
+                "x": 1.0,
+                "y": 1.0
+              }
+            },
+            "rotation": {
+              "value": 0.0
+            },
+            "opacity": {
+              "value": 1.0
+            },
+            "crop": {
+              "value": {
+                "left": 0.0,
+                "top": 0.0,
+                "right": 0.0,
+                "bottom": 0.0
+              }
+            },
+            "flip": {
+              "horizontal": false,
+              "vertical": false
+            },
+            "fit": "fit"
+          },
+          "audio": null
+        },
+        {
+          "id": "019a9a40-0000-7000-8000-000000000031",
+          "name": "sticker-webp",
+          "start": 7056000000,
+          "duration": 3528000000,
+          "source": {
+            "kind": "media",
+            "media": "019a9a40-0000-7000-8000-000000000002",
+            "sourceIn": 352800000,
+            "speed": 100,
+            "reverse": false,
+            "loopLen": 1411200000
+          },
+          "link": null,
+          "visual": {
+            "position": {
+              "value": {
+                "x": 0.25,
+                "y": -0.25
+              }
+            },
+            "scale": {
+              "value": {
+                "x": 1.0,
+                "y": 1.0
+              }
+            },
+            "rotation": {
+              "value": 0.0
+            },
+            "opacity": {
+              "value": 1.0
+            },
+            "crop": {
+              "value": {
+                "left": 0.0,
+                "top": 0.0,
+                "right": 0.0,
+                "bottom": 0.0
+              }
+            },
+            "flip": {
+              "horizontal": false,
+              "vertical": false
+            },
+            "fit": "fit"
+          },
+          "audio": null
+        }
+      ]
+    },
+    {
+      "id": "019a9a40-0000-7000-8000-000000000013",
+      "kind": "video",
+      "name": "Video 1",
+      "muted": false,
+      "hidden": false,
+      "locked": false,
+      "clips": [
+        {
+          "id": "019a9a40-0000-7000-8000-000000000033",
+          "name": "Card",
+          "start": 0,
+          "duration": 10584000000,
+          "source": {
+            "kind": "color",
+            "color": "#2060c0ff"
+          },
+          "link": null,
+          "visual": {
+            "position": {
+              "value": {
+                "x": 0.0,
+                "y": 0.0
+              }
+            },
+            "scale": {
+              "value": {
+                "x": 1.0,
+                "y": 1.0
+              }
+            },
+            "rotation": {
+              "value": 0.0
+            },
+            "opacity": {
+              "value": 1.0
+            },
+            "crop": {
+              "value": {
+                "left": 0.0,
+                "top": 0.0,
+                "right": 0.0,
+                "bottom": 0.0
+              }
+            },
+            "flip": {
+              "horizontal": false,
+              "vertical": false
+            },
+            "fit": "fit"
+          },
+          "audio": null
+        }
+      ]
+    }
+  ],
+  "media": [
+    {
+      "id": "019a9a40-0000-7000-8000-000000000001",
+      "kind": "video",
+      "path": {
+        "absolute": "C:/Media/sticker.gif",
+        "relative": null
+      },
+      "fingerprint": {
+        "size": 2048,
+        "modified": 0,
+        "hash": "11111111111111111111111111111111"
+      },
+      "info": {
+        "container": "gif",
+        "origin": 0,
+        "duration": 1411200000,
+        "video": {
+          "streamIndex": 0,
+          "codec": "gif",
+          "width": 240,
+          "height": 240,
+          "sampleAspect": {
+            "num": 1,
+            "den": 1
+          },
+          "rotation": "none",
+          "frameRate": {
+            "num": 12,
+            "den": 1
+          },
+          "pixelFormat": "bgra",
+          "bitDepth": 8,
+          "color": {
+            "primaries": null,
+            "transfer": null,
+            "matrix": null,
+            "range": null
+          },
+          "hdr": null
+        },
+        "audio": [],
+        "animated": true
+      }
+    },
+    {
+      "id": "019a9a40-0000-7000-8000-000000000002",
+      "kind": "video",
+      "path": {
+        "absolute": "C:/Media/sticker.webp",
+        "relative": null
+      },
+      "fingerprint": {
+        "size": 3000,
+        "modified": 0,
+        "hash": "22222222222222222222222222222222"
+      },
+      "info": {
+        "container": "webp",
+        "origin": 0,
+        "duration": 1411200000,
+        "video": {
+          "streamIndex": 0,
+          "codec": "webp",
+          "width": 240,
+          "height": 240,
+          "sampleAspect": {
+            "num": 1,
+            "den": 1
+          },
+          "rotation": "none",
+          "frameRate": {
+            "num": 12,
+            "den": 1
+          },
+          "pixelFormat": "rgba",
+          "bitDepth": 8,
+          "color": {
+            "primaries": null,
+            "transfer": null,
+            "matrix": null,
+            "range": null
+          },
+          "hdr": null
+        },
+        "audio": [],
+        "animated": true
+      }
+    },
+    {
+      "id": "019a9a40-0000-7000-8000-000000000003",
+      "kind": "image",
+      "path": {
+        "absolute": "C:/Media/photo.png",
+        "relative": null
+      },
+      "fingerprint": {
+        "size": 4000,
+        "modified": 0,
+        "hash": "33333333333333333333333333333333"
+      },
+      "info": {
+        "container": "png_pipe",
+        "origin": 0,
+        "duration": null,
+        "video": {
+          "streamIndex": 0,
+          "codec": "png",
+          "width": 1920,
+          "height": 1080,
+          "sampleAspect": {
+            "num": 1,
+            "den": 1
+          },
+          "rotation": "none",
+          "frameRate": null,
+          "pixelFormat": "rgba",
+          "bitDepth": 8,
+          "color": {
+            "primaries": null,
+            "transfer": null,
+            "matrix": null,
+            "range": null
+          },
+          "hdr": null
+        },
+        "audio": []
+      }
+    }
+  ]
+}

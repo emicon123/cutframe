@@ -58,9 +58,10 @@ impl Pace {
             ClipSource::Freeze { .. } => Pace::Still,
             ClipSource::Media { speed, reverse, .. } if reverse => Pace::Reverse { speed },
             ClipSource::Media { speed, .. } => Pace::Forward { speed },
-            ClipSource::Color { .. } | ClipSource::Text { .. } | ClipSource::Adjustment {} => {
-                Pace::NORMAL
-            }
+            ClipSource::Color { .. }
+            | ClipSource::Text { .. }
+            | ClipSource::Shape { .. }
+            | ClipSource::Adjustment {} => Pace::NORMAL,
         }
     }
 }
