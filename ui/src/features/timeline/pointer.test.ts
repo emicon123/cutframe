@@ -346,6 +346,21 @@ describe("timeline pointer", () => {
     await vi.waitFor(() => expect(seeks()).toEqual(["seek exact 2.5", "seek scrub 2.6", "seek exact 2.6"]));
   });
 
+  it("ruler seeks land on the project frame grid", async () => {
+    pointer("pointerdown", 250.4, 5);
+    expect(playheadStore.getState().time).toBe(2.5 * S);
+    pointer("pointermove", 259.7, 5);
+    nextFrame();
+    pointer("pointerup", 259.7, 5);
+    expect(playheadStore.getState().time).toBe(2.6 * S);
+    await vi.waitFor(() =>
+      expect(log.filter((entry) => entry.startsWith("seek exact"))).toEqual([
+        "seek exact 2.5",
+        "seek exact 2.6",
+      ]),
+    );
+  });
+
   it("a click on the ruler is a single exact seek", async () => {
     pointer("pointerdown", 100, 5);
     pointer("pointerup", 100, 5);
