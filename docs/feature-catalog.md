@@ -317,12 +317,12 @@ inserted between existing ones.
 
 | ID | Feature | Notes | Status |
 |---|---|---|---|
-| F2.38 | Effects library: blur, shake, zoom pulse, glitch, VHS, RGB split, mirror, kaleidoscope, film grain, light leaks, sparkle, retro, etc. | Effects-as-data | ? |
-| F2.39 | Effect parameters in the inspector | | ? |
-| F2.40 | Effect applied to a clip vs. effect segment on its own track | | ? |
-| F2.41 | Stack multiple effects; reorder; enable/disable | | ? |
-| F2.42 | Mosaic / pixelate / blur region (privacy blur) | | ? |
-| F2.43 | Frames and borders | | ? |
+| F2.38 | Effects library: blur, shake, zoom pulse, glitch, VHS, RGB split, mirror, kaleidoscope, film grain, light leaks, sparkle, retro, etc. | 0570: 19 listed `effect` packages, data only (`effects/<id>/effect.json` + `shader.wgsl` + `preview.png`): `gaussian-blur`, `motion-blur`, `shake`, `zoom-pulse`, `digital-glitch`, `rgb-split`, `vhs`, `old-film`, `film-grain`, `mirror`, `kaleidoscope`, `fisheye`, `pixelate`, `light-leaks`, `sparkle`, `glow`, `privacy-blur`, `border`, `film-frame`; library Effects tab with categories, click applies to the selection. Goldens per package found from the catalogue (`golden_effects/video_effects.rs`, `tests/golden/video-effects/`), time-driven effects change between frames. Not manually tested in `pnpm dev` | done |
+| F2.39 | Effect parameters in the inspector | 0570: Effects section (`EffectsSection.tsx`): intensity and every manifest parameter with a widget by type (sliders, check box, select, colour, point as X/Y), keyframe diamonds on animatable ones, reset; `setEffectParam` gestures. Vitest `EffectsInspector.test.tsx`, `effectStack.test.ts`; e2e `12-effects.spec.ts`. Not manually tested in `pnpm dev` | done |
+| F2.40 | Effect applied to a clip vs. effect segment on its own track | 0570: an effect tile dropped on a clip appends it to the stack; dropped on empty track space it becomes an effect segment (adjustment clip holding the effect, `addAdjustmentClip`) that affects every track below for its range. Golden `effect-segment-mirror`, Vitest `LibraryPanel.test.tsx`. Not manually tested in `pnpm dev` | done |
+| F2.41 | Stack multiple effects; reorder; enable/disable | 0570: `MoveEffect` command and `moveEffect` IPC (one undo step), the same effect may stack twice; inspector rows with up/down, eye toggle and remove. app-core tests `move_effect_reorders_one_stack`, `the_same_effect_stacks_twice_unless_it_replaces_itself`; golden `stack-pixelate-kaleidoscope` (order matters, a disabled effect is skipped); e2e `12-effects.spec.ts`. Reorder is by buttons, not by drag | done |
+| F2.42 | Mosaic / pixelate / blur region (privacy blur) | 0570: `privacy-blur` package: blur or mosaic inside an ellipse or rectangle (or outside with `invert`), keyframable centre, size, strength, feather; plus `pixelate` for the whole picture. Goldens `privacy-blur*`, `privacy-mosaic` check the outside is untouched. Missing: no on-preview handle to drag the region (set by sliders or keyframes) | partial |
+| F2.43 | Frames and borders | 0570: `border` (colour, width, rounded corners, picture shrinks inside) and `film-frame` (film strip with sprocket holes) packages; goldens `border`, `film-frame`; e2e `12-effects.spec.ts` reads the white border in the preview. Not manually tested in `pnpm dev` | done |
 
 ### Library UX (shared by text, transitions, filters, effects, stickers)
 
