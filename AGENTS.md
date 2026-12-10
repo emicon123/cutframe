@@ -215,6 +215,12 @@ real phone footage when touching HDR/Dolby Vision/VFR handling.
 ## Git
 
 - Work happens on `main`; confirm no other agent is active before creating or switching branches.
+- **No extra copies of the repository on the PC** (owner's rule, 2026-12-10). Never clone the repo
+  again or copy the checkout to another folder: each copy grows its own 20-130 GB `target/` and
+  fills the disk. Work in the main checkout `D:\cutframe`, or, when the work must not disturb it
+  (another session is on `main`, a branch needs verifying), in a `git worktree` of it
+  (`git -C D:\cutframe worktree add D:\cutframe-<task> <branch>`). Remove the worktree
+  (`git worktree remove`, then `git worktree prune`) as soon as its work is on `main`.
 - Use **Conventional Commits** (`feat:`, `fix:`, `chore:`, ...).
 - **Committing and pushing to `main` is pre-approved**: no need to ask the user first. Commit
   finished work once the quality gates pass (`pnpm check`; for CI/packaging changes also the
