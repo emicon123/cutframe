@@ -41,7 +41,8 @@ test("effects stack on a clip, reorder, turn off and go away", async ({
   await importMedia(page, [file]);
   const added = await appendToTimeline(page, file);
   const clip = mainTrack(added).clips[0]!;
-  const corner = (frame: Frame) => whiteness(frame, 0.004, 0.01);
+  // The top edge in the middle is on the clip even when the preview pillarboxes it.
+  const corner = (frame: Frame) => whiteness(frame, 0.5, 0.008);
   expect(corner(await readPreview(page)), "no border yet").toBeLessThan(200);
 
   await clickClip(page, clip.id);

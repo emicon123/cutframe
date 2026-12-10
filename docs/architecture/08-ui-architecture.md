@@ -426,6 +426,17 @@ whether the others differ, shown as "Mixed"); clips on a locked track disable th
   `lookFields.tsx` holds the shared slider, diamond and eye toggle; `useAnimationState` also
   evaluates clips whose look parameters are keyframed (`hasEffectAnimation`). Effect keyframes do
   not appear as timeline diamonds yet.
+- **Effects** (F2.38-F2.43, task 0570, `EffectsSection.tsx`, one clip at a time, also on effect
+  segments): the clip's stack of `effect` packages in render order (`features/effects/effectStack.ts`:
+  `stackEntries` leaves out filters, `adjust` and hidden packages such as `mask` and `chroma-key`,
+  which keep their own sections, and lists uninstalled instances so they can be removed). "Add
+  effect" is a menu by category (`addEffect`, appended); each row has the eye toggle
+  (`setEffectEnabled`), up / down (`moveEffect` to the neighbouring row's index, `moveTarget`),
+  remove and reset, the intensity and every manifest parameter with a widget by type (float and
+  int sliders, bool check box, choice select, colour field, a point as X / Y percent sliders) and a
+  keyframe diamond on animatable ones. Library effect tiles apply to the selected clips on click and
+  drag with the pointer: onto a clip they append to its stack, onto empty track space they become an
+  effect segment (an adjustment clip holding the effect, `addAdjustmentClip`).
 - **Canvas** (F1.76, `CanvasSection.tsx`): kind buttons Colour / Blur / Image (one
   `setCanvasBackground` commit each; switching starts from black, blur 50 % or the first image;
   Image is disabled without image media). Colour: a native `<input type="color">` driven by

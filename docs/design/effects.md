@@ -1552,3 +1552,38 @@ to all cuts" (F2.25, `applyTransitionToAll` in `ui/src/features/transitions/tran
 now sends the source's effect, duration and params in one call, so it is one history entry instead
 of 1 + N (one `setTransitionParam` per changed parameter). Test:
 `given_params_replace_the_stored_ones_on_every_cut_in_one_entry`.
+
+## As built (task 0570, 2026-12-10)
+
+Video effects (F2.38-F2.43) on the clip-effect path built by 0540. Differences from and
+additions to the text above:
+
+- **Packages.** 18 new `effect` packages, version 1, each a manifest and a shader only (no Rust):
+  `shake`, `zoom-pulse` (basic); `motion-blur`, `privacy-blur` (blur, with the existing
+  `gaussian-blur`); `mirror`, `kaleidoscope`, `fisheye`, `pixelate` (distort); `digital-glitch`,
+  `rgb-split` (glitch; `glitch` is the transition's id); `vhs`, `old-film`, `film-grain` (retro);
+  `light-leaks`, `sparkle`, `glow` (light); `border`, `film-frame` (frame). Motion comes only from
+  `fx.time`, `fx.frame` and `fx_hash` with `fx.seed` (§5.3). Edges: shake and zoom zoom in so no
+  edge shows; the kaleidoscope mirrors back into the picture.
+- **Region blur / mosaic (F2.42)** is the `privacy-blur` package, not an engine feature: two
+  half-scale blur passes (skipped in `mosaic` mode), then `fx_main` puts the blurred picture or
+  square cells inside an ellipse or rectangle (`center` point, `width` / `height` as fractions of
+  the picture, `feather` in input heights, `invert` for the outside). The centre is a keyframable
+  point, so a face can be followed by hand; there is no on-preview handle for it yet.
+- **Frames (F2.43)** draw inside the clip's own picture (no `pad`): `border` (colour, width,
+  rounded corners that make the clip transparent outside them, `fit` shrinks the picture inside)
+  and `film-frame` (side bands with sprocket holes, the picture scaled to fit between them).
+- **Stacking.** `AddEffect` replaces only instances of the packages in `replacing`; the handler
+  passes the package itself for `single` ones and every package of the kind for `filter` /
+  `adjust`, so a stackable effect can sit on a clip more than once.
+- **`MoveEffect { r: EffectInstanceRef, index }`**: `index` is the position in the clip's whole
+  `effects` list after the move (clamped). The Effects tab moves a row onto its neighbouring
+  row's index, so instances of other tabs (filter, adjust, mask, key) keep their places.
+- **Effect segments (F2.40)** are adjustment clips holding an effect (§4.2), created by dropping an
+  effect tile on empty timeline space; nothing new in the engine.
+- **Tests.** `golden_effects/video_effects.rs` finds every listed `effect` package in the catalogue
+  and checks its golden at the defaults (`tests/golden/video-effects/<id>.png`) and that it changes
+  the picture, so a new package needs only its reference (`CUTFRAME_UPDATE_GOLDEN=1`). Also: the
+  time-driven effects change between frames, stack order matters and a disabled instance is
+  skipped, the region effect leaves the outside untouched, and an effect segment changes the track
+  below only during its range.

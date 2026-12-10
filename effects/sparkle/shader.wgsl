@@ -1,7 +1,7 @@
 //! Sparkle (design `effects.md` §5.3): a grid of cells three star sizes wide; a cell may hold a
 //! star (by `density`) placed at a random point, drawn only where the picture there is brighter
 //! than `threshold`, twinkling over time. Each pixel checks its own and the eight neighbouring
-//! cells (9 iterations).
+//! cells (9 iterations). Stars never go fully dark (they pulse between 20 % and 100 %).
 
 fn sparkle_star(d: vec2<f32>, size: f32) -> f32 {
   let ray_h = max(0.0, 1.0 - abs(d.x) / size) * exp(-abs(d.y) / (size * 0.06));
@@ -24,8 +24,8 @@ fn fx_main(uv: vec2<f32>) -> vec4<f32> {
         let star = (cell - vec2<f32>(4096.0) + vec2<f32>(fx_hash(cell + vec2<f32>(0.0, 9000.0), fx.seed),
                                                        fx_hash(cell + vec2<f32>(9000.0, 0.0), fx.seed))) * cell_size;
         let under = fx_unpremultiply(fx_sample(src, vec2<f32>(star.x / aspect, star.y)));
-        let bright = smoothstep(params.threshold, params.threshold + 0.1, fx_luma(under.rgb));
-        let twinkle = max(0.0, sin(fx.time * 5.0 + h * 60.0));
+        let bright = smoothstep(params.threshold - 0.1, params.threshold, fx_luma(under.rgb));
+        let twinkle = 0.6 + 0.4 * sin(fx.time * 5.0 + h * 60.0);
         light = light + sparkle_star(p - star, params.size * (0.5 + 0.5 * twinkle)) * bright * twinkle;
       }
     }

@@ -99,7 +99,7 @@ paste, duplicate, freeze) get instance ids derived from the clip and the origina
 (`derive_instance_id`), so redo recreates the same ids. `ClipSource::Adjustment {}` is an
 **adjustment clip**: it lives on a `TrackKind::Adjustment` track, has neither `visual` nor `audio`,
 and its effects grade everything composited below it for its time range. Commands are in
-`command/effects.rs` (`AddEffect`, `RemoveEffects`, `SetEffectEnabled`, `SetEffectParam`,
+`command/effects.rs` (`AddEffect`, `RemoveEffects`, `MoveEffect` (task 0570), `SetEffectEnabled`, `SetEffectParam`,
 `ResetEffect`, `AddAdjustmentClip`, `ApplyEffectToAll`, `AddLut`, `SetEffectLut`, `SetLutPath`);
 keyframes on effect parameters are `AnimTarget::Effect { effect, param }` (`param` `"mix"` is the
 intensity). `app_core::lut::parse_cube` parses `.cube` text; `app_core::adjust` holds the CPU
