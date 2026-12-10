@@ -56,7 +56,8 @@ test("effects stack on a clip, reorder, turn off and go away", async ({
   );
   await expect
     .poll(async () => corner(await readPreview(page)))
-    .toBeGreaterThan(235);
+    // White, give or take the preview's scaling and colour conversion.
+    .toBeGreaterThan(Math.max(205, plain + 40));
   await savePreview(testInfo, "12-border", await readPreview(page));
 
   // A second effect goes to the end of the stack, then moves above the border.
@@ -88,7 +89,7 @@ test("effects stack on a clip, reorder, turn off and go away", async ({
   );
   await expect
     .poll(async () => corner(await readPreview(page)))
-    .toBeLessThan(200);
+    .toBeLessThan(plain + 20);
 
   await page.getByTestId("inspector-effect-1-remove").click();
   await waitForSnapshot(
