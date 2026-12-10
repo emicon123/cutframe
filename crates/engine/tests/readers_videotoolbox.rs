@@ -161,6 +161,8 @@ fn export(
         overwrite: true,
         cover: None,
         fonts: Default::default(),
+        catalog: Default::default(),
+        luts: Default::default(),
     };
     run_export(Arc::clone(gpu), request, &Quiet).map_err(|err| err.to_string())?;
     Ok(output)
