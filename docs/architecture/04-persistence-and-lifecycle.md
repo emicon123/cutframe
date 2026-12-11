@@ -9,7 +9,7 @@
 
 | File | Folder | Schema | Written by |
 |---|---|---|---|
-| `<name>.cutframe` | wherever the user saves | project, `schemaVersion` 9 | Save / Save As |
+| `<name>.cutframe` | wherever the user saves | project, `schemaVersion` 13 | Save / Save As |
 | `<name>.cutframe.v<n>.bak` | next to the project | the untouched older file | first save over a file loaded from version `n` |
 | `preferences.json` | app **config** dir (roaming) | preferences, version 3 | Preferences → Save |
 | `recent.json` | app **data** dir (roaming) | recent list, version 1 | open, save, duplicate, rename, remove |
@@ -36,7 +36,7 @@ The project is pretty-printed JSON of the model in camelCase, tagged unions for 
 
 ```jsonc
 {
-  "schemaVersion": 9,
+  "schemaVersion": 13,
   "id": "0193…",                     // UUID v7
   "name": "Trip 2026",
   "settings": { "width": 1920, "height": 1080,
@@ -96,9 +96,9 @@ Key rules:
 ```mermaid
 flowchart LR
   read["read UTF-8 text"] --> json["parse JSON"]
-  json --> version{"schemaVersion present and 1..=9?"}
+  json --> version{"schemaVersion present and 1..=13?"}
   version -- "no" --> malformed["malformedProject"]
-  version -- "> 9" --> newer["projectTooNew"]
+  version -- "> 13" --> newer["projectTooNew"]
   version -- "yes" --> migrate["migrate step by step"]
   migrate --> deser["deserialize into Project"]
   deser --> validate{"Project::validate"}
@@ -112,7 +112,7 @@ project, records the recent entry and starts the background media check and prev
 
 ## 4. Schema history
 
-`CURRENT_SCHEMA_VERSION = 9`. Each step is a function on `serde_json::Value` with a fixture test that
+`CURRENT_SCHEMA_VERSION = 13`. Each step is a function on `serde_json::Value` with a fixture test that
 loads a file written by the previous version (`crates/app-core/tests/fixtures/project-vN.json`).
 
 | Step | Adds | Notes |
@@ -125,6 +125,10 @@ loads a file written by the previous version (`crates/app-core/tests/fixtures/pr
 | v6 → v7 | captions (design `captions.md` §7) | every text source gets `words: []` and, in its `style`, the frozen `V7_DEFAULT_HIGHLIGHT` when missing (`caption_step`, self-contained); `TrackKind::Caption` needs no migration |
 | v7 → v8 | keyframes (design `effects.md` §8, task 0520) | only the version is bumped (`keyframe_step`, self-contained): `Easing` gains `{ "bezier": { x1, y1, x2, y2 } }`, which no older file uses; fixture `project-v8.json` has keyframed position, opacity, scale, rotation and volume |
 | v8 → v9 | clip animations (design `effects.md` §4.6, §8, task 0580) | only the version is bumped (`animations_step`): a clip's `animations` (`in`/`out`/`combo`, each an effect ref and a duration) is optional and omitted when empty, so an older file loads with no animations; fixture `project-v9.json` has all three slots |
+| v9 → v10 | filters, adjustments and LUTs (design `effects.md`, task 0540) | `Clip.effects`, `Project.luts` and the `adjust` instance are optional on read, so only the version is bumped (`effects_step`); fixture `project-v10.json` |
+| v10 → v11 | transitions (design `effects.md` §8, task 0550) | `Clip.transition` is optional and omitted when absent, so only the version is bumped (`transitions_step`); fixture `project-v11.json` |
+| v11 → v12 | blend modes (design `compositing.md` §1, task 0560) | `VisualProps.blend` is optional on read (absent = normal), so only the version is bumped (`blend_step`); fixture `project-v12.json` |
+| v12 → v13 | own stickers and shapes (design `stickers-shapes.md` §7, task 0600) | animated GIF/APNG assets gain `info.animated` and their clips `source.loopLen` (one loop of the source), so older stickers start looping (`stickers_shapes_step`); `ClipSource::Shape` needs no migration; fixtures `project-v13.json` and `project-v10-gif.json` |
 
 Steps that write a source shape write it as a **literal** of their own version (v2 → v3 writes
 `{ "kind": "text", "content" }`), never by serializing today's model types, so later model changes
