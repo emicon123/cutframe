@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use app_core::media::MediaPath;
 use app_core::props::{Animated, CropInsets, FitMode, Flip, Vec2, VisualProps};
-use app_core::text::TextAlign;
+use app_core::text::{SpanStyle, TextAlign, TextSpan};
 use app_core::{
     CanvasBackground, Clip, ClipSource, FrameRate, MediaAsset, MediaId, Project, Rgba8, ShapeKind,
     ShapeStroke, ShapeStyle, Speed, TextStyle, Time, Track, TrackKind,
@@ -1051,6 +1051,8 @@ fn animation_manifest(id: &str) -> &'static str {
     match id {
         "fade-in" => include_str!("../../../effects/fade-in/effect.json"),
         "zoom-in" => include_str!("../../../effects/zoom-in/effect.json"),
+        "typewriter" => include_str!("../../../effects/typewriter/effect.json"),
+        "letters-fade-in" => include_str!("../../../effects/letters-fade-in/effect.json"),
         other => panic!("no bundled animation {other}"),
     }
 }
@@ -1552,6 +1554,7 @@ fn text_project(titles: Vec<(&str, TextStyle, VisualProps)>) -> Project {
                 content: content.into(),
                 style,
                 words: Vec::new(),
+                spans: Vec::new(),
             },
             visual: Some(visual),
             ..Clip::text("Title", Time::ZERO, ms(1000), "")
@@ -1952,3 +1955,174 @@ mod compositing;
 /// The video effects library, effect stacks, region blur and effect segments (task 0570).
 #[path = "golden_effects/video_effects.rs"]
 mod video_effects;
+
+// ---- Rich text, curved text, reveals (task 0590, design `text-advanced.md` §9) ---------------
+
+/// One title with rich-text `spans` (byte ranges found by text) on the text canvas.
+fn rich_project(content: &str, style: TextStyle, spans: &[(&str, SpanStyle)]) -> Project {
+    let mut project = text_project(vec![(content, style, VisualProps::default())]);
+    if let ClipSource::Text { spans: stored, .. } = &mut project.tracks[0].clips[0].source {
+        *stored = spans
+            .iter()
+            .map(|(text, style)| {
+                let at = content.find(text).expect("a span text") as u32;
+                TextSpan {
+                    start: at,
+                    end: at + text.len() as u32,
+                    style: *style,
+                }
+            })
+            .collect();
+    }
+    project.validate().expect("a valid project");
+    project
+}
+
+/// Bold, italic, underline, a colour and size 1.5 in one line (F2.14).
+#[test]
+fn text_rich_spans() {
+    let _serial = serial();
+    let span = |edit: fn(&mut SpanStyle)| {
+        let mut style = SpanStyle::default();
+        edit(&mut style);
+        style
+    };
+    let project = rich_project(
+        "Bold italic under red BIG",
+        style(|s| s.size = 0.09),
+        &[
+            ("Bold", span(|s| s.weight = Some(700))),
+            ("italic", span(|s| s.italic = Some(true))),
+            ("under", span(|s| s.underline = Some(true))),
+            (
+                "red",
+                span(|s| s.color = Some(Rgba8::rgb(0xe0, 0x20, 0x20))),
+            ),
+            ("BIG", span(|s| s.size = Some(1.5))),
+        ],
+    );
+    let picture = golden("text_rich_spans", &project, 0);
+    assert!(inked(&picture) > 3000);
+    let red = picture
+        .pixels()
+        .filter(|p| p[0] > 180 && p[1] < 80 && p[2] < 80)
+        .count();
+    assert!(red > 100, "{red} red pixels");
+}
+
+/// A single line bent into an arch with a stroke (F2.15).
+#[test]
+fn text_curve_arch() {
+    let _serial = serial();
+    let project = text_project(vec![(
+        "CURVED ARCH TITLE",
+        style(|s| {
+            s.size = 0.1;
+            s.font.weight = 700;
+            s.curve = 0.6;
+            s.stroke.enabled = true;
+            s.stroke.color = Rgba8::rgb(0xd0, 0x20, 0x20);
+        }),
+        VisualProps::default(),
+    )]);
+    let picture = golden("text_curve_arch", &project, 0);
+    // An arch: the ink of the middle columns sits higher than that of the outer columns.
+    let (w, h) = TEXT_CANVAS;
+    let top_ink = |x0: u32, x1: u32| -> u32 {
+        (0..h)
+            .find(|&y| (x0..x1).any(|x| picture.pixel(x, y)[..3] != [0x20, 0x40, 0x60]))
+            .unwrap_or(h)
+    };
+    let (left, middle) = (top_ink(w / 8, w / 4), top_ink(w * 7 / 16, w * 9 / 16));
+    assert!(
+        middle + 15 < left,
+        "middle {middle} above the left end {left}"
+    );
+}
+
+/// Two lines bent into a smile around one centre, over a background box (F2.15).
+#[test]
+fn text_curve_multiline() {
+    let _serial = serial();
+    let project = text_project(vec![(
+        "Smile along a curve\nsecond line",
+        style(|s| {
+            s.size = 0.08;
+            s.curve = -0.4;
+            s.background.enabled = true;
+        }),
+        VisualProps::default(),
+    )]);
+    let picture = golden("text_curve_multiline", &project, 0);
+    assert!(inked(&picture) > 5000);
+}
+
+/// The bundled `typewriter` half-way through its window: frame 15 of a 1 s in-animation shows
+/// the first half of the chars, the rest is hidden (F2.20).
+#[test]
+fn text_typewriter_mid() {
+    let _serial = serial();
+    let mut project = text_project(vec![(
+        "Typewriter text",
+        style(|s| s.size = 0.12),
+        VisualProps::default(),
+    )]);
+    project.tracks[0].clips[0].animations.r#in = Some(clip_animation("typewriter", ms(1000)));
+    let picture = golden_with_catalog(
+        "text_typewriter_mid",
+        &project,
+        15,
+        animation_catalog(&["typewriter"]),
+    );
+    // The full title reaches further right than the typed half.
+    let full = text_project(vec![(
+        "Typewriter text",
+        style(|s| s.size = 0.12),
+        VisualProps::default(),
+    )]);
+    let full = Picture::new(TEXT_CANVAS, render(&full, 15));
+    let right_ink = |p: &Picture| -> u32 {
+        let (w, h) = TEXT_CANVAS;
+        (0..w)
+            .rev()
+            .find(|&x| (0..h).any(|y| p.pixel(x, y)[..3] != [0x20, 0x40, 0x60]))
+            .unwrap_or(0)
+    };
+    assert!(inked(&picture) > 500);
+    assert!(
+        right_ink(&picture) + 80 < right_ink(&full),
+        "{} vs {}",
+        right_ink(&picture),
+        right_ink(&full)
+    );
+}
+
+/// The bundled `letters-fade-in` (soft 3) half-way, with a shadow: the first letters are solid,
+/// the next ones fade, the last are hidden (F2.20).
+#[test]
+fn text_letters_fade_mid() {
+    let _serial = serial();
+    let mut project = text_project(vec![(
+        "Letters fade in",
+        style(|s| {
+            s.size = 0.12;
+            s.shadow.enabled = true;
+            s.shadow.distance = 0.08;
+        }),
+        VisualProps::default(),
+    )]);
+    project.tracks[0].clips[0].animations.r#in = Some(clip_animation("letters-fade-in", ms(1000)));
+    let picture = golden_with_catalog(
+        "text_letters_fade_mid",
+        &project,
+        15,
+        animation_catalog(&["letters-fade-in"]),
+    );
+    assert!(inked(&picture) > 500);
+    // Some letters are partly transparent: grey between the white fill and the background.
+    let partial = picture
+        .pixels()
+        .filter(|p| p[0] > 100 && p[0] < 200 && p[0].abs_diff(p[1]) < 30)
+        .count();
+    assert!(partial > 50, "{partial} faded pixels");
+}

@@ -1,0 +1,20 @@
+{
+  "id": "letters-fade-in",
+  "version": 1,
+  "kind": "animation",
+  "category": "text",
+  "name": { "en": "Letters fade in", "pl": "Pojawianie się liter" },
+  "description": {
+    "en": "Fades the letters in one after another.",
+    "pl": "Płynnie pokazuje litery jedna po drugiej."
+  },
+  "tags": {
+    "en": ["fade", "letters", "reveal", "text"],
+    "pl": ["przenikanie", "litery", "pojawianie", "tekst"]
+  },
+  "animation": {
+    "slots": ["in"],
+    "defaultDurationMs": 1500,
+    "reveal": { "unit": "char", "soft": 3 }
+  }
+}

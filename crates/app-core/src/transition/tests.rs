@@ -177,6 +177,7 @@ fn normalize_drops_transitions_off_video_tracks() {
             content: "a".into(),
             style: crate::text::TextStyle::default(),
             words: Vec::new(),
+            spans: Vec::new(),
         };
     }
     tr.clips[0].transition = Some(transition(frames(10)));

@@ -187,11 +187,20 @@ impl Command for SplitClips {
 /// ([`crate::captions::split_words_at`], design `captions.md` §3.3).
 fn split_clip(left: &mut Clip, at: Time, id: ClipId, shifts_source: bool) -> Clip {
     let offset = at - left.start;
-    let parts = match &left.source {
-        ClipSource::Text { content, words, .. } => {
-            crate::captions::split_words_at(content, words, offset)
-        }
-        _ => CaptionSplit::NoWords,
+    // Rich-text spans of a divided caption follow the bytes each half keeps (design
+    // `text-advanced.md` §3.3); a split without division keeps them whole on both halves.
+    let (parts, content_len, spans) = match &left.source {
+        ClipSource::Text {
+            content,
+            words,
+            spans,
+            ..
+        } => (
+            crate::captions::split_words_at(content, words, offset),
+            content.len() as u32,
+            spans.clone(),
+        ),
+        _ => (CaptionSplit::NoWords, 0, Vec::new()),
     };
     let rest = left.end() - at;
     let (left_in, right_in) = (
@@ -230,12 +239,19 @@ fn split_clip(left: &mut Clip, at: Time, id: ClipId, shifts_source: bool) -> Cli
     right.markers = right_markers;
     retime_keyframes(left, Time::ZERO);
     retime_keyframes(&mut right, offset);
-    let set = |clip: &mut Clip, part: Option<CaptionPart>| {
-        if let ClipSource::Text { content, words, .. } = &mut clip.source {
+    let set = |clip: &mut Clip, part: Option<(CaptionPart, std::ops::Range<u32>)>| {
+        if let ClipSource::Text {
+            content,
+            words,
+            spans: part_spans,
+            ..
+        } = &mut clip.source
+        {
             match part {
-                Some((text, part_words)) => {
+                Some(((text, part_words), bytes)) => {
                     *content = text;
                     *words = part_words;
+                    *part_spans = crate::text::slice_spans(&spans, bytes);
                 }
                 None => words.clear(),
             }
@@ -249,8 +265,10 @@ fn split_clip(left: &mut Clip, at: Time, id: ClipId, shifts_source: bool) -> Cli
             left: left_part,
             right: right_part,
         } => {
-            set(left, Some(left_part));
-            set(&mut right, Some(right_part));
+            let left_bytes = 0..left_part.0.len() as u32;
+            let right_bytes = content_len - right_part.0.len() as u32..content_len;
+            set(left, Some((left_part, left_bytes)));
+            set(&mut right, Some((right_part, right_bytes)));
         }
     }
     right

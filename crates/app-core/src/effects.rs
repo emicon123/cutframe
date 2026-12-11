@@ -167,7 +167,7 @@ impl EffectKind {
             Self::Transition => &[
                 "basic", "slide", "zoom", "blur", "glitch", "light", "shape", "other",
             ],
-            Self::Animation => &["fade", "zoom", "slide", "spin", "bounce", "other"],
+            Self::Animation => &["fade", "zoom", "slide", "spin", "bounce", "text", "other"],
         }
     }
 
@@ -404,6 +404,17 @@ pub enum AnimationSlot {
     Combo,
 }
 
+/// What a reveal animation reveals one at a time (design `text-advanced.md` §3.4, F2.20).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum RevealUnit {
+    /// Every char that is neither whitespace nor a combining mark.
+    Char,
+    /// Every maximal run of non-whitespace chars.
+    Word,
+}
+
 /// One key of a motion curve over the animation's progress `p` (design §4.6).
 #[derive(Debug, Clone, PartialEq)]
 pub struct MotionKey<T> {
@@ -433,6 +444,43 @@ pub struct AnimationSpec {
     /// Repeat every duration; `combo` only.
     pub looping: bool,
     pub motion: Motion,
+    /// A per-char or per-word reveal of a text clip (F2.20); `in` / `out` slots only. A package
+    /// with a reveal applies to titles and captions only (`textOnly` in the library).
+    pub reveal: Option<RevealSpec>,
+}
+
+/// The `animation.reveal` block of a package (design `text-advanced.md` §3.4, F2.20).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RevealSpec {
+    pub unit: RevealUnit,
+    /// Units over which one unit fades in; 0 = cut (typewriter). [`REVEAL_SOFT_RANGE`].
+    pub soft: f32,
+}
+
+/// [`RevealSpec::soft`], in units.
+pub const REVEAL_SOFT_RANGE: std::ops::RangeInclusive<f32> = 0.0..=8.0;
+
+/// A text reveal at one instant (design `text-advanced.md` §3.4): units with index < `position`
+/// are visible; with `soft > 0` unit `i` has alpha `clamp((position - i) / soft, 0, 1)`.
+/// `position` is quantised (whole units for a cut, 1/8 unit for a soft reveal) so a raster
+/// cache keyed on it is reused between frames.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RevealValue {
+    pub unit: RevealUnit,
+    pub position: f32,
+    pub soft: f32,
+}
+
+impl RevealValue {
+    /// The alpha of unit `index`: 0 (hidden) ..= 1 (shown).
+    pub fn alpha(&self, index: usize) -> f32 {
+        let ahead = self.position - index as f32;
+        if self.soft <= 0.0 {
+            if ahead > 0.0 { 1.0 } else { 0.0 }
+        } else {
+            (ahead / self.soft).clamp(0.0, 1.0)
+        }
+    }
 }
 
 /// The evaluated motion modifiers of one animation at progress `p` (design `effects.md` §4.6),
@@ -590,19 +638,11 @@ impl ClipAnimations {
         let out_slot = resolve(self.out.as_ref(), AnimationSlot::Out);
         let combo_slot = resolve(self.combo.as_ref(), AnimationSlot::Combo);
 
-        // In and out: scale the windows proportionally when they would not fit together (a
-        // lonely window longer than the clip scales to the whole clip).
-        let in_d = in_slot.map_or(0, |(duration, _, _)| duration);
-        let out_d = out_slot.map_or(0, |(duration, _, _)| duration);
-        let (in_d, out_d) = if in_d.saturating_add(out_d) > duration {
-            let scale = duration as f64 / (in_d as f64 + out_d as f64);
-            (
-                (in_d as f64 * scale).round() as i64,
-                (out_d as f64 * scale).round() as i64,
-            )
-        } else {
-            (in_d, out_d)
-        };
+        let (in_d, out_d) = in_out_windows(
+            in_slot.map_or(0, |(duration, _, _)| duration),
+            out_slot.map_or(0, |(duration, _, _)| duration),
+            duration,
+        );
 
         if let (Some((_, motion, _)), true) = (in_slot, in_d > 0)
             && local >= 0
@@ -627,6 +667,93 @@ impl ClipAnimations {
             compose(&mut values, &motion.values_at(p));
         }
         values
+    }
+}
+
+impl ClipAnimations {
+    /// The text reveal at clip-local time `local` (design `text-advanced.md` §3.4): the reveal of
+    /// the `in` or `out` slot whose window contains `local`, with the windows and their scaling
+    /// of [`ClipAnimations::values_at`]. With `N = units(unit)` units and linear window progress
+    /// `p` (easing does not apply), `in` reveals `position = p × (N + soft)` and `out` hides in
+    /// backspace order, `position = (1 − p) × (N + soft)`. `None` outside the windows, for
+    /// slots without a reveal package and for text without units.
+    pub fn reveal_at(
+        &self,
+        clip_duration: Time,
+        local: Time,
+        catalog: &EffectCatalog,
+        units: impl Fn(RevealUnit) -> usize,
+    ) -> Option<RevealValue> {
+        let duration = clip_duration.flicks();
+        if duration <= 0 {
+            return None;
+        }
+        let local = local.flicks();
+        // The same slot resolution as `values_at`: a skipped slot takes no room in the windows.
+        let resolve = |animation: Option<&ClipAnimation>, slot| {
+            animation.and_then(|animation| {
+                animation_motion(animation, slot, catalog)?;
+                let reveal = catalog
+                    .get(&animation.effect.id)
+                    .and_then(|m| m.animation.as_ref())
+                    .and_then(|spec| spec.reveal);
+                Some((animation.duration.flicks().max(0), reveal))
+            })
+        };
+        let in_slot = resolve(self.r#in.as_ref(), AnimationSlot::In);
+        let out_slot = resolve(self.out.as_ref(), AnimationSlot::Out);
+        let (in_d, out_d) = in_out_windows(
+            in_slot.map_or(0, |(d, _)| d),
+            out_slot.map_or(0, |(d, _)| d),
+            duration,
+        );
+        let (spec, remaining) = if let Some((_, Some(spec))) = in_slot
+            && in_d > 0
+            && (0..in_d).contains(&local)
+        {
+            (spec, local as f64 / in_d as f64)
+        } else if let Some((_, Some(spec))) = out_slot
+            && out_d > 0
+            && local >= duration - out_d
+            && local < duration
+        {
+            (
+                spec,
+                1.0 - (local - (duration - out_d)) as f64 / out_d as f64,
+            )
+        } else {
+            return None;
+        };
+        let count = units(spec.unit);
+        if count == 0 {
+            return None;
+        }
+        let soft = f64::from(spec.soft);
+        let raw = remaining.clamp(0.0, 1.0) * (count as f64 + soft);
+        let position = if spec.soft <= 0.0 {
+            raw.floor()
+        } else {
+            (raw * 8.0).round() / 8.0
+        };
+        Some(RevealValue {
+            unit: spec.unit,
+            position: position as f32,
+            soft: spec.soft,
+        })
+    }
+}
+
+/// The `in` and `out` window lengths: scaled proportionally when they would not fit into the
+/// clip together (a lonely window longer than the clip scales to the whole clip).
+fn in_out_windows(in_d: i64, out_d: i64, duration: i64) -> (i64, i64) {
+    if in_d.saturating_add(out_d) > duration {
+        let scale = duration as f64 / (in_d as f64 + out_d as f64);
+        (
+            (in_d as f64 * scale).round() as i64,
+            (out_d as f64 * scale).round() as i64,
+        )
+    } else {
+        (in_d, out_d)
     }
 }
 
@@ -869,6 +996,12 @@ impl EffectManifest {
     }
 
     /// Whether a `combo` animation repeats every duration (design §4.6); `false` otherwise.
+    /// Whether this is a text reveal animation (an `animation.reveal` block, F2.20): it applies
+    /// to titles and captions only.
+    pub fn text_only(&self) -> bool {
+        self.animation.as_ref().is_some_and(|a| a.reveal.is_some())
+    }
+
     pub fn looping(&self) -> bool {
         self.animation
             .as_ref()
@@ -1740,7 +1873,7 @@ fn parse_animation(
     no_unknown_keys(
         object,
         "animation",
-        &["slots", "defaultDurationMs", "loop", "motion"],
+        &["slots", "defaultDurationMs", "loop", "motion", "reveal"],
     )?;
     let list = required(object, "animation", "slots")?
         .as_array()
@@ -1796,12 +1929,54 @@ fn parse_animation(
         None => Motion::default(),
         Some(value) => parse_motion(value)?,
     };
+    let reveal = match object.get("reveal") {
+        None => None,
+        Some(value) => Some(parse_reveal(value, &slots)?),
+    };
     Ok(Some(AnimationSpec {
         slots,
         default_duration_ms,
         looping,
         motion,
+        reveal,
     }))
+}
+
+/// `animation.reveal`: `{ "unit": "char" | "word", "soft": 0..=8 }` (`soft` optional, 0) on a
+/// package whose slots are `in` / `out` only.
+fn parse_reveal(value: &Value, slots: &[AnimationSlot]) -> Result<RevealSpec, PackageError> {
+    let object = object_of(value, "animation.reveal")?;
+    no_unknown_keys(object, "animation.reveal", &["unit", "soft"])?;
+    let unit = match string(
+        required(object, "animation.reveal", "unit")?,
+        "animation.reveal.unit",
+    )? {
+        "char" => RevealUnit::Char,
+        "word" => RevealUnit::Word,
+        other => {
+            return Err(PackageError::manifest(
+                "animation.reveal.unit",
+                format!("\"{other}\" is not one of char, word"),
+            ));
+        }
+    };
+    let soft = match object.get("soft") {
+        None => 0.0,
+        Some(value) => value
+            .as_f64()
+            .map(|v| v as f32)
+            .filter(|v| v.is_finite() && REVEAL_SOFT_RANGE.contains(v))
+            .ok_or_else(|| {
+                PackageError::manifest("animation.reveal.soft", "expected a number in 0..=8")
+            })?,
+    };
+    if slots.contains(&AnimationSlot::Combo) {
+        return Err(PackageError::manifest(
+            "animation.reveal",
+            "a reveal fills only the in and out slots",
+        ));
+    }
+    Ok(RevealSpec { unit, soft })
 }
 
 fn parse_motion(value: &Value) -> Result<Motion, PackageError> {
@@ -2736,5 +2911,195 @@ mod tests {
         assert_eq!(values.scale, Vec2 { x: 0.5, y: -0.5 });
         assert_eq!(values.rotation, 90.0);
         assert_eq!(values.position.x, 0.25);
+    }
+
+    // ---- Reveal (design `text-advanced.md` §3.4) ----------------------------------------------
+
+    const TYPEWRITER: &str = r#"{
+        "id": "typewriter",
+        "version": 1,
+        "kind": "animation",
+        "category": "text",
+        "name": { "en": "Typewriter" },
+        "animation": {
+            "slots": ["in"],
+            "defaultDurationMs": 1000,
+            "reveal": { "unit": "char" }
+        }
+    }"#;
+
+    const ERASE: &str = r#"{
+        "id": "typewriter-out",
+        "version": 1,
+        "kind": "animation",
+        "category": "text",
+        "name": { "en": "Typewriter out" },
+        "animation": {
+            "slots": ["out"],
+            "defaultDurationMs": 1000,
+            "reveal": { "unit": "word", "soft": 2 }
+        }
+    }"#;
+
+    fn reveal_catalog() -> EffectCatalog {
+        let (catalog, errors) = EffectCatalog::from_packages(vec![
+            source("typewriter", TYPEWRITER),
+            source("typewriter-out", ERASE),
+            source("fade-in", FADE),
+        ]);
+        assert!(errors.is_empty(), "{errors:?}");
+        catalog
+    }
+
+    #[test]
+    fn a_reveal_block_parses() {
+        let manifest = EffectManifest::parse(TYPEWRITER).unwrap();
+        let spec = manifest.animation.unwrap();
+        assert_eq!(
+            spec.reveal,
+            Some(RevealSpec {
+                unit: RevealUnit::Char,
+                soft: 0.0
+            })
+        );
+        assert_eq!(spec.motion, Motion::default());
+        let spec = EffectManifest::parse(ERASE).unwrap().animation.unwrap();
+        assert_eq!(
+            spec.reveal,
+            Some(RevealSpec {
+                unit: RevealUnit::Word,
+                soft: 2.0
+            })
+        );
+    }
+
+    #[test]
+    fn bad_reveal_blocks_fail_to_load() {
+        for (from, to, field) in [
+            (
+                r#""slots": ["in"]"#,
+                r#""slots": ["combo"]"#,
+                "animation.reveal",
+            ),
+            (
+                r#""unit": "char""#,
+                r#""unit": "line""#,
+                "animation.reveal.unit",
+            ),
+            (
+                r#""unit": "char""#,
+                r#""unit": "char", "soft": 9"#,
+                "animation.reveal.soft",
+            ),
+            (
+                r#""unit": "char""#,
+                r#""unit": "char", "soft": -1"#,
+                "animation.reveal.soft",
+            ),
+            (
+                r#""unit": "char""#,
+                r#""unit": "char", "x": 1"#,
+                "animation.reveal.x",
+            ),
+        ] {
+            let text = TYPEWRITER.replace(from, to);
+            let err = EffectManifest::parse(&text).unwrap_err();
+            assert_eq!(err.field, field, "{to}");
+        }
+    }
+
+    #[test]
+    fn reveal_positions_follow_the_in_and_out_windows() {
+        let catalog = reveal_catalog();
+        let animations = ClipAnimations {
+            r#in: Some(animation("typewriter", 1000)),
+            out: Some(animation("typewriter-out", 1000)),
+            combo: None,
+        };
+        let duration = Time(4000);
+        let units = |unit| match unit {
+            RevealUnit::Char => 10,
+            RevealUnit::Word => 3,
+        };
+        let at = |local| animations.reveal_at(duration, Time(local), &catalog, units);
+        // In: cut reveal, whole units.
+        assert_eq!(at(0).unwrap().position, 0.0);
+        assert_eq!(at(500).unwrap().position, 5.0);
+        assert_eq!(at(549).unwrap().position, 5.0, "floor");
+        assert_eq!(at(999).unwrap().position, 9.0);
+        assert_eq!(at(0).unwrap().unit, RevealUnit::Char);
+        // Between the windows: no reveal.
+        assert_eq!(at(1000), None);
+        assert_eq!(at(2999), None);
+        // Out: soft word reveal, backspace order, quantised to 1/8 unit.
+        let start = at(3000).unwrap();
+        assert_eq!(
+            (start.unit, start.position, start.soft),
+            (RevealUnit::Word, 5.0, 2.0)
+        );
+        assert_eq!(at(3500).unwrap().position, 2.5);
+        assert_eq!(at(3999).unwrap().position, 0.0);
+        let p = at(3333).unwrap().position;
+        assert_eq!(p * 8.0, (p * 8.0).round());
+    }
+
+    #[test]
+    fn reveal_windows_scale_with_short_clips_and_skip_other_packages() {
+        let catalog = reveal_catalog();
+        let animations = ClipAnimations {
+            r#in: Some(animation("typewriter", 1000)),
+            out: Some(animation("typewriter-out", 1000)),
+            combo: None,
+        };
+        let units = |_| 8;
+        // A 1000-flick clip: both windows scale to 500.
+        let short = Time(1000);
+        assert_eq!(
+            animations
+                .reveal_at(short, Time(250), &catalog, units)
+                .unwrap()
+                .position,
+            4.0
+        );
+        assert_eq!(
+            animations
+                .reveal_at(short, Time(500), &catalog, units)
+                .unwrap()
+                .soft,
+            2.0,
+            "the out window starts at 500"
+        );
+        // A package without a reveal, and text without units, reveal nothing.
+        let fade = ClipAnimations {
+            r#in: Some(animation("fade-in", 1000)),
+            ..ClipAnimations::default()
+        };
+        assert_eq!(fade.reveal_at(short, Time(10), &catalog, units), None);
+        assert_eq!(animations.reveal_at(short, Time(10), &catalog, |_| 0), None);
+        // Unknown package.
+        let unknown = ClipAnimations {
+            r#in: Some(animation("nope", 1000)),
+            ..ClipAnimations::default()
+        };
+        assert_eq!(unknown.reveal_at(short, Time(10), &catalog, units), None);
+    }
+
+    #[test]
+    fn reveal_alpha_cuts_or_fades() {
+        let cut = RevealValue {
+            unit: RevealUnit::Char,
+            position: 3.0,
+            soft: 0.0,
+        };
+        assert_eq!((cut.alpha(2), cut.alpha(3)), (1.0, 0.0));
+        let soft = RevealValue {
+            position: 3.0,
+            soft: 2.0,
+            ..cut
+        };
+        assert_eq!(
+            (soft.alpha(0), soft.alpha(2), soft.alpha(3)),
+            (1.0, 0.5, 0.0)
+        );
     }
 }

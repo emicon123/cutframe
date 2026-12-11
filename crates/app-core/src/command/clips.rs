@@ -207,6 +207,7 @@ fn new_clip(
                     content: content.clone(),
                     style,
                     words: Vec::new(),
+                    spans: Vec::new(),
                 },
                 ..Clip::text(text_name(content), Time::ZERO, durations.text, "")
             };

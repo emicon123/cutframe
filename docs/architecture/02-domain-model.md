@@ -82,7 +82,7 @@ never follow the main track.
 | `color` | `Option<Rgba8>` colour label shown on the clip (F2.92); `None` keeps the track's default |
 | `markers` | Clip markers (F2.89): sorted by `time`, unique ids, offsets from the clip's start, always inside `0..=duration` |
 | `start`, `duration` | Timeline position and length in flicks; `end() = start + duration` |
-| `source` | What it shows or plays: `media { media, source_in, speed, reverse, loop_len }` (`loop_len` set only for animated stills, which repeat `0..loop_len`; design `stickers-shapes.md` §3.2), `freeze { media, source_time }` (a held still of a video, video tracks only, no sound), `color { color }`, `text { content, style: TextStyle, words: Vec<CaptionWord> }` (§6.1, §6.2), `shape { style: ShapeStyle }` (a vector rectangle, ellipse, arrow or line, video tracks only, design `stickers-shapes.md` §3.3) |
+| `source` | What it shows or plays: `media { media, source_in, speed, reverse, loop_len }` (`loop_len` set only for animated stills, which repeat `0..loop_len`; design `stickers-shapes.md` §3.2), `freeze { media, source_time }` (a held still of a video, video tracks only, no sound), `color { color }`, `text { content, style: TextStyle, words: Vec<CaptionWord>, spans: Vec<TextSpan> }` (§6.1, §6.2, §6.3; `spans` omitted when empty), `shape { style: ShapeStyle }` (a vector rectangle, ellipse, arrow or line, video tracks only, design `stickers-shapes.md` §3.3) |
 | `link` | `Option<LinkId>`: every clip of one link group moves, trims, splits and deletes together. A group with fewer than two members is normalised away |
 | `visual` | Present **exactly** on clips of video, text and caption tracks (never on adjustment clips) |
 | `audio` | Present on clips that make sound: audio-track clips, and video-track media clips whose media has audio that was not detached |
@@ -284,12 +284,35 @@ in degrees clockwise (0 = right). Opacity is each `Rgba8`'s alpha.
 | `shadow { enabled, color, blur, distance, angle }` | blur, distance `0..=0.5` em | off, `#00000099`, 0.06, 0.06, 45 |
 | `background { enabled, color, padding, cornerRadius }` | `0..=1` em each | off, `#000000b3`, 0.25, 0.2 |
 | `glow { enabled, color, radius }` | radius `0.01..=1` em | off, `#ffffffcc`, 0.3 |
+| `curve` | `-1..=1` (`CURVE_RANGE`); > 0 arch, < 0 smile, ±1 a half circle | 0 (straight) |
 
 Sub-styles carry `enabled` instead of being `Option`, so switching an effect off keeps its values.
 `content` is at most `MAX_TEXT_LEN` (10 000) bytes; empty content is valid (an empty, selectable
 box). `TextCase::apply` gives the displayed string plus a byte map back into `content` (spans and
 caption word ranges are source offsets). A family that is not installed renders with the default
 family; the project keeps the name.
+
+### 6.3 Rich text and reveals (task 0590, design `text-advanced.md`)
+
+A text source's `spans: Vec<TextSpan>` formats parts of `content`: `TextSpan { start, end, style:
+SpanStyle }` with byte offsets into the typed `content` and `SpanStyle { color, weight, italic,
+underline, size }`, every field optional (absent = the clip's `TextStyle`; `size` is a factor
+`0.25..=4` of `TextStyle.size`). Invariants (`spans_valid`, `ValidationError::TextSpans`): sorted,
+non-overlapping, non-empty, on char boundaries, each with at least one override, at most
+`MAX_TEXT_SPANS` (256). Pure helpers keep spans valid through edits: `remap_spans` (a char-level
+Myers diff from the `similar` crate; typing inside or right after a span extends it, deleted text
+shrinks it), `slice_spans` / `concat_spans` (caption split/merge, timeline blade),
+`set_span_style` (a `SpanStyleValue` over a range: splits, fills gaps, drops empty spans) and
+`normalize_spans` (merges equal neighbours). Commands: `SetText` remaps, `SetTextSpanStyle`
+(history label `setTextFormat`, gesture-capable), `SetTextStyle` with `TextStyleValue::Curve` or
+`Preset` (a whole style that keeps the karaoke highlight).
+
+A **reveal** is an animation package property, not a model field: `animation.reveal { unit:
+char|word, soft: 0..=8 }` (`RevealSpec`) in `effect.json` makes the package text-only
+(`EffectManifest::text_only`, category `text`). `ClipAnimations::reveal_at` gives a
+`RevealValue { unit, position, soft }` in the in or out window (cut: whole units; soft: 1/8
+units); `reveal_units` counts the units of `content` (chars without whitespace and marks, or
+caption tokens). Bundled: `typewriter`, `typewriter-out`, `word-by-word`, `letters-fade-in`.
 
 ### 6.2 Captions (task 0710, `crates/app-core/src/captions.rs`)
 
@@ -356,7 +379,7 @@ every command result must satisfy. It returns the first violation, never repairs
 | Track/clip fit | `ClipTrackMismatch`, `ClipMediaMissing`, `ClipMediaKind` (e.g. audio-only media on a video track) |
 | Settings | `CanvasSize` (even, `16..=8192`), `FrameRateRange` (`1..=240`), `SampleRate` |
 | Properties | `BadProperty` (first property name out of range), `BadBackground` |
-| Text | `TextTooLong` (content over `MAX_TEXT_LEN`), `TextStyle { field }` (first style field out of range, also for disabled sub-styles), `CaptionWords` (word timings break §6.2) |
+| Text | `TextTooLong` (content over `MAX_TEXT_LEN`), `TextStyle { field }` (first style field out of range, also for disabled sub-styles), `CaptionWords` (word timings break §6.2), `TextSpans` (rich-text spans break §6.3) |
 | Effects | `ClipEffects` (effects on a clip that cannot hold them, a bad `mix` or value), `DuplicateEffect` (an instance id used twice), `Lut` (duplicate LUT id, blank name, an instance naming an unknown LUT) |
 | Transitions | `ClipTransition` (not on a video track, no adjacent next clip, a duration that is not positive, version 0, a non-finite value, or the halves into and out of a clip longer than the clip) |
 | Shape | `Shape { field }` (first `ShapeStyle` field out of range, or neither fill nor stroke) |

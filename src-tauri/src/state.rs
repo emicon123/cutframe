@@ -490,6 +490,11 @@ impl AppState {
         self.snapshot.load_full()
     }
 
+    /// The committed state: an open gesture's base, never its live value (ADR-0006 §3).
+    pub fn committed(&self) -> Arc<Project> {
+        self.lock().document.committed()
+    }
+
     /// Runs `edit` on the document, publishes the new snapshot and notifies the UI.
     ///
     /// `edit` returns `Ok(None)` when nothing changed (e.g. undo with an empty history); then the

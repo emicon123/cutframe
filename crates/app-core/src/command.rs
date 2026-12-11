@@ -54,7 +54,7 @@ pub use properties::{
 };
 pub use shape::{SetShapeStyle, ShapeStyleValue};
 pub use speed::{SetClipReverse, SetClipSpeed};
-pub use text::{SetText, SetTextStyle, TextStyleValue};
+pub use text::{SetText, SetTextSpanStyle, SetTextStyle, TextStyleValue};
 pub use tracks::{MoveTrack, SetTrackFlag, TrackFlag};
 pub use transitions::{SetTransition, SetTransitionDuration, SetTransitionParam, TransitionChoice};
 
@@ -141,6 +141,8 @@ pub enum HistoryLabel {
     SetText,
     /// Styling titles (one drag, typed value, toggle or pick).
     SetTextStyle,
+    /// Formatting part of a title's text (one button, shortcut or colour drag, F2.14).
+    SetTextFormat,
     /// Adding a shape (the Shape menu or Edit -> Add shape).
     AddShape,
     /// Styling shapes (one drag, typed value, toggle or pick).

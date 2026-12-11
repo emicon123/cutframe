@@ -1,8 +1,8 @@
-# Task 0590: Rich text, curved text, text presets and animations
+﻿# Task 0590: Rich text, curved text, text presets and animations
 
 **Tier:** 2 · **Agents:** `backend`, `frontend` · **Depends on:** `0510`, `0580`
 **Spec:** `docs/feature-catalog.md` (feature IDs below), `docs/adr/`, `docs/design/`, `CLAUDE.md`
-**Design:** `docs/design/effects.md` §4.7. The karaoke fill override of 0710 is the minimal per-word styling; F2.14 generalises it to stored per-range styles
+**Design:** `docs/design/text-advanced.md` (builds on `docs/design/effects.md` §4.7). The karaoke fill override of 0710 is the minimal per-word styling; F2.14 generalises it to stored per-range styles
 
 ## Why
 
@@ -24,7 +24,7 @@ catalog, and drop anything already `done` from the scope.
 ## Scope
 
 - **backend:** per-character styling, arc text, text style presets and user presets, text in/out/loop and typewriter animations.
-- **user:** decide whether bundled text templates are in scope (content licensing); if not, mark F2.19 `n/a`.
+- **decided 2026-12-11:** bundled text templates are in scope as a small set of self-authored templates (style + default text + animations), no third-party content.
 
 ## Done when
 

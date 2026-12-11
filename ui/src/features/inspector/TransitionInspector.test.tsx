@@ -47,6 +47,7 @@ function pkg(id: string, category: string, params: ParamInfo_Serialize[] = []): 
     preview: null,
     defaultDuration: S / 2,
     looping: false,
+    textOnly: false,
     slots: [],
     hidden: false,
   };

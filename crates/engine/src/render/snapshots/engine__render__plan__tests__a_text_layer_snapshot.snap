@@ -122,8 +122,11 @@ RenderPlan {
                                 a: 255,
                             },
                         },
+                        curve: 0.0,
                     },
                     spans: [],
+                    rich: [],
+                    reveal: None,
                 },
             ),
             transform: Affine2 {

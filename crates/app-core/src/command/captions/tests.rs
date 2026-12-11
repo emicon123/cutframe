@@ -40,6 +40,7 @@ fn source(project: &Project, id: ClipId) -> (&str, &TextStyle, &[CaptionWord]) {
             content,
             style,
             words,
+            ..
         } => (content, style, words),
         _ => panic!("not a text clip"),
     }
@@ -574,4 +575,84 @@ proptest! {
         }
         prop_assert!(frame() > Time::ZERO);
     }
+}
+
+// ---- Rich-text spans follow split and merge (design `text-advanced.md` §3.3) ------------------
+
+fn styled(start: u32, end: u32, weight: u16) -> crate::text::TextSpan {
+    crate::text::TextSpan {
+        start,
+        end,
+        style: crate::text::SpanStyle {
+            weight: Some(weight),
+            ..Default::default()
+        },
+    }
+}
+
+fn spans_of(project: &Project, id: ClipId) -> Vec<crate::text::TextSpan> {
+    match &clip(project, id).source {
+        ClipSource::Text { spans, .. } => spans.clone(),
+        _ => panic!("not a text clip"),
+    }
+}
+
+/// `with_captions()` with "ć gę" (8..14) at 700 and "jaźń" (20..26) at 300 in the first caption
+/// and "Bez" (0..3) at 700 in the second.
+fn with_styled_captions() -> (Project, [ClipId; 3]) {
+    let (mut p, _, ids) = with_captions();
+    if let ClipSource::Text { spans, .. } = &mut p.tracks[0].clips[0].source {
+        *spans = vec![styled(8, 14, 700), styled(20, 26, 300)];
+    }
+    if let ClipSource::Text { spans, .. } = &mut p.tracks[0].clips[1].source {
+        *spans = vec![styled(0, 3, 700)];
+    }
+    assert_eq!(p.validate(), Ok(()));
+    (p, ids)
+}
+
+#[test]
+fn split_caption_divides_the_spans() {
+    let (p, [a, _, _]) = with_styled_captions();
+    let mut split = SplitCaption::new(a, 11);
+    let after = assert_reversible(&mut split, &p);
+    let right = split.right_id();
+    assert_eq!(spans_of(&after, a), [styled(8, 10, 700)]);
+    assert_eq!(
+        spans_of(&after, right),
+        [styled(0, 3, 700), styled(9, 15, 300)]
+    );
+    assert_eq!(after.validate(), Ok(()));
+}
+
+#[test]
+fn a_timeline_split_of_a_caption_divides_the_spans() {
+    let (p, [a, b, _]) = with_styled_captions();
+    let mut doc = Document::new(p);
+    doc.execute(Box::new(SplitClips::new(vec![a, b], t(1.5))))
+        .unwrap();
+    doc.execute(Box::new(SplitClips::new(vec![b], t(4.0))))
+        .unwrap();
+    let after = doc.project();
+    let right = after.tracks[0].clips[1].id;
+    assert_eq!(spans_of(after, a), [styled(8, 14, 700)]);
+    assert_eq!(spans_of(after, right), [styled(0, 6, 300)]);
+    // A caption without words keeps its whole text, and its spans, on both halves.
+    let b_right = after.tracks[0].clips[3].id;
+    assert_eq!(spans_of(after, b), [styled(0, 3, 700)]);
+    assert_eq!(spans_of(after, b_right), [styled(0, 3, 700)]);
+    assert_eq!(after.validate(), Ok(()));
+}
+
+#[test]
+fn merge_captions_shifts_the_spans_of_later_parts() {
+    let (p, [a, b, _]) = with_styled_captions();
+    let mut merge = MergeCaptions::new(vec![a, b]);
+    let after = assert_reversible(&mut merge, &p);
+    assert_eq!(source(&after, a).0, "Zażółć gęślą jaźń Bez czasów");
+    assert_eq!(
+        spans_of(&after, a),
+        [styled(8, 14, 700), styled(20, 26, 300), styled(27, 30, 700)]
+    );
+    assert_eq!(after.validate(), Ok(()));
 }

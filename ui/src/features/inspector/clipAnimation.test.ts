@@ -29,6 +29,7 @@ function effect(
     preview: null,
     defaultDuration: null,
     looping,
+    textOnly: false,
     slots,
     hidden: false,
   };

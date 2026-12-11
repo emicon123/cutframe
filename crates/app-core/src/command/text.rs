@@ -1,8 +1,10 @@
-//! Editing titles: their content and their style (design `text.md` §3.1). Both are ADR-0006
-//! gestures: the docked editor and the inspector send `update` while typing or dragging and
-//! `commit` once, so one editing session is one history entry.
+//! Editing titles: their content, their style and their rich-text spans (design `text.md` §3.1,
+//! `text-advanced.md` §3.3). All are ADR-0006 gestures: the docked editor and the inspector send
+//! `update` while typing or dragging and `commit` once, so one editing session is one history
+//! entry.
 
 use std::collections::HashSet;
+use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
@@ -10,17 +12,24 @@ use super::{Command, CommandError, HistoryLabel};
 use crate::captions::{CaptionWord, retime_words};
 use crate::model::{ClipId, ClipSource, Project};
 use crate::text::{
-    FONT_WEIGHT_RANGE, LETTER_SPACING_RANGE, LINE_SPACING_RANGE, MAX_TEXT_LEN, TEXT_SIZE_RANGE,
-    TextAlign, TextBackground, TextCase, TextFill, TextGlow, TextHighlight, TextShadow, TextStroke,
-    TextStyle, WRAP_WIDTH_RANGE,
+    CURVE_RANGE, FONT_WEIGHT_RANGE, LETTER_SPACING_RANGE, LINE_SPACING_RANGE, MAX_TEXT_LEN,
+    MAX_TEXT_SPANS, SpanStyleValue, TEXT_SIZE_RANGE, TextAlign, TextBackground, TextCase, TextFill,
+    TextGlow, TextHighlight, TextShadow, TextSpan, TextStroke, TextStyle, WRAP_WIDTH_RANGE,
+    remap_spans, set_span_style,
 };
 use crate::time::Time;
 
-/// The content, style and words of the text clip `id`, and its duration, for in-place edits.
-fn text_source_mut(
-    project: &mut Project,
-    id: ClipId,
-) -> Option<(&mut String, &mut TextStyle, &mut Vec<CaptionWord>, Time)> {
+/// The parts of a text clip that its commands edit in place.
+struct TextSourceMut<'a> {
+    content: &'a mut String,
+    style: &'a mut TextStyle,
+    words: &'a mut Vec<CaptionWord>,
+    spans: &'a mut Vec<TextSpan>,
+    duration: Time,
+}
+
+/// The content, style, words and spans of the text clip `id`, and its duration.
+fn text_source_mut(project: &mut Project, id: ClipId) -> Option<TextSourceMut<'_>> {
     project
         .tracks
         .iter_mut()
@@ -31,7 +40,14 @@ fn text_source_mut(
                 content,
                 style,
                 words,
-            } => Some((content, style, words, clip.duration)),
+                spans,
+            } => Some(TextSourceMut {
+                content,
+                style,
+                words,
+                spans,
+                duration: clip.duration,
+            }),
             _ => None,
         })
 }
@@ -41,12 +57,14 @@ fn text_source_mut(
 ///
 /// Fails, changing nothing, with [`CommandError::ClipNotFound`], [`CommandError::TrackLocked`]
 /// and [`CommandError::InvalidValue`] (not a text clip, longer than [`MAX_TEXT_LEN`] bytes).
-/// Content equal to the current one changes nothing ([`SetText::changes`]).
+/// Content equal to the current one changes nothing ([`SetText::changes`]). Rich-text spans
+/// follow the edit ([`remap_spans`]: a char diff from the content before `apply`, which is the
+/// gesture's base).
 #[derive(Debug)]
 pub struct SetText {
     clip: ClipId,
     content: String,
-    previous: Option<(String, Vec<CaptionWord>)>,
+    previous: Option<(String, Vec<CaptionWord>, Vec<TextSpan>)>,
 }
 
 impl SetText {
@@ -84,22 +102,24 @@ impl Command for SetText {
 
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
         self.changes(project)?;
-        let (content, _, words, duration) =
-            text_source_mut(project, self.clip).expect("checked by changes");
-        let retimed = retime_words(content, words, &self.content, duration);
+        let source = text_source_mut(project, self.clip).expect("checked by changes");
+        let retimed = retime_words(source.content, source.words, &self.content, source.duration);
+        let remapped = remap_spans(source.content, &self.content, source.spans);
         self.previous = Some((
-            std::mem::replace(content, self.content.clone()),
-            std::mem::replace(words, retimed),
+            std::mem::replace(source.content, self.content.clone()),
+            std::mem::replace(source.words, retimed),
+            std::mem::replace(source.spans, remapped),
         ));
         Ok(())
     }
 
     fn revert(&mut self, project: &mut Project) {
-        if let Some((previous, previous_words)) = self.previous.take()
-            && let Some((content, _, words, _)) = text_source_mut(project, self.clip)
+        if let Some((previous, previous_words, previous_spans)) = self.previous.take()
+            && let Some(source) = text_source_mut(project, self.clip)
         {
-            *content = previous;
-            *words = previous_words;
+            *source.content = previous;
+            *source.words = previous_words;
+            *source.spans = previous_spans;
         }
     }
 }
@@ -137,6 +157,11 @@ pub enum TextStyleValue {
     Glow(TextGlow),
     /// Karaoke highlight of the spoken word (captions with word timings, F3.04).
     Highlight(TextHighlight),
+    /// Bend of the lines, -1..=1 (F2.15).
+    Curve(f32),
+    /// A text style preset (F2.16, F2.17): every field except `highlight`, so a caption keeps
+    /// its karaoke settings.
+    Preset(TextStyle),
 }
 
 impl TextStyleValue {
@@ -144,7 +169,8 @@ impl TextStyleValue {
     fn is_valid(&self) -> bool {
         let range = |v: f32, r: &std::ops::RangeInclusive<f32>| v.is_finite() && r.contains(&v);
         match self {
-            TextStyleValue::Style(style) => style.check().is_ok(),
+            TextStyleValue::Style(style) | TextStyleValue::Preset(style) => style.check().is_ok(),
+            TextStyleValue::Curve(v) => range(*v, &CURVE_RANGE),
             TextStyleValue::FontFamily(family) => crate::text::FontRef {
                 family: family.clone(),
                 ..Default::default()
@@ -192,6 +218,13 @@ impl TextStyleValue {
             TextStyleValue::Background(background) => s.background = *background,
             TextStyleValue::Glow(glow) => s.glow = *glow,
             TextStyleValue::Highlight(highlight) => s.highlight = *highlight,
+            TextStyleValue::Curve(v) => s.curve = *v,
+            TextStyleValue::Preset(preset) => {
+                s = TextStyle {
+                    highlight: s.highlight,
+                    ..preset.clone()
+                };
+            }
         }
         s
     }
@@ -267,8 +300,8 @@ fn swap_styles(
     styles
         .into_iter()
         .map(|(id, next)| {
-            let (_, style, _, _) = text_source_mut(project, id).expect("listed text clip exists");
-            (id, std::mem::replace(style, next))
+            let source = text_source_mut(project, id).expect("listed text clip exists");
+            (id, std::mem::replace(source.style, next))
         })
         .collect()
 }
@@ -286,6 +319,89 @@ impl Command for SetTextStyle {
 
     fn revert(&mut self, project: &mut Project) {
         swap_styles(project, std::mem::take(&mut self.previous));
+    }
+}
+
+/// Sets one rich-text override on a byte range of one title's content (`setTextSpanStyle`,
+/// F2.14, design `text-advanced.md` §3.3). A gesture for the colour picker; buttons commit once.
+///
+/// Fails, changing nothing, with [`CommandError::ClipNotFound`], [`CommandError::TrackLocked`]
+/// and [`CommandError::InvalidValue`] (not a text clip, an empty range, a range past the end or
+/// off char boundaries, a value out of range, more than [`MAX_TEXT_SPANS`] spans afterwards).
+/// Nothing changes when the spans would stay the same ([`SetTextSpanStyle::changes`]).
+#[derive(Debug)]
+pub struct SetTextSpanStyle {
+    clip: ClipId,
+    range: Range<u32>,
+    value: SpanStyleValue,
+    previous: Option<Vec<TextSpan>>,
+}
+
+impl SetTextSpanStyle {
+    pub fn new(clip: ClipId, range: Range<u32>, value: SpanStyleValue) -> Self {
+        Self {
+            clip,
+            range,
+            value,
+            previous: None,
+        }
+    }
+
+    /// Whether applying to `project` would change anything. Fails as `apply` would.
+    pub fn changes(&self, project: &Project) -> Result<bool, CommandError> {
+        let (current, next) = self.update(project)?;
+        Ok(*current != next)
+    }
+
+    /// The clip's current spans and the spans after the change.
+    fn update<'a>(
+        &self,
+        project: &'a Project,
+    ) -> Result<(&'a Vec<TextSpan>, Vec<TextSpan>), CommandError> {
+        let (track, clip) = project
+            .clip(self.clip)
+            .ok_or(CommandError::ClipNotFound(self.clip))?;
+        let ClipSource::Text { content, spans, .. } = &clip.source else {
+            return Err(CommandError::InvalidValue);
+        };
+        let Range { start, end } = self.range.clone();
+        let range_ok = start < end
+            && (end as usize) <= content.len()
+            && content.is_char_boundary(start as usize)
+            && content.is_char_boundary(end as usize);
+        if !range_ok || self.value.check().is_err() {
+            return Err(CommandError::InvalidValue);
+        }
+        let track = &project.tracks[track];
+        if track.locked {
+            return Err(CommandError::TrackLocked(track.id));
+        }
+        let next = set_span_style(spans, self.range.clone(), &self.value);
+        if next.len() > MAX_TEXT_SPANS {
+            return Err(CommandError::InvalidValue);
+        }
+        Ok((spans, next))
+    }
+}
+
+impl Command for SetTextSpanStyle {
+    fn label(&self) -> HistoryLabel {
+        HistoryLabel::SetTextFormat
+    }
+
+    fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let (_, next) = self.update(project)?;
+        let source = text_source_mut(project, self.clip).expect("checked by update");
+        self.previous = Some(std::mem::replace(source.spans, next));
+        Ok(())
+    }
+
+    fn revert(&mut self, project: &mut Project) {
+        if let Some(previous) = self.previous.take()
+            && let Some(source) = text_source_mut(project, self.clip)
+        {
+            *source.spans = previous;
+        }
     }
 }
 

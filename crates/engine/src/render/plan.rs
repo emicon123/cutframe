@@ -54,9 +54,10 @@
 use std::ops::Range;
 
 use app_core::captions::{CaptionWord, active_word};
-use app_core::effects::{EffectCatalog, EffectInstanceId, EffectKind, EffectRef};
+use app_core::effects::{EffectCatalog, EffectInstanceId, EffectKind, EffectRef, RevealValue};
 use app_core::media::MediaKind;
 use app_core::props::{BlendMode, CropInsets, Flip, Vec2, VisualProps};
+use app_core::text::{TextSpan, reveal_units};
 use app_core::transition::{ActiveTransition, active_transition};
 use app_core::{
     CanvasBackground, Clip, ClipId, ClipSource, FitMode, LutId, MediaId, Project, Rgba8, TextFill,
@@ -117,6 +118,10 @@ impl TransitionPlan {
 
 /// The canvas background of a plan.
 #[derive(Debug, Clone, PartialEq)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one background per plan; boxing would only add an allocation per frame"
+)]
 pub enum BackgroundPlan {
     /// Clear to this colour (taken as R'G'B', straight alpha).
     Color(Rgba8),
@@ -259,6 +264,12 @@ pub struct TextLayer {
     /// [`build_plan`] puts the spoken word of a caption with the karaoke highlight here (design
     /// `captions.md` §5.3); otherwise empty.
     pub spans: Vec<FillSpan>,
+    /// The clip's stored rich-text spans (F2.14, design `text-advanced.md` §5.1): weight, italic,
+    /// underline and size change the layout, colour paints.
+    pub rich: Vec<TextSpan>,
+    /// The text reveal at this frame (F2.20): which chars or words are drawn, and how strongly.
+    /// Paint only: the layout and the layer rectangle never change.
+    pub reveal: Option<RevealValue>,
 }
 
 /// The glyphs of `range` (bytes of [`TextLayer::content`]) use `fill` instead of the style's
@@ -682,13 +693,27 @@ fn layer(
             content,
             style,
             words,
+            spans,
         } => {
+            // Animations (and so reveals) run inside the clip only, not in a transition handle.
+            let reveal = (t >= clip.start && t < clip.end())
+                .then(|| {
+                    clip.animations.reveal_at(
+                        clip.duration,
+                        clip.handle_local_time(t),
+                        catalog,
+                        |unit| reveal_units(content, unit).len(),
+                    )
+                })
+                .flatten();
             let layer = TextLayer {
                 content: content.clone(),
                 style: style.clone(),
                 spans: karaoke_span(style, words, t - clip.start)
                     .into_iter()
                     .collect(),
+                rich: spans.clone(),
+                reveal,
             };
             let size = text.measure(&layer, canvas);
             return Some(text_layer(clip, t, layer, size, canvas, catalog));
@@ -2094,6 +2119,161 @@ mod tests {
         }
     }
 
+    /// The animation packages of the text plan tests: fade in/out, a looping combo and the
+    /// typewriter reveal.
+    fn text_animation_catalog() -> EffectCatalog {
+        use app_core::effects::PackageSource;
+        let package = |id: &str, slot: &str, extra: &str| {
+            format!(
+                r#"{{ "id": "{id}", "version": 1, "kind": "animation", "category": "other",
+                    "name": {{ "en": "{id}" }},
+                    "animation": {{ "slots": ["{slot}"], "defaultDurationMs": 500{extra} }} }}"#
+            )
+        };
+        let fade = r#", "motion": { "opacity": [{ "p": 0.0, "v": 0.0 }, { "p": 1.0, "v": 1.0 }] }"#;
+        let gone = r#", "motion": { "opacity": [{ "p": 0.0, "v": 1.0 }, { "p": 1.0, "v": 0.0 }] }"#;
+        let grow = r#", "loop": true,
+            "motion": { "scale": [{ "p": 0.0, "v": { "x": 1.0, "y": 1.0 } },
+                                  { "p": 0.5, "v": { "x": 2.0, "y": 2.0 } },
+                                  { "p": 1.0, "v": { "x": 1.0, "y": 1.0 } }] }"#;
+        let (catalog, errors) = EffectCatalog::from_packages(vec![
+            PackageSource::new("fade-in", package("fade-in", "in", fade)),
+            PackageSource::new("fade-out", package("fade-out", "out", gone)),
+            PackageSource::new("pulse", package("pulse", "combo", grow)),
+            PackageSource::new(
+                "typewriter",
+                package("typewriter", "in", r#", "reveal": { "unit": "char" }"#),
+            ),
+        ]);
+        assert!(errors.is_empty(), "{errors:?}");
+        catalog
+    }
+
+    fn text_animation(id: &str, duration: Time) -> app_core::effects::ClipAnimation {
+        app_core::effects::ClipAnimation {
+            effect: EffectRef {
+                id: id.parse().unwrap(),
+                version: 1,
+            },
+            duration,
+        }
+    }
+
+    /// A title "Hello" (0..2 s) on a text track over a black main track.
+    fn titled(edit: impl FnOnce(&mut Clip)) -> Project {
+        let mut clip = title(200, Time::ZERO, long(2), "Hello");
+        edit(&mut clip);
+        project(
+            vec![track(2, TrackKind::Text, vec![clip])],
+            track(
+                1,
+                TrackKind::Video,
+                vec![color_clip(100, Time::ZERO, long(10), Rgba8::BLACK)],
+            ),
+            vec![],
+        )
+    }
+
+    /// F2.18 evidence (design `text-advanced.md` §5.6): a title takes in, out and combo
+    /// animations exactly like any clip with `visual`.
+    #[test]
+    fn text_clips_take_in_out_and_combo_animations() {
+        let catalog = text_animation_catalog();
+        let project = titled(|clip| {
+            clip.animations.r#in = Some(text_animation("fade-in", ms(500)));
+            clip.animations.out = Some(text_animation("fade-out", ms(500)));
+        });
+        let title_at = |project: &Project, t: Time| {
+            build_plan_with(
+                project,
+                t,
+                FULL_HD,
+                &mut FixedMeasure(200.0, 50.0),
+                &catalog,
+            )
+            .layers[1]
+                .clone()
+        };
+        assert_eq!(title_at(&project, Time::ZERO).opacity, 0.0);
+        // Frame-aligned times (30 fps): 200 ms is 0.4 of the in window, 1800 ms 0.6 of the out.
+        assert!((title_at(&project, ms(200)).opacity - 0.4).abs() < 1e-6);
+        assert_eq!(title_at(&project, ms(1000)).opacity, 1.0);
+        assert!((title_at(&project, ms(1800)).opacity - 0.4).abs() < 1e-6);
+
+        let project = titled(|clip| {
+            clip.animations.combo = Some(text_animation("pulse", ms(1000)));
+        });
+        // Half-way through the loop the scale doubles about the centre.
+        let layer = title_at(&project, ms(500));
+        assert_eq!(layer.transform, Affine2::rect(760.0, 490.0, 400.0, 100.0));
+        assert_eq!(
+            title_at(&project, Time::ZERO).transform,
+            Affine2::rect(860.0, 515.0, 200.0, 50.0)
+        );
+    }
+
+    /// The typewriter reveal is evaluated in the plan (F2.20): whole chars over the in window,
+    /// none after it.
+    #[test]
+    fn typewriter_reveal_in_the_plan() {
+        let catalog = text_animation_catalog();
+        let project = titled(|clip| {
+            clip.animations.r#in = Some(text_animation("typewriter", long(1)));
+        });
+        let reveal = |t: Time| {
+            let plan = build_plan_with(
+                &project,
+                t,
+                FULL_HD,
+                &mut FixedMeasure(200.0, 50.0),
+                &catalog,
+            );
+            match &plan.layers[1].content {
+                LayerContent::Text(text) => text.reveal,
+                other => panic!("{other:?}"),
+            }
+        };
+        let at_start = reveal(Time::ZERO).unwrap();
+        assert_eq!(
+            (at_start.unit, at_start.position, at_start.soft),
+            (app_core::effects::RevealUnit::Char, 0.0, 0.0)
+        );
+        // "Hello" has 5 chars: half-way through the 1 s window 2.5 -> 2 whole chars.
+        assert_eq!(reveal(ms(500)).unwrap().position, 2.0);
+        assert_eq!(reveal(ms(999)).unwrap().position, 4.0);
+        assert_eq!(reveal(long(1)), None, "the window is over");
+        // Without the catalogue the package is unknown: no reveal.
+        let plain = build_plan(&project, ms(500), FULL_HD, &mut FixedMeasure(200.0, 50.0));
+        match &plain.layers[1].content {
+            LayerContent::Text(text) => assert_eq!(text.reveal, None),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Stored rich-text spans reach the text layer unchanged (F2.14).
+    #[test]
+    fn rich_spans_reach_the_text_layer() {
+        use app_core::text::{SpanStyle, TextSpan};
+        let spans = vec![TextSpan {
+            start: 1,
+            end: 3,
+            style: SpanStyle {
+                weight: Some(700),
+                ..SpanStyle::default()
+            },
+        }];
+        let project = titled(|clip| {
+            if let ClipSource::Text { spans: s, .. } = &mut clip.source {
+                s.clone_from(&spans);
+            }
+        });
+        let plan = build_plan(&project, ms(10), FULL_HD, &mut FixedMeasure(200.0, 50.0));
+        match &plan.layers[1].content {
+            LayerContent::Text(text) => assert_eq!(text.rich, spans),
+            other => panic!("{other:?}"),
+        }
+    }
+
     #[test]
     fn text_tracks_draw_titles_at_their_measured_size_above_the_main_track() {
         let main = track(
@@ -2133,6 +2313,8 @@ mod tests {
                 content: "Hi".into(),
                 style: app_core::TextStyle::default(),
                 spans: Vec::new(),
+                rich: Vec::new(),
+                reveal: None,
             })
         );
         // Fit is ignored; scale and position apply about the centre.

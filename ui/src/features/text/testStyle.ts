@@ -16,6 +16,7 @@ export const TEXT_STYLE: TextStyle = {
   shadow: { enabled: false, color: "#00000099", blur: 0.06, distance: 0.06, angle: 45 },
   background: { enabled: false, color: "#000000b3", padding: 0.25, cornerRadius: 0.2 },
   glow: { enabled: false, color: "#ffffffcc", radius: 0.3 },
+  curve: 0,
   highlight: { enabled: false, color: "#ffd400ff", boxEnabled: false, boxColor: "#e0245eff" },
 };
 

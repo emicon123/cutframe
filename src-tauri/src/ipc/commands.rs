@@ -11,9 +11,9 @@ use app_core::command::{
     RemoveMedia, RemoveTrack, RenameClip, RenameProject, RenameTrack, ReplaceClipMedia,
     ResetClipProperties, SetCanvasBackground, SetClipAnimation, SetClipAnimationDuration,
     SetClipColor, SetClipProperty, SetClipReverse, SetClipSpeed, SetKeyframeEasing, SetMagnetic,
-    SetProjectSettings, SetShapeStyle, SetText, SetTextStyle, SetTrackFlag, ShapeStyleValue, Side,
-    SplitClips, TextStyleValue, ToggleKeyframe, TrackFlag, TrackTarget, TrimClip, TrimToPlayhead,
-    UnlinkClips, UpdateMarker,
+    SetProjectSettings, SetShapeStyle, SetText, SetTextSpanStyle, SetTextStyle, SetTrackFlag,
+    ShapeStyleValue, Side, SplitClips, TextStyleValue, ToggleKeyframe, TrackFlag, TrackTarget,
+    TrimClip, TrimToPlayhead, UnlinkClips, UpdateMarker,
 };
 use app_core::effects::{AnimationSlot, ClipAnimation, EffectId, EffectKind, EffectRef};
 use app_core::serialization::{self, CURRENT_SCHEMA_VERSION};
@@ -33,7 +33,7 @@ use super::types::{
     ExportCheck, ExportSettings, ExportTarget, FontFamilyInfo, FontImport, JobId, PlaybackTarget,
     PreviewMode, PreviewOverlay, PreviewQuality, PreviewRect, PreviewView, ProjectState,
     RecentProject, RecoveryEntry, SeekMode, ShuttleKey, SpeechModel, SpeechModelInfo,
-    SubtitleImport, TranscriptionSettings, UpdateInfo,
+    SubtitleImport, TextTemplate, TranscriptionSettings, UpdateInfo,
 };
 use crate::captions::{self, ModelStore, TranscriptionEnv};
 use crate::export;
@@ -1255,6 +1255,110 @@ pub fn set_text_style(
         edit_if_changed(doc, phase, changes, Box::new(command))
     })?;
     Ok(())
+}
+
+/// Formats a byte range of one title's typed content (F2.14, design `text-advanced.md` §4).
+/// `start..end` are UTF-8 byte offsets on char boundaries (the UI converts from the textarea's
+/// UTF-16 selection). The colour picker drags as a gesture (`update` per frame, `commit` on
+/// release, `cancelGesture` on Escape); buttons send one `commit`. Commit an open `setText`
+/// gesture first: a gesture of another kind is rejected. A change that changes nothing records
+/// nothing.
+///
+/// Errors: `trackLocked`, `invalidEdit` (unknown clip, not a title, bad range, value out of
+/// range, too many spans).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn set_text_span_style(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clip: ClipId,
+    start: u32,
+    end: u32,
+    value: app_core::text::SpanStyleValue,
+    phase: EditPhase,
+) -> Result<(), IpcError> {
+    let command = SetTextSpanStyle::new(clip, start..end, value);
+    state.edit(&app, |doc| {
+        let changes = command.changes(&doc.committed())?;
+        edit_if_changed(doc, phase, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
+/// Adds a 3 s title from `template` (F2.19) at `at` on the topmost free text track (or a new
+/// one), with its animations at their packages' default durations and its position: one
+/// `addText` history entry. Returns the new clip.
+///
+/// Errors: `invalidEdit` (bad style or text, an unknown package, not an animation or without the
+/// slot, two animations for one slot or a combo with an in/out, `at` outside 0..=2^53),
+/// `trackLocked`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn add_text_template(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    template: TextTemplate,
+    at: Time,
+) -> Result<ClipId, IpcError> {
+    if !(0..=MAX_IPC_FLICKS).contains(&at.flicks()) {
+        return Err(IpcError::InvalidEdit(format!(
+            "time {} is outside 0..=2^53 flicks",
+            at.flicks()
+        )));
+    }
+    let slots: Vec<AnimationSlot> = template.animations.iter().map(|a| a.slot).collect();
+    let repeated = slots
+        .iter()
+        .enumerate()
+        .any(|(i, slot)| slots[..i].contains(slot));
+    let combo_with_in_out = slots.contains(&AnimationSlot::Combo) && slots.len() > 1;
+    if repeated || combo_with_in_out {
+        return Err(IpcError::InvalidEdit(
+            "a template has at most one animation per slot, and a combo alone".into(),
+        ));
+    }
+    let rate = state.snapshot().settings.frame_rate;
+    let animations = template
+        .animations
+        .into_iter()
+        .map(|a| {
+            Ok((
+                a.slot,
+                resolve_animation(&state, rate, a.effect, a.slot, None)?,
+            ))
+        })
+        .collect::<Result<Vec<_>, IpcError>>()?;
+    let preference = state.preferences().get().default_image_duration;
+    let add = AddClips::new(
+        vec![NewClipSource::Text {
+            content: template.content,
+            style: Some(template.style),
+        }],
+        Placement::Overlay { at },
+    );
+    let id = add.clip_ids()[0];
+    state.edit(&app, |doc| {
+        let duration = still_duration(preference, doc.project().settings.frame_rate);
+        let mut commands: Vec<Box<dyn Command>> = vec![Box::new(add.with_image_duration(duration))];
+        for (slot, animation) in animations {
+            commands.push(Box::new(SetClipAnimation::new(
+                vec![id],
+                slot,
+                Some(animation),
+            )));
+        }
+        if let Some(position) = template.position {
+            commands.push(Box::new(SetClipProperty::new(
+                vec![id],
+                PropertyValue::Position(position),
+            )));
+        }
+        doc.execute(Box::new(Batch::new(HistoryLabel::AddText, commands)))
+            .map(Some)
+    })?;
+    Ok(id)
 }
 
 /// Sets one style field (or the whole style) on every listed shape clip (F2.75); clips that are
@@ -2940,44 +3044,34 @@ pub fn set_clip_animation(
     if clips.is_empty() {
         return Err(IpcError::InvalidEdit("no clips".to_owned()));
     }
-    let rate = state.snapshot().settings.frame_rate;
-    let animation = match effect {
-        None => None,
+    let snapshot = state.snapshot();
+    let rate = snapshot.settings.frame_rate;
+    let (clips, animation) = match effect {
+        None => (clips, None),
         Some(id) => {
-            let manifest = state
-                .effects
-                .get(&id)
-                .ok_or_else(|| IpcError::InvalidEdit(format!("unknown effect {}", id.as_str())))?;
-            if manifest.kind != EffectKind::Animation {
-                return Err(IpcError::InvalidEdit(format!(
-                    "{} is not an animation",
-                    id.as_str()
-                )));
-            }
-            if !manifest.slots().contains(&slot) {
-                return Err(IpcError::InvalidEdit(format!(
-                    "{} does not fill the {:?} slot",
-                    id.as_str(),
-                    slot
-                )));
-            }
-            let duration = match duration {
-                Some(time) => still_duration(ipc_time(time)?, rate),
-                None => {
-                    let millis = i64::from(manifest.default_duration_ms().unwrap_or(1000));
-                    still_duration(
-                        Time::from_flicks(millis * app_core::FLICKS_PER_SECOND / 1000),
-                        rate,
-                    )
+            let text_only = state.effects.get(&id).is_some_and(|m| m.text_only());
+            let animation = resolve_animation(&state, rate, id, slot, duration)?;
+            // A text reveal (F2.20) applies to titles and captions only; other clips in the
+            // selection are skipped.
+            let clips = if text_only {
+                let texts: Vec<ClipId> = clips
+                    .into_iter()
+                    .filter(|&c| {
+                        snapshot.clip(c).is_some_and(|(_, clip)| {
+                            matches!(clip.source, app_core::ClipSource::Text { .. })
+                        })
+                    })
+                    .collect();
+                if texts.is_empty() {
+                    return Err(IpcError::InvalidEdit(
+                        "this animation works on titles only".to_owned(),
+                    ));
                 }
+                texts
+            } else {
+                clips
             };
-            Some(ClipAnimation {
-                effect: EffectRef {
-                    id,
-                    version: manifest.version,
-                },
-                duration,
-            })
+            (clips, Some(animation))
         }
     };
     let command = SetClipAnimation::new(clips, slot, animation);
@@ -2986,6 +3080,52 @@ pub fn set_clip_animation(
         edit_if_changed(doc, EditPhase::Commit, changes, Box::new(command))
     })?;
     Ok(())
+}
+
+/// The animation `id` in `slot`: the package must exist, be an `animation` and fill `slot`;
+/// `duration` (or the package's default) is snapped to whole frames of `rate`, at least one.
+/// Shared by `set_clip_animation` and `add_text_template`.
+fn resolve_animation(
+    state: &AppState,
+    rate: FrameRate,
+    id: EffectId,
+    slot: AnimationSlot,
+    duration: Option<Time>,
+) -> Result<ClipAnimation, IpcError> {
+    let manifest = state
+        .effects
+        .get(&id)
+        .ok_or_else(|| IpcError::InvalidEdit(format!("unknown effect {}", id.as_str())))?;
+    if manifest.kind != EffectKind::Animation {
+        return Err(IpcError::InvalidEdit(format!(
+            "{} is not an animation",
+            id.as_str()
+        )));
+    }
+    if !manifest.slots().contains(&slot) {
+        return Err(IpcError::InvalidEdit(format!(
+            "{} does not fill the {:?} slot",
+            id.as_str(),
+            slot
+        )));
+    }
+    let duration = match duration {
+        Some(time) => still_duration(ipc_time(time)?, rate),
+        None => {
+            let millis = i64::from(manifest.default_duration_ms().unwrap_or(1000));
+            still_duration(
+                Time::from_flicks(millis * app_core::FLICKS_PER_SECOND / 1000),
+                rate,
+            )
+        }
+    };
+    Ok(ClipAnimation {
+        effect: EffectRef {
+            id,
+            version: manifest.version,
+        },
+        duration,
+    })
 }
 
 /// Changes the length of an already set animation slot (`setClipAnimationDuration`, F2.51), as an
@@ -3889,6 +4029,55 @@ pub fn delete_preset(
     id: String,
 ) -> Result<Vec<crate::presets::UserPreset>, IpcError> {
     state.presets.delete(&id)
+}
+
+/// The user's saved text styles (F2.17), oldest first. App data, the same in every project.
+#[tauri::command]
+#[specta::specta]
+pub fn list_text_presets(state: State<'_, AppState>) -> Vec<crate::presets::TextPreset> {
+    state.presets.list_text()
+}
+
+/// Saves the committed style of title `clip` as `name` (trimmed, 1..=64 characters; at most 200
+/// text presets). Not an undo step. Returns the new list.
+///
+/// Errors: `invalidEdit` (unknown clip, not a title, bad name, too many), `io`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn save_text_preset(
+    state: State<'_, AppState>,
+    clip: ClipId,
+    name: String,
+) -> Result<Vec<crate::presets::TextPreset>, IpcError> {
+    let style = {
+        let project = state.committed();
+        let (_, found) = project
+            .clip(clip)
+            .ok_or_else(|| IpcError::InvalidEdit(format!("unknown clip {clip:?}")))?;
+        match &found.source {
+            app_core::ClipSource::Text { style, .. } => style.clone(),
+            _ => {
+                return Err(IpcError::InvalidEdit(
+                    "only titles have a text style".into(),
+                ));
+            }
+        }
+    };
+    state.presets.save_text(&name, style)
+}
+
+/// Deletes the text preset `id`. Not an undo step. Returns the new list.
+///
+/// Errors: `invalidEdit` (unknown id), `io`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn delete_text_preset(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<crate::presets::TextPreset>, IpcError> {
+    state.presets.delete_text(&id)
 }
 
 /// Applies the preset `id` to every listed clip (`addEffect`: replaces the clip's `adjust`

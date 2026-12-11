@@ -713,6 +713,7 @@ export const en = {
       addText: "Add Text",
       setText: "Edit Text",
       setTextStyle: "Change Text Style",
+      setTextFormat: "Format Text",
       addShape: "Add Shape",
       setShapeStyle: "Change Shape Style",
       addMarker: "Add Marker",
@@ -1577,6 +1578,7 @@ export const en = {
       fade: "Fade",
       spin: "Spin",
       bounce: "Bounce",
+      text: "Text",
     },
   },
   /** Captions (F3.01-F3.06; design `captions.md`). */

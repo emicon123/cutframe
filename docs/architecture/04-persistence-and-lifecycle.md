@@ -9,9 +9,10 @@
 
 | File | Folder | Schema | Written by |
 |---|---|---|---|
-| `<name>.cutframe` | wherever the user saves | project, `schemaVersion` 13 | Save / Save As |
+| `<name>.cutframe` | wherever the user saves | project, `schemaVersion` 14 | Save / Save As |
 | `<name>.cutframe.v<n>.bak` | next to the project | the untouched older file | first save over a file loaded from version `n` |
 | `preferences.json` | app **config** dir (roaming) | preferences, version 3 | Preferences → Save |
+| `presets.json` | app **config** dir | user presets, version 1: `adjust` look presets (task 0540) and `textPresets` `{ id, name, style }` (task 0590, at most 200; an invalid style is dropped with a warning on read) | `savePreset` / `deletePreset`, `saveTextPreset` / `deleteTextPreset` |
 | `recent.json` | app **data** dir (roaming) | recent list, version 1 | open, save, duplicate, rename, remove |
 | `covers/<hash>.jpg` | app data dir | a JPEG copy of a project's first poster | home screen, on demand |
 | `covers/<id>.jpg` | app data dir | the home-size cover of a project's last export with a cover | export job, on `done` |
@@ -36,7 +37,7 @@ The project is pretty-printed JSON of the model in camelCase, tagged unions for 
 
 ```jsonc
 {
-  "schemaVersion": 13,
+  "schemaVersion": 14,
   "id": "0193…",                     // UUID v7
   "name": "Trip 2026",
   "settings": { "width": 1920, "height": 1080,
@@ -96,9 +97,9 @@ Key rules:
 ```mermaid
 flowchart LR
   read["read UTF-8 text"] --> json["parse JSON"]
-  json --> version{"schemaVersion present and 1..=13?"}
+  json --> version{"schemaVersion present and 1..=14?"}
   version -- "no" --> malformed["malformedProject"]
-  version -- "> 13" --> newer["projectTooNew"]
+  version -- "> 14" --> newer["projectTooNew"]
   version -- "yes" --> migrate["migrate step by step"]
   migrate --> deser["deserialize into Project"]
   deser --> validate{"Project::validate"}
@@ -112,7 +113,7 @@ project, records the recent entry and starts the background media check and prev
 
 ## 4. Schema history
 
-`CURRENT_SCHEMA_VERSION = 13`. Each step is a function on `serde_json::Value` with a fixture test that
+`CURRENT_SCHEMA_VERSION = 14`. Each step is a function on `serde_json::Value` with a fixture test that
 loads a file written by the previous version (`crates/app-core/tests/fixtures/project-vN.json`).
 
 | Step | Adds | Notes |
@@ -129,6 +130,7 @@ loads a file written by the previous version (`crates/app-core/tests/fixtures/pr
 | v10 → v11 | transitions (design `effects.md` §8, task 0550) | `Clip.transition` is optional and omitted when absent, so only the version is bumped (`transitions_step`); fixture `project-v11.json` |
 | v11 → v12 | blend modes (design `compositing.md` §1, task 0560) | `VisualProps.blend` is optional on read (absent = normal), so only the version is bumped (`blend_step`); fixture `project-v12.json` |
 | v12 → v13 | own stickers and shapes (design `stickers-shapes.md` §7, task 0600) | animated GIF/APNG assets gain `info.animated` and their clips `source.loopLen` (one loop of the source), so older stickers start looping (`stickers_shapes_step`); `ClipSource::Shape` needs no migration; fixtures `project-v13.json` and `project-v10-gif.json` |
+| v13 → v14 | rich text, curved text (design `text-advanced.md` §7, task 0590) | every text style without `curve` gets `"curve": 0.0` (`text_advanced_step`, so older files round-trip unchanged); text sources may carry `spans` (omitted when empty, validated on load); fixture `project-v14.json` |
 
 Steps that write a source shape write it as a **literal** of their own version (v2 → v3 writes
 `{ "kind": "text", "content" }`), never by serializing today's model types, so later model changes

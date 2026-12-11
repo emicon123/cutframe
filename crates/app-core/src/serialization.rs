@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::model::Project;
 use crate::validate::ValidationError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 13;
+pub const CURRENT_SCHEMA_VERSION: u32 = 14;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
@@ -129,7 +129,37 @@ fn migrate(mut value: Value, version: u32) -> Result<Value, LoadError> {
     if version < 13 {
         value = stickers_shapes_step(value, 13);
     }
+    if version < 14 {
+        value = text_advanced_step(value, 14);
+    }
     Ok(value)
+}
+
+/// Rich text and curved text (design `text-advanced.md` §7, task 0590): `spans` and
+/// `TextStyle.curve` are optional on read (absent = none / straight). The step writes
+/// `"curve": 0.0` into every text style that lacks it (what this version writes, so a migrated
+/// file saves without other changes) and sets `schemaVersion` to `to`. The bump exists so an
+/// older app refuses a file with spans or curves (`TooNew`) instead of dropping them on save.
+/// Self-contained, so a parallel schema change only renumbers it.
+fn text_advanced_step(mut value: Value, to: u32) -> Value {
+    let Some(project) = value.as_object_mut() else {
+        return value;
+    };
+    let styles = project
+        .get_mut("tracks")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+        .filter_map(|track| track.get_mut("clips").and_then(Value::as_array_mut))
+        .flatten()
+        .filter_map(|clip| clip.get_mut("source").and_then(Value::as_object_mut))
+        .filter(|source| source.get("kind").and_then(Value::as_str) == Some("text"))
+        .filter_map(|source| source.get_mut("style").and_then(Value::as_object_mut));
+    for style in styles {
+        style.entry("curve").or_insert_with(|| Value::from(0.0));
+    }
+    project.insert("schemaVersion".to_owned(), Value::from(to));
+    value
 }
 
 /// Blend modes (design `compositing.md` §1, task 0560): `VisualProps.blend` is optional on read
@@ -660,6 +690,7 @@ mod tests {
                 content: "Hi".into(),
                 style: crate::text::TextStyle::default(),
                 words: Vec::new(),
+                spans: Vec::new(),
             }
         );
 
@@ -718,7 +749,13 @@ mod tests {
                 }
             }
         }
-        assert_eq!(written, caption_step(expected, CURRENT_SCHEMA_VERSION));
+        assert_eq!(
+            written,
+            text_advanced_step(
+                caption_step(expected, CURRENT_SCHEMA_VERSION),
+                CURRENT_SCHEMA_VERSION
+            )
+        );
 
         let names: Vec<_> = project.tracks.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(names, ["Text 1", "Video 2", "Video 1", "Audio 1", "Music"]);
@@ -767,13 +804,20 @@ mod tests {
         let mut expected: Value = serde_json::from_str(text).unwrap();
         expected["schemaVersion"] = Value::from(CURRENT_SCHEMA_VERSION);
         expected["tracks"][0]["clips"][0]["source"]["style"] = default_style();
-        assert_eq!(written, caption_step(expected, CURRENT_SCHEMA_VERSION));
+        assert_eq!(
+            written,
+            text_advanced_step(
+                caption_step(expected, CURRENT_SCHEMA_VERSION),
+                CURRENT_SCHEMA_VERSION
+            )
+        );
         assert_eq!(
             project.tracks[0].clips[0].source,
             ClipSource::Text {
                 content: "Hello".into(),
                 style: crate::text::TextStyle::default(),
                 words: Vec::new(),
+                spans: Vec::new(),
             },
             "the frozen style equals today's default"
         );
@@ -833,7 +877,13 @@ mod tests {
         );
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
         let expected = serde_json::from_str::<Value>(text).unwrap();
-        assert_eq!(written, caption_step(expected, CURRENT_SCHEMA_VERSION));
+        assert_eq!(
+            written,
+            text_advanced_step(
+                caption_step(expected, CURRENT_SCHEMA_VERSION),
+                CURRENT_SCHEMA_VERSION
+            )
+        );
         assert_eq!(from_json(&to_json(&project)).unwrap(), project);
 
         let ClipSource::Text { content, style, .. } = &project.tracks[0].clips[0].source else {
@@ -858,6 +908,7 @@ mod tests {
                 content: "Second".into(),
                 style: TextStyle::default(),
                 words: Vec::new(),
+                spans: Vec::new(),
             }
         );
     }
@@ -873,7 +924,13 @@ mod tests {
         let project = loaded.project;
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
         let expected = serde_json::from_str::<Value>(text).unwrap();
-        assert_eq!(written, caption_step(expected, CURRENT_SCHEMA_VERSION));
+        assert_eq!(
+            written,
+            text_advanced_step(
+                caption_step(expected, CURRENT_SCHEMA_VERSION),
+                CURRENT_SCHEMA_VERSION
+            )
+        );
         assert_eq!(from_json(&to_json(&project)).unwrap(), project);
 
         assert_eq!(project.markers.len(), 1);
@@ -919,7 +976,13 @@ mod tests {
         let project = loaded.project;
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
         let expected = serde_json::from_str::<Value>(text).unwrap();
-        assert_eq!(written, keyframe_step(expected, CURRENT_SCHEMA_VERSION));
+        assert_eq!(
+            written,
+            text_advanced_step(
+                keyframe_step(expected, CURRENT_SCHEMA_VERSION),
+                CURRENT_SCHEMA_VERSION
+            )
+        );
         assert_eq!(from_json(&to_json(&project)).unwrap(), project);
 
         let captions = &project.tracks[0];
@@ -929,6 +992,7 @@ mod tests {
             content,
             style,
             words,
+            ..
         } = &captions.clips[0].source
         else {
             panic!("a caption");
@@ -960,7 +1024,13 @@ mod tests {
         let project = loaded.project;
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
         let expected = serde_json::from_str::<Value>(text).unwrap();
-        assert_eq!(written, animations_step(expected, CURRENT_SCHEMA_VERSION));
+        assert_eq!(
+            written,
+            text_advanced_step(
+                animations_step(expected, CURRENT_SCHEMA_VERSION),
+                CURRENT_SCHEMA_VERSION
+            )
+        );
         assert_eq!(from_json(&to_json(&project)).unwrap(), project);
 
         let card = project.main().unwrap().clips[0].visual.as_ref().unwrap();
@@ -999,8 +1069,11 @@ mod tests {
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
         assert_eq!(
             written,
-            stickers_shapes_step(
-                serde_json::from_str::<Value>(text).unwrap(),
+            text_advanced_step(
+                stickers_shapes_step(
+                    serde_json::from_str::<Value>(text).unwrap(),
+                    CURRENT_SCHEMA_VERSION
+                ),
                 CURRENT_SCHEMA_VERSION
             )
         );
@@ -1032,8 +1105,11 @@ mod tests {
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
         assert_eq!(
             written,
-            stickers_shapes_step(
-                blend_step(serde_json::from_str::<Value>(text).unwrap(), 12),
+            text_advanced_step(
+                stickers_shapes_step(
+                    blend_step(serde_json::from_str::<Value>(text).unwrap(), 12),
+                    CURRENT_SCHEMA_VERSION
+                ),
                 CURRENT_SCHEMA_VERSION
             )
         );
@@ -1076,8 +1152,11 @@ mod tests {
         let expected = serde_json::from_str::<Value>(text).unwrap();
         assert_eq!(
             written,
-            stickers_shapes_step(
-                blend_step(transitions_step(expected, 11), 12),
+            text_advanced_step(
+                stickers_shapes_step(
+                    blend_step(transitions_step(expected, 11), 12),
+                    CURRENT_SCHEMA_VERSION
+                ),
                 CURRENT_SCHEMA_VERSION
             )
         );
@@ -1127,19 +1206,22 @@ mod tests {
         let expected = serde_json::from_str::<Value>(text).unwrap();
         assert_eq!(
             written,
-            stickers_shapes_step(
-                blend_step(transitions_step(expected, 11), 12),
+            text_advanced_step(
+                stickers_shapes_step(
+                    blend_step(transitions_step(expected, 11), 12),
+                    CURRENT_SCHEMA_VERSION
+                ),
                 CURRENT_SCHEMA_VERSION
             )
         );
     }
 
-    /// The v13 fixture is exactly what this version writes: load → save gives the same JSON. It
-    /// has a GIF and an animated WebP sticker (both looping), a still PNG, a rectangle with fill,
+    /// The v13 fixture migrates with only `curve: 0.0` added to text styles and `schemaVersion`
+    /// changed (it has no text clips, so only the version). It has a GIF and an animated WebP sticker (both looping), a still PNG, a rectangle with fill,
     /// stroke and radius plus an in-animation, an ellipse (fill only), an arrow (fill and stroke)
     /// and a rotated line scaled 2x.
     #[test]
-    fn loads_v13_fixture_and_writes_it_back_unchanged() {
+    fn loads_v13_fixture_and_migrates_it_to_current() {
         use crate::shape::{ShapeKind, ShapeStyle};
         use crate::time::Time;
 
@@ -1148,7 +1230,13 @@ mod tests {
         assert_eq!(loaded.source_version, 13);
         let project = loaded.project;
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
-        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(
+            written,
+            text_advanced_step(
+                serde_json::from_str::<Value>(text).unwrap(),
+                CURRENT_SCHEMA_VERSION
+            )
+        );
         assert_eq!(from_json(&to_json(&project)).unwrap(), project);
 
         assert!(project.media[0].info.animated);
@@ -1213,7 +1301,13 @@ mod tests {
         let project = loaded.project;
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
         let expected = serde_json::from_str::<Value>(text).unwrap();
-        assert_eq!(written, effects_step(expected, CURRENT_SCHEMA_VERSION));
+        assert_eq!(
+            written,
+            text_advanced_step(
+                effects_step(expected, CURRENT_SCHEMA_VERSION),
+                CURRENT_SCHEMA_VERSION
+            )
+        );
         assert_eq!(from_json(&to_json(&project)).unwrap(), project);
 
         let card = &project.main().unwrap().clips[0];
@@ -1241,6 +1335,109 @@ mod tests {
             "ken-burns"
         );
         assert!(title.animations.r#in.is_none() && title.animations.out.is_none());
+    }
+
+    /// The v14 fixture is exactly what this version writes: load → save gives the same JSON. It
+    /// has a curved upper-case title with two rich-text spans (bold + colour on a Polish word,
+    /// size 1.5 on a word with "ß") and a `typewriter` in-animation (design `text-advanced.md`
+    /// §7).
+    #[test]
+    fn loads_v14_fixture_and_writes_it_back_unchanged() {
+        use crate::model::{ClipSource, Rgba8};
+        use crate::text::{SpanStyle, TextCase, TextSpan};
+
+        let text = include_str!("../tests/fixtures/project-v14.json");
+        let loaded = load(text).unwrap();
+        assert_eq!(loaded.source_version, 14);
+        let project = loaded.project;
+        let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
+        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(from_json(&to_json(&project)).unwrap(), project);
+
+        let title = &project.tracks[0].clips[0];
+        let ClipSource::Text {
+            content,
+            style,
+            spans,
+            ..
+        } = &title.source
+        else {
+            panic!("a title");
+        };
+        assert_eq!(content, "Źdźbło Straße!");
+        assert_eq!(style.case, TextCase::Upper);
+        assert!((style.curve - 0.4).abs() < 1e-6);
+        assert_eq!(
+            spans,
+            &vec![
+                TextSpan {
+                    start: 0,
+                    end: 9,
+                    style: SpanStyle {
+                        color: Some(Rgba8 {
+                            r: 0xff,
+                            g: 0x33,
+                            b: 0x66,
+                            a: 0xff
+                        }),
+                        weight: Some(700),
+                        ..SpanStyle::default()
+                    },
+                },
+                TextSpan {
+                    start: 10,
+                    end: 17,
+                    style: SpanStyle {
+                        size: Some(1.5),
+                        ..SpanStyle::default()
+                    },
+                },
+            ]
+        );
+        assert_eq!(
+            title.animations.r#in.as_ref().unwrap().effect.id.as_str(),
+            "typewriter"
+        );
+    }
+
+    /// A v14 file with spans that break the rules does not load.
+    #[test]
+    fn invalid_spans_are_rejected() {
+        let text = include_str!("../tests/fixtures/project-v14.json");
+        for (from, to) in [
+            // Overlap with the first span.
+            ("\"start\": 10,", "\"start\": 5,"),
+            // Not on a char boundary (byte 4 is inside "ź").
+            ("\"end\": 9,", "\"end\": 4,"),
+        ] {
+            assert!(text.contains(from), "{from}");
+            let broken = text.replacen(from, to, 1);
+            assert!(
+                matches!(
+                    load(&broken).unwrap_err(),
+                    LoadError::Invalid(ValidationError::TextSpans { .. })
+                ),
+                "{to}"
+            );
+        }
+    }
+
+    /// The text-advanced step adds `curve: 0.0` to text styles only where missing.
+    #[test]
+    fn the_text_advanced_step_adds_the_curve_to_text_styles_only() {
+        let file = serde_json::json!({ "schemaVersion": 13, "tracks": [{ "clips": [
+            { "source": { "kind": "text", "style": { "size": 0.1 } } },
+            { "source": { "kind": "text", "style": { "curve": 0.5 } } },
+            { "source": { "kind": "color", "color": "#000000ff" } }
+        ] }] });
+        assert_eq!(
+            text_advanced_step(file, 14),
+            serde_json::json!({ "schemaVersion": 14, "tracks": [{ "clips": [
+                { "source": { "kind": "text", "style": { "size": 0.1, "curve": 0.0 } } },
+                { "source": { "kind": "text", "style": { "curve": 0.5 } } },
+                { "source": { "kind": "color", "color": "#000000ff" } }
+            ] }] })
+        );
     }
 
     /// The blend step only bumps the version.

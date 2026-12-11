@@ -90,6 +90,11 @@ pub enum ValidationError {
     /// A text clip's word timings break the caption-word rules (design `captions.md` §3.1).
     #[error("text clip {clip:?} has invalid word timings")]
     CaptionWords { clip: ClipId },
+    /// A text clip's rich-text spans break their rules (design `text-advanced.md` §3.1): out of
+    /// order, overlapping, empty, off char boundaries, without an override, adjacent equal
+    /// styles, an override out of range or more than [`crate::text::MAX_TEXT_SPANS`].
+    #[error("text clip {clip:?} has invalid rich-text spans")]
+    TextSpans { clip: ClipId },
     /// A blur amount outside 0..=1, or an image background that is not an image asset.
     #[error("the canvas background is invalid")]
     Background,
@@ -446,6 +451,7 @@ fn validate_clip(
                 content,
                 style,
                 words,
+                spans,
             },
             TrackKind::Text | TrackKind::Caption,
         ) => {
@@ -461,6 +467,9 @@ fn validate_clip(
             })?;
             if !crate::captions::words_valid(content, words, clip.duration) {
                 return Err(ValidationError::CaptionWords { clip: clip.id });
+            }
+            if crate::text::spans_valid(content, spans).is_err() {
+                return Err(ValidationError::TextSpans { clip: clip.id });
             }
         }
         (

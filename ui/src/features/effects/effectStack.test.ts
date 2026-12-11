@@ -26,6 +26,7 @@ function info(id: string, kind: EffectInfo_Serialize["kind"], hidden = false): E
     defaultDuration: null,
     slots: [],
     looping: false,
+    textOnly: false,
     hidden,
   };
 }

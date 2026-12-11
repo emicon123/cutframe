@@ -903,6 +903,28 @@ export const commands = {
 	 */
 	setTextStyle: (clips: ClipId[], value: TextStyleValue, phase: EditPhase, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_text_style", { clips, value, phase }, options),
 	/**
+	 *  Formats a byte range of one title's typed content (F2.14, design `text-advanced.md` §4).
+	 *  `start..end` are UTF-8 byte offsets on char boundaries (the UI converts from the textarea's
+	 *  UTF-16 selection). The colour picker drags as a gesture (`update` per frame, `commit` on
+	 *  release, `cancelGesture` on Escape); buttons send one `commit`. Commit an open `setText`
+	 *  gesture first: a gesture of another kind is rejected. A change that changes nothing records
+	 *  nothing.
+	 * 
+	 *  Errors: `trackLocked`, `invalidEdit` (unknown clip, not a title, bad range, value out of
+	 *  range, too many spans).
+	 */
+	setTextSpanStyle: (clip: ClipId, start: number, end: number, value: SpanStyleValue_Deserialize, phase: EditPhase, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_text_span_style", { clip, start, end, value, phase }, options),
+	/**
+	 *  Adds a 3 s title from `template` (F2.19) at `at` on the topmost free text track (or a new
+	 *  one), with its animations at their packages' default durations and its position: one
+	 *  `addText` history entry. Returns the new clip.
+	 * 
+	 *  Errors: `invalidEdit` (bad style or text, an unknown package, not an animation or without the
+	 *  slot, two animations for one slot or a combo with an in/out, `at` outside 0..=2^53),
+	 *  `trackLocked`.
+	 */
+	addTextTemplate: (template: TextTemplate_Deserialize, at: Time, options?: InvokeOptions) => __TAURI_INVOKE<ClipId>("add_text_template", { template, at }, options),
+	/**
 	 *  Sets one style field (or the whole style) on every listed shape clip (F2.75); clips that are
 	 *  not shapes are skipped. Sliders are gestures (`update` per frame, `commit` on release);
 	 *  toggles, selects and typed values send one `commit`. On a mixed selection send the primary
@@ -1059,6 +1081,21 @@ export const commands = {
 	 *  Errors: `invalidEdit` (unknown preset), `io`.
 	 */
 	deletePreset: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<UserPreset[]>("delete_preset", { id }, options),
+	/**  The user's saved text styles (F2.17), oldest first. App data, the same in every project. */
+	listTextPresets: (options?: InvokeOptions) => __TAURI_INVOKE<TextPreset[]>("list_text_presets", undefined, options),
+	/**
+	 *  Saves the committed style of title `clip` as `name` (trimmed, 1..=64 characters; at most 200
+	 *  text presets). Not an undo step. Returns the new list.
+	 * 
+	 *  Errors: `invalidEdit` (unknown clip, not a title, bad name, too many), `io`.
+	 */
+	saveTextPreset: (clip: ClipId, name: string, options?: InvokeOptions) => __TAURI_INVOKE<TextPreset[]>("save_text_preset", { clip, name }, options),
+	/**
+	 *  Deletes the text preset `id`. Not an undo step. Returns the new list.
+	 * 
+	 *  Errors: `invalidEdit` (unknown id), `io`.
+	 */
+	deleteTextPreset: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<TextPreset[]>("delete_text_preset", { id }, options),
 	/**
 	 *  Applies the preset `id` to every listed clip (`addEffect`: replaces the clip's `adjust`
 	 *  instance, keeping no LUT). An older preset is migrated with the package's steps. One undo
@@ -1505,7 +1542,13 @@ loopLen?: Time | null } |
  *  Word timings (captions, [`crate::captions::words_valid`]); empty for titles and for
  *  captions without timings.
  */
-words: CaptionWord[] } | 
+words: CaptionWord[]; 
+/**
+ *  Rich-text overrides on byte ranges of `content` (F2.14,
+ *  [`crate::text::spans_valid`]); empty for plain text. Absent in files written before
+ *  schema 14.
+ */
+spans?: TextSpan_Deserialize[] } | 
 /**
  *  An adjustment segment (design `effects.md` §4.2): draws nothing itself; its clip's
  *  `effects` run over the canvas composited below it. Adjustment tracks only.
@@ -1551,7 +1594,13 @@ loopLen?: Time } |
  *  Word timings (captions, [`crate::captions::words_valid`]); empty for titles and for
  *  captions without timings.
  */
-words: CaptionWord[] } | 
+words: CaptionWord[]; 
+/**
+ *  Rich-text overrides on byte ranges of `content` (F2.14,
+ *  [`crate::text::spans_valid`]); empty for plain text. Absent in files written before
+ *  schema 14.
+ */
+spans?: TextSpan_Serialize[] } | 
 /**
  *  An adjustment segment (design `effects.md` §4.2): draws nothing itself; its clip's
  *  `effects` run over the canvas composited below it. Adjustment tracks only.
@@ -1777,6 +1826,11 @@ export type EffectInfo_Deserialize = {
 	 *  `chroma-key`) or an internal helper.
 	 */
 	hidden: boolean,
+	/**
+	 *  An animation that reveals text per char or word (F2.20, an `animation.reveal` block):
+	 *  offered for titles and captions only; `setClipAnimation` skips other clips.
+	 */
+	textOnly: boolean,
 };
 
 /**
@@ -1807,6 +1861,11 @@ export type EffectInfo_Serialize = {
 	 *  `chroma-key`) or an internal helper.
 	 */
 	hidden: boolean,
+	/**
+	 *  An animation that reveals text per char or word (F2.20, an `animation.reveal` block):
+	 *  offered for titles and captions only; `setClipAnimation` skips other clips.
+	 */
+	textOnly: boolean,
 };
 
 /**  Identifies an effect instance; unique within the project (its own namespace, design §4.2). */
@@ -2567,6 +2626,8 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 "setText" | 
 /**  Styling titles (one drag, typed value, toggle or pick). */
 "setTextStyle" | 
+/**  Formatting part of a title's text (one button, shortcut or colour drag, F2.14). */
+"setTextFormat" | 
 /**  Adding a shape (the Shape menu or Edit -> Add shape). */
 "addShape" | 
 /**  Styling shapes (one drag, typed value, toggle or pick). */
@@ -3993,6 +4054,58 @@ export type Side =
 /**  Delete right of the playhead (W): the end edge moves to the playhead. */
 "right";
 
+/**  The overrides of one [`TextSpan`]; `None` inherits from the clip's [`TextStyle`]. */
+export type SpanStyle = SpanStyle_Serialize | SpanStyle_Deserialize;
+
+/**  One override on a byte range of a title's content (`setTextSpanStyle`, F2.14). */
+export type SpanStyleValue = SpanStyleValue_Serialize | SpanStyleValue_Deserialize;
+
+/**  One override on a byte range of a title's content (`setTextSpanStyle`, F2.14). */
+export type SpanStyleValue_Deserialize = 
+/**  `None` removes the override (back to the clip's fill). */
+{ key: "color"; value?: Rgba8 | null } | 
+/**  [`FONT_WEIGHT_RANGE`]; `None` removes the override. */
+{ key: "weight"; value?: number | null } | { key: "italic"; value?: boolean | null } | { key: "underline"; value?: boolean | null } | 
+/**  [`SPAN_SIZE_RANGE`]; `None` removes the override. */
+{ key: "size"; value?: number | null } | 
+/**  Removes every override in the range. */
+{ key: "clear" };
+
+/**  One override on a byte range of a title's content (`setTextSpanStyle`, F2.14). */
+export type SpanStyleValue_Serialize = 
+/**  `None` removes the override (back to the clip's fill). */
+{ key: "color"; value: Rgba8 | null } | 
+/**  [`FONT_WEIGHT_RANGE`]; `None` removes the override. */
+{ key: "weight"; value: number | null } | { key: "italic"; value: boolean | null } | { key: "underline"; value: boolean | null } | 
+/**  [`SPAN_SIZE_RANGE`]; `None` removes the override. */
+{ key: "size"; value: number | null } | 
+/**  Removes every override in the range. */
+{ key: "clear" };
+
+/**  The overrides of one [`TextSpan`]; `None` inherits from the clip's [`TextStyle`]. */
+export type SpanStyle_Deserialize = {
+	/**  Solid fill; replaces a gradient on these glyphs. */
+	color?: Rgba8 | null,
+	/**  [`FONT_WEIGHT_RANGE`]. Bold in the UI is 700, "not bold" 400. */
+	weight?: number | null,
+	italic?: boolean | null,
+	underline?: boolean | null,
+	/**  [`SPAN_SIZE_RANGE`], a multiple of the clip's size. */
+	size?: number | null,
+};
+
+/**  The overrides of one [`TextSpan`]; `None` inherits from the clip's [`TextStyle`]. */
+export type SpanStyle_Serialize = {
+	/**  Solid fill; replaces a gradient on these glyphs. */
+	color?: Rgba8,
+	/**  [`FONT_WEIGHT_RANGE`]. Bold in the UI is 700, "not bold" 400. */
+	weight?: number,
+	italic?: boolean,
+	underline?: boolean,
+	/**  [`SPAN_SIZE_RANGE`], a multiple of the clip's size. */
+	size?: number | null,
+};
+
 /**  A speech model of auto captions (ADR-0011 §3). */
 export type SpeechModel = 
 /**  large-v3-turbo q5_0 (574 MB): the better Polish transcripts; the default. */
@@ -4069,6 +4182,12 @@ export type SubtitleImport = {
 	skipped: number,
 };
 
+/**  One animation of a [`TextTemplate`], at its package's default duration. */
+export type TemplateAnimation = {
+	slot: AnimationSlot,
+	effect: EffectId,
+};
+
 /**  Horizontal alignment of the lines inside the text block. */
 export type TextAlign = "left" | "center" | "right";
 
@@ -4122,6 +4241,18 @@ export type TextHighlight = {
 	boxColor: Rgba8,
 };
 
+/**
+ *  One saved text style (F2.17). Applied like a bundled style preset: every field except the
+ *  karaoke `highlight` (`setTextStyle` with `preset`).
+ */
+export type TextPreset = {
+	/**  A UUID v7, as text. */
+	id: string,
+	/**  The user's name for it, 1..=64 characters, trimmed. */
+	name: string,
+	style: TextStyle,
+};
+
 /**  Drop shadow of the glyphs, stroke and underline (F2.09). */
 export type TextShadow = {
 	enabled: boolean,
@@ -4133,6 +4264,41 @@ export type TextShadow = {
 	distance: number | null,
 	/**  Offset direction, degrees clockwise, 0 = right, 90 = down ([`ANGLE_RANGE`]). */
 	angle: number | null,
+};
+
+/**
+ *  Overrides of the clip's style on a byte range of the typed `content` (F2.14, design
+ *  `text-advanced.md` §3.1). Ranges are on char boundaries, non-empty, sorted and
+ *  non-overlapping; at least one override is set; two adjacent spans never have equal styles
+ *  (they are merged). Glyphs outside every span use the clip's style. Spans index the typed
+ *  content, not the displayed string: the renderer maps them through [`TextCase::apply`].
+ */
+export type TextSpan = TextSpan_Serialize | TextSpan_Deserialize;
+
+/**
+ *  Overrides of the clip's style on a byte range of the typed `content` (F2.14, design
+ *  `text-advanced.md` §3.1). Ranges are on char boundaries, non-empty, sorted and
+ *  non-overlapping; at least one override is set; two adjacent spans never have equal styles
+ *  (they are merged). Glyphs outside every span use the clip's style. Spans index the typed
+ *  content, not the displayed string: the renderer maps them through [`TextCase::apply`].
+ */
+export type TextSpan_Deserialize = {
+	start: number,
+	end: number,
+	style: SpanStyle_Deserialize,
+};
+
+/**
+ *  Overrides of the clip's style on a byte range of the typed `content` (F2.14, design
+ *  `text-advanced.md` §3.1). Ranges are on char boundaries, non-empty, sorted and
+ *  non-overlapping; at least one override is set; two adjacent spans never have equal styles
+ *  (they are merged). Glyphs outside every span use the clip's style. Spans index the typed
+ *  content, not the displayed string: the renderer maps them through [`TextCase::apply`].
+ */
+export type TextSpan_Serialize = {
+	start: number,
+	end: number,
+	style: SpanStyle_Serialize,
 };
 
 /**  Outline outside the glyphs (F2.08). Not applied to colour glyphs (emoji). */
@@ -4169,6 +4335,12 @@ export type TextStyle = {
 	glow: TextGlow,
 	/**  Karaoke highlight of the spoken word on captions with word timings (F3.04). */
 	highlight: TextHighlight,
+	/**
+	 *  Bend of the lines (F2.15, [`CURVE_RANGE`]): the widest line spans `curve × 180°` of a
+	 *  circle; every line bends around the same centre. Positive arches up. The v13 -> v14
+	 *  migration writes 0 (straight) into older files.
+	 */
+	curve: number | null,
 };
 
 /**
@@ -4192,7 +4364,48 @@ export type TextStyleValue =
 /**  Canvas widths, 0.05..=2. */
 { key: "wrapWidth"; value: number | null } | { key: "stroke"; value: TextStroke } | { key: "shadow"; value: TextShadow } | { key: "background"; value: TextBackground } | { key: "glow"; value: TextGlow } | 
 /**  Karaoke highlight of the spoken word (captions with word timings, F3.04). */
-{ key: "highlight"; value: TextHighlight };
+{ key: "highlight"; value: TextHighlight } | 
+/**  Bend of the lines, -1..=1 (F2.15). */
+{ key: "curve"; value: number | null } | 
+/**
+ *  A text style preset (F2.16, F2.17): every field except `highlight`, so a caption keeps
+ *  its karaoke settings.
+ */
+{ key: "preset"; value: TextStyle };
+
+/**
+ *  What a text template adds (F2.19, design `text-advanced.md` §4): the data comes from the UI's
+ *  template list (style, the localised default text, animations, position).
+ */
+export type TextTemplate = TextTemplate_Serialize | TextTemplate_Deserialize;
+
+/**
+ *  What a text template adds (F2.19, design `text-advanced.md` §4): the data comes from the UI's
+ *  template list (style, the localised default text, animations, position).
+ */
+export type TextTemplate_Deserialize = {
+	/**  At most 10 000 bytes. */
+	content: string,
+	style: TextStyle,
+	/**  At most one per slot; `combo` together with `in` or `out` is `invalidEdit`. */
+	animations: TemplateAnimation[],
+	/**  The clip position (canvas widths / heights from the centre); `null` = centred. */
+	position?: Vec2 | null,
+};
+
+/**
+ *  What a text template adds (F2.19, design `text-advanced.md` §4): the data comes from the UI's
+ *  template list (style, the localised default text, animations, position).
+ */
+export type TextTemplate_Serialize = {
+	/**  At most 10 000 bytes. */
+	content: string,
+	style: TextStyle,
+	/**  At most one per slot; `combo` together with `in` or `out` is `invalidEdit`. */
+	animations: TemplateAnimation[],
+	/**  The clip position (canvas widths / heights from the centre); `null` = centred. */
+	position: Vec2 | null,
+};
 
 /**
  *  A point in time or a duration, in flicks.
@@ -4413,7 +4626,7 @@ export type UpdateProgress_Serialize =
  */
 { state: "failed"; error: IpcError };
 
-/**  One saved preset. */
+/**  One saved `adjust` preset. */
 export type UserPreset = {
 	/**  A UUID, as text. */
 	id: string,
@@ -4672,6 +4885,8 @@ export type MockCommandHandlers = {
     openExportedFile: (args: { path: string }) => null | Promise<null>,
     setText: (args: { clip: ClipId; content: string; phase: EditPhase }) => null | Promise<null>,
     setTextStyle: (args: { clips: ClipId[]; value: TextStyleValue; phase: EditPhase }) => null | Promise<null>,
+    setTextSpanStyle: (args: { clip: ClipId; start: number; end: number; value: SpanStyleValue_Deserialize; phase: EditPhase }) => null | Promise<null>,
+    addTextTemplate: (args: { template: TextTemplate_Deserialize; at: Time }) => ClipId | Promise<ClipId>,
     setShapeStyle: (args: { clips: ClipId[]; value: ShapeStyleValue_Deserialize; phase: EditPhase }) => null | Promise<null>,
     listFonts: () => FontFamilyInfo[] | Promise<FontFamilyInfo[]>,
     listEffects: () => EffectInfo_Serialize[] | Promise<EffectInfo_Serialize[]>,
@@ -4690,6 +4905,9 @@ export type MockCommandHandlers = {
     listPresets: () => UserPreset[] | Promise<UserPreset[]>,
     savePreset: (args: { source: EffectInstanceRef; at: Time; name: string }) => UserPreset[] | Promise<UserPreset[]>,
     deletePreset: (args: { id: string }) => UserPreset[] | Promise<UserPreset[]>,
+    listTextPresets: () => TextPreset[] | Promise<TextPreset[]>,
+    saveTextPreset: (args: { clip: ClipId; name: string }) => TextPreset[] | Promise<TextPreset[]>,
+    deleteTextPreset: (args: { id: string }) => TextPreset[] | Promise<TextPreset[]>,
     applyPreset: (args: { clips: ClipId[]; id: string }) => null | Promise<null>,
     setPreviewCompare: (args: { enabled: boolean }) => void | Promise<void>,
     importFonts: (args: { paths: string[] }) => FontImport | Promise<FontImport>,
@@ -4836,6 +5054,8 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "open_exported_file": return mockCommandHandler(mockHandlers.openExportedFile, "open_exported_file", args);
             case "set_text": return mockCommandHandler(mockHandlers.setText, "set_text", args);
             case "set_text_style": return mockCommandHandler(mockHandlers.setTextStyle, "set_text_style", args);
+            case "set_text_span_style": return mockCommandHandler(mockHandlers.setTextSpanStyle, "set_text_span_style", args);
+            case "add_text_template": return mockCommandHandler(mockHandlers.addTextTemplate, "add_text_template", args);
             case "set_shape_style": return mockCommandHandler(mockHandlers.setShapeStyle, "set_shape_style", args);
             case "list_fonts": return mockCommandHandler(mockHandlers.listFonts, "list_fonts", args);
             case "list_effects": return mockCommandHandler(mockHandlers.listEffects, "list_effects", args);
@@ -4854,6 +5074,9 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "list_presets": return mockCommandHandler(mockHandlers.listPresets, "list_presets", args);
             case "save_preset": return mockCommandHandler(mockHandlers.savePreset, "save_preset", args);
             case "delete_preset": return mockCommandHandler(mockHandlers.deletePreset, "delete_preset", args);
+            case "list_text_presets": return mockCommandHandler(mockHandlers.listTextPresets, "list_text_presets", args);
+            case "save_text_preset": return mockCommandHandler(mockHandlers.saveTextPreset, "save_text_preset", args);
+            case "delete_text_preset": return mockCommandHandler(mockHandlers.deleteTextPreset, "delete_text_preset", args);
             case "apply_preset": return mockCommandHandler(mockHandlers.applyPreset, "apply_preset", args);
             case "set_preview_compare": return mockCommandHandler(mockHandlers.setPreviewCompare, "set_preview_compare", args);
             case "import_fonts": return mockCommandHandler(mockHandlers.importFonts, "import_fonts", args);

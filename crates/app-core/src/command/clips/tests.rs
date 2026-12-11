@@ -627,6 +627,7 @@ fn a_title_goes_on_a_new_text_track_at_the_top_with_the_default_style() {
             content: "Your text".into(),
             style: TextStyle::default(),
             words: Vec::new(),
+            spans: Vec::new(),
         }
     );
     assert_eq!(clip.visual, Some(VisualProps::default()));

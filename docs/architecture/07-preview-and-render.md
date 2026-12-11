@@ -352,13 +352,15 @@ record where 0320 differs. The parts that constrain every other document:
 
 - **Model to plan.** Text tracks draw like overlay video tracks. `build_plan(project, t,
   render_size, text: &mut dyn TextMeasure)` emits `LayerContent::Text(TextLayer { content, style,
-  spans })`; its base rectangle is `TextMeasure::measure` (text block + background padding +
+  spans, rich, reveal })`; its base rectangle is `TextMeasure::measure` (text block + background padding +
   effect margins + ink overhang, symmetric about the block centre), centred, `fit` and `crop`
   ignored, then flip, scale, rotation, position, opacity. Caption tracks draw exactly like text
   tracks. `spans` holds the karaoke span (task 0710, design `captions.md` 5.3): with
   `style.highlight.enabled` and word timings, the word active at `t - clip.start`
   (`captions::active_word`) becomes one `FillSpan { range, fill: highlight colour, background:
-  box colour when the box is on }`; otherwise empty. Preview and export share the plan, so the
+  box colour when the box is on }`; otherwise empty. `rich` is the source's rich-text spans
+  (task 0590) and `reveal` the `RevealValue` of a reveal animation at `t`
+  (`ClipAnimations::reveal_at`, quantised; `None` outside its window). Preview and export share the plan, so the
   highlight and burn-in are identical; a hidden caption track is neither previewed nor exported. Tests pass `NoText` (100 x 40) or `FixedMeasure`.
 - **Layout and raster** (`crates/engine/src/text/`, no wgpu): `TextEngine` owns a cosmic-text
   `FontSystem` built from the `FontLibrary` snapshot (fixed locale `en-US`) and lays text out once
@@ -368,15 +370,28 @@ record where 0320 differs. The parts that constrain every other document:
   (round joins, twice the width under the fill), fill (solid or linear gradient, underline, span
   fills; a span with `background` first gets a rounded box per visual line behind its glyphs,
   padded 0.12 em, radius 0.2 em, drawn after the text background), then colour glyphs (COLR layers with the font palette, or CBDT bitmaps) into one
-  premultiplied RGBA8 image.
+  premultiplied RGBA8 image. Rich text (task 0590, design `text-advanced.md` §5): spans lay out
+  through cosmic-text `set_rich_text` (per-span weight, italic, underline, size; a size span makes
+  its line taller), colour spans paint their glyphs (a karaoke span wins over a rich colour).
+  `curve` bends each line's baseline onto a circle arc (radius `block width / (curve·π)`) about
+  the block's horizontal centre: glyphs are moved and rotated about their pen, the middle glyph
+  stays put, the rectangle grows by the bent ink box, gradients span the bent ink box, karaoke
+  boxes are skipped on curved text. A reveal hides glyphs of units past its position and draws
+  the fading ones with their alpha in every pass (the background box is not revealed); glyphs are
+  grouped by alpha and paint, so a plain title draws exactly as before (goldens unchanged).
 - **Compositor.** Owns the `TextEngine` (`Compositor::set_fonts`, `text_engine()` is the plan's
   measure, so plan and raster share one layout cache). A text layer's raster scale is the
   on-target pixels per base pixel rounded up to a quarter octave (max 4096 px per side, min 1/16);
   rasters are uploaded as `Rgba8Unorm` and drawn by the ordinary layer pass. Cache: key = blake3 of
-  (content, style, spans, canvas) + scale (the layout cache key leaves the spans out, so a new
-  karaoke word re-rasters without a new layout; the box margin is reserved whenever the highlight
+  (content, style, rich spans, karaoke spans, reveal, canvas) + scale (the layout cache key leaves
+  the karaoke spans and the reveal out, so a new karaoke word or a typed char re-rasters without a
+  new layout; the box margin is reserved whenever the highlight
   box is on, so the layer rectangle never changes between words); at most 64 entries / 256 MB, dropped after 300 unused
-  composites, cleared when the font library generation changes.
+  composites, cleared when the font library generation changes. Reveal headroom (task 0590): a
+  cut reveal makes one raster per unit, a soft one per 1/8 unit; each is drawn until the next
+  step and then never again, so the LRU evicts these first, and entries used in the current
+  composite (every steady title on screen) are never evicted. No reveal-specific bypass was
+  needed.
 - **Fonts.** `FontLibraryHandle` (`ArcSwap<FontLibrary>` + generation): bundled `fonts/`, imported
   `<app data>/fonts/`, system fonts (`fontdb`: `%WINDIR%\Fonts`, per-user font folders). The shell
   loads it on a `fonts` thread (generation 1: bundled; 2: + imported + system) and hands the same

@@ -94,7 +94,10 @@ const TEXEL_BYTES: u64 = 8;
 /// Spare textures kept for reuse (converted sources and upload planes).
 const SPARE_TEXTURES: usize = 8;
 
-/// Text rasters kept (design `text.md` §5.3).
+/// Text rasters kept (design `text.md` §5.3). A text reveal makes one raster per revealed unit
+/// (1/8 unit when soft, design `text-advanced.md` §5.4); each is drawn until the next unit and
+/// then never again, so it is the least recently used entry and goes first, while titles drawn
+/// in every composite are never evicted.
 pub const RASTER_CACHE_ENTRIES: usize = 64;
 /// GPU memory of all cached text rasters.
 pub const RASTER_CACHE_BYTES: u64 = 256 << 20;

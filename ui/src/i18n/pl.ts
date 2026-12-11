@@ -634,6 +634,7 @@ export const pl: Translations = {
       addText: "Dodanie tekstu",
       setText: "Edycja tekstu",
       setTextStyle: "Zmiana stylu tekstu",
+      setTextFormat: "Formatowanie tekstu",
       addShape: "Dodanie kształtu",
       setShapeStyle: "Zmiana stylu kształtu",
       addMarker: "Dodanie znacznika",
@@ -1456,6 +1457,7 @@ export const pl: Translations = {
       fade: "Przenikanie",
       spin: "Obrót",
       bounce: "Odbicie",
+      text: "Tekst",
     },
   },
   captions: {

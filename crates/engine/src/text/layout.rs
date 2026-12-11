@@ -1,6 +1,8 @@
 //! Text layout in canvas pixels (design `text.md` §5.2 steps 1-3): cosmic-text shapes, reorders
 //! (bidi), wraps and falls back across fonts; this module places the lines in the text block,
-//! finds the colour glyphs, the underlines and the layer rectangle.
+//! bends them around a circle for curved text (`text-advanced.md` §5.2), finds the colour glyphs,
+//! the underlines and the layer rectangle. Rich-text spans set the weight, slant, underline and
+//! size of their glyphs through cosmic-text's rich text attributes.
 
 use app_core::text::{DEFAULT_FONT_FAMILY, TextAlign};
 use cosmic_text::{
@@ -58,6 +60,35 @@ pub(super) struct Glyph {
     pub advance: f32,
     /// Index of the visual line in [`Layout::lines`].
     pub line: u32,
+    /// Index of the rich-text span in [`TextLayer::rich`] the glyph belongs to.
+    pub span: Option<u16>,
+    /// Rotation about the pen position, radians clockwise (curved text; 0 when straight).
+    pub angle: f32,
+    /// The glyph's underline segment, when underlined: the top of the bar relative to `y` and
+    /// its thickness, in canvas pixels. Drawn per glyph on curved text and during a reveal.
+    pub underline: Option<(f32, f32)>,
+}
+
+impl Glyph {
+    /// `(dx, dy)` relative to the pen (y down) rotated by the glyph's angle, in layer pixels.
+    pub fn place(&self, dx: f32, dy: f32) -> (f32, f32) {
+        if self.angle == 0.0 {
+            return (self.x + dx, self.y + dy);
+        }
+        let (sin, cos) = self.angle.sin_cos();
+        (self.x + dx * cos - dy * sin, self.y + dx * sin + dy * cos)
+    }
+
+    /// The four corners of the glyph's underline segment, if it has one.
+    pub fn underline_quad(&self) -> Option<[(f32, f32); 4]> {
+        let (dy, h) = self.underline?;
+        Some([
+            self.place(0.0, dy),
+            self.place(self.advance, dy),
+            self.place(self.advance, dy + h),
+            self.place(0.0, dy + h),
+        ])
+    }
 }
 
 /// An axis-aligned rectangle in layer-rectangle pixels.
@@ -74,13 +105,18 @@ pub(super) struct Rect {
 pub(super) struct Layout {
     /// The layer rectangle in canvas pixels (what `TextMeasure::measure` returns).
     pub size: (f32, f32),
-    /// The text block (lines x line height, widest line) inside the rectangle.
-    pub block: Rect,
+    /// What a gradient fill spans: the text block (lines x line height, widest line), or the
+    /// bent ink box of curved text.
+    pub paint_box: Rect,
+    /// The lines are bent (`TextStyle::curve != 0`): underlines are per glyph and the karaoke
+    /// boxes are not drawn.
+    pub curved: bool,
     /// The background box (block + padding) and its corner radius, when enabled.
     pub background: Option<(Rect, f32)>,
     /// Font size in canvas pixels.
     pub px: f32,
     pub glyphs: Vec<Glyph>,
+    /// Whole underline bars of straight text (empty when curved: see [`Glyph::underline`]).
     pub underlines: Vec<Rect>,
     /// Top and height of each visual line, in layer-rectangle pixels.
     pub lines: Vec<(f32, f32)>,
@@ -168,6 +204,43 @@ impl Layout {
         if style.underline {
             attrs = attrs.underline(UnderlineStyle::Single);
         }
+        // Rich-text spans (F2.14): the bytes of `display` whose source char is in the span, and
+        // their attributes. The metadata is the span index + 1 (0: no span).
+        let span_attrs: Vec<Attrs<'_>> = layer
+            .rich
+            .iter()
+            .enumerate()
+            .map(|(index, span)| {
+                let o = &span.style;
+                let italic = o.italic.unwrap_or(style.font.italic);
+                let requested = o.weight.unwrap_or(style.font.weight);
+                let weight = library
+                    .nearest_weight(&family, italic, requested)
+                    .unwrap_or(requested);
+                let mut a = attrs
+                    .clone()
+                    .metadata(index + 1)
+                    .weight(Weight(weight))
+                    .style(if italic { Style::Italic } else { Style::Normal })
+                    .underline(if o.underline.unwrap_or(style.underline) {
+                        UnderlineStyle::Single
+                    } else {
+                        UnderlineStyle::None
+                    });
+                if let Some(size) = o.size {
+                    a = a.metrics(Metrics::new(px * size, px * size * style.line_spacing));
+                }
+                a
+            })
+            .collect();
+        let span_bytes: Vec<std::ops::Range<usize>> = layer
+            .rich
+            .iter()
+            .map(|span| {
+                map.partition_point(|&s| s < span.start)..map.partition_point(|&s| s < span.end)
+            })
+            .collect();
+        let sized = layer.rich.iter().any(|span| span.style.size.is_some());
 
         let mut buffer = Buffer::new_empty(Metrics::new(px, line_height));
         buffer.set_wrap(if style.wrap {
@@ -180,7 +253,27 @@ impl Layout {
         // cosmic-text needs at least one face to shape with: an empty library lays out no
         // lines (the empty-title box).
         if !library.db.is_empty() {
-            buffer.set_text(&display, &attrs, Shaping::Advanced, Some(Align::Left));
+            if layer.rich.is_empty() {
+                buffer.set_text(&display, &attrs, Shaping::Advanced, Some(Align::Left));
+            } else {
+                // Pieces of `display` in order: plain text between the spans, then each span.
+                let mut pieces: Vec<(&str, Attrs<'_>)> = Vec::new();
+                let mut at = 0;
+                for (bytes, span) in span_bytes.iter().zip(&span_attrs) {
+                    if bytes.start >= bytes.end {
+                        continue;
+                    }
+                    if at < bytes.start {
+                        pieces.push((&display[at..bytes.start], attrs.clone()));
+                    }
+                    pieces.push((&display[bytes.clone()], span.clone()));
+                    at = bytes.end;
+                }
+                if at < display.len() {
+                    pieces.push((&display[at..], attrs.clone()));
+                }
+                buffer.set_rich_text(pieces, &attrs, Shaping::Advanced, Some(Align::Left));
+            }
             buffer.shape_until_scroll(system, false);
         }
 
@@ -196,6 +289,7 @@ impl Layout {
             width: f32,
             top: f32,
             height: f32,
+            baseline: f32,
             glyphs: std::ops::Range<usize>,
             underlines: std::ops::Range<usize>,
         }
@@ -212,7 +306,11 @@ impl Layout {
                 let display_byte = base + g.start;
                 let source = map.get(display_byte).copied().unwrap_or(0);
                 let face_weight = library.db.face(g.font_id).map_or(400, |f| f.weight.0);
-                let embolden = if style.font.weight >= BOLD_WEIGHT && face_weight < BOLD_WEIGHT {
+                let span = g.metadata.checked_sub(1).filter(|&i| i < layer.rich.len());
+                let requested = span
+                    .and_then(|i| layer.rich[i].style.weight)
+                    .unwrap_or(style.font.weight);
+                let embolden = if requested >= BOLD_WEIGHT && face_weight < BOLD_WEIGHT {
                     EMBOLDEN_EM * g.font_size
                 } else {
                     0.0
@@ -230,6 +328,9 @@ impl Layout {
                     source,
                     advance: g.w,
                     line: lines.len() as u32,
+                    span: span.map(|i| i as u16),
+                    angle: 0.0,
+                    underline: None,
                 });
             }
             for decoration in run.decorations {
@@ -237,7 +338,7 @@ impl Layout {
                     continue;
                 }
                 let range = decoration.glyph_range.clone();
-                let Some(span) = run.glyphs.get(range) else {
+                let Some(span) = run.glyphs.get(range.clone()) else {
                     continue;
                 };
                 let x0 = span.iter().map(|g| g.x).fold(f32::INFINITY, f32::min);
@@ -257,6 +358,9 @@ impl Layout {
                 };
                 let thickness = (thickness * size).max(1.0);
                 let y = run.line_y - run.line_top + top - offset * size;
+                for glyph in &mut glyphs[first_glyph + range.start..first_glyph + range.end] {
+                    glyph.underline = Some((y - thickness / 2.0 - glyph.y, thickness));
+                }
                 underlines.push(Rect {
                     x: x0,
                     y: y - thickness / 2.0,
@@ -268,6 +372,7 @@ impl Layout {
                 width: run.line_w,
                 top,
                 height: run.line_height,
+                baseline,
                 glyphs: first_glyph..glyphs.len(),
                 underlines: first_underline..underlines.len(),
             });
@@ -282,7 +387,13 @@ impl Layout {
         } else {
             lines.iter().map(|l| l.width).fold(0.0, f32::max)
         };
-        let block_h = line_count as f32 * line_height;
+        // Size spans make lines taller: the block is then the sum of the line heights (equal to
+        // `line_count * line_height` without them, which keeps straight titles bit-identical).
+        let block_h = if sized && !lines.is_empty() {
+            top
+        } else {
+            line_count as f32 * line_height
+        };
 
         // Alignment inside the block.
         for line in &lines {
@@ -297,6 +408,20 @@ impl Layout {
             for underline in &mut underlines[line.underlines.clone()] {
                 underline.x += dx;
             }
+        }
+
+        // Curved text (F2.15, design `text-advanced.md` §5.2): every line bends around one
+        // centre after wrapping; the widest line spans `curve × 180°`.
+        let curved = style.curve != 0.0 && !glyphs.is_empty();
+        if curved {
+            bend(
+                &mut glyphs,
+                &lines.iter().map(|l| l.baseline).collect::<Vec<_>>(),
+                block_w,
+                style.curve,
+                px,
+            );
+            underlines.clear();
         }
 
         // Glyph kinds and the ink extent (glyphs can reach outside their line box).
@@ -340,7 +465,19 @@ impl Layout {
             if let Some((x0, y0, x1, y1)) = bounds
                 && x1 > x0
             {
-                ink.add(glyph.x + x0, glyph.y - y1, glyph.x + x1, glyph.y - y0);
+                if glyph.angle == 0.0 {
+                    ink.add(glyph.x + x0, glyph.y - y1, glyph.x + x1, glyph.y - y0);
+                } else {
+                    for (dx, dy) in [(x0, -y1), (x1, -y1), (x0, -y0), (x1, -y0)] {
+                        let (x, y) = glyph.place(dx, dy);
+                        ink.add(x, y, x, y);
+                    }
+                }
+            }
+            if curved && let Some(quad) = glyph.underline_quad() {
+                for (x, y) in quad {
+                    ink.add(x, y, x, y);
+                }
             }
         }
         for u in &underlines {
@@ -348,20 +485,37 @@ impl Layout {
         }
 
         // The rectangle: content (block or background box, and ink) plus the effect margins,
-        // symmetric about the block centre so switching an effect on never moves the text.
-        let block = Rect {
-            x: 0.0,
-            y: 0.0,
-            w: block_w,
-            h: block_h,
-        };
+        // symmetric about the (unbent) block centre so switching an effect on, or bending the
+        // lines, never moves the middle of the text.
         let pad = if style.background.enabled {
             style.background.padding * px
         } else {
             0.0
         };
+        // The box the background and a gradient cover: the block, or the bent ink of curved
+        // text (axis-aligned).
+        let paint_box = if curved && !ink.is_empty() {
+            Rect {
+                x: ink.x0,
+                y: ink.y0,
+                w: ink.x1 - ink.x0,
+                h: ink.y1 - ink.y0,
+            }
+        } else {
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                w: block_w,
+                h: block_h,
+            }
+        };
         let mut content = Extent::EMPTY;
-        content.add(-pad, -pad, block_w + pad, block_h + pad);
+        content.add(
+            paint_box.x - pad,
+            paint_box.y - pad,
+            paint_box.x + paint_box.w + pad,
+            paint_box.y + paint_box.h + pad,
+        );
         if !ink.is_empty() {
             content.add(ink.x0, ink.y0, ink.x1, ink.y1);
         }
@@ -396,10 +550,10 @@ impl Layout {
         };
         let background = style.background.enabled.then(|| {
             let r = Rect {
-                x: -pad,
-                y: -pad,
-                w: block_w + 2.0 * pad,
-                h: block_h + 2.0 * pad,
+                x: paint_box.x - pad,
+                y: paint_box.y - pad,
+                w: paint_box.w + 2.0 * pad,
+                h: paint_box.h + 2.0 * pad,
             };
             let radius = (style.background.corner_radius * px)
                 .min(r.h / 2.0)
@@ -408,7 +562,8 @@ impl Layout {
         });
         Layout {
             size: (2.0 * hx, 2.0 * hy),
-            block: shift(block),
+            paint_box: shift(paint_box),
+            curved,
             background,
             px,
             glyphs,
@@ -420,5 +575,42 @@ impl Layout {
     /// `(x, baseline)` of every glyph, in layout order.
     pub(super) fn glyph_positions(&self) -> Vec<(f32, f32)> {
         self.glyphs.iter().map(|g| (g.x, g.y)).collect()
+    }
+
+    /// `(x, baseline, angle)` of every glyph, in layout order.
+    #[cfg(test)]
+    pub(super) fn glyph_placements(&self) -> Vec<(f32, f32, f32)> {
+        self.glyphs.iter().map(|g| (g.x, g.y, g.angle)).collect()
+    }
+}
+
+/// Bends the aligned lines of a text block of width `block_w` around one circle (design
+/// `text-advanced.md` §5.2): `Θ = curve × π` is the angle the widest line spans, `R = W / |Θ|`
+/// the radius at the first line's baseline `b0`, the centre `(W / 2, b0 + s × R)` with
+/// `s = sign(curve)` (below the text for an arch). Line `i` with baseline `b_i` uses the
+/// concentric radius `R − s × (b_i − b0)`. A glyph whose advance midpoint is `m` from the block
+/// centre moves along its circle by the arc length `m`, rotated to the tangent.
+fn bend(glyphs: &mut [Glyph], baselines: &[f32], block_w: f32, curve: f32, px: f32) {
+    let Some(&b0) = baselines.first() else {
+        return;
+    };
+    let theta = curve * std::f32::consts::PI;
+    let s = curve.signum();
+    let radius = block_w.max(1.0) / theta.abs();
+    let (cx, cy) = (block_w / 2.0, b0 + s * radius);
+    for glyph in glyphs {
+        let baseline = baselines.get(glyph.line as usize).copied().unwrap_or(b0);
+        let r = (radius - s * (baseline - b0)).max(0.5 * px);
+        let half = glyph.advance / 2.0;
+        let t = (glyph.x + half - cx) / r;
+        let angle = s * t;
+        let (sin_t, cos_t) = t.sin_cos();
+        let (sin_a, cos_a) = angle.sin_cos();
+        // The glyph's own offset from the baseline (marks, superscripts), along the normal.
+        let d = glyph.y - baseline;
+        let mid = (cx + r * sin_t, cy - s * r * cos_t);
+        glyph.x = mid.0 - half * cos_a - d * sin_a;
+        glyph.y = mid.1 - half * sin_a + d * cos_a;
+        glyph.angle = angle;
     }
 }

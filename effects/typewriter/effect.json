@@ -1,0 +1,20 @@
+{
+  "id": "typewriter",
+  "version": 1,
+  "kind": "animation",
+  "category": "text",
+  "name": { "en": "Typewriter", "pl": "Maszyna do pisania" },
+  "description": {
+    "en": "Types the text in one letter at a time.",
+    "pl": "Wpisuje tekst litera po literze."
+  },
+  "tags": {
+    "en": ["typewriter", "type", "letters", "reveal", "text"],
+    "pl": ["maszyna", "pisanie", "litery", "tekst"]
+  },
+  "animation": {
+    "slots": ["in"],
+    "defaultDurationMs": 1500,
+    "reveal": { "unit": "char" }
+  }
+}

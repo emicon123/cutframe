@@ -33,6 +33,7 @@ function effect(
     preview: null,
     defaultDuration: 500,
     looping,
+    textOnly: false,
     slots,
     hidden: false,
   };

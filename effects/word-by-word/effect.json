@@ -1,0 +1,20 @@
+{
+  "id": "word-by-word",
+  "version": 1,
+  "kind": "animation",
+  "category": "text",
+  "name": { "en": "Word by word", "pl": "Słowo po słowie" },
+  "description": {
+    "en": "Shows the text one word at a time.",
+    "pl": "Pokazuje tekst słowo po słowie."
+  },
+  "tags": {
+    "en": ["words", "reveal", "text"],
+    "pl": ["słowa", "pojawianie", "tekst"]
+  },
+  "animation": {
+    "slots": ["in"],
+    "defaultDurationMs": 1500,
+    "reveal": { "unit": "word" }
+  }
+}

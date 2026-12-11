@@ -31,6 +31,7 @@ function pkg(
     defaultDuration: null,
     slots: [],
     looping: false,
+    textOnly: false,
     hidden: false,
   } satisfies EffectInfo_Serialize;
 }

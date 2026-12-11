@@ -5,6 +5,8 @@ use app_core::text::{TextAlign, TextFill};
 
 use super::*;
 use crate::render::FillSpan;
+use app_core::effects::{RevealUnit, RevealValue};
+use app_core::text::{SpanStyle, TextSpan};
 
 fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -26,6 +28,8 @@ fn layer(content: &str) -> TextLayer {
         content: content.into(),
         style: TextStyle::default(),
         spans: Vec::new(),
+        rich: Vec::new(),
+        reveal: None,
     }
 }
 
@@ -463,8 +467,249 @@ fn text_timing() {
         ..FontSources::default()
     });
     let library = started.elapsed();
+    // Design `text-advanced.md` §8: a curved, rich, soft-revealed 60-char title.
+    let mut advanced = layer("Sixty characters of a curved title with rich spans\nline two");
+    advanced.style.curve = 0.4;
+    advanced.style.stroke.enabled = true;
+    advanced.style.shadow.enabled = true;
+    advanced.rich = vec![span(0, 5, bold_style()), span(10, 20, sized(1.5))];
+    let started = Instant::now();
+    for i in 0..runs {
+        advanced.reveal = Some(RevealValue {
+            unit: RevealUnit::Char,
+            position: 10.0 + i as f32 / 8.0,
+            soft: 3.0,
+        });
+        engine.raster(&advanced, canvas, 1.0);
+    }
+    let rich = started.elapsed() / runs;
     eprintln!(
         "layout {layout:?} (budget 1 ms), raster+stroke {stroke:?} (4 ms), \
-         raster+shadow+glow {effects:?} (8 ms), library with system fonts {library:?} (300 ms)"
+         raster+shadow+glow {effects:?} (8 ms), library with system fonts {library:?} (300 ms), \
+         curved+rich+soft reveal+shadow {rich:?} (4 ms)"
     );
+}
+
+// ---- Rich text, curve, reveal (design `text-advanced.md` §5) ---------------------------------
+
+fn span(start: u32, end: u32, style: SpanStyle) -> TextSpan {
+    TextSpan { start, end, style }
+}
+
+fn bold_style() -> SpanStyle {
+    SpanStyle {
+        weight: Some(700),
+        ..SpanStyle::default()
+    }
+}
+
+fn sized(size: f32) -> SpanStyle {
+    SpanStyle {
+        size: Some(size),
+        ..SpanStyle::default()
+    }
+}
+
+/// Pixels that differ between two rasters of one size, left and right of `split`.
+fn changed(a: &TextImage, b: &TextImage, split: u32) -> (usize, usize) {
+    assert_eq!((a.width, a.height), (b.width, b.height));
+    let (mut left, mut right) = (0, 0);
+    for y in 0..a.height {
+        for x in 0..a.width {
+            if pixel(a, x, y) != pixel(b, x, y) {
+                if x < split {
+                    left += 1;
+                } else {
+                    right += 1;
+                }
+            }
+        }
+    }
+    (left, right)
+}
+
+#[test]
+fn a_size_span_makes_its_line_taller_and_the_box_bigger() {
+    let mut engine = TextEngine::new(test_fonts());
+    let plain = layer("Small BIG\nnext");
+    let (w0, h0) = engine.measure(&plain, CANVAS);
+    let mut rich = plain.clone();
+    rich.rich = vec![span(6, 9, sized(2.0))];
+    let (w1, h1) = engine.measure(&rich, CANVAS);
+    assert!(w1 > w0 && h1 > h0, "{w0}x{h0} -> {w1}x{h1}");
+    // The second line moves down by the extra height of the first.
+    let line_y = |e: &mut TextEngine, l: &TextLayer| e.glyph_positions(l, CANVAS)[10].1;
+    let size = |e: &mut TextEngine, l: &TextLayer| e.measure(l, CANVAS).1;
+    let gap0 = line_y(&mut engine, &plain) - engine.glyph_positions(&plain, CANVAS)[0].1;
+    let gap1 = line_y(&mut engine, &rich) - engine.glyph_positions(&rich, CANVAS)[0].1;
+    assert!(gap1 > gap0, "{gap0} -> {gap1}");
+    assert!(size(&mut engine, &rich) > size(&mut engine, &plain));
+}
+
+#[test]
+fn a_bold_span_draws_heavier_and_a_colour_span_recolours_only_its_word() {
+    let mut engine = TextEngine::new(test_fonts());
+    let mut title = layer("AAAA BBBB");
+    title.style.size = 0.2;
+    // Without a size span nothing moves: the same rectangle and glyph positions.
+    let plain = engine.raster(&title, CANVAS, 1.0);
+    let positions = engine.glyph_positions(&title, CANVAS);
+    let mut red = title.clone();
+    red.rich = vec![span(
+        5,
+        9,
+        SpanStyle {
+            color: Some(app_core::Rgba8::rgb(255, 0, 0)),
+            ..SpanStyle::default()
+        },
+    )];
+    let coloured = engine.raster(&red, CANVAS, 1.0);
+    assert_eq!(engine.glyph_positions(&red, CANVAS), positions);
+    let (left, right) = changed(&plain, &coloured, plain.width / 2);
+    assert_eq!(left, 0, "the first word is unchanged");
+    assert!(right > 100, "{right} pixels of the second word changed");
+
+    let mut bold = title.clone();
+    bold.rich = vec![span(0, 4, bold_style())];
+    let ink = |image: &TextImage| image.pixels.chunks(4).map(|p| u32::from(p[3])).sum::<u32>();
+    let heavy = engine.raster(&bold, CANVAS, 1.0);
+    let half = |image: &TextImage, right: bool| {
+        let mut sum = 0u32;
+        for y in 0..image.height {
+            for x in 0..image.width {
+                if (x >= image.width / 2) == right {
+                    sum += u32::from(pixel(image, x, y)[3]);
+                }
+            }
+        }
+        sum
+    };
+    assert!(ink(&heavy) > ink(&plain));
+    assert!(
+        half(&heavy, false) > half(&plain, false),
+        "the bold word has more ink"
+    );
+}
+
+#[test]
+fn upper_case_maps_a_span_over_both_letters_of_sharp_s() {
+    let mut engine = TextEngine::new(test_fonts());
+    let mut title = layer("aßb");
+    title.style.case = app_core::text::TextCase::Upper;
+    title.style.size = 0.2;
+    let plain = engine.raster(&title, CANVAS, 1.0);
+    // "ß" is bytes 1..3 of the typed content; displayed as "SS".
+    title.rich = vec![span(
+        1,
+        3,
+        SpanStyle {
+            color: Some(app_core::Rgba8::rgb(255, 0, 0)),
+            ..SpanStyle::default()
+        },
+    )];
+    let layout = engine.layout(&title, CANVAS);
+    let styled: Vec<u16> = layout.glyphs.iter().filter_map(|g| g.span).collect();
+    assert_eq!(styled, [0, 0], "both S glyphs belong to the span");
+    let coloured = engine.raster(&title, CANVAS, 1.0);
+    let (left, right) = changed(&plain, &coloured, 0);
+    assert_eq!(left, 0);
+    assert!(right > 50);
+}
+
+#[test]
+fn curve_zero_keeps_positions_and_a_curve_keeps_the_middle_glyph() {
+    let mut engine = TextEngine::new(test_fonts());
+    let title = layer("ABCDE");
+    let straight = engine.glyph_positions(&title, CANVAS);
+    let straight_size = engine.measure(&title, CANVAS);
+    let mut zero = title.clone();
+    zero.style.curve = 0.0;
+    assert_eq!(engine.glyph_positions(&zero, CANVAS), straight);
+    for curve in [0.5f32, -0.5] {
+        let mut bent = title.clone();
+        bent.style.curve = curve;
+        let size = engine.measure(&bent, CANVAS);
+        assert!(size.1 > straight_size.1, "{curve}: the rectangle grows");
+        let layout = engine.layout(&bent, CANVAS);
+        let placements = layout.glyph_placements();
+        // The middle glyph (C) keeps its place relative to the rectangle centre and stays level.
+        let centre = |p: (f32, f32), s: (f32, f32)| (p.0 - s.0 / 2.0, p.1 - s.1 / 2.0);
+        let (mx, my) = centre((placements[2].0, placements[2].1), size);
+        let (sx, sy) = centre(straight[2], straight_size);
+        assert!((mx - sx).abs() < 0.5 && (my - sy).abs() < 0.5, "{curve}");
+        assert!(placements[2].2.abs() < 0.05, "{curve}: the middle is level");
+        // Symmetric angles, sign of the curve: an arch turns the right end clockwise.
+        let (first, last) = (placements[0].2, placements[4].2);
+        assert!((first + last).abs() < 0.05, "{first} {last}");
+        assert_eq!(last > 0.0, curve > 0.0);
+        // An arch's ends drop below the middle, a smile's rise above it.
+        assert_eq!(placements[0].1 > placements[2].1, curve > 0.0);
+    }
+}
+
+#[test]
+fn a_cut_reveal_hides_exactly_the_later_units() {
+    let mut engine = TextEngine::new(test_fonts());
+    let mut title = layer("AB CD");
+    title.style.size = 0.2;
+    let full = engine.raster(&title, CANVAS, 1.0);
+    let positions = engine.glyph_positions(&title, CANVAS);
+    let reveal = |position| RevealValue {
+        unit: RevealUnit::Char,
+        position,
+        soft: 0.0,
+    };
+    // Units: A B C D. Position 2 shows "AB".
+    title.reveal = Some(reveal(2.0));
+    let half = engine.raster(&title, CANVAS, 1.0);
+    assert_eq!(
+        engine.glyph_positions(&title, CANVAS),
+        positions,
+        "paint only"
+    );
+    assert_eq!((half.width, half.height), (full.width, full.height));
+    let split = positions[2].0 as u32; // the space before "CD"
+    let (left, right) = changed(&full, &half, split);
+    assert_eq!(left, 0, "AB unchanged");
+    assert!(right > 100, "CD hidden");
+    assert!(
+        (split..half.width).all(|x| (0..half.height).all(|y| pixel(&half, x, y)[3] == 0)),
+        "nothing right of AB"
+    );
+    // Everything revealed draws like no reveal; nothing revealed draws nothing.
+    title.reveal = Some(reveal(4.0));
+    assert_eq!(engine.raster(&title, CANVAS, 1.0), full);
+    title.reveal = Some(reveal(0.0));
+    assert!(
+        engine
+            .raster(&title, CANVAS, 1.0)
+            .pixels
+            .iter()
+            .all(|&b| b == 0)
+    );
+}
+
+#[test]
+fn a_soft_reveal_fades_the_next_unit() {
+    let mut engine = TextEngine::new(test_fonts());
+    let mut title = layer("AB");
+    title.style.size = 0.2;
+    let full = engine.raster(&title, CANVAS, 1.0);
+    title.reveal = Some(RevealValue {
+        unit: RevealUnit::Char,
+        position: 1.5,
+        soft: 1.0,
+    });
+    let soft = engine.raster(&title, CANVAS, 1.0);
+    let max_alpha = |image: &TextImage, from: u32, to: u32| {
+        (from..to)
+            .flat_map(|x| (0..image.height).map(move |y| (x, y)))
+            .map(|(x, y)| pixel(image, x, y)[3])
+            .max()
+            .unwrap_or(0)
+    };
+    let mid = engine.glyph_positions(&title, CANVAS)[1].0 as u32;
+    assert_eq!(max_alpha(&soft, 0, mid - 2), max_alpha(&full, 0, mid - 2));
+    let b = max_alpha(&soft, mid + 2, soft.width);
+    assert!((100..=155).contains(&b), "B at half alpha: {b}");
 }

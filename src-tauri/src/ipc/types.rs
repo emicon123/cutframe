@@ -2213,6 +2213,31 @@ pub struct EffectInfo {
     /// Not shown in the library: a package with its own inspector section (`mask`,
     /// `chroma-key`) or an internal helper.
     pub hidden: bool,
+    /// An animation that reveals text per char or word (F2.20, an `animation.reveal` block):
+    /// offered for titles and captions only; `setClipAnimation` skips other clips.
+    pub text_only: bool,
+}
+
+/// What a text template adds (F2.19, design `text-advanced.md` §4): the data comes from the UI's
+/// template list (style, the localised default text, animations, position).
+#[derive(Debug, Clone, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TextTemplate {
+    /// At most 10 000 bytes.
+    pub content: String,
+    pub style: app_core::text::TextStyle,
+    /// At most one per slot; `combo` together with `in` or `out` is `invalidEdit`.
+    pub animations: Vec<TemplateAnimation>,
+    /// The clip position (canvas widths / heights from the centre); `null` = centred.
+    pub position: Option<app_core::props::Vec2>,
+}
+
+/// One animation of a [`TextTemplate`], at its package's default duration.
+#[derive(Debug, Clone, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateAnimation {
+    pub slot: AnimationSlot,
+    pub effect: EffectId,
 }
 
 /// The preview strip of a package: `frames` tiles of 160 x 90 side by side, served by
@@ -2293,6 +2318,7 @@ impl EffectInfo {
             slots: manifest.slots().to_vec(),
             looping: manifest.looping(),
             hidden: manifest.hidden,
+            text_only: manifest.text_only(),
         }
     }
 }

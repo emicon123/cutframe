@@ -280,6 +280,11 @@ pub enum ClipSource {
         /// Word timings (captions, [`crate::captions::words_valid`]); empty for titles and for
         /// captions without timings.
         words: Vec<crate::captions::CaptionWord>,
+        /// Rich-text overrides on byte ranges of `content` (F2.14,
+        /// [`crate::text::spans_valid`]); empty for plain text. Absent in files written before
+        /// schema 14.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        spans: Vec<crate::text::TextSpan>,
     },
     /// An adjustment segment (design `effects.md` §4.2): draws nothing itself; its clip's
     /// `effects` run over the canvas composited below it. Adjustment tracks only.
@@ -359,6 +364,7 @@ impl Clip {
                 content: content.into(),
                 style: crate::text::TextStyle::default(),
                 words: Vec::new(),
+                spans: Vec::new(),
             },
             ..Self::color(name, start, duration, Rgba8::BLACK)
         }

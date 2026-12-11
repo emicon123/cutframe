@@ -1,0 +1,20 @@
+{
+  "id": "typewriter-out",
+  "version": 1,
+  "kind": "animation",
+  "category": "text",
+  "name": { "en": "Typewriter out", "pl": "Kasowanie liter" },
+  "description": {
+    "en": "Erases the text one letter at a time, last letter first.",
+    "pl": "Kasuje tekst litera po literze, od końca."
+  },
+  "tags": {
+    "en": ["typewriter", "erase", "backspace", "letters", "text"],
+    "pl": ["maszyna", "kasowanie", "litery", "tekst"]
+  },
+  "animation": {
+    "slots": ["out"],
+    "defaultDurationMs": 1000,
+    "reveal": { "unit": "char" }
+  }
+}

@@ -1,7 +1,8 @@
 //! Cache keys of text layers: blake3 over everything that changes the layout or the pixels
 //! (design `text.md` §5.3). Floats are hashed by their bits; nothing is allocated.
 
-use app_core::text::{TextAlign, TextCase, TextFill};
+use app_core::effects::RevealUnit;
+use app_core::text::{TextAlign, TextCase, TextFill, TextSpan};
 use app_core::{Rgba8, TextStyle};
 
 use crate::render::TextLayer;
@@ -80,16 +81,39 @@ impl Key {
         self.color(h.color);
         self.bool(h.box_enabled);
         self.color(h.box_color);
+        self.f32(s.curve);
+    }
+    /// An optional value: a presence byte, then the value (or nothing).
+    fn opt<T>(&mut self, value: Option<T>, write: impl FnOnce(&mut Self, T)) {
+        self.bool(value.is_some());
+        if let Some(value) = value {
+            write(self, value);
+        }
+    }
+    fn rich(&mut self, spans: &[TextSpan]) {
+        self.u64(spans.len() as u64);
+        for span in spans {
+            self.u32(span.start);
+            self.u32(span.end);
+            let o = &span.style;
+            self.opt(o.color, Self::color);
+            self.opt(o.weight, |k, w| k.u32(u32::from(w)));
+            self.opt(o.italic, Self::bool);
+            self.opt(o.underline, Self::bool);
+            self.opt(o.size, Self::f32);
+        }
     }
 }
 
-/// The key of `layer` laid out on a `canvas`: content, style, spans and canvas size.
+/// The key of `layer` laid out on a `canvas`: content, style, rich-text spans, fill spans, the
+/// reveal and canvas size. A cut reveal keys whole units and a soft one 1/8 units (the plan
+/// quantises the position), so a typewriter re-rasters once per char, not per frame.
 pub fn layer_key(layer: &TextLayer, canvas: (u32, u32)) -> [u8; 32] {
     key(layer, canvas, true)
 }
 
-/// The key of `layer`'s layout: [`layer_key`] without the spans, which only paint (a new karaoke
-/// word re-rasters but does not lay the text out again).
+/// The key of `layer`'s layout: [`layer_key`] without the fill spans and the reveal, which only
+/// paint (a new karaoke word or a typed char re-rasters but does not lay the text out again).
 pub(super) fn layout_key(layer: &TextLayer, canvas: (u32, u32)) -> [u8; 32] {
     key(layer, canvas, false)
 }
@@ -98,7 +122,16 @@ fn key(layer: &TextLayer, canvas: (u32, u32), spans: bool) -> [u8; 32] {
     let mut key = Key(blake3::Hasher::new());
     key.bytes(layer.content.as_bytes());
     key.style(&layer.style);
+    key.rich(&layer.rich);
     if spans {
+        key.opt(layer.reveal, |k, r| {
+            k.u32(match r.unit {
+                RevealUnit::Char => 0,
+                RevealUnit::Word => 1,
+            });
+            k.f32(r.position);
+            k.f32(r.soft);
+        });
         key.u64(layer.spans.len() as u64);
         for span in &layer.spans {
             key.u32(span.range.start);
@@ -123,6 +156,8 @@ mod tests {
             content: "Hello".into(),
             style: TextStyle::default(),
             spans: Vec::new(),
+            rich: Vec::new(),
+            reveal: None,
         }
     }
 
@@ -157,5 +192,57 @@ mod tests {
         let mut other = layer();
         other.style.highlight.box_enabled = true;
         assert_ne!(base, layer_key(&other, (1920, 1080)));
+    }
+
+    /// Curve and rich spans change the layout; a reveal changes only the raster (design
+    /// `text-advanced.md` §5.4).
+    #[test]
+    fn curve_and_spans_change_the_layout_a_reveal_only_the_raster() {
+        use app_core::effects::RevealValue;
+        use app_core::text::SpanStyle;
+
+        let canvas = (1920, 1080);
+        let base = layout_key(&layer(), canvas);
+        let mut curved = layer();
+        curved.style.curve = 0.5;
+        assert_ne!(base, layout_key(&curved, canvas));
+        let bold = |weight| TextSpan {
+            start: 0,
+            end: 2,
+            style: SpanStyle {
+                weight,
+                ..SpanStyle::default()
+            },
+        };
+        let mut rich = layer();
+        rich.rich.push(bold(Some(700)));
+        let with_span = layout_key(&rich, canvas);
+        assert_ne!(base, with_span);
+        rich.rich[0] = bold(Some(800));
+        assert_ne!(with_span, layout_key(&rich, canvas));
+        rich.rich[0].style.weight = None;
+        rich.rich[0].style.italic = Some(false);
+        assert_ne!(with_span, layout_key(&rich, canvas), "presence is keyed");
+
+        let mut revealed = layer();
+        let reveal = RevealValue {
+            unit: RevealUnit::Char,
+            position: 2.0,
+            soft: 0.0,
+        };
+        revealed.reveal = Some(reveal);
+        assert_eq!(base, layout_key(&revealed, canvas));
+        let raster = layer_key(&revealed, canvas);
+        assert_ne!(layer_key(&layer(), canvas), raster);
+        revealed.reveal = Some(RevealValue {
+            position: 3.0,
+            ..reveal
+        });
+        assert_ne!(raster, layer_key(&revealed, canvas));
+        revealed.reveal = Some(RevealValue {
+            unit: RevealUnit::Word,
+            ..reveal
+        });
+        assert_ne!(raster, layer_key(&revealed, canvas));
     }
 }

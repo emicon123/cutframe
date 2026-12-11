@@ -129,6 +129,7 @@ impl AddCaptions {
                 content: caption.text.clone(),
                 style: self.style.clone(),
                 words,
+                spans: Vec::new(),
             };
             if let Some(visual) = &mut clip.visual {
                 visual.position.value.y = self.position_y;
@@ -233,7 +234,13 @@ impl SplitCaption {
 
     /// The two halves of the caption.
     fn halves(&self, project: &Project, clip: &Clip) -> Result<(Clip, Clip), CommandError> {
-        let ClipSource::Text { content, words, .. } = &clip.source else {
+        let ClipSource::Text {
+            content,
+            words,
+            spans,
+            ..
+        } = &clip.source
+        else {
             return Err(CommandError::InvalidValue);
         };
         let at = self.at as usize;
@@ -301,16 +308,25 @@ impl SplitCaption {
         right.name = text_name(right_text);
         retime_keyframes(&mut left, Time::ZERO);
         retime_keyframes(&mut right, offset);
-        for (half, text, mut half_words) in [
-            (&mut left, left_text, left_words),
-            (&mut right, right_text, right_words),
+        let left_spans = crate::text::slice_spans(spans, 0..left_len);
+        let right_spans = crate::text::slice_spans(spans, right_off..content.len() as u32);
+        for (half, text, mut half_words, half_spans) in [
+            (&mut left, left_text, left_words, left_spans),
+            (&mut right, right_text, right_words, right_spans),
         ] {
             if !words_valid(text, &half_words, half.duration) {
                 half_words.clear();
             }
-            if let ClipSource::Text { content, words, .. } = &mut half.source {
+            if let ClipSource::Text {
+                content,
+                words,
+                spans,
+                ..
+            } = &mut half.source
+            {
                 *content = text.to_owned();
                 *words = half_words;
+                *spans = half_spans;
             }
         }
         Ok((left, right))
@@ -409,10 +425,12 @@ impl Command for MergeCaptions {
         let base = &parts[0];
         let mut content = String::new();
         let mut words: Vec<CaptionWord> = Vec::new();
+        let mut span_parts: Vec<(u32, &[crate::text::TextSpan])> = Vec::new();
         for part in parts {
             let ClipSource::Text {
                 content: text,
                 words: part_words,
+                spans: part_spans,
                 ..
             } = &part.source
             else {
@@ -423,6 +441,7 @@ impl Command for MergeCaptions {
             }
             let byte_offset = content.len() as u32;
             content.push_str(text);
+            span_parts.push((byte_offset, part_spans));
             let shift = part.start - base.start;
             let part_words = if part_words.is_empty() && any_words {
                 spread_words(text, part.duration)
@@ -445,14 +464,20 @@ impl Command for MergeCaptions {
         if !words_valid(&content, &words, merged.duration) {
             words.clear();
         }
+        let spans = crate::text::concat_spans(&span_parts);
+        if spans.len() > crate::text::MAX_TEXT_SPANS {
+            return Err(CommandError::InvalidValue);
+        }
         if let ClipSource::Text {
             content: text,
             words: merged_words,
+            spans: merged_spans,
             ..
         } = &mut merged.source
         {
             *text = content;
             *merged_words = words;
+            *merged_spans = spans;
         }
         self.merged = Some(merged.id);
         let clips = &mut project.tracks[track_index].clips;

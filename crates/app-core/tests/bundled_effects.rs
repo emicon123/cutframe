@@ -48,3 +48,31 @@ fn the_adjust_package_is_neutral_by_default() {
         );
     }
 }
+
+/// The four text reveal packages (F2.20) load, sit in the `text` category and reveal text only
+/// in the in or out slot (design `text-advanced.md` §3.4).
+#[test]
+fn the_reveal_packages_are_text_only() {
+    use app_core::effects::{AnimationSlot, RevealUnit};
+
+    for (id, slot, unit, soft) in [
+        ("typewriter", AnimationSlot::In, RevealUnit::Char, 0.0),
+        ("typewriter-out", AnimationSlot::Out, RevealUnit::Char, 0.0),
+        ("word-by-word", AnimationSlot::In, RevealUnit::Word, 0.0),
+        ("letters-fade-in", AnimationSlot::In, RevealUnit::Char, 3.0),
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../effects")
+            .join(id)
+            .join("effect.json");
+        let text = std::fs::read_to_string(&path).expect("readable");
+        let manifest = EffectManifest::parse(&text).unwrap_or_else(|err| panic!("{id}: {err}"));
+        assert_eq!(manifest.kind, EffectKind::Animation, "{id}");
+        assert_eq!(manifest.category, "text", "{id}");
+        assert!(manifest.name.contains_key("pl"), "{id}: Polish name");
+        let spec = manifest.animation.expect("an animation block");
+        assert_eq!(spec.slots, [slot], "{id}");
+        let reveal = spec.reveal.expect("a reveal block");
+        assert_eq!((reveal.unit, reveal.soft), (unit, soft), "{id}");
+    }
+}
