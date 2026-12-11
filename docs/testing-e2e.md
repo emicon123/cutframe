@@ -118,6 +118,7 @@ the user (PowerShell): `[Environment]::SetEnvironmentVariable('CUTFRAME_TEST_MED
 | `06-playback` | 6 | Space plays, the playhead advances in real time, Space pauses and the playhead stays |
 | `07-export` | 7 | 2-second timeline exported at 1080p H.264 into the work folder; ffprobe: 1920x1080 H.264 at 30 fps, stereo AAC, duration 2 s |
 | `08-preferences-locale` | 8 | language Polish, File → Exit, restart: Polish; English, restart: English; back to System |
+| `14-text-advanced` | task 0590 | a title; Ctrl+B and a red colour on one word in the docked editor, undo/redo; a Library style; curve 40 %; an own style saved and deleted; the typewriter reveal from the Library; every template once; save, reopen (spans, curve, animations kept); 1080p H.264 export |
 | `09-filters-adjust` | task 0540 | the Mono classic filter from the inspector makes the readback grey; exposure typed into the Adjust tab is stored; the compare toggle shows colour left of the divider and grey right of it; "Add adjustment layer" puts a neutral `adjust` clip on a new adjustment track |
 | `10-transitions` | task 0550 | a click next to the cut selects it; the cross dissolve from the inspector's package grid goes on the left clip; a typed 1 s duration is stored as one history entry; undo restores the duration, then removes the transition |
 | `11-compositing` | task 0560 | the circle mask from the inspector darkens the top edge and keeps the centre; "None" removes it |

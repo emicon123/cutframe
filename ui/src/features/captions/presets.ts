@@ -2,41 +2,17 @@
  * Caption style presets (F3.03; design `captions.md` §6): whole `TextStyle` values the UI sends
  * with `setTextStyle({ key: "style" })` or as the style of new captions. Data only; Rust validates
  * every value. Bundled fonts only (`text.md` §12), so a preset looks the same on every computer.
- * Task 0590 moves presets into the text-preset library later.
+ * The title styles of the Library live in `features/text/presets.ts` (task 0590).
  */
-import type { TextHighlight, TextStyle } from "@/bindings";
+import type { TextStyle } from "@/bindings";
+import { DEFAULT_HIGHLIGHT, DEFAULT_TEXT_STYLE } from "@/features/text/presets";
+
+/** Re-exported for the caption code that imports the defaults from here. */
+export { DEFAULT_HIGHLIGHT, DEFAULT_TEXT_STYLE };
 
 export type CaptionPresetId = "clean" | "boldOutline" | "box" | "yellowKaraoke" | "shortsPop";
 
 export type CaptionPreset = { id: CaptionPresetId; style: TextStyle };
-
-/** Rust's `TextHighlight::default()`: off, yellow word, pink box. */
-export const DEFAULT_HIGHLIGHT: TextHighlight = {
-  enabled: false,
-  color: "#ffd400ff",
-  boxEnabled: false,
-  boxColor: "#e0245eff",
-};
-
-/** Rust's `TextStyle::default()` (Noto Sans, white, centred, wrapped, no effects). */
-export const DEFAULT_TEXT_STYLE: TextStyle = {
-  font: { family: "Noto Sans", weight: 400, italic: false },
-  size: 0.08,
-  fill: { color: "#ffffffff", gradient: { enabled: false, to: "#ffd400ff", angle: 90 } },
-  underline: false,
-  case: "asTyped",
-  align: "center",
-  letterSpacing: 0,
-  lineSpacing: 1.2,
-  wrap: true,
-  wrapWidth: 0.9,
-  stroke: { enabled: false, color: "#000000ff", width: 0.08 },
-  shadow: { enabled: false, color: "#00000099", blur: 0.06, distance: 0.06, angle: 45 },
-  background: { enabled: false, color: "#000000b3", padding: 0.25, cornerRadius: 0.2 },
-  glow: { enabled: false, color: "#ffffffcc", radius: 0.3 },
-  curve: 0,
-  highlight: DEFAULT_HIGHLIGHT,
-};
 
 /** What every caption preset shares: smaller than a title, wrapped to 80 % of the width. */
 const CAPTION_BASE: TextStyle = { ...DEFAULT_TEXT_STYLE, size: 0.055, lineSpacing: 1.15, wrapWidth: 0.8 };

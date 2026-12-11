@@ -47,6 +47,10 @@ export type ClipSnapshot = {
     enabled?: boolean;
     params: { [key: string]: { value: unknown } };
   }[];
+  /** In / out / combo motion presets (task 0580) and text reveals (task 0590). */
+  animations?: {
+    [slot in "in" | "out" | "combo"]?: { effect: { id: string; version: number }; duration: number };
+  };
   /** The transition into the next clip (task 0550). */
   transition?: {
     effect: { id: string; version: number };

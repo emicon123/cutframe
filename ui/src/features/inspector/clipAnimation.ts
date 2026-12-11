@@ -10,14 +10,21 @@ import type { Locale } from "@/i18n";
 /** The three slots, in display order. */
 export const ANIMATION_SLOTS: readonly AnimationSlot[] = ["in", "out", "combo"];
 
-/** The animation packages that fill `slot`, in the UI language's name order. */
+/**
+ * The animation packages that fill `slot`, in the UI language's name order. Text reveals
+ * (`textOnly`, F2.20) only when `allowTextOnly`: every selected clip is a title or caption.
+ */
 export function animationOptions(
   effects: readonly EffectInfo_Serialize[],
   slot: AnimationSlot,
   locale: Locale,
+  allowTextOnly = true,
 ): EffectInfo_Serialize[] {
   return effects
-    .filter((effect) => effect.kind === "animation" && effect.slots.includes(slot))
+    .filter(
+      (effect) =>
+        effect.kind === "animation" && effect.slots.includes(slot) && (allowTextOnly || !effect.textOnly),
+    )
     .sort((a, b) => localized(a.name, locale).localeCompare(localized(b.name, locale)));
 }
 

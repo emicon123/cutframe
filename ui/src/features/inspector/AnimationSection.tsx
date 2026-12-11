@@ -27,7 +27,7 @@ import {
   animationWindowsScaled,
 } from "./clipAnimation";
 import { NumberField } from "./fields";
-import { anyLocked, type InspectorItem, type SectionProps, shared } from "./sections";
+import { anyLocked, type InspectorItem, isText, type SectionProps, shared } from "./sections";
 import { formatDurationSeconds, parseDuration } from "./values";
 
 export function AnimationSection({ targets, project }: SectionProps) {
@@ -42,6 +42,8 @@ export function AnimationSection({ targets, project }: SectionProps) {
   const disabled = anyLocked(targets);
   const frame = frameDuration(project.settings.frameRate);
   const scaled = targets.some((item) => animationWindowsScaled(item.clip.animations, item.clip.duration));
+  // Text reveals (F2.20) are offered only when every selected clip is a title or caption.
+  const allText = targets.every(isText);
 
   return (
     <>
@@ -54,6 +56,7 @@ export function AnimationSection({ targets, project }: SectionProps) {
           ids={ids}
           frame={frame}
           disabled={disabled}
+          allText={allText}
         />
       ))}
       {scaled && <p className="text-xs text-muted-foreground">{t.inspector.animation.scaled}</p>}
@@ -69,13 +72,14 @@ type AnimationRowProps = {
   ids: readonly ClipId[];
   frame: Time;
   disabled: boolean;
+  allText: boolean;
 };
 
-function AnimationRow({ slot, targets, effects, ids, frame, disabled }: AnimationRowProps) {
+function AnimationRow({ slot, targets, effects, ids, frame, disabled, allText }: AnimationRowProps) {
   const id = useId();
   const effect = shared(targets, (item) => animationEffectId(item.clip.animations, slot), null);
   const duration = shared(targets, (item) => animationDuration(item.clip.animations, slot), 0);
-  const options = animationOptions(effects, slot, locale);
+  const options = animationOptions(effects, slot, locale, allText);
   const selected = effect.mixed ? "" : (effect.value ?? "");
   const known = selected === "" || options.some((option) => option.id === selected);
   const current = options.find((option) => option.id === selected) ?? null;

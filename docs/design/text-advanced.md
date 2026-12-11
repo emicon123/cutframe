@@ -770,3 +770,21 @@ Implemented as designed, with these deviations:
   never evicts an entry used in the current composite; a reveal's partial rasters are used until
   the next step and then never again, so they are evicted first and steady titles stay cached
   (documented at `RASTER_CACHE_ENTRIES` and in `07-preview-and-render.md`).
+
+## As built (frontend, task 0590 F1-F5)
+
+Implemented as designed, with these deviations:
+
+- **Save style…** sits under the content field of the inspector's Text section (sections have no
+  header actions); it shows for one selected title or caption.
+- **Colour swatch** in the dock toolbar is the native colour input (the same picker the inspector's
+  `ColorField` uses), not a popover; its byte range is taken when the picker is pressed. Focus
+  moving from the textarea to it keeps the dock open.
+- **Toggle values:** a button sends the override only where the clip style differs; toggling back
+  to the clip's own value sends `null`, so no empty span is left (`richText.ts` `toggleValue`).
+  A size of 1 is sent as `null` the same way.
+- **Library:** a text-only animation tile (reveals) applies on click only when a title or caption
+  is selected (else it is just a drag source), so a click on a video selection does not end in an
+  `invalidEdit` toast. The Text tab hides the favourites star (styles and templates have no
+  favourites).
+- `presets.test.ts` reads `effects/*/effect.json` with `node:fs` instead of `import.meta.glob`.

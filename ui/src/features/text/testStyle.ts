@@ -20,7 +20,9 @@ export const TEXT_STYLE: TextStyle = {
   highlight: { enabled: false, color: "#ffd400ff", boxEnabled: false, boxColor: "#e0245eff" },
 };
 
+type TextSource = Extract<ClipSource_Serialize, { kind: "text" }>;
+
 /** A text clip source with `content` and the default style, changed by `style`. */
-export function textSource(content: string, style: Partial<TextStyle> = {}): ClipSource_Serialize {
+export function textSource(content: string, style: Partial<TextStyle> = {}): TextSource {
   return { kind: "text", content, style: { ...TEXT_STYLE, ...style }, words: [] };
 }

@@ -35,7 +35,9 @@ import { usePreferencesStore } from "@/features/preferences/preferencesStore";
 import { locale, t } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { run } from "@/stores/appStore";
+import { useProjectStore } from "@/stores/projectStore";
 import { selectionStore } from "@/stores/selectionStore";
+import { isTextClip } from "@/features/text/addText";
 
 import {
   animationSlotFor,
@@ -54,6 +56,8 @@ import {
   startEffectDrag,
 } from "./effectDragStore";
 import { retryEffects, toggleFavoriteEffect, useLibraryStore } from "./libraryStore";
+import { Chip } from "./Chip";
+import { TextLibrary } from "./TextLibrary";
 
 /** A press becomes a drag after this many px (as in the media panel). */
 const DRAG_THRESHOLD = 4;
@@ -92,27 +96,32 @@ export function LibraryPanel({ tabs }: { tabs?: ReactNode }) {
   );
 }
 
+/** A tab of the panel: a catalog kind, or the UI-only Text tab (task 0590). */
+type LibraryTab = EffectKind | "text";
+
 /** Search, kind tabs, category chips and the tiles of the packages that pass all three. */
 function Browser({ effects }: { effects: EffectInfo_Serialize[] }) {
-  const [kind, setKind] = useState<EffectKind | null>(null);
+  const [kind, setKind] = useState<LibraryTab | null>(null);
   const [category, setCategory] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [favouritesOnly, setFavouritesOnly] = useState(false);
   const favorites = usePreferencesStore((s) => s.preferences?.favoriteEffects ?? NO_FAVORITES);
 
-  const kinds = kindsOf(effects);
-  const activeKind = kind !== null && kinds.includes(kind) ? kind : (kinds[0] ?? null);
-  if (activeKind === null) return <EmptyState />;
-  const categories = categoriesOf(effects, activeKind);
+  const kinds: LibraryTab[] = [...kindsOf(effects), "text"];
+  const activeKind = kind !== null && kinds.includes(kind) ? kind : (kinds[0] ?? "text");
+  const text = activeKind === "text";
+  const categories = text ? [] : categoriesOf(effects, activeKind);
   const activeCategory = category !== null && categories.includes(category) ? category : null;
-  const visible = visibleEffects(effects, {
-    kind: activeKind,
-    category: activeCategory,
-    query,
-    favorites,
-    favouritesOnly,
-    locale,
-  });
+  const visible = text
+    ? []
+    : visibleEffects(effects, {
+        kind: activeKind,
+        category: activeCategory,
+        query,
+        favorites,
+        favouritesOnly,
+        locale,
+      });
 
   return (
     <>
@@ -125,8 +134,8 @@ function Browser({ effects }: { effects: EffectInfo_Serialize[] }) {
           <Input
             type="search"
             value={query}
-            placeholder={t.library.searchPlaceholder}
-            aria-label={t.library.search}
+            placeholder={text ? t.library.text.search : t.library.searchPlaceholder}
+            aria-label={text ? t.library.text.search : t.library.search}
             className="h-7 pr-7 pl-7 text-xs md:text-xs [&::-webkit-search-cancel-button]:hidden"
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
@@ -148,17 +157,19 @@ function Browser({ effects }: { effects: EffectInfo_Serialize[] }) {
             </Button>
           )}
         </div>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          aria-label={t.library.favouritesOnly}
-          title={t.library.favouritesOnly}
-          aria-pressed={favouritesOnly}
-          className={cn(favouritesOnly && "text-primary")}
-          onClick={() => setFavouritesOnly((on) => !on)}
-        >
-          <Star className={cn(favouritesOnly && "fill-current")} aria-hidden />
-        </Button>
+        {!text && (
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label={t.library.favouritesOnly}
+            title={t.library.favouritesOnly}
+            aria-pressed={favouritesOnly}
+            className={cn(favouritesOnly && "text-primary")}
+            onClick={() => setFavouritesOnly((on) => !on)}
+          >
+            <Star className={cn(favouritesOnly && "fill-current")} aria-hidden />
+          </Button>
+        )}
       </div>
 
       {kinds.length > 1 && (
@@ -171,6 +182,7 @@ function Browser({ effects }: { effects: EffectInfo_Serialize[] }) {
             <Chip
               key={key}
               tab
+              testId={`library-kind-${key}`}
               active={key === activeKind}
               onClick={() => {
                 setKind(key);
@@ -182,6 +194,8 @@ function Browser({ effects }: { effects: EffectInfo_Serialize[] }) {
           ))}
         </div>
       )}
+
+      {text && <TextLibrary query={query} />}
 
       {categories.length > 1 && (
         <div className="flex shrink-0 flex-wrap gap-1 border-b px-2 py-1">
@@ -197,7 +211,7 @@ function Browser({ effects }: { effects: EffectInfo_Serialize[] }) {
       )}
 
       <EffectDragChip />
-      {visible.length > 0 ? (
+      {text ? null : visible.length > 0 ? (
         <ul className="grid min-h-0 flex-1 auto-rows-min grid-cols-2 gap-2 overflow-y-auto p-2">
           {visible.map((effect) => (
             <EffectTile key={effect.id} effect={effect} favorite={favorites.includes(effect.id)} />
@@ -230,7 +244,12 @@ function EffectTile({ effect, favorite }: { effect: EffectInfo_Serialize; favori
   // Animations apply to the selection on click (task 0580); every kind still drags.
   const selected = useStore(selectionStore, (state) => state.clips);
   const cut = useStore(selectionStore, (state) => state.cut);
-  const slot = animationSlotFor(effect);
+  // Text reveals (F2.20) apply only to titles and captions: without one selected, a click does nothing.
+  const textSelected = useProjectStore((state) => {
+    const tracks = state.state?.project.tracks ?? [];
+    return !effect.textOnly || selected.some((id) => isTextClip(tracks, id));
+  });
+  const slot = textSelected ? animationSlotFor(effect) : null;
   const look = isLookKind(effect.kind) ? effect.kind : null;
   const transition = effect.kind === "transition";
   const stackable = effect.kind === STACK_KIND;
@@ -428,35 +447,6 @@ function EffectDragChip() {
       {name}
     </div>,
     document.body,
-  );
-}
-
-function Chip({
-  active,
-  onClick,
-  children,
-  tab = false,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: ReactNode;
-  /** Inside a tablist: the chip is a tab rather than a toggle button. */
-  tab?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      role={tab ? "tab" : undefined}
-      aria-selected={tab ? active : undefined}
-      aria-pressed={tab ? undefined : active}
-      className={cn(
-        "shrink-0 rounded-md px-1.5 py-0.5 text-2xs font-semibold text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-        active && "bg-accent text-foreground",
-      )}
-      onClick={onClick}
-    >
-      {children}
-    </button>
   );
 }
 

@@ -29,6 +29,7 @@ import {
   type VideoCodec,
 } from "@/bindings";
 import type { PresetLabel } from "@/features/export/presets";
+import type { TextPresetId, TextTemplateId } from "@/features/text/presets";
 
 const APP_NAME = "Cutframe";
 
@@ -1359,6 +1360,14 @@ export const en = {
     text: {
       title: "Text",
       content: "Text content",
+      /** F2.17: saves the title's style as the user's own preset. */
+      saveStyle: "Save style…",
+      saveStyleTitle: "Save text style",
+      saveStyleDescription: "The style appears under My styles in the Library's Text tab.",
+      styleName: "Style name",
+      save: "Save",
+      cancel: "Cancel",
+      styleSaved: (name: string) => `Style ${name} saved`,
       font: {
         title: "Font",
         size: "Size",
@@ -1380,6 +1389,9 @@ export const en = {
         lineSpacing: "Line spacing",
         wrap: "Auto-wrap",
         wrapWidth: "Wrap width",
+        /** F2.15: −100 % (smile) … 100 % (arch). */
+        curve: "Curve",
+        resetCurve: "Straighten the text",
       },
       gradient: {
         title: "Gradient",
@@ -1509,6 +1521,38 @@ export const en = {
         files === 1 ? "1 file could not be imported" : `${files} files could not be imported`,
       reasons: { notAFont: "Not a font file", unreadable: "The file could not be read" },
     },
+    /** Rich-text toolbar of the docked editor (F2.14, design `text-advanced.md` §2). */
+    format: {
+      toolbar: "Text formatting",
+      bold: "Bold",
+      italic: "Italic",
+      underline: "Underline",
+      color: "Text colour",
+      bigger: "Bigger",
+      smaller: "Smaller",
+      clear: "Clear formatting",
+      hint: "Select text to format it",
+    },
+    /** Bundled text styles (F2.16). */
+    presets: {
+      classic: "Classic",
+      boldOutline: "Bold outline",
+      boxed: "Boxed",
+      yellowPop: "Yellow pop",
+      neon: "Neon",
+      sunset: "Sunset",
+      bebasBanner: "Banner",
+      minimal: "Minimal",
+    } satisfies Record<TextPresetId, string>,
+    /** Bundled text templates (F2.19): the name and the default text of the new title. */
+    templates: {
+      bigTitle: { name: "Big title", text: "Big title" },
+      lowerThird: { name: "Lower third", text: "Your name\nWhat you do" },
+      subscribe: { name: "Subscribe", text: "Subscribe!" },
+      typewriter: { name: "Typewriter", text: "Once upon a time…" },
+      neonSign: { name: "Neon sign", text: "Tonight" },
+      arcBadge: { name: "Arc badge", text: "Best of the year" },
+    } satisfies Record<TextTemplateId, { name: string; text: string }>,
   },
   /** The left panel's tabs: the media bin, the effect library and the captions panel. */
   leftPanel: {
@@ -1553,7 +1597,24 @@ export const en = {
       effect: "Effects",
       transition: "Transitions",
       animation: "Animations",
-    } satisfies Record<EffectKind, string>,
+      /** The UI-only Text tab (styles and templates, task 0590). */
+      text: "Text",
+    } satisfies Record<EffectKind | "text", string>,
+    /** The Text tab (F2.16, F2.17, F2.19; design `text-advanced.md` §6.3). */
+    text: {
+      search: "Search text styles",
+      categoriesLabel: "Text categories",
+      templates: "Templates",
+      styles: "Styles",
+      myStyles: "My styles",
+      applyStyle: (name: string) => `Apply ${name} to the selected titles`,
+      addStyled: (name: string) => `Add a title in the ${name} style`,
+      addTemplate: (name: string) => `Add ${name} at the playhead`,
+      deleteStyle: (name: string) => `Delete ${name}`,
+      confirmDelete: (name: string) => `Delete the style ${name}?`,
+      noOwnStyles: "No saved styles yet. Select a title and use Save style… in the inspector.",
+      sample: "Aa",
+    },
     /** Manifest category keys (design §9.1); a newer package's unknown key is shown as it is. */
     categories: {
       natural: "Natural",

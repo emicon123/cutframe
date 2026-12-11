@@ -42,6 +42,7 @@ function LeftPanelTabs({ current }: { current: LeftTab }) {
           type="button"
           role="tab"
           aria-selected={tab === current}
+          data-testid={`left-panel-${tab}`}
           className={cn(
             "rounded-md px-2 py-0.5 font-semibold text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
             tab === current && "bg-accent text-foreground",

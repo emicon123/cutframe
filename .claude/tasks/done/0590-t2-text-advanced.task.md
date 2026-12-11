@@ -1,4 +1,4 @@
-﻿# Task 0590: Rich text, curved text, text presets and animations
+# Task 0590: Rich text, curved text, text presets and animations
 
 **Tier:** 2 · **Agents:** `backend`, `frontend` · **Depends on:** `0510`, `0580`
 **Spec:** `docs/feature-catalog.md` (feature IDs below), `docs/adr/`, `docs/design/`, `CLAUDE.md`

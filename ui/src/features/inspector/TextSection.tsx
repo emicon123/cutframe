@@ -1,20 +1,26 @@
 /**
  * Inspector → Text (F2.02, F2.03): the content of one title, bound to the same `setText` gesture
  * as the docked editor below the preview (`useTextEditor`). Blur and Ctrl+Enter commit, Escape
- * cancels, Enter inserts a line break.
+ * cancels, Enter inserts a line break. *Save style…* keeps the title's style as the user's own
+ * preset (F2.17).
  */
 import type { KeyboardEvent } from "react";
 
 import { useTextEditor } from "@/features/text/useTextEditor";
 import { t } from "@/i18n";
 
+import { SaveTextStyleButton } from "./SaveTextStyleDialog";
 import { anyLocked, type SectionProps } from "./sections";
 
 export function TextSection({ targets }: SectionProps) {
   const [item] = targets;
   if (item?.clip.source.kind !== "text") return null;
+  const disabled = anyLocked(targets);
   return (
-    <ContentField clip={item.clip.id} content={item.clip.source.content} disabled={anyLocked(targets)} />
+    <>
+      <ContentField clip={item.clip.id} content={item.clip.source.content} disabled={disabled} />
+      <SaveTextStyleButton clip={item.clip.id} />
+    </>
   );
 }
 

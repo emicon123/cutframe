@@ -41,6 +41,10 @@ beforeEach(() => {
   hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
   mockCommands({
     setText: ({ content, phase }) => (log.push(`${phase} ${content}`), null),
+    setTextSpanStyle: ({ start, end, value, phase }) => (
+      log.push(`span ${start}-${end} ${JSON.stringify(value)} ${phase}`),
+      null
+    ),
     cancelGesture: () => (log.push("cancel"), null),
   });
 });
@@ -139,5 +143,85 @@ describe("TextEditDock (F2.02, F2.03)", () => {
 
   it("is read-only on a locked track", () => {
     expect(show("Hi", true).disabled).toBe(true);
+  });
+});
+
+describe("TextEditDock formatting toolbar (F2.14)", () => {
+  const select = (field: HTMLTextAreaElement, start: number, end: number) => {
+    field.setSelectionRange(start, end);
+    fireEvent.select(field);
+  };
+  const button = (name: string) => screen.getByRole("button", { name });
+
+  it("disables the buttons and shows the hint without a selection", () => {
+    show("Hello");
+    expect(button(t.text.format.bold)).toHaveProperty("disabled", true);
+    expect(button(t.text.format.clear)).toHaveProperty("disabled", true);
+    expect(screen.getByText(t.text.format.hint)).toBeTruthy();
+  });
+
+  it("commits the typed text, then sends Ctrl+B on the selection as UTF-8 bytes", async () => {
+    const field = show("Hello");
+    type(field, "Źdźbło world");
+    select(field, 0, 6);
+    expect(button(t.text.format.bold)).toHaveProperty("disabled", false);
+    fireEvent.keyDown(field, { key: "b", ctrlKey: true });
+    await settle();
+    expect(log).toEqual(["commit Źdźbło world", 'span 0-9 {"key":"weight","value":700} commit']);
+    // The dock stays open on the same title.
+    expect(textEditStore.getState().clip).toBe("t1");
+  });
+
+  it("formats with the buttons: italic, underline, bigger, clear", async () => {
+    const field = show("Hello world");
+    select(field, 6, 11);
+    fireEvent.click(button(t.text.format.italic));
+    fireEvent.click(button(t.text.format.underline));
+    fireEvent.click(button(t.text.format.bigger));
+    fireEvent.click(button(t.text.format.clear));
+    await settle();
+    expect(log).toEqual([
+      'span 6-11 {"key":"italic","value":true} commit',
+      'span 6-11 {"key":"underline","value":true} commit',
+      'span 6-11 {"key":"size","value":1.25} commit',
+      'span 6-11 {"key":"clear"} commit',
+    ]);
+  });
+
+  it("shows a bold span as pressed and toggles it off", async () => {
+    const title = clip("t1", {
+      source: { ...textSource("Hello world"), spans: [{ start: 0, end: 5, style: { weight: 700 } }] },
+      audio: null,
+    });
+    useProjectStore.setState({ state: projectState([track("titles", "text", [title])]) });
+    render(<TextEditDock />);
+    act(() => openTextEditor("t1"));
+    const field = screen.getByRole<HTMLTextAreaElement>("textbox");
+    select(field, 0, 5);
+    expect(button(t.text.format.bold).getAttribute("aria-pressed")).toBe("true");
+    select(field, 0, 8);
+    expect(button(t.text.format.bold).getAttribute("aria-pressed")).toBe("mixed");
+    select(field, 1, 4);
+    fireEvent.keyDown(field, { key: "B", ctrlKey: true });
+    await settle();
+    expect(log).toEqual(['span 1-4 {"key":"weight","value":null} commit']);
+  });
+
+  it("drags the colour as one gesture without closing the dock", async () => {
+    const field = show("Hello world");
+    select(field, 0, 5);
+    const picker = screen.getByLabelText<HTMLInputElement>(t.text.format.color);
+    fireEvent.pointerDown(picker);
+    fireEvent.blur(field, { relatedTarget: picker });
+    fireEvent.input(picker, { target: { value: "#ff0000" } });
+    nextFrame();
+    await settle();
+    fireEvent.change(picker, { target: { value: "#00ff00" } });
+    await settle();
+    expect(log).toEqual([
+      'span 0-5 {"key":"color","value":"#ff0000ff"} update',
+      'span 0-5 {"key":"color","value":"#00ff00ff"} commit',
+    ]);
+    expect(textEditStore.getState().clip).toBe("t1");
   });
 });

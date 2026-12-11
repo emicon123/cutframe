@@ -41,7 +41,7 @@ import { beginGesture, type GestureSender } from "@/ipc/gesture";
 import { cn } from "@/lib/utils";
 import { selectionStore } from "@/stores/selectionStore";
 
-import { CheckField, ColorOpacity, ScaledSlider, SwitchField } from "./fields";
+import { CheckField, ColorOpacity, ResetButton, ScaledSlider, SwitchField } from "./fields";
 import {
   anyLocked,
   type InspectorItem,
@@ -243,6 +243,7 @@ export function ParagraphSection({ targets }: SectionProps) {
   const lineSpacing = value((s) => num(s.lineSpacing, 1.2), 1.2);
   const wrap = value((s) => s.wrap, false);
   const wrapWidth = value((s) => num(s.wrapWidth, 0.9), 0.9);
+  const curve = value((s) => num(s.curve, 0), 0);
 
   return (
     <>
@@ -295,6 +296,22 @@ export function ParagraphSection({ targets }: SectionProps) {
           send={(next, phase) => send({ key: "wrapWidth", value: next }, phase)}
         />
       )}
+      <ScaledSlider
+        label={tp.curve}
+        value={curve}
+        disabled={disabled}
+        scaled={{ scale: 100, digits: 0, range: TEXT_RANGES.curve }}
+        unit={t.inspector.units.percent}
+        send={(next, phase) => send({ key: "curve", value: next }, phase)}
+        testId="inspector-text-curve"
+        actions={
+          <ResetButton
+            label={tp.resetCurve}
+            disabled={disabled || (!curve.mixed && curve.value === 0)}
+            onClick={() => commitOnce(send, { key: "curve", value: 0 })}
+          />
+        }
+      />
     </>
   );
 }

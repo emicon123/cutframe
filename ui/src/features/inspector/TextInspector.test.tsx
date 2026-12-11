@@ -124,6 +124,23 @@ describe("Text inspector sections (F2.02-F2.12)", () => {
     expect(styleCalls()).toEqual([[["a"], { key: "size", value: 0.1 }, "commit"]]);
   });
 
+  it("bends the text with the Curve slider in percent and straightens it with reset (F2.15)", async () => {
+    show(["a"]);
+    const curve = screen.getByLabelText<HTMLInputElement>(tt.paragraph.curve, { selector: "input" });
+    expect(curve.value).toBe("0");
+    const reset = screen.getByRole("button", { name: tt.paragraph.resetCurve });
+    expect(reset).toHaveProperty("disabled", true);
+    fireEvent.change(curve, { target: { value: "-45" } });
+    fireEvent.blur(curve);
+    await settle();
+    expect(styleCalls()).toEqual([[["a"], { key: "curve", value: -0.45 }, "commit"]]);
+  });
+
+  it("offers Save style… for one title", () => {
+    show(["a"]);
+    expect(screen.getByRole("button", { name: tt.saveStyle })).toBeTruthy();
+  });
+
   it("sets case and alignment with one commit each", async () => {
     show(["a"]);
     fireEvent.change(screen.getByLabelText(tt.font.case), { target: { value: "upper" } });

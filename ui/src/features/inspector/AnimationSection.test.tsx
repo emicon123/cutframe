@@ -1,8 +1,9 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { type EffectInfo_Serialize, mockCommands } from "@/bindings";
 import { useLibraryStore } from "@/features/library/libraryStore";
+import { textSource } from "@/features/text/testStyle";
 import { t } from "@/i18n";
 import { useProjectStore } from "@/stores/projectStore";
 import { clearSelection, setSelection } from "@/stores/selectionStore";
@@ -162,5 +163,21 @@ describe("AnimationSection (F2.48–F2.52)", () => {
       }),
     ]);
     expect(section().getAllByText(tr.scaled).length).toBeGreaterThan(0);
+  });
+
+  it("offers text reveals (textOnly) only when every selected clip is a title", () => {
+    useLibraryStore.setState({
+      effects: [...EFFECTS, { ...effect("typewriter", ["in"], { en: "Typewriter" }), textOnly: true }],
+      status: "ready",
+    });
+    const options = () =>
+      Array.from(
+        section().getByLabelText<HTMLSelectElement>(tr.slots.in, { selector: "select" }).options,
+      ).map((option) => option.value);
+    show();
+    expect(options()).not.toContain("typewriter");
+    cleanup();
+    show([clip("video", { visual: visual(), source: textSource("Hi"), audio: null })]);
+    expect(options()).toContain("typewriter");
   });
 });

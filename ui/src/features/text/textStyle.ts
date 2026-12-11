@@ -21,7 +21,7 @@ export {
 export const BOLD_WEIGHT = 700;
 export const REGULAR_WEIGHT = 400;
 /** Weights from here up count as bold for the toggle. */
-const BOLD_FROM = 600;
+export const BOLD_FROM = 600;
 
 export const isBold = (style: TextStyle): boolean => style.font.weight >= BOLD_FROM;
 
@@ -36,6 +36,8 @@ export const TEXT_RANGES = {
   shadowLength: [0, 0.5],
   backgroundLength: [0, 1],
   glowRadius: [0.01, 1],
+  /** F2.15: −1 smile … 1 arch. */
+  curve: [-1, 1],
 } as const satisfies Record<string, readonly [number, number]>;
 
 /** The size slider ends here (fraction of the canvas height); typed values go up to the range. */

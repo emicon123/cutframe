@@ -386,6 +386,8 @@ export type ScaledSliderProps = {
   /** Where the slider ends when smaller than the range's end (typed values may go further). */
   sliderMax?: number;
   unit: string;
+  /** Small controls at the end of the label row, e.g. a reset button. */
+  actions?: ReactNode;
   send: GestureSender<number>;
   testId?: string;
 };

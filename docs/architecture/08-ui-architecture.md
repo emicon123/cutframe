@@ -539,6 +539,22 @@ per changed parameter, so with changed parameters it is more than one undo step.
 `ipc/gesture.ts` ignores Escape while an IME composes. Timeline clips of a title show its first
 line (`clipLabel` in `renderer.ts`).
 
+**Advanced titles** (task 0590, design `text-advanced.md` §6; F2.14-F2.20):
+
+| Module | Role |
+|---|---|
+| `FormatToolbar.tsx`, `richText.ts` (pure, tested) | the dock's rich-text toolbar (B / I / U, colour, A− / A+, Clear; Ctrl+B / I / U in the field). The textarea's UTF-16 selection becomes UTF-8 byte offsets (`selectionRange`); pressed / mixed states read the stored `spans` over the clip style (`spanStateIn`). A button commits the open `setText` gesture first, then sends one `setTextSpanStyle` commit; the colour picker is a gesture. Rust does all span arithmetic |
+| `presets.ts` | `DEFAULT_TEXT_STYLE` / `DEFAULT_HIGHLIGHT` (re-exported by `captions/presets.ts`), the 8 bundled styles `TEXT_PRESETS` and the 6 templates `TEXT_TEMPLATES` (style, animation ids per slot, position); names and default texts in `t.text.presets` / `t.text.templates` |
+| `textLibraryActions.ts` | a style tile: `setTextStyle(titles, { key: "preset" })` on the selected titles (one undo step) or `addTextAtPlayhead(style)`; a template tile: `addTextTemplate` at the playhead, then select it and open the dock |
+| `textPresetStore.ts` | the user's text styles (`listTextPresets` once; save / delete replace the list with Rust's answer) |
+| `sampleStyle.ts` | the CSS approximation of a `TextStyle` for the Library tiles |
+| `library/TextLibrary.tsx` | the Library's UI-only Text tab (after the catalog kinds): Templates / Styles / My styles chips, filtered by the panel's search box on localised names; own styles delete after a confirm |
+| `inspector/SaveTextStyleDialog.tsx` | Text section → *Save style…* (`saveTextPreset`, not undoable); Paragraph gets a *Curve* slider (`curve`, −100…100 %) |
+
+Text-only animation packages (`EffectInfo.textOnly`, the reveals) are hidden in the inspector's
+Animation pickers unless every selected clip is a title or caption, and a Library tile of one
+applies only when a title is selected.
+
 **Captions** (task 0710, `features/captions/`, design `captions.md` §2, §6; F3.01-F3.06):
 
 | Module | Role |

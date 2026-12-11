@@ -16,7 +16,7 @@ export const CATEGORY_ORDER: Readonly<Record<EffectKind, readonly string[]>> = {
   adjust: ["adjust"],
   effect: ["basic", "blur", "distort", "glitch", "retro", "light", "frame", "other"],
   transition: ["basic", "slide", "zoom", "blur", "glitch", "light", "shape", "other"],
-  animation: ["fade", "zoom", "slide", "spin", "bounce", "other"],
+  animation: ["fade", "zoom", "slide", "spin", "bounce", "text", "other"],
 };
 
 /**
