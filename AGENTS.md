@@ -134,6 +134,14 @@ area's agent.
   export, preferences, dialogs) and before every release tag. Specs needing the owner's real media
   skip unless `CUTFRAME_TEST_MEDIA` is set. A change that renames or removes a `data-testid` or
   the `window.__cutframeE2E` hooks updates the specs in the same commit.
+- **MCP while testing:** the app's own AI connector is a supported way to drive a running build by
+  hand or from an AI client. Turn it on in Preferences → AI connector (or put `{"enabled": true}` in
+  `mcp.json` in the app config folder) and use the client config the tab offers (`cutframe --mcp`);
+  every tool call is an ordinary undoable edit, so it exercises the same path as the UI. It is a
+  testing aid, not a gate: `pnpm check` and `pnpm e2e` still decide. For the e2e build, set
+  `CUTFRAME_DATA_DIR` so `mcp.json` and `mcp-session.json` stay in the throwaway folder (the stdio
+  server reads `CUTFRAME_DATA_DIR`/`CUTFRAME_MCP_SESSION` too); do not leave the bridge on in the
+  owner's real profile.
 - Media-facing tests (import, decode, scrub, preview, export, HDR, audio) must use the real test media
   from `%CUTFRAME_TEST_MEDIA%` (`D:\cutframe-testmedia\` on this PC, see "Test media" below); specs
   skip with a reason when it is unset. Never commit that folder.
