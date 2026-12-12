@@ -141,10 +141,23 @@ struct Inner {
     queues: Mutex<Queues>,
     work_available: Condvar,
     jobs: Mutex<HashMap<JobId, JobEntry>>,
+    finished: Mutex<VecDeque<(JobId, Result<(), IpcError>)>>,
     jobs_changed: Condvar,
     shutdown: AtomicBool,
     /// Background tasks wait while set (playback, media-import.md §6.1).
     background_paused: AtomicBool,
+}
+
+/// Snapshot of a job's current state, used by the MCP bridge.
+#[derive(Debug, Clone)]
+pub enum JobSnapshot {
+    Running {
+        stage: JobStage,
+        progress: Option<f32>,
+    },
+    Finished {
+        result: Result<(), IpcError>,
+    },
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -190,6 +203,7 @@ impl JobManager {
             queues: Mutex::default(),
             work_available: Condvar::new(),
             jobs: Mutex::default(),
+            finished: Mutex::default(),
             jobs_changed: Condvar::new(),
             shutdown: AtomicBool::new(false),
             background_paused: AtomicBool::new(false),
@@ -305,6 +319,62 @@ impl JobManager {
     pub fn cancel(&self, id: JobId) {
         if let Some(job) = lock(&self.inner.jobs).get(&id) {
             job.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Returns the running stage/progress or the cached outcome of a recently finished job.
+    pub fn status(&self, id: JobId) -> Option<JobSnapshot> {
+        let jobs = lock(&self.inner.jobs);
+        if let Some(job) = jobs.get(&id) {
+            let done = job.progress.done.load(Ordering::Relaxed);
+            let total = job.progress.total.load(Ordering::Relaxed);
+            return Some(JobSnapshot::Running {
+                stage: job.stage,
+                progress: (total > 0).then(|| (done as f32 / total as f32).min(1.0)),
+            });
+        }
+        lock(&self.inner.finished)
+            .iter()
+            .rev()
+            .find(|(jid, _)| *jid == id)
+            .map(|(_, result)| JobSnapshot::Finished {
+                result: result.clone(),
+            })
+    }
+
+    /// Blocks the calling thread until job `id` finishes or `timeout` elapses.
+    /// Returns `None` on timeout or if `id` is unknown.
+    pub fn wait(&self, id: JobId, timeout: Duration) -> Option<Result<(), IpcError>> {
+        let deadline = std::time::Instant::now() + timeout;
+        let mut jobs = lock(&self.inner.jobs);
+        loop {
+            if let Some((_, result)) = lock(&self.inner.finished)
+                .iter()
+                .rev()
+                .find(|(jid, _)| *jid == id)
+            {
+                return Some(result.clone());
+            }
+            if !jobs.contains_key(&id) || self.inner.shutdown.load(Ordering::Relaxed) {
+                return None;
+            }
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                return None;
+            }
+            let (guard, timed_out) = self
+                .inner
+                .jobs_changed
+                .wait_timeout(jobs, remaining)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            jobs = guard;
+            if timed_out.timed_out() {
+                return lock(&self.inner.finished)
+                    .iter()
+                    .rev()
+                    .find(|(jid, _)| *jid == id)
+                    .map(|(_, result)| result.clone());
+            }
         }
     }
 }
@@ -431,7 +501,16 @@ impl JobContext {
             Err(IpcError::Cancelled(_)) => tracing::info!(job = %self.id.0, "job cancelled"),
             Err(error) => tracing::warn!(job = %self.id.0, ?error, "job failed"),
         }
-        lock(&self.inner.jobs).remove(&self.id);
+        {
+            let mut jobs = lock(&self.inner.jobs);
+            jobs.remove(&self.id);
+            let mut finished = lock(&self.inner.finished);
+            if finished.len() >= 64 {
+                finished.pop_front();
+            }
+            finished.push_back((self.id, result.clone()));
+        }
+        self.inner.jobs_changed.notify_all();
         self.inner.host.job_finished(JobFinished {
             job_id: self.id,
             result,

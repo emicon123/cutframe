@@ -30,10 +30,10 @@ use super::IpcError;
 use super::events::{PlaybackTick, PreviewLayout};
 use super::types::{
     AboutInfo, AppInfo, BuildProfile, CacheInfo, ClipValues, EffectInfo, ExportCapabilities,
-    ExportCheck, ExportSettings, ExportTarget, FontFamilyInfo, FontImport, JobId, PlaybackTarget,
-    PreviewMode, PreviewOverlay, PreviewQuality, PreviewRect, PreviewView, ProjectState,
-    RecentProject, RecoveryEntry, SeekMode, ShuttleKey, SpeechModel, SpeechModelInfo,
-    SubtitleImport, TextTemplate, TranscriptionSettings, UpdateInfo,
+    ExportCheck, ExportSettings, ExportTarget, FontFamilyInfo, FontImport, JobId, McpClientConfigs,
+    McpStatus, PlaybackTarget, PreviewMode, PreviewOverlay, PreviewQuality, PreviewRect,
+    PreviewView, ProjectState, RecentProject, RecoveryEntry, SeekMode, ShuttleKey, SpeechModel,
+    SpeechModelInfo, SubtitleImport, TextTemplate, TranscriptionSettings, UpdateInfo,
 };
 use crate::captions::{self, ModelStore, TranscriptionEnv};
 use crate::export;
@@ -2149,6 +2149,36 @@ pub fn get_preferences(state: State<'_, AppState>) -> Preferences {
     state.preferences().get()
 }
 
+/// The local MCP connector: whether the user enabled it and whether the bridge is listening
+/// (design `mcp-server.md` §6.1). Off by default; `mcp.json` keeps the choice.
+#[tauri::command]
+#[specta::specta]
+pub fn get_mcp_status(mcp: State<'_, crate::mcp::McpState>) -> McpStatus {
+    mcp.status()
+}
+
+/// Turns the local MCP connector on (starts the authenticated local bridge) or off, writes
+/// `mcp.json` and emits `mcp-status-changed`. Errors: `io` when the file cannot be written,
+/// `unavailable` when the bridge cannot listen (the status then carries the reason).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn set_mcp_enabled(
+    app: AppHandle,
+    mcp: State<'_, crate::mcp::McpState>,
+    enabled: bool,
+) -> Result<McpStatus, IpcError> {
+    mcp.set_enabled(&app, enabled)
+}
+
+/// Ready-to-paste MCP client configurations for Claude Desktop, Claude Code, Codex and
+/// Antigravity, all launching this installation (`cutframe --mcp`).
+#[tauri::command]
+#[specta::specta]
+pub fn get_mcp_client_configs(mcp: State<'_, crate::mcp::McpState>) -> McpClientConfigs {
+    mcp.client_configs()
+}
+
 /// Validates and replaces all preferences, writes the file, applies them (autosave interval, cache
 /// folder) and returns what is now in effect. Fails with `invalidEdit` (the message names the
 /// field) when a value is out of range or `schemaVersion` is not current, and with `io` when the
@@ -3400,7 +3430,7 @@ fn adjust_ref(catalog: &app_core::effects::EffectCatalog) -> Result<EffectRef, I
 }
 
 /// A package that goes on clips (`filter`, `adjust`, `effect`), or `invalidEdit`.
-fn clip_effect<'a>(
+pub(crate) fn clip_effect<'a>(
     catalog: &'a app_core::effects::EffectCatalog,
     id: &EffectId,
 ) -> Result<&'a app_core::effects::EffectManifest, IpcError> {
@@ -3419,7 +3449,7 @@ fn clip_effect<'a>(
 
 /// The packages an instance of `manifest` replaces on a clip: every installed package of the same
 /// kind for `filter` and `adjust` (one per clip, addendum §A), none for `effect`.
-fn replaced_by(
+pub(crate) fn replaced_by(
     catalog: &app_core::effects::EffectCatalog,
     manifest: &app_core::effects::EffectManifest,
 ) -> Vec<EffectId> {
@@ -3438,7 +3468,7 @@ fn replaced_by(
 
 /// `settings` checked against `manifest`: known parameters of the right type inside their range,
 /// `mix` in `0..=1` (only on packages with `mix`), a LUT only on packages that take one.
-fn check_settings(
+pub(crate) fn check_settings(
     manifest: &app_core::effects::EffectManifest,
     settings: &app_core::effects::EffectSettings,
 ) -> Result<(), IpcError> {
@@ -3462,7 +3492,7 @@ fn check_settings(
 }
 
 /// `value` for the parameter `name` of `manifest` (or `mix`), or `invalidEdit`.
-fn check_param(
+pub(crate) fn check_param(
     manifest: &app_core::effects::EffectManifest,
     name: &str,
     value: &app_core::effects::ParamValue,

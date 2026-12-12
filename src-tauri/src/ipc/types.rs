@@ -1606,6 +1606,36 @@ impl CacheInfo {
     }
 }
 
+/// The local MCP (Model Context Protocol) bridge (design `mcp-server.md` §6.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct McpStatus {
+    /// The user turned the connector on (kept in `mcp.json`).
+    pub enabled: bool,
+    /// The bridge is listening on its local pipe/socket right now.
+    pub listening: bool,
+    /// The endpoint `cutframe --mcp` connects to; `None` while not listening.
+    pub endpoint: Option<String>,
+    /// Why the last start failed (pipe in use, folder not writable); `None` otherwise.
+    pub error: Option<String>,
+}
+
+/// Ready-to-paste MCP client configurations for the supported hosts (design §6.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct McpClientConfigs {
+    /// The app binary that serves MCP with `--mcp`, resolved for this installation.
+    pub executable_path: String,
+    /// `claude_desktop_config.json` content (JSON).
+    pub claude_desktop_json: String,
+    /// `claude mcp add ...` command line.
+    pub claude_code_command: String,
+    /// `config.toml` snippet (`[mcp_servers.cutframe]`).
+    pub codex_toml: String,
+    /// Antigravity's MCP settings (JSON).
+    pub antigravity_json: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AppInfo {

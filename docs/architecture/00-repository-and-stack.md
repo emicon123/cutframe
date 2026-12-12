@@ -26,6 +26,7 @@ cutframe/
 │                             export (`engine::export`: plan, encoders, NV12, AAC, MP4, run)
 │                                                                                       (no Tauri)
 ├─ crates/speech/             speech-to-text: whisper.cpp via `whisper-rs`, CPU only (ADR-0011)
+├─ crates/mcp/                MCP wire protocol, tool catalog, stdio server, local bridge client (no Tauri)
 ├─ .cargo/config.toml         `GGML_*` (portable AVX2 + FMA build) and the `CMAKE_*_FLAGS_*` fix
 ├─ src-tauri/                 `cutframe` crate: Tauri shell, IPC, preview window, media://
 ├─ ui/                        React 19 application (`@cutframe/ui`)
@@ -69,6 +70,7 @@ flowchart LR
 | `app-core` | `serde`, `serde_json`, `uuid`, `thiserror`, optional `specta` | GPU, FFmpeg, Tauri, file I/O, clocks, threads |
 | `engine` | `app-core`, `rsmpeg`/FFmpeg, `wgpu`, `blake3`, `crossbeam-channel` | Tauri types |
 | `speech` | `app-core`, `whisper-rs` (whisper.cpp built from source by CMake, statically linked) | Tauri, `engine` (dev-dependency only, for its ignored model tests) |
+| `mcp` | `serde`, `serde_json`, `tokio` (net), `tracing` for the stdio server and the bridge client | `app-core`, `engine`, Tauri (the tools live in the shell, not here) |
 | `cutframe` (`src-tauri`) | `app-core`, `engine`, `speech`, Tauri plugins, `reqwest` + `rustls` (model download, the updater's TLS stack), `sha2`, `windows` (Win32 only) | model logic that belongs in `app-core` |
 | `@cutframe/ui` | `bindings.ts`, Tauri JS APIs, React, Zustand, Radix | any project/model mutation outside a command |
 

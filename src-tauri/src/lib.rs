@@ -15,6 +15,7 @@ mod logging;
 mod luts;
 #[cfg(target_os = "macos")]
 mod macos_menu;
+mod mcp;
 mod media_paths;
 mod media_status;
 mod preferences;
@@ -42,8 +43,8 @@ use tauri_specta::{Builder, Event, collect_commands, collect_events};
 use crate::ipc::commands;
 use crate::ipc::events::{
     AppInfoChanged, ExportCapabilitiesChanged, ExportReport, JobFinished, JobProgress,
-    MediaJobReport, OpenFileRequested, PlaybackTick, PreviewLayout, ProjectChanged, QuitRequested,
-    TranscriptionReport, UpdateProgress,
+    McpStatusChanged, MediaJobReport, OpenFileRequested, PlaybackTick, PreviewLayout,
+    ProjectChanged, QuitRequested, TranscriptionReport, UpdateProgress,
 };
 use crate::jobs::{JobManager, Priority, TauriJobHost};
 use crate::preview::Preview;
@@ -159,6 +160,9 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::take_launch_path,
             commands::get_preferences,
             commands::set_preferences,
+            commands::get_mcp_status,
+            commands::set_mcp_enabled,
+            commands::get_mcp_client_configs,
             commands::get_cache_info,
             commands::clear_cache,
             commands::list_recent_projects,
@@ -225,7 +229,8 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             PreviewLayout,
             ExportCapabilitiesChanged,
             ExportReport,
-            TranscriptionReport
+            TranscriptionReport,
+            McpStatusChanged
         ])
         // The only place the UI gets the project file extension from (ADR-0002 amendment §1).
         .constant("PROJECT_FILE_EXTENSION", app_core::PROJECT_FILE_EXTENSION)
@@ -422,6 +427,12 @@ pub fn run() {
             );
             start_autosave(app.handle(), recovery, interval);
 
+            // The local MCP connector (design `mcp-server.md` §6.1): disabled unless `mcp.json`
+            // says otherwise. Started after `AppState` is managed, which tool calls read.
+            let mcp = mcp::McpState::load(&app.path().app_config_dir()?, &app_data_dir);
+            mcp.start_if_enabled(app.handle());
+            app.manage(mcp);
+
             if smoke_test {
                 smoke_test::run(app.handle().clone());
             }
@@ -543,6 +554,11 @@ fn on_window_event(window: &Window, event: &WindowEvent) {
             state.shutdown_autosave();
             // Quit cancels a transcription without asking (design `captions.md` 4.1).
             state.transcription.cancel(&state.jobs);
+        }
+        // The bridge removes its session file, so `cutframe --mcp` reports "not running" instead
+        // of connecting to a dead pipe (design `mcp-server.md` §6.1).
+        if let Some(mcp) = window.try_state::<mcp::McpState>() {
+            mcp.shutdown();
         }
         return;
     }

@@ -1,6 +1,6 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 
-import type { UiLanguage } from "@/bindings";
+import { commands, events, type McpClientConfigs, type McpStatus, type UiLanguage } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -15,7 +15,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { resetPanelLayout } from "@/features/editor/layout";
 import { usePreviewOccluder } from "@/features/preview/occlusion";
-import { LOCALES, locale, localeFor, t } from "@/i18n";
+import { LOCALES, locale, localeFor, t, type McpClient } from "@/i18n";
 import { describeError, logError } from "@/ipc/errors";
 import { openDialog } from "@/lib/dialogs";
 import { useAppStore } from "@/stores/appStore";
@@ -45,9 +45,9 @@ import {
   usePreferencesStore,
 } from "./preferencesStore";
 
-type TabId = "general" | "editing" | "performance" | "cache" | "shortcuts";
+type TabId = "general" | "editing" | "performance" | "integrations" | "cache" | "shortcuts";
 
-const TABS: readonly TabId[] = ["general", "editing", "performance", "cache", "shortcuts"];
+const TABS: readonly TabId[] = ["general", "editing", "performance", "integrations", "cache", "shortcuts"];
 
 /** The tab that shows each validated field, so a rejected Save can switch to it. */
 const FIELD_TAB: Readonly<Record<FormField, TabId>> = {
@@ -168,6 +168,9 @@ function PreferencesBody({ base, onDone }: { base: Preferences; onDone: () => vo
           </TabsContent>
           <TabsContent value="performance">
             <PerformanceTab />
+          </TabsContent>
+          <TabsContent value="integrations">
+            <IntegrationsTab />
           </TabsContent>
           <TabsContent value="cache">
             <CacheTab base={base} />
@@ -473,6 +476,154 @@ function ShortcutsTab() {
           {t.preferences.shortcuts.show}
         </Button>
       </div>
+    </div>
+  );
+}
+
+function IntegrationsTab() {
+  const [status, setStatus] = useState<McpStatus | null>(null);
+  const [configs, setConfigs] = useState<McpClientConfigs | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
+  const m = t.preferences.integrations;
+
+  useEffect(() => {
+    let current = true;
+    void Promise.all([commands.getMcpStatus(), commands.getMcpClientConfigs()])
+      .then(([nextStatus, nextConfigs]) => {
+        if (!current) return;
+        setStatus(nextStatus);
+        setConfigs(nextConfigs);
+      })
+      .catch((failure: unknown) => {
+        logError(failure);
+        if (current) setError(describeError(failure));
+      });
+    return () => {
+      current = false;
+    };
+  }, []);
+
+  // Startup failures and changes made elsewhere arrive as `mcp-status-changed`.
+  useEffect(() => {
+    const subscription = events.mcpStatusChanged.listen((event) => setStatus(event.payload));
+    subscription.catch(logError);
+    return () => {
+      void subscription.then((stop) => stop()).catch(() => undefined);
+    };
+  }, []);
+
+  const toggle = async (enabled: boolean) => {
+    setBusy(true);
+    try {
+      setStatus(await commands.setMcpEnabled(enabled));
+      setError(null);
+    } catch (failure) {
+      logError(failure);
+      setError(describeError(failure));
+      // A refused start leaves the status with the reason in it.
+      await commands.getMcpStatus().then(setStatus, () => undefined);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const copy = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(id);
+    } catch (failure) {
+      logError(failure);
+      setError(describeError(failure));
+    }
+  };
+
+  const clients: { id: McpClient; hint: string; text: string }[] = configs
+    ? [
+        { id: "claudeDesktop", hint: m.clientHints.claudeDesktop, text: configs.claudeDesktopJson },
+        { id: "claudeCode", hint: m.clientHints.claudeCode, text: configs.claudeCodeCommand },
+        { id: "codex", hint: m.clientHints.codex, text: configs.codexToml },
+        { id: "antigravity", hint: m.clientHints.antigravity, text: configs.antigravityJson },
+      ]
+    : [];
+
+  const badge = !status ? (
+    <span className="text-muted-foreground">{m.starting}</span>
+  ) : status.listening ? (
+    <span className="inline-flex items-center gap-1.5 font-medium text-emerald-600 dark:text-emerald-400">
+      <span aria-hidden className="size-2 rounded-full bg-current" />
+      {m.listening}
+    </span>
+  ) : status.error ? (
+    <span className="text-destructive">{m.statusError(status.error)}</span>
+  ) : (
+    <span className="text-muted-foreground">{m.disabled}</span>
+  );
+
+  return (
+    <div className="grid gap-4 text-sm">
+      <p className="text-muted-foreground">{m.description}</p>
+
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          className="size-4 accent-primary"
+          data-testid="preferences-mcp-toggle"
+          checked={status?.enabled ?? false}
+          disabled={busy || status === null}
+          onChange={(event) => void toggle(event.target.checked)}
+        />
+        {m.enable}
+      </label>
+
+      <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5">
+        <Row label={m.status}>{badge}</Row>
+        {status?.endpoint && (
+          <Row label={m.endpoint}>
+            <span className="font-mono text-xs break-all select-text">{status.endpoint}</span>
+          </Row>
+        )}
+        {configs && (
+          <Row label={m.executable}>
+            <span className="font-mono text-xs break-all select-text">{configs.executablePath}</span>
+          </Row>
+        )}
+      </dl>
+
+      <p className="text-xs text-muted-foreground">{m.restartHint}</p>
+
+      {configs && (
+        <div className="grid gap-3">
+          <p className="text-xs text-muted-foreground">{m.clientsHint}</p>
+          {clients.map((client) => (
+            <div key={client.id} className="grid gap-1.5 rounded-md border p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium">{m.clientNames[client.id]}</span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  data-testid={`preferences-mcp-copy-${client.id}`}
+                  onClick={() => void copy(client.id, client.text)}
+                >
+                  {copied === client.id ? m.copied : m.copy}
+                </Button>
+              </div>
+              <span className="text-xs text-muted-foreground">{client.hint}</span>
+              <pre className="max-h-32 overflow-auto rounded bg-muted p-2 font-mono text-xs select-text">
+                {client.text}
+              </pre>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {error && (
+        <p role="alert" className="text-destructive">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

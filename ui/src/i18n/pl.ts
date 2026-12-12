@@ -1,5 +1,6 @@
 import { MAX_IMPORT_FILES } from "@/bindings";
 
+import type { McpClient } from "./en";
 import type { Translations } from "./types";
 
 const APP_NAME = "Cutframe";
@@ -277,6 +278,7 @@ export const pl: Translations = {
       general: "Ogólne",
       editing: "Edycja",
       performance: "Wydajność",
+      integrations: "Łącznik AI",
       cache: "Pamięć podręczna",
       shortcuts: "Skróty",
     },
@@ -327,6 +329,37 @@ export const pl: Translations = {
       none: "brak",
       yes: "Tak",
       no: "Nie",
+    },
+    /** Lokalny łącznik AI (MCP): Claude Desktop, Claude Code, Codex i Antigravity. */
+    integrations: {
+      description:
+        "Pozwól klientowi AI czytać i edytować otwarty projekt przez Model Context Protocol (MCP). Łącznik jest domyślnie wyłączony; każdą jego zmianę można cofnąć skrótem Ctrl+Z.",
+      enable: "Włącz lokalny łącznik MCP",
+      status: "Stan",
+      starting: "Sprawdzanie…",
+      listening: "Nasłuchuje",
+      disabled: "Wyłączony",
+      statusError: (message: string) => `Nie można nasłuchiwać: ${message}`,
+      endpoint: "Punkt końcowy",
+      executable: "Plik programu Cutframe",
+      restartHint:
+        "Zostaw Cutframe otwarty, gdy klient AI pracuje. Łącznik nasłuchuje tylko na tym komputerze i jest chroniony tokenem sesji.",
+      clientsHint:
+        "Wklej jedną z poniższych konfiguracji do ustawień MCP klienta. Uruchamia ona tę instalację Cutframe.",
+      clientNames: {
+        claudeDesktop: "Claude Desktop",
+        claudeCode: "Claude Code",
+        codex: "Codex",
+        antigravity: "Antigravity",
+      } satisfies Record<McpClient, string>,
+      clientHints: {
+        claudeDesktop: "claude_desktop_config.json",
+        claudeCode: "Uruchom w terminalu",
+        codex: "~/.codex/config.toml",
+        antigravity: "Ustawienia MCP (JSON)",
+      } satisfies Record<McpClient, string>,
+      copy: "Kopiuj",
+      copied: "Skopiowano",
     },
     cache: {
       folder: "Folder pamięci podręcznej",

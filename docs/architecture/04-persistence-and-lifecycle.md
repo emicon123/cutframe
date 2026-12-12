@@ -13,6 +13,8 @@
 | `<name>.cutframe.v<n>.bak` | next to the project | the untouched older file | first save over a file loaded from version `n` |
 | `preferences.json` | app **config** dir (roaming) | preferences, version 3 | Preferences → Save |
 | `presets.json` | app **config** dir | user presets, version 1: `adjust` look presets (task 0540) and `textPresets` `{ id, name, style }` (task 0590, at most 200; an invalid style is dropped with a warning on read) | `savePreset` / `deletePreset`, `saveTextPreset` / `deleteTextPreset` |
+| `mcp.json` | app **config** dir (roaming) | the MCP connector switch, `{ "enabled": bool }`; missing = off | Preferences → AI connector |
+| `mcp-session.json` | app **data** dir (roaming) | the live bridge: `{ endpoint, token, pid }`, owner-only; deleted on stop/quit | MCP bridge start/stop |
 | `recent.json` | app **data** dir (roaming) | recent list, version 1 | open, save, duplicate, rename, remove |
 | `covers/<hash>.jpg` | app data dir | a JPEG copy of a project's first poster | home screen, on demand |
 | `covers/<id>.jpg` | app data dir | the home-size cover of a project's last export with a cover | export job, on `done` |

@@ -354,6 +354,18 @@ last generation `seek`, `stepFrames` or `setPlaybackTarget` returned; `playheadS
 `scrub` at most once per animation frame while the ruler is dragged and `exact` on press, release
 and jumps. The tick's `time` is media time while `target` is a media item, and never the skim time.
 
+### 4.9 AI connector (MCP, tasks 0900/0910)
+
+The local MCP bridge is described in [01](01-system-context.md) §1.1 and `docs/design/mcp-server.md`.
+The UI only reads its state and asks for client snippets; the AI client's own calls do not go
+through these commands.
+
+| Command | Arguments | Returns | Notes |
+|---|---|---|---|
+| `getMcpStatus` | — | `McpStatus` | `{ enabled, listening, endpoint?, error? }`; the Preferences tab reads it on open |
+| `setMcpEnabled` | `enabled: bool` | `McpStatus` | Writes `mcp.json`, starts or stops the bridge, emits `mcp-status-changed`; `io` when the file cannot be written, `unavailable` when the bridge cannot listen (the returned status carries the reason) |
+| `getMcpClientConfigs` | — | `McpClientConfigs` | Ready-to-paste snippets for Claude Desktop, Claude Code, Codex and Antigravity, all launching `"<this exe>" --mcp` |
+
 ## 5. Errors
 
 Every fallible command rejects with `IpcError`, serialized as `{ kind, message }`:
@@ -408,6 +420,7 @@ jobs are logged in `JobHandle::finish` (`warn`; `cancelled` at `info`). Log file
 | `update-progress` | `{ state: "downloading", downloaded, total? }` \| `{ state: "ready" }` \| `{ state: "failed", error }` | During an `installUpdate` download, ≤ 10 Hz; byte counts are decimal strings; exactly one `ready` or `failed` per download |
 | `preview-layout` | `PreviewLayout { canvasRect, layers, handles }` (§4.7) | Task 0360. From the render thread, only while paused: after a present whose layout differs from the last one emitted (so at most once per composite, only on change), and again on the first paused frame after playback. Never during playback |
 | `playback-tick` | `PlaybackTick { time, state, rate, looping, seek, droppedFrames, target }` | From the render thread: at most 60 Hz while playing, and once after every play, pause, shuttle, seek, step, loop toggle, target change, preroll end, end of playback, project replacement and audio device loss (not after a skim change) |
+| `mcp-status-changed` | `McpStatus` | The MCP bridge started, stopped or failed (start-up, `setMcpEnabled`, a listen error) |
 
 `quit-requested` and `confirmClose` are one protocol: the window's `CloseRequested` handler closes a
 clean project with no export immediately; otherwise it cancels the close and emits the event with

@@ -31,6 +31,9 @@ import {
 import type { PresetLabel } from "@/features/export/presets";
 import type { TextPresetId, TextTemplateId } from "@/features/text/presets";
 
+/** The AI clients the connector tab offers a ready-to-paste MCP config for. */
+export type McpClient = "claudeDesktop" | "claudeCode" | "codex" | "antigravity";
+
 const APP_NAME = "Cutframe";
 
 /** All UI strings. Add a key here instead of writing text in JSX. */
@@ -326,6 +329,7 @@ export const en = {
       general: "General",
       editing: "Editing",
       performance: "Performance",
+      integrations: "AI connector",
       cache: "Cache",
       shortcuts: "Shortcuts",
     },
@@ -382,6 +386,37 @@ export const en = {
       none: "none",
       yes: "Yes",
       no: "No",
+    },
+    /** The local AI connector (MCP): Claude Desktop, Claude Code, Codex and Antigravity. */
+    integrations: {
+      description:
+        "Let an AI client read and edit the open project through the Model Context Protocol (MCP). The connector is off by default; every edit it makes can be undone with Ctrl+Z.",
+      enable: "Enable the local MCP connector",
+      status: "Status",
+      starting: "Checking…",
+      listening: "Listening",
+      disabled: "Disabled",
+      statusError: (message: string) => `Cannot listen: ${message}`,
+      endpoint: "Endpoint",
+      executable: "Cutframe executable",
+      restartHint:
+        "Keep Cutframe open while the AI client works. The connector listens only for this computer, protected by a per-session token.",
+      clientsHint:
+        "Paste one of these into the client's MCP settings. It launches this installation of Cutframe.",
+      clientNames: {
+        claudeDesktop: "Claude Desktop",
+        claudeCode: "Claude Code",
+        codex: "Codex",
+        antigravity: "Antigravity",
+      } satisfies Record<McpClient, string>,
+      clientHints: {
+        claudeDesktop: "claude_desktop_config.json",
+        claudeCode: "Run in a terminal",
+        codex: "~/.codex/config.toml",
+        antigravity: "MCP settings (JSON)",
+      } satisfies Record<McpClient, string>,
+      copy: "Copy",
+      copied: "Copied",
     },
     cache: {
       folder: "Cache folder",

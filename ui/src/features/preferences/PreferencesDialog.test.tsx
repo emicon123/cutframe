@@ -2,7 +2,13 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { type CacheInfo, mockCommands, type MockCommandHandlers } from "@/bindings";
+import {
+  type CacheInfo,
+  type McpClientConfigs,
+  type McpStatus_Serialize,
+  mockCommands,
+  type MockCommandHandlers,
+} from "@/bindings";
 import { t } from "@/i18n";
 import { pl } from "@/i18n/pl";
 import { FLICKS_PER_SECOND } from "@/lib/time";
@@ -15,6 +21,10 @@ import { PreferencesDialog } from "./PreferencesDialog";
 import { usePreferencesStore } from "./preferencesStore";
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
+// The AI connector tab subscribes to `mcp-status-changed`; without Tauri the real listener fails.
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(() => Promise.resolve(() => undefined)),
+}));
 
 const stored: Preferences = {
   schemaVersion: 3,
@@ -284,5 +294,63 @@ describe("Cache tab", () => {
     fireEvent.click(await screen.findByRole("button", { name: t.preferences.cache.clear }));
     fireEvent.click(screen.getByRole("button", { name: t.preferences.cache.confirm }));
     expect(await screen.findByRole("alert")).toHaveProperty("textContent", t.errors.kinds.io);
+  });
+});
+
+const mcpStatus = (enabled: boolean, listening: boolean): McpStatus_Serialize => ({
+  enabled,
+  listening,
+  endpoint: listening ? "\\\\.\\pipe\\cutframe-mcp-1234" : null,
+  error: null,
+});
+
+const clientConfigs: McpClientConfigs = {
+  executablePath: "C:\\Program Files\\Cutframe\\cutframe.exe",
+  claudeDesktopJson: '{ "mcpServers": { "cutframe": {} } }',
+  claudeCodeCommand: 'claude mcp add cutframe -- "C:\\Program Files\\Cutframe\\cutframe.exe" --mcp',
+  codexToml: "[mcp_servers.cutframe]",
+  antigravityJson: '{ "mcpServers": { "cutframe": {} } }',
+};
+
+describe("AI connector tab", () => {
+  it("turns the bridge on and shows the client snippets", async () => {
+    const toggled: boolean[] = [];
+    setup({
+      getMcpStatus: () => mcpStatus(false, false),
+      getMcpClientConfigs: () => clientConfigs,
+      setMcpEnabled: ({ enabled }) => {
+        toggled.push(enabled);
+        return mcpStatus(enabled, enabled);
+      },
+    });
+    await openTab(t.preferences.tabs.integrations);
+
+    const toggle = await screen.findByTestId("preferences-mcp-toggle");
+    expect(toggle).toHaveProperty("checked", false);
+    expect(screen.getByText(t.preferences.integrations.disabled)).toBeDefined();
+    // The snippets are copyable before the connector is on, so setup can happen in either order.
+    expect(screen.getByText(clientConfigs.claudeCodeCommand)).toBeDefined();
+
+    fireEvent.click(toggle);
+
+    await waitFor(() => expect(toggled).toEqual([true]));
+    expect(await screen.findByText(t.preferences.integrations.listening)).toBeDefined();
+    expect(screen.getByText(clientConfigs.claudeCodeCommand)).toBeDefined();
+    expect(screen.getByText(clientConfigs.executablePath)).toBeDefined();
+  });
+
+  it("words a failed start and leaves the connector off", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    setup({
+      getMcpStatus: () => mcpStatus(false, false),
+      getMcpClientConfigs: () => clientConfigs,
+      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- an `IpcError`
+      setMcpEnabled: () => Promise.reject({ kind: "unavailable", message: "pipe in use" }),
+    });
+    await openTab(t.preferences.tabs.integrations);
+    fireEvent.click(await screen.findByTestId("preferences-mcp-toggle"));
+
+    expect(await screen.findByRole("alert")).toBeDefined();
+    expect(screen.getByTestId("preferences-mcp-toggle")).toHaveProperty("checked", false);
   });
 });

@@ -5,6 +5,7 @@ import { pl } from "./pl";
 import type { Translations } from "./types";
 
 export type { Translations } from "./types";
+export type { McpClient } from "./en";
 
 /** A language with its own translation table; `system` in the preference resolves to one. */
 export type Locale = Exclude<UiLanguage, "system">;

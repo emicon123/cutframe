@@ -26,6 +26,34 @@ The UI never sees a video frame as JSON. It receives project state as JSON over 
 binary over `media://`; the preview itself is painted by the GPU into a native child window that the
 DOM must not cover (ADR-0005).
 
+### 1.1 The MCP connector (tasks 0900/0910, design `mcp-server.md`)
+
+An AI client (Claude Desktop, Claude Code, Codex, Antigravity) does not talk to the GUI directly.
+It launches `cutframe --mcp`, the **same executable** in a second, windowless process mode: that
+process speaks MCP JSON-RPC over stdio to the client and forwards each `tools/call` over an
+authenticated local bridge to the running app (`src-tauri/src/mcp/`).
+
+```mermaid
+flowchart LR
+  client["AI client (MCP host)"] -- "JSON-RPC over stdio" --> mcp["cutframe --mcp (no Tauri, no window)"]
+  mcp -- "Named Pipe / Unix socket + token" --> bridge["MCP bridge thread in the GUI"]
+  bridge -- "dispatch → AppState::edit" --> doc["Document: commands, undo/redo"]
+  doc -- "project-changed" --> ui["React UI"]
+  bridge -- "mcp-status-changed" --> ui
+```
+
+- The bridge listens on `\\.\pipe\cutframe-mcp-<pid>` (Windows) or
+  `<app-data>/mcp-<pid>.sock` (macOS, socket) and is **off by default**. `mcp.json` in the app
+  config folder keeps the user's choice; the Preferences "AI connector" tab toggles it.
+- The endpoint and a per-session token are written to `<app-data>/mcp-session.json`, which
+  `cutframe --mcp` reads. A caller without the token is rejected, and the file is removed when the
+  GUI exits, so a client started afterwards reports "Cutframe is not running" instead of hanging on
+  a dead pipe.
+- Tool calls are ordinary commands on the main thread through `AppState`; they emit
+  `project-changed` and become undo entries exactly like UI edits. Frames for the vision-capable
+  tools (`capture_frame_at`) are rendered offscreen and returned as MCP image content, never over
+  Tauri IPC.
+
 ## 2. Windows
 
 | Window | Created by | Draws | Notes |

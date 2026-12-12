@@ -773,6 +773,22 @@ export const commands = {
 	 *  file or the cache folder cannot be written; then nothing changes. Not an undo step.
 	 */
 	setPreferences: (preferences: Preferences_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Preferences_Serialize>("set_preferences", { preferences }, options),
+	/**
+	 *  The local MCP connector: whether the user enabled it and whether the bridge is listening
+	 *  (design `mcp-server.md` §6.1). Off by default; `mcp.json` keeps the choice.
+	 */
+	getMcpStatus: (options?: InvokeOptions) => __TAURI_INVOKE<McpStatus_Serialize>("get_mcp_status", undefined, options),
+	/**
+	 *  Turns the local MCP connector on (starts the authenticated local bridge) or off, writes
+	 *  `mcp.json` and emits `mcp-status-changed`. Errors: `io` when the file cannot be written,
+	 *  `unavailable` when the bridge cannot listen (the status then carries the reason).
+	 */
+	setMcpEnabled: (enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<McpStatus_Serialize>("set_mcp_enabled", { enabled }, options),
+	/**
+	 *  Ready-to-paste MCP client configurations for Claude Desktop, Claude Code, Codex and
+	 *  Antigravity, all launching this installation (`cutframe --mcp`).
+	 */
+	getMcpClientConfigs: (options?: InvokeOptions) => __TAURI_INVOKE<McpClientConfigs>("get_mcp_client_configs", undefined, options),
 	/**  The effective cache folder and what it holds. */
 	getCacheInfo: (options?: InvokeOptions) => __TAURI_INVOKE<CacheInfo>("get_cache_info", undefined, options),
 	/**
@@ -1197,6 +1213,7 @@ export const events = {
 	exportReport: makeEvent<ExportReport_Serialize, ExportReport_Deserialize>("export-report"),
 	jobFinished: makeEvent<JobFinished, JobFinished>("job-finished"),
 	jobProgress: makeEvent<JobProgress_Serialize, JobProgress_Deserialize>("job-progress"),
+	mcpStatusChanged: makeEvent<McpStatusChanged_Serialize, McpStatusChanged_Deserialize>("mcp-status-changed"),
 	mediaJobReport: makeEvent<MediaJobReport, MediaJobReport>("media-job-report"),
 	openFileRequested: makeEvent<OpenFileRequested, OpenFileRequested>("open-file-requested"),
 	playbackTick: makeEvent<PlaybackTick, PlaybackTick>("playback-tick"),
@@ -2937,6 +2954,56 @@ export type MarkerId = string;
 
 /**  Where a marker lives: on the timeline or inside one clip. */
 export type MarkerTarget = { kind: "project" } | { kind: "clip"; clip: ClipId };
+
+/**  Ready-to-paste MCP client configurations for the supported hosts (design §6.1). */
+export type McpClientConfigs = {
+	/**  The app binary that serves MCP with `--mcp`, resolved for this installation. */
+	executablePath: string,
+	/**  `claude_desktop_config.json` content (JSON). */
+	claudeDesktopJson: string,
+	/**  `claude mcp add ...` command line. */
+	claudeCodeCommand: string,
+	/**  `config.toml` snippet (`[mcp_servers.cutframe]`). */
+	codexToml: string,
+	/**  Antigravity's MCP settings (JSON). */
+	antigravityJson: string,
+};
+
+/**  The local MCP (Model Context Protocol) bridge (design `mcp-server.md` §6.1). */
+export type McpStatus = McpStatus_Serialize | McpStatus_Deserialize;
+
+/**  The local MCP bridge started, stopped or failed (design `mcp-server.md` §6.1). */
+export type McpStatusChanged = McpStatusChanged_Serialize | McpStatusChanged_Deserialize;
+
+/**  The local MCP bridge started, stopped or failed (design `mcp-server.md` §6.1). */
+export type McpStatusChanged_Deserialize = McpStatus_Deserialize;
+
+/**  The local MCP bridge started, stopped or failed (design `mcp-server.md` §6.1). */
+export type McpStatusChanged_Serialize = McpStatus_Serialize;
+
+/**  The local MCP (Model Context Protocol) bridge (design `mcp-server.md` §6.1). */
+export type McpStatus_Deserialize = {
+	/**  The user turned the connector on (kept in `mcp.json`). */
+	enabled: boolean,
+	/**  The bridge is listening on its local pipe/socket right now. */
+	listening: boolean,
+	/**  The endpoint `cutframe --mcp` connects to; `None` while not listening. */
+	endpoint?: string | null,
+	/**  Why the last start failed (pipe in use, folder not writable); `None` otherwise. */
+	error?: string | null,
+};
+
+/**  The local MCP (Model Context Protocol) bridge (design `mcp-server.md` §6.1). */
+export type McpStatus_Serialize = {
+	/**  The user turned the connector on (kept in `mcp.json`). */
+	enabled: boolean,
+	/**  The bridge is listening on its local pipe/socket right now. */
+	listening: boolean,
+	/**  The endpoint `cutframe --mcp` connects to; `None` while not listening. */
+	endpoint: string | null,
+	/**  Why the last start failed (pipe in use, folder not writable); `None` otherwise. */
+	error: string | null,
+};
 
 /**  Why a file could not be imported; a stable key the UI translates. */
 export type MediaErrorKind = "fileNotFound" | "accessDenied" | 
@@ -4867,6 +4934,9 @@ export type MockCommandHandlers = {
     takeLaunchPath: () => string | null | Promise<string | null>,
     getPreferences: () => Preferences_Serialize | Promise<Preferences_Serialize>,
     setPreferences: (args: { preferences: Preferences_Deserialize }) => Preferences_Serialize | Promise<Preferences_Serialize>,
+    getMcpStatus: () => McpStatus_Serialize | Promise<McpStatus_Serialize>,
+    setMcpEnabled: (args: { enabled: boolean }) => McpStatus_Serialize | Promise<McpStatus_Serialize>,
+    getMcpClientConfigs: () => McpClientConfigs | Promise<McpClientConfigs>,
     getCacheInfo: () => CacheInfo | Promise<CacheInfo>,
     clearCache: () => CacheInfo | Promise<CacheInfo>,
     listRecentProjects: () => RecentProject_Serialize[] | Promise<RecentProject_Serialize[]>,
@@ -5036,6 +5106,9 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "take_launch_path": return mockCommandHandler(mockHandlers.takeLaunchPath, "take_launch_path", args);
             case "get_preferences": return mockCommandHandler(mockHandlers.getPreferences, "get_preferences", args);
             case "set_preferences": return mockCommandHandler(mockHandlers.setPreferences, "set_preferences", args);
+            case "get_mcp_status": return mockCommandHandler(mockHandlers.getMcpStatus, "get_mcp_status", args);
+            case "set_mcp_enabled": return mockCommandHandler(mockHandlers.setMcpEnabled, "set_mcp_enabled", args);
+            case "get_mcp_client_configs": return mockCommandHandler(mockHandlers.getMcpClientConfigs, "get_mcp_client_configs", args);
             case "get_cache_info": return mockCommandHandler(mockHandlers.getCacheInfo, "get_cache_info", args);
             case "clear_cache": return mockCommandHandler(mockHandlers.clearCache, "clear_cache", args);
             case "list_recent_projects": return mockCommandHandler(mockHandlers.listRecentProjects, "list_recent_projects", args);

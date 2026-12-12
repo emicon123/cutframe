@@ -42,6 +42,10 @@ pub struct TranscriptionReport {
     pub language: String,
 }
 
+/// The local MCP bridge started, stopped or failed (design `mcp-server.md` §6.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type, Event)]
+pub struct McpStatusChanged(pub super::types::McpStatus);
+
 /// The user tried to close the main window while the project has unsaved changes or an export
 /// runs. The close was stopped: ask (Save / Don't save / Cancel; "An export is running. Cancel it
 /// and quit?"), cancel the export with `cancelJob` and wait for its `jobFinished` (at most 2 s),

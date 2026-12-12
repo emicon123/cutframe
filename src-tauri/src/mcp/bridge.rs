@@ -1,0 +1,242 @@
+//! Local Named Pipe (Windows) / Unix Domain Socket (macOS) listener for the MCP bridge.
+
+use std::fs;
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use mcp::{BridgeRequest, BridgeResponse, SessionInfo};
+use tauri::AppHandle;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::sync::oneshot;
+
+use super::handlers;
+
+#[derive(Debug)]
+pub(super) struct BridgeHandle {
+    pub endpoint: String,
+    shutdown: Option<oneshot::Sender<()>>,
+    #[cfg(unix)]
+    socket_path: PathBuf,
+}
+
+impl BridgeHandle {
+    pub fn stop(mut self, session_path: &Path) {
+        if let Some(tx) = self.shutdown.take() {
+            let _ = tx.send(());
+        }
+        let _ = fs::remove_file(session_path);
+        #[cfg(unix)]
+        {
+            let _ = fs::remove_file(&self.socket_path);
+        }
+    }
+}
+
+pub(super) fn start(
+    app: AppHandle,
+    session_path: &Path,
+    token: String,
+) -> std::io::Result<BridgeHandle> {
+    let endpoint = default_endpoint(session_path);
+    write_session_file(session_path, &endpoint, &token)?;
+
+    let (tx, rx) = oneshot::channel();
+    let token = Arc::new(token);
+
+    #[cfg(windows)]
+    spawn_windows_pipe_server(app, endpoint.clone(), token, rx)?;
+
+    #[cfg(unix)]
+    spawn_unix_socket_server(app, PathBuf::from(&endpoint), token, rx)?;
+
+    tracing::info!(%endpoint, "MCP local bridge listening");
+    Ok(BridgeHandle {
+        endpoint,
+        shutdown: Some(tx),
+        #[cfg(unix)]
+        socket_path: PathBuf::from(default_endpoint(session_path)),
+    })
+}
+
+fn default_endpoint(session_path: &Path) -> String {
+    #[cfg(windows)]
+    {
+        let _ = session_path;
+        format!(r"\\.\pipe\cutframe-mcp-{}", std::process::id())
+    }
+    #[cfg(unix)]
+    {
+        session_path
+            .parent()
+            .unwrap_or_else(|| Path::new("/tmp"))
+            .join(format!("mcp-{}.sock", std::process::id()))
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
+fn write_session_file(path: &Path, endpoint: &str, token: &str) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let session = SessionInfo {
+        endpoint: endpoint.to_owned(),
+        token: token.to_owned(),
+        pid: std::process::id(),
+    };
+    let json = serde_json::to_string_pretty(&session).map_err(std::io::Error::other)?;
+    crate::project_file::write_project_file(path, &json, None)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
+/// Constant-time token comparison to avoid timing side-channels.
+pub(crate) fn verify_token(expected: &str, provided: &str) -> bool {
+    if expected.len() != provided.len() {
+        return false;
+    }
+    expected
+        .as_bytes()
+        .iter()
+        .zip(provided.as_bytes())
+        .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+        == 0
+}
+
+async fn handle_connection<S>(stream: S, app: AppHandle, token: Arc<String>)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let (read_half, mut write_half) = tokio::io::split(stream);
+    let mut reader = BufReader::new(read_half);
+    let mut line = String::new();
+    let response = match reader.read_line(&mut line).await {
+        Ok(0) => return,
+        Ok(_) => process_line(&line, &app, &token).await,
+        Err(err) => BridgeResponse::failure(format!("read error: {err}")),
+    };
+    if let Ok(mut encoded) = serde_json::to_string(&response) {
+        encoded.push('\n');
+        let _ = write_half.write_all(encoded.as_bytes()).await;
+        let _ = write_half.flush().await;
+    }
+}
+
+async fn process_line(line: &str, app: &AppHandle, expected_token: &str) -> BridgeResponse {
+    let req: BridgeRequest = match serde_json::from_str(line) {
+        Ok(req) => req,
+        Err(err) => return BridgeResponse::failure(format!("invalid bridge request: {err}")),
+    };
+    if !verify_token(expected_token, &req.token) {
+        return BridgeResponse::failure("unauthorized: invalid MCP session token");
+    }
+    let outcome = handlers::dispatch(app, &req.tool, req.arguments).await;
+    BridgeResponse::success(outcome)
+}
+
+#[cfg(windows)]
+fn spawn_windows_pipe_server(
+    app: AppHandle,
+    endpoint: String,
+    token: Arc<String>,
+    mut shutdown: oneshot::Receiver<()>,
+) -> std::io::Result<()> {
+    use tokio::net::windows::named_pipe::ServerOptions;
+
+    let first = ServerOptions::new()
+        .first_pipe_instance(true)
+        .reject_remote_clients(true)
+        .create(&endpoint)?;
+
+    tauri::async_runtime::spawn(async move {
+        let mut server = first;
+        loop {
+            tokio::select! {
+                _ = &mut shutdown => break,
+                res = server.connect() => {
+                    if let Err(err) = res {
+                        tracing::warn!(%err, "MCP named pipe accept failed");
+                        break;
+                    }
+                    let connected = server;
+                    match ServerOptions::new().reject_remote_clients(true).create(&endpoint) {
+                        Ok(next) => server = next,
+                        Err(err) => {
+                            tracing::warn!(%err, "cannot recreate MCP named pipe instance");
+                            let app_clone = app.clone();
+                            let token_clone = Arc::clone(&token);
+                            tauri::async_runtime::spawn(async move {
+                                handle_connection(connected, app_clone, token_clone).await;
+                            });
+                            break;
+                        }
+                    }
+                    let app_clone = app.clone();
+                    let token_clone = Arc::clone(&token);
+                    tauri::async_runtime::spawn(async move {
+                        handle_connection(connected, app_clone, token_clone).await;
+                    });
+                }
+            }
+        }
+    });
+    Ok(())
+}
+
+#[cfg(unix)]
+fn spawn_unix_socket_server(
+    app: AppHandle,
+    socket_path: PathBuf,
+    token: Arc<String>,
+    mut shutdown: oneshot::Receiver<()>,
+) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    use tokio::net::UnixListener;
+
+    let _ = fs::remove_file(&socket_path);
+    let listener = UnixListener::bind(&socket_path)?;
+    fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600))?;
+
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = &mut shutdown => break,
+                res = listener.accept() => {
+                    match res {
+                        Ok((stream, _)) => {
+                            let app_clone = app.clone();
+                            let token_clone = Arc::clone(&token);
+                            tauri::async_runtime::spawn(async move {
+                                handle_connection(stream, app_clone, token_clone).await;
+                            });
+                        }
+                        Err(err) => {
+                            tracing::warn!(%err, "MCP unix socket accept failed");
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn token_verification_is_strict() {
+        assert!(verify_token("abc123", "abc123"));
+        assert!(!verify_token("abc123", "abc124"));
+        assert!(!verify_token("abc123", "abc12"));
+        assert!(!verify_token("abc123", ""));
+    }
+}

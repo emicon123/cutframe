@@ -1,0 +1,195 @@
+# MCP Server & Local AI Connector
+
+- **Status:** Implemented (2026-12-11), tasks `0900` and `0910`; deviations from the proposal are marked **Implemented** below.
+- **Scope:** Local Model Context Protocol (MCP) server and authenticated app bridge enabling any MCP-compatible host (**Claude Desktop** on Claude Pro, **Claude Code**, **OpenAI Codex**, **Antigravity**, etc.) to inspect and edit the open Cutframe project live with full undo/redo.
+
+---
+
+## 1. Pattern & Principle Selection (`software-design-excellence`)
+
+Evaluated before diagramming, with YAGNI/KISS as the tie-breaker:
+
+| Candidate | Verdict | Why |
+|---|---|---|
+| **Adapter** (MCP ↔ `app-core` / `AppState`) | **adopted** | Translates LLM-friendly units (seconds, readable summaries, JPEG/PNG frames) to Cutframe's `i64` flicks and `Command` types at a single boundary. |
+| **Facade** (`get_project_summary`) | **adopted** | Prevents dumping raw internal `Project` structs and huge flick integers into the LLM context window. |
+| **Command** (existing `app_core::Command` + `Batch`) | **reused** | Every mutating MCP tool dispatches through `AppState` commands so UI updates via `project-changed` and `Ctrl+Z` undo works automatically (ADR-0006). |
+| **Proxy / Bridge** (`cutframe-mcp` stdio ↔ GUI) | **adopted** | MCP hosts spawn a `stdio` child process; a thin `cutframe-mcp` process forwards JSON-RPC tool calls to the running Cutframe GUI over an authenticated local IPC pipe/socket. |
+| **Embedded LLM / OAuth client** | **rejected** | Violates YAGNI and Anthropic ToS for Claude Pro; MCP lets users use their existing Claude Pro, Codex, or Antigravity subscription directly. |
+| **Direct file mutation** (`.cutframe` on disk) | **rejected** | Breaks live preview, bypasses `AppState` revisioning, and destroys undo/redo. |
+
+---
+
+## 2. Goal and Non-Goals
+
+### Goal
+- Any standard MCP host (**Claude Desktop**, **Claude Code**, **Codex**, **Antigravity**) can connect to a running Cutframe instance via standard **MCP `stdio`** without API keys in Cutframe.
+- The LLM can inspect the timeline, read transcripts, capture downscaled preview frames, import media, cut/trim/move/delete clips, add text/captions, adjust speed/volume/effects, set aspect ratio, and trigger export.
+- Every edit appears live in Cutframe's timeline and `wgpu` preview, and is undoable with `Ctrl+Z`.
+
+### Non-Goals
+- Embedding a chat panel or Anthropic/OpenAI OAuth inside Cutframe's webview.
+- Multi-user remote control over LAN/internet (the bridge is strictly local, single-user, same-OS-account).
+- Exposing raw `i64` flicks or low-level pointer-drag gestures (`begin_gesture` / `step_gesture`) to the LLM.
+
+---
+
+## 3. User Flow
+
+1. User opens **Preferences → Integrations (AI / MCP)** in Cutframe and toggles **Enable local MCP bridge** (off by default).
+2. Cutframe starts the local authenticated bridge and shows status **Listening**.
+3. User clicks **Copy config** for their client (**Claude Desktop**, **Claude Code**, **Codex**, or **Antigravity**) and pastes it once into that client's MCP configuration.
+4. User chats in Claude Desktop (logged into Claude Pro) or Antigravity/Codex:
+   *"Import `intro.mp4` from Desktop, cut the silence at the start, add captions, and export 9:16."*
+5. The LLM calls MCP tools; Cutframe executes each edit on the main thread, emits `project-changed` so the timeline and native `wgpu` preview update immediately, and records each step in `HistoryState` (`Ctrl+Z` undoes it).
+
+---
+
+## 4. Architecture & Diagrams
+
+### 4.1 System Context & Bridge Topology
+
+*Applied principles: Separation of Concerns, Adapter at the boundary, Least Privilege (loopback/pipe + per-session token).*
+
+```mermaid
+flowchart LR
+  host["MCP Host (Claude Desktop, Codex, Antigravity)"] -->|"MCP JSON-RPC (stdio)"| mcp["cutframe-mcp (stdio bridge)"]
+  mcp -->|"Named Pipe / Unix Socket + Session Token"| gui["src-tauri (MCP Bridge Listener)"]
+  gui -->|"Dispatch on Main Thread"| state["AppState + Document (app-core)"]
+  state -->|"project-changed event"| ui["React UI (WebView2)"]
+  state -->|"ArcSwap&lt;Project&gt;"| engine["engine (wgpu preview, STT, export)"]
+```
+
+- **Why a thin stdio process?** MCP hosts spawn a subprocess and speak JSON-RPC over `stdin`/`stdout`. Cutframe itself is a single-instance GUI app (`tauri-plugin-single-instance`). `cutframe --mcp` acts as a stateless `stdio` ↔ local-socket proxy so multiple MCP hosts or restarts never conflict with the GUI process.
+  - **Implemented (2026-12-11) as `cutframe --mcp`, not a separate `cutframe-mcp` executable.** `src-tauri/src/main.rs` branches before Tauri starts, so the mode never touches the single-instance plugin, the window or the WebView. The code lives in `crates/mcp` (`protocol`, `tools`, `LocalBridgeClient`), and the crate still builds a `cutframe-mcp` binary for development and tests. One shipped binary means nothing extra to package, sign or keep in sync between NSIS and the macOS `.app`, and the executable path in every client snippet always matches this installation.
+- **Local transport:**
+  - **Windows:** Named Pipe `\\.\pipe\cutframe-mcp-<pid>` (first instance, remote clients rejected).
+  - **macOS:** Unix Domain Socket `<app_data_dir>/mcp-<pid>.sock` (`0600` permissions).
+- **Session authentication:** On bridge start, `src-tauri` writes `<app_data_dir>/mcp-session.json` containing `{ "endpoint": "...", "token": "<32-byte-hex>", "pid": <u32> }` with owner-only file permissions, and deletes it on bridge stop / clean shutdown. Every request on the pipe/socket must present `token` in the handshake.
+
+### 4.2 Tool Execution & Live UI Update Sequence
+
+*Applied patterns: Proxy + Adapter (`cutframe-mcp` + `McpBridge`), Command (`app-core`), Observer (`project-changed`).*
+
+```mermaid
+sequenceDiagram
+  actor User
+  participant Host as "MCP Host (Claude / Codex / Antigravity)"
+  participant Mcp as "cutframe-mcp (stdio)"
+  participant Tauri as "src-tauri (Main Thread)"
+  participant Core as "app-core (Document)"
+  participant UI as "React UI + wgpu Preview"
+
+  User->>Host: "Split clip at 5.2s and delete the first half"
+  Host->>Mcp: "tools/call split_clip(clipId, atSec: 5.2)"
+  Mcp->>Tauri: "IPC request (token + split_clip)"
+  Tauri->>Core: "Convert 5.2s to Time (flicks) + apply Command"
+  Core-->>Tauri: "Updated Project + HistoryState"
+  Tauri-->>UI: "Emit project-changed (new revision)"
+  Tauri-->>Mcp: "Tool result (new clip IDs, seconds)"
+  Mcp-->>Host: "MCP CallToolResult (JSON)"
+  Host-->>User: "Done — split at 5.2s (Ctrl+Z to undo)"
+```
+
+### 4.3 Bridge Lifecycle
+
+*Applied principle: Explicit state machine, fail-closed default.*
+
+```mermaid
+stateDiagram-v2
+  [*] --> Disabled: "Default on fresh install"
+  Disabled --> Listening: "User enables MCP in Preferences"
+  Listening --> Disabled: "User disables MCP or app exits"
+  Listening --> Error: "Pipe / socket bind failed"
+  Error --> Listening: "User retries toggle"
+  Error --> Disabled: "User disables MCP"
+```
+
+---
+
+## 5. Model & Preferences Impact
+
+### `app-core`
+- **No schema changes** to `.cutframe` project files (`schemaVersion` unchanged).
+- **No new model types** required: all MCP edits map to existing `app_core::command::Command` and `Batch` operations.
+- **Time conversion helper:** Pure conversion functions at the `src-tauri` MCP boundary (`seconds_to_time(f64) -> Result<Time, McpError>` snapping cleanly to integer flicks within `±MAX_IPC_FLICKS`, and `time_to_seconds(Time) -> f64`).
+
+### MCP state file (`mcp.json` in the app config folder)
+- **Implemented (2026-12-11) as `mcp.json`, not `preferences.json` v4.** The enable flag is
+  connector state, not an editing preference: it belongs with the session endpoint and token, and
+  keeping it out of `preferences.json` avoids a schema bump and a migration for one boolean
+  (YAGNI). `src-tauri/src/mcp/mod.rs` writes `{ "enabled": bool }` and ignores a missing or
+  malformed file as `false`.
+- No change to `app-core`, no change to `.cutframe` project files.
+
+---
+
+## 6. Tauri IPC & MCP Tool Surface
+
+### 6.1 Tauri IPC Commands (for Preferences UI → `ui/src/bindings.ts`)
+- `get_mcp_status() -> McpStatus` (`{ enabled: bool, listening: bool, endpoint: Option<String>, error: Option<String> }`)
+- `set_mcp_enabled(enabled: bool) -> Result<McpStatus, IpcError>`
+- `get_mcp_client_configs() -> McpClientConfigs` (returns ready-to-copy JSON/CLI snippets for Claude Desktop, Claude Code, Codex, and Antigravity, all launching `"<this executable>" --mcp`).
+- Event: `mcp-status-changed` (`McpStatus`, kebab-case per ADR-0003).
+
+### 6.2 MCP Tools (exposed over `stdio` by `cutframe-mcp`)
+
+All timestamps and durations in MCP schemas are `f64` **seconds** (`startSec`, `endSec`, `atSec`, `durationSec`).
+
+#### Task `0900` — Core Read & Timeline Tools
+| Tool | Purpose | Undoable |
+|---|---|---|
+| `get_project_summary` | Returns project resolution, fps, duration (s), playhead (s), tracks, clips (id, name, track, start/end in s, source range, speed, text preview, effect names), and `history` summary. | No |
+| `list_media` | Lists imported media items (id, filename, duration in s, resolution, audio/video flags, status). | No |
+| `get_history` / `undo` / `redo` | Inspects undo stack or steps backward/forward. | Yes (history) |
+| `set_playhead` | Moves playhead to `atSec`. | No |
+| `import_media` | Imports local file paths (canonicalized, validated extensions, triggers existing import job and waits or returns `JobId`/media IDs). | No |
+| `add_clip` | Places a media item on a track at `atSec` (or appends). | Yes |
+| `split_clip` | Splits clip(s) at `atSec`. | Yes |
+| `trim_clip` | Adjusts `inSec` / `outSec` or timeline start/end. | Yes |
+| `move_clip` | Moves clip to `trackId` / `startSec`. | Yes |
+| `delete_clip` | Deletes clip (`ripple: bool`). | Yes |
+
+#### Task `0910` — Multimodal Inspection & High-Level Editing
+| Tool | Purpose | Undoable |
+|---|---|---|
+| `capture_frame_at` | Renders the frame at `atSec` (default: current playhead) offscreen via the engine render graph (same path as `/preview/frame`), downscales to max 1280px wide, encodes PNG/JPEG, and returns MCP `ImageContent`. Never crosses Tauri JSON IPC. | No |
+| `get_transcript` | Returns existing STT/caption segments (`clipId` or timeline range) with `startSec`, `endSec`, `text`. | No |
+| `generate_captions` | Triggers local Whisper STT job (`ADR-0011`) on target audio/timeline and returns when ready (or status). | Yes (when captions added) |
+| `add_text` / `update_text` | Creates or updates a text clip (`text`, `startSec`, `durationSec`, style/position). | Yes |
+| `set_clip_volume` / `set_clip_speed` | Adjusts clip audio gain/mute or playback speed. | Yes |
+| `apply_effect` | Applies an installed effect from `EffectCatalog` (`ADR-0008`). | Yes |
+| `set_project_format` | Sets canvas aspect/resolution preset (e.g. `16:9`, `9:16`, `1:1`). | Yes |
+| `export_video` | Starts export with preset (`youtube_1080p`, `shorts_1080x1920`, etc.) and `outputPath` (rejects overwriting existing files unless `overwrite: true`). | No |
+
+---
+
+## 7. Engine, Threading & Security Rules
+
+- **Main-thread safety (ADR-0004):** The pipe/socket listener runs on a background Tokio/async task and forwards every request to the `AppState` lock (model edits are synchronous and fast, and `project-changed` is emitted from there); slow operations (`import_media`, `generate_captions`, `export_video`, `capture_frame_at`) already own their worker/offscreen threads and are awaited, not run inside the lock.
+- **Single render graph:** `capture_frame_at` uses the engine's offscreen frame renderer (the same render graph as preview and export, ADR-0005).
+- **Security:**
+  - Bridge is **disabled by default** (`mcp.json` has no file until the user turns it on).
+  - No TCP port is opened by default; communication uses OS-local named pipe / Unix socket + `0600` session token file.
+  - `export_video` validates the output path is not inside app-internal/system directories and never silently overwrites existing files without `overwrite: true`.
+- **Licences:** Any new Rust crate (e.g. `rmcp` or minimal `serde_json` stdio JSON-RPC) must pass `cargo deny --all-features check` (`MIT` / `Apache-2.0` / permissive only).
+
+---
+
+## 8. Performance Budget & Test Plan
+
+- **Budget:** Bridge idle overhead = 0% CPU when disabled; < 1 ms dispatch overhead per tool call on main thread; `capture_frame_at` ≤ 150 ms for 1080p frame readback + JPEG/PNG encode.
+- **Tests:**
+  - `src-tauri` unit tests: seconds↔flicks round-trips (including `MAX_IPC_FLICKS` rejection), bad-token bridge rejection, `mcp.json` round trip and token uniqueness, client snippets.
+  - `crates/mcp` tests: the stdio server against a fake bridge, verifying `initialize`, `tools/list`, `tools/call` and error framing.
+  - `ui` Vitest: Preferences tabs and EN + PL key parity (`Translations` makes a missing key a type error; the parity test checks the tables line up).
+  - `devops`: `cargo deny --all-features check`; the CLI ships inside the existing `cutframe` binary, so NSIS and the macOS `.app` need no extra asset.
+
+---
+
+## 9. Task Breakdown
+
+1. **[0900-t3-mcp-core-bridge.task.md](file:///d:/cutframe/.claude/tasks/0900-t3-mcp-core-bridge.task.md)** (`backend` → `devops`):
+   - `preferences.rs` v4 (`mcp_enabled`), local pipe/socket bridge + session token, `cutframe-mcp` stdio server, core read & timeline tools, packaging.
+2. **[0910-t3-mcp-editing-and-ui.task.md](file:///d:/cutframe/.claude/tasks/0910-t3-mcp-editing-and-ui.task.md)** (`backend` → `frontend`):
+   - `capture_frame_at`, `get_transcript`, `generate_captions`, text/audio/speed/effect/format/export tools, Tauri IPC status/config commands + `pnpm bindings`, Preferences UI (EN + `ui/src/i18n/pl.ts`), update `docs/architecture/`.
