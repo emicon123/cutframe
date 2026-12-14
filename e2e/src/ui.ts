@@ -126,6 +126,8 @@ export function copyFixture(name: string, toDir = workDir(), as = name): string 
 export async function importMedia(page: Page, paths: string[]): Promise<ProjectSnapshot> {
   const before = (await snapshot(page)).project.media.length;
   await queueDialogs(page, { kind: "open", value: paths });
+  // The left panel keeps its tab across projects: a spec that left it on the library hides the bin.
+  await page.getByTestId("left-panel-media").filter({ visible: true }).click();
   await page.getByTestId("media-import").click();
   return waitForSnapshot(
     page,
