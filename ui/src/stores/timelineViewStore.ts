@@ -17,14 +17,30 @@ export const timelineViewStore = createStore<{
   viewport: Viewport;
   width: number;
   range: TimelineRange;
+  /**
+   * When the user last scrolled with the horizontal scrollbar (`performance.now()`), or
+   * `Infinity` while its thumb is held: playback's follow (F1.31) holds off meanwhile.
+   */
+  manualScrollAt: number;
 }>()(() => ({
   viewport: DEFAULT_VIEWPORT,
   width: 0,
   range: EMPTY_RANGE,
+  manualScrollAt: -Infinity,
 }));
 
 export function setViewport(viewport: Viewport) {
   timelineViewStore.setState({ viewport });
+}
+
+/** A scroll by the user from the scrollbar: moves the view and holds playback's follow off. */
+export function scrollManually(viewport: Viewport, now: number) {
+  timelineViewStore.setState({ viewport, manualScrollAt: now });
+}
+
+/** The scrollbar's thumb is held (`true`) or released (`false`) at `now`. */
+export function holdManualScroll(held: boolean, now: number) {
+  timelineViewStore.setState({ manualScrollAt: held ? Infinity : now });
 }
 
 export function setLaneWidth(width: number) {

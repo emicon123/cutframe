@@ -74,7 +74,13 @@ import { displayTime, playheadStore } from "@/stores/playheadStore";
 import { useProjectStore } from "@/stores/projectStore";
 import { keyframeSelectionStore } from "@/stores/keyframeSelectionStore";
 import { selectionStore } from "@/stores/selectionStore";
-import { setLaneWidth, setViewport, timelineViewStore } from "@/stores/timelineViewStore";
+import {
+  holdManualScroll,
+  scrollManually,
+  setLaneWidth,
+  setViewport,
+  timelineViewStore,
+} from "@/stores/timelineViewStore";
 import {
   MAX_THUMBNAIL_SIZE,
   MAX_TRACK_HEIGHT,
@@ -86,9 +92,11 @@ import {
 import {
   DEFAULT_VIEWPORT,
   TIMELINE_CANVAS_TEST_ID,
+  TIMELINE_SCROLLBAR_TEST_ID,
   TRACK_GAP,
   ZOOM_SLIDER_STEPS,
   scrollBy,
+  scrollExtent,
   sliderToZoom,
   trackTop,
   xToTime,
@@ -97,7 +105,7 @@ import {
   type Viewport,
 } from "./geometry";
 import { addMediaClips } from "./addActions";
-import { createAutoScroll } from "./autoScroll";
+import { createAutoScroll, USER_HOLD_MS } from "./autoScroll";
 import { ClipContextMenu } from "./ClipContextMenu";
 import { ReplaceMediaDialog } from "./ReplaceMediaDialog";
 import { closeReplaceMedia, replaceMediaStore } from "./replaceMediaStore";
@@ -152,6 +160,11 @@ export function Timeline() {
           contentHeight={contentHeight}
         />
       </div>
+      <div className="flex shrink-0 border-t">
+        {/* Lines the scrollbar up with the lanes, under the track headers (w-56). */}
+        <div className="w-56 shrink-0 border-r bg-panel" />
+        <HorizontalScrollbar />
+      </div>
       <ReplaceMediaHost />
     </div>
   );
@@ -163,6 +176,74 @@ function ReplaceMediaHost() {
   // Leaving the editor closes it, so coming back never reopens a picker for an old selection.
   useEffect(() => closeReplaceMedia, []);
   return <ReplaceMediaDialog clip={clip} onClose={closeReplaceMedia} />;
+}
+
+/**
+ * The horizontal scrollbar under the lanes: a native scroller over an empty spacer as wide as
+ * `scrollExtent`, kept in step with the viewport both ways. Like the canvas it reads the vanilla
+ * stores directly, so scrolling never re-renders React.
+ */
+function HorizontalScrollbar() {
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const spacerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    const spacer = spacerRef.current;
+    if (!scroller || !spacer) return;
+    const duration = () => useProjectStore.getState().state?.project.duration ?? 0;
+
+    // Viewport (or duration, or size) → spacer width and scroll position.
+    const sync = () => {
+      const { viewport } = timelineViewStore.getState();
+      spacer.style.width = `${scrollExtent(duration(), viewport, scroller.clientWidth)}px`;
+      const left = viewport.scroll / viewport.flicksPerPixel;
+      if (Math.abs(scroller.scrollLeft - left) >= 1) scroller.scrollLeft = left;
+    };
+    // Scrollbar → viewport. Its own echo of `sync` lands within a pixel and is ignored.
+    const onScroll = () => {
+      const { viewport } = timelineViewStore.getState();
+      if (Math.abs(scroller.scrollLeft - viewport.scroll / viewport.flicksPerPixel) < 1) return;
+      const scroll = Math.max(0, Math.round(scroller.scrollLeft * viewport.flicksPerPixel));
+      scrollManually({ ...viewport, scroll }, performance.now());
+    };
+    const onPointerDown = () => holdManualScroll(true, performance.now());
+    const onPointerUp = () => holdManualScroll(false, performance.now());
+
+    sync();
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    scroller.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerUp);
+    const unsubscribeView = timelineViewStore.subscribe((s, prev) => {
+      if (s.viewport !== prev.viewport || s.width !== prev.width) sync();
+    });
+    const unsubscribeProject = useProjectStore.subscribe((s, prev) => {
+      if (s.state?.project.duration !== prev.state?.project.duration) sync();
+    });
+    const resize = new ResizeObserver(sync);
+    resize.observe(scroller);
+    return () => {
+      scroller.removeEventListener("scroll", onScroll);
+      scroller.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
+      unsubscribeView();
+      unsubscribeProject();
+      resize.disconnect();
+    };
+  }, []);
+
+  return (
+    <div
+      ref={scrollerRef}
+      className="min-w-0 flex-1 overflow-x-scroll overflow-y-hidden"
+      aria-label={t.timeline.scrollbar}
+      data-testid={TIMELINE_SCROLLBAR_TEST_ID}
+    >
+      <div ref={spacerRef} className="h-px" />
+    </div>
+  );
 }
 
 /** The markers panel, mounted only while open (F2.88, F2.89). */
@@ -524,7 +605,9 @@ function TimelineCanvas({
       const playhead = displayTime(transport, now, useProjectStore.getState().state?.project.duration ?? 0);
       if (transport.state === "playing") {
         const current = viewport();
-        const next = autoScroll.follow(current, size.width, playhead, transport.rate, now);
+        // The scrollbar lives outside this effect; its scrolls hold following off too.
+        const manual = now - timelineViewStore.getState().manualScrollAt < USER_HOLD_MS;
+        const next = manual ? current : autoScroll.follow(current, size.width, playhead, transport.rate, now);
         if (next !== current) setViewport(next);
         requestDraw();
       }

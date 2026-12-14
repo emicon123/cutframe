@@ -1711,6 +1711,7 @@ export const pl: Translations = {
     addShape: "Dodaj kształt",
     removeTrack: (name: string) => `Usuń ${name}`,
     zoomHint: (mod: string) => `${mod} + kółko: powiększanie, kółko: przewijanie`,
+    scrollbar: "Przewijanie osi czasu",
     zoom: "Powiększenie osi czasu",
     mainTrack: "Główna",
     mainTrackTip: "Ścieżka główna: klipy odtwarzają się jeden po drugim",

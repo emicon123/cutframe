@@ -14,6 +14,7 @@ import {
   revealTime,
   rulerStep,
   scrollBy,
+  scrollExtent,
   sliderToZoom,
   timeToX,
   trackAt,
@@ -149,5 +150,28 @@ describe("revealTime", () => {
     const left = revealTime(viewport, 1000, viewport.scroll - 10 * viewport.flicksPerPixel);
     expect(timeToX(viewport.scroll - 10 * viewport.flicksPerPixel, left)).toBeCloseTo(48);
     expect(revealTime(viewport, 1000, 0).scroll).toBe(0);
+  });
+});
+
+describe("scrollExtent (the horizontal scrollbar)", () => {
+  const fpp = FLICKS_PER_SECOND / 100;
+
+  it("covers the whole timeline plus half a lane width", () => {
+    // 60 s at 100 px/s = 6000 px, plus 400 px.
+    expect(scrollExtent(60 * FLICKS_PER_SECOND, { scroll: 0, flicksPerPixel: fpp }, 800)).toBe(6400);
+  });
+
+  it("is at least one lane width on an empty timeline", () => {
+    expect(scrollExtent(0, { scroll: 0, flicksPerPixel: fpp }, 800)).toBe(800);
+  });
+
+  it("never ends before the current view, so the scrollbar keeps a view scrolled past the end", () => {
+    const past = { scroll: 100 * FLICKS_PER_SECOND, flicksPerPixel: fpp };
+    expect(scrollExtent(60 * FLICKS_PER_SECOND, past, 800)).toBe(10_800);
+  });
+
+  it("grows with the zoom", () => {
+    const zoomedIn = scrollExtent(60 * FLICKS_PER_SECOND, { scroll: 0, flicksPerPixel: fpp / 10 }, 800);
+    expect(zoomedIn).toBe(60_400);
   });
 });

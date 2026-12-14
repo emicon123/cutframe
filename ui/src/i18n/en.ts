@@ -1865,6 +1865,7 @@ export const en = {
     removeTrack: (name: string) => `Remove ${name}`,
     /** `mod`: "Ctrl", or "⌘" on macOS. */
     zoomHint: (mod: string) => `${mod} + wheel to zoom, wheel to scroll`,
+    scrollbar: "Scroll the timeline",
     zoom: "Timeline zoom",
     mainTrack: "Main",
     mainTrackTip: "Main track: clips play one after another",

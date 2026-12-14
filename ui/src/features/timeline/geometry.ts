@@ -8,6 +8,8 @@ export const RULER_HEIGHT = 28;
 
 /** `data-testid` of the timeline canvas, which e2e geometry measures (`src/e2e/`). */
 export const TIMELINE_CANVAS_TEST_ID = "timeline-canvas";
+/** `data-testid` of the horizontal scrollbar under the lanes. */
+export const TIMELINE_SCROLLBAR_TEST_ID = "timeline-scrollbar";
 export const TRACK_HEIGHT = 56;
 export const TRACK_GAP = 2;
 
@@ -41,6 +43,16 @@ export function zoomAt(viewport: Viewport, factor: number, anchorX: number): Vie
     Math.max(MIN_FLICKS_PER_PIXEL, viewport.flicksPerPixel * factor),
   );
   return { flicksPerPixel, scroll: Math.max(0, Math.round(anchorTime - anchorX * flicksPerPixel)) };
+}
+
+/**
+ * The width in CSS px that the horizontal scrollbar scrolls over: the whole timeline plus half a
+ * lane width past its end (room to add clips after the last one), and never less than the
+ * current view, so a view scrolled past that point never gets pulled back by the scrollbar.
+ */
+export function scrollExtent(duration: number, viewport: Viewport, width: number): number {
+  const content = Math.max(0, duration) / viewport.flicksPerPixel + width / 2;
+  return Math.ceil(Math.max(content, viewport.scroll / viewport.flicksPerPixel + width));
 }
 
 export function scrollBy(viewport: Viewport, deltaX: number): Viewport {
