@@ -339,6 +339,27 @@ describe("AI connector tab", () => {
     expect(screen.getByText(clientConfigs.executablePath)).toBeDefined();
   });
 
+  // Regression: the tall AI connector tab pushed the dialog past a small window, so its title,
+  // tabs, close button, Cancel and Save were all off screen and the modal looked like a hang.
+  // jsdom has no layout, so this pins the structure that keeps them on screen.
+  it("scrolls the tab body and keeps the buttons outside it", async () => {
+    setup({ getMcpStatus: () => mcpStatus(false, false), getMcpClientConfigs: () => clientConfigs });
+    await openTab(t.preferences.tabs.integrations);
+    await screen.findByTestId("preferences-mcp-toggle");
+
+    const dialog = screen.getByTestId("preferences-dialog");
+    expect(dialog.className).toContain("max-h-[calc(100dvh-2rem)]");
+    expect(dialog.className).toContain("overflow-hidden");
+
+    const body = screen.getByTestId("preferences-tab-body");
+    expect(body.className).toContain("overflow-y-auto");
+    expect(body.contains(screen.getByTestId("preferences-mcp-toggle"))).toBe(true);
+    for (const id of ["preferences-save", "preferences-cancel"]) {
+      expect(body.contains(screen.getByTestId(id))).toBe(false);
+    }
+    expect(body.contains(screen.getByRole("tablist"))).toBe(false);
+  });
+
   it("words a failed start and leaves the connector off", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     setup({
