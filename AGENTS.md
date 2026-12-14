@@ -226,6 +226,25 @@ or add generated media to the repository; the committed format fixtures stay tin
 (`crates/engine/tests/fixtures/media/`). The set is synthetic (`testsrc2`/`sine`), so also test with
 real phone footage when touching HDR/Dolby Vision/VFR handling.
 
+## Video bug reports (screen recordings from the user)
+
+The user often reports a bug or a wish as a phone video of the screen, with no text. The spoken
+commentary usually says what is wrong, so read the frames **and** transcribe the audio before
+guessing. Work in the session's scratchpad, never in the repository:
+
+1. Frames: `.ffmpeg\bin\ffmpeg.exe -i <video> -vf "fps=1,tile=4x4" -frames:v 1 sheet.png` (one
+   contact sheet per 16 s; add `select='between(n,16,31)'` before `tile` for the next ones).
+2. Audio as Whisper input (16 kHz mono f32):
+   `.ffmpeg\bin\ffmpeg.exe -i <video> -vn -ac 1 -ar 16000 -f f32le audio.f32`.
+3. Transcribe with our own `speech` crate: write a throwaway
+   `crates/speech/examples/tmp_transcribe.rs` that reads `audio.f32` as little-endian `f32`,
+   loads `speech::Transcriber::load(<model>, ModelKind::Fast)` and prints the words of
+   `transcribe(&samples, Some("pl"), ...)`; run
+   `cargo run --release -p speech --example tmp_transcribe -- <model> audio.f32`, then **delete
+   the example** (never commit it). Model: any `ggml-*.bin` on the PC, e.g. the app's
+   `<app data>\models\whisper\` once captions have been used, or another program's copy
+   (on this PC `%APPDATA%\PotPlayerMini64\Model\ggml-medium.bin`, more accurate than `small`).
+
 ## Git
 
 - Work happens on `main`; confirm no other agent is active before creating or switching branches.
