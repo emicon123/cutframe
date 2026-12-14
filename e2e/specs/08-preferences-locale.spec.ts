@@ -41,3 +41,20 @@ test("the UI language survives a restart", async ({ app }) => {
   page = await app.restart(quitApp);
   await expect(page.getByTestId("home-screen")).toBeVisible();
 });
+
+// Regression: the AI connector tab is taller than the window, and it used to push the whole dialog
+// off screen (title, tabs, close button, Cancel, Save), so the open modal looked like a hang.
+test("the AI connector tab keeps the dialog's buttons on screen", async ({ app }) => {
+  const page = app.page;
+  await newProject(page);
+  await menu(page, "edit", "preferences");
+  const dialog = page.getByTestId("preferences-dialog");
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("tab").nth(3).dispatchEvent("mousedown");
+  await expect(page.getByTestId("preferences-mcp-toggle")).toBeVisible();
+
+  await expect(dialog.getByRole("tablist")).toBeInViewport({ ratio: 1 });
+  await expect(page.getByTestId("preferences-save")).toBeInViewport({ ratio: 1 });
+  await page.getByTestId("preferences-cancel").click();
+  await expect(dialog).toBeHidden();
+});

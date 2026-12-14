@@ -83,8 +83,10 @@ export function PreferencesDialog() {
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
+      {/* Header, tabs and buttons stay on screen; only the tab body scrolls (a tall tab such as
+          the AI connector once pushed the buttons out of a small window, leaving no way out). */}
       <DialogContent
-        className="sm:max-w-xl"
+        className="flex flex-col overflow-hidden sm:max-w-xl"
         closeLabel={t.preferences.close}
         data-testid="preferences-dialog"
       >
@@ -144,14 +146,14 @@ function PreferencesBody({ base, onDone }: { base: Preferences; onDone: () => vo
 
   return (
     <form
-      className="grid gap-4"
+      className="flex min-h-0 flex-col gap-4"
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
         void save();
       }}
     >
-      <Tabs value={tab} onValueChange={(value) => setTab(value as TabId)}>
+      <Tabs className="min-h-0" value={tab} onValueChange={(value) => setTab(value as TabId)}>
         <TabsList className="w-full">
           {TABS.map((id) => (
             <TabsTrigger key={id} value={id}>
@@ -159,7 +161,7 @@ function PreferencesBody({ base, onDone }: { base: Preferences; onDone: () => vo
             </TabsTrigger>
           ))}
         </TabsList>
-        <div className="min-h-64 pt-2">
+        <div className="min-h-64 overflow-y-auto pt-2" data-testid="preferences-tab-body">
           <TabsContent value="general">
             <GeneralTab form={form} errors={errors} rejected={rejected} edit={edit} />
           </TabsContent>
