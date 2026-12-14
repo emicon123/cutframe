@@ -12,6 +12,8 @@ export const TIMELINE_CANVAS_TEST_ID = "timeline-canvas";
 export const TIMELINE_SCROLLBAR_TEST_ID = "timeline-scrollbar";
 export const TRACK_HEIGHT = 56;
 export const TRACK_GAP = 2;
+/** Space between a lane's edges and the clip body drawn in it. */
+export const BODY_TOP = 3;
 
 /** Zoom limits: from ~1 frame per 20 px to ~2 hours across 1500 px. */
 export const MIN_FLICKS_PER_PIXEL = FLICKS_PER_SECOND / 1200;

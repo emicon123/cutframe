@@ -1733,6 +1733,7 @@ export const pl: Translations = {
       },
     },
     reorderTip: "Przeciągnij, aby zmienić kolejność",
+    volumeReadout: (percent: string, decibels: string) => `${percent} % · ${decibels}`,
     moveTrackUp: "Przesuń ścieżkę w górę",
     moveTrackDown: "Przesuń ścieżkę w dół",
     deleteTrack: "Usuń ścieżkę",

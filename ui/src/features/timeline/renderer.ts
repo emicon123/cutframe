@@ -24,8 +24,10 @@ import { normalizeRect, type Rect } from "./hitTest";
 import { type ClipMarks, DIAMOND_RADIUS, diamondY } from "./keyframeMarks";
 import { clipBadges } from "./retime";
 import { trackDimmed } from "./tracks";
+import { clipVolume, hasVolumeLine, volumeAnimated, volumeSpan, volumeY } from "./volumeLine";
 import { blockRows, blockSpan, cutsOf, missingBands } from "./transitions";
 import {
+  BODY_TOP,
   RULER_HEIGHT,
   TRACK_HEIGHT,
   formatRulerLabel,
@@ -62,6 +64,8 @@ export type TimelineTheme = {
   badge: string;
   /** Transition blocks on cuts (task 0550). */
   transition: string;
+  /** Volume line on clips with sound (halo in `badge`). */
+  volume: string;
 };
 
 /** Reads the colour tokens from CSS custom properties defined in `index.css`. */
@@ -95,6 +99,7 @@ export function readTheme(element: Element): TimelineTheme {
     labelShade: v("--clip-label-shade"),
     badge: v("--clip-badge"),
     transition: v("--clip-transition"),
+    volume: v("--clip-volume"),
   };
 }
 
@@ -126,6 +131,8 @@ export type Scene = {
   marquee: Rect | null;
   /** Time of the snap indicator while a move or trim snapped. */
   snapLine: number | null;
+  /** The volume readout while the volume line is dragged: canvas CSS px and its text. */
+  volumeReadout?: { x: number; y: number; text: string } | null;
   /** The selected cut (task 0550): the clip before it. */
   cut?: ClipId | null;
   /** The cut a dragged transition tile would land on: track index and time. */
@@ -149,8 +156,6 @@ export type ClipProducts = {
 const DIMMED_ALPHA = 0.4;
 /** Clips narrower than this get no link marker. */
 const LINK_MARK_MIN_WIDTH = 40;
-/** The clip body inside its lane. */
-const BODY_TOP = 3;
 /** Height of the waveform strip under a video clip's filmstrip. */
 const WAVE_STRIP_HEIGHT = 16;
 /** Height of the label shade over a filmstrip. */
@@ -194,6 +199,7 @@ export function drawTimeline(ctx: CanvasRenderingContext2D, scene: Scene) {
   if (scene.drop) drawDrop(ctx, scene.drop, scene);
   if (scene.snapLine !== null) drawSnapLine(ctx, scene.snapLine, scene);
   if (scene.marquee) drawMarquee(ctx, scene.marquee, theme);
+  if (scene.volumeReadout) drawVolumeReadout(ctx, scene.volumeReadout, scene);
   drawRuler(ctx, scene);
   if (scene.markers) drawMarkers(ctx, scene.markers, scene);
 
@@ -295,6 +301,7 @@ function drawClips(ctx: CanvasRenderingContext2D, track: TrackView, top: number,
     if (clip.link && w >= LINK_MARK_MIN_WIDTH)
       drawLinkMark(ctx, Math.min(x + w, width) - 10, top + 13, theme.clipText);
     drawClipMarkers(ctx, clip, x, w, top, height, theme);
+    if (hasVolumeLine(clip)) drawVolumeLine(ctx, clip, x, w, top, scene, alpha);
     ctx.restore();
     ctx.globalAlpha = 1;
     if (scene.selected.has(clip.id)) {
@@ -387,6 +394,60 @@ function drawTransitions(
       ctx.restore();
     }
   }
+}
+
+/** Opacity of the volume line when the volume is keyframed (shown, not draggable). */
+const VOLUME_ANIMATED_ALPHA = 0.4;
+
+/**
+ * The volume line of a clip with sound, at its static volume (`volumeLine.ts`): a thin line in
+ * the volume colour over a dark halo, so it reads over the waveform; dimmed when keyframed.
+ */
+function drawVolumeLine(
+  ctx: CanvasRenderingContext2D,
+  clip: ClipView,
+  x: number,
+  w: number,
+  top: number,
+  scene: Scene,
+  alpha: number,
+) {
+  const { width, theme } = scene;
+  const y = Math.round(volumeY(clipVolume(clip), volumeSpan(top, sceneTrackHeight(scene)))) + 0.5;
+  const left = Math.max(x, 0);
+  const right = Math.min(x + w, width);
+  ctx.globalAlpha = alpha * (volumeAnimated(clip) ? VOLUME_ANIMATED_ALPHA : 1);
+  ctx.beginPath();
+  ctx.moveTo(left, y);
+  ctx.lineTo(right, y);
+  ctx.strokeStyle = theme.badge;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.strokeStyle = theme.volume;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.globalAlpha = alpha;
+}
+
+/** The percent and dB pill next to the pointer while the volume line is dragged. */
+function drawVolumeReadout(
+  ctx: CanvasRenderingContext2D,
+  readout: { x: number; y: number; text: string },
+  { width, theme }: Scene,
+) {
+  ctx.font = "600 11px 'Inter Variable', sans-serif";
+  ctx.textBaseline = "middle";
+  const textWidth = ctx.measureText(readout.text).width;
+  const pillWidth = textWidth + BADGE_PADDING * 2;
+  // Right of the pointer, flipped to its left near the canvas edge; above the line.
+  const x = readout.x + 12 + pillWidth > width ? readout.x - 12 - pillWidth : readout.x + 12;
+  const y = Math.max(RULER_HEIGHT + 2, readout.y - BADGE_HEIGHT - 6);
+  ctx.fillStyle = theme.badge;
+  ctx.beginPath();
+  ctx.roundRect(x, y, pillWidth, BADGE_HEIGHT + 2, 4);
+  ctx.fill();
+  ctx.fillStyle = theme.volume;
+  ctx.fillText(readout.text, x + BADGE_PADDING, y + (BADGE_HEIGHT + 2) / 2);
 }
 
 /** Keyframe diamonds (F2.58): filled in the text colour, selected ones in the selection colour. */

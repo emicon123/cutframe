@@ -1885,6 +1885,8 @@ export const en = {
     },
     /** Shown on track headers that can be dragged. */
     reorderTip: "Drag to reorder",
+    /** Next to the pointer while a clip's volume line is dragged, e.g. "80 % · −1.9 dB". */
+    volumeReadout: (percent: string, decibels: string) => `${percent} % · ${decibels}`,
     moveTrackUp: "Move track up",
     moveTrackDown: "Move track down",
     deleteTrack: "Delete track",

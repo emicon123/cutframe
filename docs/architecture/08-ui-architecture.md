@@ -263,6 +263,7 @@ registered once.
 | `clipVisuals.ts` | source range → filmstrip frame/tile mapping (`clipSourceMap`: `sourceIn .. sourceEnd`, mirrored when reversed, one frame for a freeze), waveform zoom levels (`buildPeakLevels`), filmstrip and waveform drawing |
 | `transitions.ts` | **pure** transitions (task 0550): cuts of a video track (`cutsOf`, `locateCut`), the window `[cut - floor(d/2), cut + ceil(d/2))`, the no-handle bands from `ClipView.handles` (`missingBands`), block span and rows (lower half of the clip body, at least 12 px), `transitionHit` (edges / body), `cutAtEdge`, `cutDropTarget` (nearest cut within 32 px for a library drag), `edgeDragDuration` (absolute duration, twice the drag, whole frames, at least `MIN_TRANSITION_FRAMES`) and `applyToAllClips` |
 | `keyframeMarks.ts` | **pure** keyframe diamonds of the selected clips (task 0520, F2.58): one per clip-local time (all properties), drawing position, hit-testing, press selection (`pressMarks`), and the `moveKeyframes` offset of a drag (`keyDragOffset`: whole frames rounded like Rust, snapped to playhead / markers / clip edges, `clipOffset` clamps per clip as Rust does) |
+| `volumeLine.ts` | **pure** volume line on clips with sound (`clip.audio` set): its y on the inspector slider's linear scale (bottom 0 %, top 400 %, 100 % a quarter up), `volumeLineHit` (clip body only, within 4 px; not draggable on a locked track or when the volume is keyframed, which is drawn dimmed), `volumeDragGain` (relative to the press, absolute gain sent, 100 % detent, Shift = tenth speed) and the percent/dB readout |
 | `retime.ts` | which clips can be retimed (video and audio media), badge texts, freeze-frame target, reverse toggle state |
 | `productCache.ts` / `clipMedia.ts` | bounded LRU caches of decoded filmstrip tiles (`ImageBitmap`) and waveform levels, keyed by media id + `previewVersion` + tile; loads off the draw path, `503` backoff |
 | `Timeline.tsx` | track headers, toolbar, canvas, subscriptions, `ResizeObserver` |
@@ -275,6 +276,8 @@ stateDiagram-v2
   idle --> lane: pointerdown on empty lane
   clip --> move: move past DRAG_THRESHOLD (body, unlocked)
   clip --> trim: move past DRAG_THRESHOLD (edge, unlocked)
+  clip --> volume: move past DRAG_THRESHOLD (on the volume line, unlocked, not keyframed)
+  volume --> done: pointerup (commit) / Escape / blur (cancel)
   idle --> key: pointerdown on a keyframe diamond
   idle --> transition: pointerdown on a transition block (selects its cut)
   transition --> transitionDrag: move past DRAG_THRESHOLD (edge, unlocked)
@@ -292,6 +295,9 @@ stateDiagram-v2
 ```
 
 - A press becomes a drag only past `DRAG_THRESHOLD`, so a click never sends a gesture.
+- The volume line of a clip with sound is dragged up/down as one `setClipProperty` volume gesture
+  (`at` null), with a percent/dB pill next to the pointer; a double-click on it resets to 100 %.
+  A keyframed volume is drawn dimmed and edited in the inspector only.
 - `pointer.ts` computes absolute values with the pure functions and hands them to `beginGesture`
   ([§7](#7-gestures)); it never builds a delta command.
 - The canvas redraws on `requestAnimationFrame`; `projectStore`, `selectionStore` and `playheadStore`

@@ -49,6 +49,8 @@
   --clip-label-shade: oklch(0.1 0.005 285 / 0.7);
   /* Pill behind the speed, reverse and freeze badges on clips. */
   --clip-badge: oklch(0.1 0.005 285 / 0.72);
+  /* Volume line on clips with sound, drawn over the waveform with a dark halo. */
+  --clip-volume: oklch(0.86 0.15 65);
   /* Outline of selected clips and the marquee, and the snap indicator line. */
   --clip-selected: oklch(0.97 0.005 285);
   --snap-line: oklch(0.86 0.16 95);

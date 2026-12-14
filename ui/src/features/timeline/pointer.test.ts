@@ -9,6 +9,7 @@ import { useUiStore } from "@/stores/uiStore";
 
 import { TRACK_HEIGHT, trackTop } from "./geometry";
 import { attachPointerInteraction, type PointerOverlay } from "./pointer";
+import { volumeSpan, volumeY } from "./volumeLine";
 
 const S = FLICKS_PER_SECOND;
 // 1 px = 1/100 s = one frame at 100 fps.
@@ -71,6 +72,10 @@ beforeEach(() => {
       log.push(`${phase} trim ${clip} ${edge} ${time / S}`);
       return null;
     },
+    setClipProperty: ({ clips, value, at, phase }) => {
+      log.push(`${phase} ${value.property} ${clips.join(",")} ${JSON.stringify(value.value)} ${at}`);
+      return null;
+    },
     cancelGesture: () => {
       log.push("cancel");
       return null;
@@ -90,7 +95,7 @@ beforeEach(() => {
   canvas.setPointerCapture = () => (captured = true);
   canvas.releasePointerCapture = () => (captured = false);
   canvas.hasPointerCapture = () => captured;
-  overlay = { marquee: null, snapLine: null };
+  overlay = { marquee: null, snapLine: null, volume: null };
   detach = attachPointerInteraction(canvas, {
     viewport: () => viewport,
     overlay,
@@ -365,5 +370,102 @@ describe("timeline pointer", () => {
     pointer("pointerdown", 100, 5);
     pointer("pointerup", 100, 5);
     await vi.waitFor(() => expect(log).toEqual(["seek exact 1"]));
+  });
+
+  describe("volume line", () => {
+    // An unlocked audio track with music at 100 %; its span is 46 px, so 11.5 px is 100 %.
+    const span = volumeSpan(trackTop(1), TRACK_HEIGHT);
+    const line = volumeY(1, span);
+    const withMusic = (locked: boolean, keyframes: unknown[] = []) =>
+      useProjectStore.setState({
+        state: {
+          ...project,
+          project: {
+            ...project.project,
+            tracks: [
+              project.project.tracks[0],
+              {
+                id: "music",
+                kind: "audio",
+                locked,
+                clips: [
+                  {
+                    id: "song",
+                    start: 0,
+                    duration: 3 * S,
+                    link: null,
+                    audio: { volume: { value: 1, keyframes }, fadeIn: 0, fadeOut: 0 },
+                  },
+                ],
+              },
+            ],
+          },
+        } as unknown as ProjectState,
+      });
+
+    beforeEach(() => withMusic(false));
+
+    it("shows a vertical resize cursor over the line", () => {
+      pointer("pointermove", 100, line);
+      expect(canvas.style.cursor).toBe("ns-resize");
+      pointer("pointermove", 100, line - 10);
+      expect(canvas.style.cursor).toBe("");
+    });
+
+    it("drags the volume as one gesture with a readout, and never moves the clip", async () => {
+      pointer("pointerdown", 100, line + 2);
+      pointer("pointermove", 150, line + 2 - 11.5);
+      expect(overlay.volume).toMatchObject({ x: 150 });
+      expect(overlay.volume?.gain).toBeCloseTo(2);
+      nextFrame();
+      await vi.waitFor(() => expect(log).toHaveLength(1));
+      expect(log[0]).toMatch(/^update volume song 2(\.0+\d*)? null$/);
+      pointer("pointerup", 150, line + 2 + 5.75);
+      await vi.waitFor(() => expect(log).toHaveLength(2));
+      expect(log[1]).toBe("commit volume song 0.5 null");
+      expect(overlay.volume).toBeNull();
+    });
+
+    it("changes nothing on a plain click on the line", async () => {
+      pointer("pointerdown", 100, line);
+      pointer("pointerup", 100, line);
+      nextFrame();
+      await Promise.resolve();
+      expect(log).toEqual([]);
+      expect(selectionStore.getState().clips).toEqual(["song"]);
+    });
+
+    it("cancels on Escape", async () => {
+      pointer("pointerdown", 100, line);
+      pointer("pointermove", 100, line - 10);
+      nextFrame();
+      await vi.waitFor(() => expect(log).toHaveLength(1));
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+      pointer("pointermove", 100, line - 20);
+      pointer("pointerup", 100, line - 20);
+      await vi.waitFor(() => expect(log.at(-1)).toBe("cancel"));
+      expect(log).toHaveLength(2);
+      expect(overlay.volume).toBeNull();
+    });
+
+    it("does not drag the line on a locked track or of a keyframed volume", async () => {
+      withMusic(true);
+      pointer("pointermove", 100, line);
+      expect(canvas.style.cursor).toBe("");
+      pointer("pointerdown", 100, line);
+      pointer("pointermove", 100, line - 20);
+      pointer("pointerup", 100, line - 20);
+
+      withMusic(false, [{ time: 0, value: 0.5, interpolation: "linear" }]);
+      pointer("pointermove", 100, line);
+      expect(canvas.style.cursor).toBe("");
+      pointer("pointerdown", 100, line);
+      pointer("pointermove", 100, line - 20);
+      pointer("pointerup", 100, line - 20);
+      nextFrame();
+      await Promise.resolve();
+      // The keyframed clip's press is an ordinary clip drag (a move), never a volume change.
+      expect(log.filter((entry) => entry.includes("volume"))).toEqual([]);
+    });
   });
 });

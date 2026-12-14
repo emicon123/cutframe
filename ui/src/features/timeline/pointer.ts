@@ -3,9 +3,10 @@
  * press, scrub while dragging, exact on release; playback.md §8), select
  * clips, a gap (§4.6) or a marquee on the lanes, move and trim clips as ADR-0006 gestures, and select and
  * drag the keyframe diamonds of the selected clips (F2.58, `moveKeyframes`), and select cuts and
- * drag the edges of their transitions (task 0550, `setTransitionDuration`). The values come from
- * the pure functions in `editDrag.ts`, `keyframeMarks.ts` and `transitions.ts`; this module only
- * wires pointer events, stores and IPC.
+ * drag the edges of their transitions (task 0550, `setTransitionDuration`), and drag the volume
+ * line of clips with sound up and down (`setClipProperty` volume). The values come from the pure
+ * functions in `editDrag.ts`, `keyframeMarks.ts`, `transitions.ts` and `volumeLine.ts`; this
+ * module only wires pointer events, stores and IPC.
  *
  * A press becomes a drag only past `DRAG_THRESHOLD`, so a click never sends a gesture. Once a
  * drag starts, `update` goes out at most once per frame (through `beginGesture`) and `commit` on
@@ -46,9 +47,15 @@ import {
 import { type ClickModifiers, clickSelection, pressSelection, withLinked } from "./selection";
 import { toFrameGrid } from "./snapping";
 import { cutAtEdge, edgeDragDuration, transitionHit, type TransitionHit } from "./transitions";
+import { volumeDragGain, type VolumeHit, volumeLineHit } from "./volumeLine";
 
 /** What the canvas draws on top of the model while the pointer is busy. */
-export type PointerOverlay = { marquee: Rect | null; snapLine: number | null };
+export type PointerOverlay = {
+  marquee: Rect | null;
+  snapLine: number | null;
+  /** The volume line drag: the pointer (canvas CSS px) and the gain it sends. */
+  volume: { x: number; y: number; gain: number } | null;
+};
 
 export type PointerDeps = {
   viewport: () => Viewport;
@@ -70,10 +77,18 @@ type State =
   | { mode: "idle" }
   /** Dragging the playhead on the ruler: the engine follows with scrub seeks (playback.md §8). */
   | { mode: "seek"; last: Time; moved: boolean }
-  | ({ mode: "clip"; hit: Extract<Hit, { kind: "clip" }>; locked: boolean } & Press)
+  /** A press on a clip; `volume` when it is on the clip's draggable volume line. */
+  | ({
+      mode: "clip";
+      hit: Extract<Hit, { kind: "clip" }>;
+      locked: boolean;
+      volume: VolumeHit | null;
+    } & Press)
   | ({ mode: "lane"; marquee: boolean; track: number | null } & Press)
   | { mode: "move"; drag: Drag<MoveValue> }
   | { mode: "trim"; drag: Drag<number> }
+  /** Dragging a clip's volume line: the gain, as one `setClipProperty` gesture. */
+  | { mode: "volume"; drag: Drag<number> }
   /** A press on a transition block: a click selects its cut, a drag on an edge changes its length. */
   | ({ mode: "transition"; hit: TransitionHit; locked: boolean } & Press)
   | { mode: "transitionDrag"; drag: Drag<number> }
@@ -130,6 +145,12 @@ export function attachPointerInteraction(canvas: HTMLCanvasElement, deps: Pointe
     if (block) {
       const locked = tracks()[block.cut.track]?.locked;
       setCursor(block.zone !== "body" && !locked ? "ew-resize" : "");
+      return;
+    }
+    // Transition blocks win over the volume line, as they do on press.
+    const line = volumeLineHit(x, y, tracks(), deps.viewport(), trackHeight());
+    if (line && !line.locked) {
+      setCursor("ns-resize");
       return;
     }
     const hit = hitTest(x, y, tracks(), deps.viewport(), trackHeight());
@@ -239,6 +260,30 @@ export function attachPointerInteraction(canvas: HTMLCanvasElement, deps: Pointe
     return { mode: "trim", drag };
   };
 
+  /**
+   * Drags a clip's volume line: down is quieter, relative to the press so the line does not jump.
+   * Shift gives fine steps; switching it mid-drag re-anchors at the current value.
+   */
+  const startVolume = (s: Extract<State, { mode: "clip" }>, line: VolumeHit): State => {
+    const height = line.span.bottom - line.span.top;
+    let anchor = { gain: line.gain, y: s.y0, fine: false };
+    let last = line.gain;
+    const valueAt = (event: PointerEvent) => {
+      const { x, y } = local(event);
+      if (event.shiftKey !== anchor.fine) anchor = { gain: last, y, fine: event.shiftKey };
+      last = volumeDragGain(anchor.gain, y - anchor.y, height, anchor.fine);
+      setOverlay({ volume: { x, y, gain: last } });
+      return last;
+    };
+    const drag = startDrag<number>(
+      (gain, phase) =>
+        commands.setClipProperty([line.clip], { property: "volume", value: gain }, null, phase),
+      valueAt,
+      "ns-resize",
+    );
+    return { mode: "volume", drag };
+  };
+
   /** Moves the selected diamonds (those on unlocked tracks) as one `moveKeyframes` gesture. */
   const startKeyDrag = (s: Extract<State, { mode: "key" }>): State => {
     const ctx = dragContext();
@@ -320,8 +365,8 @@ export function attachPointerInteraction(canvas: HTMLCanvasElement, deps: Pointe
     state = { mode: "idle" };
     lastSent = undefined;
     setCursor("");
-    if (deps.overlay.marquee !== null || deps.overlay.snapLine !== null)
-      setOverlay({ marquee: null, snapLine: null });
+    if (deps.overlay.marquee !== null || deps.overlay.snapLine !== null || deps.overlay.volume !== null)
+      setOverlay({ marquee: null, snapLine: null, volume: null });
   };
 
   const onPointerDown = (event: PointerEvent) => {
@@ -358,7 +403,14 @@ export function attachPointerInteraction(canvas: HTMLCanvasElement, deps: Pointe
       seekTo(time, "exact");
     } else if (hit.kind === "clip") {
       setSelection(pressSelection(tracks(), press.before, hit.clip.id, press.mods));
-      state = { mode: "clip", hit, locked: tracks()[hit.track]?.locked ?? true, ...press };
+      const line = volumeLineHit(x, y, tracks(), deps.viewport(), trackHeight());
+      state = {
+        mode: "clip",
+        hit,
+        locked: tracks()[hit.track]?.locked ?? true,
+        volume: line && !line.locked ? line : null,
+        ...press,
+      };
     } else {
       state = { mode: "lane", marquee: false, track: hit.track, ...press };
     }
@@ -380,7 +432,7 @@ export function attachPointerInteraction(canvas: HTMLCanvasElement, deps: Pointe
       case "clip": {
         const { x, y } = local(event);
         if (s.locked || !pastThreshold(x - s.x0, y - s.y0)) return;
-        state = s.hit.zone === "body" ? startMove(s) : startTrim(s);
+        state = s.volume ? startVolume(s, s.volume) : s.hit.zone === "body" ? startMove(s) : startTrim(s);
         onPointerMove(event);
         return;
       }
@@ -418,10 +470,11 @@ export function attachPointerInteraction(canvas: HTMLCanvasElement, deps: Pointe
       }
       case "move":
       case "trim":
+      case "volume":
       case "transitionDrag":
         if (!s.drag.gesture.active) {
           state = { mode: "done" };
-          setOverlay({ snapLine: null });
+          setOverlay({ snapLine: null, volume: null });
           setCursor("");
           return;
         }
@@ -452,7 +505,7 @@ export function attachPointerInteraction(canvas: HTMLCanvasElement, deps: Pointe
       if (!s.mods.ctrl && !s.mods.shift) selectGapOrClear(s);
     } else if (s.mode === "move") {
       finishDrag(s.drag, event);
-    } else if (s.mode === "trim" || s.mode === "transitionDrag") {
+    } else if (s.mode === "trim" || s.mode === "volume" || s.mode === "transitionDrag") {
       finishDrag(s.drag, event);
     } else if (s.mode === "key") {
       // A plain click selects just this diamond and puts the playhead on it.
@@ -479,7 +532,8 @@ export function attachPointerInteraction(canvas: HTMLCanvasElement, deps: Pointe
   /** Capture lost (another window, a system dialog) or pointer cancelled: abandon the gesture. */
   const onLost = () => {
     const s = state;
-    if (s.mode === "move" || s.mode === "trim" || s.mode === "transitionDrag") void s.drag.gesture.cancel();
+    if (s.mode === "move" || s.mode === "trim" || s.mode === "volume" || s.mode === "transitionDrag")
+      void s.drag.gesture.cancel();
     if (s.mode === "keyDrag") {
       void s.drag.gesture.cancel();
       s.end();

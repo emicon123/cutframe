@@ -25,6 +25,7 @@ import { type ComponentType, useEffect, useMemo, useRef } from "react";
 import { useStore } from "zustand";
 
 import {
+  type ClipId,
   commands,
   type Marker,
   type MediaId,
@@ -54,6 +55,7 @@ import {
   useActionContext,
 } from "@/features/editor/actions";
 import { t } from "@/i18n";
+import { beginGesture } from "@/ipc/gesture";
 import { modKeyLabel } from "@/features/editor/actions";
 import { importPathsForPlacement } from "@/features/media-bin/importActions";
 import { effectDragStore, registerEffectDropZone, type EffectDrag } from "@/features/library/effectDragStore";
@@ -121,11 +123,25 @@ import { attachPointerInteraction, type PointerOverlay } from "./pointer";
 import { drawTimeline, readTheme, type TimelineTheme } from "./renderer";
 import { createTimelineSkimmer } from "./skimming";
 import { toFrameGrid } from "./snapping";
-import { cutDropTarget } from "./transitions";
+import { cutDropTarget, transitionHit } from "./transitions";
+import { volumeLineHit, volumeReadoutText } from "./volumeLine";
 
 const EMPTY_TRACKS: TrackView[] = [];
 const EMPTY_MEDIA: MediaView_Serialize[] = [];
 const EMPTY_MARKERS: Marker[] = [];
+
+/** A double-click on a volume line: back to 100 % as one undo step (nothing when it is already). */
+function resetVolume(clip: ClipId, gain: number) {
+  if (gain === 1) return;
+  void beginGesture<number>((value, phase) =>
+    commands.setClipProperty([clip], { property: "volume", value }, null, phase),
+  ).commit(1);
+}
+
+/** The readout the renderer draws while a volume line is dragged. */
+function volumeReadout(volume: PointerOverlay["volume"]) {
+  return volume && { x: volume.x, y: volume.y, text: volumeReadoutText(volume.gain) };
+}
 
 export function Timeline() {
   const tracks = useProjectStore((s) => s.state?.project.tracks ?? EMPTY_TRACKS);
@@ -550,7 +566,7 @@ function TimelineCanvas({
   const sceneRef = useRef({ tracks, mainTrack, markers, offline, media });
   const dropRef = useRef<DropPreview | null>(null);
   const cutDropRef = useRef<{ track: number; time: number } | null>(null);
-  const overlayRef = useRef<PointerOverlay>({ marquee: null, snapLine: null });
+  const overlayRef = useRef<PointerOverlay>({ marquee: null, snapLine: null, volume: null });
   const requestDrawRef = useRef<() => void>(() => undefined);
 
   useEffect(() => {
@@ -634,6 +650,7 @@ function TimelineCanvas({
         gap: locateGap(sceneRef.current.tracks, selection.gap),
         marquee: overlayRef.current.marquee,
         snapLine: overlayRef.current.snapLine,
+        volumeReadout: volumeReadout(overlayRef.current.volume),
         keyframes: keyframeMarks(sceneRef.current.tracks, selected, keyframeSelectionStore.getState().marks),
         durationText: formatClipDuration,
       });
@@ -746,11 +763,22 @@ function TimelineCanvas({
     canvas.addEventListener("pointercancel", onPointerUp);
     canvas.addEventListener("lostpointercapture", onPointerUp);
 
-    // F2.02: a double-click on a title opens the docked editor below the preview.
+    // F2.02: a double-click on a title opens the docked editor below the preview; one on a
+    // clip's volume line resets the volume to 100 %.
     const onDoubleClick = (event: MouseEvent) => {
       const rect = canvas.getBoundingClientRect();
       const tracks = useProjectStore.getState().state?.project.tracks ?? [];
-      const hit = hitTest(event.clientX - rect.left, event.clientY - rect.top, tracks, viewport());
+      const x = event.clientX - rect.left;
+      const y = event.clientY - rect.top;
+      const trackHeight = useUiStore.getState().trackHeight;
+      // Transition blocks win over the volume line, as they do on press.
+      const block = transitionHit(x, y, tracks, viewport(), trackHeight);
+      const line = block ? null : volumeLineHit(x, y, tracks, viewport(), trackHeight);
+      if (line) {
+        if (!line.locked) resetVolume(line.clip, line.gain);
+        return;
+      }
+      const hit = hitTest(x, y, tracks, viewport(), trackHeight);
       if (hit.kind === "clip") editTextClip(tracks, hit.clip.id);
     };
     canvas.addEventListener("dblclick", onDoubleClick);

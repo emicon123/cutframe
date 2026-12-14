@@ -898,6 +898,10 @@ stateDiagram-v2
   Pressed --> Idle: pointer up without movement, selection updated
   Pressed --> Moving: moved more than 3 px on clip body
   Pressed --> Trimming: moved more than 3 px on clip edge
+  Pressed --> Volume: moved more than 3 px on the volume line of a clip with sound
+  Volume --> Volume: Update per frame
+  Volume --> Idle: pointer up, Commit
+  Volume --> Idle: Escape or blur, cancel_gesture
   Moving --> Moving: Update per frame
   Trimming --> Trimming: Update per frame
   Moving --> Idle: pointer up, Commit
