@@ -1578,6 +1578,13 @@ export const en = {
       sunset: "Sunset",
       bebasBanner: "Banner",
       minimal: "Minimal",
+      comic: "Comic",
+      softGlow: "Soft glow",
+      ocean: "Ocean",
+      fire: "Fire",
+      elegant: "Elegant",
+      sticker: "Sticker",
+      retro: "Retro",
     } satisfies Record<TextPresetId, string>,
     /** Bundled text templates (F2.19): the name and the default text of the new title. */
     templates: {
@@ -1587,6 +1594,13 @@ export const en = {
       typewriter: { name: "Typewriter", text: "Once upon a time…" },
       neonSign: { name: "Neon sign", text: "Tonight" },
       arcBadge: { name: "Arc badge", text: "Best of the year" },
+      chapter: { name: "Chapter", text: "Chapter 1" },
+      shortsHook: { name: "Shorts hook", text: "Wait for it…" },
+      quote: { name: "Quote", text: "Every journey starts with a single step." },
+      endCard: { name: "End card", text: "Thanks for watching!" },
+      locationTag: { name: "Location", text: "Kraków, Poland" },
+      reaction: { name: "Reaction", text: "Wow!" },
+      breakingNews: { name: "Breaking news", text: "Breaking news" },
     } satisfies Record<TextTemplateId, { name: string; text: string }>,
   },
   /** The left panel's tabs: the media bin, the effect library and the captions panel. */

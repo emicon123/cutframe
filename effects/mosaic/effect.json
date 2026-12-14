@@ -1,0 +1,31 @@
+{
+  "id": "mosaic",
+  "version": 1,
+  "kind": "transition",
+  "category": "shape",
+  "name": {
+    "en": "Mosaic",
+    "pl": "Kafelki"
+  },
+  "description": {
+    "en": "Square tiles turn into the next clip one by one.",
+    "pl": "Kwadratowe kafelki po kolei zamieniają się w następny klip."
+  },
+  "tags": {
+    "en": [
+      "tiles",
+      "mosaic",
+      "squares",
+      "random"
+    ],
+    "pl": [
+      "kafelki",
+      "mozaika",
+      "kwadraty",
+      "losowo"
+    ]
+  },
+  "transition": {
+    "defaultDurationMs": 700
+  }
+}

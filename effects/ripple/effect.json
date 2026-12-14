@@ -1,0 +1,30 @@
+{
+  "id": "ripple",
+  "version": 1,
+  "kind": "transition",
+  "category": "other",
+  "name": {
+    "en": "Ripple",
+    "pl": "Fale"
+  },
+  "description": {
+    "en": "Water-like rings spread from the centre into the next clip.",
+    "pl": "Kręgi jak na wodzie rozchodzą się od środka w następny klip."
+  },
+  "tags": {
+    "en": [
+      "ripple",
+      "water",
+      "waves",
+      "rings"
+    ],
+    "pl": [
+      "fale",
+      "woda",
+      "kręgi"
+    ]
+  },
+  "transition": {
+    "defaultDurationMs": 800
+  }
+}

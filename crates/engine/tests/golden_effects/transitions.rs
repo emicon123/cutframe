@@ -39,6 +39,14 @@ const PACKAGES: &[&str] = &[
     "page-curl",
     "ink",
     "shape-reveal",
+    "whip-pan",
+    "pixelize",
+    "blinds",
+    "barn-door",
+    "clock-wipe",
+    "mosaic",
+    "swirl",
+    "ripple",
 ];
 
 /// A parameter id and its value.
@@ -154,6 +162,27 @@ fn transition_parameters_change_the_picture() {
             "shape-reveal",
             "shape-reveal-star",
             &[("shape", choice("star"))],
+        ),
+        ("whip-pan", "whip-pan-up", &[("direction", choice("up"))]),
+        (
+            "blinds",
+            "blinds-vertical",
+            &[("orientation", choice("vertical"))],
+        ),
+        (
+            "barn-door",
+            "barn-door-horizontal",
+            &[("orientation", choice("horizontal"))],
+        ),
+        (
+            "clock-wipe",
+            "clock-wipe-counterclockwise",
+            &[("direction", choice("counterclockwise"))],
+        ),
+        (
+            "pixelize",
+            "pixelize-large",
+            &[("size", ParamValue::Number(0.2))],
         ),
         (
             "fade-black",

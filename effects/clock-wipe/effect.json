@@ -1,0 +1,57 @@
+{
+  "id": "clock-wipe",
+  "version": 1,
+  "kind": "transition",
+  "category": "shape",
+  "name": {
+    "en": "Clock wipe",
+    "pl": "Zegar"
+  },
+  "description": {
+    "en": "A clock hand sweeps round and reveals the next clip.",
+    "pl": "Wskazówka zegara zatacza koło i odsłania następny klip."
+  },
+  "tags": {
+    "en": [
+      "clock",
+      "radial",
+      "sweep",
+      "wipe"
+    ],
+    "pl": [
+      "zegar",
+      "promieniście",
+      "wycieranie"
+    ]
+  },
+  "params": [
+    {
+      "id": "direction",
+      "type": "choice",
+      "default": "clockwise",
+      "options": [
+        {
+          "id": "clockwise",
+          "name": {
+            "en": "Clockwise",
+            "pl": "Zgodnie z ruchem wskazówek"
+          }
+        },
+        {
+          "id": "counterclockwise",
+          "name": {
+            "en": "Counterclockwise",
+            "pl": "Przeciwnie do ruchu wskazówek"
+          }
+        }
+      ],
+      "name": {
+        "en": "Direction",
+        "pl": "Kierunek"
+      }
+    }
+  ],
+  "transition": {
+    "defaultDurationMs": 700
+  }
+}

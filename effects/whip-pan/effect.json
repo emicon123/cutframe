@@ -1,0 +1,73 @@
+{
+  "id": "whip-pan",
+  "version": 1,
+  "kind": "transition",
+  "category": "slide",
+  "name": {
+    "en": "Whip pan",
+    "pl": "Szybka panorama"
+  },
+  "description": {
+    "en": "A fast, blurred camera swing to the next clip.",
+    "pl": "Szybki, rozmyty obrót kamery do następnego klipu."
+  },
+  "tags": {
+    "en": [
+      "whip",
+      "pan",
+      "fast",
+      "swish",
+      "motion blur"
+    ],
+    "pl": [
+      "panorama",
+      "szybko",
+      "świst",
+      "rozmycie ruchu"
+    ]
+  },
+  "params": [
+    {
+      "id": "direction",
+      "type": "choice",
+      "default": "left",
+      "options": [
+        {
+          "id": "left",
+          "name": {
+            "en": "Left",
+            "pl": "W lewo"
+          }
+        },
+        {
+          "id": "right",
+          "name": {
+            "en": "Right",
+            "pl": "W prawo"
+          }
+        },
+        {
+          "id": "up",
+          "name": {
+            "en": "Up",
+            "pl": "W górę"
+          }
+        },
+        {
+          "id": "down",
+          "name": {
+            "en": "Down",
+            "pl": "W dół"
+          }
+        }
+      ],
+      "name": {
+        "en": "Direction",
+        "pl": "Kierunek"
+      }
+    }
+  ],
+  "transition": {
+    "defaultDurationMs": 400
+  }
+}

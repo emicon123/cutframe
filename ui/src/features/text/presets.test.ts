@@ -39,11 +39,11 @@ const manifests = new Map<string, Manifest>(
 const styles: { id: string; style: TextStyle }[] = [...TEXT_PRESETS, ...TEXT_TEMPLATES];
 
 describe("bundled text styles and templates (F2.16, F2.19)", () => {
-  it("has 8 styles and 6 templates with unique ids", () => {
-    expect(TEXT_PRESETS).toHaveLength(8);
-    expect(TEXT_TEMPLATES).toHaveLength(6);
-    expect(new Set(TEXT_PRESETS.map((p) => p.id)).size).toBe(8);
-    expect(new Set(TEXT_TEMPLATES.map((p) => p.id)).size).toBe(6);
+  it("has 15 styles and 13 templates with unique ids", () => {
+    expect(TEXT_PRESETS).toHaveLength(15);
+    expect(TEXT_TEMPLATES).toHaveLength(13);
+    expect(new Set(TEXT_PRESETS.map((p) => p.id)).size).toBe(15);
+    expect(new Set(TEXT_TEMPLATES.map((p) => p.id)).size).toBe(13);
   });
 
   it("gives every style the full TextStyle shape, bundled fonts and values in Rust's ranges", () => {

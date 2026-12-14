@@ -54,6 +54,14 @@ const SOFT_SHADOW: TextStyle["shadow"] = {
   distance: 0.04,
   angle: 90,
 };
+/** A hard drop shadow with no blur, like a comic or a retro print. */
+const hardShadow = (color: string, distance = 0.08): TextStyle["shadow"] => ({
+  enabled: true,
+  color,
+  blur: 0,
+  distance,
+  angle: 45,
+});
 const box = (color: string, padding = 0.3, cornerRadius = 0.2): TextStyle["background"] => ({
   enabled: true,
   color,
@@ -62,7 +70,21 @@ const box = (color: string, padding = 0.3, cornerRadius = 0.2): TextStyle["backg
 });
 
 export type TextPresetId =
-  "classic" | "boldOutline" | "boxed" | "yellowPop" | "neon" | "sunset" | "bebasBanner" | "minimal";
+  | "classic"
+  | "boldOutline"
+  | "boxed"
+  | "yellowPop"
+  | "neon"
+  | "sunset"
+  | "bebasBanner"
+  | "minimal"
+  | "comic"
+  | "softGlow"
+  | "ocean"
+  | "fire"
+  | "elegant"
+  | "sticker"
+  | "retro";
 
 export type BundledTextPreset = { id: TextPresetId; style: TextStyle };
 
@@ -126,9 +148,89 @@ export const TEXT_PRESETS: readonly BundledTextPreset[] = [
       background: box("#ffffffe6", 0.35, 0.15),
     },
   },
+  {
+    id: "comic",
+    style: {
+      ...DEFAULT_TEXT_STYLE,
+      font: font("Anton"),
+      case: "upper",
+      stroke: stroke(0.16),
+      shadow: hardShadow("#000000ff"),
+    },
+  },
+  {
+    id: "softGlow",
+    style: {
+      ...DEFAULT_TEXT_STYLE,
+      font: font("Montserrat", 700),
+      glow: { enabled: true, color: "#ffffffb3", radius: 0.35 },
+    },
+  },
+  {
+    id: "ocean",
+    style: {
+      ...DEFAULT_TEXT_STYLE,
+      font: font("Montserrat", 900),
+      fill: { color: "#00c6ffff", gradient: { enabled: true, to: "#0052d4ff", angle: 90 } },
+      shadow: SOFT_SHADOW,
+    },
+  },
+  {
+    id: "fire",
+    style: {
+      ...DEFAULT_TEXT_STYLE,
+      font: font("Anton"),
+      case: "upper",
+      fill: { color: "#ffd400ff", gradient: { enabled: true, to: "#ff3b00ff", angle: 90 } },
+      stroke: stroke(0.08),
+    },
+  },
+  {
+    id: "elegant",
+    style: {
+      ...DEFAULT_TEXT_STYLE,
+      font: font("Noto Sans", 300, true),
+      case: "upper",
+      letterSpacing: 0.15,
+      shadow: SOFT_SHADOW,
+    },
+  },
+  {
+    id: "sticker",
+    style: {
+      ...DEFAULT_TEXT_STYLE,
+      font: font("Bebas Neue"),
+      fill: solid("#111111ff"),
+      background: box("#ffd400ff", 0.3, 0.5),
+    },
+  },
+  {
+    id: "retro",
+    style: {
+      ...DEFAULT_TEXT_STYLE,
+      font: font("Bebas Neue"),
+      letterSpacing: 0.04,
+      fill: solid("#ffe14dff"),
+      stroke: stroke(0.1, "#ff2e88ff"),
+      shadow: hardShadow("#00e5ffff", 0.1),
+    },
+  },
 ];
 
-export type TextTemplateId = "bigTitle" | "lowerThird" | "subscribe" | "typewriter" | "neonSign" | "arcBadge";
+export type TextTemplateId =
+  | "bigTitle"
+  | "lowerThird"
+  | "subscribe"
+  | "typewriter"
+  | "neonSign"
+  | "arcBadge"
+  | "chapter"
+  | "shortsHook"
+  | "quote"
+  | "endCard"
+  | "locationTag"
+  | "reaction"
+  | "breakingNews";
 
 /** One template (F2.19): a style, animation package ids per slot and a position. */
 export type BundledTextTemplate = {
@@ -219,5 +321,82 @@ export const TEXT_TEMPLATES: readonly BundledTextTemplate[] = [
       { slot: "out", effect: "zoom-out" },
     ],
     position: null,
+  },
+  {
+    id: "chapter",
+    style: { ...presetStyle("elegant"), font: font("Bebas Neue"), size: 0.12, letterSpacing: 0.1 },
+    animations: [
+      { slot: "in", effect: "letters-fade-in" },
+      { slot: "out", effect: "fade-out" },
+    ],
+    position: null,
+  },
+  {
+    id: "shortsHook",
+    style: { ...presetStyle("yellowPop"), size: 0.09 },
+    animations: [
+      { slot: "in", effect: "bounce-in" },
+      { slot: "out", effect: "fade-out" },
+    ],
+    position: { x: 0, y: -0.3 },
+  },
+  {
+    id: "quote",
+    style: { ...DEFAULT_TEXT_STYLE, font: font("Lobster"), size: 0.07, shadow: SOFT_SHADOW, wrapWidth: 0.7 },
+    animations: [
+      { slot: "in", effect: "word-by-word" },
+      { slot: "out", effect: "fade-out" },
+    ],
+    position: null,
+  },
+  {
+    id: "endCard",
+    style: { ...presetStyle("sunset"), size: 0.1, shadow: SOFT_SHADOW },
+    animations: [
+      { slot: "in", effect: "zoom-in" },
+      { slot: "out", effect: "zoom-out" },
+    ],
+    position: null,
+  },
+  {
+    id: "locationTag",
+    style: {
+      ...DEFAULT_TEXT_STYLE,
+      font: font("Montserrat", 600),
+      size: 0.04,
+      align: "left",
+      fill: solid("#111111ff"),
+      background: box("#ffffffe6", 0.35, 0.3),
+    },
+    animations: [
+      { slot: "in", effect: "slide-in-right" },
+      { slot: "out", effect: "slide-out-right" },
+    ],
+    position: { x: 0.3, y: -0.38 },
+  },
+  {
+    id: "reaction",
+    style: { ...presetStyle("comic"), size: 0.16, fill: solid("#ffd400ff") },
+    animations: [
+      { slot: "in", effect: "spin-in" },
+      { slot: "out", effect: "spin-out" },
+    ],
+    position: null,
+  },
+  {
+    id: "breakingNews",
+    style: {
+      ...DEFAULT_TEXT_STYLE,
+      font: font("Bebas Neue"),
+      size: 0.06,
+      align: "left",
+      letterSpacing: 0.03,
+      background: box("#d81e2cff", 0.3, 0.05),
+    },
+    animations: [
+      { slot: "in", effect: "slide-in-left" },
+      { slot: "out", effect: "slide-out-left" },
+    ],
+    position: { x: -0.25, y: 0.34 },
   },
 ];

@@ -1,0 +1,58 @@
+{
+  "id": "barn-door",
+  "version": 1,
+  "kind": "transition",
+  "category": "shape",
+  "name": {
+    "en": "Barn door",
+    "pl": "Rozsunięcie"
+  },
+  "description": {
+    "en": "The picture splits in two and slides apart like doors.",
+    "pl": "Obraz dzieli się na pół i rozsuwa jak drzwi."
+  },
+  "tags": {
+    "en": [
+      "doors",
+      "split",
+      "open",
+      "reveal"
+    ],
+    "pl": [
+      "drzwi",
+      "podział",
+      "otwarcie",
+      "odsłonięcie"
+    ]
+  },
+  "params": [
+    {
+      "id": "orientation",
+      "type": "choice",
+      "default": "vertical",
+      "options": [
+        {
+          "id": "vertical",
+          "name": {
+            "en": "Left and right",
+            "pl": "Na boki"
+          }
+        },
+        {
+          "id": "horizontal",
+          "name": {
+            "en": "Up and down",
+            "pl": "Góra i dół"
+          }
+        }
+      ],
+      "name": {
+        "en": "Orientation",
+        "pl": "Układ"
+      }
+    }
+  ],
+  "transition": {
+    "defaultDurationMs": 600
+  }
+}

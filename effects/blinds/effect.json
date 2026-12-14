@@ -1,0 +1,57 @@
+{
+  "id": "blinds",
+  "version": 1,
+  "kind": "transition",
+  "category": "shape",
+  "name": {
+    "en": "Blinds",
+    "pl": "Żaluzje"
+  },
+  "description": {
+    "en": "The next clip shows through opening slats.",
+    "pl": "Następny klip ukazuje się przez otwierające się listwy."
+  },
+  "tags": {
+    "en": [
+      "blinds",
+      "slats",
+      "stripes",
+      "venetian"
+    ],
+    "pl": [
+      "żaluzje",
+      "listwy",
+      "paski"
+    ]
+  },
+  "params": [
+    {
+      "id": "orientation",
+      "type": "choice",
+      "default": "horizontal",
+      "options": [
+        {
+          "id": "horizontal",
+          "name": {
+            "en": "Horizontal",
+            "pl": "Poziomo"
+          }
+        },
+        {
+          "id": "vertical",
+          "name": {
+            "en": "Vertical",
+            "pl": "Pionowo"
+          }
+        }
+      ],
+      "name": {
+        "en": "Orientation",
+        "pl": "Układ"
+      }
+    }
+  ],
+  "transition": {
+    "defaultDurationMs": 700
+  }
+}

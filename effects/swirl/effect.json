@@ -1,0 +1,30 @@
+{
+  "id": "swirl",
+  "version": 1,
+  "kind": "transition",
+  "category": "other",
+  "name": {
+    "en": "Swirl",
+    "pl": "Wir"
+  },
+  "description": {
+    "en": "The picture twists into a whirlpool and untwists into the next clip.",
+    "pl": "Obraz skręca się w wir i rozkręca w następny klip."
+  },
+  "tags": {
+    "en": [
+      "swirl",
+      "twirl",
+      "twist",
+      "vortex"
+    ],
+    "pl": [
+      "wir",
+      "skręt",
+      "spirala"
+    ]
+  },
+  "transition": {
+    "defaultDurationMs": 700
+  }
+}

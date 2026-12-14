@@ -535,9 +535,10 @@ flowchart TB
   when it continues the left clip's source (both sides are drawn at once). The left clip's reader
   decodes on into its handle. During a window a track uses two readers, counted against the
   pool's limits like an overlay.
-- **Packages.** 15 transition packages in `effects/` (basic: `cross-dissolve`, `fade-black`,
-  `fade-white`, `wipe`, `spin`; slide: `slide`, `push`; zoom: `zoom`; blur: `blur`; glitch:
-  `glitch`; light: `flash`, `light-leak`; shape: `ink`, `shape-reveal`; other: `page-curl`), each
+- **Packages.** 23 transition packages in `effects/` (basic: `cross-dissolve`, `fade-black`,
+  `fade-white`, `wipe`, `spin`; slide: `slide`, `push`, `whip-pan`; zoom: `zoom`; blur: `blur`;
+  glitch: `glitch`, `pixelize`; light: `flash`, `light-leak`; shape: `ink`, `shape-reveal`,
+  `blinds`, `barn-door`, `clock-wipe`, `mosaic`; other: `page-curl`, `swirl`, `ripple`), each
   with a golden frame (`tests/golden/effects/transition-*.png`) and a preview strip.
 - **Tests.** Plan tests (both sides and their sample times, held edge frames, keyframes holding
   and animations off in the handle, plain-cut fallbacks, blurred background, the `t6_transition`
