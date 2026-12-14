@@ -58,3 +58,40 @@ test("the AI connector tab keeps the dialog's buttons on screen", async ({ app }
   await page.getByTestId("preferences-cancel").click();
   await expect(dialog).toBeHidden();
 });
+
+async function openConnectorTab(page: Page) {
+  await newProject(page);
+  await menu(page, "edit", "preferences");
+  const dialog = page.getByTestId("preferences-dialog");
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("tab").nth(3).dispatchEvent("mousedown");
+  const toggle = page.getByTestId("preferences-mcp-toggle");
+  await expect(toggle).toBeEnabled();
+  return { dialog, toggle };
+}
+
+// Regression: turning the connector on created its named pipe outside the Tokio runtime, which
+// crashed the app, and because `mcp.json` then said enabled, every later start crashed too.
+test("the AI connector turns on and the app still starts with it on", async ({ app }) => {
+  test.setTimeout(180_000);
+  let page = app.page;
+
+  let { dialog, toggle } = await openConnectorTab(page);
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await expect(dialog).toContainText(/\\\\\.\\pipe\\cutframe-mcp-\d+/);
+  await page.getByTestId("preferences-cancel").click();
+  await expect(dialog).toBeHidden();
+
+  page = await app.restart(quitApp);
+  await expect(page.getByTestId("home-screen")).toBeVisible();
+  ({ dialog, toggle } = await openConnectorTab(page));
+  await expect(toggle).toBeChecked();
+  await expect(dialog).toContainText(/\\\\\.\\pipe\\cutframe-mcp-\d+/);
+
+  // Leave the connector off for later specs.
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await page.getByTestId("preferences-cancel").click();
+  await expect(dialog).toBeHidden();
+});

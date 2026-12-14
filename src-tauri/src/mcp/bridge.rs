@@ -40,16 +40,26 @@ pub(super) fn start(
     token: String,
 ) -> std::io::Result<BridgeHandle> {
     let endpoint = default_endpoint(session_path);
-    write_session_file(session_path, &endpoint, &token)?;
 
     let (tx, rx) = oneshot::channel();
     let token = Arc::new(token);
 
-    #[cfg(windows)]
-    spawn_windows_pipe_server(app, endpoint.clone(), token, rx)?;
+    // Both callers (app setup and the sync `set_mcp_enabled` command) run on the main thread,
+    // outside any Tokio context, and creating a named pipe or Unix listener registers it with
+    // the Tokio reactor: without a context that panics and takes the whole app down, at every
+    // start once `mcp.json` says enabled.
+    in_async_runtime(|| {
+        #[cfg(windows)]
+        spawn_windows_pipe_server(app, endpoint.clone(), Arc::clone(&token), rx)?;
 
-    #[cfg(unix)]
-    spawn_unix_socket_server(app, PathBuf::from(&endpoint), token, rx)?;
+        #[cfg(unix)]
+        spawn_unix_socket_server(app, PathBuf::from(&endpoint), Arc::clone(&token), rx)?;
+
+        std::io::Result::Ok(())
+    })?;
+    // Written only once the listener exists, so `cutframe --mcp` never finds a session file
+    // pointing at an endpoint that failed to open.
+    write_session_file(session_path, &endpoint, &token)?;
 
     tracing::info!(%endpoint, "MCP local bridge listening");
     Ok(BridgeHandle {
@@ -58,6 +68,13 @@ pub(super) fn start(
         #[cfg(unix)]
         socket_path: PathBuf::from(default_endpoint(session_path)),
     })
+}
+
+/// Runs `f` inside Tauri's Tokio runtime, so Tokio I/O objects can be created from any thread.
+fn in_async_runtime<T>(f: impl FnOnce() -> T) -> T {
+    let runtime = tauri::async_runtime::handle();
+    let _guard = runtime.inner().enter();
+    f()
 }
 
 fn default_endpoint(session_path: &Path) -> String {
@@ -238,5 +255,31 @@ mod tests {
         assert!(!verify_token("abc123", "abc124"));
         assert!(!verify_token("abc123", "abc12"));
         assert!(!verify_token("abc123", ""));
+    }
+
+    /// Regression: enabling the connector from the main thread (no Tokio context) panicked with
+    /// "there is no reactor running" and crashed the app at every later start.
+    #[cfg(windows)]
+    #[test]
+    fn pipe_opens_from_a_thread_without_a_tokio_context() {
+        use tokio::net::windows::named_pipe::ServerOptions;
+
+        let endpoint = format!(
+            r"\\.\pipe\cutframe-mcp-test-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        );
+        std::thread::spawn(move || {
+            assert!(tokio::runtime::Handle::try_current().is_err());
+            in_async_runtime(|| {
+                ServerOptions::new()
+                    .first_pipe_instance(true)
+                    .reject_remote_clients(true)
+                    .create(&endpoint)
+            })
+            .expect("named pipe opens");
+        })
+        .join()
+        .expect("no panic outside a Tokio context");
     }
 }
