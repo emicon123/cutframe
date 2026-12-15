@@ -4,11 +4,24 @@
  * here changes the store. Seeks and frame steps live in `playheadStore` (they carry generations).
  */
 import { commands, type ShuttleKey } from "@/bindings";
-import { logTransportError, playheadStore } from "@/stores/playheadStore";
+import { goToStart } from "@/features/timeline/navActions";
+import { afterSeeks, logTransportError, playheadStore } from "@/stores/playheadStore";
 
 /** Space and the Play button: play at 1x from the playhead, or pause. */
 export function togglePlayback(): void {
   commands.togglePlayback().catch(logTransportError("togglePlayback"));
+}
+
+/**
+ * The play-from-start button: back to the start (of the timeline, or of the media item playing
+ * on its own), then play if paused; while playing it only seeks. Play waits for the seek, so the
+ * engine never starts from the old playhead.
+ */
+export function playFromStart(): void {
+  const s = playheadStore.getState();
+  const playing = (s.source?.state ?? s.state) === "playing";
+  goToStart();
+  if (!playing) void afterSeeks().then(togglePlayback);
 }
 
 /** J (`reverse`), K (`pause`), L (`forward`); repeated J or L presses speed up to 8x. */

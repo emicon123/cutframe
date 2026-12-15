@@ -280,6 +280,7 @@ describe("shortcutGroups", () => {
     ]);
     expect(groups[2]?.rows).toEqual([
       { id: "play-pause", label: t.playback.playPause, keys: [t.keys.space] },
+      { id: "play-from-start", label: t.playback.playFromStart, keys: [`Shift+${t.keys.space}`] },
       { id: "shuttle-reverse", label: t.playback.shuttleReverse, keys: ["J"] },
       { id: "shuttle-pause", label: t.playback.shuttlePause, keys: ["K"] },
       { id: "shuttle-forward", label: t.playback.shuttleForward, keys: ["L"] },

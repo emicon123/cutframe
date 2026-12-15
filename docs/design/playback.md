@@ -48,6 +48,7 @@ time-stretch features themselves (0370, which plugs into §6.3).
 | K | Pause |
 | Left / Right | Step one frame back or forward (pauses first). Shift: 10 frames |
 | Home / End | Seek to 0 / to the last frame |
+| Shift+Space, Play-from-start button | Seek to 0 (the media start in a source preview), then play if paused; while playing only seek (added 2026-12-15) |
 | Loop button | Loop the whole timeline on or off; while on, playback wraps from the end to 0 seamlessly |
 | Click or drag on the ruler or tracks | Seek; while dragging, short audio snippets play (F1.69). Dragging during playback pauses it |
 | Hover over the timeline (skimming on, 0340) | The preview shows the hovered frame; the playhead does not move. Off while playing |

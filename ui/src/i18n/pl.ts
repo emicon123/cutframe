@@ -264,6 +264,7 @@ export const pl: Translations = {
   playback: {
     playPause: "Odtwórz / wstrzymaj",
     play: "Odtwórz",
+    playFromStart: "Odtwórz od początku",
     pause: "Wstrzymaj",
     shuttleReverse: "Odtwarzaj wstecz (szybciej przy powtórzeniu)",
     shuttlePause: "Zatrzymaj przewijanie",

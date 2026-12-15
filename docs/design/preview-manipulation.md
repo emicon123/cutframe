@@ -205,6 +205,10 @@ No new errors. `set_clip_property`, `cancel_gesture` and `pause_playback` are us
   `usePreviewViewInput` (`PreviewArea.tsx`). It holds the press-time layout, start values (from
   `projectStore`) and drives `startPointerGesture` with
   `send: (value, phase) => commands.setClipProperty([clip], value, phase)`.
+  *Keyframes (task 0520, amended 2026-12-15):* a drag of a keyframed position / scale / rotation
+  starts from the values `evaluateClip` gives at the playhead and sends the playhead as `at` (it
+  writes or adds the keyframe there, as the inspector's `propertySender` does); static ones send
+  `at: null`.
 - **`features/preview/overlaySync.ts` (new):** sends `setPreviewOverlay` when `selectionStore`
   changes, when the guides change (coalesced per animation frame) and from `syncPreviewSettings`.
 - **Stores:** the latest `PreviewLayout` lives in `previewStore` (from `getPreviewLayout` at start-up

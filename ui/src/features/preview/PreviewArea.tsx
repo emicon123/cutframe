@@ -1,4 +1,14 @@
-import { ArrowLeft, ChevronDown, Columns2, Maximize, Minimize, Pause, Play, Repeat } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronDown,
+  Columns2,
+  Maximize,
+  Minimize,
+  Pause,
+  Play,
+  Repeat,
+  SkipBack,
+} from "lucide-react";
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 
@@ -247,7 +257,8 @@ function SourceBar() {
 }
 
 /**
- * F1.59: playhead / timeline timecode (media time / length in a source preview), the Play button,
+ * F1.59: playhead / timeline timecode (media time / length in a source preview), Play from start
+ * and the Play button,
  * preview zoom and quality, the loop toggle (F1.67) and full screen. The buttons run the
  * registered actions, so they share labels, shortcuts and enabled state with the menu. Tooltips
  * open below the bar, never over the native preview above it; the menus hide the preview.
@@ -258,6 +269,7 @@ function TransportBar() {
   const source = useSourceMedia();
   const ctx = useActionContext();
   const play = getAction("play-pause");
+  const playFromStart = getAction("play-from-start");
   const loop = getAction("loop");
   const fullScreen = getAction("full-screen");
   const compare = getAction("compare");
@@ -279,16 +291,28 @@ function TransportBar() {
           </>
         )}
       </span>
-      <TransportButton
-        testId="action-play-pause"
-        label={actionLabel(play, ctx)}
-        tooltip={actionTooltip(play, ctx)}
-        disabled={!isEnabled(play, ctx)}
-        onClick={play.run}
-        variant="secondary"
-      >
-        {ctx.playing ? <Pause className="size-4" aria-hidden /> : <Play className="size-4" aria-hidden />}
-      </TransportButton>
+      <div className="flex items-center gap-1">
+        <TransportButton
+          testId="action-play-from-start"
+          label={actionLabel(playFromStart, ctx)}
+          tooltip={actionTooltip(playFromStart, ctx)}
+          disabled={!isEnabled(playFromStart, ctx)}
+          onClick={playFromStart.run}
+          variant="ghost"
+        >
+          <SkipBack className="size-4" aria-hidden />
+        </TransportButton>
+        <TransportButton
+          testId="action-play-pause"
+          label={actionLabel(play, ctx)}
+          tooltip={actionTooltip(play, ctx)}
+          disabled={!isEnabled(play, ctx)}
+          onClick={play.run}
+          variant="secondary"
+        >
+          {ctx.playing ? <Pause className="size-4" aria-hidden /> : <Play className="size-4" aria-hidden />}
+        </TransportButton>
+      </div>
       <div className="flex items-center justify-end gap-1">
         <ZoomMenu />
         <QualityMenu />

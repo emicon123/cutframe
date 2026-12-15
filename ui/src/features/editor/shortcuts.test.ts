@@ -105,6 +105,7 @@ describe("findShortcut", () => {
 
   it("finds the transport shortcuts (playback design §2)", () => {
     expect(findShortcut(key(" "))?.id).toBe("play-pause");
+    expect(findShortcut(key(" ", { shiftKey: true }))?.id).toBe("play-from-start");
     expect(findShortcut(key("j"))?.id).toBe("shuttle-reverse");
     expect(findShortcut(key("K"))?.id).toBe("shuttle-pause");
     expect(findShortcut(key("l"))?.id).toBe("shuttle-forward");

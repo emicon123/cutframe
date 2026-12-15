@@ -9,7 +9,9 @@
  *   pivot, on the rotation handle rotates it: one `setClipProperty` gesture (ADR-0006), `update`
  *   at most once per frame through `beginGesture`, `commit` on release, cancelled by Escape (which
  *   then does nothing else, e.g. full screen stays), window blur and lost capture. Locked layers
- *   can be selected, not dragged.
+ *   can be selected, not dragged. A keyframed position / scale / rotation starts from the values
+ *   `evaluateClip` gives at the playhead (requested on the press; until they arrive the press
+ *   waits) and is sent with the playhead as `at`, so the drag writes the keyframe there.
  * - Ctrl+wheel (also ⌘+wheel on macOS) zooms (not during a manipulation); while zoomed, a left
  *   drag that hits no layer and any middle drag pan.
  * - A press while playing only pauses: the layout is not published during playback.
@@ -25,6 +27,8 @@ import {
   type ParamValue,
   type PreviewGuide_Deserialize,
   type PropertyValue,
+  type Time,
+  type VisualValues,
 } from "@/bindings";
 import {
   hitMaskHandle,
@@ -37,13 +41,14 @@ import {
 } from "@/features/compositing/mask";
 import { pickKeyColor } from "@/features/compositing/compositingActions";
 import { canvasPointAt, disarmEyedropper, eyedropperStore } from "@/features/compositing/eyedropper";
+import { animKeyOf, editAt, isAnimated } from "@/features/keyframes/keyframes";
 import { editTextClip } from "@/features/text/addText";
 import { DRAG_THRESHOLD } from "@/features/timeline/hitTest";
 import { withLinked } from "@/features/timeline/selection";
 import { beginGesture, type Gesture } from "@/ipc/gesture";
 import { isZoomWheel } from "@/lib/platform";
 import { playheadStore } from "@/stores/playheadStore";
-import { useProjectStore } from "@/stores/projectStore";
+import { type ProjectState, useProjectStore } from "@/stores/projectStore";
 import { clearSelection, selectionStore, setSelection } from "@/stores/selectionStore";
 
 import {
@@ -72,8 +77,11 @@ import { dragPreviewPan, usePreviewStore, zoomPreview } from "./previewStore";
 import { type Pan } from "./previewView";
 import { pausePlayback } from "./transport";
 
-/** The values a drag starts from, as the model holds them. */
+/** The values a drag starts from: what is drawn at the playhead. */
 export type StartValues = { position: Point; scale: Point; rotation: number };
+
+/** `values` while the evaluated values of an animated clip are still on their way. */
+export const PENDING = "pending";
 
 export type PreviewPointerDeps = {
   layout: () => ScreenLayout;
@@ -89,8 +97,16 @@ export type PreviewPointerDeps = {
   /** Selects `clip` with its link group. */
   select: (clip: ClipId) => void;
   clear: () => void;
-  /** The clip's position, scale and rotation, or `null` when it has no visual properties. */
-  values: (clip: ClipId) => StartValues | null;
+  /**
+   * A press landed on `clip`'s layer: a drag may follow, so its start values can be fetched now
+   * (`evaluateClip` for a keyframed transform).
+   */
+  prepare?: (clip: ClipId) => void;
+  /**
+   * The clip's position, scale and rotation at the playhead, `null` when it has no visual
+   * properties, or `PENDING` while they are being evaluated (the drag starts on a later move).
+   */
+  values: (clip: ClipId) => StartValues | null | typeof PENDING;
   canvasSize: () => { width: number; height: number } | null;
   setGuides: (guides: readonly PreviewGuide_Deserialize[]) => void;
   send: (clip: ClipId, value: PropertyValue, phase: EditPhase) => Promise<unknown>;
@@ -110,21 +126,85 @@ export type PreviewPointerDeps = {
   editText?: (clip: ClipId) => void;
 };
 
-function clipValues(clip: ClipId): StartValues | null {
+type Clip = ProjectState["project"]["tracks"][number]["clips"][number];
+
+function findClip(id: ClipId): Clip | null {
   for (const track of useProjectStore.getState().state?.project.tracks ?? [])
-    for (const c of track.clips) {
-      if (c.id !== clip) continue;
-      const visual = c.visual;
-      if (!visual) return null;
-      const { x: px, y: py } = visual.position.value;
-      const { x: sx, y: sy } = visual.scale.value;
-      return {
-        position: { x: px ?? 0, y: py ?? 0 },
-        scale: { x: sx ?? 1, y: sy ?? 1 },
-        rotation: visual.rotation.value ?? 0,
-      };
-    }
+    for (const clip of track.clips) if (clip.id === id) return clip;
   return null;
+}
+
+/** The transform properties a preview drag edits. */
+const TRANSFORM_KEYS = ["position", "scale", "rotation"] as const;
+
+type Evaluation = {
+  clip: ClipId;
+  at: Time;
+  revision: number;
+  /** `undefined` while in flight, `null` when it failed or the clip has no visual values. */
+  visual: VisualValues | null | undefined;
+};
+
+/** The last `evaluateClip` of a pressed clip with a keyframed transform (one press at a time). */
+let evaluation: Evaluation | null = null;
+
+/** The evaluation of `clip` at the playhead and the current revision, started when missing. */
+function evaluated(clip: ClipId): Evaluation {
+  const at = playheadStore.getState().time;
+  const revision = useProjectStore.getState().state?.revision ?? 0;
+  const e = evaluation;
+  if (e && e.clip === clip && e.at === at && e.revision === revision) return e;
+  const next: Evaluation = { clip, at, revision, visual: undefined };
+  evaluation = next;
+  commands.evaluateClip(clip, at).then(
+    (values) => (next.visual = values.visual ?? null),
+    () => (next.visual = null),
+  );
+  return next;
+}
+
+const isTransformAnimated = (clip: Clip) => TRANSFORM_KEYS.some((key) => isAnimated(clip, key));
+
+/**
+ * The start values of a drag: static properties as the model holds them, keyframed ones as
+ * `evaluateClip` gives them at the playhead (never the static value, which is not drawn).
+ */
+function clipValues(id: ClipId): StartValues | null | typeof PENDING {
+  const clip = findClip(id);
+  const visual = clip?.visual;
+  if (!clip || !visual) return null;
+  let live: VisualValues | null = null;
+  if (isTransformAnimated(clip)) {
+    const e = evaluated(id);
+    if (e.visual === undefined) return PENDING;
+    if (e.visual === null) return null;
+    live = e.visual;
+  }
+  const position = live && isAnimated(clip, "position") ? live.position : visual.position.value;
+  const scale = live && isAnimated(clip, "scale") ? live.scale : visual.scale.value;
+  const rotation = live && isAnimated(clip, "rotation") ? live.rotation : visual.rotation.value;
+  return {
+    position: { x: position.x ?? 0, y: position.y ?? 0 },
+    scale: { x: scale.x ?? 1, y: scale.y ?? 1 },
+    rotation: rotation ?? 0,
+  };
+}
+
+/** Starts evaluating a pressed clip's keyframed transform, so a drag can start from it. */
+function prepareClip(id: ClipId) {
+  const clip = findClip(id);
+  if (clip && isTransformAnimated(clip)) evaluated(id);
+}
+
+/**
+ * One drag update or commit, as the inspector sends it: a keyframed property writes (or adds) the
+ * keyframe at the playhead, a static one the static value (`at: null`).
+ */
+function sendClipProperty(id: ClipId, value: PropertyValue, phase: EditPhase) {
+  const key = animKeyOf(value.property);
+  const clip = findClip(id);
+  const at = key && clip ? editAt([clip], key, playheadStore.getState().time) : null;
+  return commands.setClipProperty([id], value, at, phase);
 }
 
 /** The stores and commands of the app. */
@@ -143,13 +223,14 @@ export const appPointerDeps: PreviewPointerDeps = {
   selection: () => selectionStore.getState().clips,
   select: (clip) => setSelection(withLinked(useProjectStore.getState().state?.project.tracks ?? [], [clip])),
   clear: clearSelection,
+  prepare: prepareClip,
   values: clipValues,
   canvasSize: () => {
     const settings = useProjectStore.getState().state?.project.settings;
     return settings ? { width: settings.width, height: settings.height } : null;
   },
   setGuides: setPreviewGuides,
-  send: (clip, value, phase) => commands.setClipProperty([clip], value, null, phase),
+  send: sendClipProperty,
   sendEffect: (ref, param, value, phase) =>
     commands.setEffectParam([ref], param, value, playheadStore.getState().time, phase),
   eyedropper: () => eyedropperStore.getState().clips,
@@ -351,6 +432,8 @@ export function attachPreviewPointer(
     if (target.kind === "mask") return startMaskDrag(s, target);
     const { layer } = target;
     const start = deps.values(layer.clip);
+    // Still evaluating: stay pressed, the next move tries again.
+    if (start === PENDING) return s;
     if (!start) return { mode: "done", pointerId: s.pointerId };
     const valueAt =
       target.kind === "move"
@@ -424,6 +507,7 @@ export function attachPreviewPointer(
       return;
     }
     if (!deps.selection().includes(target.layer.clip)) deps.select(target.layer.clip);
+    if (target.kind !== "mask" && !target.layer.locked) deps.prepare?.(target.layer.clip);
     element.setPointerCapture(event.pointerId);
     state = {
       mode: "pressed",
@@ -461,7 +545,7 @@ export function attachPreviewPointer(
           return;
         }
         state = startDrag(s);
-        onPointerMove(event);
+        if (state.mode !== "pressed") onPointerMove(event);
         return;
       }
       case "drag":

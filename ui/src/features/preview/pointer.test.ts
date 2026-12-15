@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { type ClipId, mockCommands, type PreviewGuide_Deserialize } from "@/bindings";
+import { clip, projectState, S, track, visual } from "@/features/inspector/testProject";
+import { setPlayhead } from "@/stores/playheadStore";
+import { useProjectStore } from "@/stores/projectStore";
 
 import type { Point, ScreenLayer, ScreenLayout } from "./manipulate";
-import { attachPreviewPointer, type PreviewPointerDeps } from "./pointer";
+import { appPointerDeps, attachPreviewPointer, type PreviewPointerDeps } from "./pointer";
 import type { Pan } from "./previewView";
 
 /** An upright layer centred on `pivot`, `w` x `h` window pixels. */
@@ -399,5 +402,99 @@ describe("preview pointer: chroma key picker (task 0560)", () => {
     pointer("pointerdown", 200, 100);
     // 1000 x 500 on screen, a 2000 x 1000 canvas.
     expect(log).toEqual(["pick logo logo 400 200", "select logo"]);
+  });
+});
+
+describe("preview pointer: keyframed transform (app deps)", () => {
+  let calls: [string, unknown][];
+
+  /** "logo" with keyframed position (static value off screen), "still" without keyframes. */
+  const project = () =>
+    projectState([
+      track("main", "video", [
+        clip("logo", {
+          visual: visual({
+            position: {
+              value: { x: -0.9, y: -0.9 },
+              keyframes: [
+                { time: 0, value: { x: 0, y: 0 }, easing: "linear" },
+                { time: S, value: { x: 0.2, y: 0.4 }, easing: "linear" },
+              ],
+            },
+          }),
+        }),
+        clip("still", { visual: visual({ position: { value: { x: -0.3, y: -0.3 } } }) }),
+      ]),
+    ]);
+
+  beforeEach(() => {
+    calls = [];
+    useProjectStore.setState({ state: project() });
+    setPlayhead(S / 2);
+    mockCommands({
+      cancelGesture: () => null,
+      evaluateClip: (args) => {
+        calls.push(["evaluateClip", args]);
+        return {
+          visual: {
+            position: { x: 0.1, y: 0.2 },
+            scale: { x: 1, y: 1 },
+            rotation: 0,
+            opacity: 1,
+            crop: { left: 0, top: 0, right: 0, bottom: 0 },
+          },
+          volume: null,
+          effects: [],
+        };
+      },
+      setClipProperty: (args) => (calls.push(["setClipProperty", args]), null),
+    });
+    detach();
+    const { prepare, values, send } = appPointerDeps;
+    detach = attachPreviewPointer(element, { ...deps, prepare, values, send });
+  });
+
+  afterEach(() => {
+    useProjectStore.setState({ state: null });
+    setPlayhead(0);
+  });
+
+  const sent = () => calls.filter(([name]) => name === "setClipProperty").map(([, args]) => args);
+
+  it("starts from the evaluated values and writes the keyframe at the playhead", async () => {
+    selection = ["logo"];
+    pointer("pointerdown", 200, 100);
+    expect(calls).toEqual([["evaluateClip", { clip: "logo", at: S / 2 }]]);
+    // Past the threshold before the evaluation is back: still pressed, nothing sent.
+    pointer("pointermove", 300, 100, { altKey: true });
+    nextFrame();
+    expect(sent()).toEqual([]);
+    await vi.waitFor(() => {
+      pointer("pointermove", 300, 100, { altKey: true });
+      nextFrame();
+      expect(sent()).toHaveLength(1);
+    });
+    // 100 px on a 1000 px canvas from the evaluated (0.1, 0.2), never the static (-0.9, -0.9).
+    const [update] = sent() as { value: { value: { x: number; y: number } }; at: unknown }[];
+    expect(update?.at).toBe(S / 2);
+    expect(update?.value.value.x).toBeCloseTo(0.2);
+    expect(update?.value.value.y).toBeCloseTo(0.2);
+    pointer("pointerup", 300, 100, { altKey: true });
+    await vi.waitFor(() => expect(sent()).toHaveLength(2));
+    expect(sent()[1]).toMatchObject({ phase: "commit", at: S / 2 });
+  });
+
+  it("sends a static property with `at: null`, without evaluating", async () => {
+    selection = ["still"];
+    layout = { canvasRect, layers: [rect("still", { x: 350, y: 175 }, 100, 50)], handles: null, mask: null };
+    drag({ x: 350, y: 175 }, { x: 450, y: 175 }, { altKey: true });
+    await vi.waitFor(() => expect(sent()).toHaveLength(1));
+    expect(calls.some(([name]) => name === "evaluateClip")).toBe(false);
+    expect(sent()[0]).toMatchObject({ clips: ["still"], at: null, phase: "update" });
+    // 100 px on a 1000 px canvas from the static (-0.3, -0.3).
+    const [update] = sent() as { value: { property: string; value: { x: number; y: number } } }[];
+    expect(update?.value.property).toBe("position");
+    expect(update?.value.value.x).toBeCloseTo(-0.2);
+    expect(update?.value.value.y).toBeCloseTo(-0.3);
   });
 });

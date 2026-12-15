@@ -146,6 +146,11 @@ let unanswered = 0;
 /** The newest tick that arrived while a local move was unanswered. */
 let heldTick: PlaybackTick | null = null;
 
+/** Settles once every seek and step queued so far has been answered (or failed). */
+export function afterSeeks(): Promise<void> {
+  return queue;
+}
+
 /**
  * Logs a failed transport command. No preview engine (`unavailable`): the preview simply stays
  * empty, nothing for the user to act on.

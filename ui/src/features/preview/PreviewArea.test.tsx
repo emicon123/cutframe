@@ -137,6 +137,29 @@ describe("TransportBar (F1.59, F1.67)", () => {
     expect(screen.getByRole("button", { name: t.playback.play })).toBeDefined();
   });
 
+  it("plays from the start: seeks to 0, then plays when paused and only seeks when playing", async () => {
+    const sent: string[] = [];
+    mockPreview({
+      seek: ({ time }) => (sent.push(`seek ${time}`), 1),
+      togglePlayback: () => (sent.push("toggle"), null),
+    });
+    openProject(10 * S);
+    playheadStore.setState({ time: 4 * S });
+    renderPreview();
+    const button = screen.getByTestId("action-play-from-start");
+    expect(button.getAttribute("aria-label")).toBe(t.playback.playFromStart);
+
+    fireEvent.click(button);
+    await waitFor(() => expect(sent).toEqual(["seek 0", "toggle"]));
+    expect(playheadStore.getState().time).toBe(0);
+
+    act(() => playheadStore.setState({ time: 3 * S, state: "playing", rate: 1 }));
+    fireEvent.click(button);
+    await waitFor(() => expect(sent).toEqual(["seek 0", "toggle", "seek 0"]));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sent).toHaveLength(3);
+  });
+
   it("disables Play on an empty timeline", () => {
     openProject(0);
     renderPreview();

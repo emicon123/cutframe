@@ -30,7 +30,7 @@ import {
   zoomPreview,
 } from "@/features/preview/previewStore";
 import { FIT } from "@/features/preview/previewView";
-import { shuttle, toggleLoop, togglePlayback } from "@/features/preview/transport";
+import { playFromStart, shuttle, toggleLoop, togglePlayback } from "@/features/preview/transport";
 import { addAdjustmentLayer } from "@/features/looks/lookActions";
 import { fileActions } from "@/features/project/fileActions";
 import { checkForUpdates } from "@/features/updater/updater";
@@ -284,6 +284,7 @@ export type ActionId =
   | "open-logs-folder"
   | "about"
   | "play-pause"
+  | "play-from-start"
   | "shuttle-reverse"
   | "shuttle-pause"
   | "shuttle-forward"
@@ -907,6 +908,13 @@ export const ACTIONS: readonly Action[] = [
     run: togglePlayback,
   },
   {
+    id: "play-from-start",
+    label: t.playback.playFromStart,
+    shortcuts: [{ key: " ", shift: true }],
+    enabled: (ctx) => editing(ctx) && playable(ctx),
+    run: playFromStart,
+  },
+  {
     id: "shuttle-reverse",
     label: t.playback.shuttleReverse,
     shortcuts: [{ key: "j" }],
@@ -1188,6 +1196,7 @@ export const MENUS: readonly Menu[] = [
       "history-panel",
       SEPARATOR,
       "play-pause",
+      "play-from-start",
       "shuttle-reverse",
       "shuttle-pause",
       "shuttle-forward",

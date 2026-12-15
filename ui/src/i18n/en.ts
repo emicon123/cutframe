@@ -314,6 +314,7 @@ export const en = {
   playback: {
     playPause: "Play / pause",
     play: "Play",
+    playFromStart: "Play from start",
     pause: "Pause",
     shuttleReverse: "Play backward (faster on repeat)",
     shuttlePause: "Stop shuttle",

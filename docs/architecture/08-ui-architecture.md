@@ -594,8 +594,12 @@ the engine draws the outlines, handles and guides, nothing is drawn in the DOM.
 | `pointer.ts` | `attachPreviewPointer(element, deps)`: the state machine below, Ctrl+wheel zoom and panning; stores and IPC come in as `PreviewPointerDeps` (`appPointerDeps` in the app, fakes in tests). `PreviewArea`'s `usePreviewPointer` attaches it to the picture element |
 | `overlaySync.ts` | `startPreviewSync()` (from `App`): `previewLayout` → `previewStore.layout`, `getPreviewLayout` once unless an event came first; `setPreviewOverlay({ selected, guides, pixelRatio })` at start-up, on every selection change, on a `devicePixelRatio` change (window `resize`) and, through `setPreviewGuides`, on a guide change at most once per animation frame |
 
-Drag values, all from the press-time layout and the model's start values (`clip.visual.*.value`),
-so every update is absolute (ADR-0006):
+Drag values, all from the press-time layout and the start values, so every update is absolute
+(ADR-0006). Start values are the model's (`clip.visual.*.value`) for static properties; a keyframed
+position / scale / rotation starts from `evaluateClip` at the playhead (requested on the press,
+cached per clip, playhead and revision; until it answers the press stays `pressed` and the next
+move retries, never starting from the static value). Sends go like the inspector's: `at` is the
+playhead for a keyframed property (the keyframe there is written or added), else `null`:
 
 - move: `position = start + (dx / canvasRect.width, dy / canvasRect.height)`; Shift keeps the larger
   axis only. Unless Alt is held, the dragged layer's press-time bounding box (left / centre / right,
