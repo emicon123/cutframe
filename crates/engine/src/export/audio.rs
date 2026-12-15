@@ -13,18 +13,26 @@
 //!   encoder's priming delay becomes the MP4 edit list (AAC) or the LAME header (MP3), FFmpeg's
 //!   defaults, so decoders trim it and audio starts with the timeline.
 //! - **Silent timelines** still produce an AAC track (of silence).
-//! - **Interleaving.** After video frame `k` the run loop calls
-//!   [`AudioEncoder::encode_until`] with `(k + 1) x F`; only whole blocks are encoded before
-//!   [`AudioEncoder::finish`], so at most about one frame of each stream is buffered.
+//! - **Interleaving.** After video frame `k` the muxer gets the packets of the whole blocks that
+//!   end at or before `(k + 1) x F` ([`AudioEncoder::encode_until`] on one thread, or
+//!   [`AudioFeed::write_until`] when the encoder runs ahead on its own thread); the rest only at
+//!   the end ([`AudioEncoder::finish`], [`AudioFeed::write_rest`]), so at most about one frame of
+//!   each stream is buffered. Both paths hand the muxer the same packets in the same order.
 //!
 //! Speed, reverse, pitch preservation and the 4x mute come through `mix_block` and the
 //! [`AudioSources`] voices, as in playback (clip-speed-audio.md §5.3).
 //!
-//! Threading: create and use an [`AudioEncoder`] on the export thread; it owns its readers.
+//! Threading: an [`AudioEncoder`] owns its readers and is `Send`. Video exports open it on the
+//! encoder thread (the muxer copies its parameters) and move it to the audio thread, where
+//! [`AudioEncoder::run_ahead`] mixes and encodes the whole export into a bounded channel that the
+//! encoder thread reads through an [`AudioFeed`] (export.md §4.2). Audio-only exports use it on
+//! the export thread.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use app_core::{Project, Time};
+use crossbeam_channel::{Receiver, Sender};
 use rsmpeg::UnsafeDerefMut;
 use rsmpeg::avcodec::{AVCodec, AVCodecContext, AVPacket};
 use rsmpeg::avutil::{AVChannelLayout, AVFrame};
@@ -231,13 +239,48 @@ impl AudioEncoder {
         until: Time,
         sink: &mut dyn FnMut(AVPacket) -> Result<(), StreamError>,
     ) -> Result<(), StreamError> {
-        let target = u64::try_from(samples_before(until, self.sample_rate))
-            .unwrap_or(0)
-            .min(self.total);
+        let target = target_samples(until, self.sample_rate, self.total);
         while self.next + self.block as u64 <= target {
             self.encode_block(self.block, sink)?;
         }
         Ok(())
+    }
+
+    /// Mixes and encodes the whole export into `tx` as fast as the bounded channel takes it: for
+    /// every block a [`Chunk::Block`] mark, then the packets the encoder returned for it; the
+    /// short last block and the flush under a mark of `u64::MAX`; [`Chunk::End`] at the end or
+    /// [`Chunk::Failed`] on an encoder error. Returns early, quietly, once the receiver is gone
+    /// (the export stopped). Returns the time spent mixing and encoding (not waiting on `tx`).
+    pub fn run_ahead(mut self, tx: &Sender<Chunk>) -> Duration {
+        let started = Instant::now();
+        let mut out = ChunkSender {
+            tx,
+            blocked: Duration::ZERO,
+            gone: false,
+        };
+        if let Err(err) = self.produce(&mut out)
+            && !out.gone
+        {
+            // The receiver may have gone meanwhile; nothing else to do then.
+            let _ = tx.send(Chunk::Failed(err));
+        }
+        started.elapsed().saturating_sub(out.blocked)
+    }
+
+    fn produce(&mut self, out: &mut ChunkSender<'_>) -> Result<(), StreamError> {
+        let block = self.block as u64;
+        while self.next < self.total {
+            let end = if self.total - self.next >= block {
+                self.next + block
+            } else {
+                u64::MAX
+            };
+            out.send(Chunk::Block { end })?;
+            self.encode_next(&mut |packet| out.send(Chunk::Packet(packet)))?;
+        }
+        out.send(Chunk::Block { end: u64::MAX })?;
+        self.finish(&mut |packet| out.send(Chunk::Packet(packet)))?;
+        out.send(Chunk::End)
     }
 
     /// Encodes the rest of the export (the last block is short), flushes the encoder and hands
@@ -299,6 +342,127 @@ impl AudioEncoder {
         }
         self.next += frames as u64;
         send(&mut self.context, Some(&self.frame), sink)
+    }
+}
+
+/// Samples of the file before file time `until`, at most `total`.
+fn target_samples(until: Time, sample_rate: u32, total: u64) -> u64 {
+    u64::try_from(samples_before(until, sample_rate))
+        .unwrap_or(0)
+        .min(total)
+}
+
+/// What [`AudioEncoder::run_ahead`] sends, in order.
+#[derive(Debug)]
+pub enum Chunk {
+    /// The packets that follow, up to the next mark, came from encoding the block that ends at
+    /// sample `end` of the file; `u64::MAX` for the short last block and the flush.
+    Block {
+        end: u64,
+    },
+    Packet(AVPacket),
+    /// Everything was encoded and flushed.
+    End,
+    /// The encoder failed; nothing follows.
+    Failed(StreamError),
+}
+
+/// The sending side of [`AudioEncoder::run_ahead`]: notes the time blocked on a full channel
+/// and whether the receiver is gone.
+struct ChunkSender<'a> {
+    tx: &'a Sender<Chunk>,
+    blocked: Duration,
+    gone: bool,
+}
+
+impl ChunkSender<'_> {
+    fn send(&mut self, chunk: Chunk) -> Result<(), StreamError> {
+        let t = Instant::now();
+        let sent = self.tx.send(chunk);
+        self.blocked += t.elapsed();
+        sent.map_err(|_| {
+            self.gone = true;
+            StreamError::Internal("the export stopped reading audio".into())
+        })
+    }
+}
+
+/// The receiving side of [`AudioEncoder::run_ahead`]: hands the muxer the same packets, in the
+/// same order, as [`AudioEncoder::encode_until`] and [`AudioEncoder::finish`] would.
+#[derive(Debug)]
+pub struct AudioFeed {
+    rx: Receiver<Chunk>,
+    sample_rate: u32,
+    total: u64,
+    /// A block mark read ahead that belongs to a later `write_until`.
+    held: Option<Chunk>,
+    ended: bool,
+    /// Time spent waiting for the audio thread.
+    pub waited: Duration,
+}
+
+impl AudioFeed {
+    /// Reads the chunks of an encoder of `total` samples at `sample_rate`.
+    pub fn new(rx: Receiver<Chunk>, sample_rate: u32, total: u64) -> Self {
+        Self {
+            rx,
+            sample_rate,
+            total,
+            held: None,
+            ended: false,
+            waited: Duration::ZERO,
+        }
+    }
+
+    /// Hands `sink` the packets of the whole blocks that end at or before file time `until`
+    /// (as [`AudioEncoder::encode_until`]).
+    pub fn write_until(
+        &mut self,
+        until: Time,
+        sink: &mut dyn FnMut(AVPacket) -> Result<(), StreamError>,
+    ) -> Result<(), StreamError> {
+        let target = target_samples(until, self.sample_rate, self.total);
+        self.write(target, sink)
+    }
+
+    /// Hands `sink` every remaining packet up to the end of the flush (as
+    /// [`AudioEncoder::finish`]).
+    pub fn write_rest(
+        &mut self,
+        sink: &mut dyn FnMut(AVPacket) -> Result<(), StreamError>,
+    ) -> Result<(), StreamError> {
+        self.write(u64::MAX, sink)
+    }
+
+    fn write(
+        &mut self,
+        target: u64,
+        sink: &mut dyn FnMut(AVPacket) -> Result<(), StreamError>,
+    ) -> Result<(), StreamError> {
+        while !self.ended {
+            let chunk = match self.held.take() {
+                Some(chunk) => chunk,
+                None => {
+                    let t = Instant::now();
+                    let chunk = self.rx.recv().map_err(|_| {
+                        StreamError::Internal("the audio thread stopped early".into())
+                    });
+                    self.waited += t.elapsed();
+                    chunk?
+                }
+            };
+            match chunk {
+                Chunk::Block { end } if end <= target => {}
+                Chunk::Block { .. } => {
+                    self.held = Some(chunk);
+                    return Ok(());
+                }
+                Chunk::Packet(packet) => sink(packet)?,
+                Chunk::End => self.ended = true,
+                Chunk::Failed(err) => return Err(err),
+            }
+        }
+        Ok(())
     }
 }
 

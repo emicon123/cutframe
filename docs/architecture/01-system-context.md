@@ -78,7 +78,7 @@ flowchart LR
   ticker["progress ticker: 10 Hz job-progress"]
   feeder["audio-feeder: cpal stream, readers, mixer"]
   audio["audio callback, real-time"]
-  export["export thread, below normal: offline render, NV12, encode, mux"]
+  export["export thread, below normal: offline render, NV12, copy; workers export-encoder (encode, mux) and export-audio (mix, AAC)"]
   main -- "crossbeam messages" --> render
   handlers -- "queue a generation on a miss" --> workers
   workers -- "edit through the host lock" --> main
@@ -101,7 +101,7 @@ flowchart LR
 | progress ticker | `job-progress` emission | coalesces progress so a fast job cannot flood IPC |
 | `audio-feeder` | the `cpal` stream, audio readers, the mixer | may allocate and do I/O; above-normal priority ([09](09-audio-and-playback.md)) |
 | audio callback | the device buffer, the clock samples | no allocation, locks or I/O (ADR-0004); a counting-allocator test enforces it |
-| `export` (one at a time) and `encoder-probe` | the export's `OfflineRenderer`, its readers (at most 4, 2 hardware), NV12 pass, encoders, AAC, muxer; the session's encoder test encodes | dedicated job threads (`start_dedicated`); `export` runs at below-normal priority, with its readers, keeps the system awake (`SetThreadExecutionState`) and throttles to 20 frames/s while the preview plays; shares only the device and queue with the preview ([06](06-media-pipeline.md) §11) |
+| `export` (one at a time) and `encoder-probe` | the export's `OfflineRenderer`, its readers (at most 4, 2 hardware), NV12 pass, encoders, AAC, muxer; the session's encoder test encodes | dedicated job threads (`start_dedicated`); `export` runs at below-normal priority, with its readers, runs a video export's encode + mux and its audio mix + AAC on two scoped workers (`export-encoder`, `export-audio`, same priority) so the stages overlap, keeps the system awake (`SetThreadExecutionState`) and throttles to 20 frames/s while the preview plays; shares only the device and queue with the preview ([06](06-media-pipeline.md) §11) |
 
 Threads exist only for the preview, playback audio, `media://`, jobs, export and autosave. Everything the user does to the
 project is a synchronous command on the main thread, applied to a clone and swapped in on success

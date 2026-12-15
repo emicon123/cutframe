@@ -33,7 +33,7 @@ use app_core::{
     Animated, AudioProps, Clip, ClipSource, FLICKS_PER_SECOND, FrameRate, MediaAsset, MediaId,
     Project, Rgba8, Time,
 };
-use engine::export::audio::AudioEncoder;
+use engine::export::audio::{AudioEncoder, AudioFeed};
 use engine::export::mux::{MuxOptions, Muxer, StreamError, apply_color_tags, tag_frame};
 use engine::export::nv12::{Nv12Frame, Nv12Pass, YuvLayout, alloc_video_frame};
 use engine::export::plan::StillFormat;
@@ -41,7 +41,7 @@ use engine::export::still::encode_still;
 use engine::media::{fingerprint, probe};
 use engine::render::{GpuContext, OfflineOptions, OfflineRenderer, OutputFormat, RenderedFrame};
 use rsmpeg::UnsafeDerefMut;
-use rsmpeg::avcodec::{AVCodec, AVCodecContext};
+use rsmpeg::avcodec::{AVCodec, AVCodecContext, AVPacket};
 use rsmpeg::avformat::AVFormatContextInput;
 use rsmpeg::avutil::{AVDictionary, AVFrame};
 use rsmpeg::error::RsmpegError;
@@ -768,4 +768,83 @@ fn the_platform_encoder_chain_exports_playable_mp4s() {
             "{boxes:?}"
         );
     }
+}
+
+/// One packet as the muxer would get it: the video frame after which it came (`u32::MAX` for
+/// the finish), `pts`, `dts`, duration and bytes.
+type Written = (u32, i64, i64, i64, Vec<u8>);
+
+fn record(after: u32, log: &mut Vec<Written>) -> impl FnMut(AVPacket) -> Result<(), StreamError> {
+    move |packet| {
+        // SAFETY: a packet the encoder returned holds `size` bytes at `data`.
+        let bytes = unsafe { std::slice::from_raw_parts(packet.data, packet.size as usize) };
+        log.push((
+            after,
+            packet.pts,
+            packet.dts,
+            packet.duration,
+            bytes.to_vec(),
+        ));
+        Ok(())
+    }
+}
+
+/// The export's audio thread (`AudioEncoder::run_ahead` read through an `AudioFeed`, export.md
+/// §4.2) hands the muxer exactly the packets, in the same order and after the same video frames,
+/// as encoding on the muxer's thread with `encode_until` and `finish`; and a feed dropped
+/// halfway (cancel) stops the audio thread.
+#[test]
+fn the_audio_thread_hands_the_muxer_the_same_packets_as_encoding_in_line() {
+    let project = Arc::new(sine_project());
+    let rate = project.settings.frame_rate;
+    let sample_rate = project.settings.sample_rate;
+    let (frames, samples) = counts(&project);
+    let open =
+        || AudioEncoder::new(Arc::clone(&project), sample_rate, Time::ZERO, samples).unwrap();
+
+    let mut inline = Vec::new();
+    let mut audio = open();
+    for k in 0..frames {
+        let until = Time::from_frames(i64::from(k) + 1, rate);
+        audio
+            .encode_until(until, &mut record(k, &mut inline))
+            .unwrap();
+    }
+    audio.finish(&mut record(u32::MAX, &mut inline)).unwrap();
+
+    let mut threaded = Vec::new();
+    let (tx, rx) = crossbeam_channel::bounded(4);
+    let audio = open();
+    let worker = std::thread::spawn(move || audio.run_ahead(&tx));
+    let mut feed = AudioFeed::new(rx, sample_rate, samples);
+    for k in 0..frames {
+        let until = Time::from_frames(i64::from(k) + 1, rate);
+        feed.write_until(until, &mut record(k, &mut threaded))
+            .unwrap();
+    }
+    feed.write_rest(&mut record(u32::MAX, &mut threaded))
+        .unwrap();
+    worker.join().expect("the audio thread");
+    assert!(inline.len() > 40, "{} packets", inline.len());
+    assert!(
+        inline.iter().any(|p| p.0 == u32::MAX),
+        "some packets come at the finish"
+    );
+    assert!(
+        inline.iter().any(|p| p.0 < frames),
+        "some packets come with frames"
+    );
+    assert!(inline == threaded, "the threaded feed differs");
+
+    // Cancel: the feed goes away after a few frames; the audio thread ends.
+    let (tx, rx) = crossbeam_channel::bounded(4);
+    let audio = open();
+    let worker = std::thread::spawn(move || audio.run_ahead(&tx));
+    let mut feed = AudioFeed::new(rx, sample_rate, samples);
+    feed.write_until(Time::from_frames(3, rate), &mut |_| Ok(()))
+        .unwrap();
+    drop(feed);
+    worker
+        .join()
+        .expect("the audio thread stops when the feed is gone");
 }

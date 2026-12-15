@@ -183,8 +183,10 @@ pub fn plan_video_export(project: &Project, settings: &VideoExportSettings)
 
 ### 4.2 Render loop
 
-One dedicated thread (`export`), below normal priority, runs the whole pipeline. Readers decode
-ahead on their own threads (render-graph.md §5.3); the encoder drivers have their own threads.
+One dedicated thread (`export`), below normal priority, runs the job. Readers decode ahead on
+their own threads (render-graph.md §5.3); the encoder drivers have their own threads. *(Amended
+2026-12-15, pipelined export: each encoder attempt runs as three threads, see "Threads" after the
+steps below; the steps are unchanged, only which thread does them.)*
 
 ```rust
 // crates/engine/src/export/run.rs
@@ -237,6 +239,31 @@ Per export:
 
 Frames are rendered strictly in order, so readers decode forward and only seek at jump cuts
 (render-graph.md §4.5). The loop owns nothing that the preview uses except the device and queue.
+
+**Threads (pipelined export, 2026-12-15).** Run one after another on one thread, the steps cost
+the sum of their times and the GPU and the encoder each idled about half the time. Each encoder
+attempt now runs in a `std::thread::scope` with two workers, so a frame costs about the slowest
+stage:
+
+- **`export`** (the job's thread): steps 2.1–2.3 and the read-back of 2.4; it copies each mapped
+  slot into one of 6 pooled encoder `AVFrame`s (`pts = k`) and sends it to the encoder thread
+  (bounded channel). It waits for a pooled frame (checking cancel every 20 ms) when the encoder
+  is behind; the free-space check and the throttle stay here. The GPU is used only here.
+- **`export-encoder`**: opens the video encoder (with its own `ComGuard` for Media Foundation:
+  the encoder is opened, driven and dropped on this thread), the AAC encoder and the muxer; then
+  per frame `send_frame`, drains packets into the muxer, returns the `AVFrame` to the pool, muxes
+  the audio packets up to `(k + 1) × F` (§4.5) and calls `frame_done()`; at `Finish` it flushes
+  both streams and writes the trailer.
+- **`export-audio`**: the AAC encoder moves here and mixes and encodes the whole export ahead
+  into a bounded channel (32 chunks, about 0.3 s), each block's packets after a mark with the
+  block's end sample, so the encoder thread hands the muxer exactly the packets, in the same order
+  and after the same video frames, as the single-thread loop (the output file is byte-identical).
+
+Both workers take on the `export` thread's priority. A worker that stops (failure, cancel) closes
+its channels; the other side sees that and the attempt's outcome is the first real error
+(`Fallback` before the first video packet, `EncoderFailed` after it, the stream errors as before).
+Both are joined before the attempt returns, so the partial file is closed before it is deleted or
+renamed; a panicking worker becomes `internal`.
 
 ### 4.3 GPU → encoder hand-off
 
@@ -313,7 +340,7 @@ pub fn probe(kind: EncoderKind, codec: VideoCodec) -> Result<OptionSet, ProbeErr
 
 | Kind | H.264 / HEVC | `Full` options (intent; names checked against the build) | `Safe` changes |
 |---|---|---|---|
-| `Nvenc` | `h264_nvenc` / `hevc_nvenc` | `preset=p5`, `tune=hq`, `rc=vbr`, `multipass=qres`, `spatial-aq=1`, `bf=2` | `bf=0`, no `multipass` |
+| `Nvenc` | `h264_nvenc` / `hevc_nvenc` | `preset=p4`, `tune=hq`, `rc=vbr`, `multipass=qres`, `spatial-aq=1`, `bf=2` | `bf=0`, no `multipass` |
 | `Qsv` | `h264_qsv` / `hevc_qsv` | `preset=slower`, `b`, `maxrate > b` (selects VBR), `bf=2` | `preset=medium`, `bf=0` |
 | `Amf` | `h264_amf` / `hevc_amf` | `usage=transcoding`, `quality=quality`, `rc=vbr_peak`, `bf=2` (H.264) | `bf=0` |
 | `MfHardware` | `h264_mf` / `hevc_mf` | `hw_encoding=1`, `rate_control=pc_vbr`, `scenario=archive` | none |
@@ -368,6 +395,8 @@ the probe in `exportPreparing`.
   YouTube and players never see a video-only MP4 by surprise.
 - **Interleaving.** After video frame `k` is handed to the encoder, audio is encoded up to
   `(k + 1) × F`, so `av_interleaved_write_frame` never buffers more than about one frame of each.
+  *(2026-12-15: the audio is encoded ahead on the `export-audio` thread; the muxer still gets the
+  packets of the blocks ending by `(k + 1) × F` after frame `k`, §4.2 "Threads".)*
 
 ### 4.6 Container and colour tagging
 
@@ -676,7 +705,9 @@ flowchart TB
   main["Main thread: check_export, start_export, cancel_job"]
   jobs["JobManager registry and 10 Hz ticker"]
   snap["ArcSwap of Project - snapshot at start"]
-  exp["export thread - below normal: plan, render loop, NV12 pass, encode, mux, audio mix"]
+  exp["export thread - below normal: plan, render loop, NV12 pass, copy into pooled frames"]
+  encth["export-encoder thread: video encode, mux, trailer"]
+  audth["export-audio thread: audio mix + AAC, ahead"]
   readers["Export video readers - at most 4, 2 hardware"]
   gpu["Arc of GpuContext - one D3D12 device and queue"]
   enc["Encoder: NVENC, QSV, AMF, MF or OpenH264 - driver threads"]
@@ -690,11 +721,15 @@ flowchart TB
   readers -- "frames" --> exp
   exp -- "graph, NV12 pass, read-back" --> gpu
   preview --> gpu
-  exp -- "system-memory frames" --> enc
-  enc -- "packets" --> exp
-  exp -- "av_interleaved_write_frame" --> file
+  exp -- "pooled AVFrames" --> encth
+  encth -- "frames back" --> exp
+  encth -- "system-memory frames" --> enc
+  enc -- "packets" --> encth
+  audth -- "AAC packets, bounded" --> encth
+  encth -- "av_interleaved_write_frame" --> file
   transport -. "throttle" .-> exp
-  exp -- "frame_done, stage" --> jobs
+  exp -- "stage" --> jobs
+  encth -- "frame_done" --> jobs
   jobs -- "job-progress, export-report, job-finished" --> ui
   ui -- "commands" --> main
 ```
@@ -859,6 +894,48 @@ edits during an export, a 4K portrait export on the automatic list.
   `tauri_plugin_opener::open_path`; tests inject the opener.
 - **M4A length:** decodes within one AAC frame of the plan (FFmpeg trims the priming via the edit
   list but not the end padding); WAV and MP3 decode exactly.
+
+### 10.3 Measured (pipelined export, 2026-12-15)
+
+Reference laptop (RTX 3070 Ti Laptop, NVENC, render on the dGPU), plugged in, release build,
+`export_budget` with 30 s (`CUTFRAME_EXPORT_BENCH_SECONDS=30`), same project shape as §10.1.
+"Before" is the single-thread loop at commit `e29f23d`, "after" the three threads of §4.2.
+
+| Scenario | Before | After |
+|---|---|---|
+| 4K30 HEVC HLG (`phone-iphone-4k-hevc-hlg-dv84-30s.mov`) → 4K H.264, NVENC | 50.1 frames/s | 51.3–52.3 frames/s |
+| 1080p30 H.264 (`phone-1080p-h264-sdr-30s.mp4`) → 1080p H.264, NVENC | 133.4 frames/s | 144.6–146.2 frames/s |
+
+Per frame after (ms, `export finished`): 4K render 4.39, read-back wait 0.25, copy 2.18,
+encoder wait 11.78 (render thread), encode + mux 15.79, frame wait 3.12 (encoder thread), audio
+wait 0.01, audio 3.44 (audio thread). 1080p: render 3.16, copy 0.50, encoder wait 2.69, encode +
+mux 3.89, frame wait 2.57, audio 3.80. The files are byte-identical to the single-thread loop's.
+
+Far below the hoped-for 2×, and why:
+
+- **NVENC is the ceiling.** With the loop serial, `send_frame` cost 9.3 ms at 4K (0.6 ms at
+  1080p) because NVENC encoded the previous frames while the loop rendered; fed back to back, it
+  blocks until a surface frees, so encode + mux shows NVENC's own rate with `p5`, `tune hq`,
+  `multipass qres`, spatial AQ and 2 B-frames: about 15 ms at 4K (~65 frames/s) and 3.9 ms at
+  1080p. The same with the render on the iGPU (`CUTFRAME_GPU=integrated CUTFRAME_ENCODERS=nvenc`):
+  13.8 ms at 4K (47.5 frames/s, read-back over PCIe), 2.1 ms at 1080p (150 frames/s); so it is not
+  only the render sharing the dGPU.
+- **Render stalls at cuts.** The bench cuts every 3 s to a new source offset; the seek decodes from
+  the previous keyframe, and those stalls (frame wait ~3 ms per frame on average, ~2.3 s of a 6.2 s
+  1080p export) are longer than the pool of 6 frames (75 MB at 4K) can ride out. 3 frames measured
+  about 2 % slower than 6.
+- At 1080p the audio thread (3.4–3.8 ms per frame, the bench's one-FLAC-per-second clips) is about
+  as slow as NVENC; it now runs alongside.
+
+**NVENC preset p4 (2026-12-15, owner's decision).** NVENC moved from `p5` to `p4` (the other
+options unchanged). Same bench, pipelined: 4K HLG **70.2 frames/s** (2.34x real time, from 50.1),
+1080p **172.1 frames/s** (5.74x, from 133.4). Quality cost, `phone-1080p-h264-sdr-30s.mp4` through
+FFmpeg's `h264_nvenc` at 12 Mb/s VBR with the export's options, PSNR against the source: `p5`
+53.65 dB, `p4` 53.39 dB (0.26 dB, not visible). Dropping `multipass` with `p5` did not help
+(46.4 frames/s at 4K).
+
+What would move it further (not built): reader prefetch before cuts (render-graph) and the
+zero-copy path of §4.3.
 
 ## 11. Test plan
 

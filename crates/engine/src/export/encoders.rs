@@ -211,7 +211,7 @@ pub fn private_options(candidate: EncoderCandidate) -> Vec<(&'static CStr, &'sta
         EncoderKind::Nvenc => {
             let mut options = vec![
                 (c"profile", profile),
-                (c"preset", c"p5"),
+                (c"preset", c"p4"),
                 (c"tune", c"hq"),
                 (c"rc", c"vbr"),
                 (c"spatial-aq", c"1"),

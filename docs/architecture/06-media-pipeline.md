@@ -328,10 +328,11 @@ WAV, MP3 and M4A for audio only), `run` (the loop, below, and the audio-only loo
 flowchart LR
   snap["Arc Project snapshot (export rate applied)"] --> render["OfflineRenderer: Exact, GpuCanvas"]
   render --> nv12["Nv12Pass: luma + chroma passes, copy into staging slot n mod 3"]
-  nv12 -->|"map_async, oldest first"| copy["copy into AVFrame (NV12 or I420)"]
-  copy --> enc["video encoder, pts = n"]
+  nv12 -->|"map_async, oldest first"| copy["copy into a pooled AVFrame (NV12 or I420)"]
+  copy -->|"channel, 6 frames"| enc["export-encoder thread: video encoder, pts = n"]
   enc -->|"packets"| mux["Muxer: partial MP4"]
-  mix["AudioEncoder: mix_block, AAC up to (k + 1) x F"] --> mux
+  mix["export-audio thread: AudioEncoder::run_ahead, mix_block + AAC"] -->|"bounded channel"| feed["AudioFeed: blocks up to (k + 1) x F"]
+  feed --> mux
   mux -->|"trailer, faststart, rename"| file["target .mp4"]
 ```
 
@@ -344,8 +345,19 @@ thread (`src-tauri/src/export/mod.rs` starts it and implements the observer over
   encoder, the AAC encoder and the muxer on the partial file.
 - **Encoding**, frame by frame in order: cancel check, the playback throttle (a frame starts at
   most every 50 ms while `TransportShared::is_playing`), `render_frame`, the NV12 pass into a free
-  slot, then every mapped slot is copied, sent to the encoder (EAGAIN drains), its packets muxed,
-  and audio encoded up to the frame's end. Free space is re-checked every 2 s.
+  slot, then every mapped slot is copied into a pooled encoder frame and sent to the encoder
+  thread, which sends it to the encoder (EAGAIN drains), muxes its packets, and muxes the audio
+  packets up to the frame's end. Free space is re-checked every 2 s.
+- **Threads** (pipelined export, export.md §4.2): per encoder attempt a `std::thread::scope` runs
+  the `export-encoder` worker (opens the video encoder with its own `ComGuard`, the AAC encoder
+  and the muxer; encodes, muxes, writes the trailer; counts `frame_done`) and the `export-audio`
+  worker (the AAC encoder moved there: `AudioEncoder::run_ahead` mixes and encodes ahead into a
+  bounded channel of block marks and packets; the encoder thread's `AudioFeed` gives the muxer the
+  same packets in the same order as `encode_until`/`finish`, so the file is byte-identical). The
+  export thread keeps the GPU, the render loop, the read-back and the CPU copy; 6 pooled
+  `AVFrame`s circulate between it and the encoder thread. Workers take on the export thread's
+  priority; a closed channel tells either side the other stopped, and both are joined (a panic
+  becomes `internal`) before the partial file is deleted or renamed.
 - **Fallback** (export.md §4.4): an encoder that fails to open, or fails before the first video
   packet was muxed, is closed with the muxer, the partial file is deleted, and the next candidate
   starts again from frame 0 (progress does not go back). After the first packet an encoder error
@@ -372,8 +384,10 @@ thread (`src-tauri/src/export/mod.rs` starts it and implements the observer over
   the iTunes `covr` atom (`moov/udta/meta/ilst`), `+faststart` keeps `moov` first, and the
   import probe skips the attached picture when it picks the video stream.
 - **Timing log:** one `info` line per export (`export finished`: frames, elapsed, fps, encoder,
-  option set, restarts, ms per frame for render, read-back wait, CPU copy, encode + mux, audio,
-  throttle, and `cover_ms` for the whole cover).
+  option set, restarts, ms per frame for render, read-back wait, CPU copy, encoder wait (render
+  thread waiting for a pooled frame), encode + mux, frame wait (encoder thread idle), audio wait
+  (encoder thread waiting for audio packets), audio (audio thread busy), throttle, and `cover_ms`
+  for the whole cover). The stages overlap, so the figures do not add up to the elapsed time.
 - **Test seams** (`run_export_with`, `ExportHooks`): a video-encoder opener (fake failing
   encoders), a free-space query, and a byte limit after which the muxer's custom I/O returns
   `ENOSPC` (`MuxOptions::write_limit`, faststart off).
@@ -382,7 +396,9 @@ Measured on the reference laptop (release, 60 s, export.md §10 status): 1080p30
 H.264 main track, image overlay and music at 4.7x real time (QSV, iGPU render), 5.2x (NVENC, iGPU
 render), 3.0x (OpenH264) and 4.4x (Media Foundation software); a 4K30 HLG HEVC source to 4K H.264
 at 2.0x (NVENC) and 1.6x (QSV, iGPU); playback of 60 s 1080p30 on the iGPU while a 1080p export
-runs: 0 dropped frames.
+runs: 0 dropped frames. Pipelined (2026-12-15, 30 s, NVENC, export.md §10.3): 4K HLG 50.1 to
+about 52 frames/s, 1080p 133 to about 146 frames/s; with NVENC at `p4` (from `p5`): 4K 70 frames/s,
+1080p 172 frames/s. NVENC's own rate and the render stalls at cuts are now the limit.
 
 ### 11.2 Audio-only export (`run_audio_export`, task 0400)
 

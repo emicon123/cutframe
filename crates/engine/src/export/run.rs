@@ -4,19 +4,29 @@
 //! and muxed with the AAC track into `<stem>.cutframe-partial.mp4`, which is renamed over the
 //! target at the end.
 //!
+//! - **Pipeline** (export.md §4.2): three threads per encoder attempt, so a frame costs about
+//!   the slowest stage rather than the sum. The export thread renders, reads back and copies
+//!   each frame into one of six pooled encoder frames; the `export-encoder` thread opens the
+//!   video encoder, the AAC encoder and the muxer, encodes and muxes each frame, hands the
+//!   frame back, and after frame `k` muxes the audio packets up to `(k + 1) x F`; the
+//!   `export-audio` thread mixes and encodes the audio ahead into a bounded channel. The muxer
+//!   gets the same packets in the same order as when everything ran on one thread.
+//!   `std::thread::scope` joins both workers on every exit path; a worker that stops early is
+//!   seen by the other side as a closed channel, and its outcome decides the attempt.
 //! - **Range** (task 0650): file frame `k` is timeline frame `plan.first_frame + k` (`pts = k`);
 //!   audio is mixed from `plan.start()`. The media check stays timeline-wide.
 //! - **Cover** (task 0650): rendered or decoded once in `Preparing` ([`super::cover`]), before
 //!   the first encoder candidate; every attempt muxes the same bytes. Its home-screen copy is
 //!   returned in [`ExportSummary::home_cover`].
 //! - **Stages.** `Preparing` (media check, stale partial file, renderer, encoder, AAC, muxer),
-//!   `Encoding` (progress: frames handed to the encoder), `Finalizing` (drain the ring, flush
-//!   both encoders, trailer with the faststart rewrite, rename).
+//!   `Encoding` (progress: frames encoded), `Finalizing` (drain the ring, flush both encoders,
+//!   trailer with the faststart rewrite, rename).
 //! - **Encoder fallback** (§4.4): an encoder that fails to open, or fails before the first video
 //!   packet was muxed, is closed with the muxer, the partial file is deleted, and the export
 //!   starts again from frame 0 with the next candidate. After the first packet an encoder error
 //!   is [`ExportErrorKind::EncoderFailed`]. An explicitly chosen encoder never falls back.
-//! - **Cancel** is checked before every frame (and while throttled); the partial file is deleted.
+//! - **Cancel** is checked before every frame (and while throttled or waiting for the encoder
+//!   thread); the workers stop and are joined, and the partial file is deleted.
 //! - **Throttle** (§4.7): while the preview transport plays, frames start at most every 50 ms
 //!   (20 frames/s), so the preview keeps the shared queue.
 //! - **Disk floor**: free space on the output volume is checked before the first frame and every
@@ -33,7 +43,11 @@
 //! Threading: [`run_export`] and [`run_audio_export`] run on the dedicated below-normal `export`
 //! thread (the caller sets the priority); they own their renderer, readers, NV12 targets and
 //! encoders on the shared device and touch nothing the preview uses but the device and queue
-//! (ADR-0004 §6).
+//! (ADR-0004 §6). The video export's `export-encoder` and `export-audio` workers take on the
+//! export thread's priority (below normal in the app); the video encoder is opened, driven and dropped on
+//! `export-encoder` (with its own COM apartment for Media Foundation), and the AAC encoder,
+//! opened there for the muxer, moves to `export-audio`. The GPU is touched only by the export
+//! thread.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -41,12 +55,13 @@ use std::time::{Duration, Instant};
 
 use app_core::media::MediaId;
 use app_core::{Project, Time};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use rsmpeg::avcodec::{AVCodecContext, AVPacket};
 use rsmpeg::avutil::AVFrame;
 use rsmpeg::error::RsmpegError;
 use rsmpeg::ffi;
 
-use super::audio::{AudioCodec, AudioEncoder};
+use super::audio::{AudioCodec, AudioEncoder, AudioFeed};
 use super::cover::{Cover, CoverSource, make_cover};
 use super::encoders::{
     ComGuard, EncoderCandidate, EncoderError, EncoderKind, EncoderSettings, OpenEncoder, OptionSet,
@@ -242,9 +257,10 @@ impl VideoEncoder for OpenEncoder {
     }
 }
 
-/// Opens a video encoder; [`open_encoder`] outside tests.
-pub type OpenVideo =
-    dyn Fn(EncoderCandidate, &EncoderSettings) -> Result<Box<dyn VideoEncoder>, EncoderError>;
+/// Opens a video encoder; [`open_encoder`] outside tests. Called on the export's encoder thread,
+/// which then drives and drops the encoder (`Sync`, so the thread can borrow it).
+pub type OpenVideo = dyn Fn(EncoderCandidate, &EncoderSettings) -> Result<Box<dyn VideoEncoder>, EncoderError>
+    + Sync;
 
 /// Free space on the volume of a folder; [`free_space`] outside tests.
 pub type FreeSpace = dyn Fn(&Path) -> Option<u64>;
@@ -287,7 +303,7 @@ pub fn run_export_with(
 ) -> Result<ExportSummary, ExportError> {
     let started = Instant::now();
     let _awake = KeepAwake::new();
-    // Media Foundation encoders need COM on this thread.
+    // COM for anything the renderer may need it for; the encoder thread has its own.
     let _com = ComGuard::multithreaded();
     obs.stage(ExportStage::Preparing);
 
@@ -334,11 +350,7 @@ pub fn run_export_with(
         if obs.cancelled() {
             return Err(ExportError::Cancelled);
         }
-        let outcome = match open(candidate, &settings) {
-            Ok(encoder) => job.attempt(&mut renderer, encoder),
-            Err(err) => Err(Attempt::Fallback(err.to_string())),
-        };
-        match outcome {
+        match job.attempt(&mut renderer, open, candidate, &settings) {
             Ok(written) => {
                 let bytes = finish_file(&req.output, req.overwrite, &written)?;
                 let summary = ExportSummary {
@@ -654,13 +666,26 @@ fn nv12_failure(err: Nv12Error) -> ExportFailure {
     ExportFailure::new(kind, err.to_string())
 }
 
-/// Time spent per step, for the timing log line (export.md §10).
+/// Time spent per step, for the timing log line (export.md §10). The stages run on three
+/// threads at once, so the figures do not add up to the elapsed time: the slowest stage sets the
+/// pace, and the `*_wait` figures say who waited for whom.
 #[derive(Debug, Default)]
 struct Stats {
+    /// Render thread: rendering the canvas.
     render: Duration,
+    /// Render thread: waiting for the GPU to finish an NV12 readback.
     readback: Duration,
+    /// Render thread: copying the read-back planes into an encoder frame.
     copy: Duration,
+    /// Render thread: waiting for a free encoder frame (the encoder is behind).
+    encoder_wait: Duration,
+    /// Encoder thread: encoding video and muxing its packets.
     encode: Duration,
+    /// Encoder thread: waiting for the next frame (the render side is behind).
+    frame_wait: Duration,
+    /// Encoder thread: waiting for audio packets (the audio thread is behind), and muxing them.
+    audio_wait: Duration,
+    /// Audio thread: mixing and encoding audio.
     audio: Duration,
     throttled: Duration,
     /// Rendering or decoding and encoding the cover, once per export.
@@ -669,9 +694,24 @@ struct Stats {
 }
 
 impl Stats {
+    /// Adds the figures of the encoder and audio threads of one attempt.
+    fn merge(&mut self, other: &Stats) {
+        self.render += other.render;
+        self.readback += other.readback;
+        self.copy += other.copy;
+        self.encoder_wait += other.encoder_wait;
+        self.encode += other.encode;
+        self.frame_wait += other.frame_wait;
+        self.audio_wait += other.audio_wait;
+        self.audio += other.audio;
+        self.throttled += other.throttled;
+        self.cover += other.cover;
+        self.restarts += other.restarts;
+    }
+
     fn log(&self, summary: &ExportSummary) {
         let frames = f64::from(summary.frames.max(1));
-        let ms = |d: Duration| d.as_secs_f64() * 1000.0 / frames;
+        let ms = |d: Duration| format!("{:.2}", d.as_secs_f64() * 1000.0 / frames);
         let seconds = summary.elapsed.as_secs_f64();
         tracing::info!(
             frames = summary.frames,
@@ -680,17 +720,40 @@ impl Stats {
             encoder = ?summary.encoder,
             options = ?summary.options,
             restarts = self.restarts,
-            render_ms = format!("{:.2}", ms(self.render)),
-            readback_wait_ms = format!("{:.2}", ms(self.readback)),
-            copy_ms = format!("{:.2}", ms(self.copy)),
-            encode_mux_ms = format!("{:.2}", ms(self.encode)),
-            audio_ms = format!("{:.2}", ms(self.audio)),
-            throttled_ms = format!("{:.2}", ms(self.throttled)),
+            render_ms = ms(self.render),
+            readback_wait_ms = ms(self.readback),
+            copy_ms = ms(self.copy),
+            encoder_wait_ms = ms(self.encoder_wait),
+            encode_mux_ms = ms(self.encode),
+            frame_wait_ms = ms(self.frame_wait),
+            audio_wait_ms = ms(self.audio_wait),
+            audio_ms = ms(self.audio),
+            throttled_ms = ms(self.throttled),
             cover_ms = self.cover.as_millis(),
             bytes = summary.bytes,
             "export finished"
         );
     }
+}
+
+/// Encoder frames shared by the render and the encoder thread (one being filled, one being
+/// encoded, the rest queued): the queue rides out short render stalls such as a seek at a cut.
+/// 75 MB of NV12 at 4K; 3 frames measured about 2 % slower than 6 (export.md §10.3).
+const FRAME_POOL: usize = 6;
+
+/// Audio chunks the audio thread may run ahead of the muxer: about two per 1024-sample block,
+/// so about 0.3 s at 48 kHz.
+const AUDIO_AHEAD: usize = 32;
+
+/// How often the render thread, waiting for a free encoder frame, checks for cancel.
+const CANCEL_POLL: Duration = Duration::from_millis(20);
+
+/// What the render thread sends the encoder thread.
+enum Work {
+    /// An encoder frame holding file frame `pts`.
+    Frame(AVFrame),
+    /// Every frame was sent: flush, write the rest of the audio and the trailer.
+    Finish,
 }
 
 /// The state shared by the attempts of one export.
@@ -708,59 +771,143 @@ struct Job<'a> {
     cover: Option<Cover>,
 }
 
-/// The per-attempt encoders and output.
-struct Output {
-    video: Box<dyn VideoEncoder>,
-    audio: AudioEncoder,
-    muxer: Muxer,
-    picture: AVFrame,
-}
-
 impl Job<'_> {
-    /// Encodes the whole export with `video` into the partial file. Returns the finished
+    /// Encodes the whole export with `candidate` into the partial file. Returns the finished
     /// partial file.
+    ///
+    /// Three threads (export.md §4.2): this one renders, reads back and copies each frame into
+    /// one of [`FRAME_POOL`] encoder frames; the `export-encoder` thread opens the encoder,
+    /// the AAC encoder and the muxer, encodes and muxes video, and after frame `k` muxes the
+    /// audio up to its end; the `export-audio` thread mixes and encodes the audio ahead
+    /// ([`AudioEncoder::run_ahead`]). Every thread is joined before this returns, so the partial
+    /// file is closed when the caller deletes or renames it.
     fn attempt(
         &mut self,
         renderer: &mut OfflineRenderer,
-        video: Box<dyn VideoEncoder>,
+        open: &OpenVideo,
+        candidate: EncoderCandidate,
+        settings: &EncoderSettings,
     ) -> Result<PathBuf, Attempt> {
         self.obs.stage(ExportStage::Preparing);
+        let Job {
+            gpu,
+            project,
+            plan,
+            partial,
+            obs,
+            disk,
+            mux,
+            counted,
+            stats,
+            cover,
+        } = self;
+        let encoder = EncoderSide {
+            obs: *obs,
+            project: Arc::clone(project),
+            plan: *plan,
+            partial,
+            mux: *mux,
+            cover: cover.as_ref().map(|cover| cover.jpeg.as_slice()),
+            counted,
+            stats: Stats::default(),
+            priority: thread_priority(),
+        };
+        let mut render = RenderSide {
+            gpu,
+            project,
+            plan: *plan,
+            obs: *obs,
+            disk,
+            stats,
+        };
+        std::thread::scope(|s| {
+            let (work_tx, work_rx) = crossbeam_channel::bounded(FRAME_POOL);
+            let (free_tx, free_rx) = crossbeam_channel::bounded(FRAME_POOL);
+            let spawned = std::thread::Builder::new()
+                .name("export-encoder".into())
+                .spawn_scoped(s, move || {
+                    encoder.run(s, open, candidate, settings, &work_rx, &free_tx)
+                });
+            let thread = match spawned {
+                Ok(thread) => thread,
+                Err(err) => {
+                    return Err(ExportFailure::new(
+                        ExportErrorKind::Internal,
+                        format!("cannot start the export encoder thread: {err}"),
+                    )
+                    .into());
+                }
+            };
+            let rendered = render.run(renderer, &work_tx, &free_rx);
+            if rendered.is_ok() {
+                // A gone encoder thread has its outcome ready.
+                let _ = work_tx.send(Work::Finish);
+            }
+            // Without these the encoder thread stops at its next frame (cancel, failure).
+            drop(work_tx);
+            drop(free_rx);
+            let (outcome, encoder_stats) = thread.join().unwrap_or_else(|_| {
+                let failure = ExportFailure::new(
+                    ExportErrorKind::Internal,
+                    "the export encoder thread panicked",
+                );
+                (Err(failure.into()), Stats::default())
+            });
+            render.stats.merge(&encoder_stats);
+            match rendered {
+                Ok(()) | Err(Halt::EncoderStopped) => outcome,
+                Err(Halt::Stop(attempt)) => Err(attempt),
+            }
+        })
+    }
+}
+
+/// Why the render thread stopped early.
+enum Halt {
+    /// The encoder thread is gone: its outcome says why.
+    EncoderStopped,
+    Stop(Attempt),
+}
+
+impl From<ExportFailure> for Halt {
+    fn from(failure: ExportFailure) -> Self {
+        Self::Stop(failure.into())
+    }
+}
+
+impl From<ExportError> for Halt {
+    fn from(err: ExportError) -> Self {
+        Self::Stop(err.into())
+    }
+}
+
+/// The render thread's part of an attempt (the calling thread).
+struct RenderSide<'a, 'j> {
+    gpu: &'a Arc<GpuContext>,
+    project: &'a Arc<Project>,
+    plan: ExportPlan,
+    obs: &'j dyn ExportObserver,
+    disk: &'a DiskCheck<'j>,
+    stats: &'a mut Stats,
+}
+
+impl RenderSide<'_, '_> {
+    /// Renders every frame, reads it back and hands it to the encoder thread through `work`,
+    /// in an encoder frame from `free`.
+    fn run(
+        &mut self,
+        renderer: &mut OfflineRenderer,
+        work: &Sender<Work>,
+        free: &Receiver<AVFrame>,
+    ) -> Result<(), Halt> {
         let plan = self.plan;
         let size = (plan.width, plan.height);
-        let layout = YuvLayout::from_pixel_format(video.pixel_format()).ok_or_else(|| {
-            Attempt::Fallback(format!(
-                "pixel format {} is not nv12 or yuv420p",
-                video.pixel_format()
-            ))
-        })?;
-        let audio = AudioEncoder::new(
-            Arc::clone(&self.project),
-            plan.sample_rate,
-            plan.start(),
-            plan.samples,
-        )
-        .map_err(stream_failure)?;
-        let cover = self.cover.as_ref().map(|cover| cover.jpeg.as_slice());
-        let muxer = Muxer::create_with(
-            &self.partial,
-            video.context(),
-            audio.context(),
-            self.mux,
-            cover,
-        )
-        .map_err(stream_failure)?;
-        let mut picture = alloc_video_frame(size, layout).map_err(nv12_failure)?;
-        tag_frame(&mut picture);
-        let mut out = Output {
-            video,
-            audio,
-            muxer,
-            picture,
-        };
-        let mut pass = Nv12Pass::new(Arc::clone(&self.gpu), size);
+        // The encoder thread sends its frames once the encoder and the muxer are open.
+        let mut spare = Some(self.free_frame(free)?);
 
         self.obs.stage(ExportStage::Encoding);
         self.obs.set_total(plan.frames);
+        let mut pass = Nv12Pass::new(Arc::clone(self.gpu), size);
         let mut previous_start: Option<Instant> = None;
         let mut next_disk_check = Instant::now() + DISK_CHECK_INTERVAL;
         for n in 0..plan.frames {
@@ -772,7 +919,7 @@ impl Job<'_> {
 
             let t = Instant::now();
             let canvas = match renderer.render_frame(
-                &self.project,
+                self.project,
                 i64::from(plan.first_frame) + i64::from(n),
                 size,
                 OutputFormat::GpuCanvas,
@@ -793,12 +940,12 @@ impl Job<'_> {
                 let frame = pass.next_ready(true).map_err(nv12_failure)?;
                 self.stats.readback += t.elapsed();
                 if let Some(frame) = frame {
-                    self.hand_over(frame, &mut out)?;
+                    self.hand_over(frame, work, free, &mut spare)?;
                 }
             }
             pass.submit(canvas, u64::from(n)).map_err(nv12_failure)?;
             while let Some(frame) = pass.next_ready(false).map_err(nv12_failure)? {
-                self.hand_over(frame, &mut out)?;
+                self.hand_over(frame, work, free, &mut spare)?;
             }
             if Instant::now() >= next_disk_check {
                 self.disk.check()?;
@@ -812,25 +959,9 @@ impl Job<'_> {
             let frame = pass.next_ready(true).map_err(nv12_failure)?;
             self.stats.readback += t.elapsed();
             let Some(frame) = frame else { break };
-            self.hand_over(frame, &mut out)?;
+            self.hand_over(frame, work, free, &mut spare)?;
         }
-        let t = Instant::now();
-        encode_step(&mut *out.video, &mut out.muxer, None, &mut self.stats)?;
-        self.stats.encode += t.elapsed();
-        let t = Instant::now();
-        let Output {
-            mut audio,
-            mut muxer,
-            ..
-        } = out;
-        audio
-            .finish(&mut |packet| muxer.write_audio(packet))
-            .map_err(stream_failure)?;
-        self.stats.audio += t.elapsed();
-        if self.obs.cancelled() {
-            return Err(ExportError::Cancelled.into());
-        }
-        Ok(muxer.finish().map_err(stream_failure)?)
+        Ok(())
     }
 
     /// While the preview plays, waits until [`PLAYBACK_FRAME_INTERVAL`] passed since the
@@ -854,39 +985,204 @@ impl Job<'_> {
         Ok(())
     }
 
-    /// Copies a read-back frame into the encoder frame, encodes it and the audio up to its end.
-    fn hand_over(&mut self, frame: Nv12Frame<'_>, out: &mut Output) -> Result<(), Attempt> {
+    /// The next encoder frame the encoder thread is done with; checks for cancel while it waits.
+    fn free_frame(&mut self, free: &Receiver<AVFrame>) -> Result<AVFrame, Halt> {
+        let t = Instant::now();
+        let frame = loop {
+            match free.recv_timeout(CANCEL_POLL) {
+                Ok(frame) => break frame,
+                Err(RecvTimeoutError::Timeout) if self.obs.cancelled() => {
+                    return Err(ExportError::Cancelled.into());
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return Err(Halt::EncoderStopped),
+            }
+        };
+        self.stats.encoder_wait += t.elapsed();
+        Ok(frame)
+    }
+
+    /// Copies a read-back frame into a free encoder frame and sends it to the encoder thread.
+    fn hand_over(
+        &mut self,
+        frame: Nv12Frame<'_>,
+        work: &Sender<Work>,
+        free: &Receiver<AVFrame>,
+        spare: &mut Option<AVFrame>,
+    ) -> Result<(), Halt> {
+        let mut picture = match spare.take() {
+            Some(picture) => picture,
+            None => self.free_frame(free)?,
+        };
         let k = frame.index();
         let t = Instant::now();
-        frame
-            .copy_to_avframe(&mut out.picture)
-            .map_err(nv12_failure)?;
+        frame.copy_to_avframe(&mut picture).map_err(nv12_failure)?;
         drop(frame);
         self.stats.copy += t.elapsed();
-        out.picture.set_pts(k as i64);
-        let t = Instant::now();
-        let Output {
-            video,
-            muxer,
-            picture,
-            ..
-        } = out;
-        encode_step(&mut **video, muxer, Some(picture), &mut self.stats)?;
-        self.stats.encode += t.elapsed();
+        picture.set_pts(k as i64);
+        work.send(Work::Frame(picture))
+            .map_err(|_| Halt::EncoderStopped)
+    }
+}
+
+/// The `export-encoder` thread's part of an attempt.
+struct EncoderSide<'a> {
+    obs: &'a dyn ExportObserver,
+    project: Arc<Project>,
+    plan: ExportPlan,
+    partial: &'a Path,
+    mux: MuxOptions,
+    cover: Option<&'a [u8]>,
+    /// [`Job::counted`].
+    counted: &'a mut u32,
+    stats: Stats,
+    /// The export thread's priority, which the workers take on.
+    priority: i32,
+}
+
+impl EncoderSide<'_> {
+    /// Runs the encoder thread: [`Self::encode`], then joins the audio thread.
+    fn run<'scope>(
+        mut self,
+        s: &'scope std::thread::Scope<'scope, '_>,
+        open: &OpenVideo,
+        candidate: EncoderCandidate,
+        settings: &EncoderSettings,
+        work: &Receiver<Work>,
+        free: &Sender<AVFrame>,
+    ) -> (Result<PathBuf, Attempt>, Stats) {
+        set_thread_priority(self.priority);
+        // Media Foundation encoders need COM on the thread that opens and drives them.
+        let _com = ComGuard::multithreaded();
+        let mut audio_thread = None;
+        let mut outcome = self.encode(s, open, candidate, settings, work, free, &mut audio_thread);
+        // `encode` dropped the audio receiver: a running audio thread stops at its next packet.
+        if let Some(thread) = audio_thread {
+            match thread.join() {
+                Ok(busy) => self.stats.audio += busy,
+                Err(_) if outcome.is_ok() => {
+                    outcome = Err(ExportFailure::new(
+                        ExportErrorKind::Internal,
+                        "the export audio thread panicked",
+                    )
+                    .into());
+                }
+                Err(_) => tracing::warn!("the export audio thread panicked"),
+            }
+        }
+        (outcome, self.stats)
+    }
+
+    /// Opens the encoders and the muxer, then encodes the frames of `work` until
+    /// [`Work::Finish`], and finishes the file. The encoder and the muxer are dropped (the
+    /// partial file closed) when this returns.
+    #[expect(clippy::too_many_arguments, reason = "the thread's inputs, used once")]
+    fn encode<'scope>(
+        &mut self,
+        s: &'scope std::thread::Scope<'scope, '_>,
+        open: &OpenVideo,
+        candidate: EncoderCandidate,
+        settings: &EncoderSettings,
+        work: &Receiver<Work>,
+        free: &Sender<AVFrame>,
+        audio_thread: &mut Option<std::thread::ScopedJoinHandle<'scope, Duration>>,
+    ) -> Result<PathBuf, Attempt> {
+        let mut video =
+            open(candidate, settings).map_err(|err| Attempt::Fallback(err.to_string()))?;
+        let plan = self.plan;
+        let layout = YuvLayout::from_pixel_format(video.pixel_format()).ok_or_else(|| {
+            Attempt::Fallback(format!(
+                "pixel format {} is not nv12 or yuv420p",
+                video.pixel_format()
+            ))
+        })?;
+        let audio = AudioEncoder::new(
+            Arc::clone(&self.project),
+            plan.sample_rate,
+            plan.start(),
+            plan.samples,
+        )
+        .map_err(stream_failure)?;
+        let mut muxer = Muxer::create_with(
+            self.partial,
+            video.context(),
+            audio.context(),
+            self.mux,
+            self.cover,
+        )
+        .map_err(stream_failure)?;
+        let (audio_tx, audio_rx) = crossbeam_channel::bounded(AUDIO_AHEAD);
+        let mut feed = AudioFeed::new(audio_rx, plan.sample_rate, audio.total_samples());
+        let priority = self.priority;
+        let spawned = std::thread::Builder::new()
+            .name("export-audio".into())
+            .spawn_scoped(s, move || {
+                set_thread_priority(priority);
+                audio.run_ahead(&audio_tx)
+            });
+        *audio_thread = Some(spawned.map_err(|err| {
+            ExportFailure::new(
+                ExportErrorKind::Internal,
+                format!("cannot start the export audio thread: {err}"),
+            )
+        })?);
+        for _ in 0..FRAME_POOL {
+            let mut picture =
+                alloc_video_frame((plan.width, plan.height), layout).map_err(nv12_failure)?;
+            tag_frame(&mut picture);
+            free.send(picture).map_err(|_| render_stopped())?;
+        }
+
+        let rate = self.project.settings.frame_rate;
+        loop {
+            let t = Instant::now();
+            let next = work.recv();
+            self.stats.frame_wait += t.elapsed();
+            let picture = match next {
+                Ok(Work::Frame(picture)) => picture,
+                Ok(Work::Finish) => break,
+                Err(_) => return Err(render_stopped()),
+            };
+            let k = u64::try_from(picture.pts).unwrap_or(0);
+            let t = Instant::now();
+            encode_step(&mut *video, &mut muxer, Some(&picture), &mut self.stats)?;
+            self.stats.encode += t.elapsed();
+            // A gone render thread shows at the next `recv`.
+            let _ = free.send(picture);
+
+            let t = Instant::now();
+            let until = Time::from_frames(k as i64 + 1, rate);
+            feed.write_until(until, &mut |packet| muxer.write_audio(packet))
+                .map_err(stream_failure)?;
+            self.stats.audio_wait += t.elapsed();
+            if k >= u64::from(*self.counted) {
+                *self.counted += 1;
+                self.obs.frame_done();
+            }
+        }
 
         let t = Instant::now();
-        let until = Time::from_frames(k as i64 + 1, self.project.settings.frame_rate);
-        let Output { audio, muxer, .. } = out;
-        audio
-            .encode_until(until, &mut |packet| muxer.write_audio(packet))
+        encode_step(&mut *video, &mut muxer, None, &mut self.stats)?;
+        self.stats.encode += t.elapsed();
+        let t = Instant::now();
+        feed.write_rest(&mut |packet| muxer.write_audio(packet))
             .map_err(stream_failure)?;
-        self.stats.audio += t.elapsed();
-        if k >= u64::from(self.counted) {
-            self.counted += 1;
-            self.obs.frame_done();
+        self.stats.audio_wait += t.elapsed();
+        if self.obs.cancelled() {
+            return Err(ExportError::Cancelled.into());
         }
-        Ok(())
+        Ok(muxer.finish().map_err(stream_failure)?)
     }
+}
+
+/// The encoder thread's outcome when the render thread stopped without [`Work::Finish`]
+/// (cancel or a render failure, whose error is the one reported).
+fn render_stopped() -> Attempt {
+    ExportFailure::new(
+        ExportErrorKind::Internal,
+        "the export render thread stopped",
+    )
+    .into()
 }
 
 /// Sends `frame` (or the flush) and muxes every packet the encoder returns. An encoder failure
@@ -962,6 +1258,36 @@ fn drain(video: &mut dyn VideoEncoder, muxer: &mut Muxer) -> Result<bool, VideoF
             Err(err) => return Err(VideoFault::Encoder(format!("receive_packet: {err}"))),
         }
     }
+}
+
+/// The calling thread's scheduling priority (`GetThreadPriority`; 0, normal, elsewhere).
+fn thread_priority() -> i32 {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Threading::{GetCurrentThread, GetThreadPriority};
+        // SAFETY: `GetCurrentThread` is a pseudo handle that is always valid for the calling
+        // thread and needs no closing.
+        unsafe { GetThreadPriority(GetCurrentThread()) }
+    }
+    #[cfg(not(windows))]
+    0
+}
+
+/// Gives the calling thread `priority` from [`thread_priority`]; logs a failure.
+fn set_thread_priority(priority: i32) {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY,
+        };
+        // SAFETY: as in `thread_priority`.
+        let result = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY(priority)) };
+        if let Err(err) = result {
+            tracing::debug!(%err, priority, "cannot set the export worker's priority");
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = priority;
 }
 
 /// Keeps the machine from sleeping while it lives (`SetThreadExecutionState`, export.md §4.7).
