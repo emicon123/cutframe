@@ -295,6 +295,15 @@ fn prores_4444_with_alpha() {
     check_alpha("prores", &picture);
 }
 
+/// QuickTime Animation (`argb`): its decoder never flags keyframes, so frame 5 needs the reader
+/// to stop waiting for one after the seek. No golden picture: the alpha check is the point.
+#[test]
+fn quicktime_animation_with_alpha() {
+    let _serial = serial();
+    let picture = render_c(&alpha_scene("qtrle-alpha.mov"), 5);
+    check_alpha("qtrle", &picture);
+}
+
 /// The macOS FFmpeg build has no libvpx, and FFmpeg's own VP9 decoder drops the alpha layer.
 #[test]
 #[cfg_attr(target_os = "macos", ignore = "no libvpx in the macOS FFmpeg build")]

@@ -110,6 +110,9 @@ fn exact_frames_follow_sample_and_hold_including_vfr() {
     check_exact_frames("h264-aac.mp4", None);
     // libvpx (VP9 with an alpha layer) never flags keyframes: frames after a seek still come.
     check_exact_frames("vp9-alpha.webm", None);
+    // Neither does FFmpeg's QuickTime Animation decoder (like/subscribe overlays): the reader
+    // learns that from the first frame after a keyframe packet.
+    check_exact_frames("qtrle-alpha.mov", None);
 }
 
 #[test]
@@ -127,6 +130,7 @@ fn every_video_fixture_decodes_in_software_on_warp() {
         "prores.mov",
         "prores4444-alpha.mov",
         "vp9-alpha.webm",
+        "qtrle-alpha.mov",
         "mjpeg.avi",
         "mpeg4.m4v",
         "mpeg2-anamorphic.mpg",

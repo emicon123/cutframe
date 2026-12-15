@@ -42,8 +42,17 @@ pub(crate) struct VideoReader<'c> {
     skipped: usize,
     /// The decoder sets `AV_FRAME_FLAG_KEY`. libvpx (VP8/VP9 with an alpha layer) never does,
     /// so its frames are not held back after a seek (libvpx itself rejects inter frames
-    /// without their keyframe).
+    /// without their keyframe). Some FFmpeg decoders never do either (QuickTime Animation,
+    /// CineForm): see `learn_keyframes`.
     marks_keyframes: bool,
+    /// Whether `marks_keyframes` may still turn false: the codec does not reorder frames, so the
+    /// first frame out after a fresh start belongs to the first packet in. If that packet is a
+    /// keyframe and the frame is not flagged as one, the decoder never flags keyframes.
+    learn_keyframes: bool,
+    /// The keyframe flag of the first packet sent since the last open, seek or rewind.
+    first_packet_key: Option<bool>,
+    /// A frame came out since the last open, seek or rewind.
+    frame_since_start: bool,
 }
 
 impl std::fmt::Debug for VideoReader<'_> {
@@ -67,6 +76,15 @@ fn decoder_name(decoder: &AVCodecContext) -> String {
             .to_string_lossy()
             .into_owned()
     }
+}
+
+/// Whether the codec of an opened decoder may output frames in another order than its packets
+/// (`AV_CODEC_PROP_REORDER`: B-frames and the like). Unknown codecs count as reordering.
+fn reorders_frames(decoder: &AVCodecContext) -> bool {
+    // SAFETY: an opened decoder context; the descriptor is NULL or static.
+    let desc = unsafe { ffi::avcodec_descriptor_get((*decoder.as_ptr()).codec_id) };
+    // SAFETY: checked for NULL; descriptors are static.
+    desc.is_null() || unsafe { (*desc).props } & ffi::AV_CODEC_PROP_REORDER as i32 != 0
 }
 
 fn cancelled() -> MediaError {
@@ -102,6 +120,7 @@ impl<'c> VideoReader<'c> {
         let time_base = stream.time_base;
         let decoder = open_decoder(stream)?;
         let marks_keyframes = !decoder_name(&decoder).starts_with("libvpx");
+        let learn_keyframes = marks_keyframes && !reorders_frames(&decoder);
         Ok(Self {
             path: path.to_owned(),
             cancel,
@@ -115,6 +134,9 @@ impl<'c> VideoReader<'c> {
             need_key: false,
             skipped: 0,
             marks_keyframes,
+            learn_keyframes,
+            first_packet_key: None,
+            frame_since_start: false,
         })
     }
 
@@ -142,8 +164,16 @@ impl<'c> VideoReader<'c> {
         loop {
             match self.decoder.receive_frame() {
                 Ok(frame) => {
+                    let key = frame.flags & ffi::AV_FRAME_FLAG_KEY as i32 != 0;
+                    if !self.frame_since_start {
+                        self.frame_since_start = true;
+                        if self.learn_keyframes && self.first_packet_key == Some(true) && !key {
+                            tracing::debug!(path = %self.path.display(), "the decoder does not flag keyframes");
+                            self.marks_keyframes = false;
+                            self.learn_keyframes = false;
+                        }
+                    }
                     if self.need_key && self.marks_keyframes {
-                        let key = frame.flags & ffi::AV_FRAME_FLAG_KEY as i32 != 0;
                         self.skipped += 1;
                         if !key && self.skipped <= MAX_SKIPPED_TO_KEY {
                             continue;
@@ -168,7 +198,11 @@ impl<'c> VideoReader<'c> {
             match self.input.read_packet()? {
                 Some(packet) if packet.stream_index as usize == self.index => {
                     match self.decoder.send_packet(Some(&packet)) {
-                        Ok(()) => bad_packets = 0,
+                        Ok(()) => {
+                            bad_packets = 0;
+                            self.first_packet_key
+                                .get_or_insert(packet.flags & ffi::AV_PKT_FLAG_KEY as i32 != 0);
+                        }
                         // Damaged packets in the middle of a file: skip them, as players do.
                         Err(err) => {
                             bad_packets += 1;
@@ -253,6 +287,8 @@ impl<'c> VideoReader<'c> {
         self.flushed = false;
         self.need_key = true;
         self.skipped = 0;
+        self.first_packet_key = None;
+        self.frame_since_start = false;
     }
 
     /// Seeks to `t` and returns the frame there ([`frame_at`](Self::frame_at)). If the seek

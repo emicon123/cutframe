@@ -1,7 +1,7 @@
 # Media format fixtures
 
 Tiny, licence-clean files for the probe and format-coverage tests (`crates/engine/tests/media_formats.rs`,
-design `docs/design/media-import.md` §10). About 320 KB in total (budget: 2 MB).
+design `docs/design/media-import.md` §10). About 375 KB in total (budget: 2 MB).
 
 Every file is made by `generate.sh` from FFmpeg's built-in test sources (`testsrc2`, `sine`) with
 the pinned LGPL build (`scripts/ffmpeg.json`, n7.1.5) and only LGPL-compatible encoders
@@ -27,6 +27,7 @@ HEIF tile-grid container, and the broken files.
 | `vp9-opus-no-duration.webm` | VP9 + Opus written to a pipe (no duration in the container) | duration from the last packet |
 | `vp8.webm`, `av1.mkv`, `prores.mov`, `mjpeg.avi`, `mpeg4.m4v` | VP8 (`libvpx`), AV1 (`libaom-av1`, decoded by dav1d), ProRes (`prores_ks`), MJPEG, MPEG-4 Part 2 in an MP4 named `.m4v` | probe + first-frame decode |
 | `prores4444-alpha.mov`, `vp9-alpha.webm` | 0.3 s 64x64 testsrc2 whose left half has alpha 0: ProRes 4444 (`prores_ks`, `yuva444p10le`, 16-bit alpha) and VP9 with an alpha layer (`libvpx-vp9`, `yuva420p`, WebM `alpha_mode=1`) | video with alpha composites with straight alpha (F2.68, `tests/golden.rs`) |
+| `qtrle-alpha.mov` | the same 0.3 s alpha source as QuickTime Animation (`qtrle`, `argb`, keyframe every 4 frames) | a decoder that never flags keyframes still gives frames after a seek: posters, exact frames, alpha compositing |
 | `two-audio-tracks.mkv` | H.264 + stereo 48 kHz AAC + mono 44.1 kHz AAC, the second track marked default | both tracks listed, default first |
 | `hevc-hlg-dv84.mov` | 8-bit HEVC tagged BT.2020 / HLG (`setparams`) + a `dvvC` box: profile 8, level 4, compatibility id 4 (iPhone style) | `hdr.transfer = hlg`, Dolby Vision fields, colour names |
 | `av1-10bit-pq.mp4` | 10-bit AV1 tagged BT.2020 / PQ + `mdcv` (1000 nits) and `clli` (MaxCLL 400, MaxFALL 120) boxes | `bitDepth = 10`, `hdr.transfer = pq`, nits |

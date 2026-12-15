@@ -55,6 +55,9 @@ ff -f lavfi -i "$ALPHA_V" -c:v prores_ks -profile:v 4 -pix_fmt yuva444p10le -alp
   "${EXACT[@]}" prores4444-alpha.mov
 ff -f lavfi -i "$ALPHA_V" -c:v libvpx-vp9 -pix_fmt yuva420p -b:v 200k -deadline realtime \
   -cpu-used 8 "${EXACT[@]}" vp9-alpha.webm
+# QuickTime Animation with alpha (like/subscribe overlays): keyframes every 4 frames. FFmpeg's
+# qtrle decoder never flags keyframes, which the reader has to cope with after a seek.
+ff -f lavfi -i "$ALPHA_V" -c:v qtrle -pix_fmt argb -g 4 "${EXACT[@]}" qtrle-alpha.mov
 ff -f lavfi -i "$SRC_V:duration=0.3" -c:v mjpeg -q:v 10 -pix_fmt yuvj420p "${EXACT[@]}" mjpeg.avi
 ff -f lavfi -i "$SRC_V:duration=0.5" -c:v mpeg4 -q:v 15 "${EXACT[@]}" -f mp4 mpeg4.m4v
 

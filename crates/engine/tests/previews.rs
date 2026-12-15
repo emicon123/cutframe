@@ -81,6 +81,7 @@ fn posters_have_a_long_side_of_320_and_the_display_shape() {
         ("image.tiff", (320, 240)),
         ("animated.gif", (320, 320)),
         ("prores.mov", (320, 320)),
+        ("qtrle-alpha.mov", (320, 320)),
         ("vp9-opus-no-duration.webm", (320, 320)),
         ("av1.mkv", (320, 320)),
         ("ąęłó/zażółć.mp4", (320, 320)),
