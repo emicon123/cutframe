@@ -5,7 +5,7 @@
  */
 import { expect, test } from "../src/fixtures.ts";
 import { fixture } from "../src/paths.ts";
-import { type Frame, readPreview, savePreview } from "../src/preview.ts";
+import { type Frame, readDrawnPreview, readPreview, savePreview } from "../src/preview.ts";
 import {
   allClips,
   appendToTimeline,
@@ -38,7 +38,7 @@ test("filter, adjust slider, adjustment layer and before/after compare", async (
   await importMedia(page, [file]);
   const added = await appendToTimeline(page, file);
   const clip = mainTrack(added).clips[0]!;
-  const before = await readPreview(page);
+  const before = await readDrawnPreview(page);
   expect(chroma(before, 0, 1), "testsrc2 is colourful").toBeGreaterThan(40);
 
   // F2.28: a black-and-white filter from the inspector's Filter tab.

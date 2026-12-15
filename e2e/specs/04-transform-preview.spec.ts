@@ -9,6 +9,7 @@ import {
   expectFramesMatch,
   litShare,
   meanColor,
+  readDrawnPreview,
   readPreview,
   savePreview,
 } from "../src/preview.ts";
@@ -28,7 +29,7 @@ test("scale and position in the inspector change the preview frame", async ({ pa
   const added = await appendToTimeline(page, file);
   const clip = mainTrack(added).clips[0]!;
 
-  const before = await readPreview(page);
+  const before = await readDrawnPreview(page);
   await savePreview(testInfo, "04-transform-before", before);
   // A square picture fitted into 16:9 covers the middle 9/16 of the width, edge to edge vertically.
   expect(litShare(before)).toBeGreaterThan(0.45);

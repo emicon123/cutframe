@@ -47,7 +47,25 @@ export const test = base.extend<{ page: Page }, { app: App }>({
         if (!state) throw new Error("no running app: run the specs through `pnpm e2e`");
         return state;
       };
-      connection = await connect(current().port);
+      /** Kills the running app and starts it again with the same data folder and port. */
+      const relaunch = async () => {
+        const state = current();
+        stopApp(state.pid);
+        await waitForExit(state.pid);
+        await waitForCdpClosed(state.port);
+        const next = await startApp({ dataDir: state.dataDir, port: state.port });
+        writeAppState(next);
+        return connect(next.port);
+      };
+      try {
+        connection = await connect(current().port);
+      } catch (error) {
+        // A worker that starts after a failed test (Playwright replaces the worker) cannot always
+        // attach to the WebView2 the previous worker used ("Browser context management is not
+        // supported"): restart the app, so one failure does not fail every spec after it.
+        console.warn(`[e2e] cannot attach to the running app, restarting it: ${String(error)}`);
+        connection = await relaunch();
+      }
       const app: App = {
         get page() {
           if (!connection) throw new Error("the app is restarting");
@@ -61,12 +79,7 @@ export const test = base.extend<{ page: Page }, { app: App }>({
           }
           await connection?.browser.close();
           connection = null;
-          stopApp(state.pid);
-          await waitForExit(state.pid);
-          await waitForCdpClosed(state.port);
-          const next = await startApp({ dataDir: state.dataDir, port: state.port });
-          writeAppState(next);
-          connection = await connect(next.port);
+          connection = await relaunch();
           return connection.page;
         },
       };

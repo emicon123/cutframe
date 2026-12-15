@@ -5,7 +5,7 @@
  */
 import { expect, test } from "../src/fixtures.ts";
 import { fixture } from "../src/paths.ts";
-import { type Frame, readPreview, savePreview } from "../src/preview.ts";
+import { type Frame, readDrawnPreview, readPreview, savePreview } from "../src/preview.ts";
 import {
   appendToTimeline,
   clickClip,
@@ -43,7 +43,7 @@ test("effects stack on a clip, reorder, turn off and go away", async ({
   const clip = mainTrack(added).clips[0]!;
   // The top edge in the middle is on the clip even when the preview pillarboxes it.
   const corner = (frame: Frame) => whiteness(frame, 0.5, 0.005);
-  const plain = corner(await readPreview(page));
+  const plain = corner(await readDrawnPreview(page));
   expect(plain, "no border yet").toBeLessThan(200);
 
   await clickClip(page, clip.id);

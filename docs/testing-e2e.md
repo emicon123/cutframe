@@ -63,7 +63,7 @@ pnpm e2e --no-build -- specs/04         # Playwright arguments after `--` (a fil
 The Playwright global setup (`e2e/src/global-setup.ts`) starts the app once with a new temp
 `CUTFRAME_DATA_DIR`, waits for the CDP endpoint, checks that `chromium.connectOverCDP` finds the
 Cutframe page with `window.__cutframeE2E`, and records the pid in `e2e/results/app.json`. Each
-worker attaches over CDP (`e2e/src/fixtures.ts`); specs run one at a time (one app, `workers: 1`).
+worker attaches over CDP (`e2e/src/fixtures.ts`); specs run one at a time (one app, `workers: 1`). After a failed test Playwright starts a new worker, which cannot always attach to the WebView2 again ("Browser context management is not supported"); the fixture then restarts the app with the same data folder, so one failure does not fail every spec after it.
 The returned teardown stops the app's process tree, also when specs failed, copies the app logs to
 `e2e/results/app-logs/` and deletes the temp folder. `run.ts` stops a leftover app after Playwright
 exits, and the next global setup stops one a killed run left behind.
@@ -89,7 +89,7 @@ build on the dev PC.
 |---|---|
 | `fixtures.ts` | `test`/`expect`; `page` is the app's page; `app.restart(quitApp)` quits (File → Exit) and starts the app again with the same data folder; `workDir()` is the run's scratch folder (projects, exports, copied fixtures) |
 | `ui.ts` | `newProject`, `goHome`, `menu(page, "file", "save")`, `queueDialogs`, `importMedia`, `appendToTimeline`, `clickClip`, `drag`, `clickRuler`, `snapshot`, `waitForSnapshot`, `playhead`, `copyFixture`, `quitApp` |
-| `preview.ts` | `readPreview(page, w, h)` fetches `http://media.localhost/preview/frame?w=&h=` from the page (retries while `503`), `savePreview` writes a PNG and attaches it, `compareFrames`/`expectFramesMatch` use the tolerance of `crates/engine/tests/golden.rs` (max channel difference 2, at most 0.1 % of pixels off by more than 1), `litShare`, `meanColor`, `meanLitColor` |
+| `preview.ts` | `readPreview(page, w, h)` fetches `http://media.localhost/preview/frame?w=&h=` from the page (retries while `503`; the first answer may come before the decoder has delivered a new clip's frame and be black), `readDrawnPreview(page, drawn?)` reads until `drawn` holds (default: anything lit), for the first read after adding a clip, `savePreview` writes a PNG and attaches it, `compareFrames`/`expectFramesMatch` use the tolerance of `crates/engine/tests/golden.rs` (max channel difference 2, at most 0.1 % of pixels off by more than 1), `litShare`, `meanColor`, `meanLitColor` |
 | `ffprobe.ts` | `ffprobe(file)` with `.ffmpeg/bin/ffprobe.exe` (JSON streams and format) |
 | `paths.ts` | `fixture(name)`: `crates/engine/tests/fixtures/media/` (generated, licence-clean media) |
 

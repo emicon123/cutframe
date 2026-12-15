@@ -5,7 +5,7 @@
  */
 import { expect, test } from "../src/fixtures.ts";
 import { fixture } from "../src/paths.ts";
-import { type Frame, readPreview, savePreview } from "../src/preview.ts";
+import { type Frame, readDrawnPreview, readPreview, savePreview } from "../src/preview.ts";
 import {
   appendToTimeline,
   clickClip,
@@ -29,7 +29,7 @@ test("a circle mask from the inspector hides the outside of the clip", async ({ 
   await importMedia(page, [file]);
   const added = await appendToTimeline(page, file);
   const clip = mainTrack(added).clips[0]!;
-  const before = await readPreview(page);
+  const before = await readDrawnPreview(page);
   expect(level(before, 0.5, 0.03), "the top edge shows the video").toBeGreaterThan(40);
 
   // F2.64: the circle tile adds the mask with its defaults.

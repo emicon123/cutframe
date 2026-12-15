@@ -52,6 +52,25 @@ export async function readPreview(page: Page, width = 320, height = 180, timeout
   throw new Error(`no preview frame within ${timeoutMs} ms (last answer: ${last})`);
 }
 
+/**
+ * Reads preview frames until `drawn` holds, for the first read after a clip lands on the timeline:
+ * the route answers as soon as the preview is ready, which can be before the decoder has delivered
+ * the clip's frame, so that first answer may still be black. Returns the last frame read when
+ * `drawn` never holds within `timeoutMs`, so the spec's own assertion reports what it saw.
+ */
+export async function readDrawnPreview(
+  page: Page,
+  drawn: (frame: Frame) => boolean = (frame) => litShare(frame) > 0,
+  timeoutMs = 10_000,
+): Promise<Frame> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const frame = await readPreview(page);
+    if (drawn(frame) || Date.now() > deadline) return frame;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
 // --- PNG ------------------------------------------------------------------------------------------
 
 const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
