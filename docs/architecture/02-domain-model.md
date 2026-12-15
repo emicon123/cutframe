@@ -334,6 +334,21 @@ lookup) and `segment` (transcript words to caption lines: pause, length, duratio
 clause rules). `app_core::subtitles` parses SRT/ASS/LRC (with Windows-1250 decoding) and writes
 SRT/TXT.
 
+### 6.3 Tracked regions (task 0765, `crates/app-core/src/tracking.rs`)
+
+A `RegionTrack` is a face (or any region) followed over **media time**: `samples: Vec<RegionSample
+{ time, center, size }>` in the effect source space (upright picture, 0..1, sizes as fractions of
+width and height), sorted, unique times, at most `MAX_SAMPLE_GAP` (1 s) apart. It is not stored in
+the project: `vision::track_faces` makes it and `AddFaceBlurs` consumes it. `region_keyframes(clip,
+track, options)` turns it into the keyframes of one region on one clip: candidates on the project
+frame grid, each looked up at `Clip::source_time` (so trim, speed, reverse and freeze need no
+special case), sizes padded (1.5 x 1.6) and clamped, thinned per visible run with
+Ramer-Douglas-Peucker (0.004 centre / 0.008 size tolerance), and a `visible` lane of `Hold` keys
+(1/0) where the region appears or disappears. `AddFaceBlurs` (history `blurFaces`) appends one
+`privacy-blur` instance per visible track with `center`, `width`, `height` keyframed and `mix` =
+`visible`; instance ids derive from a seed and the track index, so redo recreates them. No schema
+change: the result is ordinary effect keyframes.
+
 ## 7. Media assets
 
 `crates/app-core/src/media.rs`:

@@ -24,6 +24,12 @@ use crate::model::{
 use crate::props::Animated;
 use crate::time::Time;
 
+mod face_blur;
+
+pub use face_blur::{
+    AddFaceBlurs, PRIVACY_BLUR, PRIVACY_BLUR_CENTER, PRIVACY_BLUR_HEIGHT, PRIVACY_BLUR_WIDTH,
+};
+
 /// One effect instance on one clip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]

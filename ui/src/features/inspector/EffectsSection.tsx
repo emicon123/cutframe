@@ -3,7 +3,7 @@
  * stack, first to last. "Add effect" appends a package; each row has the eye toggle, move up /
  * down, remove and its settings: intensity and the package's parameters with widgets from the
  * manifest, keyframe diamonds on the animatable ones. Filters, `adjust`, the mask and the chroma
- * key are in the same list in the model but have their own tabs.
+ * key are in the same list in the model but have their own tabs. Blur faces (F3.39) sits on top.
  */
 import { ChevronDown, ChevronRight, ChevronUp, Diamond, Eye, EyeOff, Trash2 } from "lucide-react";
 import { use, useState } from "react";
@@ -50,6 +50,7 @@ import type { GestureSender } from "@/ipc/gesture";
 import { cn } from "@/lib/utils";
 
 import { AnimationContext } from "./animation";
+import { FaceBlurRow } from "./FaceBlurRow";
 import { CheckField, ColorField, SliderField } from "./fields";
 import { categoryText } from "./FilterSection";
 import { useLookCatalog } from "./lookFields";
@@ -68,6 +69,7 @@ export function EffectsSection({ targets }: SectionProps) {
   const entries = stackEntries(item.clip, catalog);
   return (
     <>
+      <FaceBlurRow item={item} />
       <AddEffect clip={item.clip.id} effects={effects} disabled={disabled} />
       {entries.length === 0 ? (
         <p className="text-xs text-muted-foreground" data-testid="inspector-effects-empty">

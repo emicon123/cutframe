@@ -45,7 +45,7 @@ export type ClipSnapshot = {
     effect: { id: string; version: number };
     /** The eye toggle (task 0570); a disabled instance renders as if absent. */
     enabled?: boolean;
-    params: { [key: string]: { value: unknown } };
+    params: { [key: string]: { value: unknown; keyframes?: { time: number; value: unknown }[] } };
   }[];
   /** In / out / combo motion presets (task 0580) and text reveals (task 0590). */
   animations?: {

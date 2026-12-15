@@ -443,6 +443,16 @@ whether the others differ, shown as "Mixed"); clips on a locked track disable th
   keyframe diamond on animatable ones. Library effect tiles apply to the selected clips on click and
   drag with the pointer: onto a clip they append to its stack, onto empty track space they become an
   effect segment (an adjustment clip holding the effect, `addAdjustmentClip`).
+- **Blur faces** (F3.39, task 0765, design `face-tracking.md` §6, `FaceBlurRow.tsx` at the top of
+  Effects, only for clips showing a video or image file or a freeze frame): Blur / Mosaic and a
+  strength slider (range from the `privacy-blur` manifest, remembered for the session in
+  `features/effects/faceBlur.ts`, not a preference), and the button (`startFaceBlur`; disabled with
+  the reason while another analysis runs, the track is locked or the media is offline). While the
+  analysis of this clip runs the row shows progress (`detectingFaces`) and Cancel (`cancelJob`).
+  `startFaceBlurSync` (started in `App`) feeds `jobProgress` and `faceBlurReport`; the end comes
+  through `waitForJob`: a toast "Blurred N faces" (plus the faces skipped over the cap) or "No
+  faces found", nothing after a cancel, else the error. The added `privacy-blur` instances appear
+  as ordinary effect rows through `project-changed`.
 - **Canvas** (F1.76, `CanvasSection.tsx`): kind buttons Colour / Blur / Image (one
   `setCanvasBackground` commit each; switching starts from black, blur 50 % or the first image;
   Image is disabled without image media). Colour: a native `<input type="color">` driven by

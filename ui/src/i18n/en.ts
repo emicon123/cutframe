@@ -3,6 +3,7 @@ import {
   type BlendMode,
   type BuildProfile,
   type EffectKind,
+  type FaceBlurMode,
   type EncoderKind,
   type ExportErrorKind,
   type ExportIssue,
@@ -788,6 +789,7 @@ export const en = {
       removeKeyframes: "Remove Keyframes",
       clearAnimation: "Clear Animation",
       applySplitLayout: "Apply Split Layout",
+      blurFaces: "Blur Faces",
     } satisfies Record<HistoryLabel, string>,
     /** Shown for a key this UI build does not know. */
     unknown: "Last Action",
@@ -971,6 +973,7 @@ export const en = {
         downloadingModel: "Downloading the speech model",
         extractingAudio: "Preparing the audio",
         transcribing: "Transcribing",
+        detectingFaces: "Finding faces",
       } satisfies Record<JobStage, string>,
       /** Shown for a stage this UI build does not know. */
       unknownStage: "Working",
@@ -1292,6 +1295,31 @@ export const en = {
       picking: "Click the colour to remove in the preview. Esc cancels.",
       params: { intensity: "Intensity", edge: "Edge softness", spill: "Spill removal" },
       reset: "Reset chroma key",
+    },
+    /** Blur faces (F3.39, task 0765; design `face-tracking.md` §6), at the top of Effects. */
+    faceBlur: {
+      title: "Blur faces",
+      button: "Blur faces",
+      mode: "Face blur style",
+      modes: { blur: "Blur", mosaic: "Mosaic" } satisfies Record<FaceBlurMode, string>,
+      strength: "Strength",
+      hint: "Trim the clip first: blur follows the faces in the trimmed part.",
+      progress: "Finding faces…",
+      progressLabel: "Face analysis progress",
+      percent: (value: number) => `${value}%`,
+      cancel: "Cancel",
+      cancelling: "Cancelling…",
+      running: "Faces are already being found in a clip.",
+      offline: "The media file is missing: relink it first.",
+      unavailable: "Face detection is not available on this computer.",
+      invalid: "Faces cannot be found in this clip.",
+      failed: "Blurring faces failed",
+      blurred: (n: number) => (n === 1 ? "Blurred 1 face" : `Blurred ${n} faces`),
+      noFaces: "No faces found in this clip",
+      skipped: (n: number) =>
+        n === 1
+          ? "1 more face skipped: at most 8 are blurred per run."
+          : `${n} more faces skipped: at most 8 are blurred per run.`,
     },
     /** Effects tab (F2.38-F2.43, task 0570): the clip's stack. Package names come from the catalog. */
     effects: {

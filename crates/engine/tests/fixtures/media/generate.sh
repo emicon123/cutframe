@@ -138,6 +138,15 @@ for i in 0 1; do
 done
 tools heif-grid image-grid.heic 64 64 2 1 90 "$tmp/tile0.hevc" "$tmp/tile1.hevc"
 
+# --- Face tracking (design face-tracking.md §9) ---------------------------------------------------
+# The one exception to "test sources only": a head crop of the public-domain NASA photo committed
+# for the face detector (crates/vision/tests/fixtures/README.md), panned left to right over 2 s on
+# a flat background. 320x180 30 fps MPEG-4 Part 2.
+ff -loop 1 -framerate 30 -i ../../../../vision/tests/fixtures/faces-pd.jpg \
+  -f lavfi -i "color=c=0x203040:s=320x180:r=30:d=2" \
+  -filter_complex "[0:v]crop=120:120:250:57,scale=90:90[f];[1:v][f]overlay=x='10+105*t':y=45:shortest=1,format=yuv420p[v]" \
+  -map "[v]" -c:v mpeg4 -q:v 4 -g 30 -t 2 "${EXACT[@]}" face-pan-2s.mkv
+
 # --- Broken files -------------------------------------------------------------------------------
 tools truncate h264-aac.mp4 truncated.mp4 40
 # A recording that crashed: Matroska written live (to a pipe: no duration, no cues), cut off in

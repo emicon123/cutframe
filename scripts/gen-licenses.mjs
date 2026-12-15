@@ -25,6 +25,8 @@
 //   - Model (ADR-0011): the OpenAI Whisper weights (MIT). Not shipped: the app downloads them on
 //     first use from the Hugging Face commit pinned in crates/speech/src/lib.rs (MODEL_REPO_COMMIT),
 //     credited all the same. Licence text: scripts/licenses/openai-whisper-LICENSE.txt.
+//   - Model (ADR-0013): the YuNet face detector (MIT), embedded by crates/vision. Licence text:
+//     crates/vision/models/LICENSE.
 //   Licence texts come from each package's own LICENSE/COPYING/NOTICE files. A package that ships
 //   none falls back to the canonical SPDX text in scripts/licenses/spdx/ (license-list-data v3.27.0).
 //
@@ -376,6 +378,33 @@ function nativePackages() {
 }
 
 function modelPackages() {
+  return [...whisperModel(), ...yunetModel()];
+}
+
+// ADR-0013: the YuNet face detector (MIT), embedded in Cutframe.exe by crates/vision. Version is
+// the model file's date tag; licence text is the upstream LICENSE committed beside it.
+function yunetModel() {
+  if (!linkedCrates.has("tract-onnx")) return [];
+  const text = join(ROOT, "crates", "vision", "models", "LICENSE");
+  if (!existsSync(text)) problems.push(`YuNet: no LICENSE in crates/vision/models`);
+  return [
+    finish(
+      {
+        ecosystem: "model",
+        name: "YuNet face detection model (OpenCV Zoo)",
+        version: "2026may",
+        license: "MIT",
+        repository: "https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet",
+        homepage: "https://github.com/ShiqiYu/libfacedetection",
+        authors: ["Shiqi Yu", "Wei Wu", "Hanyang Peng"],
+      },
+      null,
+      existsSync(text) ? [addText("YuNet LICENSE", readFileSync(text, "utf8"))].filter(Boolean) : [],
+    ),
+  ];
+}
+
+function whisperModel() {
   if (!linkedCrates.has("whisper-rs")) return [];
   const lib = join(ROOT, "crates", "speech", "src", "lib.rs");
   const commit = grab(lib, /MODEL_REPO_COMMIT: &str = "([0-9a-f]{40})"/, "speech::MODEL_REPO_COMMIT");

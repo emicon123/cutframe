@@ -38,7 +38,8 @@ pub use clips::{
 };
 pub use cut::{DeleteClips, DeleteGap, SetMagnetic, Side, SplitClips, TrimToPlayhead};
 pub use effects::{
-    AddAdjustmentClip, AddEffect, AddLut, ApplyEffectToAll, EffectInstanceRef, MoveEffect,
+    AddAdjustmentClip, AddEffect, AddFaceBlurs, AddLut, ApplyEffectToAll, EffectInstanceRef,
+    MoveEffect, PRIVACY_BLUR, PRIVACY_BLUR_CENTER, PRIVACY_BLUR_HEIGHT, PRIVACY_BLUR_WIDTH,
     RemoveEffects, ResetEffect, SetEffectEnabled, SetEffectLut, SetEffectParam, SetLutPath,
 };
 pub use freeze::InsertFreezeFrame;
@@ -218,6 +219,8 @@ pub enum HistoryLabel {
     SetTransitionParam,
     /// Placing clips in a split-screen layout (F2.69).
     ApplySplitLayout,
+    /// Tracked blurs on every face found in a clip (F3.39): all instances of one run.
+    BlurFaces,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

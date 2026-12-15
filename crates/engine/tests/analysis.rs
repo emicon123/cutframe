@@ -1,0 +1,170 @@
+//! `media::analysis::analysis_frames` against the committed fixtures (design
+//! `face-tracking.md` §5.2, §9).
+
+use std::ops::ControlFlow;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+
+use app_core::media::MediaPath;
+use app_core::{MediaAsset, Time};
+use engine::media::analysis::analysis_frames;
+use engine::media::picture::RgbImage;
+use engine::media::{MediaErrorKind, fingerprint, probe};
+
+const GRID: Time = Time::from_flicks(app_core::FLICKS_PER_SECOND / 15);
+
+fn load(name: &str) -> (PathBuf, MediaAsset) {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/media")
+        .join(name);
+    let probed = probe(&path).unwrap_or_else(|err| panic!("{name}: {err}"));
+    let asset = MediaAsset {
+        id: app_core::MediaId::new(),
+        kind: probed.kind,
+        path: MediaPath::absolute(path.to_string_lossy()),
+        fingerprint: fingerprint(&path).expect("fingerprint"),
+        info: probed.info,
+    };
+    (path, asset)
+}
+
+fn all(
+    path: &Path,
+    asset: &MediaAsset,
+    long_side: u32,
+    skip: &dyn Fn(i64) -> bool,
+) -> (Vec<(i64, RgbImage)>, engine::media::analysis::AnalysisStats) {
+    let mut seen = Vec::new();
+    let range = Time::ZERO..asset.info.duration.unwrap_or(Time::ZERO);
+    let stats = analysis_frames(
+        path,
+        asset,
+        range,
+        GRID,
+        long_side,
+        skip,
+        &AtomicBool::new(false),
+        &mut |k, picture| {
+            seen.push((k, picture.clone()));
+            ControlFlow::Continue(())
+        },
+    )
+    .unwrap();
+    (seen, stats)
+}
+
+/// The number `numbered-gop.mp4` shows: bit b is the 8-pixel bar at x 8b..8b+7, white when set.
+fn number(picture: &RgbImage) -> u32 {
+    (0..8)
+        .filter(|b| picture.pixel(8 * b + 4, picture.height / 2)[1] > 128)
+        .map(|b| 1 << b)
+        .sum()
+}
+
+#[test]
+fn a_30_fps_source_gives_every_second_frame_on_the_15_fps_grid() {
+    let (path, asset) = load("numbered-gop.mp4");
+    let (seen, stats) = all(&path, &asset, 64, &|_| false);
+    let indices: Vec<i64> = seen.iter().map(|(k, _)| *k).collect();
+    assert_eq!(indices, (0..30).collect::<Vec<_>>());
+    for (k, picture) in &seen {
+        assert_eq!((picture.width, picture.height), (64, 32));
+        assert_eq!(number(picture), 2 * *k as u32, "grid point {k}");
+    }
+    assert_eq!(stats.seeks, 1);
+    assert_eq!(stats.visited, 30);
+}
+
+#[test]
+fn skipped_indices_are_not_visited_and_short_gaps_do_not_seek() {
+    let (path, asset) = load("numbered-gop.mp4");
+    let (seen, stats) = all(&path, &asset, 64, &|k| k % 2 == 0 || k < 10);
+    let indices: Vec<i64> = seen.iter().map(|(k, _)| *k).collect();
+    assert_eq!(indices, (11..30).step_by(2).collect::<Vec<_>>());
+    assert!(seen.iter().all(|(k, p)| number(p) == 2 * *k as u32));
+    assert_eq!(stats.seeks, 1);
+}
+
+#[test]
+fn a_slower_source_repeats_its_frames_on_the_grid() {
+    // 3 frames at 5 fps (0.6 s): 9 grid points, each showing the frame on screen then.
+    let (path, asset) = load("animated.gif");
+    let (seen, stats) = all(&path, &asset, 32, &|_| false);
+    assert_eq!(seen.len(), 9);
+    assert!(stats.decoded <= 4, "{stats:?}");
+    assert_eq!(seen[0].1, seen[2].1);
+    assert_ne!(seen[0].1, seen[3].1);
+}
+
+#[test]
+fn rotated_sources_come_out_upright_at_the_long_side() {
+    let (path, asset) = load("hevc-portrait-cw90-vfr.mov");
+    let (seen, _) = all(&path, &asset, 128, &|_| false);
+    assert!(!seen.is_empty());
+    assert!(
+        seen.iter()
+            .all(|(_, p)| (p.width, p.height) == (128, 128) || p.height > p.width)
+    );
+}
+
+#[test]
+fn images_give_one_picture_at_index_0() {
+    let (path, asset) = load("exif-orientation-6.jpg");
+    let (seen, _) = all(&path, &asset, 640, &|_| false);
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].0, 0);
+    assert_eq!(
+        (seen[0].1.width, seen[0].1.height),
+        (48, 64),
+        "upright, never upscaled"
+    );
+    let (seen, _) = all(&path, &asset, 640, &|_| true);
+    assert!(seen.is_empty());
+}
+
+#[test]
+fn cancel_and_break_stop_early() {
+    let (path, asset) = load("face-pan-2s.mkv");
+    let range = Time::ZERO..asset.info.duration.unwrap();
+    let cancel = AtomicBool::new(true);
+    let err = analysis_frames(
+        &path,
+        &asset,
+        range.clone(),
+        GRID,
+        640,
+        &|_| false,
+        &cancel,
+        &mut |_, _| ControlFlow::Continue(()),
+    )
+    .unwrap_err();
+    assert_eq!(err.kind, MediaErrorKind::Cancelled);
+    let mut count = 0;
+    let stats = analysis_frames(
+        &path,
+        &asset,
+        range,
+        GRID,
+        640,
+        &|_| false,
+        &AtomicBool::new(false),
+        &mut |_, _| {
+            count += 1;
+            if count == 3 {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!((count, stats.visited), (3, 3));
+}
+
+#[test]
+fn the_face_fixture_gives_30_pictures_at_640_x_360() {
+    let (path, asset) = load("face-pan-2s.mkv");
+    let (seen, _) = all(&path, &asset, 640, &|_| false);
+    assert_eq!(seen.len(), 30);
+    assert!(seen.iter().all(|(_, p)| (p.width, p.height) == (640, 360)));
+}

@@ -43,6 +43,20 @@ pub struct TranscriptionReport {
     pub language: String,
 }
 
+/// A face blur finished successfully, emitted once just before its `job-finished` `Ok`
+/// (design `face-tracking.md` §4.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct FaceBlurReport {
+    pub job_id: JobId,
+    pub clip: app_core::ClipId,
+    /// The `privacy-blur` instances added, in stack order; empty when no face was found (nothing
+    /// was applied).
+    pub effects: Vec<app_core::effects::EffectInstanceId>,
+    /// Faces found but not blurred because of the cap of 8 per run.
+    pub skipped: u32,
+}
+
 /// The local MCP bridge started, stopped or failed (design `mcp-server.md` §6.1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type, Event)]
 pub struct McpStatusChanged(pub super::types::McpStatus);

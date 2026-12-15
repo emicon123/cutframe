@@ -4,6 +4,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { AboutDialog } from "@/features/about/AboutDialog";
 import { startCaptionSync } from "@/features/captions/captionSync";
 import { TranscriptionDialog } from "@/features/captions/TranscriptionDialog";
+import { startFaceBlurSync } from "@/features/effects/faceBlur";
 import { EditorLayout } from "@/features/editor/EditorLayout";
 import { installShortcuts } from "@/features/editor/shortcuts";
 import { ShortcutsDialog } from "@/features/editor/ShortcutsDialog";
@@ -30,6 +31,7 @@ export function App() {
   useEffect(() => startJobSync(), []);
   useEffect(() => startExportSync(), []);
   useEffect(() => startCaptionSync(), []);
+  useEffect(() => startFaceBlurSync(), []);
   useEffect(() => startProjectSync(), []);
   useEffect(() => installShortcuts(), []);
   useEffect(() => void loadPreferences(), []);

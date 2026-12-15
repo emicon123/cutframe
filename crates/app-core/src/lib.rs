@@ -19,6 +19,7 @@ pub mod subtitles;
 pub mod text;
 pub mod time;
 pub mod timeline;
+pub mod tracking;
 pub mod transition;
 pub mod validate;
 

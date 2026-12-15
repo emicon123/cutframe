@@ -32,7 +32,7 @@ fn video_of(asset: &MediaAsset) -> Result<&VideoStreamInfo, MediaError> {
 }
 
 /// Size before rotation that becomes `upright` after `video`'s rotation.
-fn stored_size(video: &VideoStreamInfo, upright: (u32, u32)) -> (u32, u32) {
+pub(super) fn stored_size(video: &VideoStreamInfo, upright: (u32, u32)) -> (u32, u32) {
     if video.rotation.swaps_axes() {
         (upright.1, upright.0)
     } else {

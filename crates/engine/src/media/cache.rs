@@ -4,6 +4,7 @@
 //! <root>\v1\9f\9f2c41d0e8a7b6c5d4e3f2a1b0c9d8e7\poster.jpg
 //!                                              filmstrip-0000.jpg ...
 //!                                              waveform.bin
+//!                                              faces-v1.json
 //!                                              used     (empty; mtime = last use)
 //! ```
 //!
@@ -34,6 +35,9 @@ pub enum Product {
     Poster,
     FilmstripTile(u32),
     Waveform,
+    /// Raw face detections on the analysis grid (design `face-tracking.md` §5.5); JSON, read and
+    /// written by the face blur job, never served by `media://`.
+    Faces,
 }
 
 impl Product {
@@ -43,6 +47,7 @@ impl Product {
             Self::Poster => "poster.jpg".to_owned(),
             Self::FilmstripTile(n) => format!("filmstrip-{n:04}.jpg"),
             Self::Waveform => "waveform.bin".to_owned(),
+            Self::Faces => "faces-v1.json".to_owned(),
         }
     }
 
@@ -51,6 +56,7 @@ impl Product {
         match self {
             Self::Poster | Self::FilmstripTile(_) => "image/jpeg",
             Self::Waveform => "application/octet-stream",
+            Self::Faces => "application/json",
         }
     }
 }

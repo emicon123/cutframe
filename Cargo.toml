@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/app-core", "crates/engine", "crates/mcp", "crates/speech", "src-tauri"]
+members = ["crates/app-core", "crates/engine", "crates/mcp", "crates/speech", "crates/vision", "src-tauri"]
 
 [workspace.package]
 version = "0.8.3"
@@ -14,6 +14,7 @@ app-core = { path = "crates/app-core" }
 engine = { path = "crates/engine" }
 mcp = { path = "crates/mcp" }
 speech = { path = "crates/speech" }
+vision = { path = "crates/vision" }
 
 arc-swap = "1.9"
 # Updater public-key check, the same decoding as tauri-plugin-updater (both MIT OR Apache-2.0 / MIT).
@@ -85,6 +86,11 @@ tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 tokio = { version = "1.54", default-features = false, features = ["net", "io-util", "sync", "macros"] }
+# Face detection inference (ADR-0013): pure-Rust ONNX runtime on the CPU, no native library
+# (MIT OR Apache-2.0). Without the default `transformers` feature (LLM ops YuNet does not use).
+tract-onnx = { version = "0.23", default-features = false }
+# The kernels of tract-onnx, named only to turn on its 2-thread matrix products (ADR-0013 amendment).
+tract-linalg = { version = "0.23", features = ["multithread-mm"] }
 uuid = { version = "1.29", features = ["v4", "v7", "serde"] }
 wgpu = "30"
 windows = "0.62"

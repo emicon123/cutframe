@@ -25,8 +25,8 @@ use tauri_specta::Event;
 
 use crate::ipc::IpcError;
 use crate::ipc::events::{
-    ExportCapabilitiesChanged, ExportReport, JobFinished, JobProgress, MediaJobReport,
-    TranscriptionReport,
+    ExportCapabilitiesChanged, ExportReport, FaceBlurReport, JobFinished, JobProgress,
+    MediaJobReport, TranscriptionReport,
 };
 use crate::ipc::types::{JobId, JobStage};
 use crate::media_status::StatusUpdate;
@@ -49,6 +49,8 @@ pub trait JobHost: Send + Sync + 'static {
     fn export_cover(&self, cover: crate::export::ExportedCover);
     /// How a transcription ended (success only), just before its `job-finished`.
     fn transcription_report(&self, event: TranscriptionReport);
+    /// How a face blur ended (success only), just before its `job-finished`.
+    fn face_blur_report(&self, event: FaceBlurReport);
     /// Runs `edit` on the document like a command handler does: under the document lock,
     /// publishing the snapshot and emitting `project-changed` if `edit` returns `Ok(true)`.
     fn edit(
@@ -637,6 +639,12 @@ impl JobHost for TauriJobHost {
         }
     }
 
+    fn face_blur_report(&self, event: FaceBlurReport) {
+        if let Err(err) = event.emit(&self.app) {
+            tracing::warn!(%err, "failed to emit face-blur-report");
+        }
+    }
+
     fn edit(
         &self,
         edit: &mut dyn FnMut(&mut Document) -> Result<bool, CommandError>,
@@ -697,6 +705,7 @@ pub(crate) mod tests {
         Export(ExportReport),
         Cover(crate::export::ExportedCover),
         Transcription(TranscriptionReport),
+        FaceBlur(FaceBlurReport),
     }
 
     impl FakeHost {
@@ -749,6 +758,10 @@ pub(crate) mod tests {
 
         fn transcription_report(&self, event: TranscriptionReport) {
             lock(&self.events).push(Recorded::Transcription(event));
+        }
+
+        fn face_blur_report(&self, event: FaceBlurReport) {
+            lock(&self.events).push(Recorded::FaceBlur(event));
         }
 
         fn edit(

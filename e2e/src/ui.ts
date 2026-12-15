@@ -33,6 +33,7 @@ export async function waitForSnapshot(
   page: Page,
   check: (state: ProjectSnapshot) => boolean,
   message = "project state",
+  timeout?: number,
 ): Promise<ProjectSnapshot> {
   let last: ProjectSnapshot | null = null;
   await expect
@@ -41,7 +42,7 @@ export async function waitForSnapshot(
         last = await page.evaluate(() => window.__cutframeE2E?.snapshot() ?? null);
         return last !== null && check(last);
       },
-      { message },
+      { message, timeout },
     )
     .toBe(true);
   return last as unknown as ProjectSnapshot;

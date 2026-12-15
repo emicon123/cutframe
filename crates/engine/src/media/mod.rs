@@ -6,6 +6,7 @@
 //! - [`fingerprint`]: the content identity of a media file (cache key, relink match).
 //! - [`previews`]: poster, filmstrip and waveform generators for the media panel, on top of
 //!   [`picture`] (RGB pictures, JPEG), [`still`] (HEIF tile grids) and [`waveform`].
+//! - [`analysis`]: small upright frames on a media-time grid for face detection.
 //! - [`cache`]: the content-keyed preview cache on disk.
 //! - `d3d12` (Windows): D3D12VA hardware decode on the render device and zero-copy frames.
 //! - `videotoolbox` (macOS): VideoToolbox hardware decode with frames copied back to the CPU.
@@ -14,6 +15,7 @@
 //! FFmpeg 4+ registers its codecs and formats on its own, so there is no global init step.
 //! Opening or probing files is I/O: call it from a worker job, never from an IPC handler (ADR-0004).
 
+pub mod analysis;
 pub mod cache;
 #[cfg(windows)]
 mod d3d12;

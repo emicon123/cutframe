@@ -135,6 +135,20 @@ stops soon after the job's cancel flag is set.
 - `JOB_DECODER_THREADS = 2` per decoder in import and preview jobs, so several probes on the pool do
   not oversubscribe a small machine.
 
+## 5b. Analysis frames (face blur, task 0765)
+
+`engine::media::analysis::analysis_frames(path, asset, range, grid, long_side, skip, cancel, visit)`
+decodes a video's frames in software in the calling job thread (its own `VideoReader`, not the
+preview's readers) and hands `visit(k, &RgbImage)` the picture shown at media time `k * grid` for
+every grid index inside `range` that `skip` does not exclude: upright, long side `long_side`,
+through `frame_to_rgb` (HDR tone-mapped like filmstrips). It seeks once and decodes forward,
+seeking again only across a skipped stretch longer than 2 s; sources below the grid rate repeat
+frames (sample-and-hold). Images give one call at index 0 (`upright_picture`, never upscaled).
+The face blur job uses a 1/15 s grid (`app_core::tracking::ANALYSIS_STEP`) and long side 640
+(1280 for photos and freeze frames), and caches raw detections per asset as `faces-v1.json`
+(`Product::Faces`: `{ detector, grid, longSide, frames: { "<k>": [[cx, cy, w, h, score], ...] } }`,
+ignored when any of the first three differ).
+
 ## 6. The cache
 
 `engine::media::cache::PreviewCache`, at `<cache root>/media/v1/`:
@@ -143,6 +157,7 @@ stops soon after the job's cancel flag is set.
 media/v1/<first 2 hex>/<hash>/poster.jpg
                             filmstrip-0000.jpg, filmstrip-0001.jpg, …
                             waveform.bin
+                            faces-v1.json (face blur detections, never served by media://)
                             used          (mtime = last use, for LRU)
 ```
 

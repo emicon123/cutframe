@@ -1177,6 +1177,23 @@ export const commands = {
 	 */
 	startTranscription: (settings: TranscriptionSettings_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_transcription", { settings }, options),
 	/**
+	 *  Finds the faces in `request.clip`, tracks them and adds one tracked `privacy-blur` per face
+	 *  (centre, width, height keyframed; intensity held at 0 where the face is gone) as one undoable
+	 *  edit (`blurFaces`); returns the job id at once. Progress: `jobProgress` with stage
+	 *  `detectingFaces` (analysed frames / frames to analyse; cached frames count as done at once).
+	 *  Then `faceBlurReport` (success only, also when no face was found: `effects` empty, nothing
+	 *  added) and `jobFinished`. Cancel with `cancelJob`; quitting cancels it too. Detections are
+	 *  cached per media file, so a re-run is near-instant.
+	 * 
+	 *  Errors (immediate): `busy` (a face analysis runs), `invalidEdit` (unknown clip, not a video or
+	 *  image clip, strength outside 0.005..=0.15), `trackLocked`, `unavailable` (media offline,
+	 *  `privacy-blur` not installed or without the expected params, source range over 60 minutes).
+	 *  Job results: `cancelled` (also when the project was closed or replaced meanwhile), `unavailable`
+	 *  / `io` (decoding failed), `invalidEdit` (the clip was deleted or became unsuitable meanwhile),
+	 *  `trackLocked`, `internal` (the face model failed).
+	 */
+	startFaceBlur: (request: FaceBlurRequest, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_face_blur", { request }, options),
+	/**
 	 *  Splits a caption at byte `at` (UTF-8) of its content (`splitCaption`); returns the right half.
 	 *  The split time is the start of the first word at or after `at` (captions with word timings) or
 	 *  proportional to the characters (without).
@@ -1218,6 +1235,7 @@ export const events = {
 	appInfoChanged: makeEvent<AppInfoChanged_Serialize, AppInfoChanged_Deserialize>("app-info-changed"),
 	exportCapabilitiesChanged: makeEvent<ExportCapabilitiesChanged, ExportCapabilitiesChanged>("export-capabilities-changed"),
 	exportReport: makeEvent<ExportReport_Serialize, ExportReport_Deserialize>("export-report"),
+	faceBlurReport: makeEvent<FaceBlurReport, FaceBlurReport>("face-blur-report"),
 	jobFinished: makeEvent<JobFinished, JobFinished>("job-finished"),
 	jobProgress: makeEvent<JobProgress_Serialize, JobProgress_Deserialize>("job-progress"),
 	mcpStatusChanged: makeEvent<McpStatusChanged_Serialize, McpStatusChanged_Deserialize>("mcp-status-changed"),
@@ -2413,6 +2431,33 @@ range: ExportRange | null } |
  */
 { kind: "still"; format: StillFormat; time: Time };
 
+/**  Blur or mosaic for the faces: the `privacy-blur` `mode` choice ids. */
+export type FaceBlurMode = "blur" | "mosaic";
+
+/**
+ *  A face blur finished successfully, emitted once just before its `job-finished` `Ok`
+ *  (design `face-tracking.md` §4.2).
+ */
+export type FaceBlurReport = {
+	jobId: JobId,
+	clip: ClipId,
+	/**
+	 *  The `privacy-blur` instances added, in stack order; empty when no face was found (nothing
+	 *  was applied).
+	 */
+	effects: EffectInstanceId[],
+	/**  Faces found but not blurred because of the cap of 8 per run. */
+	skipped: number,
+};
+
+/**  What `start_face_blur` blurs and how (design `face-tracking.md` §4.1). */
+export type FaceBlurRequest = {
+	clip: ClipId,
+	mode: FaceBlurMode,
+	/**  `privacy-blur` `strength`, 0.005..=0.15. */
+	strength: number | null,
+};
+
 /**
  *  How a video's filmstrip is laid out: frame `i` shows media time `i * interval`, and tile `n`
  *  holds frames `n * frames_per_tile ..` side by side (the last tile holds the rest).
@@ -2729,7 +2774,9 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 /**  Changing one transition parameter (one drag, typed value or toggle). */
 "setTransitionParam" | 
 /**  Placing clips in a split-screen layout (F2.69). */
-"applySplitLayout";
+"applySplitLayout" | 
+/**  Tracked blurs on every face found in a clip (F3.39): all instances of one run. */
+"blurFaces";
 
 export type HistoryState = HistoryState_Serialize | HistoryState_Deserialize;
 
@@ -2901,7 +2948,12 @@ export type JobStage =
 /**  Transcription: mixing the timeline's sound to 16 kHz mono; progress is samples done. */
 "extractingAudio" | 
 /**  Transcription: speech-to-text; progress is whisper's percentage. */
-"transcribing";
+"transcribing" | 
+/**
+ *  Face blur: decoding the clip's frames and finding faces; progress is analysed grid frames
+ *  done / total (frames found in the cache count as done at once).
+ */
+"detectingFaces";
 
 export type Keyframe<T> = {
 	/**  Offset from the clip's start, in flicks. */
@@ -5055,6 +5107,7 @@ export type MockCommandHandlers = {
     listSpeechModels: () => SpeechModelInfo_Serialize[] | Promise<SpeechModelInfo_Serialize[]>,
     deleteSpeechModel: (args: { model: SpeechModel }) => null | Promise<null>,
     startTranscription: (args: { settings: TranscriptionSettings_Deserialize }) => JobId | Promise<JobId>,
+    startFaceBlur: (args: { request: FaceBlurRequest }) => JobId | Promise<JobId>,
     splitCaption: (args: { clip: ClipId; at: number }) => ClipId | Promise<ClipId>,
     mergeCaptions: (args: { clips: ClipId[] }) => ClipId | Promise<ClipId>,
     importSubtitlesDialog: (args: { filterLabel: string; style: TextStyle; positionY: number | null }) => SubtitleImport | null | Promise<SubtitleImport | null>,
@@ -5228,6 +5281,7 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "list_speech_models": return mockCommandHandler(mockHandlers.listSpeechModels, "list_speech_models", args);
             case "delete_speech_model": return mockCommandHandler(mockHandlers.deleteSpeechModel, "delete_speech_model", args);
             case "start_transcription": return mockCommandHandler(mockHandlers.startTranscription, "start_transcription", args);
+            case "start_face_blur": return mockCommandHandler(mockHandlers.startFaceBlur, "start_face_blur", args);
             case "split_caption": return mockCommandHandler(mockHandlers.splitCaption, "split_caption", args);
             case "merge_captions": return mockCommandHandler(mockHandlers.mergeCaptions, "merge_captions", args);
             case "import_subtitles_dialog": return mockCommandHandler(mockHandlers.importSubtitlesDialog, "import_subtitles_dialog", args);

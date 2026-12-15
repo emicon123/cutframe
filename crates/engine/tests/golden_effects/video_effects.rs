@@ -154,6 +154,88 @@ fn a_region_is_blurred_or_pixelated_and_the_rest_is_untouched() {
     }
 }
 
+/// What `AddFaceBlurs` produces (F3.39, design `face-tracking.md` §9): a `privacy-blur` whose
+/// centre is keyframed (linear) and whose intensity holds 1 and then 0. The blurred ellipse moves
+/// from the left to the right half, and the hold key hides it.
+#[test]
+fn a_keyframed_region_follows_its_centre() {
+    use app_core::{Easing, Keyframe};
+    let _serial = serial();
+    let frame = |n: i64| Time::from_frames(n, FrameRate::FPS_30);
+    let mut blur = instance(
+        "privacy-blur",
+        1,
+        &[
+            ("width", ParamValue::Number(0.3)),
+            ("height", ParamValue::Number(0.5)),
+            ("strength", ParamValue::Number(0.08)),
+        ],
+    );
+    let point = |x: f32| ParamValue::Point(Vec2 { x, y: 0.5 });
+    blur.params.insert(
+        "center".into(),
+        Animated {
+            value: point(0.25),
+            keyframes: vec![
+                Keyframe {
+                    time: frame(0),
+                    value: point(0.25),
+                    easing: Easing::Linear,
+                },
+                Keyframe {
+                    time: frame(20),
+                    value: point(0.75),
+                    easing: Easing::Linear,
+                },
+            ],
+        },
+    );
+    blur.mix = Animated {
+        value: 1.0,
+        keyframes: vec![
+            Keyframe {
+                time: frame(0),
+                value: 1.0,
+                easing: Easing::Hold,
+            },
+            Keyframe {
+                time: frame(25),
+                value: 0.0,
+                easing: Easing::Hold,
+            },
+        ],
+    };
+    let project = scene(vec![blur]);
+    let start = render_v(&project, 0);
+    check("video-effects/privacy-blur-keyframed-start", &start);
+    let end = render_v(&project, 20);
+    check("video-effects/privacy-blur-keyframed-end", &end);
+    let plain_start = render_v(&scene(Vec::new()), 0);
+    let plain_end = render_v(&scene(Vec::new()), 20);
+    // Columns well inside the left (x 16..32) and right (x 96..112) halves of the 128 px canvas.
+    let differs = |a: &Picture, b: &Picture, xs: std::ops::Range<u32>| {
+        xs.flat_map(|x| (30..42).map(move |y| (x, y)))
+            .any(|(x, y)| a.pixel(x, y) != b.pixel(x, y))
+    };
+    assert!(
+        differs(&start, &plain_start, 16..32),
+        "blurred on the left first"
+    );
+    assert!(
+        !differs(&start, &plain_start, 96..112),
+        "not yet on the right"
+    );
+    assert!(differs(&end, &plain_end, 96..112), "then on the right");
+    assert!(
+        !differs(&end, &plain_end, 16..32),
+        "and no longer on the left"
+    );
+    assert_eq!(
+        render_v(&project, 26).rgba,
+        render_v(&scene(Vec::new()), 26).rgba
+    );
+}
+
 #[test]
 fn an_effect_segment_affects_the_tracks_below() {
     let _serial = serial();

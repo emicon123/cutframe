@@ -38,6 +38,8 @@ serde_json = { workspace = true, features = ["raw_value"] }
 sha2.workspace = true
 specta.workspace = true
 speech.workspace = true
+# Face detection and tracking for `start_face_blur` (ADR-0013).
+vision.workspace = true
 specta-typescript.workspace = true
 tauri = { workspace = true, features = [] }
 tauri-plugin-dialog.workspace = true

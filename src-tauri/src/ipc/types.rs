@@ -599,6 +599,9 @@ pub enum JobStage {
     ExtractingAudio,
     /// Transcription: speech-to-text; progress is whisper's percentage.
     Transcribing,
+    /// Face blur: decoding the clip's frames and finding faces; progress is analysed grid frames
+    /// done / total (frames found in the cache count as done at once).
+    DetectingFaces,
 }
 
 /// Video codec of an export (export.md §6).
@@ -2226,6 +2229,34 @@ pub struct SpeechModelInfo {
     pub downloaded: bool,
     /// Bytes of an interrupted download already on disk (decimal string), if any.
     pub partial_bytes: Option<String>,
+}
+
+/// Blur or mosaic for the faces: the `privacy-blur` `mode` choice ids.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum FaceBlurMode {
+    Blur,
+    Mosaic,
+}
+
+impl FaceBlurMode {
+    /// The `privacy-blur` choice id.
+    pub fn choice(self) -> &'static str {
+        match self {
+            FaceBlurMode::Blur => "blur",
+            FaceBlurMode::Mosaic => "mosaic",
+        }
+    }
+}
+
+/// What `start_face_blur` blurs and how (design `face-tracking.md` §4.1).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FaceBlurRequest {
+    pub clip: app_core::ClipId,
+    pub mode: FaceBlurMode,
+    /// `privacy-blur` `strength`, 0.005..=0.15.
+    pub strength: f32,
 }
 
 /// What `start_transcription` transcribes with and how the captions look.

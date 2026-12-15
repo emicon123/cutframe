@@ -5,6 +5,7 @@ mod captions;
 mod e2e;
 mod effects;
 mod export;
+mod face_blur;
 mod ffmpeg_check;
 mod fonts;
 mod import;
@@ -42,8 +43,8 @@ use tauri_specta::{Builder, Event, collect_commands, collect_events};
 
 use crate::ipc::commands;
 use crate::ipc::events::{
-    AppInfoChanged, ExportCapabilitiesChanged, ExportReport, JobFinished, JobProgress,
-    McpStatusChanged, MediaJobReport, OpenFileRequested, PlaybackTick, PreviewLayout,
+    AppInfoChanged, ExportCapabilitiesChanged, ExportReport, FaceBlurReport, JobFinished,
+    JobProgress, McpStatusChanged, MediaJobReport, OpenFileRequested, PlaybackTick, PreviewLayout,
     PreviewPointer, ProjectChanged, QuitRequested, TranscriptionReport, UpdateProgress,
 };
 use crate::jobs::{JobManager, Priority, TauriJobHost};
@@ -212,6 +213,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::list_speech_models,
             commands::delete_speech_model,
             commands::start_transcription,
+            commands::start_face_blur,
             commands::split_caption,
             commands::merge_captions,
             commands::import_subtitles_dialog,
@@ -232,6 +234,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             ExportCapabilitiesChanged,
             ExportReport,
             TranscriptionReport,
+            FaceBlurReport,
             McpStatusChanged
         ])
         // The only place the UI gets the project file extension from (ADR-0002 amendment §1).
@@ -556,6 +559,8 @@ fn on_window_event(window: &Window, event: &WindowEvent) {
             state.shutdown_autosave();
             // Quit cancels a transcription without asking (design `captions.md` 4.1).
             state.transcription.cancel(&state.jobs);
+            // And a face analysis (design `face-tracking.md` §4.1).
+            state.face_blur.cancel(&state.jobs);
         }
         // The bridge removes its session file, so `cutframe --mcp` reports "not running" instead
         // of connecting to a dead pipe (design `mcp-server.md` §6.1).

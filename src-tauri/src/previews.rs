@@ -91,6 +91,8 @@ pub fn has_product(asset: &MediaAsset, product: Product) -> bool {
         Product::FilmstripTile(tile) => {
             FilmstripLayout::of(asset).is_some_and(|layout| tile < layout.tiles())
         }
+        // Written by the face blur job, not generated or served as a preview.
+        Product::Faces => false,
     }
 }
 
@@ -104,6 +106,10 @@ fn engine_generator(
         Product::Poster => previews::poster(path, asset, cancel),
         Product::FilmstripTile(tile) => previews::filmstrip_tile(path, asset, tile, cancel),
         Product::Waveform => previews::asset_waveform(path, asset, cancel).map(|w| w.to_bytes()),
+        Product::Faces => Err(MediaError::new(
+            MediaErrorKind::UnsupportedFormat,
+            "face detections are not a preview",
+        )),
     }
 }
 
@@ -158,8 +164,9 @@ impl Previews {
         let _ = self.on_missing.set(observer);
     }
 
-    /// The cache in use now (a clone of the `Arc`, so no lock is held during file I/O).
-    fn cache(&self) -> Option<Arc<PreviewCache>> {
+    /// The cache in use now (a clone of the `Arc`, so no lock is held during file I/O). The face
+    /// blur job keeps its detections there too.
+    pub fn cache(&self) -> Option<Arc<PreviewCache>> {
         self.cache
             .read()
             .unwrap_or_else(PoisonError::into_inner)

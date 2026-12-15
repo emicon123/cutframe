@@ -302,6 +302,17 @@ and `TextStyleValue` `{ key: "highlight" }` reach the UI through the project sta
 tracks. Backend: `src-tauri/src/captions.rs` (`TranscriptionSlot`, `ModelStore` with the resumable
 download, the job), `app_core::{captions, subtitles}`, `engine::speech`, `crates/speech`.
 
+### 4.6c Face blur (task 0765, design `face-tracking.md` §4, ADR-0013)
+
+| Command | Returns | Notes |
+|---|---|---|
+| `startFaceBlur(request)` | `JobId` | `FaceBlurRequest { clip, mode: "blur" \| "mosaic", strength }` (`strength` 0.005..=0.15); stage `detectingFaces` (analysed grid frames / total, cached ones done at once), then `face-blur-report` and `job-finished`. The result is one `privacy-blur` instance per face (centre, width, height keyframed; `mix` hold keys where the face is gone), applied as one undo step `blurFaces` once no gesture is open. Immediate `busy`, `invalidEdit` (unknown clip, not a video/image/freeze clip, strength out of range), `trackLocked`, `unavailable` (media offline, `privacy-blur` missing or without its params, source range over 60 min); job results `cancelled` (also when the project was replaced), `unavailable` / `io` (decode), `invalidEdit` (clip deleted meanwhile), `trackLocked`, `internal` (model) |
+
+Cancel is `cancelJob`; quit cancels it. No frames, detections or keyframes cross IPC: the new
+instances arrive in the next `ProjectState`. Backend: `src-tauri/src/face_blur.rs` (`FaceBlurSlot`,
+the `faces-v1.json` cache, the job, the `Detect` seam), `engine::media::analysis`, `crates/vision`,
+`app_core::tracking` and `AddFaceBlurs`.
+
 ### 4.7 Preview placement
 
 | Command | Arguments | Returns | Notes |
@@ -387,7 +398,7 @@ Every fallible command rejects with `IpcError`, serialized as `{ kind, message }
 | `updateRejected` | The downloaded update or its signature did not verify (or it is not an installer) | "Could not be verified"; nothing installed |
 | `updateNotWritable` | macOS: the app cannot replace itself where it is (started from the `.dmg` or Downloads, i.e. translocated, or no write access and the password prompt declined) | "Move it to Applications"; nothing installed, the update stays ready |
 | `fileExists` | Export: the target exists and `overwrite` was not set | Ask "Replace?", then call again with `overwrite` |
-| `busy` | Export or transcription: one is already running | The start button stays disabled while one runs |
+| `busy` | Export, transcription or face blur: one is already running | The start button stays disabled while one runs |
 | `network` | A speech-model download failed | "Check the connection"; starting again resumes the download |
 | `modelRejected` | A downloaded speech model failed its size or SHA-256 check (deleted) | "Download failed verification"; start again to re-download |
 | `invalidSubtitles` | A subtitle file had nothing usable | "Not a subtitle file / no captions" |
@@ -418,6 +429,7 @@ jobs are logged in `JobHandle::finish` (`warn`; `cancelled` at `info`). Log file
 | `export-capabilities-changed` | `ExportCapabilities` | Once per session, when the encoder probe started by the first `getExportCapabilities` finished (before its `job-finished`) |
 | `export-report` | `{ jobId, outcome }` | Once per export, just before its `job-finished`; not for a cancelled export. `outcome` is `{ kind: "done", path, bytes, encoder?, elapsedMs }` (`encoder` is `null` for audio and stills) or `{ kind: "failed", error: ExportErrorKind, media?, keptPath?, detail }` |
 | `transcription-report` | `{ jobId, track?, captions, language }` | Once per successful transcription, just before its `job-finished`; `track` is `null` when nothing was recognised |
+| `face-blur-report` | `{ jobId, clip, effects, skipped }` | Once per successful face blur, just before its `job-finished`; `effects` are the added instance ids in stack order (empty: no face found, nothing added); `skipped` counts faces over the cap of 8 |
 | `update-progress` | `{ state: "downloading", downloaded, total? }` \| `{ state: "ready" }` \| `{ state: "failed", error }` | During an `installUpdate` download, ≤ 10 Hz; byte counts are decimal strings; exactly one `ready` or `failed` per download |
 | `preview-layout` | `PreviewLayout { canvasRect, layers, handles }` (§4.7) | Task 0360. From the render thread, only while paused: after a present whose layout differs from the last one emitted (so at most once per composite, only on change), and again on the first paused frame after playback. Never during playback |
 | `preview-pointer` | `PreviewPointer { kind, x, y, button, buttons, ctrl, shift, alt, meta, deltaY }` | ADR-0005 amendment 2026-12-15, Windows only. From the preview window's procedure (main thread), one per mouse message over the native preview, not coalesced. `kind` is `down` / `move` / `up` / `cancel` / `wheel` / `dblclick`; `x`, `y` in preview-window pixels (§4.7), outside the window while the mouse is captured (from the first `down` to the `up` that leaves no button held); `button` 0 left, 1 middle, 2 right; `buttons` after the message, DOM bits (1 left, 2 right, 4 middle); `deltaY` for `wheel` in DOM sign, 100 per notch. A left double click is `down`, `up`, `dblclick`; a capture lost any other way (hidden preview, another window, app deactivated) is `cancel`. The window never takes keyboard focus. The UI re-dispatches each as a DOM event on the preview slot |
@@ -470,7 +482,7 @@ Long work is a job, not a blocking command: `importMedia`, `relinkMedia`, `relin
   priority), registered in the same map, so progress, `cancel_job` and `job-finished` are the same.
 - `JobStage` is a stable key: `probing`, `generatingPreviews`, `checkingMedia`, `searchingFolder`,
   `probingEncoders`, `exportPreparing`, `exportEncoding`, `exportFinalizing`, `downloadingModel`,
-  `extractingAudio`, `transcribing`. A job may change its
+  `extractingAudio`, `transcribing`, `detectingFaces`. A job may change its
   stage while it runs (`JobContext::set_stage`); the next `job-progress` carries the new stage even
   if the progress did not move.
 - `progress` is `null` until the total is known (folder walking) and `0..=1` afterwards.

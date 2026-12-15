@@ -44,6 +44,7 @@ HEIF tile-grid container, and the broken files.
 | `animated.png` | the same 3 frames as APNG (`apng` muxer) | `kind = video`, `animated` |
 | `animated.webp` | the same 3 frames as animated WebP (`libwebp_anim`) | `kind = video`, `animated`, decoded by `image-webp` (ADR-0012) |
 | `image-grid.heic` | HEIF: a 2x1 `grid` of 64x64 HEVC tiles (128x64) with `irot` = 90° counter-clockwise | `kind = image`, grid size, `rotation = cw270` |
+| `face-pan-2s.mkv` | 2 s 320x180 30 fps MPEG-4 Part 2: a 90x90 head crop of the public-domain NASA photo `crates/vision/tests/fixtures/faces-pd.jpg` moving from x 10 to x 220 on a flat background (the only fixture not made from test sources) | face analysis end to end: one track following the pan (`src-tauri` face blur test, `tests/analysis.rs`) |
 | `truncated.mp4` | the first 40 % of `h264-aac.mp4` | `damaged` |
 | `crashed-recording.mkv` | 2 s H.264 + AAC Matroska written to a pipe (no duration, no cues, 0.5 s clusters), cut to its first 60 % mid-cluster | imports as video, duration ≈ 1.1 s from the last good packet (FFmpeg 7.1 stops cleanly at the cut; tail read errors are unit-tested) |
 | `random-bytes.mp4` | 4096 pseudo-random bytes (seed 20261122) | `unsupportedFormat` |

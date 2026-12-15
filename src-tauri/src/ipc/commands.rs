@@ -30,10 +30,11 @@ use super::IpcError;
 use super::events::{PlaybackTick, PreviewLayout};
 use super::types::{
     AboutInfo, AppInfo, BuildProfile, CacheInfo, ClipValues, EffectInfo, ExportCapabilities,
-    ExportCheck, ExportSettings, ExportTarget, FontFamilyInfo, FontImport, JobId, McpClientConfigs,
-    McpStatus, PlaybackTarget, PreviewCursor, PreviewMode, PreviewOverlay, PreviewQuality,
-    PreviewRect, PreviewView, ProjectState, RecentProject, RecoveryEntry, SeekMode, ShuttleKey,
-    SpeechModel, SpeechModelInfo, SubtitleImport, TextTemplate, TranscriptionSettings, UpdateInfo,
+    ExportCheck, ExportSettings, ExportTarget, FaceBlurRequest, FontFamilyInfo, FontImport, JobId,
+    McpClientConfigs, McpStatus, PlaybackTarget, PreviewCursor, PreviewMode, PreviewOverlay,
+    PreviewQuality, PreviewRect, PreviewView, ProjectState, RecentProject, RecoveryEntry, SeekMode,
+    ShuttleKey, SpeechModel, SpeechModelInfo, SubtitleImport, TextTemplate, TranscriptionSettings,
+    UpdateInfo,
 };
 use crate::captions::{self, ModelStore, TranscriptionEnv};
 use crate::export;
@@ -2880,6 +2881,41 @@ pub async fn start_transcription(
         allow_download: settings.allow_download,
     };
     captions::start(&state.jobs, env, state.snapshot(), request)
+}
+
+/// Finds the faces in `request.clip`, tracks them and adds one tracked `privacy-blur` per face
+/// (centre, width, height keyframed; intensity held at 0 where the face is gone) as one undoable
+/// edit (`blurFaces`); returns the job id at once. Progress: `jobProgress` with stage
+/// `detectingFaces` (analysed frames / frames to analyse; cached frames count as done at once).
+/// Then `faceBlurReport` (success only, also when no face was found: `effects` empty, nothing
+/// added) and `jobFinished`. Cancel with `cancelJob`; quitting cancels it too. Detections are
+/// cached per media file, so a re-run is near-instant.
+///
+/// Errors (immediate): `busy` (a face analysis runs), `invalidEdit` (unknown clip, not a video or
+/// image clip, strength outside 0.005..=0.15), `trackLocked`, `unavailable` (media offline,
+/// `privacy-blur` not installed or without the expected params, source range over 60 minutes).
+/// Job results: `cancelled` (also when the project was closed or replaced meanwhile), `unavailable`
+/// / `io` (decoding failed), `invalidEdit` (the clip was deleted or became unsuitable meanwhile),
+/// `trackLocked`, `internal` (the face model failed).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn start_face_blur(
+    state: State<'_, AppState>,
+    request: FaceBlurRequest,
+) -> Result<JobId, IpcError> {
+    let env = crate::face_blur::FaceBlurEnv {
+        slot: std::sync::Arc::clone(&state.face_blur),
+        cache: state.previews.cache(),
+        load: std::sync::Arc::new(crate::face_blur::load_yunet),
+        effect: crate::face_blur::privacy_blur(&state.effects)?,
+    };
+    let request = crate::face_blur::Request {
+        clip: request.clip,
+        mode: request.mode,
+        strength: request.strength,
+    };
+    crate::face_blur::start(&state.jobs, env, state.snapshot(), request)
 }
 
 /// Splits a caption at byte `at` (UTF-8) of its content (`splitCaption`); returns the right half.
