@@ -44,6 +44,9 @@ never embedded into a normal binary, and the e2e binary is never `target/debug/c
   protocol (CDP). Chromium binds it to `127.0.0.1` only (checked with `netstat`: `127.0.0.1:9222
   LISTENING`). Nothing in the app sets this variable; only these scripts do, so a normal or release
   build never opens a debugging port.
+  `CUTFRAME_E2E_CDP_PORT=<port>` picks another port: Windows sometimes reserves a range around 9222
+  for Hyper-V/WSL (`netsh int ipv4 show excludedportrange protocol=tcp`, e.g. 9174-9273), and
+  WebView2 then opens no endpoint at all (`no CDP endpoint ... within 60000 ms`).
 - `CUTFRAME_DATA_DIR=<fresh temp folder>`: preferences, recent list, autosave, window state, the
   WebView2 profile (`localStorage`) and logs all go there, never to the user's
   `%APPDATA%\app.cutframe.editor`. Only the e2e build honours it. Because the profile is separate,

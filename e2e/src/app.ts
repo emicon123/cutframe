@@ -14,7 +14,12 @@ import { dirname, join } from "node:path";
 import { APP_EXE, APP_STATE_FILE, FFMPEG_BIN } from "./paths.ts";
 
 export const CDP_HOST = "127.0.0.1";
-export const DEFAULT_CDP_PORT = 9222;
+/**
+ * The CDP port: 9222, or `CUTFRAME_E2E_CDP_PORT` when set. Windows can reserve a range around
+ * 9222 for Hyper-V/WSL (`netsh int ipv4 show excludedportrange protocol=tcp`); WebView2 then
+ * silently opens no endpoint, and the run needs another port.
+ */
+export const DEFAULT_CDP_PORT = Number(process.env.CUTFRAME_E2E_CDP_PORT ?? "") || 9222;
 
 export type AppState = {
   pid: number;
