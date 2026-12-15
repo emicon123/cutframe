@@ -41,6 +41,7 @@ let layout: ScreenLayout;
 let selection: ClipId[];
 let playing: boolean;
 let zoomed: boolean;
+let captureCalls: number;
 let element: HTMLDivElement;
 let detach: () => void;
 
@@ -122,7 +123,11 @@ beforeEach(() => {
   });
   element = document.createElement("div");
   let captured = false;
-  element.setPointerCapture = () => (captured = true);
+  captureCalls = 0;
+  element.setPointerCapture = () => {
+    captureCalls += 1;
+    captured = true;
+  };
   element.releasePointerCapture = () => (captured = false);
   element.hasPointerCapture = () => captured;
   detach = attachPreviewPointer(element, deps);
@@ -186,6 +191,17 @@ describe("preview pointer: selection", () => {
 });
 
 describe("preview pointer: gestures", () => {
+  it("never takes DOM pointer capture for untrusted (native input adapter) events", async () => {
+    selection = ["logo"];
+    drag({ x: 200, y: 100 }, { x: 250, y: 140 });
+    pointer("pointerup", 250, 140);
+    await vi.waitFor(() => expect(log.at(-1)).toMatch(/^commit logo position/));
+    zoomed = true;
+    drag({ x: 950, y: 50 }, { x: 900, y: 60 }, { button: 1, buttons: 4 });
+    pointer("pointerup", 900, 60, { button: 1 });
+    expect(captureCalls).toBe(0);
+  });
+
   it("moves a layer as one gesture: an update per frame, one commit, guides cleared", async () => {
     selection = ["logo"];
     pointer("pointerdown", 200, 100);

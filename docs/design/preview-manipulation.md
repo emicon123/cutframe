@@ -9,6 +9,9 @@
   and §8 (present pass, zoom and pan), `timeline-editing.md` §3.6 (`VisualProps`), §4.10
   (`SetClipProperty`), §6.1 (selection is UI state) and §6.2 (snapping in the UI), task 0350
   (which fills `LayerPlan.transform` and `crop` from the props).
+- **Input amendment (2026-12-15):** on Windows `HTTRANSPARENT` failed on hardware (the webview
+  receives nothing over the native window); the input path is now ADR-0005 amendment 2026-12-15
+  (§6.1 below). macOS is unchanged.
 - **ADR:** ADR-0005 amendment 2026-11-29 closes its open question on pointer input. No new ADR:
   no `CLAUDE.md` rule changes (no model logic in TypeScript, no frames over IPC, the overlay is
   drawn after the shared graph so export never contains it).
@@ -17,7 +20,7 @@
 
 | Topic | Decision | Rejected (why) |
 |---|---|---|
-| Pointer input | The DOM receives it: the child window answers `HTTRANSPARENT`, so presses, moves, wheel and the CSS cursor are the webview's (as Ctrl+wheel zoom and drag-to-pan already use in 0340). The UI owns the interaction and the gesture lifecycle, like the timeline's `pointer.ts` | The child window procedure handling mouse messages and the engine issuing edits (a second gesture driver next to `gesture.ts`, native cursor and capture handling, keyboard focus outside the webview) |
+| Pointer input | The UI owns the interaction and the gesture lifecycle in one state machine (`pointer.ts`, DOM pointer events), like the timeline's. macOS: the view's `hitTest:` returns nil, so the DOM receives input directly. Windows (amendment 2026-12-15): the child window captures the mouse and the shell emits `preview-pointer`; an input adapter re-dispatches it as DOM events on the preview slot and mirrors the CSS cursor to `set_preview_cursor` (§6.1). *(The original `HTTRANSPARENT` pass-through failed on hardware.)* | The engine hit-testing and issuing edits from the window procedure (a second gesture driver next to `gesture.ts`, keyboard focus outside the webview); the window procedure only maps messages |
 | Geometry for the UI | The engine **publishes the layout of the frame on screen** (`preview-layout` event, `get_preview_layout`): per layer the clip id, the visible quad's four corners and the pivot, in preview-window pixels, plus the canvas rectangle and the rotation handle position | Engine-side hit-test and drag commands (`preview_hit_test`, `preview_drag`): an awaited round trip per pointer move for cursor feedback, and either two round trips per drag update or a Rust gesture driver |
 | Drag math | In the UI, as **pure view math** on the published layout: the inverse of the present mapping (uniform window-pixel scale) applied to the documented property units. Rust keeps the composition (fit, crop, scale, rotation, flip, position) in `build_plan`; the UI never rebuilds a transform | Rust drag math (see above); the UI reconstructing `LayerPlan.transform` from `VisualProps` (duplicates `build_plan`, the actual model-logic leak) |
 | Handles and guides | Drawn by the engine in the present pass, in window pixels, after the shared graph (ADR-0005 amendment 2026-11-22 §4). The UI sends the selection and the guides with one fire-and-forget command | A DOM layer over the preview (impossible: ADR-0005 rule 4) |
@@ -216,6 +219,33 @@ No new errors. `set_clip_property`, `cancel_gesture` and `pause_playback` are us
   timeline's click rule from `selection.ts` (link group).
 - Nothing is drawn in the DOM over the preview.
 
+### 6.1 Native input on Windows (ADR-0005 amendment 2026-12-15)
+
+The contract (`PreviewPointer`, `PreviewPointerKind`, `PreviewCursor`, `set_preview_cursor`) is in
+the amendment. The UI side:
+
+- **`features/preview/nativeInput.ts` (new):** `attachNativeInput(slot, picture)`, attached by
+  `NativePreviewSlot` when `previewMode` is `native` and `!isMac()`. For each `preview-pointer`:
+  - client position: `clientX = (round(slotRect.left x dpr) + x) / dpr` (the slot's physical
+    origin as `set_preview_rect` reported it), same for `y`;
+  - `down` / `move` / `up` / `cancel` → `PointerEvent` `pointerdown` / `pointermove` /
+    `pointerup` / `pointercancel` with `pointerId: 1`, `pointerType: "mouse"`, `isPrimary: true`,
+    `button` (`-1` for `move`), `buttons`, the modifiers, `bubbles: true`, `cancelable: true`;
+  - `wheel` → `WheelEvent` (`deltaY`, `deltaMode: 0`, modifiers, `cancelable: true`);
+  - `dblclick` → `MouseEvent` `dblclick` (`detail: 2`, button 0);
+  - on `down` it first blurs `document.activeElement` (what a DOM press would do), so a focused
+    inspector field commits and shortcuts reach the window.
+
+  Dispatched on the slot, the events bubble to the picture element `attachPreviewPointer` listens
+  on. A `MutationObserver` on the picture element's `style` attribute maps `style.cursor` to
+  `setPreviewCursor` when it changes: `""`/unknown → `default`, `move`, `crosshair`, `grab`,
+  `grabbing`, `ew-resize` → `ewResize`, `ns-resize` → `nsResize`, `nwse-resize`, `nesw-resize`,
+  `not-allowed` → `notAllowed`, a `url(...)` value (the rotation cursor) → `rotate`.
+- **`pointer.ts`:** one change: `setPointerCapture` / `releasePointerCapture` only when
+  `event.isTrusted` (CDP and macOS input are trusted; the adapter's events are not, and the shell
+  already holds the native capture). `lostpointercapture` never fires for adapter events; a lost
+  native capture arrives as `pointercancel`.
+
 ## 7. Project file
 
 No change. `schemaVersion` stays; no fixture.
@@ -251,6 +281,13 @@ No change. `schemaVersion` stays; no fixture.
 - **Shell:** `set_preview_overlay` clamps non-finite input; `get_preview_layout` without an engine.
 - **Manual (`pnpm dev`, Windows):** step 0 of §11; then move, scale, rotate, snap, undo, Escape, at
   fit, at 200 % and in full screen.
+- **Native input (amendment 2026-12-15):** Rust unit tests for the pure mappings (message,
+  `wParam`, `lParam` → `PreviewPointer`: kinds, DOM button numbering and `buttons` bitmask,
+  modifiers, wheel sign and scale, the double-click sequence, release-by-self not cancelling; and
+  `PreviewCursor` → `IDC_*`). Vitest for `nativeInput.ts` (coordinate conversion at dpr 1 and 1.25,
+  event types and fields, blur on `down`, cursor mirror incl. the `url(...)` rotate value) and for
+  `pointer.ts` with untrusted events (no `setPointerCapture`). CDP cannot reach the native path, so
+  `docs/testing-e2e.md` §4 has a real-mouse row (select, move, eyedropper, Ctrl+wheel, cursor).
 
 ## 10. Diagrams
 
@@ -281,6 +318,31 @@ sequenceDiagram
     UI->>IPC: setPreviewOverlay(no guides)
 ```
 
+### 10.1a Windows input path (amendment 2026-12-15)
+
+```mermaid
+sequenceDiagram
+    participant OS as Windows
+    participant WP as CutframePreview wndproc (main thread)
+    participant SH as Shell (tauri-specta event)
+    participant AD as nativeInput.ts
+    participant PO as pointer.ts
+    participant IPC as Tauri commands
+    OS->>WP: WM_LBUTTONDOWN
+    WP->>WP: SetCapture
+    WP->>SH: PreviewPointer { kind: down, x, y }
+    SH-->>AD: preview-pointer
+    AD->>PO: synthetic pointerdown on the slot (bubbles)
+    PO->>PO: hit-test layout, select, start gesture
+    PO->>AD: style.cursor = "move" (observed)
+    AD->>IPC: setPreviewCursor(move)
+    OS->>WP: WM_MOUSEMOVE ... WM_LBUTTONUP
+    WP->>WP: ReleaseCapture (no cancel)
+    WP->>SH: move ..., up
+    SH-->>AD: preview-pointer
+    AD->>PO: pointermove ..., pointerup (commit)
+```
+
 ### 10.2 Pointer states over the picture
 
 ```mermaid
@@ -309,6 +371,13 @@ stateDiagram-v2
 0. **Check (user or frontend, `pnpm dev`):** over the native preview, a press, pointer moves, Ctrl+wheel
    and a CSS cursor reach the webview (this is also the open F1.62 manual check). If they do not,
    stop and switch to the fallback in ADR-0005 amendment 2026-11-29 before step 1.
+   *(Done 2026-12-15: they do not on Windows. Fallback tasks, in order:)*
+   - **backend:** `PreviewPointer` event, `set_preview_cursor`, the window procedure (§6.1,
+     ADR-0005 amendment 2026-12-15) with unit tests for the pure mappings; `pnpm bindings`;
+     update `docs/architecture/05` and `07`.
+   - **frontend:** `nativeInput.ts`, the `isTrusted` capture guard in `pointer.ts`, Vitest; update
+     `docs/architecture/08`.
+   - **Manual pass** with a real mouse (`docs/testing-e2e.md` §4 row 6).
 1. **backend:** `LayerPlan::visible_quad` / `pivot`, `overlay::layout`, unit and property tests (§9).
 2. **backend:** `tessellate`, `OverlayPass` + `overlay.wgsl`, `SetOverlay`, present-without-composite
    while paused, overlay off during playback; WARP pixel test and the `OfflineRenderer` check.
@@ -322,10 +391,11 @@ stateDiagram-v2
 
 ## Risks
 
-- **`HTTRANSPARENT` pass-through is not yet checked on hardware.** It forwards only to windows of the
-  same thread; the WebView2 host window that wry creates under the main window belongs to the main
-  thread, so presses should land in the webview, as the 0340 pan code already assumes. Step 0 checks
-  it; the fallback is in the ADR-0005 amendment.
+- **`HTTRANSPARENT` pass-through failed on hardware (2026-12-15).** WebView2's input window lives in
+  `msedgewebview2.exe`, not on the main thread, so nothing reached the DOM. Replaced on Windows by
+  native input (§6.1, ADR-0005 amendment 2026-12-15).
+- **Native `move` rate.** No coalescing in the shell; a 1000 Hz mouse can send about 1000 events a
+  second. The fallback (drop duplicates, then one `move` per 4 ms) is in the amendment.
 - **Layout one frame behind the model.** A press right after an inspector edit could use the
   previous frame's quad. The window is one frame; the drag computes absolute values from the model's
   start values, so the result is still exact. No revision is carried (YAGNI).

@@ -1166,6 +1166,46 @@ pub struct PreviewRect {
     pub height: u32,
 }
 
+/// What a `preview-pointer` event reports (ADR-0005 amendment 2026-12-15): the DOM pointer event
+/// the UI re-dispatches it as (`pointerdown`, `pointermove`, `pointerup`, `pointercancel`,
+/// `wheel`, `dblclick`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewPointerKind {
+    /// A button was pressed; the shell captures the mouse.
+    Down,
+    Move,
+    /// A button was released; the shell releases the capture when no button is left.
+    Up,
+    /// The mouse capture was lost otherwise (another window took it, the preview was hidden, the
+    /// app was deactivated): abort the gesture.
+    Cancel,
+    Wheel,
+    /// After the `up` of a left double click, as in the DOM.
+    Dblclick,
+}
+
+/// A cursor over the native preview (`setPreviewCursor`); the UI maps its CSS cursor onto these.
+/// Shown with the Windows system cursors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewCursor {
+    /// The arrow.
+    #[default]
+    Default,
+    Move,
+    Crosshair,
+    Grab,
+    Grabbing,
+    EwResize,
+    NsResize,
+    NwseResize,
+    NeswResize,
+    /// The rotation handle (shown as a crosshair: there are no custom cursors).
+    Rotate,
+    NotAllowed,
+}
+
 /// How a `seek` is meant (playback.md §8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]

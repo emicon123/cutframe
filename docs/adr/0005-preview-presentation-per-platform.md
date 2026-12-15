@@ -209,6 +209,8 @@ earlier amendments stand; this answers the open question above.
    emits them as a `preview-pointer` event; the cursor is set by a `set_preview_cursor` command.
    The UI's state machine takes window-pixel input, not DOM events, so only its input adapter
    changes; the engine still issues no edits.
+   *(Failed on hardware 2026-12-15: on Windows §1's input path is replaced by "Amendment
+   2026-12-15: native pointer input on Windows".)*
 
 Rejected: option (a), the engine hit-testing and issuing edits from the window procedure. It would
 add a second gesture driver next to `gesture.ts` (breaking its single ordered queue), native cursor
@@ -236,3 +238,105 @@ Accepted for task 0410; implemented by task 0440. macOS 13+ on Apple Silicon is 
    dialogs, 1080p60 present rate) are done on a real Mac when one is available and recorded in
    ADR-0010; until then macOS releases ship with them marked "not checked". A failure applies
    point 3 and reopens the preview part of ADR-0010, not the Windows decision.
+
+## Amendment 2026-12-15: native pointer input on Windows
+
+Accepted. Rules 1-6 and the earlier amendments stand. This replaces the input path of amendment
+2026-11-29 §1 **on Windows only** and carries out its §4 fallback, with the changes below. macOS is
+unchanged (`hitTest:` returns nil; the `NSView` is in the same process, so input reaches the
+WKWebView).
+
+**Finding (checked on hardware 2026-12-15, e2e build, real OS input through `SetCursorPos` +
+`mouse_event`):** over the `CutframePreview` child window the page receives no pointer events at
+all, not even `pointermove`; over the media panel the same input arrives. `HTTRANSPARENT` only
+passes input to windows of the same thread, and WebView2's input window belongs to
+`msedgewebview2.exe`. So every preview interaction (select, move / scale / rotate, mask handles,
+the chroma key eyedropper, Ctrl+wheel zoom, pan, double-click to edit text) was dead with a real
+mouse. The e2e suite never saw it: Playwright dispatches input through CDP straight into the DOM.
+
+1. **The child window takes the mouse.** It answers `WM_NCHITTEST` with the default (`HTCLIENT`)
+   and its window procedure (main thread) handles `WM_MOUSEMOVE`, `WM_LBUTTONDOWN/UP`,
+   `WM_MBUTTONDOWN/UP`, `WM_RBUTTONDOWN/UP`, `WM_LBUTTONDBLCLK` (the class gets `CS_DBLCLKS`),
+   `WM_MOUSEWHEEL`, `WM_CAPTURECHANGED` and `WM_SETCURSOR`. The first button press calls
+   `SetCapture`, the release of the last held button `ReleaseCapture`, so a drag continues outside
+   the preview. Losing capture any other way (another window takes it, the preview is hidden, the
+   app is deactivated) emits `cancel`; the window procedure keeps a "capturing" flag and clears it
+   before its own `ReleaseCapture`, so that release does not cancel. The window never calls
+   `SetFocus`: keyboard focus stays in the webview (Escape, shortcuts).
+2. **The shell emits `preview-pointer`** (tauri-specta event, type `PreviewPointer`, below), one
+   per message, no coalescing (Windows merges pending `WM_MOUSEMOVE`s). `WM_LBUTTONDBLCLK` emits
+   `down`, and the `up` after it is followed by `dblclick`, the DOM order. `WM_MOUSEWHEEL` carries
+   screen coordinates; the shell converts them with `ScreenToClient`. With "scroll inactive
+   windows" turned off, Windows sends the wheel to the focused window, which is the webview, so
+   the DOM gets that wheel event directly; either way each notch arrives once.
+3. **The cursor is set natively.** `set_preview_cursor(cursor: PreviewCursor)` stores the cursor;
+   `WM_SETCURSOR` with `HTCLIENT` applies it, and the command applies it at once (main thread)
+   when the pointer is over the window. Variants map to system cursors (`LoadCursorW(None, IDC_*)`),
+   no custom cursor resources. A no-op on other platforms.
+4. **The UI's state machine is unchanged.** An input adapter (`ui/src/features/preview/nativeInput.ts`)
+   turns each `preview-pointer` into an untrusted DOM event on the preview slot, which bubbles to
+   the element `pointer.ts` listens on, and mirrors the CSS cursor `pointer.ts` sets to
+   `set_preview_cursor`. `pointer.ts` calls `setPointerCapture` / `releasePointerCapture` only for
+   trusted events (native capture is the shell's). CDP-driven e2e specs keep dispatching trusted
+   DOM events and keep working; they cannot cover the native path, so the computer-use checklist
+   in `docs/testing-e2e.md` §4 gets a real-mouse row.
+5. **The engine still issues no edits** and option (a) stays rejected: the window procedure maps
+   messages, it does not hit-test.
+
+```rust
+/// Mouse input over the native preview window (Windows only; never emitted elsewhere).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, specta::Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewPointer {
+    pub kind: PreviewPointerKind,
+    /// Preview-window physical pixels, origin top left (the `preview-layout` space). Outside the
+    /// window (negative or past the size) while the mouse is captured.
+    pub x: i32,
+    pub y: i32,
+    /// The button that changed (`down`, `up`, `dblclick`): 0 left, 1 middle, 2 right (DOM
+    /// `button`); 0 for the other kinds.
+    pub button: u8,
+    /// Buttons held after the message (DOM `buttons`): 1 left, 2 right, 4 middle.
+    pub buttons: u8,
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+    pub meta: bool,
+    /// `wheel` only, DOM sign and pixels: positive scrolls down; one notch (`WHEEL_DELTA` 120)
+    /// is 100, as Chromium. 0 for the other kinds.
+    pub delta_y: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewPointerKind { Down, Move, Up, Cancel, Wheel, Dblclick }
+
+/// A cursor over the native preview; the UI maps its CSS cursor onto these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewCursor {
+    #[default]
+    Default,     // IDC_ARROW
+    Move,        // IDC_SIZEALL
+    Crosshair,   // IDC_CROSS
+    Grab,        // IDC_HAND
+    Grabbing,    // IDC_SIZEALL
+    EwResize,    // IDC_SIZEWE
+    NsResize,    // IDC_SIZENS
+    NwseResize,  // IDC_SIZENWSE
+    NeswResize,  // IDC_SIZENESW
+    Rotate,      // IDC_CROSS
+    NotAllowed,  // IDC_NO
+}
+
+#[tauri::command] #[specta::specta]
+pub fn set_preview_cursor(app: AppHandle, cursor: PreviewCursor);
+```
+
+The struct is named `PreviewPointer` because tauri-specta derives the event name from the type
+name (`preview-pointer`, `events.previewPointer`). `NotAllowed` is needed because `pointer.ts`
+shows `not-allowed` on a drag of a locked layer.
+
+**Risk.** Without coalescing, a 1000 Hz mouse can send up to 1000 `move` events a second over the
+preview. If the computer-use check shows lag, the shell drops a `move` equal to the previous one
+and then, if still needed, keeps one `move` per 4 ms; `down`/`up`/`cancel` are never dropped.

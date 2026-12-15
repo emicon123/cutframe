@@ -8,7 +8,8 @@ use engine::transport::PlayState;
 use super::IpcError;
 use super::types::{
     AppInfo, ExportCapabilities, ExportOutcome, JobId, JobStage, MediaFileResult, PlaybackTarget,
-    PreviewBox, PreviewHandles, PreviewLayer, PreviewMask, ProjectState, TransportStateView,
+    PreviewBox, PreviewHandles, PreviewLayer, PreviewMask, PreviewPointerKind, ProjectState,
+    TransportStateView,
 };
 
 /// The session's encoder probe finished (once per session, after the first
@@ -192,6 +193,33 @@ impl From<&engine::render::PreviewLayout> for PreviewLayout {
             mask: layout.mask.as_ref().map(PreviewMask::from),
         }
     }
+}
+
+/// Mouse input over the native preview window (ADR-0005 amendment 2026-12-15), Windows only:
+/// never emitted on other platforms, where the DOM receives the input itself. One event per
+/// Windows message, in order, not coalesced. While a button is held the shell captures the mouse,
+/// so a drag keeps reporting outside the window until the last `up` or a `cancel`. Re-dispatch
+/// each one as a DOM event on the preview slot. The preview window never takes keyboard focus.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, specta::Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewPointer {
+    pub kind: PreviewPointerKind,
+    /// Preview-window physical pixels, origin top left (the `preview-layout` space). Outside the
+    /// window (negative or past the size) while the mouse is captured.
+    pub x: i32,
+    pub y: i32,
+    /// The button that changed (`down`, `up`, `dblclick`): 0 left, 1 middle, 2 right (DOM
+    /// `button`); 0 for the other kinds.
+    pub button: u8,
+    /// Buttons held after the message (DOM `buttons`): 1 left, 2 right, 4 middle.
+    pub buttons: u8,
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+    pub meta: bool,
+    /// `wheel` only, DOM sign and pixels: positive scrolls down; one notch (`WHEEL_DELTA` 120)
+    /// is 100, as Chromium. 0 for the other kinds.
+    pub delta_y: f64,
 }
 
 /// The GPU or the preview mode changed at runtime: the GPU was lost and the preview restarted

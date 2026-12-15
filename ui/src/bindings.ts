@@ -557,6 +557,13 @@ export const commands = {
 	 */
 	setPreviewVisible: (visible: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("set_preview_visible", { visible }, options),
 	/**
+	 *  The cursor over the native preview window (ADR-0005 amendment 2026-12-15): mirror the CSS
+	 *  cursor the preview's pointer handling sets. Stored and shown whenever the mouse is over the
+	 *  preview, at once if it is there now (or the preview has the mouse captured). Windows only: a
+	 *  no-op elsewhere, where the CSS cursor applies. Fire-and-forget.
+	 */
+	setPreviewCursor: (cursor: PreviewCursor, options?: InvokeOptions) => __TAURI_INVOKE<void>("set_preview_cursor", { cursor }, options),
+	/**
 	 *  The preview's resolution (render-graph.md §8): the preview composites at the size it is
 	 *  shown at (at most the project canvas), divided by 1 (`full`), 2 (`half`) or 4 (`quarter`).
 	 *  A UI preference: send it on startup and when it changes. Takes effect on the next frame, also
@@ -1218,6 +1225,7 @@ export const events = {
 	openFileRequested: makeEvent<OpenFileRequested, OpenFileRequested>("open-file-requested"),
 	playbackTick: makeEvent<PlaybackTick, PlaybackTick>("playback-tick"),
 	previewLayout: makeEvent<PreviewLayout_Serialize, PreviewLayout_Deserialize>("preview-layout"),
+	previewPointer: makeEvent<PreviewPointer, PreviewPointer>("preview-pointer"),
 	projectChanged: makeEvent<ProjectChanged_Serialize, ProjectChanged_Deserialize>("project-changed"),
 	quitRequested: makeEvent<QuitRequested, QuitRequested>("quit-requested"),
 	transcriptionReport: makeEvent<TranscriptionReport_Serialize, TranscriptionReport_Deserialize>("transcription-report"),
@@ -3405,6 +3413,16 @@ export type PreviewBox = {
 };
 
 /**
+ *  A cursor over the native preview (`setPreviewCursor`); the UI maps its CSS cursor onto these.
+ *  Shown with the Windows system cursors.
+ */
+export type PreviewCursor = 
+/**  The arrow. */
+"default" | "move" | "crosshair" | "grab" | "grabbing" | "ewResize" | "nsResize" | "nwseResize" | "neswResize" | 
+/**  The rotation handle (shown as a crosshair: there are no custom cursors). */
+"rotate" | "notAllowed";
+
+/**
  *  A snapping guide in canvas (project) pixels, origin at the canvas' top left. `null` (a
  *  non-finite number) drops the guide.
  */
@@ -3672,6 +3690,57 @@ export type PreviewPoint = {
 	x: number | null,
 	y: number | null,
 };
+
+/**
+ *  Mouse input over the native preview window (ADR-0005 amendment 2026-12-15), Windows only:
+ *  never emitted on other platforms, where the DOM receives the input itself. One event per
+ *  Windows message, in order, not coalesced. While a button is held the shell captures the mouse,
+ *  so a drag keeps reporting outside the window until the last `up` or a `cancel`. Re-dispatch
+ *  each one as a DOM event on the preview slot. The preview window never takes keyboard focus.
+ */
+export type PreviewPointer = {
+	kind: PreviewPointerKind,
+	/**
+	 *  Preview-window physical pixels, origin top left (the `preview-layout` space). Outside the
+	 *  window (negative or past the size) while the mouse is captured.
+	 */
+	x: number,
+	y: number,
+	/**
+	 *  The button that changed (`down`, `up`, `dblclick`): 0 left, 1 middle, 2 right (DOM
+	 *  `button`); 0 for the other kinds.
+	 */
+	button: number,
+	/**  Buttons held after the message (DOM `buttons`): 1 left, 2 right, 4 middle. */
+	buttons: number,
+	ctrl: boolean,
+	shift: boolean,
+	alt: boolean,
+	meta: boolean,
+	/**
+	 *  `wheel` only, DOM sign and pixels: positive scrolls down; one notch (`WHEEL_DELTA` 120)
+	 *  is 100, as Chromium. 0 for the other kinds.
+	 */
+	deltaY: number | null,
+};
+
+/**
+ *  What a `preview-pointer` event reports (ADR-0005 amendment 2026-12-15): the DOM pointer event
+ *  the UI re-dispatches it as (`pointerdown`, `pointermove`, `pointerup`, `pointercancel`,
+ *  `wheel`, `dblclick`).
+ */
+export type PreviewPointerKind = 
+/**  A button was pressed; the shell captures the mouse. */
+"down" | "move" | 
+/**  A button was released; the shell releases the capture when no button is left. */
+"up" | 
+/**
+ *  The mouse capture was lost otherwise (another window took it, the preview was hidden, the
+ *  app was deactivated): abort the gesture.
+ */
+"cancel" | "wheel" | 
+/**  After the `up` of a left double click, as in the DOM. */
+"dblclick";
 
 /**
  *  The preview's resolution (`setPreviewQuality`, render-graph.md §8): the composite at full,
@@ -4902,6 +4971,7 @@ export type MockCommandHandlers = {
     openLogsFolder: () => null | Promise<null>,
     setPreviewRect: (args: { rect: PreviewRect }) => void | Promise<void>,
     setPreviewVisible: (args: { visible: boolean }) => void | Promise<void>,
+    setPreviewCursor: (args: { cursor: PreviewCursor }) => void | Promise<void>,
     setPreviewQuality: (args: { quality: PreviewQuality }) => void | Promise<void>,
     setPreviewView: (args: { view: PreviewView_Deserialize }) => void | Promise<void>,
     setPreviewOverlay: (args: { overlay: PreviewOverlay_Deserialize }) => void | Promise<void>,
@@ -5074,6 +5144,7 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "open_logs_folder": return mockCommandHandler(mockHandlers.openLogsFolder, "open_logs_folder", args);
             case "set_preview_rect": return mockCommandHandler(mockHandlers.setPreviewRect, "set_preview_rect", args);
             case "set_preview_visible": return mockCommandHandler(mockHandlers.setPreviewVisible, "set_preview_visible", args);
+            case "set_preview_cursor": return mockCommandHandler(mockHandlers.setPreviewCursor, "set_preview_cursor", args);
             case "set_preview_quality": return mockCommandHandler(mockHandlers.setPreviewQuality, "set_preview_quality", args);
             case "set_preview_view": return mockCommandHandler(mockHandlers.setPreviewView, "set_preview_view", args);
             case "set_preview_overlay": return mockCommandHandler(mockHandlers.setPreviewOverlay, "set_preview_overlay", args);

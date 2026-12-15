@@ -508,7 +508,7 @@ export function attachPreviewPointer(
     }
     if (!deps.selection().includes(target.layer.clip)) deps.select(target.layer.clip);
     if (target.kind !== "mask" && !target.layer.locked) deps.prepare?.(target.layer.clip);
-    element.setPointerCapture(event.pointerId);
+    capture(event);
     state = {
       mode: "pressed",
       pointerId: event.pointerId,
@@ -519,8 +519,13 @@ export function attachPreviewPointer(
     };
   };
 
+  /** DOM capture for trusted input only: for `nativeInput.ts` events the shell captures natively. */
+  const capture = (event: PointerEvent) => {
+    if (event.isTrusted) element.setPointerCapture(event.pointerId);
+  };
+
   const startPan = (event: PointerEvent) => {
-    element.setPointerCapture(event.pointerId);
+    capture(event);
     state = {
       mode: "pan",
       pointerId: event.pointerId,
@@ -587,7 +592,10 @@ export function attachPreviewPointer(
       endDrag(drag, { mode: "idle" });
     }
     reset();
-    if (element.hasPointerCapture(event.pointerId)) element.releasePointerCapture(event.pointerId);
+    // Untrusted events come from `nativeInput.ts`; the shell holds the native capture for them.
+    if (event.isTrusted && element.hasPointerCapture(event.pointerId)) {
+      element.releasePointerCapture(event.pointerId);
+    }
   };
 
   const onLost = (event: PointerEvent) => {

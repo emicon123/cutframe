@@ -67,6 +67,7 @@ export function ChromaKeySection({ targets }: SectionProps) {
         mixed={mixed}
         disabled={disabled}
         onChange={(checked) => (checked ? addChromaKey(ids) : removeChromaKey(ids))}
+        testId="inspector-chroma-enable"
       />
       {on && (
         <>

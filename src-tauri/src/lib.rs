@@ -44,7 +44,7 @@ use crate::ipc::commands;
 use crate::ipc::events::{
     AppInfoChanged, ExportCapabilitiesChanged, ExportReport, JobFinished, JobProgress,
     McpStatusChanged, MediaJobReport, OpenFileRequested, PlaybackTick, PreviewLayout,
-    ProjectChanged, QuitRequested, TranscriptionReport, UpdateProgress,
+    PreviewPointer, ProjectChanged, QuitRequested, TranscriptionReport, UpdateProgress,
 };
 use crate::jobs::{JobManager, Priority, TauriJobHost};
 use crate::preview::Preview;
@@ -128,6 +128,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::open_logs_folder,
             commands::set_preview_rect,
             commands::set_preview_visible,
+            commands::set_preview_cursor,
             commands::set_preview_quality,
             commands::set_preview_view,
             commands::set_preview_overlay,
@@ -227,6 +228,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             UpdateProgress,
             PlaybackTick,
             PreviewLayout,
+            PreviewPointer,
             ExportCapabilitiesChanged,
             ExportReport,
             TranscriptionReport,

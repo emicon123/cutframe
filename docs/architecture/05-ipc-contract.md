@@ -308,6 +308,7 @@ download, the job), `app_core::{captions, subtitles}`, `engine::speech`, `crates
 |---|---|---|---|
 | `setPreviewRect` | `rect: PreviewRect` | — | Physical pixels, webview-relative |
 | `setPreviewVisible` | `visible: bool` | — | Native window show/hide |
+| `setPreviewCursor` | `cursor: PreviewCursor` (`default` / `move` / `crosshair` / `grab` / `grabbing` / `ewResize` / `nsResize` / `nwseResize` / `neswResize` / `rotate` / `notAllowed`) | — | ADR-0005 amendment 2026-12-15, Windows only (a no-op elsewhere): the cursor over the native preview window, a Windows system cursor (`rotate` shows the crosshair, `grabbing` the four-way arrow). Stored and shown on `WM_SETCURSOR`; applied at once when the mouse is over the window or captured by it. The input adapter mirrors the CSS cursor to it |
 | `setPreviewQuality` | `quality: PreviewQuality` (`full` / `half` / `quarter`) | — | Render size divided by 1, 2, 4 (render-graph §8); a UI preference, next frame, also while playing |
 | `setPreviewCompare` | `enabled: bool` | — | Task 0540; the before/after split (left without filters, `adjust`, effects and adjustment clips, right with them, a white divider); preview and `renderFrame` only, never saved or exported; reset to off on project close |
 | `setPreviewView` | `view: PreviewView { zoom: { kind: "fit" } \| { kind: "percent", percent }, panX, panY }` | — | `percent` clamped to `PREVIEW_ZOOM_MIN_PERCENT..=PREVIEW_ZOOM_MAX_PERCENT` (25–400), pan in canvas fractions from the centre clamped to ±0.5 (`null` = 0), ignored at `fit`; black outside the canvas |
@@ -315,7 +316,7 @@ download, the job), `app_core::{captions, subtitles}`, `engine::speech`, `crates
 | `getPreviewLayout` | — | `PreviewLayout` | Task 0360. The last `preview-layout` (start-up, webview reload); empty without an engine or before the first paused frame |
 
 `setPreviewRect` and `setPreviewVisible` are called by a `ResizeObserver` in `PreviewArea`, not by a
-user action. The first five are infallible and fire-and-forget (nothing happens without a preview
+user action. The first six are infallible and fire-and-forget (nothing happens without a preview
 engine).
 
 **Preview layout** (`preview-manipulation.md` §4). Every coordinate of `PreviewLayout` is in
@@ -419,6 +420,7 @@ jobs are logged in `JobHandle::finish` (`warn`; `cancelled` at `info`). Log file
 | `transcription-report` | `{ jobId, track?, captions, language }` | Once per successful transcription, just before its `job-finished`; `track` is `null` when nothing was recognised |
 | `update-progress` | `{ state: "downloading", downloaded, total? }` \| `{ state: "ready" }` \| `{ state: "failed", error }` | During an `installUpdate` download, ≤ 10 Hz; byte counts are decimal strings; exactly one `ready` or `failed` per download |
 | `preview-layout` | `PreviewLayout { canvasRect, layers, handles }` (§4.7) | Task 0360. From the render thread, only while paused: after a present whose layout differs from the last one emitted (so at most once per composite, only on change), and again on the first paused frame after playback. Never during playback |
+| `preview-pointer` | `PreviewPointer { kind, x, y, button, buttons, ctrl, shift, alt, meta, deltaY }` | ADR-0005 amendment 2026-12-15, Windows only. From the preview window's procedure (main thread), one per mouse message over the native preview, not coalesced. `kind` is `down` / `move` / `up` / `cancel` / `wheel` / `dblclick`; `x`, `y` in preview-window pixels (§4.7), outside the window while the mouse is captured (from the first `down` to the `up` that leaves no button held); `button` 0 left, 1 middle, 2 right; `buttons` after the message, DOM bits (1 left, 2 right, 4 middle); `deltaY` for `wheel` in DOM sign, 100 per notch. A left double click is `down`, `up`, `dblclick`; a capture lost any other way (hidden preview, another window, app deactivated) is `cancel`. The window never takes keyboard focus. The UI re-dispatches each as a DOM event on the preview slot |
 | `playback-tick` | `PlaybackTick { time, state, rate, looping, seek, droppedFrames, target }` | From the render thread: at most 60 Hz while playing, and once after every play, pause, shuttle, seek, step, loop toggle, target change, preroll end, end of playback, project replacement and audio device loss (not after a skim change) |
 | `mcp-status-changed` | `McpStatus` | The MCP bridge started, stopped or failed (start-up, `setMcpEnabled`, a listen error) |
 

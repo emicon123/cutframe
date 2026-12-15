@@ -186,11 +186,12 @@ Start the app with `pnpm e2e:app` (isolated data) or `pnpm dev`, and use media f
 | 3 | HDR look | the iPhone HLG / Dolby Vision clip and (if available) an HDR10 PQ clip look like the phone's SDR rendering: no washed-out greys, no clipped highlights, natural skin tones, same look in the preview and in a short H.264 export played in the Windows player |
 | 4 | Playback smoothness | a 4K60 HEVC clip and a 1080p clip play from the timeline for 20 s with sound in sync (clap or speech), no visible stutter, `dropped-frames` stays near 0 on the dev PC's GPU; play/pause with Space responds at once; full screen (F) plays smoothly too |
 | 5 | Portrait and rotated media | the portrait 9:16 clip shows upright in a 9:16 project and pillarboxed in a 16:9 project |
+| 6 | Real-mouse preview input (ADR-0005 amendment 2026-12-15; CDP bypasses this path) | with the OS mouse, not CDP: a click on a picture selects its clip; dragging it moves it (one undo step) and keeps going when the pointer leaves the preview; a corner drag scales; the cursor changes over a layer, a corner and the rotation handle; the chroma key eyedropper picks a colour on click; Ctrl+wheel zooms and a drag pans while zoomed; a double-click on a text clip starts editing; after a press on the preview, Escape and Space still work (focus stays in the webview) |
 
 ### Results
 
 Fill in a row per run (date, who: owner or an agent with computer use, build, result per check
-1–5, notes).
+1–6, notes; check 6 was added on 2026-12-15, earlier rows have no result for it).
 
 | Date | By | Build | 1 | 2 | 3 | 4 | 5 | Notes |
 |---|---|---|---|---|---|---|---|---|

@@ -60,8 +60,13 @@ flowchart LR
 ```
 
 The child window is created **hidden** before the engine starts, as a `WS_CHILD | WS_CLIPSIBLINGS`
-sibling of the WebView2 controller, on top in z-order. `WM_NCHITTEST` answers `HTTRANSPARENT`, so
-clicks pass through to the UI, and the black background brush avoids a white flash. The engine picks
+sibling of the WebView2 controller, on top in z-order, and the black background brush avoids a
+white flash. It takes the mouse itself (ADR-0005 amendment 2026-12-15): `HTTRANSPARENT` cannot pass
+input to WebView2, whose input window is in another process. The window procedure (main thread)
+captures the mouse on a press, maps button, move, double-click, wheel and lost-capture messages to
+the `preview-pointer` event (`PreviewPointer`, preview-window physical pixels, DOM button numbering)
+and shows the cursor last set by `set_preview_cursor` on `WM_SETCURSOR`. It never takes keyboard
+focus. The UI re-dispatches the events as DOM events (`nativeInput.ts`, see `08`). The engine picks
 an adapter that can present to that window before the device is created, so there is one device and
 no late re-creation.
 
@@ -174,8 +179,9 @@ so they never look like dropped frames. It is a debug log line, not an IPC event
 
 ### 4.1 Layout and overlay (task 0360)
 
-`docs/design/preview-manipulation.md`. The UI owns pointer input over the preview (the child window
-answers `HTTRANSPARENT`, the macOS view's `hitTest:` returns nil, ADR-0005 amendment 2026-11-29) and needs to know where each picture is on
+`docs/design/preview-manipulation.md`. The UI owns pointer input over the preview (on Windows the
+child window forwards it as `preview-pointer`, ADR-0005 amendment 2026-12-15; the macOS view's
+`hitTest:` returns nil, amendment 2026-11-29) and needs to know where each picture is on
 screen; the engine draws the editing chrome because the DOM cannot draw over the native window.
 
 - **Geometry from one place.** `LayerPlan::visible_quad()` (the unit quad through

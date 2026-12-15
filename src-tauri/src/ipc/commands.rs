@@ -31,9 +31,9 @@ use super::events::{PlaybackTick, PreviewLayout};
 use super::types::{
     AboutInfo, AppInfo, BuildProfile, CacheInfo, ClipValues, EffectInfo, ExportCapabilities,
     ExportCheck, ExportSettings, ExportTarget, FontFamilyInfo, FontImport, JobId, McpClientConfigs,
-    McpStatus, PlaybackTarget, PreviewMode, PreviewOverlay, PreviewQuality, PreviewRect,
-    PreviewView, ProjectState, RecentProject, RecoveryEntry, SeekMode, ShuttleKey, SpeechModel,
-    SpeechModelInfo, SubtitleImport, TextTemplate, TranscriptionSettings, UpdateInfo,
+    McpStatus, PlaybackTarget, PreviewCursor, PreviewMode, PreviewOverlay, PreviewQuality,
+    PreviewRect, PreviewView, ProjectState, RecentProject, RecoveryEntry, SeekMode, ShuttleKey,
+    SpeechModel, SpeechModelInfo, SubtitleImport, TextTemplate, TranscriptionSettings, UpdateInfo,
 };
 use crate::captions::{self, ModelStore, TranscriptionEnv};
 use crate::export;
@@ -1596,6 +1596,16 @@ pub fn set_preview_visible(app: AppHandle, state: State<'_, AppState>, visible: 
     if let Some(preview) = &state.preview {
         preview.set_visible(&app, visible);
     }
+}
+
+/// The cursor over the native preview window (ADR-0005 amendment 2026-12-15): mirror the CSS
+/// cursor the preview's pointer handling sets. Stored and shown whenever the mouse is over the
+/// preview, at once if it is there now (or the preview has the mouse captured). Windows only: a
+/// no-op elsewhere, where the CSS cursor applies. Fire-and-forget.
+#[tauri::command]
+#[specta::specta]
+pub fn set_preview_cursor(app: AppHandle, cursor: PreviewCursor) {
+    crate::preview::set_cursor(&app, cursor);
 }
 
 /// The preview's resolution (render-graph.md §8): the preview composites at the size it is

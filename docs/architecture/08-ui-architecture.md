@@ -584,14 +584,19 @@ track menu. Actions: Edit → Auto captions…, Merge captions (Ctrl+M), Split c
 (SRT of the panel's track). The export dialog shows a read-only "Captions: burned in (N) / hidden"
 line for video.
 
-**Direct manipulation in the preview** (task 0360, `preview-manipulation.md`; F1.64-F1.66). The DOM
-under the native preview receives pointer input (`HTTRANSPARENT`, ADR-0005 amendment 2026-11-29);
-the engine draws the outlines, handles and guides, nothing is drawn in the DOM.
+**Direct manipulation in the preview** (task 0360, `preview-manipulation.md`; F1.64-F1.66).
+`pointer.ts` handles DOM pointer events on the picture element. On macOS they come from the webview
+(the native view's `hitTest:` returns nil). On Windows the native window takes the mouse and the
+shell emits `preview-pointer`; `nativeInput.ts` re-dispatches each one as an untrusted DOM event on
+the preview slot and mirrors the picture element's CSS cursor to `setPreviewCursor` (ADR-0005
+amendment 2026-12-15, `preview-manipulation.md` §6.1). The engine draws the outlines, handles and
+guides, nothing is drawn in the DOM.
 
 | Module | Role |
 |---|---|
 | `manipulate.ts` (pure, tested) | `normalizeLayout` (drops non-finite points), `toWindow` (client → preview-window px: `(client − area) × dpr`), `hitLayer` (point in the convex quad, either winding; a selected layer under the pointer wins, else the top-most), `hitHandle` (rotation handle, then nearest corner, within 8 CSS px; never on a locked layer), `cornerCursor` (by the on-screen diagonal), the drag values (below) and move snapping |
 | `pointer.ts` | `attachPreviewPointer(element, deps)`: the state machine below, Ctrl+wheel zoom and panning; stores and IPC come in as `PreviewPointerDeps` (`appPointerDeps` in the app, fakes in tests). `PreviewArea`'s `usePreviewPointer` attaches it to the picture element |
+| `nativeInput.ts` | Windows, `native` mode: `preview-pointer` → `pointerdown/move/up/cancel` (`pointerId` 1, mouse), `wheel`, `dblclick` on the slot, client position `(round(slot.left × dpr) + x) / dpr`; blurs the focused element on `down`; a `MutationObserver` maps `style.cursor` to `PreviewCursor`. `pointer.ts` sets DOM pointer capture for trusted events only |
 | `overlaySync.ts` | `startPreviewSync()` (from `App`): `previewLayout` → `previewStore.layout`, `getPreviewLayout` once unless an event came first; `setPreviewOverlay({ selected, guides, pixelRatio })` at start-up, on every selection change, on a `devicePixelRatio` change (window `resize`) and, through `setPreviewGuides`, on a guide change at most once per animation frame |
 
 Drag values, all from the press-time layout and the start values, so every update is absolute

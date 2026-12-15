@@ -40,6 +40,8 @@ function mockPreview(extra: Partial<MockCommandHandlers> = {}) {
     setPreviewVisible: ({ visible }) => {
       calls.push(`visible ${visible}`);
     },
+    // The native input adapter mirrors the picture's CSS cursor (hover, pan).
+    setPreviewCursor: () => undefined,
   });
 }
 

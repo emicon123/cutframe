@@ -37,12 +37,14 @@ import { TextEditDock } from "@/features/text/TextEditDock";
 import { t } from "@/i18n";
 import { mediaUrl } from "@/ipc/media";
 import { watchDevicePixelRatio } from "@/lib/pixelRatio";
+import { isMac } from "@/lib/platform";
 import { formatTimecode } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { useAppStore } from "@/stores/appStore";
 import { playheadStore } from "@/stores/playheadStore";
 import { useProjectStore } from "@/stores/projectStore";
 
+import { attachNativeInput } from "./nativeInput";
 import { usePreviewOccluder } from "./occlusion";
 import { attachPreviewPointer } from "./pointer";
 import {
@@ -79,7 +81,7 @@ export function PreviewArea() {
     >
       <SourceBar />
       <div ref={pictureRef} className="relative min-h-0 flex-1 bg-preview-bg">
-        {mode === "native" && <NativePreviewSlot />}
+        {mode === "native" && <NativePreviewSlot picture={pictureRef} />}
         {mode === "frames" && <FramePreview />}
         {mode === "unavailable" && <PreviewMessage text={t.preview.unavailable} />}
         {mode === undefined && <PreviewMessage text={t.preview.loading} />}
@@ -97,9 +99,9 @@ function PreviewMessage({ text }: { text: string }) {
 
 /**
  * Pointer input over the picture (`pointer.ts`): select, move, scale and rotate layers while
- * paused, Ctrl+wheel zoom and drag-to-pan while zoomed. The native preview lets pointer input
- * through to the webview (`HTTRANSPARENT` on Windows, `hitTest:` returning nil on macOS), so the
- * DOM under it receives these events.
+ * paused, Ctrl+wheel zoom and drag-to-pan while zoomed. On macOS the native view lets pointer
+ * input through (`hitTest:` returns nil); on Windows the native window captures the mouse and
+ * `nativeInput.ts` re-dispatches it as DOM events on the slot (ADR-0005 amendment 2026-12-15).
  */
 function usePreviewPointer(ref: RefObject<HTMLDivElement | null>) {
   useEffect(() => {
@@ -116,9 +118,17 @@ function usePreviewPointer(ref: RefObject<HTMLDivElement | null>) {
  * This is the only place that calls `setPreviewVisible`: overlays register through
  * `usePreviewOccluder` and the preview is hidden while any is open.
  */
-function NativePreviewSlot() {
+function NativePreviewSlot({ picture }: { picture: RefObject<HTMLDivElement | null> }) {
   const ref = useRef<HTMLDivElement>(null);
   const occluded = useAppStore((s) => s.previewOccluders > 0);
+
+  // Windows: the native window takes the mouse; its input arrives as `preview-pointer` events.
+  useEffect(() => {
+    const slot = ref.current;
+    const element = picture.current;
+    if (!slot || !element || isMac()) return;
+    return attachNativeInput(slot, element);
+  }, [picture]);
 
   useEffect(() => {
     const element = ref.current;

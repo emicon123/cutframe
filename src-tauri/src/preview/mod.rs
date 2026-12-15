@@ -29,7 +29,7 @@ use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_specta::Event;
 
 use crate::ipc::events::{self, AppInfoChanged, PlaybackTick};
-use crate::ipc::types::{AppInfo, PreviewMode, PreviewRect};
+use crate::ipc::types::{AppInfo, PreviewCursor, PreviewMode, PreviewRect};
 
 /// Largest frame served to the UI in `frames` mode.
 const MAX_FRAME_SIZE: (u32, u32) = (1920, 1080);
@@ -333,6 +333,20 @@ impl Preview {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
+}
+
+/// Stores the cursor over the native preview window and shows it at once if the mouse is there
+/// (`set_preview_cursor`). Windows only (ADR-0005 amendment 2026-12-15); a no-op elsewhere.
+pub fn set_cursor(app: &AppHandle, cursor: PreviewCursor) {
+    #[cfg(windows)]
+    {
+        windows::store_cursor(cursor);
+        if let Err(err) = app.run_on_main_thread(windows::apply_cursor) {
+            tracing::warn!(%err, "cannot set the preview cursor");
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (app, cursor);
 }
 
 /// The two inputs that decide whether the preview is on screen and rendering (ADR-0005 §3): the
