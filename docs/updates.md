@@ -101,8 +101,19 @@ is missing or the public key is still the placeholder.
    The `publish` job then writes `latest.json`, checks it and uploads it, and **publishes the
    release as the latest release** (not a pre-release). From that moment every installed copy is
    offered the update. Pushing the tag is therefore the rollout step: there is no manual publish.
-   Before tagging, run the manual CI on both platforms (`gh workflow run ci.yml`): the macOS job is
-   the only macOS gate (ADR-0010 decision 10).
+   Before tagging, run the manual CI checks on both platforms (`gh workflow run ci.yml`): the macOS
+   job is the only macOS gate (ADR-0010 decision 10).
+
+   The package checks run on the artifacts that ship, not on a separate CI build: after uploading,
+   the `windows` job runs `scripts/check-windows-installer.ps1` on the installer (silent install,
+   `--smoke-test`, installed FFmpeg DLL licence, licence/font/effect files, per-user `.cutframe`
+   association with an `asInvoker` manifest, silent uninstall), and the `macos` job runs
+   `scripts/check-macos-bundle.sh` on `Cutframe.app` (FFmpeg via `@rpath`, macOS 13.0, ad-hoc
+   signature, FFmpeg dylib licence, resources, `--smoke-test`) plus the updater-archive and `.dmg`
+   checks. The assets are already in the draft then; a failed check fails the job, `publish` does
+   not run, and the draft stays invisible to installed copies. `gh workflow run ci.yml -f
+   package=true` runs the same scripts on a CI build, for packaging or installer changes before a
+   release.
 
    `latest.json` looks like this (the plugin looks up `{os}-{arch}-{installer}` first, then
    `{os}-{arch}`, so both spellings are listed):
@@ -131,7 +142,7 @@ workflow (it reuses the draft) or delete the draft.
 
 Publishing cannot really be taken back: a bad update that is already installed has to be fixed by
 a newer one. To try a build before it rolls out, install the `-setup.exe` from a local
-`pnpm tauri build` (or the zipped `.app` artifact of the manual macOS CI job), or temporarily remove the "Publish the release" step from `release.yml` and
+`pnpm tauri build` (or the zipped `.app` artifact of a manual CI run with `-f package=true`), or temporarily remove the "Publish the release" step from `release.yml` and
 publish the draft by hand (`gh release edit vX.Y.Z --draft=false --latest`).
 
 `notes`, `version` and `pub_date` in `latest.json` are fixed at build time. Editing the release

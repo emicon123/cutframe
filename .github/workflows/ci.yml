@@ -2,9 +2,17 @@ name: CI
 
 # Manual only (decision of 2026-11-22): local checks on the Windows machine are the gate, so CI does
 # not run on push or pull requests. Start it with `gh workflow run ci.yml` when a clean-checkout run
-# is wanted (before a release, after packaging changes). The macOS job (ADR-0010 decision 10) is the
-# gate for macOS-specific changes: `gh workflow run ci.yml -f platforms=macos` runs it alone.
-# `-f e2e=true` adds the end-to-end suite to the Windows installer job (docs/testing-e2e.md).
+# is wanted (before a release tag, after packaging changes). The macOS job (ADR-0010 decision 10) is
+# the gate for macOS-specific changes: `gh workflow run ci.yml -f platforms=macos` runs it alone.
+#
+#   gh workflow run ci.yml                     checks jobs only (the pre-tag gate, AGENTS.md)
+#   gh workflow run ci.yml -f package=true     also the installer / app bundle build, smoke test and
+#                                              package checks (after packaging, installer or
+#                                              macOS-bundle changes)
+#   gh workflow run ci.yml -f e2e=true         also the end-to-end suite on Windows (docs/testing-e2e.md)
+#
+# Releases do not need `package=true`: release.yml runs the same package checks
+# (scripts/check-windows-installer.ps1, scripts/check-macos-bundle.sh) on the artifacts it ships.
 on:
   workflow_dispatch:
     inputs:
@@ -13,14 +21,19 @@ on:
         type: choice
         options: [both, windows, macos]
         default: both
+      package:
+        description: Also build the installer / app bundle and run the smoke test and package checks (after packaging changes; releases run these checks in release.yml)
+        type: boolean
+        default: false
       e2e:
-        description: Also run the e2e suite (pnpm e2e, docs/testing-e2e.md) after the Windows smoke test
+        description: Also run the e2e suite (pnpm e2e, docs/testing-e2e.md) on Windows
         type: boolean
         default: false
 
-# Keyed by the input too, so a macOS-only run does not cancel a Windows-only run on the same ref.
+# Keyed by the inputs too, so a macOS-only run does not cancel a Windows-only run on the same ref,
+# nor a packaging run a checks-only run.
 concurrency:
-  group: ci-${{ github.ref }}-${{ inputs.platforms }}
+  group: ci-${{ github.ref }}-${{ inputs.platforms }}-${{ inputs.package }}-${{ inputs.e2e }}
   cancel-in-progress: true
 
 env:
@@ -30,10 +43,10 @@ jobs:
   # Windows is the primary platform (CLAUDE.md, ADR-0010). Local checks on the developer's Windows
   # machine are the gate; these jobs are an optional, manually started clean-checkout run.
   #
-  # Each platform runs two jobs in parallel (same checks as one job, about half the wall time): the
-  # checks job (`pnpm check` steps, cargo-deny) and the package job (release build, installer or
-  # bundle checks, smoke test). The package job does not need the checks job's output, so it does not
-  # wait for it; the release build has its own cargo profile and would not reuse the debug build
+  # Each platform has a checks job (`pnpm check` steps, cargo-deny), which always runs, and a package
+  # job (release build, installer or bundle checks, smoke test), which runs only with `package=true`
+  # (on Windows also for `e2e=true`). They run in parallel: the package job does not need the checks
+  # job's output, and the release build has its own cargo profile and would not reuse the debug build
   # anyway. Each job has its own rust-cache entry (the key includes the job id), so the release
   # target does not evict the dev/test target. Cheap checks run first so a formatting or UI error
   # fails within minutes, before the Rust build.
@@ -139,9 +152,11 @@ jobs:
       - name: Licences, advisories, bans and sources (cargo-deny)
         run: cargo deny --all-features check
 
+  # The installer build and its checks (input `package`) and the e2e suite (input `e2e`) share this
+  # job's toolchain setup; each part runs only when its input is set.
   windows-installer:
-    name: Windows (installer, smoke test)
-    if: inputs.platforms != 'macos'
+    name: Windows (installer, smoke test, e2e)
+    if: inputs.platforms != 'macos' && (inputs.package || inputs.e2e)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -202,167 +217,29 @@ jobs:
         run: pnpm gen:licenses
 
       - name: Build NSIS installer
+        if: inputs.package
         run: pnpm tauri build
 
-      # `--smoke-test` (src-tauri/src/smoke_test.rs) renders one offscreen frame, then presents 30
-      # frames into the native preview child window (ADR-0005 §7). The runner has no GPU, so the
-      # normal adapter selection ends on WARP; WGPU_FORCE_FALLBACK_ADAPTER is deliberately not set,
-      # so CI walks the same selection path as users' machines.
-      - name: Install silently and run the smoke test
-        shell: pwsh
-        timeout-minutes: 5 # backstop; the app's own watchdog exits with code 5 after 90 s
-        env:
-          NO_COLOR: "1" # plain tracing output, no ANSI escapes
-        run: |
-          # Like a user's machine: the installed exe must load the FFmpeg DLLs that the installer put
-          # next to it, not the provisioned .ffmpeg\bin that the build steps put on PATH.
-          $env:Path = ($env:Path -split ';' | Where-Object { $_ -notlike '*\.ffmpeg\bin' }) -join ';'
-          $installer = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
-          Start-Process -FilePath $installer.FullName -ArgumentList '/S' -Wait
-          $dir = Join-Path $env:LOCALAPPDATA 'Cutframe'
-          $exe = Get-ChildItem $dir -Filter *.exe | Where-Object { $_.Name -notlike 'uninstall*' } | Select-Object -First 1
-          if (-not $exe) { throw "App not found in $dir" }
-
-          # Exit codes of src-tauri/src/smoke_test.rs (keep in sync with `Outcome`).
-          $reasons = @{
-            1 = 'no offscreen frame rendered'
-            2 = 'no GPU adapter, the preview is unavailable'
-            3 = 'no adapter can present to the native preview window'
-            4 = 'fewer than 30 frames presented to the preview window within 20 s'
-            5 = 'watchdog: the smoke test did not finish within 90 s (hang)'
-            6 = 'linked FFmpeg failed the LGPL licence check'
-          }
-
-          # The release exe is a GUI-subsystem app: Start-Process -Wait loses its log, piping keeps
-          # stdout (tracing) and $LASTEXITCODE. stderr is merged so panics end up in the log; it must
-          # not fail the step by itself (WebView2 may print "Failed to unregister class ..."), and a
-          # non-zero exit code must not throw before the log is printed.
-          $ErrorActionPreference = 'Continue'
-          $PSNativeCommandUseErrorActionPreference = $false
-          $log = & $exe.FullName --smoke-test 2>&1 | ForEach-Object { "$_" } | Out-String
-          $code = $LASTEXITCODE
-          $ErrorActionPreference = 'Stop'
-          $log = $log -replace "$([char]27)\[[0-9;]*m", ''
-
-          Write-Host "----- smoke test log ($($exe.FullName)) -----"
-          Write-Host $log.TrimEnd()
-          Write-Host "----- exit code $code -----"
-
-          function Fail([string] $message) {
-            Write-Host "::error title=Smoke test failed::$message"
-            exit 1
-          }
-          if ($code -ne 0) {
-            $reason = $reasons[$code]
-            if (-not $reason) { $reason = 'unexpected exit code (crash or panic?)' }
-            Fail ('exit code {0} (0x{0:X8}): {1}' -f $code, $reason)
-          }
-          # Exit 0 alone is not enough: a silent fallback to the offscreen `frames` mode must not pass.
-          $line = $log -split "`r?`n" | Where-Object { $_ -match 'smoke test passed' } | Select-Object -Last 1
-          if (-not $line) { Fail 'exit code 0 but no "smoke test passed" line in the log' }
-          if ($line -notmatch '\bmode=Native\b') { Fail "preview is not in Native mode: $line" }
-          if ($line -notmatch '\bbackend=Dx12\b') { Fail "preview is not on D3D12 (ADR-0001): $line" }
-          if ($line -notmatch '\bpresented=(\d+)\b' -or [int]$Matches[1] -lt 30) {
-            Fail "fewer than 30 frames presented: $line"
-          }
-          Write-Host "Smoke test passed: $line"
-
-      # Licence gate on what users actually get: the DLLs the installer put next to the .exe.
-      # Separate steps, so each one fails on its own exit code.
-      - name: Installed FFmpeg DLLs are the pinned LGPL build
-        run: ./scripts/check-ffmpeg-license.ps1 -Path (Join-Path $env:LOCALAPPDATA 'Cutframe')
-
-      - name: Installed FFmpeg licence and notice are present
-        run: |
-          foreach ($f in 'licenses\ffmpeg\LICENSE.txt', 'licenses\ffmpeg\NOTICE.txt') {
-            $p = Join-Path (Join-Path $env:LOCALAPPDATA 'Cutframe') $f
-            if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "missing $p" }
-          }
-          if (-not (Select-String -LiteralPath (Join-Path $env:LOCALAPPDATA 'Cutframe\licenses\ffmpeg\LICENSE.txt') -Pattern 'GNU LESSER GENERAL PUBLIC LICENSE' -Quiet)) {
-            throw 'licenses\ffmpeg\LICENSE.txt is not the LGPL text'
-          }
-
-      # Bundled fonts (ADR-0009 §4): the shell reads resource_dir()/fonts, and Noto Sans is the
-      # default family of new titles, so a missing file means titles render with no font.
-      - name: Installed bundled fonts and effect packages are present
-        run: |
-          foreach ($f in 'fonts\NotoSans\NotoSans-Regular.ttf', 'fonts\NotoSans\OFL.txt',
-              'effects\warm-film\effect.json', 'effects\warm-film\shader.wgsl',
-              'effects\gaussian-blur\effect.json', 'effects\gaussian-blur\shader.wgsl') {
-            $p = Join-Path (Join-Path $env:LOCALAPPDATA 'Cutframe') $f
-            if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "missing $p" }
-          }
-
-      # File association (docs/design/platform-integration.md §5): Tauri's NSIS template writes it
-      # with `SHELL_CONTEXT` (= SHCTX), which `SetShellVarContext current` (installMode currentUser)
-      # maps to HKCU. The runner is an admin account, so a silent install cannot prove "no UAC";
-      # instead the installer's manifest must request `asInvoker` (RequestExecutionLevel user), and
-      # nothing may land in HKLM.
-      - name: File association is per-user (HKCU, no admin)
-        shell: pwsh
-        run: |
-          function Fail([string] $message) {
-            Write-Host "::error title=File association check failed::$message"
-            exit 1
-          }
-          $installer = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
-          $bytes = [System.IO.File]::ReadAllBytes($installer.FullName)
-          $text = [System.Text.Encoding]::ASCII.GetString($bytes)
-          if ($text -notmatch 'requestedExecutionLevel\s+level="(\w+)"') { Fail 'no requestedExecutionLevel in the installer manifest' }
-          if ($Matches[1] -ne 'asInvoker') { Fail "installer requests elevation: level=$($Matches[1])" }
-
-          $dir = Join-Path $env:LOCALAPPDATA 'Cutframe'
-          $exe = Get-ChildItem $dir -Filter *.exe | Where-Object { $_.Name -notlike 'uninstall*' } | Select-Object -First 1
-          if (-not $exe) { Fail "App not found in $dir" }
-          $ext = 'HKCU:\Software\Classes\.cutframe'
-          $progId = 'HKCU:\Software\Classes\Cutframe.Project'
-          if (-not (Test-Path $ext)) { Fail "$ext is missing" }
-          $extDefault = (Get-Item $ext).GetValue('')
-          if ($extDefault -ne 'Cutframe.Project') { Fail "$ext default is '$extDefault', expected 'Cutframe.Project'" }
-          if (-not (Test-Path "$progId\shell\open\command")) { Fail "$progId\shell\open\command is missing" }
-          $command = (Get-Item "$progId\shell\open\command").GetValue('')
-          $expected = '"{0}" "%1"' -f $exe.FullName
-          if ($command -ne $expected) { Fail "open command is '$command', expected '$expected'" }
-          foreach ($key in 'HKLM:\Software\Classes\.cutframe', 'HKLM:\Software\Classes\Cutframe.Project') {
-            if (Test-Path $key) { Fail "$key exists: the association must be per-user" }
-          }
-          Write-Host "Association OK: .cutframe -> Cutframe.Project -> $command (installer level=asInvoker)"
-
-      # APP_UNASSOCIATE deletes the ProgID key and restores `.cutframe`'s previous default value (empty
-      # on a fresh runner); it leaves the `.cutframe` key with a `Cutframe.Project_backup` value behind.
-      # `_?=` runs the uninstaller in place, so -Wait really waits for it (it does not delete itself).
-      - name: Uninstall silently and check the association is removed
-        shell: pwsh
-        run: |
-          function Fail([string] $message) {
-            Write-Host "::error title=Uninstall check failed::$message"
-            exit 1
-          }
-          $dir = Join-Path $env:LOCALAPPDATA 'Cutframe'
-          $uninstaller = Join-Path $dir 'uninstall.exe'
-          if (-not (Test-Path $uninstaller)) { Fail "$uninstaller is missing" }
-          $p = Start-Process -FilePath $uninstaller -ArgumentList '/S', "_?=$dir" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { Fail "uninstaller exited with $($p.ExitCode)" }
-          $progId = 'HKCU:\Software\Classes\Cutframe.Project'
-          if (Test-Path $progId) { Fail "$progId still exists after uninstall" }
-          $ext = 'HKCU:\Software\Classes\.cutframe'
-          if (Test-Path $ext) {
-            $extDefault = (Get-Item $ext).GetValue('')
-            if ($extDefault -eq 'Cutframe.Project') { Fail "$ext still points at Cutframe.Project" }
-          }
-          $left = Get-ChildItem $dir -Filter *.exe | Where-Object { $_.Name -notlike 'uninstall*' }
-          if ($left) { Fail "app exe still present after uninstall: $($left.FullName -join ', ')" }
-          Write-Host 'Uninstall OK: ProgID removed, .cutframe no longer associated, app exe deleted'
+      # scripts/check-windows-installer.ps1, the same checks release.yml runs on the shipped
+      # installer: silent install, `--smoke-test` (one offscreen frame, then 30 frames presented into
+      # the native preview child window, ADR-0005 §7; the runner has no GPU, so the normal adapter
+      # selection ends on WARP), the installed FFmpeg DLL licence, licence/notice/font/effect files,
+      # the per-user file association with an asInvoker manifest, and the silent uninstall.
+      - name: Installer checks and smoke test
+        if: inputs.package
+        timeout-minutes: 10 # backstop; the app's own watchdog exits with code 5 after 90 s
+        run: ./scripts/check-windows-installer.ps1 -Installer 'target/release/bundle/nsis/*-setup.exe'
 
       - uses: actions/upload-artifact@v7
+        if: inputs.package
         with:
           name: cutframe-windows-installer
           path: target/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
 
       # Optional (input `e2e`, off by default): the Playwright suite over CDP against the e2e build
-      # (debug profile, `--features e2e`, own target/e2e folder; design e2e-testing.md §6). It builds
-      # the app a second time, so it adds several minutes; the runner has no GPU, so the app renders
+      # (debug profile, `--features e2e`, own target/e2e folder; design e2e-testing.md §6). With
+      # `package=true` it builds the app a second time, so it adds several minutes; the runner has no GPU, so the app renders
       # on WARP like the smoke test. Specs that need the owner's real media (CUTFRAME_TEST_MEDIA) skip.
       - name: End-to-end suite (pnpm e2e)
         if: inputs.e2e
@@ -375,8 +252,8 @@ jobs:
           if-no-files-found: warn
 
   # macOS 13+ on Apple Silicon (ADR-0010). No Mac is available, so these jobs are the macOS gate
-  # (decision 10): FFmpeg setup, the `pnpm check` steps, the .app bundle, bundle checks (rpaths,
-  # Frameworks, minimum OS, ad-hoc signature, licences) and the smoke test.
+  # (decision 10): FFmpeg setup and the `pnpm check` steps, plus (input `package`) the .app bundle,
+  # the bundle checks (rpaths, Frameworks, minimum OS, ad-hoc signature, licences) and the smoke test.
   #
   # Unlike the Windows jobs, the checks do not stop at the first failure: while the port is in
   # progress (tasks 0430-0470) a run should show everything that is still broken. Every check after
@@ -474,11 +351,12 @@ jobs:
       # cargo-deny is not repeated here: the Windows job runs it with --all-features, and its result
       # does not depend on the host.
 
-  # The macOS app bundle, its checks and the smoke test, in parallel with `macos` (see the
-  # Windows jobs). Same env as `macos`: the release build compiles whisper.cpp and Rust code too.
+  # The macOS app bundle, its checks and the smoke test (input `package`), in parallel with `macos`
+  # (see the Windows jobs). Same env as `macos`: the release build compiles whisper.cpp and Rust code
+  # too.
   macos-bundle:
     name: macOS arm64 (app bundle, smoke test)
-    if: inputs.platforms != 'windows'
+    if: inputs.platforms != 'windows' && inputs.package
     runs-on: macos-latest # arm64 (Apple Silicon); ADR-0010: no Intel or universal build
     timeout-minutes: 120
     env:
@@ -535,188 +413,24 @@ jobs:
         if: ${{ !cancelled() && steps.ffmpeg.outcome == 'success' }}
         run: pnpm tauri build --bundles app
 
-      - name: Locate the app bundle
-        id: app
+      # scripts/check-macos-bundle.sh, the same checks release.yml runs on the shipped bundle: FFmpeg
+      # via @rpath from Contents/Frameworks (no absolute or build-machine paths), macOS 13.0 in
+      # Info.plist, the executable and every dylib, the ad-hoc signature (ADR-0010 decision 8), the
+      # bundled FFmpeg dylib licence, licence/font/effect resources, and `--smoke-test` with 30 frames
+      # presented into the native preview's CAMetalLayer view on the runner's paravirtual Metal
+      # device (backend=Metal). It runs every check and reports every failure before it fails.
+      - name: App bundle checks and smoke test
         if: ${{ !cancelled() && steps.bundle.outcome == 'success' }}
-        run: |
-          app="$PWD/target/release/bundle/macos/Cutframe.app"
-          if [ ! -d "$app" ]; then
-            echo "::error title=App bundle missing::$app not found"
-            ls -la target/release/bundle/macos || true
-            exit 1
-          fi
-          exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
-          echo "app=$app" >> "$GITHUB_OUTPUT"
-          echo "bin=$app/Contents/MacOS/$exe" >> "$GITHUB_OUTPUT"
-          echo "App: $app"
-          echo "Executable: $app/Contents/MacOS/$exe"
-          find "$app" -maxdepth 3 | sort
-
-      # The app loads FFmpeg only through @rpath from Contents/Frameworks: no absolute path into the
-      # build machine (.ffmpeg/lib, Homebrew), no rpath other than the bundle's own.
-      - name: Bundle links FFmpeg via @rpath from Contents/Frameworks
-        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
-        env:
-          APP: ${{ steps.app.outputs.app }}
-          BIN: ${{ steps.app.outputs.bin }}
-        run: |
-          fail=0
-          err() { echo "::error title=Bundle linkage::$1"; fail=1; }
-          fw="$APP/Contents/Frameworks"
-
-          echo "----- otool -L $BIN -----"
-          otool -L "$BIN"
-          libs=$(otool -L "$BIN" | tail -n +2 | awk '{print $1}')
-          ff=$(echo "$libs" | grep -E '/lib(av|sw|postproc)[a-z]*\.' || true)
-          [ -n "$ff" ] || err "the executable links no FFmpeg library"
-          for l in $ff; do
-            case "$l" in
-              @rpath/*) [ -f "$fw/${l#@rpath/}" ] || err "$l is linked but $fw/${l#@rpath/} is missing" ;;
-              *) err "FFmpeg linked by absolute path, not @rpath: $l" ;;
-            esac
-          done
-          for l in $libs; do
-            case "$l" in
-              @rpath/*|/usr/lib/*|/System/Library/*) ;;
-              *) err "non-system library outside the bundle: $l" ;;
-            esac
-          done
-
-          echo "----- LC_RPATH -----"
-          rpaths=$(otool -l "$BIN" | awk '/cmd LC_RPATH/{f=1} f&&/ path /{print $2; f=0}')
-          echo "$rpaths"
-          echo "$rpaths" | grep -qx '@executable_path/../Frameworks' || err "no LC_RPATH @executable_path/../Frameworks"
-          for r in $rpaths; do
-            case "$r" in
-              @executable_path/*|@loader_path/*) ;;
-              *) err "absolute LC_RPATH in the shipped binary: $r" ;;
-            esac
-          done
-
-          echo "----- Contents/Frameworks -----"
-          ls -la "$fw"
-          for d in "$fw"/*.dylib; do
-            [ -e "$d" ] || { err "no dylibs in $fw"; break; }
-            for l in $(otool -L "$d" | tail -n +2 | awk '{print $1}'); do
-              case "$l" in
-                @rpath/*) [ -f "$fw/${l#@rpath/}" ] || err "$(basename "$d") needs $l, missing from Frameworks" ;;
-                /usr/lib/*|/System/Library/*) ;;
-                *) err "$(basename "$d") links a library outside the bundle: $l" ;;
-              esac
-            done
-          done
-          exit $fail
-
-      # ADR-0010 decision 2: macOS 13.0 everywhere (Info.plist, the executable, the dylibs).
-      - name: Bundle targets macOS 13.0
-        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
-        env:
-          APP: ${{ steps.app.outputs.app }}
-          BIN: ${{ steps.app.outputs.bin }}
-        run: |
-          fail=0
-          plist=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP/Contents/Info.plist" || true)
-          echo "LSMinimumSystemVersion: $plist"
-          [ "$plist" = "13.0" ] || { echo "::error title=Minimum OS::LSMinimumSystemVersion is '$plist', expected 13.0"; fail=1; }
-          # awk reads to the end (no `exit`): an early exit would SIGPIPE otool and fail under pipefail.
-          minos() { otool -l "$1" | awk '/cmd LC_BUILD_VERSION/{f=1} f && !done && / minos /{print $2; done=1}'; }
-          m=$(minos "$BIN")
-          echo "$(basename "$BIN"): minos $m"
-          [ "$m" = "13.0" ] || { echo "::error title=Minimum OS::executable minos is '$m', expected 13.0"; fail=1; }
-          for d in "$APP"/Contents/Frameworks/*.dylib; do
-            m=$(minos "$d")
-            echo "$(basename "$d"): minos $m"
-            # Newer than 13.0 would stop the app from loading on macOS 13.
-            if [ -z "$m" ] || [ "$(printf '%s\n13.0\n' "$m" | sort -t. -k1,1n -k2,2n | tail -n 1)" != "13.0" ]; then
-              echo "::error title=Minimum OS::$(basename "$d") minos is '$m', above 13.0"; fail=1
-            fi
-          done
-          exit $fail
-
-      # Ad-hoc signature (ADR-0010 decision 8): arm64 code must be signed to run, and a dylib changed
-      # after signing makes macOS call the app "damaged".
-      - name: Code signature is valid (ad-hoc)
-        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
-        env:
-          APP: ${{ steps.app.outputs.app }}
-        run: |
-          codesign -dv --verbose=2 "$APP" 2>&1
-          codesign --verify --deep --strict --verbose=2 "$APP"
-
-      # Licence gate on what users get: the dylibs inside the bundle (same rules as .ffmpeg/lib; it
-      # also fails if a library listed in scripts/ffmpeg.json is missing from Frameworks).
-      - name: Bundled FFmpeg dylibs are the pinned LGPL build
-        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
-        run: node scripts/check-ffmpeg-license.mjs "${{ steps.app.outputs.app }}/Contents/Frameworks" --platform macos-arm64
-
-      - name: Bundled FFmpeg licence, notice, fonts and effect packages are present
-        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
-        env:
-          RES: ${{ steps.app.outputs.app }}/Contents/Resources
-        run: |
-          fail=0
-          for f in licenses/ffmpeg/LICENSE.txt licenses/ffmpeg/NOTICE.txt fonts/NotoSans/NotoSans-Regular.ttf fonts/NotoSans/OFL.txt effects/warm-film/effect.json effects/gaussian-blur/effect.json; do
-            [ -f "$RES/$f" ] || { echo "::error title=Bundle resources::missing Contents/Resources/$f"; fail=1; }
-          done
-          if [ -f "$RES/licenses/ffmpeg/LICENSE.txt" ] && ! grep -q 'GNU LESSER GENERAL PUBLIC LICENSE' "$RES/licenses/ffmpeg/LICENSE.txt"; then
-            echo "::error title=Bundle resources::licenses/ffmpeg/LICENSE.txt is not the LGPL text"; fail=1
-          fi
-          exit $fail
-
-      # `--smoke-test` (src-tauri/src/smoke_test.rs) on the bundled executable: the LGPL check of the
-      # loaded FFmpeg, one offscreen frame, then 30 frames presented into the native preview's
-      # CAMetalLayer view on the runner's paravirtual Metal device (ADR-0005 amendment 2026-11-30,
-      # task 0440). Same checks as Windows, with backend=Metal: a fallback to the `frames` mode
-      # (exit code 3) or a missing Metal adapter (exit code 2) fails the step.
-      - name: Smoke test (bundled app)
-        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
-        timeout-minutes: 5 # backstop; the app's own watchdog exits with code 5 after 90 s
-        env:
-          BIN: ${{ steps.app.outputs.bin }}
-          NO_COLOR: "1"
-        run: |
-          set +e
-          log=$("$BIN" --smoke-test 2>&1)
-          code=$?
-          set -e
-          echo "----- smoke test log ($BIN) -----"
-          printf '%s\n' "$log"
-          echo "----- exit code $code -----"
-          # Exit codes of src-tauri/src/smoke_test.rs (keep in sync with `Outcome`).
-          case $code in
-            0) ;;
-            1) reason='no offscreen frame rendered' ;;
-            2) reason='no GPU adapter (no Metal device), the preview is unavailable' ;;
-            3) reason='the native preview view has no surface (fell back to the frames mode)' ;;
-            4) reason='fewer than 30 frames presented to the preview view within 20 s' ;;
-            5) reason='watchdog: the smoke test did not finish within 90 s (hang)' ;;
-            6) reason='linked FFmpeg failed the LGPL licence check' ;;
-            *) reason='unexpected exit code (crash, panic or dyld error?)' ;;
-          esac
-          if [ "$code" -ne 0 ]; then
-            echo "::error title=Smoke test failed::exit code $code: $reason"
-            exit 1
-          fi
-          line=$(printf '%s\n' "$log" | grep 'smoke test passed' | tail -n 1 || true)
-          if [ -z "$line" ]; then
-            echo '::error title=Smoke test failed::exit code 0 but no "smoke test passed" line in the log'
-            exit 1
-          fi
-          fail() { echo "::error title=Smoke test failed::$1"; exit 1; }
-          # Exit 0 alone is not enough: a silent fallback to the `frames` mode must not pass.
-          printf '%s\n' "$line" | grep -Eq '(^|[^[:alnum:]_])mode=Native([^[:alnum:]_]|$)' || fail "preview is not in Native mode: $line"
-          printf '%s\n' "$line" | grep -Eq '(^|[^[:alnum:]_])backend=Metal([^[:alnum:]_]|$)' || fail "preview is not on Metal (ADR-0010): $line"
-          presented=$(printf '%s\n' "$line" | sed -nE 's/.*[^[:alnum:]_]presented=([0-9]+).*/\1/p')
-          [ -n "$presented" ] && [ "$presented" -ge 30 ] || fail "fewer than 30 frames presented: $line"
-          echo "Smoke test passed: $line"
+        timeout-minutes: 10 # backstop; the app's own watchdog exits with code 5 after 90 s
+        run: bash scripts/check-macos-bundle.sh target/release/bundle/macos/Cutframe.app
 
       # For manual tests on a Mac. ditto keeps the symlinks, extended attributes and signatures that
       # a plain zip would break. Unsigned by Apple: see ADR-0010 for the first-launch steps.
       - name: Zip the app bundle
-        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
-        run: ditto -c -k --keepParent "${{ steps.app.outputs.app }}" "$RUNNER_TEMP/Cutframe-macos-arm64.app.zip"
+        if: ${{ !cancelled() && steps.bundle.outcome == 'success' }}
+        run: ditto -c -k --keepParent target/release/bundle/macos/Cutframe.app "$RUNNER_TEMP/Cutframe-macos-arm64.app.zip"
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.bundle.outcome == 'success' }}
         with:
           name: cutframe-macos-arm64-app
           path: ${{ runner.temp }}/Cutframe-macos-arm64.app.zip

@@ -1,13 +1,21 @@
 name: Release
 
 # A `vX.Y.Z` tag builds Windows (NSIS) and macOS arm64 (.dmg + updater bundle, ADR-0010) into ONE
-# draft release, writes one latest.json for both platforms, checks it and only then publishes the
-# release (docs/updates.md). Any failure leaves the draft unpublished: installed copies see nothing.
+# draft release, runs the package checks on exactly those artifacts, writes one latest.json for both
+# platforms, checks it and only then publishes the release (docs/updates.md). Any failure leaves the
+# draft unpublished: installed copies see nothing.
 #
 #   prepare  (windows)  tag = Cargo.toml version, updater secrets and public key, notes, the draft
-#   windows  (windows)  NSIS installer + .sig            -> draft
-#   macos    (macos)    .dmg, .app.tar.gz + .sig          -> draft (ad-hoc signed, verified)
+#   windows  (windows)  NSIS installer + .sig -> draft; then scripts/check-windows-installer.ps1 on
+#                       that installer (silent install, smoke test, FFmpeg licence, resources,
+#                       per-user association, uninstall)
+#   macos    (macos)    .dmg, .app.tar.gz + .sig -> draft; then scripts/check-macos-bundle.sh on that
+#                       Cutframe.app (linkage, minimum OS, ad-hoc signature, FFmpeg licence,
+#                       resources, smoke test), the updater archive and the .dmg
 #   publish  (windows)  latest.json (written once, validated, uploaded), then publish
+#
+# These are the only package checks a release gets: the manual ci.yml runs them only with
+# `-f package=true` (after packaging changes), so the shipped artifacts are built once and checked.
 on:
   push:
     tags: ["v*"]
@@ -197,13 +205,23 @@ jobs:
         run: |
           if ('v${{ steps.tauri.outputs.appVersion }}' -ne '${{ github.ref_name }}') { throw "Built version ${{ steps.tauri.outputs.appVersion }} does not match tag ${{ github.ref_name }}" }
 
+      # Package checks on the installer that was just uploaded (scripts/check-windows-installer.ps1):
+      # silent install, `--smoke-test` on WARP (the runner has no GPU), the installed FFmpeg DLL
+      # licence, licence/notice/font/effect files, the per-user file association with an asInvoker
+      # manifest, silent uninstall. The assets are already in the draft at this point; that is fine:
+      # a failure here fails this job, `publish` needs it, so the release stays a draft, and drafts
+      # are invisible to installed copies (releases/latest ignores them).
+      - name: Installer checks and smoke test (shipped installer)
+        timeout-minutes: 10 # backstop; the app's own watchdog exits with code 5 after 90 s
+        run: ./scripts/check-windows-installer.ps1 -Installer 'target/release/bundle/nsis/*-setup.exe'
+
   macos:
     name: macOS arm64 (.dmg and updater bundle)
     needs: prepare
     runs-on: macos-latest # arm64 (Apple Silicon); ADR-0010: no Intel or universal build
     timeout-minutes: 120
     env:
-      # Same as the macOS job in ci.yml (the macOS gate, run before every tag).
+      # Same as the macOS jobs in ci.yml (the macOS gate, run before every tag).
       MACOSX_DEPLOYMENT_TARGET: "13.0"
       # whisper.cpp (crate speech, ADR-0011): .cargo/config.toml sets MSVC optimisation flags for
       # Windows; a variable set here wins over cargo's [env], so clang gets its own.
@@ -269,18 +287,26 @@ jobs:
           [ "v${{ steps.tauri.outputs.appVersion }}" = "${{ github.ref_name }}" ] || {
             echo "::error::Built version ${{ steps.tauri.outputs.appVersion }} does not match tag ${{ github.ref_name }}"; exit 1; }
 
-      # Checks on what was uploaded. A failure here leaves the release a draft (publish needs this
-      # job), so nobody gets a broken build.
-      - name: App bundle signature is valid (ad-hoc)
-        run: |
-          app=target/release/bundle/macos/Cutframe.app
-          codesign -dv --verbose=2 "$app" 2>&1
-          codesign --verify --deep --strict --verbose=2 "$app"
+      # Checks on what was uploaded. The assets are already in the draft at this point; that is
+      # fine: a failure here fails this job, `publish` needs it, so the release stays a draft, and
+      # drafts are invisible to installed copies (releases/latest ignores them).
+      #
+      # scripts/check-macos-bundle.sh: FFmpeg via @rpath from Contents/Frameworks, macOS 13.0
+      # everywhere, the ad-hoc signature, the bundled FFmpeg dylib licence, licence/font/effect
+      # resources and `--smoke-test` on the runner's paravirtual Metal device. It runs every check
+      # and reports every failure before it fails.
+      - name: App bundle checks and smoke test (shipped bundle)
+        timeout-minutes: 10 # backstop; the app's own watchdog exits with code 5 after 90 s
+        run: bash scripts/check-macos-bundle.sh target/release/bundle/macos/Cutframe.app
 
+      # Release-only checks (ci.yml builds no .dmg or updater archive). They run even if the bundle
+      # checks failed, so one run shows every problem.
+      #
       # What the updater installs: tauri-plugin-updater drops the archive's first path component
       # and swaps the rest in as the bundle, so it must hold exactly Cutframe.app, still validly
       # signed after the tar round trip (a broken signature makes macOS call the app "damaged").
       - name: Updater bundle holds a validly signed Cutframe.app
+        if: ${{ !cancelled() && steps.tauri.outcome == 'success' }}
         run: |
           archive=target/release/bundle/macos/Cutframe.app.tar.gz
           [ -s "$archive" ] && [ -s "$archive.sig" ] || { echo "::error::missing $archive or its .sig"; exit 1; }
@@ -291,6 +317,7 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "$dir/Cutframe.app"
 
       - name: Disk image holds a validly signed Cutframe.app and an Applications link
+        if: ${{ !cancelled() && steps.tauri.outcome == 'success' }}
         run: |
           dmg=$(ls target/release/bundle/dmg/*.dmg)
           echo "Disk image: $dmg"
@@ -301,10 +328,6 @@ jobs:
           ls -la "$mnt"
           codesign --verify --deep --strict --verbose=2 "$mnt/Cutframe.app"
           [ -L "$mnt/Applications" ] || { echo "::error::no Applications link in the disk image"; exit 1; }
-
-      # Licence gate on what users get (CLAUDE.md rule 7): the dylibs inside the bundle.
-      - name: Bundled FFmpeg dylibs are the pinned LGPL build
-        run: node scripts/check-ffmpeg-license.mjs target/release/bundle/macos/Cutframe.app/Contents/Frameworks --platform macos-arm64
 
   # latest.json is written ONCE, from the assets both build jobs uploaded, checked by
   # scripts/latest-json.mjs (both platforms, this tag's URLs, minisign signatures), uploaded, and

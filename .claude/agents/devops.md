@@ -28,8 +28,8 @@ with no updater (open review item F31; code signing, F32, is dropped: private us
 
 ```
 .github/workflows/
-├── ci.yml                  manual only (workflow_dispatch): per platform two parallel jobs, checks (fmt, ui gates, clippy, tests, bindings, deny) and package (installer/bundle, smoke test)
-└── release.yml             on tag v*: Windows build → NSIS → updater artifacts → draft release
+├── ci.yml                  manual only (workflow_dispatch): per platform two parallel jobs, checks (fmt, ui gates, clippy, tests, bindings, deny) and, with -f package=true, package (installer/bundle, smoke test)
+└── release.yml             on tag v*: Windows NSIS + macOS .dmg/updater bundle → draft release → package checks + smoke test on those artifacts → latest.json → publish
 scripts/
 ├── setup-dev-windows.ps1   (target) winget: Rustup, LLVM, Node, pnpm; then fetch-ffmpeg
 ├── fetch-ffmpeg.ps1        (target) downloads a pinned FFmpeg LGPL shared build, verifies SHA-256, sets FFMPEG_DIR

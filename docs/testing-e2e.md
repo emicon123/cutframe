@@ -228,8 +228,8 @@ Notes for the 2026-12-10 run (media from `D:\cutframe-testmedia`, the synthetic 
 
 ## 5. CI
 
-`ci.yml` is manual only. `gh workflow run ci.yml -f e2e=true` adds `pnpm e2e` at the end of the
-Windows installer job (after the smoke test and the installer checks) and uploads `e2e/results/` as
-the `cutframe-e2e-results` artifact. The runner has no GPU, so the app renders on WARP like the
+`ci.yml` is manual only. `gh workflow run ci.yml -f e2e=true` runs `pnpm e2e` in the Windows
+`windows-installer` job (with `-f package=true` too, after the installer build, the smoke test and
+the installer checks) and uploads `e2e/results/` as the `cutframe-e2e-results` artifact. The runner has no GPU, so the app renders on WARP like the
 smoke test; specs that need `CUTFRAME_TEST_MEDIA` skip. The e2e package's type check
 (`pnpm --dir e2e typecheck`) is part of `pnpm check` and of both checks jobs.

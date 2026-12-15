@@ -273,7 +273,9 @@ and not in the shell.
 
 ## 8. Smoke test
 
-`--smoke-test` runs the real preview path against an installed build (CI: WARP on Windows, the
+`--smoke-test` runs the real preview path against an installed build (`release.yml` on the shipped
+installer and bundle, `ci.yml -f package=true` on a CI build, through
+`scripts/check-windows-installer.ps1` / `scripts/check-macos-bundle.sh`: WARP on Windows, the
 runner's paravirtual Metal device on macOS) and exits with a status code:
 
 1. one offscreen frame (all platforms);

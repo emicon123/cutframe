@@ -224,31 +224,33 @@ never drifts. CI fails when the committed file differs from the generated one.
 ## 7. CI and release
 
 CI (`.github/workflows/ci.yml`) does **not** run on push or pull request; it is started by hand
-(`gh workflow run ci.yml`) when a clean-checkout run is worth the wait. On `windows-latest` it
-caches LLVM 20.1.8, provisions the pinned FFmpeg, runs the checks, asserts the bindings are current,
-runs `cargo deny`, builds the NSIS installer, installs it silently, runs `--smoke-test`, checks the
-installed DLLs are the pinned LGPL build with licence and notice files, verifies the `.cutframe`
-association is per-user (`HKCU`, no admin), then uninstalls silently and checks the association is
-gone. With `-f e2e=true` the installer job then also runs `pnpm e2e` (on WARP) and uploads
-`e2e/results/`.
+(`gh workflow run ci.yml`) when a clean-checkout run is worth the wait. Its inputs: `platforms`
+(`both` by default, `windows`, `macos`), `package` (default off) and `e2e` (default off).
 
-Each platform runs as two parallel jobs: a checks job (`windows`, `macos`: the `pnpm check` steps,
-the bindings check and, on Windows, `cargo deny`) and a package job (`windows-installer`,
-`macos-bundle`: the release build, the installer or bundle checks and the smoke test). The package
-job does not wait for the checks job, because the release profile shares no build output with the
-debug/test build; this halves the wall time on a cold cache. Each job has its own rust-cache entry
-(keyed by job id).
+Each platform has a checks job (`windows`, `macos`), which always runs: on `windows-latest` it
+caches LLVM 20.1.8, provisions the pinned FFmpeg, runs the `pnpm check` steps, asserts the bindings
+are current and runs `cargo deny`; on `macos-latest` (arm64, ADR-0010, the macOS gate) it does the
+same with `MACOSX_DEPLOYMENT_TARGET=13.0` and the pinned macOS FFmpeg (`pnpm setup:ffmpeg`), without
+`cargo deny`. Unlike the Windows job, the macOS job keeps running after a failed check, so one run
+shows everything still broken. This checks-only run is the pre-tag gate.
 
-The jobs on `macos-latest` (arm64, ADR-0010) are the macOS gate. The `platforms` input
-(`both` by default, `windows`, `macos`) picks the jobs: `gh workflow run ci.yml -f platforms=macos`.
-With `MACOSX_DEPLOYMENT_TARGET=13.0` it provisions the pinned macOS FFmpeg (`pnpm setup:ffmpeg`),
-runs the `pnpm check` steps and the bindings check, and builds `Cutframe.app` (`tauri build --bundles
-app`, ad-hoc signed through `tauri.macos.conf.json`, no updater artifacts). It then checks the
-bundle: FFmpeg linked only via `@rpath` with the dylibs in `Contents/Frameworks`, the only rpath
-`@executable_path/../Frameworks`, minimum OS 13.0, `codesign --verify --deep --strict`, the LGPL
-check on the bundled dylibs, licence/notice/font resources, and runs `--smoke-test` (exit code 2,
-no GPU adapter, is a warning for now). The zipped `.app` is uploaded as an artifact. Unlike the
-Windows jobs, its checks keep running after a failure, so one run shows everything still broken.
+With `-f package=true` each platform also runs a package job in parallel (`windows-installer`,
+`macos-bundle`): the release build and the same package-check scripts that `release.yml` runs on the
+shipped artifacts. `windows-installer` builds the NSIS installer and runs
+`scripts/check-windows-installer.ps1`: silent install, `--smoke-test` (Native, Dx12 on WARP, 30
+frames presented), installed DLLs are the pinned LGPL build with licence and notice files, fonts and
+effect packages present, the installer manifest requests `asInvoker` and the `.cutframe`
+association is per-user (`HKCU`, nothing in `HKLM`), then a silent uninstall removes the association
+and the exe. `macos-bundle` builds `Cutframe.app` (`tauri build --bundles app`, ad-hoc signed through
+`tauri.macos.conf.json`, no updater artifacts) and runs `scripts/check-macos-bundle.sh`: FFmpeg
+linked only via `@rpath` with the dylibs in `Contents/Frameworks`, only `@executable_path`/
+`@loader_path` rpaths, minimum OS 13.0 everywhere, `codesign --verify --deep --strict`, the LGPL
+check on the bundled dylibs, licence/font/effect resources, and `--smoke-test` (Native, Metal, 30
+frames presented); it reports every failed check, not only the first. The installer and the zipped
+`.app` are uploaded as artifacts. The package job does not wait for the checks job, because the
+release profile shares no build output with the debug/test build. Each job has its own rust-cache
+entry (keyed by job id). With `-f e2e=true`, `windows-installer` runs (with or without `package`)
+and also runs `pnpm e2e` (on WARP) and uploads `e2e/results/`.
 
 Release (`.github/workflows/release.yml`) runs on a `v*` tag in four jobs. `prepare`
 (`windows-latest`) refuses a tag that does not match the workspace version in `Cargo.toml`, checks the
@@ -257,14 +259,22 @@ takes the notes from the annotated tag and creates (or, on a re-run, reuses) one
 `windows` and `macos` then build in parallel and upload into that draft by id (`tauri-action`
 `releaseId`), both with `--config src-tauri/tauri.updater.conf.json` (`bundle.createUpdaterArtifacts:
 true`, CI only, so a local `tauri build` needs no private key) and the same
-`TAURI_SIGNING_PRIVATE_KEY`, and each checks that the version it built equals the tag:
+`TAURI_SIGNING_PRIVATE_KEY`, and each checks that the version it built equals the tag. Each then
+runs the package checks on exactly the artifacts it uploaded (the only package checks a release
+gets; nothing is built twice):
 
-- `windows`: `Cutframe_<v>_x64-setup.exe` + `.sig` (NSIS, no Authenticode signing).
-- `macos` (`macos-latest`, arm64, ADR-0010; the environment of the CI macOS job): `Cutframe_<v>_aarch64.dmg`,
+- `windows`: `Cutframe_<v>_x64-setup.exe` + `.sig` (NSIS, no Authenticode signing), then
+  `scripts/check-windows-installer.ps1` on that installer (install, smoke test, licences,
+  resources, per-user association, uninstall; see CI above).
+- `macos` (`macos-latest`, arm64, ADR-0010; the environment of the CI macOS jobs): `Cutframe_<v>_aarch64.dmg`,
   `Cutframe_<v>_aarch64.app.tar.gz` + `.sig` (`bundle.targets` `app` + `dmg` from
-  `tauri.macos.conf.json`, ad-hoc signed). It verifies `codesign --verify --deep --strict` on the
-  bundle, on the `Cutframe.app` inside the updater archive and inside the mounted `.dmg` (which must
-  also hold the `Applications` link), and runs the LGPL check on the bundled dylibs.
+  `tauri.macos.conf.json`, ad-hoc signed), then `scripts/check-macos-bundle.sh` on the bundle
+  (linkage, minimum OS, signature, FFmpeg licence, resources, smoke test; see CI above) and the
+  release-only checks: `codesign --verify --deep --strict` on the `Cutframe.app` inside the updater
+  archive and inside the mounted `.dmg` (which must also hold the `Applications` link).
+
+The assets are in the draft before these checks run; a failed check fails the job, so `publish`
+does not run and the release stays a draft, which installed copies never see.
 
 `publish` (`windows-latest`, after both) writes `latest.json` once with `scripts/latest-json.mjs`
 from the draft's assets and signatures (`windows-x86_64`, `windows-x86_64-nsis`, `darwin-aarch64`,

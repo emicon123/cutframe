@@ -110,13 +110,18 @@ area's agent.
   `cargo install cargo-deny@0.22.0 --locked`, the version CI pins) and, after any IPC change,
   `pnpm bindings` with the result committed.
 - CI (`.github/workflows/ci.yml`: Windows, plus a macOS arm64 job from task 0470) does
-  **not** run automatically: no push or PR trigger, only manual `gh workflow run ci.yml`. Start it
-  only when a clean-checkout run is worth the wait (before a release tag, after packaging/installer
-  changes); it adds the NSIS installer build and the installer smoke test. Do not wait for or check
-  CI after an ordinary push.
+  **not** run automatically: no push or PR trigger, only manual `gh workflow run ci.yml`. The
+  plain run (checks jobs only) is the pre-tag gate. `-f package=true` adds the release build, the
+  installer/app-bundle checks and the smoke test: use it after packaging, installer or macOS-bundle
+  changes. Releases do not need it: `release.yml` runs the same package checks
+  (`scripts/check-windows-installer.ps1`, `scripts/check-macos-bundle.sh`) on the artifacts it
+  ships, and a failed check keeps the release a draft. Do not wait for or check CI after an
+  ordinary push.
 - **macOS gate (ADR-0010):** no Mac is available, so the manual macOS CI job is the gate for
   macOS-specific changes (`cfg(target_os = "macos")` code, macOS packaging, the macOS FFmpeg
-  build): run it and get it green before pushing such a change, and before every release tag.
+  build): run it (`gh workflow run ci.yml -f platforms=macos`, adding `-f package=true` for macOS
+  packaging or bundle changes) and get it green before pushing such a change, and before every
+  release tag.
   Manual tests on a real Mac (a friend's Mac) happen occasionally, before a release that
   changes macOS code; a task whose only open items are manual Mac tests may move to `done/` with
   them marked "not manually tested".
@@ -158,10 +163,11 @@ next item. Big features get one or more task files there.
    patch version in `Cargo.toml` (plus `Cargo.lock`) — or bump the minor version when closing a
    whole topic / series of tasks (e.g. all `05xx`, or `10xxx`).
 5. Every version bump ends in a release: once the bump is on `main` and the release checks pass
-   (`pnpm e2e`, and the manual `ci.yml` run including the macOS job, see "Quality gates"), push an
-   annotated tag `v<version>` on that commit whose message is the in-app update notes
-   (`git tag -a v0.7.6 -m "<notes>" && git push origin v0.7.6`). The tag starts `release.yml`, which
-   builds, signs and publishes the release. Creating this tag is pre-approved (see "Git").
+   (`pnpm e2e`, and the manual `ci.yml` checks run including the macOS job, without `package`, see
+   "Quality gates"), push an annotated tag `v<version>` on that commit whose message is the in-app
+   update notes (`git tag -a v0.7.6 -m "<notes>" && git push origin v0.7.6`). The tag starts
+   `release.yml`, which builds and signs the release, runs the installer/bundle checks and the
+   smoke test on the shipped artifacts, and publishes it (a failed check leaves it a draft). Creating this tag is pre-approved (see "Git").
 
 Add tasks by dropping a `<name>.task.md` file into `.claude/tasks/`.
 
@@ -200,7 +206,7 @@ cargo test -p app-core         # fast model tests, no GPU needed
 ```
 
 Windows installers (and, from task 0470, the macOS `.dmg` files) are built in CI; a `v*` tag triggers `.github/workflows/release.yml` (builds a draft GitHub
-Release and publishes it once all assets are uploaded), and the tag must match the workspace version in `Cargo.toml`.
+Release and publishes it once all assets are uploaded; the release jobs run the installer/bundle checks and smoke test on those artifacts before publishing), and the tag must match the workspace version in `Cargo.toml`.
 
 ## Test media (outside the repository, not committed)
 
