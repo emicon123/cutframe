@@ -10,6 +10,7 @@ use app_core::effects::{
     ParamType, ParamUi, ParamUnit, ParamValue,
 };
 use app_core::media::{FilmstripLayout, HdrTransfer, MediaAsset};
+use app_core::tracking::{TrackedRegionId, TrackedRegionKind};
 use app_core::{
     AudioProps, CanvasBackground, Clip, ClipId, ClipSource, Document, FrameRate, LinkId, Marker,
     MediaId, MediaKind, Project, ProjectId, ProjectSettings, Rational, Rgba8, Time, Track, TrackId,
@@ -83,6 +84,39 @@ pub struct ProjectView {
     /// Imported LUTs (task 0540 §B), in import order: the "LUTs in this project" list of the
     /// LUT picker. Unused entries are kept.
     pub luts: Vec<LutView>,
+    /// Tracked objects (and faces) of the project's media (task 0766), in creation order. No
+    /// samples cross IPC: the engine draws the box.
+    pub tracked_regions: Vec<TrackedRegionView>,
+}
+
+/// A stored tracked region (design `region-tracking.md` §4.1).
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackedRegionView {
+    pub id: TrackedRegionId,
+    pub media: MediaId,
+    pub kind: TrackedRegionKind,
+    pub number: u32,
+    /// `None`: the UI shows its own "Object {number}" / "Face {number}".
+    pub name: Option<String>,
+    /// Media-time span of the samples (flicks): the first and last tracked frame.
+    pub start: Time,
+    pub end: Time,
+}
+
+impl TrackedRegionView {
+    fn new(region: &app_core::tracking::TrackedRegion) -> Self {
+        let (start, end) = region.track.span();
+        Self {
+            id: region.id,
+            media: region.media,
+            kind: region.kind,
+            number: region.number,
+            name: region.name.clone(),
+            start,
+            end,
+        }
+    }
 }
 
 /// An imported `.cube` LUT of the project.
@@ -291,6 +325,9 @@ pub struct ClipView {
     /// here at its speed, or from here down to `sourceIn` when reversed. Draw filmstrips and
     /// waveforms over this range. `None` for freeze, colour and text clips.
     pub source_end: Option<Time>,
+    /// Tracked regions of the clip's media inside its used source range (task 0766), in
+    /// creation order; empty for every clip that is not a video media clip.
+    pub tracked_regions: Vec<TrackedRegionId>,
 }
 
 impl ClipView {
@@ -328,6 +365,7 @@ impl ClipView {
                 .and_then(|id| project.media_asset(id))
                 .and_then(|m| m.info.duration),
             source_end: clip.source_end(),
+            tracked_regions: project.regions_of_clip(clip).map(|r| r.id).collect(),
         }
     }
 }
@@ -361,6 +399,11 @@ impl ProjectState {
                     .tracks
                     .iter()
                     .map(|t| TrackView::new(t, project, catalog))
+                    .collect(),
+                tracked_regions: project
+                    .tracked_regions
+                    .iter()
+                    .map(TrackedRegionView::new)
                     .collect(),
                 luts: project
                     .luts
@@ -602,6 +645,9 @@ pub enum JobStage {
     /// Face blur: decoding the clip's frames and finding faces; progress is analysed grid frames
     /// done / total (frames found in the cache count as done at once).
     DetectingFaces,
+    /// Object tracking: frames followed / frames of the clip's used range (both directions; a
+    /// direction that lost the object counts its remaining frames as done).
+    TrackingObject,
 }
 
 /// Video codec of an export (export.md §6).
@@ -1389,6 +1435,62 @@ pub struct PreviewOverlay {
     /// clip must be the handle clip. `null`: none.
     #[serde(default)]
     pub mask: Option<PreviewMaskTarget>,
+    /// The tracking box to draw on a clip (task 0766). `null`: none.
+    #[serde(default)]
+    pub region: Option<PreviewRegionTarget>,
+}
+
+/// The tracking box of `setPreviewOverlay` (design `region-tracking.md` §4.4). Drawn when `clip`
+/// has a layer at the paused frame, with or without handles.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewRegionTarget {
+    pub clip: ClipId,
+    /// The box being drawn (source UV). Drawn white with a light fill.
+    pub draft: Option<RegionBox>,
+    /// A stored region whose box at the frame is drawn yellow, only where the frame's media time
+    /// is inside its span (the selected row of the tracked-objects list).
+    pub tracked: Option<TrackedRegionId>,
+}
+
+/// A box in a clip's upright source picture: centre and size in 0..1 (x right, y down).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RegionBox {
+    pub center: app_core::Vec2,
+    pub size: app_core::Vec2,
+}
+
+impl RegionBox {
+    /// Every value finite.
+    pub fn is_finite(&self) -> bool {
+        [self.center.x, self.center.y, self.size.x, self.size.y]
+            .iter()
+            .all(|v| v.is_finite())
+    }
+}
+
+/// The source-UV mapping of `setPreviewOverlay.region.clip` (`PreviewLayout.region`): the source
+/// UV `(u, v)` (0..1 over the whole upright source, before crop) is at
+/// `origin + u * uAxis + v * vAxis` in preview-window pixels, as in `PreviewMask`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewRegion {
+    pub clip: ClipId,
+    pub origin: PreviewPoint,
+    pub u_axis: PreviewPoint,
+    pub v_axis: PreviewPoint,
+}
+
+impl From<&engine::render::LayoutRegion> for PreviewRegion {
+    fn from(region: &engine::render::LayoutRegion) -> Self {
+        Self {
+            clip: region.clip,
+            origin: region.origin.into(),
+            u_axis: region.u.into(),
+            v_axis: region.v.into(),
+        }
+    }
 }
 
 /// Which canvas guides the preview draws (preference `preview.guides`, F2.71).
@@ -1496,6 +1598,18 @@ impl From<PreviewOverlay> for engine::render::PreviewOverlay {
             mask: overlay.mask.map(|m| engine::render::MaskTarget {
                 clip: m.clip,
                 instance: m.instance,
+            }),
+            region: overlay.region.map(|r| engine::render::RegionTarget {
+                clip: r.clip,
+                // A non-finite box (never from a valid drag) is not drawn.
+                draft: r
+                    .draft
+                    .filter(RegionBox::is_finite)
+                    .map(|b| engine::render::RegionBox {
+                        center: b.center,
+                        size: b.size,
+                    }),
+                tracked: r.tracked,
             }),
         }
     }
@@ -1844,6 +1958,7 @@ mod tests {
             }),
             motion_path: Vec::new(),
             mask: None,
+            region: None,
         };
         let json = serde_json::to_value(crate::ipc::events::PreviewLayout::from(&layout)).unwrap();
         let point = |x: f32, y: f32| serde_json::json!({ "x": x, "y": y });
@@ -1859,6 +1974,7 @@ mod tests {
                 }],
                 "handles": { "clip": clip.0.to_string(), "rotate": point(32.0, -24.0) },
                 "mask": null,
+                "region": null,
             })
         );
         assert_eq!(
@@ -1868,6 +1984,7 @@ mod tests {
                 "layers": [],
                 "handles": null,
                 "mask": null,
+                "region": null,
             })
         );
     }
@@ -2257,6 +2374,60 @@ pub struct FaceBlurRequest {
     pub mode: FaceBlurMode,
     /// `privacy-blur` `strength`, 0.005..=0.15.
     pub strength: f32,
+}
+
+/// What `start_object_tracking` tracks (design `region-tracking.md` §4.1).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ObjectTrackingRequest {
+    pub clip: ClipId,
+    /// Timeline time of the frame the box was drawn on (the playhead); inside the clip.
+    pub at: Time,
+    /// The box in the clip's upright source picture: centre and size in 0..1 (x right, y down).
+    pub center: app_core::Vec2,
+    pub size: app_core::Vec2,
+}
+
+/// What `blur_tracked_region` adds.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RegionBlurRequest {
+    pub clip: ClipId,
+    pub region: TrackedRegionId,
+    pub mode: FaceBlurMode,
+    /// `privacy-blur` `strength`, 0.005..=0.15.
+    pub strength: f32,
+}
+
+/// What `follow_tracked_region` keys.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FollowRegionRequest {
+    /// The clip that moves (title, sticker, shape, picture-in-picture).
+    pub follower: ClipId,
+    /// The video clip the region was tracked in, overlapping `follower` in time.
+    pub source: ClipId,
+    pub region: TrackedRegionId,
+    /// The anchor (the playhead): the follower keeps its offset from the object there.
+    pub at: Time,
+}
+
+/// What `attach_tracked_region` keys.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachRegionRequest {
+    pub instance: app_core::command::EffectInstanceRef,
+    pub region: TrackedRegionId,
+}
+
+/// Why a tracking run stored nothing (`ObjectTrackingReport.failure`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum TrackingFailure {
+    /// The box has almost no texture (grey-level spread too low to match).
+    NoDetail,
+    /// Lost within the first 3 frames in both directions.
+    LostAtStart,
 }
 
 /// What `start_transcription` transcribes with and how the captions look.

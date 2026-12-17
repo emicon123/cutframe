@@ -212,6 +212,13 @@ screen; the engine draws the editing chrome because the DOM cannot draw over the
   after the present pass into the surface. Never during playback, never in `render_frame`
   (offscreen) and never in export: the compositor, the offline output pass and `OfflineRenderer` do
   not know it, so golden frames cannot contain it (a WARP test checks both).
+- **Tracking box (task 0766, `overlay/region.rs`).** `PreviewOverlay.region` (`RegionTarget { clip,
+  draft?, tracked? }`) fills `PreviewLayout.region` whenever the clip has an exposed layer, with or
+  without handles: the window point of source UV (0, 0) and the window vectors of +1 u and +1 v,
+  from `SourcePlacement::canvas_point` (so rotation, flip and crop are followed). `tessellate`
+  draws, after the handles, the stored region's box at the layer's sample time (1.5 px `#FFD400`
+  on a halo, only inside the region's span) and the box being drawn (white 15 % fill, 1 px white
+  outline on a halo).
 
 ## 5. GPU selection and fallback
 

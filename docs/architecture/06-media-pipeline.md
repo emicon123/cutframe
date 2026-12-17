@@ -149,6 +149,18 @@ The face blur job uses a 1/15 s grid (`app_core::tracking::ANALYSIS_STEP`) and l
 (`Product::Faces`: `{ detector, grid, longSide, frames: { "<k>": [[cx, cy, w, h, score], ...] } }`,
 ignored when any of the first three differ).
 
+`analysis_frames_backward(path, asset, range, grid, long_side, chunk, cancel, convert, visit)`
+(object tracking, task 0766) visits the same grid newest first: it cuts grid-aligned chunks of
+`chunk` (2 s) from the end of `range`, decodes each forward with `analysis_frames`, keeps the
+converted pictures (`convert`, grey for the tracker) and visits them in reverse. When a seek lands
+on a frame after the target (containers that seek by decode time with B-frames), `analysis_frames`
+seeks again 0.5, 1, 2 and 4 s earlier. The object tracking job uses long side 960 and a grid of
+`n x d` (`d` the exact source frame duration, else 1/30 s; `n` so a timeline second has about 30
+steps), and keeps no cache. `vision::region` is the tracker: zero-mean NCC template matching on a
+grey pyramid with constant-velocity prediction, an anchor template against drift, subpixel peaks
+and a three-scale size estimate; `finish_region_track` merges both directions, fills misses,
+smooths and thins.
+
 ## 6. The cache
 
 `engine::media::cache::PreviewCache`, at `<cache root>/media/v1/`:

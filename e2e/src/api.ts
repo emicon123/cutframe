@@ -51,6 +51,8 @@ export type ClipSnapshot = {
   animations?: {
     [slot in "in" | "out" | "combo"]?: { effect: { id: string; version: number }; duration: number };
   };
+  /** Tracked regions of the clip's media inside its used part (task 0766). */
+  trackedRegions?: string[];
   /** The transition into the next clip (task 0550). */
   transition?: {
     effect: { id: string; version: number };
@@ -93,6 +95,16 @@ export type ProjectSnapshot = {
     mainTrack: string;
     tracks: TrackSnapshot[];
     media: MediaSnapshot[];
+    /** Tracked objects (task 0766): media-time span of each, no samples. */
+    trackedRegions?: {
+      id: string;
+      media: string;
+      kind: string;
+      number: number;
+      name?: string | null;
+      start: number;
+      end: number;
+    }[];
   };
   history: {
     canUndo: boolean;
@@ -128,7 +140,15 @@ export type CutframeE2E = {
   };
   snapshot(): ProjectSnapshot | null;
   playhead(): { time: number; state: "paused" | "playing"; rate: number };
+  /** The paused preview's layout in preview-window pixels (physical, from the picture's top left). */
+  preview(): {
+    dpr: number;
+    canvasRect: Box;
+    region: { clip: string; origin: Point; u: Point; v: Point } | null;
+  };
 };
+
+type Point = { x: number; y: number };
 
 declare global {
   interface Window {

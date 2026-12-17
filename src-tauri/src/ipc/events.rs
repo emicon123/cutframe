@@ -57,6 +57,23 @@ pub struct FaceBlurReport {
     pub skipped: u32,
 }
 
+/// An object tracking run ended successfully (also with nothing stored), emitted once just before
+/// its `job-finished` `Ok` (design `region-tracking.md` §4.3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct ObjectTrackingReport {
+    pub job_id: JobId,
+    pub clip: app_core::ClipId,
+    /// The stored region; `None` with `failure` set.
+    pub region: Option<app_core::tracking::TrackedRegionId>,
+    /// Timeline span of `clip` the region covers (flicks), when stored.
+    pub covered_start: Option<app_core::Time>,
+    pub covered_end: Option<app_core::Time>,
+    /// The object was lost before at least one end of the clip.
+    pub partial: bool,
+    pub failure: Option<super::types::TrackingFailure>,
+}
+
 /// The local MCP bridge started, stopped or failed (design `mcp-server.md` §6.1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type, Event)]
 pub struct McpStatusChanged(pub super::types::McpStatus);
@@ -187,6 +204,9 @@ pub struct PreviewLayout {
     pub handles: Option<PreviewHandles>,
     /// The handles of the mask named by `setPreviewOverlay.mask`, when its clip has handles.
     pub mask: Option<PreviewMask>,
+    /// The source-UV mapping of `setPreviewOverlay.region.clip` when it has an exposed layer at
+    /// the frame (with or without handles); `None` otherwise.
+    pub region: Option<super::types::PreviewRegion>,
 }
 
 impl From<&engine::render::PreviewLayout> for PreviewLayout {
@@ -205,6 +225,10 @@ impl From<&engine::render::PreviewLayout> for PreviewLayout {
                 rotate: handles.rotate.into(),
             }),
             mask: layout.mask.as_ref().map(PreviewMask::from),
+            region: layout
+                .region
+                .as_ref()
+                .map(super::types::PreviewRegion::from),
         }
     }
 }

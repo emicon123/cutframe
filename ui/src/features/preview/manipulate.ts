@@ -15,6 +15,7 @@ import {
   type PreviewLayout,
 } from "@/bindings";
 import { normalizeMask, type ScreenMask } from "@/features/compositing/mask";
+import { normalizeRegion, type ScreenRegion } from "@/features/tracking/regionDraw";
 
 export type Point = { x: number; y: number };
 export type Box = { x: number; y: number; width: number; height: number };
@@ -37,6 +38,8 @@ export type ScreenLayout = {
   handles: { clip: ClipId; rotate: Point } | null;
   /** The handles of the mask the inspector edits (task 0560), when its clip is the handle clip. */
   mask: ScreenMask | null;
+  /** The source-UV mapping of the clip the tracking box is drawn on (task 0766); absent: none. */
+  region?: ScreenRegion | null;
 };
 
 export const EMPTY_LAYOUT: ScreenLayout = {
@@ -77,7 +80,7 @@ export function normalizeLayout(raw: PreviewLayout): ScreenLayout {
   const rotate = raw.handles ? point(raw.handles.rotate) : null;
   const handles = raw.handles && rotate ? { clip: raw.handles.clip, rotate } : null;
   const mask = handles ? normalizeMask(raw.mask) : null;
-  return { canvasRect, layers, handles, mask };
+  return { canvasRect, layers, handles, mask, region: normalizeRegion(raw.region) };
 }
 
 /** A pointer position in window pixels: relative to the preview area, times `devicePixelRatio`. */

@@ -98,3 +98,16 @@ export function formatClipDuration(flicks: number): string {
   if (tenths < 600) return `${(tenths / 10).toFixed(1)}s`;
   return formatDuration(Math.floor(tenths / 10) * FLICKS_PER_SECOND);
 }
+
+/**
+ * A time in a message, to a tenth of a second: `M:SS.t` ("0:01.2"), or `H:MM:SS.t` from one
+ * hour. Truncated like `formatClipDuration`.
+ */
+export function formatTenths(flicks: number): string {
+  const tenths = Math.floor((Math.max(0, flicks) * 10) / FLICKS_PER_SECOND);
+  const totalSeconds = Math.floor(tenths / 10);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor(totalSeconds / 60) % 60;
+  const seconds = `${String(totalSeconds % 60).padStart(2, "0")}.${tenths % 10}`;
+  return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${seconds}` : `${minutes}:${seconds}`;
+}

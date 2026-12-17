@@ -15,9 +15,11 @@ use app_core::command::{
     ShapeStyleValue, Side, SplitClips, TextStyleValue, ToggleKeyframe, TrackFlag, TrackTarget,
     TrimClip, TrimToPlayhead, UnlinkClips, UpdateMarker,
 };
+use app_core::command::{RemoveTrackedRegion, RenameTrackedRegion};
 use app_core::effects::{AnimationSlot, ClipAnimation, EffectId, EffectKind, EffectRef};
 use app_core::serialization::{self, CURRENT_SCHEMA_VERSION};
 use app_core::subtitles::{self, SubtitleFormat};
+use app_core::tracking::TrackedRegionId;
 use app_core::{
     CanvasBackground, ClipId, Document, Easing, EditPhase, FrameRate, MAX_IPC_FLICKS, Marker,
     MarkerId, MediaId, Project, ProjectSettings, Rgba8, Speed, Time, TrackId, TrackKind,
@@ -29,12 +31,13 @@ use uuid::Uuid;
 use super::IpcError;
 use super::events::{PlaybackTick, PreviewLayout};
 use super::types::{
-    AboutInfo, AppInfo, BuildProfile, CacheInfo, ClipValues, EffectInfo, ExportCapabilities,
-    ExportCheck, ExportSettings, ExportTarget, FaceBlurRequest, FontFamilyInfo, FontImport, JobId,
-    McpClientConfigs, McpStatus, PlaybackTarget, PreviewCursor, PreviewMode, PreviewOverlay,
-    PreviewQuality, PreviewRect, PreviewView, ProjectState, RecentProject, RecoveryEntry, SeekMode,
-    ShuttleKey, SpeechModel, SpeechModelInfo, SubtitleImport, TextTemplate, TranscriptionSettings,
-    UpdateInfo,
+    AboutInfo, AppInfo, AttachRegionRequest, BuildProfile, CacheInfo, ClipValues, EffectInfo,
+    ExportCapabilities, ExportCheck, ExportSettings, ExportTarget, FaceBlurRequest,
+    FollowRegionRequest, FontFamilyInfo, FontImport, JobId, McpClientConfigs, McpStatus,
+    ObjectTrackingRequest, PlaybackTarget, PreviewCursor, PreviewMode, PreviewOverlay,
+    PreviewQuality, PreviewRect, PreviewView, ProjectState, RecentProject, RecoveryEntry,
+    RegionBlurRequest, SeekMode, ShuttleKey, SpeechModel, SpeechModelInfo, SubtitleImport,
+    TextTemplate, TranscriptionSettings, UpdateInfo,
 };
 use crate::captions::{self, ModelStore, TranscriptionEnv};
 use crate::export;
@@ -2916,6 +2919,195 @@ pub async fn start_face_blur(
         strength: request.strength,
     };
     crate::face_blur::start(&state.jobs, env, state.snapshot(), request)
+}
+
+/// Follows the box drawn on the frame at `request.at` through `request.clip`'s used source range
+/// (both directions) and stores the result as one undoable edit (`trackObject`); returns the job
+/// id at once. Progress: `jobProgress` with stage `trackingObject`; then `objectTrackingReport`
+/// (success only, also when nothing was stored: `failure` set), then `jobFinished`. Cancel with
+/// `cancelJob`; quitting cancels it too.
+///
+/// Errors (immediate): `busy` (a tracking job runs), `invalidEdit` (unknown clip; not a video
+/// media clip; `at` outside the clip; box not finite, not inside 0..1 or smaller than 2 % per
+/// side), `trackLocked`, `unavailable` (media offline; used range longer than 60 minutes).
+/// Job results: `cancelled` (also when the project was closed or replaced meanwhile),
+/// `unavailable` / `io` (decoding failed), `invalidEdit` (the clip was deleted or its media
+/// changed meanwhile).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn start_object_tracking(
+    state: State<'_, AppState>,
+    request: ObjectTrackingRequest,
+) -> Result<JobId, IpcError> {
+    let request = crate::object_tracking::Request {
+        clip: request.clip,
+        at: request.at,
+        center: request.center,
+        size: request.size,
+    };
+    crate::object_tracking::start(
+        &state.jobs,
+        std::sync::Arc::clone(&state.object_tracking),
+        state.snapshot(),
+        request,
+    )
+}
+
+/// Renames a tracked region (`renameTrackedObject`); `name` empty or blank restores the default
+/// name ("Object {number}", shown by the UI). Errors: `invalidEdit` (unknown region, a name over
+/// 100 characters, the same name).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn rename_tracked_region(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    region: TrackedRegionId,
+    name: String,
+) -> Result<(), IpcError> {
+    state.edit(&app, |doc| {
+        doc.execute(Box::new(RenameTrackedRegion::new(region, Some(name))))
+            .map(Some)
+    })?;
+    Ok(())
+}
+
+/// Removes a tracked region (`removeTrackedObject`). Keyframes made from it stay. Errors:
+/// `invalidEdit` (unknown region).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn remove_tracked_region(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    region: TrackedRegionId,
+) -> Result<(), IpcError> {
+    state.edit(&app, |doc| {
+        doc.execute(Box::new(RemoveTrackedRegion::new(region)))
+            .map(Some)
+    })?;
+    Ok(())
+}
+
+/// Adds one `privacy-blur` following the region to `request.clip` (`blurTrackedObject`; centre,
+/// width and height keyframed, held at the ends of the region's span); returns its instance id.
+/// Errors: `invalidEdit` (unknown clip or region, a region of another media or never inside the
+/// clip, strength outside 0.005..=0.15), `trackLocked`, `unavailable` (`privacy-blur` not
+/// installed or without the expected params).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn blur_tracked_region(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: RegionBlurRequest,
+) -> Result<app_core::effects::EffectInstanceId, IpcError> {
+    use app_core::effects::{EffectSettings, ParamValue};
+    let effect = crate::face_blur::privacy_blur(&state.effects)?;
+    if !(request.strength.is_finite()
+        && crate::face_blur::STRENGTH_RANGE.contains(&request.strength))
+    {
+        return Err(IpcError::InvalidEdit(
+            "strength is outside 0.005..=0.15".into(),
+        ));
+    }
+    let settings = EffectSettings {
+        params: [
+            (
+                "mode".to_owned(),
+                ParamValue::Choice(request.mode.choice().to_owned()),
+            ),
+            ("strength".to_owned(), ParamValue::Number(request.strength)),
+        ]
+        .into_iter()
+        .collect(),
+        ..EffectSettings::default()
+    };
+    let id = state.edit(&app, |doc| {
+        let project = doc.project();
+        let (_, clip) = project
+            .clip(request.clip)
+            .ok_or(CommandError::ClipNotFound(request.clip))?;
+        let track = project
+            .regions_of_clip(clip)
+            .find(|r| r.id == request.region)
+            .map(|r| r.track.clone())
+            .ok_or(CommandError::InvalidValue)?;
+        let rate = project.settings.frame_rate;
+        let command = app_core::command::AddFaceBlurs::new(
+            request.clip,
+            effect.clone(),
+            settings.clone(),
+            vec![track],
+            app_core::tracking::KeyframeOptions::for_object(rate),
+        )
+        .with_label(HistoryLabel::BlurTrackedObject);
+        let ids = command.instance_ids(project);
+        doc.execute(Box::new(command))?;
+        ids.first()
+            .copied()
+            .map(Some)
+            .ok_or(CommandError::InvalidValue)
+    })?;
+    id.ok_or_else(|| IpcError::Internal("no instance added".into()))
+}
+
+/// Keys `request.follower`'s position so it moves with the region as `request.source` shows it
+/// (`followObject`), keeping the follower's offset from the object at `request.at`; its position
+/// keys are replaced. Errors: `invalidEdit` (unknown clips or region, follower = source, a region
+/// not inside the source clip, clips that do not overlap in time, a follower without a picture,
+/// a source not placed on the canvas), `trackLocked` (the follower's track).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn follow_tracked_region(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: FollowRegionRequest,
+) -> Result<(), IpcError> {
+    let catalog = std::sync::Arc::clone(&state.effects);
+    state.edit(&app, |doc| {
+        doc.execute(Box::new(app_core::command::FollowTrackedRegion::new(
+            request.follower,
+            request.source,
+            request.region,
+            request.at,
+            catalog,
+        )))
+        .map(Some)
+    })?;
+    Ok(())
+}
+
+/// Keys an effect's point (and the size for `privacy-blur` and `mask`) to a region of the same
+/// clip (`followObject`), replacing those keys. Errors: `invalidEdit` (unknown clip, instance or
+/// region; a region not inside the clip; a package without a point parameter), `trackLocked`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn attach_tracked_region(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: AttachRegionRequest,
+) -> Result<(), IpcError> {
+    // The package decides which parameters follow; the command re-checks it under the lock.
+    let params = {
+        let project = state.snapshot();
+        let manifest = instance_manifest(&project, &state.effects, &request.instance)?;
+        app_core::command::AttachParams::for_effect(manifest).ok_or_else(|| {
+            IpcError::InvalidEdit(format!("{} has no point parameter", manifest.id.as_str()))
+        })?
+    };
+    state.edit(&app, |doc| {
+        doc.execute(Box::new(app_core::command::AttachTrackedRegion::new(
+            request.instance,
+            request.region,
+            params,
+        )))
+        .map(Some)
+    })?;
+    Ok(())
 }
 
 /// Splits a caption at byte `at` (UTF-8) of its content (`splitCaption`); returns the right half.

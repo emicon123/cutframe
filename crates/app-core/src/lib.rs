@@ -12,6 +12,7 @@ pub mod effects;
 pub mod lut;
 pub mod media;
 pub mod model;
+pub mod placement;
 pub mod props;
 pub mod serialization;
 pub mod shape;

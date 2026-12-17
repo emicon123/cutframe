@@ -9,7 +9,7 @@ the checklist for what only the real screen shows. Design: [e2e-testing](design/
 | Piece | Where |
 |---|---|
 | Rust test hooks: cargo feature `e2e` (`CUTFRAME_DATA_DIR`, no update check, no single instance) | `src-tauri/src/e2e.rs`, [architecture 01](architecture/01-system-context.md) |
-| UI test hooks: `VITE_E2E=1`, `window.__cutframeE2E` (dialog queue, timeline geometry, snapshot, playhead), `data-testid`s | `ui/src/e2e/`, `ui/src/lib/dialogs.ts`, [architecture 08](architecture/08-ui-architecture.md) |
+| UI test hooks: `VITE_E2E=1`, `window.__cutframeE2E` (dialog queue, timeline geometry, snapshot, playhead, preview layout), `data-testid`s | `ui/src/e2e/`, `ui/src/lib/dialogs.ts`, [architecture 08](architecture/08-ui-architecture.md) |
 | Playwright Test suite (`@playwright/test`, exact version in `e2e/package.json`) | `e2e/` (workspace package `@cutframe/e2e`) |
 | Runner behind `pnpm e2e` / `pnpm e2e:app` | `e2e/run.ts` (run by Node directly, no build step) |
 | Results, screenshots, preview readbacks, app logs (git-ignored) | `e2e/results/` |

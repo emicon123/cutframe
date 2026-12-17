@@ -21,4 +21,4 @@ Sections: Status, Date, Context, Decision, Rationale (incl. rejected options), C
 | [0010](0010-macos-second-platform.md) | macOS as a second platform | Accepted |
 | [0011](0011-speech-to-text.md) | Local speech-to-text for auto captions (whisper.cpp via whisper-rs, CPU) | Proposed |
 | [0012](0012-animated-webp-decoder.md) | Animated WebP decoding outside FFmpeg (`image-webp`) | Accepted |
-| [0013](0013-face-detection-and-tracking.md) | On-device face detection (YuNet ONNX via `tract-onnx`) and classical tracking | Accepted |
+| [0013](0013-face-detection-and-tracking.md) | On-device face detection (YuNet ONNX via `tract-onnx`) and classical tracking | Accepted (amended 2026-12-16) |

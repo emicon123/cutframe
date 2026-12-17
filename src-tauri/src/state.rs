@@ -76,6 +76,8 @@ pub struct AppState {
     pub transcription: Arc<crate::captions::TranscriptionSlot>,
     /// The running face blur (one at a time, design `face-tracking.md` §5.6).
     pub face_blur: Arc<crate::face_blur::FaceBlurSlot>,
+    /// The running object tracking (one at a time, design `region-tracking.md` §4.2).
+    pub object_tracking: Arc<crate::object_tracking::TrackingSlot>,
 }
 
 /// The preferences in effect and where they live (design `preferences.md` §4).
@@ -229,6 +231,7 @@ impl AppState {
             presets: crate::presets::PresetStore::new(PathBuf::new()),
             transcription: Arc::default(),
             face_blur: Arc::default(),
+            object_tracking: Arc::default(),
         }
     }
 

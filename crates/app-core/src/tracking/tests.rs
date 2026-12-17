@@ -323,3 +323,75 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn thinning_a_dense_linear_track_keeps_its_ends_and_the_gap_rule() {
+    let track = linear(0.0, 0.9);
+    let thin = track.thinned(STORED_CENTER_TOLERANCE, STORED_SIZE_TOLERANCE);
+    assert_eq!(thin.samples.len(), 2);
+    assert_eq!(thin.span(), track.span());
+    // Longer than MAX_SAMPLE_GAP: intermediate samples are kept so `check` still holds.
+    let long = linear(0.0, 5.0);
+    let thin = long.thinned(STORED_CENTER_TOLERANCE, STORED_SIZE_TOLERANCE);
+    assert!(thin.check(), "{:?}", thin.samples.len());
+    assert!(thin.samples.len() >= 6 && thin.samples.len() < 20);
+    assert_eq!(
+        thin.thinned(STORED_CENTER_TOLERANCE, STORED_SIZE_TOLERANCE),
+        thin
+    );
+}
+
+#[test]
+fn object_options_keep_the_region_visible_and_hold_outside_the_span() {
+    // A 4 s clip from media 0; the object is tracked over media 1..2 s only.
+    let c = clip(4.0, 0.0, 100, false);
+    let track = linear(1.0, 2.0);
+    let keys = region_keyframes(&c, &track, &KeyframeOptions::for_object(FPS30)).unwrap();
+    assert_eq!(keys.visible, Animated::constant(1.0));
+    assert_eq!(keys.center.at(t(0.2)).x, 0.1);
+    assert!((keys.center.at(t(3.5)).x - 0.9).abs() < 1e-6);
+    assert!((keys.width.at(t(1.5)) - 0.11).abs() < 1e-5);
+}
+
+fn arb_dense() -> impl Strategy<Value = RegionTrack> {
+    (2usize..200, prop::collection::vec(-0.01f32..0.01, 4)).prop_map(|(n, drift)| {
+        let step = FLICKS_PER_SECOND / 30;
+        let samples = (0..n)
+            .map(|k| {
+                let f = k as f32;
+                RegionSample {
+                    time: Time(k as i64 * step),
+                    center: Vec2 {
+                        x: 0.5 + drift[0] * f + 0.05 * (f * 0.2).sin(),
+                        y: 0.5 + drift[1] * f * 0.3,
+                    },
+                    size: Vec2 {
+                        x: 0.1 + (drift[2] * f).abs() * 0.1,
+                        y: 0.1 + 0.01 * (f * drift[3] * 10.0).cos(),
+                    },
+                }
+            })
+            .collect();
+        RegionTrack { samples }
+    })
+}
+
+proptest! {
+    /// Linear interpolation of the thinned track stays within the tolerances of every dropped
+    /// sample; `check` holds and thinning is idempotent.
+    #[test]
+    fn thinning_keeps_the_rdp_bound(track in arb_dense()) {
+        let (ct, st) = (STORED_CENTER_TOLERANCE, STORED_SIZE_TOLERANCE);
+        let thin = track.thinned(ct, st);
+        prop_assert!(thin.check());
+        prop_assert_eq!(thin.span(), track.span());
+        for s in &track.samples {
+            let (c, z) = thin.value_at(s.time);
+            prop_assert!((c.x - s.center.x).abs() <= ct * 1.01 + 1e-6);
+            prop_assert!((c.y - s.center.y).abs() <= ct * 1.01 + 1e-6);
+            prop_assert!((z.x - s.size.x).abs() <= st * 1.01 + 1e-6);
+            prop_assert!((z.y - s.size.y).abs() <= st * 1.01 + 1e-6);
+        }
+        prop_assert_eq!(thin.thinned(ct, st), thin.clone());
+    }
+}

@@ -21,6 +21,7 @@ import { ProjectSettingsDialog } from "@/features/project/ProjectSettingsDialog"
 import { RecoveryDialog } from "@/features/project/RecoveryDialog";
 import { UnsavedChangesDialog } from "@/features/project/UnsavedChangesDialog";
 import { useWindowTitle } from "@/features/project/useWindowTitle";
+import { startObjectTrackingSync } from "@/features/tracking/objectTracking";
 import { checkOnStartup, startUpdateSync } from "@/features/updater/updater";
 import { startExportSync } from "@/ipc/exportSync";
 import { startJobSync } from "@/ipc/jobSync";
@@ -32,6 +33,7 @@ export function App() {
   useEffect(() => startExportSync(), []);
   useEffect(() => startCaptionSync(), []);
   useEffect(() => startFaceBlurSync(), []);
+  useEffect(() => startObjectTrackingSync(), []);
   useEffect(() => startProjectSync(), []);
   useEffect(() => installShortcuts(), []);
   useEffect(() => void loadPreferences(), []);

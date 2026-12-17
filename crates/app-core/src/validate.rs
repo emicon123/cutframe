@@ -137,6 +137,12 @@ pub enum ValidationError {
         clip: ClipId,
         field: crate::shape::ShapeStyleField,
     },
+    /// A tracked region breaks its rules (design `region-tracking.md` §3.1): a duplicate id, media
+    /// that is not a video asset of the project, a number below 1 or used twice for its media and
+    /// kind, a name that is not trimmed or not 1..=100 chars, samples that break
+    /// `RegionTrack::check`, or more than `MAX_TRACKED_REGIONS` regions.
+    #[error("tracked region {0:?} is invalid")]
+    TrackedRegion(crate::tracking::TrackedRegionId),
 }
 
 impl ProjectSettings {
@@ -246,7 +252,7 @@ impl Project {
         if !background_ok {
             return Err(ValidationError::Background);
         }
-        Ok(())
+        validate_tracked_regions(&self.tracked_regions, &media)
     }
 
     /// Overlay tracks (video, text), then the main video track, then audio tracks.
@@ -285,6 +291,33 @@ impl Project {
             None => Ok(()),
         }
     }
+}
+
+/// The rules of [`ValidationError::TrackedRegion`].
+fn validate_tracked_regions(
+    regions: &[crate::tracking::TrackedRegion],
+    media: &HashMap<MediaId, &crate::media::MediaAsset>,
+) -> Result<(), ValidationError> {
+    use crate::tracking::{MAX_TRACKED_REGIONS, TrackedRegion};
+    let mut ids = HashSet::new();
+    let mut numbers = HashSet::new();
+    for region in regions {
+        let ok = ids.insert(region.id)
+            && media
+                .get(&region.media)
+                .is_some_and(|m| m.kind == MediaKind::Video)
+            && region.number >= 1
+            && numbers.insert((region.media, region.kind, region.number))
+            && region.name.as_deref().is_none_or(TrackedRegion::name_valid)
+            && region.track.check();
+        if !ok {
+            return Err(ValidationError::TrackedRegion(region.id));
+        }
+    }
+    if let Some(extra) = regions.get(MAX_TRACKED_REGIONS) {
+        return Err(ValidationError::TrackedRegion(extra.id));
+    }
+    Ok(())
 }
 
 /// Markers sorted by time, with unique ids, inside `0..=max` flicks (the timeline or the clip).

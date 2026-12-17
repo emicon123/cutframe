@@ -56,6 +56,9 @@ use std::ops::Range;
 use app_core::captions::{CaptionWord, active_word};
 use app_core::effects::{EffectCatalog, EffectInstanceId, EffectKind, EffectRef, RevealValue};
 use app_core::media::MediaKind;
+use app_core::placement::{
+    SourcePlacement, place, place_box, place_source, visible_size, visual_values,
+};
 use app_core::props::{BlendMode, CropInsets, Flip, Vec2, VisualProps};
 use app_core::text::{TextSpan, reveal_units};
 use app_core::transition::{ActiveTransition, active_transition};
@@ -312,27 +315,7 @@ impl TextMeasure for FixedMeasure {
     }
 }
 
-/// A 2x3 affine matrix from the unit quad (`u`, `v` in `0..=1`, `(0, 0)` top left, `v` down) to
-/// canvas pixels: `x = rows[0][0] u + rows[0][1] v + rows[0][2]`, and `y` likewise from `rows[1]`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Affine2 {
-    pub rows: [[f32; 3]; 2],
-}
-
-impl Affine2 {
-    /// Maps the unit quad onto the axis-aligned rectangle at `(x, y)` with size `(w, h)`.
-    pub const fn rect(x: f32, y: f32, w: f32, h: f32) -> Self {
-        Self {
-            rows: [[w, 0.0, x], [0.0, h, y]],
-        }
-    }
-
-    /// The canvas point of unit-quad point `(u, v)`.
-    pub fn apply(&self, (u, v): (f32, f32)) -> (f32, f32) {
-        let [x, y] = self.rows;
-        (x[0] * u + x[1] * v + x[2], y[0] * u + y[1] * v + y[2])
-    }
-}
+pub use app_core::placement::Affine2;
 
 /// Builds the plan of the project frame that contains `t` (render-graph.md §4.1, §4.2).
 ///
@@ -774,23 +757,19 @@ fn layer(
     let defaults = VisualProps::default();
     let visual = clip.visual.as_ref().unwrap_or(&defaults);
     // Colour cards and placeholders have no source of their own: canvas-sized, never cropped.
-    let (size, crop) = match source_size {
-        Some(size) => (size, values.crop),
-        None => (canvas, CropInsets::default()),
+    // Media and freeze layers are placed by `app_core::placement` (`source_placement`).
+    let (size, values) = match source_size {
+        Some(size) => (size, values),
+        None => (
+            canvas,
+            app_core::VisualValues {
+                crop: CropInsets::default(),
+                ..values
+            },
+        ),
     };
-    let visible = (
-        f64::from(size.0) * f64::from(1.0 - crop.left - crop.right),
-        f64::from(size.1) * f64::from(1.0 - crop.top - crop.bottom),
-    );
-    let transform = place(
-        visible,
-        canvas,
-        visual.fit,
-        values.scale,
-        values.rotation,
-        values.position,
-        visual.flip,
-    );
+    let visible = visible_size(size, values.crop);
+    let SourcePlacement { transform, crop } = place_source(clip, &values, size, canvas);
     let plan = LayerPlan {
         clip: clip.id,
         content,
@@ -805,26 +784,6 @@ fn layer(
         flip: visual.flip,
     };
     Some((plan, shape))
-}
-
-/// The clip's visual properties at `t` with its animations applied. In a transition handle
-/// (`t` outside the clip) the properties are evaluated at the clip's edge
-/// ([`Clip::handle_local_time`]) and animations do not run (design `effects.md` §4.5).
-fn visual_values(
-    clip: &Clip,
-    t: Time,
-    catalog: &EffectCatalog,
-) -> app_core::animation::VisualValues {
-    let defaults = VisualProps::default();
-    let visual = clip.visual.as_ref().unwrap_or(&defaults);
-    let local = clip.handle_local_time(t);
-    let mut values = visual.values_at(local);
-    if t >= clip.start && t < clip.end() {
-        clip.animations
-            .values_at(clip.duration, local, catalog)
-            .apply(&mut values);
-    }
-    values
 }
 
 /// The length [`Clip::handle_sample_time`] clamps a video clip's handle to: the media's duration,
@@ -909,85 +868,6 @@ fn shape_layer(
         flip: visual.flip,
     };
     (plan, shape)
-}
-
-/// The unit quad of a picture whose visible part is `visible` (only its aspect matters, except
-/// for `stretch`), placed on the canvas as `position + R · S · F · local` about the centre of its
-/// `fit` rectangle (module docs).
-fn place(
-    visible: (f64, f64),
-    canvas: (u32, u32),
-    fit: FitMode,
-    scale: Vec2,
-    rotation: f32,
-    position: Vec2,
-    flip: Flip,
-) -> Affine2 {
-    let (cw, ch) = (f64::from(canvas.0), f64::from(canvas.1));
-    let (w, h) = fit_size(visible, (cw, ch), fit);
-    place_box((w, h), (scale, rotation), position, flip, canvas)
-}
-
-/// The unit quad of a `(w, h)` base rectangle (canvas pixels) centred on the canvas, placed as
-/// `position + R · S · F · local` (module docs).
-fn place_box(
-    (w, h): (f64, f64),
-    (scale, rotation): (Vec2, f32),
-    position: Vec2,
-    flip: Flip,
-    canvas: (u32, u32),
-) -> Affine2 {
-    let (cw, ch) = (f64::from(canvas.0), f64::from(canvas.1));
-    let mirror = |flipped: bool| if flipped { -1.0 } else { 1.0 };
-    // The local edge vectors after F, then S: the unit quad's u edge along x, its v edge along y.
-    let ax = w * f64::from(scale.x) * mirror(flip.horizontal);
-    let ay = h * f64::from(scale.y) * mirror(flip.vertical);
-    let (sin, cos) = sin_cos_degrees(rotation);
-    let cx = cw / 2.0 + f64::from(position.x) * cw;
-    let cy = ch / 2.0 + f64::from(position.y) * ch;
-    // P(u, v) = C + R (ax (u - 1/2), ay (v - 1/2)) with R = [cos -sin; sin cos]: clockwise on a
-    // canvas whose y axis points down.
-    let (a, b) = (cos * ax, 0.0 - sin * ay);
-    let (c, d) = (sin * ax, cos * ay);
-    // `+ 0.0` turns -0.0 into 0.0, so equal placements print alike in snapshots.
-    let entry = |v: f64| (v + 0.0) as f32;
-    Affine2 {
-        rows: [
-            [entry(a), entry(b), entry(cx - (a + b) / 2.0)],
-            [entry(c), entry(d), entry(cy - (c + d) / 2.0)],
-        ],
-    }
-}
-
-/// The size a `visible`-sized picture gets in a `canvas`-sized frame under `fit`.
-fn fit_size(visible: (f64, f64), canvas: (f64, f64), fit: FitMode) -> (f64, f64) {
-    let ((sw, sh), (cw, ch)) = (visible, canvas);
-    if fit == FitMode::Stretch || sw <= 0.0 || sh <= 0.0 {
-        return (cw, ch);
-    }
-    let (sx, sy) = (cw / sw, ch / sh);
-    let s = if fit == FitMode::Fit {
-        sx.min(sy)
-    } else {
-        sx.max(sy)
-    };
-    (sw * s, sh * s)
-}
-
-/// `(sin, cos)` of `degrees`, exact for multiples of 90 so quarter turns stay axis-aligned.
-fn sin_cos_degrees(degrees: f32) -> (f64, f64) {
-    let turn = f64::from(degrees).rem_euclid(360.0);
-    if turn == 0.0 {
-        (0.0, 1.0)
-    } else if turn == 90.0 {
-        (1.0, 0.0)
-    } else if turn == 180.0 {
-        (0.0, -1.0)
-    } else if turn == 270.0 {
-        (-1.0, 0.0)
-    } else {
-        turn.to_radians().sin_cos()
-    }
 }
 
 fn background(
@@ -2072,6 +1952,22 @@ mod tests {
             "t5_transformed_blur",
             build_plan(&project, ms(1500), (960, 540), &mut NoText)
         );
+        // `app_core::placement::source_placement` gives media layers the same numbers (the
+        // preview overlay and the follow command rely on it).
+        let catalog = EffectCatalog::default();
+        let plan = build_plan(&project, ms(1500), (960, 540), &mut NoText);
+        let mut compared = 0;
+        for layer in &plan.layers {
+            let (_, clip) = project.clip(layer.clip).expect("clip");
+            if let Some(placement) =
+                app_core::placement::source_placement(&project, clip, plan.time, &catalog)
+            {
+                assert_eq!(placement.transform, layer.transform, "{:?}", layer.clip);
+                assert_eq!(placement.crop, layer.crop);
+                compared += 1;
+            }
+        }
+        assert!(compared >= 2, "{compared} media layers compared");
     }
 
     /// Budget §13: `build_plan` for 1,000 clips on 20 tracks in at most 0.2 ms. Timing is only

@@ -26,7 +26,7 @@ use tauri_specta::Event;
 use crate::ipc::IpcError;
 use crate::ipc::events::{
     ExportCapabilitiesChanged, ExportReport, FaceBlurReport, JobFinished, JobProgress,
-    MediaJobReport, TranscriptionReport,
+    MediaJobReport, ObjectTrackingReport, TranscriptionReport,
 };
 use crate::ipc::types::{JobId, JobStage};
 use crate::media_status::StatusUpdate;
@@ -51,6 +51,8 @@ pub trait JobHost: Send + Sync + 'static {
     fn transcription_report(&self, event: TranscriptionReport);
     /// How a face blur ended (success only), just before its `job-finished`.
     fn face_blur_report(&self, event: FaceBlurReport);
+    /// How an object tracking run ended (success only), just before its `job-finished`.
+    fn object_tracking_report(&self, event: ObjectTrackingReport);
     /// Runs `edit` on the document like a command handler does: under the document lock,
     /// publishing the snapshot and emitting `project-changed` if `edit` returns `Ok(true)`.
     fn edit(
@@ -645,6 +647,12 @@ impl JobHost for TauriJobHost {
         }
     }
 
+    fn object_tracking_report(&self, event: ObjectTrackingReport) {
+        if let Err(err) = event.emit(&self.app) {
+            tracing::warn!(%err, "failed to emit object-tracking-report");
+        }
+    }
+
     fn edit(
         &self,
         edit: &mut dyn FnMut(&mut Document) -> Result<bool, CommandError>,
@@ -706,6 +714,7 @@ pub(crate) mod tests {
         Cover(crate::export::ExportedCover),
         Transcription(TranscriptionReport),
         FaceBlur(FaceBlurReport),
+        ObjectTracking(ObjectTrackingReport),
     }
 
     impl FakeHost {
@@ -762,6 +771,10 @@ pub(crate) mod tests {
 
         fn face_blur_report(&self, event: FaceBlurReport) {
             lock(&self.events).push(Recorded::FaceBlur(event));
+        }
+
+        fn object_tracking_report(&self, event: ObjectTrackingReport) {
+            lock(&self.events).push(Recorded::ObjectTracking(event));
         }
 
         fn edit(

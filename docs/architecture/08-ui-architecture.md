@@ -453,6 +453,24 @@ whether the others differ, shown as "Mixed"); clips on a locked track disable th
   through `waitForJob`: a toast "Blurred N faces" (plus the faces skipped over the cap) or "No
   faces found", nothing after a cancel, else the error. The added `privacy-blur` instances appear
   as ordinary effect rows through `project-changed`.
+- **Tracked objects** (F3.38, task 0766, design `region-tracking.md` §7, `TrackedObjectsSection.tsx`
+  under Blur faces, only for clips of a video file): "Track object" (disabled with the reason while
+  a tracking job runs, the track is locked, the media is offline or the playhead is off the clip)
+  arms the draw mode in `features/tracking/objectTracking.ts` (`drawing`, `draft`, `job`,
+  `selected`; UI state only). The box is dragged on the preview (`pointer.ts`, below) and the
+  release calls `startObjectTracking` with the playhead as `at`; the section then shows progress
+  (`trackingObject`) and Cancel. `startObjectTrackingSync` (from `App`) feeds `jobProgress` and
+  `objectTrackingReport`, and leaves the draw mode on play or when the armed clip is deselected;
+  the end comes through `waitForJob`: the new row is selected and a toast says "Object tracked",
+  the covered part (`formatTenths`) when the object was lost, or why nothing was stored
+  (`noDetail`, `lostAtStart`). Rows list `ClipView.trackedRegions` with names from
+  `ProjectView.trackedRegions` (`regionLabel`: the name or "Object N"); a click selects one (its box
+  is drawn yellow on the paused preview), a double-click or F2 renames it, and each row has Blur
+  (`blurTrackedRegion` with the face blur row's mode and strength, the package default for an
+  untouched slider) and Delete. An effect row whose package has a `point` parameter gets a "Follow
+  tracked object" select (`attachTrackedRegion`); the Transform section of a single clip gets a
+  Follow row (`FollowRow.tsx`, `followCandidates.ts`: the regions of video clips on other video
+  tracks overlapping it in time) that calls `followTrackedRegion` with the playhead as the anchor.
 - **Canvas** (F1.76, `CanvasSection.tsx`): kind buttons Colour / Blur / Image (one
   `setCanvasBackground` commit each; switching starts from black, blur 50 % or the first image;
   Image is disabled without image media). Colour: a native `<input type="color">` driven by
@@ -607,7 +625,15 @@ guides, nothing is drawn in the DOM.
 | `manipulate.ts` (pure, tested) | `normalizeLayout` (drops non-finite points), `toWindow` (client → preview-window px: `(client − area) × dpr`), `hitLayer` (point in the convex quad, either winding; a selected layer under the pointer wins, else the top-most), `hitHandle` (rotation handle, then nearest corner, within 8 CSS px; never on a locked layer), `cornerCursor` (by the on-screen diagonal), the drag values (below) and move snapping |
 | `pointer.ts` | `attachPreviewPointer(element, deps)`: the state machine below, Ctrl+wheel zoom and panning; stores and IPC come in as `PreviewPointerDeps` (`appPointerDeps` in the app, fakes in tests). `PreviewArea`'s `usePreviewPointer` attaches it to the picture element |
 | `nativeInput.ts` | Windows, `native` mode: `preview-pointer` → `pointerdown/move/up/cancel` (`pointerId` 1, mouse), `wheel`, `dblclick` on the slot, client position `(round(slot.left × dpr) + x) / dpr`; blurs the focused element on `down`; a `MutationObserver` maps `style.cursor` to `PreviewCursor`. `pointer.ts` sets DOM pointer capture for trusted events only |
-| `overlaySync.ts` | `startPreviewSync()` (from `App`): `previewLayout` → `previewStore.layout`, `getPreviewLayout` once unless an event came first; `setPreviewOverlay({ selected, guides, pixelRatio })` at start-up, on every selection change, on a `devicePixelRatio` change (window `resize`) and, through `setPreviewGuides`, on a guide change at most once per animation frame |
+| `overlaySync.ts` | `startPreviewSync()` (from `App`): `previewLayout` → `previewStore.layout`, `getPreviewLayout` once unless an event came first; `setPreviewOverlay({ selected, guides, pixelRatio, canvasGuides, mask, region })` at start-up, on every selection change, on a `devicePixelRatio` change (window `resize`) and, through `setPreviewGuides`, on a guide change at most once per animation frame. `region` (task 0766, `regionTarget`) is the armed clip with the box being drawn (resent at most once per animation frame while dragging) or the selected tracked object's clip and id |
+
+**Track object draw mode** (task 0766). While `objectTracking.drawing` is set, `pointer.ts` shows a
+crosshair; a press (paused only; while playing it pauses) on the picture needs
+`PreviewLayout.region` for the armed clip, a drag past `DRAG_THRESHOLD` turns the pointer into a
+source-UV box (`features/tracking/regionDraw.ts`: `uvAt` through the published mapping, clamped to
+the picture, Shift = square in source pixels) sent as the overlay draft, and the release starts
+tracking when the box is at least 2 % per side; a smaller box or a plain click keeps the mode
+armed. No selection change and no gesture; Escape leaves the mode.
 
 Drag values, all from the press-time layout and the start values, so every update is absolute
 (ADR-0006). Start values are the model's (`clip.visual.*.value`) for static properties; a keyframed
@@ -745,8 +771,9 @@ of other modules). A `VITE_E2E=1` build loads `src/e2e/hooks.ts` from `main.tsx`
 `window.__cutframeE2E`: the dialog answer queue the wrappers take from before opening a native
 dialog (also used by `importFromDialog` in place of Rust's `importMediaDialog`), read-only timeline
 geometry in client px (`e2e/timelineGeometry.ts`, built on `features/timeline/geometry.ts` and the
-`timeline-canvas` element; `hitTest` agrees with it in its test), the `projectStore` snapshot and
-the playhead. A normal build folds the `VITE_E2E` checks away and contains none of it. Controls the
+`timeline-canvas` element; `hitTest` agrees with it in its test), the `projectStore` snapshot,
+the playhead and the paused preview's layout (`preview()`: canvas rectangle and the tracking
+box's source-UV mapping in preview-window px, with `devicePixelRatio`). A normal build folds the `VITE_E2E` checks away and contains none of it. Controls the
 specs use carry `data-testid`s (`action-<id>` for action buttons, `menu-<menu>` and
 `menu-item-<id>` for the main menu, `home-*`, `media-*`, `relink-*`, `inspector-*`, `export-*`,
 `preferences-*`, `unsaved-*`). The specs live in `e2e/` and drive the app over CDP.

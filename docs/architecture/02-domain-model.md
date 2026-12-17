@@ -349,6 +349,35 @@ Ramer-Douglas-Peucker (0.004 centre / 0.008 size tolerance), and a `visible` lan
 `visible`; instance ids derive from a seed and the track index, so redo recreates them. No schema
 change: the result is ordinary effect keyframes.
 
+### 6.4 Stored tracked regions and followers (task 0766, design `region-tracking.md` §3)
+
+Since schema v15 a tracked region can be **stored**: `Project.tracked_regions: Vec<TrackedRegion
+{ id, media, kind: object | face, number, name?, track: RegionTrack }>` (omitted when empty). A
+region belongs to a media asset (media time), not a clip, so trims, splits and speed changes keep
+it valid; `Project::regions_of_clip(clip)` lists the regions of a forward or reversed media clip
+(not loops) whose span meets the clip's used source range. Stored tracks are thinned
+(`RegionTrack::thinned`: time-based RDP, 0.0005 centre / 0.002 size, never a gap over
+`MAX_SAMPLE_GAP`). `Project::validate` checks unique ids, video media, `number >= 1` unique per
+(media, kind), names of at most 100 characters, `track.check()` and the cap of 256 regions.
+`RemoveMedia` also removes the media's regions (and its revert restores them).
+
+Commands (`command/tracking.rs`, `command/effects/tracked.rs`): `AddTrackedRegion` (`trackObject`,
+assigns the next number per media and kind), `RenameTrackedRegion` (`renameTrackedObject`, blank =
+the default name), `RemoveTrackedRegion` (`removeTrackedObject`; keyframes made from it stay),
+`FollowTrackedRegion` (`followObject`: replaces the follower's `position` lane with
+`tracking::follow::follow_keyframes`, which maps the region's centre through the source clip's
+placement on the canvas (`app_core::placement`) at each follower frame of the overlap, keeps the
+follower's offset at the anchor time and thins with RDP), and `AttachTrackedRegion`
+(`followObject`: keys an effect's point, plus `center`/`width`/`height`/`mix` of `privacy-blur` or
+`center`/`width`/`height` of `mask`, with `KeyframeOptions::for_object`, which pads 1.1 and keeps
+the box visible outside the span). The shell blurs a stored region with `AddFaceBlurs` and one
+track under the label `blurTrackedObject`.
+
+`app_core::placement` (moved from `engine::render::plan` in the same task) is the one source of
+the source → canvas mapping: `source_placement(project, clip, t, catalog)` gives the layer's
+`Affine2` and crop exactly as the render plan builds them, and `SourcePlacement::canvas_point`
+maps a source UV to canvas pixels; the render plan and the preview overlay call it too.
+
 ## 7. Media assets
 
 `crates/app-core/src/media.rs`:

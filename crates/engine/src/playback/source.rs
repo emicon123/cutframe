@@ -240,6 +240,7 @@ pub fn source_project(timeline: &Project, asset: &MediaAsset) -> Project {
         tracks: vec![track],
         media: vec![asset.clone()],
         luts: Vec::new(),
+        tracked_regions: Vec::new(),
     }
 }
 

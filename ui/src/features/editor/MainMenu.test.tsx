@@ -24,6 +24,7 @@ const state: ProjectState = {
     media: [],
     markers: [],
     luts: [],
+    trackedRegions: [],
   },
   history: {
     canUndo: true,

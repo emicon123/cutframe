@@ -16,6 +16,10 @@
  *   drag that hits no layer and any middle drag pan.
  * - A press while playing only pauses: the layout is not published during playback.
  * - A double-click on a title opens the docked text editor below the preview (F2.02).
+ * - "Track object" (task 0766) arms a draw mode: a drag past `DRAG_THRESHOLD` draws a box on the
+ *   armed clip's source picture (the draft the engine draws), and the release starts tracking when
+ *   the box is big enough; otherwise the mode stays armed. No selection change, no move gesture;
+ *   Escape leaves the mode.
  *
  * The values come from the pure functions of `manipulate.ts`; stores and IPC come in as `deps`.
  */
@@ -27,6 +31,7 @@ import {
   type ParamValue,
   type PreviewGuide_Deserialize,
   type PropertyValue,
+  type RegionBox,
   type Time,
   type VisualValues,
 } from "@/bindings";
@@ -44,6 +49,13 @@ import { canvasPointAt, disarmEyedropper, eyedropperStore } from "@/features/com
 import { animKeyOf, editAt, isAnimated } from "@/features/keyframes/keyframes";
 import { editTextClip } from "@/features/text/addText";
 import { DRAG_THRESHOLD } from "@/features/timeline/hitTest";
+import {
+  disarmTracking,
+  drawingTarget,
+  setTrackingDraft,
+  startTracking,
+} from "@/features/tracking/objectTracking";
+import { boxFromDrag, isBigEnough, type ScreenRegion } from "@/features/tracking/regionDraw";
 import { withLinked } from "@/features/timeline/selection";
 import { beginGesture, type Gesture } from "@/ipc/gesture";
 import { isZoomWheel } from "@/lib/platform";
@@ -124,6 +136,16 @@ export type PreviewPointerDeps = {
   disarm?: () => void;
   /** A double-click on `clip`'s layer: opens the text editor when it is a title. */
   editText?: (clip: ClipId) => void;
+  /**
+   * The armed "Track object" draw mode (task 0766): the clip the box is drawn on and its source
+   * aspect (width / height, for Shift = square), or `null`.
+   */
+  regionDraw?: () => { clip: ClipId; aspect: number } | null;
+  /** The box being drawn, or `null` when there is none (any more). */
+  setDraft?: (box: RegionBox | null) => void;
+  /** A box big enough was released: tracking starts (and the mode ends). */
+  track?: (clip: ClipId, box: RegionBox) => void;
+  disarmRegion?: () => void;
 };
 
 type Clip = ProjectState["project"]["tracks"][number]["clips"][number];
@@ -237,6 +259,10 @@ export const appPointerDeps: PreviewPointerDeps = {
   pick: (clips, clip, point) => void pickKeyColor(clips, clip, point),
   disarm: disarmEyedropper,
   editText: (clip) => void editTextClip(useProjectStore.getState().state?.project.tracks ?? [], clip),
+  regionDraw: drawingTarget,
+  setDraft: setTrackingDraft,
+  track: (clip, box) => void startTracking(clip, box),
+  disarmRegion: disarmTracking,
 };
 
 /** Ctrl+wheel travel (CSS px of `deltaY`) per zoom step; one mouse notch is about 100. */
@@ -281,6 +307,17 @@ type State =
     }
   | { mode: "drag"; drag: Drag }
   | { mode: "pan"; pointerId: number; client: Point; pan: Pan }
+  /** A press in the armed draw mode; `dragging` once past the threshold (the draft shows). */
+  | {
+      mode: "region";
+      pointerId: number;
+      client: Point;
+      p0: Point;
+      region: ScreenRegion;
+      clip: ClipId;
+      aspect: number;
+      dragging: boolean;
+    }
   /** A drag Escape or blur cancelled: ignore the pointer until it is released. */
   | { mode: "done"; pointerId: number };
 
@@ -320,7 +357,7 @@ export function attachPreviewPointer(
   };
 
   const hover = (event: PointerEvent) => {
-    if (deps.eyedropper?.()) {
+    if (deps.eyedropper?.() || deps.regionDraw?.()) {
       setCursor("crosshair");
       return;
     }
@@ -500,6 +537,25 @@ export function attachPreviewPointer(
       if (point && layer) deps.pick?.(armed, layer.clip, point);
       return;
     }
+    const drawing = deps.regionDraw?.();
+    if (drawing) {
+      event.preventDefault();
+      const region = layout.region;
+      // The engine has not published the clip's mapping (yet), or the clip is not on screen.
+      if (!region || region.clip !== drawing.clip) return;
+      capture(event);
+      state = {
+        mode: "region",
+        pointerId: event.pointerId,
+        client: { x: event.clientX, y: event.clientY },
+        p0,
+        region,
+        clip: drawing.clip,
+        aspect: drawing.aspect,
+        dragging: false,
+      };
+      return;
+    }
     const target = targetAt(layout, p0);
     if (!target) {
       deps.clear();
@@ -562,6 +618,16 @@ export function attachPreviewPointer(
         }
         updateDrag(s.drag, event);
         return;
+      case "region": {
+        if (event.pointerId !== s.pointerId) return;
+        if (!s.dragging) {
+          const travel = Math.hypot(event.clientX - s.client.x, event.clientY - s.client.y);
+          if (travel <= DRAG_THRESHOLD) return;
+          state = { ...s, dragging: true };
+        }
+        deps.setDraft?.(boxFromDrag(s.region, s.p0, here(event), event.shiftKey, s.aspect));
+        return;
+      }
       case "pan": {
         if (event.pointerId !== s.pointerId) return;
         const dpr = deps.dpr();
@@ -591,6 +657,12 @@ export function attachPreviewPointer(
       }
       endDrag(drag, { mode: "idle" });
     }
+    if (s.mode === "region" && s.dragging) {
+      const box = boxFromDrag(s.region, s.p0, here(event), event.shiftKey, s.aspect);
+      // Too small: the box goes away and the mode stays armed for another try.
+      if (box && isBigEnough(box)) deps.track?.(s.clip, box);
+      else deps.setDraft?.(null);
+    }
     reset();
     // Untrusted events come from `nativeInput.ts`; the shell holds the native capture for them.
     if (event.isTrusted && element.hasPointerCapture(event.pointerId)) {
@@ -600,6 +672,7 @@ export function attachPreviewPointer(
 
   const onLost = (event: PointerEvent) => {
     if (!ownPointer(event)) return;
+    if (state.mode === "region") deps.setDraft?.(null);
     cancelDrag({ mode: "idle" });
     reset();
   };
@@ -613,16 +686,31 @@ export function attachPreviewPointer(
       setCursor(idleCursor());
       return;
     }
+    if (
+      event.key === "Escape" &&
+      (state.mode === "region" || (state.mode === "idle" && deps.regionDraw?.()))
+    ) {
+      event.preventDefault();
+      deps.disarmRegion?.();
+      // A drawing press is ignored until it is released.
+      state = state.mode === "region" ? { mode: "done", pointerId: state.pointerId } : state;
+      setCursor(idleCursor());
+      return;
+    }
     if (event.key !== "Escape" || state.mode !== "drag") return;
     event.preventDefault();
     cancelDrag({ mode: "done", pointerId: state.drag.pointerId });
   };
   const onBlur = () => {
     if (state.mode === "drag") cancelDrag({ mode: "done", pointerId: state.drag.pointerId });
+    if (state.mode === "region") {
+      deps.setDraft?.(null);
+      state = { mode: "done", pointerId: state.pointerId };
+    }
   };
 
   const onDoubleClick = (event: MouseEvent) => {
-    if (event.button !== 0 || deps.playing() || !deps.editText) return;
+    if (event.button !== 0 || deps.playing() || !deps.editText || deps.regionDraw?.()) return;
     const layer = hitLayer(deps.layout(), here(event), deps.selection());
     if (layer) deps.editText(layer.clip);
   };
@@ -631,7 +719,7 @@ export function attachPreviewPointer(
     if (!isZoomWheel(event)) return;
     // No page zoom, ever.
     event.preventDefault();
-    if (state.mode === "drag" || state.mode === "pressed") return;
+    if (state.mode === "drag" || state.mode === "pressed" || state.mode === "region") return;
     wheel += event.deltaY;
     if (Math.abs(wheel) < WHEEL_STEP) return;
     const direction = wheel < 0 ? 1 : -1;

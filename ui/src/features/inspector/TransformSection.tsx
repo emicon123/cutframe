@@ -33,6 +33,7 @@ import {
   useKeyframeToggle,
 } from "./animation";
 import { FieldGroup, NumberField, ResetButton, SliderField } from "./fields";
+import { FollowRow } from "./FollowRow";
 import { anyLocked, hasPicture, type InspectorItem, type SectionProps, shared } from "./sections";
 import {
   activeCropPreset,
@@ -381,6 +382,8 @@ export function TransformSection({ targets, project }: SectionProps) {
           <FitField items={pictured} disabled={disabled} actions={resetButton("fit", pictured)} />
         </>
       )}
+
+      {targets.length === 1 && targets[0] && <FollowRow item={targets[0]} project={project} />}
 
       <Button
         size="xs"

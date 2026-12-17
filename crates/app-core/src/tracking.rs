@@ -2,11 +2,16 @@
 //! `vision` crate produces, in media time, and the pure conversion into the keyframes of one
 //! `privacy-blur` instance on one clip ([`region_keyframes`]).
 //!
+//! Stored tracks (design `region-tracking.md` §3.1, schema v15): a [`TrackedRegion`] is a region of
+//! a media asset kept in the project, so several followers can use it; [`follow`] turns one into
+//! the position keyframes of another clip.
+//!
 //! Coordinates are the effect source space (`effects.md` §5.2): the upright source picture, 0..1
 //! with x right and y down; sizes are fractions of the picture's width and height.
 
 use serde::{Deserialize, Serialize};
 
+use crate::media::MediaId;
 use crate::model::Clip;
 use crate::props::{Animated, Easing, Keyframe, Vec2};
 use crate::time::{FrameRate, Time};
@@ -19,6 +24,58 @@ pub const MAX_SAMPLE_GAP: Time = Time::from_seconds(1);
 
 /// Most samples one track may hold (60 minutes at [`ANALYSIS_STEP`], with room to spare).
 pub const MAX_SAMPLES: usize = 100_000;
+
+/// Most tracked regions one project may hold.
+pub const MAX_TRACKED_REGIONS: usize = 256;
+/// Longest user name of a tracked region, in chars.
+pub const MAX_REGION_NAME: usize = 100;
+/// Thinning tolerance of stored tracks' centres, picture fractions (1 px of a 1920 px picture).
+pub const STORED_CENTER_TOLERANCE: f32 = 0.0005;
+/// Thinning tolerance of stored tracks' sizes, picture fractions.
+pub const STORED_SIZE_TOLERANCE: f32 = 0.002;
+
+crate::model::id_type!(
+    /// Id of a stored tracked region (UUID v7, like every id).
+    TrackedRegionId
+);
+
+/// What made a stored region.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum TrackedRegionKind {
+    /// Drawn by the user and followed by the region tracker.
+    Object,
+    /// Found by the face detector ("Find faces").
+    Face,
+}
+
+/// A region of a media file followed over time, kept in the project so several followers can use
+/// it (design `region-tracking.md` §3.1). Media time and source space, so trims, splits, speed
+/// changes and every clip of the media share it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackedRegion {
+    pub id: TrackedRegionId,
+    pub media: MediaId,
+    pub kind: TrackedRegionKind,
+    /// Shown as "Object {number}" / "Face {number}" when `name` is `None`; unique per media and
+    /// kind, from 1, never reused while the region exists.
+    pub number: u32,
+    /// The user's name, trimmed, 1..=100 chars; `None` = the default name (the UI's text).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The samples, thinned ([`RegionTrack::thinned`]); [`RegionTrack::check`] holds.
+    pub track: RegionTrack,
+}
+
+impl TrackedRegion {
+    /// Whether `name` is a valid stored name: trimmed, 1..=[`MAX_REGION_NAME`] chars.
+    pub fn name_valid(name: &str) -> bool {
+        let chars = name.chars().count();
+        name.trim() == name && (1..=MAX_REGION_NAME).contains(&chars)
+    }
+}
 
 /// One observation of a tracked region.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -83,6 +140,33 @@ impl RegionTrack {
         };
         (lerp(a.center, b.center), lerp(a.size, b.size))
     }
+
+    /// Fewer samples with the same shape: Ramer-Douglas-Peucker on centre and size (tolerances
+    /// in picture fractions, measured against linear interpolation in time), first and last
+    /// kept, and consecutive kept samples at most [`MAX_SAMPLE_GAP`] apart, so [`Self::check`]
+    /// still holds when it held before. Idempotent.
+    pub fn thinned(&self, center_tolerance: f32, size_tolerance: f32) -> RegionTrack {
+        let samples = &self.samples;
+        if samples.len() <= 2 {
+            return self.clone();
+        }
+        let error = |s: usize, e: usize, k: usize| {
+            let (a, b, x) = (samples[s], samples[e], samples[k]);
+            let f = (x.time - a.time).flicks() as f32 / (b.time - a.time).flicks().max(1) as f32;
+            let d = |p: f32, q: f32, v: f32| (v - (p + (q - p) * f)).abs();
+            (d(a.center.x, b.center.x, x.center.x).max(d(a.center.y, b.center.y, x.center.y))
+                / center_tolerance)
+                .max(
+                    d(a.size.x, b.size.x, x.size.x).max(d(a.size.y, b.size.y, x.size.y))
+                        / size_tolerance,
+                )
+        };
+        let too_long = |s: usize, e: usize| samples[e].time - samples[s].time > MAX_SAMPLE_GAP;
+        let keep = thin(0, samples.len() - 1, error, too_long);
+        RegionTrack {
+            samples: keep.into_iter().map(|k| samples[k]).collect(),
+        }
+    }
 }
 
 /// The keyframed values of one region on one clip (clip-local flicks, like every keyframe).
@@ -112,6 +196,10 @@ pub struct KeyframeOptions {
     /// How far before the first and after the last sample the region still counts as visible:
     /// half the analysis step, so the first and last analysed frames count fully.
     pub edge_hold: Time,
+    /// Object tracks: the region counts as visible over the whole clip (outside the tracked span
+    /// the values hold), so a blur stays where the object was last seen instead of switching
+    /// off. Faces: `false` (`Hold` keys on `visible`).
+    pub always_visible: bool,
 }
 
 impl KeyframeOptions {
@@ -124,6 +212,17 @@ impl KeyframeOptions {
             pad: Vec2 { x: 1.5, y: 1.6 },
             size_range: (0.02, 1.0),
             edge_hold: Time::from_flicks(ANALYSIS_STEP.flicks() / 2),
+            always_visible: false,
+        }
+    }
+
+    /// Object tracks (design `region-tracking.md` §3.2): a small pad and visible over the whole
+    /// clip.
+    pub fn for_object(rate: FrameRate) -> Self {
+        Self {
+            pad: Vec2 { x: 1.1, y: 1.1 },
+            always_visible: true,
+            ..Self::for_rate(rate)
         }
     }
 }
@@ -169,7 +268,8 @@ pub fn region_keyframes(
         let local = Time::from_flicks(j * options.step.flicks());
         let media = clip.source_time(clip.start + local)?;
         times.push(local);
-        values.push((from <= media && media <= to).then(|| {
+        let inside = options.always_visible || (from <= media && media <= to);
+        values.push(inside.then(|| {
             let (center, size) = track.value_at(media);
             padded(center, size)
         }));
@@ -194,7 +294,13 @@ pub fn region_keyframes(
     let dense: Vec<Values> = values.iter().map(|v| v.unwrap_or_default()).collect();
     let mut keys: Vec<usize> = Vec::new();
     for &(a, b) in &runs {
-        keys.extend(thin(&dense, a, b, options));
+        let error = |s: usize, e: usize, k: usize| {
+            let t = (k - s) as f32 / (e - s) as f32;
+            let line = |c: usize| dense[s][c] + (dense[e][c] - dense[s][c]) * t;
+            let d = |c: usize| (dense[k][c] - line(c)).abs();
+            (d(0).max(d(1)) / options.center_tolerance).max(d(2).max(d(3)) / options.size_tolerance)
+        };
+        keys.extend(thin(a, b, error, |_, _| false));
     }
     if keys.iter().all(|&k| dense[k] == dense[keys[0]]) && runs == [(0, values.len() - 1)] {
         return Some(constant(dense[keys[0]]));
@@ -267,27 +373,31 @@ fn constant(v: Values) -> RegionKeyframes {
     }
 }
 
-/// Ramer-Douglas-Peucker over candidates `a..=b` (uniform time grid, so the index is the time):
-/// the indices to keep, sorted, `a` and `b` always included.
-fn thin(dense: &[Values], a: usize, b: usize, options: &KeyframeOptions) -> Vec<usize> {
+/// Ramer-Douglas-Peucker over the indices `a..=b`: the indices to keep, sorted, `a` and `b`
+/// always included. `error(s, e, k)` is the deviation of `k` from the segment `s..e` in units of
+/// the tolerance (> 1 splits); `split(s, e)` forces a split of a segment within tolerance (the
+/// gap rule). A split takes the first index with the largest error, so thinning the result again
+/// keeps it.
+fn thin(
+    a: usize,
+    b: usize,
+    error: impl Fn(usize, usize, usize) -> f32,
+    split: impl Fn(usize, usize) -> bool,
+) -> Vec<usize> {
     let mut keep = vec![a];
     if b > a {
         // Segments still to check, as (start, end); processed so `keep` stays sorted.
         let mut stack = vec![(a, b)];
         let mut ends = Vec::new();
         while let Some((s, e)) = stack.pop() {
-            let mut worst = (0.0f32, s);
+            let mut worst = (-1.0f32, s);
             for k in s + 1..e {
-                let t = (k - s) as f32 / (e - s) as f32;
-                let line = |c: usize| dense[s][c] + (dense[e][c] - dense[s][c]) * t;
-                let d = |c: usize| (dense[k][c] - line(c)).abs();
-                let error = (d(0).max(d(1)) / options.center_tolerance)
-                    .max(d(2).max(d(3)) / options.size_tolerance);
-                if error > worst.0 {
-                    worst = (error, k);
+                let err = error(s, e, k);
+                if err > worst.0 {
+                    worst = (err, k);
                 }
             }
-            if worst.0 > 1.0 {
+            if worst.1 > s && (worst.0 > 1.0 || split(s, e)) {
                 // Right half first on the stack top after the left: push right, then left.
                 stack.push((worst.1, e));
                 stack.push((s, worst.1));
@@ -299,6 +409,8 @@ fn thin(dense: &[Values], a: usize, b: usize, options: &KeyframeOptions) -> Vec<
     }
     keep
 }
+
+pub mod follow;
 
 #[cfg(test)]
 mod tests;

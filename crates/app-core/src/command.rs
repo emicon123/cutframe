@@ -22,6 +22,7 @@ mod speed;
 #[cfg(test)]
 mod test_support;
 mod text;
+mod tracking;
 mod tracks;
 mod transitions;
 
@@ -38,9 +39,10 @@ pub use clips::{
 };
 pub use cut::{DeleteClips, DeleteGap, SetMagnetic, Side, SplitClips, TrimToPlayhead};
 pub use effects::{
-    AddAdjustmentClip, AddEffect, AddFaceBlurs, AddLut, ApplyEffectToAll, EffectInstanceRef,
-    MoveEffect, PRIVACY_BLUR, PRIVACY_BLUR_CENTER, PRIVACY_BLUR_HEIGHT, PRIVACY_BLUR_WIDTH,
-    RemoveEffects, ResetEffect, SetEffectEnabled, SetEffectLut, SetEffectParam, SetLutPath,
+    AddAdjustmentClip, AddEffect, AddFaceBlurs, AddLut, ApplyEffectToAll, AttachParams,
+    AttachTrackedRegion, EffectInstanceRef, MASK, MoveEffect, PRIVACY_BLUR, PRIVACY_BLUR_CENTER,
+    PRIVACY_BLUR_HEIGHT, PRIVACY_BLUR_WIDTH, RemoveEffects, ResetEffect, SetEffectEnabled,
+    SetEffectLut, SetEffectParam, SetLutPath,
 };
 pub use freeze::InsertFreezeFrame;
 pub use keyframes::{
@@ -56,6 +58,10 @@ pub use properties::{
 pub use shape::{SetShapeStyle, ShapeStyleValue};
 pub use speed::{SetClipReverse, SetClipSpeed};
 pub use text::{SetText, SetTextSpanStyle, SetTextStyle, TextStyleValue};
+pub use tracking::{
+    AddTrackedRegion, FollowTrackedRegion, RemoveTrackedRegion, RenameTrackedRegion,
+    next_region_number,
+};
 pub use tracks::{MoveTrack, SetTrackFlag, TrackFlag};
 pub use transitions::{SetTransition, SetTransitionDuration, SetTransitionParam, TransitionChoice};
 
@@ -221,6 +227,16 @@ pub enum HistoryLabel {
     ApplySplitLayout,
     /// Tracked blurs on every face found in a clip (F3.39): all instances of one run.
     BlurFaces,
+    /// Storing an object tracked from a box drawn on the preview (F3.38, task 0766).
+    TrackObject,
+    /// Renaming a tracked object.
+    RenameTrackedObject,
+    /// Deleting a tracked object (followers keep their keyframes).
+    RemoveTrackedObject,
+    /// A `privacy-blur` following a tracked object.
+    BlurTrackedObject,
+    /// A clip's position or an effect's point keyed to a tracked object.
+    FollowObject,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -646,6 +662,8 @@ pub struct RemoveMedia {
     ids: Vec<MediaId>,
     /// (index in `project.media` before the removal, asset), ascending by index.
     removed: Vec<(usize, MediaAsset)>,
+    /// The removed media's tracked regions, (index before the removal, region), ascending.
+    regions: Vec<(usize, crate::tracking::TrackedRegion)>,
 }
 
 impl RemoveMedia {
@@ -660,6 +678,7 @@ impl RemoveMedia {
         Self {
             ids: unique,
             removed: Vec::new(),
+            regions: Vec::new(),
         }
     }
 }
@@ -695,10 +714,25 @@ impl Command for RemoveMedia {
             .map(|&index| (index, project.media.remove(index)))
             .collect();
         self.removed.reverse();
+        // The tracked regions of removed media go with it (design `region-tracking.md` §3.5).
+        let mut regions = Vec::new();
+        let mut index = 0;
+        project.tracked_regions.retain(|region| {
+            let keep = !self.ids.contains(&region.media);
+            if !keep {
+                regions.push((index, region.clone()));
+            }
+            index += 1;
+            keep
+        });
+        self.regions = regions;
         Ok(())
     }
 
     fn revert(&mut self, project: &mut Project) {
+        for (index, region) in std::mem::take(&mut self.regions) {
+            project.tracked_regions.insert(index, region);
+        }
         for (index, asset) in std::mem::take(&mut self.removed) {
             project.media.insert(index, asset);
         }

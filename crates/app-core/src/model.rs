@@ -134,6 +134,10 @@ pub struct Project {
     /// Imported LUTs (F2.36, schema v10), in import order, unique ids. Omitted when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub luts: Vec<LutItem>,
+    /// Tracked regions (F3.38, schema v15, design `region-tracking.md` §3.1), in creation order,
+    /// unique ids. Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tracked_regions: Vec<crate::tracking::TrackedRegion>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -765,6 +769,7 @@ impl Project {
             media: Vec::new(),
             markers: Vec::new(),
             luts: Vec::new(),
+            tracked_regions: Vec::new(),
         }
     }
 
@@ -813,6 +818,42 @@ impl Project {
     /// The imported LUT with `id`.
     pub fn lut(&self, id: LutId) -> Option<&LutItem> {
         self.luts.iter().find(|l| l.id == id)
+    }
+
+    /// The stored tracked region with `id`.
+    pub fn tracked_region(
+        &self,
+        id: crate::tracking::TrackedRegionId,
+    ) -> Option<&crate::tracking::TrackedRegion> {
+        self.tracked_regions.iter().find(|r| r.id == id)
+    }
+
+    /// The tracked regions of `clip`'s media whose span `[first, last]` intersects the clip's used
+    /// source range `[source_in, source_end)`: media clips only (not freeze frames, images or
+    /// looping stills).
+    pub fn regions_of_clip<'a>(
+        &'a self,
+        clip: &'a Clip,
+    ) -> impl Iterator<Item = &'a crate::tracking::TrackedRegion> + 'a {
+        let range = match clip.source {
+            ClipSource::Media {
+                media,
+                loop_len: None,
+                ..
+            } if self
+                .media_asset(media)
+                .is_some_and(|m| m.kind == crate::media::MediaKind::Video) =>
+            {
+                clip.source_end().map(|end| (media, clip.source_in(), end))
+            }
+            _ => None,
+        };
+        self.tracked_regions.iter().filter(move |region| {
+            range.is_some_and(|(media, from, to)| {
+                let (first, last) = region.track.span();
+                region.media == media && first < to && last >= from
+            })
+        })
     }
 
     /// End of the last clip on any track.

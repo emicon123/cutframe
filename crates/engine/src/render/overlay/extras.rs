@@ -3,6 +3,7 @@
 //! a generic vertical-video UI). Pure geometry; [`super::tessellate`] draws the result.
 
 use app_core::effects::{EffectCatalog, EffectInstanceId, ParamValue};
+use app_core::placement::SourcePlacement;
 use app_core::{ClipId, Project};
 
 use super::{Mesh, Point, add, mul, normalized, sub};
@@ -121,16 +122,11 @@ pub(super) fn layout_mask(
     let values = mask_values(&instance.params_at(manifest, local))?;
 
     // Source UV to canvas: the unit quad shows the crop rectangle of the source.
-    let crop = layer.crop;
-    let (kw, kh) = (
-        (1.0 - crop.left - crop.right).max(1e-6),
-        (1.0 - crop.top - crop.bottom).max(1e-6),
-    );
-    let canvas_of = |(u, v): Point| {
-        layer
-            .transform
-            .apply(((u - crop.left) / kw, (v - crop.top) / kh))
+    let placement = SourcePlacement {
+        transform: layer.transform,
+        crop: layer.crop,
     };
+    let canvas_of = |uv: Point| placement.canvas_point(uv);
     let origin = to_window(canvas_of((0.0, 0.0)));
     let u = sub(to_window(canvas_of((1.0, 0.0))), origin);
     let v = sub(to_window(canvas_of((0.0, 1.0))), origin);

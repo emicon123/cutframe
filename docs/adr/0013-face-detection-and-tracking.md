@@ -1,6 +1,6 @@
 # ADR-0013: On-device face detection (YuNet ONNX via `tract-onnx`) and classical tracking
 
-- **Status:** Accepted (2026-12-15, after the backend spike; see "Spike outcome" below)
+- **Status:** Accepted (2026-12-15, after the backend spike; see "Spike outcome" below; amended 2026-12-16)
 - **Date:** 2026-12-15
 - **Design:** `docs/design/face-tracking.md` (task 0765)
 - **Tasks:** 0765 (faces + tracked blur); 0770 keeps the classical motion work (stabilisation,
@@ -161,3 +161,25 @@ Rust 1.100, `tract-onnx` 0.23.11 without default features):
   therefore amended: the detector runs on **two** threads (`vision::DETECTOR_THREADS`), not one.
   The pool threads run at normal priority (only the job thread is below normal).
 - macOS: not yet built (manual macOS CI job still to run, ADR-0010 gate).
+
+## Amendment 2026-12-16: region tracker and stored tracks (phase 2, task 0766)
+
+Design: `docs/design/region-tracking.md`.
+
+1. **`crates/vision` gains a classical region tracker** (`vision::region`): zero-mean normalised
+   cross-correlation template matching on an 8-bit grey pyramid, constant-velocity prediction,
+   an adaptive template guarded by the first (anchor) template, a three-step scale search, and an
+   explicit lost state. Pure Rust in our own code: **no model and no new dependency**. Decision 5
+   ("tracking is classical") covers it; faces keep YuNet + the IoU tracker.
+2. **Tracked regions are document data**, stored in the project (`Project.trackedRegions`,
+   schema v15, ADR-0002 process), per media asset, in media time and source space, thinned. A
+   user-drawn track cannot be regenerated from the media alone, so it does not belong in the
+   preview cache (ADR-0002 §5); the face detections stay in `faces-v1.json` as before.
+3. **Followers are baked keyframes**, not live links: the render graph and the project model gain
+   no reference from one clip to another.
+4. **The layer placement maths moves from `engine` to `app-core`** (`app_core::placement`) so the
+   render graph and the follow command share one implementation (architecture rules 1 and 3).
+
+Rejected: a learned tracker (a model, weights, an ADR for a hobby feature the classical tracker
+covers); KLT optical flow (fragile on low texture); live follow links (see the design's decision
+table).

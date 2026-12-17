@@ -20,6 +20,10 @@ use super::reader::VideoReader;
 /// A gap between two wanted grid points longer than this is crossed by a seek instead of
 /// decoding through it.
 const SEEK_GAP: Time = Time::from_seconds(2);
+/// First step back when a seek lands after its target; doubled on each of
+/// [`SEEK_BACK_OFFS`] retries.
+const SEEK_BACK_OFF: Time = Time::from_flicks(app_core::FLICKS_PER_SECOND / 2);
+const SEEK_BACK_OFFS: u32 = 4;
 
 /// What [`analysis_frames`] did, for the log line.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -107,15 +111,18 @@ pub fn analysis_frames(
         }
         let target = Time::from_flicks(k * grid.flicks());
         let started = Instant::now();
+        let mut seeked = false;
         if previous.is_none_or(|p| target - p > SEEK_GAP) {
             reader.seek(target)?;
             stats.seeks += 1;
             shown = None;
             ahead = None;
             eof = false;
+            seeked = true;
         }
         previous = Some(target);
         let mut retried = false;
+        let mut back_offs = 0;
         loop {
             if ahead.is_none() && !eof {
                 ahead = reader.next_frame()?;
@@ -128,6 +135,22 @@ pub fn analysis_frames(
                     continue;
                 }
                 _ => {}
+            }
+            // The seek landed on a keyframe after the target (containers seek by decode time,
+            // so with B-frames a keyframe whose display time follows the target can be chosen):
+            // seek further back, 0.5 s, 1 s, 2 s, 4 s before the target.
+            let late = shown.is_none()
+                && ahead
+                    .as_ref()
+                    .is_some_and(|(time, _)| time.is_some_and(|t| t > target));
+            if seeked && late && target > Time::ZERO && back_offs < SEEK_BACK_OFFS {
+                let back = Time::from_flicks(SEEK_BACK_OFF.flicks() << back_offs);
+                back_offs += 1;
+                reader.seek((target - back).max(Time::ZERO))?;
+                stats.seeks += 1;
+                ahead = None;
+                eof = false;
+                continue;
             }
             if shown.is_some() || ahead.is_some() || retried || stats.visited > 0 {
                 break;
@@ -150,6 +173,74 @@ pub fn analysis_frames(
         }
     }
     Ok(stats)
+}
+
+/// [`analysis_frames`] backwards (design `region-tracking.md` §5.1): visits every grid point of
+/// `range` newest first. The range is cut into chunks of about `chunk` (whole grid steps, at least
+/// one) from its end; each chunk is decoded forward with [`analysis_frames`], every picture
+/// handed to `convert` (e.g. to grey, so a chunk holds small buffers), then the chunk's results
+/// are passed to `visit` newest first. Stops early when `visit` breaks; fails with `Cancelled`
+/// soon after `cancel` is set. Images give one call at index 0.
+#[allow(clippy::too_many_arguments)]
+pub fn analysis_frames_backward<T>(
+    path: &Path,
+    asset: &MediaAsset,
+    range: Range<Time>,
+    grid: Time,
+    long_side: u32,
+    chunk: Time,
+    cancel: &AtomicBool,
+    convert: &mut dyn FnMut(&RgbImage) -> T,
+    visit: &mut dyn FnMut(i64, T) -> ControlFlow<()>,
+) -> Result<AnalysisStats, MediaError> {
+    let mut total = AnalysisStats::default();
+    if grid <= Time::ZERO {
+        return Err(MediaError::new(
+            MediaErrorKind::UnsupportedFormat,
+            "empty grid",
+        ));
+    }
+    let indices = grid_indices(&range, grid);
+    let per_chunk = (chunk.flicks() / grid.flicks()).max(1);
+    let g = grid.flicks();
+    let mut end = indices.end;
+    while end > indices.start {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(cancelled());
+        }
+        let start = (end - per_chunk).max(indices.start);
+        // Exactly the grid points start..end: `grid_indices` of this range.
+        let part = Time::from_flicks(start * g)..Time::from_flicks((end - 1) * g + 1);
+        let mut pictures: Vec<(i64, T)> = Vec::new();
+        let stats = analysis_frames(
+            path,
+            asset,
+            part,
+            grid,
+            long_side,
+            &|_| false,
+            cancel,
+            &mut |k, picture| {
+                pictures.push((k, convert(picture)));
+                ControlFlow::Continue(())
+            },
+        )?;
+        total.visited += stats.visited;
+        total.decoded += stats.decoded;
+        total.seeks += stats.seeks;
+        total.decode_time += stats.decode_time;
+        let still = asset.kind == MediaKind::Image || asset.info.duration.is_none();
+        for (k, picture) in pictures.into_iter().rev() {
+            if visit(k, picture).is_break() {
+                return Ok(total);
+            }
+        }
+        if still {
+            break;
+        }
+        end = start;
+    }
+    Ok(total)
 }
 
 #[cfg(test)]

@@ -30,6 +30,7 @@ pub struct AddFaceBlurs {
     tracks: Vec<RegionTrack>,
     options: KeyframeOptions,
     seed: EffectInstanceId,
+    label: HistoryLabel,
     previous: Stacks,
 }
 
@@ -48,8 +49,15 @@ impl AddFaceBlurs {
             tracks,
             options,
             seed: EffectInstanceId::new(),
+            label: HistoryLabel::BlurFaces,
             previous: Vec::new(),
         }
+    }
+
+    /// The same edit under another history label (`BlurTrackedObject` for a stored region).
+    pub fn with_label(mut self, label: HistoryLabel) -> Self {
+        self.label = label;
+        self
     }
 
     fn instance_id(&self, index: usize) -> EffectInstanceId {
@@ -140,7 +148,7 @@ impl AddFaceBlurs {
 }
 
 /// `a` with every value mapped by `f` (keyframe times and easings kept).
-fn map<T, U>(a: Animated<T>, f: impl Fn(T) -> U) -> Animated<U> {
+pub(super) fn map<T, U>(a: Animated<T>, f: impl Fn(T) -> U) -> Animated<U> {
     Animated {
         value: f(a.value),
         keyframes: a
@@ -157,7 +165,7 @@ fn map<T, U>(a: Animated<T>, f: impl Fn(T) -> U) -> Animated<U> {
 
 impl Command for AddFaceBlurs {
     fn label(&self) -> HistoryLabel {
-        HistoryLabel::BlurFaces
+        self.label
     }
 
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {

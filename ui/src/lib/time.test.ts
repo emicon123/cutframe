@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   FLICKS_PER_SECOND,
   formatClipDuration,
+  formatTenths,
   formatDuration,
   formatFrameRate,
   formatTimecode,
@@ -146,5 +147,14 @@ describe("parseTimecode", () => {
     }
     expect(parseTimecode("00:00:00:29", ntsc)).toBe(29 * frameDuration(ntsc));
     expect(parseTimecode("99999999999:00:00:00", fps30)).toBeNull();
+  });
+});
+
+describe("formatTenths", () => {
+  it("shows minutes, seconds and the tenth, truncated", () => {
+    expect(formatTenths(0)).toBe("0:00.0");
+    expect(formatTenths(FLICKS_PER_SECOND * 1.25)).toBe("0:01.2");
+    expect(formatTenths(FLICKS_PER_SECOND * 65.5)).toBe("1:05.5");
+    expect(formatTenths(FLICKS_PER_SECOND * 3725)).toBe("1:02:05.0");
   });
 });

@@ -26,6 +26,8 @@ import {
   type SplitLayout,
   type StillFormat,
   type SubtitleFormat,
+  type TrackedRegionKind,
+  type TrackingFailure,
   type UiLanguage,
   type VideoCodec,
 } from "@/bindings";
@@ -790,6 +792,11 @@ export const en = {
       clearAnimation: "Clear Animation",
       applySplitLayout: "Apply Split Layout",
       blurFaces: "Blur Faces",
+      trackObject: "Track Object",
+      renameTrackedObject: "Rename Tracked Object",
+      removeTrackedObject: "Delete Tracked Object",
+      blurTrackedObject: "Blur Tracked Object",
+      followObject: "Follow Object",
     } satisfies Record<HistoryLabel, string>,
     /** Shown for a key this UI build does not know. */
     unknown: "Last Action",
@@ -974,6 +981,7 @@ export const en = {
         extractingAudio: "Preparing the audio",
         transcribing: "Transcribing",
         detectingFaces: "Finding faces",
+        trackingObject: "Tracking the object",
       } satisfies Record<JobStage, string>,
       /** Shown for a stage this UI build does not know. */
       unknownStage: "Working",
@@ -1320,6 +1328,57 @@ export const en = {
         n === 1
           ? "1 more face skipped: at most 8 are blurred per run."
           : `${n} more faces skipped: at most 8 are blurred per run.`,
+    },
+    /**
+     * Tracked objects (F3.38, task 0766; design `region-tracking.md` §7.2): track an object drawn
+     * on the preview, then blur it or let an effect or another clip follow it.
+     */
+    tracking: {
+      title: "Tracked objects",
+      button: "Track object",
+      buttonHint: "Pause on a frame where the object is clear, then draw a box around it.",
+      drawHint: "Drag a box around the object in the preview",
+      cancelDraw: "Cancel",
+      progress: "Tracking…",
+      progressLabel: "Object tracking progress",
+      percent: (value: number) => `${value}%`,
+      cancel: "Cancel",
+      cancelling: "Cancelling…",
+      defaultNames: {
+        object: (n: number) => `Object ${n}`,
+        face: (n: number) => `Face ${n}`,
+      } satisfies Record<TrackedRegionKind, (n: number) => string>,
+      list: "Tracked objects of this clip",
+      empty: "No tracked objects in this clip yet",
+      renameHint: "Double-click to rename",
+      renameLabel: (name: string) => `Rename ${name}`,
+      blur: "Blur",
+      blurLabel: (name: string) => `Blur ${name}`,
+      remove: "Delete",
+      removeLabel: (name: string) => `Delete ${name}`,
+      done: "Object tracked",
+      partial: (from: string, to: string) =>
+        `Object tracked from ${from} to ${to}: it was lost outside that part. Followers stay where it was last seen.`,
+      failures: {
+        noDetail: "Not enough detail in the box: draw it around something with texture",
+        lostAtStart: "Lost the object right away: try a bigger box",
+      } satisfies Record<TrackingFailure, string>,
+      notTracked: "The object could not be tracked",
+      failed: "Tracking the object failed",
+      running: "Another object is being tracked",
+      outside: "Move the playhead over this clip first",
+      unavailable: "This clip cannot be tracked: its media file is missing or it is longer than 60 minutes.",
+      invalid: "Objects cannot be tracked in this clip.",
+      blurFailed: "Blurring the object failed",
+      followEffect: "Follow tracked object",
+      followEffectPlaceholder: "Follow tracked object…",
+      follow: "Follow",
+      followSelect: "Object to follow",
+      followPlaceholder: "Choose an object…",
+      followButton: "Follow",
+      followHint: "Keeps its offset from the object at the playhead",
+      followFailed: "Following the object failed",
+      candidate: (object: string, clip: string) => `${object} · ${clip}`,
     },
     /** Effects tab (F2.38-F2.43, task 0570): the clip's stack. Package names come from the catalog. */
     effects: {

@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::model::Project;
 use crate::validate::ValidationError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 14;
+pub const CURRENT_SCHEMA_VERSION: u32 = 15;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
@@ -132,7 +132,21 @@ fn migrate(mut value: Value, version: u32) -> Result<Value, LoadError> {
     if version < 14 {
         value = text_advanced_step(value, 14);
     }
+    if version < 15 {
+        value = tracked_regions_step(value, 15);
+    }
     Ok(value)
+}
+
+/// Tracked regions (design `region-tracking.md` §8, task 0766): `Project.trackedRegions` is
+/// optional on read (absent = none), so this step only sets `schemaVersion` to `to`. The bump
+/// exists so an older app refuses a file with tracked regions (`TooNew`) instead of dropping them
+/// on save. Self-contained, so a parallel schema change only renumbers it.
+fn tracked_regions_step(mut value: Value, to: u32) -> Value {
+    if let Some(project) = value.as_object_mut() {
+        project.insert("schemaVersion".to_owned(), Value::from(to));
+    }
+    value
 }
 
 /// Rich text and curved text (design `text-advanced.md` §7, task 0590): `spans` and
@@ -1337,12 +1351,12 @@ mod tests {
         assert!(title.animations.r#in.is_none() && title.animations.out.is_none());
     }
 
-    /// The v14 fixture is exactly what this version writes: load → save gives the same JSON. It
+    /// The v14 fixture migrates with only `schemaVersion` changed. It
     /// has a curved upper-case title with two rich-text spans (bold + colour on a Polish word,
     /// size 1.5 on a word with "ß") and a `typewriter` in-animation (design `text-advanced.md`
     /// §7).
     #[test]
-    fn loads_v14_fixture_and_writes_it_back_unchanged() {
+    fn loads_v14_fixture_and_migrates_it_to_current() {
         use crate::model::{ClipSource, Rgba8};
         use crate::text::{SpanStyle, TextCase, TextSpan};
 
@@ -1351,7 +1365,13 @@ mod tests {
         assert_eq!(loaded.source_version, 14);
         let project = loaded.project;
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
-        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(
+            written,
+            tracked_regions_step(
+                serde_json::from_str::<Value>(text).unwrap(),
+                CURRENT_SCHEMA_VERSION
+            )
+        );
         assert_eq!(from_json(&to_json(&project)).unwrap(), project);
 
         let title = &project.tracks[0].clips[0];
@@ -1397,6 +1417,62 @@ mod tests {
         assert_eq!(
             title.animations.r#in.as_ref().unwrap().effect.id.as_str(),
             "typewriter"
+        );
+    }
+
+    /// The v15 fixture is exactly what this version writes: load → save gives the same JSON. It
+    /// has a video clip, one named tracked object of its media (16 samples) and a title whose
+    /// position was baked to follow it (design `region-tracking.md` §8).
+    #[test]
+    fn loads_v15_fixture_and_writes_it_back_unchanged() {
+        use crate::tracking::TrackedRegionKind;
+
+        let text = include_str!("../tests/fixtures/project-v15.json");
+        let loaded = load(text).unwrap();
+        assert_eq!(loaded.source_version, 15);
+        let project = loaded.project;
+        let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
+        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(from_json(&to_json(&project)).unwrap(), project);
+
+        let region = &project.tracked_regions[0];
+        assert_eq!(region.kind, TrackedRegionKind::Object);
+        assert_eq!(region.number, 1);
+        assert_eq!(region.name.as_deref(), Some("Number plate"));
+        assert_eq!(region.media, project.media[0].id);
+        assert_eq!(region.track.samples.len(), 16);
+        let video = &project.tracks[1].clips[0];
+        assert_eq!(
+            project
+                .regions_of_clip(video)
+                .map(|r| r.id)
+                .collect::<Vec<_>>(),
+            [region.id]
+        );
+        let title = &project.tracks[0].clips[0];
+        assert!(title.visual.as_ref().unwrap().position.keyframes.len() >= 2);
+    }
+
+    /// A v15 file whose tracked region breaks a rule (number 0) does not load.
+    #[test]
+    fn invalid_tracked_regions_are_rejected() {
+        let text = include_str!("../tests/fixtures/project-v15.json");
+        let from = "\"number\": 1,";
+        assert!(text.contains(from));
+        let broken = text.replacen(from, "\"number\": 0,", 1);
+        assert!(matches!(
+            load(&broken).unwrap_err(),
+            LoadError::Invalid(ValidationError::TrackedRegion(_))
+        ));
+    }
+
+    /// The tracked-regions step only bumps the version.
+    #[test]
+    fn the_tracked_regions_step_only_sets_the_version() {
+        let file = serde_json::json!({ "schemaVersion": 14, "tracks": [] });
+        assert_eq!(
+            tracked_regions_step(file, 15),
+            serde_json::json!({ "schemaVersion": 15, "tracks": [] })
         );
     }
 

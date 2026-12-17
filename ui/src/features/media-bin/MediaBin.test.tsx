@@ -81,6 +81,7 @@ function withMedia(media: MediaView_Serialize[]): ProjectState {
       media,
       markers: [],
       luts: [],
+      trackedRegions: [],
     },
     history: { canUndo: false, canRedo: false, undoLabel: null, redoLabel: null, entries: [], current: 0 },
     filePath: null,

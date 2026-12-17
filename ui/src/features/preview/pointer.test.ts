@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { type ClipId, mockCommands, type PreviewGuide_Deserialize } from "@/bindings";
+import { type ClipId, mockCommands, type PreviewGuide_Deserialize, type RegionBox } from "@/bindings";
 import { clip, projectState, S, track, visual } from "@/features/inspector/testProject";
 import { setPlayhead } from "@/stores/playheadStore";
 import { useProjectStore } from "@/stores/projectStore";
@@ -418,6 +418,95 @@ describe("preview pointer: chroma key picker (task 0560)", () => {
     pointer("pointerdown", 200, 100);
     // 1000 x 500 on screen, a 2000 x 1000 canvas.
     expect(log).toEqual(["pick logo logo 400 200", "select logo"]);
+  });
+});
+
+describe("preview pointer: track object draw mode (task 0766)", () => {
+  let armed: { clip: ClipId; aspect: number } | null;
+  let drafts: (RegionBox | null)[];
+  // The logo's source spans 150..250 x 75..125 on screen: one source width is 100 px.
+  const region = { clip: "logo", origin: { x: 150, y: 75 }, u: { x: 100, y: 0 }, v: { x: 0, y: 50 } };
+
+  beforeEach(() => {
+    armed = { clip: "logo", aspect: 2 };
+    drafts = [];
+    detach();
+    detach = attachPreviewPointer(element, {
+      ...deps,
+      regionDraw: () => armed,
+      setDraft: (box) => drafts.push(box),
+      track: (clip, box) => {
+        const round = (n: number | null) => Math.round((n ?? 0) * 1e4) / 1e4;
+        log.push(
+          `track ${clip} ${[box.center.x, box.center.y, box.size.x, box.size.y].map(round).join(" ")}`,
+        );
+        armed = null;
+      },
+      disarmRegion: () => {
+        log.push("disarm");
+        armed = null;
+      },
+    });
+    layout = { canvasRect, layers: [bg, logo], handles: null, mask: null, region };
+  });
+
+  it("draws the box while dragging and starts tracking on release, without selecting", () => {
+    pointer("pointerdown", 160, 80);
+    pointer("pointermove", 200, 100);
+    pointer("pointermove", 210, 105);
+    pointer("pointerup", 210, 105);
+    expect(drafts).toHaveLength(2);
+    expect(drafts[1]?.center.x).toBeCloseTo(0.35);
+    expect(drafts[1]?.size.y).toBeCloseTo(0.5);
+    expect(log).toEqual(["track logo 0.35 0.35 0.5 0.5"]);
+    expect(selection).toEqual([]);
+    expect(element.style.cursor).toBe("");
+  });
+
+  it("keeps the mode armed after a box too small or a plain click", () => {
+    pointer("pointerdown", 160, 80);
+    pointer("pointerup", 160, 80);
+    expect(drafts).toEqual([]);
+    pointer("pointerdown", 160, 80);
+    pointer("pointermove", 160.5, 90);
+    pointer("pointerup", 160.5, 90);
+    // Half a pixel of a 100 px source is 0.5 %: the draft goes away, nothing starts.
+    expect(drafts.at(-1)).toBeNull();
+    expect(log).toEqual([]);
+    expect(armed).not.toBeNull();
+    pointer("pointermove", 170, 90);
+    expect(element.style.cursor).toBe("crosshair");
+  });
+
+  it("ignores a press while the engine has not published the armed clip's mapping", () => {
+    layout = { ...layout, region: null };
+    pointer("pointerdown", 160, 80);
+    pointer("pointermove", 200, 100);
+    pointer("pointerup", 200, 100);
+    expect(drafts).toEqual([]);
+    expect(log).toEqual([]);
+  });
+
+  it("Escape leaves the mode, also in the middle of a drag", () => {
+    pointer("pointerdown", 160, 80);
+    pointer("pointermove", 200, 100);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    pointer("pointerup", 200, 100);
+    expect(log).toEqual(["disarm"]);
+    armed = { clip: "logo", aspect: 2 };
+    const escape = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+    window.dispatchEvent(escape);
+    expect(escape.defaultPrevented).toBe(true);
+    expect(log).toEqual(["disarm", "disarm"]);
+  });
+
+  it("only pauses when pressed while playing", () => {
+    playing = true;
+    pointer("pointerdown", 160, 80);
+    pointer("pointermove", 200, 100);
+    pointer("pointerup", 200, 100);
+    expect(log).toEqual(["pause"]);
+    expect(drafts).toEqual([]);
   });
 });
 

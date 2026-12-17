@@ -1194,6 +1194,54 @@ export const commands = {
 	 */
 	startFaceBlur: (request: FaceBlurRequest, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_face_blur", { request }, options),
 	/**
+	 *  Follows the box drawn on the frame at `request.at` through `request.clip`'s used source range
+	 *  (both directions) and stores the result as one undoable edit (`trackObject`); returns the job
+	 *  id at once. Progress: `jobProgress` with stage `trackingObject`; then `objectTrackingReport`
+	 *  (success only, also when nothing was stored: `failure` set), then `jobFinished`. Cancel with
+	 *  `cancelJob`; quitting cancels it too.
+	 * 
+	 *  Errors (immediate): `busy` (a tracking job runs), `invalidEdit` (unknown clip; not a video
+	 *  media clip; `at` outside the clip; box not finite, not inside 0..1 or smaller than 2 % per
+	 *  side), `trackLocked`, `unavailable` (media offline; used range longer than 60 minutes).
+	 *  Job results: `cancelled` (also when the project was closed or replaced meanwhile),
+	 *  `unavailable` / `io` (decoding failed), `invalidEdit` (the clip was deleted or its media
+	 *  changed meanwhile).
+	 */
+	startObjectTracking: (request: ObjectTrackingRequest, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_object_tracking", { request }, options),
+	/**
+	 *  Renames a tracked region (`renameTrackedObject`); `name` empty or blank restores the default
+	 *  name ("Object {number}", shown by the UI). Errors: `invalidEdit` (unknown region, a name over
+	 *  100 characters, the same name).
+	 */
+	renameTrackedRegion: (region: TrackedRegionId, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("rename_tracked_region", { region, name }, options),
+	/**
+	 *  Removes a tracked region (`removeTrackedObject`). Keyframes made from it stay. Errors:
+	 *  `invalidEdit` (unknown region).
+	 */
+	removeTrackedRegion: (region: TrackedRegionId, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_tracked_region", { region }, options),
+	/**
+	 *  Adds one `privacy-blur` following the region to `request.clip` (`blurTrackedObject`; centre,
+	 *  width and height keyframed, held at the ends of the region's span); returns its instance id.
+	 *  Errors: `invalidEdit` (unknown clip or region, a region of another media or never inside the
+	 *  clip, strength outside 0.005..=0.15), `trackLocked`, `unavailable` (`privacy-blur` not
+	 *  installed or without the expected params).
+	 */
+	blurTrackedRegion: (request: RegionBlurRequest, options?: InvokeOptions) => __TAURI_INVOKE<EffectInstanceId>("blur_tracked_region", { request }, options),
+	/**
+	 *  Keys `request.follower`'s position so it moves with the region as `request.source` shows it
+	 *  (`followObject`), keeping the follower's offset from the object at `request.at`; its position
+	 *  keys are replaced. Errors: `invalidEdit` (unknown clips or region, follower = source, a region
+	 *  not inside the source clip, clips that do not overlap in time, a follower without a picture,
+	 *  a source not placed on the canvas), `trackLocked` (the follower's track).
+	 */
+	followTrackedRegion: (request: FollowRegionRequest, options?: InvokeOptions) => __TAURI_INVOKE<null>("follow_tracked_region", { request }, options),
+	/**
+	 *  Keys an effect's point (and the size for `privacy-blur` and `mask`) to a region of the same
+	 *  clip (`followObject`), replacing those keys. Errors: `invalidEdit` (unknown clip, instance or
+	 *  region; a region not inside the clip; a package without a point parameter), `trackLocked`.
+	 */
+	attachTrackedRegion: (request: AttachRegionRequest, options?: InvokeOptions) => __TAURI_INVOKE<null>("attach_tracked_region", { request }, options),
+	/**
 	 *  Splits a caption at byte `at` (UTF-8) of its content (`splitCaption`); returns the right half.
 	 *  The split time is the start of the first word at or after `at` (captions with word timings) or
 	 *  proportional to the characters (without).
@@ -1240,6 +1288,7 @@ export const events = {
 	jobProgress: makeEvent<JobProgress_Serialize, JobProgress_Deserialize>("job-progress"),
 	mcpStatusChanged: makeEvent<McpStatusChanged_Serialize, McpStatusChanged_Deserialize>("mcp-status-changed"),
 	mediaJobReport: makeEvent<MediaJobReport, MediaJobReport>("media-job-report"),
+	objectTrackingReport: makeEvent<ObjectTrackingReport_Serialize, ObjectTrackingReport_Deserialize>("object-tracking-report"),
 	openFileRequested: makeEvent<OpenFileRequested, OpenFileRequested>("open-file-requested"),
 	playbackTick: makeEvent<PlaybackTick, PlaybackTick>("playback-tick"),
 	previewLayout: makeEvent<PreviewLayout_Serialize, PreviewLayout_Deserialize>("preview-layout"),
@@ -1398,6 +1447,12 @@ export type AppInfo_Serialize = {
 	gpu: GpuInfoView_Serialize | null,
 	/**  `unavailable` also after the preview gave up following repeated GPU losses. */
 	previewMode: PreviewMode,
+};
+
+/**  What `attach_tracked_region` keys. */
+export type AttachRegionRequest = {
+	instance: EffectInstanceRef,
+	region: TrackedRegionId,
 };
 
 /**  The format of an audio-only export: stereo at the project sample rate. */
@@ -1737,6 +1792,11 @@ export type ClipView_Deserialize = {
 	 *  waveforms over this range. `None` for freeze, colour and text clips.
 	 */
 	sourceEnd?: Time | null,
+	/**
+	 *  Tracked regions of the clip's media inside its used source range (task 0766), in
+	 *  creation order; empty for every clip that is not a video media clip.
+	 */
+	trackedRegions: TrackedRegionId[],
 };
 
 export type ClipView_Serialize = {
@@ -1784,6 +1844,11 @@ export type ClipView_Serialize = {
 	 *  waveforms over this range. `None` for freeze, colour and text clips.
 	 */
 	sourceEnd: Time | null,
+	/**
+	 *  Tracked regions of the clip's media inside its used source range (task 0766), in
+	 *  creation order; empty for every clip that is not a video media clip.
+	 */
+	trackedRegions: TrackedRegionId[],
 };
 
 /**  Insets as fractions of the display-oriented source. */
@@ -2485,6 +2550,17 @@ export type Flip = {
 	vertical: boolean,
 };
 
+/**  What `follow_tracked_region` keys. */
+export type FollowRegionRequest = {
+	/**  The clip that moves (title, sticker, shape, picture-in-picture). */
+	follower: ClipId,
+	/**  The video clip the region was tracked in, overlapping `follower` in time. */
+	source: ClipId,
+	region: TrackedRegionId,
+	/**  The anchor (the playhead): the follower keeps its offset from the object there. */
+	at: Time,
+};
+
 /**
  *  A font family the UI can pick for a title (`list_fonts`). Family names are font data, not app
  *  text (ADR-0003 §5 holds).
@@ -2776,7 +2852,17 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 /**  Placing clips in a split-screen layout (F2.69). */
 "applySplitLayout" | 
 /**  Tracked blurs on every face found in a clip (F3.39): all instances of one run. */
-"blurFaces";
+"blurFaces" | 
+/**  Storing an object tracked from a box drawn on the preview (F3.38, task 0766). */
+"trackObject" | 
+/**  Renaming a tracked object. */
+"renameTrackedObject" | 
+/**  Deleting a tracked object (followers keep their keyframes). */
+"removeTrackedObject" | 
+/**  A `privacy-blur` following a tracked object. */
+"blurTrackedObject" | 
+/**  A clip's position or an effect's point keyed to a tracked object. */
+"followObject";
 
 export type HistoryState = HistoryState_Serialize | HistoryState_Deserialize;
 
@@ -2953,7 +3039,12 @@ export type JobStage =
  *  Face blur: decoding the clip's frames and finding faces; progress is analysed grid frames
  *  done / total (frames found in the cache count as done at once).
  */
-"detectingFaces";
+"detectingFaces" | 
+/**
+ *  Object tracking: frames followed / frames of the clip's used range (both directions; a
+ *  direction that lost the object counts its remaining frames as done).
+ */
+"trackingObject";
 
 export type Keyframe<T> = {
 	/**  Offset from the clip's start, in flicks. */
@@ -3278,6 +3369,56 @@ export type NewClipSource_Serialize =
 { kind: "shape"; style: ShapeStyle_Serialize };
 
 /**
+ *  An object tracking run ended successfully (also with nothing stored), emitted once just before
+ *  its `job-finished` `Ok` (design `region-tracking.md` §4.3).
+ */
+export type ObjectTrackingReport = ObjectTrackingReport_Serialize | ObjectTrackingReport_Deserialize;
+
+/**
+ *  An object tracking run ended successfully (also with nothing stored), emitted once just before
+ *  its `job-finished` `Ok` (design `region-tracking.md` §4.3).
+ */
+export type ObjectTrackingReport_Deserialize = {
+	jobId: JobId,
+	clip: ClipId,
+	/**  The stored region; `None` with `failure` set. */
+	region?: TrackedRegionId | null,
+	/**  Timeline span of `clip` the region covers (flicks), when stored. */
+	coveredStart?: Time | null,
+	coveredEnd?: Time | null,
+	/**  The object was lost before at least one end of the clip. */
+	partial: boolean,
+	failure?: TrackingFailure | null,
+};
+
+/**
+ *  An object tracking run ended successfully (also with nothing stored), emitted once just before
+ *  its `job-finished` `Ok` (design `region-tracking.md` §4.3).
+ */
+export type ObjectTrackingReport_Serialize = {
+	jobId: JobId,
+	clip: ClipId,
+	/**  The stored region; `None` with `failure` set. */
+	region: TrackedRegionId | null,
+	/**  Timeline span of `clip` the region covers (flicks), when stored. */
+	coveredStart: Time | null,
+	coveredEnd: Time | null,
+	/**  The object was lost before at least one end of the clip. */
+	partial: boolean,
+	failure: TrackingFailure | null,
+};
+
+/**  What `start_object_tracking` tracks (design `region-tracking.md` §4.1). */
+export type ObjectTrackingRequest = {
+	clip: ClipId,
+	/**  Timeline time of the frame the box was drawn on (the playhead); inside the clip. */
+	at: Time,
+	/**  The box in the clip's upright source picture: centre and size in 0..1 (x right, y down). */
+	center: Vec2,
+	size: Vec2,
+};
+
+/**
  *  A second launch of the app passed a project path (e.g. a double-click in Explorer). The window
  *  was already brought to the front. Open it like File → Open, after the unsaved-changes prompt;
  *  ignore it while another file action or prompt is running.
@@ -3562,6 +3703,11 @@ export type PreviewLayout_Deserialize = {
 	handles?: PreviewHandles | null,
 	/**  The handles of the mask named by `setPreviewOverlay.mask`, when its clip has handles. */
 	mask?: PreviewMask_Deserialize | null,
+	/**
+	 *  The source-UV mapping of `setPreviewOverlay.region.clip` when it has an exposed layer at
+	 *  the frame (with or without handles); `None` otherwise.
+	 */
+	region?: PreviewRegion | null,
 };
 
 /**
@@ -3589,6 +3735,11 @@ export type PreviewLayout_Serialize = {
 	handles: PreviewHandles | null,
 	/**  The handles of the mask named by `setPreviewOverlay.mask`, when its clip has handles. */
 	mask: PreviewMask_Serialize | null,
+	/**
+	 *  The source-UV mapping of `setPreviewOverlay.region.clip` when it has an exposed layer at
+	 *  the frame (with or without handles); `None` otherwise.
+	 */
+	region: PreviewRegion | null,
 };
 
 /**
@@ -3704,6 +3855,8 @@ export type PreviewOverlay_Deserialize = {
 	 *  clip must be the handle clip. `null`: none.
 	 */
 	mask?: PreviewMaskTarget | null,
+	/**  The tracking box to draw on a clip (task 0766). `null`: none. */
+	region?: PreviewRegionTarget_Deserialize | null,
 };
 
 /**
@@ -3731,6 +3884,8 @@ export type PreviewOverlay_Serialize = {
 	 *  clip must be the handle clip. `null`: none.
 	 */
 	mask: PreviewMaskTarget | null,
+	/**  The tracking box to draw on a clip (task 0766). `null`: none. */
+	region: PreviewRegionTarget_Serialize | null,
 };
 
 /**
@@ -3806,6 +3961,54 @@ export type PreviewRect = {
 	y: number,
 	width: number,
 	height: number,
+};
+
+/**
+ *  The source-UV mapping of `setPreviewOverlay.region.clip` (`PreviewLayout.region`): the source
+ *  UV `(u, v)` (0..1 over the whole upright source, before crop) is at
+ *  `origin + u * uAxis + v * vAxis` in preview-window pixels, as in `PreviewMask`.
+ */
+export type PreviewRegion = {
+	clip: ClipId,
+	origin: PreviewPoint,
+	uAxis: PreviewPoint,
+	vAxis: PreviewPoint,
+};
+
+/**
+ *  The tracking box of `setPreviewOverlay` (design `region-tracking.md` §4.4). Drawn when `clip`
+ *  has a layer at the paused frame, with or without handles.
+ */
+export type PreviewRegionTarget = PreviewRegionTarget_Serialize | PreviewRegionTarget_Deserialize;
+
+/**
+ *  The tracking box of `setPreviewOverlay` (design `region-tracking.md` §4.4). Drawn when `clip`
+ *  has a layer at the paused frame, with or without handles.
+ */
+export type PreviewRegionTarget_Deserialize = {
+	clip: ClipId,
+	/**  The box being drawn (source UV). Drawn white with a light fill. */
+	draft?: RegionBox | null,
+	/**
+	 *  A stored region whose box at the frame is drawn yellow, only where the frame's media time
+	 *  is inside its span (the selected row of the tracked-objects list).
+	 */
+	tracked?: TrackedRegionId | null,
+};
+
+/**
+ *  The tracking box of `setPreviewOverlay` (design `region-tracking.md` §4.4). Drawn when `clip`
+ *  has a layer at the paused frame, with or without handles.
+ */
+export type PreviewRegionTarget_Serialize = {
+	clip: ClipId,
+	/**  The box being drawn (source UV). Drawn white with a light fill. */
+	draft: RegionBox | null,
+	/**
+	 *  A stored region whose box at the frame is drawn yellow, only where the frame's media time
+	 *  is inside its span (the selected row of the tracked-objects list).
+	 */
+	tracked: TrackedRegionId | null,
 };
 
 /**  Zoom and pan of the preview (`setPreviewView`, render-graph.md §8). */
@@ -3933,6 +4136,11 @@ export type ProjectView_Deserialize = {
 	 *  LUT picker. Unused entries are kept.
 	 */
 	luts: LutView[],
+	/**
+	 *  Tracked objects (and faces) of the project's media (task 0766), in creation order. No
+	 *  samples cross IPC: the engine draws the box.
+	 */
+	trackedRegions: TrackedRegionView_Deserialize[],
 };
 
 export type ProjectView_Serialize = {
@@ -3961,6 +4169,11 @@ export type ProjectView_Serialize = {
 	 *  LUT picker. Unused entries are kept.
 	 */
 	luts: LutView[],
+	/**
+	 *  Tracked objects (and faces) of the project's media (task 0766), in creation order. No
+	 *  samples cross IPC: the engine draws the box.
+	 */
+	trackedRegions: TrackedRegionView_Serialize[],
 };
 
 /**
@@ -4131,6 +4344,21 @@ export type RecoveryEntry_Serialize = {
 	filePath: string | null,
 	/**  When the autosave was taken, in Unix milliseconds. The UI formats it. */
 	savedAtMs: number,
+};
+
+/**  What `blur_tracked_region` adds. */
+export type RegionBlurRequest = {
+	clip: ClipId,
+	region: TrackedRegionId,
+	mode: FaceBlurMode,
+	/**  `privacy-blur` `strength`, 0.005..=0.15. */
+	strength: number | null,
+};
+
+/**  A box in a clip's upright source picture: centre and size in 0..1 (x right, y down). */
+export type RegionBox = {
+	center: Vec2,
+	size: Vec2,
 };
 
 /**  A file `import_fonts` did not add. */
@@ -4656,6 +4884,52 @@ export type TrackView_Serialize = {
 	clips: ClipView_Serialize[],
 };
 
+/**  Id of a stored tracked region (UUID v7, like every id). */
+export type TrackedRegionId = string;
+
+/**  What made a stored region. */
+export type TrackedRegionKind = 
+/**  Drawn by the user and followed by the region tracker. */
+"object" | 
+/**  Found by the face detector ("Find faces"). */
+"face";
+
+/**  A stored tracked region (design `region-tracking.md` §4.1). */
+export type TrackedRegionView = TrackedRegionView_Serialize | TrackedRegionView_Deserialize;
+
+/**  A stored tracked region (design `region-tracking.md` §4.1). */
+export type TrackedRegionView_Deserialize = {
+	id: TrackedRegionId,
+	media: MediaId,
+	kind: TrackedRegionKind,
+	number: number,
+	/**  `None`: the UI shows its own "Object {number}" / "Face {number}". */
+	name?: string | null,
+	/**  Media-time span of the samples (flicks): the first and last tracked frame. */
+	start: Time,
+	end: Time,
+};
+
+/**  A stored tracked region (design `region-tracking.md` §4.1). */
+export type TrackedRegionView_Serialize = {
+	id: TrackedRegionId,
+	media: MediaId,
+	kind: TrackedRegionKind,
+	number: number,
+	/**  `None`: the UI shows its own "Object {number}" / "Face {number}". */
+	name: string | null,
+	/**  Media-time span of the samples (flicks): the first and last tracked frame. */
+	start: Time,
+	end: Time,
+};
+
+/**  Why a tracking run stored nothing (`ObjectTrackingReport.failure`). */
+export type TrackingFailure = 
+/**  The box has almost no texture (grey-level spread too low to match). */
+"noDetail" | 
+/**  Lost within the first 3 frames in both directions. */
+"lostAtStart";
+
 /**  A transcription finished successfully, emitted once just before its `job-finished` `Ok`. */
 export type TranscriptionReport = TranscriptionReport_Serialize | TranscriptionReport_Deserialize;
 
@@ -5108,6 +5382,12 @@ export type MockCommandHandlers = {
     deleteSpeechModel: (args: { model: SpeechModel }) => null | Promise<null>,
     startTranscription: (args: { settings: TranscriptionSettings_Deserialize }) => JobId | Promise<JobId>,
     startFaceBlur: (args: { request: FaceBlurRequest }) => JobId | Promise<JobId>,
+    startObjectTracking: (args: { request: ObjectTrackingRequest }) => JobId | Promise<JobId>,
+    renameTrackedRegion: (args: { region: TrackedRegionId; name: string }) => null | Promise<null>,
+    removeTrackedRegion: (args: { region: TrackedRegionId }) => null | Promise<null>,
+    blurTrackedRegion: (args: { request: RegionBlurRequest }) => EffectInstanceId | Promise<EffectInstanceId>,
+    followTrackedRegion: (args: { request: FollowRegionRequest }) => null | Promise<null>,
+    attachTrackedRegion: (args: { request: AttachRegionRequest }) => null | Promise<null>,
     splitCaption: (args: { clip: ClipId; at: number }) => ClipId | Promise<ClipId>,
     mergeCaptions: (args: { clips: ClipId[] }) => ClipId | Promise<ClipId>,
     importSubtitlesDialog: (args: { filterLabel: string; style: TextStyle; positionY: number | null }) => SubtitleImport | null | Promise<SubtitleImport | null>,
@@ -5282,6 +5562,12 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "delete_speech_model": return mockCommandHandler(mockHandlers.deleteSpeechModel, "delete_speech_model", args);
             case "start_transcription": return mockCommandHandler(mockHandlers.startTranscription, "start_transcription", args);
             case "start_face_blur": return mockCommandHandler(mockHandlers.startFaceBlur, "start_face_blur", args);
+            case "start_object_tracking": return mockCommandHandler(mockHandlers.startObjectTracking, "start_object_tracking", args);
+            case "rename_tracked_region": return mockCommandHandler(mockHandlers.renameTrackedRegion, "rename_tracked_region", args);
+            case "remove_tracked_region": return mockCommandHandler(mockHandlers.removeTrackedRegion, "remove_tracked_region", args);
+            case "blur_tracked_region": return mockCommandHandler(mockHandlers.blurTrackedRegion, "blur_tracked_region", args);
+            case "follow_tracked_region": return mockCommandHandler(mockHandlers.followTrackedRegion, "follow_tracked_region", args);
+            case "attach_tracked_region": return mockCommandHandler(mockHandlers.attachTrackedRegion, "attach_tracked_region", args);
             case "split_caption": return mockCommandHandler(mockHandlers.splitCaption, "split_caption", args);
             case "merge_captions": return mockCommandHandler(mockHandlers.mergeCaptions, "merge_captions", args);
             case "import_subtitles_dialog": return mockCommandHandler(mockHandlers.importSubtitlesDialog, "import_subtitles_dialog", args);

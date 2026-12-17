@@ -5,6 +5,8 @@
  * tauri-specta commands, never through this object.
  */
 import type { TransportStateView } from "@/bindings";
+import type { Box, Point } from "@/features/preview/manipulate";
+import { usePreviewStore } from "@/features/preview/previewStore";
 import { type DialogAnswer, type DialogRequest, dialogQueue } from "@/lib/dialogs";
 import { playheadStore } from "@/stores/playheadStore";
 import { type ProjectState, useProjectStore } from "@/stores/projectStore";
@@ -27,6 +29,17 @@ export type CutframeE2E = {
   snapshot(): ProjectState | null;
   /** The timeline playhead (flicks) and transport state as the UI holds them. */
   playhead(): { time: number; state: TransportStateView; rate: number };
+  /**
+   * The paused preview's layout as the UI holds it, in preview-window pixels (physical, from the
+   * top left of the preview picture): the canvas rectangle and the tracking box's source-UV
+   * mapping (`origin + u * uAxis + v * vAxis`), with `devicePixelRatio` to turn them into CSS
+   * pixels.
+   */
+  preview(): {
+    dpr: number;
+    canvasRect: Box;
+    region: { clip: string; origin: Point; u: Point; v: Point } | null;
+  };
 };
 
 declare global {
@@ -44,6 +57,10 @@ export function createE2EHooks(): CutframeE2E {
     playhead: () => {
       const { time, state, rate } = playheadStore.getState();
       return { time, state, rate };
+    },
+    preview: () => {
+      const { layout } = usePreviewStore.getState();
+      return { dpr: window.devicePixelRatio, canvasRect: layout.canvasRect, region: layout.region ?? null };
     },
   };
 }

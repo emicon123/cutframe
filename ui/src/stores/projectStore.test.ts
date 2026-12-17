@@ -17,6 +17,7 @@ function stateAt(revision: number, name = `rev ${revision}`): ProjectState {
       media: [],
       markers: [],
       luts: [],
+      trackedRegions: [],
     },
     history: { canUndo: false, canRedo: false, undoLabel: null, redoLabel: null, entries: [], current: 0 },
     filePath: null,

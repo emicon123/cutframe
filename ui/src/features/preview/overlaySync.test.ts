@@ -6,6 +6,12 @@ import {
   type PreviewLayout_Serialize,
   type PreviewOverlay_Deserialize,
 } from "@/bindings";
+import {
+  disarmTracking,
+  setTrackingDraft,
+  armTracking,
+  useTrackingStore,
+} from "@/features/tracking/objectTracking";
 import { selectionStore, setSelection } from "@/stores/selectionStore";
 
 import { EMPTY_LAYOUT } from "./manipulate";
@@ -39,6 +45,7 @@ const initial: PreviewLayout_Serialize = {
   layers: [layer("a")],
   handles: null,
   mask: null,
+  region: null,
 };
 
 beforeEach(() => {
@@ -62,6 +69,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   usePreviewStore.setState({ layout: EMPTY_LAYOUT });
   selectionStore.setState({ clips: [], gap: null });
+  useTrackingStore.setState({ drawing: null, draft: null, job: null, selected: null });
 });
 
 describe("preview overlay sync", () => {
@@ -76,6 +84,7 @@ describe("preview overlay sync", () => {
         pixelRatio: 1.5,
         canvasGuides: { safeAreas: false, thirds: false, center: false, socialUi: false },
         mask: null,
+        region: null,
       },
     ]);
   });
@@ -120,5 +129,24 @@ describe("preview overlay sync", () => {
     window.dispatchEvent(new Event("resize"));
     await vi.waitFor(() => expect(sent).toHaveLength(2));
     expect(sent[1]?.pixelRatio).toBe(2);
+  });
+
+  it("sends the tracking box: the armed clip, then the box being drawn once per frame (task 0766)", async () => {
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    armTracking("a");
+    nextFrame();
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]?.region).toEqual({ clip: "a", draft: null, tracked: null });
+    const box = (x: number) => ({ center: { x, y: 0.5 }, size: { x: 0.1, y: 0.1 } });
+    setTrackingDraft(box(0.3));
+    setTrackingDraft(box(0.4));
+    expect(frames).toHaveLength(1);
+    nextFrame();
+    await vi.waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent[2]?.region).toEqual({ clip: "a", draft: box(0.4), tracked: null });
+    disarmTracking();
+    nextFrame();
+    await vi.waitFor(() => expect(sent).toHaveLength(4));
+    expect(sent[3]?.region).toBeNull();
   });
 });

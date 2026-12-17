@@ -6,7 +6,9 @@
  *   current move, `devicePixelRatio`, the canvas guides and the mask whose handles to draw (the
  *   mask of the one selected clip that draws, task 0560). It goes out at start-up (also after a webview reload,
  *   when the engine still has the old overlay), on every selection change, on a DPR change, and
- *   on a guide change at most once per animation frame.
+ *   on a guide change at most once per animation frame. It also carries the tracking box (task
+ *   0766): the armed clip with the box being drawn (at most once per animation frame while
+ *   dragging), or the selected tracked object's box.
  * - `previewLayout` events land in `previewStore.layout`; `getPreviewLayout` fills it once at
  *   start-up unless an event came first.
  */
@@ -19,6 +21,7 @@ import {
   type TrackView_Serialize,
 } from "@/bindings";
 import { instanceOf, MASK_ID } from "@/features/compositing/mask";
+import { regionTarget, useTrackingStore } from "@/features/tracking/objectTracking";
 import { logError } from "@/ipc/errors";
 import { watchDevicePixelRatio } from "@/lib/pixelRatio";
 import { logTransportError } from "@/stores/playheadStore";
@@ -31,6 +34,7 @@ let guides: readonly PreviewGuide_Deserialize[] = [];
 let frame: number | null = null;
 let sentRatio = 1;
 let sentMask: string | null = null;
+let sentRegion: string | null = null;
 
 /**
  * The mask of the one selected clip that draws (its linked audio aside), or `null`: its handles
@@ -53,12 +57,21 @@ export function maskTarget(
 const currentMask = () =>
   maskTarget(useProjectStore.getState().state?.project.tracks ?? [], selectionStore.getState().clips);
 
+const currentRegion = () =>
+  regionTarget(
+    useTrackingStore.getState(),
+    useProjectStore.getState().state?.project.tracks ?? [],
+    selectionStore.getState().clips,
+  );
+
 function sendOverlay(): void {
   if (frame !== null) cancelAnimationFrame(frame);
   frame = null;
   sentRatio = window.devicePixelRatio;
   const mask = currentMask();
   sentMask = JSON.stringify(mask);
+  const region = currentRegion();
+  sentRegion = JSON.stringify(region);
   commands
     .setPreviewOverlay({
       selected: [...selectionStore.getState().clips],
@@ -66,6 +79,7 @@ function sendOverlay(): void {
       pixelRatio: sentRatio,
       canvasGuides: { ...usePreviewStore.getState().guides },
       mask,
+      region,
     })
     .catch(logTransportError("setPreviewOverlay"));
 }
@@ -73,14 +87,18 @@ function sendOverlay(): void {
 const sameGuides = (a: readonly PreviewGuide_Deserialize[], b: readonly PreviewGuide_Deserialize[]) =>
   a.length === b.length && a.every((guide, i) => JSON.stringify(guide) === JSON.stringify(b[i]));
 
-/** The guides of the current move (`[]` when it ends); sent at most once per animation frame. */
-export function setPreviewGuides(next: readonly PreviewGuide_Deserialize[]): void {
-  if (sameGuides(guides, next)) return;
-  guides = next;
+const sendNextFrame = () => {
   frame ??= requestAnimationFrame(() => {
     frame = null;
     sendOverlay();
   });
+};
+
+/** The guides of the current move (`[]` when it ends); sent at most once per animation frame. */
+export function setPreviewGuides(next: readonly PreviewGuide_Deserialize[]): void {
+  if (sameGuides(guides, next)) return;
+  guides = next;
+  sendNextFrame();
 }
 
 /** Starts the overlay and layout sync; returns the cleanup. Call once from `App`. */
@@ -112,8 +130,14 @@ export function startPreviewSync(): () => void {
     sendOverlay();
   });
   // A mask added, removed or turned off (the selection stays) and a canvas guide toggled.
+  // A tracked region removed (its box goes away) too.
   const stopProject = useProjectStore.subscribe(() => {
-    if (JSON.stringify(currentMask()) !== sentMask) sendOverlay();
+    if (JSON.stringify(currentMask()) !== sentMask || JSON.stringify(currentRegion()) !== sentRegion)
+      sendOverlay();
+  });
+  // The draw mode, the box being drawn (once per frame while dragging) and the selected row.
+  const stopTracking = useTrackingStore.subscribe(() => {
+    if (JSON.stringify(currentRegion()) !== sentRegion) sendNextFrame();
   });
   const stopGuides = usePreviewStore.subscribe((s, before) => {
     if (s.guides !== before.guides) sendOverlay();
@@ -132,6 +156,7 @@ export function startPreviewSync(): () => void {
     stopLayout?.();
     unsubscribe();
     stopProject();
+    stopTracking();
     stopGuides();
     window.removeEventListener("resize", onResize);
     stopRatio();

@@ -168,3 +168,69 @@ fn the_face_fixture_gives_30_pictures_at_640_x_360() {
     assert_eq!(seen.len(), 30);
     assert!(seen.iter().all(|(_, p)| (p.width, p.height) == (640, 360)));
 }
+
+/// Backward analysis visits the forward grid indices in reverse, with no gap or duplicate at the
+/// chunk borders, and stops on break and cancel.
+#[test]
+fn backward_analysis_visits_the_forward_grid_in_reverse() {
+    use engine::media::analysis::analysis_frames_backward;
+    let (path, asset) = load("numbered-gop.mp4");
+    let (forward, _) = all(&path, &asset, 64, &|_| false);
+    let range = Time::ZERO..asset.info.duration.unwrap();
+    let mut backward = Vec::new();
+    // A chunk of 0.3 s: several chunks over the clip.
+    let stats = analysis_frames_backward(
+        &path,
+        &asset,
+        range.clone(),
+        GRID,
+        64,
+        Time::from_flicks(app_core::FLICKS_PER_SECOND * 3 / 10),
+        &AtomicBool::new(false),
+        &mut |picture| number(picture),
+        &mut |k, n| {
+            backward.push((k, n));
+            ControlFlow::Continue(())
+        },
+    )
+    .unwrap();
+    let mut expected: Vec<(i64, u32)> = forward.iter().map(|(k, p)| (*k, number(p))).collect();
+    expected.reverse();
+    assert_eq!(backward, expected);
+    assert!(stats.seeks >= 2, "{stats:?}");
+
+    let mut count = 0;
+    analysis_frames_backward(
+        &path,
+        &asset,
+        range.clone(),
+        GRID,
+        64,
+        Time::from_seconds(1),
+        &AtomicBool::new(false),
+        &mut |_| (),
+        &mut |_, ()| {
+            count += 1;
+            if count == 4 {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(count, 4);
+    let err = analysis_frames_backward(
+        &path,
+        &asset,
+        range,
+        GRID,
+        64,
+        Time::from_seconds(1),
+        &AtomicBool::new(true),
+        &mut |_| (),
+        &mut |_, ()| ControlFlow::Continue(()),
+    )
+    .unwrap_err();
+    assert_eq!(err.kind, MediaErrorKind::Cancelled);
+}

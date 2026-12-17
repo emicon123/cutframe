@@ -19,6 +19,7 @@ mod macos_menu;
 mod mcp;
 mod media_paths;
 mod media_status;
+mod object_tracking;
 mod preferences;
 mod presets;
 mod preview;
@@ -44,8 +45,9 @@ use tauri_specta::{Builder, Event, collect_commands, collect_events};
 use crate::ipc::commands;
 use crate::ipc::events::{
     AppInfoChanged, ExportCapabilitiesChanged, ExportReport, FaceBlurReport, JobFinished,
-    JobProgress, McpStatusChanged, MediaJobReport, OpenFileRequested, PlaybackTick, PreviewLayout,
-    PreviewPointer, ProjectChanged, QuitRequested, TranscriptionReport, UpdateProgress,
+    JobProgress, McpStatusChanged, MediaJobReport, ObjectTrackingReport, OpenFileRequested,
+    PlaybackTick, PreviewLayout, PreviewPointer, ProjectChanged, QuitRequested,
+    TranscriptionReport, UpdateProgress,
 };
 use crate::jobs::{JobManager, Priority, TauriJobHost};
 use crate::preview::Preview;
@@ -214,6 +216,12 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::delete_speech_model,
             commands::start_transcription,
             commands::start_face_blur,
+            commands::start_object_tracking,
+            commands::rename_tracked_region,
+            commands::remove_tracked_region,
+            commands::blur_tracked_region,
+            commands::follow_tracked_region,
+            commands::attach_tracked_region,
             commands::split_caption,
             commands::merge_captions,
             commands::import_subtitles_dialog,
@@ -235,6 +243,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             ExportReport,
             TranscriptionReport,
             FaceBlurReport,
+            ObjectTrackingReport,
             McpStatusChanged
         ])
         // The only place the UI gets the project file extension from (ADR-0002 amendment §1).
@@ -561,6 +570,8 @@ fn on_window_event(window: &Window, event: &WindowEvent) {
             state.transcription.cancel(&state.jobs);
             // And a face analysis (design `face-tracking.md` §4.1).
             state.face_blur.cancel(&state.jobs);
+            // And an object tracking run (design `region-tracking.md` §4.2).
+            state.object_tracking.cancel(&state.jobs);
         }
         // The bridge removes its session file, so `cutframe --mcp` reports "not running" instead
         // of connecting to a dead pipe (design `mcp-server.md` §6.1).

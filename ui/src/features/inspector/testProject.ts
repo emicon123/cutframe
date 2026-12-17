@@ -42,6 +42,7 @@ export function clip(id: string, overrides: Partial<ClipView_Serialize> = {}): C
     audio: audio(),
     sourceDuration: 10 * S,
     sourceEnd: 2 * S,
+    trackedRegions: [],
     ...overrides,
   };
 }
@@ -102,6 +103,7 @@ export function projectState(tracks: TrackView_Serialize[], revision = 1): Proje
       tracks,
       media: MEDIA,
       luts: [],
+      trackedRegions: [],
     },
     history: { canUndo: false, canRedo: false, undoLabel: null, redoLabel: null, entries: [], current: 0 },
     filePath: null,

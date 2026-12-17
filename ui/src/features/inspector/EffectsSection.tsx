@@ -3,12 +3,18 @@
  * stack, first to last. "Add effect" appends a package; each row has the eye toggle, move up /
  * down, remove and its settings: intensity and the package's parameters with widgets from the
  * manifest, keyframe diamonds on the animatable ones. Filters, `adjust`, the mask and the chroma
- * key are in the same list in the model but have their own tabs. Blur faces (F3.39) sits on top.
+ * key are in the same list in the model but have their own tabs. Blur faces (F3.39) and the
+ * tracked objects (F3.38) sit on top; a row whose package has a point can follow a tracked object.
  */
 import { ChevronDown, ChevronRight, ChevronUp, Diamond, Eye, EyeOff, Trash2 } from "lucide-react";
 import { use, useState } from "react";
 
-import type { EffectInstanceRef, EffectInstanceView_Serialize, ParamInfo_Serialize } from "@/bindings";
+import type {
+  EffectInstanceRef,
+  EffectInstanceView_Serialize,
+  ParamInfo_Serialize,
+  TrackedRegionView,
+} from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
 import {
@@ -32,6 +38,8 @@ import {
   withAxis,
 } from "@/features/effects/effectStack";
 import { applyToggle } from "@/features/keyframes/keyframeActions";
+import { regionLabel } from "@/features/tracking/regionName";
+import { attachTrackedObject } from "@/features/tracking/trackingActions";
 import { categoriesOf, localized } from "@/features/library/effects";
 import {
   displayMix,
@@ -55,12 +63,13 @@ import { CheckField, ColorField, SliderField } from "./fields";
 import { categoryText } from "./FilterSection";
 import { useLookCatalog } from "./lookFields";
 import { anyLocked, type InspectorItem, type SectionProps } from "./sections";
+import { TrackedObjectsSection } from "./TrackedObjectsSection";
 
 const te = t.inspector.effects;
 
 const POINT_SCALE: SliderScale = { min: 0, max: 100, step: 1, factor: 100 };
 
-export function EffectsSection({ targets }: SectionProps) {
+export function EffectsSection({ targets, project }: SectionProps) {
   const { effects } = useLookCatalog();
   const [item] = targets;
   if (!item) return null;
@@ -70,6 +79,7 @@ export function EffectsSection({ targets }: SectionProps) {
   return (
     <>
       <FaceBlurRow item={item} />
+      <TrackedObjectsSection item={item} regions={project.trackedRegions} />
       <AddEffect clip={item.clip.id} effects={effects} disabled={disabled} />
       {entries.length === 0 ? (
         <p className="text-xs text-muted-foreground" data-testid="inspector-effects-empty">
@@ -78,7 +88,14 @@ export function EffectsSection({ targets }: SectionProps) {
       ) : (
         <ul className="flex flex-col gap-1.5" data-testid="inspector-effects-stack">
           {entries.map((entry, row) => (
-            <EffectRow key={entry.instance.id} item={item} entries={entries} row={row} disabled={disabled} />
+            <EffectRow
+              key={entry.instance.id}
+              item={item}
+              entries={entries}
+              row={row}
+              regions={project.trackedRegions}
+              disabled={disabled}
+            />
           ))}
         </ul>
       )}
@@ -130,11 +147,13 @@ function EffectRow({
   item,
   entries,
   row,
+  regions,
   disabled,
 }: {
   item: InspectorItem;
   entries: readonly StackEntry[];
   row: number;
+  regions: readonly TrackedRegionView[];
   disabled: boolean;
 }) {
   const [open, setOpen] = useState(true);
@@ -237,6 +256,9 @@ function EffectRow({
               testId={`${testId}-param-${param.id}`}
             />
           ))}
+          {info.params.some((param) => param.spec.type === "point") && (
+            <FollowObjectSelect item={item} reference={ref} regions={regions} disabled={disabled} />
+          )}
           <div>
             <Button
               variant="outline"
@@ -251,6 +273,46 @@ function EffectRow({
         </div>
       )}
     </li>
+  );
+}
+
+/**
+ * "Follow tracked object" (task 0766): keys the effect's point (and size for a blur or mask) to
+ * one of the clip's tracked objects. Picking an object applies it at once, like "Add effect".
+ */
+function FollowObjectSelect({
+  item,
+  reference,
+  regions,
+  disabled,
+}: {
+  item: InspectorItem;
+  reference: EffectInstanceRef;
+  regions: readonly TrackedRegionView[];
+  disabled: boolean;
+}) {
+  const byId = new Map(regions.map((region) => [region.id, region]));
+  const own = item.clip.trackedRegions.flatMap((id) => byId.get(id) ?? []);
+  if (own.length === 0) return null;
+  const tt = t.inspector.tracking;
+  return (
+    <NativeSelect
+      aria-label={tt.followEffect}
+      className="h-7 w-full px-2 text-xs"
+      value=""
+      disabled={disabled}
+      data-testid="effect-follow-object"
+      onChange={(event) => {
+        if (event.target.value) attachTrackedObject(reference, event.target.value);
+      }}
+    >
+      <option value="">{tt.followEffectPlaceholder}</option>
+      {own.map((region) => (
+        <option key={region.id} value={region.id} data-testid={`effect-follow-object-${region.id}`}>
+          {regionLabel(region)}
+        </option>
+      ))}
+    </NativeSelect>
   );
 }
 

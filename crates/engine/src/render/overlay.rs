@@ -26,7 +26,9 @@ use bytemuck::{Pod, Zeroable};
 use super::plan::RenderPlan;
 
 mod extras;
+mod region;
 pub use extras::{CanvasGuides, LayoutMask, MASK_EFFECT, MaskTarget};
+pub use region::{LayoutRegion, RegionBox, RegionTarget};
 
 const SHADER: &str = include_str!("shaders/overlay.wgsl");
 
@@ -94,6 +96,8 @@ pub struct PreviewOverlay {
     pub canvas_guides: CanvasGuides,
     /// The mask whose handles are drawn (the inspector's mask section is open), if any.
     pub mask: Option<MaskTarget>,
+    /// The tracking box to draw on a clip (task 0766), if any.
+    pub region: Option<RegionTarget>,
 }
 
 impl Default for PreviewOverlay {
@@ -105,6 +109,7 @@ impl Default for PreviewOverlay {
             pixel_ratio: 1.0,
             canvas_guides: CanvasGuides::default(),
             mask: None,
+            region: None,
         }
     }
 }
@@ -143,6 +148,9 @@ pub struct PreviewLayout {
     pub motion_path: Vec<Point>,
     /// The handles of [`PreviewOverlay::mask`] when its clip is the handle clip (task 0560).
     pub mask: Option<LayoutMask>,
+    /// The source-UV mapping of [`PreviewOverlay::region`]'s clip and its boxes, when the clip
+    /// has an exposed layer at the frame (task 0766), with or without handles.
+    pub region: Option<LayoutRegion>,
 }
 
 /// One layer of a [`PreviewLayout`].
@@ -255,6 +263,15 @@ pub fn layout(
             }),
         _ => None,
     };
+    let region = match (plan, overlay.region) {
+        (Some(plan), Some(target)) => plan
+            .layers
+            .iter()
+            .enumerate()
+            .find(|(index, layer)| layer.clip == target.clip && exposed(plan, *index, overlay))
+            .and_then(|(_, layer)| region::layout_region(project, target, layer, to_window)),
+        _ => None,
+    };
     PreviewLayout {
         canvas,
         canvas_rect: rect,
@@ -262,6 +279,7 @@ pub fn layout(
         handles,
         motion_path,
         mask,
+        region,
     }
 }
 
@@ -390,6 +408,9 @@ pub fn tessellate(layout: &PreviewLayout, overlay: &PreviewOverlay) -> Vec<Overl
     }
     if let Some(mask) = &layout.mask {
         extras::draw_mask(&mut mesh, mask, ratio);
+    }
+    if let Some(region) = &layout.region {
+        region::draw_region(&mut mesh, region, ratio);
     }
     mesh.0
 }

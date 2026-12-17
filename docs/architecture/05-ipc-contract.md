@@ -313,6 +313,23 @@ instances arrive in the next `ProjectState`. Backend: `src-tauri/src/face_blur.r
 the `faces-v1.json` cache, the job, the `Detect` seam), `engine::media::analysis`, `crates/vision`,
 `app_core::tracking` and `AddFaceBlurs`.
 
+### 4.6d Object tracking (task 0766, design `region-tracking.md` §4, ADR-0013 amendment 2026-12-16)
+
+| Command | Returns | Notes |
+|---|---|---|
+| `startObjectTracking(request)` | `JobId` | `ObjectTrackingRequest { clip, at, center, size }` (box in the clip's upright source, 0..1, at least 2 % per side, inside the picture; `at` = the playhead, inside the clip). Stage `trackingObject` (frames followed / frames of the used range, both directions), then `object-tracking-report` and `job-finished`. Stores one `TrackedRegion` as one undo step `trackObject` once no gesture is open. Immediate `busy`, `invalidEdit` (unknown clip, not a video media clip, `at` outside, bad box), `trackLocked`, `unavailable` (offline, range over 60 min); job results `cancelled` (also when the project was replaced), `unavailable` / `io` (decode), `invalidEdit` (clip deleted or its media changed meanwhile) |
+| `renameTrackedRegion(region, name)` | — | `renameTrackedObject`; blank = default name ("Object {number}", shown by the UI). `invalidEdit` |
+| `removeTrackedRegion(region)` | — | `removeTrackedObject`; keyframes made from it stay. `invalidEdit` |
+| `blurTrackedRegion(request)` | `EffectInstanceId` | `RegionBlurRequest { clip, region, mode, strength }`: one `privacy-blur` following the region (`blurTrackedObject`). `invalidEdit`, `trackLocked`, `unavailable` (`privacy-blur` missing) |
+| `followTrackedRegion(request)` | — | `FollowRegionRequest { follower, source, region, at }`: keys the follower's position (`followObject`), keeping its offset from the object at `at`. `invalidEdit`, `trackLocked` |
+| `attachTrackedRegion(request)` | — | `AttachRegionRequest { instance, region }`: keys the effect's point (and size for `privacy-blur` / `mask`) to a region of the same clip (`followObject`). `invalidEdit`, `trackLocked` |
+
+`ProjectView.trackedRegions` lists `TrackedRegionView { id, media, kind, number, name?, start, end }`
+(media-time span); `ClipView.trackedRegions` the ids of the regions inside the clip's used range. No
+samples cross IPC: the engine draws the tracked box (`setPreviewOverlay.region`, §4.7). Backend:
+`src-tauri/src/object_tracking.rs` (`TrackingSlot`, the grid, the job), `vision::region`,
+`engine::media::analysis::analysis_frames_backward`, `app_core::{tracking, placement}`.
+
 ### 4.7 Preview placement
 
 | Command | Arguments | Returns | Notes |
@@ -323,7 +340,7 @@ the `faces-v1.json` cache, the job, the `Detect` seam), `engine::media::analysis
 | `setPreviewQuality` | `quality: PreviewQuality` (`full` / `half` / `quarter`) | — | Render size divided by 1, 2, 4 (render-graph §8); a UI preference, next frame, also while playing |
 | `setPreviewCompare` | `enabled: bool` | — | Task 0540; the before/after split (left without filters, `adjust`, effects and adjustment clips, right with them, a white divider); preview and `renderFrame` only, never saved or exported; reset to off on project close |
 | `setPreviewView` | `view: PreviewView { zoom: { kind: "fit" } \| { kind: "percent", percent }, panX, panY }` | — | `percent` clamped to `PREVIEW_ZOOM_MIN_PERCENT..=PREVIEW_ZOOM_MAX_PERCENT` (25–400), pan in canvas fractions from the centre clamped to ±0.5 (`null` = 0), ignored at `fit`; black outside the canvas |
-| `setPreviewOverlay` | `overlay: PreviewOverlay { selected: ClipId[], guides: ({ axis: "vertical", x } \| { axis: "horizontal", y })[], pixelRatio }` | — | Task 0360. What the engine draws over the paused picture: outlines on the selected clips' layers, handles on the handle clip, guides in canvas pixels. `pixelRatio` (`devicePixelRatio`) clamped to 0.5–8, `null` = 1; a `null` guide coordinate drops the guide; at most 32 guides. Send on selection change, guide change (≤ once per animation frame), DPR change and start-up |
+| `setPreviewOverlay` | `overlay: PreviewOverlay { selected: ClipId[], guides: ({ axis: "vertical", x } \| { axis: "horizontal", y })[], pixelRatio }` | — | Task 0360. What the engine draws over the paused picture: outlines on the selected clips' layers, handles on the handle clip, guides in canvas pixels. `pixelRatio` (`devicePixelRatio`) clamped to 0.5–8, `null` = 1; a `null` guide coordinate drops the guide; at most 32 guides. Optional `mask` (task 0560) and `region: { clip, draft?: RegionBox, tracked?: TrackedRegionId }` (task 0766: the box being drawn in source UV, white; a stored region's box at the frame, yellow); `PreviewLayout.region { clip, origin, uAxis, vAxis }` maps source UV to window pixels for the drag. Send on selection change, guide change (≤ once per animation frame), DPR change and start-up |
 | `getPreviewLayout` | — | `PreviewLayout` | Task 0360. The last `preview-layout` (start-up, webview reload); empty without an engine or before the first paused frame |
 
 `setPreviewRect` and `setPreviewVisible` are called by a `ResizeObserver` in `PreviewArea`, not by a
@@ -398,7 +415,7 @@ Every fallible command rejects with `IpcError`, serialized as `{ kind, message }
 | `updateRejected` | The downloaded update or its signature did not verify (or it is not an installer) | "Could not be verified"; nothing installed |
 | `updateNotWritable` | macOS: the app cannot replace itself where it is (started from the `.dmg` or Downloads, i.e. translocated, or no write access and the password prompt declined) | "Move it to Applications"; nothing installed, the update stays ready |
 | `fileExists` | Export: the target exists and `overwrite` was not set | Ask "Replace?", then call again with `overwrite` |
-| `busy` | Export, transcription or face blur: one is already running | The start button stays disabled while one runs |
+| `busy` | Export, transcription, face blur or object tracking: one is already running | The start button stays disabled while one runs |
 | `network` | A speech-model download failed | "Check the connection"; starting again resumes the download |
 | `modelRejected` | A downloaded speech model failed its size or SHA-256 check (deleted) | "Download failed verification"; start again to re-download |
 | `invalidSubtitles` | A subtitle file had nothing usable | "Not a subtitle file / no captions" |
@@ -430,8 +447,9 @@ jobs are logged in `JobHandle::finish` (`warn`; `cancelled` at `info`). Log file
 | `export-report` | `{ jobId, outcome }` | Once per export, just before its `job-finished`; not for a cancelled export. `outcome` is `{ kind: "done", path, bytes, encoder?, elapsedMs }` (`encoder` is `null` for audio and stills) or `{ kind: "failed", error: ExportErrorKind, media?, keptPath?, detail }` |
 | `transcription-report` | `{ jobId, track?, captions, language }` | Once per successful transcription, just before its `job-finished`; `track` is `null` when nothing was recognised |
 | `face-blur-report` | `{ jobId, clip, effects, skipped }` | Once per successful face blur, just before its `job-finished`; `effects` are the added instance ids in stack order (empty: no face found, nothing added); `skipped` counts faces over the cap of 8 |
+| `object-tracking-report` | `{ jobId, clip, region?, coveredStart?, coveredEnd?, partial, failure? }` | Once per successful tracking run, just before its `job-finished`; `region` is the stored region, `coveredStart..coveredEnd` the timeline span of `clip` it covers, `partial` = lost before at least one end of the clip; with nothing stored `failure` is `noDetail` (a box without texture) or `lostAtStart` |
 | `update-progress` | `{ state: "downloading", downloaded, total? }` \| `{ state: "ready" }` \| `{ state: "failed", error }` | During an `installUpdate` download, ≤ 10 Hz; byte counts are decimal strings; exactly one `ready` or `failed` per download |
-| `preview-layout` | `PreviewLayout { canvasRect, layers, handles }` (§4.7) | Task 0360. From the render thread, only while paused: after a present whose layout differs from the last one emitted (so at most once per composite, only on change), and again on the first paused frame after playback. Never during playback |
+| `preview-layout` | `PreviewLayout { canvasRect, layers, handles, mask, region }` (§4.7) | Task 0360. From the render thread, only while paused: after a present whose layout differs from the last one emitted (so at most once per composite, only on change), and again on the first paused frame after playback. Never during playback |
 | `preview-pointer` | `PreviewPointer { kind, x, y, button, buttons, ctrl, shift, alt, meta, deltaY }` | ADR-0005 amendment 2026-12-15, Windows only. From the preview window's procedure (main thread), one per mouse message over the native preview, not coalesced. `kind` is `down` / `move` / `up` / `cancel` / `wheel` / `dblclick`; `x`, `y` in preview-window pixels (§4.7), outside the window while the mouse is captured (from the first `down` to the `up` that leaves no button held); `button` 0 left, 1 middle, 2 right; `buttons` after the message, DOM bits (1 left, 2 right, 4 middle); `deltaY` for `wheel` in DOM sign, 100 per notch. A left double click is `down`, `up`, `dblclick`; a capture lost any other way (hidden preview, another window, app deactivated) is `cancel`. The window never takes keyboard focus. The UI re-dispatches each as a DOM event on the preview slot |
 | `playback-tick` | `PlaybackTick { time, state, rate, looping, seek, droppedFrames, target }` | From the render thread: at most 60 Hz while playing, and once after every play, pause, shuttle, seek, step, loop toggle, target change, preroll end, end of playback, project replacement and audio device loss (not after a skim change) |
 | `mcp-status-changed` | `McpStatus` | The MCP bridge started, stopped or failed (start-up, `setMcpEnabled`, a listen error) |
@@ -482,7 +500,7 @@ Long work is a job, not a blocking command: `importMedia`, `relinkMedia`, `relin
   priority), registered in the same map, so progress, `cancel_job` and `job-finished` are the same.
 - `JobStage` is a stable key: `probing`, `generatingPreviews`, `checkingMedia`, `searchingFolder`,
   `probingEncoders`, `exportPreparing`, `exportEncoding`, `exportFinalizing`, `downloadingModel`,
-  `extractingAudio`, `transcribing`, `detectingFaces`. A job may change its
+  `extractingAudio`, `transcribing`, `detectingFaces`, `trackingObject`. A job may change its
   stage while it runs (`JobContext::set_stage`); the next `job-progress` carries the new stage even
   if the progress did not move.
 - `progress` is `null` until the total is known (folder walking) and `0..=1` afterwards.
