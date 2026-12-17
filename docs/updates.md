@@ -115,6 +115,14 @@ is missing or the public key is still the placeholder.
    package=true` runs the same scripts on a CI build, for packaging or installer changes before a
    release.
 
+   GitHub's hosted macOS arm64 pool sometimes has no free machine: the `macos` job then waits
+   about 15 min, runs no step and is cancelled with the annotation "The job was not acquired by
+   Runner of type hosted even after multiple attempts" (seen on 2026-12-15 and 2026-12-17; other
+   labels share the same pool, so pinning `macos-15` does not help). `rerun-unacquired.yml` reruns
+   such a run's failed jobs on its own (`workflow_run` after `CI` or `Release`), at most twice, and
+   only when every failed or cancelled job is an unacquired one with zero steps; the rerun of a
+   Release also runs the skipped `publish` job, so the release finishes without a new tag.
+
    `latest.json` looks like this (the plugin looks up `{os}-{arch}-{installer}` first, then
    `{os}-{arch}`, so both spellings are listed):
 
