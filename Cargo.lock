@@ -89,7 +89,7 @@ checksum = "fb5dfbc6d8d2675589ccbe4d0fd61df2419075625f8c1a62325e718e2b0049f9"
 
 [[package]]
 name = "app-core"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "proptest",
  "serde",
@@ -1055,7 +1055,7 @@ dependencies = [
 
 [[package]]
 name = "cutframe"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "app-core",
  "arc-swap",
@@ -1400,7 +1400,7 @@ checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
 
 [[package]]
 name = "engine"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "app-core",
  "arc-swap",
@@ -2918,7 +2918,7 @@ dependencies = [
 
 [[package]]
 name = "mcp"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "dirs",
  "serde",
@@ -4947,7 +4947,7 @@ dependencies = [
 
 [[package]]
 name = "speech"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "app-core",
  "engine",
@@ -6362,7 +6362,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vision"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "app-core",
  "engine",
