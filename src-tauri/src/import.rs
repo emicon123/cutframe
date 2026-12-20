@@ -211,16 +211,16 @@ fn plan(ctx: JobContext, paths: &[PathBuf]) {
 
 /// One probed file ready to become an asset.
 #[derive(Debug, Clone)]
-struct Candidate {
-    index: usize,
-    path: String,
-    fingerprint: Fingerprint,
-    probed: Probed,
+pub(crate) struct Candidate {
+    pub index: usize,
+    pub path: String,
+    pub fingerprint: Fingerprint,
+    pub probed: Probed,
 }
 
 /// Decides each candidate against the project's media: new content becomes an asset with a new id
 /// (in input order), content already present or earlier in the batch is `alreadyImported`.
-fn plan_assets(
+pub(crate) fn plan_assets(
     existing: &[MediaAsset],
     candidates: &[Candidate],
 ) -> (Vec<MediaAsset>, Vec<(usize, MediaFileOutcome)>) {

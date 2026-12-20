@@ -338,3 +338,68 @@ fn track_volume_pan_and_master_volume_scale_a_real_source() {
     let db = 20.0 * (got / want).log10();
     assert!(db.abs() < 0.1, "{got} vs {want} ({db} dB)");
 }
+
+/// Extract audio (audio-basics.md §5.4): the WAV equals the playback reader's output sample for
+/// sample (16-bit quantised), and its length is the media duration at the stream rate.
+#[test]
+fn extracted_audio_equals_the_reader_output() {
+    let path = fixture("sine-1k-44k-mono.flac");
+    let asset = asset_at(&path);
+    let stream = &asset.info.audio[0];
+    let rate = stream.sample_rate;
+    let duration = asset.info.duration.expect("duration");
+    let dir = std::env::temp_dir().join(format!("cutframe-extract-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let target = dir.join("sine audio.wav");
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let mut last = (0, 0);
+    let frames = engine::audio::wav::extract_wav(
+        engine::audio::wav::StreamSource {
+            path: &path,
+            stream_index: stream.stream_index,
+            origin: asset.info.origin,
+            sample_rate: rate,
+        },
+        duration,
+        &target,
+        &cancel,
+        &mut |done, total| last = (done, total),
+    )
+    .unwrap();
+    assert_eq!(frames as i64, engine::audio::samples_before(duration, rate));
+    assert_eq!(last, (frames, frames));
+
+    let mut reader =
+        AudioReader::open(&path, stream.stream_index, asset.info.origin, rate).unwrap();
+    let expected: Vec<i16> = read(&mut reader, frames as usize)
+        .into_iter()
+        .map(engine::audio::wav::quantise)
+        .collect();
+    let wav = hound::WavReader::open(&target).unwrap();
+    assert_eq!(wav.spec().channels, 2);
+    assert_eq!(wav.spec().sample_rate, rate);
+    let written: Vec<i16> = wav.into_samples().map(Result::unwrap).collect();
+    assert_eq!(written.len(), expected.len());
+    assert!(written == expected, "sample for sample");
+
+    // Cancel deletes the partial file.
+    cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    let cancelled = dir.join("cancelled.wav");
+    let result = engine::audio::wav::extract_wav(
+        engine::audio::wav::StreamSource {
+            path: &path,
+            stream_index: stream.stream_index,
+            origin: asset.info.origin,
+            sample_rate: rate,
+        },
+        duration,
+        &cancelled,
+        &cancel,
+        &mut |_, _| {},
+    );
+    assert!(matches!(
+        result,
+        Err(engine::audio::wav::ExtractError::Cancelled)
+    ));
+    assert!(!cancelled.exists());
+}

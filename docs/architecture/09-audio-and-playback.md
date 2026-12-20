@@ -132,6 +132,19 @@ flowchart LR
 - Shuttle rates other than 1x produce silent blocks with advancing (or decreasing) time, so the
   clock still runs. Scrub seeks play an 80 ms grain with 5 ms fades, at most one per 40 ms.
 
+### 6.1 Extract audio (0610 B3)
+
+`src-tauri/src/extract_audio.rs`: `extractAudio(media)` checks the items on the main thread (audio
+stream and duration known), then a pool job decodes each with the playback `AudioReader` from
+media time 0 for the media duration at the stream's rate and writes 16-bit stereo WAV with
+`engine::audio::wav::extract_wav` (`hound`), so file sample 0 is media time 0. The folder comes
+from `src-tauri/src/generated_media.rs` (`Locations::dir`: `<project folder>/<project stem>
+audio/`, else `<Music>/Cutframe/`, else `<app data>/media/`; `reserve_path` adds ` (2)`, ` (3)`
+and creates the file so parallel jobs never share a name). The files are fingerprinted and probed
+with the import code and added with `Batch(ExtractAudio, [AddMedia])` through `edit_when_idle`;
+content already in the project is `alreadyImported` and its copy deleted; cancel deletes every
+file written.
+
 ## 7. Audio pace and the time stage (0370)
 
 `Voice.pace: AudioPace { speed, reverse, preserve_pitch }` comes from the clip

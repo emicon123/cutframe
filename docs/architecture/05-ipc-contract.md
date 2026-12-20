@@ -186,6 +186,7 @@ released, and `edit` only publishes when the closure reports a change (`state.rs
 | `relinkMedia` | `id`, `path`, `allowMismatch` | `JobId` | Rejects a kind change |
 | `relinkMediaFolder` | `folder: string` | `JobId` | Matches by fingerprint |
 | `revealMedia` | `id: MediaId` | — | Explorer / file manager |
+| `extractAudio` | `media: MediaId[]` | `JobId` | 16-bit stereo WAV per item, next to the project (`<folder>/<name> audio/`) or `Music/Cutframe` when unsaved; added as one undo step (`extractAudio`); stage `extractingAudio`; `media-job-report` per item (`path` = the new file); cancel deletes the files (task 0610 B3) |
 
 ### 4.4 Preferences, cache and recent projects
 
@@ -493,7 +494,8 @@ has `None`.
 
 ## 8. Jobs
 
-Long work is a job, not a blocking command: `importMedia`, `relinkMedia`, `relinkMediaFolder` return a
+Long work is a job, not a blocking command: `importMedia`, `relinkMedia`, `relinkMediaFolder`,
+`extractAudio` return a
 `JobId` immediately, and the UI tracks it through `job-progress` / `job-finished`.
 
 - A job runs on a pool of `clamp(cores/4, 1, 3)` workers, with `Interactive` and `Background`

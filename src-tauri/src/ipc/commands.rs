@@ -2068,6 +2068,27 @@ pub fn import_media(state: State<'_, AppState>, paths: Vec<String>) -> Result<Jo
     ))
 }
 
+/// Writes the sound of each media item to a 16-bit stereo WAV file and adds the files to the
+/// media panel as one undo step (`extractAudio`, design `audio-basics.md` §5.4). The files go
+/// next to the project (`<project folder>/<project name> audio/`), or to `Music/Cutframe` for a
+/// project never saved. Progress is `jobProgress` (stage `extractingAudio`); `mediaJobReport`
+/// (one entry per item, in order, `path` = the new file, or the source for a failure; a repeat
+/// extraction is `alreadyImported` and its copy deleted) comes before `jobFinished`. Cancel
+/// deletes the files written so far and adds nothing. Errors (before the job starts):
+/// `invalidEdit` (empty list, unknown media, media without an audio stream).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn extract_audio(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    media: Vec<MediaId>,
+) -> Result<JobId, IpcError> {
+    let items = crate::extract_audio::items(&state.snapshot(), &media)?;
+    let locations = crate::generated_media::Locations::of(&app)?;
+    Ok(crate::extract_audio::start(&state.jobs, items, locations))
+}
+
 /// Opens the native multi-select file dialog, filtered to `MEDIA_EXTENSIONS`, and starts an
 /// import of the chosen files. `null` if the user cancelled the dialog. `filterLabel` is the
 /// translated name of the file-type filter (Rust sends no user-facing text). The dialog runs

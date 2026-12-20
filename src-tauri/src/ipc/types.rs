@@ -645,7 +645,8 @@ pub enum JobStage {
     ExportFinalizing,
     /// Transcription: downloading the speech model; progress is bytes done / model size.
     DownloadingModel,
-    /// Transcription: mixing the timeline's sound to 16 kHz mono; progress is samples done.
+    /// Writing a media item's or the timeline's sound: extract audio (frames written / frames of
+    /// all items) or the transcription mixdown to 16 kHz mono (samples done / samples).
     ExtractingAudio,
     /// Transcription: speech-to-text; progress is whisper's percentage.
     Transcribing,

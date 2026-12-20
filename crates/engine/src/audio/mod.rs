@@ -10,6 +10,7 @@
 //!   rate), over a [`PcmProvider`]: clip gain, pan, track and master volume, block peaks
 //!   ([`MixLevels`]).
 //! - [`levels`]: the level ring from the feeder to the meters, read against the clock.
+//! - [`wav`]: WAV files for extracted audio and voiceover takes (`hound`).
 //! - [`reader`]: [`AudioReader`] (one FFmpeg demuxer, decoder and resampler per voice) and
 //!   [`AudioSources`], the [`PcmProvider`] over them. Usable on any thread.
 //!
@@ -23,6 +24,7 @@ pub mod mix;
 pub mod reader;
 pub mod ring;
 pub mod stretch;
+pub mod wav;
 
 use app_core::{FLICKS_PER_SECOND, Time};
 

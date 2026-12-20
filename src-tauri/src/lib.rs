@@ -5,9 +5,11 @@ mod captions;
 mod e2e;
 mod effects;
 mod export;
+mod extract_audio;
 mod face_blur;
 mod ffmpeg_check;
 mod fonts;
+mod generated_media;
 mod import;
 mod ipc;
 mod jobs;
@@ -158,6 +160,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::restore_recovery,
             commands::discard_recovery,
             commands::import_media,
+            commands::extract_audio,
             commands::import_media_dialog,
             commands::cancel_job,
             commands::remove_media,

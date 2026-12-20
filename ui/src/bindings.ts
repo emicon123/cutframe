@@ -747,6 +747,17 @@ export const commands = {
 	 */
 	importMedia: (paths: string[], options?: InvokeOptions) => __TAURI_INVOKE<JobId>("import_media", { paths }, options),
 	/**
+	 *  Writes the sound of each media item to a 16-bit stereo WAV file and adds the files to the
+	 *  media panel as one undo step (`extractAudio`, design `audio-basics.md` §5.4). The files go
+	 *  next to the project (`<project folder>/<project name> audio/`), or to `Music/Cutframe` for a
+	 *  project never saved. Progress is `jobProgress` (stage `extractingAudio`); `mediaJobReport`
+	 *  (one entry per item, in order, `path` = the new file, or the source for a failure; a repeat
+	 *  extraction is `alreadyImported` and its copy deleted) comes before `jobFinished`. Cancel
+	 *  deletes the files written so far and adds nothing. Errors (before the job starts):
+	 *  `invalidEdit` (empty list, unknown media, media without an audio stream).
+	 */
+	extractAudio: (media: MediaId[], options?: InvokeOptions) => __TAURI_INVOKE<JobId>("extract_audio", { media }, options),
+	/**
 	 *  Opens the native multi-select file dialog, filtered to `MEDIA_EXTENSIONS`, and starts an
 	 *  import of the chosen files. `null` if the user cancelled the dialog. `filterLabel` is the
 	 *  translated name of the file-type filter (Rust sends no user-facing text). The dialog runs
@@ -3092,7 +3103,10 @@ export type JobStage =
 "exportFinalizing" | 
 /**  Transcription: downloading the speech model; progress is bytes done / model size. */
 "downloadingModel" | 
-/**  Transcription: mixing the timeline's sound to 16 kHz mono; progress is samples done. */
+/**
+ *  Writing a media item's or the timeline's sound: extract audio (frames written / frames of
+ *  all items) or the transcription mixdown to 16 kHz mono (samples done / samples).
+ */
 "extractingAudio" | 
 /**  Transcription: speech-to-text; progress is whisper's percentage. */
 "transcribing" | 
@@ -5419,6 +5433,7 @@ export type MockCommandHandlers = {
     restoreRecovery: (args: { id: string }) => null | Promise<null>,
     discardRecovery: (args: { id: string }) => null | Promise<null>,
     importMedia: (args: { paths: string[] }) => JobId | Promise<JobId>,
+    extractAudio: (args: { media: MediaId[] }) => JobId | Promise<JobId>,
     importMediaDialog: (args: { filterLabel: string }) => JobId | null | Promise<JobId | null>,
     cancelJob: (args: { id: JobId }) => null | Promise<null>,
     removeMedia: (args: { ids: MediaId[] }) => null | Promise<null>,
@@ -5602,6 +5617,7 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "restore_recovery": return mockCommandHandler(mockHandlers.restoreRecovery, "restore_recovery", args);
             case "discard_recovery": return mockCommandHandler(mockHandlers.discardRecovery, "discard_recovery", args);
             case "import_media": return mockCommandHandler(mockHandlers.importMedia, "import_media", args);
+            case "extract_audio": return mockCommandHandler(mockHandlers.extractAudio, "extract_audio", args);
             case "import_media_dialog": return mockCommandHandler(mockHandlers.importMediaDialog, "import_media_dialog", args);
             case "cancel_job": return mockCommandHandler(mockHandlers.cancelJob, "cancel_job", args);
             case "remove_media": return mockCommandHandler(mockHandlers.removeMedia, "remove_media", args);
