@@ -258,6 +258,7 @@ describe("shortcutGroups", () => {
       { id: "nudge-clip-up", label: t.edit.nudgeUp, keys: ["Alt+Up"] },
       { id: "nudge-clip-down", label: t.edit.nudgeDown, keys: ["Alt+Down"] },
       { id: "add-marker", label: t.edit.addMarker, keys: ["M"] },
+      { id: "add-beat-marker", label: t.edit.addBeatMarker, keys: ["B"] },
       { id: "copy-attributes", label: t.edit.copyAttributes, keys: ["Ctrl+Alt+C"] },
       { id: "paste-attributes", label: t.edit.pasteAttributes, keys: ["Ctrl+Alt+V"] },
       { id: "toggle-keyframe", label: t.keyframes.toggle, keys: ["Alt+K"] },

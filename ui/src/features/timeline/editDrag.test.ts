@@ -52,6 +52,40 @@ describe("snapTargets", () => {
       5 * S,
     ]);
   });
+
+  it("adds the clip markers (beat markers) of clips not being dragged (F2.85)", () => {
+    const beats: HitTrack[] = [
+      {
+        id: "music",
+        kind: "audio",
+        locked: false,
+        clips: [
+          { id: "song", start: 10 * S, duration: 5 * S, markers: [{ time: S / 2 }, { time: 2 * S }] },
+          { id: "moving", start: 20 * S, duration: S, markers: [{ time: S / 4 }] },
+        ],
+      },
+    ];
+    expect(snapTargets(beats, new Set(["moving"]), 0)).toEqual([0, 0, 10 * S, 15 * S, 10.5 * S, 12 * S]);
+  });
+
+  it("snaps a moved clip's edge to a beat marker on another clip", () => {
+    const beats: HitTrack[] = [
+      { id: "v", kind: "video", locked: false, clips: [{ id: "c", start: 0, duration: S }] },
+      {
+        id: "music",
+        kind: "audio",
+        locked: false,
+        clips: [{ id: "song", start: 0, duration: 10 * S, markers: [{ time: 3.5 * S }] }],
+      },
+    ];
+    const plan = planMove(beats, [], "c");
+    expect(plan).not.toBeNull();
+    if (!plan) return;
+    // The clip's start dragged to 3.45 s lands on the beat at 3.5 s (5 px away, inside the 8 px).
+    const result = moveValue(plan, { ...ctx, tracks: beats, mainTrack: "v", playhead: 9 * S }, 345, mid(0));
+    expect(result.value.start).toBe(3.5 * S);
+    expect(result.snap).toBe(3.5 * S);
+  });
 });
 
 describe("planMove", () => {

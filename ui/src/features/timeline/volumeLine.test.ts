@@ -4,10 +4,15 @@ import { FLICKS_PER_SECOND } from "@/lib/time";
 
 import { TRACK_HEIGHT, trackTop } from "./geometry";
 import {
+  drawnGainAt,
   volumeDragGain,
   volumeLineHit,
+  volumePath,
+  volumePointDrag,
+  volumePointHit,
   volumeReadoutText,
   volumeSpan,
+  volumeToggleTime,
   type VolumeTrack,
   volumeY,
 } from "./volumeLine";
@@ -107,14 +112,17 @@ describe("volumeLineHit", () => {
     expect(volumeLineHit(100, 5, tracks, viewport, TRACK_HEIGHT)).toBeNull();
   });
 
-  it("marks lines on locked tracks and keyframed volumes as not draggable", () => {
+  it("marks lines on locked tracks as locked and keyframed volumes as animated", () => {
     expect(volumeLineHit(50, lineY(2, 1), tracks, viewport, TRACK_HEIGHT)).toMatchObject({
       clip: "held",
       locked: true,
     });
-    expect(volumeLineHit(250, lineY(1, 1), tracks, viewport, TRACK_HEIGHT)).toMatchObject({
+    // A keyframed line is found where its curve is drawn (at the keyframe's 50 %), not the static 100 %.
+    expect(volumeLineHit(250, lineY(1, 1), tracks, viewport, TRACK_HEIGHT)).toBeNull();
+    expect(volumeLineHit(250, lineY(1, 0.5), tracks, viewport, TRACK_HEIGHT)).toMatchObject({
       clip: "keyed",
-      locked: true,
+      locked: false,
+      animated: true,
     });
   });
 });
@@ -124,5 +132,173 @@ describe("volumeReadoutText", () => {
     expect(volumeReadoutText(1)).toBe("100 % · 0.0 dB");
     expect(volumeReadoutText(2)).toBe("200 % · +6.0 dB");
     expect(volumeReadoutText(0)).toBe("0 % · −∞ dB");
+  });
+});
+
+/** A clip with sound whose volume has `keys` (gain, easing) at clip-local seconds. */
+const curveClip = (keys: { at: number; gain: number; easing: unknown }[], duration = 4 * S) => ({
+  id: "c",
+  start: 0,
+  duration,
+  audio: {
+    volume: { value: 1, keyframes: keys.map((k) => ({ time: k.at * S, value: k.gain, easing: k.easing })) },
+    fadeIn: 0,
+    fadeOut: 0,
+  },
+});
+type CurveClip = Parameters<typeof volumePath>[0];
+const curve = (keys: { at: number; gain: number; easing: unknown }[]) =>
+  curveClip(keys) as unknown as CurveClip;
+
+describe("volumePath", () => {
+  const s = span(0);
+  const fpp = S / 100;
+
+  it("draws a static volume as one straight line over the clip", () => {
+    const clip = { id: "c", start: 0, duration: 2 * S, audio: audio(2) } as unknown as CurveClip;
+    expect(volumePath(clip, 10, s, fpp)).toEqual({
+      x: 10,
+      y: volumeY(2, s),
+      ops: [{ kind: "line", x: 210, y: volumeY(2, s) }],
+    });
+  });
+
+  it("holds before the first and after the last point; linear is a line, hold a step", () => {
+    const path = volumePath(
+      curve([
+        { at: 1, gain: 1, easing: "linear" },
+        { at: 2, gain: 2, easing: "hold" },
+        { at: 3, gain: 0.5, easing: "linear" },
+      ]),
+      0,
+      s,
+      fpp,
+    );
+    expect(path.x).toBe(0);
+    expect(path.y).toBe(volumeY(1, s));
+    expect(path.ops).toEqual([
+      { kind: "line", x: 100, y: volumeY(1, s) },
+      { kind: "line", x: 200, y: volumeY(2, s) },
+      { kind: "line", x: 300, y: volumeY(2, s) },
+      { kind: "line", x: 300, y: volumeY(0.5, s) },
+      { kind: "line", x: 400, y: volumeY(0.5, s) },
+    ]);
+  });
+
+  it("draws named and custom easings as Béziers through the segment box", () => {
+    const path = volumePath(
+      curve([
+        { at: 0, gain: 1, easing: "easeIn" },
+        { at: 1, gain: 3, easing: { bezier: { x1: 0.2, y1: 0.1, x2: 0.3, y2: 0.9 } } },
+        { at: 2, gain: 1, easing: "linear" },
+      ]),
+      0,
+      s,
+      fpp,
+    );
+    const y1 = volumeY(1, s);
+    const y3 = volumeY(3, s);
+    expect(path.ops[1]).toEqual({ kind: "bezier", c1x: 42, c1y: y1, c2x: 100, c2y: y3, x: 100, y: y3 });
+    const custom = path.ops[2];
+    expect(custom).toMatchObject({ kind: "bezier", c1x: 120, c2x: 130, x: 200, y: y1 });
+    if (custom?.kind !== "bezier") return;
+    expect(custom.c1y).toBeCloseTo(y3 + 0.1 * (y1 - y3));
+    expect(custom.c2y).toBeCloseTo(y3 + 0.9 * (y1 - y3));
+  });
+});
+
+describe("drawnGainAt", () => {
+  it("follows the drawn curve: held outside, linear, hold and eased segments", () => {
+    const clip = curve([
+      { at: 1, gain: 1, easing: "linear" },
+      { at: 2, gain: 2, easing: "hold" },
+      { at: 3, gain: 0.5, easing: "easeInOut" },
+      { at: 4, gain: 1.5, easing: "linear" },
+    ]);
+    expect(drawnGainAt(clip, 0)).toBe(1);
+    expect(drawnGainAt(clip, 1.5 * S)).toBeCloseTo(1.5);
+    expect(drawnGainAt(clip, 2.9 * S)).toBe(2);
+    // ease-in-out is symmetric: halfway in time is halfway in value.
+    expect(drawnGainAt(clip, 3.5 * S)).toBeCloseTo(1, 3);
+    expect(drawnGainAt(clip, 3.1 * S)).toBeLessThan(0.6);
+    expect(drawnGainAt(clip, 5 * S)).toBe(1.5);
+  });
+
+  it("is the static volume without keyframes", () => {
+    expect(
+      drawnGainAt({ id: "c", start: 0, duration: S, audio: audio(0.7) } as unknown as CurveClip, S / 2),
+    ).toBe(0.7);
+  });
+});
+
+describe("volume points", () => {
+  const pointTracks = [
+    {
+      id: "a",
+      kind: "audio",
+      locked: false,
+      clips: [
+        {
+          ...curveClip([
+            { at: 0, gain: 1, easing: "linear" },
+            { at: 1, gain: 2, easing: "linear" },
+          ]),
+          start: S,
+        },
+      ],
+    },
+  ] as unknown as VolumeTrack[];
+  const s = span(0);
+
+  it("finds the nearest point within reach, also at the clip's edge", () => {
+    expect(volumePointHit(102, volumeY(1, s) + 2, pointTracks, viewport, TRACK_HEIGHT)).toMatchObject({
+      clip: "c",
+      key: 0,
+      gain: 1,
+      start: S,
+      duration: 4 * S,
+      locked: false,
+    });
+    expect(volumePointHit(199, volumeY(2, s), pointTracks, viewport, TRACK_HEIGHT)).toMatchObject({
+      key: S,
+      gain: 2,
+    });
+    expect(volumePointHit(150, volumeY(1.5, s), pointTracks, viewport, TRACK_HEIGHT)).toBeNull();
+    expect(volumePointHit(200, volumeY(2, s) + 10, pointTracks, viewport, TRACK_HEIGHT)).toBeNull();
+  });
+
+  it("toggles at the clicked point's time, else at the nearest frame inside the clip", () => {
+    const clip = { start: S, duration: 2 * S };
+    expect(volumeToggleTime(120, clip, S / 2, viewport, S / 25)).toBe(1.5 * S);
+    // 1.23 s rounds to the 25 fps frame at 1.24 s.
+    expect(volumeToggleTime(123, clip, null, viewport, S / 25)).toBe(1.24 * S);
+    expect(volumeToggleTime(400, clip, null, viewport, S / 25)).toBe(3 * S);
+    expect(volumeToggleTime(50, clip, null, viewport, S / 25)).toBe(S);
+  });
+
+  it("drags time on whole frames inside the clip and value like the line", () => {
+    const point = { key: S, span: { top: 0, bottom: 100 }, start: S / 2, duration: 2 * S };
+    const ctx = { flicksPerPixel: S / 100, frame: S / 10, snapping: false, targets: [] };
+    // 33 px right: 1.33 s local = 1.83 s on the timeline, rounded to 1.8 s → 1.3 s local.
+    expect(volumePointDrag(point, { gain: 1, dy: -25, fine: false }, 33, ctx)).toEqual({
+      time: 1.3 * S,
+      value: 2,
+      snap: null,
+    });
+    expect(volumePointDrag(point, { gain: 1, dy: 0, fine: false }, 500, ctx).time).toBe(2 * S);
+    expect(volumePointDrag(point, { gain: 1, dy: 0, fine: false }, -500, ctx).time).toBe(0);
+  });
+
+  it("snaps the time to targets within 8 px, and shows the snap line on the timeline", () => {
+    const point = { key: S, span: { top: 0, bottom: 100 }, start: S / 2, duration: 2 * S };
+    const ctx = { flicksPerPixel: S / 100, frame: S / 100, snapping: true, targets: [1.5 * S] };
+    expect(volumePointDrag(point, { gain: 1, dy: 0, fine: false }, 45, ctx)).toMatchObject({
+      time: 1.5 * S,
+      snap: 2 * S,
+    });
+    expect(volumePointDrag(point, { gain: 1, dy: 0, fine: false }, 30, ctx)).toMatchObject({
+      time: 1.3 * S,
+      snap: null,
+    });
   });
 });

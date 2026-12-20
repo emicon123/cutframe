@@ -24,7 +24,24 @@ import { normalizeRect, type Rect } from "./hitTest";
 import { type ClipMarks, DIAMOND_RADIUS, diamondY } from "./keyframeMarks";
 import { clipBadges } from "./retime";
 import { trackDimmed } from "./tracks";
-import { clipVolume, hasVolumeLine, volumeAnimated, volumeSpan, volumeY } from "./volumeLine";
+import {
+  FADE_HANDLE_SIZE,
+  type FadeEdge,
+  clipFades,
+  fadeHandleTop,
+  fadeHandleX,
+  showsFadeHandles,
+} from "./fadeHandles";
+import {
+  drawnGainAt,
+  hasVolumeLine,
+  VOLUME_POINT_RADIUS,
+  volumeKeys,
+  volumePath,
+  type VolumeSpan,
+  volumeSpan,
+  volumeY,
+} from "./volumeLine";
 import { blockRows, blockSpan, cutsOf, missingBands } from "./transitions";
 import {
   BODY_TOP,
@@ -131,8 +148,11 @@ export type Scene = {
   marquee: Rect | null;
   /** Time of the snap indicator while a move or trim snapped. */
   snapLine: number | null;
-  /** The volume readout while the volume line is dragged: canvas CSS px and its text. */
-  volumeReadout?: { x: number; y: number; text: string } | null;
+  /**
+   * The value pill while a volume line, volume point or fade handle is dragged: canvas CSS px
+   * and its text.
+   */
+  readout?: { x: number; y: number; text: string } | null;
   /** The selected cut (task 0550): the clip before it. */
   cut?: ClipId | null;
   /** The cut a dragged transition tile would land on: track index and time. */
@@ -199,7 +219,7 @@ export function drawTimeline(ctx: CanvasRenderingContext2D, scene: Scene) {
   if (scene.drop) drawDrop(ctx, scene.drop, scene);
   if (scene.snapLine !== null) drawSnapLine(ctx, scene.snapLine, scene);
   if (scene.marquee) drawMarquee(ctx, scene.marquee, theme);
-  if (scene.volumeReadout) drawVolumeReadout(ctx, scene.volumeReadout, scene);
+  if (scene.readout) drawReadout(ctx, scene.readout, scene);
   drawRuler(ctx, scene);
   if (scene.markers) drawMarkers(ctx, scene.markers, scene);
 
@@ -301,7 +321,7 @@ function drawClips(ctx: CanvasRenderingContext2D, track: TrackView, top: number,
     if (clip.link && w >= LINK_MARK_MIN_WIDTH)
       drawLinkMark(ctx, Math.min(x + w, width) - 10, top + 13, theme.clipText);
     drawClipMarkers(ctx, clip, x, w, top, height, theme);
-    if (hasVolumeLine(clip)) drawVolumeLine(ctx, clip, x, w, top, scene, alpha);
+    if (hasVolumeLine(clip)) drawVolumeLine(ctx, clip, x, w, top, scene, alpha, track.locked);
     ctx.restore();
     ctx.globalAlpha = 1;
     if (scene.selected.has(clip.id)) {
@@ -396,12 +416,16 @@ function drawTransitions(
   }
 }
 
-/** Opacity of the volume line when the volume is keyframed (shown, not draggable). */
-const VOLUME_ANIMATED_ALPHA = 0.4;
+/** Opacity of fade handles on a locked track (shown, not draggable). */
+const LOCKED_HANDLE_ALPHA = 0.4;
+/** Opacity of the shade over the part of a clip a fade attenuates. */
+const FADE_SHADE_ALPHA = 0.35;
 
 /**
- * The volume line of a clip with sound, at its static volume (`volumeLine.ts`): a thin line in
- * the volume colour over a dark halo, so it reads over the waveform; dimmed when keyframed.
+ * The volume line of a clip with sound (`volumeLine.ts`): its static volume as a straight line,
+ * or its keyframed curve with a point per keyframe, in the volume colour over a dark halo so it
+ * reads over the waveform. Then the fades (`fadeHandles.ts`): a ramp from the body's bottom
+ * corner to the line at the knee, the area above it shaded, and a square handle at the top.
  */
 function drawVolumeLine(
   ctx: CanvasRenderingContext2D,
@@ -411,26 +435,111 @@ function drawVolumeLine(
   top: number,
   scene: Scene,
   alpha: number,
+  locked: boolean,
 ) {
-  const { width, theme } = scene;
-  const y = Math.round(volumeY(clipVolume(clip), volumeSpan(top, sceneTrackHeight(scene)))) + 0.5;
-  const left = Math.max(x, 0);
-  const right = Math.min(x + w, width);
-  ctx.globalAlpha = alpha * (volumeAnimated(clip) ? VOLUME_ANIMATED_ALPHA : 1);
+  const { viewport, theme } = scene;
+  const trackHeight = sceneTrackHeight(scene);
+  const span = volumeSpan(top, trackHeight);
+  const fades = clipFades(clip);
+  if (fades.fadeIn > 0) drawFadeRamp(ctx, clip, "in", top, span, scene, alpha);
+  if (fades.fadeOut > 0) drawFadeRamp(ctx, clip, "out", top, span, scene, alpha);
+
+  const path = volumePath(clip, x, span, viewport.flicksPerPixel);
+  ctx.globalAlpha = alpha;
   ctx.beginPath();
-  ctx.moveTo(left, y);
-  ctx.lineTo(right, y);
+  ctx.moveTo(path.x, path.y);
+  for (const op of path.ops) {
+    if (op.kind === "line") ctx.lineTo(op.x, op.y);
+    else ctx.bezierCurveTo(op.c1x, op.c1y, op.c2x, op.c2y, op.x, op.y);
+  }
   ctx.strokeStyle = theme.badge;
   ctx.lineWidth = 3;
   ctx.stroke();
   ctx.strokeStyle = theme.volume;
   ctx.lineWidth = 1;
   ctx.stroke();
+
+  const keys = volumeKeys(clip);
+  if (keys.length > 0) {
+    ctx.fillStyle = theme.volume;
+    ctx.strokeStyle = theme.badge;
+    ctx.lineWidth = 1.5;
+    for (const key of keys) {
+      const px = x + key.time / viewport.flicksPerPixel;
+      if (px < -VOLUME_POINT_RADIUS || px > scene.width + VOLUME_POINT_RADIUS) continue;
+      ctx.beginPath();
+      ctx.arc(px, volumeY(key.gain, span), VOLUME_POINT_RADIUS, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+
+  if (showsFadeHandles(trackHeight) && w >= FADE_HANDLE_SIZE) {
+    ctx.globalAlpha = alpha * (locked ? LOCKED_HANDLE_ALPHA : 1);
+    const handleTop = fadeHandleTop(top);
+    for (const edge of ["in", "out"] as const) {
+      const cx = fadeHandleX(clip, edge, viewport).handle;
+      ctx.fillStyle = theme.volume;
+      ctx.strokeStyle = theme.badge;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.rect(
+        Math.round(cx - FADE_HANDLE_SIZE / 2) + 0.5,
+        handleTop + 0.5,
+        FADE_HANDLE_SIZE,
+        FADE_HANDLE_SIZE,
+      );
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
   ctx.globalAlpha = alpha;
 }
 
-/** The percent and dB pill next to the pointer while the volume line is dragged. */
-function drawVolumeReadout(
+/**
+ * One fade of a clip: the area above the ramp shaded (the part the fade makes quieter) and the
+ * ramp from the body's bottom corner up to the volume line at the knee.
+ */
+function drawFadeRamp(
+  ctx: CanvasRenderingContext2D,
+  clip: ClipView,
+  edge: FadeEdge,
+  top: number,
+  span: VolumeSpan,
+  scene: Scene,
+  alpha: number,
+) {
+  const { viewport, theme } = scene;
+  const { knee } = fadeHandleX(clip, edge, viewport);
+  const left = timeToX(clip.start, viewport);
+  const corner = edge === "in" ? left : left + clip.duration / viewport.flicksPerPixel;
+  const kneeTime = Math.round((knee - left) * viewport.flicksPerPixel);
+  const kneeY = volumeY(drawnGainAt(clip, kneeTime), span);
+  const bodyTop = top + BODY_TOP;
+  const bottom = span.bottom;
+  ctx.globalAlpha = alpha * FADE_SHADE_ALPHA;
+  ctx.fillStyle = theme.background;
+  ctx.beginPath();
+  ctx.moveTo(corner, bottom);
+  ctx.lineTo(knee, kneeY);
+  ctx.lineTo(knee, bodyTop);
+  ctx.lineTo(corner, bodyTop);
+  ctx.closePath();
+  ctx.fill();
+  ctx.globalAlpha = alpha;
+  ctx.beginPath();
+  ctx.moveTo(corner, bottom);
+  ctx.lineTo(knee, kneeY);
+  ctx.strokeStyle = theme.badge;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.strokeStyle = theme.volume;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+}
+
+/** The value pill next to the pointer while a volume line, point or fade handle is dragged. */
+function drawReadout(
   ctx: CanvasRenderingContext2D,
   readout: { x: number; y: number; text: string },
   { width, theme }: Scene,

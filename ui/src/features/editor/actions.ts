@@ -35,6 +35,7 @@ import { addAdjustmentLayer } from "@/features/looks/lookActions";
 import { fileActions } from "@/features/project/fileActions";
 import { checkForUpdates } from "@/features/updater/updater";
 import {
+  addBeatMarker,
   addTimelineMarker,
   copyClipAttributes,
   copySelection,
@@ -245,6 +246,7 @@ export type ActionId =
   | "nudge-clip-up"
   | "nudge-clip-down"
   | "add-marker"
+  | "add-beat-marker"
   | "toggle-keyframe"
   | "previous-keyframe"
   | "next-keyframe"
@@ -644,6 +646,16 @@ export const ACTIONS: readonly Action[] = [
     scope: "timeline",
     enabled: editing,
     run: () => void addTimelineMarker(),
+  },
+  // F2.85 (design `audio-basics.md` §6.6): a beat marker on the audio clip under the playhead,
+  // also while playing; one undo step per tap.
+  {
+    id: "add-beat-marker",
+    label: t.edit.addBeatMarker,
+    shortcuts: [{ key: "b" }],
+    scope: "timeline",
+    enabled: editing,
+    run: () => void addBeatMarker(),
   },
   // F2.57 (design `effects.md` §2): Alt+K toggles keyframes at the playhead, Alt+[ / Alt+] move
   // the playhead to the selected clip's previous / next keyframe of any property.
@@ -1143,6 +1155,7 @@ export const MENUS: readonly Menu[] = [
       "nudge-clip-down",
       SEPARATOR,
       "add-marker",
+      "add-beat-marker",
       "copy-attributes",
       "paste-attributes",
       SEPARATOR,

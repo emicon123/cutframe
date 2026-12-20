@@ -494,7 +494,8 @@ describe("macOS shortcuts", () => {
     expect(findShortcut(key("z", { ctrlKey: true, metaKey: true }))).toBeUndefined();
     expect(findShortcut(key("f", { ctrlKey: true, metaKey: true }))).toBeUndefined();
     expect(findShortcut(key("f"))?.id).toBe("full-screen");
-    expect(findShortcut(key("b"))).toBeUndefined();
+    // Plain B is the beat marker, never Split (⌘B).
+    expect(findShortcut(key("b"))?.id).toBe("add-beat-marker");
   });
 
   it("opens Preferences with ⌘, (and Ctrl+, on Windows)", () => {

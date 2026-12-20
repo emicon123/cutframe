@@ -12,14 +12,17 @@ import {
   type TrackFlag,
   type TrackId,
 } from "@/bindings";
+import { t } from "@/i18n";
 import { DEFAULT_MARKER_COLOR } from "@/lib/colors";
 import { frameDuration } from "@/lib/time";
 import { run } from "@/stores/appStore";
-import { playheadStore, seekTo } from "@/stores/playheadStore";
+import { displayTime, playheadStore, seekTo } from "@/stores/playheadStore";
+import { showToast } from "@/stores/toastStore";
 import { useProjectStore } from "@/stores/projectStore";
 import { clearSelection, selectionStore, setSelection } from "@/stores/selectionStore";
 import { setRangeEnd } from "@/stores/timelineViewStore";
 
+import { BEAT_MARKER_COLOR, beatOffset, beatTarget } from "./beatMarker";
 import type { GapSelection } from "./gap";
 import type { HitTrack } from "./hitTest";
 import { findClip, linkToggle } from "./linking";
@@ -223,6 +226,23 @@ export async function addClipMarker(
 ) {
   const target: MarkerTarget = { kind: "clip", clip };
   await run(commands.addMarker(target, Math.max(0, at), label, color));
+}
+
+/**
+ * F2.85 (**B**): a beat marker on the audio clip under the playhead, at the playhead as drawn (it
+ * is extrapolated between ticks while playing, so taps land where the user hears them). One
+ * `addMarker` per tap; a toast when no clip with sound is under the playhead.
+ */
+export async function addBeatMarker() {
+  const project = useProjectStore.getState().state?.project;
+  if (!project) return;
+  const at = displayTime(playheadStore.getState(), performance.now(), project.duration);
+  const clip = beatTarget(project.tracks, project.mainTrack, selectedClips(), at);
+  if (!clip) {
+    showToast({ tone: "info", text: t.edit.noAudioClipAtPlayhead });
+    return;
+  }
+  await addClipMarker(clip.id, beatOffset(clip, at), "", BEAT_MARKER_COLOR);
 }
 
 /** F2.88/F2.89: removes a timeline marker or one of a clip's markers. */

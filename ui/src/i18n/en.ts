@@ -245,6 +245,10 @@ export const en = {
     /** F2.02: opens the docked editor for the selected title. */
     editText: "Edit text",
     addMarker: "Add marker",
+    /** F2.85: a beat marker on the audio clip under the playhead (B). */
+    addBeatMarker: "Add beat marker",
+    /** Toast when B finds no clip with sound under the playhead. */
+    noAudioClipAtPlayhead: "No audio clip under the playhead",
     copyAttributes: "Copy attributes",
     pasteAttributes: "Paste attributes",
     setIn: "Set in point",
@@ -1994,6 +1998,11 @@ export const en = {
     reorderTip: "Drag to reorder",
     /** Next to the pointer while a clip's volume line is dragged, e.g. "80 % · −1.9 dB". */
     volumeReadout: (percent: string, decibels: string) => `${percent} % · ${decibels}`,
+    /** Next to the pointer while a clip's fade handle is dragged (F2.79); `seconds` like "1.2". */
+    fadeInReadout: (seconds: string) => `Fade in ${seconds} s`,
+    fadeOutReadout: (seconds: string) => `Fade out ${seconds} s`,
+    /** Right-click menu of a volume keyframe point on a clip's volume line (F2.80). */
+    deleteVolumePoint: "Delete point",
     moveTrackUp: "Move track up",
     moveTrackDown: "Move track down",
     deleteTrack: "Delete track",

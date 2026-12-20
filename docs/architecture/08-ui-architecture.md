@@ -254,16 +254,18 @@ registered once.
 | `selection.ts` | click / Ctrl-click / Shift-click / marquee selection, link expansion, pruning |
 | `gap.ts` | find the gap under the pointer; describe a selected gap |
 | `snapping.ts` | snap candidates (clip edges, playhead, 0) and the nearest within a pixel budget |
-| `editDrag.ts` | **pure** move/trim planning: `planMove`, `moveValue`, `planTrim`, `trimValue` |
+| `editDrag.ts` | **pure** move/trim planning: `planMove`, `moveValue`, `planTrim`, `trimValue`; snap targets are 0, the playhead, timeline markers, and the edges and clip markers (beat markers) of clips not being dragged |
 | `pointer.ts` | the pointer state machine: seek → clip / lane → move / trim → done |
 | `drop.ts` | file and media-panel drops: target track, start, placement |
 | `addActions.ts` | add media / colour at the playhead, append, drop placement |
-| `editActions.ts` | split, delete, ripple delete, trim to playhead, copy/cut/paste/duplicate, magnetic, freeze frame, reverse |
+| `editActions.ts` | split, delete, ripple delete, trim to playhead, copy/cut/paste/duplicate, magnetic, freeze frame, reverse, markers, `addBeatMarker` (**B**: one `addMarker` per tap at the drawn playhead, a toast when no clip with sound is under it) |
 | `renderer.ts` | canvas 2D drawing: ruler, lanes, clips (filmstrip, waveform, label shade, speed/reverse/freeze badges), gap, offline hatch, drop ghost, snap line, marquee |
 | `clipVisuals.ts` | source range → filmstrip frame/tile mapping (`clipSourceMap`: `sourceIn .. sourceEnd`, mirrored when reversed, one frame for a freeze), waveform zoom levels (`buildPeakLevels`), filmstrip and waveform drawing |
 | `transitions.ts` | **pure** transitions (task 0550): cuts of a video track (`cutsOf`, `locateCut`), the window `[cut - floor(d/2), cut + ceil(d/2))`, the no-handle bands from `ClipView.handles` (`missingBands`), block span and rows (lower half of the clip body, at least 12 px), `transitionHit` (edges / body), `cutAtEdge`, `cutDropTarget` (nearest cut within 32 px for a library drag), `edgeDragDuration` (absolute duration, twice the drag, whole frames, at least `MIN_TRANSITION_FRAMES`) and `applyToAllClips` |
 | `keyframeMarks.ts` | **pure** keyframe diamonds of the selected clips (task 0520, F2.58): one per clip-local time (all properties), drawing position, hit-testing, press selection (`pressMarks`), and the `moveKeyframes` offset of a drag (`keyDragOffset`: whole frames rounded like Rust, snapped to playhead / markers / clip edges, `clipOffset` clamps per clip as Rust does) |
-| `volumeLine.ts` | **pure** volume line on clips with sound (`clip.audio` set): its y on the inspector slider's linear scale (bottom 0 %, top 400 %, 100 % a quarter up), `volumeLineHit` (clip body only, within 4 px; not draggable on a locked track or when the volume is keyframed, which is drawn dimmed), `volumeDragGain` (relative to the press, absolute gain sent, 100 % detent, Shift = tenth speed) and the percent/dB readout |
+| `volumeLine.ts` | **pure** volume line ("rubber band", F2.80) on clips with sound (`clip.audio` set): its y on the inspector slider's linear scale (bottom 0 %, top 400 %, 100 % a quarter up), `volumePath` (a static line, or the keyframed curve: held before the first and after the last point, `linear` a line, `hold` a step, named/custom easings a Bézier through the segment box, exact because y is linear in gain), `drawnGainAt` (draw-only, for the fade knees), `volumeLineHit` (clip body only, within 4 px of the drawn curve; `locked` and `animated` flags), `volumePointHit` (6 px points, also at the clip edges), `volumeToggleTime` (Ctrl/Cmd+click time), `volumePointDrag` (time on timeline frames, snapped to the clip's edges, the playhead and markers, clamped into the clip; value like `volumeDragGain`), `volumeDragGain` (relative to the press, absolute gain sent, 100 % detent, Shift = tenth speed) and the percent/dB readout |
+| `fadeHandles.ts` | **pure** fade handles (F2.79): knee and handle x at `start + fadeIn` / `end − fadeOut`, `fadeHandleHit` (top 8 px band of the body, unlocked tracks, lanes ≥ 28 px), `fadeDragValue` (whole frames unless Shift, `0..=duration − otherFade`) and the "Fade in 1.2 s" readout |
+| `beatMarker.ts` | **pure** beat markers (F2.85, **B**): `beatTarget` (selected clip with sound under the playhead, else the topmost unlocked audio track's clip, else the main track's clip with sound) and `beatOffset` |
 | `retime.ts` | which clips can be retimed (video and audio media), badge texts, freeze-frame target, reverse toggle state |
 | `productCache.ts` / `clipMedia.ts` | bounded LRU caches of decoded filmstrip tiles (`ImageBitmap`) and waveform levels, keyed by media id + `previewVersion` + tile; loads off the draw path, `503` backoff |
 | `Timeline.tsx` | track headers, toolbar, canvas, subscriptions, `ResizeObserver` |
@@ -276,8 +278,13 @@ stateDiagram-v2
   idle --> lane: pointerdown on empty lane
   clip --> move: move past DRAG_THRESHOLD (body, unlocked)
   clip --> trim: move past DRAG_THRESHOLD (edge, unlocked)
-  clip --> volume: move past DRAG_THRESHOLD (on the volume line, unlocked, not keyframed)
+  clip --> volume: move past DRAG_THRESHOLD (on the static volume line, unlocked)
   volume --> done: pointerup (commit) / Escape / blur (cancel)
+  clip --> point: move past DRAG_THRESHOLD (on a volume keyframe point, unlocked)
+  point --> done: pointerup (commit) / Escape / blur (cancel)
+  clip --> fade: move past DRAG_THRESHOLD (on a fade handle, unlocked)
+  fade --> done: pointerup (commit) / Escape / blur (cancel)
+  clip --> idle: pointerup after Ctrl/Cmd+press on the volume line or a point (toggleKeyframe)
   idle --> key: pointerdown on a keyframe diamond
   idle --> transition: pointerdown on a transition block (selects its cut)
   transition --> transitionDrag: move past DRAG_THRESHOLD (edge, unlocked)
@@ -295,9 +302,19 @@ stateDiagram-v2
 ```
 
 - A press becomes a drag only past `DRAG_THRESHOLD`, so a click never sends a gesture.
+- Press hit order on the lanes: keyframe diamonds, transition blocks, fade handles, volume points,
+  the volume line, then clip trim zones and body.
 - The volume line of a clip with sound is dragged up/down as one `setClipProperty` volume gesture
   (`at` null), with a percent/dB pill next to the pointer; a double-click on it resets to 100 %.
-  A keyframed volume is drawn dimmed and edited in the inspector only.
+  A keyframed volume is drawn as its curve with points: a point drags in time and value as one
+  `setVolumeKeyframe` gesture (`key` = its time at the press; Shift fine value, Alt no time
+  snapping); a segment between points does not drag (cursor `copy`); Ctrl/Cmd+click on the line or a
+  point sends `toggleKeyframe` (adds or removes a point, selection untouched); right-click a point →
+  **Delete point** (`removeKeyframes`).
+- Fade handles (7 px squares at the top of the body of clips with sound) drag inward as one
+  `setClipProperty(fadeIn / fadeOut)` gesture with a "Fade in 1.2 s" pill; the fade is drawn as a
+  ramp from the body's bottom corner to the volume line, the area above it shaded. Handles on
+  locked tracks are drawn dimmed and not hit.
 - `pointer.ts` computes absolute values with the pure functions and hands them to `beginGesture`
   ([§7](#7-gestures)); it never builds a delta command.
 - The canvas redraws on `requestAnimationFrame`; `projectStore`, `selectionStore` and `playheadStore`

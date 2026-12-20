@@ -80,6 +80,14 @@ beforeEach(() => {
       log.push("cancel");
       return null;
     },
+    setVolumeKeyframe: ({ clip, key, time, value, phase }) => {
+      log.push(`${phase} point ${clip} ${key / S} ${time / S} ${value}`);
+      return null;
+    },
+    toggleKeyframe: ({ targets, at }) => {
+      log.push(`toggle ${targets.map((target) => target.clip).join(",")} ${at / S}`);
+      return null;
+    },
     seek: ({ time, mode }) => {
       log.push(`seek ${mode} ${time / S}`);
       return log.length;
@@ -95,7 +103,7 @@ beforeEach(() => {
   canvas.setPointerCapture = () => (captured = true);
   canvas.releasePointerCapture = () => (captured = false);
   canvas.hasPointerCapture = () => captured;
-  overlay = { marquee: null, snapLine: null, volume: null };
+  overlay = { marquee: null, snapLine: null, readout: null };
   detach = attachPointerInteraction(canvas, {
     viewport: () => viewport,
     overlay,
@@ -415,15 +423,14 @@ describe("timeline pointer", () => {
     it("drags the volume as one gesture with a readout, and never moves the clip", async () => {
       pointer("pointerdown", 100, line + 2);
       pointer("pointermove", 150, line + 2 - 11.5);
-      expect(overlay.volume).toMatchObject({ x: 150 });
-      expect(overlay.volume?.gain).toBeCloseTo(2);
+      expect(overlay.readout).toMatchObject({ x: 150, text: "200 % · +6.0 dB" });
       nextFrame();
       await vi.waitFor(() => expect(log).toHaveLength(1));
       expect(log[0]).toMatch(/^update volume song 2(\.0+\d*)? null$/);
       pointer("pointerup", 150, line + 2 + 5.75);
       await vi.waitFor(() => expect(log).toHaveLength(2));
       expect(log[1]).toBe("commit volume song 0.5 null");
-      expect(overlay.volume).toBeNull();
+      expect(overlay.readout).toBeNull();
     });
 
     it("changes nothing on a plain click on the line", async () => {
@@ -445,18 +452,11 @@ describe("timeline pointer", () => {
       pointer("pointerup", 100, line - 20);
       await vi.waitFor(() => expect(log.at(-1)).toBe("cancel"));
       expect(log).toHaveLength(2);
-      expect(overlay.volume).toBeNull();
+      expect(overlay.readout).toBeNull();
     });
 
-    it("does not drag the line on a locked track or of a keyframed volume", async () => {
+    it("does not drag the line on a locked track", async () => {
       withMusic(true);
-      pointer("pointermove", 100, line);
-      expect(canvas.style.cursor).toBe("");
-      pointer("pointerdown", 100, line);
-      pointer("pointermove", 100, line - 20);
-      pointer("pointerup", 100, line - 20);
-
-      withMusic(false, [{ time: 0, value: 0.5, interpolation: "linear" }]);
       pointer("pointermove", 100, line);
       expect(canvas.style.cursor).toBe("");
       pointer("pointerdown", 100, line);
@@ -464,8 +464,118 @@ describe("timeline pointer", () => {
       pointer("pointerup", 100, line - 20);
       nextFrame();
       await Promise.resolve();
-      // The keyframed clip's press is an ordinary clip drag (a move), never a volume change.
       expect(log.filter((entry) => entry.includes("volume"))).toEqual([]);
+    });
+
+    describe("keyframed", () => {
+      // Points at 0.5 s (100 %) and 2 s (200 %), linear between them.
+      const keys = [
+        { time: S / 2, value: 1, easing: "linear" },
+        { time: 2 * S, value: 2, easing: "linear" },
+      ];
+      beforeEach(() => withMusic(false, keys));
+
+      it("does nothing when a segment is dragged, and hints Ctrl+click", async () => {
+        const y = volumeY(1.5, span); // halfway along the linear segment, at 1.25 s
+        pointer("pointermove", 125, y);
+        expect(canvas.style.cursor).toBe("copy");
+        pointer("pointerdown", 125, y);
+        pointer("pointermove", 125, y - 20);
+        pointer("pointerup", 125, y - 20);
+        nextFrame();
+        await Promise.resolve();
+        expect(log).toEqual([]);
+        expect(selectionStore.getState().clips).toEqual(["song"]);
+      });
+
+      it("drags a point in time and value as one setVolumeKeyframe gesture", async () => {
+        const y = volumeY(1, span);
+        pointer("pointermove", 50, y);
+        expect(canvas.style.cursor).toBe("move");
+        pointer("pointerdown", 50, y);
+        // 30 px right (0.3 s) and 11.5 px up (+100 %).
+        pointer("pointermove", 80, y - 11.5);
+        expect(overlay.readout).toMatchObject({ text: "200 % · +6.0 dB" });
+        nextFrame();
+        await vi.waitFor(() => expect(log).toHaveLength(1));
+        expect(log[0]).toMatch(/^update point song 0.5 0.8 2(\.0+\d*)?$/);
+        pointer("pointerup", 80, y - 11.5);
+        await vi.waitFor(() => expect(log).toHaveLength(2));
+        expect(log[1]).toMatch(/^commit point song 0.5 0.8 2(\.0+\d*)?$/);
+        expect(overlay.readout).toBeNull();
+      });
+
+      it("snaps a dragged point's time to the playhead unless Alt is held", async () => {
+        playheadStore.setState({ time: S });
+        const y = volumeY(1, span);
+        pointer("pointerdown", 50, y);
+        pointer("pointermove", 96, y);
+        nextFrame();
+        await vi.waitFor(() => expect(log).toHaveLength(1));
+        expect(log[0]).toBe("update point song 0.5 1 1");
+        expect(overlay.snapLine).toBe(S);
+        pointer("pointermove", 96, y, { altKey: true });
+        nextFrame();
+        await vi.waitFor(() => expect(log).toHaveLength(2));
+        expect(log[1]).toBe("update point song 0.5 0.96 1");
+        pointer("pointerup", 96, y, { altKey: true });
+      });
+
+      it("Ctrl+click toggles a point: adds one on the line, removes the one clicked", async () => {
+        pointer("pointerdown", 125, volumeY(1.5, span), { ctrlKey: true });
+        pointer("pointerup", 125, volumeY(1.5, span), { ctrlKey: true });
+        await vi.waitFor(() => expect(log).toEqual(["toggle song 1.25"]));
+        pointer("pointerdown", 201, volumeY(2, span), { ctrlKey: true });
+        pointer("pointerup", 201, volumeY(2, span), { ctrlKey: true });
+        await vi.waitFor(() => expect(log).toEqual(["toggle song 1.25", "toggle song 2"]));
+        // The selection is left alone.
+        expect(selectionStore.getState().clips).toEqual([]);
+      });
+    });
+
+    it("Ctrl+click on a static line adds the first point", async () => {
+      pointer("pointerdown", 100, line, { ctrlKey: true });
+      pointer("pointerup", 100, line, { ctrlKey: true });
+      await vi.waitFor(() => expect(log).toEqual(["toggle song 1"]));
+    });
+
+    describe("fade handles", () => {
+      const band = trackTop(1) + 5;
+
+      it("drags the fade-in handle inward on whole frames with a readout", async () => {
+        pointer("pointermove", 3, band);
+        expect(canvas.style.cursor).toBe("ew-resize");
+        pointer("pointerdown", 3, band);
+        pointer("pointermove", 123.4, band);
+        expect(overlay.readout).toMatchObject({ text: "Fade in 1.2 s" });
+        nextFrame();
+        await vi.waitFor(() => expect(log).toHaveLength(1));
+        expect(log[0]).toBe(`update fadeIn song ${1.2 * S} null`);
+        pointer("pointerup", 123.4, band);
+        await vi.waitFor(() => expect(log).toHaveLength(2));
+        expect(log[1]).toBe(`commit fadeIn song ${1.2 * S} null`);
+      });
+
+      it("drags the fade-out handle leftward and clamps it to the clip", async () => {
+        pointer("pointerdown", 297, band);
+        pointer("pointermove", -500, band);
+        nextFrame();
+        await vi.waitFor(() => expect(log).toHaveLength(1));
+        expect(log[0]).toBe(`update fadeOut song ${3 * S} null`);
+        pointer("pointerup", -500, band);
+      });
+
+      it("has no handles on a locked track", async () => {
+        withMusic(true);
+        pointer("pointermove", 3, band);
+        expect(canvas.style.cursor).not.toBe("ew-resize");
+        pointer("pointerdown", 150, band);
+        pointer("pointermove", 200, band);
+        pointer("pointerup", 200, band);
+        nextFrame();
+        await Promise.resolve();
+        expect(log.filter((entry) => entry.includes("fade"))).toEqual([]);
+      });
     });
   });
 });

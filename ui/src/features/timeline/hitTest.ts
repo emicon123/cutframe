@@ -13,7 +13,14 @@ export const TRIM_EDGE_PIXELS = 6;
 export const DRAG_THRESHOLD = 3;
 
 /** What hit-testing needs of a clip. */
-export type HitClip = { id: ClipId; start: number; duration: number; link?: string | null };
+export type HitClip = {
+  id: ClipId;
+  start: number;
+  duration: number;
+  link?: string | null;
+  /** Clip markers (F2.89), clip-local times: snap targets of moves and trims (F2.85). */
+  markers?: readonly { time: number }[];
+};
 
 /** What hit-testing needs of a track. */
 export type HitTrack = { id: string; kind: TrackKind; locked: boolean; clips: readonly HitClip[] };

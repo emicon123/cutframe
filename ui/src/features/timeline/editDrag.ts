@@ -29,7 +29,10 @@ export type DragContext = {
   markers: readonly number[];
 };
 
-/** Snap targets: time 0, the playhead, the markers and every clip edge except those of `excluded`. */
+/**
+ * Snap targets: time 0, the playhead, the timeline markers, and every clip edge and clip marker
+ * (beat markers, F2.85) except those of `excluded`.
+ */
 export function snapTargets(
   tracks: readonly HitTrack[],
   excluded: ReadonlySet<ClipId>,
@@ -39,7 +42,10 @@ export function snapTargets(
   const targets = [0, playhead, ...markers];
   for (const track of tracks)
     for (const clip of track.clips)
-      if (!excluded.has(clip.id)) targets.push(clip.start, clip.start + clip.duration);
+      if (!excluded.has(clip.id)) {
+        targets.push(clip.start, clip.start + clip.duration);
+        for (const marker of clip.markers ?? []) targets.push(clip.start + marker.time);
+      }
   return targets;
 }
 

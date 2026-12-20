@@ -2,11 +2,14 @@
  * The right-click menu of the timeline lanes (F1.56): the clip actions of the registry for the
  * clip under the pointer (selected first, with its link group), or paste and select all on an
  * empty lane. Replace media opens a picker of compatible media from the media panel (F1.51). On a
- * keyframe diamond of a selected clip (F2.58, F2.59): the easing presets and delete.
+ * keyframe diamond of a selected clip (F2.58, F2.59): the easing presets and delete. On a point of a
+ * clip's volume line (F2.80): Delete point.
  */
 import { Pencil } from "lucide-react";
 import { useStore } from "zustand";
 import { type MouseEvent, type ReactNode, useState } from "react";
+
+import { type ClipId, commands, type Time } from "@/bindings";
 
 import {
   ContextMenu,
@@ -33,9 +36,10 @@ import {
   selectedKeyframeRefs,
   setEasing,
 } from "@/features/keyframes/keyframeActions";
-import { easingsOf, type KeyMark, sameMark } from "@/features/keyframes/keyframes";
+import { easingsOf, keyframeRef, type KeyMark, sameMark } from "@/features/keyframes/keyframes";
 import { usePreviewOccluder } from "@/features/preview/occlusion";
 import { t } from "@/i18n";
+import { run } from "@/stores/appStore";
 import { keyframeSelectionStore, setKeyframeSelection } from "@/stores/keyframeSelectionStore";
 import { useProjectStore } from "@/stores/projectStore";
 import { selectionStore, setSelection } from "@/stores/selectionStore";
@@ -47,17 +51,24 @@ import { pressSelection } from "./selection";
 
 const NO_MODIFIERS = { ctrl: false, shift: false };
 
-type Target = MenuTarget | { kind: "keyframes" };
+type Target =
+  | MenuTarget
+  | { kind: "keyframes" }
+  /** A volume keyframe point: its clip and clip-local time. */
+  | { kind: "volumePoint"; clip: ClipId; time: Time; locked: boolean };
 
 export function ClipContextMenu({
   hitAt,
   keyframeAt,
+  volumePointAt,
   children,
 }: {
   /** What is under the client point, `null` outside the lanes. */
   hitAt: (clientX: number, clientY: number) => Hit | null;
   /** The keyframe diamond under the client point, if any. */
   keyframeAt: (clientX: number, clientY: number) => KeyMark | null;
+  /** The volume keyframe point under the client point, if any. */
+  volumePointAt: (clientX: number, clientY: number) => { clip: ClipId; key: Time; locked: boolean } | null;
   children: ReactNode;
 }) {
   const [target, setTarget] = useState<Target>({ kind: "lane" });
@@ -65,6 +76,11 @@ export function ClipContextMenu({
   usePreviewOccluder(menuOpen);
 
   const onContextMenu = (event: MouseEvent) => {
+    const point = volumePointAt(event.clientX, event.clientY);
+    if (point) {
+      setTarget({ kind: "volumePoint", clip: point.clip, time: point.key, locked: point.locked });
+      return;
+    }
     const mark = keyframeAt(event.clientX, event.clientY);
     if (mark) {
       // An unselected diamond is selected first; a selected one keeps the diamond selection.
@@ -97,6 +113,17 @@ export function ClipContextMenu({
       <ContextMenuContent className="min-w-56">
         {target.kind === "keyframes" ? (
           <KeyframeItems />
+        ) : target.kind === "volumePoint" ? (
+          <ContextMenuItem
+            variant="destructive"
+            disabled={target.locked}
+            data-testid="volume-point-delete"
+            onSelect={() =>
+              void run(commands.removeKeyframes([keyframeRef(target.clip, "volume", target.time)]))
+            }
+          >
+            {t.timeline.deleteVolumePoint}
+          </ContextMenuItem>
         ) : (
           contextMenuItems(target.kind).map((entry, index) => (
             <MenuItem key={entry === "-" ? `sep-${index}` : entry} entry={entry} />

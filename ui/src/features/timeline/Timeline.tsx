@@ -124,7 +124,7 @@ import { drawTimeline, readTheme, type TimelineTheme } from "./renderer";
 import { createTimelineSkimmer } from "./skimming";
 import { toFrameGrid } from "./snapping";
 import { cutDropTarget, transitionHit } from "./transitions";
-import { volumeLineHit, volumeReadoutText } from "./volumeLine";
+import { volumeLineHit, volumePointHit } from "./volumeLine";
 
 const EMPTY_TRACKS: TrackView[] = [];
 const EMPTY_MEDIA: MediaView_Serialize[] = [];
@@ -136,11 +136,6 @@ function resetVolume(clip: ClipId, gain: number) {
   void beginGesture<number>((value, phase) =>
     commands.setClipProperty([clip], { property: "volume", value }, null, phase),
   ).commit(1);
-}
-
-/** The readout the renderer draws while a volume line is dragged. */
-function volumeReadout(volume: PointerOverlay["volume"]) {
-  return volume && { x: volume.x, y: volume.y, text: volumeReadoutText(volume.gain) };
 }
 
 export function Timeline() {
@@ -566,7 +561,7 @@ function TimelineCanvas({
   const sceneRef = useRef({ tracks, mainTrack, markers, offline, media });
   const dropRef = useRef<DropPreview | null>(null);
   const cutDropRef = useRef<{ track: number; time: number } | null>(null);
-  const overlayRef = useRef<PointerOverlay>({ marquee: null, snapLine: null, volume: null });
+  const overlayRef = useRef<PointerOverlay>({ marquee: null, snapLine: null, readout: null });
   const requestDrawRef = useRef<() => void>(() => undefined);
 
   useEffect(() => {
@@ -650,7 +645,7 @@ function TimelineCanvas({
         gap: locateGap(sceneRef.current.tracks, selection.gap),
         marquee: overlayRef.current.marquee,
         snapLine: overlayRef.current.snapLine,
-        volumeReadout: volumeReadout(overlayRef.current.volume),
+        readout: overlayRef.current.readout,
         keyframes: keyframeMarks(sceneRef.current.tracks, selected, keyframeSelectionStore.getState().marks),
         durationText: formatClipDuration,
       });
@@ -773,9 +768,11 @@ function TimelineCanvas({
       const trackHeight = useUiStore.getState().trackHeight;
       // Transition blocks win over the volume line, as they do on press.
       const block = transitionHit(x, y, tracks, viewport(), trackHeight);
+      const point = block ? null : volumePointHit(x, y, tracks, viewport(), trackHeight);
+      if (point) return;
       const line = block ? null : volumeLineHit(x, y, tracks, viewport(), trackHeight);
       if (line) {
-        if (!line.locked) resetVolume(line.clip, line.gain);
+        if (!line.locked && !line.animated) resetVolume(line.clip, line.gain);
         return;
       }
       const hit = hitTest(x, y, tracks, viewport(), trackHeight);
@@ -849,8 +846,22 @@ function TimelineCanvas({
     );
   };
 
+  /** The volume keyframe point under the client point (F2.80). */
+  const volumePointAt = (clientX: number, clientY: number) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    return volumePointHit(
+      clientX - rect.left,
+      clientY - rect.top,
+      useProjectStore.getState().state?.project.tracks ?? [],
+      timelineViewStore.getState().viewport,
+      useUiStore.getState().trackHeight,
+    );
+  };
+
   return (
-    <ClipContextMenu hitAt={hitAt} keyframeAt={keyframeAt}>
+    <ClipContextMenu hitAt={hitAt} keyframeAt={keyframeAt} volumePointAt={volumePointAt}>
       <div
         ref={containerRef}
         className={cn("relative min-w-0 flex-1", hoveringFiles && "ring-2 ring-primary ring-inset")}
