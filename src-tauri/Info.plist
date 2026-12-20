@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Merged into the macOS bundle's Info.plist by the Tauri CLI (it picks up src-tauri/Info.plist).
+     Without NSMicrophoneUsageDescription macOS ends the app on the first microphone access
+     (voiceover recording, design docs/design/audio-basics.md section 5.5.2).
+     scripts/check-macos-bundle.sh checks it is in the shipped bundle. -->
+<plist version="1.0">
+<dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Cutframe records voiceovers from your microphone.</string>
+</dict>
+</plist>

@@ -8,7 +8,8 @@
 #   1. the bundle and its executable (CFBundleExecutable) exist
 #   2. FFmpeg is linked via @rpath from Contents/Frameworks, LC_RPATH is only
 #      @executable_path/../Frameworks-style, nothing outside the bundle or the system is linked
-#   3. macOS 13.0 everywhere: LSMinimumSystemVersion, the executable's minos, no dylib above 13.0
+#   3. macOS 13.0 everywhere: LSMinimumSystemVersion, the executable's minos, no dylib above 13.0;
+#      Info.plist carries NSMicrophoneUsageDescription (merged from src-tauri/Info.plist)
 #   4. the ad-hoc code signature verifies (codesign --verify --deep --strict)
 #   5. the bundled FFmpeg dylibs are the pinned LGPL build (scripts/check-ffmpeg-license.mjs)
 #   6. FFmpeg licence + notice (the LGPL text), fonts and effect packages are in Contents/Resources
@@ -108,6 +109,10 @@ t='Minimum OS'
 plist=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist" 2>/dev/null || true)
 echo "LSMinimumSystemVersion: $plist"
 [ "$plist" = "13.0" ] || err "$t" "LSMinimumSystemVersion is '$plist', expected 13.0"
+# Without it macOS ends the app on the first microphone access (voiceover recording).
+mic=$(/usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$app/Contents/Info.plist" 2>/dev/null || true)
+echo "NSMicrophoneUsageDescription: $mic"
+[ -n "$mic" ] || err 'Info.plist' 'NSMicrophoneUsageDescription is missing (src-tauri/Info.plist not merged)'
 # awk reads to the end (no `exit`): an early exit would SIGPIPE otool and fail under pipefail.
 minos() { otool -l "$1" | awk '/cmd LC_BUILD_VERSION/{f=1} f && !done && / minos /{print $2; done=1}'; }
 m=$(minos "$bin")
