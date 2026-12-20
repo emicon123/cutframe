@@ -138,6 +138,15 @@ pub struct Project {
     /// unique ids. Omitted when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tracked_regions: Vec<crate::tracking::TrackedRegion>,
+    /// Linear gain of the whole mix before the final clamp, `0..=`[`crate::props::MAX_TRACK_VOLUME`]; 1 =
+    /// unchanged (F2.81, schema v16). Not animatable. Absent in older files (= 1).
+    #[serde(default = "unity")]
+    pub master_volume: f32,
+}
+
+/// The default of track and master volume (serde default for files before schema v16).
+fn unity() -> f32 {
+    1.0
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -193,6 +202,12 @@ pub struct Track {
     pub hidden: bool,
     /// Edits never change this track's clips, and its clips never follow the main track.
     pub locked: bool,
+    /// Linear gain applied to every voice of the track, `0..=`[`crate::props::MAX_TRACK_VOLUME`]; 1 =
+    /// unchanged (F2.81, schema v16). Not animatable. Meaningful on tracks that can sound (audio
+    /// tracks and video tracks with media clips); kept but ignored on the others. Absent in
+    /// older files (= 1).
+    #[serde(default = "unity")]
+    pub volume: f32,
     /// Sorted by `start`, never overlapping.
     pub clips: Vec<Clip>,
 }
@@ -206,6 +221,7 @@ impl Track {
             muted: false,
             hidden: false,
             locked: false,
+            volume: 1.0,
             clips: Vec::new(),
         }
     }
@@ -770,6 +786,7 @@ impl Project {
             markers: Vec::new(),
             luts: Vec::new(),
             tracked_regions: Vec::new(),
+            master_volume: 1.0,
         }
     }
 

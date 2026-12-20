@@ -785,3 +785,101 @@ fn redo_recreates_the_same_title_and_track_ids() {
     assert_eq!(doc.project(), &first);
     assert_eq!(first.tracks[0].clips[0].id, id);
 }
+
+/// A recorded take: a 3 s audio item no other test uses.
+fn take() -> MediaAsset {
+    let mut take = samples::audio(77);
+    take.path = crate::media::MediaPath::absolute("C:\\Music\\Cutframe\\Voiceover.wav");
+    take
+}
+
+#[test]
+fn add_voiceover_adds_media_track_and_clip_as_one_entry() {
+    let mut p = project();
+    p.tracks.push(Track::new(TrackKind::Audio, "Audio 2"));
+    let main = p.main_index().unwrap();
+    let take = take();
+    let mut command = AddVoiceover::new(
+        take.clone(),
+        Time::from_seconds(2),
+        Time(crate::time::FLICKS_PER_SECOND / 4),
+        "Voiceover 1",
+    );
+    assert_eq!(command.label(), HistoryLabel::RecordVoiceover);
+    let (track, clip) = (command.track_id(), command.clip_id());
+    let after = assert_reversible(&mut command, &p);
+    assert_eq!(after.media.last(), Some(&take));
+    assert_eq!(after.tracks.len(), p.tracks.len() + 1);
+    let new = &after.tracks[main + 1];
+    assert_eq!(
+        (new.id, new.kind, new.name.as_str()),
+        (track, TrackKind::Audio, "Voiceover 1")
+    );
+    let added = &new.clips[0];
+    assert_eq!(added.id, clip);
+    assert_eq!(added.start, Time::from_seconds(2));
+    assert_eq!(added.source_in(), Time(crate::time::FLICKS_PER_SECOND / 4));
+    assert_eq!(
+        added.duration,
+        Time::from_seconds(3) - Time(crate::time::FLICKS_PER_SECOND / 4)
+    );
+    assert_eq!(added.audio, Some(crate::props::AudioProps::default()));
+    assert!(added.visual.is_none() && added.link.is_none());
+
+    // One undo removes all three; redo restores the same ids.
+    let mut doc = Document::new(p.clone());
+    doc.execute(Box::new(AddVoiceover::new(
+        take,
+        Time::ZERO,
+        Time::ZERO,
+        "Voiceover 1",
+    )))
+    .unwrap();
+    let done = doc.project().clone();
+    assert!(doc.undo());
+    assert_eq!(doc.project(), &p);
+    assert!(doc.redo());
+    assert_eq!(doc.project(), &done);
+}
+
+#[test]
+fn add_voiceover_rejects_bad_takes() {
+    let p = project();
+    let s = Time::from_seconds;
+    let fails = |asset: MediaAsset, start: Time, source_in: Time, err: CommandError| {
+        let mut edited = p.clone();
+        let result = AddVoiceover::new(asset, start, source_in, "Voiceover 1").apply(&mut edited);
+        assert_eq!(result, Err(err));
+        assert_eq!(edited, p, "a failed take changes nothing");
+    };
+    fails(take(), s(-1), Time::ZERO, CommandError::InvalidValue);
+    fails(take(), Time::ZERO, s(3), CommandError::InvalidValue);
+    fails(take(), Time::ZERO, Time(-1), CommandError::InvalidValue);
+    fails(
+        samples::video(78),
+        Time::ZERO,
+        Time::ZERO,
+        CommandError::InvalidValue,
+    );
+    let existing = p.media[0].clone();
+    fails(
+        existing.clone(),
+        Time::ZERO,
+        Time::ZERO,
+        CommandError::DuplicateMedia(existing.id),
+    );
+    let mut same_content = take();
+    same_content.fingerprint.hash = existing.fingerprint.hash.clone();
+    let id = same_content.id;
+    fails(
+        same_content,
+        Time::ZERO,
+        Time::ZERO,
+        CommandError::DuplicateMedia(id),
+    );
+    let mut blank = p.clone();
+    assert_eq!(
+        AddVoiceover::new(take(), Time::ZERO, Time::ZERO, "  ").apply(&mut blank),
+        Err(CommandError::InvalidValue)
+    );
+}

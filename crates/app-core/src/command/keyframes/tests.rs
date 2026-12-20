@@ -403,3 +403,161 @@ fn a_freeze_frame_holds_the_animated_values_of_its_moment() {
     assert!(o.keyframes.is_empty());
     assert!((o.value - 0.5).abs() < 1e-6);
 }
+
+/// `sample` with the video's volume keyed 1 at 0 s (ease-in) and 0.5 at 2 s (linear), its
+/// clip starting at 0.5 s (so the frame grid of the timeline is not the clip's), on the
+/// non-magnetic main track.
+fn keyed_volume() -> (Project, ClipId) {
+    let (mut p, v, _) = sample();
+    p.magnetic = false;
+    let video = p.tracks[MAIN].clips.iter_mut().find(|x| x.id == v).unwrap();
+    video.start = t(0.5);
+    video.audio.as_mut().unwrap().volume.keyframes = vec![
+        Keyframe {
+            time: Time::ZERO,
+            value: 1.0,
+            easing: Easing::EaseIn,
+        },
+        Keyframe {
+            time: t(2.0),
+            value: 0.5,
+            easing: Easing::Linear,
+        },
+    ];
+    p.tracks[MAIN].clips.retain(|x| x.id == v);
+    assert_eq!(p.validate(), Ok(()));
+    (p, v)
+}
+
+fn volume(project: &Project, id: ClipId) -> &crate::props::Animated<f32> {
+    &clip(project, id).audio.as_ref().unwrap().volume
+}
+
+#[test]
+fn set_volume_keyframe_moves_time_and_value_in_one_step_keeping_the_easing() {
+    let (p, v) = keyed_volume();
+    let mut command = SetVolumeKeyframe::new(v, Time::ZERO, t(1.0), 2.0);
+    assert_eq!(command.label(), HistoryLabel::MoveKeyframes);
+    let after = assert_reversible(&mut command, &p);
+    let keys = &volume(&after, v).keyframes;
+    assert_eq!(times(volume(&after, v)), [t(1.0), t(2.0)]);
+    assert_eq!((keys[0].value, keys[0].easing), (2.0, Easing::EaseIn));
+    // Past the other keyframe: the list stays sorted.
+    let after = try_apply(&p, SetVolumeKeyframe::new(v, Time::ZERO, t(3.0), 0.0)).unwrap();
+    assert_eq!(times(volume(&after, v)), [t(2.0), t(3.0)]);
+    assert_eq!(volume(&after, v).keyframes[1].easing, Easing::EaseIn);
+}
+
+#[test]
+fn set_volume_keyframe_rounds_to_timeline_frames_and_clamps_into_the_clip() {
+    let (p, v) = keyed_volume();
+    // The clip starts at 0.5 s (frame 15): local 1.4 frames + a bit is timeline frame 16.4 → 16.
+    let local = Time(FRAME + FRAME * 2 / 5);
+    let after = try_apply(&p, SetVolumeKeyframe::new(v, t(2.0), local, 1.0)).unwrap();
+    assert_eq!(times(volume(&after, v)), [Time::ZERO, Time(FRAME)]);
+    // Half a frame rounds up.
+    let after = try_apply(&p, SetVolumeKeyframe::new(v, t(2.0), Time(FRAME / 2), 1.0)).unwrap();
+    assert_eq!(times(volume(&after, v)), [Time::ZERO, Time(FRAME)]);
+    // Before the clip and past its end: clamped.
+    let after = try_apply(&p, SetVolumeKeyframe::new(v, Time::ZERO, t(-1.0), 1.0)).unwrap();
+    assert_eq!(times(volume(&after, v)), [Time::ZERO, t(2.0)]);
+    let after = try_apply(&p, SetVolumeKeyframe::new(v, t(2.0), t(9.0), 1.0)).unwrap();
+    assert_eq!(times(volume(&after, v)), [Time::ZERO, t(4.0)]);
+}
+
+#[test]
+fn set_volume_keyframe_fails_cleanly() {
+    let (p, v) = keyed_volume();
+    assert_eq!(
+        try_apply(&p, SetVolumeKeyframe::new(v, Time::ZERO, t(2.0), 1.0)),
+        Err(CommandError::KeyframeCollision)
+    );
+    assert!(matches!(
+        try_apply(&p, SetVolumeKeyframe::new(v, t(1.0), t(1.5), 1.0)),
+        Err(CommandError::KeyframeNotFound { .. })
+    ));
+    for bad in [-0.1, 4.5, f32::NAN] {
+        assert_eq!(
+            try_apply(&p, SetVolumeKeyframe::new(v, Time::ZERO, t(1.0), bad)),
+            Err(CommandError::InvalidValue)
+        );
+    }
+    let missing = ClipId::new();
+    assert_eq!(
+        try_apply(&p, SetVolumeKeyframe::new(missing, Time::ZERO, t(1.0), 1.0)),
+        Err(CommandError::ClipNotFound(missing))
+    );
+    let mut locked = p.clone();
+    locked.tracks[MAIN].locked = true;
+    assert_eq!(
+        try_apply(&locked, SetVolumeKeyframe::new(v, Time::ZERO, t(1.0), 1.0)),
+        Err(CommandError::TrackLocked(locked.tracks[MAIN].id))
+    );
+    let (p, _, c) = sample();
+    assert_eq!(
+        try_apply(&p, SetVolumeKeyframe::new(c, Time::ZERO, t(1.0), 1.0)),
+        Err(CommandError::PropertyNotApplicable)
+    );
+}
+
+#[test]
+fn a_volume_point_drag_is_one_entry_from_the_base() {
+    let (p, v) = keyed_volume();
+    let mut doc = Document::new(p.clone());
+    for (time, value) in [(0.5, 1.5), (1.0, 2.0), (1.5, 0.25)] {
+        doc.edit(
+            EditPhase::Update,
+            Box::new(SetVolumeKeyframe::new(v, Time::ZERO, t(time), value)),
+        )
+        .unwrap();
+    }
+    // A failed update (a collision) keeps the last valid state.
+    assert!(
+        doc.edit(
+            EditPhase::Update,
+            Box::new(SetVolumeKeyframe::new(v, Time::ZERO, t(2.0), 1.0)),
+        )
+        .is_err()
+    );
+    assert_eq!(times(volume(doc.project(), v)), [t(1.5), t(2.0)]);
+    doc.edit(
+        EditPhase::Commit,
+        Box::new(SetVolumeKeyframe::new(v, Time::ZERO, t(1.0), 0.75)),
+    )
+    .unwrap();
+    assert_eq!(doc.history_len(), 1);
+    assert_eq!(times(volume(doc.project(), v)), [t(1.0), t(2.0)]);
+    assert!(doc.undo());
+    assert_eq!(doc.project(), &p);
+}
+
+proptest::proptest! {
+    /// Any drag keeps the volume keyframes sorted, unique and inside the clip, or fails without
+    /// a change.
+    #[test]
+    fn volume_point_drags_keep_the_list_sorted_and_inside_the_clip(
+        key in 0usize..2,
+        ms in -2_000i64..8_000,
+        value in 0.0f32..=4.0,
+    ) {
+        let (p, v) = keyed_volume();
+        let key = volume(&p, v).keyframes[key].time;
+        let mut edited = p.clone();
+        let mut command = SetVolumeKeyframe::new(v, key, Time(ms * S / 1000), value);
+        match command.apply(&mut edited) {
+            Ok(()) => {
+                proptest::prop_assert_eq!(edited.validate(), Ok(()));
+                let duration = clip(&edited, v).duration;
+                let keys = times(volume(&edited, v));
+                proptest::prop_assert!(keys.windows(2).all(|w| w[0] < w[1]));
+                proptest::prop_assert!(keys.iter().all(|k| *k >= Time::ZERO && *k <= duration));
+                command.revert(&mut edited);
+                proptest::prop_assert_eq!(&edited, &p);
+            }
+            Err(err) => {
+                proptest::prop_assert_eq!(err, CommandError::KeyframeCollision);
+                proptest::prop_assert_eq!(&edited, &p);
+            }
+        }
+    }
+}

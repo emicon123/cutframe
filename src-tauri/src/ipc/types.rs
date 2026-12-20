@@ -87,6 +87,8 @@ pub struct ProjectView {
     /// Tracked objects (and faces) of the project's media (task 0766), in creation order. No
     /// samples cross IPC: the engine draws the box.
     pub tracked_regions: Vec<TrackedRegionView>,
+    /// Linear gain of the whole mix, 0..=4 (1 = unchanged; F2.81). Set with `setMasterVolume`.
+    pub master_volume: f32,
 }
 
 /// A stored tracked region (design `region-tracking.md` §4.1).
@@ -253,6 +255,9 @@ pub struct TrackView {
     pub muted: bool,
     pub hidden: bool,
     pub locked: bool,
+    /// Linear gain of every voice of the track, 0..=4 (1 = unchanged; F2.81). Meaningful on
+    /// tracks that can sound. Set with `setTrackVolume`.
+    pub volume: f32,
     pub clips: Vec<ClipView>,
 }
 
@@ -265,6 +270,7 @@ impl TrackView {
             muted: track.muted,
             hidden: track.hidden,
             locked: track.locked,
+            volume: track.volume,
             clips: track
                 .clips
                 .iter()
@@ -405,6 +411,7 @@ impl ProjectState {
                     .iter()
                     .map(TrackedRegionView::new)
                     .collect(),
+                master_volume: project.master_volume,
                 luts: project
                     .luts
                     .iter()

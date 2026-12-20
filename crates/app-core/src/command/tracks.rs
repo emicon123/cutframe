@@ -1,10 +1,11 @@
 //! Track controls: mute, hide, lock and reorder (design `timeline-editing.md` §3.3, §4.15,
-//! §4.16).
+//! §4.16); track and master volume (design `audio-basics.md` §3.4).
 
 use serde::{Deserialize, Serialize};
 
 use super::{Command, CommandError, HistoryLabel};
 use crate::model::{Project, Track, TrackId, TrackKind};
+use crate::props::track_volume_valid;
 
 /// A track's on/off switch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,6 +158,113 @@ impl Command for MoveTrack {
         if let (Some(from), Some(to)) = (self.previous.take(), project.track_index(self.track)) {
             let track = project.tracks.remove(to);
             project.tracks.insert(from, track);
+        }
+    }
+}
+
+/// Sets a track's volume (`setTrackVolume`, F2.81, an ADR-0006 gesture): the linear gain of every
+/// voice of the track, `0..=MAX_TRACK_VOLUME`. A mix control like mute: it works on locked
+/// tracks and the main track. Fails with [`CommandError::InvalidValue`] (not finite or out of
+/// range) and [`CommandError::TrackNotFound`]. Setting the current value changes nothing
+/// ([`SetTrackVolume::changes`]).
+#[derive(Debug)]
+pub struct SetTrackVolume {
+    track: TrackId,
+    volume: f32,
+    previous: Option<f32>,
+}
+
+impl SetTrackVolume {
+    pub fn new(track: TrackId, volume: f32) -> Self {
+        Self {
+            track,
+            volume,
+            previous: None,
+        }
+    }
+
+    /// The track's index, after checking the value.
+    fn target(&self, project: &Project) -> Result<usize, CommandError> {
+        if !track_volume_valid(self.volume) {
+            return Err(CommandError::InvalidValue);
+        }
+        project
+            .track_index(self.track)
+            .ok_or(CommandError::TrackNotFound(self.track))
+    }
+
+    /// Whether applying would change `project`. Fails as `apply` does.
+    pub fn changes(&self, project: &Project) -> Result<bool, CommandError> {
+        let index = self.target(project)?;
+        Ok(project.tracks[index].volume != self.volume)
+    }
+}
+
+impl Command for SetTrackVolume {
+    fn label(&self) -> HistoryLabel {
+        HistoryLabel::SetTrackVolume
+    }
+
+    fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let index = self.target(project)?;
+        self.previous = Some(std::mem::replace(
+            &mut project.tracks[index].volume,
+            self.volume,
+        ));
+        Ok(())
+    }
+
+    fn revert(&mut self, project: &mut Project) {
+        if let (Some(previous), Some(index)) =
+            (self.previous.take(), project.track_index(self.track))
+        {
+            project.tracks[index].volume = previous;
+        }
+    }
+}
+
+/// Sets the master volume (`setMasterVolume`, F2.81, an ADR-0006 gesture): the linear gain of the
+/// whole mix, `0..=MAX_TRACK_VOLUME`. Fails with [`CommandError::InvalidValue`] (not finite or out
+/// of range). Setting the current value changes nothing ([`SetMasterVolume::changes`]).
+#[derive(Debug)]
+pub struct SetMasterVolume {
+    volume: f32,
+    previous: Option<f32>,
+}
+
+impl SetMasterVolume {
+    pub fn new(volume: f32) -> Self {
+        Self {
+            volume,
+            previous: None,
+        }
+    }
+
+    /// Whether applying would change `project`. Fails as `apply` does.
+    pub fn changes(&self, project: &Project) -> Result<bool, CommandError> {
+        if !track_volume_valid(self.volume) {
+            return Err(CommandError::InvalidValue);
+        }
+        Ok(project.master_volume != self.volume)
+    }
+}
+
+impl Command for SetMasterVolume {
+    fn label(&self) -> HistoryLabel {
+        HistoryLabel::SetMasterVolume
+    }
+
+    fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        if !track_volume_valid(self.volume) {
+            return Err(CommandError::InvalidValue);
+        }
+        self.previous = Some(std::mem::replace(&mut project.master_volume, self.volume));
+        Ok(())
+    }
+
+    fn revert(&mut self, project: &mut Project) {
+        if let Some(previous) = self.previous.take() {
+            project.master_volume = previous;
         }
     }
 }

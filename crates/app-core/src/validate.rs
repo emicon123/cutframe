@@ -143,6 +143,12 @@ pub enum ValidationError {
     /// `RegionTrack::check`, or more than `MAX_TRACKED_REGIONS` regions.
     #[error("tracked region {0:?} is invalid")]
     TrackedRegion(crate::tracking::TrackedRegionId),
+    /// A track volume that is not finite or outside `0..=MAX_TRACK_VOLUME` (F2.81).
+    #[error("track {0:?} has a volume out of range")]
+    TrackVolume(TrackId),
+    /// A master volume that is not finite or outside `0..=MAX_TRACK_VOLUME` (F2.81).
+    #[error("the master volume is out of range")]
+    MasterVolume,
 }
 
 impl ProjectSettings {
@@ -174,7 +180,7 @@ impl Project {
     /// non-blank name, unique ids, clips that have a positive duration, lie within
     /// `0..=MAX_IPC_FLICKS` and are sorted and non-overlapping on each track, the track sections
     /// around the main track, clip sources and props that fit their track and media, a contiguous
-    /// main track while magnetic, link groups and the canvas background. Clip times need not lie on
+    /// main track while magnetic, link groups, the canvas background and the track and master volumes. Clip times need not lie on
     /// the frame grid, so a frame-rate change never makes a project invalid. Media assets are
     /// checked by [`validate_media`]; their ids are unique among media (uuid v7 makes a clash with
     /// a track or clip id practically impossible).
@@ -217,6 +223,17 @@ impl Project {
                     return Err(ValidationError::ClipEffects { clip: clip.id });
                 }
             }
+        }
+
+        if !crate::props::track_volume_valid(self.master_volume) {
+            return Err(ValidationError::MasterVolume);
+        }
+        if let Some(track) = self
+            .tracks
+            .iter()
+            .find(|t| !crate::props::track_volume_valid(t.volume))
+        {
+            return Err(ValidationError::TrackVolume(track.id));
         }
 
         self.validate_sections()?;

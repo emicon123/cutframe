@@ -3,7 +3,8 @@
 //! They name what is animated with an [`AnimTarget`] and work on any animated property through
 //! [`Clip::animated_mut`], so adding an animated property (effect parameters in 0540, masks in
 //! 0560) adds an `AnimTarget` variant and nothing else here. Every command is one history entry;
-//! [`MoveKeyframes`] is also an ADR-0006 gesture (absolute offset from the gesture's base).
+//! [`MoveKeyframes`] and [`SetVolumeKeyframe`] are also ADR-0006 gestures (absolute values from
+//! the gesture's base).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -14,7 +15,7 @@ use super::{Command, CommandError, HistoryLabel, PropertyKey, keyframe_time};
 use crate::animation::{AnimatedMut, with_animated};
 use crate::effects::{EffectInstanceId, ParamValue};
 use crate::model::{Clip, ClipId, Project};
-use crate::props::{Animated, Easing};
+use crate::props::{Animated, Easing, MAX_VOLUME};
 use crate::time::Time;
 
 /// What is animated on a clip.
@@ -350,6 +351,72 @@ impl MoveKeyframes {
 }
 
 props_command!(MoveKeyframes, MoveKeyframes);
+
+/// Drags one volume keyframe on the clip's volume line (`setVolumeKeyframe`, F2.80, an ADR-0006
+/// gesture; design `audio-basics.md` §3.4): the keyframe at clip-local `key` moves to clip-local
+/// `time` and takes `value`, keeping its easing. `time` is rounded to the nearest project frame of
+/// the timeline (`clip.start + time` on the frame grid) and clamped into `0..=clip.duration`;
+/// `value` must be finite in `0..=MAX_VOLUME`. The keyframe list stays sorted.
+///
+/// Fails, changing nothing, with `ClipNotFound`, `TrackLocked`, `PropertyNotApplicable` (the clip
+/// has no sound), `KeyframeNotFound` (no volume keyframe at `key`), `InvalidValue` and
+/// `KeyframeCollision` (another volume keyframe sits at the rounded time; the UI keeps the last
+/// valid state). History label: [`HistoryLabel::MoveKeyframes`].
+#[derive(Debug)]
+pub struct SetVolumeKeyframe {
+    clip: ClipId,
+    key: Time,
+    time: Time,
+    value: f32,
+    previous: Vec<Props>,
+}
+
+impl SetVolumeKeyframe {
+    pub fn new(clip: ClipId, key: Time, time: Time, value: f32) -> Self {
+        Self {
+            clip,
+            key,
+            time,
+            value,
+            previous: Vec::new(),
+        }
+    }
+
+    fn updates(&self, project: &Project) -> Result<Vec<Props>, CommandError> {
+        if !(0.0..=MAX_VOLUME).contains(&self.value) {
+            return Err(CommandError::InvalidValue);
+        }
+        let frame = project.settings.frame_rate.frame_duration().flicks();
+        let mut edit = Edit::new(project);
+        let clip = edit.clip(self.clip)?;
+        let (start, duration) = (clip.start, clip.duration);
+        // The nearest frame of the timeline, halves up, then back to clip-local time.
+        let absolute = start.flicks().saturating_add(self.time.flicks());
+        let snapped = absolute.saturating_add(frame / 2).div_euclid(frame) * frame;
+        let local = Time(snapped.saturating_sub(start.flicks())).clamp(Time::ZERO, duration);
+        let target = AnimTarget::Clip {
+            property: PropertyKey::Volume,
+        };
+        let volume = &mut clip
+            .audio
+            .as_mut()
+            .ok_or(CommandError::PropertyNotApplicable)?
+            .volume;
+        let index = volume
+            .key_index(self.key)
+            .ok_or_else(|| not_found(self.clip, &target, self.key))?;
+        let mut keyframe = volume.keyframes.remove(index);
+        keyframe.time = local;
+        keyframe.value = self.value;
+        match volume.keyframes.binary_search_by_key(&local, |k| k.time) {
+            Ok(_) => return Err(CommandError::KeyframeCollision),
+            Err(i) => volume.keyframes.insert(i, keyframe),
+        }
+        edit.finish()
+    }
+}
+
+props_command!(SetVolumeKeyframe, MoveKeyframes);
 
 /// Sets the easing of keyframes (`setKeyframeEasing`): the curve from each keyframe to the next.
 ///

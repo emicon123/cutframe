@@ -25,6 +25,7 @@ const state: ProjectState = {
     markers: [],
     luts: [],
     trackedRegions: [],
+    masterVolume: 1,
   },
   history: {
     canUndo: true,

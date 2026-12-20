@@ -797,6 +797,10 @@ export const en = {
       removeTrackedObject: "Delete Tracked Object",
       blurTrackedObject: "Blur Tracked Object",
       followObject: "Follow Object",
+      setTrackVolume: "Change Track Volume",
+      setMasterVolume: "Change Master Volume",
+      recordVoiceover: "Record Voiceover",
+      extractAudio: "Extract Audio",
     } satisfies Record<HistoryLabel, string>,
     /** Shown for a key this UI build does not know. */
     unknown: "Last Action",

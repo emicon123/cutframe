@@ -503,7 +503,8 @@ impl Clip {
             | PropertyKey::Blend
             | PropertyKey::FadeIn
             | PropertyKey::FadeOut
-            | PropertyKey::PreservePitch => None,
+            | PropertyKey::PreservePitch
+            | PropertyKey::Pan => None,
         }
     }
 }

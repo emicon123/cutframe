@@ -94,6 +94,10 @@ flowchart LR
 
 ## 6. Mixer and readers
 
+> Task 0610 B1 added `Track.volume`, `Project.master_volume` and `AudioProps.pan` (with
+> `AudioProps::pan_gains`) to the model; the mixer does not apply them yet (step B2 of
+> `design/audio-basics.md`: voice × clip gain × pan × track volume → sum → × master → clamp).
+
 - `mix_block(project, start, frames, sample_rate, sources, out)` mixes every clip with `audio`
   props on an unmuted track (main-track video clips with audio included; hidden tracks still sound;
   voices faster than 4x, `MAX_SOUNDING_SPEED`, are skipped and not even read):

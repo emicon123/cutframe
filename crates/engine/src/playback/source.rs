@@ -241,6 +241,7 @@ pub fn source_project(timeline: &Project, asset: &MediaAsset) -> Project {
         media: vec![asset.clone()],
         luts: Vec::new(),
         tracked_regions: Vec::new(),
+        master_volume: 1.0,
     }
 }
 

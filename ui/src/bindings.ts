@@ -246,8 +246,8 @@ export const commands = {
 	/**
 	 *  Sets one inspector property on every listed clip that has it (`setClipProperty`): visual
 	 *  properties (`position`, `scale`, `rotation`, `opacity`, `crop`, `flip`, `fit`) on clips with
-	 *  `visual`, audio properties (`volume`, `fadeIn`, `fadeOut`, `preservePitch`) on clips with
-	 *  `audio`; the others are skipped. Linked clips are not expanded (send the selection). Fades are
+	 *  `visual`, audio properties (`volume`, `fadeIn`, `fadeOut`, `preservePitch`, `pan`) on clips
+	 *  with `audio`; the others are skipped. Linked clips are not expanded (send the selection). Fades are
 	 *  clamped per clip to its duration minus the other fade, so a drag stops at the limit.
 	 * 
 	 *  Field values change one field of each clip's own value and keep the rest, for editing one
@@ -264,7 +264,7 @@ export const commands = {
 	 * 
 	 *  Errors: `trackLocked` (a clip that has the property is on a locked track), `invalidEdit` (no
 	 *  listed clip has the property; a value out of range on any clip, which fails the whole edit:
-	 *  volume 0..=4, opacity 0..=1, each scale axis 0.01..=100 in size (`CLIP_SCALE_MIN`,
+	 *  volume 0..=4, pan -1..=1, opacity 0..=1, each scale axis 0.01..=100 in size (`CLIP_SCALE_MIN`,
 	 *  `CLIP_SCALE_MAX`), crop insets >= 0 with left + right and top + bottom < 1, finite numbers,
 	 *  fades >= 0; no clips, unknown clip, a time outside ±2^53 flicks; `at` outside a clip whose
 	 *  property is animated). A failed `update` keeps the last valid value.
@@ -272,14 +272,14 @@ export const commands = {
 	 *  Keyframes (task 0520): pass the playhead as `at`. On a property that has keyframes the value
 	 *  is written as the keyframe at `at` (quantised down to its project frame), created if there is
 	 *  none; field values edit the value evaluated there. Static properties and the non-animatable
-	 *  ones (`flip`, `fit`, fades, `preservePitch`) ignore `at`. With `at: null` the static value is
+	 *  ones (`flip`, `fit`, fades, `preservePitch`, `pan`) ignore `at`. With `at: null` the static value is
 	 *  set, which an animated property does not show.
 	 */
 	setClipProperty: (clips: ClipId[], value: PropertyValue, at: Time | null, phase: EditPhase, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_clip_property", { clips, value, at, phase }, options),
 	/**
 	 *  Puts clip properties back to their defaults as one undo step (`resetClipProperties`, F1.84):
 	 *  `properties: null` resets everything (position 0,0; scale 1,1; rotation 0; opacity 1; no
-	 *  crop; no flip; fit `fit`; volume 1; no fades; preserve pitch on), a list resets only those
+	 *  crop; no flip; fit `fit`; volume 1; no fades; preserve pitch on; pan 0), a list resets only those
 	 *  keys. Applies to every listed clip that has the property (visual keys: clips with `visual`,
 	 *  audio keys: clips with `audio`); keyframes of a reset property are dropped. Linked clips are
 	 *  not expanded. Clips already at the defaults record nothing.
@@ -331,6 +331,18 @@ export const commands = {
 	 *  flicks). A failed `update` keeps the last valid state.
 	 */
 	moveKeyframes: (keys: KeyframeRef[], offset: Time, phase: EditPhase, options?: InvokeOptions) => __TAURI_INVOKE<null>("move_keyframes", { keys, offset, phase }, options),
+	/**
+	 *  Drags one volume keyframe of `clip` on its volume line (`setVolumeKeyframe`, F2.80), an
+	 *  ADR-0006 gesture: `update` per animation frame, `commit` on release, `cancelGesture` on
+	 *  Escape. The keyframe at clip-local `key` (as it was before the drag) moves to clip-local
+	 *  `time`, rounded to a project frame of the timeline and clamped into the clip, and takes
+	 *  `value` (0..=4); its easing is kept. History entry: "Move keyframe" (`moveKeyframes`).
+	 * 
+	 *  Errors: `trackLocked`, `invalidEdit` (unknown clip or keyframe, a clip without sound, a value
+	 *  out of range or not finite, a keyframe already at the rounded time, a time outside ±2^53
+	 *  flicks). A failed `update` keeps the last valid state.
+	 */
+	setVolumeKeyframe: (clip: ClipId, key: Time, time: Time, value: number | null, phase: EditPhase, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_volume_keyframe", { clip, key, time, value, phase }, options),
 	/**
 	 *  Sets the easing of keyframes (`setKeyframeEasing`, F2.59, F2.60): the curve from each listed
 	 *  keyframe to the next one. `linear`, `easeIn`, `easeOut`, `easeInOut`, `hold`, or `{ bezier: {
@@ -503,6 +515,22 @@ export const commands = {
 	 *  Errors: `invalidEdit` (unknown track).
 	 */
 	setTrackFlag: (track: TrackId, flag: TrackFlag, value: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_track_flag", { track, flag, value }, options),
+	/**
+	 *  Sets a track's volume (`setTrackVolume`, F2.81): the linear gain of every voice of the track,
+	 *  0..=4 (1 = unchanged). An ADR-0006 gesture (`update` per animation frame, `commit` on release
+	 *  or for a typed value, `cancelGesture` on Escape). A mix control like mute: it works on locked
+	 *  tracks and the main track. The current value records nothing.
+	 * 
+	 *  Errors: `invalidEdit` (unknown track, a value out of range or not finite).
+	 */
+	setTrackVolume: (track: TrackId, volume: number | null, phase: EditPhase, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_track_volume", { track, volume, phase }, options),
+	/**
+	 *  Sets the master volume (`setMasterVolume`, F2.81): the linear gain of the whole mix, 0..=4
+	 *  (1 = unchanged). A gesture like `setTrackVolume`. The current value records nothing.
+	 * 
+	 *  Errors: `invalidEdit` (a value out of range or not finite).
+	 */
+	setMasterVolume: (volume: number | null, phase: EditPhase, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_master_volume", { volume, phase }, options),
 	/**
 	 *  Moves a track to `index` (top = 0; the index it has afterwards), clamped into its own
 	 *  section: overlay (video, text) tracks stay above the main track, audio tracks below it
@@ -1479,6 +1507,11 @@ export type AudioProps_Deserialize = {
 	 *  tape (resample). Default true. Not animatable (F1.80).
 	 */
 	preservePitch: boolean,
+	/**
+	 *  Balance, -1 (left) ..= 1 (right), 0 = centre (F2.83, schema v16). Not animatable. Absent
+	 *  in older files (= 0). See [`AudioProps::pan_gains`].
+	 */
+	pan?: number | null,
 };
 
 /**  Audio properties of a clip that makes sound. */
@@ -1493,6 +1526,11 @@ export type AudioProps_Serialize = {
 	 *  tape (resample). Default true. Not animatable (F1.80).
 	 */
 	preservePitch: boolean,
+	/**
+	 *  Balance, -1 (left) ..= 1 (right), 0 = centre (F2.83, schema v16). Not animatable. Absent
+	 *  in older files (= 0). See [`AudioProps::pan_gains`].
+	 */
+	pan: number | null,
 };
 
 export type AudioSummary = {
@@ -1598,7 +1636,7 @@ export type ClipId = string;
  *  Names a property, e.g. for resetting it (task 0350). Exported to TypeScript as
  *  `ClipPropertyKey`: `PropertyKey` is a built-in TypeScript type.
  */
-export type ClipPropertyKey = "position" | "scale" | "rotation" | "opacity" | "crop" | "flip" | "fit" | "blend" | "volume" | "fadeIn" | "fadeOut" | "preservePitch";
+export type ClipPropertyKey = "position" | "scale" | "rotation" | "opacity" | "crop" | "flip" | "fit" | "blend" | "volume" | "fadeIn" | "fadeOut" | "preservePitch" | "pan";
 
 /**  What a clip shows or plays. */
 export type ClipSource = ClipSource_Serialize | ClipSource_Deserialize;
@@ -2862,7 +2900,15 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 /**  A `privacy-blur` following a tracked object. */
 "blurTrackedObject" | 
 /**  A clip's position or an effect's point keyed to a tracked object. */
-"followObject";
+"followObject" | 
+/**  Changing a track's volume (one drag or typed value, F2.81). */
+"setTrackVolume" | 
+/**  Changing the master volume (one drag or typed value, F2.81). */
+"setMasterVolume" | 
+/**  A recorded voiceover take: its media, a new audio track and its clip (F2.78). */
+"recordVoiceover" | 
+/**  Writing the sound of media items to new audio files and adding them (F2.77). */
+"extractAudio";
 
 export type HistoryState = HistoryState_Serialize | HistoryState_Deserialize;
 
@@ -4141,6 +4187,8 @@ export type ProjectView_Deserialize = {
 	 *  samples cross IPC: the engine draws the box.
 	 */
 	trackedRegions: TrackedRegionView_Deserialize[],
+	/**  Linear gain of the whole mix, 0..=4 (1 = unchanged; F2.81). Set with `setMasterVolume`. */
+	masterVolume: number | null,
 };
 
 export type ProjectView_Serialize = {
@@ -4174,6 +4222,8 @@ export type ProjectView_Serialize = {
 	 *  samples cross IPC: the engine draws the box.
 	 */
 	trackedRegions: TrackedRegionView_Serialize[],
+	/**  Linear gain of the whole mix, 0..=4 (1 = unchanged; F2.81). Set with `setMasterVolume`. */
+	masterVolume: number | null,
 };
 
 /**
@@ -4242,7 +4292,12 @@ export type PropertyValue =
 /**  Fade-out length, >= 0; clamped per clip to its duration minus its fade-in. */
 { property: "fadeOut"; value: Time } | 
 /**  Keep the pitch at speeds other than 1x. */
-{ property: "preservePitch"; value: boolean };
+{ property: "preservePitch"; value: boolean } | 
+/**
+ *  Balance, -1 (left) ..= 1 (right), 0 = centre (F2.83). Values outside are rejected, not
+ *  clamped. Not animatable: `at` is ignored.
+ */
+{ property: "pan"; value: number | null };
 
 /**
  *  The user tried to close the main window while the project has unsaved changes or an export
@@ -4871,6 +4926,11 @@ export type TrackView_Deserialize = {
 	muted: boolean,
 	hidden: boolean,
 	locked: boolean,
+	/**
+	 *  Linear gain of every voice of the track, 0..=4 (1 = unchanged; F2.81). Meaningful on
+	 *  tracks that can sound. Set with `setTrackVolume`.
+	 */
+	volume: number | null,
 	clips: ClipView_Deserialize[],
 };
 
@@ -4881,6 +4941,11 @@ export type TrackView_Serialize = {
 	muted: boolean,
 	hidden: boolean,
 	locked: boolean,
+	/**
+	 *  Linear gain of every voice of the track, 0..=4 (1 = unchanged; F2.81). Meaningful on
+	 *  tracks that can sound. Set with `setTrackVolume`.
+	 */
+	volume: number | null,
 	clips: ClipView_Serialize[],
 };
 
@@ -5270,6 +5335,7 @@ export type MockCommandHandlers = {
     pickPreviewColor: (args: { clip: ClipId; at: Time; point: Vec2 }) => Rgba8 | Promise<Rgba8>,
     toggleKeyframe: (args: { targets: AnimRef[]; at: Time }) => null | Promise<null>,
     moveKeyframes: (args: { keys: KeyframeRef[]; offset: Time; phase: EditPhase }) => null | Promise<null>,
+    setVolumeKeyframe: (args: { clip: ClipId; key: Time; time: Time; value: number | null; phase: EditPhase }) => null | Promise<null>,
     setKeyframeEasing: (args: { keys: KeyframeRef[]; easing: Easing }) => null | Promise<null>,
     removeKeyframes: (args: { keys: KeyframeRef[] }) => null | Promise<null>,
     clearAnimation: (args: { targets: AnimRef[]; at: Time }) => null | Promise<null>,
@@ -5284,6 +5350,8 @@ export type MockCommandHandlers = {
     setClipReverse: (args: { clips: ClipId[]; reverse: boolean }) => null | Promise<null>,
     insertFreezeFrame: (args: { clip: ClipId | null; at: Time }) => ClipId | Promise<ClipId>,
     setTrackFlag: (args: { track: TrackId; flag: TrackFlag; value: boolean }) => null | Promise<null>,
+    setTrackVolume: (args: { track: TrackId; volume: number | null; phase: EditPhase }) => null | Promise<null>,
+    setMasterVolume: (args: { volume: number | null; phase: EditPhase }) => null | Promise<null>,
     moveTrack: (args: { track: TrackId; index: number }) => null | Promise<null>,
     removeTrack: (args: { id: TrackId }) => null | Promise<null>,
     renameTrack: (args: { id: TrackId; name: string }) => null | Promise<null>,
@@ -5450,6 +5518,7 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "pick_preview_color": return mockCommandHandler(mockHandlers.pickPreviewColor, "pick_preview_color", args);
             case "toggle_keyframe": return mockCommandHandler(mockHandlers.toggleKeyframe, "toggle_keyframe", args);
             case "move_keyframes": return mockCommandHandler(mockHandlers.moveKeyframes, "move_keyframes", args);
+            case "set_volume_keyframe": return mockCommandHandler(mockHandlers.setVolumeKeyframe, "set_volume_keyframe", args);
             case "set_keyframe_easing": return mockCommandHandler(mockHandlers.setKeyframeEasing, "set_keyframe_easing", args);
             case "remove_keyframes": return mockCommandHandler(mockHandlers.removeKeyframes, "remove_keyframes", args);
             case "clear_animation": return mockCommandHandler(mockHandlers.clearAnimation, "clear_animation", args);
@@ -5464,6 +5533,8 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "set_clip_reverse": return mockCommandHandler(mockHandlers.setClipReverse, "set_clip_reverse", args);
             case "insert_freeze_frame": return mockCommandHandler(mockHandlers.insertFreezeFrame, "insert_freeze_frame", args);
             case "set_track_flag": return mockCommandHandler(mockHandlers.setTrackFlag, "set_track_flag", args);
+            case "set_track_volume": return mockCommandHandler(mockHandlers.setTrackVolume, "set_track_volume", args);
+            case "set_master_volume": return mockCommandHandler(mockHandlers.setMasterVolume, "set_master_volume", args);
             case "move_track": return mockCommandHandler(mockHandlers.moveTrack, "move_track", args);
             case "remove_track": return mockCommandHandler(mockHandlers.removeTrack, "remove_track", args);
             case "rename_track": return mockCommandHandler(mockHandlers.renameTrack, "rename_track", args);

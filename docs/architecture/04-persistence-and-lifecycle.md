@@ -9,7 +9,7 @@
 
 | File | Folder | Schema | Written by |
 |---|---|---|---|
-| `<name>.cutframe` | wherever the user saves | project, `schemaVersion` 15 | Save / Save As |
+| `<name>.cutframe` | wherever the user saves | project, `schemaVersion` 16 | Save / Save As |
 | `<name>.cutframe.v<n>.bak` | next to the project | the untouched older file | first save over a file loaded from version `n` |
 | `preferences.json` | app **config** dir (roaming) | preferences, version 3 | Preferences → Save |
 | `presets.json` | app **config** dir | user presets, version 1: `adjust` look presets (task 0540) and `textPresets` `{ id, name, style }` (task 0590, at most 200; an invalid style is dropped with a warning on read) | `savePreset` / `deletePreset`, `saveTextPreset` / `deleteTextPreset` |
@@ -39,7 +39,7 @@ The project is pretty-printed JSON of the model in camelCase, tagged unions for 
 
 ```jsonc
 {
-  "schemaVersion": 15,
+  "schemaVersion": 16,
   "id": "0193…",                     // UUID v7
   "name": "Trip 2026",
   "settings": { "width": 1920, "height": 1080,
@@ -52,7 +52,7 @@ The project is pretty-printed JSON of the model in camelCase, tagged unions for 
   ],
   "tracks": [
     { "id": "0193…", "kind": "video", "name": "Video 1", "muted": false,
-      "hidden": false, "locked": false,
+      "hidden": false, "locked": false, "volume": 1.0,
       "clips": [
         { "id": "0193…", "name": "clip", "start": 0, "duration": 352800000,
           "color": "#4f8cffff",
@@ -66,7 +66,8 @@ The project is pretty-printed JSON of the model in camelCase, tagged unions for 
                       "rotation": { "value": 0 }, "opacity": { "value": 1 },
                       "crop": { "value": { "left": 0, "top": 0, "right": 0, "bottom": 0 } },
                       "flip": { "horizontal": false, "vertical": false }, "fit": "fit" },
-          "audio": { "volume": { "value": 1 }, "fadeIn": 0, "fadeOut": 0 } }
+          "audio": { "volume": { "value": 1 }, "fadeIn": 0, "fadeOut": 0,
+                     "preservePitch": true, "pan": 0.0 } }
       ] }
   ],
   "media": [
@@ -75,7 +76,8 @@ The project is pretty-printed JSON of the model in camelCase, tagged unions for 
       "fingerprint": { "size": 123456, "modified": 1760000000000, "hash": "…" },
       "info": { "container": "mov", "origin": 0, "duration": 352800000,
                 "video": { "…": "…" }, "audio": [] } }
-  ]
+  ],
+  "masterVolume": 1.0
 }
 ```
 
@@ -99,7 +101,7 @@ Key rules:
 ```mermaid
 flowchart LR
   read["read UTF-8 text"] --> json["parse JSON"]
-  json --> version{"schemaVersion present and 1..=15?"}
+  json --> version{"schemaVersion present and 1..=16?"}
   version -- "no" --> malformed["malformedProject"]
   version -- "> 14" --> newer["projectTooNew"]
   version -- "yes" --> migrate["migrate step by step"]
@@ -115,7 +117,7 @@ project, records the recent entry and starts the background media check and prev
 
 ## 4. Schema history
 
-`CURRENT_SCHEMA_VERSION = 15`. Each step is a function on `serde_json::Value` with a fixture test that
+`CURRENT_SCHEMA_VERSION = 16`. Each step is a function on `serde_json::Value` with a fixture test that
 loads a file written by the previous version (`crates/app-core/tests/fixtures/project-vN.json`).
 
 | Step | Adds | Notes |
@@ -134,6 +136,7 @@ loads a file written by the previous version (`crates/app-core/tests/fixtures/pr
 | v12 → v13 | own stickers and shapes (design `stickers-shapes.md` §7, task 0600) | animated GIF/APNG assets gain `info.animated` and their clips `source.loopLen` (one loop of the source), so older stickers start looping (`stickers_shapes_step`); `ClipSource::Shape` needs no migration; fixtures `project-v13.json` and `project-v10-gif.json` |
 | v13 → v14 | rich text, curved text (design `text-advanced.md` §7, task 0590) | every text style without `curve` gets `"curve": 0.0` (`text_advanced_step`, so older files round-trip unchanged); text sources may carry `spans` (omitted when empty, validated on load); fixture `project-v14.json` |
 | v14 → v15 | stored tracked regions (design `region-tracking.md` §8, task 0766) | `Project.trackedRegions` is optional on read and omitted when empty, so only the version is bumped (`tracked_regions_step`); fixture `project-v15.json` has a region and a title with follow keys |
+| v15 → v16 | track and master volume, clip pan (design `audio-basics.md` §7, task 0610) | every track without `volume` gets `1.0`, the project `masterVolume: 1.0`, every clip `audio` object without `pan` gets `0.0` (`audio_basics_step`, so older files round-trip unchanged); the fields are also `serde(default)` on read; fixture `project-v16.json` has a track at 50 %, the master at 80 %, a panned clip and keyframed volume |
 
 Steps that write a source shape write it as a **literal** of their own version (v2 → v3 writes
 `{ "kind": "text", "content" }`), never by serializing today's model types, so later model changes

@@ -11,9 +11,10 @@ use app_core::command::{
     RemoveMedia, RemoveTrack, RenameClip, RenameProject, RenameTrack, ReplaceClipMedia,
     ResetClipProperties, SetCanvasBackground, SetClipAnimation, SetClipAnimationDuration,
     SetClipColor, SetClipProperty, SetClipReverse, SetClipSpeed, SetKeyframeEasing, SetMagnetic,
-    SetProjectSettings, SetShapeStyle, SetText, SetTextSpanStyle, SetTextStyle, SetTrackFlag,
-    ShapeStyleValue, Side, SplitClips, TextStyleValue, ToggleKeyframe, TrackFlag, TrackTarget,
-    TrimClip, TrimToPlayhead, UnlinkClips, UpdateMarker,
+    SetMasterVolume, SetProjectSettings, SetShapeStyle, SetText, SetTextSpanStyle, SetTextStyle,
+    SetTrackFlag, SetTrackVolume, SetVolumeKeyframe, ShapeStyleValue, Side, SplitClips,
+    TextStyleValue, ToggleKeyframe, TrackFlag, TrackTarget, TrimClip, TrimToPlayhead, UnlinkClips,
+    UpdateMarker,
 };
 use app_core::command::{RemoveTrackedRegion, RenameTrackedRegion};
 use app_core::effects::{AnimationSlot, ClipAnimation, EffectId, EffectKind, EffectRef};
@@ -697,8 +698,8 @@ pub fn replace_clip_media(
 
 /// Sets one inspector property on every listed clip that has it (`setClipProperty`): visual
 /// properties (`position`, `scale`, `rotation`, `opacity`, `crop`, `flip`, `fit`) on clips with
-/// `visual`, audio properties (`volume`, `fadeIn`, `fadeOut`, `preservePitch`) on clips with
-/// `audio`; the others are skipped. Linked clips are not expanded (send the selection). Fades are
+/// `visual`, audio properties (`volume`, `fadeIn`, `fadeOut`, `preservePitch`, `pan`) on clips
+/// with `audio`; the others are skipped. Linked clips are not expanded (send the selection). Fades are
 /// clamped per clip to its duration minus the other fade, so a drag stops at the limit.
 ///
 /// Field values change one field of each clip's own value and keep the rest, for editing one
@@ -715,7 +716,7 @@ pub fn replace_clip_media(
 ///
 /// Errors: `trackLocked` (a clip that has the property is on a locked track), `invalidEdit` (no
 /// listed clip has the property; a value out of range on any clip, which fails the whole edit:
-/// volume 0..=4, opacity 0..=1, each scale axis 0.01..=100 in size (`CLIP_SCALE_MIN`,
+/// volume 0..=4, pan -1..=1, opacity 0..=1, each scale axis 0.01..=100 in size (`CLIP_SCALE_MIN`,
 /// `CLIP_SCALE_MAX`), crop insets >= 0 with left + right and top + bottom < 1, finite numbers,
 /// fades >= 0; no clips, unknown clip, a time outside ±2^53 flicks; `at` outside a clip whose
 /// property is animated). A failed `update` keeps the last valid value.
@@ -723,7 +724,7 @@ pub fn replace_clip_media(
 /// Keyframes (task 0520): pass the playhead as `at`. On a property that has keyframes the value
 /// is written as the keyframe at `at` (quantised down to its project frame), created if there is
 /// none; field values edit the value evaluated there. Static properties and the non-animatable
-/// ones (`flip`, `fit`, fades, `preservePitch`) ignore `at`. With `at: null` the static value is
+/// ones (`flip`, `fit`, fades, `preservePitch`, `pan`) ignore `at`. With `at: null` the static value is
 /// set, which an animated property does not show.
 #[tauri::command]
 #[specta::specta]
@@ -750,7 +751,7 @@ pub fn set_clip_property(
 
 /// Puts clip properties back to their defaults as one undo step (`resetClipProperties`, F1.84):
 /// `properties: null` resets everything (position 0,0; scale 1,1; rotation 0; opacity 1; no
-/// crop; no flip; fit `fit`; volume 1; no fades; preserve pitch on), a list resets only those
+/// crop; no flip; fit `fit`; volume 1; no fades; preserve pitch on; pan 0), a list resets only those
 /// keys. Applies to every listed clip that has the property (visual keys: clips with `visual`,
 /// audio keys: clips with `audio`); keyframes of a reset property are dropped. Linked clips are
 /// not expanded. Clips already at the defaults record nothing.
@@ -886,6 +887,36 @@ pub fn move_keyframes(
         ipc_time(key.time)?;
     }
     let command = MoveKeyframes::new(keys, ipc_time(offset)?);
+    state.edit(&app, |doc| {
+        let changes = command.changes(&doc.committed())?;
+        edit_if_changed(doc, phase, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
+/// Drags one volume keyframe of `clip` on its volume line (`setVolumeKeyframe`, F2.80), an
+/// ADR-0006 gesture: `update` per animation frame, `commit` on release, `cancelGesture` on
+/// Escape. The keyframe at clip-local `key` (as it was before the drag) moves to clip-local
+/// `time`, rounded to a project frame of the timeline and clamped into the clip, and takes
+/// `value` (0..=4); its easing is kept. History entry: "Move keyframe" (`moveKeyframes`).
+///
+/// Errors: `trackLocked`, `invalidEdit` (unknown clip or keyframe, a clip without sound, a value
+/// out of range or not finite, a keyframe already at the rounded time, a time outside ±2^53
+/// flicks). A failed `update` keeps the last valid state.
+#[tauri::command]
+#[specta::specta]
+// Gesture updates are rejected (collision) many times a second during a drag: debug, not warn.
+#[tracing::instrument(skip_all, err(Debug, level = "debug"))]
+pub fn set_volume_keyframe(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clip: ClipId,
+    key: Time,
+    time: Time,
+    value: f32,
+    phase: EditPhase,
+) -> Result<(), IpcError> {
+    let command = SetVolumeKeyframe::new(clip, ipc_time(key)?, ipc_time(time)?, value);
     state.edit(&app, |doc| {
         let changes = command.changes(&doc.committed())?;
         edit_if_changed(doc, phase, changes, Box::new(command))
@@ -1139,6 +1170,51 @@ pub fn set_track_flag(
             return Ok(None);
         }
         doc.execute(Box::new(command)).map(Some)
+    })?;
+    Ok(())
+}
+
+/// Sets a track's volume (`setTrackVolume`, F2.81): the linear gain of every voice of the track,
+/// 0..=4 (1 = unchanged). An ADR-0006 gesture (`update` per animation frame, `commit` on release
+/// or for a typed value, `cancelGesture` on Escape). A mix control like mute: it works on locked
+/// tracks and the main track. The current value records nothing.
+///
+/// Errors: `invalidEdit` (unknown track, a value out of range or not finite).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn set_track_volume(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    track: TrackId,
+    volume: f32,
+    phase: EditPhase,
+) -> Result<(), IpcError> {
+    let command = SetTrackVolume::new(track, volume);
+    state.edit(&app, |doc| {
+        let changes = command.changes(&doc.committed())?;
+        edit_if_changed(doc, phase, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
+/// Sets the master volume (`setMasterVolume`, F2.81): the linear gain of the whole mix, 0..=4
+/// (1 = unchanged). A gesture like `setTrackVolume`. The current value records nothing.
+///
+/// Errors: `invalidEdit` (a value out of range or not finite).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn set_master_volume(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    volume: f32,
+    phase: EditPhase,
+) -> Result<(), IpcError> {
+    let command = SetMasterVolume::new(volume);
+    state.edit(&app, |doc| {
+        let changes = command.changes(&doc.committed())?;
+        edit_if_changed(doc, phase, changes, Box::new(command))
     })?;
     Ok(())
 }

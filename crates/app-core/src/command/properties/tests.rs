@@ -642,3 +642,101 @@ fn blend_mode_is_set_and_reset_like_fit() {
     assert_eq!(visual(&reset, v).blend, BlendMode::Normal);
     assert_eq!(visual(&reset, c).blend, BlendMode::Multiply);
 }
+
+#[test]
+fn pan_goes_to_clips_that_sound_and_is_range_checked_not_clamped() {
+    let (p, v, c, s) = sample();
+    let mut command = set(vec![v, c, s], PropertyValue::Pan(-0.75)).at(Some(t(1.0)));
+    assert_eq!(command.changes(&p), Ok(true));
+    let after = assert_reversible(&mut command, &p);
+    assert_eq!(clip(&after, v).audio.as_ref().unwrap().pan, -0.75);
+    assert_eq!(clip(&after, s).audio.as_ref().unwrap().pan, -0.75);
+    assert_eq!(clip(&after, c), clip(&p, c));
+    assert_eq!(
+        set(vec![s], PropertyValue::Pan(-0.75)).changes(&after),
+        Ok(false)
+    );
+    for bad in [-1.01, 1.5, f32::NAN, f32::INFINITY] {
+        assert_eq!(
+            try_apply(&p, set(vec![s], PropertyValue::Pan(bad))),
+            Err(CommandError::InvalidValue),
+            "{bad}"
+        );
+    }
+    assert_eq!(
+        try_apply(&p, set(vec![c], PropertyValue::Pan(0.5))),
+        Err(CommandError::PropertyNotApplicable)
+    );
+    let mut locked = p.clone();
+    locked.tracks[AUDIO].locked = true;
+    assert_eq!(
+        try_apply(&locked, set(vec![s], PropertyValue::Pan(0.5))),
+        Err(CommandError::TrackLocked(locked.tracks[AUDIO].id))
+    );
+}
+
+#[test]
+fn pan_resets_alone_and_with_everything() {
+    let (p, v, _, s) = sample();
+    let panned = try_apply(&p, set(vec![v, s], PropertyValue::Pan(1.0))).unwrap();
+    let after = assert_reversible(
+        &mut ResetClipProperties::new(vec![s], Some(vec![PropertyKey::Pan])),
+        &panned,
+    );
+    assert_eq!(clip(&after, s).audio.as_ref().unwrap().pan, 0.0);
+    assert_eq!(clip(&after, v).audio.as_ref().unwrap().pan, 1.0);
+    let after = assert_reversible(&mut ResetClipProperties::new(vec![v], None), &panned);
+    assert_eq!(clip(&after, v).audio.as_ref().unwrap().pan, 0.0);
+}
+
+#[test]
+fn pan_travels_with_detach_audio_and_pasted_attributes() {
+    use crate::command::{ApplyClipAttributes, ClipAttributes, DetachAudio};
+
+    let (p, v, _, s) = sample();
+    let panned = try_apply(&p, set(vec![v], PropertyValue::Pan(-1.0))).unwrap();
+    let detached = try_apply(&panned, DetachAudio::new(vec![v])).unwrap();
+    let sound = detached
+        .clips()
+        .find(|c| c.visual.is_none() && c.id != s)
+        .unwrap();
+    assert_eq!(sound.audio.as_ref().unwrap().pan, -1.0);
+
+    let attributes = ClipAttributes::of(clip(&panned, v));
+    let pasted = try_apply(&panned, ApplyClipAttributes::new(s, attributes)).unwrap();
+    assert_eq!(clip(&pasted, s).audio.as_ref().unwrap().pan, -1.0);
+}
+
+#[test]
+fn pan_gains_follow_the_capped_equal_power_law() {
+    let gains = |pan: f32| {
+        crate::props::AudioProps {
+            pan,
+            ..crate::props::AudioProps::default()
+        }
+        .pan_gains()
+    };
+    let close = |(l, r): (f32, f32), (el, er): (f32, f32)| {
+        assert!((l - el).abs() < 1e-5 && (r - er).abs() < 1e-5, "{l},{r}")
+    };
+    let sqrt2 = std::f32::consts::SQRT_2;
+    let eighth = std::f32::consts::FRAC_PI_8;
+    close(gains(-1.0), (1.0, 0.0));
+    close(gains(-0.5), (1.0, sqrt2 * eighth.sin()));
+    close(gains(0.0), (1.0, 1.0));
+    close(gains(0.5), (sqrt2 * eighth.sin(), 1.0));
+    close(gains(1.0), (0.0, 1.0));
+}
+
+use proptest::prelude::*;
+
+proptest! {
+    /// Gains stay in `0..=1` and the near side is at unity.
+    #[test]
+    fn pan_gains_are_at_most_unity_with_the_near_side_at_one(pan in prop_oneof![Just(0.0f32), Just(-1.0), Just(1.0), -1.0f32..=1.0]) {
+        let (l, r) = crate::props::AudioProps { pan, ..crate::props::AudioProps::default() }.pan_gains();
+        proptest::prop_assert!((0.0..=1.0).contains(&l) && (0.0..=1.0).contains(&r));
+        let near = if pan <= 0.0 { l } else { r };
+        proptest::prop_assert_eq!(near, 1.0);
+    }
+}

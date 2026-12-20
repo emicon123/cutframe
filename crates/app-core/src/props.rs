@@ -9,6 +9,9 @@ use crate::time::Time;
 
 /// Highest linear audio gain (+12 dB).
 pub const MAX_VOLUME: f32 = 4.0;
+/// Highest track and master volume, linear (+12 dB): the clip volume range reused (design
+/// `audio-basics.md` §3.1).
+pub const MAX_TRACK_VOLUME: f32 = MAX_VOLUME;
 /// Largest absolute scale factor on either axis (10,000 %).
 pub const MAX_SCALE: f32 = 100.0;
 /// Smallest absolute scale factor on either axis (1 %). A negative factor mirrors the picture.
@@ -217,6 +220,10 @@ pub struct AudioProps {
     /// With a speed other than 1x: keep the pitch (time-stretch) or play faster and higher like
     /// tape (resample). Default true. Not animatable (F1.80).
     pub preserve_pitch: bool,
+    /// Balance, -1 (left) ..= 1 (right), 0 = centre (F2.83, schema v16). Not animatable. Absent
+    /// in older files (= 0). See [`AudioProps::pan_gains`].
+    #[serde(default)]
+    pub pan: f32,
 }
 
 impl Default for AudioProps {
@@ -226,8 +233,14 @@ impl Default for AudioProps {
             fade_in: Time::ZERO,
             fade_out: Time::ZERO,
             preserve_pitch: true,
+            pan: 0.0,
         }
     }
+}
+
+/// Whether `volume` is a valid track or master volume: finite and in `0..=MAX_TRACK_VOLUME`.
+pub fn track_volume_valid(volume: f32) -> bool {
+    (0.0..=MAX_TRACK_VOLUME).contains(&volume)
 }
 
 /// Why a property is out of range ([`VisualProps::check`], [`AudioProps::check`]).
@@ -296,7 +309,26 @@ impl AudioProps {
         if !fades_ok {
             return Err("fades");
         }
+        if !(-1.0..=1.0).contains(&self.pan) {
+            return Err("pan");
+        }
         Ok(())
+    }
+
+    /// The (left, right) gains of [`AudioProps::pan`]: an equal-power balance normalised to unity
+    /// at the centre and never above unity (design `audio-basics.md`, Decisions). With
+    /// `θ = (pan + 1) π/4`: `left = min(1, √2 cos θ)`, `right = min(1, √2 sin θ)`. The near side
+    /// stays at 1, the far side follows the sine curve to 0. Both are in `0..=1`.
+    pub fn pan_gains(&self) -> (f32, f32) {
+        let pan = self.pan.clamp(-1.0, 1.0);
+        let theta = (pan + 1.0) * std::f32::consts::FRAC_PI_4;
+        let gain = |g: f32| (std::f32::consts::SQRT_2 * g).clamp(0.0, 1.0);
+        // The near side's formula is >= 1, so it is exactly 1 (no rounding just below unity).
+        if pan <= 0.0 {
+            (1.0, gain(theta.sin()))
+        } else {
+            (gain(theta.cos()), 1.0)
+        }
     }
 }
 

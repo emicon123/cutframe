@@ -96,6 +96,28 @@ enum Op {
         clip: usize,
         ms: i64,
     },
+    /// Track volume (index into `VOLUMES`), a drag or a typed value.
+    TrackVolume {
+        track: usize,
+        volume: usize,
+        drag: bool,
+    },
+    MasterVolume {
+        volume: usize,
+        drag: bool,
+    },
+    /// Toggles a volume keyframe at `ms` on a clip.
+    ToggleVolumeKey {
+        clip: usize,
+        ms: i64,
+    },
+    /// Drags a clip's first volume keyframe (if it has one) to `ms` with `VOLUMES[volume]`.
+    VolumeKey {
+        clip: usize,
+        ms: i64,
+        volume: usize,
+        drag: bool,
+    },
     Undo,
     Redo,
 }
@@ -129,6 +151,12 @@ fn op() -> impl Strategy<Value = Op> {
             .prop_map(|(clip, value, drag)| Op::Property { clip, value, drag }),
         2 => (0..64usize, -500..3_000i64).prop_map(|(clip, ms)| Op::Transition { clip, ms }),
         1 => (0..64usize, 1..4_000i64).prop_map(|(clip, ms)| Op::TransitionDuration { clip, ms }),
+        1 => (0..6usize, 0..VOLUMES.len(), any::<bool>())
+            .prop_map(|(track, volume, drag)| Op::TrackVolume { track, volume, drag }),
+        1 => (0..VOLUMES.len(), any::<bool>()).prop_map(|(volume, drag)| Op::MasterVolume { volume, drag }),
+        1 => (0..64usize, 0..12_000i64).prop_map(|(clip, ms)| Op::ToggleVolumeKey { clip, ms }),
+        2 => (0..64usize, -1_000..6_000i64, 0..VOLUMES.len(), any::<bool>())
+            .prop_map(|(clip, ms, volume, drag)| Op::VolumeKey { clip, ms, volume, drag }),
         1 => Just(Op::Undo),
         1 => Just(Op::Redo),
     ]
@@ -139,7 +167,7 @@ fn ms(ms: i64) -> Time {
 }
 
 /// Property values the sequences set, valid and not.
-const PROPERTY_VALUES: [PropertyValue; 11] = [
+const PROPERTY_VALUES: [PropertyValue; 13] = [
     PropertyValue::Volume(2.0),
     PropertyValue::PositionX(0.25),
     PropertyValue::ScaleXKeepRatio(3.0),
@@ -151,7 +179,12 @@ const PROPERTY_VALUES: [PropertyValue; 11] = [
     PropertyValue::Opacity(0.5),
     PropertyValue::PreservePitch(false),
     PropertyValue::Rotation(f32::NAN),
+    PropertyValue::Pan(-0.5),
+    PropertyValue::Pan(1.5),
 ];
+
+/// Track, master and keyframe volumes the sequences set, valid and not.
+const VOLUMES: [f32; 5] = [0.0, 0.5, 2.0, 4.0, 4.5];
 
 /// Video and colour clips on the main track, overlays over them (one pair linked to sound), a
 /// music bed and loose sound on the audio track. Media: `empty()`'s plus a 2 s video with sound.
@@ -323,6 +356,38 @@ fn command(
         Op::TransitionDuration { clip, ms: m } => {
             Box::new(SetTransitionDuration::new(pick(project, clip)?, ms(m)))
         }
+        Op::TrackVolume {
+            track: tr, volume, ..
+        } => Box::new(SetTrackVolume::new(track(tr)?, VOLUMES[volume])),
+        Op::MasterVolume { volume, .. } => Box::new(SetMasterVolume::new(VOLUMES[volume])),
+        Op::ToggleVolumeKey { clip, ms: m } => {
+            let id = pick(project, clip)?;
+            let target = AnimRef {
+                clip: id,
+                target: AnimTarget::Clip {
+                    property: PropertyKey::Volume,
+                },
+            };
+            Box::new(ToggleKeyframe::new(vec![target], ms(m)))
+        }
+        Op::VolumeKey {
+            clip,
+            ms: m,
+            volume,
+            ..
+        } => {
+            let id = pick(project, clip)?;
+            let key = project
+                .clip(id)?
+                .1
+                .audio
+                .as_ref()?
+                .volume
+                .keyframes
+                .first()?
+                .time;
+            Box::new(SetVolumeKeyframe::new(id, key, ms(m), VOLUMES[volume]))
+        }
         Op::Undo | Op::Redo => return None,
     })
 }
@@ -365,7 +430,15 @@ proptest! {
                     let before = doc.project().clone();
                     let Some(command) = command(&before, op, &mut clipboard) else { continue };
                     let gesture = matches!(op, Op::Move { .. } | Op::Trim { .. });
-                    let drag = matches!(op, Op::Speed { drag: true, .. } | Op::Property { drag: true, .. } | Op::TransitionDuration { .. });
+                    let drag = matches!(
+                        op,
+                        Op::Speed { drag: true, .. }
+                            | Op::Property { drag: true, .. }
+                            | Op::TransitionDuration { .. }
+                            | Op::TrackVolume { drag: true, .. }
+                            | Op::MasterVolume { drag: true, .. }
+                            | Op::VolumeKey { drag: true, .. }
+                    );
                     let result = if drag {
                         // An update, then the same value committed: one entry from the base.
                         let again = super::sequence_tests::command(&before, op, &mut clipboard.clone());

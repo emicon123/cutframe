@@ -172,3 +172,87 @@ fn the_main_track_does_not_move() {
         Err(CommandError::TrackNotFound(missing))
     );
 }
+
+#[test]
+fn set_track_volume_is_reversible_and_works_on_locked_tracks() {
+    let mut p = empty();
+    p.tracks[AUDIO].locked = true;
+    let id = p.tracks[AUDIO].id;
+    let mut command = SetTrackVolume::new(id, 0.5);
+    assert_eq!(command.label(), HistoryLabel::SetTrackVolume);
+    assert_eq!(command.changes(&p), Ok(true));
+    let after = assert_reversible(&mut command, &p);
+    assert_eq!(after.track(id).unwrap().volume, 0.5);
+    assert_eq!(SetTrackVolume::new(id, 0.5).changes(&after), Ok(false));
+    // The main track too.
+    let main = assert_reversible(&mut SetTrackVolume::new(p.main_track, 4.0), &p);
+    assert_eq!(main.main().unwrap().volume, 4.0);
+}
+
+#[test]
+fn set_track_volume_rejects_bad_values_and_unknown_tracks() {
+    let p = empty();
+    let id = p.tracks[AUDIO].id;
+    for bad in [-0.01, 4.01, f32::NAN, f32::INFINITY] {
+        assert_eq!(
+            SetTrackVolume::new(id, bad).changes(&p),
+            Err(CommandError::InvalidValue),
+            "{bad}"
+        );
+        assert_eq!(
+            try_apply(&p, SetTrackVolume::new(id, bad)),
+            Err(CommandError::InvalidValue)
+        );
+    }
+    let missing = TrackId::new();
+    assert_eq!(
+        try_apply(&p, SetTrackVolume::new(missing, 1.0)),
+        Err(CommandError::TrackNotFound(missing))
+    );
+    assert!(try_apply(&p, SetTrackVolume::new(id, 0.0)).is_ok());
+}
+
+#[test]
+fn set_master_volume_is_reversible_and_checks_its_range() {
+    let p = empty();
+    let mut command = SetMasterVolume::new(0.8);
+    assert_eq!(command.label(), HistoryLabel::SetMasterVolume);
+    assert_eq!(command.changes(&p), Ok(true));
+    let after = assert_reversible(&mut command, &p);
+    assert_eq!(after.master_volume, 0.8);
+    assert_eq!(SetMasterVolume::new(1.0).changes(&p), Ok(false));
+    for bad in [-1.0, 4.5, f32::NAN] {
+        assert_eq!(
+            try_apply(&p, SetMasterVolume::new(bad)),
+            Err(CommandError::InvalidValue)
+        );
+    }
+}
+
+#[test]
+fn volume_drags_are_one_history_entry() {
+    use crate::{Document, EditPhase};
+
+    let p = empty();
+    let id = p.tracks[AUDIO].id;
+    let mut doc = Document::new(p.clone());
+    for volume in [0.9, 0.7, 0.5] {
+        doc.edit(EditPhase::Update, Box::new(SetTrackVolume::new(id, volume)))
+            .unwrap();
+    }
+    doc.edit(EditPhase::Commit, Box::new(SetTrackVolume::new(id, 0.4)))
+        .unwrap();
+    for volume in [1.5, 2.0] {
+        doc.edit(EditPhase::Update, Box::new(SetMasterVolume::new(volume)))
+            .unwrap();
+    }
+    doc.edit(EditPhase::Commit, Box::new(SetMasterVolume::new(2.0)))
+        .unwrap();
+    assert_eq!(doc.history_len(), 2);
+    assert_eq!(doc.project().track(id).unwrap().volume, 0.4);
+    assert_eq!(doc.project().master_volume, 2.0);
+    assert!(doc.undo());
+    assert_eq!(doc.project().master_volume, 1.0);
+    assert!(doc.undo());
+    assert_eq!(doc.project(), &p);
+}

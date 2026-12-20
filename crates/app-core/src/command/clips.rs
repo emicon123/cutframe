@@ -716,6 +716,122 @@ impl Command for ReplaceClipMedia {
     }
 }
 
+/// Lands a recorded voiceover take (`stopRecording`'s job, F2.78; design `audio-basics.md` §3.4)
+/// as one history entry: adds `asset` (an audio item) to the media, inserts a new audio track
+/// named `track_name` at the top of the audio section (just below the main track), and puts one
+/// clip of the asset on it from `start` with default audio props, `source_in` as given and the
+/// rest of the media as its length. The ids are fixed here, so redo restores the same media,
+/// track and clip ids.
+///
+/// Fails, changing nothing, with [`CommandError::InvalidValue`] (not an audio asset, no duration,
+/// `start < 0`, `source_in` outside `0..duration`, a blank track name, a clip past the largest
+/// supported time), [`CommandError::DuplicateMedia`] (the id or the same content, by fingerprint
+/// hash, is already in the project) and [`CommandError::InvalidMedia`].
+#[derive(Debug)]
+pub struct AddVoiceover {
+    asset: crate::media::MediaAsset,
+    start: Time,
+    source_in: Time,
+    track_name: String,
+    track: TrackId,
+    clip: ClipId,
+}
+
+impl AddVoiceover {
+    pub fn new(
+        asset: crate::media::MediaAsset,
+        start: Time,
+        source_in: Time,
+        track_name: impl Into<String>,
+    ) -> Self {
+        Self {
+            asset,
+            start,
+            source_in,
+            track_name: track_name.into().trim().to_owned(),
+            track: TrackId::new(),
+            clip: ClipId::new(),
+        }
+    }
+
+    /// The new track's id.
+    pub fn track_id(&self) -> TrackId {
+        self.track
+    }
+
+    /// The new clip's id.
+    pub fn clip_id(&self) -> ClipId {
+        self.clip
+    }
+
+    /// The new clip, after checking the asset and the times.
+    fn new_clip(&self, project: &Project) -> Result<Clip, CommandError> {
+        let asset = &self.asset;
+        if project
+            .media
+            .iter()
+            .any(|m| m.id == asset.id || m.fingerprint.hash == asset.fingerprint.hash)
+        {
+            return Err(CommandError::DuplicateMedia(asset.id));
+        }
+        crate::media::validate_asset(asset).map_err(|problem| CommandError::InvalidMedia {
+            id: asset.id,
+            problem,
+        })?;
+        let length = asset.info.duration.ok_or(CommandError::InvalidValue)?;
+        let times_ok =
+            self.start >= Time::ZERO && self.source_in >= Time::ZERO && self.source_in < length;
+        if asset.kind != MediaKind::Audio || !times_ok || self.track_name.is_empty() {
+            return Err(CommandError::InvalidValue);
+        }
+        let name = asset.file_name();
+        let name = name
+            .rsplit_once('.')
+            .map_or(name, |(stem, _)| stem)
+            .to_owned();
+        Ok(Clip {
+            id: self.clip,
+            name,
+            start: self.start,
+            duration: length - self.source_in,
+            source: ClipSource::media_at(asset.id, self.source_in),
+            link: None,
+            visual: None,
+            audio: Some(AudioProps::default()),
+            color: None,
+            markers: Vec::new(),
+            animations: crate::effects::ClipAnimations::default(),
+            effects: Vec::new(),
+            transition: None,
+        })
+    }
+}
+
+impl Command for AddVoiceover {
+    fn label(&self) -> HistoryLabel {
+        HistoryLabel::RecordVoiceover
+    }
+
+    fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let clip = self.new_clip(project)?;
+        let mut next = project.clone();
+        next.media.push(self.asset.clone());
+        let mut track = Track::new(TrackKind::Audio, self.track_name.clone());
+        track.id = self.track;
+        track.clips.push(clip);
+        let index = section_index(&next, TrackKind::Audio, Some(0));
+        next.tracks.insert(index, track);
+        next.validate().map_err(CommandError::InvalidResult)?;
+        *project = next;
+        Ok(())
+    }
+
+    fn revert(&mut self, project: &mut Project) {
+        project.tracks.retain(|t| t.id != self.track);
+        project.media.retain(|m| m.id != self.asset.id);
+    }
+}
+
 #[cfg(test)]
 mod replace_tests;
 #[cfg(test)]

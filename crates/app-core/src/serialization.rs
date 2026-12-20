@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::model::Project;
 use crate::validate::ValidationError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 15;
+pub const CURRENT_SCHEMA_VERSION: u32 = 16;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
@@ -135,7 +135,43 @@ fn migrate(mut value: Value, version: u32) -> Result<Value, LoadError> {
     if version < 15 {
         value = tracked_regions_step(value, 15);
     }
+    if version < 16 {
+        value = audio_basics_step(value, 16);
+    }
     Ok(value)
+}
+
+/// Audio basics (design `audio-basics.md` §7, task 0610): `Track.volume`, `Project.masterVolume`
+/// and `AudioProps.pan` are optional on read (absent = 1, 1 and 0). The step writes
+/// `"volume": 1.0` into every track that lacks it, `"masterVolume": 1.0` into the project and
+/// `"pan": 0.0` into every clip's `audio` object that lacks it (what this version writes, so a
+/// migrated file saves without other changes), and sets `schemaVersion` to `to`. The bump exists
+/// so an older app refuses a file with these values (`TooNew`) instead of dropping them on save.
+/// Self-contained, so a parallel schema change only renumbers it.
+fn audio_basics_step(mut value: Value, to: u32) -> Value {
+    let Some(project) = value.as_object_mut() else {
+        return value;
+    };
+    project
+        .entry("masterVolume")
+        .or_insert_with(|| Value::from(1.0));
+    if let Some(tracks) = project.get_mut("tracks").and_then(Value::as_array_mut) {
+        for track in tracks.iter_mut().filter_map(Value::as_object_mut) {
+            track.entry("volume").or_insert_with(|| Value::from(1.0));
+            let Some(clips) = track.get_mut("clips").and_then(Value::as_array_mut) else {
+                continue;
+            };
+            for audio in clips
+                .iter_mut()
+                .filter_map(|clip| clip.get_mut("audio"))
+                .filter_map(Value::as_object_mut)
+            {
+                audio.entry("pan").or_insert_with(|| Value::from(0.0));
+            }
+        }
+    }
+    project.insert("schemaVersion".to_owned(), Value::from(to));
+    value
 }
 
 /// Tracked regions (design `region-tracking.md` §8, task 0766): `Project.trackedRegions` is
@@ -765,8 +801,11 @@ mod tests {
         }
         assert_eq!(
             written,
-            text_advanced_step(
-                caption_step(expected, CURRENT_SCHEMA_VERSION),
+            audio_basics_step(
+                text_advanced_step(
+                    caption_step(expected, CURRENT_SCHEMA_VERSION),
+                    CURRENT_SCHEMA_VERSION
+                ),
                 CURRENT_SCHEMA_VERSION
             )
         );
@@ -820,8 +859,11 @@ mod tests {
         expected["tracks"][0]["clips"][0]["source"]["style"] = default_style();
         assert_eq!(
             written,
-            text_advanced_step(
-                caption_step(expected, CURRENT_SCHEMA_VERSION),
+            audio_basics_step(
+                text_advanced_step(
+                    caption_step(expected, CURRENT_SCHEMA_VERSION),
+                    CURRENT_SCHEMA_VERSION
+                ),
                 CURRENT_SCHEMA_VERSION
             )
         );
@@ -893,8 +935,11 @@ mod tests {
         let expected = serde_json::from_str::<Value>(text).unwrap();
         assert_eq!(
             written,
-            text_advanced_step(
-                caption_step(expected, CURRENT_SCHEMA_VERSION),
+            audio_basics_step(
+                text_advanced_step(
+                    caption_step(expected, CURRENT_SCHEMA_VERSION),
+                    CURRENT_SCHEMA_VERSION
+                ),
                 CURRENT_SCHEMA_VERSION
             )
         );
@@ -940,8 +985,11 @@ mod tests {
         let expected = serde_json::from_str::<Value>(text).unwrap();
         assert_eq!(
             written,
-            text_advanced_step(
-                caption_step(expected, CURRENT_SCHEMA_VERSION),
+            audio_basics_step(
+                text_advanced_step(
+                    caption_step(expected, CURRENT_SCHEMA_VERSION),
+                    CURRENT_SCHEMA_VERSION
+                ),
                 CURRENT_SCHEMA_VERSION
             )
         );
@@ -992,8 +1040,11 @@ mod tests {
         let expected = serde_json::from_str::<Value>(text).unwrap();
         assert_eq!(
             written,
-            text_advanced_step(
-                keyframe_step(expected, CURRENT_SCHEMA_VERSION),
+            audio_basics_step(
+                text_advanced_step(
+                    keyframe_step(expected, CURRENT_SCHEMA_VERSION),
+                    CURRENT_SCHEMA_VERSION
+                ),
                 CURRENT_SCHEMA_VERSION
             )
         );
@@ -1040,8 +1091,11 @@ mod tests {
         let expected = serde_json::from_str::<Value>(text).unwrap();
         assert_eq!(
             written,
-            text_advanced_step(
-                animations_step(expected, CURRENT_SCHEMA_VERSION),
+            audio_basics_step(
+                text_advanced_step(
+                    animations_step(expected, CURRENT_SCHEMA_VERSION),
+                    CURRENT_SCHEMA_VERSION
+                ),
                 CURRENT_SCHEMA_VERSION
             )
         );
@@ -1083,9 +1137,12 @@ mod tests {
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
         assert_eq!(
             written,
-            text_advanced_step(
-                stickers_shapes_step(
-                    serde_json::from_str::<Value>(text).unwrap(),
+            audio_basics_step(
+                text_advanced_step(
+                    stickers_shapes_step(
+                        serde_json::from_str::<Value>(text).unwrap(),
+                        CURRENT_SCHEMA_VERSION
+                    ),
                     CURRENT_SCHEMA_VERSION
                 ),
                 CURRENT_SCHEMA_VERSION
@@ -1119,9 +1176,12 @@ mod tests {
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
         assert_eq!(
             written,
-            text_advanced_step(
-                stickers_shapes_step(
-                    blend_step(serde_json::from_str::<Value>(text).unwrap(), 12),
+            audio_basics_step(
+                text_advanced_step(
+                    stickers_shapes_step(
+                        blend_step(serde_json::from_str::<Value>(text).unwrap(), 12),
+                        CURRENT_SCHEMA_VERSION
+                    ),
                     CURRENT_SCHEMA_VERSION
                 ),
                 CURRENT_SCHEMA_VERSION
@@ -1166,9 +1226,12 @@ mod tests {
         let expected = serde_json::from_str::<Value>(text).unwrap();
         assert_eq!(
             written,
-            text_advanced_step(
-                stickers_shapes_step(
-                    blend_step(transitions_step(expected, 11), 12),
+            audio_basics_step(
+                text_advanced_step(
+                    stickers_shapes_step(
+                        blend_step(transitions_step(expected, 11), 12),
+                        CURRENT_SCHEMA_VERSION
+                    ),
                     CURRENT_SCHEMA_VERSION
                 ),
                 CURRENT_SCHEMA_VERSION
@@ -1220,9 +1283,12 @@ mod tests {
         let expected = serde_json::from_str::<Value>(text).unwrap();
         assert_eq!(
             written,
-            text_advanced_step(
-                stickers_shapes_step(
-                    blend_step(transitions_step(expected, 11), 12),
+            audio_basics_step(
+                text_advanced_step(
+                    stickers_shapes_step(
+                        blend_step(transitions_step(expected, 11), 12),
+                        CURRENT_SCHEMA_VERSION
+                    ),
                     CURRENT_SCHEMA_VERSION
                 ),
                 CURRENT_SCHEMA_VERSION
@@ -1246,8 +1312,11 @@ mod tests {
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
         assert_eq!(
             written,
-            text_advanced_step(
-                serde_json::from_str::<Value>(text).unwrap(),
+            audio_basics_step(
+                text_advanced_step(
+                    serde_json::from_str::<Value>(text).unwrap(),
+                    CURRENT_SCHEMA_VERSION
+                ),
                 CURRENT_SCHEMA_VERSION
             )
         );
@@ -1317,8 +1386,11 @@ mod tests {
         let expected = serde_json::from_str::<Value>(text).unwrap();
         assert_eq!(
             written,
-            text_advanced_step(
-                effects_step(expected, CURRENT_SCHEMA_VERSION),
+            audio_basics_step(
+                text_advanced_step(
+                    effects_step(expected, CURRENT_SCHEMA_VERSION),
+                    CURRENT_SCHEMA_VERSION
+                ),
                 CURRENT_SCHEMA_VERSION
             )
         );
@@ -1367,8 +1439,11 @@ mod tests {
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
         assert_eq!(
             written,
-            tracked_regions_step(
-                serde_json::from_str::<Value>(text).unwrap(),
+            audio_basics_step(
+                tracked_regions_step(
+                    serde_json::from_str::<Value>(text).unwrap(),
+                    CURRENT_SCHEMA_VERSION
+                ),
                 CURRENT_SCHEMA_VERSION
             )
         );
@@ -1420,11 +1495,11 @@ mod tests {
         );
     }
 
-    /// The v15 fixture is exactly what this version writes: load → save gives the same JSON. It
-    /// has a video clip, one named tracked object of its media (16 samples) and a title whose
+    /// The v15 fixture migrates with only the audio defaults (track `volume`, `masterVolume`,
+    /// clip `pan`) added and `schemaVersion` changed (the audio-basics step). It has a video clip, one named tracked object of its media (16 samples) and a title whose
     /// position was baked to follow it (design `region-tracking.md` §8).
     #[test]
-    fn loads_v15_fixture_and_writes_it_back_unchanged() {
+    fn loads_v15_fixture_and_migrates_it_to_current() {
         use crate::tracking::TrackedRegionKind;
 
         let text = include_str!("../tests/fixtures/project-v15.json");
@@ -1432,7 +1507,13 @@ mod tests {
         assert_eq!(loaded.source_version, 15);
         let project = loaded.project;
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
-        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(
+            written,
+            audio_basics_step(
+                serde_json::from_str::<Value>(text).unwrap(),
+                CURRENT_SCHEMA_VERSION
+            )
+        );
         assert_eq!(from_json(&to_json(&project)).unwrap(), project);
 
         let region = &project.tracked_regions[0];
@@ -1451,6 +1532,79 @@ mod tests {
         );
         let title = &project.tracks[0].clips[0];
         assert!(title.visual.as_ref().unwrap().position.keyframes.len() >= 2);
+    }
+
+    /// The v16 fixture is exactly what this version writes: load → save gives the same JSON. It
+    /// has an audio track at 50 %, the master at 80 %, a clip panned half left and a keyframed
+    /// volume (design `audio-basics.md` §7).
+    #[test]
+    fn loads_v16_fixture_and_writes_it_back_unchanged() {
+        use crate::model::TrackKind;
+
+        let text = include_str!("../tests/fixtures/project-v16.json");
+        let loaded = load(text).unwrap();
+        assert_eq!(loaded.source_version, 16);
+        let project = loaded.project;
+        let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
+        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(from_json(&to_json(&project)).unwrap(), project);
+
+        assert_eq!(project.master_volume, 0.8);
+        let audio = project
+            .tracks
+            .iter()
+            .find(|t| t.kind == TrackKind::Audio)
+            .unwrap();
+        assert_eq!(audio.volume, 0.5);
+        assert_eq!(project.main().unwrap().volume, 1.0);
+        let song = audio.clips[0].audio.as_ref().unwrap();
+        assert_eq!(song.pan, -0.5);
+        assert_eq!(song.volume.keyframes.len(), 3);
+    }
+
+    /// Track volume, master volume and pan out of range (or not finite) do not load.
+    #[test]
+    fn out_of_range_audio_values_are_rejected() {
+        let text = include_str!("../tests/fixtures/project-v16.json");
+        for (from, to) in [
+            ("\"masterVolume\": 0.8", "\"masterVolume\": 4.5"),
+            ("\"masterVolume\": 0.8", "\"masterVolume\": -0.1"),
+            ("\"volume\": 0.5,", "\"volume\": 5.0,"),
+            ("\"pan\": -0.5", "\"pan\": -1.5"),
+        ] {
+            assert!(text.contains(from), "{from}");
+            let broken = text.replacen(from, to, 1);
+            assert!(
+                matches!(load(&broken).unwrap_err(), LoadError::Invalid(_)),
+                "{to}"
+            );
+        }
+    }
+
+    /// The audio-basics step adds the three defaults only where missing.
+    #[test]
+    fn the_audio_basics_step_adds_the_defaults_where_missing() {
+        let file = serde_json::json!({ "schemaVersion": 15, "tracks": [
+            { "clips": [
+                { "audio": { "fadeIn": 0 } },
+                { "audio": { "pan": 0.5 } },
+                { "audio": null }
+            ] },
+            { "volume": 2.0, "clips": [] }
+        ] });
+        assert_eq!(
+            audio_basics_step(file, 16),
+            serde_json::json!({ "schemaVersion": 16, "masterVolume": 1.0, "tracks": [
+                { "volume": 1.0, "clips": [
+                    { "audio": { "fadeIn": 0, "pan": 0.0 } },
+                    { "audio": { "pan": 0.5 } },
+                    { "audio": null }
+                ] },
+                { "volume": 2.0, "clips": [] }
+            ] })
+        );
+        let kept = serde_json::json!({ "schemaVersion": 15, "masterVolume": 0.5, "tracks": [] });
+        assert_eq!(audio_basics_step(kept, 16)["masterVolume"], 0.5);
     }
 
     /// A v15 file whose tracked region breaks a rule (number 0) does not load.
@@ -1643,7 +1797,8 @@ mod tests {
         assert_eq!(
             serde_json::to_value(crate::props::AudioProps::default()).unwrap(),
             serde_json::json!({
-                "volume": { "value": 1.0 }, "fadeIn": 0, "fadeOut": 0, "preservePitch": true
+                "volume": { "value": 1.0 }, "fadeIn": 0, "fadeOut": 0, "preservePitch": true,
+                "pan": 0.0
             })
         );
         assert_eq!(value["audio"], Value::Null);
@@ -1683,6 +1838,8 @@ mod tests {
         assert_eq!(value["magnetic"], true);
         assert_eq!(value["mainTrack"], serde_json::json!(project.main_track));
         assert_eq!(value["tracks"][0]["locked"], false);
+        assert_eq!(value["tracks"][0]["volume"], 1.0);
+        assert_eq!(value["masterVolume"], 1.0);
     }
 
     #[test]

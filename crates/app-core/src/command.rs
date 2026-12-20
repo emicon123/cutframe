@@ -35,7 +35,8 @@ pub use captions::{
 };
 pub use clipboard::{ClipboardContent, ClipboardItem, PasteClips};
 pub use clips::{
-    AddClips, NewClipSource, Placement, RemoveClipsOfMedia, ReplaceClipMedia, TrackTarget,
+    AddClips, AddVoiceover, NewClipSource, Placement, RemoveClipsOfMedia, ReplaceClipMedia,
+    TrackTarget,
 };
 pub use cut::{DeleteClips, DeleteGap, SetMagnetic, Side, SplitClips, TrimToPlayhead};
 pub use effects::{
@@ -47,7 +48,7 @@ pub use effects::{
 pub use freeze::InsertFreezeFrame;
 pub use keyframes::{
     AnimRef, AnimTarget, ClearAnimation, KeyframeRef, MIX_PARAM, MoveKeyframes, RemoveKeyframes,
-    SetKeyframeEasing, ToggleKeyframe,
+    SetKeyframeEasing, SetVolumeKeyframe, ToggleKeyframe,
 };
 pub use layout::{ApplySplitLayout, Cell, SplitLayout};
 pub use linking::{DetachAudio, LinkClips, UnlinkClips};
@@ -62,7 +63,7 @@ pub use tracking::{
     AddTrackedRegion, FollowTrackedRegion, RemoveTrackedRegion, RenameTrackedRegion,
     next_region_number,
 };
-pub use tracks::{MoveTrack, SetTrackFlag, TrackFlag};
+pub use tracks::{MoveTrack, SetMasterVolume, SetTrackFlag, SetTrackVolume, TrackFlag};
 pub use transitions::{SetTransition, SetTransitionDuration, SetTransitionParam, TransitionChoice};
 
 use serde::{Deserialize, Serialize};
@@ -237,6 +238,14 @@ pub enum HistoryLabel {
     BlurTrackedObject,
     /// A clip's position or an effect's point keyed to a tracked object.
     FollowObject,
+    /// Changing a track's volume (one drag or typed value, F2.81).
+    SetTrackVolume,
+    /// Changing the master volume (one drag or typed value, F2.81).
+    SetMasterVolume,
+    /// A recorded voiceover take: its media, a new audio track and its clip (F2.78).
+    RecordVoiceover,
+    /// Writing the sound of media items to new audio files and adding them (F2.77).
+    ExtractAudio,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
