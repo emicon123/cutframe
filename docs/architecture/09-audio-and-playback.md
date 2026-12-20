@@ -21,7 +21,8 @@ picks the frame for that time. Without an output device the same path runs on wa
 | Feeder thread, `AudioEngine` handle, stream lifecycle | `crates/engine/src/audio/feeder.rs` | implemented |
 | Ring and `AudioBlock` | `crates/engine/src/audio/ring.rs` | implemented |
 | Real-time callback | `crates/engine/src/audio/callback.rs` (`OutputCallback`) | implemented |
-| Mixer (shared with export) | `crates/engine/src/audio/mix.rs` (`mix_block`) | implemented |
+| Mixer (shared with export), `MixLevels` | `crates/engine/src/audio/mix.rs` (`mix_block`) | implemented |
+| Level meters: level ring, `take_due`, `AudioEngine::take_levels`, `audio-levels` | `crates/engine/src/audio/levels.rs`, `src-tauri/src/preview/mod.rs` (`LevelThrottle`) | implemented (0610 B2) |
 | Audio readers, `AudioSources` | `crates/engine/src/audio/reader.rs` | implemented |
 | Audio pace per voice: `AudioPace`, `TimeStage` (speed, pitch, reverse) | `crates/engine/src/audio/stretch.rs`, `reader.rs` (`PacedVoice`) | implemented (0370) |
 
@@ -94,20 +95,32 @@ flowchart LR
 
 ## 6. Mixer and readers
 
-> Task 0610 B1 added `Track.volume`, `Project.master_volume` and `AudioProps.pan` (with
-> `AudioProps::pan_gains`) to the model; the mixer does not apply them yet (step B2 of
-> `design/audio-basics.md`: voice × clip gain × pan × track volume → sum → × master → clamp).
-
-- `mix_block(project, start, frames, sample_rate, sources, out)` mixes every clip with `audio`
-  props on an unmuted track (main-track video clips with audio included; hidden tracks still sound;
+- `mix_block(project, start, frames, sample_rate, sources, out, levels)` mixes every clip with
+  `audio` props on an unmuted track with `volume > 0` (a track at 0 is skipped and not read) (main-track video clips with audio included; hidden tracks still sound;
   voices faster than 4x, `MAX_SOUNDING_SPEED`, are skipped and not even read):
   gain `volume_at(local) × linear fade`, evaluated at the ends of pieces and ramped per sample.
   Pieces end at the fade knees, at every volume keyframe (its first sample: keyframes are
   sample-accurate) and, inside an animated (non-hold) volume segment, every 64 frames, so eased
   curves and keyframed volume under a fade stay within 0.1 dB of the per-sample value; a `hold`
   segment keeps its value up to the next keyframe's sample (task 0520). The cut points come from
-  binary searches over the sorted keyframes: no allocation. Sample-accurate clip boundaries, sum then clamp to −1..=1. Playback calls it at the device rate,
-  export (0390) at the project rate with `MIX_CHUNK_FRAMES = 1024`.
+  binary searches over the sorted keyframes: no allocation. Sample-accurate clip boundaries.
+  The gain path (0610, `design/audio-basics.md` §5.1): voice PCM × (clip volume × fade, ramped) ×
+  pan (`AudioProps::pan_gains`: capped equal-power balance, exactly unity at the centre) × track
+  volume → sum → × `Project.master_volume` → master peak → clamp to −1..=1. Playback calls it at
+  the device rate, export (0390), audio-only export and the transcription mixdown at the project
+  rate with `MIX_CHUNK_FRAMES = 1024`; all of them pass `levels: None` except the feeder.
+- **Meters (0610 B2):** with `Some(&mut MixLevels)` the block's peaks are written: `master`
+  (L, R after the master volume, before the clamp) and up to `MAX_METERED_TRACKS = 32`
+  `(TrackId, peak)` for tracks with a voice that sounded (a track's clips never overlap, so the
+  maximum over its voices' post-gain peaks is the peak of its sum). `MixLevels` is `Copy` and
+  fixed-size, so the mixer still never allocates. The feeder pushes one `LevelFrame` (session,
+  seek generation, epoch, block time, levels) per mixed 1x block into a second `rtrb` ring of 128
+  frames (a full ring drops the new frame). `AudioEngine::take_levels` (through
+  `AudioSink::take_levels`) folds the frames the **clock** says are audible (same session and
+  seek generation; an older epoch, or the same epoch with `time <= reading.time`) and drops stale
+  ones. The tick reporter on the render thread (`report_ticks`, ≤ 60 Hz while playing) calls it
+  and `LevelThrottle` emits `audio-levels` at most every 33 ms, plus one silent event on the tick
+  that reports the stop. The output callback, `AudioBlock` and the clock are unchanged.
 - `AudioReader` decodes one audio stream with its own `AVFormatContext`, resamples to stereo `f32`
   with `swresample` (mono plays on both channels at full level), seeks sample-accurately (decoding
   from 200 ms before the target, honouring `origin`). `AudioSources` reuses a reader across split

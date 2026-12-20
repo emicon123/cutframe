@@ -1309,6 +1309,7 @@ export const commands = {
 /** Events */
 export const events = {
 	appInfoChanged: makeEvent<AppInfoChanged_Serialize, AppInfoChanged_Deserialize>("app-info-changed"),
+	audioLevels: makeEvent<AudioLevels, AudioLevels>("audio-levels"),
 	exportCapabilitiesChanged: makeEvent<ExportCapabilitiesChanged, ExportCapabilitiesChanged>("export-capabilities-changed"),
 	exportReport: makeEvent<ExportReport_Serialize, ExportReport_Deserialize>("export-report"),
 	faceBlurReport: makeEvent<FaceBlurReport, FaceBlurReport>("face-blur-report"),
@@ -1491,6 +1492,20 @@ export type AudioExportFormat =
 "mp3" | 
 /**  AAC-LC, 256 kbps, in an MP4 audio file (`.m4a`). */
 "aac";
+
+/**
+ *  Peaks of what was audible since the previous event (audio-basics.md §4, F2.82), linear (1.0 =
+ *  0 dBFS; above 1 the master clips). `master` is after the master volume, before the final
+ *  clamp. A track is listed when one of its voices played in the window; unlisted tracks are
+ *  silent (at most 32 tracks are metered). Emitted from the render thread at most 30 Hz while
+ *  playing at 1x, read against the audio clock so the meters move with what is heard; once with
+ *  zeros and no tracks when playback stops. Never while paused, scrubbing or shuttling. The UI
+ *  does peak hold and fall-off.
+ */
+export type AudioLevels = {
+	master: StereoLevel,
+	tracks: TrackLevel[],
+};
 
 /**  Audio properties of a clip that makes sound. */
 export type AudioProps = AudioProps_Serialize | AudioProps_Deserialize;
@@ -4629,6 +4644,12 @@ export type SplitLayout =
 /**  Four quarters, row by row. */
 "grid";
 
+/**  A stereo peak, linear (1.0 = 0 dBFS). */
+export type StereoLevel = {
+	left: number | null,
+	right: number | null,
+};
+
 /**  The format of a still-frame export, at the canvas size. */
 export type StillFormat = 
 /**  PNG (`.png`), lossless. */
@@ -4908,6 +4929,15 @@ export type TrackKind = "video" | "audio" | "text" |
  *  clips whose effects run over everything composited below them.
  */
 "adjustment";
+
+/**
+ *  One track's peak in an `audio-levels` event, linear (1.0 = 0 dBFS): after clip volume, fade,
+ *  pan and track volume, before the master volume.
+ */
+export type TrackLevel = {
+	track: TrackId,
+	peak: number | null,
+};
 
 /**  The track a drop lands on. */
 export type TrackTarget = { kind: "existing"; track: TrackId } | 

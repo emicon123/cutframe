@@ -106,6 +106,7 @@ fn mix_at(
             rate,
             sources,
             &mut buf,
+            None,
         );
         out.extend(buf);
         done += n;

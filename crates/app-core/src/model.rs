@@ -17,6 +17,9 @@ macro_rules! id_type {
         pub struct $name(pub ::uuid::Uuid);
 
         impl $name {
+            /// The all-zero identifier: a placeholder in fixed-size buffers, never a real id.
+            pub const NIL: Self = Self(::uuid::Uuid::nil());
+
             /// A new time-ordered (UUID v7) identifier.
             pub fn new() -> Self {
                 Self(::uuid::Uuid::now_v7())

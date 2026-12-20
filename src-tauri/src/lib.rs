@@ -44,9 +44,9 @@ use tauri_specta::{Builder, Event, collect_commands, collect_events};
 
 use crate::ipc::commands;
 use crate::ipc::events::{
-    AppInfoChanged, ExportCapabilitiesChanged, ExportReport, FaceBlurReport, JobFinished,
-    JobProgress, McpStatusChanged, MediaJobReport, ObjectTrackingReport, OpenFileRequested,
-    PlaybackTick, PreviewLayout, PreviewPointer, ProjectChanged, QuitRequested,
+    AppInfoChanged, AudioLevels, ExportCapabilitiesChanged, ExportReport, FaceBlurReport,
+    JobFinished, JobProgress, McpStatusChanged, MediaJobReport, ObjectTrackingReport,
+    OpenFileRequested, PlaybackTick, PreviewLayout, PreviewPointer, ProjectChanged, QuitRequested,
     TranscriptionReport, UpdateProgress,
 };
 use crate::jobs::{JobManager, Priority, TauriJobHost};
@@ -247,7 +247,8 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             TranscriptionReport,
             FaceBlurReport,
             ObjectTrackingReport,
-            McpStatusChanged
+            McpStatusChanged,
+            AudioLevels
         ])
         // The only place the UI gets the project file extension from (ADR-0002 amendment §1).
         .constant("PROJECT_FILE_EXTENSION", app_core::PROJECT_FILE_EXTENSION)

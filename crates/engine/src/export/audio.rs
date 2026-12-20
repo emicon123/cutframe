@@ -314,6 +314,7 @@ impl AudioEncoder {
             self.sample_rate,
             &mut self.sources,
             &mut self.mix,
+            None,
         );
         self.frame
             .make_writable()

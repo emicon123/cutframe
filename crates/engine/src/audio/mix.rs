@@ -5,8 +5,11 @@
 //! main-track video clips with audio included. Each voice's PCM comes from a [`PcmProvider`],
 //! times `volume.at(local) x fade(local)`, the gain evaluated at the ends of each piece and
 //! ramped per sample (pieces end at fade knees, volume keyframes and every 64 frames inside an
-//! animated volume segment); clip boundaries and keyframes are sample-accurate. The voices are summed, then
-//! clamped to -1..=1. `mix_block` itself never allocates (the per-voice scratch is on the stack).
+//! animated volume segment); clip boundaries and keyframes are sample-accurate. Each voice is
+//! then scaled by its clip's pan gains ([`AudioProps::pan_gains`]) and its track's volume; the
+//! voices are summed, scaled by the master volume, metered ([`MixLevels`]) and clamped to
+//! -1..=1 (audio-basics.md §5.1). `mix_block` itself never allocates (the per-voice scratch and
+//! the levels are on the stack).
 //!
 //! Each voice carries its clip's [`AudioPace`] (clip-speed-audio.md §5.3): a chunk still asks
 //! for `clip.source_time(t)` of its first frame, and the provider plays `n` frames from there at
@@ -14,7 +17,7 @@
 //! skipped, not even read. Scrub grains ([`mix_scrub`]) play every voice at 1x forward.
 
 use app_core::media::MediaAsset;
-use app_core::model::{ClipId, ClipSource};
+use app_core::model::{ClipId, ClipSource, TrackId};
 use app_core::{AudioProps, Clip, Easing, Project, Time};
 
 use super::stretch::AudioPace;
@@ -23,6 +26,63 @@ use super::{sample_offset, samples_before};
 /// `mix_block` asks a provider for at most this many frames per read (export uses blocks of
 /// exactly this size, the AAC frame).
 pub const MIX_CHUNK_FRAMES: usize = 1024;
+
+/// Tracks past this many sounding ones in a block are not metered (fixed size, so `mix_block`
+/// stays allocation-free).
+pub const MAX_METERED_TRACKS: usize = 32;
+
+/// Peaks of one mixed block (audio-basics.md §5.1), linear: 1.0 = 0 dBFS. Fixed size and `Copy`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MixLevels {
+    /// Left and right peak of the mix after the master volume, before the final clamp (above
+    /// 1 the output clips).
+    pub master: [f32; 2],
+    /// The post-gain peak of each track that had a sounding voice in the block; the first
+    /// `count` entries are used.
+    pub tracks: [(TrackId, f32); MAX_METERED_TRACKS],
+    pub count: u8,
+}
+
+impl MixLevels {
+    /// Silence, no tracks.
+    pub const SILENT: MixLevels = MixLevels {
+        master: [0.0; 2],
+        tracks: [(TrackId::NIL, 0.0); MAX_METERED_TRACKS],
+        count: 0,
+    };
+
+    /// The listed tracks and their peaks.
+    pub fn tracks(&self) -> &[(TrackId, f32)] {
+        &self.tracks[..usize::from(self.count)]
+    }
+
+    /// Raises `track`'s peak to at least `peak`, adding the track if it is new and there is
+    /// room.
+    pub fn raise_track(&mut self, track: TrackId, peak: f32) {
+        let count = usize::from(self.count);
+        if let Some(entry) = self.tracks[..count].iter_mut().find(|(id, _)| *id == track) {
+            entry.1 = entry.1.max(peak);
+        } else if count < MAX_METERED_TRACKS {
+            self.tracks[count] = (track, peak);
+            self.count += 1;
+        }
+    }
+
+    /// Folds `other` in: the maximum of every peak.
+    pub fn merge(&mut self, other: &MixLevels) {
+        self.master[0] = self.master[0].max(other.master[0]);
+        self.master[1] = self.master[1].max(other.master[1]);
+        for &(track, peak) in other.tracks() {
+            self.raise_track(track, peak);
+        }
+    }
+}
+
+impl Default for MixLevels {
+    fn default() -> Self {
+        Self::SILENT
+    }
+}
 
 /// One voice's read: PCM of `media` from `source_time` on.
 #[derive(Debug, Clone, Copy)]
@@ -51,7 +111,8 @@ pub trait PcmProvider {
 
 /// Mixes `frames` frames of the timeline from `start` at `sample_rate` into `out` (stereo
 /// interleaved, at least `2 x frames` long; the first `2 x frames` values are written). Frame
-/// `k` is the timeline time `start + sample_offset(k)`.
+/// `k` is the timeline time `start + sample_offset(k)`. With `levels`, the block's peaks are
+/// written there (playback meters); export passes `None`.
 pub fn mix_block(
     project: &Project,
     start: Time,
@@ -59,8 +120,18 @@ pub fn mix_block(
     sample_rate: u32,
     sources: &mut dyn PcmProvider,
     out: &mut [f32],
+    levels: Option<&mut MixLevels>,
 ) {
-    mix(project, start, frames, sample_rate, sources, out, true);
+    mix(
+        project,
+        start,
+        frames,
+        sample_rate,
+        sources,
+        out,
+        true,
+        levels,
+    );
 }
 
 /// [`mix_block`] for a scrub grain (playback.md §6.5): every voice plays at 1x forward from its
@@ -74,9 +145,22 @@ pub fn mix_scrub(
     sources: &mut dyn PcmProvider,
     out: &mut [f32],
 ) {
-    mix(project, start, frames, sample_rate, sources, out, false);
+    mix(
+        project,
+        start,
+        frames,
+        sample_rate,
+        sources,
+        out,
+        false,
+        None,
+    );
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the private body of the two public entry points"
+)]
 fn mix(
     project: &Project,
     start: Time,
@@ -85,13 +169,20 @@ fn mix(
     sources: &mut dyn PcmProvider,
     out: &mut [f32],
     paced: bool,
+    mut levels: Option<&mut MixLevels>,
 ) {
     let out = &mut out[..2 * frames];
     out.fill(0.0);
+    if let Some(levels) = levels.as_deref_mut() {
+        *levels = MixLevels::SILENT;
+    }
     sources.begin_block();
     let end = start + sample_offset(frames as i64, sample_rate);
     let mut scratch = [0.0f32; 2 * MIX_CHUNK_FRAMES];
-    for track in project.tracks.iter().filter(|t| !t.muted) {
+    // A track at volume 0 is skipped like a muted one: not even read.
+    for track in project.tracks.iter().filter(|t| !t.muted && t.volume > 0.0) {
+        // The track's peak over its voices (its clips never overlap: the peak of its sum).
+        let mut track_peak: Option<f32> = None;
         let first = track.clips.partition_point(|c| c.end() <= start);
         for clip in track.clips[first..].iter().take_while(|c| c.start < end) {
             let (Some(props), ClipSource::Media { media, .. }) = (&clip.audio, &clip.source) else {
@@ -126,20 +217,35 @@ fn mix(
                     pace,
                 };
                 if sources.read(&voice, pcm) {
+                    let (pan_left, pan_right) = props.pan_gains();
                     let gain = Gain {
                         clip,
                         props,
                         start,
                         sample_rate,
+                        channels: [pan_left * track.volume, pan_right * track.volume],
                     };
-                    gain.apply(a, a + n, pcm, out);
+                    let peak = gain.apply(a, a + n, pcm, out);
+                    track_peak = Some(track_peak.unwrap_or(0.0).max(peak));
                 }
                 a += n;
             }
         }
+        if let (Some(levels), Some(peak)) = (levels.as_deref_mut(), track_peak) {
+            levels.raise_track(track.id, peak);
+        }
     }
-    for sample in out.iter_mut() {
-        *sample = sample.clamp(-1.0, 1.0);
+    let master = project.master_volume;
+    let mut peaks = [0.0f32; 2];
+    for frame in out.as_chunks_mut::<2>().0 {
+        for (sample, peak) in frame.iter_mut().zip(&mut peaks) {
+            let value = *sample * master;
+            *peak = peak.max(value.abs());
+            *sample = value.clamp(-1.0, 1.0);
+        }
+    }
+    if let Some(levels) = levels {
+        levels.master = peaks;
     }
 }
 
@@ -153,6 +259,8 @@ struct Gain<'a> {
     props: &'a AudioProps,
     start: Time,
     sample_rate: u32,
+    /// The constant per-channel factors: pan gain x track volume, left and right.
+    channels: [f32; 2],
 }
 
 impl Gain<'_> {
@@ -185,7 +293,8 @@ impl Gain<'_> {
         usize::try_from(k.max(0)).unwrap_or(usize::MAX).clamp(a, b)
     }
 
-    /// Adds `pcm` (the voice's frames `a..b` of the block) times the gain into `out`.
+    /// Adds `pcm` (the voice's frames `a..b` of the block) times the gain into `out`, and
+    /// returns the peak of what it added (the larger channel).
     ///
     /// The gain `volume x fade_in x fade_out` is evaluated at the ends of pieces and ramped
     /// linearly per sample (design `effects.md` §5.6). Pieces end at the fade knees, at every
@@ -194,8 +303,10 @@ impl Gain<'_> {
     /// volume under a fade are followed within 0.1 dB. A `hold` segment keeps its value up to
     /// the next keyframe's sample. The cuts come from the sorted keyframes by binary search: no
     /// allocation.
-    fn apply(&self, a: usize, b: usize, pcm: &[f32], out: &mut [f32]) {
+    fn apply(&self, a: usize, b: usize, pcm: &[f32], out: &mut [f32]) -> f32 {
         let volume = &self.props.volume;
+        let [left, right] = self.channels;
+        let mut peak = 0.0f32;
         let knees = [
             self.frame_of(self.props.fade_in, a, b),
             self.frame_of(self.clip.duration - self.props.fade_out, a, b),
@@ -226,11 +337,15 @@ impl Gain<'_> {
             for j in p..q {
                 let g = g0 + step * (j - p) as f32;
                 let i = 2 * (j - a);
-                out[2 * j] += pcm[i] * g;
-                out[2 * j + 1] += pcm[i + 1] * g;
+                let l = pcm[i] * g * left;
+                let r = pcm[i + 1] * g * right;
+                out[2 * j] += l;
+                out[2 * j + 1] += r;
+                peak = peak.max(l.abs()).max(r.abs());
             }
             p = q;
         }
+        peak
     }
 }
 
@@ -326,7 +441,7 @@ pub(crate) mod tests {
 
     fn mix(project: &Project, start: Time, frames: usize, sources: &mut Constant) -> Vec<f32> {
         let mut out = vec![9.0; 2 * frames];
-        mix_block(project, start, frames, SR, sources, &mut out);
+        mix_block(project, start, frames, SR, sources, &mut out, None);
         out
     }
 
@@ -638,5 +753,144 @@ pub(crate) mod tests {
             sources.reads[1].1,
             clip.source_time(sample_offset(1_024, SR)).unwrap()
         );
+    }
+
+    fn mix_levels(
+        project: &Project,
+        frames: usize,
+        sources: &mut Constant,
+    ) -> (Vec<f32>, MixLevels) {
+        let mut out = vec![9.0; 2 * frames];
+        let mut levels = MixLevels {
+            count: 3,
+            ..MixLevels::SILENT
+        };
+        mix_block(
+            project,
+            Time::ZERO,
+            frames,
+            SR,
+            sources,
+            &mut out,
+            Some(&mut levels),
+        );
+        (out, levels)
+    }
+
+    #[test]
+    fn track_volume_scales_and_a_silent_track_is_not_read() {
+        let asset = audio_asset(10);
+        let clip = audio_clip(asset.id, Time::ZERO, Time::from_seconds(1), Time::ZERO);
+        let mut project = project_with(vec![clip], asset);
+        project.tracks[1].volume = 0.5;
+        let out = mix(&project, Time::ZERO, 16, &mut Constant::default());
+        assert_eq!(&out[..2], &[0.5, 0.25]);
+        project.tracks[1].volume = 0.0;
+        let mut sources = Constant::default();
+        let out = mix(&project, Time::ZERO, 16, &mut sources);
+        assert!(out.iter().all(|&s| s == 0.0));
+        assert!(sources.reads.is_empty(), "a track at 0 is not even read");
+    }
+
+    #[test]
+    fn master_volume_scales_before_the_clamp_and_is_metered_before_it() {
+        let asset = audio_asset(10);
+        let clip = audio_clip(asset.id, Time::ZERO, Time::from_seconds(1), Time::ZERO);
+        let mut project = project_with(vec![clip], asset);
+        project.master_volume = 0.5;
+        let out = mix(&project, Time::ZERO, 16, &mut Constant::default());
+        assert_eq!(&out[..2], &[0.5, 0.25]);
+        project.master_volume = 3.0;
+        let (out, levels) = mix_levels(&project, 16, &mut Constant::default());
+        assert_eq!(&out[..2], &[1.0, 1.0], "clamped");
+        assert_eq!(levels.master, [3.0, 1.5], "metered before the clamp");
+        // The track peak is before the master volume.
+        assert_eq!(levels.tracks(), &[(project.tracks[1].id, 1.0)]);
+    }
+
+    #[test]
+    fn pan_moves_a_stereo_voice_with_unity_at_the_near_side() {
+        let asset = audio_asset(10);
+        let mut clip = audio_clip(asset.id, Time::ZERO, Time::from_seconds(1), Time::ZERO);
+        clip.audio.as_mut().unwrap().pan = -1.0;
+        let mut project = project_with(vec![clip], asset);
+        let out = mix(&project, Time::ZERO, 16, &mut Constant::default());
+        assert_eq!(&out[..2], &[1.0, 0.0], "hard left");
+        project.tracks[1].clips[0].audio.as_mut().unwrap().pan = 0.5;
+        let out = mix(&project, Time::ZERO, 16, &mut Constant::default());
+        let (l, r) = project.tracks[1].clips[0]
+            .audio
+            .as_ref()
+            .unwrap()
+            .pan_gains();
+        assert!(l < 1.0 && r == 1.0);
+        assert!((out[0] - l).abs() < 1e-6 && (out[1] - 0.5).abs() < 1e-6);
+        project.tracks[1].clips[0].audio.as_mut().unwrap().pan = 0.0;
+        let out = mix(&project, Time::ZERO, 16, &mut Constant::default());
+        assert_eq!(&out[..2], &[1.0, 0.5], "centre is unchanged");
+    }
+
+    #[test]
+    fn levels_list_sounding_tracks_with_their_post_gain_peaks() {
+        let asset = audio_asset(10);
+        let mut a = audio_clip(asset.id, Time::ZERO, Time::from_seconds(1), Time::ZERO);
+        a.audio.as_mut().unwrap().volume = Animated::constant(0.5);
+        let mut project = project_with(vec![a], asset.clone());
+        project.tracks[1].volume = 0.5;
+        let mut silent_track = Track::new(TrackKind::Audio, "Audio 2");
+        silent_track.clips.push(audio_clip(
+            asset.id,
+            Time::from_seconds(5),
+            Time::from_seconds(1),
+            Time::ZERO,
+        ));
+        project.tracks.push(silent_track);
+        let (_, levels) = mix_levels(&project, 64, &mut Constant::default());
+        assert_eq!(levels.tracks(), &[(project.tracks[1].id, 0.25)]);
+        assert_eq!(levels.master, [0.25, 0.125]);
+        // Nothing sounds: no tracks, silent master (the stale count is reset).
+        project.tracks[1].muted = true;
+        let (_, levels) = mix_levels(&project, 64, &mut Constant::default());
+        assert_eq!(levels, MixLevels::SILENT);
+    }
+
+    #[test]
+    fn levels_merge_by_maximum_and_cap_the_track_count() {
+        let mut levels = MixLevels::SILENT;
+        let ids: Vec<TrackId> = (0..=MAX_METERED_TRACKS).map(|_| TrackId::new()).collect();
+        for (i, id) in ids.iter().enumerate() {
+            levels.raise_track(*id, i as f32);
+        }
+        assert_eq!(levels.tracks().len(), MAX_METERED_TRACKS);
+        let mut other = MixLevels {
+            master: [2.0, 0.0],
+            ..MixLevels::SILENT
+        };
+        other.raise_track(ids[0], 7.0);
+        other.raise_track(ids[1], 0.5);
+        levels.merge(&other);
+        assert_eq!(levels.master, [2.0, 0.0]);
+        assert_eq!(levels.tracks()[0], (ids[0], 7.0));
+        assert_eq!(levels.tracks()[1], (ids[1], 1.0));
+    }
+
+    #[test]
+    fn scrub_grains_apply_track_volume_pan_and_master() {
+        let asset = audio_asset(10);
+        let mut clip = audio_clip(asset.id, Time::ZERO, Time::from_seconds(1), Time::ZERO);
+        clip.audio.as_mut().unwrap().pan = 1.0;
+        let mut project = project_with(vec![clip], asset);
+        project.tracks[1].volume = 0.5;
+        project.master_volume = 0.5;
+        let mut out = vec![0.0; 2 * 16];
+        mix_scrub(
+            &project,
+            Time::ZERO,
+            16,
+            SR,
+            &mut Constant::default(),
+            &mut out,
+        );
+        assert_eq!(&out[..2], &[0.0, 0.125]);
     }
 }

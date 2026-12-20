@@ -60,6 +60,12 @@ pub trait AudioSink: Send + Sync {
         AudioStats::default()
     }
 
+    /// The peaks of what became audible since the previous call (audio-basics.md §5.2), or
+    /// `None` when nothing did (paused, preroll, shuttle rates, no sound).
+    fn take_levels(&self) -> Option<crate::audio::MixLevels> {
+        None
+    }
+
     /// Called once with the transport this sink serves, so it can pause it (device lost).
     fn attach(&self, playback: Weak<Playback>) {
         let _ = playback;
@@ -151,6 +157,10 @@ impl AudioSink for EngineAudio {
             underruns: u32::try_from(self.engine.underruns()).unwrap_or(u32::MAX),
             ring_min_fill: self.engine.take_ring_min_fill().unwrap_or(0),
         }
+    }
+
+    fn take_levels(&self) -> Option<crate::audio::MixLevels> {
+        self.engine.take_levels()
     }
 
     fn attach(&self, playback: Weak<Playback>) {

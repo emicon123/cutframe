@@ -130,9 +130,9 @@ impl Sim {
     fn feed(&mut self, sources: &mut dyn PcmProvider) {
         let looping = self.looping;
         while RING_BLOCKS - self.producer.slots() < TARGET_FILL_BLOCKS {
-            let Some(block) = self
-                .maker
-                .next(&self.project, looping, sources, &mut self.epochs)
+            let Some((block, _)) =
+                self.maker
+                    .next(&self.project, looping, sources, &mut self.epochs, None)
             else {
                 break;
             };
@@ -298,7 +298,7 @@ fn the_end_stops_at_the_duration() {
     assert_eq!(last.2, Time::from_seconds(1));
     assert!(
         sim.maker
-            .next(&sim.project, false, &mut sources, &mut sim.epochs)
+            .next(&sim.project, false, &mut sources, &mut sim.epochs, None)
             .is_none()
     );
     let first = sim.dac0;

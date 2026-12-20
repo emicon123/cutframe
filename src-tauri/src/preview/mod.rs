@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use app_core::Project;
 use arc_swap::ArcSwap;
+use engine::audio::MixLevels;
 use engine::playback::{Playback, PlaybackTicks};
 use engine::preview::{GpuChanged, LayoutChanged, MediaUnavailable, PreviewHandle, PreviewSetup};
 use engine::render::{
@@ -28,7 +29,7 @@ use engine::transport::PlayState;
 use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_specta::Event;
 
-use crate::ipc::events::{self, AppInfoChanged, PlaybackTick};
+use crate::ipc::events::{self, AppInfoChanged, AudioLevels, PlaybackTick};
 use crate::ipc::types::{AppInfo, PreviewCursor, PreviewMode, PreviewRect};
 
 /// Largest frame served to the UI in `frames` mode.
@@ -420,10 +421,13 @@ fn report_gpu_changes(app: AppHandle, native: Arc<AtomicBool>) -> GpuChanged {
 }
 
 /// The engine's tick callback (render thread): pauses background preview jobs while the
-/// transport plays (media-import.md §6.1) and emits `playback-tick`, which never blocks.
+/// transport plays (media-import.md §6.1) and emits `playback-tick`, which never blocks; then
+/// the level meters (`audio-levels`, audio-basics.md §5.2).
 fn report_ticks(app: AppHandle) -> PlaybackTicks {
+    let meters = Mutex::new(LevelThrottle::default());
     Box::new(move |status| {
-        if let Some(state) = app.try_state::<crate::state::AppState>() {
+        let state = app.try_state::<crate::state::AppState>();
+        if let Some(state) = &state {
             state
                 .jobs
                 .pause_background(status.state != PlayState::Paused);
@@ -431,7 +435,64 @@ fn report_ticks(app: AppHandle) -> PlaybackTicks {
         if let Err(err) = PlaybackTick::from(status).emit(&app) {
             tracing::warn!(%err, "cannot emit playback-tick");
         }
+        let Some(preview) = state.as_ref().and_then(|state| state.preview.as_ref()) else {
+            return;
+        };
+        // Taken also while paused: drops the frames of a stopped session.
+        let taken = preview.playback().audio().take_levels();
+        let playing = status.state != PlayState::Paused;
+        let due = meters
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .on_tick(std::time::Instant::now(), playing, taken);
+        if let Some(levels) = due
+            && let Err(err) = AudioLevels::from(&levels).emit(&app)
+        {
+            tracing::warn!(%err, "cannot emit audio-levels");
+        }
     })
+}
+
+/// The shortest gap between two `audio-levels` events (at most 30 Hz).
+const LEVELS_INTERVAL: Duration = Duration::from_millis(33);
+
+/// Throttles `audio-levels` (audio-basics.md §5.2): folds the levels of the ticks in between,
+/// and sends one silent event when playback stops after levels were sent.
+#[derive(Debug, Default)]
+struct LevelThrottle {
+    pending: Option<MixLevels>,
+    last: Option<std::time::Instant>,
+    /// Levels were sent since the last silent event.
+    sounding: bool,
+}
+
+impl LevelThrottle {
+    /// The levels to emit on this tick, if any.
+    fn on_tick(
+        &mut self,
+        now: std::time::Instant,
+        playing: bool,
+        taken: Option<MixLevels>,
+    ) -> Option<MixLevels> {
+        if !playing {
+            self.pending = None;
+            self.last = None;
+            return std::mem::take(&mut self.sounding).then_some(MixLevels::SILENT);
+        }
+        if let Some(taken) = taken {
+            self.pending.get_or_insert(MixLevels::SILENT).merge(&taken);
+        }
+        if self
+            .last
+            .is_some_and(|last| now.duration_since(last) < LEVELS_INTERVAL)
+        {
+            return None;
+        }
+        let levels = self.pending.take()?;
+        self.last = Some(now);
+        self.sounding = true;
+        Some(levels)
+    }
 }
 
 /// The engine's layout callback (render thread, only while paused and on change): emits
@@ -484,6 +545,36 @@ mod tests {
             width,
             height,
         }
+    }
+
+    #[test]
+    fn levels_are_throttled_to_30_hz_and_end_with_one_silent_event() {
+        use std::time::Instant;
+        let mut throttle = LevelThrottle::default();
+        let t0 = Instant::now();
+        let loud = |peak: f32| MixLevels {
+            master: [peak, peak],
+            ..MixLevels::SILENT
+        };
+        assert_eq!(
+            throttle.on_tick(t0, true, None),
+            None,
+            "nothing audible yet"
+        );
+        assert_eq!(throttle.on_tick(t0, true, Some(loud(0.5))), Some(loud(0.5)));
+        let tick = Duration::from_millis(17);
+        assert_eq!(throttle.on_tick(t0 + tick, true, Some(loud(0.9))), None);
+        // The next event folds the ticks in between.
+        assert_eq!(
+            throttle.on_tick(t0 + 2 * tick, true, Some(loud(0.2))),
+            Some(loud(0.9))
+        );
+        assert_eq!(
+            throttle.on_tick(t0 + 3 * tick, false, None),
+            Some(MixLevels::SILENT),
+            "one silent event on stop"
+        );
+        assert_eq!(throttle.on_tick(t0 + 4 * tick, false, None), None);
     }
 
     #[test]

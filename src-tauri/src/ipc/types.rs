@@ -2654,3 +2654,18 @@ impl ParamInfo {
 fn millis(milliseconds: u32) -> Time {
     Time::from_flicks(i64::from(milliseconds) * app_core::FLICKS_PER_SECOND / 1000)
 }
+
+/// A stereo peak, linear (1.0 = 0 dBFS).
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize, specta::Type)]
+pub struct StereoLevel {
+    pub left: f32,
+    pub right: f32,
+}
+
+/// One track's peak in an `audio-levels` event, linear (1.0 = 0 dBFS): after clip volume, fade,
+/// pan and track volume, before the master volume.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, specta::Type)]
+pub struct TrackLevel {
+    pub track: TrackId,
+    pub peak: f32,
+}

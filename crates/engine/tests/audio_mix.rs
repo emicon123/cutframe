@@ -97,6 +97,7 @@ fn mix(project: &Project, sources: &mut AudioSources, start: Time, frames: usize
             SR,
             sources,
             &mut buf,
+            None,
         );
         out.extend(buf);
         done += n;
@@ -309,4 +310,31 @@ fn the_speech_mix_is_16k_mono() {
         mix_speech_audio(&project, &AtomicBool::new(true), &mut |_, _| {}),
         Err(Cancelled)
     );
+}
+
+/// Export parity for the mixer gains (audio-basics.md §9): export, audio-only export and
+/// playback all mix with `mix_block`, so a real source through it shows the gain path: a track at
+/// 50 %, the clip panned hard left and the master at 50 % give a quarter on the left and silence
+/// on the right, RMS within 0.1 dB.
+#[test]
+fn track_volume_pan_and_master_volume_scale_a_real_source() {
+    let path = fixture("sine-1k-48k.flac");
+    let asset = asset_at(&path);
+    let id = asset.id;
+    let mut panned = clip(id, Time::ZERO, Time::from_seconds(1), Time::ZERO);
+    panned.audio.as_mut().unwrap().pan = -1.0;
+    let mut project = project(asset, vec![panned]);
+    project.tracks[1].volume = 0.5;
+    project.master_volume = 0.5;
+    let mut sources = AudioSources::new();
+    let out = mix(&project, &mut sources, Time::ZERO, 24_000);
+    let rms = |samples: Vec<f32>| {
+        (samples.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / samples.len() as f64).sqrt()
+    };
+    let right: Vec<f32> = out.iter().skip(1).step_by(2).copied().collect();
+    assert!(right.iter().all(|&s| s == 0.0), "panned hard left");
+    let got = rms(left(&out));
+    let want = rms(sine(0.25, 0.0, 24_000));
+    let db = 20.0 * (got / want).log10();
+    assert!(db.abs() < 0.1, "{got} vs {want} ({db} dB)");
 }

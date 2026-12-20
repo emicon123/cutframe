@@ -36,8 +36,8 @@
 //!   feeder thread; the transport pauses and emits a tick. The next play reopens the default
 //!   device; without one the null output runs (one warning).
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -47,7 +47,8 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 
 use super::callback::{CallbackLoad, OutputCallback, OutputSample};
-use super::mix::{PcmProvider, mix_block, mix_scrub};
+use super::levels::{LevelConsumer, LevelFrame, LevelProducer, level_ring, take_due};
+use super::mix::{MixLevels, PcmProvider, mix_block, mix_scrub};
 use super::reader::AudioSources;
 use super::ring::{
     AudioBlock, AudioShared, BLOCK_FRAMES, BlockProducer, RING_BLOCKS, TARGET_FILL_BLOCKS, ring,
@@ -138,6 +139,8 @@ pub struct AudioEngine {
     shared: Arc<AudioShared>,
     clock: Arc<AudioClock>,
     info: Arc<ArcSwapOption<OutputInfo>>,
+    /// The level ring's consumer (audio-basics.md §5.2): non-real-time side only.
+    levels: Mutex<LevelConsumer>,
 }
 
 impl std::fmt::Debug for AudioEngine {
@@ -172,7 +175,9 @@ impl AudioEngine {
         let shared = Arc::new(AudioShared::new());
         let info = Arc::new(ArcSwapOption::empty());
         let clock = Arc::new(AudioClock::new(Arc::clone(&cell), Arc::clone(&transport)));
+        let (level_producer, level_consumer) = level_ring();
         let feeder = Feeder {
+            levels: level_producer,
             rx,
             transport,
             snapshot,
@@ -202,6 +207,7 @@ impl AudioEngine {
             shared,
             clock,
             info,
+            levels: Mutex::new(level_consumer),
         })
     }
 
@@ -295,6 +301,15 @@ impl AudioEngine {
     pub fn output(&self) -> Option<OutputInfo> {
         self.info.load().as_deref().copied()
     }
+
+    /// Folds the level frames that are audible by now (by the clock: same session and seek
+    /// generation, an older epoch, or the same epoch and `time <= reading.time`) into one
+    /// [`MixLevels`], dropping stale ones (audio-basics.md §5.2). `None` when nothing became
+    /// audible. Never blocks the feeder; callers on several threads take turns on a mutex.
+    pub fn take_levels(&self) -> Option<MixLevels> {
+        let mut consumer = self.levels.lock().unwrap_or_else(PoisonError::into_inner);
+        take_due(&mut consumer, self.cell.current_session(), self.clock.now())
+    }
 }
 
 impl Drop for AudioEngine {
@@ -380,14 +395,16 @@ impl BlockMaker {
         }
     }
 
-    /// The next block, `None` after the end. `epochs` hands out new epochs for loop wraps.
+    /// The next block, `None` after the end. `epochs` hands out new epochs for loop wraps. A
+    /// mixed (1x) block writes its peaks into `levels` and says so in the second value.
     pub fn next(
         &mut self,
         project: &Project,
         looping: bool,
         sources: &mut dyn PcmProvider,
         epochs: &mut u32,
-    ) -> Option<AudioBlock> {
+        levels: Option<&mut MixLevels>,
+    ) -> Option<(AudioBlock, bool)> {
         let duration = project.duration();
         let forward = self.rate > 0;
         if self.ended {
@@ -405,17 +422,19 @@ impl BlockMaker {
                 start = Time::ZERO;
             } else {
                 self.ended = true;
-                return Some(AudioBlock {
+                let block = AudioBlock {
                     last: true,
                     ..self.block(start)
-                });
+                };
+                return Some((block, false));
             }
         } else if !forward && start <= Time::ZERO {
             self.ended = true;
-            return Some(AudioBlock {
+            let block = AudioBlock {
                 last: true,
                 ..self.block(start)
-            });
+            };
+            return Some((block, false));
         }
         let speed = i64::from(self.rate.unsigned_abs());
         let remaining = if forward { duration - start } else { start };
@@ -433,7 +452,8 @@ impl BlockMaker {
             last: at_end && !(looping && forward),
             ..self.block(start)
         };
-        if self.rate == 1 {
+        let mixed = self.rate == 1;
+        if mixed {
             mix_block(
                 project,
                 start,
@@ -441,13 +461,14 @@ impl BlockMaker {
                 self.sample_rate,
                 sources,
                 &mut block.samples,
+                levels,
             );
         }
         self.index += 1;
         if block.last {
             self.ended = true;
         }
-        Some(block)
+        Some((block, mixed))
     }
 }
 
@@ -561,6 +582,8 @@ struct Output {
 
 struct Feeder {
     rx: Receiver<Msg>,
+    /// One [`LevelFrame`] per mixed block (meters); a full ring drops the new frame.
+    levels: LevelProducer,
     transport: Arc<TransportShared>,
     snapshot: Arc<dyn ProjectSource>,
     cell: Arc<ClockCell>,
@@ -816,14 +839,30 @@ impl Feeder {
             let project = self.snapshot.project();
             let looping = self.transport.looping();
             while fill < TARGET_FILL_BLOCKS {
-                let Some(block) =
-                    maker.next(&project, looping, &mut self.sources, &mut self.epochs)
-                else {
+                let mut levels = MixLevels::SILENT;
+                let Some((block, mixed)) = maker.next(
+                    &project,
+                    looping,
+                    &mut self.sources,
+                    &mut self.epochs,
+                    Some(&mut levels),
+                ) else {
                     break;
                 };
                 let ends = block.last;
+                let level_frame = LevelFrame {
+                    session: block.session,
+                    seek_gen: block.seek_gen,
+                    epoch: block.epoch,
+                    time: block.time,
+                    levels,
+                };
                 if output.producer.push(block).is_err() {
                     break;
+                }
+                if mixed {
+                    // Full: the meter misses this block; the feeder never waits.
+                    let _ = self.levels.push(level_frame);
                 }
                 fill += 1;
                 self.pushed += 1;

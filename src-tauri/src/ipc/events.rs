@@ -9,7 +9,7 @@ use super::IpcError;
 use super::types::{
     AppInfo, ExportCapabilities, ExportOutcome, JobId, JobStage, MediaFileResult, PlaybackTarget,
     PreviewBox, PreviewHandles, PreviewLayer, PreviewMask, PreviewPointerKind, ProjectState,
-    TransportStateView,
+    StereoLevel, TrackLevel, TransportStateView,
 };
 
 /// The session's encoder probe finished (once per session, after the first
@@ -282,4 +282,33 @@ pub enum UpdateProgress {
     /// The download or the verification failed; `installUpdate` may be called again. `error.kind`
     /// is `unavailable` (network), `updateRejected` (bad signature or file) or `io`/`internal`.
     Failed { error: IpcError },
+}
+
+/// Peaks of what was audible since the previous event (audio-basics.md §4, F2.82), linear (1.0 =
+/// 0 dBFS; above 1 the master clips). `master` is after the master volume, before the final
+/// clamp. A track is listed when one of its voices played in the window; unlisted tracks are
+/// silent (at most 32 tracks are metered). Emitted from the render thread at most 30 Hz while
+/// playing at 1x, read against the audio clock so the meters move with what is heard; once with
+/// zeros and no tracks when playback stops. Never while paused, scrubbing or shuttling. The UI
+/// does peak hold and fall-off.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, specta::Type, Event)]
+pub struct AudioLevels {
+    pub master: StereoLevel,
+    pub tracks: Vec<TrackLevel>,
+}
+
+impl From<&engine::audio::MixLevels> for AudioLevels {
+    fn from(levels: &engine::audio::MixLevels) -> Self {
+        Self {
+            master: StereoLevel {
+                left: levels.master[0],
+                right: levels.master[1],
+            },
+            tracks: levels
+                .tracks()
+                .iter()
+                .map(|&(track, peak)| TrackLevel { track, peak })
+                .collect(),
+        }
+    }
 }

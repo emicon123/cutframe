@@ -7,7 +7,9 @@
 //! - [`feeder`]: the `audio-feeder` thread and its handle [`AudioEngine`]: the `cpal` stream,
 //!   play, pause, seek, loop, shuttle rates, scrub grains, the null output without a device.
 //! - [`mix`]: [`mix_block`], the mixer shared by playback (device rate) and export (project
-//!   rate), over a [`PcmProvider`].
+//!   rate), over a [`PcmProvider`]: clip gain, pan, track and master volume, block peaks
+//!   ([`MixLevels`]).
+//! - [`levels`]: the level ring from the feeder to the meters, read against the clock.
 //! - [`reader`]: [`AudioReader`] (one FFmpeg demuxer, decoder and resampler per voice) and
 //!   [`AudioSources`], the [`PcmProvider`] over them. Usable on any thread.
 //!
@@ -16,6 +18,7 @@
 
 pub mod callback;
 pub mod feeder;
+pub mod levels;
 pub mod mix;
 pub mod reader;
 pub mod ring;
@@ -25,7 +28,8 @@ use app_core::{FLICKS_PER_SECOND, Time};
 
 pub use callback::{CallbackLoad, OutputCallback, OutputSample};
 pub use feeder::{AudioEngine, AudioEvent, OutputInfo};
-pub use mix::{PcmProvider, Voice, mix_block, mix_scrub};
+pub use levels::LevelFrame;
+pub use mix::{MAX_METERED_TRACKS, MixLevels, PcmProvider, Voice, mix_block, mix_scrub};
 pub use reader::{AudioReader, AudioSources};
 pub use ring::{
     AudioBlock, AudioShared, BLOCK_FRAMES, BlockConsumer, BlockProducer, RING_BLOCKS,

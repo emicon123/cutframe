@@ -323,8 +323,12 @@ impl AudioProps {
         let pan = self.pan.clamp(-1.0, 1.0);
         let theta = (pan + 1.0) * std::f32::consts::FRAC_PI_4;
         let gain = |g: f32| (std::f32::consts::SQRT_2 * g).clamp(0.0, 1.0);
-        // The near side's formula is >= 1, so it is exactly 1 (no rounding just below unity).
-        if pan <= 0.0 {
+        // The near side's formula is >= 1, so it is exactly 1 (no rounding just below unity);
+        // the centre is exactly unity on both sides, so an unpanned clip mixes bit for bit as
+        // before pan existed.
+        if pan == 0.0 {
+            (1.0, 1.0)
+        } else if pan < 0.0 {
             (1.0, gain(theta.sin()))
         } else {
             (gain(theta.cos()), 1.0)

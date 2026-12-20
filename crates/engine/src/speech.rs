@@ -47,6 +47,7 @@ pub fn mix_speech_audio(
             SPEECH_SAMPLE_RATE,
             &mut sources,
             &mut stereo[..2 * frames],
+            None,
         );
         out.extend(
             stereo.as_chunks::<2>().0[..frames]
