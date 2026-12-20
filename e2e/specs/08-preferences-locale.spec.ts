@@ -50,7 +50,7 @@ test("the AI connector tab keeps the dialog's buttons on screen", async ({ app }
   await menu(page, "edit", "preferences");
   const dialog = page.getByTestId("preferences-dialog");
   await expect(dialog).toBeVisible();
-  await dialog.getByRole("tab").nth(3).dispatchEvent("mousedown");
+  await dialog.getByRole("tab").nth(4).dispatchEvent("mousedown");
   await expect(page.getByTestId("preferences-mcp-toggle")).toBeVisible();
 
   await expect(dialog.getByRole("tablist")).toBeInViewport({ ratio: 1 });
@@ -64,7 +64,7 @@ async function openConnectorTab(page: Page) {
   await menu(page, "edit", "preferences");
   const dialog = page.getByTestId("preferences-dialog");
   await expect(dialog).toBeVisible();
-  await dialog.getByRole("tab").nth(3).dispatchEvent("mousedown");
+  await dialog.getByRole("tab").nth(4).dispatchEvent("mousedown");
   const toggle = page.getByTestId("preferences-mcp-toggle");
   await expect(toggle).toBeEnabled();
   return { dialog, toggle };

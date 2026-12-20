@@ -20,7 +20,7 @@ import {
 import { meters, RECORDER_INPUT } from "@/features/audio/meters";
 import { openPanel } from "@/features/editor/layout";
 import type { Preferences } from "@/features/preferences/preferences";
-import { savePreferences, usePreferencesStore } from "@/features/preferences/preferencesStore";
+import { loadPreferences, savePreferences, usePreferencesStore } from "@/features/preferences/preferencesStore";
 import { isIpcError, logError } from "@/ipc/errors";
 import { waitForJob } from "@/ipc/jobResults";
 import { useAppStore } from "@/stores/appStore";
@@ -79,8 +79,15 @@ const prefs = (): Preferences | null => usePreferencesStore.getState().preferenc
 /** Remembers a recording choice; a failure is only logged (the choice still applies now). */
 function remember(patch: Partial<Preferences>): void {
   const current = prefs();
-  if (!current) return;
-  savePreferences({ ...current, ...patch }).catch(logError);
+  // Shown at once (a checkbox must not wait for the round trip); Rust's answer replaces it.
+  if (current) usePreferencesStore.setState({ preferences: { ...current, ...patch } });
+  void (async () => {
+    const base = current ?? (await loadPreferences());
+    if (base) await savePreferences({ ...base, ...patch });
+  })().catch((error: unknown) => {
+    if (current) usePreferencesStore.setState({ preferences: current });
+    logError(error);
+  });
 }
 
 export const countdownOn = (p: Preferences | null): boolean => p?.recordingCountdown ?? true;
