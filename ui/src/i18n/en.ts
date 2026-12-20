@@ -14,6 +14,7 @@ import {
   type GpuFallback,
   type HdrTransfer,
   type HistoryLabel,
+  type InputChannel,
   type IpcError,
   type JobStage,
   MAX_IMPORT_FILES,
@@ -21,6 +22,7 @@ import {
   type MediaKind,
   type MediaStatus,
   type PreviewQuality,
+  type RecorderProblem,
   type ShapeKind,
   type SpeechModel,
   type SplitLayout,
@@ -247,6 +249,8 @@ export const en = {
     addMarker: "Add marker",
     /** F2.85: a beat marker on the audio clip under the playhead (B). */
     addBeatMarker: "Add beat marker",
+    /** F2.78: opens the Voiceover panel in place of the inspector (a toggle). */
+    recordVoiceover: "Record voiceover…",
     /** Toast when B finds no clip with sound under the playhead. */
     noAudioClipAtPlayhead: "No audio clip under the playhead",
     copyAttributes: "Copy attributes",
@@ -336,6 +340,7 @@ export const en = {
     tabs: {
       general: "General",
       editing: "Editing",
+      audio: "Audio",
       performance: "Performance",
       integrations: "AI connector",
       cache: "Cache",
@@ -363,6 +368,14 @@ export const en = {
       autosaveOffHint: "Off: unsaved work cannot be recovered after a crash.",
       panelLayout: "Panel layout",
       resetPanelLayout: "Reset panel layout",
+    },
+    audio: {
+      latency: "Recording latency correction",
+      latencyUnit: "ms",
+      latencyHint:
+        "Moves every recorded voiceover earlier (positive) or later (negative). Use it when takes land late, for example with Bluetooth headphones.",
+      latencyRange: (min: string, max: string) => `Must be between ${min} and ${max} ms`,
+      latencyWhole: "Enter a whole number of milliseconds",
     },
     editing: {
       imageDuration: "Image and freeze-frame duration",
@@ -1059,6 +1072,8 @@ export const en = {
       reveal: "Show in Explorer",
       remove: "Remove from project",
       removeMany: (n: number) => `Remove ${n} items from project`,
+      /** F2.77: writes the sound of the selected video items to WAV files in the media panel. */
+      extractAudio: "Extract audio",
     },
     remove: {
       title: (n: number, name: string) => (n === 1 ? `Remove “${name}”?` : `Remove ${n} media items?`),
@@ -1189,6 +1204,12 @@ export const en = {
       silent: "−∞ dB",
       fadeIn: "Fade in",
       fadeOut: "Fade out",
+      /** F2.83: left/right balance of the selected clips. */
+      pan: "Pan",
+      panCenter: "C",
+      /** `amount` is 1..100. */
+      panLeft: (amount: string) => `L${amount}`,
+      panRight: (amount: string) => `R${amount}`,
     },
     speed: {
       title: "Speed",
@@ -2001,6 +2022,22 @@ export const en = {
     /** Next to the pointer while a clip's fade handle is dragged (F2.79); `seconds` like "1.2". */
     fadeInReadout: (seconds: string) => `Fade in ${seconds} s`,
     fadeOutReadout: (seconds: string) => `Fade out ${seconds} s`,
+    /** F2.81: the track volume button in a track header, e.g. "100 %". */
+    volumeValue: (percent: string) => `${percent} %`,
+    trackVolume: {
+      title: "Track volume",
+      label: (name: string) => `Volume of ${name}`,
+      tip: "Track volume. Double-click resets it to 100 %",
+    },
+    /** The master strip at the right edge of the timeline (F2.81, F2.82). */
+    master: "Master",
+    masterVolume: "Master volume",
+    masterTip: "Volume of the whole mix. Double-click resets it to 100 %",
+    masterLevel: "Master level",
+    /** The master meter's clip light; a click turns it off. */
+    clipping: "Clipping: the mix is louder than 0 dB. Click to reset",
+    /** dB marks of the master meter, e.g. "-6". */
+    meterTick: (db: number) => (db === 0 ? "0" : `${db}`),
     /** Right-click menu of a volume keyframe point on a clip's volume line (F2.80). */
     deleteVolumePoint: "Delete point",
     moveTrackUp: "Move track up",
@@ -2058,5 +2095,49 @@ export const en = {
     /** While playing, when the preview could not keep up. */
     droppedFrames: (n: number) => (n === 1 ? "1 dropped frame" : `${n} dropped frames`),
     version: (v: string) => `v${v}`,
+  },
+  /** The Voiceover panel (F2.78, design `audio-basics.md` §6.4). */
+  voiceover: {
+    title: "Voiceover",
+    close: "Close the voiceover panel",
+    hint: "Records your microphone while the timeline plays from the playhead. Each take lands on a new audio track.",
+    device: "Microphone",
+    /** The system default device in the list. */
+    defaultDevice: (name: string) => `${name} (default)`,
+    channel: "Input",
+    channels: { mix: "Both (mixed)", first: "Input 1", second: "Input 2" } satisfies Record<
+      InputChannel,
+      string
+    >,
+    level: "Input level",
+    countdown: "Count down 3 s before recording",
+    timelineSound: "Play the timeline while recording",
+    timelineSoundHint: "Turn it off when your speakers are next to the microphone.",
+    record: "Record",
+    recordTip: "Record (R)",
+    stop: "Stop",
+    stopTip: "Stop (Space or Esc)",
+    discard: "Discard",
+    discardTip: "Stop and throw this take away",
+    cancelCountdown: "Cancel",
+    /** Big digits before a take starts. */
+    countdownLabel: (seconds: number) => `Recording in ${seconds}…`,
+    recording: "Recording",
+    opening: "Opening the microphone…",
+    adding: "Adding the take to the timeline…",
+    noDevices: "No microphone was found. Connect one, then try again.",
+    openFailed: "The microphone could not be opened.",
+    retry: "Try again",
+    /** After 3 s of silence from the input. */
+    noSignal: {
+      windows:
+        "No signal from the microphone. Check that the right device is selected and that Settings > Privacy & security > Microphone allows desktop apps.",
+      mac: `No signal from the microphone. Check that the right device is selected and that ${APP_NAME} is allowed in System Settings > Privacy & Security > Microphone.`,
+    },
+    problems: {
+      deviceLost: "The microphone was disconnected. The take so far was kept.",
+      writeFailed: "The take could not be written to disk. It ends where writing stopped.",
+      droppedAudio: "The computer could not keep up: some input was replaced by silence.",
+    } satisfies Record<RecorderProblem, string>,
   },
 } as const;

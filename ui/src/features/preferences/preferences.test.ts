@@ -11,6 +11,7 @@ import {
   formatBytes,
   formFromPreferences,
   IMAGE_DURATION_RANGE,
+  LATENCY_RANGE,
   parseSeconds,
   type Preferences,
   preferencesFromForm,
@@ -89,6 +90,7 @@ describe("form", () => {
       autosaveSeconds: "60",
       imageSeconds: "5",
       transitionSeconds: "0.5",
+      latencyMs: "0",
     });
   });
 
@@ -115,6 +117,29 @@ describe("form", () => {
       imageSeconds: "notNumber",
       transitionSeconds: "outOfRange",
     });
+  });
+});
+
+describe("recording latency (ms)", () => {
+  it("parses whole milliseconds within -200..=500", () => {
+    expect(parseSeconds("-200", LATENCY_RANGE)).toEqual({ ok: true, flicks: -FLICKS_PER_SECOND / 5 });
+    expect(parseSeconds("500", LATENCY_RANGE)).toEqual({ ok: true, flicks: FLICKS_PER_SECOND / 2 });
+    expect(parseSeconds("501", LATENCY_RANGE)).toEqual({ ok: false, error: "outOfRange" });
+    expect(parseSeconds("-201", LATENCY_RANGE)).toEqual({ ok: false, error: "outOfRange" });
+    expect(parseSeconds("12.5", LATENCY_RANGE)).toEqual({ ok: false, error: "notWhole" });
+    expect(secondsErrorText("outOfRange", LATENCY_RANGE)).toBe(
+      t.preferences.audio.latencyRange("-200", "500"),
+    );
+  });
+
+  it("round-trips through the form", () => {
+    const base = prefs({ recordingLatency: FLICKS_PER_SECOND / 10 });
+    const initial = formFromPreferences(base);
+    expect(initial.latencyMs).toBe("100");
+    expect(preferencesFromForm({ ...initial, latencyMs: "-35" }, base, initial)?.recordingLatency).toBe(
+      (-35 * FLICKS_PER_SECOND) / 1000,
+    );
+    expect(validateForm({ ...initial, latencyMs: "900" })).toEqual({ latencyMs: "outOfRange" });
   });
 });
 

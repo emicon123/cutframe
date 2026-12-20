@@ -109,6 +109,15 @@ type UiStore = {
   markersPanelOpen: boolean;
   /** Bumped by "Rename clip" so the Inspector focuses its clip name field (F2.92). */
   renameClipRequest: number;
+  /** The Voiceover panel takes the inspector column (F2.78). */
+  voiceoverOpen: boolean;
+  /**
+   * A voiceover take is counting down or recording: the timeline, menus and shortcuts other than
+   * Stop are disabled (design `audio-basics.md` §6.4). Set by the voiceover controller.
+   */
+  recording: boolean;
+  setVoiceoverOpen: (open: boolean) => void;
+  setRecording: (recording: boolean) => void;
   setSnapping: (on: boolean) => void;
   /** Hover skimming on the timeline (F1.55): the preview shows the frame under the pointer. */
   skimming: boolean;
@@ -138,6 +147,10 @@ export const useUiStore = create<UiStore>()((set) => ({
   historyPanelOpen: false,
   shortcutsOpen: false,
   projectSettingsOpen: false,
+  voiceoverOpen: false,
+  recording: false,
+  setVoiceoverOpen: (voiceoverOpen) => set({ voiceoverOpen }),
+  setRecording: (recording) => set({ recording }),
   mediaLayout: "grid",
   mediaSort: "imported",
   mediaSortDirection: "asc",

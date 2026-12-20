@@ -6,6 +6,8 @@ import { Inspector } from "@/features/inspector/Inspector";
 import { PreviewArea } from "@/features/preview/PreviewArea";
 import { exitFullScreen, setPreviewCompare } from "@/features/preview/previewStore";
 import { Timeline } from "@/features/timeline/Timeline";
+import { VoiceoverPanel } from "@/features/voiceover/VoiceoverPanel";
+import { closeVoiceover } from "@/features/voiceover/voiceoverStore";
 import { type PanelKey, useUiStore } from "@/stores/uiStore";
 
 import { HistoryPanel } from "./HistoryPanel";
@@ -33,10 +35,16 @@ export function EditorLayout() {
   useEffect(() => exitFullScreen, []);
   // Closing the project (Home) turns the before/after split off (F2.37).
   useEffect(() => () => setPreviewCompare(false), []);
+  // Leaving the editor closes the Voiceover panel and the microphone (F2.78).
+  useEffect(() => closeVoiceover, []);
+  // While a voiceover take runs, only the Voiceover panel takes input (audio-basics.md §6.4).
+  const recording = useUiStore((s) => s.recording);
   return (
     <div className="flex h-full flex-col" data-testid="editor">
-      <TopBar />
-      <PanelGroups key={layoutVersion} />
+      <div className="contents" inert={recording}>
+        <TopBar />
+      </div>
+      <PanelGroups key={layoutVersion} recording={recording} />
       <StatusBar />
     </div>
   );
@@ -46,8 +54,9 @@ export function EditorLayout() {
  * Media bin, inspector and timeline collapse when dragged past their minimum size; sizes and
  * collapsed state are kept in `localStorage` (design `preferences.md` §6).
  */
-function PanelGroups() {
+function PanelGroups({ recording }: { recording: boolean }) {
   const historyPanelOpen = useUiStore((s) => s.historyPanelOpen);
+  const voiceoverOpen = useUiStore((s) => s.voiceoverOpen);
   const rows = useDefaultLayout({ id: LAYOUT_IDS.rows, storage: layoutStorage });
   const columns = useDefaultLayout({ id: LAYOUT_IDS.columns, storage: layoutStorage });
 
@@ -73,7 +82,9 @@ function PanelGroups() {
             panelRef={PANEL_REFS.mediaBin}
             onResize={onMediaBinResize}
           >
-            <LeftPanel />
+            <div className="h-full" inert={recording}>
+              <LeftPanel />
+            </div>
           </ResizablePanel>
           <ResizableHandle />
           <ResizablePanel id="panel-preview" defaultSize="56%" minSize="30%">
@@ -91,10 +102,8 @@ function PanelGroups() {
           >
             {/* Beside the preview, never over it: no preview occluder needed. */}
             <div className="flex h-full flex-col">
-              <div className="min-h-0 flex-1">
-                <Inspector />
-              </div>
-              {historyPanelOpen && (
+              <div className="min-h-0 flex-1">{voiceoverOpen ? <VoiceoverPanel /> : <Inspector />}</div>
+              {historyPanelOpen && !voiceoverOpen && (
                 <div className="flex h-2/5 min-h-32 flex-col">
                   <HistoryPanel />
                 </div>
@@ -105,7 +114,9 @@ function PanelGroups() {
       </ResizablePanel>
       <ResizableHandle />
       <ResizablePanel id="panel-timeline" defaultSize="38%" minSize="20%" collapsible>
-        <Timeline />
+        <div className="h-full" inert={recording}>
+          <Timeline />
+        </div>
       </ResizablePanel>
     </ResizablePanelGroup>
   );

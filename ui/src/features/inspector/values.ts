@@ -47,6 +47,48 @@ export function volumeToSlider(gain: number): number {
   return clamp(gain * 100, 0, MAX_VOLUME_PERCENT);
 }
 
+/** Pan positions within this many (of ±100) of the centre snap to it (the detent). */
+export const PAN_DETENT = 3;
+
+/** Pan (-1..=1) → the pan slider's position, -100..=100. */
+export function panToSlider(pan: number): number {
+  return clamp(pan * 100, -100, 100);
+}
+
+/** The pan slider's position → pan, with the detent at the centre. */
+export function panFromSlider(position: number): number {
+  const p = clamp(position, -100, 100);
+  return Math.abs(p) <= PAN_DETENT ? 0 : p / 100;
+}
+
+/** The pan field's text: "C", "L40" or "R25" (whole steps of 100). */
+export function formatPan(pan: number): string {
+  const amount = Math.round(clamp(pan, -1, 1) * 100);
+  if (amount === 0) return t.inspector.audio.panCenter;
+  return amount < 0 ? t.inspector.audio.panLeft(String(-amount)) : t.inspector.audio.panRight(String(amount));
+}
+
+/**
+ * Typed pan → -1..=1: "C" (centre), "L40" / "R40" as shown (the letters of the current
+ * language, or English), or a number from -100 (left) to 100 (right). `null` when unreadable.
+ */
+export function parsePan(text: string): number | null {
+  const trimmed = text.trim().toUpperCase();
+  const audio = t.inspector.audio;
+  const center = audio.panCenter.toUpperCase();
+  if (trimmed === center || trimmed === "C") return 0;
+  const left = audio.panLeft("").toUpperCase();
+  const right = audio.panRight("").toUpperCase();
+  const side = (prefix: string) =>
+    trimmed.startsWith(prefix) ? parseNumber(trimmed.slice(prefix.length)) : null;
+  const l = side(left) ?? side("L");
+  if (l !== null) return clamp(-l, -100, 100) / 100 + 0;
+  const r = side(right) ?? side("R");
+  if (r !== null) return clamp(r, -100, 100) / 100;
+  const value = parseNumber(trimmed);
+  return value === null ? null : clamp(value, -100, 100) / 100;
+}
+
 /** The volume field's text: whole percent. */
 export function formatVolume(gain: number): string {
   return String(Math.round(gain * 100));

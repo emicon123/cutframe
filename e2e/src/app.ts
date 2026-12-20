@@ -77,6 +77,9 @@ export async function startApp(options: {
     env: {
       ...process.env,
       CUTFRAME_DATA_DIR: options.dataDir,
+      // The voiceover recorder records a steady synthetic tone (input id "synthetic") instead of
+      // the PC's microphones, so recording works on any machine and never picks up the room.
+      CUTFRAME_E2E_SYNTHETIC_INPUT: "1",
       // Chromium binds --remote-debugging-port to 127.0.0.1 only.
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
       PATH: `${FFMPEG_BIN}${process.platform === "win32" ? ";" : ":"}${process.env.PATH ?? ""}`,

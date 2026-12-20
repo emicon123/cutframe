@@ -58,6 +58,8 @@ export type SliderFieldProps = {
   send: GestureSender<number>;
   /** `data-testid` of the number field; the slider gets `<testId>-slider`. */
   testId?: string;
+  /** A double-click on the slider resets the value (one commit), e.g. pan back to centre. */
+  resetValue?: number;
 };
 
 export function SliderField({
@@ -77,6 +79,7 @@ export function SliderField({
   actions,
   send,
   testId,
+  resetValue,
 }: SliderFieldProps) {
   const id = useId();
   const [gesture] = useState(createSliderGesture);
@@ -108,6 +111,13 @@ export function SliderField({
           onKeyDown={gesture.keyDown}
           onPointerUp={gesture.pointerUp}
           onLostPointerCapture={gesture.cancel}
+          onDoubleClick={
+            resetValue === undefined || disabled
+              ? undefined
+              : () => {
+                  if (mixed || value !== resetValue) void beginGesture(send).commit(resetValue);
+                }
+          }
           onValueChange={([next]) => {
             if (next !== undefined) gesture.change(fromSlider(next), send);
           }}

@@ -51,6 +51,10 @@ never embedded into a normal binary, and the e2e binary is never `target/debug/c
   WebView2 profile (`localStorage`) and logs all go there, never to the user's
   `%APPDATA%\app.cutframe.editor`. Only the e2e build honours it. Because the profile is separate,
   the CDP port works even while the user's own Cutframe is open, and single instance is off.
+- `CUTFRAME_E2E_SYNTHETIC_INPUT=1`: the voiceover recorder offers one input, id `synthetic`, that
+  records a steady tone instead of the PC's microphones (`src-tauri/src/recorder.rs`; only the e2e
+  build honours it). Recording specs work on a machine without a microphone and never record the
+  room; `pnpm e2e:app` gets the same input.
 
 It is stopped by pid with `taskkill /PID <pid> /T /F` (the app and its WebView2 processes), never by
 image name, so another Cutframe the user has open is not touched.
@@ -127,6 +131,7 @@ the user (PowerShell): `[Environment]::SetEnvironmentVariable('CUTFRAME_TEST_MED
 | `11-compositing` | task 0560 | the circle mask from the inspector darkens the top edge and keeps the centre; "None" removes it |
 | `12-effects` | task 0570 | "Add effect" puts a white `border` on the clip (the readback corner turns white); a second effect moves above it; the eye turns the border off; remove takes it away |
 | `13-stickers-shapes` | task 0600 | *Add sticker* places the generated animated GIF and WebP at the playhead as looping clips; a stretched sticker repeats every loop and survives save/reload; each shape kind from the timeline menu renders, the stroke toggle and a typed width edit the rectangle and undo/redo both; a 720p H.264 export holds the shapes (skips without `CUTFRAME_TEST_MEDIA`) |
+| `19-voiceover` | task 0610 (F2.78) | Edit → Record voiceover (toolbar button) opens the panel on the synthetic input, the input meter moves; with the countdown off a 1.5 s take lands on a new audio track; a discarded take adds nothing; closing the panel shows the inspector again; Ctrl+Z removes the take in one step |
 
 ## 3. Interactive testing with Playwright MCP: `pnpm e2e:app`
 

@@ -15,6 +15,7 @@ import {
   bindingLabel,
   clipFlags,
   getAction,
+  isEnabled,
   modKeyLabel,
   type Menu,
   MENUS,
@@ -52,6 +53,8 @@ const ctx = (overrides: Partial<ActionContext> = {}): ActionContext => ({
   previewQuality: "full",
   compare: false,
   skimming: false,
+  voiceoverOpen: false,
+  recording: false,
   hasCaptions: false,
   canMergeCaptions: false,
   canSplitCaption: false,
@@ -63,6 +66,13 @@ const ctx = (overrides: Partial<ActionContext> = {}): ActionContext => ({
 
 const actionItems = (menu: ReturnType<typeof menuModel>[number] | undefined) =>
   (menu?.items ?? []).flatMap((item) => (item.kind === "action" ? [item] : []));
+
+describe("recording", () => {
+  it("disables every action while a voiceover take runs", () => {
+    for (const action of ACTIONS) expect(isEnabled(action, ctx({ recording: true }))).toBe(false);
+    expect(isEnabled(getAction("record-voiceover"), ctx())).toBe(true);
+  });
+});
 
 describe("registry", () => {
   it("registers every action once and shows it in at least one menu", () => {
@@ -362,6 +372,8 @@ describe("actionContext", () => {
         inspectorOpen: true,
         editorOpen: true,
         skimming: false,
+        voiceoverOpen: false,
+        recording: false,
       }),
     ).toEqual(
       ctx({ loaded: false, historyPanelOpen: true, mediaBinOpen: false, magnetic: false, canPlay: false }),

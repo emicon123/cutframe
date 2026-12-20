@@ -10,6 +10,7 @@ import {
   Link2,
   Magnet,
   Maximize2,
+  Mic,
   Minus,
   Plus,
   ScanEye,
@@ -54,6 +55,7 @@ import {
   SHAPE_ACTION_IDS,
   useActionContext,
 } from "@/features/editor/actions";
+import { MasterStrip } from "@/features/audio/MasterStrip";
 import { t } from "@/i18n";
 import { beginGesture } from "@/ipc/gesture";
 import { modKeyLabel } from "@/features/editor/actions";
@@ -155,26 +157,31 @@ export function Timeline() {
     <div className="flex h-full flex-col bg-timeline">
       <TimelineToolbar />
       <MarkersPanelSlot />
-      <div className="flex min-h-0 flex-1 overflow-y-auto">
-        <TrackHeaders
-          tracks={tracks}
-          mainTrack={mainTrack}
-          height={contentHeight}
-          trackHeight={trackHeight}
-        />
-        <TimelineCanvas
-          tracks={tracks}
-          mainTrack={mainTrack}
-          markers={markers}
-          offline={offline}
-          media={mediaById}
-          contentHeight={contentHeight}
-        />
+      <div className="flex min-h-0 flex-1">
+        <div className="flex min-h-0 min-w-0 flex-1 overflow-y-auto">
+          <TrackHeaders
+            tracks={tracks}
+            mainTrack={mainTrack}
+            height={contentHeight}
+            trackHeight={trackHeight}
+          />
+          <TimelineCanvas
+            tracks={tracks}
+            mainTrack={mainTrack}
+            markers={markers}
+            offline={offline}
+            media={mediaById}
+            contentHeight={contentHeight}
+          />
+        </div>
+        {/* F2.81, F2.82: outside the scroller, so the master stays in view with many tracks. */}
+        <MasterStrip />
       </div>
       <div className="flex shrink-0 border-t">
         {/* Lines the scrollbar up with the lanes, under the track headers (w-56). */}
         <div className="w-56 shrink-0 border-r bg-panel" />
         <HorizontalScrollbar />
+        <div className="w-7 shrink-0 border-l bg-panel" />
       </div>
       <ReplaceMediaHost />
     </div>
@@ -274,6 +281,7 @@ function TimelineToolbar() {
       <ActionButton id="add-text" icon={LetterText} />
       <ActionButton id="add-adjustment-layer" icon={Blend} />
       <ShapeMenu />
+      <ActionButton id="record-voiceover" icon={Mic} />
       <div className="mx-1 h-5 w-px bg-border" aria-hidden />
       <ActionButton id="split" icon={Scissors} />
       <ActionButton id="delete" icon={Trash2} />

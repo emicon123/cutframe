@@ -29,6 +29,7 @@ import {
   formatBytes,
   formFromPreferences,
   IMAGE_DURATION_RANGE,
+  LATENCY_RANGE,
   type Preferences,
   preferencesFromForm,
   type PreferencesForm,
@@ -45,15 +46,24 @@ import {
   usePreferencesStore,
 } from "./preferencesStore";
 
-type TabId = "general" | "editing" | "performance" | "integrations" | "cache" | "shortcuts";
+type TabId = "general" | "editing" | "audio" | "performance" | "integrations" | "cache" | "shortcuts";
 
-const TABS: readonly TabId[] = ["general", "editing", "performance", "integrations", "cache", "shortcuts"];
+const TABS: readonly TabId[] = [
+  "general",
+  "editing",
+  "audio",
+  "performance",
+  "integrations",
+  "cache",
+  "shortcuts",
+];
 
 /** The tab that shows each validated field, so a rejected Save can switch to it. */
 const FIELD_TAB: Readonly<Record<FormField, TabId>> = {
   autosaveSeconds: "general",
   imageSeconds: "editing",
   transitionSeconds: "editing",
+  latencyMs: "audio",
 };
 
 const LANGUAGES: readonly UiLanguage[] = ["system", "en", "pl"];
@@ -167,6 +177,9 @@ function PreferencesBody({ base, onDone }: { base: Preferences; onDone: () => vo
           </TabsContent>
           <TabsContent value="editing">
             <EditingTab form={form} errors={errors} rejected={rejected} edit={edit} />
+          </TabsContent>
+          <TabsContent value="audio">
+            <AudioTab form={form} errors={errors} rejected={rejected} edit={edit} />
           </TabsContent>
           <TabsContent value="performance">
             <PerformanceTab />
@@ -308,6 +321,28 @@ function EditingTab(props: FormTabProps) {
         onChange={(transitionSeconds) => edit({ transitionSeconds })}
       />
       <p className="text-xs text-muted-foreground">{t.preferences.editing.hint}</p>
+    </div>
+  );
+}
+
+/** Recording latency correction for voiceover takes (F2.78, `audio-basics.md` §6.4). */
+function AudioTab(props: FormTabProps) {
+  const { form, edit } = props;
+  const id = useId();
+  return (
+    <div className="grid gap-4">
+      <SecondsInput
+        id={id}
+        label={t.preferences.audio.latency}
+        unit={t.preferences.audio.latencyUnit}
+        value={form.latencyMs}
+        range={LATENCY_RANGE}
+        step={1}
+        error={fieldError("latencyMs", LATENCY_RANGE, props)}
+        testId="preferences-recording-latency"
+        onChange={(latencyMs) => edit({ latencyMs })}
+      />
+      <p className="text-xs text-muted-foreground">{t.preferences.audio.latencyHint}</p>
     </div>
   );
 }
@@ -658,6 +693,8 @@ function SecondsInput({
   step,
   error,
   onChange,
+  unit = t.preferences.seconds,
+  testId,
 }: {
   id: string;
   label: string;
@@ -666,6 +703,9 @@ function SecondsInput({
   step: number;
   error: string | null;
   onChange: (value: string) => void;
+  /** The unit after the field; seconds by default. */
+  unit?: string;
+  testId?: string;
 }) {
   const errorId = `${id}-error`;
   return (
@@ -682,9 +722,10 @@ function SecondsInput({
           value={value}
           aria-invalid={error !== null}
           aria-describedby={error ? errorId : undefined}
+          data-testid={testId}
           onChange={(e) => onChange(e.target.value)}
         />
-        <span className="text-xs text-muted-foreground">{t.preferences.seconds}</span>
+        <span className="text-xs text-muted-foreground">{unit}</span>
       </div>
       {error && (
         <span id={errorId} className="text-xs text-destructive">

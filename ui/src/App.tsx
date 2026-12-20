@@ -2,6 +2,7 @@ import { useEffect } from "react";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AboutDialog } from "@/features/about/AboutDialog";
+import { startMeterSync } from "@/features/audio/meters";
 import { startCaptionSync } from "@/features/captions/captionSync";
 import { TranscriptionDialog } from "@/features/captions/TranscriptionDialog";
 import { startFaceBlurSync } from "@/features/effects/faceBlur";
@@ -23,6 +24,7 @@ import { UnsavedChangesDialog } from "@/features/project/UnsavedChangesDialog";
 import { useWindowTitle } from "@/features/project/useWindowTitle";
 import { startObjectTrackingSync } from "@/features/tracking/objectTracking";
 import { checkOnStartup, startUpdateSync } from "@/features/updater/updater";
+import { startVoiceoverSync } from "@/features/voiceover/voiceoverStore";
 import { startExportSync } from "@/ipc/exportSync";
 import { startJobSync } from "@/ipc/jobSync";
 import { startProjectSync } from "@/ipc/projectSync";
@@ -34,6 +36,8 @@ export function App() {
   useEffect(() => startCaptionSync(), []);
   useEffect(() => startFaceBlurSync(), []);
   useEffect(() => startObjectTrackingSync(), []);
+  useEffect(() => startMeterSync(), []);
+  useEffect(() => startVoiceoverSync(), []);
   useEffect(() => startProjectSync(), []);
   useEffect(() => installShortcuts(), []);
   useEffect(() => void loadPreferences(), []);

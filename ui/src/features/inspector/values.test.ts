@@ -8,11 +8,15 @@ import {
   formatDecibels,
   formatDurationSeconds,
   formatFade,
+  formatPan,
   formatSpeed,
   formatVolume,
   parseDuration,
+  panFromSlider,
+  panToSlider,
   parseFade,
   parseNumber,
+  parsePan,
   parseSpeed,
   parseVolume,
   SPEED_SLIDER_MAX,
@@ -124,5 +128,30 @@ describe("fades and durations (F1.78, F1.83)", () => {
     expect(parseDuration("0", frame)).toBeNull();
     expect(formatDurationSeconds(2.5 * S)).toBe("2.5");
     expect(formatDurationSeconds(5 * S)).toBe("5");
+  });
+});
+
+describe("pan", () => {
+  it("maps the slider to -1..=1 with a detent at the centre", () => {
+    expect(panToSlider(-1)).toBe(-100);
+    expect(panToSlider(0.25)).toBe(25);
+    expect(panFromSlider(3)).toBe(0);
+    expect(panFromSlider(-3)).toBe(0);
+    expect(panFromSlider(4)).toBe(0.04);
+    expect(panFromSlider(-100)).toBe(-1);
+  });
+
+  it("formats and parses L / C / R", () => {
+    const audio = t.inspector.audio;
+    expect(formatPan(0)).toBe(audio.panCenter);
+    expect(formatPan(-0.4)).toBe(audio.panLeft("40"));
+    expect(formatPan(1)).toBe(audio.panRight("100"));
+    expect(parsePan(audio.panCenter)).toBe(0);
+    expect(parsePan("C")).toBe(0);
+    expect(parsePan(formatPan(-0.4))).toBe(-0.4);
+    expect(parsePan("r25")).toBe(0.25);
+    expect(parsePan("-150")).toBe(-1);
+    expect(parsePan("50")).toBe(0.5);
+    expect(parsePan("abc")).toBeNull();
   });
 });

@@ -48,10 +48,28 @@ flowchart LR
 │ │Media|Capt.│ │                             │ │            │                 │
 │ │           │ │                             │ │ + History  │                 │
 │ └───────────┘ └─────────────────────────────┘ └────────────┘                 │
-├ Timeline (toolbar, markers panel, track headers, canvas) ─────────────────────┤
+├ Timeline (toolbar, markers panel, track headers, canvas, master strip) ───────┤
 └ StatusBar: GPU, preview mode, GPU notice, auto captions progress, version ───┘
 ```
 
+- **Voiceover** (F2.78, `features/voiceover/`, design `audio-basics.md` §6.4): Edit → Record
+  voiceover… (also the timeline toolbar microphone, a toggle) sets `uiStore.voiceoverOpen`, and
+  `VoiceoverPanel` replaces the inspector (and the history panel) in the right column.
+  `voiceoverStore.ts` is the controller: `listAudioInputs`, then `openRecorder` with the remembered
+  `recordingInput` (the default device when it is gone) and `recordingChannel`; Record runs the
+  UI-only 3 s countdown (`recordingCountdown`), then `startRecording(recordingTimelineSound)`; Stop
+  waits for the `stopRecording` job (the take lands on a new "Voiceover N" track, one undo step),
+  Discard calls `discardRecording`; closing the panel or leaving the editor calls `closeRecorder`.
+  The states are the pure reducer `recorderMachine.ts` (`closed → opening → monitoring → countdown
+  → starting → recording → finishing → monitoring`, plus `failed` for no device, a blocked
+  microphone, an open error or a lost device). `recorder-status` (`startVoiceoverSync` in `App`)
+  feeds the input meter (`meters`, key `recorder:input`), the take's length (written straight to
+  the DOM), problems and the "No signal" hint after 3 s of zero peaks (platform text). From the
+  countdown to the end of a take `uiStore.recording` is set: `isEnabled` turns every action
+  (menus, shortcuts, toolbar) off, the top bar, media panel and timeline are `inert`, and a
+  capture-phase key handler makes Space / Escape stop (Escape cancels the countdown); R records
+  while focus is in the panel. Device, channel and the two toggles persist in the preferences;
+  the latency correction is Preferences → Audio (ms, −200…500).
 - The left panel (`LeftPanel.tsx`) has two tabs, *Media* (`MediaBin`) and *Captions*
   (`CaptionsPanel`), switched by `uiStore.leftTab`; both stay mounted in `<Activity>`, so the hidden
   one keeps its search and scroll. The tab switch replaces each panel's title (`tabs` prop).
@@ -259,6 +277,7 @@ registered once.
 | `drop.ts` | file and media-panel drops: target track, start, placement |
 | `addActions.ts` | add media / colour at the playhead, append, drop placement |
 | `editActions.ts` | split, delete, ripple delete, trim to playhead, copy/cut/paste/duplicate, magnetic, freeze frame, reverse, markers, `addBeatMarker` (**B**: one `addMarker` per tap at the drawn playhead, a toast when no clip with sound is under it) |
+| `TrackHeaders.tsx` | the header column; video and audio tracks get the track volume button (`VolumePopover`, `setTrackVolume`, works on locked tracks, double-click resets to 100 %) and a 3 px level meter along the bottom (F2.81, F2.82) |
 | `renderer.ts` | canvas 2D drawing: ruler, lanes, clips (filmstrip, waveform, label shade, speed/reverse/freeze badges), gap, offline hatch, drop ghost, snap line, marquee |
 | `clipVisuals.ts` | source range → filmstrip frame/tile mapping (`clipSourceMap`: `sourceIn .. sourceEnd`, mirrored when reversed, one frame for a freeze), waveform zoom levels (`buildPeakLevels`), filmstrip and waveform drawing |
 | `transitions.ts` | **pure** transitions (task 0550): cuts of a video track (`cutsOf`, `locateCut`), the window `[cut - floor(d/2), cut + ceil(d/2))`, the no-handle bands from `ClipView.handles` (`missingBands`), block span and rows (lower half of the clip body, at least 12 px), `transitionHit` (edges / body), `cutAtEdge`, `cutDropTarget` (nearest cut within 32 px for a library drag), `edgeDragDuration` (absolute duration, twice the drag, whole frames, at least `MIN_TRANSITION_FRAMES`) and `applyToAllClips` |
@@ -372,6 +391,20 @@ list; poster, filmstrip and waveform drawn from `media://`; drag to the timeline
 progress and Cancel; a background-preview indicator with no Cancel; an import result toast that stays
 until read (or 4 s when every file was added); a missing-media notice that opens the relink dialog.
 `browse.ts`, `selection.ts`, `skim.ts`, `waveformDraw.ts`, `dropTarget.ts` are pure and tested.
+
+**Extract audio** (F2.77): the media bin's context menu runs `extractAudio` on the selected online
+videos with sound (`extractAudio.ts`); the job shows in the import jobs list and its outcome in the
+import result toast.
+
+**Audio mixing UI** (`features/audio/`, design `audio-basics.md` §6.3): `meters.ts` keeps one
+meter channel per key (track, master left/right, recorder input) from `audio-levels`
+(`startMeterSync` in `App`): dB floor −60, 1 s peak hold, 24 dB/s fall-off in an rAF loop that
+stops when everything is silent, and a clip latch until clicked. `LevelMeters.tsx` subscribes with
+ref callbacks and writes `transform` / colour straight to the DOM, so playback re-renders nothing.
+`MasterStrip.tsx` (28 px, right of the lanes, outside the vertical scroller) holds the stereo
+master meter with dB ticks, the clip light and the **Master** button; `VolumePopover.tsx` (track
+and master) is the inspector's volume `SliderField` in a shadcn `Popover`, hiding the native
+preview while open (`usePreviewOccluder`).
 
 **Inspector** (`features/inspector/`, clip-speed-audio design §6): with no clip selected it shows
 the project (name, settings, length) and the **Canvas** section; otherwise the clip sections in
@@ -528,7 +561,9 @@ whether the others differ, shown as "Mixed"); clips on a locked track disable th
   diamonds or else the keyframes at the playhead: preset buttons and `BezierEditor` (two control
   points, `x` clamped to 0..=1, `y` to the graph's −0.5..=1.5; a drag previews locally and sends one
   `setKeyframeEasing` on release, arrow keys one per step).
-- Audio: `setClipProperty` volume / fadeIn / fadeOut. Speed: `setClipSpeed` (slider, field, presets
+- Audio: `setClipProperty` volume / pan / fadeIn / fadeOut. Pan (F2.83) is a −100…100 slider with
+  a ±3 detent at the centre, shown as "L40" / "C" / "R25" (`values.ts` `formatPan`/`parsePan`),
+  not animatable; a double-click on the slider resets it to centre. Speed: `setClipSpeed` (slider, field, presets
   0.25/0.5/1/2/4), `setClipProperty(preservePitch)` on the clips with sound, `setClipReverse`, the
   resulting duration and "muted above 4×". Duration (images, colour, freeze): seconds field →
   `trimClip(end, start + value, commit)`.

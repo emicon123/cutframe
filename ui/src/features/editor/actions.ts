@@ -34,6 +34,7 @@ import { playFromStart, shuttle, toggleLoop, togglePlayback } from "@/features/p
 import { addAdjustmentLayer } from "@/features/looks/lookActions";
 import { fileActions } from "@/features/project/fileActions";
 import { checkForUpdates } from "@/features/updater/updater";
+import { toggleVoiceover } from "@/features/voiceover/voiceoverStore";
 import {
   addBeatMarker,
   addTimelineMarker,
@@ -167,6 +168,10 @@ export type ActionContext = {
   compare: boolean;
   /** Hover skimming on the timeline is on (F1.55). */
   skimming: boolean;
+  /** The Voiceover panel is open (F2.78). */
+  voiceoverOpen: boolean;
+  /** A voiceover take is counting down or recording: every action is disabled (§6.4). */
+  recording: boolean;
   /** The project has a caption track, so subtitles can be exported (F3.06). */
   hasCaptions: boolean;
   /** The selected captions can be merged (F3.02): consecutive ones, or one with the next. */
@@ -213,7 +218,13 @@ export type PreviewFlags = Pick<ActionContext, "fullScreen" | "previewQuality" |
 /** The UI-store part of the context. */
 export type UiFlags = Pick<
   ActionContext,
-  "historyPanelOpen" | "mediaBinOpen" | "inspectorOpen" | "editorOpen" | "skimming"
+  | "historyPanelOpen"
+  | "mediaBinOpen"
+  | "inspectorOpen"
+  | "editorOpen"
+  | "skimming"
+  | "voiceoverOpen"
+  | "recording"
 >;
 
 export type ActionId =
@@ -247,6 +258,7 @@ export type ActionId =
   | "nudge-clip-down"
   | "add-marker"
   | "add-beat-marker"
+  | "record-voiceover"
   | "toggle-keyframe"
   | "previous-keyframe"
   | "next-keyframe"
@@ -656,6 +668,14 @@ export const ACTIONS: readonly Action[] = [
     scope: "timeline",
     enabled: editing,
     run: () => void addBeatMarker(),
+  },
+  // F2.78: the Voiceover panel in place of the inspector; again closes it.
+  {
+    id: "record-voiceover",
+    label: t.edit.recordVoiceover,
+    enabled: editing,
+    checked: (ctx) => ctx.voiceoverOpen,
+    run: () => toggleVoiceover(),
   },
   // F2.57 (design `effects.md` §2): Alt+K toggles keyframes at the playhead, Alt+[ / Alt+] move
   // the playhead to the selected clip's previous / next keyframe of any property.
@@ -1156,6 +1176,7 @@ export const MENUS: readonly Menu[] = [
       SEPARATOR,
       "add-marker",
       "add-beat-marker",
+      "record-voiceover",
       "copy-attributes",
       "paste-attributes",
       SEPARATOR,
@@ -1258,6 +1279,8 @@ const NO_UI_FLAGS: UiFlags = {
   inspectorOpen: false,
   editorOpen: false,
   skimming: false,
+  voiceoverOpen: false,
+  recording: false,
 };
 
 const NO_SELECTION: SelectionFlags = { clipsSelected: false, gapSelected: false, cutSelected: false };
@@ -1321,6 +1344,8 @@ function uiFlags(s: UiStoreState): UiFlags {
     inspectorOpen: !s.collapsedPanels.inspector,
     editorOpen: s.view === "editor",
     skimming: s.skimming,
+    voiceoverOpen: s.voiceoverOpen,
+    recording: s.recording,
   };
 }
 
@@ -1423,6 +1448,8 @@ export function getAction(id: ActionId, actions: readonly Action[] = ACTIONS): A
 }
 
 export function isEnabled(action: Action, ctx: ActionContext): boolean {
+  // While a voiceover take runs, only the Voiceover panel's Stop acts (design `audio-basics.md` §6.4).
+  if (ctx.recording) return false;
   return action.enabled?.(ctx) ?? true;
 }
 

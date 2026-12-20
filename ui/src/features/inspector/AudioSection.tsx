@@ -1,4 +1,7 @@
-/** Inspector → Audio (F1.77, F1.78): volume in percent with a dB readout, fade in and fade out. */
+/**
+ * Inspector → Audio (F1.77, F1.78, F2.83): volume in percent with a dB readout, pan (L100 … C …
+ * R100), fade in and fade out.
+ */
 import { use } from "react";
 
 import { type EditPhase, type Time } from "@/bindings";
@@ -18,9 +21,13 @@ import {
   fadeLimit,
   formatDecibels,
   formatFade,
+  formatPan,
   formatVolume,
   MAX_VOLUME_PERCENT,
+  panFromSlider,
+  panToSlider,
   parseFade,
+  parsePan,
   parseVolume,
   volumeFromSlider,
   volumeToSlider,
@@ -37,6 +44,7 @@ export function AudioSection({ targets, project }: SectionProps) {
   const send = propertySender(targets);
 
   const volume = shared(targets, (item) => displayVolume(item.clip, values.get(item.clip.id)), 1);
+  const pan = shared(targets, (item) => item.clip.audio?.pan ?? 0, 0);
   const fadeIn = shared(targets, (item) => item.clip.audio?.fadeIn ?? 0, 0);
   const fadeOut = shared(targets, (item) => item.clip.audio?.fadeOut ?? 0, 0);
   // Display only: the slider ends where the longest clip runs out of room; Rust clamps each clip.
@@ -44,6 +52,7 @@ export function AudioSection({ targets, project }: SectionProps) {
   const fadeOutMax = Math.max(...targets.map((i) => fadeLimit(i.clip.duration, i.clip.audio?.fadeIn ?? 0)));
 
   const sendVolume = (gain: number, phase: EditPhase) => send({ property: "volume", value: gain }, phase);
+  const sendPan = (value: number, phase: EditPhase) => send({ property: "pan", value }, phase);
   const sendFadeIn = (fade: Time, phase: EditPhase) =>
     send({ property: "fadeIn", value: Math.round(fade) }, phase);
   const sendFadeOut = (fade: Time, phase: EditPhase) =>
@@ -73,6 +82,22 @@ export function AudioSection({ targets, project }: SectionProps) {
           />
         }
         send={sendVolume}
+      />
+      <SliderField
+        label={t.inspector.audio.pan}
+        value={pan.value}
+        mixed={pan.mixed}
+        disabled={disabled}
+        min={-100}
+        max={100}
+        toSlider={panToSlider}
+        fromSlider={panFromSlider}
+        format={formatPan}
+        parse={parsePan}
+        unit=""
+        resetValue={0}
+        send={sendPan}
+        testId="inspector-pan"
       />
       <SliderField
         label={t.inspector.audio.fadeIn}

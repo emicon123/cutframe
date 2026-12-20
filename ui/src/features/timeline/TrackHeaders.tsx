@@ -1,6 +1,7 @@
 /**
- * The track header column: name, main-track badge, mute/hide/lock toggles (F1.52), drag to
- * reorder within the track's section (F1.53) and the track context menu (F1.56).
+ * The track header column: name, main-track badge, track volume (F2.81) and level meter (F2.82)
+ * on tracks with sound, mute/hide/lock toggles (F1.52), drag to reorder within the track's section
+ * (F1.53) and the track context menu (F1.56).
  */
 import {
   ArrowDown,
@@ -21,7 +22,14 @@ import {
 } from "lucide-react";
 import { type ComponentType, type PointerEvent, useEffect, useEffectEvent, useRef, useState } from "react";
 
-import type { SubtitleFormat, TrackFlag, TrackKind, TrackView } from "@/bindings";
+import {
+  commands,
+  type EditPhase,
+  type SubtitleFormat,
+  type TrackFlag,
+  type TrackKind,
+  type TrackView,
+} from "@/bindings";
 import { Button } from "@/components/ui/button";
 import {
   ContextMenu,
@@ -31,6 +39,8 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import { TrackMeter } from "@/features/audio/LevelMeters";
+import { VolumePopover } from "@/features/audio/VolumePopover";
 import { exportSubtitles } from "@/features/captions/captionActions";
 import { usePreviewOccluder } from "@/features/preview/occlusion";
 import { t } from "@/i18n";
@@ -62,6 +72,9 @@ const FLAG_ICONS: Record<TrackFlag, { on: Icon; off: Icon }> = {
 const SUBTITLE_FORMATS: readonly SubtitleFormat[] = ["srt", "txt"];
 
 const flagValue = (track: TrackView, flag: TrackFlag) => track[flag];
+
+/** Tracks whose clips can make sound get a volume control and a meter (F2.81, F2.82). */
+export const hasSound = (kind: TrackKind): boolean => kind === "video" || kind === "audio";
 
 type Press = { from: number; y0: number; pointerId: number; dragging: boolean };
 
@@ -212,7 +225,7 @@ function TrackHeader({
         <div
           data-track-index={index}
           className={cn(
-            "group flex items-center gap-1.5 border-b border-l-2 border-transparent pr-1 pl-2",
+            "group relative flex items-center gap-1.5 border-b border-l-2 border-transparent pr-1 pl-2",
             main && "border-l-primary bg-accent/40",
             range && "cursor-grab",
             dragging && "cursor-grabbing bg-accent",
@@ -234,9 +247,11 @@ function TrackHeader({
               {t.timeline.mainTrack}
             </span>
           )}
+          {hasSound(track.kind) && <TrackVolume track={track} />}
           {flags.map((flag) => (
             <FlagButton key={flag} track={track} flag={flag} />
           ))}
+          {hasSound(track.kind) && <TrackMeter track={track.id} />}
           {/* The main track cannot be removed (timeline design §3.3). */}
           {!main && (
             <Button
@@ -296,6 +311,21 @@ function TrackHeader({
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
+  );
+}
+
+/** The track volume value; works on locked tracks too (a mix control, not a clip edit). */
+function TrackVolume({ track }: { track: TrackView }) {
+  const send = (volume: number, phase: EditPhase) => commands.setTrackVolume(track.id, volume, phase);
+  return (
+    <VolumePopover
+      value={track.volume ?? 1}
+      send={send}
+      title={t.timeline.trackVolume.title}
+      label={t.timeline.trackVolume.label(displayTrackName(track.name))}
+      tip={t.timeline.trackVolume.tip}
+      testId={`track-volume-${track.id}`}
+    />
   );
 }
 

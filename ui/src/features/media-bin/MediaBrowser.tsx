@@ -1,4 +1,14 @@
-import { FolderSearch, Link, ListStart, MonitorPlay, Plus, Sticker, Trash2, Upload } from "lucide-react";
+import {
+  AudioLines,
+  FolderSearch,
+  Link,
+  ListStart,
+  MonitorPlay,
+  Plus,
+  Sticker,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import { type KeyboardEvent, type MouseEvent, type PointerEvent, useEffect, useRef, useState } from "react";
 
 import type { MediaId, MediaView_Serialize } from "@/bindings";
@@ -21,6 +31,7 @@ import { cancelMediaDrag, finishMediaDrag, moveMediaDrag, startMediaDrag } from 
 import { previewMedia } from "@/stores/playheadStore";
 import type { MediaLayout } from "@/stores/uiStore";
 
+import { extractableMedia, extractAudio } from "./extractAudio";
 import { importFromDialog, revealMedia } from "./importActions";
 import { MediaDragChip } from "./MediaDragChip";
 import { MediaItem } from "./MediaItem";
@@ -208,6 +219,7 @@ export function MediaBrowser({ media, layout }: { media: MediaView_Serialize[]; 
 
   const single = selectedIds.length === 1 ? selectedIds[0] : undefined;
   const toRelink = media.filter((item) => selected.has(item.id) && needsRelink(item));
+  const toExtract = extractableMedia(media, selectedIds);
   // One item: its own dialog; several: the dialog for every item that needs a relink.
   const relink = () => openRelink(toRelink.length === 1 && toRelink[0] ? toRelink[0].id : null);
 
@@ -273,6 +285,14 @@ export function MediaBrowser({ media, layout }: { media: MediaView_Serialize[]; 
           >
             <ListStart aria-hidden />
             {t.mediaBin.add.insert}
+          </ContextMenuItem>
+          <ContextMenuItem
+            disabled={toExtract.length === 0}
+            onSelect={() => void extractAudio(toExtract)}
+            data-testid="context-extract-audio"
+          >
+            <AudioLines aria-hidden />
+            {t.mediaBin.actions.extractAudio}
           </ContextMenuItem>
           <ContextMenuSeparator />
           <ContextMenuItem disabled={toRelink.length === 0} onSelect={relink}>

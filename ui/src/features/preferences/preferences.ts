@@ -12,12 +12,24 @@ export function flicksToSecondsText(flicks: Time): string {
   return String(Number((flicks / FLICKS_PER_SECOND).toFixed(3)));
 }
 
-/** A seconds field's allowed range; must match `src-tauri/src/preferences.rs`. */
-export type SecondsRange = { min: number; max: number; whole: boolean };
+/**
+ * A time field's allowed range; must match `src-tauri/src/preferences.rs`. `min`, `max` and
+ * `whole` are in the field's unit: seconds, or milliseconds when `unit` is `"ms"`.
+ */
+export type SecondsRange = { min: number; max: number; whole: boolean; unit?: "s" | "ms" };
+
+const unitSeconds = (range: SecondsRange): number => (range.unit === "ms" ? 0.001 : 1);
 
 export const AUTOSAVE_RANGE: SecondsRange = { min: 15, max: 3600, whole: true };
 export const IMAGE_DURATION_RANGE: SecondsRange = { min: 0.1, max: 600, whole: false };
 export const TRANSITION_DURATION_RANGE: SecondsRange = { min: 0.1, max: 10, whole: false };
+/** Recording latency correction (F2.78), in milliseconds; positive moves takes earlier. */
+export const LATENCY_RANGE: SecondsRange = { min: -200, max: 500, whole: true, unit: "ms" };
+
+/** Flicks → the text of a milliseconds field ("120", "-35"). */
+export function flicksToMillisecondsText(flicks: Time): string {
+  return String(Number(((flicks * 1000) / FLICKS_PER_SECOND).toFixed(3)));
+}
 /** Value the autosave field shows when autosave is switched back on. */
 export const DEFAULT_AUTOSAVE_SECONDS = 60;
 
@@ -30,14 +42,20 @@ export function parseSeconds(text: string, range: SecondsRange): ParsedSeconds {
   const seconds = trimmed === "" ? Number.NaN : Number(trimmed);
   if (!Number.isFinite(seconds)) return { ok: false, error: "notNumber" };
   if (range.whole && !Number.isInteger(seconds)) return { ok: false, error: "notWhole" };
-  const flicks = secondsToFlicks(seconds);
-  if (flicks < secondsToFlicks(range.min) || flicks > secondsToFlicks(range.max)) {
+  const factor = unitSeconds(range);
+  const flicks = secondsToFlicks(seconds * factor);
+  if (flicks < secondsToFlicks(range.min * factor) || flicks > secondsToFlicks(range.max * factor)) {
     return { ok: false, error: "outOfRange" };
   }
   return { ok: true, flicks };
 }
 
 export function secondsErrorText(error: SecondsError, range: SecondsRange): string {
+  if (range.unit === "ms") {
+    const audio = t.preferences.audio;
+    if (error === "outOfRange") return audio.latencyRange(String(range.min), String(range.max));
+    if (error === "notWhole") return audio.latencyWhole;
+  }
   if (error === "outOfRange")
     return t.preferences.fieldErrors.outOfRange(String(range.min), String(range.max));
   return t.preferences.fieldErrors[error];
@@ -50,9 +68,11 @@ export type PreferencesForm = {
   autosaveSeconds: string;
   imageSeconds: string;
   transitionSeconds: string;
+  /** Recording latency correction in milliseconds. */
+  latencyMs: string;
 };
 
-export type FormField = "autosaveSeconds" | "imageSeconds" | "transitionSeconds";
+export type FormField = "autosaveSeconds" | "imageSeconds" | "transitionSeconds" | "latencyMs";
 
 export function formFromPreferences(prefs: Preferences): PreferencesForm {
   return {
@@ -64,6 +84,7 @@ export function formFromPreferences(prefs: Preferences): PreferencesForm {
         : flicksToSecondsText(prefs.autosaveInterval),
     imageSeconds: flicksToSecondsText(prefs.defaultImageDuration),
     transitionSeconds: flicksToSecondsText(prefs.defaultTransitionDuration),
+    latencyMs: flicksToMillisecondsText(prefs.recordingLatency),
   };
 }
 
@@ -79,6 +100,7 @@ export function validateForm(form: PreferencesForm): FieldErrors {
   if (form.autosaveEnabled) check("autosaveSeconds", AUTOSAVE_RANGE);
   check("imageSeconds", IMAGE_DURATION_RANGE);
   check("transitionSeconds", TRANSITION_DURATION_RANGE);
+  check("latencyMs", LATENCY_RANGE);
   return errors;
 }
 
@@ -116,6 +138,7 @@ export function preferencesFromForm(
       TRANSITION_DURATION_RANGE,
       base.defaultTransitionDuration,
     ),
+    recordingLatency: value("latencyMs", LATENCY_RANGE, base.recordingLatency),
   };
 }
 
@@ -123,6 +146,7 @@ const FIELD_BY_NAME: Readonly<Record<string, FormField>> = {
   autosaveInterval: "autosaveSeconds",
   defaultImageDuration: "imageSeconds",
   defaultTransitionDuration: "transitionSeconds",
+  recordingLatency: "latencyMs",
 };
 
 /**
