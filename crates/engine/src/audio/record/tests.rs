@@ -174,6 +174,7 @@ fn a_take_is_written_from_its_start_and_kept_on_stop() {
     ));
     std::thread::sleep(Duration::from_millis(300));
     let take = recorder.stop().unwrap();
+    let elapsed = monotonic_nanos() - started;
     assert!(
         take.c0 >= started,
         "nothing before the start is in the file"
@@ -181,8 +182,14 @@ fn a_take_is_written_from_its_start_and_kept_on_stop() {
     assert!(take.c0 - started < 20 * MS);
     let (time, _) = take.first_reading.expect("the clock was read");
     assert_eq!(time, Time::from_seconds(2));
-    // About 300 ms of audio (the device buffers are 10 ms).
-    assert!((12_000..=17_000).contains(&take.frames), "{}", take.frames);
+    // At least the 300 ms slept, and no more than the time the take was open plus two 10 ms
+    // device buffers (a slow CI runner oversleeps, so the bound follows the measured time).
+    let most = elapsed * u64::from(SR) / 1_000_000_000 + 2 * 480;
+    assert!(
+        (12_000..=most).contains(&take.frames),
+        "{} frames, at most {most}",
+        take.frames
+    );
     let reader = hound::WavReader::open(&take.path).unwrap();
     assert_eq!(reader.spec().channels, 1);
     assert_eq!(u64::from(reader.duration()), take.frames);

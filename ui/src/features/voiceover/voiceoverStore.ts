@@ -20,7 +20,11 @@ import {
 import { meters, RECORDER_INPUT } from "@/features/audio/meters";
 import { openPanel } from "@/features/editor/layout";
 import type { Preferences } from "@/features/preferences/preferences";
-import { loadPreferences, savePreferences, usePreferencesStore } from "@/features/preferences/preferencesStore";
+import {
+  loadPreferences,
+  savePreferences,
+  usePreferencesStore,
+} from "@/features/preferences/preferencesStore";
 import { isIpcError, logError } from "@/ipc/errors";
 import { waitForJob } from "@/ipc/jobResults";
 import { useAppStore } from "@/stores/appStore";
