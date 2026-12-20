@@ -40,6 +40,7 @@ use super::types::{
     RegionBlurRequest, SeekMode, ShuttleKey, SpeechModel, SpeechModelInfo, SubtitleImport,
     TextTemplate, TranscriptionSettings, UpdateInfo,
 };
+use super::types::{AudioInput, InputChannel, RecorderInfo};
 use crate::captions::{self, ModelStore, TranscriptionEnv};
 use crate::export;
 use crate::import;
@@ -2087,6 +2088,87 @@ pub fn extract_audio(
     let items = crate::extract_audio::items(&state.snapshot(), &media)?;
     let locations = crate::generated_media::Locations::of(&app)?;
     Ok(crate::extract_audio::start(&state.jobs, items, locations))
+}
+
+/// The audio input devices for the Voiceover panel, the system default first (design
+/// `audio-basics.md` §4). Errors: `unavailable` (the audio system failed).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn list_audio_inputs() -> Result<Vec<AudioInput>, IpcError> {
+    tauri::async_runtime::spawn_blocking(crate::recorder::list_inputs)
+        .await
+        .map_err(|err| IpcError::Internal(err.to_string()))?
+}
+
+/// Opens `input` (`null` = the system default; an `AudioInput.id`) on `channel` for the
+/// Voiceover panel and starts `recorderStatus` events (the input meter). Calling it again
+/// switches the device or channel; an active take is discarded first. Errors: `unavailable` (no
+/// such device, no input device, it failed to open), `microphoneBlocked` (the operating system
+/// denied access: Windows privacy settings).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn open_recorder(
+    app: AppHandle,
+    input: Option<String>,
+    channel: InputChannel,
+) -> Result<RecorderInfo, IpcError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<AppState>().recorder.open(&app, input, channel)
+    })
+    .await
+    .map_err(|err| IpcError::Internal(err.to_string()))?
+}
+
+/// Closes the recorder (discarding an active take) and emits a `closed` `recorderStatus`.
+/// Idempotent.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn close_recorder(app: AppHandle) -> Result<(), IpcError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<AppState>().recorder.close(&app, true);
+    })
+    .await
+    .map_err(|err| IpcError::Internal(err.to_string()))
+}
+
+/// Starts a take: writing begins now; playback pauses if it was playing, then plays the
+/// timeline from the playhead with loop off for the take (restored afterwards). With
+/// `timelineSound: false` the timeline is silent during the take. The take is written next to
+/// the project (`<project> audio/Voiceover <date time>.wav`), or to `Music/Cutframe` for a
+/// project never saved. Errors: `unavailable` (no recorder open, or its device was lost), `busy`
+/// (already recording), `io` (cannot create the file).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn start_recording(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    timeline_sound: bool,
+) -> Result<(), IpcError> {
+    state.recorder.start(&app, timeline_sound)
+}
+
+/// Ends the take: pauses playback, closes the file and starts a job (stage `probing`) that adds
+/// it on a new audio track "Voiceover N" below the main track as one undo step
+/// (`recordVoiceover`), placed in sync with what was heard (with the `recordingLatency`
+/// preference). The recorder keeps monitoring. Errors: `unavailable` (not recording).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn stop_recording(app: AppHandle, state: State<'_, AppState>) -> Result<JobId, IpcError> {
+    state.recorder.stop(&app)
+}
+
+/// Ends the take, pauses playback and deletes the file; nothing is added. Errors:
+/// `unavailable` (not recording).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn discard_recording(app: AppHandle, state: State<'_, AppState>) -> Result<(), IpcError> {
+    state.recorder.discard(&app)
 }
 
 /// Opens the native multi-select file dialog, filtered to `MEDIA_EXTENSIONS`, and starts an

@@ -27,13 +27,18 @@ vi.mock("@tauri-apps/api/event", () => ({
 }));
 
 const stored: Preferences = {
-  schemaVersion: 3,
+  schemaVersion: 4,
   autosaveInterval: 60 * FLICKS_PER_SECOND,
   defaultImageDuration: 5 * FLICKS_PER_SECOND,
   defaultTransitionDuration: FLICKS_PER_SECOND / 2,
   language: "en",
   cacheDir: null,
   favoriteEffects: [],
+  recordingInput: null,
+  recordingChannel: "mix",
+  recordingCountdown: true,
+  recordingTimelineSound: true,
+  recordingLatency: 0,
 };
 
 const cache = (sizeBytes: string, files: number): CacheInfo => ({

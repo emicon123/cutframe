@@ -66,6 +66,12 @@ pub trait AudioSink: Send + Sync {
         None
     }
 
+    /// Silences (or unsilences) the output without stopping the clock: a voiceover take with
+    /// the timeline sound off (audio-basics.md §5.5.3). Nothing to do without sound.
+    fn set_output_muted(&self, muted: bool) {
+        let _ = muted;
+    }
+
     /// Called once with the transport this sink serves, so it can pause it (device lost).
     fn attach(&self, playback: Weak<Playback>) {
         let _ = playback;
@@ -161,6 +167,10 @@ impl AudioSink for EngineAudio {
 
     fn take_levels(&self) -> Option<crate::audio::MixLevels> {
         self.engine.take_levels()
+    }
+
+    fn set_output_muted(&self, muted: bool) {
+        self.engine.set_output_muted(muted);
     }
 
     fn attach(&self, playback: Weak<Playback>) {

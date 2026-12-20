@@ -742,6 +742,7 @@ export const pl: Translations = {
       modelRejected: "Pobrany model mowy był uszkodzony i został usunięty. Spróbuj ponownie",
       invalidSubtitles: "Plik nie zawiera napisów, których można użyć",
       invalidLut: "Plik nie jest obsługiwanym plikiem LUT 3D .cube",
+      microphoneBlocked: `Dostęp do mikrofonu jest zablokowany. W Windows włącz Ustawienia > Prywatność i ochrona > Mikrofon > Zezwalaj aplikacjom klasycznym na dostęp do mikrofonu. W macOS zezwól aplikacji ${APP_NAME} w Ustawieniach systemowych > Prywatność i ochrona > Mikrofon`,
     },
     unknown: "Coś poszło nie tak",
   },

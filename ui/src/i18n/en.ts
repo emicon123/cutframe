@@ -829,6 +829,7 @@ export const en = {
       modelRejected: "The downloaded speech model was damaged and has been deleted. Try again",
       invalidSubtitles: "The file has no usable subtitles",
       invalidLut: "The file is not a usable 3D .cube LUT",
+      microphoneBlocked: `Microphone access is blocked. On Windows, turn on Settings > Privacy & security > Microphone > Let desktop apps access your microphone. On macOS, allow ${APP_NAME} in System Settings > Privacy & Security > Microphone`,
     } satisfies Record<IpcError["kind"], string>,
     /** Shown for an unknown kind or a failure that is not an `IpcError`. */
     unknown: "Something went wrong",

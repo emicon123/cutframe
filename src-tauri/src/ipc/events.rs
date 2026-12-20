@@ -9,7 +9,7 @@ use super::IpcError;
 use super::types::{
     AppInfo, ExportCapabilities, ExportOutcome, JobId, JobStage, MediaFileResult, PlaybackTarget,
     PreviewBox, PreviewHandles, PreviewLayer, PreviewMask, PreviewPointerKind, ProjectState,
-    StereoLevel, TrackLevel, TransportStateView,
+    RecorderProblem, RecorderState, StereoLevel, TrackLevel, TransportStateView,
 };
 
 /// The session's encoder probe finished (once per session, after the first
@@ -311,4 +311,21 @@ impl From<&engine::audio::MixLevels> for AudioLevels {
                 .collect(),
         }
     }
+}
+
+/// The Voiceover panel's recorder (design `audio-basics.md` §4, F2.78). At most 30 Hz while the
+/// recorder is open, and once on every state change (`openRecorder`, `startRecording`,
+/// `stopRecording`, `discardRecording`). `closed` comes once when the recorder closes
+/// (`closeRecorder`, or after the device was lost: then with `problem: deviceLost`, after the
+/// kept take's job started).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, specta::Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct RecorderStatus {
+    pub state: RecorderState,
+    /// The input peak since the previous event: linear, mono, 1.0 = 0 dBFS.
+    pub peak: f32,
+    /// The length of the take so far; 0 while monitoring.
+    pub recorded: Time,
+    /// Sticky until the next take or `openRecorder`.
+    pub problem: Option<RecorderProblem>,
 }

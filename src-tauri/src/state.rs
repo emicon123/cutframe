@@ -78,6 +78,8 @@ pub struct AppState {
     pub face_blur: Arc<crate::face_blur::FaceBlurSlot>,
     /// The running object tracking (one at a time, design `region-tracking.md` §4.2).
     pub object_tracking: Arc<crate::object_tracking::TrackingSlot>,
+    /// The Voiceover panel's recorder (design `audio-basics.md` §5.5).
+    pub recorder: crate::recorder::RecorderSlot,
 }
 
 /// The preferences in effect and where they live (design `preferences.md` §4).
@@ -232,6 +234,7 @@ impl AppState {
             transcription: Arc::default(),
             face_blur: Arc::default(),
             object_tracking: Arc::default(),
+            recorder: crate::recorder::RecorderSlot::default(),
         }
     }
 

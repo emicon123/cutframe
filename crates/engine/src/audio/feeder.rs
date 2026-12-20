@@ -141,6 +141,8 @@ pub struct AudioEngine {
     info: Arc<ArcSwapOption<OutputInfo>>,
     /// The level ring's consumer (audio-basics.md §5.2): non-real-time side only.
     levels: Mutex<LevelConsumer>,
+    /// Mixed blocks are silenced (a voiceover take with the timeline sound off).
+    muted: Arc<AtomicBool>,
 }
 
 impl std::fmt::Debug for AudioEngine {
@@ -176,8 +178,10 @@ impl AudioEngine {
         let info = Arc::new(ArcSwapOption::empty());
         let clock = Arc::new(AudioClock::new(Arc::clone(&cell), Arc::clone(&transport)));
         let (level_producer, level_consumer) = level_ring();
+        let muted = Arc::new(AtomicBool::new(false));
         let feeder = Feeder {
             levels: level_producer,
+            muted: Arc::clone(&muted),
             rx,
             transport,
             snapshot,
@@ -208,6 +212,7 @@ impl AudioEngine {
             clock,
             info,
             levels: Mutex::new(level_consumer),
+            muted,
         })
     }
 
@@ -300,6 +305,13 @@ impl AudioEngine {
     /// The open output, `None` while the stream is closed.
     pub fn output(&self) -> Option<OutputInfo> {
         self.info.load().as_deref().copied()
+    }
+
+    /// Silences the output from the next mixed block on (`true`), or plays it again: a
+    /// transient flag for a voiceover take with the timeline sound off (audio-basics.md §5.5.3),
+    /// not model data. The clock, preroll and meters behave as usual (the meters show silence).
+    pub fn set_output_muted(&self, muted: bool) {
+        self.muted.store(muted, Ordering::Relaxed);
     }
 
     /// Folds the level frames that are audible by now (by the clock: same session and seek
@@ -584,6 +596,8 @@ struct Feeder {
     rx: Receiver<Msg>,
     /// One [`LevelFrame`] per mixed block (meters); a full ring drops the new frame.
     levels: LevelProducer,
+    /// See [`AudioEngine::set_output_muted`].
+    muted: Arc<AtomicBool>,
     transport: Arc<TransportShared>,
     snapshot: Arc<dyn ProjectSource>,
     cell: Arc<ClockCell>,
@@ -840,7 +854,7 @@ impl Feeder {
             let looping = self.transport.looping();
             while fill < TARGET_FILL_BLOCKS {
                 let mut levels = MixLevels::SILENT;
-                let Some((block, mixed)) = maker.next(
+                let Some((mut block, mixed)) = maker.next(
                     &project,
                     looping,
                     &mut self.sources,
@@ -850,6 +864,10 @@ impl Feeder {
                     break;
                 };
                 let ends = block.last;
+                if mixed && self.muted.load(Ordering::Relaxed) {
+                    block.samples.fill(0.0);
+                    levels = MixLevels::SILENT;
+                }
                 let level_frame = LevelFrame {
                     session: block.session,
                     seek_gen: block.seek_gen,

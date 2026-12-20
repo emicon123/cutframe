@@ -25,6 +25,7 @@ picks the frame for that time. Without an output device the same path runs on wa
 | Level meters: level ring, `take_due`, `AudioEngine::take_levels`, `audio-levels` | `crates/engine/src/audio/levels.rs`, `src-tauri/src/preview/mod.rs` (`LevelThrottle`) | implemented (0610 B2) |
 | Audio readers, `AudioSources` | `crates/engine/src/audio/reader.rs` | implemented |
 | Audio pace per voice: `AudioPace`, `TimeStage` (speed, pitch, reverse) | `crates/engine/src/audio/stretch.rs`, `reader.rs` (`PacedVoice`) | implemented (0370) |
+| Voiceover recorder: input callback, `audio-recorder` writer thread, `place_take` | `crates/engine/src/audio/record.rs`, `src-tauri/src/recorder.rs` | implemented (0610 B4) |
 
 ## 2. Threads and data flow
 
@@ -144,6 +145,41 @@ and creates the file so parallel jobs never share a name). The files are fingerp
 with the import code and added with `Batch(ExtractAudio, [AddMedia])` through `edit_when_idle`;
 content already in the project is `alreadyImported` and its copy deleted; cancel deletes every
 file written.
+
+### 6.2 Voiceover recording (0610 B4)
+
+Design `audio-basics.md` §5.5. Two threads besides the transport:
+
+- **Input callback** (`InputCallback`, cpal's real-time input thread): converts `f32`/`i16`/`i32`/
+  `u16` samples to `f32`, picks the channel (`mix` = average of 1 and 2, `first`, `second`; a
+  mono device always uses its only input), and pushes fixed 512-frame `InputChunk`s into an
+  `rtrb` ring with the capture time of their first frame (`InputCallbackInfo` capture timestamp,
+  mapped onto `monotonic_nanos()`). A full ring drops the chunk and counts the frames, carried
+  as `dropped_before` on the next chunk. No allocation, lock or I/O
+  (`crates/engine/tests/audio_input_callback_alloc.rs` counts allocations).
+- **`audio-recorder` writer thread** (`Recorder`, owns the device through a boxed guard): drains
+  the ring every 5 ms, tracks the input peak, emits `RecorderStatus` at most every 33 ms and on
+  every state change, and while a take runs writes mono `f32` WAV with `hound` from the chunk
+  that holds `start_nanos` (earlier samples skipped, so `c0` = capture time of file sample 0),
+  dropped frames as silence (problem `droppedAudio`, sync kept), flushing the header once a
+  second. It polls the `ClockProbe` (the playback's audible time) until the first reading
+  `(T1, N1)` of the take. A device error (`error` flag set by cpal's error callback) finishes
+  the take, hands it over as `TakeEnded` and closes (`deviceLost`). The backend is a trait
+  (`InputBackend`: `CpalInput`, `SyntheticInput` for tests and the e2e build with
+  `CUTFRAME_E2E_SYNTHETIC_INPUT`).
+
+`Take::placement(latency)` calls `place_take(c0, T1, N1, p, latency, rate)` (integer flicks): the
+file sample captured while `p` was audible becomes the clip's `source_in`, and the clip starts at
+`p` (or later, with `source_in` 0, when the file starts after `p` was heard); a take without a
+clock reading starts at `p` from file time 0.
+
+`src-tauri/src/recorder.rs` (`RecorderSlot` in `AppState`) is the controller: `startRecording`
+pauses, targets the timeline, turns loop off (restored after the take), sets the feeder's
+transient `set_output_muted` flag when the timeline sound is off (mixed blocks zeroed, meters
+read silence), starts the take, then plays. `stopRecording` (and `TakeEnded`) pause, restore and
+start a `probing` job: probe the WAV with the import code, `AddVoiceover` on a new "Voiceover N"
+track through `edit_when_idle` (`recordVoiceover`, one undo step), `media-added`. A take the job
+cannot add stays on disk and is logged.
 
 ## 7. Audio pace and the time stage (0370)
 

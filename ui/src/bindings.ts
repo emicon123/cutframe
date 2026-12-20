@@ -758,6 +758,45 @@ export const commands = {
 	 */
 	extractAudio: (media: MediaId[], options?: InvokeOptions) => __TAURI_INVOKE<JobId>("extract_audio", { media }, options),
 	/**
+	 *  The audio input devices for the Voiceover panel, the system default first (design
+	 *  `audio-basics.md` §4). Errors: `unavailable` (the audio system failed).
+	 */
+	listAudioInputs: (options?: InvokeOptions) => __TAURI_INVOKE<AudioInput[]>("list_audio_inputs", undefined, options),
+	/**
+	 *  Opens `input` (`null` = the system default; an `AudioInput.id`) on `channel` for the
+	 *  Voiceover panel and starts `recorderStatus` events (the input meter). Calling it again
+	 *  switches the device or channel; an active take is discarded first. Errors: `unavailable` (no
+	 *  such device, no input device, it failed to open), `microphoneBlocked` (the operating system
+	 *  denied access: Windows privacy settings).
+	 */
+	openRecorder: (input: string | null, channel: InputChannel, options?: InvokeOptions) => __TAURI_INVOKE<RecorderInfo>("open_recorder", { input, channel }, options),
+	/**
+	 *  Closes the recorder (discarding an active take) and emits a `closed` `recorderStatus`.
+	 *  Idempotent.
+	 */
+	closeRecorder: (options?: InvokeOptions) => __TAURI_INVOKE<null>("close_recorder", undefined, options),
+	/**
+	 *  Starts a take: writing begins now; playback pauses if it was playing, then plays the
+	 *  timeline from the playhead with loop off for the take (restored afterwards). With
+	 *  `timelineSound: false` the timeline is silent during the take. The take is written next to
+	 *  the project (`<project> audio/Voiceover <date time>.wav`), or to `Music/Cutframe` for a
+	 *  project never saved. Errors: `unavailable` (no recorder open, or its device was lost), `busy`
+	 *  (already recording), `io` (cannot create the file).
+	 */
+	startRecording: (timelineSound: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("start_recording", { timelineSound }, options),
+	/**
+	 *  Ends the take: pauses playback, closes the file and starts a job (stage `probing`) that adds
+	 *  it on a new audio track "Voiceover N" below the main track as one undo step
+	 *  (`recordVoiceover`), placed in sync with what was heard (with the `recordingLatency`
+	 *  preference). The recorder keeps monitoring. Errors: `unavailable` (not recording).
+	 */
+	stopRecording: (options?: InvokeOptions) => __TAURI_INVOKE<JobId>("stop_recording", undefined, options),
+	/**
+	 *  Ends the take, pauses playback and deletes the file; nothing is added. Errors:
+	 *  `unavailable` (not recording).
+	 */
+	discardRecording: (options?: InvokeOptions) => __TAURI_INVOKE<null>("discard_recording", undefined, options),
+	/**
 	 *  Opens the native multi-select file dialog, filtered to `MEDIA_EXTENSIONS`, and starts an
 	 *  import of the chosen files. `null` if the user cancelled the dialog. `filterLabel` is the
 	 *  translated name of the file-type filter (Rust sends no user-facing text). The dialog runs
@@ -1335,6 +1374,7 @@ export const events = {
 	previewPointer: makeEvent<PreviewPointer, PreviewPointer>("preview-pointer"),
 	projectChanged: makeEvent<ProjectChanged_Serialize, ProjectChanged_Deserialize>("project-changed"),
 	quitRequested: makeEvent<QuitRequested, QuitRequested>("quit-requested"),
+	recorderStatus: makeEvent<RecorderStatus_Serialize, RecorderStatus_Deserialize>("recorder-status"),
 	transcriptionReport: makeEvent<TranscriptionReport_Serialize, TranscriptionReport_Deserialize>("transcription-report"),
 	updateProgress: makeEvent<UpdateProgress_Serialize, UpdateProgress_Deserialize>("update-progress"),
 };
@@ -1503,6 +1543,18 @@ export type AudioExportFormat =
 "mp3" | 
 /**  AAC-LC, 256 kbps, in an MP4 audio file (`.m4a`). */
 "aac";
+
+/**  An audio input device for the Voiceover panel (design `audio-basics.md` §4). */
+export type AudioInput = {
+	/**  Stable across runs; pass it to `openRecorder` and keep it in `recordingInput`. */
+	id: string,
+	/**  The device's description from the operating system, for display (not translated). */
+	name: string,
+	/**  The system's default input. */
+	isDefault: boolean,
+	/**  Input channels of the device's default format (0 if unknown). */
+	channels: number,
+};
 
 /**
  *  Peaks of what was audible since the previous event (audio-basics.md §4, F2.82), linear (1.0 =
@@ -2978,6 +3030,15 @@ export type HistoryState_Serialize = {
 	current: number,
 };
 
+/**  Which input channel becomes the mono recording. */
+export type InputChannel = 
+/**  The average of inputs 1 and 2 (a mono device: its only input). */
+"mix" | 
+/**  Input 1 only. */
+"first" | 
+/**  Input 2 only (input 1 on a mono device). */
+"second";
+
 /**
  *  Error returned by every fallible command. Serialized as `{ kind, message }`.
  * 
@@ -3041,7 +3102,12 @@ export type IpcError =
  *  A `.cube` LUT file was rejected (1D, another domain, wrong row count, bad numbers); the
  *  message names the line. Nothing changed.
  */
-{ kind: "invalidLut"; message: string };
+{ kind: "invalidLut"; message: string } | 
+/**
+ *  `openRecorder`: the operating system denied access to the microphone (Windows: Settings →
+ *  Privacy & security → Microphone → "Let desktop apps access your microphone").
+ */
+{ kind: "microphoneBlocked"; message: string };
 
 /**  The end of a job. After `cancel_job` the result is `{ Err: { kind: "cancelled" } }`. */
 export type JobFinished = {
@@ -3648,6 +3714,25 @@ export type Preferences_Deserialize = {
 	 *  added; an id whose package is not installed is kept, so reinstalling restores the star.
 	 */
 	favoriteEffects?: string[],
+	/**
+	 *  Voiceover input device (`AudioInput.id`); `None` = the system default (v4,
+	 *  `audio-basics.md` §4). A device that is gone falls back to the default in the UI.
+	 */
+	recordingInput?: string | null,
+	/**  Which input channel a voiceover records (v4). */
+	recordingChannel?: InputChannel,
+	/**  Count down 3 s before a take starts (v4). */
+	recordingCountdown?: boolean,
+	/**
+	 *  Play the timeline's sound while recording a take (v4). Off for a take with speakers next
+	 *  to the microphone.
+	 */
+	recordingTimelineSound?: boolean,
+	/**
+	 *  Flicks, -0.2 s ..= 0.5 s: added to every take's alignment; positive moves takes earlier
+	 *  (for devices that misreport their latency, e.g. Bluetooth headphones) (v4).
+	 */
+	recordingLatency?: Time,
 };
 
 export type Preferences_Serialize = {
@@ -3670,6 +3755,25 @@ export type Preferences_Serialize = {
 	 *  added; an id whose package is not installed is kept, so reinstalling restores the star.
 	 */
 	favoriteEffects: string[],
+	/**
+	 *  Voiceover input device (`AudioInput.id`); `None` = the system default (v4,
+	 *  `audio-basics.md` §4). A device that is gone falls back to the default in the UI.
+	 */
+	recordingInput: string | null,
+	/**  Which input channel a voiceover records (v4). */
+	recordingChannel: InputChannel,
+	/**  Count down 3 s before a take starts (v4). */
+	recordingCountdown: boolean,
+	/**
+	 *  Play the timeline's sound while recording a take (v4). Off for a take with speakers next
+	 *  to the microphone.
+	 */
+	recordingTimelineSound: boolean,
+	/**
+	 *  Flicks, -0.2 s ..= 0.5 s: added to every take's alignment; positive moves takes earlier
+	 *  (for devices that misreport their latency, e.g. Bluetooth headphones) (v4).
+	 */
+	recordingLatency: Time,
 };
 
 /**  A rectangle in preview-window pixels (see `PreviewPoint`). It may extend past the window. */
@@ -4401,6 +4505,80 @@ export type RecentProject_Serialize = {
 	 *  automatic cover.
 	 */
 	cover: string | null,
+};
+
+/**  The input the recorder opened. */
+export type RecorderInfo = {
+	/**  The device id (as in `AudioInput.id`). */
+	input: string,
+	/**  The device's description, for display. */
+	name: string,
+	sampleRate: number,
+	channels: number,
+};
+
+/**  A recording problem, reported until the next take or `openRecorder`. */
+export type RecorderProblem = 
+/**  The microphone was unplugged or failed. An active take was kept as if Stop was pressed. */
+"deviceLost" | 
+/**  The take could not be written (disk full, file locked); it ends where writing stopped. */
+"writeFailed" | 
+/**
+ *  The computer could not keep up: some input was lost and replaced by silence (the take
+ *  stays in sync).
+ */
+"droppedAudio";
+
+/**  The recorder's state in `recorder-status`. */
+export type RecorderState = 
+/**  Open: the input meter runs, nothing is written. */
+"monitoring" | 
+/**  A take is being written. */
+"recording" | 
+/**  The recorder closed (`closeRecorder`, or the device was lost). */
+"closed";
+
+/**
+ *  The Voiceover panel's recorder (design `audio-basics.md` §4, F2.78). At most 30 Hz while the
+ *  recorder is open, and once on every state change (`openRecorder`, `startRecording`,
+ *  `stopRecording`, `discardRecording`). `closed` comes once when the recorder closes
+ *  (`closeRecorder`, or after the device was lost: then with `problem: deviceLost`, after the
+ *  kept take's job started).
+ */
+export type RecorderStatus = RecorderStatus_Serialize | RecorderStatus_Deserialize;
+
+/**
+ *  The Voiceover panel's recorder (design `audio-basics.md` §4, F2.78). At most 30 Hz while the
+ *  recorder is open, and once on every state change (`openRecorder`, `startRecording`,
+ *  `stopRecording`, `discardRecording`). `closed` comes once when the recorder closes
+ *  (`closeRecorder`, or after the device was lost: then with `problem: deviceLost`, after the
+ *  kept take's job started).
+ */
+export type RecorderStatus_Deserialize = {
+	state: RecorderState,
+	/**  The input peak since the previous event: linear, mono, 1.0 = 0 dBFS. */
+	peak: number | null,
+	/**  The length of the take so far; 0 while monitoring. */
+	recorded: Time,
+	/**  Sticky until the next take or `openRecorder`. */
+	problem?: RecorderProblem | null,
+};
+
+/**
+ *  The Voiceover panel's recorder (design `audio-basics.md` §4, F2.78). At most 30 Hz while the
+ *  recorder is open, and once on every state change (`openRecorder`, `startRecording`,
+ *  `stopRecording`, `discardRecording`). `closed` comes once when the recorder closes
+ *  (`closeRecorder`, or after the device was lost: then with `problem: deviceLost`, after the
+ *  kept take's job started).
+ */
+export type RecorderStatus_Serialize = {
+	state: RecorderState,
+	/**  The input peak since the previous event: linear, mono, 1.0 = 0 dBFS. */
+	peak: number | null,
+	/**  The length of the take so far; 0 while monitoring. */
+	recorded: Time,
+	/**  Sticky until the next take or `openRecorder`. */
+	problem: RecorderProblem | null,
 };
 
 /**  An autosave left by an instance that did not exit cleanly, offered for restore at startup. */
@@ -5434,6 +5612,12 @@ export type MockCommandHandlers = {
     discardRecovery: (args: { id: string }) => null | Promise<null>,
     importMedia: (args: { paths: string[] }) => JobId | Promise<JobId>,
     extractAudio: (args: { media: MediaId[] }) => JobId | Promise<JobId>,
+    listAudioInputs: () => AudioInput[] | Promise<AudioInput[]>,
+    openRecorder: (args: { input: string | null; channel: InputChannel }) => RecorderInfo | Promise<RecorderInfo>,
+    closeRecorder: () => null | Promise<null>,
+    startRecording: (args: { timelineSound: boolean }) => null | Promise<null>,
+    stopRecording: () => JobId | Promise<JobId>,
+    discardRecording: () => null | Promise<null>,
     importMediaDialog: (args: { filterLabel: string }) => JobId | null | Promise<JobId | null>,
     cancelJob: (args: { id: JobId }) => null | Promise<null>,
     removeMedia: (args: { ids: MediaId[] }) => null | Promise<null>,
@@ -5618,6 +5802,12 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "discard_recovery": return mockCommandHandler(mockHandlers.discardRecovery, "discard_recovery", args);
             case "import_media": return mockCommandHandler(mockHandlers.importMedia, "import_media", args);
             case "extract_audio": return mockCommandHandler(mockHandlers.extractAudio, "extract_audio", args);
+            case "list_audio_inputs": return mockCommandHandler(mockHandlers.listAudioInputs, "list_audio_inputs", args);
+            case "open_recorder": return mockCommandHandler(mockHandlers.openRecorder, "open_recorder", args);
+            case "close_recorder": return mockCommandHandler(mockHandlers.closeRecorder, "close_recorder", args);
+            case "start_recording": return mockCommandHandler(mockHandlers.startRecording, "start_recording", args);
+            case "stop_recording": return mockCommandHandler(mockHandlers.stopRecording, "stop_recording", args);
+            case "discard_recording": return mockCommandHandler(mockHandlers.discardRecording, "discard_recording", args);
             case "import_media_dialog": return mockCommandHandler(mockHandlers.importMediaDialog, "import_media_dialog", args);
             case "cancel_job": return mockCommandHandler(mockHandlers.cancelJob, "cancel_job", args);
             case "remove_media": return mockCommandHandler(mockHandlers.removeMedia, "remove_media", args);

@@ -21,13 +21,18 @@ import {
 } from "./preferences";
 
 const prefs = (overrides: Partial<Preferences> = {}): Preferences => ({
-  schemaVersion: 3,
+  schemaVersion: 4,
   autosaveInterval: 60 * FLICKS_PER_SECOND,
   defaultImageDuration: 5 * FLICKS_PER_SECOND,
   defaultTransitionDuration: FLICKS_PER_SECOND / 2,
   language: "en",
   cacheDir: "D:\\Cache",
   favoriteEffects: [],
+  recordingInput: null,
+  recordingChannel: "mix",
+  recordingCountdown: true,
+  recordingTimelineSound: true,
+  recordingLatency: 0,
   ...overrides,
 });
 
@@ -123,13 +128,18 @@ describe("preferencesFromForm", () => {
       initial,
     );
     expect(result).toEqual({
-      schemaVersion: 3,
+      schemaVersion: 4,
       autosaveInterval: 120 * FLICKS_PER_SECOND,
       defaultImageDuration: 2.5 * FLICKS_PER_SECOND,
       defaultTransitionDuration: FLICKS_PER_SECOND,
       language: "en",
       cacheDir: "D:\\Cache",
       favoriteEffects: [],
+      recordingInput: null,
+      recordingChannel: "mix",
+      recordingCountdown: true,
+      recordingTimelineSound: true,
+      recordingLatency: 0,
     });
   });
 

@@ -16,9 +16,10 @@ use app_core::{FLICKS_PER_SECOND, MAX_IPC_FLICKS, Time};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::ipc::types::InputChannel;
 use crate::project_file;
 
-pub const CURRENT_PREFERENCES_VERSION: u32 = 3;
+pub const CURRENT_PREFERENCES_VERSION: u32 = 4;
 
 /// File name inside the app config directory.
 pub const FILE_NAME: &str = "preferences.json";
@@ -50,6 +51,19 @@ pub struct Preferences {
     /// Effect package ids the user starred in the library (task 0530). Order is the order they were
     /// added; an id whose package is not installed is kept, so reinstalling restores the star.
     pub favorite_effects: Vec<String>,
+    /// Voiceover input device (`AudioInput.id`); `None` = the system default (v4,
+    /// `audio-basics.md` §4). A device that is gone falls back to the default in the UI.
+    pub recording_input: Option<String>,
+    /// Which input channel a voiceover records (v4).
+    pub recording_channel: InputChannel,
+    /// Count down 3 s before a take starts (v4).
+    pub recording_countdown: bool,
+    /// Play the timeline's sound while recording a take (v4). Off for a take with speakers next
+    /// to the microphone.
+    pub recording_timeline_sound: bool,
+    /// Flicks, -0.2 s ..= 0.5 s: added to every take's alignment; positive moves takes earlier
+    /// (for devices that misreport their latency, e.g. Bluetooth headphones) (v4).
+    pub recording_latency: Time,
 }
 
 /// UI language. The UI picks its translation table by this key; `System` follows the Windows
@@ -73,6 +87,11 @@ impl Default for Preferences {
             language: UiLanguage::System,
             cache_dir: None,
             favorite_effects: Vec::new(),
+            recording_input: None,
+            recording_channel: InputChannel::Mix,
+            recording_countdown: true,
+            recording_timeline_sound: true,
+            recording_latency: Time::ZERO,
         }
     }
 }
@@ -99,7 +118,8 @@ impl Preferences {
         check_image_duration(self.default_image_duration)?;
         check_transition_duration(self.default_transition_duration)?;
         check_cache_dir(self.cache_dir.as_deref())?;
-        check_favorite_effects(&self.favorite_effects)
+        check_favorite_effects(&self.favorite_effects)?;
+        check_recording_latency(self.recording_latency)
     }
 
     /// Replaces each invalid field with its default (logged), so a bad value never stops the
@@ -137,6 +157,12 @@ impl Preferences {
             check_cache_dir(self.cache_dir.as_deref()).is_err(),
         ) {
             self.cache_dir = defaults.cache_dir;
+        }
+        if fix(
+            "recordingLatency",
+            check_recording_latency(self.recording_latency).is_err(),
+        ) {
+            self.recording_latency = defaults.recording_latency;
         }
         // A bad or repeated id is dropped, not the whole list: a package can disappear and come
         // back, and the user's other stars still mean something.
@@ -208,6 +234,15 @@ fn check_transition_duration(duration: Time) -> Result<(), PreferencesError> {
         duration,
         TENTH_SECOND,
         10 * FLICKS_PER_SECOND,
+    )
+}
+
+fn check_recording_latency(latency: Time) -> Result<(), PreferencesError> {
+    in_range(
+        "recordingLatency",
+        latency,
+        -2 * TENTH_SECOND,
+        5 * TENTH_SECOND,
     )
 }
 
@@ -284,7 +319,7 @@ pub fn load(text: &str) -> Result<Loaded, LoadError> {
 type Step = fn(Value) -> Value;
 
 /// `MIGRATIONS[i]` upgrades version `i + 1` to `i + 2`.
-const MIGRATIONS: [Step; CURRENT_PREFERENCES_VERSION as usize - 1] = [v1_to_v2, v2_to_v3];
+const MIGRATIONS: [Step; CURRENT_PREFERENCES_VERSION as usize - 1] = [v1_to_v2, v2_to_v3, v3_to_v4];
 
 /// v2 adds `system` and `pl` to `language`. English was the only choice in v1, never a decision
 /// of the user, so a v1 `en` becomes `system` (the UI then follows the Windows language).
@@ -300,6 +335,13 @@ fn v1_to_v2(mut value: Value) -> Value {
 /// older file, so the step only bumps the version.
 fn v2_to_v3(mut value: Value) -> Value {
     value["schemaVersion"] = 3.into();
+    value
+}
+
+/// v4 adds the voiceover recording fields (task 0610). Their defaults are right for an older
+/// file, so the step only bumps the version.
+fn v3_to_v4(mut value: Value) -> Value {
+    value["schemaVersion"] = 4.into();
     value
 }
 
@@ -500,6 +542,28 @@ mod tests {
     }
 
     #[test]
+    fn recording_latency_is_minus_200_to_500_ms() {
+        let ms = |n: i64| Time::from_flicks(FLICKS_PER_SECOND / 1000 * n);
+        for (latency, ok) in [
+            (-201, false),
+            (-200, true),
+            (0, true),
+            (500, true),
+            (501, false),
+        ] {
+            let mut prefs = Preferences {
+                recording_latency: ms(latency),
+                ..Preferences::default()
+            };
+            assert_eq!(prefs.validate().is_ok(), ok, "{latency} ms");
+            if !ok {
+                assert_eq!(prefs.sanitize(), ["recordingLatency"]);
+                assert_eq!(prefs.recording_latency, Time::ZERO);
+            }
+        }
+    }
+
+    #[test]
     fn cache_dir_must_be_absolute() {
         let mut prefs = Preferences {
             cache_dir: Some("relative/cache".into()),
@@ -586,6 +650,18 @@ mod tests {
             v3.favorite_effects,
             ["warm-film".to_owned(), "gaussian-blur".to_owned()]
         );
+        assert!(
+            v3.recording_countdown && v3.recording_timeline_sound,
+            "v4 defaults"
+        );
+        let v4 = load(&fixtures()[3].1).unwrap().preferences;
+        assert_eq!(
+            v4.recording_input.as_deref(),
+            Some("wasapi:{0.0.1.00000000}.{mic}")
+        );
+        assert_eq!(v4.recording_channel, InputChannel::Second);
+        assert!(!v4.recording_countdown && !v4.recording_timeline_sound);
+        assert_eq!(v4.recording_latency, Time(FLICKS_PER_SECOND / 10));
     }
 
     #[test]
@@ -605,6 +681,15 @@ mod tests {
         assert_eq!(
             migrated,
             serde_json::json!({ "schemaVersion": 3, "language": "pl" })
+        );
+    }
+
+    #[test]
+    fn v3_to_v4_only_bumps_the_version() {
+        let migrated = v3_to_v4(serde_json::json!({ "schemaVersion": 3, "language": "pl" }));
+        assert_eq!(
+            migrated,
+            serde_json::json!({ "schemaVersion": 4, "language": "pl" })
         );
     }
 
@@ -676,13 +761,18 @@ mod tests {
         assert_eq!(
             value,
             serde_json::json!({
-                "schemaVersion": 3,
+                "schemaVersion": 4,
                 "autosaveInterval": null,
                 "defaultImageDuration": 3_528_000_000_i64,
                 "defaultTransitionDuration": 352_800_000,
                 "language": "system",
                 "cacheDir": null,
                 "favoriteEffects": [],
+                "recordingInput": null,
+                "recordingChannel": "mix",
+                "recordingCountdown": true,
+                "recordingTimelineSound": true,
+                "recordingLatency": 0,
             })
         );
     }
@@ -699,8 +789,8 @@ mod tests {
     #[test]
     fn rejects_newer_missing_and_broken_files() {
         assert!(matches!(
-            load(r#"{ "schemaVersion": 4 }"#),
-            Err(LoadError::TooNew { found: 4 })
+            load(r#"{ "schemaVersion": 5 }"#),
+            Err(LoadError::TooNew { found: 5 })
         ));
         for text in [
             "{}",
@@ -771,10 +861,10 @@ mod tests {
         assert_eq!(startup.backup_of_version, Some(1), "older version");
         assert_eq!(startup.preferences.autosave_interval, Some(secs(120)));
 
-        fs::write(&path, &fixtures()[2].1).unwrap();
+        fs::write(&path, &fixtures()[3].1).unwrap();
         let startup = read_startup(&path);
         assert_eq!(startup.backup_of_version, None, "current version");
-        assert_eq!(startup.preferences.favorite_effects.len(), 2);
+        assert_eq!(startup.preferences.favorite_effects.len(), 1);
     }
 
     #[test]

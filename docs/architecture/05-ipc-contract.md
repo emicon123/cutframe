@@ -186,6 +186,12 @@ released, and `edit` only publishes when the closure reports a change (`state.rs
 | `relinkMedia` | `id`, `path`, `allowMismatch` | `JobId` | Rejects a kind change |
 | `relinkMediaFolder` | `folder: string` | `JobId` | Matches by fingerprint |
 | `revealMedia` | `id: MediaId` | — | Explorer / file manager |
+| `listAudioInputs` | — | `AudioInput[]` | `{ id, name, isDefault, channels }`, the default first; `unavailable` when the audio system fails (task 0610 B4) |
+| `openRecorder` | `input: string \| null`, `channel: InputChannel` | `RecorderInfo` | `{ input, name, sampleRate, channels }`; opens the input for the Voiceover panel and starts `recorder-status`; again = switch (an active take is discarded); `microphoneBlocked` (OS privacy setting) or `unavailable` |
+| `closeRecorder` | — | — | Discards an active take, closes the device, one `closed` status; idempotent |
+| `startRecording` | `timelineSound: boolean` | — | Writes `Voiceover <date time>.wav` next to the project (or `Music/Cutframe`), then plays the timeline from the playhead (paused first, loop off for the take, silent with `timelineSound: false`); `unavailable` / `busy` / `io` |
+| `stopRecording` | — | `JobId` | Pauses, closes the file and starts a `probing` job that adds the take on a new track "Voiceover N" (`AddVoiceover`, one undo step `recordVoiceover`) in sync with what was heard (`recordingLatency` added); `unavailable` when not recording |
+| `discardRecording` | — | — | Pauses and deletes the take; `unavailable` when not recording |
 | `extractAudio` | `media: MediaId[]` | `JobId` | 16-bit stereo WAV per item, next to the project (`<folder>/<name> audio/`) or `Music/Cutframe` when unsaved; added as one undo step (`extractAudio`); stage `extractingAudio`; `media-job-report` per item (`path` = the new file); cancel deletes the files (task 0610 B3) |
 
 ### 4.4 Preferences, cache and recent projects
@@ -424,6 +430,7 @@ Every fallible command rejects with `IpcError`, serialized as `{ kind, message }
 | `modelRejected` | A downloaded speech model failed its size or SHA-256 check (deleted) | "Download failed verification"; start again to re-download |
 | `invalidSubtitles` | A subtitle file had nothing usable | "Not a subtitle file / no captions" |
 | `invalidLut` | `importLut` / `relinkLut`: the `.cube` file is not a usable 3D LUT (the message names the line) | "Not a usable LUT" |
+| `microphoneBlocked` | `openRecorder`: the operating system denied microphone access (Windows privacy setting) | Say where to turn it on |
 
 `message` is English diagnostics for the log. It is **never** shown to the user: the UI translates
 `kind` (ADR-0003 §4-5). `ipc/error.rs` has a test that asserts the exact `kind` strings, so renaming
@@ -457,6 +464,7 @@ jobs are logged in `JobHandle::finish` (`warn`; `cancelled` at `info`). Log file
 | `preview-pointer` | `PreviewPointer { kind, x, y, button, buttons, ctrl, shift, alt, meta, deltaY }` | ADR-0005 amendment 2026-12-15, Windows only. From the preview window's procedure (main thread), one per mouse message over the native preview, not coalesced. `kind` is `down` / `move` / `up` / `cancel` / `wheel` / `dblclick`; `x`, `y` in preview-window pixels (§4.7), outside the window while the mouse is captured (from the first `down` to the `up` that leaves no button held); `button` 0 left, 1 middle, 2 right; `buttons` after the message, DOM bits (1 left, 2 right, 4 middle); `deltaY` for `wheel` in DOM sign, 100 per notch. A left double click is `down`, `up`, `dblclick`; a capture lost any other way (hidden preview, another window, app deactivated) is `cancel`. The window never takes keyboard focus. The UI re-dispatches each as a DOM event on the preview slot |
 | `playback-tick` | `PlaybackTick { time, state, rate, looping, seek, droppedFrames, target }` | From the render thread: at most 60 Hz while playing, and once after every play, pause, shuttle, seek, step, loop toggle, target change, preroll end, end of playback, project replacement and audio device loss (not after a skim change) |
 | `audio-levels` | `AudioLevels { master: StereoLevel { left, right }, tracks: TrackLevel { track, peak }[] }` | From the render thread's tick reporter: at most 30 Hz while playing at 1x, levels of what the audio clock says is audible (linear, 1.0 = 0 dBFS; master after the master volume, before the clamp; listed tracks had a sounding voice, at most 32); once with zeros and no tracks when playback stops. Never while paused, scrubbing or shuttling (task 0610 B2) |
+| `recorder-status` | `RecorderStatus { state: monitoring \| recording \| closed, peak, recorded: Time, problem: deviceLost \| writeFailed \| droppedAudio \| null }` | From the `audio-recorder` thread while a recorder is open: at most 30 Hz and on every state change (`peak` = mono input peak since the last event, linear; `recorded` = take length so far). `closed` once on `closeRecorder` or after a lost device (an active take is then kept and added as on Stop). `problem` is sticky until the next take (task 0610 B4) |
 | `mcp-status-changed` | `McpStatus` | The MCP bridge started, stopped or failed (start-up, `setMcpEnabled`, a listen error) |
 
 `quit-requested` and `confirmClose` are one protocol: the window's `CloseRequested` handler closes a
@@ -495,7 +503,7 @@ has `None`.
 ## 8. Jobs
 
 Long work is a job, not a blocking command: `importMedia`, `relinkMedia`, `relinkMediaFolder`,
-`extractAudio` return a
+`extractAudio`, `stopRecording` return a
 `JobId` immediately, and the UI tracks it through `job-progress` / `job-finished`.
 
 - A job runs on a pool of `clamp(cores/4, 1, 3)` workers, with `Interactive` and `Background`

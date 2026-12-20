@@ -2670,3 +2670,88 @@ pub struct TrackLevel {
     pub track: TrackId,
     pub peak: f32,
 }
+
+/// An audio input device for the Voiceover panel (design `audio-basics.md` §4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioInput {
+    /// Stable across runs; pass it to `openRecorder` and keep it in `recordingInput`.
+    pub id: String,
+    /// The device's description from the operating system, for display (not translated).
+    pub name: String,
+    /// The system's default input.
+    pub is_default: bool,
+    /// Input channels of the device's default format (0 if unknown).
+    pub channels: u16,
+}
+
+/// Which input channel becomes the mono recording.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum InputChannel {
+    /// The average of inputs 1 and 2 (a mono device: its only input).
+    #[default]
+    Mix,
+    /// Input 1 only.
+    First,
+    /// Input 2 only (input 1 on a mono device).
+    Second,
+}
+
+impl From<InputChannel> for engine::audio::record::InputChannel {
+    fn from(channel: InputChannel) -> Self {
+        match channel {
+            InputChannel::Mix => Self::Mix,
+            InputChannel::First => Self::First,
+            InputChannel::Second => Self::Second,
+        }
+    }
+}
+
+/// The input the recorder opened.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RecorderInfo {
+    /// The device id (as in `AudioInput.id`).
+    pub input: String,
+    /// The device's description, for display.
+    pub name: String,
+    pub sample_rate: u32,
+    pub channels: u16,
+}
+
+impl From<&engine::audio::record::RecorderInfo> for RecorderInfo {
+    fn from(info: &engine::audio::record::RecorderInfo) -> Self {
+        Self {
+            input: info.input.clone(),
+            name: info.name.clone(),
+            sample_rate: info.sample_rate,
+            channels: info.channels,
+        }
+    }
+}
+
+/// The recorder's state in `recorder-status`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum RecorderState {
+    /// Open: the input meter runs, nothing is written.
+    Monitoring,
+    /// A take is being written.
+    Recording,
+    /// The recorder closed (`closeRecorder`, or the device was lost).
+    Closed,
+}
+
+/// A recording problem, reported until the next take or `openRecorder`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum RecorderProblem {
+    /// The microphone was unplugged or failed. An active take was kept as if Stop was pressed.
+    DeviceLost,
+    /// The take could not be written (disk full, file locked); it ends where writing stopped.
+    WriteFailed,
+    /// The computer could not keep up: some input was lost and replaced by silence (the take
+    /// stays in sync).
+    DroppedAudio,
+}

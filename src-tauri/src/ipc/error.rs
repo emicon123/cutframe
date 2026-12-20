@@ -79,6 +79,10 @@ pub enum IpcError {
     /// message names the line. Nothing changed.
     #[error("{0}")]
     InvalidLut(String),
+    /// `openRecorder`: the operating system denied access to the microphone (Windows: Settings →
+    /// Privacy & security → Microphone → "Let desktop apps access your microphone").
+    #[error("{0}")]
+    MicrophoneBlocked(String),
 }
 
 impl IpcError {
@@ -156,6 +160,8 @@ mod tests {
             (IpcError::Network("x".into()), "network"),
             (IpcError::ModelRejected("x".into()), "modelRejected"),
             (IpcError::InvalidSubtitles("x".into()), "invalidSubtitles"),
+            (IpcError::InvalidLut("x".into()), "invalidLut"),
+            (IpcError::MicrophoneBlocked("x".into()), "microphoneBlocked"),
         ];
         for (error, kind) in cases {
             assert_eq!(

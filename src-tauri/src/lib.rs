@@ -29,6 +29,7 @@ mod previews;
 mod project_file;
 mod protocol;
 mod recent;
+mod recorder;
 mod recovery;
 mod relink;
 mod smoke_test;
@@ -49,7 +50,7 @@ use crate::ipc::events::{
     AppInfoChanged, AudioLevels, ExportCapabilitiesChanged, ExportReport, FaceBlurReport,
     JobFinished, JobProgress, McpStatusChanged, MediaJobReport, ObjectTrackingReport,
     OpenFileRequested, PlaybackTick, PreviewLayout, PreviewPointer, ProjectChanged, QuitRequested,
-    TranscriptionReport, UpdateProgress,
+    RecorderStatus, TranscriptionReport, UpdateProgress,
 };
 use crate::jobs::{JobManager, Priority, TauriJobHost};
 use crate::preview::Preview;
@@ -161,6 +162,12 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::discard_recovery,
             commands::import_media,
             commands::extract_audio,
+            commands::list_audio_inputs,
+            commands::open_recorder,
+            commands::close_recorder,
+            commands::start_recording,
+            commands::stop_recording,
+            commands::discard_recording,
             commands::import_media_dialog,
             commands::cancel_job,
             commands::remove_media,
@@ -251,7 +258,8 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             FaceBlurReport,
             ObjectTrackingReport,
             McpStatusChanged,
-            AudioLevels
+            AudioLevels,
+            RecorderStatus
         ])
         // The only place the UI gets the project file extension from (ADR-0002 amendment §1).
         .constant("PROJECT_FILE_EXTENSION", app_core::PROJECT_FILE_EXTENSION)

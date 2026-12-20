@@ -238,13 +238,18 @@ sequenceDiagram
 
 | Field | Type | Range / default |
 |---|---|---|
-| `schemaVersion` | `u32` | must equal 3 when sent or written; v1 → v2 turns `language: "en"` into `"system"`, v2 → v3 adds `favoriteEffects` |
+| `schemaVersion` | `u32` | must equal 4 when sent or written; v1 → v2 turns `language: "en"` into `"system"`, v2 → v3 adds `favoriteEffects`, v3 → v4 adds the `recording*` fields (defaults only) |
 | `autosaveInterval` | `Time` or `null` | whole seconds in 15..=3600; default 60 s; `null` = off |
 | `defaultImageDuration` | `Time` | 0.1 s..=600 s; default 5 s |
 | `defaultTransitionDuration` | `Time` | 0.1 s..=10 s; default 0.5 s |
 | `language` | `UiLanguage` | `system` (Windows display language), `en` or `pl`; default `system` |
 | `cacheDir` | absolute path or `null` | `null` = the app's cache directory |
 | `favoriteEffects` | `string[]` | unique kebab-case effect package ids, in the order starred; default `[]`; an id whose package is not installed is kept (reinstalling restores the star) |
+| `recordingInput` | `string` or `null` | voiceover input (`AudioInput.id`); `null` = the system default; a device that is gone is not an error (the panel falls back to the default) |
+| `recordingChannel` | `InputChannel` | `mix` (inputs 1+2 averaged), `first`, `second`; default `mix` |
+| `recordingCountdown` | `bool` | 3 s countdown before a take; default `true` |
+| `recordingTimelineSound` | `bool` | the timeline plays aloud during a take; default `true` |
+| `recordingLatency` | `Time` | -0.2 s..=0.5 s; default 0; positive moves takes earlier |
 
 - `validate()` rejects out-of-range values with a message naming the camelCase field;
   `sanitize()` is used when reading a file, so a hand-edited value falls back to the default instead
