@@ -63,7 +63,9 @@ pub use tracking::{
     AddTrackedRegion, FollowTrackedRegion, RemoveTrackedRegion, RenameTrackedRegion,
     next_region_number,
 };
-pub use tracks::{MoveTrack, SetMasterVolume, SetTrackFlag, SetTrackVolume, TrackFlag};
+pub use tracks::{
+    MoveTrack, SetMasterLimiter, SetMasterVolume, SetTrackFlag, SetTrackVolume, TrackFlag,
+};
 pub use transitions::{SetTransition, SetTransitionDuration, SetTransitionParam, TransitionChoice};
 
 use serde::{Deserialize, Serialize};
@@ -242,6 +244,8 @@ pub enum HistoryLabel {
     SetTrackVolume,
     /// Changing the master volume (one drag or typed value, F2.81).
     SetMasterVolume,
+    /// Turning the master limiter on or off (design `audio-polish.md` §3.4).
+    SetMasterLimiter,
     /// A recorded voiceover take: its media, a new audio track and its clip (F2.78).
     RecordVoiceover,
     /// Writing the sound of media items to new audio files and adding them (F2.77).

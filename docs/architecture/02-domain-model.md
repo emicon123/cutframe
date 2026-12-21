@@ -37,7 +37,7 @@ flowchart LR
 
 | Field | Type | Meaning and invariant |
 |---|---|---|
-| `schema_version` | `u32` | Always `CURRENT_SCHEMA_VERSION` (16) in memory; a loaded older file was migrated first ([04](04-persistence-and-lifecycle.md) §4) |
+| `schema_version` | `u32` | Always `CURRENT_SCHEMA_VERSION` (17) in memory; a loaded older file was migrated first ([04](04-persistence-and-lifecycle.md) §4) |
 | `id` | `ProjectId` | UUID v7, stable across saves; the home screen and recovery use it |
 | `name` | `String` | Not empty (`ValidationError::EmptyName`); shown in the window title |
 | `settings` | `ProjectSettings` | Canvas size, frame rate, sample rate — the render/export target, not an edit |
@@ -48,6 +48,7 @@ flowchart LR
 | `media` | `Vec<MediaAsset>` | Import order; the media panel sorts its own view |
 | `markers` | `Vec<Marker>` | Timeline markers (F2.88): sorted by `time`, unique ids, times from the timeline start |
 | `master_volume` | `f32` | Linear gain of the whole mix before the final clamp, `0..=MAX_TRACK_VOLUME` (4); 1 = unchanged; not animatable (F2.81, schema v16; `ValidationError::MasterVolume`) |
+| `master_limiter` | `bool` | The master true-peak limiter (ceiling −1 dBTP) after the master volume; default on, also for migrated files (schema v17, design `audio-polish.md` §3) |
 | `luts` | `Vec<LutItem>` | Imported `.cube` LUTs (task 0540): `{ id: LutId, name, path: MediaPath }`, unique ids, non-blank names; referenced like media (relative path written on save), unused entries kept |
 
 `Project::new(name)` creates exactly one magnetic video main track ("Video 1") and one audio track
@@ -259,7 +260,7 @@ combo) in one undo step. Schema v9 stores the three slots.
 | Type | Fields | Range checked by `check(duration)` |
 |---|---|---|
 | `VisualProps` | `position`, `scale`, `rotation`, `opacity`, `crop`, `flip`, `fit`, `blend` (task 0560, not animated, omitted when normal) | finite position; scale `0.01 <= abs <= 100` per axis (`MIN_SCALE`, `MAX_SCALE`; negative mirrors); opacity `0..=1`; crop insets `>= 0` with `left+right < 1`, `top+bottom < 1` |
-| `AudioProps` | `volume`, `fade_in`, `fade_out`, `preserve_pitch` (time-stretch vs. tape-style resample off 1x, default true), `pan` (F2.83, schema v16: balance -1 left ..= 1 right, not animatable; `pan_gains()` is the capped equal-power law, unity at centre, never above 1) | volume `0..=MAX_VOLUME` (4, i.e. +12 dB); fades `>= 0`, sum `<= duration`; pan `-1..=1` |
+| `AudioProps` | `volume`, `fade_in`, `fade_out`, `preserve_pitch` (time-stretch vs. tape-style resample off 1x, default true), `pan` (F2.83, schema v16: balance -1 left ..= 1 right, not animatable; `pan_gains()` is the capped equal-power law, unity at centre, never above 1), `channels: ChannelMode` (F2.83, schema v17: `stereo` / `left` / `right` / `mono` / `swap`, applied to the voice's stereo PCM before volume, fade and pan; `ChannelMode::map`; not animatable) | volume `0..=MAX_VOLUME` (4, i.e. +12 dB); fades `>= 0`, sum `<= duration`; pan `-1..=1` |
 
 Keyframes are sorted, unique in `time` and inside `0..=duration`, with valid easings — the same
 invariant holds after a trim or split retimes them (`timeline::retime_keyframes`, which inserts

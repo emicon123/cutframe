@@ -532,6 +532,14 @@ export const commands = {
 	 */
 	setMasterVolume: (volume: number | null, phase: EditPhase, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_master_volume", { volume, phase }, options),
 	/**
+	 *  Turns the master true-peak limiter (ceiling −1 dBTP) on or off (`setMasterLimiter`, design
+	 *  `audio-polish.md` §3.4). One history entry; the current value records nothing (no entry, no
+	 *  event).
+	 * 
+	 *  Errors: none in practice (`internal` on a poisoned state).
+	 */
+	setMasterLimiter: (enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_master_limiter", { enabled }, options),
+	/**
 	 *  Moves a track to `index` (top = 0; the index it has afterwards), clamped into its own
 	 *  section: overlay (video, text) tracks stay above the main track, audio tracks below it
 	 *  (`moveTrack`). Clips keep their times. Locked, muted and hidden tracks move too. A move to
@@ -1590,6 +1598,11 @@ export type AudioProps_Deserialize = {
 	 *  in older files (= 0). See [`AudioProps::pan_gains`].
 	 */
 	pan?: number | null,
+	/**
+	 *  Which channels of the voice's stereo PCM play (F2.83, schema v17, design `audio-polish.md`
+	 *  §3). Applied before volume, fade and pan. Not animatable. Absent in older files (= stereo).
+	 */
+	channels?: ChannelMode,
 };
 
 /**  Audio properties of a clip that makes sound. */
@@ -1609,6 +1622,11 @@ export type AudioProps_Serialize = {
 	 *  in older files (= 0). See [`AudioProps::pan_gains`].
 	 */
 	pan: number | null,
+	/**
+	 *  Which channels of the voice's stereo PCM play (F2.83, schema v17, design `audio-polish.md`
+	 *  §3). Applied before volume, fade and pan. Not animatable. Absent in older files (= stereo).
+	 */
+	channels: ChannelMode,
 };
 
 export type AudioSummary = {
@@ -1669,6 +1687,22 @@ export type CaptionWord = {
 	byteEnd: number,
 };
 
+/**
+ *  Which channels of a voice's stereo PCM play (design `audio-polish.md` §3, F2.83). Applied
+ *  before volume, fade and pan.
+ */
+export type ChannelMode = 
+/**  Both channels as they are. */
+"stereo" | 
+/**  The left channel on both sides. */
+"left" | 
+/**  The right channel on both sides. */
+"right" | 
+/**  `(L + R) / 2` on both sides: unity for a centred source, never louder than the louder side. */
+"mono" | 
+/**  Left and right exchanged. */
+"swap";
+
 /**  One option of a `choice` parameter. */
 export type ChoiceOptionView = {
 	id: string,
@@ -1714,7 +1748,7 @@ export type ClipId = string;
  *  Names a property, e.g. for resetting it (task 0350). Exported to TypeScript as
  *  `ClipPropertyKey`: `PropertyKey` is a built-in TypeScript type.
  */
-export type ClipPropertyKey = "position" | "scale" | "rotation" | "opacity" | "crop" | "flip" | "fit" | "blend" | "volume" | "fadeIn" | "fadeOut" | "preservePitch" | "pan";
+export type ClipPropertyKey = "position" | "scale" | "rotation" | "opacity" | "crop" | "flip" | "fit" | "blend" | "volume" | "fadeIn" | "fadeOut" | "preservePitch" | "pan" | "channels";
 
 /**  What a clip shows or plays. */
 export type ClipSource = ClipSource_Serialize | ClipSource_Deserialize;
@@ -2983,6 +3017,8 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 "setTrackVolume" | 
 /**  Changing the master volume (one drag or typed value, F2.81). */
 "setMasterVolume" | 
+/**  Turning the master limiter on or off (design `audio-polish.md` §3.4). */
+"setMasterLimiter" | 
 /**  A recorded voiceover take: its media, a new audio track and its clip (F2.78). */
 "recordVoiceover" | 
 /**  Writing the sound of media items to new audio files and adding them (F2.77). */
@@ -4322,6 +4358,11 @@ export type ProjectView_Deserialize = {
 	trackedRegions: TrackedRegionView_Deserialize[],
 	/**  Linear gain of the whole mix, 0..=4 (1 = unchanged; F2.81). Set with `setMasterVolume`. */
 	masterVolume: number | null,
+	/**
+	 *  The master true-peak limiter (−1 dBTP) is on (design `audio-polish.md` §3). Set with
+	 *  `setMasterLimiter`.
+	 */
+	masterLimiter: boolean,
 };
 
 export type ProjectView_Serialize = {
@@ -4357,6 +4398,11 @@ export type ProjectView_Serialize = {
 	trackedRegions: TrackedRegionView_Serialize[],
 	/**  Linear gain of the whole mix, 0..=4 (1 = unchanged; F2.81). Set with `setMasterVolume`. */
 	masterVolume: number | null,
+	/**
+	 *  The master true-peak limiter (−1 dBTP) is on (design `audio-polish.md` §3). Set with
+	 *  `setMasterLimiter`.
+	 */
+	masterLimiter: boolean,
 };
 
 /**
@@ -4430,7 +4476,12 @@ export type PropertyValue =
  *  Balance, -1 (left) ..= 1 (right), 0 = centre (F2.83). Values outside are rejected, not
  *  clamped. Not animatable: `at` is ignored.
  */
-{ property: "pan"; value: number | null };
+{ property: "pan"; value: number | null } | 
+/**
+ *  Which channels of the clip's stereo PCM play (F2.83, design `audio-polish.md` §3). Not
+ *  animatable: `at` is ignored.
+ */
+{ property: "channels"; value: ChannelMode };
 
 /**
  *  The user tried to close the main window while the project has unsaved changes or an export
@@ -5574,6 +5625,7 @@ export type MockCommandHandlers = {
     setTrackFlag: (args: { track: TrackId; flag: TrackFlag; value: boolean }) => null | Promise<null>,
     setTrackVolume: (args: { track: TrackId; volume: number | null; phase: EditPhase }) => null | Promise<null>,
     setMasterVolume: (args: { volume: number | null; phase: EditPhase }) => null | Promise<null>,
+    setMasterLimiter: (args: { enabled: boolean }) => null | Promise<null>,
     moveTrack: (args: { track: TrackId; index: number }) => null | Promise<null>,
     removeTrack: (args: { id: TrackId }) => null | Promise<null>,
     renameTrack: (args: { id: TrackId; name: string }) => null | Promise<null>,
@@ -5764,6 +5816,7 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "set_track_flag": return mockCommandHandler(mockHandlers.setTrackFlag, "set_track_flag", args);
             case "set_track_volume": return mockCommandHandler(mockHandlers.setTrackVolume, "set_track_volume", args);
             case "set_master_volume": return mockCommandHandler(mockHandlers.setMasterVolume, "set_master_volume", args);
+            case "set_master_limiter": return mockCommandHandler(mockHandlers.setMasterLimiter, "set_master_limiter", args);
             case "move_track": return mockCommandHandler(mockHandlers.moveTrack, "move_track", args);
             case "remove_track": return mockCommandHandler(mockHandlers.removeTrack, "remove_track", args);
             case "rename_track": return mockCommandHandler(mockHandlers.renameTrack, "rename_track", args);

@@ -9,7 +9,7 @@
 
 | File | Folder | Schema | Written by |
 |---|---|---|---|
-| `<name>.cutframe` | wherever the user saves | project, `schemaVersion` 16 | Save / Save As |
+| `<name>.cutframe` | wherever the user saves | project, `schemaVersion` 17 | Save / Save As |
 | `<name>.cutframe.v<n>.bak` | next to the project | the untouched older file | first save over a file loaded from version `n` |
 | `preferences.json` | app **config** dir (roaming) | preferences, version 3 | Preferences → Save |
 | `presets.json` | app **config** dir | user presets, version 1: `adjust` look presets (task 0540) and `textPresets` `{ id, name, style }` (task 0590, at most 200; an invalid style is dropped with a warning on read) | `savePreset` / `deletePreset`, `saveTextPreset` / `deleteTextPreset` |
@@ -39,7 +39,7 @@ The project is pretty-printed JSON of the model in camelCase, tagged unions for 
 
 ```jsonc
 {
-  "schemaVersion": 16,
+  "schemaVersion": 17,
   "id": "0193…",                     // UUID v7
   "name": "Trip 2026",
   "settings": { "width": 1920, "height": 1080,
@@ -67,7 +67,8 @@ The project is pretty-printed JSON of the model in camelCase, tagged unions for 
                       "crop": { "value": { "left": 0, "top": 0, "right": 0, "bottom": 0 } },
                       "flip": { "horizontal": false, "vertical": false }, "fit": "fit" },
           "audio": { "volume": { "value": 1 }, "fadeIn": 0, "fadeOut": 0,
-                     "preservePitch": true, "pan": 0.0 } }
+                     "preservePitch": true, "pan": 0.0,
+                     "channels": "stereo" } }
       ] }
   ],
   "media": [
@@ -77,7 +78,8 @@ The project is pretty-printed JSON of the model in camelCase, tagged unions for 
       "info": { "container": "mov", "origin": 0, "duration": 352800000,
                 "video": { "…": "…" }, "audio": [] } }
   ],
-  "masterVolume": 1.0
+  "masterVolume": 1.0,
+  "masterLimiter": true
 }
 ```
 
@@ -101,7 +103,7 @@ Key rules:
 ```mermaid
 flowchart LR
   read["read UTF-8 text"] --> json["parse JSON"]
-  json --> version{"schemaVersion present and 1..=16?"}
+  json --> version{"schemaVersion present and 1..=17?"}
   version -- "no" --> malformed["malformedProject"]
   version -- "> 14" --> newer["projectTooNew"]
   version -- "yes" --> migrate["migrate step by step"]
@@ -137,6 +139,7 @@ loads a file written by the previous version (`crates/app-core/tests/fixtures/pr
 | v13 → v14 | rich text, curved text (design `text-advanced.md` §7, task 0590) | every text style without `curve` gets `"curve": 0.0` (`text_advanced_step`, so older files round-trip unchanged); text sources may carry `spans` (omitted when empty, validated on load); fixture `project-v14.json` |
 | v14 → v15 | stored tracked regions (design `region-tracking.md` §8, task 0766) | `Project.trackedRegions` is optional on read and omitted when empty, so only the version is bumped (`tracked_regions_step`); fixture `project-v15.json` has a region and a title with follow keys |
 | v15 → v16 | track and master volume, clip pan (design `audio-basics.md` §7, task 0610) | every track without `volume` gets `1.0`, the project `masterVolume: 1.0`, every clip `audio` object without `pan` gets `0.0` (`audio_basics_step`, so older files round-trip unchanged); the fields are also `serde(default)` on read; fixture `project-v16.json` has a track at 50 %, the master at 80 %, a panned clip and keyframed volume |
+| v16 → v17 | clip channel mode, master limiter (design `audio-polish.md` §7, task 0611) | every clip `audio` object without `channels` gets `"stereo"`, the project `masterLimiter: true` (the limiter is on for migrated projects too; `audio_polish_step`); both are also `serde(default)` on read; fixture `project-v17.json` has a left-only clip, a swapped clip and the limiter off |
 
 Steps that write a source shape write it as a **literal** of their own version (v2 → v3 writes
 `{ "kind": "text", "content" }`), never by serializing today's model types, so later model changes

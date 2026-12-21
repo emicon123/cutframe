@@ -60,6 +60,7 @@ each one repeating the "apply to a draft" code.
 | `RenameTrack` | `renameTrack` | non-empty name | empty name |
 | `SetTrackVolume` | `setTrackVolume` | a track's volume `0..=4`; a gesture; works on locked tracks and the main track (F2.81) | unknown track, value not finite or out of range |
 | `SetMasterVolume` | `setMasterVolume` | `Project.master_volume` `0..=4`; a gesture (F2.81) | value not finite or out of range |
+| `SetMasterLimiter` | `setMasterLimiter` | `Project.master_limiter` on/off (task 0611); no entry when unchanged | never |
 | `RenameProject` | `renameProject` | non-empty name | empty name |
 | `SetProjectSettings` | `setProjectSettings` | canvas size, frame rate, sample rate | out-of-range settings |
 | `AddMedia` | `importMedia` | one import job's assets, in input order | duplicate id, invalid asset |
@@ -90,7 +91,7 @@ each one repeating the "apply to a draft" code.
 | `SetClipSpeed` | `setClipSpeed` | speed of video/audio clips and their links: start and used range stay, duration = range / speed, main track ripples, followers keep their content moment; a gesture for the slider | no video/audio clip, under one frame, overlap off the magnetic track, locked track |
 | `SetClipReverse` | `setClipReverse` | reverse on/off for video/audio clips and their links; nothing moves | no video/audio clip, locked track |
 | `InsertFreezeFrame` | `insertFreezeFrame` | splits a video clip at the playhead frame and inserts a `freeze` still of the shown frame; later clips ripple | no clip there, not a video clip, locked track, overlap |
-| `ResetClipProperties` | `resetClipProperties` | listed property keys (or all, incl. `preservePitch` and `pan`) back to `VisualProps`/`AudioProps` defaults on every listed clip that has them; keyframes of a reset key are dropped | no clips or empty key list, no clip has a key, locked track |
+| `ResetClipProperties` | `resetClipProperties` | listed property keys (or all, incl. `preservePitch`, `pan` and `channels`) back to `VisualProps`/`AudioProps` defaults on every listed clip that has them; keyframes of a reset key are dropped | no clips or empty key list, no clip has a key, locked track |
 | `ApplySplitLayout` | `applySplitLayout` | 2-4 visual clips placed into the cells of a `SplitLayout` (side by side, top/bottom, three columns, one+two, 2x2 grid), bottom track first, each cropped to its cell's aspect with fit, position, scale and rotation set and their keyframes dropped (task 0560) | count does not match the layout, duplicate or missing clip, a clip without visual props, locked track |
 | `SetCanvasBackground` | `setCanvasBackground` | colour, blur (`amount` 0..=1) or image background; a gesture for the blur slider and colour picker | blur amount out of range, unknown media, media that is not an image |
 | `AddCaptions` | `addCaptions` (transcription) / `importSubtitles` (import) | a new caption track at the top of the overlay section, one text clip per caption: times rounded to the frame grid (at least one frame), overlaps repaired by moving a start to the previous end (a line left under a frame is dropped), blank lines dropped, words shifted with the rounding and clamped (an invalid word list is dropped); undo removes the track | no caption left, style or `positionY` out of range, text too long |

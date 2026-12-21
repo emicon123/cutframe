@@ -224,6 +224,45 @@ pub struct AudioProps {
     /// in older files (= 0). See [`AudioProps::pan_gains`].
     #[serde(default)]
     pub pan: f32,
+    /// Which channels of the voice's stereo PCM play (F2.83, schema v17, design `audio-polish.md`
+    /// §3). Applied before volume, fade and pan. Not animatable. Absent in older files (= stereo).
+    #[serde(default)]
+    pub channels: ChannelMode,
+}
+
+/// Which channels of a voice's stereo PCM play (design `audio-polish.md` §3, F2.83). Applied
+/// before volume, fade and pan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum ChannelMode {
+    /// Both channels as they are.
+    #[default]
+    Stereo,
+    /// The left channel on both sides.
+    Left,
+    /// The right channel on both sides.
+    Right,
+    /// `(L + R) / 2` on both sides: unity for a centred source, never louder than the louder side.
+    Mono,
+    /// Left and right exchanged.
+    Swap,
+}
+
+impl ChannelMode {
+    /// Maps one stereo frame `(l, r)`. `Stereo` is the identity.
+    pub fn map(self, l: f32, r: f32) -> (f32, f32) {
+        match self {
+            ChannelMode::Stereo => (l, r),
+            ChannelMode::Left => (l, l),
+            ChannelMode::Right => (r, r),
+            ChannelMode::Mono => {
+                let m = (l + r) * 0.5;
+                (m, m)
+            }
+            ChannelMode::Swap => (r, l),
+        }
+    }
 }
 
 impl Default for AudioProps {
@@ -234,6 +273,7 @@ impl Default for AudioProps {
             fade_out: Time::ZERO,
             preserve_pitch: true,
             pan: 0.0,
+            channels: ChannelMode::Stereo,
         }
     }
 }
@@ -400,6 +440,23 @@ mod tests {
             ..AudioProps::default()
         };
         assert_eq!(audio.check(d), Err("fades"));
+    }
+
+    #[test]
+    fn channel_modes_map_a_stereo_frame() {
+        let (l, r) = (1.0, 0.5);
+        assert_eq!(ChannelMode::Stereo.map(l, r), (1.0, 0.5));
+        assert_eq!(ChannelMode::Left.map(l, r), (1.0, 1.0));
+        assert_eq!(ChannelMode::Right.map(l, r), (0.5, 0.5));
+        assert_eq!(ChannelMode::Mono.map(l, r), (0.75, 0.75));
+        assert_eq!(ChannelMode::Swap.map(l, r), (0.5, 1.0));
+        // Mono never exceeds the louder side: a full-scale centred source stays at unity.
+        assert_eq!(ChannelMode::Mono.map(1.0, 1.0), (1.0, 1.0));
+        assert_eq!(ChannelMode::default(), ChannelMode::Stereo);
+        assert_eq!(
+            serde_json::to_value(ChannelMode::Swap).unwrap(),
+            serde_json::json!("swap")
+        );
     }
 
     #[test]

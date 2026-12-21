@@ -56,6 +56,7 @@ const state = (h: Pick<HistoryState, "entries" | "current">): ProjectState => ({
     luts: [],
     trackedRegions: [],
     masterVolume: 1,
+    masterLimiter: true,
   },
   history: {
     canUndo: h.current > 0,

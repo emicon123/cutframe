@@ -11,10 +11,10 @@ use app_core::command::{
     RemoveMedia, RemoveTrack, RenameClip, RenameProject, RenameTrack, ReplaceClipMedia,
     ResetClipProperties, SetCanvasBackground, SetClipAnimation, SetClipAnimationDuration,
     SetClipColor, SetClipProperty, SetClipReverse, SetClipSpeed, SetKeyframeEasing, SetMagnetic,
-    SetMasterVolume, SetProjectSettings, SetShapeStyle, SetText, SetTextSpanStyle, SetTextStyle,
-    SetTrackFlag, SetTrackVolume, SetVolumeKeyframe, ShapeStyleValue, Side, SplitClips,
-    TextStyleValue, ToggleKeyframe, TrackFlag, TrackTarget, TrimClip, TrimToPlayhead, UnlinkClips,
-    UpdateMarker,
+    SetMasterLimiter, SetMasterVolume, SetProjectSettings, SetShapeStyle, SetText,
+    SetTextSpanStyle, SetTextStyle, SetTrackFlag, SetTrackVolume, SetVolumeKeyframe,
+    ShapeStyleValue, Side, SplitClips, TextStyleValue, ToggleKeyframe, TrackFlag, TrackTarget,
+    TrimClip, TrimToPlayhead, UnlinkClips, UpdateMarker,
 };
 use app_core::command::{RemoveTrackedRegion, RenameTrackedRegion};
 use app_core::effects::{AnimationSlot, ClipAnimation, EffectId, EffectKind, EffectRef};
@@ -1216,6 +1216,29 @@ pub fn set_master_volume(
     state.edit(&app, |doc| {
         let changes = command.changes(&doc.committed())?;
         edit_if_changed(doc, phase, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
+/// Turns the master true-peak limiter (ceiling −1 dBTP) on or off (`setMasterLimiter`, design
+/// `audio-polish.md` §3.4). One history entry; the current value records nothing (no entry, no
+/// event).
+///
+/// Errors: none in practice (`internal` on a poisoned state).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn set_master_limiter(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), IpcError> {
+    let command = SetMasterLimiter::new(enabled);
+    state.edit(&app, |doc| {
+        if !command.changes(doc.project()) {
+            return Ok(None);
+        }
+        doc.execute(Box::new(command)).map(Some)
     })?;
     Ok(())
 }

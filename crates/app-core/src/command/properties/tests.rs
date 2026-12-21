@@ -708,6 +708,66 @@ fn pan_travels_with_detach_audio_and_pasted_attributes() {
 }
 
 #[test]
+fn channels_go_to_clips_that_sound_reset_and_travel() {
+    use crate::command::{ApplyClipAttributes, ClipAttributes, DetachAudio};
+    use crate::props::ChannelMode;
+
+    let (p, v, c, s) = sample();
+    let mut command =
+        set(vec![v, c, s], PropertyValue::Channels(ChannelMode::Left)).at(Some(t(1.0)));
+    assert_eq!(command.changes(&p), Ok(true));
+    let after = assert_reversible(&mut command, &p);
+    assert_eq!(
+        clip(&after, v).audio.as_ref().unwrap().channels,
+        ChannelMode::Left
+    );
+    assert_eq!(
+        clip(&after, s).audio.as_ref().unwrap().channels,
+        ChannelMode::Left
+    );
+    assert_eq!(clip(&after, c), clip(&p, c));
+    assert_eq!(
+        set(vec![v, s], PropertyValue::Channels(ChannelMode::Left)).changes(&after),
+        Ok(false)
+    );
+    assert_eq!(
+        try_apply(&p, set(vec![c], PropertyValue::Channels(ChannelMode::Mono))),
+        Err(CommandError::PropertyNotApplicable)
+    );
+
+    let reset = assert_reversible(
+        &mut ResetClipProperties::new(vec![s], Some(vec![PropertyKey::Channels])),
+        &after,
+    );
+    assert_eq!(
+        clip(&reset, s).audio.as_ref().unwrap().channels,
+        ChannelMode::Stereo
+    );
+    assert_eq!(
+        clip(&reset, v).audio.as_ref().unwrap().channels,
+        ChannelMode::Left
+    );
+    let reset = assert_reversible(&mut ResetClipProperties::new(vec![v], None), &after);
+    assert_eq!(
+        clip(&reset, v).audio.as_ref().unwrap().channels,
+        ChannelMode::Stereo
+    );
+
+    let detached = try_apply(&after, DetachAudio::new(vec![v])).unwrap();
+    let sound = detached
+        .clips()
+        .find(|c| c.visual.is_none() && c.id != s)
+        .unwrap();
+    assert_eq!(sound.audio.as_ref().unwrap().channels, ChannelMode::Left);
+    let attributes = ClipAttributes::of(clip(&after, v));
+    let pasted = try_apply(&p, ApplyClipAttributes::new(s, attributes)).unwrap();
+    assert_eq!(
+        clip(&pasted, s).audio.as_ref().unwrap().channels,
+        ChannelMode::Left
+    );
+}
+
+#[test]
 fn pan_gains_follow_the_capped_equal_power_law() {
     let gains = |pan: f32| {
         crate::props::AudioProps {

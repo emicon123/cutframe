@@ -816,6 +816,7 @@ export const en = {
       followObject: "Follow Object",
       setTrackVolume: "Change Track Volume",
       setMasterVolume: "Change Master Volume",
+      setMasterLimiter: "Toggle Limiter",
       recordVoiceover: "Record Voiceover",
       extractAudio: "Extract Audio",
     } satisfies Record<HistoryLabel, string>,

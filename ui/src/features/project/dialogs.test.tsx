@@ -26,6 +26,7 @@ const state: ProjectState = {
     luts: [],
     trackedRegions: [],
     masterVolume: 1,
+    masterLimiter: true,
   },
   history: { canUndo: false, canRedo: false, undoLabel: null, redoLabel: null, entries: [], current: 0 },
   filePath: null,

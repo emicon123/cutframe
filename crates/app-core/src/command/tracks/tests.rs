@@ -256,3 +256,15 @@ fn volume_drags_are_one_history_entry() {
     assert!(doc.undo());
     assert_eq!(doc.project(), &p);
 }
+
+#[test]
+fn set_master_limiter_toggles_and_reverts() {
+    let p = empty();
+    assert!(p.master_limiter);
+    let mut command = SetMasterLimiter::new(false);
+    assert_eq!(command.label(), HistoryLabel::SetMasterLimiter);
+    assert!(command.changes(&p));
+    let after = assert_reversible(&mut command, &p);
+    assert!(!after.master_limiter);
+    assert!(!SetMasterLimiter::new(true).changes(&p));
+}

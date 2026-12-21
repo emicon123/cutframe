@@ -9,8 +9,8 @@ use super::{Command, CommandError, HistoryLabel};
 use crate::animation::Interpolate;
 use crate::model::{Clip, ClipId, Project};
 use crate::props::{
-    Animated, AudioProps, BlendMode, CropInsets, FitMode, Flip, MAX_SCALE, MIN_CROP_VISIBLE,
-    MIN_SCALE, Vec2, VisualProps,
+    Animated, AudioProps, BlendMode, ChannelMode, CropInsets, FitMode, Flip, MAX_SCALE,
+    MIN_CROP_VISIBLE, MIN_SCALE, Vec2, VisualProps,
 };
 use crate::time::Time;
 
@@ -81,6 +81,9 @@ pub enum PropertyValue {
     /// Balance, -1 (left) ..= 1 (right), 0 = centre (F2.83). Values outside are rejected, not
     /// clamped. Not animatable: `at` is ignored.
     Pan(f32),
+    /// Which channels of the clip's stereo PCM play (F2.83, design `audio-polish.md` §3). Not
+    /// animatable: `at` is ignored.
+    Channels(ChannelMode),
 }
 
 /// Names a property, e.g. for resetting it (task 0350). Exported to TypeScript as
@@ -103,6 +106,7 @@ pub enum PropertyKey {
     FadeOut,
     PreservePitch,
     Pan,
+    Channels,
 }
 
 impl PropertyValue {
@@ -133,6 +137,7 @@ impl PropertyValue {
             PropertyValue::FadeOut(_) => PropertyKey::FadeOut,
             PropertyValue::PreservePitch(_) => PropertyKey::PreservePitch,
             PropertyValue::Pan(_) => PropertyKey::Pan,
+            PropertyValue::Channels(_) => PropertyKey::Channels,
         }
     }
 
@@ -191,7 +196,8 @@ impl PropertyValue {
             | PropertyValue::FadeIn(_)
             | PropertyValue::FadeOut(_)
             | PropertyValue::PreservePitch(_)
-            | PropertyValue::Pan(_) => return None,
+            | PropertyValue::Pan(_)
+            | PropertyValue::Channels(_) => return None,
         }
         Some(v)
     }
@@ -206,6 +212,7 @@ impl PropertyValue {
             PropertyValue::FadeOut(f) => a.fade_out = f.min(duration - a.fade_in),
             PropertyValue::PreservePitch(p) => a.preserve_pitch = p,
             PropertyValue::Pan(p) => a.pan = p,
+            PropertyValue::Channels(c) => a.channels = c,
             _ => return None,
         }
         Some(a)
@@ -357,7 +364,7 @@ fn crop_inset(inset: f32, opposite: f32) -> f32 {
 /// With [`SetClipProperty::at`] (the playhead, a timeline time) an animated property (one with
 /// keyframes) gets the keyframe at [`keyframe_time`] written or created, field variants editing
 /// the value evaluated there (design `effects.md` §4.4). Static properties and the non-animatable
-/// ones (`flip`, `fit`, fades, `preservePitch`, `pan`) ignore `at`. Without `at` the static value is set,
+/// ones (`flip`, `fit`, fades, `preservePitch`, `pan`, `channels`) ignore `at`. Without `at` the static value is set,
 /// which an animated property does not show.
 ///
 /// Fails, changing nothing, with [`CommandError::NothingToEdit`] (no clips),
@@ -479,7 +486,7 @@ impl Command for SetClipProperty {
 /// (`resetClipProperties`, F1.84; design `timeline-editing.md` §4.11).
 ///
 /// `None` resets every property: all visual ones (position, scale, rotation, opacity, crop, flip,
-/// fit) and all audio ones (volume, fades, preserve pitch, pan), to [`VisualProps::default`] and
+/// fit) and all audio ones (volume, fades, preserve pitch, pan, channels), to [`VisualProps::default`] and
 /// [`AudioProps::default`]. `Some(keys)` resets only those. An animated property is reset as a
 /// whole: its value goes back to the default and its keyframes are dropped. Visual keys apply to
 /// clips with `visual`, audio keys to clips with `audio`; no link expansion.
@@ -497,7 +504,7 @@ pub struct ResetClipProperties {
 }
 
 /// Every property key, for "reset all".
-const ALL_KEYS: [PropertyKey; 13] = [
+const ALL_KEYS: [PropertyKey; 14] = [
     PropertyKey::Position,
     PropertyKey::Scale,
     PropertyKey::Rotation,
@@ -511,6 +518,7 @@ const ALL_KEYS: [PropertyKey; 13] = [
     PropertyKey::FadeOut,
     PropertyKey::PreservePitch,
     PropertyKey::Pan,
+    PropertyKey::Channels,
 ];
 
 impl ResetClipProperties {
@@ -591,7 +599,8 @@ fn reset_visual(visual: &mut VisualProps, key: PropertyKey) -> bool {
         | PropertyKey::FadeIn
         | PropertyKey::FadeOut
         | PropertyKey::PreservePitch
-        | PropertyKey::Pan => return false,
+        | PropertyKey::Pan
+        | PropertyKey::Channels => return false,
     }
     true
 }
@@ -605,6 +614,7 @@ fn reset_audio(audio: &mut AudioProps, key: PropertyKey) -> bool {
         PropertyKey::FadeOut => audio.fade_out = default.fade_out,
         PropertyKey::PreservePitch => audio.preserve_pitch = default.preserve_pitch,
         PropertyKey::Pan => audio.pan = default.pan,
+        PropertyKey::Channels => audio.channels = default.channels,
         PropertyKey::Position
         | PropertyKey::Scale
         | PropertyKey::Rotation

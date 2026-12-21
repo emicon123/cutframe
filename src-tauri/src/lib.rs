@@ -124,6 +124,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::set_track_flag,
             commands::set_track_volume,
             commands::set_master_volume,
+            commands::set_master_limiter,
             commands::move_track,
             commands::remove_track,
             commands::rename_track,

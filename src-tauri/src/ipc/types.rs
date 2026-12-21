@@ -89,6 +89,9 @@ pub struct ProjectView {
     pub tracked_regions: Vec<TrackedRegionView>,
     /// Linear gain of the whole mix, 0..=4 (1 = unchanged; F2.81). Set with `setMasterVolume`.
     pub master_volume: f32,
+    /// The master true-peak limiter (−1 dBTP) is on (design `audio-polish.md` §3). Set with
+    /// `setMasterLimiter`.
+    pub master_limiter: bool,
 }
 
 /// A stored tracked region (design `region-tracking.md` §4.1).
@@ -412,6 +415,7 @@ impl ProjectState {
                     .map(TrackedRegionView::new)
                     .collect(),
                 master_volume: project.master_volume,
+                master_limiter: project.master_limiter,
                 luts: project
                     .luts
                     .iter()

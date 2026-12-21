@@ -145,11 +145,21 @@ pub struct Project {
     /// unchanged (F2.81, schema v16). Not animatable. Absent in older files (= 1).
     #[serde(default = "unity")]
     pub master_volume: f32,
+    /// The master true-peak limiter (ceiling −1 dBTP) after the master volume (schema v17,
+    /// design `audio-polish.md` §3). Absent in older files: the migration writes `true` and so
+    /// does the serde default.
+    #[serde(default = "yes")]
+    pub master_limiter: bool,
 }
 
 /// The default of track and master volume (serde default for files before schema v16).
 fn unity() -> f32 {
     1.0
+}
+
+/// The default of the master limiter (serde default for files before schema v17).
+fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -790,6 +800,7 @@ impl Project {
             luts: Vec::new(),
             tracked_regions: Vec::new(),
             master_volume: 1.0,
+            master_limiter: true,
         }
     }
 

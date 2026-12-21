@@ -16,7 +16,15 @@ import { DEFAULT_VISUAL } from "./transformValues";
 export const S = FLICKS_PER_SECOND;
 
 export function audio(overrides: Partial<AudioProps_Serialize> = {}): AudioProps_Serialize {
-  return { volume: { value: 1 }, fadeIn: 0, fadeOut: 0, preservePitch: true, pan: 0, ...overrides };
+  return {
+    volume: { value: 1 },
+    fadeIn: 0,
+    fadeOut: 0,
+    preservePitch: true,
+    pan: 0,
+    channels: "stereo",
+    ...overrides,
+  };
 }
 
 export function visual(overrides: Partial<VisualProps_Serialize> = {}): VisualProps_Serialize {
@@ -105,6 +113,7 @@ export function projectState(tracks: TrackView_Serialize[], revision = 1): Proje
       luts: [],
       trackedRegions: [],
       masterVolume: 1,
+      masterLimiter: true,
     },
     history: { canUndo: false, canRedo: false, undoLabel: null, redoLabel: null, entries: [], current: 0 },
     filePath: null,

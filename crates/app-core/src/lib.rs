@@ -33,7 +33,8 @@ pub use model::{
     ProjectId, ProjectSettings, Rgba8, Track, TrackId, TrackKind,
 };
 pub use props::{
-    Animated, AudioProps, BlendMode, CropInsets, Easing, FitMode, Flip, Keyframe, Vec2, VisualProps,
+    Animated, AudioProps, BlendMode, ChannelMode, CropInsets, Easing, FitMode, Flip, Keyframe,
+    Vec2, VisualProps,
 };
 pub use shape::{DEFAULT_SHAPE_DURATION, ShapeKind, ShapeStroke, ShapeStyle};
 pub use text::{

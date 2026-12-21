@@ -269,5 +269,44 @@ impl Command for SetMasterVolume {
     }
 }
 
+/// Turns the master true-peak limiter on or off (`setMasterLimiter`, design `audio-polish.md`
+/// §3.4). Never fails; setting the current value changes nothing ([`SetMasterLimiter::changes`]).
+#[derive(Debug)]
+pub struct SetMasterLimiter {
+    enabled: bool,
+    previous: Option<bool>,
+}
+
+impl SetMasterLimiter {
+    pub fn new(enabled: bool) -> Self {
+        Self {
+            enabled,
+            previous: None,
+        }
+    }
+
+    /// Whether applying would change `project`.
+    pub fn changes(&self, project: &Project) -> bool {
+        project.master_limiter != self.enabled
+    }
+}
+
+impl Command for SetMasterLimiter {
+    fn label(&self) -> HistoryLabel {
+        HistoryLabel::SetMasterLimiter
+    }
+
+    fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        self.previous = Some(std::mem::replace(&mut project.master_limiter, self.enabled));
+        Ok(())
+    }
+
+    fn revert(&mut self, project: &mut Project) {
+        if let Some(previous) = self.previous.take() {
+            project.master_limiter = previous;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;

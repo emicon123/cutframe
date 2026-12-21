@@ -504,7 +504,8 @@ impl Clip {
             | PropertyKey::FadeIn
             | PropertyKey::FadeOut
             | PropertyKey::PreservePitch
-            | PropertyKey::Pan => None,
+            | PropertyKey::Pan
+            | PropertyKey::Channels => None,
         }
     }
 }

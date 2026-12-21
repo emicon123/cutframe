@@ -242,6 +242,8 @@ pub fn source_project(timeline: &Project, asset: &MediaAsset) -> Project {
         luts: Vec::new(),
         tracked_regions: Vec::new(),
         master_volume: 1.0,
+        // The source monitor plays the file as it is.
+        master_limiter: false,
     }
 }
 

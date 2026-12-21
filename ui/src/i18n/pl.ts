@@ -726,6 +726,7 @@ export const pl: Translations = {
       followObject: "Podążanie za obiektem",
       setTrackVolume: "Zmiana głośności ścieżki",
       setMasterVolume: "Zmiana głośności głównej",
+      setMasterLimiter: "Przełączenie limitera",
       recordVoiceover: "Nagranie lektora",
       extractAudio: "Wyodrębnienie dźwięku",
     },

@@ -110,8 +110,8 @@ released, and `edit` only publishes when the closure reports a change (`state.rs
 | `setClipColor` | `clip`, `color: Rgba8 \| null` | — | `null` clears the label; no event when unchanged |
 | `copyClipAttributes` | `clip` | — | F2.96; attribute clipboard only, not an edit, no event |
 | `pasteClipAttributes` | `clips` | — | One `Batch` per paste, fitted per target; `invalidEdit` when the clipboard is empty |
-| `setClipProperty` | `clips`, `value: PropertyValue`, `at: Time \| null`, `phase` | — | Task 0520 `at`: the playhead; a keyframed property gets the keyframe at `at` (frame-snapped) written or created, field values edit the value evaluated there; static and non-animatable properties ignore it; `invalidEdit` when `at` is outside a clip whose property is keyframed. Gesture for sliders; scale axes clamped by the UI to `CLIP_SCALE_MIN..=CLIP_SCALE_MAX` (0.01–100) in size. Field values (`positionX`/`Y`, `scaleX`/`Y`, `scaleXKeepRatio`/`scaleYKeepRatio`, `rotateBy`, `cropLeft`/`Top`/`Right`/`Bottom`, `flipHorizontal`/`Vertical`) change one field of each clip's own value; crop edges clamp per clip to leave `CLIP_CROP_MIN_VISIBLE`; any clip out of range fails the whole edit. Task 0610: `{ property: "pan", value }` (-1..=1, rejected outside, not animatable) on clips with sound |
-| `resetClipProperties` | `clips`, `properties: ClipPropertyKey[] \| null` | — | Task 0350; `null` = every property, incl. `preservePitch` and `pan`; one undo step |
+| `setClipProperty` | `clips`, `value: PropertyValue`, `at: Time \| null`, `phase` | — | Task 0520 `at`: the playhead; a keyframed property gets the keyframe at `at` (frame-snapped) written or created, field values edit the value evaluated there; static and non-animatable properties ignore it; `invalidEdit` when `at` is outside a clip whose property is keyframed. Gesture for sliders; scale axes clamped by the UI to `CLIP_SCALE_MIN..=CLIP_SCALE_MAX` (0.01–100) in size. Field values (`positionX`/`Y`, `scaleX`/`Y`, `scaleXKeepRatio`/`scaleYKeepRatio`, `rotateBy`, `cropLeft`/`Top`/`Right`/`Bottom`, `flipHorizontal`/`Vertical`) change one field of each clip's own value; crop edges clamp per clip to leave `CLIP_CROP_MIN_VISIBLE`; any clip out of range fails the whole edit. Task 0610: `{ property: "pan", value }` (-1..=1, rejected outside, not animatable) on clips with sound; task 0611: `{ property: "channels", value: ChannelMode }` (`stereo`/`left`/`right`/`mono`/`swap`, not animatable) on clips with sound |
+| `resetClipProperties` | `clips`, `properties: ClipPropertyKey[] \| null` | — | Task 0350; `null` = every property, incl. `preservePitch`, `pan` and `channels`; one undo step |
 | `toggleKeyframe` | `targets: AnimRef[]`, `at` | — | Task 0520; `AnimRef = { clip, target: { kind: "clip", property: ClipPropertyKey } \| { kind: "effect", effect: EffectInstanceId, param } }` (`position`, `scale`, `rotation`, `opacity`, `crop`, `volume`; task 0540: an effect instance's `mix` on packages with an intensity, or any animatable parameter); removes the keyframe at the frame-snapped `at` or adds one with the value shown there (an unstored effect parameter starts from its default); one undo step; `invalidEdit` for a non-animatable property or `at` outside a clip |
 | `moveKeyframes` | `keys: KeyframeRef[]`, `offset`, `phase` | — | Task 0520; `KeyframeRef = { clip, target, time }` (clip-local, as before the drag); gesture with the absolute offset, rounded to frames, clamped per clip; `invalidEdit` on a collision or an unknown keyframe |
 | `setVolumeKeyframe` | `clip`, `key`, `time`, `value: number`, `phase` | — | Task 0610 (F2.80); drags the volume keyframe at clip-local `key` to clip-local `time` (rounded to a timeline frame, clamped into the clip) with `value` 0..=4 in one gesture, easing kept; history label `moveKeyframes`; `invalidEdit` for an unknown keyframe, a collision or a value out of range, `trackLocked` |
@@ -152,6 +152,7 @@ released, and `edit` only publishes when the closure reports a change (`state.rs
 | `renameTrack` | `id`, `name` | — | Non-empty |
 | `setTrackVolume` | `track`, `volume: number`, `phase` | — | Task 0610 (F2.81); linear 0..=4; gesture; works on locked tracks; the current value records nothing; `invalidEdit` for an unknown track or a value out of range |
 | `setMasterVolume` | `volume: number`, `phase` | — | Task 0610 (F2.81); linear 0..=4; gesture; `invalidEdit` out of range |
+| `setMasterLimiter` | `enabled: boolean` | — | Task 0611; the −1 dBTP master true-peak limiter on/off; one history entry (`setMasterLimiter`), none when unchanged |
 | `renameProject` | `name` | — | Non-empty |
 | `cancelGesture` | — | — | Escape, blur, lost pointer capture |
 | `undo` / `redo` | — | `bool` | `false` = nothing to do (no event) |
@@ -488,7 +489,7 @@ report. A `mediaOffline` failure also marks the media offline (`project-changed`
 
 | View | Extra over the model | Deliberately absent |
 |---|---|---|
-| `ProjectView` | `duration` (also carries `masterVolume`, task 0610) | `schemaVersion` |
+| `ProjectView` | `duration` (also carries `masterVolume`, task 0610, and `masterLimiter`, task 0611) | `schemaVersion` |
 | `TrackView` | — | — |
 | `ClipView` | `sourceDuration` (trim limit); `effects[].missing` (task 0540); `transition` (`TransitionView` with `missing`) and `handles` (video-track clips; task 0550) | — |
 | `LutView` | `missing` (the file did not read or parse this session) | `relative` path |

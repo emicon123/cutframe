@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::model::Project;
 use crate::validate::ValidationError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 16;
+pub const CURRENT_SCHEMA_VERSION: u32 = 17;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
@@ -138,7 +138,45 @@ fn migrate(mut value: Value, version: u32) -> Result<Value, LoadError> {
     if version < 16 {
         value = audio_basics_step(value, 16);
     }
+    if version < 17 {
+        value = audio_polish_step(value, 17);
+    }
     Ok(value)
+}
+
+/// Audio polish (design `audio-polish.md` §7, task 0611): `AudioProps.channels` and
+/// `Project.masterLimiter` are optional on read (absent = stereo and on). The step writes
+/// `"channels": "stereo"` into every clip's `audio` object that lacks it and
+/// `"masterLimiter": true` into the project (what this version writes, so a migrated file saves
+/// without other changes), and sets `schemaVersion` to `to`. The bump exists so an older app
+/// refuses a file with these values (`TooNew`) instead of dropping them on save. Self-contained,
+/// so a parallel schema change only renumbers it.
+fn audio_polish_step(mut value: Value, to: u32) -> Value {
+    let Some(project) = value.as_object_mut() else {
+        return value;
+    };
+    project
+        .entry("masterLimiter")
+        .or_insert_with(|| Value::Bool(true));
+    if let Some(tracks) = project.get_mut("tracks").and_then(Value::as_array_mut) {
+        for clips in tracks
+            .iter_mut()
+            .filter_map(|track| track.get_mut("clips"))
+            .filter_map(Value::as_array_mut)
+        {
+            for audio in clips
+                .iter_mut()
+                .filter_map(|clip| clip.get_mut("audio"))
+                .filter_map(Value::as_object_mut)
+            {
+                audio
+                    .entry("channels")
+                    .or_insert_with(|| Value::from("stereo"));
+            }
+        }
+    }
+    project.insert("schemaVersion".to_owned(), Value::from(to));
+    value
 }
 
 /// Audio basics (design `audio-basics.md` §7, task 0610): `Track.volume`, `Project.masterVolume`
@@ -766,6 +804,11 @@ mod tests {
         );
     }
 
+    /// The audio-basics (v16) and audio-polish (v17) steps: what every pre-v16 file gets.
+    fn basics_and_polish(value: Value, to: u32) -> Value {
+        audio_polish_step(audio_basics_step(value, to), to)
+    }
+
     /// The frozen v5 default text style, as the migration writes it.
     fn default_style() -> Value {
         serde_json::from_str(V5_DEFAULT_TEXT_STYLE).unwrap()
@@ -801,7 +844,7 @@ mod tests {
         }
         assert_eq!(
             written,
-            audio_basics_step(
+            basics_and_polish(
                 text_advanced_step(
                     caption_step(expected, CURRENT_SCHEMA_VERSION),
                     CURRENT_SCHEMA_VERSION
@@ -859,7 +902,7 @@ mod tests {
         expected["tracks"][0]["clips"][0]["source"]["style"] = default_style();
         assert_eq!(
             written,
-            audio_basics_step(
+            basics_and_polish(
                 text_advanced_step(
                     caption_step(expected, CURRENT_SCHEMA_VERSION),
                     CURRENT_SCHEMA_VERSION
@@ -935,7 +978,7 @@ mod tests {
         let expected = serde_json::from_str::<Value>(text).unwrap();
         assert_eq!(
             written,
-            audio_basics_step(
+            basics_and_polish(
                 text_advanced_step(
                     caption_step(expected, CURRENT_SCHEMA_VERSION),
                     CURRENT_SCHEMA_VERSION
@@ -985,7 +1028,7 @@ mod tests {
         let expected = serde_json::from_str::<Value>(text).unwrap();
         assert_eq!(
             written,
-            audio_basics_step(
+            basics_and_polish(
                 text_advanced_step(
                     caption_step(expected, CURRENT_SCHEMA_VERSION),
                     CURRENT_SCHEMA_VERSION
@@ -1040,7 +1083,7 @@ mod tests {
         let expected = serde_json::from_str::<Value>(text).unwrap();
         assert_eq!(
             written,
-            audio_basics_step(
+            basics_and_polish(
                 text_advanced_step(
                     keyframe_step(expected, CURRENT_SCHEMA_VERSION),
                     CURRENT_SCHEMA_VERSION
@@ -1091,7 +1134,7 @@ mod tests {
         let expected = serde_json::from_str::<Value>(text).unwrap();
         assert_eq!(
             written,
-            audio_basics_step(
+            basics_and_polish(
                 text_advanced_step(
                     animations_step(expected, CURRENT_SCHEMA_VERSION),
                     CURRENT_SCHEMA_VERSION
@@ -1137,7 +1180,7 @@ mod tests {
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
         assert_eq!(
             written,
-            audio_basics_step(
+            basics_and_polish(
                 text_advanced_step(
                     stickers_shapes_step(
                         serde_json::from_str::<Value>(text).unwrap(),
@@ -1176,7 +1219,7 @@ mod tests {
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
         assert_eq!(
             written,
-            audio_basics_step(
+            basics_and_polish(
                 text_advanced_step(
                     stickers_shapes_step(
                         blend_step(serde_json::from_str::<Value>(text).unwrap(), 12),
@@ -1226,7 +1269,7 @@ mod tests {
         let expected = serde_json::from_str::<Value>(text).unwrap();
         assert_eq!(
             written,
-            audio_basics_step(
+            basics_and_polish(
                 text_advanced_step(
                     stickers_shapes_step(
                         blend_step(transitions_step(expected, 11), 12),
@@ -1283,7 +1326,7 @@ mod tests {
         let expected = serde_json::from_str::<Value>(text).unwrap();
         assert_eq!(
             written,
-            audio_basics_step(
+            basics_and_polish(
                 text_advanced_step(
                     stickers_shapes_step(
                         blend_step(transitions_step(expected, 11), 12),
@@ -1312,7 +1355,7 @@ mod tests {
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
         assert_eq!(
             written,
-            audio_basics_step(
+            basics_and_polish(
                 text_advanced_step(
                     serde_json::from_str::<Value>(text).unwrap(),
                     CURRENT_SCHEMA_VERSION
@@ -1386,7 +1429,7 @@ mod tests {
         let expected = serde_json::from_str::<Value>(text).unwrap();
         assert_eq!(
             written,
-            audio_basics_step(
+            basics_and_polish(
                 text_advanced_step(
                     effects_step(expected, CURRENT_SCHEMA_VERSION),
                     CURRENT_SCHEMA_VERSION
@@ -1439,7 +1482,7 @@ mod tests {
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
         assert_eq!(
             written,
-            audio_basics_step(
+            basics_and_polish(
                 tracked_regions_step(
                     serde_json::from_str::<Value>(text).unwrap(),
                     CURRENT_SCHEMA_VERSION
@@ -1509,7 +1552,7 @@ mod tests {
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
         assert_eq!(
             written,
-            audio_basics_step(
+            basics_and_polish(
                 serde_json::from_str::<Value>(text).unwrap(),
                 CURRENT_SCHEMA_VERSION
             )
@@ -1534,11 +1577,12 @@ mod tests {
         assert!(title.visual.as_ref().unwrap().position.keyframes.len() >= 2);
     }
 
-    /// The v16 fixture is exactly what this version writes: load → save gives the same JSON. It
-    /// has an audio track at 50 %, the master at 80 %, a clip panned half left and a keyframed
-    /// volume (design `audio-basics.md` §7).
+    /// The v16 fixture migrates with only `channels: "stereo"` on its clip and
+    /// `masterLimiter: true` added (the audio-polish step). It has an audio track at 50 %, the
+    /// master at 80 %, a clip panned half left and a keyframed volume (design `audio-basics.md`
+    /// §7).
     #[test]
-    fn loads_v16_fixture_and_writes_it_back_unchanged() {
+    fn loads_v16_fixture_and_migrates_it_to_current() {
         use crate::model::TrackKind;
 
         let text = include_str!("../tests/fixtures/project-v16.json");
@@ -1546,7 +1590,12 @@ mod tests {
         assert_eq!(loaded.source_version, 16);
         let project = loaded.project;
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
-        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        let mut expected: Value = serde_json::from_str(text).unwrap();
+        expected["schemaVersion"] = Value::from(CURRENT_SCHEMA_VERSION);
+        expected["masterLimiter"] = Value::Bool(true);
+        expected["tracks"][2]["clips"][0]["audio"]["channels"] = Value::from("stereo");
+        assert_eq!(written, expected);
+        assert!(project.master_limiter);
         assert_eq!(from_json(&to_json(&project)).unwrap(), project);
 
         assert_eq!(project.master_volume, 0.8);
@@ -1560,6 +1609,61 @@ mod tests {
         let song = audio.clips[0].audio.as_ref().unwrap();
         assert_eq!(song.pan, -0.5);
         assert_eq!(song.volume.keyframes.len(), 3);
+    }
+
+    /// The v17 fixture is exactly what this version writes: load → save gives the same JSON. It
+    /// has a clip playing its left channel only, one with swapped channels and the master limiter
+    /// off (design `audio-polish.md` §7).
+    #[test]
+    fn loads_v17_fixture_and_writes_it_back_unchanged() {
+        use crate::model::TrackKind;
+        use crate::props::ChannelMode;
+
+        let text = include_str!("../tests/fixtures/project-v17.json");
+        let loaded = load(text).unwrap();
+        assert_eq!(loaded.source_version, 17);
+        let project = loaded.project;
+        let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
+        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(from_json(&to_json(&project)).unwrap(), project);
+
+        assert!(!project.master_limiter);
+        let audio = project
+            .tracks
+            .iter()
+            .find(|t| t.kind == TrackKind::Audio)
+            .unwrap();
+        let channels = |i: usize| audio.clips[i].audio.as_ref().unwrap().channels;
+        assert_eq!(channels(0), ChannelMode::Left);
+        assert_eq!(channels(1), ChannelMode::Swap);
+        assert!(
+            load(&text.replacen("\"swap\"", "\"both\"", 1)).is_err(),
+            "an unknown channel mode does not load"
+        );
+    }
+
+    /// The audio-polish step adds the two defaults only where missing.
+    #[test]
+    fn the_audio_polish_step_adds_the_defaults_where_missing() {
+        let file = serde_json::json!({ "schemaVersion": 16, "tracks": [
+            { "clips": [
+                { "audio": { "pan": 0.0 } },
+                { "audio": { "channels": "left" } },
+                { "audio": null }
+            ] }
+        ] });
+        assert_eq!(
+            audio_polish_step(file, 17),
+            serde_json::json!({ "schemaVersion": 17, "masterLimiter": true, "tracks": [
+                { "clips": [
+                    { "audio": { "pan": 0.0, "channels": "stereo" } },
+                    { "audio": { "channels": "left" } },
+                    { "audio": null }
+                ] }
+            ] })
+        );
+        let kept = serde_json::json!({ "schemaVersion": 16, "masterLimiter": false });
+        assert_eq!(audio_polish_step(kept, 17)["masterLimiter"], false);
     }
 
     /// Track volume, master volume and pan out of range (or not finite) do not load.
@@ -1798,7 +1902,7 @@ mod tests {
             serde_json::to_value(crate::props::AudioProps::default()).unwrap(),
             serde_json::json!({
                 "volume": { "value": 1.0 }, "fadeIn": 0, "fadeOut": 0, "preservePitch": true,
-                "pan": 0.0
+                "pan": 0.0, "channels": "stereo"
             })
         );
         assert_eq!(value["audio"], Value::Null);
@@ -1840,6 +1944,7 @@ mod tests {
         assert_eq!(value["tracks"][0]["locked"], false);
         assert_eq!(value["tracks"][0]["volume"], 1.0);
         assert_eq!(value["masterVolume"], 1.0);
+        assert_eq!(value["masterLimiter"], true);
     }
 
     #[test]
