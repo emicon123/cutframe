@@ -42,6 +42,7 @@ struct Sim {
     producer: BlockProducer,
     callback: OutputCallback,
     maker: BlockMaker,
+    bus: MasterBus,
     epochs: u32,
     pushed: usize,
     project: Project,
@@ -91,6 +92,7 @@ impl Sim {
             producer,
             callback,
             maker: BlockMaker::new(session, seek_gen, 1, rate, from, SR),
+            bus: MasterBus::new(SR),
             epochs: 1,
             pushed: 0,
             project,
@@ -130,10 +132,14 @@ impl Sim {
     fn feed(&mut self, sources: &mut dyn PcmProvider) {
         let looping = self.looping;
         while RING_BLOCKS - self.producer.slots() < TARGET_FILL_BLOCKS {
-            let Some((block, _)) =
-                self.maker
-                    .next(&self.project, looping, sources, &mut self.epochs, None)
-            else {
+            let Some((block, _)) = self.maker.next(
+                &self.project,
+                looping,
+                sources,
+                &mut self.bus,
+                &mut self.epochs,
+                None,
+            ) else {
                 break;
             };
             self.blocks
@@ -298,7 +304,14 @@ fn the_end_stops_at_the_duration() {
     assert_eq!(last.2, Time::from_seconds(1));
     assert!(
         sim.maker
-            .next(&sim.project, false, &mut sources, &mut sim.epochs, None)
+            .next(
+                &sim.project,
+                false,
+                &mut sources,
+                &mut sim.bus,
+                &mut sim.epochs,
+                None
+            )
             .is_none()
     );
     let first = sim.dac0;
@@ -474,18 +487,31 @@ fn ten_simulated_minutes_end_within_one_sample() {
         sim.blocks.last().unwrap().1,
         crate::audio::sample_offset((blocks - 1) * 256, SR)
     );
-    // The source position equals the timeline position; at 44.1 kHz (16,000 flicks per
-    // sample) the source and the 48 kHz mix stay within one source sample.
+    // The source position equals the timeline position plus the master stage's read-ahead
+    // (audio-polish.md §5.1); at 44.1 kHz (16,000 flicks per sample) the source and the 48 kHz
+    // mix stay within one source sample.
     let source_end = sources.next.unwrap();
-    assert_eq!(source_end, sim.maker.position());
+    let ahead = crate::audio::sample_offset(sim.bus.latency_frames() as i64, SR);
+    assert_eq!(source_end, sim.maker.position() + ahead);
     assert!(sources.frames > 48_000 * 600);
 }
 
 #[test]
 fn grains_are_80_ms_with_5_ms_fades() {
-    let project = project(10);
+    let mut project = project(10);
+    // The limiter off: the Constant source's 1.0 stays 1.0 (it is checked in `master::tests`).
+    project.master_limiter = false;
     let mut sources = Constant::default();
-    let blocks = make_grain(&project, Time::from_seconds(1), 3, 9, SR, &mut sources);
+    let mut bus = MasterBus::new(SR);
+    let blocks = make_grain(
+        &project,
+        Time::from_seconds(1),
+        3,
+        9,
+        SR,
+        &mut sources,
+        &mut bus,
+    );
     assert_eq!(blocks.len(), 15, "3840 frames");
     assert!(
         blocks

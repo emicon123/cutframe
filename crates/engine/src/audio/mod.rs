@@ -7,8 +7,12 @@
 //! - [`feeder`]: the `audio-feeder` thread and its handle [`AudioEngine`]: the `cpal` stream,
 //!   play, pause, seek, loop, shuttle rates, scrub grains, the null output without a device.
 //! - [`mix`]: [`mix_block`], the mixer shared by playback (device rate) and export (project
-//!   rate), over a [`PcmProvider`]: clip gain, pan, track and master volume, block peaks
-//!   ([`MixLevels`]).
+//!   rate), over a [`PcmProvider`]: channel mode, clip gain, pan, track and master volume, block
+//!   peaks ([`MixLevels`]). Callers other than the speech mixdown go through [`MasterBus`].
+//! - [`master`]: [`MasterBus`], the master stage after the mixer, shared by playback and export
+//!   (audio-polish.md §5.1): reads the mix ahead by the limiter's look-ahead, so it adds no
+//!   delay; then the [`limiter`] (true-peak, −1 dBTP, over the 8x detector in [`oversample`]) and
+//!   the final clamp.
 //! - [`levels`]: the level ring from the feeder to the meters, read against the clock.
 //! - [`record`]: voiceover recording: the input callback, the `audio-recorder` thread, take
 //!   placement.
@@ -22,7 +26,10 @@
 pub mod callback;
 pub mod feeder;
 pub mod levels;
+pub mod limiter;
+pub mod master;
 pub mod mix;
+pub mod oversample;
 pub mod reader;
 pub mod record;
 pub mod ring;
@@ -34,6 +41,7 @@ use app_core::{FLICKS_PER_SECOND, Time};
 pub use callback::{CallbackLoad, OutputCallback, OutputSample};
 pub use feeder::{AudioEngine, AudioEvent, OutputInfo};
 pub use levels::LevelFrame;
+pub use master::MasterBus;
 pub use mix::{MAX_METERED_TRACKS, MixLevels, PcmProvider, Voice, mix_block, mix_scrub};
 pub use reader::{AudioReader, AudioSources};
 pub use ring::{

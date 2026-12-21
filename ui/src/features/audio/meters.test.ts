@@ -72,6 +72,7 @@ describe("meters store", () => {
   };
   const levels = (left: number, right: number, tracks: [string, number][] = []) => ({
     master: { left, right },
+    reduction: 0,
     tracks: tracks.map(([track, peak]) => ({ track, peak })),
   });
 

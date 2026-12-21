@@ -22,6 +22,7 @@ picks the frame for that time. Without an output device the same path runs on wa
 | Ring and `AudioBlock` | `crates/engine/src/audio/ring.rs` | implemented |
 | Real-time callback | `crates/engine/src/audio/callback.rs` (`OutputCallback`) | implemented |
 | Mixer (shared with export), `MixLevels` | `crates/engine/src/audio/mix.rs` (`mix_block`) | implemented |
+| Master stage: read-ahead true-peak limiter (−1 dBTP), final clamp | `crates/engine/src/audio/master.rs` (`MasterBus`), `limiter.rs`, `oversample.rs` | implemented (0611 B2, section 6.2) |
 | Level meters: level ring, `take_due`, `AudioEngine::take_levels`, `audio-levels` | `crates/engine/src/audio/levels.rs`, `src-tauri/src/preview/mod.rs` (`LevelThrottle`) | implemented (0610 B2) |
 | Audio readers, `AudioSources` | `crates/engine/src/audio/reader.rs` | implemented |
 | Audio pace per voice: `AudioPace`, `TimeStage` (speed, pitch, reverse) | `crates/engine/src/audio/stretch.rs`, `reader.rs` (`PacedVoice`) | implemented (0370) |
@@ -33,7 +34,7 @@ picks the frame for that time. Without an output device the same path runs on wa
 flowchart LR
   main["main thread: transport commands via Playback"]
   shared["TransportShared (atomics)"]
-  feeder["audio-feeder: cpal stream owner, audio readers, mix_block"]
+  feeder["audio-feeder: cpal stream owner, audio readers, MasterBus (mix_block + limiter)"]
   ring["rtrb ring: 64 AudioBlocks"]
   cb["cpal callback (real-time): copy, convert, publish clock"]
   cell["ClockCell (seqlock)"]
@@ -105,13 +106,17 @@ flowchart LR
   curves and keyframed volume under a fade stay within 0.1 dB of the per-sample value; a `hold`
   segment keeps its value up to the next keyframe's sample (task 0520). The cut points come from
   binary searches over the sorted keyframes: no allocation. Sample-accurate clip boundaries.
-  The gain path (0610, `design/audio-basics.md` §5.1): voice PCM × (clip volume × fade, ramped) ×
-  pan (`AudioProps::pan_gains`: capped equal-power balance, exactly unity at the centre) × track
-  volume → sum → × `Project.master_volume` → master peak → clamp to −1..=1. Playback calls it at
-  the device rate, export (0390), audio-only export and the transcription mixdown at the project
-  rate with `MIX_CHUNK_FRAMES = 1024`; all of them pass `levels: None` except the feeder.
+  The gain path (0610, `design/audio-basics.md` §5.1; 0611 `design/audio-polish.md` §5.3): voice
+  PCM → channel mode (`AudioProps.channels`, `ChannelMode::map`: stereo, left or right on both
+  sides, mono `(L + R) / 2`, swap) → × (clip volume × fade, ramped) × pan
+  (`AudioProps::pan_gains`: capped equal-power balance, exactly unity at the centre) × track
+  volume → sum → × `Project.master_volume` → master peak. `mix_block` does **not** clamp (0611):
+  playback (at the device rate), export (0390) and audio-only export (at the project rate) call
+  it through the master stage (section 6.2), which limits and clamps; the transcription mixdown
+  calls it directly with `MIX_CHUNK_FRAMES = 1024` and clamps itself.
 - **Meters (0610 B2):** with `Some(&mut MixLevels)` the block's peaks are written: `master`
-  (L, R after the master volume, before the clamp) and up to `MAX_METERED_TRACKS = 32`
+  (L, R; from `MasterBus::render` after the limiter, before the clamp: above 1 only with the
+  limiter off), `reduction` (the limiter's largest gain reduction, dB, 0611 B2) and up to `MAX_METERED_TRACKS = 32`
   `(TrackId, peak)` for tracks with a voice that sounded (a track's clips never overlap, so the
   maximum over its voices' post-gain peaks is the peak of its sum). `MixLevels` is `Copy` and
   fixed-size, so the mixer still never allocates. The feeder pushes one `LevelFrame` (session,
@@ -129,7 +134,8 @@ flowchart LR
   Both work on any thread.
 - Each chunk asks the provider for `n` frames from `clip.source_time(t)` of its first frame at the
   voice's `AudioPace` (section 7). Scrub grains use `mix_scrub`: every voice at 1x forward from its
-  source time, no stage.
+  source time, no stage; the grain then goes through `MasterBus::limit_grain` (one self-contained
+  limiter run, so grains never clip either).
 - Shuttle rates other than 1x produce silent blocks with advancing (or decreasing) time, so the
   clock still runs. Scrub seeks play an 80 ms grain with 5 ms fades, at most one per 40 ms.
 
@@ -146,7 +152,40 @@ with the import code and added with `Batch(ExtractAudio, [AddMedia])` through `e
 content already in the project is `alreadyImported` and its copy deleted; cancel deletes every
 file written.
 
-### 6.2 Voiceover recording (0610 B4)
+### 6.2 Master stage and limiter (0611 B2, `design/audio-polish.md` §5.1)
+
+`MasterBus` (one per output on the feeder, per export, per loudness measurement; never shared)
+wraps `mix_block`: mix → master volume → **true-peak limiter** → clamp −1..=1. Preview and export
+run the same per-sample code, so any block size gives the same samples from the same run start.
+
+- **Read ahead, do not delay.** The bus keeps its input cursor `latency` frames ahead of its
+  output: the block it returns for `[s, s + n)` is the limited audio of `[s, s + n)`, computed
+  from the mix of `[s + latency, s + latency + n)`. A run starts with a *prime* (the bus mixes
+  `[s, s + latency)` once). The limiter therefore adds no offset: block times, the clock, the
+  level ring and the export's `pts` are unchanged. A call is contiguous iff its `start` is where
+  the previous one ended; otherwise (play, seek, loop wrap, return to 1x, a new export) the bus
+  resets and primes; `Feeder::start` also resets it for every new session. The feeder rebuilds
+  the bus when the output's rate changes.
+- **Detector** (`oversample.rs`): 8x polyphase FIR, 8 phases × 64 taps of a Kaiser-windowed
+  sinc (β 5), eight points per sample interval at odd sixteenths, within 0/+0.04 dB up to
+  0.47 fs; 32 samples of delay. The design's 16 taps under-read 19.5 kHz at 44.1 kHz by 1.7 dB
+  and 32 taps full-band noise by 0.3 dB, so 64 taps (≈ 50 M multiply-adds/s at 48 kHz).
+- **Gain computer** (`limiter.rs`, linked stereo): per sample `p` = max of the sample and the
+  detector points of the intervals on both sides; `r = min(1, thr / p)` with `thr` = −1 dBTP −
+  0.15 dB guard; min-hold over `L + 2S` (`L` = 5 ms rounded to an even count, `S` = 32 samples on
+  each side of a peak); release follower in the log domain (instant down, τ = 150 ms up, exactly
+  1 above −0.0001 dB); two moving averages of `L/2` (an S-shaped attack). The audio is delayed by
+  `32 + L − 1 + S` frames (303 at 48 kHz, 6.3 ms of read-ahead): every gain averaged near a peak
+  is at most what the peak needs, so the ceiling holds by construction. Non-finite input counts
+  as 0. Off (`Project.master_limiter` false, read per block) the gain is 1 after the same delay,
+  so toggling while playing never moves the audio; off = the old hard clamp.
+- **Measured** (`master/tests.rs`, a 32x / 64-tap reference interpolator): quarter-rate and
+  19.5 kHz sines at +6 dBTP, `+1 +1 −1 −1`, square and sawtooth, white and pink noise at +12 dB,
+  impulses and steps at 44.1, 48 and 96 kHz all stay at or below −1.03 dBTP; a signal under
+  −1.3 dBTP passes bit for bit; a 1 kHz sine 3 dB over is held within 0.05 dB with THD+N under
+  −60 dB. `tests/audio_master_alloc.rs`: no allocation per block, on, off and across re-primes.
+
+### 6.3 Voiceover recording (0610 B4)
 
 Design `audio-basics.md` §5.5. Two threads besides the transport:
 
@@ -219,7 +258,8 @@ feeder or export thread; the callback is unchanged.
   paced jump cuts within the lookahead.
 - **Cost** (dev build, this laptop, one voice, 48 kHz): `atempo` 0.14 to 0.3 % of one core at 0.5x
   to 2x, 0.5 to 0.9 % at 4x (two instances); resampling under 0.2 %. Budget: 2 % per voice.
-- **Export** builds its own `AudioSources` and calls the same `mix_block`; 48 kHz in blocks of
+- **Export** builds its own `AudioSources` and `MasterBus` and calls the same `mix_block`
+  through it; 48 kHz in blocks of
   1024 and 96 kHz in blocks of 256 put the content at the same time (within one 48 kHz sample
   for resampling and reverse, 1.3 ms for `atempo`, whose window scales with the rate).
 - **Upgrade path:** `signalsmith-stretch` (MIT) can replace the graph inside `TimeStage`.

@@ -1,5 +1,6 @@
-//! Export audio (export.md §4.5): the timeline mixed by the shared [`mix_block`] at the project
-//! sample rate, in blocks of the encoder's frame size, encoded as stereo [`AudioCodec`]: AAC-LC
+//! Export audio (export.md §4.5): the timeline mixed by the shared master stage ([`MasterBus`]:
+//! [`crate::audio::mix_block`], the true-peak limiter and the clamp, audio-polish.md §5.1) at the
+//! project sample rate, in blocks of the encoder's frame size, encoded as stereo [`AudioCodec`]: AAC-LC
 //! at [`AUDIO_BITRATE`] with FFmpeg's native `aac` encoder (LGPL) in video exports, and for
 //! audio-only exports (task 0400) AAC-LC at 256 kbps, MP3 (`libmp3lame`, 320 kbps CBR) or
 //! 16-bit PCM.
@@ -19,7 +20,7 @@
 //!   the end ([`AudioEncoder::finish`], [`AudioFeed::write_rest`]), so at most about one frame of
 //!   each stream is buffered. Both paths hand the muxer the same packets in the same order.
 //!
-//! Speed, reverse, pitch preservation and the 4x mute come through `mix_block` and the
+//! Speed, reverse, pitch preservation and the 4x mute come through the mixer and the
 //! [`AudioSources`] voices, as in playback (clip-speed-audio.md §5.3).
 //!
 //! Threading: an [`AudioEncoder`] owns its readers and is `Send`. Video exports open it on the
@@ -41,7 +42,7 @@ use rsmpeg::ffi;
 
 use super::mux::StreamError;
 use crate::audio::mix::MIX_CHUNK_FRAMES;
-use crate::audio::{AudioSources, mix_block, sample_offset, samples_before};
+use crate::audio::{AudioSources, MasterBus, sample_offset, samples_before};
 
 /// AAC bit rate of video exports in bits per second (YouTube's recommendation for stereo).
 pub const AUDIO_BITRATE: i64 = 384_000;
@@ -84,6 +85,8 @@ impl AudioCodec {
 pub struct AudioEncoder {
     project: Arc<Project>,
     sources: AudioSources,
+    /// The master stage at the project rate: one run from `origin` to the end.
+    bus: MasterBus,
     sample_rate: u32,
     /// Timeline time of the file's first sample.
     origin: Time,
@@ -182,6 +185,7 @@ impl AudioEncoder {
         Ok(Self {
             project,
             sources: AudioSources::new(),
+            bus: MasterBus::new(sample_rate),
             sample_rate,
             origin,
             total: samples,
@@ -307,11 +311,10 @@ impl AudioEncoder {
         sink: &mut dyn FnMut(AVPacket) -> Result<(), StreamError>,
     ) -> Result<(), StreamError> {
         let start = self.origin + sample_offset(self.next as i64, self.sample_rate);
-        mix_block(
+        self.bus.render(
             &self.project,
             start,
             frames,
-            self.sample_rate,
             &mut self.sources,
             &mut self.mix,
             None,

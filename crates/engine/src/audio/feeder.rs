@@ -48,7 +48,8 @@ use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 
 use super::callback::{CallbackLoad, OutputCallback, OutputSample};
 use super::levels::{LevelConsumer, LevelFrame, LevelProducer, level_ring, take_due};
-use super::mix::{MixLevels, PcmProvider, mix_block, mix_scrub};
+use super::master::MasterBus;
+use super::mix::{MixLevels, PcmProvider, mix_scrub};
 use super::reader::AudioSources;
 use super::ring::{
     AudioBlock, AudioShared, BLOCK_FRAMES, BlockProducer, RING_BLOCKS, TARGET_FILL_BLOCKS, ring,
@@ -192,6 +193,7 @@ impl AudioEngine {
             options,
             output: None,
             sources: AudioSources::new(),
+            bus: MasterBus::new(WALL_SAMPLE_RATE),
             mode: Mode::Idle,
             epochs: 0,
             pushed: 0,
@@ -408,12 +410,15 @@ impl BlockMaker {
     }
 
     /// The next block, `None` after the end. `epochs` hands out new epochs for loop wraps. A
-    /// mixed (1x) block writes its peaks into `levels` and says so in the second value.
+    /// mixed (1x) block comes from `bus` (at this maker's sample rate), writes its peaks into
+    /// `levels` and says so in the second value. The bus sees every new run (play, seek, loop
+    /// wrap, return to 1x) as a jump in time and primes itself.
     pub fn next(
         &mut self,
         project: &Project,
         looping: bool,
         sources: &mut dyn PcmProvider,
+        bus: &mut MasterBus,
         epochs: &mut u32,
         levels: Option<&mut MixLevels>,
     ) -> Option<(AudioBlock, bool)> {
@@ -466,11 +471,11 @@ impl BlockMaker {
         };
         let mixed = self.rate == 1;
         if mixed {
-            mix_block(
+            debug_assert_eq!(bus.sample_rate(), self.sample_rate);
+            bus.render(
                 project,
                 start,
                 frames as usize,
-                self.sample_rate,
                 sources,
                 &mut block.samples,
                 levels,
@@ -525,7 +530,8 @@ impl Grains {
     }
 }
 
-/// A scrub grain at `time`: 80 ms of the mix with 5 ms fades, as blocks tagged `grain`.
+/// A scrub grain at `time`: 80 ms of the mix through the limiter of `bus` (at `sample_rate`,
+/// [`MasterBus::limit_grain`]) with 5 ms fades, as blocks tagged `grain`.
 pub(crate) fn make_grain(
     project: &Project,
     time: Time,
@@ -533,11 +539,13 @@ pub(crate) fn make_grain(
     session: u32,
     sample_rate: u32,
     sources: &mut dyn PcmProvider,
+    bus: &mut MasterBus,
 ) -> Vec<AudioBlock> {
     let frames = (sample_rate * GRAIN_MS / 1000) as usize;
     let fade = ((sample_rate * GRAIN_FADE_MS / 1000) as usize).min(frames / 2);
     let mut pcm = vec![0.0f32; 2 * frames];
     mix_scrub(project, time, frames, sample_rate, sources, &mut pcm);
+    bus.limit_grain(project, &mut pcm);
     for i in 0..fade {
         let gain = i as f32 / fade as f32;
         for j in [
@@ -607,6 +615,9 @@ struct Feeder {
     options: AudioOptions,
     output: Option<Output>,
     sources: AudioSources,
+    /// The master stage of the output (limiter state, audio-polish.md §5.1); rebuilt when the
+    /// output's rate changes.
+    bus: MasterBus,
     mode: Mode,
     /// Hands out epochs; never repeats.
     epochs: u32,
@@ -730,6 +741,8 @@ impl Feeder {
         self.open_output();
         let epoch = self.next_epoch();
         let sample_rate = self.sample_rate();
+        // A new session always primes the master stage (even from where the last run ended).
+        self.bus.reset();
         self.mode = Mode::Playing(BlockMaker::new(
             session,
             seek_gen,
@@ -843,6 +856,9 @@ impl Feeder {
             return;
         };
         let sample_rate = output.sample_rate;
+        if self.bus.sample_rate() != sample_rate {
+            self.bus = MasterBus::new(sample_rate);
+        }
         let mut fill = RING_BLOCKS - output.producer.slots();
         if let Mode::Playing(maker) = &mut self.mode {
             // Only once preroll is over: before that the ring is still filling from empty, and
@@ -858,6 +874,7 @@ impl Feeder {
                     &project,
                     looping,
                     &mut self.sources,
+                    &mut self.bus,
                     &mut self.epochs,
                     Some(&mut levels),
                 ) else {
@@ -909,6 +926,7 @@ impl Feeder {
                 session,
                 sample_rate,
                 &mut self.sources,
+                &mut self.bus,
             );
             if output.producer.slots() >= blocks.len() {
                 for block in blocks {

@@ -1566,15 +1566,24 @@ export type AudioInput = {
 
 /**
  *  Peaks of what was audible since the previous event (audio-basics.md §4, F2.82), linear (1.0 =
- *  0 dBFS; above 1 the master clips). `master` is after the master volume, before the final
- *  clamp. A track is listed when one of its voices played in the window; unlisted tracks are
+ *  0 dBFS; above 1 the master clips). A track is listed when one of its voices played in the window; unlisted tracks are
  *  silent (at most 32 tracks are metered). Emitted from the render thread at most 30 Hz while
  *  playing at 1x, read against the audio clock so the meters move with what is heard; once with
  *  zeros and no tracks when playback stops. Never while paused, scrubbing or shuttling. The UI
  *  does peak hold and fall-off.
  */
 export type AudioLevels = {
+	/**
+	 *  After the master volume and the master limiter (audio-polish.md §5.1), before the final
+	 *  clamp: with the limiter on it stays at or below the −1 dBTP ceiling (sample peaks); above
+	 *  1 only with the limiter off.
+	 */
 	master: StereoLevel,
+	/**
+	 *  The limiter's largest gain reduction in the window, dB, >= 0 (0: none, or the limiter is
+	 *  off).
+	 */
+	reduction: number | null,
 	tracks: TrackLevel[],
 };
 

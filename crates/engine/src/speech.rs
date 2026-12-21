@@ -1,8 +1,8 @@
 //! The audio speech-to-text listens to (design `captions.md` §5.1, ADR-0011 §7): the timeline's
 //! mix from 0 to its end, mono at [`SPEECH_SAMPLE_RATE`].
 //!
-//! It is the export mixer ([`mix_block`] over [`AudioSources`], muted tracks silent) asked for
-//! 16 kHz: the readers resample with `swresample` to the rate they are asked for. Block `i` starts
+//! It is the export's mixer ([`mix_block`] over [`AudioSources`], muted tracks silent) without
+//! the master limiter (whisper needs none), clamped, asked for 16 kHz: the readers resample with `swresample` to the rate they are asked for. Block `i` starts
 //! at timeline time `sample_offset(i x block)`, as in the export. No real-time thread is involved:
 //! it runs on the job thread with its own readers.
 
@@ -52,7 +52,8 @@ pub fn mix_speech_audio(
         out.extend(
             stereo.as_chunks::<2>().0[..frames]
                 .iter()
-                .map(|[l, r]| (l + r) * 0.5),
+                // `mix_block` does not clamp (the master stage does, audio-polish.md §5.1).
+                .map(|[l, r]| ((l + r) * 0.5).clamp(-1.0, 1.0)),
         );
         done += frames as u64;
         progress(done, total);
