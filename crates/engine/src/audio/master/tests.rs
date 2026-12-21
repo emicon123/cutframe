@@ -308,6 +308,16 @@ fn the_limiter_never_exceeds_the_ceiling_on_true_peak_test_signals() {
                 "{name} at {rate} Hz: true peak {:.3} dBTP",
                 db(peak)
             );
+            // The loudness meter's own (4x, BS.1770 Annex 2) true peak agrees within its
+            // over-read tolerance (+0.2 dB, EBU Tech 3341): its filter reads pink noise about
+            // 0.12 dB above the 32x reference.
+            let mut meter = crate::audio::LoudnessMeter::new(rate);
+            meter.add(&out);
+            let measured = meter.measurement().true_peak.unwrap_or(f32::NEG_INFINITY);
+            assert!(
+                measured <= CEILING_DB + 0.2,
+                "{name} at {rate} Hz: ebur128 {measured:.3} dBTP"
+            );
             // Other block sizes give the very same samples.
             for block in [256, 1152] {
                 let mut bus = MasterBus::new(rate);

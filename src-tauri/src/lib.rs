@@ -15,6 +15,7 @@ mod ipc;
 mod jobs;
 mod launch;
 mod logging;
+mod loudness;
 mod luts;
 #[cfg(target_os = "macos")]
 mod macos_menu;
@@ -48,9 +49,9 @@ use tauri_specta::{Builder, Event, collect_commands, collect_events};
 use crate::ipc::commands;
 use crate::ipc::events::{
     AppInfoChanged, AudioLevels, ExportCapabilitiesChanged, ExportReport, FaceBlurReport,
-    JobFinished, JobProgress, McpStatusChanged, MediaJobReport, ObjectTrackingReport,
-    OpenFileRequested, PlaybackTick, PreviewLayout, PreviewPointer, ProjectChanged, QuitRequested,
-    RecorderStatus, TranscriptionReport, UpdateProgress,
+    JobFinished, JobProgress, LoudnessReport, McpStatusChanged, MediaJobReport,
+    ObjectTrackingReport, OpenFileRequested, PlaybackTick, PreviewLayout, PreviewPointer,
+    ProjectChanged, QuitRequested, RecorderStatus, TranscriptionReport, UpdateProgress,
 };
 use crate::jobs::{JobManager, Priority, TauriJobHost};
 use crate::preview::Preview;
@@ -163,6 +164,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::discard_recovery,
             commands::import_media,
             commands::extract_audio,
+            commands::measure_loudness,
             commands::list_audio_inputs,
             commands::open_recorder,
             commands::close_recorder,
@@ -256,6 +258,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             ExportCapabilitiesChanged,
             ExportReport,
             TranscriptionReport,
+            LoudnessReport,
             FaceBlurReport,
             ObjectTrackingReport,
             McpStatusChanged,

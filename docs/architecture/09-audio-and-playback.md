@@ -24,6 +24,7 @@ picks the frame for that time. Without an output device the same path runs on wa
 | Mixer (shared with export), `MixLevels` | `crates/engine/src/audio/mix.rs` (`mix_block`) | implemented |
 | Master stage: read-ahead true-peak limiter (−1 dBTP), final clamp | `crates/engine/src/audio/master.rs` (`MasterBus`), `limiter.rs`, `oversample.rs` | implemented (0611 B2, section 6.2) |
 | Level meters: level ring, `take_due`, `AudioEngine::take_levels`, `audio-levels` | `crates/engine/src/audio/levels.rs`, `src-tauri/src/preview/mod.rs` (`LevelThrottle`) | implemented (0610 B2) |
+| Loudness (EBU R128 via `ebur128`): live meter, export measurement, `measureLoudness` job | `crates/engine/src/audio/loudness.rs` (`LoudnessMeter`, `measure_timeline`), `src-tauri/src/loudness.rs` | implemented (0611 B3, section 6.3) |
 | Audio readers, `AudioSources` | `crates/engine/src/audio/reader.rs` | implemented |
 | Audio pace per voice: `AudioPace`, `TimeStage` (speed, pitch, reverse) | `crates/engine/src/audio/stretch.rs`, `reader.rs` (`PacedVoice`) | implemented (0370) |
 | Voiceover recorder: input callback, `audio-recorder` writer thread, `place_take` | `crates/engine/src/audio/record.rs`, `src-tauri/src/recorder.rs` | implemented (0610 B4) |
@@ -116,7 +117,8 @@ flowchart LR
   calls it directly with `MIX_CHUNK_FRAMES = 1024` and clamps itself.
 - **Meters (0610 B2):** with `Some(&mut MixLevels)` the block's peaks are written: `master`
   (L, R; from `MasterBus::render` after the limiter, before the clamp: above 1 only with the
-  limiter off), `reduction` (the limiter's largest gain reduction, dB, 0611 B2) and up to `MAX_METERED_TRACKS = 32`
+  limiter off), `reduction` (the limiter's largest gain reduction, dB, 0611 B2), `loudness`
+  (the feeder's newest live reading, 0611 B3; `merge` keeps the newer) and up to `MAX_METERED_TRACKS = 32`
   `(TrackId, peak)` for tracks with a voice that sounded (a track's clips never overlap, so the
   maximum over its voices' post-gain peaks is the peak of its sum). `MixLevels` is `Copy` and
   fixed-size, so the mixer still never allocates. The feeder pushes one `LevelFrame` (session,
@@ -184,8 +186,45 @@ run the same per-sample code, so any block size gives the same samples from the 
   impulses and steps at 44.1, 48 and 96 kHz all stay at or below −1.03 dBTP; a signal under
   −1.3 dBTP passes bit for bit; a 1 kHz sine 3 dB over is held within 0.05 dB with THD+N under
   −60 dB. `tests/audio_master_alloc.rs`: no allocation per block, on, off and across re-primes.
+  The `ebur128` true peak (4x) of every limited test signal is within its +0.2 dB tolerance of the
+  ceiling.
 
-### 6.3 Voiceover recording (0610 B4)
+### 6.3 Loudness (0611 B3, `design/audio-polish.md` §5.2)
+
+`LoudnessMeter` (`audio/loudness.rs`) wraps `ebur128::EbuR128` (MIT, 0.1) over stereo in modes
+M | S | I | LRA | TRUE_PEAK | **HISTOGRAM** (fixed memory). `add` feeds the frames in pieces cut
+at 100 ms boundaries; at each boundary it reads momentary and short-term loudness and keeps their
+maxima (ebur128 reports only current values) and returns true (a reading was taken). `live()`
+gives `LiveLoudness` (M, S, I, true peak), `measurement()` gives `LoudnessMeasurement` (I, LRA,
+true peak, max M, max S). `-inf` and anything below the −70 LUFS absolute gate become `None`;
+true peak is the maximum of both channels in dBTP, `None` for silence. `add` and `live` do not
+allocate (`tests/audio_master_alloc.rs`). Tests (`loudness/tests.rs`) synthesise EBU Tech 3341
+(2023) cases 1–5, 9 and 12 (±0.1 LU), true-peak cases 15–19 (+0.2/−0.4 dB) and Tech 3342 LRA cases
+1–4 (±1 LU) at 48 kHz.
+
+- **Live (feeder):** the feeder owns one meter at the output rate (rebuilt with the bus), reset in
+  `Feeder::start` (play, seek: each session; not at loop wraps). Every mixed 1x block's bus output
+  is added unless the output is muted (recording without timeline sound); when `add` took a
+  reading, that block's `LevelFrame` carries `loudness: Some(meter.live())`. `take_due` and
+  `LevelThrottle` fold frames with `MixLevels::merge`, which keeps the newest reading, so
+  `audio-levels.loudness` is the newest audible reading (≈ 10 Hz) or `None`. Shuttle, scrub and
+  silent rates add nothing.
+- **Export:** `AudioEncoder` owns a meter and adds every block it hands to the encoder (after the
+  master stage); `ExportSummary.loudness` (audio-only and video exports; `None` for stills and
+  GIF) becomes `ExportOutcome::Done.loudness` with the project's master volume and the revision
+  `start_export` took the snapshot at.
+- **Whole timeline:** `measure_timeline(project, rate, progress, cancel)` mixes `0 .. duration`
+  through a fresh `MasterBus` and `AudioSources` in 1024-frame blocks (no encoding).
+  `src-tauri/src/loudness.rs` runs it as the `measureLoudness` job (`Priority::Interactive`,
+  stage `measuringLoudness`, samples done / samples) on the snapshot and revision taken together
+  (`AppState::snapshot_at_revision`); `LoudnessSlot` cancels a running measurement when another
+  starts. `loudness-report` comes before `job-finished` `Ok`.
+- **Verdict data:** `YOUTUBE_TARGET_LUFS = −14`; `suggested_master_volume(master, I)` =
+  `master · 10^((−14 − I)/20)` clamped to 0..=4, `None` within 1 LU or without `I`. Both travel in
+  the IPC `LoudnessMeasurement` (`target`, `suggestedMasterVolume`), so the UI never hard-codes
+  them.
+
+### 6.4 Voiceover recording (0610 B4)
 
 Design `audio-basics.md` §5.5. Two threads besides the transport:
 

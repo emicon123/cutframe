@@ -42,7 +42,9 @@ use rsmpeg::ffi;
 
 use super::mux::StreamError;
 use crate::audio::mix::MIX_CHUNK_FRAMES;
-use crate::audio::{AudioSources, MasterBus, sample_offset, samples_before};
+use crate::audio::{
+    AudioSources, LoudnessMeasurement, LoudnessMeter, MasterBus, sample_offset, samples_before,
+};
 
 /// AAC bit rate of video exports in bits per second (YouTube's recommendation for stereo).
 pub const AUDIO_BITRATE: i64 = 384_000;
@@ -87,6 +89,8 @@ pub struct AudioEncoder {
     sources: AudioSources,
     /// The master stage at the project rate: one run from `origin` to the end.
     bus: MasterBus,
+    /// Measures every block handed to the encoder (audio-polish.md §5.2.3).
+    loudness: LoudnessMeter,
     sample_rate: u32,
     /// Timeline time of the file's first sample.
     origin: Time,
@@ -186,6 +190,7 @@ impl AudioEncoder {
             project,
             sources: AudioSources::new(),
             bus: MasterBus::new(sample_rate),
+            loudness: LoudnessMeter::new(sample_rate),
             sample_rate,
             origin,
             total: samples,
@@ -202,6 +207,11 @@ impl AudioEncoder {
     /// The opened encoder, for [`super::mux::Muxer::create`].
     pub fn context(&self) -> &AVCodecContext {
         &self.context
+    }
+
+    /// The loudness of everything handed to the encoder so far (the PCM before encoding).
+    pub fn loudness(&self) -> LoudnessMeasurement {
+        self.loudness.measurement()
     }
 
     /// Samples per channel handed to the encoder so far.
@@ -254,8 +264,9 @@ impl AudioEncoder {
     /// every block a [`Chunk::Block`] mark, then the packets the encoder returned for it; the
     /// short last block and the flush under a mark of `u64::MAX`; [`Chunk::End`] at the end or
     /// [`Chunk::Failed`] on an encoder error. Returns early, quietly, once the receiver is gone
-    /// (the export stopped). Returns the time spent mixing and encoding (not waiting on `tx`).
-    pub fn run_ahead(mut self, tx: &Sender<Chunk>) -> Duration {
+    /// (the export stopped). Returns the time spent mixing and encoding (not waiting on `tx`) and
+    /// the loudness of what was encoded.
+    pub fn run_ahead(mut self, tx: &Sender<Chunk>) -> (Duration, LoudnessMeasurement) {
         let started = Instant::now();
         let mut out = ChunkSender {
             tx,
@@ -268,7 +279,10 @@ impl AudioEncoder {
             // The receiver may have gone meanwhile; nothing else to do then.
             let _ = tx.send(Chunk::Failed(err));
         }
-        started.elapsed().saturating_sub(out.blocked)
+        (
+            started.elapsed().saturating_sub(out.blocked),
+            self.loudness.measurement(),
+        )
     }
 
     fn produce(&mut self, out: &mut ChunkSender<'_>) -> Result<(), StreamError> {
@@ -319,6 +333,7 @@ impl AudioEncoder {
             &mut self.mix,
             None,
         );
+        self.loudness.add(&self.mix[..2 * frames]);
         self.frame
             .make_writable()
             .map_err(|err| StreamError::Internal(format!("audio frame: {err}")))?;

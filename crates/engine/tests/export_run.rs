@@ -455,6 +455,10 @@ fn the_export_matches_the_offline_render_and_is_a_youtube_ready_mp4() {
     assert_eq!(summary.path, target);
     assert_eq!(summary.encoder, Some(EncoderKind::OpenH264));
     assert_eq!(summary.bytes, std::fs::metadata(&target).unwrap().len());
+    assert!(
+        summary.loudness.is_some(),
+        "a video export measures its sound"
+    );
 
     // Container: faststart, H.264 High + AAC-LC stereo 48 kHz, CFR, 60 frames.
     let boxes = top_level_boxes(&target);

@@ -317,6 +317,13 @@ fn check_audio_export(format: AudioFormat, sample_rate: u32) -> u64 {
     let summary = run_audio_export(req, &obs).expect("the export");
     assert_eq!(summary.path, target);
     assert_eq!(summary.encoder, None);
+    // The sound handed to the encoder was measured (audio-polish.md §5.2.3).
+    let loudness = summary.loudness.expect("an audio export is measured");
+    assert!(loudness.integrated.is_some(), "{loudness:?}");
+    assert!(
+        loudness.true_peak.is_some_and(|tp| tp <= 0.0),
+        "{loudness:?}"
+    );
     assert_eq!(summary.bytes, std::fs::metadata(&target).unwrap().len());
     assert_eq!(dir.listing(), [format!("mix.{}", format.extension())]);
     assert_eq!(
@@ -517,6 +524,7 @@ fn a_jpeg_still_decodes_at_the_canvas_size_with_close_colours() {
     )
     .expect("the still");
     assert_eq!((summary.frames, summary.encoder), (1, None));
+    assert_eq!(summary.loudness, None, "a still has no sound");
     assert_eq!(dir.listing(), ["frame.jpg"]);
     assert_eq!(
         obs.stages(),

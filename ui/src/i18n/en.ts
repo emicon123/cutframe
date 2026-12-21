@@ -1005,6 +1005,7 @@ export const en = {
         transcribing: "Transcribing",
         detectingFaces: "Finding faces",
         trackingObject: "Tracking the object",
+        measuringLoudness: "Measuring loudness",
       } satisfies Record<JobStage, string>,
       /** Shown for a stage this UI build does not know. */
       unknownStage: "Working",

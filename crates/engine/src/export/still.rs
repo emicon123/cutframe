@@ -98,6 +98,7 @@ pub fn run_still_export(
         frames: 1,
         elapsed: started.elapsed(),
         home_cover: None,
+        loudness: None,
     };
     tracing::info!(
         format = ?req.plan.format,

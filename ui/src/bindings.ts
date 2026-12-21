@@ -766,6 +766,14 @@ export const commands = {
 	 */
 	extractAudio: (media: MediaId[], options?: InvokeOptions) => __TAURI_INVOKE<JobId>("extract_audio", { media }, options),
 	/**
+	 *  Measures the loudness of the whole timeline (design `audio-polish.md` §5.2.3): mixes it
+	 *  through the master stage at the project sample rate, no encoding. Progress
+	 *  (`measuringLoudness`) is samples done / samples. On success `loudness-report` comes just
+	 *  before `job-finished` `Ok`. Starting it again while one runs cancels the running one. An empty
+	 *  timeline reports a measurement with every value `None`.
+	 */
+	measureLoudness: (options?: InvokeOptions) => __TAURI_INVOKE<JobId>("measure_loudness", undefined, options),
+	/**
 	 *  The audio input devices for the Voiceover panel, the system default first (design
 	 *  `audio-basics.md` §4). Errors: `unavailable` (the audio system failed).
 	 */
@@ -1367,12 +1375,13 @@ export const commands = {
 /** Events */
 export const events = {
 	appInfoChanged: makeEvent<AppInfoChanged_Serialize, AppInfoChanged_Deserialize>("app-info-changed"),
-	audioLevels: makeEvent<AudioLevels, AudioLevels>("audio-levels"),
+	audioLevels: makeEvent<AudioLevels_Serialize, AudioLevels_Deserialize>("audio-levels"),
 	exportCapabilitiesChanged: makeEvent<ExportCapabilitiesChanged, ExportCapabilitiesChanged>("export-capabilities-changed"),
 	exportReport: makeEvent<ExportReport_Serialize, ExportReport_Deserialize>("export-report"),
 	faceBlurReport: makeEvent<FaceBlurReport, FaceBlurReport>("face-blur-report"),
 	jobFinished: makeEvent<JobFinished, JobFinished>("job-finished"),
 	jobProgress: makeEvent<JobProgress_Serialize, JobProgress_Deserialize>("job-progress"),
+	loudnessReport: makeEvent<LoudnessReport_Serialize, LoudnessReport_Deserialize>("loudness-report"),
 	mcpStatusChanged: makeEvent<McpStatusChanged_Serialize, McpStatusChanged_Deserialize>("mcp-status-changed"),
 	mediaJobReport: makeEvent<MediaJobReport, MediaJobReport>("media-job-report"),
 	objectTrackingReport: makeEvent<ObjectTrackingReport_Serialize, ObjectTrackingReport_Deserialize>("object-tracking-report"),
@@ -1572,7 +1581,17 @@ export type AudioInput = {
  *  zeros and no tracks when playback stops. Never while paused, scrubbing or shuttling. The UI
  *  does peak hold and fall-off.
  */
-export type AudioLevels = {
+export type AudioLevels = AudioLevels_Serialize | AudioLevels_Deserialize;
+
+/**
+ *  Peaks of what was audible since the previous event (audio-basics.md §4, F2.82), linear (1.0 =
+ *  0 dBFS; above 1 the master clips). A track is listed when one of its voices played in the window; unlisted tracks are
+ *  silent (at most 32 tracks are metered). Emitted from the render thread at most 30 Hz while
+ *  playing at 1x, read against the audio clock so the meters move with what is heard; once with
+ *  zeros and no tracks when playback stops. Never while paused, scrubbing or shuttling. The UI
+ *  does peak hold and fall-off.
+ */
+export type AudioLevels_Deserialize = {
 	/**
 	 *  After the master volume and the master limiter (audio-polish.md §5.1), before the final
 	 *  clamp: with the limiter on it stays at or below the −1 dBTP ceiling (sample peaks); above
@@ -1584,6 +1603,39 @@ export type AudioLevels = {
 	 *  off).
 	 */
 	reduction: number | null,
+	/**
+	 *  The newest loudness reading audible in the window (10 Hz, audio-polish.md §5.2.2);
+	 *  `None` when none became audible (keep the last one). The stop event carries `None`.
+	 */
+	loudness?: LiveLoudness_Deserialize | null,
+	tracks: TrackLevel[],
+};
+
+/**
+ *  Peaks of what was audible since the previous event (audio-basics.md §4, F2.82), linear (1.0 =
+ *  0 dBFS; above 1 the master clips). A track is listed when one of its voices played in the window; unlisted tracks are
+ *  silent (at most 32 tracks are metered). Emitted from the render thread at most 30 Hz while
+ *  playing at 1x, read against the audio clock so the meters move with what is heard; once with
+ *  zeros and no tracks when playback stops. Never while paused, scrubbing or shuttling. The UI
+ *  does peak hold and fall-off.
+ */
+export type AudioLevels_Serialize = {
+	/**
+	 *  After the master volume and the master limiter (audio-polish.md §5.1), before the final
+	 *  clamp: with the limiter on it stays at or below the −1 dBTP ceiling (sample peaks); above
+	 *  1 only with the limiter off.
+	 */
+	master: StereoLevel,
+	/**
+	 *  The limiter's largest gain reduction in the window, dB, >= 0 (0: none, or the limiter is
+	 *  off).
+	 */
+	reduction: number | null,
+	/**
+	 *  The newest loudness reading audible in the window (10 Hz, audio-polish.md §5.2.2);
+	 *  `None` when none became audible (keep the last one). The stop event carries `None`.
+	 */
+	loudness: LiveLoudness_Serialize | null,
 	tracks: TrackLevel[],
 };
 
@@ -2515,7 +2567,12 @@ bytes: string;
  *  The video encoder that wrote the file (after any fallback); `None` for audio and
  *  stills.
  */
-encoder?: EncoderKind | null; elapsedMs: number } | { kind: "failed"; error: ExportErrorKind; 
+encoder?: EncoderKind | null; elapsedMs: number; 
+/**
+ *  The loudness of the sound handed to the encoder (audio-polish.md §5.2.3); `None` for
+ *  exports without sound (stills, GIF).
+ */
+loudness?: LoudnessMeasurement_Deserialize | null } | { kind: "failed"; error: ExportErrorKind; 
 /**  The media of `mediaOffline` and `decodeFailed`. */
 media?: MediaId | null; 
 /**  A finished file kept under its partial name because the final rename failed. */
@@ -2533,7 +2590,12 @@ bytes: string;
  *  The video encoder that wrote the file (after any fallback); `None` for audio and
  *  stills.
  */
-encoder: EncoderKind | null; elapsedMs: number } | { kind: "failed"; error: ExportErrorKind; 
+encoder: EncoderKind | null; elapsedMs: number; 
+/**
+ *  The loudness of the sound handed to the encoder (audio-polish.md §5.2.3); `None` for
+ *  exports without sound (stills, GIF).
+ */
+loudness: LoudnessMeasurement_Serialize | null } | { kind: "failed"; error: ExportErrorKind; 
 /**  The media of `mediaOffline` and `decodeFailed`. */
 media: MediaId | null; 
 /**  A finished file kept under its partial name because the final rename failed. */
@@ -3230,7 +3292,9 @@ export type JobStage =
  *  Object tracking: frames followed / frames of the clip's used range (both directions; a
  *  direction that lost the object counts its remaining frames as done).
  */
-"trackingObject";
+"trackingObject" | 
+/**  Measuring the loudness of the whole timeline (`measureLoudness`): samples done / samples. */
+"measuringLoudness";
 
 export type Keyframe<T> = {
 	/**  Offset from the clip's start, in flicks. */
@@ -3253,6 +3317,133 @@ export type KeyframeRef = {
  *  (design `timeline-editing.md` §3.5). Not a unique id: every member carries the same value.
  */
 export type LinkId = string;
+
+/**
+ *  The live loudness in `audio-levels` (audio-polish.md §5.2.2): the newest reading that became
+ *  audible in the event's window.
+ */
+export type LiveLoudness = LiveLoudness_Serialize | LiveLoudness_Deserialize;
+
+/**
+ *  The live loudness in `audio-levels` (audio-polish.md §5.2.2): the newest reading that became
+ *  audible in the event's window.
+ */
+export type LiveLoudness_Deserialize = {
+	/**  Momentary loudness (400 ms), LUFS; `None` until 400 ms of audio played, or below −70. */
+	momentary?: number | null,
+	/**  Short-term loudness (3 s), LUFS; `None` until 3 s of audio played, or below −70. */
+	shortTerm?: number | null,
+	/**  Integrated since playback started (gated), LUFS. */
+	integrated?: number | null,
+	/**  Maximum true peak since playback started, dBTP; `None` for silence. */
+	truePeak?: number | null,
+};
+
+/**
+ *  The live loudness in `audio-levels` (audio-polish.md §5.2.2): the newest reading that became
+ *  audible in the event's window.
+ */
+export type LiveLoudness_Serialize = {
+	/**  Momentary loudness (400 ms), LUFS; `None` until 400 ms of audio played, or below −70. */
+	momentary: number | null,
+	/**  Short-term loudness (3 s), LUFS; `None` until 3 s of audio played, or below −70. */
+	shortTerm: number | null,
+	/**  Integrated since playback started (gated), LUFS. */
+	integrated: number | null,
+	/**  Maximum true peak since playback started, dBTP; `None` for silence. */
+	truePeak: number | null,
+};
+
+/**
+ *  The loudness of a whole render (EBU R128 / ITU-R BS.1770-4, audio-polish.md §5.2): a
+ *  `measureLoudness` job or an export. `None` = not measurable (silence, or everything below the
+ *  −70 LUFS absolute gate).
+ */
+export type LoudnessMeasurement = LoudnessMeasurement_Serialize | LoudnessMeasurement_Deserialize;
+
+/**
+ *  The loudness of a whole render (EBU R128 / ITU-R BS.1770-4, audio-polish.md §5.2): a
+ *  `measureLoudness` job or an export. `None` = not measurable (silence, or everything below the
+ *  −70 LUFS absolute gate).
+ */
+export type LoudnessMeasurement_Deserialize = {
+	/**  Integrated loudness, LUFS (gated). */
+	integrated?: number | null,
+	/**  Loudness range, LU (EBU Tech 3342). */
+	range?: number | null,
+	/**  Maximum true peak of both channels, dBTP (4x, BS.1770-4 Annex 2). */
+	truePeak?: number | null,
+	/**  Highest momentary (400 ms) loudness, LUFS (read every 100 ms). */
+	maxMomentary?: number | null,
+	/**  Highest short-term (3 s) loudness, LUFS (read every 100 ms). */
+	maxShortTerm?: number | null,
+	/**  The YouTube target the verdict uses, LUFS (−14; data, so the UI never hard-codes it). */
+	target: number | null,
+	/**
+	 *  The master volume that would put `integrated` on `target` (linear, clamped to 0..=4);
+	 *  `None` within 1 LU of the target or when not measurable.
+	 */
+	suggestedMasterVolume?: number | null,
+	/**
+	 *  The `ProjectState.revision` the measurement was made from (the UI marks it stale when
+	 *  the project changed since).
+	 */
+	revision: number,
+};
+
+/**
+ *  The loudness of a whole render (EBU R128 / ITU-R BS.1770-4, audio-polish.md §5.2): a
+ *  `measureLoudness` job or an export. `None` = not measurable (silence, or everything below the
+ *  −70 LUFS absolute gate).
+ */
+export type LoudnessMeasurement_Serialize = {
+	/**  Integrated loudness, LUFS (gated). */
+	integrated: number | null,
+	/**  Loudness range, LU (EBU Tech 3342). */
+	range: number | null,
+	/**  Maximum true peak of both channels, dBTP (4x, BS.1770-4 Annex 2). */
+	truePeak: number | null,
+	/**  Highest momentary (400 ms) loudness, LUFS (read every 100 ms). */
+	maxMomentary: number | null,
+	/**  Highest short-term (3 s) loudness, LUFS (read every 100 ms). */
+	maxShortTerm: number | null,
+	/**  The YouTube target the verdict uses, LUFS (−14; data, so the UI never hard-codes it). */
+	target: number | null,
+	/**
+	 *  The master volume that would put `integrated` on `target` (linear, clamped to 0..=4);
+	 *  `None` within 1 LU of the target or when not measurable.
+	 */
+	suggestedMasterVolume: number | null,
+	/**
+	 *  The `ProjectState.revision` the measurement was made from (the UI marks it stale when
+	 *  the project changed since).
+	 */
+	revision: number,
+};
+
+/**
+ *  A `measureLoudness` job finished successfully, emitted once just before its `job-finished`
+ *  `Ok` (audio-polish.md §4.3).
+ */
+export type LoudnessReport = LoudnessReport_Serialize | LoudnessReport_Deserialize;
+
+/**
+ *  A `measureLoudness` job finished successfully, emitted once just before its `job-finished`
+ *  `Ok` (audio-polish.md §4.3).
+ */
+export type LoudnessReport_Deserialize = {
+	jobId: JobId,
+	measurement: LoudnessMeasurement_Deserialize,
+};
+
+/**
+ *  A `measureLoudness` job finished successfully, emitted once just before its `job-finished`
+ *  `Ok` (audio-polish.md §4.3).
+ */
+export type LoudnessReport_Serialize = {
+	jobId: JobId,
+	measurement: LoudnessMeasurement_Serialize,
+};
 
 /**  Identifies an imported `.cube` LUT in [`Project::luts`] (design `effects.md`, task 0540 §B). */
 export type LutId = string;
@@ -5673,6 +5864,7 @@ export type MockCommandHandlers = {
     discardRecovery: (args: { id: string }) => null | Promise<null>,
     importMedia: (args: { paths: string[] }) => JobId | Promise<JobId>,
     extractAudio: (args: { media: MediaId[] }) => JobId | Promise<JobId>,
+    measureLoudness: () => JobId | Promise<JobId>,
     listAudioInputs: () => AudioInput[] | Promise<AudioInput[]>,
     openRecorder: (args: { input: string | null; channel: InputChannel }) => RecorderInfo | Promise<RecorderInfo>,
     closeRecorder: () => null | Promise<null>,
@@ -5864,6 +6056,7 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "discard_recovery": return mockCommandHandler(mockHandlers.discardRecovery, "discard_recovery", args);
             case "import_media": return mockCommandHandler(mockHandlers.importMedia, "import_media", args);
             case "extract_audio": return mockCommandHandler(mockHandlers.extractAudio, "extract_audio", args);
+            case "measure_loudness": return mockCommandHandler(mockHandlers.measureLoudness, "measure_loudness", args);
             case "list_audio_inputs": return mockCommandHandler(mockHandlers.listAudioInputs, "list_audio_inputs", args);
             case "open_recorder": return mockCommandHandler(mockHandlers.openRecorder, "open_recorder", args);
             case "close_recorder": return mockCommandHandler(mockHandlers.closeRecorder, "close_recorder", args);

@@ -1010,7 +1010,7 @@ async fn export_video(app: &AppHandle, args: &Value) -> Result<ToolOutcome, Stri
         catalog: Arc::clone(&state.effects),
         luts: state.luts.clone(),
     };
-    let project = state.snapshot();
+    let (project, revision) = state.snapshot_at_revision();
     let project_file = state.open_file();
     let report = state.encoder_probe.report_or_start(&state.jobs);
     let prepared = tauri::async_runtime::spawn_blocking(move || {
@@ -1022,6 +1022,7 @@ async fn export_video(app: &AppHandle, args: &Value) -> Result<ToolOutcome, Stri
             report.as_deref(),
             &crate::export::free_space,
         )
+        .map(|prepared| prepared.at_revision(revision))
     })
     .await
     .map_err(|err| format!("the export preparation failed: {err}"))?

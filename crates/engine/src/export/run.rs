@@ -148,7 +148,7 @@ pub struct AudioExportRequest {
 }
 
 /// A finished export.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ExportSummary {
     pub path: PathBuf,
     pub bytes: u64,
@@ -161,6 +161,9 @@ pub struct ExportSummary {
     /// The cover's home-screen JPEG (long side `POSTER_LONG_SIDE`) of a video export with a
     /// cover; `None` otherwise.
     pub home_cover: Option<Vec<u8>>,
+    /// The loudness of the audio handed to the encoder (audio-polish.md §5.2.3); `None` for
+    /// stills and GIFs.
+    pub loudness: Option<crate::audio::LoudnessMeasurement>,
 }
 
 /// The error taxonomy of export.md §5.3; the keys the UI words its message from.
@@ -361,6 +364,7 @@ pub fn run_export_with(
                     frames: job.plan.frames,
                     elapsed: started.elapsed(),
                     home_cover: job.cover.take().map(|cover| cover.home_jpeg),
+                    loudness: job.stats.loudness.take(),
                 };
                 job.stats.log(&summary);
                 return Ok(summary);
@@ -430,12 +434,15 @@ pub fn run_audio_export(
     remove_partial(&partial)?;
     let disk = DiskCheck::for_output(&req.output, &free_space);
     disk.check()?;
-    if let Err(err) = encode_audio_file(&req, &partial, obs, &disk) {
-        if let Err(cleanup) = remove_partial(&partial) {
-            tracing::warn!(%cleanup, "cannot delete the partial export file");
+    let loudness = match encode_audio_file(&req, &partial, obs, &disk) {
+        Ok(loudness) => loudness,
+        Err(err) => {
+            if let Err(cleanup) = remove_partial(&partial) {
+                tracing::warn!(%cleanup, "cannot delete the partial export file");
+            }
+            return Err(err);
         }
-        return Err(err);
-    }
+    };
     let bytes = finish_file(&req.output, req.overwrite, &partial)?;
     let summary = ExportSummary {
         path: req.output.clone(),
@@ -445,6 +452,7 @@ pub fn run_audio_export(
         frames: 0,
         elapsed: started.elapsed(),
         home_cover: None,
+        loudness: Some(loudness),
     };
     tracing::info!(
         format = ?req.plan.format,
@@ -456,13 +464,13 @@ pub fn run_audio_export(
     Ok(summary)
 }
 
-/// Encodes the timeline (or the range) of `req` into `partial`.
+/// Encodes the timeline (or the range) of `req` into `partial`; returns its loudness.
 fn encode_audio_file(
     req: &AudioExportRequest,
     partial: &Path,
     obs: &dyn ExportObserver,
     disk: &DiskCheck<'_>,
-) -> Result<(), ExportError> {
+) -> Result<crate::audio::LoudnessMeasurement, ExportError> {
     let plan = req.plan;
     let bit_rate = i64::from(plan.kbps) * 1000;
     let (codec, container) = match plan.format {
@@ -506,7 +514,7 @@ fn encode_audio_file(
         return Err(ExportError::Cancelled);
     }
     muxer.finish().map_err(stream_failure)?;
-    Ok(())
+    Ok(audio.loudness())
 }
 
 /// Every media file a clip uses must be there (a file deleted after the dialog checked).
@@ -691,6 +699,8 @@ struct Stats {
     /// Rendering or decoding and encoding the cover, once per export.
     cover: Duration,
     restarts: u32,
+    /// The loudness of the attempt's audio, when its audio thread finished.
+    loudness: Option<crate::audio::LoudnessMeasurement>,
 }
 
 impl Stats {
@@ -707,6 +717,9 @@ impl Stats {
         self.throttled += other.throttled;
         self.cover += other.cover;
         self.restarts += other.restarts;
+        if other.loudness.is_some() {
+            self.loudness = other.loudness;
+        }
     }
 
     fn log(&self, summary: &ExportSummary) {
@@ -1059,7 +1072,10 @@ impl EncoderSide<'_> {
         // `encode` dropped the audio receiver: a running audio thread stops at its next packet.
         if let Some(thread) = audio_thread {
             match thread.join() {
-                Ok(busy) => self.stats.audio += busy,
+                Ok((busy, loudness)) => {
+                    self.stats.audio += busy;
+                    self.stats.loudness = Some(loudness);
+                }
                 Err(_) if outcome.is_ok() => {
                     outcome = Err(ExportFailure::new(
                         ExportErrorKind::Internal,
@@ -1085,7 +1101,9 @@ impl EncoderSide<'_> {
         settings: &EncoderSettings,
         work: &Receiver<Work>,
         free: &Sender<AVFrame>,
-        audio_thread: &mut Option<std::thread::ScopedJoinHandle<'scope, Duration>>,
+        audio_thread: &mut Option<
+            std::thread::ScopedJoinHandle<'scope, (Duration, crate::audio::LoudnessMeasurement)>,
+        >,
     ) -> Result<PathBuf, Attempt> {
         let mut video =
             open(candidate, settings).map_err(|err| Attempt::Fallback(err.to_string()))?;

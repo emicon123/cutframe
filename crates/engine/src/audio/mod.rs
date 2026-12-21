@@ -13,6 +13,8 @@
 //!   (audio-polish.md §5.1): reads the mix ahead by the limiter's look-ahead, so it adds no
 //!   delay; then the [`limiter`] (true-peak, −1 dBTP, over the 8x detector in [`oversample`]) and
 //!   the final clamp.
+//! - [`loudness`]: [`LoudnessMeter`] (EBU R128 over `ebur128`): the live meter, the export's
+//!   measurement and [`loudness::measure_timeline`] (audio-polish.md §5.2).
 //! - [`levels`]: the level ring from the feeder to the meters, read against the clock.
 //! - [`record`]: voiceover recording: the input callback, the `audio-recorder` thread, take
 //!   placement.
@@ -27,6 +29,7 @@ pub mod callback;
 pub mod feeder;
 pub mod levels;
 pub mod limiter;
+pub mod loudness;
 pub mod master;
 pub mod mix;
 pub mod oversample;
@@ -41,6 +44,7 @@ use app_core::{FLICKS_PER_SECOND, Time};
 pub use callback::{CallbackLoad, OutputCallback, OutputSample};
 pub use feeder::{AudioEngine, AudioEvent, OutputInfo};
 pub use levels::LevelFrame;
+pub use loudness::{LiveLoudness, LoudnessMeasurement, LoudnessMeter};
 pub use master::MasterBus;
 pub use mix::{MAX_METERED_TRACKS, MixLevels, PcmProvider, Voice, mix_block, mix_scrub};
 pub use reader::{AudioReader, AudioSources};

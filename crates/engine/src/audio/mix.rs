@@ -43,6 +43,9 @@ pub struct MixLevels {
     /// The limiter's largest gain reduction in the block, dB, >= 0 (0: none, or the limiter is
     /// off). Written by [`super::MasterBus::render`] (audio-polish.md §5.1).
     pub reduction: f32,
+    /// The newest live loudness reading taken in the block (the feeder's meter, every 100 ms
+    /// of audio, audio-polish.md §5.2.2); `merge` keeps the newer one.
+    pub loudness: Option<super::loudness::LiveLoudness>,
     /// The post-gain peak of each track that had a sounding voice in the block; the first
     /// `count` entries are used.
     pub tracks: [(TrackId, f32); MAX_METERED_TRACKS],
@@ -54,6 +57,7 @@ impl MixLevels {
     pub const SILENT: MixLevels = MixLevels {
         master: [0.0; 2],
         reduction: 0.0,
+        loudness: None,
         tracks: [(TrackId::NIL, 0.0); MAX_METERED_TRACKS],
         count: 0,
     };
@@ -75,11 +79,14 @@ impl MixLevels {
         }
     }
 
-    /// Folds `other` in: the maximum of every peak.
+    /// Folds `other` (a later block) in: the maximum of every peak, the newer loudness.
     pub fn merge(&mut self, other: &MixLevels) {
         self.master[0] = self.master[0].max(other.master[0]);
         self.master[1] = self.master[1].max(other.master[1]);
         self.reduction = self.reduction.max(other.reduction);
+        if other.loudness.is_some() {
+            self.loudness = other.loudness;
+        }
         for &(track, peak) in other.tracks() {
             self.raise_track(track, peak);
         }

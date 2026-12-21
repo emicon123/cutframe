@@ -80,6 +80,8 @@ pub struct AppState {
     pub object_tracking: Arc<crate::object_tracking::TrackingSlot>,
     /// The Voiceover panel's recorder (design `audio-basics.md` §5.5).
     pub recorder: crate::recorder::RecorderSlot,
+    /// The running `measureLoudness` job (design `audio-polish.md` §5.2.3).
+    pub loudness: crate::loudness::LoudnessSlot,
 }
 
 /// The preferences in effect and where they live (design `preferences.md` §4).
@@ -235,6 +237,7 @@ impl AppState {
             face_blur: Arc::default(),
             object_tracking: Arc::default(),
             recorder: crate::recorder::RecorderSlot::default(),
+            loudness: crate::loudness::LoudnessSlot::default(),
         }
     }
 
@@ -497,6 +500,13 @@ impl AppState {
 
     pub fn snapshot(&self) -> Arc<Project> {
         self.snapshot.load_full()
+    }
+
+    /// The published project together with the revision it has (both read under the session
+    /// lock, so they belong together).
+    pub fn snapshot_at_revision(&self) -> (Arc<Project>, u64) {
+        let session = self.lock();
+        (session.document.snapshot(), session.revision)
     }
 
     /// The committed state: an open gesture's base, never its live value (ADR-0006 §3).

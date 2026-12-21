@@ -64,7 +64,7 @@ use crate::ipc::IpcError;
 use crate::ipc::events::ExportReport;
 use crate::ipc::types::{
     COVER_IMAGE_EXTENSIONS, ExportCheck, ExportCover, ExportIssue, ExportOutcome, ExportSettings,
-    ExportTarget, JobId, JobStage, MediaStatus,
+    ExportTarget, JobId, JobStage, LoudnessMeasurement, MediaStatus,
 };
 use crate::jobs::{JobContext, JobManager, Priority, ThreadPriority};
 use crate::media_status::StatusKey;
@@ -522,9 +522,17 @@ pub struct Prepared {
     /// The open project's file at `start_export` (the home-screen cover goes to its recent
     /// entry); `None` for an unsaved project.
     project_file: Option<PathBuf>,
+    /// The `ProjectState.revision` of `project`, for the report's loudness (0 when unknown).
+    revision: u64,
 }
 
 impl Prepared {
+    /// Records the revision `project` was taken at.
+    pub fn at_revision(mut self, revision: u64) -> Self {
+        self.revision = revision;
+        self
+    }
+
     /// The export renders frames (a video or a still) and needs the GPU.
     pub fn needs_gpu(&self) -> bool {
         !matches!(self.plan, TargetPlan::Audio(_))
@@ -564,6 +572,7 @@ pub fn prepare(
         path,
         overwrite,
         project_file,
+        revision: 0,
     })
 }
 
@@ -745,7 +754,7 @@ fn run_job(ctx: &JobContext, env: &ExportEnv, prepared: Prepared) {
             }
             ctx.host().export_report(ExportReport {
                 job_id: id,
-                outcome: done(&summary),
+                outcome: done(&summary, &prepared),
             });
             Ok(())
         }
@@ -772,12 +781,15 @@ fn run_job(ctx: &JobContext, env: &ExportEnv, prepared: Prepared) {
     ctx.clone().finish(finished);
 }
 
-fn done(summary: &ExportSummary) -> ExportOutcome {
+fn done(summary: &ExportSummary, prepared: &Prepared) -> ExportOutcome {
     ExportOutcome::Done {
         path: summary.path.to_string_lossy().into_owned(),
         bytes: summary.bytes.to_string(),
         encoder: summary.encoder.map(Into::into),
         elapsed_ms: u32::try_from(summary.elapsed.as_millis()).unwrap_or(u32::MAX),
+        loudness: summary.loudness.map(|measured| {
+            LoudnessMeasurement::new(measured, prepared.project.master_volume, prepared.revision)
+        }),
     }
 }
 

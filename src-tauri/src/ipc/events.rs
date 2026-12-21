@@ -7,9 +7,10 @@ use engine::transport::PlayState;
 
 use super::IpcError;
 use super::types::{
-    AppInfo, ExportCapabilities, ExportOutcome, JobId, JobStage, MediaFileResult, PlaybackTarget,
-    PreviewBox, PreviewHandles, PreviewLayer, PreviewMask, PreviewPointerKind, ProjectState,
-    RecorderProblem, RecorderState, StereoLevel, TrackLevel, TransportStateView,
+    AppInfo, ExportCapabilities, ExportOutcome, JobId, JobStage, LiveLoudness, LoudnessMeasurement,
+    MediaFileResult, PlaybackTarget, PreviewBox, PreviewHandles, PreviewLayer, PreviewMask,
+    PreviewPointerKind, ProjectState, RecorderProblem, RecorderState, StereoLevel, TrackLevel,
+    TransportStateView,
 };
 
 /// The session's encoder probe finished (once per session, after the first
@@ -24,11 +25,20 @@ pub struct ProjectChanged(pub ProjectState);
 
 /// How an export ended, emitted once just before the export's `job-finished`. Not emitted for a
 /// cancelled export (its `job-finished` carries `cancelled`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type, Event)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type, Event)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportReport {
     pub job_id: JobId,
     pub outcome: ExportOutcome,
+}
+
+/// A `measureLoudness` job finished successfully, emitted once just before its `job-finished`
+/// `Ok` (audio-polish.md §4.3).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, specta::Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct LoudnessReport {
+    pub job_id: JobId,
+    pub measurement: LoudnessMeasurement,
 }
 
 /// A transcription finished successfully, emitted once just before its `job-finished` `Ok`.
@@ -299,6 +309,9 @@ pub struct AudioLevels {
     /// The limiter's largest gain reduction in the window, dB, >= 0 (0: none, or the limiter is
     /// off).
     pub reduction: f32,
+    /// The newest loudness reading audible in the window (10 Hz, audio-polish.md §5.2.2);
+    /// `None` when none became audible (keep the last one). The stop event carries `None`.
+    pub loudness: Option<LiveLoudness>,
     pub tracks: Vec<TrackLevel>,
 }
 
@@ -310,6 +323,7 @@ impl From<&engine::audio::MixLevels> for AudioLevels {
                 right: levels.master[1],
             },
             reduction: levels.reduction,
+            loudness: levels.loudness.map(Into::into),
             tracks: levels
                 .tracks()
                 .iter()

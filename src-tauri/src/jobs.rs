@@ -26,7 +26,7 @@ use tauri_specta::Event;
 use crate::ipc::IpcError;
 use crate::ipc::events::{
     ExportCapabilitiesChanged, ExportReport, FaceBlurReport, JobFinished, JobProgress,
-    MediaJobReport, ObjectTrackingReport, TranscriptionReport,
+    LoudnessReport, MediaJobReport, ObjectTrackingReport, TranscriptionReport,
 };
 use crate::ipc::types::{JobId, JobStage};
 use crate::media_status::StatusUpdate;
@@ -49,6 +49,8 @@ pub trait JobHost: Send + Sync + 'static {
     fn export_cover(&self, cover: crate::export::ExportedCover);
     /// How a transcription ended (success only), just before its `job-finished`.
     fn transcription_report(&self, event: TranscriptionReport);
+    /// A loudness measurement finished (success only), just before its `job-finished`.
+    fn loudness_report(&self, event: LoudnessReport);
     /// How a face blur ended (success only), just before its `job-finished`.
     fn face_blur_report(&self, event: FaceBlurReport);
     /// How an object tracking run ended (success only), just before its `job-finished`.
@@ -641,6 +643,12 @@ impl JobHost for TauriJobHost {
         }
     }
 
+    fn loudness_report(&self, event: LoudnessReport) {
+        if let Err(err) = event.emit(&self.app) {
+            tracing::warn!(%err, "failed to emit loudness-report");
+        }
+    }
+
     fn face_blur_report(&self, event: FaceBlurReport) {
         if let Err(err) = event.emit(&self.app) {
             tracing::warn!(%err, "failed to emit face-blur-report");
@@ -713,6 +721,7 @@ pub(crate) mod tests {
         Export(ExportReport),
         Cover(crate::export::ExportedCover),
         Transcription(TranscriptionReport),
+        Loudness(LoudnessReport),
         FaceBlur(FaceBlurReport),
         ObjectTracking(ObjectTrackingReport),
     }
@@ -767,6 +776,10 @@ pub(crate) mod tests {
 
         fn transcription_report(&self, event: TranscriptionReport) {
             lock(&self.events).push(Recorded::Transcription(event));
+        }
+
+        fn loudness_report(&self, event: LoudnessReport) {
+            lock(&self.events).push(Recorded::Loudness(event));
         }
 
         fn face_blur_report(&self, event: FaceBlurReport) {

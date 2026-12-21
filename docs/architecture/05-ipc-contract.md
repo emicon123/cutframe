@@ -194,6 +194,7 @@ released, and `edit` only publishes when the closure reports a change (`state.rs
 | `stopRecording` | — | `JobId` | Pauses, closes the file and starts a `probing` job that adds the take on a new track "Voiceover N" (`AddVoiceover`, one undo step `recordVoiceover`) in sync with what was heard (`recordingLatency` added); `unavailable` when not recording |
 | `discardRecording` | — | — | Pauses and deletes the take; `unavailable` when not recording |
 | `extractAudio` | `media: MediaId[]` | `JobId` | 16-bit stereo WAV per item, next to the project (`<folder>/<name> audio/`) or `Music/Cutframe` when unsaved; added as one undo step (`extractAudio`); stage `extractingAudio`; `media-job-report` per item (`path` = the new file); cancel deletes the files (task 0610 B3) |
+| `measureLoudness` | — | `JobId` | The whole timeline through the master stage at the project rate, measured (EBU R128, no encoding); stage `measuringLoudness` (samples done / samples); `loudness-report` then `job-finished`; a second call cancels the running one; an empty timeline reports every value `null` (task 0611 B3) |
 
 ### 4.4 Preferences, cache and recent projects
 
@@ -456,7 +457,7 @@ jobs are logged in `JobHandle::finish` (`warn`; `cancelled` at `info`). Log file
 | `quit-requested` | `{ unsaved, exporting }` | Close was stopped because the project is dirty or an export runs |
 | `app-info-changed` | `AppInfo` | The GPU was lost/restarted or the preview gave up |
 | `export-capabilities-changed` | `ExportCapabilities` | Once per session, when the encoder probe started by the first `getExportCapabilities` finished (before its `job-finished`) |
-| `export-report` | `{ jobId, outcome }` | Once per export, just before its `job-finished`; not for a cancelled export. `outcome` is `{ kind: "done", path, bytes, encoder?, elapsedMs }` (`encoder` is `null` for audio and stills) or `{ kind: "failed", error: ExportErrorKind, media?, keptPath?, detail }` |
+| `export-report` | `{ jobId, outcome }` | Once per export, just before its `job-finished`; not for a cancelled export. `outcome` is `{ kind: "done", path, bytes, encoder?, elapsedMs, loudness? }` (`encoder` is `null` for audio and stills; `loudness` a `LoudnessMeasurement` of the sound handed to the encoder, `null` for stills and GIF, task 0611 B3) or `{ kind: "failed", error: ExportErrorKind, media?, keptPath?, detail }` |
 | `transcription-report` | `{ jobId, track?, captions, language }` | Once per successful transcription, just before its `job-finished`; `track` is `null` when nothing was recognised |
 | `face-blur-report` | `{ jobId, clip, effects, skipped }` | Once per successful face blur, just before its `job-finished`; `effects` are the added instance ids in stack order (empty: no face found, nothing added); `skipped` counts faces over the cap of 8 |
 | `object-tracking-report` | `{ jobId, clip, region?, coveredStart?, coveredEnd?, partial, failure? }` | Once per successful tracking run, just before its `job-finished`; `region` is the stored region, `coveredStart..coveredEnd` the timeline span of `clip` it covers, `partial` = lost before at least one end of the clip; with nothing stored `failure` is `noDetail` (a box without texture) or `lostAtStart` |
@@ -464,7 +465,8 @@ jobs are logged in `JobHandle::finish` (`warn`; `cancelled` at `info`). Log file
 | `preview-layout` | `PreviewLayout { canvasRect, layers, handles, mask, region }` (§4.7) | Task 0360. From the render thread, only while paused: after a present whose layout differs from the last one emitted (so at most once per composite, only on change), and again on the first paused frame after playback. Never during playback |
 | `preview-pointer` | `PreviewPointer { kind, x, y, button, buttons, ctrl, shift, alt, meta, deltaY }` | ADR-0005 amendment 2026-12-15, Windows only. From the preview window's procedure (main thread), one per mouse message over the native preview, not coalesced. `kind` is `down` / `move` / `up` / `cancel` / `wheel` / `dblclick`; `x`, `y` in preview-window pixels (§4.7), outside the window while the mouse is captured (from the first `down` to the `up` that leaves no button held); `button` 0 left, 1 middle, 2 right; `buttons` after the message, DOM bits (1 left, 2 right, 4 middle); `deltaY` for `wheel` in DOM sign, 100 per notch. A left double click is `down`, `up`, `dblclick`; a capture lost any other way (hidden preview, another window, app deactivated) is `cancel`. The window never takes keyboard focus. The UI re-dispatches each as a DOM event on the preview slot |
 | `playback-tick` | `PlaybackTick { time, state, rate, looping, seek, droppedFrames, target }` | From the render thread: at most 60 Hz while playing, and once after every play, pause, shuttle, seek, step, loop toggle, target change, preroll end, end of playback, project replacement and audio device loss (not after a skim change) |
-| `audio-levels` | `AudioLevels { master: StereoLevel { left, right }, reduction, tracks: TrackLevel { track, peak }[] }` | From the render thread's tick reporter: at most 30 Hz while playing at 1x, levels of what the audio clock says is audible (linear, 1.0 = 0 dBFS; master after the master volume and the limiter, before the clamp, task 0611; `reduction` the limiter's largest gain reduction in the window, dB ≥ 0; listed tracks had a sounding voice, at most 32); once with zeros and no tracks when playback stops. Never while paused, scrubbing or shuttling (task 0610 B2) |
+| `loudness-report` | `{ jobId, measurement: LoudnessMeasurement }` | Once per successful `measureLoudness`, just before its `job-finished`. `LoudnessMeasurement { integrated?, range?, truePeak?, maxMomentary?, maxShortTerm?, target, suggestedMasterVolume?, revision }`: LUFS / LU / dBTP, `null` = not measurable (silence or below −70 LUFS); `target` = −14 (YouTube); `suggestedMasterVolume` = the master volume that reaches the target (0..=4), `null` within 1 LU; `revision` = the `ProjectState.revision` measured (task 0611 B3) |
+| `audio-levels` | `AudioLevels { master: StereoLevel { left, right }, reduction, loudness?, tracks: TrackLevel { track, peak }[] }` | From the render thread's tick reporter: at most 30 Hz while playing at 1x, levels of what the audio clock says is audible (linear, 1.0 = 0 dBFS; master after the master volume and the limiter, before the clamp, task 0611; `reduction` the limiter's largest gain reduction in the window, dB ≥ 0; listed tracks had a sounding voice, at most 32); `loudness` = `LiveLoudness { momentary?, shortTerm?, integrated?, truePeak? }`, the newest reading (10 Hz) audible in the window, else `null` (keep the last; integrated and true peak restart with each play or seek, task 0611 B3); once with zeros, no tracks and no loudness when playback stops. Never while paused, scrubbing or shuttling (task 0610 B2) |
 | `recorder-status` | `RecorderStatus { state: monitoring \| recording \| closed, peak, recorded: Time, problem: deviceLost \| writeFailed \| droppedAudio \| null }` | From the `audio-recorder` thread while a recorder is open: at most 30 Hz and on every state change (`peak` = mono input peak since the last event, linear; `recorded` = take length so far). `closed` once on `closeRecorder` or after a lost device (an active take is then kept and added as on Stop). `problem` is sticky until the next take (task 0610 B4) |
 | `mcp-status-changed` | `McpStatus` | The MCP bridge started, stopped or failed (start-up, `setMcpEnabled`, a listen error) |
 
@@ -504,7 +506,7 @@ has `None`.
 ## 8. Jobs
 
 Long work is a job, not a blocking command: `importMedia`, `relinkMedia`, `relinkMediaFolder`,
-`extractAudio`, `stopRecording` return a
+`extractAudio`, `stopRecording`, `measureLoudness` return a
 `JobId` immediately, and the UI tracks it through `job-progress` / `job-finished`.
 
 - A job runs on a pool of `clamp(cores/4, 1, 3)` workers, with `Interactive` and `Background`
@@ -515,7 +517,8 @@ Long work is a job, not a blocking command: `importMedia`, `relinkMedia`, `relin
   priority), registered in the same map, so progress, `cancel_job` and `job-finished` are the same.
 - `JobStage` is a stable key: `probing`, `generatingPreviews`, `checkingMedia`, `searchingFolder`,
   `probingEncoders`, `exportPreparing`, `exportEncoding`, `exportFinalizing`, `downloadingModel`,
-  `extractingAudio`, `transcribing`, `detectingFaces`, `trackingObject`. A job may change its
+  `extractingAudio`, `transcribing`, `detectingFaces`, `trackingObject`, `measuringLoudness`. A
+  job may change its
   stage while it runs (`JobContext::set_stage`); the next `job-progress` carries the new stage even
   if the progress did not move.
 - `progress` is `null` until the total is known (folder walking) and `0..=1` afterwards.

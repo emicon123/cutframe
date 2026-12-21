@@ -48,6 +48,7 @@ use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 
 use super::callback::{CallbackLoad, OutputCallback, OutputSample};
 use super::levels::{LevelConsumer, LevelFrame, LevelProducer, level_ring, take_due};
+use super::loudness::LoudnessMeter;
 use super::master::MasterBus;
 use super::mix::{MixLevels, PcmProvider, mix_scrub};
 use super::reader::AudioSources;
@@ -194,6 +195,7 @@ impl AudioEngine {
             output: None,
             sources: AudioSources::new(),
             bus: MasterBus::new(WALL_SAMPLE_RATE),
+            loudness: LoudnessMeter::new(WALL_SAMPLE_RATE),
             mode: Mode::Idle,
             epochs: 0,
             pushed: 0,
@@ -618,6 +620,9 @@ struct Feeder {
     /// The master stage of the output (limiter state, audio-polish.md §5.1); rebuilt when the
     /// output's rate changes.
     bus: MasterBus,
+    /// The live loudness meter over the bus output (audio-polish.md §5.2.2): reset at each play
+    /// session (play start, seek), not at loop wraps; rebuilt with the bus.
+    loudness: LoudnessMeter,
     mode: Mode,
     /// Hands out epochs; never repeats.
     epochs: u32,
@@ -741,8 +746,10 @@ impl Feeder {
         self.open_output();
         let epoch = self.next_epoch();
         let sample_rate = self.sample_rate();
-        // A new session always primes the master stage (even from where the last run ended).
+        // A new session always primes the master stage (even from where the last run ended) and
+        // starts the integrated loudness over.
         self.bus.reset();
+        self.loudness.reset();
         self.mode = Mode::Playing(BlockMaker::new(
             session,
             seek_gen,
@@ -858,6 +865,7 @@ impl Feeder {
         let sample_rate = output.sample_rate;
         if self.bus.sample_rate() != sample_rate {
             self.bus = MasterBus::new(sample_rate);
+            self.loudness = LoudnessMeter::new(sample_rate);
         }
         let mut fill = RING_BLOCKS - output.producer.slots();
         if let Mode::Playing(maker) = &mut self.mode {
@@ -884,6 +892,12 @@ impl Feeder {
                 if mixed && self.muted.load(Ordering::Relaxed) {
                     block.samples.fill(0.0);
                     levels = MixLevels::SILENT;
+                } else if mixed
+                    && self
+                        .loudness
+                        .add(&block.samples[..2 * usize::from(block.frames)])
+                {
+                    levels.loudness = Some(self.loudness.live());
                 }
                 let level_frame = LevelFrame {
                     session: block.session,

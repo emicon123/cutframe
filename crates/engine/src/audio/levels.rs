@@ -138,6 +138,37 @@ mod tests {
         assert_eq!(rx.slots(), 0);
     }
 
+    /// Loudness readings (10 Hz) ride the frames; the fold keeps the newest audible one, and
+    /// frames without a reading never erase it (audio-polish.md §5.2.2).
+    #[test]
+    fn the_newest_audible_loudness_reading_is_kept() {
+        use crate::audio::LiveLoudness;
+        let live = |lufs: f32| LiveLoudness {
+            momentary: Some(lufs),
+            ..LiveLoudness::default()
+        };
+        let (mut tx, mut rx) = level_ring();
+        for (s, loudness) in [(1, Some(live(-20.0))), (2, Some(live(-18.0))), (3, None)] {
+            let mut f = frame(1, 1, 1, s, 0.1);
+            f.levels.loudness = loudness;
+            tx.push(f).unwrap();
+        }
+        let mut f = frame(1, 1, 1, 9, 0.1);
+        f.levels.loudness = Some(live(-10.0));
+        tx.push(f).unwrap();
+        let due = take_due(&mut rx, 1, reading(1, 1, 3)).unwrap();
+        assert_eq!(
+            due.loudness,
+            Some(live(-18.0)),
+            "the newest due, not the one ahead"
+        );
+        assert!(take_due(&mut rx, 1, reading(1, 1, 3)).is_none());
+        assert_eq!(
+            take_due(&mut rx, 1, reading(1, 1, 9)).unwrap().loudness,
+            Some(live(-10.0))
+        );
+    }
+
     #[test]
     fn a_full_ring_refuses_new_frames_and_tracks_fold_by_maximum() {
         let (mut tx, mut rx) = level_ring();

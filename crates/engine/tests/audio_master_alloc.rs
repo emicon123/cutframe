@@ -164,3 +164,47 @@ fn master_bus_render_never_allocates() {
     let off = allocations(|| render_all(&project, &mut bus));
     assert_eq!(off, 0, "limiter off");
 }
+
+/// The live meter on the feeder: `add` (with its 100 ms readings) and `live` never allocate in
+/// `ebur128`'s histogram mode (audio-polish.md §5.2.1, the design's must-check).
+#[test]
+fn loudness_meter_add_and_live_never_allocate() {
+    let mut meter = engine::audio::LoudnessMeter::new(SR);
+    let mut sources = Noise(2);
+    let mut block = vec![0.0f32; 2 * 256];
+    let project = project();
+    let mut bus = MasterBus::new(SR);
+    // Warm up past the 3 s short-term window and the first gating blocks.
+    for i in 0..600i64 {
+        bus.render(
+            &project,
+            sample_offset(i * 256, SR),
+            256,
+            &mut sources,
+            &mut block,
+            None,
+        );
+        meter.add(&block);
+    }
+    let mut readings = 0;
+    let count = allocations(|| {
+        for i in 600..20_000i64 {
+            bus.render(
+                &project,
+                sample_offset(i * 256, SR),
+                256,
+                &mut sources,
+                &mut block,
+                None,
+            );
+            if meter.add(&block) {
+                let live = meter.live();
+                readings += usize::from(live.integrated.is_some());
+            }
+        }
+        meter.reset();
+        meter.add(&block);
+    });
+    assert_eq!(count, 0);
+    assert!(readings > 1_000);
+}

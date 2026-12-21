@@ -660,6 +660,8 @@ pub enum JobStage {
     /// Object tracking: frames followed / frames of the clip's used range (both directions; a
     /// direction that lost the object counts its remaining frames as done).
     TrackingObject,
+    /// Measuring the loudness of the whole timeline (`measureLoudness`): samples done / samples.
+    MeasuringLoudness,
 }
 
 /// Video codec of an export (export.md §6).
@@ -1103,7 +1105,7 @@ impl From<engine::export::run::ExportErrorKind> for ExportErrorKind {
 }
 
 /// How an export ended (`exportReport`); a cancelled export has no report.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ExportOutcome {
     #[serde(rename_all = "camelCase")]
@@ -1116,6 +1118,9 @@ pub enum ExportOutcome {
         /// stills.
         encoder: Option<EncoderKind>,
         elapsed_ms: u32,
+        /// The loudness of the sound handed to the encoder (audio-polish.md §5.2.3); `None` for
+        /// exports without sound (stills, GIF).
+        loudness: Option<LoudnessMeasurement>,
     },
     #[serde(rename_all = "camelCase")]
     Failed {
@@ -2658,6 +2663,81 @@ impl ParamInfo {
 /// Milliseconds as `Time` (flicks), rounded down: durations are whole frames in the end.
 fn millis(milliseconds: u32) -> Time {
     Time::from_flicks(i64::from(milliseconds) * app_core::FLICKS_PER_SECOND / 1000)
+}
+
+/// The loudness of a whole render (EBU R128 / ITU-R BS.1770-4, audio-polish.md §5.2): a
+/// `measureLoudness` job or an export. `None` = not measurable (silence, or everything below the
+/// −70 LUFS absolute gate).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LoudnessMeasurement {
+    /// Integrated loudness, LUFS (gated).
+    pub integrated: Option<f32>,
+    /// Loudness range, LU (EBU Tech 3342).
+    pub range: Option<f32>,
+    /// Maximum true peak of both channels, dBTP (4x, BS.1770-4 Annex 2).
+    pub true_peak: Option<f32>,
+    /// Highest momentary (400 ms) loudness, LUFS (read every 100 ms).
+    pub max_momentary: Option<f32>,
+    /// Highest short-term (3 s) loudness, LUFS (read every 100 ms).
+    pub max_short_term: Option<f32>,
+    /// The YouTube target the verdict uses, LUFS (−14; data, so the UI never hard-codes it).
+    pub target: f32,
+    /// The master volume that would put `integrated` on `target` (linear, clamped to 0..=4);
+    /// `None` within 1 LU of the target or when not measurable.
+    pub suggested_master_volume: Option<f32>,
+    /// The `ProjectState.revision` the measurement was made from (the UI marks it stale when
+    /// the project changed since).
+    pub revision: u64,
+}
+
+impl LoudnessMeasurement {
+    /// The view of `measured`, made from a project with `master_volume` at `revision`.
+    pub fn new(
+        measured: engine::audio::LoudnessMeasurement,
+        master_volume: f32,
+        revision: u64,
+    ) -> Self {
+        Self {
+            integrated: measured.integrated,
+            range: measured.range,
+            true_peak: measured.true_peak,
+            max_momentary: measured.max_momentary,
+            max_short_term: measured.max_short_term,
+            target: engine::audio::loudness::YOUTUBE_TARGET_LUFS,
+            suggested_master_volume: engine::audio::loudness::suggested_master_volume(
+                master_volume,
+                measured.integrated,
+            ),
+            revision,
+        }
+    }
+}
+
+/// The live loudness in `audio-levels` (audio-polish.md §5.2.2): the newest reading that became
+/// audible in the event's window.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveLoudness {
+    /// Momentary loudness (400 ms), LUFS; `None` until 400 ms of audio played, or below −70.
+    pub momentary: Option<f32>,
+    /// Short-term loudness (3 s), LUFS; `None` until 3 s of audio played, or below −70.
+    pub short_term: Option<f32>,
+    /// Integrated since playback started (gated), LUFS.
+    pub integrated: Option<f32>,
+    /// Maximum true peak since playback started, dBTP; `None` for silence.
+    pub true_peak: Option<f32>,
+}
+
+impl From<engine::audio::LiveLoudness> for LiveLoudness {
+    fn from(live: engine::audio::LiveLoudness) -> Self {
+        Self {
+            momentary: live.momentary,
+            short_term: live.short_term,
+            integrated: live.integrated,
+            true_peak: live.true_peak,
+        }
+    }
 }
 
 /// A stereo peak, linear (1.0 = 0 dBFS).

@@ -2113,6 +2113,19 @@ pub fn extract_audio(
     Ok(crate::extract_audio::start(&state.jobs, items, locations))
 }
 
+/// Measures the loudness of the whole timeline (design `audio-polish.md` §5.2.3): mixes it
+/// through the master stage at the project sample rate, no encoding. Progress
+/// (`measuringLoudness`) is samples done / samples. On success `loudness-report` comes just
+/// before `job-finished` `Ok`. Starting it again while one runs cancels the running one. An empty
+/// timeline reports a measurement with every value `None`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn measure_loudness(state: State<'_, AppState>) -> Result<JobId, IpcError> {
+    let (project, revision) = state.snapshot_at_revision();
+    Ok(state.loudness.start(&state.jobs, project, revision))
+}
+
 /// The audio input devices for the Voiceover panel, the system default first (design
 /// `audio-basics.md` §4). Errors: `unavailable` (the audio system failed).
 #[tauri::command]
@@ -2933,7 +2946,7 @@ pub async fn start_export(
         .filter(|preview| preview.is_available());
     let gpu = preview.and_then(|preview| preview.gpu());
     let transport = preview.map(|preview| std::sync::Arc::clone(preview.playback().shared()));
-    let project = state.snapshot();
+    let (project, revision) = state.snapshot_at_revision();
     let project_file = state.open_file();
     let report = matches!(settings.target, ExportTarget::Video { .. })
         .then(|| state.encoder_probe.report_or_start(&state.jobs))
@@ -2947,6 +2960,7 @@ pub async fn start_export(
             report.as_deref(),
             &export::free_space,
         )
+        .map(|prepared| prepared.at_revision(revision))
     })
     .await??;
     let env = export::ExportEnv {
