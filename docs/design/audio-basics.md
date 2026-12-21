@@ -1,6 +1,8 @@
 # Design: audio basics: track and master volume, pan, meters, fade handles, volume keyframes on the line, extract audio, voiceover recording, beat markers
 
-- **Status:** Proposed (task 0610). After implementation this file is a record, not a spec.
+- **Status:** Implemented (task 0610). This file is a record, not a spec. Follow-up: the user's
+  answers to the open questions (2026-12-21) are below and are designed in `audio-polish.md`
+  (task 0611).
 - **Date:** 2026-12-20
 - **Features:** F2.76 (music on audio tracks), F2.77 (extract audio), F2.78 (voiceover
   recording), F2.79 (fade handles), F2.80 (volume rubber band with keyframes), F2.81 (track and
@@ -848,3 +850,17 @@ recorder thread) and `05-ipc-contract.md` updated by the implementing agents.
 5. Do you record long voiceovers (over 10 minutes) where a 30 ms drift would matter?
 6. Should a recording also be possible without playback (record at the playhead over a paused
    timeline)? This design always plays the timeline while recording.
+
+## Answers (user, 2026-12-21)
+
+1. **B** with one undo step per tap: keep as built.
+2. Generated audio stays next to the project (else `Music\Cutframe`): keep as built; no
+   preference.
+3. Yes, assume one-channel microphone footage: a per-clip channel mode (stereo / left / right /
+   mono / swap) is designed in `audio-polish.md` §3, §5.3.
+4. Both, as well as possible: a master true-peak limiter at −1 dBTP, a live loudness meter and a
+   whole-timeline measurement against −14 LUFS (`audio-polish.md` §5.1, §5.2). Automatic
+   normalisation was weighed and not adopted; a one-click master change is offered instead.
+5. Yes, assume 30+ minute voiceovers: input/output clock drift is measured and the take is
+   resampled after recording (`audio-polish.md` §5.5).
+6. Yes: recording over a paused timeline at the playhead (`audio-polish.md` §5.4).
