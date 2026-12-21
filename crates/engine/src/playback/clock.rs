@@ -116,7 +116,12 @@ pub trait ClockSource: Send + Sync {
     /// Timeline time that is audible now. `None` before the first sample of the current play
     /// session reached the DAC (preroll), while paused, and for readings of an older seek
     /// generation.
-    fn now(&self) -> Option<ClockReading>;
+    fn now(&self) -> Option<ClockReading> {
+        self.at(monotonic_nanos())
+    }
+
+    /// The reading at `now` ([`monotonic_nanos`]).
+    fn at(&self, now: u64) -> Option<ClockReading>;
 }
 
 const KIND_FIRST: u8 = 0;
@@ -325,8 +330,8 @@ impl AudioClock {
 }
 
 impl ClockSource for AudioClock {
-    fn now(&self) -> Option<ClockReading> {
-        self.reading_at(monotonic_nanos())
+    fn at(&self, now: u64) -> Option<ClockReading> {
+        self.reading_at(now)
     }
 }
 

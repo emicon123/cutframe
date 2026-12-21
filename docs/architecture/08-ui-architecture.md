@@ -57,7 +57,7 @@ flowchart LR
   `VoiceoverPanel` replaces the inspector (and the history panel) in the right column.
   `voiceoverStore.ts` is the controller: `listAudioInputs`, then `openRecorder` with the remembered
   `recordingInput` (the default device when it is gone) and `recordingChannel`; Record runs the
-  UI-only 3 s countdown (`recordingCountdown`), then `startRecording(recordingTimelineSound)`; Stop
+  UI-only 3 s countdown (`recordingCountdown`), then `startRecording(recordingTimelineSound, recordingPlayTimeline ?? true)`; Stop
   waits for the `stopRecording` job (the take lands on a new "Voiceover N" track, one undo step),
   Discard calls `discardRecording`; closing the panel or leaving the editor calls `closeRecorder`.
   The states are the pure reducer `recorderMachine.ts` (`closed → opening → monitoring → countdown

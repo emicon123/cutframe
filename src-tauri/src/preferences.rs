@@ -19,7 +19,7 @@ use serde_json::Value;
 use crate::ipc::types::InputChannel;
 use crate::project_file;
 
-pub const CURRENT_PREFERENCES_VERSION: u32 = 4;
+pub const CURRENT_PREFERENCES_VERSION: u32 = 5;
 
 /// File name inside the app config directory.
 pub const FILE_NAME: &str = "preferences.json";
@@ -64,6 +64,9 @@ pub struct Preferences {
     /// Flicks, -0.2 s ..= 0.5 s: added to every take's alignment; positive moves takes earlier
     /// (for devices that misreport their latency, e.g. Bluetooth headphones) (v4).
     pub recording_latency: Time,
+    /// A take plays the timeline from the playhead (v5, `audio-polish.md` §3.6); off: the
+    /// transport stays paused and the take goes at the playhead.
+    pub recording_play_timeline: bool,
 }
 
 /// UI language. The UI picks its translation table by this key; `System` follows the Windows
@@ -92,6 +95,7 @@ impl Default for Preferences {
             recording_countdown: true,
             recording_timeline_sound: true,
             recording_latency: Time::ZERO,
+            recording_play_timeline: true,
         }
     }
 }
@@ -319,7 +323,8 @@ pub fn load(text: &str) -> Result<Loaded, LoadError> {
 type Step = fn(Value) -> Value;
 
 /// `MIGRATIONS[i]` upgrades version `i + 1` to `i + 2`.
-const MIGRATIONS: [Step; CURRENT_PREFERENCES_VERSION as usize - 1] = [v1_to_v2, v2_to_v3, v3_to_v4];
+const MIGRATIONS: [Step; CURRENT_PREFERENCES_VERSION as usize - 1] =
+    [v1_to_v2, v2_to_v3, v3_to_v4, v4_to_v5];
 
 /// v2 adds `system` and `pl` to `language`. English was the only choice in v1, never a decision
 /// of the user, so a v1 `en` becomes `system` (the UI then follows the Windows language).
@@ -342,6 +347,14 @@ fn v2_to_v3(mut value: Value) -> Value {
 /// file, so the step only bumps the version.
 fn v3_to_v4(mut value: Value) -> Value {
     value["schemaVersion"] = 4.into();
+    value
+}
+
+/// v5 adds `recordingPlayTimeline` (task 0611): takes played the timeline before, so the step
+/// writes `true`.
+fn v4_to_v5(mut value: Value) -> Value {
+    value["recordingPlayTimeline"] = true.into();
+    value["schemaVersion"] = 5.into();
     value
 }
 
@@ -662,6 +675,10 @@ mod tests {
         assert_eq!(v4.recording_channel, InputChannel::Second);
         assert!(!v4.recording_countdown && !v4.recording_timeline_sound);
         assert_eq!(v4.recording_latency, Time(FLICKS_PER_SECOND / 10));
+        assert!(v4.recording_play_timeline, "v5 default");
+        let v5 = load(&fixtures()[4].1).unwrap().preferences;
+        assert!(!v5.recording_play_timeline);
+        assert_eq!(v5.recording_latency, Time(FLICKS_PER_SECOND / 10));
     }
 
     #[test]
@@ -690,6 +707,19 @@ mod tests {
         assert_eq!(
             migrated,
             serde_json::json!({ "schemaVersion": 4, "language": "pl" })
+        );
+    }
+
+    #[test]
+    fn v4_to_v5_writes_play_timeline_on() {
+        let migrated = v4_to_v5(serde_json::json!({ "schemaVersion": 4, "language": "pl" }));
+        assert_eq!(
+            migrated,
+            serde_json::json!({
+                "schemaVersion": 5,
+                "language": "pl",
+                "recordingPlayTimeline": true
+            })
         );
     }
 
@@ -761,7 +791,7 @@ mod tests {
         assert_eq!(
             value,
             serde_json::json!({
-                "schemaVersion": 4,
+                "schemaVersion": 5,
                 "autosaveInterval": null,
                 "defaultImageDuration": 3_528_000_000_i64,
                 "defaultTransitionDuration": 352_800_000,
@@ -773,6 +803,7 @@ mod tests {
                 "recordingCountdown": true,
                 "recordingTimelineSound": true,
                 "recordingLatency": 0,
+                "recordingPlayTimeline": true,
             })
         );
     }
@@ -789,8 +820,8 @@ mod tests {
     #[test]
     fn rejects_newer_missing_and_broken_files() {
         assert!(matches!(
-            load(r#"{ "schemaVersion": 5 }"#),
-            Err(LoadError::TooNew { found: 5 })
+            load(r#"{ "schemaVersion": 6 }"#),
+            Err(LoadError::TooNew { found: 6 })
         ));
         for text in [
             "{}",
@@ -861,7 +892,7 @@ mod tests {
         assert_eq!(startup.backup_of_version, Some(1), "older version");
         assert_eq!(startup.preferences.autosave_interval, Some(secs(120)));
 
-        fs::write(&path, &fixtures()[3].1).unwrap();
+        fs::write(&path, &fixtures()[4].1).unwrap();
         let startup = read_startup(&path);
         assert_eq!(startup.backup_of_version, None, "current version");
         assert_eq!(startup.preferences.favorite_effects.len(), 1);

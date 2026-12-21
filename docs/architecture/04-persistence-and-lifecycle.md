@@ -11,7 +11,7 @@
 |---|---|---|---|
 | `<name>.cutframe` | wherever the user saves | project, `schemaVersion` 17 | Save / Save As |
 | `<name>.cutframe.v<n>.bak` | next to the project | the untouched older file | first save over a file loaded from version `n` |
-| `preferences.json` | app **config** dir (roaming) | preferences, version 3 | Preferences → Save |
+| `preferences.json` | app **config** dir (roaming) | preferences, version 5 | Preferences → Save |
 | `presets.json` | app **config** dir | user presets, version 1: `adjust` look presets (task 0540) and `textPresets` `{ id, name, style }` (task 0590, at most 200; an invalid style is dropped with a warning on read) | `savePreset` / `deletePreset`, `saveTextPreset` / `deleteTextPreset` |
 | `mcp.json` | app **config** dir (roaming) | the MCP connector switch, `{ "enabled": bool }`; missing = off | Preferences → AI connector |
 | `mcp-session.json` | app **data** dir (roaming) | the live bridge: `{ endpoint, token, pid }`, owner-only; deleted on stop/quit | MCP bridge start/stop |
@@ -155,7 +155,7 @@ The v2 → v3 migration encodes decisions worth knowing:
 - `magnetic` becomes `true` only when the main track was already contiguous from 0.
 - The background becomes opaque black.
 
-Other files have their own independent versions: preferences 2, recent list 1, recovery envelope 1.
+Other files have their own independent versions: preferences 5, recent list 1, recovery envelope 1.
 A newer **recent list** is not an error: the app starts with an empty list and backs the file up on
 the next write.
 
@@ -241,7 +241,7 @@ sequenceDiagram
 
 | Field | Type | Range / default |
 |---|---|---|
-| `schemaVersion` | `u32` | must equal 4 when sent or written; v1 → v2 turns `language: "en"` into `"system"`, v2 → v3 adds `favoriteEffects`, v3 → v4 adds the `recording*` fields (defaults only) |
+| `schemaVersion` | `u32` | must equal 5 when sent or written; v1 → v2 turns `language: "en"` into `"system"`, v2 → v3 adds `favoriteEffects`, v3 → v4 adds the `recording*` fields (defaults only), v4 → v5 writes `recordingPlayTimeline: true` |
 | `autosaveInterval` | `Time` or `null` | whole seconds in 15..=3600; default 60 s; `null` = off |
 | `defaultImageDuration` | `Time` | 0.1 s..=600 s; default 5 s |
 | `defaultTransitionDuration` | `Time` | 0.1 s..=10 s; default 0.5 s |
@@ -253,6 +253,7 @@ sequenceDiagram
 | `recordingCountdown` | `bool` | 3 s countdown before a take; default `true` |
 | `recordingTimelineSound` | `bool` | the timeline plays aloud during a take; default `true` |
 | `recordingLatency` | `Time` | -0.2 s..=0.5 s; default 0; positive moves takes earlier |
+| `recordingPlayTimeline` | `bool` | a take plays the timeline from the playhead; `false`: the transport stays paused and the take goes at the playhead; default `true` (v5, task 0611) |
 
 - `validate()` rejects out-of-range values with a message naming the camelCase field;
   `sanitize()` is used when reading a file, so a hand-edited value falls back to the default instead

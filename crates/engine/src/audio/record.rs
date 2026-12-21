@@ -12,8 +12,11 @@
 //!   `Send`), pops the ring every few milliseconds, measures the input peak, writes the take
 //!   (mono 32-bit float WAV, header rewritten every second, so a crash leaves a playable file)
 //!   and reports [`RecorderStatus`] at most 30 Hz and on every change.
-//! - [`place_take`] maps the take onto the timeline from the capture times and the first clock
-//!   reading of the take's playback (§5.5.4).
+//! - While writing, the thread fits a line to the input's capture times (file sample → ns) and,
+//!   for a take that plays the timeline, one to the output clock (ns → audible timeline time):
+//!   [`drift::align_take`] places the take from them and corrects the drift between the two
+//!   clocks (`audio-polish.md` §5.5); [`place_take`] is the first-reading placement it falls
+//!   back to (`audio-basics.md` §5.5.4).
 
 use std::any::Any;
 use std::path::{Path, PathBuf};
@@ -29,6 +32,7 @@ use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use super::sample_offset;
 use super::wav::WavWriter;
 use crate::playback::clock::{init_monotonic, monotonic_nanos};
+use drift::LineFit;
 
 /// Frames per [`InputChunk`].
 pub const INPUT_CHUNK_FRAMES: usize = 512;
@@ -41,6 +45,8 @@ const STATUS_INTERVAL: Duration = Duration::from_millis(33);
 /// The take's header is rewritten this often.
 const FLUSH_INTERVAL: Duration = Duration::from_secs(1);
 const NANOS_PER_SECOND: u128 = 1_000_000_000;
+
+pub mod drift;
 
 /// Which input channel becomes the mono recording.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -464,7 +470,7 @@ pub struct RecorderStatus {
 }
 
 /// A finished take: the file and what places it on the timeline.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Take {
     pub path: PathBuf,
     pub sample_rate: u32,
@@ -474,22 +480,15 @@ pub struct Take {
     pub c0: u64,
     /// When the take started ([`monotonic_nanos`]).
     pub start_nanos: u64,
-    /// The playhead where the take's playback started.
+    /// The playhead where the take started (and its playback, if it played).
     pub playhead: Time,
-    /// The first clock reading of the take's playback: (timeline time, when). `None` when
-    /// playback never started (an empty timeline).
-    pub first_reading: Option<(Time, u64)>,
-}
-
-impl Take {
-    /// The take's `(clip start, source_in)` with the latency correction `latency`
-    /// ([`place_take`]); without a clock reading, `(playhead, start_nanos)` stands in for it.
-    pub fn placement(&self, latency: Time) -> (Time, Time) {
-        let (t1, n1) = self
-            .first_reading
-            .unwrap_or((self.playhead, self.start_nanos));
-        place_take(self.c0, t1, n1, self.playhead, latency, self.sample_rate)
-    }
+    /// The take played the timeline (`StartTake::play`).
+    pub played: bool,
+    /// The input clock: (file sample index of each written chunk, its capture nanoseconds).
+    pub input: LineFit,
+    /// The output clock while the take played: (monotonic nanoseconds, audible timeline time in
+    /// flicks) of every advancing clock reading; empty when it never became audible.
+    pub output: LineFit,
 }
 
 /// What the recorder thread reports (called on that thread; must not block for long).
@@ -497,20 +496,25 @@ impl Take {
 pub enum RecorderEvent {
     Status(RecorderStatus),
     /// The device was lost during a take: the take was finished and kept (as if stopped).
-    TakeEnded(Take),
+    TakeEnded(Box<Take>),
 }
 
-/// The audible timeline time now, or `None` before the take's playback is audible.
-pub type ClockProbe = Box<dyn Fn() -> Option<Time> + Send>;
+/// The audible timeline time now and the [`monotonic_nanos`] it was computed for, or `None`
+/// before the take's playback is audible (and for another play session).
+pub type ClockProbe = Box<dyn Fn() -> Option<(Time, u64)> + Send>;
 
 /// A take to start.
 pub struct StartTake {
     /// Created (truncated) as the take's file.
     pub path: PathBuf,
-    /// The playhead playback starts from.
+    /// The playhead (where playback starts when the take plays).
     pub playhead: Time,
-    /// Polled until the first reading of the take's playback.
-    pub clock: ClockProbe,
+    /// The take plays the timeline (`audio-polish.md` §5.4); false: the transport stays paused
+    /// and the take goes at the playhead.
+    pub play: bool,
+    /// Polled every few milliseconds while the take runs (the output fit); `None` without
+    /// playback.
+    pub clock: Option<ClockProbe>,
 }
 
 impl std::fmt::Debug for StartTake {
@@ -518,6 +522,7 @@ impl std::fmt::Debug for StartTake {
         f.debug_struct("StartTake")
             .field("path", &self.path)
             .field("playhead", &self.playhead)
+            .field("play", &self.play)
             .finish_non_exhaustive()
     }
 }
@@ -690,8 +695,13 @@ struct Active {
     writer: Option<WavWriter>,
     start_nanos: u64,
     playhead: Time,
-    clock: ClockProbe,
-    first_reading: Option<(Time, u64)>,
+    play: bool,
+    clock: Option<ClockProbe>,
+    input: LineFit,
+    output: LineFit,
+    /// The last clock reading's timeline time: only advancing readings are fitted (an underrun
+    /// or the end freezes the clock).
+    last_reading: Option<Time>,
     /// Capture time of file sample 0, once the first sample is written.
     c0: Option<u64>,
     last_flush: Instant,
@@ -776,8 +786,12 @@ impl Writer {
             writer: Some(writer),
             start_nanos,
             playhead: start.playhead,
+            play: start.play,
             clock: start.clock,
-            first_reading: None,
+            // Nominal slopes: ns per file sample, timeline flicks per ns.
+            input: LineFit::new(1e9 / f64::from(self.sample_rate.max(1))),
+            output: LineFit::new(FLICKS_PER_SECOND as f64 / 1e9),
+            last_reading: None,
             c0: None,
             last_flush: Instant::now(),
         });
@@ -797,7 +811,7 @@ impl Writer {
             let Some(writer) = &mut take.writer else {
                 continue;
             };
-            let skip = match take.c0 {
+            let (skip, captured) = match take.c0 {
                 Some(_) => {
                     if chunk.dropped_before > 0 {
                         self.problem = Some(RecorderProblem::DroppedAudio);
@@ -808,17 +822,20 @@ impl Writer {
                             continue;
                         }
                     }
-                    0
+                    (0, chunk.capture_nanos)
                 }
                 None => {
                     // Samples captured before the take started are not part of it.
                     let Some(skip) = first_sample(&chunk, take.start_nanos, rate) else {
                         continue;
                     };
-                    take.c0 = Some(chunk.capture_nanos + nanos_of(skip as u64, rate));
-                    skip
+                    let c0 = chunk.capture_nanos + nanos_of(skip as u64, rate);
+                    take.c0 = Some(c0);
+                    (skip, c0)
                 }
             };
+            // Dropped audio was written as silence, so the index stays in step with capture.
+            take.input.add(writer.frames() as f64, captured as f64);
             if let Err(err) = writer.write(&samples[skip..]) {
                 tracing::warn!(%err, "cannot write the take");
                 self.problem = Some(RecorderProblem::WriteFailed);
@@ -828,11 +845,8 @@ impl Writer {
     }
 
     fn poll_clock(&mut self) {
-        if let Some(take) = &mut self.take
-            && take.first_reading.is_none()
-            && let Some(time) = (take.clock)()
-        {
-            take.first_reading = Some((time, monotonic_nanos()));
+        if let Some(take) = &mut self.take {
+            take.poll_clock();
         }
     }
 
@@ -854,7 +868,7 @@ impl Writer {
     /// Finishes the active take (if any) and returns it.
     fn finish(&mut self) -> Option<Take> {
         let mut take = self.take.take()?;
-        self.poll_clock_of(&mut take);
+        take.poll_clock();
         let frames = take.writer.as_ref().map_or(0, WavWriter::frames);
         if let Some(writer) = take.writer.take()
             && let Err(err) = writer.finalize()
@@ -869,17 +883,11 @@ impl Writer {
             c0: take.c0.unwrap_or(take.start_nanos),
             start_nanos: take.start_nanos,
             playhead: take.playhead,
-            first_reading: take.first_reading,
+            played: take.play,
+            input: take.input,
+            output: take.output,
             path: take.path,
         })
-    }
-
-    fn poll_clock_of(&self, take: &mut Active) {
-        if take.first_reading.is_none()
-            && let Some(time) = (take.clock)()
-        {
-            take.first_reading = Some((time, monotonic_nanos()));
-        }
     }
 
     fn discard(&mut self) {
@@ -896,7 +904,7 @@ impl Writer {
         tracing::warn!("the input device was lost");
         self.problem = Some(RecorderProblem::DeviceLost);
         if let Some(take) = self.finish() {
-            (self.events)(RecorderEvent::TakeEnded(take));
+            (self.events)(RecorderEvent::TakeEnded(Box::new(take)));
         }
         (self.events)(RecorderEvent::Status(RecorderStatus {
             state: RecorderState::Closed,
@@ -922,6 +930,19 @@ impl Writer {
             problem: self.problem,
         };
         (self.events)(RecorderEvent::Status(status));
+    }
+}
+
+impl Active {
+    /// Adds the clock reading to the output fit if it advanced.
+    fn poll_clock(&mut self) {
+        let Some(clock) = &self.clock else { return };
+        if let Some((time, nanos)) = clock()
+            && self.last_reading.is_none_or(|last| time > last)
+        {
+            self.last_reading = Some(time);
+            self.output.add(nanos as f64, time.flicks() as f64);
+        }
     }
 }
 

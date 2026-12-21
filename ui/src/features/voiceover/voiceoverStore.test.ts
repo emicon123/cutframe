@@ -21,7 +21,7 @@ const MIC: AudioInput = { id: "mic", name: "USB mic", isDefault: false, channels
 const BUILT_IN: AudioInput = { id: "built-in", name: "Built-in", isDefault: true, channels: 1 };
 
 const PREFS: Preferences = {
-  schemaVersion: 4,
+  schemaVersion: 5,
   autosaveInterval: null,
   defaultImageDuration: 0,
   defaultTransitionDuration: 0,
@@ -33,6 +33,7 @@ const PREFS: Preferences = {
   recordingCountdown: true,
   recordingTimelineSound: false,
   recordingLatency: 0,
+  recordingPlayTimeline: true,
 };
 
 let calls: [string, unknown][];
@@ -111,7 +112,7 @@ describe("voiceover controller", () => {
     expect(phase()).toEqual({ kind: "countdown", remaining: 3 });
     expect(useUiStore.getState().recording).toBe(true);
     await vi.advanceTimersByTimeAsync(3000);
-    expect(sent("startRecording")).toEqual([{ timelineSound: false }]);
+    expect(sent("startRecording")).toEqual([{ timelineSound: false, playTimeline: true }]);
     expect(phase()).toEqual({ kind: "recording" });
     await discard();
     expect(sent("discardRecording")).toHaveLength(1);

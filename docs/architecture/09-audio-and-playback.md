@@ -27,7 +27,7 @@ picks the frame for that time. Without an output device the same path runs on wa
 | Loudness (EBU R128 via `ebur128`): live meter, export measurement, `measureLoudness` job | `crates/engine/src/audio/loudness.rs` (`LoudnessMeter`, `measure_timeline`), `src-tauri/src/loudness.rs` | implemented (0611 B3, section 6.3) |
 | Audio readers, `AudioSources` | `crates/engine/src/audio/reader.rs` | implemented |
 | Audio pace per voice: `AudioPace`, `TimeStage` (speed, pitch, reverse) | `crates/engine/src/audio/stretch.rs`, `reader.rs` (`PacedVoice`) | implemented (0370) |
-| Voiceover recorder: input callback, `audio-recorder` writer thread, `place_take` | `crates/engine/src/audio/record.rs`, `src-tauri/src/recorder.rs` | implemented (0610 B4) |
+| Voiceover recorder: input callback, `audio-recorder` writer thread, clock fits, `align_take`, `resample_take` | `crates/engine/src/audio/record.rs`, `record/drift.rs`, `src-tauri/src/recorder.rs` | implemented (0610 B4, drift and paused takes 0611 B4) |
 
 ## 2. Threads and data flow
 
@@ -224,9 +224,9 @@ allocate (`tests/audio_master_alloc.rs`). Tests (`loudness/tests.rs`) synthesise
   the IPC `LoudnessMeasurement` (`target`, `suggestedMasterVolume`), so the UI never hard-codes
   them.
 
-### 6.4 Voiceover recording (0610 B4)
+### 6.4 Voiceover recording (0610 B4, 0611 B4)
 
-Design `audio-basics.md` §5.5. Two threads besides the transport:
+Design `audio-basics.md` §5.5, `audio-polish.md` §5.4–5.5. Two threads besides the transport:
 
 - **Input callback** (`InputCallback`, cpal's real-time input thread): converts `f32`/`i16`/`i32`/
   `u16` samples to `f32`, picks the channel (`mix` = average of 1 and 2, `first`, `second`; a
@@ -240,23 +240,42 @@ Design `audio-basics.md` §5.5. Two threads besides the transport:
   every state change, and while a take runs writes mono `f32` WAV with `hound` from the chunk
   that holds `start_nanos` (earlier samples skipped, so `c0` = capture time of file sample 0),
   dropped frames as silence (problem `droppedAudio`, sync kept), flushing the header once a
-  second. It polls the `ClockProbe` (the playback's audible time) until the first reading
-  `(T1, N1)` of the take. A device error (`error` flag set by cpal's error callback) finishes
+  second. It keeps two `LineFit`s (`record/drift.rs`: online least squares on values relative to
+  the first point and a nominal slope, O(1) memory): the **input fit** gets (file index of each
+  written chunk, its capture ns), the **output fit** (for a take that plays) gets every advancing
+  reading of the `ClockProbe`, which returns the audible time and the `monotonic_nanos` it was
+  computed for (`AudioSink::audible_now`, one `now`); frozen readings (underrun, end) are
+  skipped. A device error (`error` flag set by cpal's error callback) finishes
   the take, hands it over as `TakeEnded` and closes (`deviceLost`). The backend is a trait
   (`InputBackend`: `CpalInput`, `SyntheticInput` for tests and the e2e build with
   `CUTFRAME_E2E_SYNTHETIC_INPUT`).
 
-`Take::placement(latency)` calls `place_take(c0, T1, N1, p, latency, rate)` (integer flicks): the
-file sample captured while `p` was audible becomes the clip's `source_in`, and the clip starts at
-`p` (or later, with `source_in` 0, when the file starts after `p` was heard); a take without a
-clock reading starts at `p` from file time 0.
+`drift::align_take(take, latency)` places the take:
+
+- A take that did not play (`play_timeline` off) goes at the playhead from file time 0.
+- When both fits span at least 10 s and the drift `ρ = k·v·R / FLICKS_PER_SECOND` (`k` ns per
+  file sample, `v` flicks per ns) is within 0.5 %, the timeline time of file sample 0 is
+  `τ0 = T(c(0)) − latency` from the fitted lines; the clip starts at `p` with `source_in = p − τ0`
+  (whole samples), or at `τ0` with `source_in` 0. `ratio = ρ` when `|ρ − 1| · duration ≥ 1 ms`.
+- Otherwise `place_take(c0, T1, N1, p, latency, rate)` with the output fit's first point (the
+  first reading; without one `(p, start_nanos)`), exactly the 0610 placement.
+
+`drift::resample_take(path, ratio, …)` stretches the WAV evenly with swresample's soft
+compensation (equal rates, forced resampling, filter 32, phase shift 10, linear interpolation,
+`swr_set_compensation(out − in, out)` once through FFI) into `<stem>.aligning.wav`, pads or cuts
+to exactly `round(frames · ρ)` and renames it over the take; cancel deletes the temporary file.
+Measured: the stretched tone stays within half a sample of `s'/ρ` over 10 s.
 
 `src-tauri/src/recorder.rs` (`RecorderSlot` in `AppState`) is the controller: `startRecording`
 pauses, targets the timeline, turns loop off (restored after the take), sets the feeder's
 transient `set_output_muted` flag when the timeline sound is off (mixed blocks zeroed, meters
-read silence), starts the take, then plays. `stopRecording` (and `TakeEnded`) pause, restore and
-start a `probing` job: probe the WAV with the import code, `AddVoiceover` on a new "Voiceover N"
-track through `edit_when_idle` (`recordVoiceover`, one undo step), `media-added`. A take the job
+read silence), starts the take, then plays. With `playTimeline: false` it only pauses: no
+target, loop or mute change, no clock probe, no play, and the end of the take changes nothing.
+`stopRecording` (and `TakeEnded`) pause, restore and start the add job: `align_take`, then, when
+`ratio` is set, `resample_take` (stage `aligningTake`; a failure keeps the original and logs a
+warning; cancel ends the job `cancelled`), then `probing`: probe the WAV with the import code,
+`AddVoiceover` on a new "Voiceover N" track through `edit_when_idle` (`recordVoiceover`, one undo
+step), `media-added`. The job logs the drift in ppm, the fit spans and residuals. A take the job
 cannot add stays on disk and is logged.
 
 ## 7. Audio pace and the time stage (0370)

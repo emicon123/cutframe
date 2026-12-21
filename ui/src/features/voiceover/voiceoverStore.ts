@@ -209,7 +209,7 @@ function stopCountdown(): void {
 
 async function startTake(): Promise<void> {
   try {
-    await commands.startRecording(timelineSoundOn(prefs()));
+    await commands.startRecording(timelineSoundOn(prefs()), prefs()?.recordingPlayTimeline ?? true);
     // The `recording` status normally comes first; this covers it arriving late.
     dispatch({ type: "status", state: "recording" });
   } catch (error) {

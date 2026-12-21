@@ -54,7 +54,7 @@ const EFFECTS: EffectInfo_Serialize[] = [
 ];
 
 const PREFERENCES: Preferences_Serialize = {
-  schemaVersion: 4,
+  schemaVersion: 5,
   autosaveInterval: null,
   defaultImageDuration: 3_528_000_000,
   defaultTransitionDuration: 352_800_000,
@@ -66,6 +66,7 @@ const PREFERENCES: Preferences_Serialize = {
   recordingCountdown: true,
   recordingTimelineSound: true,
   recordingLatency: 0,
+  recordingPlayTimeline: true,
 };
 
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));

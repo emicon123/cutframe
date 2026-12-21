@@ -56,6 +56,14 @@ pub trait AudioSink: Send + Sync {
     /// underrun freezes it and the end of the timeline stops it at `duration`.
     fn audible(&self) -> Option<Audible>;
 
+    /// [`Self::audible`] together with the [`monotonic_nanos`](super::clock::monotonic_nanos)
+    /// it was computed for: a voiceover take fits the output clock with these pairs
+    /// (`audio-polish.md` §5.5.1).
+    fn audible_now(&self) -> Option<(Audible, u64)> {
+        let now = super::clock::monotonic_nanos();
+        self.audible().map(|audible| (audible, now))
+    }
+
     fn stats(&self) -> AudioStats {
         AudioStats::default()
     }
@@ -150,12 +158,19 @@ impl AudioSink for EngineAudio {
     }
 
     fn audible(&self) -> Option<Audible> {
-        self.clock.now().map(|reading| Audible {
+        self.audible_now().map(|(audible, _)| audible)
+    }
+
+    fn audible_now(&self) -> Option<(Audible, u64)> {
+        let now = super::clock::monotonic_nanos();
+        let reading = self.clock.at(now)?;
+        let audible = Audible {
             seek_gen: reading.seek_gen,
             epoch: reading.epoch,
             time: reading.time,
             ended: reading.ended,
-        })
+        };
+        Some((audible, now))
     }
 
     fn stats(&self) -> AudioStats {

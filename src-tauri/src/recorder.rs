@@ -4,18 +4,22 @@
 //!
 //! - A take plays the timeline from the playhead (paused first if playing, the timeline as the
 //!   target, loop off for the run and restored afterwards); with the timeline sound off the
-//!   audio engine's output is silenced for the run.
+//!   audio engine's output is silenced for the run. With `play_timeline` off
+//!   (`audio-polish.md` §5.4) the transport is paused and stays paused, and the take goes at the
+//!   playhead.
 //! - The take is written next to the project (`<project> audio/Voiceover <date time>.wav`), or
 //!   to `Music/Cutframe` for a project never saved (`generated_media`).
-//! - `stopRecording` and a lost device both end in [`start_add`]: probe the WAV, place it with
-//!   [`Take::placement`] and the latency preference, `AddVoiceover` on a new "Voiceover N" track
-//!   (one undo step).
+//! - `stopRecording` and a lost device both end in [`start_add`]: place the take with
+//!   [`align_take`] and the latency preference; when the input and output clocks drifted apart by
+//!   1 ms or more, resample the WAV to the timeline's pace (`aligningTake`, `audio-polish.md`
+//!   §5.5); probe it; `AddVoiceover` on a new "Voiceover N" track (one undo step).
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use app_core::command::AddVoiceover;
 use app_core::media::{MediaAsset, MediaPath, validate_asset};
 use app_core::{MediaId, Project, Time};
+use engine::audio::record::drift::{Alignment, align_take, drift_report, resample_take};
 use engine::audio::record::{
     self, CpalInput, InputBackend, OpenError, Recorder, RecorderError, RecorderEvent, StartTake,
     SyntheticInput, Take,
@@ -57,6 +61,8 @@ fn synthetic_input() -> Option<SyntheticInput> {
 struct RunRestore {
     /// Loop was on before the take.
     looping: bool,
+    /// The take played the timeline (and may have muted it).
+    played: bool,
 }
 
 /// The open recorder (at most one, while the Voiceover panel is open).
@@ -181,8 +187,14 @@ impl RecorderSlot {
         }
     }
 
-    /// Starts a take, then plays the timeline from the playhead (see the module docs).
-    pub fn start(&self, app: &AppHandle, timeline_sound: bool) -> Result<(), IpcError> {
+    /// Starts a take, then plays the timeline from the playhead unless `play_timeline` is off
+    /// (see the module docs).
+    pub fn start(
+        &self,
+        app: &AppHandle,
+        timeline_sound: bool,
+        play_timeline: bool,
+    ) -> Result<(), IpcError> {
         let guard = lock(&self.recorder);
         let recorder = guard
             .as_ref()
@@ -196,8 +208,15 @@ impl RecorderSlot {
             .map_err(|err| IpcError::io(&err))?;
 
         let playback = playback(app);
-        let mut restore = RunRestore::default();
+        let mut restore = RunRestore {
+            looping: false,
+            played: play_timeline,
+        };
         let playhead = match &playback {
+            Some(playback) if !play_timeline => {
+                playback.pause();
+                playback.status().time
+            }
             Some(playback) => {
                 playback.pause();
                 if playback.status().target != PlaybackTarget::Timeline {
@@ -212,14 +231,20 @@ impl RecorderSlot {
             }
             None => Time::ZERO,
         };
-        let clock: record::ClockProbe = match playback.clone() {
-            Some(playback) => Box::new(move || playback.audio().audible().map(|a| a.time)),
-            None => Box::new(|| None),
+        let clock: Option<record::ClockProbe> = match playback.clone() {
+            Some(playback) if play_timeline => Some(Box::new(move || {
+                playback
+                    .audio()
+                    .audible_now()
+                    .map(|(audible, nanos)| (audible.time, nanos))
+            })),
+            _ => None,
         };
         *lock(&self.run) = Some(restore);
         let started = recorder.start(StartTake {
             path: path.clone(),
             playhead,
+            play: play_timeline,
             clock,
         });
         if let Err(err) = started {
@@ -230,7 +255,7 @@ impl RecorderSlot {
         }
         // Writing runs before the timeline plays, so file sample 0 precedes the first audible
         // timeline sample (§5.5.3).
-        if let Some(playback) = &playback {
+        if let Some(playback) = playback.as_ref().filter(|_| play_timeline) {
             playback.toggle();
         }
         Ok(())
@@ -262,12 +287,15 @@ impl RecorderSlot {
         Ok(())
     }
 
-    /// Undoes what [`Self::start`] changed around the take: pauses, plays the output again,
-    /// restores loop.
+    /// Undoes what [`Self::start`] changed around a take that played: pauses, plays the output
+    /// again, restores loop. A take without playback changed nothing.
     fn end_run(&self, app: &AppHandle) {
         let Some(restore) = lock(&self.run).take() else {
             return;
         };
+        if !restore.played {
+            return;
+        }
         if let Some(playback) = playback(app) {
             playback.pause();
             playback.audio().set_output_muted(false);
@@ -285,7 +313,7 @@ fn on_event(app: &AppHandle, event: RecorderEvent) {
         RecorderEvent::TakeEnded(take) => {
             let state = app.state::<AppState>();
             state.recorder.end_run(app);
-            start_add_for(app, take);
+            start_add_for(app, *take);
         }
     }
 }
@@ -306,9 +334,10 @@ fn voiceover_name(project: &Project) -> String {
     format!("Voiceover {}", taken + 1)
 }
 
-/// Starts the job that probes `take` and adds it with `AddVoiceover` (one undo step) at its
-/// placement with the latency correction `latency`. A take that cannot be added stays on disk
-/// (logged) so nothing recorded is lost.
+/// Starts the job that aligns `take` (with the latency correction `latency`), resamples it when
+/// its clocks drifted (stage `aligningTake`), probes it (stage `probing`) and adds it with
+/// `AddVoiceover` (one undo step). A take that cannot be added stays on disk (logged) so nothing
+/// recorded is lost; a failed resampling keeps the original file and places it as it is.
 pub fn start_add(jobs: &JobManager, take: Take, latency: Time) -> JobId {
     jobs.start(JobStage::Probing, Priority::Interactive, move |ctx| {
         let path = take.path.clone();
@@ -316,6 +345,44 @@ pub fn start_add(jobs: &JobManager, take: Take, latency: Time) -> JobId {
             tracing::warn!(path = %path.display(), %message, "the take was not added");
             Err(IpcError::Internal(message))
         };
+        let Alignment {
+            start,
+            source_in,
+            ratio,
+        } = align_take(&take, latency);
+        let report = drift_report(&take);
+        tracing::info!(
+            played = take.played,
+            drift_ppm = ?report.ppm,
+            input_span_s = report.input_span_s,
+            output_span_s = report.output_span_s,
+            input_rms_ns = ?report.input_rms_ns,
+            output_rms_ms = ?report.output_rms_ms,
+            corrected = ratio.is_some(),
+            "aligning the take"
+        );
+        if let Some(ratio) = ratio {
+            ctx.set_stage(JobStage::AligningTake);
+            let resampled = resample_take(
+                &take.path,
+                ratio,
+                &mut |done, total| {
+                    ctx.set_progress(
+                        usize::try_from(done).unwrap_or(usize::MAX),
+                        usize::try_from(total).unwrap_or(usize::MAX),
+                    );
+                },
+                ctx.cancel_flag(),
+            );
+            match resampled {
+                Ok(frames) => tracing::info!(frames, "the take was resampled"),
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {
+                    return ctx.finish(Err(IpcError::Cancelled("cancelled".into())));
+                }
+                Err(err) => tracing::warn!(%err, "cannot resample the take; adding it as it is"),
+            }
+            ctx.set_stage(JobStage::Probing);
+        }
         let (fingerprint, probed) = match probe_file(&take.path, &ctx) {
             FileResult::Probed {
                 fingerprint,
@@ -338,7 +405,6 @@ pub fn start_add(jobs: &JobManager, take: Take, latency: Time) -> JobId {
         if let Err(problem) = validate_asset(&asset) {
             return ctx.finish(failed(format!("invalid take: {problem}")));
         }
-        let (start, source_in) = take.placement(latency);
         let duration = asset.info.duration.unwrap_or(Time::ZERO);
         // A take shorter than its pre-roll: keep it from its start instead of failing.
         let (start, source_in) = if source_in >= duration {
@@ -486,14 +552,16 @@ mod tests {
             .start(StartTake {
                 path: path.clone(),
                 playhead,
-                clock: Box::new(|| None),
+                play: true,
+                clock: None,
             })
             .unwrap();
         std::thread::sleep(std::time::Duration::from_millis(400));
         let mut take = recorder.stop().unwrap();
         assert_eq!(take.path, path);
         // As if the timeline became audible 100 ms after the file's first sample.
-        take.first_reading = Some((playhead, take.c0 + 100_000_000));
+        take.output
+            .add((take.c0 + 100_000_000) as f64, playhead.flicks() as f64);
 
         let (host, rx) = FakeHost::new();
         let jobs = JobManager::with_workers(host.clone(), 1);
@@ -524,5 +592,106 @@ mod tests {
         assert!(*events.lock().unwrap() > 0, "statuses were reported");
         drop(doc);
         let _ = std::fs::remove_dir_all(PathBuf::from(&dir));
+    }
+
+    /// The take's clip after the add job: (start, source_in, duration), and the file's frames
+    /// (from the probed duration).
+    fn add_and_place(take: Take) -> (Time, Time, Time, i64) {
+        let (host, rx) = FakeHost::new();
+        let jobs = JobManager::with_workers(host.clone(), 1);
+        let id = start_add(&jobs, take, Time::ZERO);
+        assert_eq!(wait_finished(&rx), id);
+        let doc = host.document.lock().unwrap();
+        let track = doc
+            .project()
+            .tracks
+            .iter()
+            .find(|t| t.name == "Voiceover 1")
+            .expect("a new track");
+        let clip = &track.clips[0];
+        let app_core::ClipSource::Media {
+            media, source_in, ..
+        } = clip.source
+        else {
+            panic!("a media clip")
+        };
+        let duration = doc
+            .project()
+            .media_asset(media)
+            .unwrap()
+            .info
+            .duration
+            .unwrap();
+        let frames = engine::audio::samples_before(duration, 48_000);
+        (clip.start, source_in, clip.duration, frames)
+    }
+
+    /// A 12 s take written directly, with fitted clocks: the input runs `ppm` fast, the file
+    /// starts 250 ms before the playhead (10 s) is audible.
+    fn drifting_take(dir: &std::path::Path, ppm: f64, played: bool) -> Take {
+        let path = reserve_path(dir, "Voiceover drift", "wav").unwrap();
+        let rate = 48_000u32;
+        let frames = 12 * u64::from(rate);
+        let mut writer = engine::audio::wav::WavWriter::float_mono(&path, rate).unwrap();
+        writer.write(&vec![0.25; frames as usize]).unwrap();
+        writer.finalize().unwrap();
+        let c0 = 1e12;
+        let ns_per_sample = 1e9 / (f64::from(rate) * (1.0 + ppm * 1e-6));
+        let mut input = engine::audio::record::drift::LineFit::new(1e9 / f64::from(rate));
+        for s in (0..frames).step_by(512) {
+            input.add(s as f64, c0 + s as f64 * ns_per_sample);
+        }
+        let flicks_per_ns = FLICKS_PER_SECOND as f64 / 1e9;
+        let playhead = Time::from_seconds(10);
+        let mut output = engine::audio::record::drift::LineFit::new(flicks_per_ns);
+        let mut n = c0 + 250e6;
+        while n < c0 + 12e9 {
+            let t = playhead.flicks() as f64 + (n - c0 - 250e6) * flicks_per_ns;
+            output.add(n, t);
+            n += 5e6;
+        }
+        Take {
+            path,
+            sample_rate: rate,
+            frames,
+            c0: c0 as u64,
+            start_nanos: c0 as u64,
+            playhead,
+            played,
+            input,
+            output,
+        }
+    }
+
+    /// A 500 ppm drift over 12 s (6 ms) is resampled away: the file gets the timeline's pace.
+    #[test]
+    fn a_drifting_take_is_resampled_before_it_is_added() {
+        let dir = std::env::temp_dir().join(format!("cutframe-vo-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (start, source_in, _, frames) = add_and_place(drifting_take(&dir, 500.0, true));
+        // The input ran fast: 12 s of timeline are 12 x 48,000 x (1 - 500 ppm) samples less.
+        let expected = (12.0_f64 * 48_000.0 / (1.0 + 500e-6)).round() as i64;
+        assert_eq!(frames, expected);
+        assert_eq!(start, Time::from_seconds(10));
+        assert_eq!(source_in, engine::audio::sample_offset(12_000, 48_000));
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(leftovers.len(), 1, "no temporary file: {leftovers:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A take that did not play the timeline goes at the playhead from its first sample and is
+    /// never resampled.
+    #[test]
+    fn a_take_without_playback_lands_at_the_playhead() {
+        let dir = std::env::temp_dir().join(format!("cutframe-vo-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (start, source_in, duration, frames) = add_and_place(drifting_take(&dir, 500.0, false));
+        assert_eq!((start, source_in), (Time::from_seconds(10), Time::ZERO));
+        assert_eq!(frames, 12 * 48_000);
+        assert_eq!(duration, Time::from_seconds(12));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

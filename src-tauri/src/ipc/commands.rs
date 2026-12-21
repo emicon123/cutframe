@@ -2170,12 +2170,14 @@ pub async fn close_recorder(app: AppHandle) -> Result<(), IpcError> {
     .map_err(|err| IpcError::Internal(err.to_string()))
 }
 
-/// Starts a take: writing begins now; playback pauses if it was playing, then plays the
-/// timeline from the playhead with loop off for the take (restored afterwards). With
-/// `timelineSound: false` the timeline is silent during the take. The take is written next to
-/// the project (`<project> audio/Voiceover <date time>.wav`), or to `Music/Cutframe` for a
-/// project never saved. Errors: `unavailable` (no recorder open, or its device was lost), `busy`
-/// (already recording), `io` (cannot create the file).
+/// Starts a take: writing begins now; playback pauses if it was playing. With
+/// `playTimeline: true` it then plays the timeline from the playhead with loop off for the take
+/// (restored afterwards); with `timelineSound: false` the timeline is silent during the take.
+/// With `playTimeline: false` the transport stays paused (`timelineSound` is ignored) and the
+/// take goes at the playhead. The take is written next to the project (`<project>
+/// audio/Voiceover <date time>.wav`), or to `Music/Cutframe` for a project never saved. Errors:
+/// `unavailable` (no recorder open, or its device was lost), `busy` (already recording), `io`
+/// (cannot create the file).
 #[tauri::command]
 #[specta::specta]
 #[tracing::instrument(skip_all, err(Debug, level = "warn"))]
@@ -2183,14 +2185,16 @@ pub fn start_recording(
     app: AppHandle,
     state: State<'_, AppState>,
     timeline_sound: bool,
+    play_timeline: bool,
 ) -> Result<(), IpcError> {
-    state.recorder.start(&app, timeline_sound)
+    state.recorder.start(&app, timeline_sound, play_timeline)
 }
 
-/// Ends the take: pauses playback, closes the file and starts a job (stage `probing`) that adds
-/// it on a new audio track "Voiceover N" below the main track as one undo step
-/// (`recordVoiceover`), placed in sync with what was heard (with the `recordingLatency`
-/// preference). The recorder keeps monitoring. Errors: `unavailable` (not recording).
+/// Ends the take: pauses playback, closes the file and starts a job that adds it on a new audio
+/// track "Voiceover N" below the main track as one undo step (`recordVoiceover`), placed in sync
+/// with what was heard (with the `recordingLatency` preference). When the microphone's and the
+/// speakers' clocks drifted apart by 1 ms or more the job first resamples the take (stage
+/// `aligningTake`), then probes it (stage `probing`). The recorder keeps monitoring. Errors: `unavailable` (not recording).
 #[tauri::command]
 #[specta::specta]
 #[tracing::instrument(skip_all, err(Debug, level = "warn"))]

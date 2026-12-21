@@ -899,6 +899,7 @@ export const pl: Translations = {
         detectingFaces: "Wyszukiwanie twarzy",
         trackingObject: "Śledzenie obiektu",
         measuringLoudness: "Pomiar głośności",
+        aligningTake: "Wyrównywanie nagrania lektora",
       },
       unknownStage: "Trwa praca",
       percent: (value: number) => `${value}%`,

@@ -40,24 +40,6 @@ fn takes_are_placed_by_the_capture_time_and_the_first_clock_reading() {
 }
 
 #[test]
-fn a_take_without_a_clock_reading_uses_its_start() {
-    let take = Take {
-        path: PathBuf::new(),
-        sample_rate: SR,
-        frames: 0,
-        c0: 1_000 * MS,
-        start_nanos: 1_000 * MS - 20 * MS,
-        playhead: Time::from_seconds(3),
-        first_reading: None,
-    };
-    // The file starts 20 ms after the start: the clip starts 20 ms after the playhead.
-    assert_eq!(
-        take.placement(Time::ZERO),
-        (Time::from_seconds(3) + ms(20), Time::ZERO)
-    );
-}
-
-#[test]
 fn the_callback_chunks_downmixes_and_counts_lost_frames() {
     let (producer, mut consumer) = rtrb::RingBuffer::new(2);
     let mut callback = InputCallback::new(producer, InputChannel::Mix, 2, SR);
@@ -161,14 +143,23 @@ fn a_take_is_written_from_its_start_and_kept_on_stop() {
         .start(StartTake {
             path: path.clone(),
             playhead: Time::from_seconds(2),
-            clock: Box::new(|| Some(Time::from_seconds(2))),
+            play: true,
+            // A timeline that plays at exactly the monotonic clock's pace from 2 s.
+            clock: Some(Box::new(move || {
+                let now = monotonic_nanos();
+                let since = now.checked_sub(started)?;
+                // 0.7056 flicks per nanosecond.
+                let flicks = i64::try_from(since).ok()? * 7_056 / 10_000;
+                Some((Time::from_seconds(2) + Time(flicks), now))
+            })),
         })
         .unwrap();
     assert!(matches!(
         recorder.start(StartTake {
             path: temp_path("other.wav"),
             playhead: Time::ZERO,
-            clock: Box::new(|| None),
+            play: false,
+            clock: None,
         }),
         Err(RecorderError::Busy)
     ));
@@ -180,8 +171,19 @@ fn a_take_is_written_from_its_start_and_kept_on_stop() {
         "nothing before the start is in the file"
     );
     assert!(take.c0 - started < 20 * MS);
-    let (time, _) = take.first_reading.expect("the clock was read");
-    assert_eq!(time, Time::from_seconds(2));
+    assert!(take.played);
+    // The output fit saw the clock run at 1x; the input fit the device's 48 kHz.
+    let flicks_per_ns = take.output.slope().expect("the clock was read");
+    assert!((flicks_per_ns * 1e9 / FLICKS_PER_SECOND as f64 - 1.0).abs() < 1e-6);
+    assert!(take.output.len() > 10);
+    let (_, first) = take.output.first().unwrap();
+    assert!(first >= Time::from_seconds(2).flicks() as f64);
+    let ns_per_sample = take.input.slope().expect("chunks were fitted");
+    assert!(
+        (ns_per_sample * f64::from(SR) / 1e9 - 1.0).abs() < 0.05,
+        "{ns_per_sample} ns per sample"
+    );
+    assert_eq!(take.input.first(), Some((0.0, take.c0 as f64)));
     // At least the 300 ms slept, and no more than the time the take was open plus two 10 ms
     // device buffers (a slow CI runner oversleeps, so the bound follows the measured time).
     let most = elapsed * u64::from(SR) / 1_000_000_000 + 2 * 480;
@@ -221,7 +223,8 @@ fn a_discarded_take_is_deleted() {
         .start(StartTake {
             path: path.clone(),
             playhead: Time::ZERO,
-            clock: Box::new(|| None),
+            play: false,
+            clock: None,
         })
         .unwrap();
     std::thread::sleep(Duration::from_millis(50));
@@ -244,7 +247,8 @@ fn a_lost_device_keeps_the_take_and_closes() {
         .start(StartTake {
             path: path.clone(),
             playhead: Time::ZERO,
-            clock: Box::new(|| None),
+            play: false,
+            clock: None,
         })
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -256,7 +260,7 @@ fn a_lost_device_keeps_the_take_and_closes() {
     let take = events
         .iter()
         .find_map(|e| match e {
-            RecorderEvent::TakeEnded(take) => Some(take.clone()),
+            RecorderEvent::TakeEnded(take) => Some((**take).clone()),
             RecorderEvent::Status(_) => None,
         })
         .expect("the take was kept");
@@ -297,7 +301,8 @@ fn dropped_frames_become_silence_of_the_same_length() {
         .start(StartTake {
             path: path.clone(),
             playhead: Time::ZERO,
-            clock: Box::new(|| None),
+            play: false,
+            clock: None,
         })
         .unwrap();
     let start = writer.take.as_ref().unwrap().start_nanos;

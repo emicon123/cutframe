@@ -792,19 +792,22 @@ export const commands = {
 	 */
 	closeRecorder: (options?: InvokeOptions) => __TAURI_INVOKE<null>("close_recorder", undefined, options),
 	/**
-	 *  Starts a take: writing begins now; playback pauses if it was playing, then plays the
-	 *  timeline from the playhead with loop off for the take (restored afterwards). With
-	 *  `timelineSound: false` the timeline is silent during the take. The take is written next to
-	 *  the project (`<project> audio/Voiceover <date time>.wav`), or to `Music/Cutframe` for a
-	 *  project never saved. Errors: `unavailable` (no recorder open, or its device was lost), `busy`
-	 *  (already recording), `io` (cannot create the file).
+	 *  Starts a take: writing begins now; playback pauses if it was playing. With
+	 *  `playTimeline: true` it then plays the timeline from the playhead with loop off for the take
+	 *  (restored afterwards); with `timelineSound: false` the timeline is silent during the take.
+	 *  With `playTimeline: false` the transport stays paused (`timelineSound` is ignored) and the
+	 *  take goes at the playhead. The take is written next to the project (`<project>
+	 *  audio/Voiceover <date time>.wav`), or to `Music/Cutframe` for a project never saved. Errors:
+	 *  `unavailable` (no recorder open, or its device was lost), `busy` (already recording), `io`
+	 *  (cannot create the file).
 	 */
-	startRecording: (timelineSound: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("start_recording", { timelineSound }, options),
+	startRecording: (timelineSound: boolean, playTimeline: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("start_recording", { timelineSound, playTimeline }, options),
 	/**
-	 *  Ends the take: pauses playback, closes the file and starts a job (stage `probing`) that adds
-	 *  it on a new audio track "Voiceover N" below the main track as one undo step
-	 *  (`recordVoiceover`), placed in sync with what was heard (with the `recordingLatency`
-	 *  preference). The recorder keeps monitoring. Errors: `unavailable` (not recording).
+	 *  Ends the take: pauses playback, closes the file and starts a job that adds it on a new audio
+	 *  track "Voiceover N" below the main track as one undo step (`recordVoiceover`), placed in sync
+	 *  with what was heard (with the `recordingLatency` preference). When the microphone's and the
+	 *  speakers' clocks drifted apart by 1 ms or more the job first resamples the take (stage
+	 *  `aligningTake`), then probes it (stage `probing`). The recorder keeps monitoring. Errors: `unavailable` (not recording).
 	 */
 	stopRecording: (options?: InvokeOptions) => __TAURI_INVOKE<JobId>("stop_recording", undefined, options),
 	/**
@@ -3294,7 +3297,12 @@ export type JobStage =
  */
 "trackingObject" | 
 /**  Measuring the loudness of the whole timeline (`measureLoudness`): samples done / samples. */
-"measuringLoudness";
+"measuringLoudness" | 
+/**
+ *  Voiceover drift correction in the stop job: input frames resampled / frames (comes before
+ *  `probing`, only when the take's clocks drifted 1 ms or more).
+ */
+"aligningTake";
 
 export type Keyframe<T> = {
 	/**  Offset from the clip's start, in flicks. */
@@ -3969,6 +3977,11 @@ export type Preferences_Deserialize = {
 	 *  (for devices that misreport their latency, e.g. Bluetooth headphones) (v4).
 	 */
 	recordingLatency?: Time,
+	/**
+	 *  A take plays the timeline from the playhead (v5, `audio-polish.md` §3.6); off: the
+	 *  transport stays paused and the take goes at the playhead.
+	 */
+	recordingPlayTimeline?: boolean,
 };
 
 export type Preferences_Serialize = {
@@ -4010,6 +4023,11 @@ export type Preferences_Serialize = {
 	 *  (for devices that misreport their latency, e.g. Bluetooth headphones) (v4).
 	 */
 	recordingLatency: Time,
+	/**
+	 *  A take plays the timeline from the playhead (v5, `audio-polish.md` §3.6); off: the
+	 *  transport stays paused and the take goes at the playhead.
+	 */
+	recordingPlayTimeline: boolean,
 };
 
 /**  A rectangle in preview-window pixels (see `PreviewPoint`). It may extend past the window. */
@@ -5868,7 +5886,7 @@ export type MockCommandHandlers = {
     listAudioInputs: () => AudioInput[] | Promise<AudioInput[]>,
     openRecorder: (args: { input: string | null; channel: InputChannel }) => RecorderInfo | Promise<RecorderInfo>,
     closeRecorder: () => null | Promise<null>,
-    startRecording: (args: { timelineSound: boolean }) => null | Promise<null>,
+    startRecording: (args: { timelineSound: boolean; playTimeline: boolean }) => null | Promise<null>,
     stopRecording: () => JobId | Promise<JobId>,
     discardRecording: () => null | Promise<null>,
     importMediaDialog: (args: { filterLabel: string }) => JobId | null | Promise<JobId | null>,

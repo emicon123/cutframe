@@ -190,8 +190,8 @@ released, and `edit` only publishes when the closure reports a change (`state.rs
 | `listAudioInputs` | — | `AudioInput[]` | `{ id, name, isDefault, channels }`, the default first; `unavailable` when the audio system fails (task 0610 B4) |
 | `openRecorder` | `input: string \| null`, `channel: InputChannel` | `RecorderInfo` | `{ input, name, sampleRate, channels }`; opens the input for the Voiceover panel and starts `recorder-status`; again = switch (an active take is discarded); `microphoneBlocked` (OS privacy setting) or `unavailable` |
 | `closeRecorder` | — | — | Discards an active take, closes the device, one `closed` status; idempotent |
-| `startRecording` | `timelineSound: boolean` | — | Writes `Voiceover <date time>.wav` next to the project (or `Music/Cutframe`), then plays the timeline from the playhead (paused first, loop off for the take, silent with `timelineSound: false`); `unavailable` / `busy` / `io` |
-| `stopRecording` | — | `JobId` | Pauses, closes the file and starts a `probing` job that adds the take on a new track "Voiceover N" (`AddVoiceover`, one undo step `recordVoiceover`) in sync with what was heard (`recordingLatency` added); `unavailable` when not recording |
+| `startRecording` | `timelineSound: boolean, playTimeline: boolean` | — | Writes `Voiceover <date time>.wav` next to the project (or `Music/Cutframe`); with `playTimeline` it then plays the timeline from the playhead (paused first, loop off for the take, silent with `timelineSound: false`), without it the transport stays paused and the take goes at the playhead (task 0611 B4); `unavailable` / `busy` / `io` |
+| `stopRecording` | — | `JobId` | Pauses, closes the file and starts a job that resamples a take whose clocks drifted ≥ 1 ms (stage `aligningTake`), then (stage `probing`) adds the take on a new track "Voiceover N" (`AddVoiceover`, one undo step `recordVoiceover`) in sync with what was heard (`recordingLatency` added); `unavailable` when not recording |
 | `discardRecording` | — | — | Pauses and deletes the take; `unavailable` when not recording |
 | `extractAudio` | `media: MediaId[]` | `JobId` | 16-bit stereo WAV per item, next to the project (`<folder>/<name> audio/`) or `Music/Cutframe` when unsaved; added as one undo step (`extractAudio`); stage `extractingAudio`; `media-job-report` per item (`path` = the new file); cancel deletes the files (task 0610 B3) |
 | `measureLoudness` | — | `JobId` | The whole timeline through the master stage at the project rate, measured (EBU R128, no encoding); stage `measuringLoudness` (samples done / samples); `loudness-report` then `job-finished`; a second call cancels the running one; an empty timeline reports every value `null` (task 0611 B3) |
@@ -517,8 +517,8 @@ Long work is a job, not a blocking command: `importMedia`, `relinkMedia`, `relin
   priority), registered in the same map, so progress, `cancel_job` and `job-finished` are the same.
 - `JobStage` is a stable key: `probing`, `generatingPreviews`, `checkingMedia`, `searchingFolder`,
   `probingEncoders`, `exportPreparing`, `exportEncoding`, `exportFinalizing`, `downloadingModel`,
-  `extractingAudio`, `transcribing`, `detectingFaces`, `trackingObject`, `measuringLoudness`. A
-  job may change its
+  `extractingAudio`, `transcribing`, `detectingFaces`, `trackingObject`, `measuringLoudness`,
+  `aligningTake`. A job may change its
   stage while it runs (`JobContext::set_stage`); the next `job-progress` carries the new stage even
   if the progress did not move.
 - `progress` is `null` until the total is known (folder walking) and `0..=1` afterwards.

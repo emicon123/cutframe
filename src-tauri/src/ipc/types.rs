@@ -662,6 +662,9 @@ pub enum JobStage {
     TrackingObject,
     /// Measuring the loudness of the whole timeline (`measureLoudness`): samples done / samples.
     MeasuringLoudness,
+    /// Voiceover drift correction in the stop job: input frames resampled / frames (comes before
+    /// `probing`, only when the take's clocks drifted 1 ms or more).
+    AligningTake,
 }
 
 /// Video codec of an export (export.md §6).
