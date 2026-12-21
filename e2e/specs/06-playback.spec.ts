@@ -6,7 +6,14 @@
 import { FLICKS_PER_SECOND } from "../src/api.ts";
 import { expect, test } from "../src/fixtures.ts";
 import { fixture } from "../src/paths.ts";
-import { appendToTimeline, importMedia, newProject, playhead, waitForSnapshot } from "../src/ui.ts";
+import {
+  appendToTimeline,
+  importMedia,
+  menu,
+  newProject,
+  playhead,
+  waitForSnapshot,
+} from "../src/ui.ts";
 
 test("Space starts and stops playback and the playhead advances", async ({ page }) => {
   await newProject(page);
@@ -50,8 +57,9 @@ test("the master popover turns the limiter off and on as undoable edits", async 
   await waitForSnapshot(page, (s) => !s.project.masterLimiter, "the limiter off");
   await expect(limiter).not.toBeChecked();
   await page.keyboard.press("Escape");
+  await expect(page.getByTestId("master-volume-popover")).toHaveCount(0);
 
-  await page.getByTestId("timeline-canvas").focus();
-  await page.keyboard.press("Control+z");
+  // Edit → Undo: the popover hands focus back to its trigger, so a shortcut would race it.
+  await menu(page, "edit", "undo");
   await waitForSnapshot(page, (s) => s.project.masterLimiter, "the limiter back on");
 });
