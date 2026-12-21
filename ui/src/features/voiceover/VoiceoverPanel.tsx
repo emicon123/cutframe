@@ -1,7 +1,8 @@
 /**
  * The Voiceover panel (F2.78, design `audio-basics.md` §6.4). It takes the inspector column while
- * open: microphone and input pickers, the input meter, the countdown and timeline-sound toggles,
- * Record / Stop / Discard with the take's length, and the problem or no-signal hints. The meter
+ * open: microphone and input pickers, the input meter, the countdown, play-timeline and
+ * timeline-sound toggles, Record / Stop / Discard with the take's length, the alignment progress
+ * of a stopped take, and the problem or no-signal hints. The meter
  * and the length are written straight to the DOM, so a take never re-renders the panel per event.
  * Keys: R records while focus is in the panel; Space or Escape stops a take, Escape cancels the
  * countdown. Everything else in the editor is disabled while a take runs.
@@ -25,10 +26,12 @@ import {
   closeVoiceover,
   countdownOn,
   discard,
+  playTimelineOn,
   record,
   selectChannel,
   selectInput,
   setCountdown,
+  setPlayTimeline,
   setTimelineSound,
   startRecorder,
   stop,
@@ -168,7 +171,8 @@ function Recorder({ phase }: { phase: RecorderPhase }) {
   const noSignal = useVoiceoverStore((s) => s.noSignal);
   const countdown = usePreferencesStore((s) => countdownOn(s.preferences));
   const timelineSound = usePreferencesStore((s) => timelineSoundOn(s.preferences));
-  const ids = { device: useId(), channel: useId(), countdown: useId(), sound: useId() };
+  const playTimeline = usePreferencesStore((s) => playTimelineOn(s.preferences));
+  const ids = { device: useId(), channel: useId(), countdown: useId(), play: useId(), sound: useId() };
   const v = t.voiceover;
 
   const busy = phase.kind !== "monitoring";
@@ -241,13 +245,28 @@ function Recorder({ phase }: { phase: RecorderPhase }) {
         {v.countdown}
       </label>
       <div className="grid gap-0.5">
+        <label htmlFor={ids.play} className="flex items-center gap-2 text-sm">
+          <input
+            id={ids.play}
+            type="checkbox"
+            className="size-4 accent-primary"
+            checked={playTimeline}
+            disabled={busy}
+            data-testid="voiceover-play-timeline"
+            onChange={(e) => setPlayTimeline(e.target.checked)}
+          />
+          {v.playTimeline}
+        </label>
+        <p className="pl-6 text-xs text-muted-foreground">{v.playTimelineHint}</p>
+      </div>
+      <div className="grid gap-0.5 has-disabled:opacity-50">
         <label htmlFor={ids.sound} className="flex items-center gap-2 text-sm">
           <input
             id={ids.sound}
             type="checkbox"
             className="size-4 accent-primary"
             checked={timelineSound}
-            disabled={busy}
+            disabled={busy || !playTimeline}
             data-testid="voiceover-timeline-sound"
             onChange={(e) => setTimelineSound(e.target.checked)}
           />
@@ -264,6 +283,22 @@ function Recorder({ phase }: { phase: RecorderPhase }) {
         </p>
       )}
     </div>
+  );
+}
+
+/** A stopped take being added: "Aligning the voiceover… 42%" during drift correction. */
+function Finishing() {
+  const aligning = useVoiceoverStore((s) => s.aligning);
+  const percent = typeof aligning === "number" ? Math.floor(aligning * 100) : null;
+  return (
+    <p
+      className="text-center text-sm text-muted-foreground"
+      aria-live="polite"
+      data-testid="voiceover-adding"
+      data-aligning={aligning === false ? "false" : "true"}
+    >
+      {aligning === false ? t.voiceover.adding : t.voiceover.aligning(percent)}
+    </p>
   );
 }
 
@@ -311,17 +346,7 @@ function Controls({ phase, take }: { phase: RecorderPhase; take: boolean }) {
       </div>
     );
   }
-  if (phase.kind === "finishing") {
-    return (
-      <p
-        className="text-center text-sm text-muted-foreground"
-        aria-live="polite"
-        data-testid="voiceover-adding"
-      >
-        {v.adding}
-      </p>
-    );
-  }
+  if (phase.kind === "finishing") return <Finishing />;
   return (
     <Button variant="destructive" title={v.recordTip} data-testid="voiceover-record" onClick={record}>
       <Circle className="fill-current" />

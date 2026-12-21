@@ -1,6 +1,7 @@
 /**
  * Level meters (F2.82, design `audio-basics.md` §6.3): the last `audio-levels` per track and for
- * the master, in dB with a 1 s peak hold, a 24 dB/s fall-off and a clip latch. The math is pure;
+ * the master, in dB with a 1 s peak hold, a 24 dB/s fall-off and a clip latch, plus the master
+ * limiter's gain reduction (`audio-polish.md` §6.1) held and released the same way. The math is pure;
  * the store runs one animation-frame loop while something is lit and hands each meter its state
  * through a subscription, so meters update the DOM directly and nothing re-renders per frame.
  */
@@ -70,6 +71,40 @@ export function decayChannel(channel: MeterChannel, now: number, dt: number): Me
 /** Whether the channel still draws something besides a clip light. */
 export const isLit = (channel: MeterChannel): boolean => channel.level > FLOOR_DB || channel.hold > FLOOR_DB;
 
+/** The bottom of the limiter's gain-reduction scale (design `audio-polish.md` §6.1), dB. */
+export const REDUCTION_RANGE_DB = 12;
+
+/** The master limiter's gain reduction as the meter shows it: dB >= 0, held like a peak. */
+export type ReductionMeter = {
+  /** dB of gain reduction, 0 = none. */
+  db: number;
+  /** When `db` was last raised (ms, the caller's clock). */
+  heldAt: number;
+};
+
+export const NO_REDUCTION: ReductionMeter = { db: 0, heldAt: 0 };
+
+/** The reduction after a new reading (dB, >= 0) at `now`: it jumps up and is held from there. */
+export function feedReduction(
+  meter: ReductionMeter,
+  db: number | null | undefined,
+  now: number,
+): ReductionMeter {
+  const value = db != null && db > 0 ? db : 0;
+  return value >= meter.db && value > 0 ? { db: value, heldAt: now } : meter;
+}
+
+/** The reduction `dt` ms later at `now`: held for `HOLD_MS`, then falls at `FALL_DB_PER_SECOND`. */
+export function decayReduction(meter: ReductionMeter, now: number, dt: number): ReductionMeter {
+  if (meter.db <= 0 || now - meter.heldAt < HOLD_MS) return meter;
+  return { ...meter, db: Math.max(0, meter.db - (FALL_DB_PER_SECOND * Math.max(0, dt)) / 1000) };
+}
+
+/** Where a reduction sits on its bar, 0 (none) ..= 1 (`REDUCTION_RANGE_DB` or more). */
+export function reductionFraction(db: number): number {
+  return Math.min(1, Math.max(0, db / REDUCTION_RANGE_DB));
+}
+
 /** Meter keys: a track's id, or the master's two channels. */
 export const MASTER_LEFT = "master:left";
 export const MASTER_RIGHT = "master:right";
@@ -86,6 +121,11 @@ export function createMeters(frame: {
 }) {
   const channels = new Map<string, MeterChannel>();
   const listeners = new Map<string, Set<Listener>>();
+  let reduction = NO_REDUCTION;
+  const reductionListeners = new Set<(meter: ReductionMeter) => void>();
+  const notifyReduction = () => {
+    for (const listener of reductionListeners) listener(reduction);
+  };
   let loop = 0;
   let last = 0;
 
@@ -105,6 +145,12 @@ export function createMeters(frame: {
       lit ||= isLit(next);
       notify(key);
     }
+    const nextReduction = decayReduction(reduction, now, dt);
+    if (nextReduction !== reduction) {
+      reduction = nextReduction;
+      notifyReduction();
+    }
+    lit ||= reduction.db > 0;
     if (lit) loop = frame.request(tick);
   };
 
@@ -123,6 +169,11 @@ export function createMeters(frame: {
       feed(MASTER_RIGHT, levels.master.right);
       for (const level of levels.tracks) feed(trackMeterKey(level.track), level.peak);
       for (const key of channels.keys()) notify(key);
+      const nextReduction = feedReduction(reduction, levels.reduction, now);
+      if (nextReduction !== reduction) {
+        reduction = nextReduction;
+        notifyReduction();
+      }
       ensureLoop(now);
     },
     /** Takes one peak (linear) of a single channel, e.g. the recorder input. */
@@ -155,9 +206,23 @@ export function createMeters(frame: {
         if (set.size === 0) listeners.delete(key);
       };
     },
+    /** The master limiter's reduction now. */
+    reduction(): ReductionMeter {
+      return reduction;
+    },
+    /** Calls `listener` with the limiter's reduction now and on every change; returns the unsubscribe. */
+    subscribeReduction(listener: (meter: ReductionMeter) => void): () => void {
+      reductionListeners.add(listener);
+      listener(reduction);
+      return () => {
+        reductionListeners.delete(listener);
+      };
+    },
     /** Drops every channel (a closed project). */
     reset(): void {
       channels.clear();
+      reduction = NO_REDUCTION;
+      notifyReduction();
       if (loop !== 0) frame.cancel(loop);
       loop = 0;
       for (const key of listeners.keys()) notify(key);

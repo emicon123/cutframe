@@ -57,8 +57,13 @@ flowchart LR
   `VoiceoverPanel` replaces the inspector (and the history panel) in the right column.
   `voiceoverStore.ts` is the controller: `listAudioInputs`, then `openRecorder` with the remembered
   `recordingInput` (the default device when it is gone) and `recordingChannel`; Record runs the
-  UI-only 3 s countdown (`recordingCountdown`), then `startRecording(recordingTimelineSound, recordingPlayTimeline ?? true)`; Stop
-  waits for the `stopRecording` job (the take lands on a new "Voiceover N" track, one undo step),
+  UI-only 3 s countdown (`recordingCountdown`), then `startRecording(recordingTimelineSound,
+  recordingPlayTimeline)`. **Play the timeline while recording** (`recordingPlayTimeline`, design
+  `audio-polish.md` §6.5) off records at the playhead over a paused timeline; **Play timeline
+  sound** is then disabled. Stop waits for the `stopRecording` job (the take lands on a new
+  "Voiceover N" track, one undo step); while it runs, `applyStopProgress` (fed by `job-progress`)
+  turns "Adding the take…" into "Aligning the voiceover… N%" during the drift correction stage
+  `aligningTake`.
   Discard calls `discardRecording`; closing the panel or leaving the editor calls `closeRecorder`.
   The states are the pure reducer `recorderMachine.ts` (`closed → opening → monitoring → countdown
   → starting → recording → finishing → monitoring`, plus `failed` for no device, a blocked
@@ -68,7 +73,7 @@ flowchart LR
   countdown to the end of a take `uiStore.recording` is set: `isEnabled` turns every action
   (menus, shortcuts, toolbar) off, the top bar, media panel and timeline are `inert`, and a
   capture-phase key handler makes Space / Escape stop (Escape cancels the countdown); R records
-  while focus is in the panel. Device, channel and the two toggles persist in the preferences;
+  while focus is in the panel. Device, channel and the three toggles persist in the preferences;
   the latency correction is Preferences → Audio (ms, −200…500).
 - The left panel (`LeftPanel.tsx`) has two tabs, *Media* (`MediaBin`) and *Captions*
   (`CaptionsPanel`), switched by `uiStore.leftTab`; both stay mounted in `<Activity>`, so the hidden
@@ -406,6 +411,26 @@ master meter with dB ticks, the clip light and the **Master** button; `VolumePop
 and master) is the inspector's volume `SliderField` in a shadcn `Popover`, hiding the native
 preview while open (`usePreviewOccluder`).
 
+Master limiter and loudness (design `audio-polish.md` §6.1–6.3): the master popover's `footer`
+holds the **Limiter (−1 dBTP)** checkbox (`LimiterSwitch`, `setMasterLimiter`, checked from
+`project.masterLimiter`). `meters.ts` also keeps the limiter's gain reduction from
+`audio-levels.reduction` (`feedReduction` / `decayReduction`: held 1 s, then 24 dB/s), drawn as a
+2 px `bg-limiter` bar hanging from the top of the master meter (0 … 12 dB) with a "Limiter: −x dB"
+tooltip. `loudness.ts` is a Zustand store plus pure helpers (`formatLufs`, `buttonValue`,
+`verdict` → onTarget / louder / quieter / silent with `stale` when `ProjectState.revision` passed
+the measurement's, `hardLimiting`): `startLoudnessSync` (in `App`) keeps the last non-null
+`audio-levels.loudness` (a `null` keeps it; a different project id clears it), follows the
+`measureLoudness` job's `job-progress` and remembers its `loudness-report` until `job-finished`
+(`waitForJob`), so a superseded or cancelled job changes nothing. `LoudnessButton` (timeline
+toolbar, right group before the zoom controls) writes "−15.2 LUFS" straight to the DOM from the
+store and the transport state (short-term while playing, momentary for the first 3 s, the last
+play's integrated dimmed after Stop). Its popover, `LoudnessPanel`, lists the live values (true
+peak red above −1 dBTP) and the **Whole timeline** section: Measure loudness, progress, the
+result with the verdict against the measurement's target (−14 LUFS), **Set master to −14 LUFS**
+(`setMasterVolume(suggested, "commit")`, hidden while stale) and the "limiter will work hard"
+hint above +6 dB. A finished export with sound shows its loudness on the export card
+(`ExportProgress`) and, with the verdict, in the toast detail (`outcome.ts` `doneDetail`).
+
 **Inspector** (`features/inspector/`, clip-speed-audio design §6): with no clip selected it shows
 the project (name, settings, length) and the **Canvas** section; otherwise the clip sections in
 `registry.ts` (`SECTIONS`: Text, Captions (caption clips only), Font, Paragraph, Gradient, Stroke,
@@ -414,6 +439,9 @@ Animation, Filter, Adjust, Audio, Speed, Duration). `sections.ts` decides which 
 applies to (`applies`), and it edits every selected clip it applies to; `single` sections (Duration,
 sent as `trimClip`) need exactly one. Values come from the model (`shared`: the first value and
 whether the others differ, shown as "Mixed"); clips on a locked track disable the controls.
+The Audio section's **Channels** select (stereo / left only / right only / mono / swap,
+`setClipProperty` `channels`, reset with `resetClipProperties(["channels"])`) shows "—" for mixed
+selections and is hidden when every selected clip's media has a one-channel audio stream.
 
 - `fields.tsx`: `SliderField` (Radix slider + number field, optional `actions` in its label row),
   `ValueField<T>` (typed text → value; `NumberField` is its number form), `CheckField`,

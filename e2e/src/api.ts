@@ -93,6 +93,8 @@ export type ProjectSnapshot = {
     };
     duration: number;
     mainTrack: string;
+    /** The master true-peak limiter (audio-polish.md §3). */
+    masterLimiter: boolean;
     tracks: TrackSnapshot[];
     media: MediaSnapshot[];
     /** Tracked objects (task 0766): media-time span of each, no samples. */

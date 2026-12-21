@@ -66,6 +66,7 @@ beforeEach(() => {
     setClipSpeed: (args) => (calls.push(["setClipSpeed", args]), null),
     setClipReverse: (args) => (calls.push(["setClipReverse", args]), null),
     trimClip: (args) => (calls.push(["trimClip", args]), null),
+    resetClipProperties: (args) => (calls.push(["resetClipProperties", args]), null),
     cancelGesture: () => null,
   });
 });
@@ -170,6 +171,58 @@ describe("Audio section (F1.77, F1.78)", () => {
     await settle();
     expect(calls).toEqual([]);
     expect((volume as HTMLInputElement).value).toBe("50");
+  });
+});
+
+describe("Audio section: channels (audio-polish.md §6.4)", () => {
+  const channelTracks = () => [
+    track("main", "video", [
+      clip("video", { audio: audio({ channels: "left" }) }),
+      clip("fast", { start: 4 * S }),
+      clip("voice", {
+        start: 6 * S,
+        source: { kind: "media", media: "a", sourceIn: 0, speed: 100, reverse: false },
+      }),
+    ]),
+  ];
+  const showChannels = (selected: string[], monoVoice = false) => {
+    const state = projectState(channelTracks());
+    if (monoVoice) {
+      state.project.media = state.project.media.map((m) =>
+        m.id === "a" ? { ...m, audio: { codec: "pcm", sampleRate: 48000, channels: 1, streamCount: 1 } } : m,
+      );
+    }
+    useProjectStore.setState({ state });
+    act(() => setSelection(selected));
+    render(<Inspector />);
+  };
+  const select = () => screen.getByLabelText(t.inspector.audio.channels, { selector: "select" });
+
+  it("shows the clip's mode and sends a new one as one commit", async () => {
+    showChannels(["video"]);
+    expect((select() as HTMLSelectElement).value).toBe("left");
+    fireEvent.change(select(), { target: { value: "mono" } });
+    await settle();
+    expect(calls).toEqual([
+      [
+        "setClipProperty",
+        { clips: ["video"], value: { property: "channels", value: "mono" }, at: null, phase: "commit" },
+      ],
+    ]);
+  });
+
+  it("shows mixed modes as a dash and resets them to stereo", async () => {
+    showChannels(["video", "fast"]);
+    expect((select() as HTMLSelectElement).value).toBe("");
+    expect(within(select()).getByText(t.inspector.audio.channelsMixed)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: t.inspector.audio.resetChannels }));
+    await settle();
+    expect(calls).toEqual([["resetClipProperties", { clips: ["video", "fast"], properties: ["channels"] }]]);
+  });
+
+  it("is hidden when every clip's media has one channel", () => {
+    showChannels(["voice"], true);
+    expect(screen.queryByLabelText(t.inspector.audio.channels, { selector: "select" })).toBeNull();
   });
 });
 

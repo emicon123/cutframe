@@ -1,12 +1,15 @@
 /**
  * Inspector → Audio (F1.77, F1.78, F2.83): volume in percent with a dB readout, pan (L100 … C …
- * R100), fade in and fade out.
+ * R100), the channel mode (stereo, left only, … ; design `audio-polish.md` §6.4), fade in and
+ * fade out.
  */
 import { use } from "react";
 
-import { type EditPhase, type Time } from "@/bindings";
+import { type ChannelMode, commands, type EditPhase, type Time } from "@/bindings";
+import { NativeSelect } from "@/components/ui/native-select";
 import { t } from "@/i18n";
 import { frameDuration } from "@/lib/time";
+import { run } from "@/stores/appStore";
 
 import {
   AnimationContext,
@@ -15,8 +18,8 @@ import {
   propertySender,
   useKeyframeToggle,
 } from "./animation";
-import { SliderField } from "./fields";
-import { anyLocked, type SectionProps, shared } from "./sections";
+import { FieldGroup, ResetButton, SliderField } from "./fields";
+import { anyLocked, type InspectorItem, type SectionProps, shared } from "./sections";
 import {
   fadeLimit,
   formatDecibels,
@@ -33,6 +36,15 @@ import {
   volumeToSlider,
 } from "./values";
 
+/** The channel modes in the order the select lists them. */
+export const CHANNEL_MODES: readonly ChannelMode[] = ["stereo", "left", "right", "mono", "swap"];
+
+/** A clip whose media has a one-channel audio stream: its channel mode changes nothing. */
+const isOneChannel = (item: InspectorItem): boolean => item.media?.audio?.channels === 1;
+
+/** Whether the Channels select shows: hidden when every clip's media is one-channel. */
+export const showsChannels = (items: readonly InspectorItem[]): boolean => !items.every(isOneChannel);
+
 export function AudioSection({ targets, project }: SectionProps) {
   // Properties are per clip: Rust does not expand links here, and the selection already holds
   // whole link groups. Clips without sound are not targets.
@@ -45,6 +57,11 @@ export function AudioSection({ targets, project }: SectionProps) {
 
   const volume = shared(targets, (item) => displayVolume(item.clip, values.get(item.clip.id)), 1);
   const pan = shared(targets, (item) => item.clip.audio?.pan ?? 0, 0);
+  const channels = shared<ChannelMode>(targets, (item) => item.clip.audio?.channels ?? "stereo", "stereo");
+  const ids = targets.map((item) => item.clip.id);
+  const setChannels = (value: ChannelMode) =>
+    void run(commands.setClipProperty(ids, { property: "channels", value }, null, "commit"));
+  const resetChannels = () => void run(commands.resetClipProperties(ids, ["channels"]));
   const fadeIn = shared(targets, (item) => item.clip.audio?.fadeIn ?? 0, 0);
   const fadeOut = shared(targets, (item) => item.clip.audio?.fadeOut ?? 0, 0);
   // Display only: the slider ends where the longest clip runs out of room; Rust clamps each clip.
@@ -99,6 +116,37 @@ export function AudioSection({ targets, project }: SectionProps) {
         send={sendPan}
         testId="inspector-pan"
       />
+      {showsChannels(targets) && (
+        <FieldGroup
+          label={t.inspector.audio.channels}
+          actions={
+            <ResetButton
+              label={t.inspector.audio.resetChannels}
+              disabled={disabled || (!channels.mixed && channels.value === "stereo")}
+              onClick={resetChannels}
+            />
+          }
+        >
+          <NativeSelect
+            aria-label={t.inspector.audio.channels}
+            className="h-7 text-xs"
+            value={channels.mixed ? "" : channels.value}
+            disabled={disabled}
+            data-testid="inspector-channels"
+            onChange={(event) => {
+              const mode = CHANNEL_MODES.find((m) => m === event.target.value);
+              if (mode) setChannels(mode);
+            }}
+          >
+            {channels.mixed && <option value="">{t.inspector.audio.channelsMixed}</option>}
+            {CHANNEL_MODES.map((mode) => (
+              <option key={mode} value={mode}>
+                {t.inspector.audio.channelModes[mode]}
+              </option>
+            ))}
+          </NativeSelect>
+        </FieldGroup>
+      )}
       <SliderField
         label={t.inspector.audio.fadeIn}
         value={fadeIn.value}

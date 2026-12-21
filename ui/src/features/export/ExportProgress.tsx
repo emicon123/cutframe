@@ -2,7 +2,9 @@ import { CircleCheck, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
+import type { LoudnessMeasurement } from "@/bindings";
 import { Button } from "@/components/ui/button";
+import { exportLoudnessText, toMeasurement, verdict, verdictText } from "@/features/audio/loudness";
 import { jobStageText, t } from "@/i18n";
 import { baseName } from "@/lib/fileName";
 
@@ -31,8 +33,8 @@ export function ExportProgress() {
         : null,
     ),
   );
-  const done = useExportStore((s) => s.done?.path ?? null);
-  if (!job) return done === null ? null : <ExportDone path={done} />;
+  const done = useExportStore((s) => s.done);
+  if (!job) return done === null ? null : <ExportDone path={done.path} loudness={done.loudness} />;
   const { stage, percent, cancelling } = job;
   const encoding = stage === "exportEncoding";
 
@@ -77,7 +79,7 @@ export function ExportProgress() {
   );
 }
 
-function ExportDone({ path }: { path: string }) {
+function ExportDone({ path, loudness }: { path: string; loudness: LoudnessMeasurement | null }) {
   return (
     <div
       role="group"
@@ -90,6 +92,7 @@ function ExportDone({ path }: { path: string }) {
       <span className="max-w-48 truncate" title={path}>
         {t.export.doneTitle(baseName(path))}
       </span>
+      {loudness && <LoudnessLine loudness={loudness} />}
       <ExportedFileButtons path={path} />
       <Button
         variant="ghost"
@@ -101,6 +104,18 @@ function ExportDone({ path }: { path: string }) {
         <X aria-hidden />
       </Button>
     </div>
+  );
+}
+
+/** The exported sound's loudness and, in its tooltip, the verdict against YouTube's target. */
+function LoudnessLine({ loudness }: { loudness: LoudnessMeasurement }) {
+  const measurement = toMeasurement(loudness);
+  // Never stale: it describes the exported file, not the project as it is now.
+  const v = verdictText(verdict(measurement, measurement.revision));
+  return (
+    <span className="text-muted-foreground tabular-nums" title={v} data-testid="export-loudness">
+      {exportLoudnessText(measurement)}
+    </span>
   );
 }
 

@@ -9,6 +9,7 @@ import {
   type JobId,
   type JobProgress,
   type JobStage,
+  type LoudnessMeasurement,
   type MediaId,
 } from "@/bindings";
 import { t } from "@/i18n";
@@ -35,7 +36,12 @@ export type ExportJob = {
 };
 
 /** A file a video or audio export wrote: the card's done state (task 0400). */
-export type ExportedFile = { id: JobId; path: string };
+export type ExportedFile = {
+  id: JobId;
+  path: string;
+  /** The loudness of the exported sound (audio-polish.md §6.3); `null` without sound. */
+  loudness: LoudnessMeasurement | null;
+};
 
 export type ExportState = {
   dialogOpen: boolean;
@@ -164,7 +170,10 @@ export function exportReducer(state: ExportState, action: ExportAction): ExportS
         job: isJob ? null : state.job,
         stills: state.stills.filter((s) => s !== id),
         reports: state.reports.filter((r) => r.jobId !== id),
-        done: isJob && outcome?.kind === "done" ? { id, path: outcome.path } : state.done,
+        done:
+          isJob && outcome?.kind === "done"
+            ? { id, path: outcome.path, loudness: outcome.loudness ?? null }
+            : state.done,
         finished: [...state.finished, id].slice(-FINISHED_MEMORY),
       };
     }

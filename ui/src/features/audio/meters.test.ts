@@ -3,13 +3,17 @@ import { describe, expect, it } from "vitest";
 import {
   createMeters,
   decayChannel,
+  decayReduction,
   feedChannel,
+  feedReduction,
   FLOOR_DB,
   linearToDb,
   MASTER_LEFT,
   MASTER_RIGHT,
   meterFraction,
   type MeterChannel,
+  NO_REDUCTION,
+  reductionFraction,
   SILENT,
   trackMeterKey,
 } from "./meters";
@@ -55,6 +59,25 @@ describe("meter math", () => {
   });
 });
 
+describe("limiter reduction", () => {
+  it("jumps up, holds for 1 s, then falls at 24 dB/s to none", () => {
+    const a = feedReduction(NO_REDUCTION, 3, 100);
+    expect(a).toEqual({ db: 3, heldAt: 100 });
+    expect(feedReduction(a, 1, 200)).toBe(a);
+    expect(feedReduction(a, null, 200)).toBe(a);
+    expect(feedReduction(NO_REDUCTION, 0, 200)).toBe(NO_REDUCTION);
+    expect(decayReduction(a, 900, 500)).toBe(a);
+    expect(decayReduction(a, 1200, 62.5).db).toBeCloseTo(1.5);
+    expect(decayReduction(a, 5000, 1000).db).toBe(0);
+  });
+
+  it("maps 0 … 12 dB onto the bar", () => {
+    expect(reductionFraction(0)).toBe(0);
+    expect(reductionFraction(6)).toBe(0.5);
+    expect(reductionFraction(20)).toBe(1);
+  });
+});
+
 describe("meters store", () => {
   const fakeFrames = () => {
     const queue: ((now: number) => void)[] = [];
@@ -70,9 +93,9 @@ describe("meters store", () => {
       },
     };
   };
-  const levels = (left: number, right: number, tracks: [string, number][] = []) => ({
+  const levels = (left: number, right: number, tracks: [string, number][] = [], reduction = 0) => ({
     master: { left, right },
-    reduction: 0,
+    reduction,
     tracks: tracks.map(([track, peak]) => ({ track, peak })),
   });
 
@@ -102,5 +125,22 @@ describe("meters store", () => {
     expect(meters.get(MASTER_LEFT).clipped).toBe(true);
     meters.clearClip([MASTER_LEFT, MASTER_RIGHT]);
     expect(meters.get(MASTER_LEFT).clipped).toBe(false);
+  });
+
+  it("feeds the limiter's reduction to its subscribers and releases it", () => {
+    const frames = fakeFrames();
+    const meters = createMeters(frames.frame);
+    const seen: number[] = [];
+    meters.subscribeReduction((meter) => seen.push(meter.db));
+    meters.apply(levels(0.5, 0.5, [], 4), 0);
+    expect(seen).toEqual([0, 4]);
+    frames.run(500);
+    expect(meters.reduction().db).toBe(4);
+    frames.run(3000);
+    frames.run(4000);
+    expect(meters.reduction().db).toBe(0);
+    meters.apply(levels(0.5, 0.5, [], 2), 5000);
+    meters.reset();
+    expect(seen.at(-1)).toBe(0);
   });
 });

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { type AudioInput, type InputChannel, mockCommands } from "@/bindings";
+import { jobResults } from "@/ipc/jobResults";
 import { meters, RECORDER_INPUT } from "@/features/audio/meters";
 import type { Preferences } from "@/features/preferences/preferences";
 import { usePreferencesStore } from "@/features/preferences/preferencesStore";
@@ -8,12 +9,15 @@ import { useUiStore } from "@/stores/uiStore";
 
 import {
   applyRecorderStatus,
+  applyStopProgress,
   closeVoiceover,
   discard,
   openVoiceover,
   pickInput,
   record,
+  setPlayTimeline,
   startRecorder,
+  stop,
   useVoiceoverStore,
 } from "./voiceoverStore";
 
@@ -60,6 +64,11 @@ beforeEach(() => {
     closeRecorder: () => (calls.push(["closeRecorder", null]), null),
     startRecording: (args: unknown) => (calls.push(["startRecording", args]), null),
     discardRecording: () => (calls.push(["discardRecording", null]), null),
+    stopRecording: () => (calls.push(["stopRecording", null]), "stop-job"),
+    setPreferences: (args) => {
+      calls.push(["setPreferences", args]);
+      return { ...PREFS, ...args.preferences };
+    },
   });
 });
 
@@ -131,5 +140,41 @@ describe("voiceover controller", () => {
     expect(useVoiceoverStore.getState().noSignal).toBe(true);
     applyRecorderStatus({ state: "closed", peak: null, recorded: 0 }, 5000);
     expect(phase()).toEqual({ kind: "failed", failure: "lost" });
+  });
+
+  it("records over a paused timeline when Play the timeline is off, and remembers it", async () => {
+    usePreferencesStore.setState({ preferences: { ...PREFS, recordingCountdown: false } });
+    setPlayTimeline(false);
+    expect(usePreferencesStore.getState().preferences?.recordingPlayTimeline).toBe(false);
+    await flush();
+    expect(sent("setPreferences")).toMatchObject([{ preferences: { recordingPlayTimeline: false } }]);
+    await startRecorder();
+    record();
+    await flush();
+    expect(sent("startRecording")).toEqual([{ timelineSound: false, playTimeline: false }]);
+  });
+
+  it("shows the alignment of a stopped take until the stop job ends", async () => {
+    usePreferencesStore.setState({ preferences: { ...PREFS, recordingCountdown: false } });
+    await startRecorder();
+    record();
+    await flush();
+    const stopped = stop();
+    expect(phase()).toEqual({ kind: "finishing" });
+    applyStopProgress({ stage: "aligningTake", progress: null });
+    expect(useVoiceoverStore.getState().aligning).toBeNull();
+    applyStopProgress({ stage: "aligningTake", progress: 0.4 });
+    expect(useVoiceoverStore.getState().aligning).toBe(0.4);
+    applyStopProgress({ stage: "probing", progress: null });
+    expect(useVoiceoverStore.getState().aligning).toBe(false);
+    applyStopProgress({ stage: "aligningTake", progress: 0.9 });
+    await flush();
+    jobResults.finished({ jobId: "stop-job", result: { Ok: null } });
+    await stopped;
+    expect(phase()).toEqual({ kind: "monitoring" });
+    expect(useVoiceoverStore.getState().aligning).toBe(false);
+    // Outside a finishing take, progress of other jobs changes nothing.
+    applyStopProgress({ stage: "aligningTake", progress: 0.5 });
+    expect(useVoiceoverStore.getState().aligning).toBe(false);
   });
 });

@@ -46,6 +46,35 @@ describe("exportEndToast", () => {
     });
   });
 
+  it("adds the loudness and the verdict when the export has sound", () => {
+    const toast = exportEndToast(
+      {
+        kind: "report",
+        outcome: {
+          kind: "done",
+          path: "D:\\Videos\\Trip.mp4",
+          bytes: "47448064",
+          encoder: "nvenc",
+          elapsedMs: 9000,
+          loudness: {
+            integrated: -13.84,
+            range: 4,
+            truePeak: -1,
+            maxMomentary: -8,
+            maxShortTerm: -10,
+            target: -14,
+            suggestedMasterVolume: null,
+            revision: 2,
+          },
+        },
+      },
+      mediaName,
+    );
+    expect(toast?.detail).toBe(
+      t.export.doneDetail(["45.2 MB", t.export.loudness("−13.8", "−1.0"), t.loudness.onTarget]),
+    );
+  });
+
   it("shows nothing for a cancelled export", () => {
     expect(exportEndToast({ kind: "cancelled" }, mediaName)).toBeNull();
   });

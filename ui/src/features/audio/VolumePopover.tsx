@@ -37,6 +37,7 @@ export function VolumePopover({
   testId,
   className,
   children,
+  footer,
   side = "right",
 }: {
   /** The linear gain, 0..=4. */
@@ -51,6 +52,8 @@ export function VolumePopover({
   className?: string;
   /** The button's content; the volume text when absent. */
   children?: ReactNode;
+  /** Extra controls under the slider (the master's limiter switch). */
+  footer?: ReactNode;
   side?: "top" | "right" | "bottom" | "left";
 }) {
   const [open, setOpen] = useState(false);
@@ -86,6 +89,7 @@ export function VolumePopover({
           send={send}
           testId={`${testId}-field`}
         />
+        {footer && <div className="mt-3 border-t pt-3">{footer}</div>}
       </PopoverContent>
     </Popover>
   );

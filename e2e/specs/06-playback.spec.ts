@@ -6,7 +6,7 @@
 import { FLICKS_PER_SECOND } from "../src/api.ts";
 import { expect, test } from "../src/fixtures.ts";
 import { fixture } from "../src/paths.ts";
-import { appendToTimeline, importMedia, newProject, playhead } from "../src/ui.ts";
+import { appendToTimeline, importMedia, newProject, playhead, waitForSnapshot } from "../src/ui.ts";
 
 test("Space starts and stops playback and the playhead advances", async ({ page }) => {
   await newProject(page);
@@ -35,4 +35,23 @@ test("Space starts and stops playback and the playhead advances", async ({ page 
 
   await page.waitForTimeout(500);
   expect((await playhead(page)).time, "paused means the playhead stays").toBe(stopped.time);
+});
+
+test("the master popover turns the limiter off and on as undoable edits", async ({ page }) => {
+  const fresh = await newProject(page);
+  expect(fresh.project.masterLimiter, "on by default").toBe(true);
+  // Before any audio has played the loudness readout has no value.
+  await expect(page.getByTestId("loudness-button")).toHaveText("— LUFS");
+
+  await page.getByTestId("master-volume").click();
+  const limiter = page.getByTestId("master-volume-popover").getByTestId("master-limiter");
+  await expect(limiter).toBeChecked();
+  await limiter.uncheck();
+  await waitForSnapshot(page, (s) => !s.project.masterLimiter, "the limiter off");
+  await expect(limiter).not.toBeChecked();
+  await page.keyboard.press("Escape");
+
+  await page.getByTestId("timeline-canvas").focus();
+  await page.keyboard.press("Control+z");
+  await waitForSnapshot(page, (s) => s.project.masterLimiter, "the limiter back on");
 });

@@ -2,6 +2,7 @@ import {
   type AudioExportFormat,
   type BlendMode,
   type BuildProfile,
+  type ChannelMode,
   type EffectKind,
   type FaceBlurMode,
   type EncoderKind,
@@ -703,6 +704,10 @@ export const en = {
       openFailed: "The file could not be opened",
     },
     doneTitle: (fileName: string) => `Exported “${fileName}”`,
+    /** The finished export's details: size, loudness, verdict. */
+    doneDetail: (parts: readonly string[]) => parts.join(" · "),
+    /** The exported sound's loudness; values like "−13.8" or "—". */
+    loudness: (lufs: string, truePeak: string) => `Loudness: ${lufs} LUFS · true peak ${truePeak} dBTP`,
     failedTitle: "The export failed",
     /** `exportReport` failures keyed by `ExportErrorKind`; `detail` is never shown. */
     failures: {
@@ -1213,6 +1218,18 @@ export const en = {
       /** `amount` is 1..100. */
       panLeft: (amount: string) => `L${amount}`,
       panRight: (amount: string) => `R${amount}`,
+      /** Which channels of the clip's sound play (audio-polish.md §6.4). */
+      channels: "Channels",
+      resetChannels: "Reset channels",
+      /** The selected clips have different channel modes. */
+      channelsMixed: "—",
+      channelModes: {
+        stereo: "Stereo",
+        left: "Left only",
+        right: "Right only",
+        mono: "Mono (mix both)",
+        swap: "Swap left and right",
+      } satisfies Record<ChannelMode, string>,
     },
     speed: {
       title: "Speed",
@@ -2041,6 +2058,12 @@ export const en = {
     clipping: "Clipping: the mix is louder than 0 dB. Click to reset",
     /** dB marks of the master meter, e.g. "-6". */
     meterTick: (db: number) => (db === 0 ? "0" : `${db}`),
+    /** The master limiter switch in the master volume popover (audio-polish.md §6.1). */
+    limiter: "Limiter (−1 dBTP)",
+    limiterTip:
+      "Keeps the mix from clipping: peaks are held at −1 dB true peak in the preview and the export.",
+    /** Tooltip of the gain-reduction bar on the master meter; `db` like "−2.1". */
+    limiterReduction: (db: string) => `Limiter: ${db} dB`,
     /** Right-click menu of a volume keyframe point on a clip's volume line (F2.80). */
     deleteVolumePoint: "Delete point",
     moveTrackUp: "Move track up",
@@ -2099,11 +2122,42 @@ export const en = {
     droppedFrames: (n: number) => (n === 1 ? "1 dropped frame" : `${n} dropped frames`),
     version: (v: string) => `v${v}`,
   },
+  /** The loudness readout and popover (design `audio-polish.md` §6.2). */
+  loudness: {
+    title: "Loudness",
+    buttonTip: "Loudness of the mix. Click to measure the whole timeline",
+    /** A loudness value, e.g. "−15.2 LUFS"; `value` is "—" when not measurable. */
+    lufs: (value: string) => `${value} LUFS`,
+    lu: (value: string) => `${value} LU`,
+    dbtp: (value: string) => `${value} dBTP`,
+    /** A value that cannot be measured (silence, or nothing played yet). */
+    none: "—",
+    momentary: "Momentary",
+    shortTerm: "Short-term",
+    integratedSincePlay: "Integrated (since play)",
+    truePeak: "True peak",
+    wholeTimeline: "Whole timeline",
+    measure: "Measure loudness",
+    measureAgain: "Measure again",
+    measuring: "Measuring…",
+    failed: "The loudness could not be measured.",
+    integrated: "Integrated",
+    range: "Loudness range",
+    truePeakMax: "True peak (max)",
+    onTarget: "On target for YouTube (−14 LUFS)",
+    /** `db` like "2.3". */
+    louder: (db: string) => `YouTube will turn it down by ${db} dB`,
+    quieter: (db: string) => `${db} dB quieter than YouTube's target`,
+    silent: "Too quiet to measure",
+    setMaster: "Set master to −14 LUFS",
+    hardLimiting: "The limiter will work hard; listen for pumping.",
+    stale: "The project changed since this measurement.",
+  },
   /** The Voiceover panel (F2.78, design `audio-basics.md` §6.4). */
   voiceover: {
     title: "Voiceover",
     close: "Close the voiceover panel",
-    hint: "Records your microphone while the timeline plays from the playhead. Each take lands on a new audio track.",
+    hint: "Records your microphone at the playhead, while the timeline plays or stays still. Each take lands on a new audio track.",
     device: "Microphone",
     /** The system default device in the list. */
     defaultDevice: (name: string) => `${name} (default)`,
@@ -2114,7 +2168,9 @@ export const en = {
     >,
     level: "Input level",
     countdown: "Count down 3 s before recording",
-    timelineSound: "Play the timeline while recording",
+    playTimeline: "Play the timeline while recording",
+    playTimelineHint: "Off: records at the playhead while the timeline stays still.",
+    timelineSound: "Play timeline sound",
     timelineSoundHint: "Turn it off when your speakers are next to the microphone.",
     record: "Record",
     recordTip: "Record (R)",
@@ -2128,6 +2184,9 @@ export const en = {
     recording: "Recording",
     opening: "Opening the microphone…",
     adding: "Adding the take to the timeline…",
+    /** A long take is resampled to stay in sync (audio-polish.md §5.5); `percent` when known. */
+    aligning: (percent: number | null) =>
+      percent === null ? "Aligning the voiceover…" : `Aligning the voiceover… ${percent}%`,
     noDevices: "No microphone was found. Connect one, then try again.",
     openFailed: "The microphone could not be opened.",
     retry: "Try again",

@@ -97,7 +97,7 @@ describe("ExportProgress", () => {
         return Promise.reject({ kind: "fileNotFound", message: "gone" });
       },
     });
-    useExportStore.setState({ done: { id: "x", path: "D:\\V\\Trip.mp4" } });
+    useExportStore.setState({ done: { id: "x", path: "D:\\V\\Trip.mp4", loudness: null } });
     render(<ExportProgress />);
     expect(screen.getByText(t.export.doneTitle("Trip.mp4"))).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: t.export.fileActions.reveal }));

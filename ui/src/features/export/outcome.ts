@@ -1,4 +1,5 @@
 import type { ExportErrorKind, ExportOutcome, IpcError, MediaId } from "@/bindings";
+import { exportLoudnessText, toMeasurement, verdict, verdictText } from "@/features/audio/loudness";
 import { formatBytes } from "@/features/preferences/preferences";
 import { t } from "@/i18n";
 import { errorToast } from "@/ipc/errors";
@@ -41,6 +42,18 @@ export function failureText(
 }
 
 /**
+ * The detail line of a finished export: its size, then its loudness and the verdict against
+ * YouTube's target when it has sound (audio-polish.md §6.3).
+ */
+export function doneDetail(outcome: Extract<ExportOutcome, { kind: "done" }>): string {
+  const size = formatBytes(outcome.bytes);
+  if (!outcome.loudness) return size;
+  const measurement = toMeasurement(outcome.loudness);
+  const v = verdictText(verdict(measurement, measurement.revision));
+  return t.export.doneDetail([size, exportLoudnessText(measurement), v]);
+}
+
+/**
  * The toast for the end of an export: the file name and size with *Show in folder* and *Play* /
  * *Open* when done, the reason when failed (with "Open logs" when the log has more), nothing when
  * cancelled (the card just goes away).
@@ -57,7 +70,7 @@ export function exportEndToast(end: ExportEnd, mediaName: (id: MediaId) => strin
         return {
           tone: "success",
           text: t.export.doneTitle(baseName(outcome.path)),
-          detail: formatBytes(outcome.bytes),
+          detail: doneDetail(outcome),
           action: { kind: "exportedFile", path: outcome.path },
         };
       }

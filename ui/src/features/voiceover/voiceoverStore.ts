@@ -3,7 +3,9 @@
  * recorder, runs the countdown, starts, stops and discards takes, and follows `recorder-status`.
  * The panel reads this store; the input meter goes through `meters` (key `RECORDER_INPUT`) and
  * the take's length through a store subscription, so neither re-renders the panel per event.
- * The device, channel, countdown and timeline-sound choices are kept in the preferences.
+ * The device, channel, countdown, play-timeline and timeline-sound choices are kept in the
+ * preferences. While a stopped take is aligned to the timeline (drift correction, design
+ * `audio-polish.md` §6.5) the panel shows the stop job's progress.
  */
 import { create } from "zustand";
 
@@ -12,6 +14,7 @@ import {
   commands,
   events,
   type InputChannel,
+  type JobProgress_Deserialize,
   type RecorderInfo,
   type RecorderProblem,
   type RecorderStatus_Deserialize,
@@ -52,6 +55,11 @@ export type VoiceoverState = {
   /** The input has been silent for `NO_SIGNAL_MS`. */
   noSignal: boolean;
   lastSignalAt: number;
+  /**
+   * While finishing: the stop job is aligning the take (stage `aligningTake`), with its progress
+   * 0..=1 (`null` when not known yet); `false` otherwise.
+   */
+  aligning: number | null | false;
 };
 
 const INITIAL: VoiceoverState = {
@@ -63,6 +71,7 @@ const INITIAL: VoiceoverState = {
   problem: null,
   noSignal: false,
   lastSignalAt: 0,
+  aligning: false,
 };
 
 export const useVoiceoverStore = create<VoiceoverState>()(() => INITIAL);
@@ -96,6 +105,7 @@ function remember(patch: Partial<Preferences>): void {
 
 export const countdownOn = (p: Preferences | null): boolean => p?.recordingCountdown ?? true;
 export const timelineSoundOn = (p: Preferences | null): boolean => p?.recordingTimelineSound ?? true;
+export const playTimelineOn = (p: Preferences | null): boolean => p?.recordingPlayTimeline ?? true;
 
 export function setCountdown(on: boolean): void {
   remember({ recordingCountdown: on });
@@ -103,6 +113,10 @@ export function setCountdown(on: boolean): void {
 
 export function setTimelineSound(on: boolean): void {
   remember({ recordingTimelineSound: on });
+}
+
+export function setPlayTimeline(on: boolean): void {
+  remember({ recordingPlayTimeline: on });
 }
 
 // ── Opening and closing ───────────────────────────────────────────────────────────────────────
@@ -176,7 +190,7 @@ export function closeVoiceover(): void {
   stopCountdown();
   const wasOpen = state().phase.kind !== "closed";
   dispatch({ type: "close" });
-  useVoiceoverStore.setState({ info: null, recorded: 0, problem: null, noSignal: false });
+  useVoiceoverStore.setState({ info: null, recorded: 0, problem: null, noSignal: false, aligning: false });
   useUiStore.getState().setVoiceoverOpen(false);
   if (wasOpen) commands.closeRecorder().catch(logError);
 }
@@ -209,7 +223,7 @@ function stopCountdown(): void {
 
 async function startTake(): Promise<void> {
   try {
-    await commands.startRecording(timelineSoundOn(prefs()), prefs()?.recordingPlayTimeline ?? true);
+    await commands.startRecording(timelineSoundOn(prefs()), playTimelineOn(prefs()));
     // The `recording` status normally comes first; this covers it arriving late.
     dispatch({ type: "status", state: "recording" });
   } catch (error) {
@@ -254,7 +268,19 @@ export async function stop(): Promise<void> {
   } catch (error) {
     useAppStore.getState().reportError(error);
   }
+  useVoiceoverStore.setState({ aligning: false });
   dispatch({ type: "finished" });
+}
+
+/**
+ * Follows the stop job while the take is being added: `aligningTake` shows its progress, any
+ * later stage (`probing`) ends it. Only one take finishes at a time, so the job id is not needed
+ * (its progress can arrive before `stopRecording` resolves).
+ */
+export function applyStopProgress(event: Pick<JobProgress_Deserialize, "stage" | "progress">): void {
+  if (state().phase.kind !== "finishing") return;
+  const aligning = event.stage === "aligningTake" ? (event.progress ?? null) : false;
+  if (aligning !== state().aligning) useVoiceoverStore.setState({ aligning });
 }
 
 /** Discard: ends the take and deletes it; nothing is added. */
@@ -295,13 +321,18 @@ export function applyRecorderStatus(status: RecorderStatus_Deserialize, now: num
   dispatch({ type: "status", state: status.state });
 }
 
-/** Feeds `recorder-status` into the panel. Returns a cleanup function that also closes it. */
+/** Feeds `recorder-status` and the stop job's progress into the panel. Returns a cleanup function. */
 export function startVoiceoverSync(): () => void {
-  const subscription = events.recorderStatus.listen((event) =>
-    applyRecorderStatus(event.payload, performance.now()),
-  );
-  subscription.catch(useAppStore.getState().reportError);
+  const subscriptions = [
+    events.recorderStatus.listen((event) => applyRecorderStatus(event.payload, performance.now())),
+    events.jobProgress.listen((event) => applyStopProgress(event.payload)),
+  ];
+  for (const subscription of subscriptions) {
+    subscription.catch(useAppStore.getState().reportError);
+  }
   return () => {
-    void subscription.then((unlisten) => unlisten()).catch(() => undefined);
+    for (const subscription of subscriptions) {
+      void subscription.then((unlisten) => unlisten()).catch(() => undefined);
+    }
   };
 }

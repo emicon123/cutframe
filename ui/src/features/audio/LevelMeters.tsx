@@ -15,6 +15,8 @@ import {
   meterFraction,
   meters,
   METER_TICKS_DB,
+  type ReductionMeter,
+  reductionFraction,
   trackMeterKey,
 } from "./meters";
 
@@ -112,6 +114,22 @@ function bindClipLight(element: HTMLElement | null) {
   };
 }
 
+/** The limiter's gain reduction, e.g. "2.1" for 2.1 dB (shown as "Limiter: −2.1 dB"). */
+export function formatReduction(db: number): string {
+  return t.timeline.limiterReduction(db >= 0.05 ? `−${db.toFixed(1)}` : "0.0");
+}
+
+/** A ref callback that keeps the limiter's reduction bar (`[data-meter-fill]`) in step. */
+function bindReduction(element: HTMLElement | null) {
+  if (!element) return;
+  const fill = element.querySelector<HTMLElement>("[data-meter-fill]");
+  return meters.subscribeReduction((meter: ReductionMeter) => {
+    if (fill) fill.style.transform = `scaleY(${reductionFraction(meter.db)})`;
+    element.title = formatReduction(meter.db);
+    element.dataset.reduction = meter.db.toFixed(1);
+  });
+}
+
 /** The stereo master meter with its dB scale and clip light (click resets it). */
 export function MasterMeter() {
   return (
@@ -129,6 +147,18 @@ export function MasterMeter() {
       <div className="relative flex min-h-0 w-full flex-1 justify-center gap-0.5">
         <MasterChannel meterKey={MASTER_LEFT} />
         <MasterChannel meterKey={MASTER_RIGHT} />
+        {/* Gain reduction hangs from the top: 0 at the top edge, −12 dB at the bottom. */}
+        <div
+          ref={bindReduction}
+          className="relative h-full w-0.5 overflow-hidden"
+          data-testid="master-limiter-reduction"
+        >
+          <div
+            data-meter-fill
+            className="absolute inset-0 origin-top bg-limiter"
+            style={{ transform: "scaleY(0)" }}
+          />
+        </div>
         <div aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-1">
           {METER_TICKS_DB.map((db) => (
             <span

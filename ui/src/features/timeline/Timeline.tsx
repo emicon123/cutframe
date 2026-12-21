@@ -55,6 +55,7 @@ import {
   SHAPE_ACTION_IDS,
   useActionContext,
 } from "@/features/editor/actions";
+import { LoudnessButton } from "@/features/audio/LoudnessButton";
 import { MasterStrip } from "@/features/audio/MasterStrip";
 import { t } from "@/i18n";
 import { beginGesture } from "@/ipc/gesture";
@@ -294,6 +295,8 @@ function TimelineToolbar() {
       <MarkersToggle />
       <ViewOptionsMenu />
       <div className="ml-auto flex items-center gap-1">
+        <LoudnessButton />
+        <div className="mx-1 h-5 w-px bg-border" aria-hidden />
         <ActionButton id="zoom-out" icon={ZoomOut} />
         <ZoomSlider />
         <ActionButton id="zoom-in" icon={ZoomIn} />

@@ -55,6 +55,8 @@
   --clip-selected: oklch(0.97 0.005 285);
   --snap-line: oklch(0.86 0.16 95);
   --preview-bg: oklch(0.1 0.005 285);
+  /* The master limiter's gain-reduction bar on the master meter. */
+  --limiter: oklch(0.72 0.17 50);
 }
 
 @theme inline {
@@ -83,6 +85,7 @@
   --color-timeline: var(--timeline);
   --color-preview-bg: var(--preview-bg);
   --color-clip-audio: var(--clip-audio);
+  --color-limiter: var(--limiter);
   --text-2xs: 0.625rem;
   /* Smallest width of a media panel grid tile. */
   --spacing-media-tile: 7.5rem;

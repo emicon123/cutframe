@@ -291,7 +291,7 @@ describe("done card", () => {
       { type: "report", event: done },
       { type: "finished", id: "x" },
     );
-    expect(s.done).toEqual({ id: "x", path: "D:\\V\\Trip.mp4" });
+    expect(s.done).toEqual({ id: "x", path: "D:\\V\\Trip.mp4", loudness: null });
     expect(exportReducer(s, { type: "dismissDone" }).done).toBeNull();
     expect(exportReducer(s, { type: "started", id: "y", still: false }).done).toBeNull();
     expect(exportReducer(s, { type: "started", id: "s", still: true }).done).toEqual(s.done);
