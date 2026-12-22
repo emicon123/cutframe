@@ -700,6 +700,7 @@ fn run_target(
                 .ok_or(ExportError::Cancelled)?;
             let explicit = settings.encoder;
             let request = ExportRequest {
+                output_kind: Default::default(),
                 project,
                 plan: *plan,
                 candidates: report.candidates(settings.codec, explicit),

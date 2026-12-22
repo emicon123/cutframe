@@ -149,6 +149,7 @@ fn export(
     };
     let plan = plan_video_export(&project, &settings, None).map_err(|err| format!("{err:?}"))?;
     let request = ExportRequest {
+        output_kind: Default::default(),
         project: Arc::new(project),
         plan,
         candidates: vec![EncoderCandidate {

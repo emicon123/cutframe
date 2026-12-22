@@ -605,3 +605,25 @@ fn audio_ranges_are_exact_to_the_sample() {
         assert_eq!(whole.start(), Time::ZERO);
     }
 }
+
+#[test]
+fn segments_fit_1920_and_scale_their_bitrate() {
+    for (canvas, size) in [
+        ((3840, 2160), (1920, 1080)),
+        ((1920, 1080), (1920, 1080)),
+        ((1080, 1920), (1080, 1920)),
+        ((2160, 3840), (1080, 1920)),
+        ((641, 361), (642, 362)),
+    ] {
+        assert_eq!(segment_size(canvas), size, "{canvas:?}");
+    }
+    let mut project = Project::new("Segment");
+    (project.settings.width, project.settings.height) = (3840, 2160);
+    project.settings.frame_rate = FrameRate::FPS_30;
+    let plan = plan_segment(&project, 300, 150);
+    assert_eq!((plan.first_frame, plan.frames), (300, 150));
+    assert_eq!((plan.width, plan.video_kbps, plan.gop), (1920, 24_000, 10));
+    assert_eq!(plan.estimated_bytes, 15_750_000, "5 s");
+    project.settings.frame_rate = FrameRate::FPS_60;
+    assert_eq!(plan_segment(&project, 0, 1).video_kbps, 40_363);
+}

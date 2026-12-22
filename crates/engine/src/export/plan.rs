@@ -220,6 +220,48 @@ pub fn plan_video_export(
     })
 }
 
+/// Longest side of a render-cache segment (design `performance.md` §4.4).
+const SEGMENT_LONG_SIDE: u32 = 1920;
+/// Keyframe interval of a segment: a jump into one decodes at most this many frames.
+const SEGMENT_GOP: u32 = 10;
+
+/// The size of the render-cache segments of a canvas: the canvas scaled down to
+/// [`SEGMENT_LONG_SIDE`], even, whatever size the preview has.
+pub fn segment_size(canvas: (u32, u32)) -> (u32, u32) {
+    let long = u64::from(canvas.0.max(canvas.1)).max(1);
+    let to = long.min(u64::from(SEGMENT_LONG_SIDE));
+    let side = |value: u32| {
+        let even = (u64::from(value) * to + long) / (2 * long) * 2;
+        u32::try_from(even).unwrap_or(u32::MAX).max(MIN_SIDE)
+    };
+    (side(canvas.0), side(canvas.1))
+}
+
+/// The plan of the render-cache segment of `frames` project frames from `first_frame` on, at the
+/// project's own frame rate: 24 Mb/s for 1080p30, by area and frame rate. No audio.
+pub fn plan_segment(project: &Project, first_frame: u32, frames: u32) -> ExportPlan {
+    let settings = &project.settings;
+    let frame_rate = settings.frame_rate;
+    let (width, height) = segment_size((settings.width, settings.height));
+    let pixels = f64::from(width) * f64::from(height) / (1920.0 * 1080.0);
+    let rate = (frame_rate.as_f64() / 30.0).powf(0.75);
+    let video_kbps = (24_000.0 * pixels * rate).round().clamp(6_000.0, 90_000.0) as u32;
+    let flicks = i128::from(frames) * i128::from(frame_rate.frame_duration().flicks());
+    ExportPlan {
+        width,
+        height,
+        frame_rate,
+        first_frame,
+        frames,
+        sample_rate: settings.sample_rate,
+        samples: 0,
+        video_kbps,
+        audio_kbps: 0,
+        gop: SEGMENT_GOP,
+        estimated_bytes: estimated_bytes(video_kbps, flicks),
+    }
+}
+
 /// `requested` if export allows it; `None` picks the project rate, or 60 fps above 60.
 pub fn export_frame_rate(
     project: FrameRate,

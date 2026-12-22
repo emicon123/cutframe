@@ -494,6 +494,7 @@ fn only_the_preview_reads_a_proxy() {
     run_export(
         warp(),
         ExportRequest {
+            output_kind: Default::default(),
             project: Arc::clone(&shared),
             plan: plan_video_export(&project, &settings, None).unwrap(),
             candidates: vec![OPENH264],

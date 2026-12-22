@@ -13,6 +13,7 @@
 //! - **A/V sync**, **cancel**, **offline media**, **encoder fallback** before the first packet,
 //!   **encoder failure** after it, **disk full** (`ENOSPC` from a fault-injecting writer, and the
 //!   free-space floor), a refused overwrite.
+//! - **Render-cache segment** (`performance.md` §4.4): the same picture, video only.
 //! - Ignored: a 1-minute 1080p30 export and the budget runs of export.md §10 on real hardware
 //!   (`CUTFRAME_EXPORT_BENCH_SOURCE`, `CUTFRAME_ENCODERS`, `CUTFRAME_GPU`).
 //!
@@ -28,7 +29,7 @@ use app_core::media::MediaPath;
 use app_core::model::ClipId;
 use app_core::{
     Animated, AudioProps, CanvasBackground, Clip, ClipSource, FLICKS_PER_SECOND, FrameRate,
-    MediaAsset, MediaId, Project, Rgba8, Time, Track, TrackKind,
+    MediaAsset, MediaId, Project, Rational, Rgba8, Time, Track, TrackKind,
 };
 use engine::export::cover::CoverSource;
 use engine::export::encoders::{
@@ -38,11 +39,11 @@ use engine::export::nv12::Nv12Pass;
 use engine::export::output::partial_path;
 use engine::export::plan::{
     ExportQuality, ExportRange, ExportResolution, StillFormat, VideoCodec, VideoExportSettings,
-    plan_video_export,
+    plan_segment, plan_video_export,
 };
 use engine::export::run::{
     ExportError, ExportErrorKind, ExportHooks, ExportObserver, ExportRequest, ExportStage,
-    ExportSummary, VideoEncoder, run_export, run_export_with,
+    ExportSummary, OutputKind, VideoEncoder, run_export, run_export_with,
 };
 use engine::export::still::encode_still;
 use engine::media::{fingerprint, probe};
@@ -164,6 +165,7 @@ struct Observer {
     cancel_after: Option<u32>,
     cancelled_at: Mutex<Option<Instant>>,
     playing: AtomicBool,
+    checkpoints: AtomicU32,
 }
 
 impl Observer {
@@ -210,6 +212,10 @@ impl ExportObserver for Observer {
     fn playback_active(&self) -> bool {
         self.playing.load(Ordering::SeqCst)
     }
+
+    fn checkpoint(&self) {
+        self.checkpoints.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 fn openh264() -> EncoderCandidate {
@@ -233,6 +239,7 @@ fn settings(quality: ExportQuality) -> VideoExportSettings {
 fn request(project: Project, quality: ExportQuality, output: PathBuf) -> ExportRequest {
     let plan = plan_video_export(&project, &settings(quality), None).expect("a plan");
     ExportRequest {
+        output_kind: Default::default(),
         project: Arc::new(project),
         plan,
         candidates: vec![openh264()],
@@ -622,6 +629,7 @@ fn a_60_fps_project_exports_at_30_fps_on_the_30_fps_grid() {
     let plan = plan_video_export(&project, &export_settings, None).unwrap();
     assert_eq!((plan.frames, plan.frame_rate), (60, FrameRate::FPS_30));
     let req = ExportRequest {
+        output_kind: Default::default(),
         project: Arc::new(project.clone()),
         plan,
         candidates: vec![openh264()],
@@ -654,6 +662,69 @@ fn a_60_fps_project_exports_at_30_fps_on_the_30_fps_grid() {
     );
     println!("60 -> 30 fps: PSNR-Y {y:.2} dB");
     assert!(y >= 40.0, "PSNR-Y {y:.2} dB");
+}
+
+/// A render-cache segment (`docs/design/performance.md` §4.4): the frames of its range, exactly
+/// numbered, in a video-only file at the very path that was asked for.
+#[test]
+fn a_preview_segment_is_the_same_picture_without_the_rest() {
+    let _serial = serial();
+    let gpu = warp();
+    let dir = TempDir::new("segment");
+    let numbered = asset_at(&fixture("numbered-gop.mp4"));
+    let mut project = Project::new("Segment");
+    project.settings.width = 320;
+    project.settings.height = 160;
+    project.settings.frame_rate = FrameRate::new(30_000, 1001).unwrap();
+    project.tracks[0].clips = vec![media_clip(&numbered, Time::ZERO, ms(2000))];
+    project.media = vec![numbered];
+    project.validate().unwrap();
+    let target = dir.file("abc.mp4.tmp");
+    let plan = plan_segment(&project, 20, 30);
+    assert_eq!((plan.width, plan.height, plan.gop), (320, 160, 10));
+    let obs = Observer::default();
+    let req = ExportRequest {
+        output_kind: OutputKind::PreviewSegment,
+        plan,
+        ..request(project.clone(), ExportQuality::High, target.clone())
+    };
+    let summary = run_export(Arc::clone(&gpu), req, &obs).expect("the segment");
+    assert_eq!(summary.path, target);
+    assert_eq!(summary.bytes, std::fs::metadata(&target).unwrap().len());
+    assert_eq!(dir.listing(), ["abc.mp4.tmp"]);
+    assert_eq!(obs.checkpoints.load(Ordering::Relaxed), 30);
+
+    let info = probe(&target).unwrap().info;
+    assert!(info.audio.is_empty(), "no audio");
+    let (decoded, time_base) = decode(&target, 0);
+    assert_eq!(decoded.len(), 30);
+    let rate = project.settings.frame_rate;
+    for (k, frame) in decoded.iter().enumerate() {
+        let time_base = Rational::new(time_base.num.into(), time_base.den.into()).unwrap();
+        let time = Time::from_ticks(frame.pts, time_base);
+        assert_eq!(time, Time::from_frames(k as i64, rate), "frame {k}");
+    }
+    let reference = reference_planes(&gpu, &project, 50);
+    let y = psnr(
+        decoded
+            .iter()
+            .map(decoded_planes)
+            .zip(&reference[20..])
+            .flat_map(|(a, r)| a.y.into_iter().zip(r.y.clone())),
+    );
+    println!("segment: PSNR-Y {y:.2} dB");
+    assert!(y >= 38.0, "PSNR-Y {y:.2} dB");
+
+    // Cancelled: nothing is left, as in every export.
+    let target = dir.file("cancelled.mp4.tmp");
+    let req = ExportRequest {
+        output_kind: OutputKind::PreviewSegment,
+        plan,
+        ..request(project, ExportQuality::High, target.clone())
+    };
+    let result = run_export(gpu, req, &Observer::cancelling_after(3));
+    assert_eq!(result, Err(ExportError::Cancelled));
+    assert!(!target.exists());
 }
 
 /// A short project of colour clips: `seconds` long, 30 fps, 320 x 180.

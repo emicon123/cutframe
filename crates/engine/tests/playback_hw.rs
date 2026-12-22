@@ -119,6 +119,7 @@ fn start_export(
         encoder: None,
     };
     let request = engine::export::run::ExportRequest {
+        output_kind: Default::default(),
         project: Arc::clone(project),
         plan: plan_video_export(project, &settings, None).expect("plan"),
         candidates: report.candidates(VideoCodec::H264, None),
