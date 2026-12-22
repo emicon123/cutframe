@@ -3,7 +3,7 @@
  * can be retimed, the timeline badges, and the targets of the freeze-frame and reverse actions.
  * Pure functions over the track list; Rust validates again and stays the source of truth.
  */
-import type { ClipId, ClipSource, MediaId, MediaKind, Speed, TrackKind } from "@/bindings";
+import type { ClipId, ClipSource, MediaId, MediaKind, Speed, SpeedCurveView, TrackKind } from "@/bindings";
 import { t } from "@/i18n";
 
 /** `Speed` is a percent of normal: 100 = 1×, within 10 ..= 10,000 (0.1× ..= 100×). */
@@ -39,7 +39,11 @@ export function speedFactorText(speed: Speed): string {
   return String(Number((speed / 100).toFixed(2)));
 }
 
-const NO_BADGES: readonly string[] = [];
+/** The badge of a clip with a speed curve: drawn as a small wave instead of a factor. */
+export const CURVE_BADGE = Symbol("speed curve");
+export type ClipBadge = string | typeof CURVE_BADGE;
+
+const NO_BADGES: readonly ClipBadge[] = [];
 const speedBadges = new Map<Speed, string>();
 
 function speedBadge(speed: Speed): string {
@@ -52,14 +56,22 @@ function speedBadge(speed: Speed): string {
 }
 
 /**
- * The badges drawn on a clip: its speed when not 1× ("2×"), a reverse marker, a freeze-frame
+ * The badges drawn on a clip: its speed when not 1× ("2×") or the curve sign, a reverse marker, a freeze-frame
  * marker. A plain clip gets one shared empty list, so the draw path allocates nothing for it.
  */
-export function clipBadges(source: ClipSource): readonly string[] {
+export function clipBadges({
+  source,
+  speedCurve,
+}: {
+  source: ClipSource;
+  speedCurve?: SpeedCurveView | null;
+}): readonly ClipBadge[] {
   if (source.kind === "freeze") return [t.timeline.badges.freeze];
-  if (source.kind !== "media" || (source.speed === NORMAL_SPEED && !source.reverse)) return NO_BADGES;
-  const badges: string[] = [];
-  if (source.speed !== NORMAL_SPEED) badges.push(speedBadge(source.speed));
+  if (source.kind !== "media") return NO_BADGES;
+  if (!speedCurve && source.speed === NORMAL_SPEED && !source.reverse) return NO_BADGES;
+  const badges: ClipBadge[] = [];
+  if (speedCurve) badges.push(CURVE_BADGE);
+  else if (source.speed !== NORMAL_SPEED) badges.push(speedBadge(source.speed));
   if (source.reverse) badges.push(t.timeline.badges.reverse);
   return badges;
 }

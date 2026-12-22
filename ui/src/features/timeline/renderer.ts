@@ -22,7 +22,7 @@ import {
 import type { DropPreview } from "./drop";
 import { normalizeRect, type Rect } from "./hitTest";
 import { type ClipMarks, DIAMOND_RADIUS, diamondY } from "./keyframeMarks";
-import { clipBadges } from "./retime";
+import { type ClipBadge, clipBadges, CURVE_BADGE } from "./retime";
 import { trackDimmed } from "./tracks";
 import {
   FADE_HANDLE_SIZE,
@@ -186,6 +186,8 @@ const LABEL_SHADE_HEIGHT = 40;
 const BADGE_HEIGHT = 15;
 const BADGE_PADDING = 5;
 const BADGE_GAP = 4;
+/** Width of the wave on the speed-curve badge. */
+const CURVE_SIGN_WIDTH = 14;
 
 /** The lane height a scene draws with. */
 export function sceneTrackHeight(scene: Scene): number {
@@ -319,7 +321,7 @@ function drawClips(ctx: CanvasRenderingContext2D, track: TrackView, top: number,
       ctx.fillText(scene.offlineLabel, after, top + 27);
       after += ctx.measureText(scene.offlineLabel).width + 8;
     }
-    drawBadges(ctx, clipBadges(clip.source), after, top + 25, Math.min(x + w, width) - 6, theme);
+    drawBadges(ctx, clipBadges(clip), after, top + 25, Math.min(x + w, width) - 6, theme);
     const markRight = Math.min(x + w, width) - 10;
     if (clip.link && w >= LINK_MARK_MIN_WIDTH) drawLinkMark(ctx, markRight, top + 13, theme.clipText);
     const groupMark = groupMarkOffset(clip, w);
@@ -615,7 +617,7 @@ function drawClipMarkers(
 /**
  * The filmstrip (video and freeze-frame clips) and waveform (audio clips, and video clips that
  * still play their own sound) of a media clip, over its used source range (`clipSourceMap`: the
- * speed stretches it, reverse mirrors it, a freeze frame repeats one frame). The clip's rounded
+ * speed or speed curve stretches it, reverse mirrors it, a freeze frame repeats one frame). The clip's rounded
  * rectangle is the clip path already. Products not loaded yet are skipped and drawn when they
  * arrive.
  */
@@ -671,12 +673,12 @@ function drawClipMedia(
 }
 
 /**
- * The speed, reverse and freeze badges as pills from `x` on the length line, while they fit
+ * The speed, speed-curve, reverse and freeze badges as pills from `x` on the length line, while they fit
  * before `right` (a narrow clip shows fewer or none).
  */
 function drawBadges(
   ctx: CanvasRenderingContext2D,
-  badges: readonly string[],
+  badges: readonly ClipBadge[],
   x: number,
   y: number,
   right: number,
@@ -687,17 +689,31 @@ function drawBadges(
   ctx.textBaseline = "middle";
   let left = x;
   for (const badge of badges) {
-    const w = ctx.measureText(badge).width + 2 * BADGE_PADDING;
+    const text = badge === CURVE_BADGE ? null : badge;
+    const w = (text === null ? CURVE_SIGN_WIDTH : ctx.measureText(text).width) + 2 * BADGE_PADDING;
     if (left + w > right) break;
     ctx.fillStyle = theme.badge;
     ctx.beginPath();
     ctx.roundRect(left, y, w, BADGE_HEIGHT, 4);
     ctx.fill();
     ctx.fillStyle = theme.clipText;
-    ctx.fillText(badge, left + BADGE_PADDING, y + BADGE_HEIGHT / 2 + 0.5);
+    if (text === null) drawCurveSign(ctx, left + BADGE_PADDING, y + BADGE_HEIGHT / 2, theme.clipText);
+    else ctx.fillText(text, left + BADGE_PADDING, y + BADGE_HEIGHT / 2 + 0.5);
     left += w + BADGE_GAP;
   }
   ctx.textBaseline = "top";
+}
+
+/** One wave, slow to fast and back: the clip has a speed curve (F2.95). */
+function drawCurveSign(ctx: CanvasRenderingContext2D, x: number, mid: number, color: string) {
+  const half = CURVE_SIGN_WIDTH / 2;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(x, mid + 3);
+  ctx.bezierCurveTo(x + half / 2, mid + 3, x + half / 2, mid - 3, x + half, mid - 3);
+  ctx.bezierCurveTo(x + half * 1.5, mid - 3, x + half * 1.5, mid + 3, x + 2 * half, mid + 3);
+  ctx.stroke();
 }
 
 /** The label shade gradient, in coordinates relative to the clip body's top; built once per colour. */

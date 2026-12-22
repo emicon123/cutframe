@@ -12,6 +12,7 @@ import {
   filmstripSlotWidth,
   peakLevel,
   readPeak,
+  sourceAt,
 } from "./clipVisuals";
 import type { Viewport } from "./geometry";
 
@@ -161,6 +162,56 @@ describe("source range mapping (F1.79, F1.81, F1.82)", () => {
     // Frame 40 is column 8 of tile 1, in every slot.
     expect(tiles.get.mock.calls.map(([, tile]) => tile)).toEqual([1, 1, 1]);
     expect(ctx.drawImage.mock.calls.map((call) => (call[1] as number) / 171)).toEqual([8, 8, 8]);
+  });
+});
+
+describe("speed-curve mapping (F2.95)", () => {
+  const source = { kind: "media", media: "m", sourceIn: 10 * S, speed: 100, reverse: false } as const;
+  // 1 s at 1×, then 1 s at 3×: 4 s of source.
+  const map = [
+    { offset: 0, source: 10 * S },
+    { offset: S, source: 11 * S },
+    { offset: 2 * S, source: 14 * S },
+  ];
+  const curved = { origin: 0, rate: 0, curve: map };
+
+  it("interpolates between the entries and holds the ends", () => {
+    expect([-1, 0, 0.5 * S, S, 1.5 * S, 2 * S, 3 * S].map((o) => sourceAt(curved, o) / S)).toEqual([
+      10, 10, 10.5, 11, 12.5, 14, 14,
+    ]);
+    // Reversed clips have a descending map.
+    const back = [
+      { offset: 0, source: 14 * S },
+      { offset: S, source: 11 * S },
+    ];
+    expect(sourceAt({ origin: 0, rate: 0, curve: back }, S / 2)).toBe(12.5 * S);
+  });
+
+  it("does not leak into the next clip drawn with the shared map", () => {
+    const clip = { duration: 4 * S, source, sourceEnd: 14 * S };
+    const first = clipSourceMap({ ...clip, speedCurve: { map } });
+    expect(first && sourceAt(first, 1.5 * S)).toBe(12.5 * S);
+    const plain = clipSourceMap(clip);
+    expect(plain && sourceAt(plain, 1.5 * S)).toBe(11.5 * S);
+  });
+
+  it("draws the filmstrip and the waveform through the map", () => {
+    const tiles = { get: vi.fn((_item: string, tile: number) => ({ tile }) as unknown as CanvasImageSource) };
+    const strip = recorder();
+    // Slots centred at 42.75, 128.25 and 199 px: 10.43, 11.85 and 13.97 s.
+    drawFilmstrip(asCtx(strip), layout, tiles, "m", curved, 0, 200, 0, 48, viewport, 1000);
+    expect(strip.drawImage.mock.calls.map((call) => (call[1] as number) / 171)).toEqual([10, 11, 13]);
+
+    // Loud from 12.5 s on: the second half of the 3× part, so from column 150.
+    const loud = new Int8Array(2 * 1400);
+    for (let b = 1250; b < 1400; b += 1) loud.set([-127, 127], 2 * b);
+    const wave = recorder();
+    drawClipWaveform(asCtx(wave), buildPeakLevels(loud, 100), curved, 0, 200, 10, 40, viewport, 1000);
+    const heights = wave.rect.mock.calls.map((call) => call[3] as number);
+    expect(heights).toHaveLength(200);
+    expect(heights[145]).toBe(1);
+    expect(heights[155]).toBe(40);
+    expect(heights[199]).toBe(40);
   });
 });
 

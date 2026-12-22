@@ -6,6 +6,7 @@ import { t } from "@/i18n";
 
 import {
   clipBadges,
+  CURVE_BADGE,
   freezeTarget,
   isRetimable,
   mediaKinds,
@@ -62,15 +63,28 @@ describe("clip badges (F1.79, F1.81, F1.82)", () => {
   });
 
   it("shows the speed when it is not 1×, a reverse and a freeze marker", () => {
-    expect(clipBadges(media(200))).toEqual(["2×"]);
-    expect(clipBadges(media(50, true))).toEqual(["0.5×", t.timeline.badges.reverse]);
-    expect(clipBadges(media(100, true))).toEqual([t.timeline.badges.reverse]);
-    expect(clipBadges({ kind: "freeze", media: "v", sourceTime: 5 })).toEqual([t.timeline.badges.freeze]);
+    expect(clipBadges({ source: media(200) })).toEqual(["2×"]);
+    expect(clipBadges({ source: media(50, true) })).toEqual(["0.5×", t.timeline.badges.reverse]);
+    expect(clipBadges({ source: media(100, true) })).toEqual([t.timeline.badges.reverse]);
+    expect(clipBadges({ source: { kind: "freeze", media: "v", sourceTime: 5 } })).toEqual([
+      t.timeline.badges.freeze,
+    ]);
+  });
+
+  it("shows the curve sign instead of a factor for a speed curve (F2.95)", () => {
+    const speedCurve = { points: [], map: [] };
+    expect(clipBadges({ source: media(), speedCurve })).toEqual([CURVE_BADGE]);
+    expect(clipBadges({ source: media(100, true), speedCurve })).toEqual([
+      CURVE_BADGE,
+      t.timeline.badges.reverse,
+    ]);
   });
 
   it("gives plain clips one shared empty list", () => {
-    expect(clipBadges(media())).toEqual([]);
-    expect(clipBadges(media())).toBe(clipBadges({ kind: "color", color: "#ffffffff" }));
+    expect(clipBadges({ source: media() })).toEqual([]);
+    expect(clipBadges({ source: media() })).toBe(
+      clipBadges({ source: { kind: "color", color: "#ffffffff" } }),
+    );
   });
 });
 

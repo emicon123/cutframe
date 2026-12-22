@@ -285,7 +285,7 @@ registered once.
 | `editActions.ts` | split, delete, ripple delete, trim to playhead, copy/cut/paste/duplicate, magnetic, freeze frame, reverse, markers, `addBeatMarker` (**B**: one `addMarker` per tap at the drawn playhead, a toast when no clip with sound is under it) |
 | `TrackHeaders.tsx` | the header column; video and audio tracks get the track volume button (`VolumePopover`, `setTrackVolume`, works on locked tracks, double-click resets to 100 %) and a 3 px level meter along the bottom (F2.81, F2.82) |
 | `renderer.ts` | canvas 2D drawing: ruler, lanes, clips (filmstrip, waveform, label shade, speed/reverse/freeze badges, link and group markers), gap, offline hatch, drop ghost, snap line, marquee |
-| `clipVisuals.ts` | source range → filmstrip frame/tile mapping (`clipSourceMap`: `sourceIn .. sourceEnd`, mirrored when reversed, one frame for a freeze), waveform zoom levels (`buildPeakLevels`), filmstrip and waveform drawing |
+| `clipVisuals.ts` | source range → filmstrip frame/tile mapping (`clipSourceMap`: `sourceIn .. sourceEnd`, mirrored when reversed, one frame for a freeze; `sourceAt` interpolates in `ClipView.speedCurve.map` for a clip with a speed curve, the mapping itself stays in Rust), waveform zoom levels (`buildPeakLevels`), filmstrip and waveform drawing |
 | `transitions.ts` | **pure** transitions (task 0550): cuts of a video track (`cutsOf`, `locateCut`), the window `[cut - floor(d/2), cut + ceil(d/2))`, the no-handle bands from `ClipView.handles` (`missingBands`), block span and rows (lower half of the clip body, at least 12 px), `transitionHit` (edges / body), `cutAtEdge`, `cutDropTarget` (nearest cut within 32 px for a library drag), `edgeDragDuration` (absolute duration, twice the drag, whole frames, at least `MIN_TRANSITION_FRAMES`) and `applyToAllClips` |
 | `keyframeMarks.ts` | **pure** keyframe diamonds of the selected clips (task 0520, F2.58): one per clip-local time (all properties), drawing position, hit-testing, press selection (`pressMarks`), and the `moveKeyframes` offset of a drag (`keyDragOffset`: whole frames rounded like Rust, snapped to playhead / markers / clip edges, `clipOffset` clamps per clip as Rust does) |
 | `volumeLine.ts` | **pure** volume line ("rubber band", F2.80) on clips with sound (`clip.audio` set): its y on the inspector slider's linear scale (bottom 0 %, top 400 %, 100 % a quarter up), `volumePath` (a static line, or the keyframed curve: held before the first and after the last point, `linear` a line, `hold` a step, named/custom easings a Bézier through the segment box, exact because y is linear in gain), `drawnGainAt` (draw-only, for the fade knees), `volumeLineHit` (clip body only, within 4 px of the drawn curve; `locked` and `animated` flags), `volumePointHit` (6 px points, also at the clip edges), `volumeToggleTime` (Ctrl/Cmd+click time), `volumePointDrag` (time on timeline frames, snapped to the clip's edges, the playhead and markers, clamped into the clip; value like `volumeDragGain`), `volumeDragGain` (relative to the press, absolute gain sent, 100 % detent, Shift = tenth speed) and the percent/dB readout |
@@ -358,7 +358,7 @@ stateDiagram-v2
   source; mirrored when reversed), freeze-frame clips repeat the frame at their `sourceTime`, audio
   clips and video clips that still play their sound show the waveform (under the filmstrip on video
   clips) over the same range. Retimed, reversed and freeze clips get badges ("2×", "Reverse",
-  "Freeze") after their length. The draw path only calls `ProductCache.get`
+  "Freeze", a wave for a speed curve) after their length. The draw path only calls `ProductCache.get`
   (no decoding, no awaiting, no allocation on a hit); a miss queues a load, the most recently drawn
   products load first (at most 4 at once), products scrolled away before loading are dropped from
   the queue, and a finished load requests a redraw. Tiles hold at most 128 MB, waveform levels 48 MB.
@@ -594,7 +594,16 @@ selections and is hidden when every selected clip's media has a one-channel audi
   a ±3 detent at the centre, shown as "L40" / "C" / "R25" (`values.ts` `formatPan`/`parsePan`),
   not animatable; a double-click on the slider resets it to centre. Speed: `setClipSpeed` (slider, field, presets
   0.25/0.5/1/2/4), `setClipProperty(preservePitch)` on the clips with sound, `setClipReverse`, the
-  resulting duration and "muted above 4×". Duration (images, colour, freeze): seconds field →
+  resulting duration and "muted above 4×". The section has two tabs, Constant and Curve
+  (F2.95, design `compound-group-speed-curves.md` §3): opening Curve only shows it, the first edit
+  makes the curve; choosing Constant on a clip with a curve commits `setClipSpeed` at its average
+  speed, so its length stays. `SPEED_CURVE_PRESETS` draws the preset buttons.
+  `SpeedCurveEditor.tsx` is an SVG graph with one HTML `role="slider"` per point (focus, arrow
+  keys, Shift for fine steps, Home / End, Delete); `speedCurve.ts` is the pure part (log axis,
+  limits of `setSpeedCurve`, insert / move / remove). A drag is one gesture that sends the whole
+  curve, measured from the press, in shares of the clip, so the changing duration does not move
+  points. The playhead line follows `playheadStore` without rendering. With several clips the
+  first curve shows, a note says when they differ, and an edit goes to all. Duration (images, colour, freeze): seconds field →
   `trimClip(end, start + value, commit)`.
 
 **Preview area** (`features/preview/PreviewArea.tsx`): chooses `NativePreviewSlot`, `FramePreview` or

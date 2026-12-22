@@ -1247,6 +1247,28 @@ export const en = {
       /** The clip length the speed results in. */
       duration: "Duration",
       mutedAbove: "Sound is muted above 4×.",
+      /** Names the pair of tabs: constant speed or a curve. */
+      mode: "Speed mode",
+      constant: "Constant",
+      curve: {
+        title: "Curve",
+        presets: "Curve presets",
+        names: {
+          montage: "Montage",
+          hero: "Hero",
+          bullet: "Bullet",
+          jumpCut: "Jump cut",
+          flashIn: "Flash in",
+          flashOut: "Flash out",
+        },
+        graph: "Speed curve",
+        point: (index: number, count: number) => `Curve point ${index} of ${count}`,
+        pointValue: (factor: string, position: number) => `${factor}× at ${position}% of the clip`,
+        addPoint: "Add point",
+        hint: "Double-click to add a point. Double-click a point or press Delete to remove it.",
+        mixed: "The clips have different speeds. A change here applies to all of them.",
+        mutedAbove: "Sound is muted where the speed is above 4×.",
+      },
     },
     /** Images, colour cards and freeze frames. */
     still: {

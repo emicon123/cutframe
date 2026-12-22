@@ -4,18 +4,50 @@
  * the `media://` products, and the canvas drawing. Pure and allocation-free on the draw path; no
  * React in here.
  */
-import { type ClipSource, FILMSTRIP_FRAME_HEIGHT, type FilmstripLayout, type Time } from "@/bindings";
+import {
+  type ClipSource,
+  type CurveMapPoint,
+  FILMSTRIP_FRAME_HEIGHT,
+  type FilmstripLayout,
+  type SpeedCurveView,
+  type Time,
+} from "@/bindings";
 import { FLICKS_PER_SECOND } from "@/lib/time";
 
 import type { Viewport } from "./geometry";
 
 /**
- * A linear map from a timeline offset inside a clip (flicks from its start) to the media time
- * drawn there: `origin + offset × rate`. The clip's width spans its whole used source range, so
+ * A map from a timeline offset inside a clip (flicks from its start) to the media time drawn
+ * there (`sourceAt`): `origin + offset × rate`, or for a clip with a speed curve (F2.95) linear
+ * between the entries of `curve`, which Rust computes. Without a curve the clip's width spans its whole used source range, so
  * `rate` is the speed (negative when reversed, 0 for a freeze frame). Display only: Rust owns the
  * exact frame mapping (`Clip::source_time`).
  */
-export type SourceMap = { origin: number; rate: number };
+export type SourceMap = {
+  origin: number;
+  rate: number;
+  curve?: readonly CurveMapPoint[] | undefined;
+};
+
+/** The media time at `offset` flicks into the clip. Allocation-free: called per drawn column. */
+export function sourceAt(map: SourceMap, offset: number): number {
+  const { curve } = map;
+  const first = curve?.[0];
+  const end = curve?.[curve.length - 1];
+  if (!curve || !first || !end) return map.origin + offset * map.rate;
+  if (offset <= first.offset) return first.source;
+  if (offset >= end.offset) return end.source;
+  let lo = 0;
+  let hi = curve.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if ((curve[mid]?.offset ?? 0) <= offset) lo = mid;
+    else hi = mid;
+  }
+  const a = curve[lo] ?? first;
+  const b = curve[hi] ?? end;
+  return a.source + ((b.source - a.source) * (offset - a.offset)) / (b.offset - a.offset);
+}
 
 /** Reused by `clipSourceMap` on the draw path. */
 const sourceMapScratch: SourceMap = { origin: 0, rate: 1 };
@@ -23,13 +55,19 @@ const sourceMapScratch: SourceMap = { origin: 0, rate: 1 };
 /**
  * The source map of a media or freeze clip, written into `out`; `null` for colour and text clips.
  * Media clips map their width linearly onto `sourceIn .. sourceEnd` (from `sourceEnd` down when
- * reversed); a freeze clip shows its `sourceTime` everywhere.
+ * reversed), or through their speed curve; a freeze clip shows its `sourceTime` everywhere.
  */
 export function clipSourceMap(
-  clip: { duration: Time; source: ClipSource; sourceEnd?: Time | null },
+  clip: {
+    duration: Time;
+    source: ClipSource;
+    sourceEnd?: Time | null;
+    speedCurve?: Pick<SpeedCurveView, "map"> | null;
+  },
   out: SourceMap = sourceMapScratch,
 ): SourceMap | null {
   const { source } = clip;
+  out.curve = clip.speedCurve?.map;
   if (source.kind === "freeze") {
     out.origin = source.sourceTime;
     out.rate = 0;
@@ -83,7 +121,7 @@ export function drawFilmstrip<Key>(
     if (k * slot >= w) break;
     // A partial last slot shows the frame just before the clip's end.
     const offset = Math.min((k + 0.5) * slot, Math.max(0, w - 1));
-    const frame = filmstripFrame(layout, map.origin + offset * viewport.flicksPerPixel * map.rate);
+    const frame = filmstripFrame(layout, sourceAt(map, offset * viewport.flicksPerPixel));
     const image = tiles.get(item, Math.floor(frame / layout.framesPerTile));
     if (!image) continue;
     const column = frame % layout.framesPerTile;
@@ -189,9 +227,18 @@ export function drawClipWaveform(
   // One path and one fill for all bars: far cheaper than a fill per bar.
   ctx.beginPath();
   for (let column = left; column < right; column += 1) {
-    const at = (map.origin + (column - x) * viewport.flicksPerPixel * map.rate) * bucketsPerFlick;
-    const from = Math.min(at, at + step);
-    const peak = readPeak(peaks, level, Math.floor(from), Math.floor(from + perPixel));
+    const offset = (column - x) * viewport.flicksPerPixel;
+    const at = sourceAt(map, offset) * bucketsPerFlick;
+    let peak;
+    if (map.curve) {
+      // The speed changes along the clip, so each column covers its own number of buckets.
+      const next = sourceAt(map, offset + viewport.flicksPerPixel) * bucketsPerFlick;
+      const columnLevel = peakLevel(Math.abs(next - at), peaks.levels.length);
+      peak = readPeak(peaks, columnLevel, Math.floor(Math.min(at, next)), Math.floor(Math.max(at, next)));
+    } else {
+      const from = Math.min(at, at + step);
+      peak = readPeak(peaks, level, Math.floor(from), Math.floor(from + perPixel));
+    }
     const top = mid - peak.max * scale;
     ctx.rect(column, top, 1, Math.max(1, mid - peak.min * scale - top));
   }
