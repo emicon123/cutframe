@@ -17,6 +17,7 @@ import {
   logsDir,
   readAppState,
   removeDir,
+  seedPreferences,
   startApp,
   stopApp,
   waitForExit,
@@ -24,6 +25,17 @@ import {
 } from "./app.ts";
 import { connect } from "./connect.ts";
 import { RESULTS_DIR } from "./paths.ts";
+
+/**
+ * Proxies and background rendering start off, so automatic work never changes the timing of a spec.
+ * A spec about them turns on what it needs and turns it off again.
+ */
+const AUTOMATIC_OPTIONS_OFF = {
+  schemaVersion: 6,
+  useProxies: false,
+  autoProxies: false,
+  autoRenderCache: false,
+};
 
 export default async function globalSetup(): Promise<() => Promise<void>> {
   // A run that was killed before its teardown may have left its app behind.
@@ -61,6 +73,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   };
 
   try {
+    seedPreferences(dataDir, AUTOMATIC_OPTIONS_OFF);
     const state = await startApp({ dataDir, port: DEFAULT_CDP_PORT });
     writeAppState(state);
     const { browser } = await connect(state.port);

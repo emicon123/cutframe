@@ -3348,7 +3348,17 @@ export type IpcError =
  *  `openRecorder`: the operating system denied access to the microphone (Windows: Settings →
  *  Privacy & security → Microphone → "Let desktop apps access your microphone").
  */
-{ kind: "microphoneBlocked"; message: string };
+{ kind: "microphoneBlocked"; message: string } | 
+/**
+ *  Not enough free disk space to make a proxy or a rendered preview (or a write ran out of
+ *  it); the partial file was deleted.
+ */
+{ kind: "diskFull"; message: string } | 
+/**
+ *  The limit for proxies and rendered previews (`videoCacheLimitGb`) is reached and everything
+ *  in the store is in use.
+ */
+{ kind: "cacheFull"; message: string };
 
 /**  The end of a job. After `cancel_job` the result is `{ Err: { kind: "cancelled" } }`. */
 export type JobFinished = {
@@ -4220,6 +4230,17 @@ export type Preferences_Deserialize = {
 	 *  transport stays paused and the take goes at the playhead.
 	 */
 	recordingPlayTimeline?: boolean,
+	/**
+	 *  The preview shows a ready proxy instead of the original (v6, `performance.md` §4.5).
+	 *  Export always uses the original.
+	 */
+	useProxies?: boolean,
+	/**  Make proxies for heavy media without being asked (v6). */
+	autoProxies?: boolean,
+	/**  Render heavy parts of the timeline while the app is idle (v6). */
+	autoRenderCache?: boolean,
+	/**  Limit for proxies and rendered previews together, in GiB, 5 ..= 500 (v6). */
+	videoCacheLimitGb?: number,
 };
 
 export type Preferences_Serialize = {
@@ -4266,6 +4287,17 @@ export type Preferences_Serialize = {
 	 *  transport stays paused and the take goes at the playhead.
 	 */
 	recordingPlayTimeline: boolean,
+	/**
+	 *  The preview shows a ready proxy instead of the original (v6, `performance.md` §4.5).
+	 *  Export always uses the original.
+	 */
+	useProxies: boolean,
+	/**  Make proxies for heavy media without being asked (v6). */
+	autoProxies: boolean,
+	/**  Render heavy parts of the timeline while the app is idle (v6). */
+	autoRenderCache: boolean,
+	/**  Limit for proxies and rendered previews together, in GiB, 5 ..= 500 (v6). */
+	videoCacheLimitGb: number,
 };
 
 /**  A rectangle in preview-window pixels (see `PreviewPoint`). It may extend past the window. */

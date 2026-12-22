@@ -10,7 +10,7 @@ import { VoiceoverPanel } from "./VoiceoverPanel";
 import { useVoiceoverStore } from "./voiceoverStore";
 
 const PREFS: Preferences = {
-  schemaVersion: 5,
+  schemaVersion: 6,
   autosaveInterval: null,
   defaultImageDuration: 0,
   defaultTransitionDuration: 0,
@@ -23,6 +23,10 @@ const PREFS: Preferences = {
   recordingTimelineSound: true,
   recordingLatency: 0,
   recordingPlayTimeline: true,
+  useProxies: true,
+  autoProxies: true,
+  autoRenderCache: true,
+  videoCacheLimitGb: 20,
 };
 
 beforeEach(() => {

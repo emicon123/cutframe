@@ -128,6 +128,17 @@ export async function waitForExit(pid: number, timeoutMs = 15_000): Promise<void
   while (isRunning(pid) && Date.now() < deadline) await sleep(100);
 }
 
+/**
+ * Writes `preferences.json` into a data folder before the app's first start. Fields left out take
+ * the app's defaults; the app migrates an older `schemaVersion` itself.
+ */
+export function seedPreferences(dataDir: string, preferences: Record<string, unknown>): void {
+  // The config folder of `src-tauri/src/e2e.rs`.
+  const dir = join(dataDir, "config");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "preferences.json"), JSON.stringify(preferences, null, 2));
+}
+
 export function writeAppState(state: AppState, file = APP_STATE_FILE): void {
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify(state, null, 2));

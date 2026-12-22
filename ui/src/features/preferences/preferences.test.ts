@@ -22,7 +22,7 @@ import {
 } from "./preferences";
 
 const prefs = (overrides: Partial<Preferences> = {}): Preferences => ({
-  schemaVersion: 5,
+  schemaVersion: 6,
   autosaveInterval: 60 * FLICKS_PER_SECOND,
   defaultImageDuration: 5 * FLICKS_PER_SECOND,
   defaultTransitionDuration: FLICKS_PER_SECOND / 2,
@@ -35,6 +35,10 @@ const prefs = (overrides: Partial<Preferences> = {}): Preferences => ({
   recordingTimelineSound: true,
   recordingLatency: 0,
   recordingPlayTimeline: true,
+  useProxies: true,
+  autoProxies: true,
+  autoRenderCache: true,
+  videoCacheLimitGb: 20,
   ...overrides,
 });
 
@@ -154,7 +158,7 @@ describe("preferencesFromForm", () => {
       initial,
     );
     expect(result).toEqual({
-      schemaVersion: 5,
+      schemaVersion: 6,
       autosaveInterval: 120 * FLICKS_PER_SECOND,
       defaultImageDuration: 2.5 * FLICKS_PER_SECOND,
       defaultTransitionDuration: FLICKS_PER_SECOND,
@@ -167,6 +171,10 @@ describe("preferencesFromForm", () => {
       recordingTimelineSound: true,
       recordingLatency: 0,
       recordingPlayTimeline: true,
+      useProxies: true,
+      autoProxies: true,
+      autoRenderCache: true,
+      videoCacheLimitGb: 20,
     });
   });
 

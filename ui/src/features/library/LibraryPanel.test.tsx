@@ -54,7 +54,7 @@ const EFFECTS: EffectInfo_Serialize[] = [
 ];
 
 const PREFERENCES: Preferences_Serialize = {
-  schemaVersion: 5,
+  schemaVersion: 6,
   autosaveInterval: null,
   defaultImageDuration: 3_528_000_000,
   defaultTransitionDuration: 352_800_000,
@@ -67,6 +67,10 @@ const PREFERENCES: Preferences_Serialize = {
   recordingTimelineSound: true,
   recordingLatency: 0,
   recordingPlayTimeline: true,
+  useProxies: true,
+  autoProxies: true,
+  autoRenderCache: true,
+  videoCacheLimitGb: 20,
 };
 
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));

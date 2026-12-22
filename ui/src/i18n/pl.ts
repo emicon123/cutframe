@@ -768,6 +768,8 @@ export const pl: Translations = {
       invalidSubtitles: "Plik nie zawiera napisów, których można użyć",
       invalidLut: "Plik nie jest obsługiwanym plikiem LUT 3D .cube",
       microphoneBlocked: `Dostęp do mikrofonu jest zablokowany. W Windows włącz Ustawienia > Prywatność i ochrona > Mikrofon > Zezwalaj aplikacjom klasycznym na dostęp do mikrofonu. W macOS zezwól aplikacji ${APP_NAME} w Ustawieniach systemowych > Prywatność i ochrona > Mikrofon`,
+      diskFull: "Za mało wolnego miejsca na dysku.",
+      cacheFull: "Osiągnięto limit pamięci podręcznej. Zwiększ go w Preferencjach.",
     },
     unknown: "Coś poszło nie tak",
   },

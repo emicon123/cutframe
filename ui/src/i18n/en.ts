@@ -864,6 +864,8 @@ export const en = {
       invalidSubtitles: "The file has no usable subtitles",
       invalidLut: "The file is not a usable 3D .cube LUT",
       microphoneBlocked: `Microphone access is blocked. On Windows, turn on Settings > Privacy & security > Microphone > Let desktop apps access your microphone. On macOS, allow ${APP_NAME} in System Settings > Privacy & Security > Microphone`,
+      diskFull: "There is not enough free disk space.",
+      cacheFull: "The cache limit is reached. Raise it in Preferences.",
     } satisfies Record<IpcError["kind"], string>,
     /** Shown for an unknown kind or a failure that is not an `IpcError`. */
     unknown: "Something went wrong",

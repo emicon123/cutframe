@@ -25,7 +25,7 @@ const MIC: AudioInput = { id: "mic", name: "USB mic", isDefault: false, channels
 const BUILT_IN: AudioInput = { id: "built-in", name: "Built-in", isDefault: true, channels: 1 };
 
 const PREFS: Preferences = {
-  schemaVersion: 5,
+  schemaVersion: 6,
   autosaveInterval: null,
   defaultImageDuration: 0,
   defaultTransitionDuration: 0,
@@ -38,6 +38,10 @@ const PREFS: Preferences = {
   recordingTimelineSound: false,
   recordingLatency: 0,
   recordingPlayTimeline: true,
+  useProxies: true,
+  autoProxies: true,
+  autoRenderCache: true,
+  videoCacheLimitGb: 20,
 };
 
 let calls: [string, unknown][];

@@ -70,7 +70,7 @@ describe("errorKindText", () => {
   });
 
   it("falls back to generic text for an unknown kind", () => {
-    expect(errorKindText("diskFull")).toBe(t.errors.unknown);
+    expect(errorKindText("madeUpKind")).toBe(t.errors.unknown);
     expect(errorKindText("constructor")).toBe(t.errors.unknown);
   });
 });

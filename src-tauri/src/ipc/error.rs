@@ -83,6 +83,14 @@ pub enum IpcError {
     /// Privacy & security → Microphone → "Let desktop apps access your microphone").
     #[error("{0}")]
     MicrophoneBlocked(String),
+    /// Not enough free disk space to make a proxy or a rendered preview (or a write ran out of
+    /// it); the partial file was deleted.
+    #[error("{0}")]
+    DiskFull(String),
+    /// The limit for proxies and rendered previews (`videoCacheLimitGb`) is reached and everything
+    /// in the store is in use.
+    #[error("{0}")]
+    CacheFull(String),
 }
 
 impl IpcError {
@@ -162,6 +170,8 @@ mod tests {
             (IpcError::InvalidSubtitles("x".into()), "invalidSubtitles"),
             (IpcError::InvalidLut("x".into()), "invalidLut"),
             (IpcError::MicrophoneBlocked("x".into()), "microphoneBlocked"),
+            (IpcError::DiskFull("x".into()), "diskFull"),
+            (IpcError::CacheFull("x".into()), "cacheFull"),
         ];
         for (error, kind) in cases {
             assert_eq!(

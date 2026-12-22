@@ -19,7 +19,7 @@ use serde_json::Value;
 use crate::ipc::types::InputChannel;
 use crate::project_file;
 
-pub const CURRENT_PREFERENCES_VERSION: u32 = 5;
+pub const CURRENT_PREFERENCES_VERSION: u32 = 6;
 
 /// File name inside the app config directory.
 pub const FILE_NAME: &str = "preferences.json";
@@ -32,6 +32,8 @@ const DEFAULT_AUTOSAVE_SECONDS: i64 = 60;
 const AUTOSAVE_RANGE_SECONDS: (i64, i64) = (15, 3_600);
 /// 0.1 s in flicks.
 const TENTH_SECOND: i64 = FLICKS_PER_SECOND / 10;
+const DEFAULT_VIDEO_CACHE_LIMIT_GB: u32 = 20;
+const VIDEO_CACHE_LIMIT_RANGE_GB: (u32, u32) = (5, 500);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", default)]
@@ -67,6 +69,15 @@ pub struct Preferences {
     /// A take plays the timeline from the playhead (v5, `audio-polish.md` §3.6); off: the
     /// transport stays paused and the take goes at the playhead.
     pub recording_play_timeline: bool,
+    /// The preview shows a ready proxy instead of the original (v6, `performance.md` §4.5).
+    /// Export always uses the original.
+    pub use_proxies: bool,
+    /// Make proxies for heavy media without being asked (v6).
+    pub auto_proxies: bool,
+    /// Render heavy parts of the timeline while the app is idle (v6).
+    pub auto_render_cache: bool,
+    /// Limit for proxies and rendered previews together, in GiB, 5 ..= 500 (v6).
+    pub video_cache_limit_gb: u32,
 }
 
 /// UI language. The UI picks its translation table by this key; `System` follows the Windows
@@ -96,6 +107,10 @@ impl Default for Preferences {
             recording_timeline_sound: true,
             recording_latency: Time::ZERO,
             recording_play_timeline: true,
+            use_proxies: true,
+            auto_proxies: true,
+            auto_render_cache: true,
+            video_cache_limit_gb: DEFAULT_VIDEO_CACHE_LIMIT_GB,
         }
     }
 }
@@ -123,7 +138,8 @@ impl Preferences {
         check_transition_duration(self.default_transition_duration)?;
         check_cache_dir(self.cache_dir.as_deref())?;
         check_favorite_effects(&self.favorite_effects)?;
-        check_recording_latency(self.recording_latency)
+        check_recording_latency(self.recording_latency)?;
+        check_video_cache_limit(self.video_cache_limit_gb)
     }
 
     /// Replaces each invalid field with its default (logged), so a bad value never stops the
@@ -167,6 +183,12 @@ impl Preferences {
             check_recording_latency(self.recording_latency).is_err(),
         ) {
             self.recording_latency = defaults.recording_latency;
+        }
+        if fix(
+            "videoCacheLimitGb",
+            check_video_cache_limit(self.video_cache_limit_gb).is_err(),
+        ) {
+            self.video_cache_limit_gb = defaults.video_cache_limit_gb;
         }
         // A bad or repeated id is dropped, not the whole list: a package can disappear and come
         // back, and the user's other stars still mean something.
@@ -250,6 +272,15 @@ fn check_recording_latency(latency: Time) -> Result<(), PreferencesError> {
     )
 }
 
+fn check_video_cache_limit(limit_gb: u32) -> Result<(), PreferencesError> {
+    let (min, max) = VIDEO_CACHE_LIMIT_RANGE_GB;
+    if (min..=max).contains(&limit_gb) {
+        Ok(())
+    } else {
+        Err(PreferencesError::OutOfRange("videoCacheLimitGb"))
+    }
+}
+
 fn check_cache_dir(dir: Option<&str>) -> Result<(), PreferencesError> {
     match dir {
         Some(dir) if !Path::new(dir).is_absolute() => Err(PreferencesError::RelativeCacheDir),
@@ -324,7 +355,7 @@ type Step = fn(Value) -> Value;
 
 /// `MIGRATIONS[i]` upgrades version `i + 1` to `i + 2`.
 const MIGRATIONS: [Step; CURRENT_PREFERENCES_VERSION as usize - 1] =
-    [v1_to_v2, v2_to_v3, v3_to_v4, v4_to_v5];
+    [v1_to_v2, v2_to_v3, v3_to_v4, v4_to_v5, v5_to_v6];
 
 /// v2 adds `system` and `pl` to `language`. English was the only choice in v1, never a decision
 /// of the user, so a v1 `en` becomes `system` (the UI then follows the Windows language).
@@ -355,6 +386,13 @@ fn v3_to_v4(mut value: Value) -> Value {
 fn v4_to_v5(mut value: Value) -> Value {
     value["recordingPlayTimeline"] = true.into();
     value["schemaVersion"] = 5.into();
+    value
+}
+
+/// v6 adds the proxy and render-cache fields (task 0700). Their defaults are right for an older
+/// file, so the step only bumps the version.
+fn v5_to_v6(mut value: Value) -> Value {
+    value["schemaVersion"] = 6.into();
     value
 }
 
@@ -577,6 +615,21 @@ mod tests {
     }
 
     #[test]
+    fn video_cache_limit_is_5_to_500_gb() {
+        for (limit, ok) in [(0, false), (4, false), (5, true), (500, true), (501, false)] {
+            let mut prefs = Preferences {
+                video_cache_limit_gb: limit,
+                ..Preferences::default()
+            };
+            assert_eq!(prefs.validate().is_ok(), ok, "{limit} GB");
+            if !ok {
+                assert_eq!(prefs.sanitize(), ["videoCacheLimitGb"]);
+                assert_eq!(prefs.video_cache_limit_gb, 20);
+            }
+        }
+    }
+
+    #[test]
     fn cache_dir_must_be_absolute() {
         let mut prefs = Preferences {
             cache_dir: Some("relative/cache".into()),
@@ -679,6 +732,14 @@ mod tests {
         let v5 = load(&fixtures()[4].1).unwrap().preferences;
         assert!(!v5.recording_play_timeline);
         assert_eq!(v5.recording_latency, Time(FLICKS_PER_SECOND / 10));
+        assert!(
+            v5.use_proxies && v5.auto_proxies && v5.auto_render_cache,
+            "v6 defaults"
+        );
+        assert_eq!(v5.video_cache_limit_gb, 20, "v6 default");
+        let v6 = load(&fixtures()[5].1).unwrap().preferences;
+        assert!(!v6.use_proxies && !v6.auto_proxies && !v6.auto_render_cache);
+        assert_eq!(v6.video_cache_limit_gb, 50);
     }
 
     #[test]
@@ -720,6 +781,34 @@ mod tests {
                 "language": "pl",
                 "recordingPlayTimeline": true
             })
+        );
+    }
+
+    #[test]
+    fn v5_to_v6_only_bumps_the_version() {
+        let migrated = v5_to_v6(serde_json::json!({ "schemaVersion": 5, "language": "pl" }));
+        assert_eq!(
+            migrated,
+            serde_json::json!({ "schemaVersion": 6, "language": "pl" })
+        );
+    }
+
+    /// The e2e run seeds a file with only these fields (`e2e/src/global-setup.ts`).
+    #[test]
+    fn a_partial_file_can_switch_the_automatic_options_off() {
+        let loaded = load(
+            r#"{ "schemaVersion": 6, "useProxies": false, "autoProxies": false,
+                 "autoRenderCache": false }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            loaded.preferences,
+            Preferences {
+                use_proxies: false,
+                auto_proxies: false,
+                auto_render_cache: false,
+                ..Preferences::default()
+            }
         );
     }
 
@@ -791,7 +880,7 @@ mod tests {
         assert_eq!(
             value,
             serde_json::json!({
-                "schemaVersion": 5,
+                "schemaVersion": 6,
                 "autosaveInterval": null,
                 "defaultImageDuration": 3_528_000_000_i64,
                 "defaultTransitionDuration": 352_800_000,
@@ -804,6 +893,10 @@ mod tests {
                 "recordingTimelineSound": true,
                 "recordingLatency": 0,
                 "recordingPlayTimeline": true,
+                "useProxies": true,
+                "autoProxies": true,
+                "autoRenderCache": true,
+                "videoCacheLimitGb": 20,
             })
         );
     }
@@ -820,8 +913,8 @@ mod tests {
     #[test]
     fn rejects_newer_missing_and_broken_files() {
         assert!(matches!(
-            load(r#"{ "schemaVersion": 6 }"#),
-            Err(LoadError::TooNew { found: 6 })
+            load(r#"{ "schemaVersion": 7 }"#),
+            Err(LoadError::TooNew { found: 7 })
         ));
         for text in [
             "{}",
@@ -892,7 +985,7 @@ mod tests {
         assert_eq!(startup.backup_of_version, Some(1), "older version");
         assert_eq!(startup.preferences.autosave_interval, Some(secs(120)));
 
-        fs::write(&path, &fixtures()[4].1).unwrap();
+        fs::write(&path, &fixtures()[5].1).unwrap();
         let startup = read_startup(&path);
         assert_eq!(startup.backup_of_version, None, "current version");
         assert_eq!(startup.preferences.favorite_effects.len(), 1);

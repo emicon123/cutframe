@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 6,
+  "autosaveInterval": 63504000000,
+  "defaultImageDuration": 2822400000,
+  "defaultTransitionDuration": 352800000,
+  "language": "pl",
+  "cacheDir": null,
+  "favoriteEffects": ["warm-film"],
+  "recordingInput": "wasapi:{0.0.1.00000000}.{mic}",
+  "recordingChannel": "second",
+  "recordingCountdown": false,
+  "recordingTimelineSound": false,
+  "recordingLatency": 70560000,
+  "recordingPlayTimeline": false,
+  "useProxies": false,
+  "autoProxies": false,
+  "autoRenderCache": false,
+  "videoCacheLimitGb": 50
+}
