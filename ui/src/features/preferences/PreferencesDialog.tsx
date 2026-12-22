@@ -37,6 +37,8 @@ import {
   secondsErrorText,
   TRANSITION_DURATION_RANGE,
   validateForm,
+  VIDEO_CACHE_LIMIT_RANGE,
+  videoCacheLimitErrorText,
 } from "./preferences";
 import {
   clearCache,
@@ -64,6 +66,7 @@ const FIELD_TAB: Readonly<Record<FormField, TabId>> = {
   imageSeconds: "editing",
   transitionSeconds: "editing",
   latencyMs: "audio",
+  videoCacheLimitGb: "cache",
 };
 
 const LANGUAGES: readonly UiLanguage[] = ["system", "en", "pl"];
@@ -188,7 +191,7 @@ function PreferencesBody({ base, onDone }: { base: Preferences; onDone: () => vo
             <IntegrationsTab />
           </TabsContent>
           <TabsContent value="cache">
-            <CacheTab base={base} />
+            <CacheTab base={base} form={form} errors={errors} rejected={rejected} edit={edit} />
           </TabsContent>
           <TabsContent value="shortcuts">
             <ShortcutsTab />
@@ -221,7 +224,7 @@ type FormTabProps = {
   edit: (patch: Partial<PreferencesForm>) => void;
 };
 
-/** The text under a seconds field: a local validation hint, or Rust's rejection. */
+/** The text under a time field: a local validation hint, or Rust's rejection. */
 function fieldError(
   field: FormField,
   range: SecondsRange,
@@ -271,7 +274,7 @@ function GeneralTab(props: FormTabProps) {
           {t.preferences.general.autosave}
         </label>
         {form.autosaveEnabled ? (
-          <SecondsInput
+          <NumberInput
             id={ids.interval}
             label={t.preferences.general.autosaveInterval}
             value={form.autosaveSeconds}
@@ -302,7 +305,7 @@ function EditingTab(props: FormTabProps) {
   const ids = { image: useId(), transition: useId() };
   return (
     <div className="grid gap-4">
-      <SecondsInput
+      <NumberInput
         id={ids.image}
         label={t.preferences.editing.imageDuration}
         value={form.imageSeconds}
@@ -311,7 +314,7 @@ function EditingTab(props: FormTabProps) {
         error={fieldError("imageSeconds", IMAGE_DURATION_RANGE, props)}
         onChange={(imageSeconds) => edit({ imageSeconds })}
       />
-      <SecondsInput
+      <NumberInput
         id={ids.transition}
         label={t.preferences.editing.transitionDuration}
         value={form.transitionSeconds}
@@ -331,7 +334,7 @@ function AudioTab(props: FormTabProps) {
   const id = useId();
   return (
     <div className="grid gap-4">
-      <SecondsInput
+      <NumberInput
         id={id}
         label={t.preferences.audio.latency}
         unit={t.preferences.audio.latencyUnit}
@@ -386,8 +389,65 @@ function PerformanceTab() {
   );
 }
 
-/** Cache folder, size and Clear cache. Every button here acts at once, not via Save. */
-function CacheTab({ base }: { base: Preferences }) {
+/** Limit of the video cache and what is made without asking; part of the form, sent by Save. */
+function VideoCacheFields({ form, errors, rejected, edit }: FormTabProps) {
+  const ids = { limit: useId(), proxies: useId(), proxiesHint: useId(), render: useId() };
+  const c = t.preferences.cache;
+  const error = errors.videoCacheLimitGb
+    ? videoCacheLimitErrorText(errors.videoCacheLimitGb)
+    : rejected === "videoCacheLimitGb"
+      ? t.preferences.fieldErrors.rejected
+      : null;
+  return (
+    <>
+      <NumberInput
+        id={ids.limit}
+        label={c.videoLimit}
+        unit={c.videoLimitUnit}
+        value={form.videoCacheLimitGb}
+        range={VIDEO_CACHE_LIMIT_RANGE}
+        step={1}
+        error={error}
+        testId="preferences-video-cache-limit"
+        onChange={(videoCacheLimitGb) => edit({ videoCacheLimitGb })}
+      />
+      <div className="grid gap-1.5">
+        <label htmlFor={ids.proxies} className="flex items-center gap-2">
+          <input
+            id={ids.proxies}
+            type="checkbox"
+            className="size-4 accent-primary"
+            checked={form.autoProxies}
+            aria-describedby={ids.proxiesHint}
+            data-testid="preferences-auto-proxies"
+            onChange={(e) => edit({ autoProxies: e.target.checked })}
+          />
+          {c.autoProxies}
+        </label>
+        <p id={ids.proxiesHint} className="text-xs text-muted-foreground">
+          {c.autoProxiesHint}
+        </p>
+      </div>
+      <label htmlFor={ids.render} className="flex items-center gap-2">
+        <input
+          id={ids.render}
+          type="checkbox"
+          className="size-4 accent-primary"
+          checked={form.autoRenderCache}
+          data-testid="preferences-auto-render-cache"
+          onChange={(e) => edit({ autoRenderCache: e.target.checked })}
+        />
+        {c.autoRenderCache}
+      </label>
+    </>
+  );
+}
+
+/**
+ * Cache folder, size and Clear cache, whose buttons act at once, not via Save; then the fields of
+ * the video cache, which Save sends.
+ */
+function CacheTab({ base, ...formProps }: { base: Preferences } & FormTabProps) {
   const info = usePreferencesStore((s) => s.cacheInfo);
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -499,6 +559,8 @@ function CacheTab({ base }: { base: Preferences }) {
           {error}
         </p>
       )}
+
+      <VideoCacheFields {...formProps} />
     </div>
   );
 }
@@ -685,7 +747,7 @@ function Field({ label, htmlFor, children }: { label: string; htmlFor: string; c
   );
 }
 
-function SecondsInput({
+function NumberInput({
   id,
   label,
   value,
@@ -699,7 +761,7 @@ function SecondsInput({
   id: string;
   label: string;
   value: string;
-  range: SecondsRange;
+  range: Pick<SecondsRange, "min" | "max">;
   step: number;
   error: string | null;
   onChange: (value: string) => void;

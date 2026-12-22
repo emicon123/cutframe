@@ -33,6 +33,7 @@ import {
   shortcutLabel,
   useActionContext,
 } from "@/features/editor/actions";
+import { savePreferences, usePreferencesStore } from "@/features/preferences/preferencesStore";
 import { TextEditDock } from "@/features/text/TextEditDock";
 import { t } from "@/i18n";
 import { mediaUrl } from "@/ipc/media";
@@ -40,9 +41,10 @@ import { watchDevicePixelRatio } from "@/lib/pixelRatio";
 import { isMac } from "@/lib/platform";
 import { formatTimecode } from "@/lib/time";
 import { cn } from "@/lib/utils";
-import { useAppStore } from "@/stores/appStore";
+import { run, useAppStore } from "@/stores/appStore";
 import { playheadStore } from "@/stores/playheadStore";
 import { useProjectStore } from "@/stores/projectStore";
+import { useProxyStore } from "@/stores/proxyStore";
 
 import { attachNativeInput } from "./nativeInput";
 import { usePreviewOccluder } from "./occlusion";
@@ -300,6 +302,7 @@ function TransportBar() {
             </span>
           </>
         )}
+        <ProxyBadge />
       </span>
       <div className="flex items-center gap-1">
         <TransportButton
@@ -474,7 +477,46 @@ function ZoomMenu() {
   );
 }
 
-/** F1.61: Full, Half, Quarter; remembered on this computer. */
+/** Shown while the picture has at least one layer drawn from a proxy (`performance.md` §2). */
+function ProxyBadge() {
+  const shown = useProxyStore((s) => s.layers > 0);
+  if (!shown) return null;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          tabIndex={0}
+          data-testid="preview-proxy-badge"
+          className="rounded-sm bg-accent px-1.5 font-sans text-xs leading-5 text-primary outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {t.preview.proxyBadge}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="bottom" avoidCollisions={false}>
+        {t.preview.proxyHint}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** The quick toggle of the `useProxies` preference; saved at once. */
+function UseProxiesItem() {
+  const preferences = usePreferencesStore((s) => s.preferences);
+  return (
+    <DropdownMenuCheckboxItem
+      checked={preferences?.useProxies ?? false}
+      disabled={preferences === null}
+      data-testid="preview-use-proxies"
+      onSelect={() => {
+        if (preferences) void run(savePreferences({ ...preferences, useProxies: !preferences.useProxies }));
+      }}
+    >
+      {t.preview.useProxies}
+    </DropdownMenuCheckboxItem>
+  );
+}
+
+/** F1.61: Full, Half, Quarter (remembered on this computer), and whether proxies are used. */
 function QualityMenu() {
   const quality = usePreviewStore((s) => s.quality);
   const text = t.preview.quality.levels[quality];
@@ -491,6 +533,9 @@ function QualityMenu() {
       ))}
       <DropdownMenuSeparator />
       <p className="max-w-56 px-2 py-1 text-xs text-muted-foreground">{t.preview.quality.hint}</p>
+      <DropdownMenuSeparator />
+      <UseProxiesItem />
+      <p className="max-w-56 px-2 py-1 text-xs text-muted-foreground">{t.preview.useProxiesHint}</p>
     </BarMenu>
   );
 }

@@ -232,6 +232,34 @@ describe("PreferencesDialog", () => {
 });
 
 describe("Cache tab", () => {
+  it("saves the video cache limit and the two automatic options", async () => {
+    const sent = setup();
+    await openTab(t.preferences.tabs.cache);
+    const limit = await screen.findByTestId("preferences-video-cache-limit");
+    expect(limit).toHaveProperty("value", "20");
+    fireEvent.change(limit, { target: { value: "50" } });
+    fireEvent.click(screen.getByTestId("preferences-auto-proxies"));
+    fireEvent.click(screen.getByTestId("preferences-auto-render-cache"));
+    expect(sent).toEqual([]);
+    fireEvent.click(screen.getByTestId("preferences-save"));
+    await waitFor(() =>
+      expect(sent).toEqual([
+        { ...stored, videoCacheLimitGb: 50, autoProxies: false, autoRenderCache: false },
+      ]),
+    );
+  });
+
+  it("leads back to a limit out of range instead of sending it", async () => {
+    const sent = setup();
+    await openTab(t.preferences.tabs.cache);
+    fireEvent.change(await screen.findByTestId("preferences-video-cache-limit"), { target: { value: "2" } });
+    expect(screen.getByText(t.preferences.cache.videoLimitRange("5", "500"))).toBeDefined();
+    await openTab(t.preferences.tabs.general);
+    fireEvent.click(screen.getByTestId("preferences-save"));
+    expect(await screen.findByTestId("preferences-video-cache-limit")).toHaveProperty("ariaInvalid", "true");
+    expect(sent).toEqual([]);
+  });
+
   it("shows the size and clears the cache after confirming", async () => {
     let cleared = 0;
     setup({

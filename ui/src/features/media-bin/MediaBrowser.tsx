@@ -1,5 +1,7 @@
 import {
   AudioLines,
+  FileMinus,
+  FilePlay,
   FolderSearch,
   Link,
   ListStart,
@@ -29,12 +31,14 @@ import { isDeleteKey } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { cancelMediaDrag, finishMediaDrag, moveMediaDrag, startMediaDrag } from "@/stores/mediaDragStore";
 import { previewMedia } from "@/stores/playheadStore";
+import { useProxyStore } from "@/stores/proxyStore";
 import type { MediaLayout } from "@/stores/uiStore";
 
 import { extractableMedia, extractAudio } from "./extractAudio";
 import { importFromDialog, revealMedia } from "./importActions";
 import { MediaDragChip } from "./MediaDragChip";
 import { MediaItem } from "./MediaItem";
+import { makeProxies, proxyMakeable, proxyRemovable, removeProxies } from "./proxyActions";
 import { needsRelink } from "./relink";
 import { openRelink } from "./relinkStore";
 import { RemoveMediaDialog } from "./RemoveMediaDialog";
@@ -68,6 +72,36 @@ function gridColumns(element: HTMLElement | null): number {
   if (!element) return 1;
   const columns = getComputedStyle(element).gridTemplateColumns.split(" ").filter(Boolean).length;
   return Math.max(1, columns);
+}
+
+/**
+ * Make / Remove proxy for the selection. Mounted only while the menu is open, so proxy state
+ * changes do not re-render the list.
+ */
+function ProxyMenuItems({ ids }: { ids: readonly MediaId[] }) {
+  const states = useProxyStore((s) => s.states);
+  const toMake = proxyMakeable(states, ids);
+  const toRemove = proxyRemovable(states, ids);
+  return (
+    <>
+      <ContextMenuItem
+        disabled={toMake.length === 0}
+        onSelect={() => void makeProxies(toMake)}
+        data-testid="media-proxy-make"
+      >
+        <FilePlay aria-hidden />
+        {t.mediaBin.proxy.make}
+      </ContextMenuItem>
+      <ContextMenuItem
+        disabled={toRemove.length === 0}
+        onSelect={() => void removeProxies(toRemove)}
+        data-testid="media-proxy-remove"
+      >
+        <FileMinus aria-hidden />
+        {t.mediaBin.proxy.remove}
+      </ContextMenuItem>
+    </>
+  );
 }
 
 /**
@@ -294,6 +328,7 @@ export function MediaBrowser({ media, layout }: { media: MediaView_Serialize[]; 
             <AudioLines aria-hidden />
             {t.mediaBin.actions.extractAudio}
           </ContextMenuItem>
+          <ProxyMenuItems ids={selectedIds} />
           <ContextMenuSeparator />
           <ContextMenuItem disabled={toRelink.length === 0} onSelect={relink}>
             <Link aria-hidden />

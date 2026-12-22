@@ -5,6 +5,7 @@ import type { MediaView_Serialize } from "@/bindings";
 import { t } from "@/i18n";
 import { formatDuration } from "@/lib/time";
 import { cn } from "@/lib/utils";
+import { useProxyStore } from "@/stores/proxyStore";
 import type { MediaLayout } from "@/stores/uiStore";
 
 import { KIND_ICONS, Thumbnail } from "./Thumbnail";
@@ -52,6 +53,22 @@ function AnimatedBadge({ item }: { item: MediaView_Serialize }) {
       className="rounded-sm bg-background/80 px-1 text-2xs leading-4 font-semibold text-primary"
     >
       {t.mediaBin.animated.badge}
+    </span>
+  );
+}
+
+/** "P" while the item's proxy (a smaller copy for the preview) is ready. */
+function ProxyBadge({ item }: { item: MediaView_Serialize }) {
+  const ready = useProxyStore((s) => s.states[item.id] === "ready");
+  if (!ready) return null;
+  return (
+    <span
+      title={t.mediaBin.proxy.tip}
+      data-testid="media-proxy-ready"
+      className="rounded-sm bg-background/80 px-1 text-2xs leading-4 font-semibold text-primary"
+    >
+      <span aria-hidden>{t.mediaBin.proxy.badge}</span>
+      <span className="sr-only">{t.mediaBin.proxy.tip}</span>
     </span>
   );
 }
@@ -148,6 +165,7 @@ export const MediaItem = memo(function MediaItem({ item, layout, selected, tabba
         </div>
         <UsedBadge item={item} />
         <AnimatedBadge item={item} />
+        <ProxyBadge item={item} />
         <StatusBadge item={item} />
         <HdrBadge item={item} />
         <AddButton
@@ -176,6 +194,7 @@ export const MediaItem = memo(function MediaItem({ item, layout, selected, tabba
           <span className="flex gap-1">
             <UsedBadge item={item} />
             <AnimatedBadge item={item} />
+            <ProxyBadge item={item} />
             <StatusBadge item={item} />
             <HdrBadge item={item} />
           </span>

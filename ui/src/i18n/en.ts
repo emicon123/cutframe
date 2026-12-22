@@ -459,6 +459,14 @@ export const en = {
       cancel: "Keep files",
       hint: "Thumbnails, waveforms and proxies are stored here. Only files inside this folder are ever deleted.",
       pickTitle: "Choose the cache folder",
+      videoLimit: "Limit for proxies and rendered previews",
+      videoLimitUnit: "GB",
+      videoLimitWhole: "Enter a whole number of gigabytes",
+      videoLimitRange: (min: string, max: string) => `Must be between ${min} and ${max} GB`,
+      autoProxies: "Make proxies for heavy media automatically",
+      autoProxiesHint:
+        "A proxy is a smaller copy that makes the preview smoother. Made only while “Use proxies” is on in the preview quality menu.",
+      autoRenderCache: "Render heavy parts when idle",
     },
     shortcuts: {
       description: "Shortcuts cannot be changed yet.",
@@ -1112,6 +1120,15 @@ export const en = {
       /** F2.77: writes the sound of the selected video items to WAV files in the media panel. */
       extractAudio: "Extract audio",
     },
+    /** Smaller copies of heavy videos for the preview (`performance.md` §7). */
+    proxy: {
+      make: "Make proxy",
+      remove: "Remove proxy",
+      /** The mark on a tile whose proxy is ready. */
+      badge: "P",
+      tip: "Has a proxy: a smaller copy that makes the preview smoother",
+      failed: "The proxy could not be made",
+    },
     remove: {
       title: (n: number, name: string) => (n === 1 ? `Remove “${name}”?` : `Remove ${n} media items?`),
       description: (undo: string) => `The files stay on disk. Undo (${undo}) brings them back.`,
@@ -1198,6 +1215,11 @@ export const en = {
       levels: { full: "Full", half: "Half", quarter: "Quarter" } satisfies Record<PreviewQuality, string>,
       hint: "Lower quality plays more smoothly; export is always full quality",
     },
+    /** Proxies: smaller copies of heavy videos, used by the preview only (`performance.md` §7). */
+    useProxies: "Use proxies",
+    useProxiesHint: "Proxies are smaller copies of heavy videos that play more smoothly.",
+    proxyBadge: "Proxy",
+    proxyHint: "Showing a smaller copy. Export always uses the original.",
     /** F2.71 (task 0560): guides drawn over the preview, never exported. */
     guides: {
       menu: "Preview guides",

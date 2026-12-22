@@ -1,13 +1,21 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { mockCommands, type MockCommandHandlers, type PreviewRect } from "@/bindings";
+import {
+  mockCommands,
+  type MockCommandHandlers,
+  type Preferences_Serialize,
+  type PreviewRect,
+} from "@/bindings";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { usePreferencesStore } from "@/features/preferences/preferencesStore";
 import { t } from "@/i18n";
 import { FLICKS_PER_SECOND } from "@/lib/time";
 import { useAppStore } from "@/stores/appStore";
 import { playheadStore } from "@/stores/playheadStore";
 import { type ProjectState, useProjectStore } from "@/stores/projectStore";
+import { initialProxyState, useProxyStore } from "@/stores/proxyStore";
+import { useToastStore } from "@/stores/toastStore";
 import { useUiStore } from "@/stores/uiStore";
 
 import { PreviewArea } from "./PreviewArea";
@@ -201,6 +209,73 @@ describe("TransportBar (F1.59, F1.67)", () => {
     fireEvent.click(screen.getByRole("button", { name: t.playback.play }));
     await waitFor(() => expect(debug).toHaveBeenCalledWith("[ipc] togglePlayback: no preview engine"));
     expect(error).not.toHaveBeenCalled();
+  });
+});
+
+describe("proxies (performance.md §7)", () => {
+  // The menu reads one field and sends the whole object back.
+  const preferences = { language: "en", useProxies: true } as Preferences_Serialize;
+
+  const openQualityMenu = () =>
+    fireEvent.keyDown(
+      screen.getByRole("button", { name: t.preview.quality.menu(t.preview.quality.levels.full) }),
+      { key: "Enter" },
+    );
+
+  afterEach(() => {
+    usePreferencesStore.setState({ preferences: null });
+    useProxyStore.setState(initialProxyState);
+    useToastStore.setState({ toasts: [] });
+  });
+
+  it("shows the badge only while a layer is drawn from a proxy", () => {
+    renderPreview();
+    expect(screen.queryByTestId("preview-proxy-badge")).toBeNull();
+    act(() => useProxyStore.getState().setLayers(2));
+    expect(screen.getByTestId("preview-proxy-badge").textContent).toBe(t.preview.proxyBadge);
+    act(() => useProxyStore.getState().setLayers(0));
+    expect(screen.queryByTestId("preview-proxy-badge")).toBeNull();
+  });
+
+  it("explains the badge in a tooltip on focus", async () => {
+    useProxyStore.setState({ layers: 1 });
+    renderPreview();
+    fireEvent.focus(screen.getByTestId("preview-proxy-badge"));
+    expect((await screen.findByRole("tooltip")).textContent).toBe(t.preview.proxyHint);
+  });
+
+  it("switches proxies off from the quality menu, sending the whole preferences", async () => {
+    const sent: unknown[] = [];
+    mockPreview({
+      setPreferences: ({ preferences: next }) => {
+        sent.push(next);
+        return { ...preferences, ...next };
+      },
+    });
+    usePreferencesStore.setState({ preferences });
+    renderPreview();
+    openQualityMenu();
+    const item = await screen.findByTestId("preview-use-proxies");
+    expect(item.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(item);
+    await waitFor(() => expect(sent).toEqual([{ ...preferences, useProxies: false }]));
+    await waitFor(() => expect(usePreferencesStore.getState().preferences?.useProxies).toBe(false));
+  });
+
+  it("reports a failed switch and keeps the old value", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    mockPreview({
+      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- an `IpcError`
+      setPreferences: () => Promise.reject({ kind: "io", message: "disk" }),
+    });
+    usePreferencesStore.setState({ preferences });
+    renderPreview();
+    openQualityMenu();
+    fireEvent.click(await screen.findByTestId("preview-use-proxies"));
+    await waitFor(() =>
+      expect(useToastStore.getState().toasts.map((toast) => toast.text)).toEqual([t.errors.kinds.io]),
+    );
+    expect(usePreferencesStore.getState().preferences?.useProxies).toBe(true);
   });
 });
 

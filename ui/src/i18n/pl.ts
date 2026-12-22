@@ -393,6 +393,14 @@ export const pl: Translations = {
       cancel: "Zachowaj pliki",
       hint: "Tu są przechowywane miniatury, wykresy dźwięku i proxy. Usuwane są wyłącznie pliki z tego folderu.",
       pickTitle: "Wybierz folder pamięci podręcznej",
+      videoLimit: "Limit dla proxy i wyrenderowanych podglądów",
+      videoLimitUnit: "GB",
+      videoLimitWhole: "Wpisz całkowitą liczbę gigabajtów",
+      videoLimitRange: (min: string, max: string) => `Musi być od ${min} do ${max} GB`,
+      autoProxies: "Automatycznie twórz proxy dla ciężkich plików",
+      autoProxiesHint:
+        "Proxy to mniejsza kopia, dzięki której podgląd działa płynniej. Powstaje tylko, gdy w menu jakości podglądu jest włączone „Używaj plików proxy”.",
+      autoRenderCache: "Renderuj ciężkie fragmenty w czasie bezczynności",
     },
     shortcuts: {
       description: "Skrótów nie można jeszcze zmieniać.",
@@ -998,6 +1006,13 @@ export const pl: Translations = {
       removeMany: (n: number) => `Usuń z projektu ${count(n, "element", "elementy", "elementów")}`,
       extractAudio: "Wyodrębnij dźwięk",
     },
+    proxy: {
+      make: "Utwórz proxy",
+      remove: "Usuń proxy",
+      badge: "P",
+      tip: "Ma proxy: mniejszą kopię, dzięki której podgląd działa płynniej",
+      failed: "Nie udało się utworzyć proxy",
+    },
     remove: {
       title: (n: number, name: string) =>
         n === 1 ? `Usunąć „${name}”?` : `Usunąć ${count(n, "element", "elementy", "elementów")}?`,
@@ -1080,6 +1095,10 @@ export const pl: Translations = {
       levels: { full: "Pełna", half: "Połowa", quarter: "Ćwierć" },
       hint: "Niższa jakość daje płynniejsze odtwarzanie; eksport zawsze ma pełną jakość",
     },
+    useProxies: "Używaj plików proxy",
+    useProxiesHint: "Proxy to mniejsze kopie ciężkich filmów, które odtwarzają się płynniej.",
+    proxyBadge: "Proxy",
+    proxyHint: "Podgląd z mniejszej kopii. Eksport zawsze używa oryginału.",
     guides: {
       menu: "Prowadnice podglądu",
       button: "Prowadnice",

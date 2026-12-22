@@ -1,6 +1,6 @@
 import { mockConvertFileSrc, mockWindows } from "@tauri-apps/api/mocks";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { emit } from "@tauri-apps/api/event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -13,6 +13,8 @@ import { mediaDragStore, registerDropZone } from "@/stores/mediaDragStore";
 import { playheadStore, setPlayhead } from "@/stores/playheadStore";
 import { initialImportState, useImportStore } from "@/stores/importStore";
 import { type ProjectState, useProjectStore } from "@/stores/projectStore";
+import { initialProxyState, useProxyStore } from "@/stores/proxyStore";
+import { useToastStore } from "@/stores/toastStore";
 import { useUiStore } from "@/stores/uiStore";
 
 import { MediaBin } from "./MediaBin";
@@ -138,6 +140,69 @@ afterEach(() => {
   useAppStore.setState({ previewOccluders: 0 });
   useProjectStore.setState({ state: null });
   useImportStore.setState(initialImportState);
+  useProxyStore.setState(initialProxyState);
+  useToastStore.setState({ toasts: [] });
+});
+
+describe("proxies in the media panel", () => {
+  const second: MediaView_Serialize = { ...video, id: "m4", fileName: "second.mp4" };
+  const mocks = (jobs: string[] = []) =>
+    mockCommands({
+      generateProxies: ({ media }) => {
+        calls.push(`make ${media.join(",")}`);
+        return jobs;
+      },
+      removeProxies: ({ media }) => {
+        calls.push(`remove proxy ${media.join(",")}`);
+        return null;
+      },
+    });
+
+  it("marks only the items whose proxy is ready, in both layouts", () => {
+    useProjectStore.setState({ state: withMedia([video, second]) });
+    useProxyStore.setState({ states: { m1: "ready", m4: "generating" } });
+    render(<MediaBin />);
+    expect(within(option("portrait.mp4")).getByTestId("media-proxy-ready").title).toBe(t.mediaBin.proxy.tip);
+    expect(within(option("second.mp4")).queryByTestId("media-proxy-ready")).toBeNull();
+    act(() => useUiStore.setState({ mediaLayout: "list" }));
+    expect(screen.getAllByTestId("media-proxy-ready")).toHaveLength(1);
+  });
+
+  it("makes proxies of the selected items that can have one", async () => {
+    mocks();
+    useProjectStore.setState({ state: withMedia([video, photo, second]) });
+    useProxyStore.setState({ states: { m1: "none", m2: "notEligible", m4: "failed" } });
+    render(<MediaBin />);
+    fireEvent.click(option("portrait.mp4"));
+    fireEvent.click(option("beach.heic"), { ctrlKey: true });
+    fireEvent.click(option("second.mp4"), { ctrlKey: true });
+    fireEvent.contextMenu(option("beach.heic"));
+    expect((await screen.findByTestId("media-proxy-remove")).hasAttribute("data-disabled")).toBe(true);
+    fireEvent.click(screen.getByTestId("media-proxy-make"));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    const made = calls[0]?.replace("make ", "").split(",").sort();
+    expect(made).toEqual(["m1", "m4"]);
+  });
+
+  it("removes a ready proxy", async () => {
+    mocks();
+    useProjectStore.setState({ state: withMedia([video]) });
+    useProxyStore.setState({ states: { m1: "ready" } });
+    render(<MediaBin />);
+    fireEvent.contextMenu(option("portrait.mp4"));
+    expect((await screen.findByTestId("media-proxy-make")).hasAttribute("data-disabled")).toBe(true);
+    fireEvent.click(screen.getByTestId("media-proxy-remove"));
+    await waitFor(() => expect(calls).toEqual(["remove proxy m1"]));
+  });
+
+  it("offers neither for a photo", async () => {
+    useProjectStore.setState({ state: withMedia([photo]) });
+    useProxyStore.setState({ states: { m2: "notEligible" } });
+    render(<MediaBin />);
+    fireEvent.contextMenu(option("beach.heic"));
+    expect((await screen.findByTestId("media-proxy-make")).hasAttribute("data-disabled")).toBe(true);
+    expect(screen.getByTestId("media-proxy-remove").hasAttribute("data-disabled")).toBe(true);
+  });
 });
 
 describe("MediaBin", () => {

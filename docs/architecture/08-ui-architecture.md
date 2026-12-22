@@ -19,6 +19,7 @@ ui/src/App.tsx       providers, the two views, the global dialogs
 |---|---|
 | `startJobSync()` | listens to `job-progress`, `media-job-report`, `job-finished`; feeds the import store and `jobResults` |
 | `startJobListSync()` | subscribes to `jobs-changed` and `job-progress`, then fetches `listJobs`; feeds `jobStore` |
+| `startProxySync()` | subscribes to `proxy-states-changed` and `proxy-layers-changed`, then fetches `getProxyStates`; feeds `proxyStore` |
 | `startProjectSync()` | subscribes to `project-changed`, `quit-requested`, `open-file-requested`, `app-info-changed`, cancels a stale gesture, fetches the first state, opens the launch path, then offers recovery |
 | `installShortcuts()` | one `keydown` listener that resolves the action registry |
 | `loadPreferences()` | fetches preferences, stores them and applies the UI language |
@@ -100,6 +101,12 @@ flowchart LR
   number of unfinished background jobs; its popover has a row per job with stage, subject, percent
   or *Waiting* / *Paused*, and Cancel. The button selects only the count and each row only its own
   job in whole percents, so 10 Hz progress never re-renders `TopBar`.
+- Proxies (task 0700, design `performance.md` §7): the preview quality menu has *Use proxies* (the
+  `useProxies` preference, saved at once) and the transport bar shows a "Proxy" badge while
+  `proxyStore.layers` is not 0. The media panel marks items with a ready proxy with "P"; its context
+  menu makes and removes proxies of the selected items that allow it (`proxyActions.ts`). Only jobs
+  started there report a failure as a toast; automatic ones fail quietly. The size limit and the two
+  automatic options are form fields of Preferences → Cache, sent by Save.
 - `TopBar` shows the project name, the main menu and undo/redo buttons built from the action
   registry. Export (File → Export…, Ctrl+E; enabled whenever the timeline has content) opens
   `ExportDialog` (`features/export/`): a *Video / Audio only / Current frame* choice (task 0400)
@@ -166,6 +173,7 @@ directly, so a drag or a playhead move does not re-render React.
 | `timelineViewStore` | `stores/timelineViewStore.ts` | `createStore` | timeline viewport (scroll, zoom), lane width and the in/out `range`, all kept per timeline (main and each compound clip) of the open project; read by the canvas, the zoom slider and the navigation/zoom actions |
 | `importStore` | `stores/importStore.ts` | `create` | running import/background jobs, per-file results, the last import summary |
 | `jobStore` | `stores/jobStore.ts` | `create` | every unfinished job Rust lists (`JobList`, start order) with live progress and the *cancelling* flag; `applyList` drops a list whose `revision` is not newer, progress of an unlisted job is ignored |
+| `proxyStore` | `stores/proxyStore.ts` | `create` | the proxy state per media id (`applyStates` drops states whose `revision` is not newer) and `layers`, the number of preview layers drawn from proxies |
 | `mediaDragStore` | `stores/mediaDragStore.ts` | `create` | the media item being dragged from the panel to the timeline |
 | `relinkStore` | `features/media-bin/relinkStore.ts` | `create` | the relink dialog's target and per-file outcomes |
 | `preferencesStore` | `features/preferences/preferencesStore.ts` | `create` | the preferences dialog's draft and the applied `Preferences` |
@@ -192,6 +200,7 @@ Rules:
 ui/src/ipc/projectSync.ts   events → stores, startup sequence
 ui/src/ipc/jobSync.ts       job events → importStore + jobResults
 ui/src/ipc/jobListSync.ts   jobs-changed + job-progress → jobStore
+ui/src/ipc/proxySync.ts     proxy-states-changed + proxy-layers-changed → proxyStore
 ui/src/ipc/jobResults.ts    correlates media-job-report with job-finished for features that await a job
 ui/src/ipc/gesture.ts       coalesced gesture transport (ADR-0006)
 ui/src/ipc/media.ts         media:// URLs with ?v=previewVersion

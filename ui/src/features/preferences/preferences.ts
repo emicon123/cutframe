@@ -33,6 +33,9 @@ export function flicksToMillisecondsText(flicks: Time): string {
 /** Value the autosave field shows when autosave is switched back on. */
 export const DEFAULT_AUTOSAVE_SECONDS = 60;
 
+/** Limit of proxies and rendered previews in GB; must match `src-tauri/src/preferences.rs`. */
+export const VIDEO_CACHE_LIMIT_RANGE = { min: 5, max: 500 } as const;
+
 export type SecondsError = "notNumber" | "notWhole" | "outOfRange";
 export type ParsedSeconds = { ok: true; flicks: Time } | { ok: false; error: SecondsError };
 
@@ -48,6 +51,21 @@ export function parseSeconds(text: string, range: SecondsRange): ParsedSeconds {
     return { ok: false, error: "outOfRange" };
   }
   return { ok: true, flicks };
+}
+
+/** What is wrong with the text of the video cache limit field, or `null`. */
+export function videoCacheLimitError(text: string): SecondsError | null {
+  const gigabytes = text.trim() === "" ? Number.NaN : Number(text);
+  if (!Number.isFinite(gigabytes)) return "notNumber";
+  if (!Number.isInteger(gigabytes)) return "notWhole";
+  const { min, max } = VIDEO_CACHE_LIMIT_RANGE;
+  return gigabytes < min || gigabytes > max ? "outOfRange" : null;
+}
+
+export function videoCacheLimitErrorText(error: SecondsError): string {
+  const { min, max } = VIDEO_CACHE_LIMIT_RANGE;
+  if (error === "outOfRange") return t.preferences.cache.videoLimitRange(String(min), String(max));
+  return error === "notWhole" ? t.preferences.cache.videoLimitWhole : t.preferences.fieldErrors.notNumber;
 }
 
 export function secondsErrorText(error: SecondsError, range: SecondsRange): string {
@@ -70,9 +88,14 @@ export type PreferencesForm = {
   transitionSeconds: string;
   /** Recording latency correction in milliseconds. */
   latencyMs: string;
+  /** Limit for proxies and rendered previews, in GB. */
+  videoCacheLimitGb: string;
+  autoProxies: boolean;
+  autoRenderCache: boolean;
 };
 
-export type FormField = "autosaveSeconds" | "imageSeconds" | "transitionSeconds" | "latencyMs";
+export type FormField =
+  "autosaveSeconds" | "imageSeconds" | "transitionSeconds" | "latencyMs" | "videoCacheLimitGb";
 
 export function formFromPreferences(prefs: Preferences): PreferencesForm {
   return {
@@ -85,6 +108,9 @@ export function formFromPreferences(prefs: Preferences): PreferencesForm {
     imageSeconds: flicksToSecondsText(prefs.defaultImageDuration),
     transitionSeconds: flicksToSecondsText(prefs.defaultTransitionDuration),
     latencyMs: flicksToMillisecondsText(prefs.recordingLatency),
+    videoCacheLimitGb: String(prefs.videoCacheLimitGb),
+    autoProxies: prefs.autoProxies,
+    autoRenderCache: prefs.autoRenderCache,
   };
 }
 
@@ -101,6 +127,8 @@ export function validateForm(form: PreferencesForm): FieldErrors {
   check("imageSeconds", IMAGE_DURATION_RANGE);
   check("transitionSeconds", TRANSITION_DURATION_RANGE);
   check("latencyMs", LATENCY_RANGE);
+  const limitError = videoCacheLimitError(form.videoCacheLimitGb);
+  if (limitError) errors.videoCacheLimitGb = limitError;
   return errors;
 }
 
@@ -139,6 +167,9 @@ export function preferencesFromForm(
       base.defaultTransitionDuration,
     ),
     recordingLatency: value("latencyMs", LATENCY_RANGE, base.recordingLatency),
+    videoCacheLimitGb: Number(form.videoCacheLimitGb),
+    autoProxies: form.autoProxies,
+    autoRenderCache: form.autoRenderCache,
   };
 }
 
@@ -147,6 +178,7 @@ const FIELD_BY_NAME: Readonly<Record<string, FormField>> = {
   defaultImageDuration: "imageSeconds",
   defaultTransitionDuration: "transitionSeconds",
   recordingLatency: "latencyMs",
+  videoCacheLimitGb: "videoCacheLimitGb",
 };
 
 /**

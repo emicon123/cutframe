@@ -19,6 +19,8 @@ import {
   secondsToFlicks,
   TRANSITION_DURATION_RANGE,
   validateForm,
+  videoCacheLimitError,
+  videoCacheLimitErrorText,
 } from "./preferences";
 
 const prefs = (overrides: Partial<Preferences> = {}): Preferences => ({
@@ -96,6 +98,9 @@ describe("form", () => {
       imageSeconds: "5",
       transitionSeconds: "0.5",
       latencyMs: "0",
+      videoCacheLimitGb: "20",
+      autoProxies: true,
+      autoRenderCache: true,
     });
   });
 
@@ -145,6 +150,37 @@ describe("recording latency (ms)", () => {
       (-35 * FLICKS_PER_SECOND) / 1000,
     );
     expect(validateForm({ ...initial, latencyMs: "900" })).toEqual({ latencyMs: "outOfRange" });
+  });
+});
+
+describe("video cache", () => {
+  it("accepts whole gigabytes within 5..=500", () => {
+    expect(videoCacheLimitError("5")).toBeNull();
+    expect(videoCacheLimitError("500")).toBeNull();
+    expect(videoCacheLimitError("4")).toBe("outOfRange");
+    expect(videoCacheLimitError("501")).toBe("outOfRange");
+    expect(videoCacheLimitError("7.5")).toBe("notWhole");
+    expect(videoCacheLimitError(" ")).toBe("notNumber");
+    expect(videoCacheLimitErrorText("outOfRange")).toBe(t.preferences.cache.videoLimitRange("5", "500"));
+    expect(videoCacheLimitErrorText("notWhole")).toBe(t.preferences.cache.videoLimitWhole);
+  });
+
+  it("goes through the form and keeps `useProxies`, which the dialog does not edit", () => {
+    const base = prefs({ useProxies: false });
+    const initial = formFromPreferences(base);
+    const edited = { ...initial, videoCacheLimitGb: "80", autoProxies: false, autoRenderCache: false };
+    expect(preferencesFromForm(edited, base, initial)).toEqual({
+      ...base,
+      videoCacheLimitGb: 80,
+      autoProxies: false,
+      autoRenderCache: false,
+    });
+    expect(preferencesFromForm({ ...initial, videoCacheLimitGb: "4" }, base, initial)).toBeNull();
+  });
+
+  it("maps a rejected limit to its field", () => {
+    const message = "videoCacheLimitGb is out of range";
+    expect(errorField({ kind: "invalidEdit", message })).toBe("videoCacheLimitGb");
   });
 });
 
