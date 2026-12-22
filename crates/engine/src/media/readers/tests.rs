@@ -379,27 +379,34 @@ fn a_slow_reader_catches_up() {
     let clip = asset("h264-aac.mp4");
     let project = edit(&clip, &[(0, 1000, 0)]);
     let (mut pool, _) = pool_with(std::slice::from_ref(&clip), ReaderOptions::default());
-    // 30 ms per decoded frame while playback asks for a new frame every 5 ms: the reader
-    // falls behind, discards non-reference frames, then jumps ahead.
     pool.decode_delay = Duration::from_millis(30);
     pool.set_project(&project);
     pool.set_rate(1);
+    let frame = app_core::FLICKS_PER_SECOND / 30;
     let mut discarded = false;
-    let frame = Time::from_flicks(app_core::FLICKS_PER_SECOND / 30);
-    for n in 0..28 {
+    // Playback runs six times as fast as the reader decodes: the playhead follows the frames
+    // that the reader published, not the wall clock, so a busy machine slows both down alike.
+    // The reader falls behind, discards non-reference frames, then jumps ahead.
+    let start = Instant::now();
+    let mut playhead = 0;
+    while pool.catch_up_count(clip.id) == 0 {
+        assert!(
+            start.elapsed() < Duration::from_secs(20),
+            "jumped ahead when far behind (playhead at frame {playhead})"
+        );
         pool.begin_frame();
-        let t = Time::from_flicks(frame.flicks() * n + frame.flicks() / 2);
+        let t = Time::from_flicks(frame * playhead + frame / 2);
         pool.video(clip.id, t, Pace::NORMAL, FetchPolicy::BestAvailable);
         discarded |= pool.readers[0].discard() == queue::Discard::NonRef;
         std::thread::sleep(Duration::from_millis(5));
+        if let Some(newest) = pool.readers[0].published().last() {
+            // At most the 28th of the clip's 30 frames.
+            playhead = (6 * (newest.flicks() / frame + 1)).min(27);
+        }
     }
     assert!(
         discarded,
         "non-reference frames were discarded while behind"
-    );
-    assert!(
-        pool.catch_up_count(clip.id) >= 1,
-        "jumped ahead when far behind"
     );
     assert_eq!(pool.reader_count(), 1);
 }
