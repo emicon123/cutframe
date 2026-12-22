@@ -3,6 +3,7 @@ import { Download, Redo2, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ExportProgress } from "@/features/export/ExportProgress";
+import { JobsMenu } from "@/features/jobs/JobsMenu";
 import { t } from "@/i18n";
 import { displayProjectName } from "@/lib/defaultNames";
 import { useProjectStore } from "@/stores/projectStore";
@@ -62,6 +63,7 @@ export function TopBar() {
 
       <div className="ml-auto flex items-center gap-3">
         <ExportProgress />
+        <JobsMenu />
         <ExportButton ctx={ctx} />
       </div>
     </header>

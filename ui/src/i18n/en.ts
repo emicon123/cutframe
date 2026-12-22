@@ -505,6 +505,20 @@ export const en = {
   topBar: {
     export: "Export",
   },
+  /** The background jobs menu in the top bar (performance.md §7). */
+  jobs: {
+    title: "Background tasks",
+    /** Accessible name of the button, which shows only the number. */
+    button: (count: number) => `Background tasks: ${count}`,
+    empty: "Nothing is running",
+    queued: "Waiting",
+    paused: "Paused",
+    /** What a job does and to which file, e.g. "Making proxy: clip.mov". */
+    named: (label: string, subject: string) => `${label}: ${subject}`,
+    /** Accessible names of a row's Cancel button. */
+    cancelJob: (name: string) => `Cancel ${name}`,
+    cancellingJob: (name: string) => `Cancelling ${name}`,
+  },
   /** Export dialog, progress card and results (export.md §2, §7). */
   export: {
     /** F2.36: LUTs some clip uses whose file is missing; the export renders without them. */

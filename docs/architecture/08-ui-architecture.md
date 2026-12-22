@@ -13,11 +13,12 @@ ui/src/main.tsx      React root, StrictMode
 ui/src/App.tsx       providers, the two views, the global dialogs
 ```
 
-`App` starts four things once and then renders a view:
+`App` starts these things (and the feature syncs named below) once and then renders a view:
 
 | Start | What it does |
 |---|---|
 | `startJobSync()` | listens to `job-progress`, `media-job-report`, `job-finished`; feeds the import store and `jobResults` |
+| `startJobListSync()` | subscribes to `jobs-changed` and `job-progress`, then fetches `listJobs`; feeds `jobStore` |
 | `startProjectSync()` | subscribes to `project-changed`, `quit-requested`, `open-file-requested`, `app-info-changed`, cancels a stale gesture, fetches the first state, opens the launch path, then offers recovery |
 | `installShortcuts()` | one `keydown` listener that resolves the action registry |
 | `loadPreferences()` | fetches preferences, stores them and applies the UI language |
@@ -43,7 +44,7 @@ flowchart LR
 `StatusBar`.
 
 ```
-┌ TopBar: logo, project name, menus, undo/redo, Export + progress card ─────────┐
+┌ TopBar: logo, project name, menus, undo/redo, export progress, jobs, Export ───┐
 │ ┌ LeftPanel ┐ ┌──────── PreviewArea ────────┐ ┌ Inspector ─┐                 │
 │ │Media|Capt.│ │                             │ │            │                 │
 │ │           │ │                             │ │ + History  │                 │
@@ -95,6 +96,10 @@ flowchart LR
 - `StatusBar` sits **below** the timeline, so no tooltip from it can reach the native preview. It
   shows the adapter and backend, `previewMode`, a warning for a software adapter, a dismissible
   runtime GPU notice and the version. Failed commands are toasts (§9), not a status-bar line.
+- The jobs button in `TopBar` (`features/jobs/JobsMenu.tsx`, design `performance.md` §7) shows the
+  number of unfinished background jobs; its popover has a row per job with stage, subject, percent
+  or *Waiting* / *Paused*, and Cancel. The button selects only the count and each row only its own
+  job in whole percents, so 10 Hz progress never re-renders `TopBar`.
 - `TopBar` shows the project name, the main menu and undo/redo buttons built from the action
   registry. Export (File → Export…, Ctrl+E; enabled whenever the timeline has content) opens
   `ExportDialog` (`features/export/`): a *Video / Audio only / Current frame* choice (task 0400)
@@ -160,6 +165,7 @@ directly, so a drag or a playhead move does not re-render React.
 | `playheadStore` | `stores/playheadStore.ts` | `createStore` | mirror of the engine transport from `playback-tick`: time (flicks), state, rate, loop, dropped frames, the newest seek generation; `seekTo` / `stepTo` move it optimistically and send `seek` / `stepFrames` |
 | `timelineViewStore` | `stores/timelineViewStore.ts` | `createStore` | timeline viewport (scroll, zoom), lane width and the in/out `range`, all kept per timeline (main and each compound clip) of the open project; read by the canvas, the zoom slider and the navigation/zoom actions |
 | `importStore` | `stores/importStore.ts` | `create` | running import/background jobs, per-file results, the last import summary |
+| `jobStore` | `stores/jobStore.ts` | `create` | every unfinished job Rust lists (`JobList`, start order) with live progress and the *cancelling* flag; `applyList` drops a list whose `revision` is not newer, progress of an unlisted job is ignored |
 | `mediaDragStore` | `stores/mediaDragStore.ts` | `create` | the media item being dragged from the panel to the timeline |
 | `relinkStore` | `features/media-bin/relinkStore.ts` | `create` | the relink dialog's target and per-file outcomes |
 | `preferencesStore` | `features/preferences/preferencesStore.ts` | `create` | the preferences dialog's draft and the applied `Preferences` |
@@ -185,6 +191,7 @@ Rules:
 ```
 ui/src/ipc/projectSync.ts   events → stores, startup sequence
 ui/src/ipc/jobSync.ts       job events → importStore + jobResults
+ui/src/ipc/jobListSync.ts   jobs-changed + job-progress → jobStore
 ui/src/ipc/jobResults.ts    correlates media-job-report with job-finished for features that await a job
 ui/src/ipc/gesture.ts       coalesced gesture transport (ADR-0006)
 ui/src/ipc/media.ts         media:// URLs with ?v=previewVersion

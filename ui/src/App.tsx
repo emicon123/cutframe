@@ -27,12 +27,14 @@ import { startObjectTrackingSync } from "@/features/tracking/objectTracking";
 import { checkOnStartup, startUpdateSync } from "@/features/updater/updater";
 import { startVoiceoverSync } from "@/features/voiceover/voiceoverStore";
 import { startExportSync } from "@/ipc/exportSync";
+import { startJobListSync } from "@/ipc/jobListSync";
 import { startJobSync } from "@/ipc/jobSync";
 import { startProjectSync } from "@/ipc/projectSync";
 import { useUiStore } from "@/stores/uiStore";
 
 export function App() {
   useEffect(() => startJobSync(), []);
+  useEffect(() => startJobListSync(), []);
   useEffect(() => startExportSync(), []);
   useEffect(() => startCaptionSync(), []);
   useEffect(() => startFaceBlurSync(), []);

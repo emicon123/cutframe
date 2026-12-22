@@ -434,6 +434,16 @@ export const pl: Translations = {
   topBar: {
     export: "Eksportuj",
   },
+  jobs: {
+    title: "Zadania w tle",
+    button: (count: number) => `Zadania w tle: ${count}`,
+    empty: "Nic nie działa w tle",
+    queued: "Oczekuje",
+    paused: "Wstrzymane",
+    named: (label: string, subject: string) => `${label}: ${subject}`,
+    cancelJob: (name: string) => `Anuluj: ${name}`,
+    cancellingJob: (name: string) => `Anulowanie: ${name}`,
+  },
   export: {
     missingLuts: (count: number) =>
       count === 1

@@ -22,7 +22,7 @@ describe("describeError", () => {
   });
 
   it("uses generic text for an unknown kind", () => {
-    expect(describeError({ kind: "diskFull", message: "no space left" })).toBe(t.errors.unknown);
+    expect(describeError({ kind: "fromTheFuture", message: "no space left" })).toBe(t.errors.unknown);
   });
 
   it("uses generic text for failures that are not IpcErrors", () => {
