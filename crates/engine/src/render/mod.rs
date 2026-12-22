@@ -25,7 +25,7 @@ pub mod view;
 
 pub use compositor::{
     CANVAS_FORMAT, CacheBudget, Compositor, CompositorConfig, MissingLayers, RenderOutcome,
-    create_canvas,
+    StepTimes, create_canvas,
 };
 pub use convert::{AlphaMode, ConvertParams, TransferPath};
 pub use frames::{

@@ -491,7 +491,14 @@ fn playback_drops_no_frames() {
                 late_frames.push(pick.frame);
             }
             last = Some(pick.frame);
-            scheduler::lookahead(&project, pick.time, Rate::FORWARD, false, &mut needs);
+            scheduler::lookahead(
+                &project,
+                pick.time,
+                Rate::FORWARD,
+                false,
+                scheduler::LOOKAHEAD,
+                &mut needs,
+            );
             let priming = Instant::now();
             for need in &needs {
                 pool.prime(need.media, need.sample_time, need.pace);

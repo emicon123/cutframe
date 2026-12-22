@@ -46,6 +46,13 @@
 //! most 60 Hz while playing, once after every change). With the preview hidden it wakes every
 //! [`HIDDEN_PLAYBACK_WAKE`] for ticks and end detection and presents nothing.
 //!
+//! **Memory** (performance.md §6, `crate::budget`): the thread picks its cache and reader limits
+//! for the machine, reads the GPU memory once a second while it is awake, and under pressure
+//! shrinks its caches, then its hardware readers, lookahead and playing resolution. The shell
+//! hears of a new level through `on_memory_pressure`. While a level other than `Normal` holds, an
+//! idle preview wakes once a second to read again (it presents nothing), because the shell holds
+//! background work until the level ends.
+//!
 //! **Inputs:** what plays ([`PlaySource`] over the project snapshot `Arc<ArcSwap<Project>>`,
 //! published by the shell after every change) and the [`TransportShared`] atomics are read
 //! lock-free when drawing. The engine never
@@ -70,6 +77,7 @@ use arc_swap::{ArcSwap, ArcSwapOption};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded, unbounded};
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 
+use crate::budget::{self, BudgetInputs, Budgets, MemoryReading, Pressure, VramReader};
 use crate::media::readers::{PreviewSources, ReaderEvent, ReaderOptions, ReaderPool};
 use crate::playback::pacing::{
     FramePicker, PREROLL_TIMEOUT, RefreshEstimate, TickDue, TickThrottle, reached_end,
@@ -82,9 +90,10 @@ use crate::playback::{
 use crate::render::overlay::{self, OverlayPass, PreviewLayout, PreviewOverlay};
 use crate::render::present::PresentPass;
 use crate::render::{
-    AdapterMode, Compositor, FallbackReason, GpuContext, GpuError, GpuInfo, MissingLayers,
-    OUTPUT_FORMAT, OffscreenFrame, PreviewQuality, PreviewView, Readback, RenderPlan,
-    build_plan_with, create_canvas, present_rect, preview_render_size, render_size,
+    AdapterMode, Compositor, CompositorConfig, FallbackReason, GpuContext, GpuError, GpuInfo,
+    MissingLayers, OUTPUT_FORMAT, OffscreenFrame, PreviewQuality, PreviewView, Readback,
+    RenderPlan, StepTimes, build_plan_with, create_canvas, present_rect, preview_render_size,
+    render_size,
 };
 use crate::transport::{PlayState, SeekMode, TransportShared};
 
@@ -110,6 +119,11 @@ pub type ProxyLayers = Box<dyn Fn(u32) + Send>;
 /// docs); the shell emits `preview-layout`. Must not block.
 pub type LayoutChanged = Box<dyn Fn(Arc<PreviewLayout>) + Send>;
 
+/// Called on the preview thread when the memory pressure changes ([`Pressure::holds_derived_work`]:
+/// the shell holds its proxy and render-cache jobs). Starts at `Normal` without a call; a preview
+/// that gives up its GPU reports `Normal`. Must not block.
+pub type PressureChanged = Box<dyn Fn(Pressure) + Send>;
+
 /// How long a layer whose frame is missing keeps the previous canvas on screen (render-graph.md
 /// §7), so cut points and scrubs do not flash black.
 pub const MISSING_HOLD: Duration = Duration::from_millis(250);
@@ -117,6 +131,9 @@ pub const MISSING_HOLD: Duration = Duration::from_millis(250);
 /// While playing with the preview hidden, the render thread wakes this often for ticks and end
 /// detection (playback.md §8).
 pub const HIDDEN_PLAYBACK_WAKE: Duration = Duration::from_millis(16);
+
+/// How often the GPU memory is read.
+const MEMORY_INTERVAL: Duration = Duration::from_secs(1);
 
 /// What the preview starts with: the project, the transport and the audio path it plays with,
 /// and the callbacks to the shell.
@@ -147,6 +164,9 @@ pub struct PreviewSetup {
     pub sources: PreviewSources,
     pub on_derived_failed: DerivedFailed,
     pub on_proxy_layers: ProxyLayers,
+    pub on_memory_pressure: PressureChanged,
+    /// Where GPU memory readings come from ([`budget::read_vram`]).
+    pub vram: VramReader,
 }
 
 impl std::fmt::Debug for PreviewSetup {
@@ -196,6 +216,8 @@ impl PreviewSetup {
             sources: PreviewSources::default(),
             on_derived_failed: Arc::new(|_| {}),
             on_proxy_layers: Box::new(|_| {}),
+            on_memory_pressure: Box::new(|_| {}),
+            vram: Arc::new(budget::read_vram),
         }
     }
 }
@@ -413,28 +435,7 @@ impl PreviewHandle {
         let (tx, rx) = unbounded();
         let (ready_tx, ready_rx) = bounded(1);
         let playback = Self::new_playback(&setup, &tx);
-        let layout = Arc::new(ArcSwap::from_pointee(PreviewLayout::default()));
-        let shared = Shared {
-            presented: Arc::new(AtomicU64::new(0)),
-            available: Arc::new(AtomicBool::new(true)),
-            gpu: Arc::new(ArcSwapOption::empty()),
-            played: setup.played,
-            transport: setup.transport,
-            playback: Arc::clone(&playback),
-            frame_ready: FrameReadyNotifier::new(tx.clone()),
-            tx: tx.clone(),
-            on_gpu_changed: setup.on_gpu_changed,
-            on_media_unavailable: setup.on_media_unavailable,
-            on_tick: setup.on_tick,
-            layout: LayoutPublisher::new(Arc::clone(&layout), setup.on_layout),
-            fonts: setup.fonts,
-            catalog: setup.catalog,
-            luts: setup.luts,
-            sources: Arc::new(ArcSwap::from_pointee(setup.sources)),
-            on_derived_failed: setup.on_derived_failed,
-            proxy_layers: Arc::new(AtomicU32::new(0)),
-            on_proxy_layers: setup.on_proxy_layers,
-        };
+        let shared = Shared::new(setup, tx.clone(), Arc::clone(&playback));
         let mut handle = Self {
             tx,
             playback,
@@ -444,7 +445,7 @@ impl PreviewHandle {
             gpu_info: Arc::new(ArcSwap::from_pointee(detached_info())),
             available: Arc::clone(&shared.available),
             presented: Arc::clone(&shared.presented),
-            layout,
+            layout: Arc::clone(&shared.layout.current),
             sources: Arc::clone(&shared.sources),
             proxy_layers: Arc::clone(&shared.proxy_layers),
             thread: None,
@@ -808,6 +809,38 @@ struct Shared {
     on_derived_failed: DerivedFailed,
     proxy_layers: Arc<AtomicU32>,
     on_proxy_layers: ProxyLayers,
+    on_memory_pressure: PressureChanged,
+    vram: VramReader,
+}
+
+impl Shared {
+    /// What the render loop of `setup` shares with its handle; `tx` is the loop's own channel.
+    fn new(setup: PreviewSetup, tx: Sender<Message>, playback: Arc<Playback>) -> Self {
+        let layout = Arc::new(ArcSwap::from_pointee(PreviewLayout::default()));
+        Self {
+            presented: Arc::new(AtomicU64::new(0)),
+            available: Arc::new(AtomicBool::new(true)),
+            gpu: Arc::new(ArcSwapOption::empty()),
+            played: setup.played,
+            transport: setup.transport,
+            playback,
+            frame_ready: FrameReadyNotifier::new(tx.clone()),
+            tx,
+            on_gpu_changed: setup.on_gpu_changed,
+            on_media_unavailable: setup.on_media_unavailable,
+            on_tick: setup.on_tick,
+            layout: LayoutPublisher::new(layout, setup.on_layout),
+            fonts: setup.fonts,
+            catalog: setup.catalog,
+            luts: setup.luts,
+            sources: Arc::new(ArcSwap::from_pointee(setup.sources)),
+            on_derived_failed: setup.on_derived_failed,
+            proxy_layers: Arc::new(AtomicU32::new(0)),
+            on_proxy_layers: setup.on_proxy_layers,
+            on_memory_pressure: setup.on_memory_pressure,
+            vram: setup.vram,
+        }
+    }
 }
 
 /// Publishes the layout of the paused frame on screen: only when it differs from the last one
@@ -926,6 +959,53 @@ const PRESENT_STATS_CAPACITY: usize = 2048;
 /// (approximates missed vsyncs / dropped frames).
 const LONG_GAP_FACTOR: f64 = 1.5;
 
+/// The steps of a drawn frame whose CPU time the present-rate log shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Plan,
+    Fetch,
+    /// Only frames that were composited, like `Composite`: presents of an unchanged canvas would
+    /// hide the cost behind zeros.
+    Convert,
+    Composite,
+    /// Encode, submit and queue the present; not the wait for the surface.
+    Present,
+}
+
+const STEPS: usize = Step::Present as usize + 1;
+
+/// Median and 95th percentile (nearest rank) of a step in one window, in microseconds. Shown as
+/// `p50/p95` in milliseconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct Percentiles {
+    p50: u32,
+    p95: u32,
+}
+
+impl Percentiles {
+    /// Reorders `samples`.
+    fn of(samples: &mut [u32]) -> Self {
+        if samples.is_empty() {
+            return Self::default();
+        }
+        let mut rank = |percent: usize| {
+            let rank = (samples.len() * percent).div_ceil(100);
+            *samples.select_nth_unstable(rank - 1).1
+        };
+        Self {
+            p50: rank(50),
+            p95: rank(95),
+        }
+    }
+}
+
+impl std::fmt::Display for Percentiles {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let ms = |us: u32| f64::from(us) / 1000.0;
+        write!(f, "{:.2}/{:.2}", ms(self.p50), ms(self.p95))
+    }
+}
+
 /// Present-rate accumulator for the preview window: fed with the time of every successful
 /// present, it reports statistics once per [`PRESENT_STATS_WINDOW`] of continuous drawing.
 /// [`Self::reset`] drops the current window, so pauses (idle, hidden, resized, occluded) never
@@ -937,6 +1017,8 @@ struct PresentStats {
     total: Duration,
     /// Time of the previous present, `None` right after a reset.
     last: Option<Instant>,
+    /// CPU times of each [`Step`] in the current window, in microseconds.
+    steps: [Vec<u32>; STEPS],
 }
 
 /// Statistics of one measurement window.
@@ -952,6 +1034,8 @@ struct PresentReport {
     p99_gap: Duration,
     /// Intervals longer than [`LONG_GAP_FACTOR`] times the average interval.
     long_gaps: usize,
+    /// By [`Step`].
+    steps: [Percentiles; STEPS],
 }
 
 impl PresentStats {
@@ -960,13 +1044,29 @@ impl PresentStats {
             intervals: Vec::with_capacity(PRESENT_STATS_CAPACITY),
             total: Duration::ZERO,
             last: None,
+            steps: std::array::from_fn(|_| Vec::with_capacity(PRESENT_STATS_CAPACITY)),
+        }
+    }
+
+    /// Records the CPU time of a step of the frame being drawn.
+    fn step(&mut self, step: Step, time: Duration) {
+        let samples = &mut self.steps[step as usize];
+        if samples.len() < PRESENT_STATS_CAPACITY {
+            samples.push(u32::try_from(time.as_micros()).unwrap_or(u32::MAX));
+        }
+    }
+
+    fn clear(&mut self) {
+        self.intervals.clear();
+        self.total = Duration::ZERO;
+        for samples in &mut self.steps {
+            samples.clear();
         }
     }
 
     /// Drops the current window; the next present starts a new one.
     fn reset(&mut self) {
-        self.intervals.clear();
-        self.total = Duration::ZERO;
+        self.clear();
         self.last = None;
     }
 
@@ -981,12 +1081,11 @@ impl PresentStats {
             return None;
         }
         let report = self.report();
-        self.intervals.clear();
-        self.total = Duration::ZERO;
+        self.clear();
         Some(report)
     }
 
-    /// Statistics of the non-empty current window. Reorders `intervals`.
+    /// Statistics of the non-empty current window. Reorders `intervals` and `steps`.
     fn report(&mut self) -> PresentReport {
         let frames = self.intervals.len();
         let average = self.total.as_secs_f64() / frames as f64;
@@ -1006,6 +1105,7 @@ impl PresentStats {
             max_gap,
             p99_gap,
             long_gaps,
+            steps: self.steps.each_mut().map(|s| Percentiles::of(s)),
         }
     }
 }
@@ -1089,17 +1189,25 @@ struct Composed {
     retry: Option<Duration>,
     /// Layers shown with a stale frame or without their frame (a reader was late).
     late_layers: u32,
+    /// CPU time of making the plan, and of the compositor's steps.
+    plan_time: Duration,
+    times: StepTimes,
 }
 
 impl Scene {
-    fn new(gpu: &Arc<GpuContext>, shared: &Shared) -> Self {
+    fn new(gpu: &Arc<GpuContext>, shared: &Shared, limits: &Budgets) -> Self {
         let notifier = shared.frame_ready.clone();
         let unavailable = Arc::clone(&shared.on_media_unavailable);
         let derived_failed = Arc::clone(&shared.on_derived_failed);
         // The only pool that may read derived files (performance.md §4.3).
         let readers = ReaderPool::for_preview(
             Some(Arc::clone(gpu)),
-            ReaderOptions::default(),
+            ReaderOptions {
+                max_readers: limits.max_readers,
+                max_hw_readers: limits.max_hw_readers,
+                image_cache_bytes: limits.image_cache,
+                ..ReaderOptions::default()
+            },
             Arc::clone(&shared.sources),
             move |event| match event {
                 ReaderEvent::FrameReady => notifier.notify(),
@@ -1107,7 +1215,13 @@ impl Scene {
                 ReaderEvent::DerivedFailed(hash) => derived_failed(hash),
             },
         );
-        let mut compositor = Compositor::new(gpu);
+        let mut compositor = Compositor::with_config(
+            gpu,
+            CompositorConfig {
+                budget: limits.caches(),
+                ..CompositorConfig::PREVIEW
+            },
+        );
         compositor.set_fonts(shared.fonts.clone());
         compositor.set_catalog(Arc::clone(&shared.catalog));
         compositor.set_luts(shared.luts.clone());
@@ -1119,6 +1233,16 @@ impl Scene {
             missing: None,
             divider: None,
         }
+    }
+
+    /// Applies new limits now: caches shrink and idle readers over the limit close.
+    fn set_limits(&mut self, limits: &Budgets) {
+        self.compositor.set_budget(limits.caches());
+        self.readers.set_limits(
+            limits.max_readers,
+            limits.max_hw_readers,
+            limits.image_cache,
+        );
     }
 
     /// Composites the frame at `time` of `project` into `slot`'s canvas of `size` (the render
@@ -1145,14 +1269,19 @@ impl Scene {
             self.project = Some(Arc::clone(project));
         }
         let canvas = Canvas::ensure(slot, gpu, size);
-        let plan = build_plan_with(
-            project,
-            time,
-            size,
-            self.compositor.text_engine(),
-            &self.catalog,
-        );
+        let started = Instant::now();
+        let plan = {
+            let _span = tracing::trace_span!("plan").entered();
+            build_plan_with(
+                project,
+                time,
+                size,
+                self.compositor.text_engine(),
+                &self.catalog,
+            )
+        };
         let now = Instant::now();
+        let plan_time = now - started;
         let since = match self.missing {
             Some((frame, since)) if frame == plan.frame => since,
             _ => now,
@@ -1171,6 +1300,7 @@ impl Scene {
             &canvas.view,
             missing,
         );
+        let times = self.compositor.step_times();
         let frame = plan.frame;
         if outcome.drawn
             && let Some(before) = compare
@@ -1188,6 +1318,8 @@ impl Scene {
                 drawn: outcome.drawn,
                 retry: None,
                 late_layers,
+                plan_time,
+                times,
             };
         }
         self.missing = Some((frame, since));
@@ -1204,6 +1336,8 @@ impl Scene {
             retry: (!outcome.drawn && keep)
                 .then(|| MISSING_HOLD.saturating_sub(now.duration_since(since))),
             late_layers,
+            plan_time,
+            times,
         }
     }
 }
@@ -1336,6 +1470,44 @@ struct Offscreen {
     readback: Option<Readback>,
 }
 
+/// The memory limits of the preview and the pressure they answer to.
+struct MemoryState {
+    /// The limits of this machine without pressure.
+    base: Budgets,
+    pressure: Pressure,
+    /// `base` under `pressure`: what is applied.
+    limits: Budgets,
+    reading: Option<MemoryReading>,
+    /// When to read again.
+    next: Instant,
+}
+
+impl MemoryState {
+    /// For a new `gpu`, going on under `pressure`.
+    fn new(gpu: &GpuContext, vram: &VramReader, pressure: Pressure) -> Self {
+        let reading = vram(gpu);
+        let inputs = BudgetInputs {
+            device: gpu.info().device_type,
+            vram: reading,
+            ram_total: budget::ram_total(),
+        };
+        let base = budget::budgets(&inputs);
+        tracing::info!(?inputs, ?base, "preview memory limits");
+        Self {
+            base,
+            pressure,
+            limits: budget::degraded(base, pressure),
+            reading,
+            next: Instant::now(),
+        }
+    }
+
+    /// How long an idle preview may sleep: without pressure as long as it likes.
+    fn wake_after(&self, now: Instant) -> Option<Duration> {
+        (self.pressure != Pressure::Normal).then(|| self.next.saturating_duration_since(now))
+    }
+}
+
 struct RenderLoop {
     gpu: Arc<GpuContext>,
     /// Adapter of `gpu`, cached for the present-rate log.
@@ -1377,6 +1549,7 @@ struct RenderLoop {
     ticks: TickThrottle,
     /// Scratch for the scheduler's lookahead.
     needs: Vec<Need>,
+    memory: MemoryState,
 }
 
 /// One playback run: from a play start (or a preroll after an exact seek) to the next
@@ -1442,6 +1615,7 @@ impl RenderLoop {
         shared.gpu.store(Some(Arc::clone(&gpu)));
         let info = Arc::new(ArcSwap::from_pointee(report(&gpu, window.is_some())));
         Self {
+            memory: MemoryState::new(&gpu, &shared.vram, Pressure::Normal),
             adapter: gpu.adapter.get_info(),
             gpu,
             generation: 0,
@@ -1492,6 +1666,8 @@ impl RenderLoop {
                 );
                 self.shared.available.store(false, Ordering::Relaxed);
                 self.shared.gpu.store(None);
+                // Nothing reads the memory any more: do not hold the shell's work for ever.
+                self.set_pressure(Pressure::Normal);
                 let mut info = GpuInfo::clone(&self.info.load());
                 info.presents_to_window = false;
                 (self.shared.on_gpu_changed)(info, false);
@@ -1507,6 +1683,8 @@ impl RenderLoop {
                     self.gpu = Arc::new(gpu);
                     self.shared.gpu.store(Some(Arc::clone(&self.gpu)));
                     self.adapter = self.gpu.adapter.get_info();
+                    self.memory =
+                        MemoryState::new(&self.gpu, &self.shared.vram, self.memory.pressure);
                     let (width, height) = self.size;
                     self.window = surface
                         .and_then(|surface| WindowTarget::new(&self.gpu, surface, width, height));
@@ -1523,6 +1701,44 @@ impl RenderLoop {
                     tracing::error!(%err, ?mode, "cannot recreate the GPU context");
                 }
             }
+        }
+    }
+
+    /// Reads the GPU memory when it is time to, and applies a new level of pressure.
+    fn check_memory(&mut self, now: Instant) {
+        if now < self.memory.next || self.gave_up() {
+            return;
+        }
+        self.memory.next = now + MEMORY_INTERVAL;
+        self.memory.reading = (self.shared.vram)(&self.gpu);
+        self.set_pressure(budget::pressure(self.memory.pressure, self.memory.reading));
+    }
+
+    fn set_pressure(&mut self, pressure: Pressure) {
+        let previous = std::mem::replace(&mut self.memory.pressure, pressure);
+        if previous == pressure {
+            return;
+        }
+        let limits = budget::degraded(self.memory.base, pressure);
+        self.memory.limits = limits;
+        if let Some(scene) = &mut self.scene {
+            scene.set_limits(&limits);
+        }
+        tracing::info!(
+            ?previous, ?pressure, reading = ?self.memory.reading, ?limits,
+            "GPU memory pressure changed"
+        );
+        (self.shared.on_memory_pressure)(pressure);
+    }
+
+    /// The preview quality to draw with: the user's, but at most half while playing under critical
+    /// memory pressure.
+    fn drawn_quality(&self, playing: bool) -> PreviewQuality {
+        match self.quality {
+            PreviewQuality::Full if playing && self.memory.limits.half_quality => {
+                PreviewQuality::Half
+            }
+            quality => quality,
         }
     }
 
@@ -1556,6 +1772,10 @@ impl RenderLoop {
                 TickDue::After(due) => Some(wait.map_or(due, |wait| wait.min(due))),
                 TickDue::Idle => wait,
             };
+            let wait = match self.memory.wake_after(Instant::now()) {
+                Some(due) => Some(wait.map_or(due, |wait| wait.min(due))),
+                None => wait,
+            };
             retry = None;
             let first = match wait {
                 Some(delay) if delay.is_zero() => match rx.try_recv() {
@@ -1563,11 +1783,18 @@ impl RenderLoop {
                     Err(crossbeam_channel::TryRecvError::Empty) => None,
                     Err(crossbeam_channel::TryRecvError::Disconnected) => return,
                 },
-                Some(delay) => match rx.recv_timeout(delay) {
-                    Ok(message) => Some(message),
-                    Err(RecvTimeoutError::Timeout) => None,
-                    Err(RecvTimeoutError::Disconnected) => return,
-                },
+                Some(delay) => {
+                    let idle = Instant::now();
+                    let message = match rx.recv_timeout(delay) {
+                        Ok(message) => Some(message),
+                        Err(RecvTimeoutError::Timeout) => None,
+                        Err(RecvTimeoutError::Disconnected) => return,
+                    };
+                    if idle.elapsed() >= IDLE_RESET {
+                        self.present_stats.reset();
+                    }
+                    message
+                }
                 None => {
                     // Idle: no timer, no presents until an input changes.
                     let idle = Instant::now();
@@ -1587,6 +1814,7 @@ impl RenderLoop {
                     Handled::Shutdown => return,
                 }
             }
+            self.check_memory(Instant::now());
             if self.shared.transport.is_playing() && !self.gave_up() {
                 retry = self.play_step();
                 dirty = false;
@@ -1754,7 +1982,8 @@ impl RenderLoop {
         };
 
         if drawing && frame_changed {
-            scheduler::lookahead(&project, time, rate, looping, &mut self.needs);
+            let ahead = self.memory.limits.lookahead;
+            scheduler::lookahead(&project, time, rate, looping, ahead, &mut self.needs);
             if let Some(scene) = &mut self.scene {
                 for need in &self.needs {
                     scene.readers.prime(need.media, need.sample_time, need.pace);
@@ -1888,8 +2117,9 @@ impl RenderLoop {
 
     /// The scene, created on first use.
     fn scene(&mut self) -> &mut Scene {
-        let (gpu, shared) = (&self.gpu, &self.shared);
-        self.scene.get_or_insert_with(|| Scene::new(gpu, shared))
+        let (gpu, shared, limits) = (&self.gpu, &self.shared, &self.memory.limits);
+        self.scene
+            .get_or_insert_with(|| Scene::new(gpu, shared, limits))
     }
 
     /// The frame at the playhead (or the skim time), letterboxed into `width` x `height` at full
@@ -1918,8 +2148,9 @@ impl RenderLoop {
         let mut before = offscreen.before.take();
         let compare = self.compare;
         let scene = {
-            let (gpu, shared) = (&self.gpu, &self.shared);
-            self.scene.get_or_insert_with(|| Scene::new(gpu, shared))
+            let (gpu, shared, limits) = (&self.gpu, &self.shared, &self.memory.limits);
+            self.scene
+                .get_or_insert_with(|| Scene::new(gpu, shared, limits))
         };
         // Another canvas than the window's: the compositor draws it whatever it drew last.
         scene.compositor.invalidate();
@@ -1996,7 +2227,8 @@ impl RenderLoop {
         };
         let project = self.shared.played.project();
         let canvas_size = (project.settings.width, project.settings.height);
-        let size = preview_render_size(canvas_size, surface_size, self.quality, self.view);
+        let quality = self.drawn_quality(always);
+        let size = preview_render_size(canvas_size, surface_size, quality, self.view);
         let gpu = Arc::clone(&self.gpu);
         let mut encoder = gpu
             .device
@@ -2026,6 +2258,14 @@ impl RenderLoop {
             != proxy_layers
         {
             (self.shared.on_proxy_layers)(proxy_layers);
+        }
+        self.present_stats.step(Step::Plan, composed.plan_time);
+        self.present_stats.step(Step::Fetch, composed.times.fetch);
+        if composed.drawn {
+            self.present_stats
+                .step(Step::Convert, composed.times.convert);
+            self.present_stats
+                .step(Step::Composite, composed.times.composite);
         }
         let late_layers = composed.late_layers;
         let rect = present_rect(canvas_size, surface_size, self.view);
@@ -2080,6 +2320,8 @@ impl RenderLoop {
             }
         };
 
+        let present_span = tracing::trace_span!("present").entered();
+        let started = Instant::now();
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -2111,6 +2353,8 @@ impl RenderLoop {
             scene.compositor.submitted(&gpu);
         }
         gpu.queue.present(frame);
+        self.present_stats.step(Step::Present, started.elapsed());
+        drop(present_span);
         self.force_present = false;
         if let Some(layout) = layout {
             self.shared.layout.publish(layout);
@@ -2123,6 +2367,16 @@ impl RenderLoop {
                 .map(|run| std::mem::take(&mut run.window))
                 .unwrap_or_default();
             let audio = self.shared.playback.audio().stats();
+            let [plan_ms, fetch_ms, convert_ms, composite_ms, present_ms] = report.steps;
+            let mb = |bytes: u64| bytes >> 20;
+            let vram = self.memory.reading;
+            let (source_bytes, readers, hw_readers) = self.scene.as_ref().map_or((0, 0, 0), |s| {
+                (
+                    s.compositor.source_bytes(),
+                    s.readers.reader_count(),
+                    s.readers.hw_reader_count(),
+                )
+            });
             tracing::debug!(
                 frames = report.frames,
                 window_ms = millis(report.window),
@@ -2143,6 +2397,18 @@ impl RenderLoop {
                 present_mode = ?target.config.present_mode,
                 adapter = %self.adapter.name,
                 kind = ?self.adapter.device_type,
+                %plan_ms,
+                %fetch_ms,
+                %convert_ms,
+                %composite_ms,
+                %present_ms,
+                vram_used_mb = vram.map(|v| mb(v.used)),
+                vram_budget_mb = vram.map(|v| mb(v.budget)),
+                pressure = ?self.memory.pressure,
+                source_cache_mb = mb(source_bytes),
+                readers,
+                hw_readers,
+                proxy_layers,
                 "preview present rate"
             );
         }
@@ -2178,6 +2444,9 @@ fn report(gpu: &GpuContext, presents: bool) -> GpuInfo {
         ..gpu.info()
     }
 }
+
+#[cfg(test)]
+mod memory_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2734,6 +3003,33 @@ mod tests {
         assert_eq!(report.frames, 300, "frames before the reset are dropped");
         assert_eq!(report.max_gap, VSYNC_60, "the pause is not a gap");
         assert_eq!(report.long_gaps, 0);
+    }
+
+    #[test]
+    fn step_times_are_reported_per_window() {
+        let mut stats = PresentStats::new();
+        let mut now = Instant::now();
+        stats.record(now);
+        for n in 1..=100 {
+            stats.step(Step::Plan, Duration::from_micros(n * 10));
+        }
+        stats.step(Step::Convert, Duration::from_micros(1234));
+        let report = present_until_report(&mut stats, &mut now, VSYNC_60);
+        let plan = report.steps[Step::Plan as usize];
+        assert_eq!((plan.p50, plan.p95), (500, 950));
+        assert_eq!(plan.to_string(), "0.50/0.95");
+        let convert = report.steps[Step::Convert as usize];
+        assert_eq!((convert.p50, convert.p95), (1234, 1234), "one sample");
+        let none = report.steps[Step::Present as usize];
+        assert_eq!(none, Percentiles::default());
+
+        let next = present_until_report(&mut stats, &mut now, VSYNC_60);
+        assert_eq!(next.steps, [Percentiles::default(); STEPS], "a new window");
+        let capacity = stats.steps[0].capacity();
+        for _ in 0..2 * PRESENT_STATS_CAPACITY {
+            stats.step(Step::Plan, Duration::ZERO);
+        }
+        assert_eq!(stats.steps[0].capacity(), capacity, "no reallocation");
     }
 
     #[test]

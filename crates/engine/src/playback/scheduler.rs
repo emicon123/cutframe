@@ -1,6 +1,6 @@
 //! The decode-ahead scheduler's lookahead (playback.md §7): which video clips start within the
-//! next 1.5 s of playback (times the rate, wrapping at the loop end) and which source time each
-//! needs first. The render thread hands the result to the reader pool
+//! next 1.5 s of playback (0.5 s while GPU memory is critical, `crate::budget`; times the rate,
+//! wrapping at the loop end) and which source time each needs first. The render thread hands the result to the reader pool
 //! (`ReaderPool::prime`), which pre-seeks a reader for each one. Pure.
 //!
 //! A clip that continues its predecessor on the same track in the source needs nothing: the
@@ -28,7 +28,7 @@ use app_core::{
 use super::transport::Rate;
 use crate::render::Pace;
 
-/// How far ahead the scheduler looks at 1x.
+/// How far ahead the scheduler looks at 1x while memory allows it.
 pub const LOOKAHEAD: Time = Time(app_core::FLICKS_PER_SECOND * 3 / 2);
 
 /// A clip that starts soon and needs a primed reader.
@@ -43,15 +43,22 @@ pub struct Need {
     pub starts: Time,
 }
 
-/// The clips of `project` that start within the lookahead after `t` while playing at `rate`,
-/// earliest first, into `needs` (cleared first). Nothing in reverse: reverse playback is a timed
+/// The clips of `project` that start within `ahead` (at 1x; [`LOOKAHEAD`]) after `t` while
+/// playing at `rate`, earliest first, into `needs` (cleared first). Nothing in reverse: reverse playback is a timed
 /// scrub, one request per presented frame.
-pub fn lookahead(project: &Project, t: Time, rate: Rate, looping: bool, needs: &mut Vec<Need>) {
+pub fn lookahead(
+    project: &Project,
+    t: Time,
+    rate: Rate,
+    looping: bool,
+    ahead: Time,
+    needs: &mut Vec<Need>,
+) {
     needs.clear();
     if !rate.is_forward() {
         return;
     }
-    let span = Time(LOOKAHEAD.flicks() * i64::from(rate.get()));
+    let span = Time(ahead.flicks() * i64::from(rate.get()));
     let end = t + span;
     let duration = project.duration();
     let drawn = |t| first_frame_from(t, project.settings.frame_rate);
@@ -303,7 +310,14 @@ mod tests {
 
     fn needs(project: &Project, t: f64, rate: i8, looping: bool) -> Vec<Need> {
         let mut needs = Vec::new();
-        lookahead(project, s(t), Rate::new(rate).unwrap(), looping, &mut needs);
+        lookahead(
+            project,
+            s(t),
+            Rate::new(rate).unwrap(),
+            looping,
+            LOOKAHEAD,
+            &mut needs,
+        );
         needs
     }
 

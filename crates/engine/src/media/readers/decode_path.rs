@@ -87,8 +87,7 @@ pub(crate) fn initial_path(inputs: PathInputs) -> DecodePath {
 #[derive(Debug)]
 pub(crate) struct HwSlots {
     used: AtomicUsize,
-    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
-    max: usize,
+    max: AtomicUsize,
 }
 
 /// One hardware decoder; frees its slot when dropped.
@@ -100,8 +99,17 @@ impl HwSlots {
     pub fn new(max: usize) -> Arc<Self> {
         Arc::new(Self {
             used: AtomicUsize::new(0),
-            max,
+            max: AtomicUsize::new(max),
         })
+    }
+
+    /// Changes the limit. Decoders that are open keep their slots, also above it.
+    pub fn set_max(&self, max: usize) {
+        self.max.store(max, Ordering::Release);
+    }
+
+    pub fn max(&self) -> usize {
+        self.max.load(Ordering::Acquire)
     }
 
     /// A slot, or `None` when `max` readers already decode in hardware.
@@ -109,7 +117,7 @@ impl HwSlots {
     pub fn try_acquire(self: &Arc<Self>) -> Option<HwSlot> {
         self.used
             .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
-                (used < self.max).then_some(used + 1)
+                (used < self.max()).then_some(used + 1)
             })
             .ok()
             .map(|_| HwSlot(Arc::clone(self)))
@@ -229,6 +237,13 @@ mod tests {
         drop(b);
         assert_eq!(slots.used(), 1);
         assert!(HwSlots::new(0).try_acquire().is_none());
+
+        slots.set_max(0);
+        assert_eq!(slots.used(), 1, "an open decoder keeps its slot");
+        slots.set_max(1);
+        assert!(slots.try_acquire().is_none());
+        slots.set_max(2);
+        assert!(slots.try_acquire().is_some());
     }
 
     #[test]

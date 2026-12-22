@@ -47,8 +47,8 @@
 //! **Text layers** (design `text.md` §5.2, §5.3): the compositor's [`TextEngine`] rasters a title
 //! on the CPU into a premultiplied RGBA8 texture, which the layer pass draws like a converted
 //! source. Rasters are cached by layer content, style, spans and canvas plus the raster-scale
-//! bucket (LRU, at most [`RASTER_CACHE_ENTRIES`] entries and [`RASTER_CACHE_BYTES`]); a new font
-//! library generation clears the cache.
+//! bucket (LRU, at most [`RASTER_CACHE_ENTRIES`] entries and [`CacheBudget::max_raster_bytes`]); a
+//! new font library generation clears the cache.
 //!
 //! **Compounds** (task 0640, design `compound-group-speed-curves.md` §4.6). A layer with a plan of
 //! its own ([`LayerContent::Compound`]) is drawn during the fetch by a child compositor, one per
@@ -70,6 +70,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use app_core::props::{BlendMode, CropInsets};
 use app_core::{ClipId, MediaId};
@@ -109,7 +110,7 @@ const SPARE_TEXTURES: usize = 8;
 /// then never again, so it is the least recently used entry and goes first, while titles drawn
 /// in every composite are never evicted.
 pub const RASTER_CACHE_ENTRIES: usize = 64;
-/// GPU memory of all cached text rasters.
+/// GPU memory of all cached text and shape rasters, unless the budget is smaller.
 pub const RASTER_CACHE_BYTES: u64 = 256 << 20;
 /// A text raster not drawn for this many composites is dropped.
 const RASTER_CACHE_AGE: u64 = 300;
@@ -151,26 +152,51 @@ pub fn create_canvas(
     (texture, view)
 }
 
-/// Bounds of the source-texture cache (§6).
+/// Bounds of the source-texture cache (§6) and of the raster cache.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CacheBudget {
     /// GPU memory of all converted source textures.
     pub max_bytes: u64,
     /// Converted frames kept per media (`None`: only the byte budget applies).
     pub max_per_media: Option<usize>,
+    /// GPU memory of all text and shape rasters.
+    pub max_raster_bytes: u64,
 }
 
 impl CacheBudget {
-    /// The preview: 256 MB, so paused edits re-composite without converting again.
+    /// The preview: 256 MB, so paused edits re-composite without converting again. The preview
+    /// thread lowers it on small machines and under memory pressure (`crate::budget`).
     pub const PREVIEW: Self = Self {
         max_bytes: 256 << 20,
         max_per_media: None,
+        max_raster_bytes: RASTER_CACHE_BYTES,
     };
     /// Export: frames come in order, so about two frames per source are enough.
     pub const EXPORT: Self = Self {
         max_bytes: 512 << 20,
         max_per_media: Some(2),
+        max_raster_bytes: RASTER_CACHE_BYTES,
     };
+
+    /// The budget of the compositor for compounds: half the source textures.
+    fn child(self) -> Self {
+        Self {
+            max_bytes: self.max_bytes / 2,
+            ..self
+        }
+    }
+}
+
+/// CPU time of the steps of one render (module docs), for the present-rate log. Compounds count in
+/// the step they spend it in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StepTimes {
+    /// Step 1: the lookups.
+    pub fetch: Duration,
+    /// Step 3: uploads and convert passes. Zero when nothing was drawn, like `composite`.
+    pub convert: Duration,
+    /// Steps 4 and 5, with the rasters of new titles.
+    pub composite: Duration,
 }
 
 /// How a compositor fetches frames and how much it caches.
@@ -283,9 +309,17 @@ struct RasterEntry {
 struct RasterCache {
     entries: HashMap<RasterKey, RasterEntry>,
     bytes: u64,
+    max_bytes: u64,
 }
 
 impl RasterCache {
+    fn new(max_bytes: u64) -> Self {
+        Self {
+            max_bytes,
+            ..Self::default()
+        }
+    }
+
     /// Drops the entries `keep` rejects, and entries unused for [`RASTER_CACHE_AGE`] composites.
     fn remove(&mut self, keep: impl Fn(&RasterKey) -> bool) {
         let before = self.entries.len();
@@ -304,11 +338,11 @@ impl RasterCache {
         if self.entries.len() != before {
             self.bytes = self.entries.values().map(|e| e.bytes).sum();
         }
-        while self.entries.len() > RASTER_CACHE_ENTRIES || self.bytes > RASTER_CACHE_BYTES {
+        while self.entries.len() > RASTER_CACHE_ENTRIES || self.bytes > self.max_bytes {
             let Some(key) = self
                 .entries
                 .iter()
-                .filter(|(_, e)| e.last_used != now)
+                .filter(|(_, e)| e.last_used < now)
                 .min_by_key(|(_, e)| e.last_used)
                 .map(|(k, _)| *k)
             else {
@@ -1162,6 +1196,7 @@ pub struct Compositor {
     nested_draws: u64,
     /// Fetches so far (the clock of `nested`).
     fetches: u64,
+    times: StepTimes,
 }
 
 impl Compositor {
@@ -1185,13 +1220,9 @@ impl Compositor {
     /// The compositor for the compounds of this one's plans (module docs).
     fn make_child(&self, gpu: &GpuContext) -> Self {
         let device = &gpu.device;
-        let budget = CacheBudget {
-            max_bytes: self.config.budget.max_bytes / 2,
-            ..self.config.budget
-        };
         Self::from_passes(
             CompositorConfig {
-                budget,
+                budget: self.config.budget.child(),
                 ..self.config
             },
             self.convert.clone(),
@@ -1219,7 +1250,7 @@ impl Compositor {
             fx_out: Vec::new(),
             cache: SourceCache::new(config.budget),
             text: TextEngine::new(FontLibraryHandle::empty()),
-            rasters: RasterCache::default(),
+            rasters: RasterCache::new(config.budget.max_raster_bytes),
             raster_misses: Vec::new(),
             spare_uploads: Vec::new(),
             used_uploads: Vec::new(),
@@ -1241,11 +1272,38 @@ impl Compositor {
             nested: Vec::new(),
             nested_draws: 0,
             fetches: 0,
+            times: StepTimes::default(),
         }
     }
 
     pub fn config(&self) -> CompositorConfig {
         self.config
+    }
+
+    /// Changes the cache budget and drops what is over it now, except what the last composite
+    /// drew. The next render re-makes what it misses, so the picture never changes.
+    pub fn set_budget(&mut self, budget: CacheBudget) {
+        self.config.budget = budget;
+        self.cache.budget = budget;
+        self.rasters.max_bytes = budget.max_raster_bytes;
+        self.cache.evict(self.count);
+        self.rasters.evict(self.count);
+        // Evicted textures wait here for reuse: that is memory too.
+        self.cache.spare.clear();
+        self.spare_uploads.clear();
+        if let Some(child) = &mut self.child {
+            child.set_budget(budget.child());
+        }
+    }
+
+    /// GPU bytes of the converted source frames, those of compounds included.
+    pub fn source_bytes(&self) -> u64 {
+        self.cache.bytes + self.child.as_ref().map_or(0, |child| child.source_bytes())
+    }
+
+    /// CPU time of the steps of the last render.
+    pub fn step_times(&self) -> StepTimes {
+        self.times
     }
 
     /// Draws text with `fonts` from now on (a new compositor has no fonts).
@@ -1343,7 +1401,15 @@ impl Compositor {
         canvas: &wgpu::TextureView,
         missing: MissingLayers,
     ) -> RenderOutcome {
-        let outcome = self.fetch(gpu, plan, frames, missing);
+        self.times = StepTimes::default();
+        let started = Instant::now();
+        let outcome = {
+            let _span = tracing::trace_span!("fetch").entered();
+            self.fetch(gpu, plan, frames, missing)
+        };
+        // The compounds drawn meanwhile added their converts and composites.
+        let nested = self.times.convert + self.times.composite;
+        self.times.fetch = started.elapsed().saturating_sub(nested);
         let keep = outcome.missing_layers > 0 && missing == MissingLayers::KeepCanvas;
         let luts = self.fx.lut_generation();
         let unchanged = self.last.as_ref().is_some_and(|last| {
@@ -1374,9 +1440,19 @@ impl Compositor {
     ) {
         let luts = self.fx.lut_generation();
         self.count += 1;
-        self.convert_sources(gpu, encoder);
-        self.raster_pending(gpu, plan);
-        self.draw_layers(gpu, encoder, plan, canvas);
+        let started = Instant::now();
+        {
+            let _span = tracing::trace_span!("convert").entered();
+            self.convert_sources(gpu, encoder);
+        }
+        let converted = Instant::now();
+        {
+            let _span = tracing::trace_span!("composite").entered();
+            self.raster_pending(gpu, plan);
+            self.draw_layers(gpu, encoder, plan, canvas);
+        }
+        self.times.convert += converted - started;
+        self.times.composite += converted.elapsed();
         self.cache.evict(self.count);
         self.rasters.evict(self.count);
         self.spare_uploads.append(&mut self.used_uploads);
@@ -1584,6 +1660,8 @@ impl Compositor {
             child.record(gpu, &mut encoder, plan, &slot.view);
             gpu.queue.submit([encoder.finish()]);
             child.submitted(gpu);
+            self.times.convert += child.times.convert;
+            self.times.composite += child.times.composite;
             self.nested_draws += 1;
             slot.draw = self.nested_draws;
         }
@@ -2628,10 +2706,64 @@ mod tests {
     }
 
     #[test]
+    fn a_smaller_budget_frees_textures_at_once() {
+        let gpu = crate::render::GpuContext::for_tests()
+            .expect("the test GPU (WARP on Windows, Metal on macOS)");
+        let mut compositor = Compositor::new(&gpu);
+        let bytes = 4 * 4 * TEXEL_BYTES;
+        for n in 1..=4 {
+            compositor.count = n;
+            let key = CacheKey {
+                frame: FrameId {
+                    media: MediaId::new(),
+                    source: 1,
+                    pts: None,
+                },
+                size: (4, 4),
+                params: crate::render::ConvertParams {
+                    matrix: None,
+                    range: crate::color::ColorRange::Full,
+                    transfer: crate::render::TransferPath::Sdr,
+                    rotation: app_core::media::Rotation::None,
+                    alpha: crate::render::AlphaMode::Opaque,
+                    display_size: (4, 4),
+                },
+            };
+            let texture = compositor.cache.texture(&gpu.device, (4, 4));
+            compositor.cache.insert(key, texture, n);
+        }
+        let mut child = compositor.make_child(&gpu);
+        assert_eq!(child.config.budget, CacheBudget::PREVIEW.child());
+        child.cache.bytes = 7;
+        compositor.child = Some(Box::new(child));
+        assert_eq!(compositor.source_bytes(), 4 * bytes + 7);
+        compositor.child.as_mut().expect("a child").cache.bytes = 0;
+
+        let budget = CacheBudget {
+            max_bytes: 2 * bytes,
+            max_raster_bytes: 5,
+            max_per_media: None,
+        };
+        compositor.set_budget(budget);
+        assert_eq!(compositor.source_bytes(), 2 * bytes);
+        assert!(compositor.cache.spare.is_empty(), "freed, not kept");
+        assert_eq!(compositor.rasters.max_bytes, 5);
+        let child = compositor.child.as_ref().expect("a child");
+        assert_eq!(child.config.budget, budget.child());
+        // What the last composite drew stays, whatever the budget.
+        compositor.set_budget(CacheBudget {
+            max_bytes: 0,
+            ..budget
+        });
+        assert_eq!(compositor.source_bytes(), bytes);
+    }
+
+    #[test]
     fn the_cache_evicts_least_recently_used_entries_outside_the_current_composite() {
         let budget = CacheBudget {
             max_bytes: 3 * 4 * 4 * TEXEL_BYTES,
             max_per_media: Some(2),
+            max_raster_bytes: RASTER_CACHE_BYTES,
         };
         let mut cache = SourceCache::new(budget);
         let gpu = crate::render::GpuContext::for_tests()

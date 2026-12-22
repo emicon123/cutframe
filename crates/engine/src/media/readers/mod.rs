@@ -6,7 +6,8 @@
 //! which at most [`ReaderOptions::max_hw_readers`] decode in hardware (D3D12VA on the render
 //! device, zero-copy when the device samples NV12/P010; VideoToolbox with frames copied back on
 //! macOS). Readers that the frames of the last 5 s did not use are closed. Images are decoded
-//! once on a worker thread.
+//! once on a worker thread. The preview lowers these limits when GPU memory runs short
+//! ([`ReaderPool::set_limits`], `crate::budget`).
 //!
 //! Each reader runs forward (decode ahead from a seek point) or, for reversed clips, in
 //! GOP-reverse mode (`clip-speed-audio.md` §5.2, `window.rs`): the pool binds readers per media
@@ -111,6 +112,8 @@ pub enum ReaderEvent {
 pub struct ReaderOptions {
     pub max_readers: usize,
     pub max_hw_readers: usize,
+    /// CPU bytes of decoded images. Images on screen are kept above it.
+    pub image_cache_bytes: u64,
     /// Reader and image threads run below normal priority, so an export does not starve the
     /// preview (Windows; FFmpeg's own decode threads keep their priority).
     pub below_normal_priority: bool,
@@ -121,6 +124,7 @@ impl Default for ReaderOptions {
         Self {
             max_readers: 8,
             max_hw_readers: 4,
+            image_cache_bytes: image::IMAGE_CACHE_BYTES,
             below_normal_priority: false,
         }
     }
@@ -438,7 +442,11 @@ impl ReaderPool {
             hw_slots: HwSlots::new(options.max_hw_readers),
             software_threads: software_threads_here(),
             memory: Arc::new(PathMemory::default()),
-            images: ImageCache::new(Arc::clone(&notifier), options.below_normal_priority),
+            images: ImageCache::new(
+                Arc::clone(&notifier),
+                options.below_normal_priority,
+                options.image_cache_bytes,
+            ),
             notifier,
             bindings: HashMap::new(),
             derived: None,
@@ -452,6 +460,56 @@ impl ReaderPool {
             decode_delay: Duration::ZERO,
             #[cfg(test)]
             window_bytes: REVERSE_WINDOW_BYTES,
+        }
+    }
+
+    /// Changes the limits of [`ReaderOptions`] while the pool runs, and closes readers and drops
+    /// images over them now ([`Self::trim`] keeps what is on screen or starts soon). A pool made
+    /// without hardware readers never gets any.
+    pub fn set_limits(&mut self, max_readers: usize, max_hw_readers: usize, image_bytes: u64) {
+        let more_hw = max_hw_readers > self.hw_slots.max();
+        self.options.max_readers = max_readers;
+        self.options.max_hw_readers = max_hw_readers;
+        self.options.image_cache_bytes = image_bytes;
+        self.hw_slots.set_max(max_hw_readers);
+        self.images.set_budget(image_bytes);
+        if more_hw {
+            // Idle readers that had to decode in software open again in hardware when needed.
+            let frame = self.frame;
+            self.readers
+                .retain(|r| !r.no_hw_slot || r.used_in_frame == frame || r.primed.is_some());
+        }
+        self.trim();
+    }
+
+    /// The limits in force: readers, hardware readers, image bytes (tests).
+    #[cfg(test)]
+    pub(crate) fn limits(&self) -> (usize, usize, u64) {
+        let options = &self.options;
+        (
+            options.max_readers,
+            self.hw_slots.max(),
+            options.image_cache_bytes,
+        )
+    }
+
+    /// Closes the least recently used readers over the limits, but none that served the last
+    /// frame and none primed for a clip that starts soon: those go when they fall idle.
+    fn trim(&mut self) {
+        let frame = self.frame;
+        let idle = |r: &Reader| r.used_in_frame != frame && r.primed.is_none();
+        while self.readers.len() > self.options.max_readers {
+            let Some(index) = lru(&self.readers, &idle) else {
+                break;
+            };
+            self.readers.remove(index);
+        }
+        while self.hw_slots.used() > self.hw_slots.max() {
+            let hw = |r: &Reader| idle(r) && r.decode_path() != DecodePath::Software;
+            let Some(index) = lru(&self.readers, &hw) else {
+                break;
+            };
+            self.readers.remove(index);
         }
     }
 
@@ -687,6 +745,11 @@ impl ReaderPool {
         self.readers.len()
     }
 
+    /// Open readers that hold a hardware decoder.
+    pub fn hw_reader_count(&self) -> usize {
+        self.hw_slots.used()
+    }
+
     /// Open readers in GOP-reverse mode.
     pub fn reverse_readers(&self) -> usize {
         self.readers.iter().filter(|r| r.reverse).count()
@@ -707,6 +770,7 @@ impl ReaderPool {
             min_extent: MIN_HW_EXTENT as u32,
             remembered: self.memory.get(binding.source),
         });
+        let wanted = path;
         #[cfg(windows)]
         let hw = match (path, &self.hw_device, &self.gpu) {
             (DecodePath::Software, ..) => None,
@@ -784,9 +848,12 @@ impl ReaderPool {
             #[cfg(test)]
             decode_delay: self.decode_delay,
         };
-        Reader::spawn(config)
+        let no_hw_slot = path == DecodePath::Software && wanted != DecodePath::Software;
+        let mut reader = Reader::spawn(config)
             .inspect_err(|err| tracing::error!(%err, "cannot start a video reader thread"))
-            .ok()
+            .ok()?;
+        reader.no_hw_slot = no_hw_slot;
+        Some(reader)
     }
 
     fn has_hw_device(&self) -> bool {
@@ -947,7 +1014,9 @@ impl ReaderPool {
 
 impl FrameProvider for ReaderPool {
     fn begin_frame(&mut self) {
+        self.trim();
         self.frame += 1;
+        self.images.begin_frame();
         self.notifier.rearm();
         self.close_idle(Instant::now());
         self.refresh_sources();

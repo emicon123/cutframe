@@ -126,6 +126,7 @@ impl OfflineRenderer {
                 max_readers: options.max_readers.max(1),
                 max_hw_readers: options.max_hw_readers,
                 below_normal_priority: options.below_normal_priority,
+                ..ReaderOptions::default()
             },
             // Failures are returned by `render_frame`; nothing waits for `FrameReady`.
             |_| {},

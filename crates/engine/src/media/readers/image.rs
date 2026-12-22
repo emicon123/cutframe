@@ -23,8 +23,8 @@ use crate::media::reader::VideoReader;
 use crate::media::still::decode_tile_grid;
 use crate::render::frames::{FetchPolicy, FrameId, FrameLookup, FrameRef, PlaceholderKind};
 
-/// Decoded images kept in memory, least recently used first out.
-const IMAGE_CACHE_BYTES: usize = 512 * 1024 * 1024;
+/// Decoded images kept in memory by default, least recently used first out.
+pub(crate) const IMAGE_CACHE_BYTES: u64 = 512 << 20;
 
 /// The size a `size` picture is decoded at: unchanged up to `max_long_side`, else fitted.
 pub(crate) fn capped_size(size: (u32, u32), max_long_side: u32) -> (u32, u32) {
@@ -98,19 +98,56 @@ struct Entry {
     state: State,
     /// The frame of an earlier source, shown as stale while the new one decodes.
     previous: Option<FrameRef>,
-    last_used: Instant,
+    /// [`Entries::frame`] at the last lookup.
+    last_frame: u64,
+}
+
+#[derive(Debug)]
+struct Entries {
+    images: HashMap<MediaId, Entry>,
+    /// Frames the consumer began.
+    frame: u64,
+    /// CPU bytes of the decoded images.
+    budget: u64,
+}
+
+impl Entries {
+    fn bytes(&self) -> u64 {
+        self.images.values().map(bytes_of).sum()
+    }
+
+    /// Drops the least recently used images until the rest fit the budget, but none that the
+    /// current frame or the one before it shows: they would be decoded again at once, and with a
+    /// small budget the visible images would push each other out for ever.
+    fn evict(&mut self) {
+        let mut total = self.bytes();
+        while total > self.budget {
+            let Some((&oldest, entry)) = self
+                .images
+                .iter()
+                .filter(|(_, e)| {
+                    e.last_frame + 1 < self.frame && matches!(e.state, State::Ready(_))
+                })
+                .min_by_key(|(_, e)| e.last_frame)
+            else {
+                return;
+            };
+            total -= bytes_of(entry);
+            self.images.remove(&oldest);
+        }
+    }
 }
 
 #[derive(Debug)]
 struct Shared {
-    entries: Mutex<HashMap<MediaId, Entry>>,
+    entries: Mutex<Entries>,
     cond: Condvar,
     cancel: AtomicBool,
     notifier: Arc<Notifier>,
 }
 
 impl Shared {
-    fn lock(&self) -> MutexGuard<'_, HashMap<MediaId, Entry>> {
+    fn lock(&self) -> MutexGuard<'_, Entries> {
         self.entries.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -125,10 +162,14 @@ pub(crate) struct ImageCache {
 }
 
 impl ImageCache {
-    pub fn new(notifier: Arc<Notifier>, below_normal_priority: bool) -> Self {
+    pub fn new(notifier: Arc<Notifier>, below_normal_priority: bool, budget: u64) -> Self {
         Self {
             shared: Arc::new(Shared {
-                entries: Mutex::new(HashMap::new()),
+                entries: Mutex::new(Entries {
+                    images: HashMap::new(),
+                    frame: 0,
+                    budget,
+                }),
                 cond: Condvar::new(),
                 cancel: AtomicBool::new(false),
                 notifier,
@@ -139,12 +180,31 @@ impl ImageCache {
         }
     }
 
+    /// A new frame of the consumer: its lookups follow.
+    pub fn begin_frame(&mut self) {
+        self.shared.lock().frame += 1;
+    }
+
+    /// Changes the budget and drops images over it now.
+    pub fn set_budget(&mut self, budget: u64) {
+        let mut entries = self.shared.lock();
+        entries.budget = budget;
+        entries.evict();
+    }
+
+    /// CPU bytes of the decoded images.
+    #[cfg(test)]
+    pub fn bytes(&self) -> u64 {
+        self.shared.lock().bytes()
+    }
+
     /// The decoded picture of `job.media`; queues the decode on first use.
     pub fn lookup(&mut self, job: ImageJob, policy: FetchPolicy) -> FrameLookup {
         let shared = Arc::clone(&self.shared);
         let mut entries = shared.lock();
         let now = Instant::now();
-        let submit = match entries.get_mut(&job.media) {
+        let frame = entries.frame;
+        let submit = match entries.images.get_mut(&job.media) {
             Some(entry) if entry.source == job.source => match entry.state {
                 State::Failed(_, at) if now.duration_since(at) >= RETRY_AFTER => {
                     entry.state = State::Pending;
@@ -161,13 +221,13 @@ impl ImageCache {
                 true
             }
             None => {
-                entries.insert(
+                entries.images.insert(
                     job.media,
                     Entry {
                         source: job.source,
                         state: State::Pending,
                         previous: None,
-                        last_used: now,
+                        last_frame: frame,
                     },
                 );
                 true
@@ -179,10 +239,10 @@ impl ImageCache {
         }
         let deadline = now + EXACT_TIMEOUT;
         loop {
-            let Some(entry) = entries.get_mut(&media) else {
+            let Some(entry) = entries.images.get_mut(&media) else {
                 return FrameLookup::Missing;
             };
-            entry.last_used = now;
+            entry.last_frame = frame;
             match &entry.state {
                 State::Ready(frame) => return FrameLookup::Exact(frame.clone()),
                 State::Failed(kind, _) => return FrameLookup::Failed(*kind),
@@ -245,7 +305,7 @@ impl ImageCache {
 
     /// Forgets every decoded image.
     pub fn clear(&mut self) {
-        self.shared.lock().clear();
+        self.shared.lock().images.clear();
     }
 }
 
@@ -263,6 +323,7 @@ fn decode_job(shared: &Shared, job: ImageJob) {
     // Skip jobs whose entry moved on (relinked, resized, cleared) while they waited.
     let current = shared
         .lock()
+        .images
         .get(&job.media)
         .is_some_and(|e| e.source == job.source && matches!(e.state, State::Pending));
     if !current {
@@ -309,7 +370,8 @@ fn decode_job(shared: &Shared, job: ImageJob) {
 fn finish(shared: &Shared, job: &ImageJob, state: State) {
     {
         let mut entries = shared.lock();
-        let Some(entry) = entries.get_mut(&job.media) else {
+        let frame = entries.frame;
+        let Some(entry) = entries.images.get_mut(&job.media) else {
             return;
         };
         if entry.source != job.source {
@@ -317,32 +379,18 @@ fn finish(shared: &Shared, job: &ImageJob, state: State) {
         }
         entry.state = state;
         entry.previous = None;
-        evict(&mut entries, job.media);
+        // The consumer asked for this image, so it is in use.
+        entry.last_frame = frame;
+        entries.evict();
     }
     shared.cond.notify_all();
     shared.notifier.frame_ready();
 }
 
-fn bytes_of(entry: &Entry) -> usize {
+fn bytes_of(entry: &Entry) -> u64 {
     match &entry.state {
-        State::Ready(frame) => frame.data().cpu_bytes(),
+        State::Ready(frame) => frame.data().cpu_bytes() as u64,
         _ => 0,
-    }
-}
-
-/// Drops the least recently used decoded images (never `keep`) until the rest fit the budget.
-fn evict(entries: &mut HashMap<MediaId, Entry>, keep: MediaId) {
-    let mut total: usize = entries.values().map(bytes_of).sum();
-    while total > IMAGE_CACHE_BYTES {
-        let Some((&oldest, entry)) = entries
-            .iter()
-            .filter(|(id, e)| **id != keep && matches!(e.state, State::Ready(_)))
-            .min_by_key(|(_, e)| e.last_used)
-        else {
-            return;
-        };
-        total -= bytes_of(entry);
-        entries.remove(&oldest);
     }
 }
 

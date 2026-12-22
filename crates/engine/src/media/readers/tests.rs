@@ -142,6 +142,74 @@ fn readers_are_limited_shared_and_reassigned() {
 }
 
 #[test]
+fn lower_limits_close_idle_readers_only() {
+    let media = ["h264-aac.mp4", "vp8.webm", "mpeg4.m4v", "mjpeg.avi"].map(asset);
+    let (mut pool, _) = pool_with(&media, ReaderOptions::default());
+    let [a, b, c, d] = media.each_ref().map(|asset| asset.id);
+    pool.begin_frame();
+    exact(&mut pool, a, ms(0));
+    exact(&mut pool, b, ms(0));
+    pool.begin_frame();
+    exact(&mut pool, b, ms(33));
+    exact(&mut pool, c, ms(0));
+    pool.prime(d, ms(0), Pace::NORMAL);
+    let open = |pool: &ReaderPool| [a, b, c, d].map(|id| pool.decode_path(id).is_some());
+    assert_eq!(open(&pool), [true; 4]);
+    pool.set_limits(1, 1, 0);
+    assert_eq!(
+        open(&pool),
+        [false, true, true, true],
+        "only A is neither on screen nor about to be"
+    );
+    // The current frame still gets every layer, also those over the limit.
+    pool.begin_frame();
+    exact(&mut pool, b, ms(66));
+    exact(&mut pool, c, ms(33));
+    assert_eq!(open(&pool), [false, true, true, true]);
+    // C and D start to be idle: they go one frame later.
+    pool.begin_frame();
+    exact(&mut pool, b, ms(100));
+    exact(&mut pool, d, ms(0));
+    pool.begin_frame();
+    exact(&mut pool, b, ms(133));
+    pool.begin_frame();
+    assert_eq!(open(&pool), [false, true, false, false]);
+}
+
+#[test]
+fn images_over_the_budget_go_unless_they_are_on_screen() {
+    let media = ["image.png", "image.bmp", "image.tiff"].map(asset);
+    let [a, b, c] = media.each_ref().map(|asset| asset.id);
+    let (mut pool, _) = pool_with(&media, ReaderOptions::default());
+    let show = |pool: &mut ReaderPool, ids: &[MediaId]| {
+        pool.begin_frame();
+        for &id in ids {
+            let found = pool.image(id, FetchPolicy::Exact);
+            assert!(matches!(found, FrameLookup::Exact(_)), "{found:?}");
+        }
+    };
+    show(&mut pool, &[a, b, c]);
+    let all = pool.images.bytes();
+    show(&mut pool, &[a, b]);
+    show(&mut pool, &[a, b]);
+    pool.set_limits(8, 4, 1);
+    let shown = pool.images.bytes();
+    assert!(shown > 1 && shown < all, "C went, A and B are on screen");
+    // Both stay without being decoded again.
+    for _ in 0..3 {
+        pool.begin_frame();
+        for id in [a, b] {
+            let found = pool.image(id, FetchPolicy::BestAvailable);
+            assert!(matches!(found, FrameLookup::Exact(_)), "{found:?}");
+        }
+    }
+    show(&mut pool, &[a]);
+    show(&mut pool, &[a]);
+    pool.set_limits(8, 4, 1);
+    assert!(pool.images.bytes() < shown, "B went too");
+}
+
+#[test]
 fn two_layers_of_one_media_at_different_times_get_two_readers() {
     let clip = asset("h264-aac.mp4");
     let (mut pool, _) = pool_with(std::slice::from_ref(&clip), ReaderOptions::default());
@@ -261,7 +329,14 @@ fn play_with(
                 lookups.push(pool.video(media, sample_time, pace, policy));
             }
         }
-        scheduler::lookahead(project, t, Rate::FORWARD, false, &mut needs);
+        scheduler::lookahead(
+            project,
+            t,
+            Rate::FORWARD,
+            false,
+            scheduler::LOOKAHEAD,
+            &mut needs,
+        );
         for need in &needs {
             pool.prime(need.media, need.sample_time, need.pace);
         }

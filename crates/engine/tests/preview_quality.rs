@@ -124,7 +124,14 @@ fn play_switching(
             std::thread::sleep(Duration::from_millis(2));
         }
         compositor.release_completed();
-        scheduler::lookahead(project, t, Rate::FORWARD, false, &mut needs);
+        scheduler::lookahead(
+            project,
+            t,
+            Rate::FORWARD,
+            false,
+            scheduler::LOOKAHEAD,
+            &mut needs,
+        );
         for need in &needs {
             pool.prime(need.media, need.sample_time, need.pace);
         }

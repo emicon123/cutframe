@@ -292,6 +292,8 @@ pub(crate) struct Reader {
     pub primed_in_frame: u64,
     /// A GOP-reverse reader (serves reversed clips only).
     pub reverse: bool,
+    /// It decodes in software only because no hardware slot was free.
+    pub no_hw_slot: bool,
 }
 
 /// How a lookup steers its reader (playback.md §7, `clip-speed-audio.md` §5.1).
@@ -347,6 +349,7 @@ impl Reader {
             primed: None,
             primed_in_frame: 0,
             reverse,
+            no_hw_slot: false,
         })
     }
 
