@@ -117,6 +117,7 @@ block on rendering.
 | `SetQuality(PreviewQuality)` / `SetView(PreviewView)` | `setPreviewQuality` / `setPreviewView` (the view already clamped); redraw and present on the next frame |
 | `SetOverlay(PreviewOverlay)` | `setPreviewOverlay` (already clamped); while paused the last canvas is presented again with the new overlay, without a composite ([§4.1](#41-layout-and-overlay-task-0360)) |
 | `SnapshotChanged` | sent by `AppState::publish` after it stores a new project in the shared `ArcSwap` |
+| `SourcesChanged` | sent by `PreviewHandle::set_sources` after it stored new `PreviewSources` ([§4.2](#42-proxies-task-0700)) |
 | `Seek { generation, mode }` | sent by `Playback` after a seek, step, target change or project reset updated `TransportShared` |
 | `Transport` | sent by `Playback` after a play, pause, shuttle, loop toggle, preroll end or end of playback |
 | `Skim` | sent by `Playback::set_skim` when the skim time changed; a redraw without a tick |
@@ -219,6 +220,19 @@ screen; the engine draws the editing chrome because the DOM cannot draw over the
   draws, after the handles, the stored region's box at the layer's sample time (1.5 px `#FFD400`
   on a halo, only inside the region's span) and the box being drawn (white 15 % fill, 1 px white
   outline on a halo).
+
+### 4.2 Proxies (task 0700)
+
+The render thread's pool is made with `ReaderPool::for_preview`, the only constructor that takes
+derived files (`PreviewSources`: proxies by fingerprint hash, [06](06-media-pipeline.md) §6.1).
+`ReaderPool::new`, used by `OfflineRenderer` and so by exports, stills, covers, colour sampling and MCP
+frames, reads originals only; a test puts a red proxy under a blue video's hash to prove it.
+
+A proxied media keeps the original's stream info, so the plan, the quad and the colour conversion do
+not change; only the file, its origin, stream index and frame source id do. When the sources change the pool
+binds again and closes readers of other files, also while the preview is hidden. A proxy that cannot be
+read is reported once (`on_derived_failed`) and the same lookup goes on with the original.
+`on_proxy_layers` reports how many visible layers come from proxies.
 
 ## 5. GPU selection and fallback
 
@@ -631,7 +645,8 @@ flowchart TB
 | Offscreen render timeout | `503` from `/preview/frame`; `render_frame` returns `None` |
 | Missing media in a layer | `Offline` placeholder; one `MediaUnavailable` per media, then `AppState::report_missing` |
 | Corrupt frame | the previous frame is held; three failures in 1 s stop that reader (`DecodeError` placeholder) |
-| Hardware decoder fails or cannot wrap | that stream reopens with download or software decode, remembered for the session |
+| A proxy cannot be read | the original is read instead, no placeholder; one `on_derived_failed` per file |
+| Hardware decoder fails or cannot wrap | that stream reopens with download or software decode, remembered per file for the session |
 
 ## Links
 

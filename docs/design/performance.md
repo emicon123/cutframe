@@ -194,6 +194,11 @@ impl DerivedStore {
     pub fn begin(&self, kind: DerivedKind, hash: &str) -> io::Result<PartialFile>; // drop deletes it
     pub fn remove(&self, kind: DerivedKind, hash: &str) -> io::Result<()>;
     pub fn evict(&self, incoming: u64) -> io::Result<u64>;
+    // As built (B2), also: open, clean_up, set_limit, set_pinned, clear, used_bytes, and
+    pub fn make_room(&self, incoming: u64) -> Result<(), StoreError>; // evict + limit + free space
+}
+impl PartialFile {
+    pub fn commit(self, start: Time, size: (u32, u32), frames: u32) -> Result<DerivedFile, StoreError>;
 }
 ```
 
@@ -249,6 +254,11 @@ pub fn make_proxy(asset: &MediaAsset, encoders: &[EncoderCandidate], out: Partia
 - **Audio** is not in the file. The audio engine keeps opening `asset.path`.
 - `Muxer` gets `create_video_only` (its audio track becomes optional) and `write_video_at(packet,
   pts, duration)`.
+- **As built (B3):** the encoder runs with its `Safe` option set (no multipass or look-ahead), which
+  is enough for a preview copy; a failing candidate is replaced by the next one from the first frame.
+  The scaler is an area filter on up to 4 slice threads. Tags that not every encoder can write are
+  left unspecified and BT.601's transfer is written as BT.709's (the same curve): nothing reads the
+  tags of a proxy, because the preview uses the original's stream info.
 - The job calls `checkpoint()` per frame. Target: at least realtime for 4K30 on the reference laptop.
 
 ### 4.3 How the preview gets them, and why nothing else can
@@ -272,7 +282,8 @@ impl ReaderPool {
   no setter and `OfflineOptions` has no field for it. Analysis (faces, tracking, loudness,
   transcription) opens `asset.path` itself.
 - `Binding` gets a `file: BindingFile { Original, Proxy }`. For a proxy only `path`, `origin` and
-  the `source` id change; `video` stays the original's info, which feeds `ConvertParams`. The bit
+  the `source` id change (and, found in B4, the stream index, 0 in a proxy, and the coded size that
+  picks the decode path); `video` stays the original's info, which feeds `ConvertParams`. The bit
   depth already comes from the decoded frame (`convert.rs`), so an 8-bit proxy of a 10-bit source is
   read correctly.
 - `PathMemory` (hardware → software fallback) is keyed by `Binding::source`, not `MediaId`: a proxy
@@ -281,7 +292,11 @@ impl ReaderPool {
   `set_project` does for a relink today. The last canvas stays until the new frame arrives.
 - A proxy that fails to open or decode is reported as `ReaderEvent::DerivedFailed(hash)`. The pool
   binds the original again and the shell deletes the file; there is no placeholder and no retry this
-  session.
+  session. As built, a hash may be tried again once sources without it were published, so a proxy
+  that was deleted and made again works.
+- The shell publishes with `PreviewHandle::set_sources`, which also wakes a hidden preview: readers of
+  files that are gone close without waiting for a frame (`ReaderPool::refresh_sources`). The badge
+  comes from `PreviewSetup::on_proxy_layers`, failures from `on_derived_failed`.
 
 ### 4.4 Render cache (F3.47) — new `crates/engine/src/render/segments.rs`
 
@@ -550,7 +565,8 @@ Import and export keep their own progress UI; the list shows those jobs as well.
 - **Budgets:** tables for `budgets`, `degraded`; hysteresis of `pressure`.
 - **Vitest:** job store (order, stale revision), strip geometry, menus, preferences, visible range.
 - **Scrub harness:** `crates/engine/tests/proxy_scrub_hw.rs`, ignored, modelled on `playback_hw.rs`,
-  with `CUTFRAME_GPU=integrated` and `CUTFRAME_TEST_MEDIA`: 200 seeks over
+  with `CUTFRAME_GPU=integrated` and `CUTFRAME_TEST_MEDIA`: 200 seeks (as built 60 per clip and file,
+  `CUTFRAME_SCRUB_SEEKS`, to stay near a minute) over
   `phone-iphone-4k-hevc-hlg-dv84-30s.mov` and `phone-android-4k60-hevc-30s.mp4`, original and proxy.
   Prints p50/p95. With proxies: some frame ≤ 50 ms, the exact frame ≤ 150 ms (p95). Playback of 4
   tracks of 4K30 with one effect each for 10 s: no dropped frames.

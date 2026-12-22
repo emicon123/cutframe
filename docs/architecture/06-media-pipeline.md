@@ -185,6 +185,26 @@ media/v1/<first 2 hex>/<hash>/poster.jpg
   §8). Changing it opens a new cache for the next request and leaves the old folder as it is; Clear
   cache deletes only inside `cutframe-cache`.
 
+### 6.1 Derived video files (task 0700, design `performance.md` §4.1, §4.2)
+
+`engine::media::derived::DerivedStore`, at `<cache root>/video/v1/`, holds files that only the preview
+reads: `proxies/<source hash>.mp4` and (later) `render/<segment hash>.mp4`, each with a `.json`
+sidecar.
+
+- The sidecar is the commit marker: the video is written as `<hash>.mp4.tmp`, renamed, then the
+  sidecar is written. `get` serves a file only if the sidecar parses, has the current version and
+  names the video's exact length; it deletes anything else. Dropping a `PartialFile` deletes it.
+- One size limit for both kinds (default 20 GB), least recently used first by the sidecar's
+  modification time; pinned files stay. `make_room` runs before a job: `CacheFull` if only pinned
+  files are left, `DiskFull` if less than 2 GiB would stay free.
+- `engine::media::proxy`: `eligibility` (heavy: more than 1920 x 1088 pixels, or HEVC, AV1 or VP9
+  above 60 fps) and `make_proxy`: software decode, `swscale` to at most 1920 pixels on the long side
+  with the source's matrix, range and orientation, H.264 with a keyframe every 10 frames and no
+  B-frames, every source frame at its own timestamp, no audio. It uses the export's encoder
+  candidates and muxer (§11).
+
+The shell part (jobs, preferences, commands) is not wired yet.
+
 ## 7. `media://`
 
 `src-tauri/src/protocol.rs`. All routes are `GET` and by **id**, never by path:
