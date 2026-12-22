@@ -771,6 +771,8 @@ export const en = {
       setClipProperty: "Change Clip Property",
       setClipSpeed: "Change Speed",
       setSpeedCurve: "Speed Curve",
+      combineClips: "Combine Clips",
+      uncombineClip: "Uncombine Clip",
       setClipReverse: "Toggle Reverse",
       insertFreezeFrame: "Freeze Frame",
       resetClipProperties: "Reset Properties",

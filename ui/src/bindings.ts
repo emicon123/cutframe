@@ -1898,7 +1898,18 @@ spans?: TextSpan_Deserialize[] } |
  */
 { kind: "adjustment" } | 
 /**  A vector shape. Video tracks only; no audio. */
-{ kind: "shape"; style: ShapeStyle_Deserialize };
+{ kind: "shape"; style: ShapeStyle_Deserialize } | 
+/**
+ *  Clips combined into one (F2.90); the clips inside are not sent here. Timed like media, with
+ *  the time inside as the source time. Video tracks only, always with `visual` and `audio`.
+ */
+{ kind: "compound"; sourceIn: Time; 
+/**  Always 100 with a speed curve (`ClipView.speedCurve`). */
+speed: Speed; reverse: boolean; 
+/**  End of the last clip inside: the limit for trims. The clip may show more, which is empty. */
+contentDuration: Time; 
+/**  How many clips are directly inside. */
+clipCount: number };
 
 /**
  *  What a clip shows or plays: [`ClipSource`] for the UI, without the raw speed curve (the UI
@@ -1941,7 +1952,18 @@ spans?: TextSpan_Serialize[] } |
  */
 { kind: "adjustment" } | 
 /**  A vector shape. Video tracks only; no audio. */
-{ kind: "shape"; style: ShapeStyle_Serialize };
+{ kind: "shape"; style: ShapeStyle_Serialize } | 
+/**
+ *  Clips combined into one (F2.90); the clips inside are not sent here. Timed like media, with
+ *  the time inside as the source time. Video tracks only, always with `visual` and `audio`.
+ */
+{ kind: "compound"; sourceIn: Time; 
+/**  Always 100 with a speed curve (`ClipView.speedCurve`). */
+speed: Speed; reverse: boolean; 
+/**  End of the last clip inside: the limit for trims. The clip may show more, which is empty. */
+contentDuration: Time; 
+/**  How many clips are directly inside. */
+clipCount: number };
 
 /**
  *  A clip's animatable properties at one time (`evaluateClip`), clamped as the renderer and
@@ -2023,14 +2045,15 @@ export type ClipView_Deserialize = {
 	 */
 	handles?: Handles | null,
 	/**
-	 *  Length of the clip's media, for trim limits; `None` for images, colour and text clips.
+	 *  Length of the clip's media or of a compound's content, for trim limits; `None` for images,
+	 *  colour and text clips.
 	 *  Freeze frames report their video's length.
 	 */
 	sourceDuration?: Time | null,
 	/**
-	 *  End (exclusive) of the media range a video or audio clip uses: it plays `sourceIn` up to
-	 *  here at its speed, or from here down to `sourceIn` when reversed. Draw filmstrips and
-	 *  waveforms over this range. `None` for freeze, colour and text clips.
+	 *  End (exclusive) of the source range a video, audio or compound clip uses: it plays
+	 *  `sourceIn` up to here at its speed, or from here down to `sourceIn` when reversed. Draw
+	 *  filmstrips and waveforms over this range. `None` for freeze, colour and text clips.
 	 */
 	sourceEnd?: Time | null,
 	/**
@@ -2038,7 +2061,7 @@ export type ClipView_Deserialize = {
 	 *  creation order; empty for every clip that is not a video media clip.
 	 */
 	trackedRegions: TrackedRegionId[],
-	/**  The speed curve of a video or audio clip (F2.95); absent for a constant speed. */
+	/**  The speed curve of a video, audio or compound clip (F2.95); absent for a constant speed. */
 	speedCurve?: SpeedCurveView | null,
 };
 
@@ -2082,14 +2105,15 @@ export type ClipView_Serialize = {
 	 */
 	handles: Handles | null,
 	/**
-	 *  Length of the clip's media, for trim limits; `None` for images, colour and text clips.
+	 *  Length of the clip's media or of a compound's content, for trim limits; `None` for images,
+	 *  colour and text clips.
 	 *  Freeze frames report their video's length.
 	 */
 	sourceDuration: Time | null,
 	/**
-	 *  End (exclusive) of the media range a video or audio clip uses: it plays `sourceIn` up to
-	 *  here at its speed, or from here down to `sourceIn` when reversed. Draw filmstrips and
-	 *  waveforms over this range. `None` for freeze, colour and text clips.
+	 *  End (exclusive) of the source range a video, audio or compound clip uses: it plays
+	 *  `sourceIn` up to here at its speed, or from here down to `sourceIn` when reversed. Draw
+	 *  filmstrips and waveforms over this range. `None` for freeze, colour and text clips.
 	 */
 	sourceEnd: Time | null,
 	/**
@@ -2097,7 +2121,7 @@ export type ClipView_Serialize = {
 	 *  creation order; empty for every clip that is not a video media clip.
 	 */
 	trackedRegions: TrackedRegionId[],
-	/**  The speed curve of a video or audio clip (F2.95); absent for a constant speed. */
+	/**  The speed curve of a video, audio or compound clip (F2.95); absent for a constant speed. */
 	speedCurve?: SpeedCurveView,
 };
 
@@ -3025,6 +3049,10 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 "linkClips" | 
 /**  Clearing the link of clips (the link toggle's "off"). */
 "unlinkClips" | 
+/**  Combining clips into one compound clip (Alt+G, F2.90). */
+"combineClips" | 
+/**  Putting the clips of a compound back on the timeline (Alt+Shift+G). */
+"uncombineClip" | 
 /**  Moving the sound of video clips onto an audio track. */
 "detachAudio" | 
 /**  Pointing a clip at other media, keeping its place and props. */

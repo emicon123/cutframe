@@ -4,6 +4,7 @@ use super::*;
 use crate::Document;
 use crate::EditPhase;
 use crate::media::samples;
+use crate::model::ClipSource;
 use crate::model::{Rgba8, TrackKind};
 use crate::props::{AudioProps, VisualProps};
 use crate::time::FLICKS_PER_SECOND;

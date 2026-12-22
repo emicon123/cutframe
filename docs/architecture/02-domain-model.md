@@ -177,6 +177,20 @@ constant-speed formulas are unchanged. `Clip::speed_at(t)` is the rounded moment
 pacing only. With a curve `speed` is 1x; images and looping stills never have one
 (`ValidationError::SpeedCurve`).
 
+**Compound clips** (F2.90, schema v20, `command/compound.rs`, design `compound-group-speed-curves.md` §4).
+`ClipSource::Compound { timeline: Box<Timeline>, source_in, speed, reverse, curve }` is a clip that
+shows a timeline of its own: `Timeline { tracks, main_track, magnetic, markers }`. It sits on a video
+track and always has `visual` and `audio`. The mapping above applies with the nested time as source
+time; `Project::source_length(clip)` is the length of the media or of the content (the end of the
+last nested clip), and a range past the content is valid and empty. Media, LUTs, tracked regions and
+settings belong to the project only. `validate` recurses: project, track, clip and effect ids are
+unique in the whole tree, links and groups are checked per timeline, and more than
+`MAX_COMPOUND_DEPTH` (4) levels fail with `CompoundTooDeep`. `Project::clips()` walks the timeline,
+`Project::all_clips()` everything inside compounds too: use it for questions about the project
+(media use, missing files). A copy of a compound (split, paste, duplicate) gets nested ids derived
+from the new clip id and the old id. The render plan and the mixer still skip compounds, and no IPC
+command makes one yet (phases B6 to B8 of the design).
+
 Images always have `speed` 1x and `reverse` false, so they still run from `source_in == 0`.
 
 `source_in` is a **timestamp**, never a frame index (ADR-0002 §6): a variable-frame-rate source has
@@ -487,5 +501,5 @@ project JSON in TypeScript.
 - [05 — IPC contract](05-ipc-contract.md): every view type and stable key
 - [06 — Media pipeline](06-media-pipeline.md): how the probe fills `MediaInfo`
 - **Target.** [compound-group-speed-curves design](../design/compound-group-speed-curves.md) (task 0640): compound
-  clips (groups and speed curves are implemented)
+  clips in the picture, the sound and the IPC (groups, speed curves and the compound model are implemented)
 - [diagrams/020 — Timeline model](diagrams/020-timeline-model.md)

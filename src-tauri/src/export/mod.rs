@@ -492,7 +492,7 @@ impl Window {
     }
 }
 
-/// The media files the clips in `window` use that are missing, in timeline order, each once.
+/// The media files the clips in `window` (with all of a compound's) use that are missing, in timeline order, each once.
 fn offline_media(project: &Project, window: Window) -> Vec<MediaId> {
     let mut seen = HashSet::new();
     project
@@ -500,6 +500,7 @@ fn offline_media(project: &Project, window: Window) -> Vec<MediaId> {
         .iter()
         .flat_map(|t| &t.clips)
         .filter(|c| window.covers(c))
+        .flat_map(app_core::Clip::with_nested)
         .filter_map(|c| c.source.media())
         .filter(|&media| seen.insert(media))
         .filter(|&media| {

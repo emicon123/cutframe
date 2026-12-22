@@ -517,14 +517,9 @@ fn encode_audio_file(
     Ok(audio.loudness())
 }
 
-/// Every media file a clip uses must be there (a file deleted after the dialog checked).
+/// Every media file a clip uses (inside a compound too) must be there (a file deleted after the dialog checked).
 fn check_media(project: &Project) -> Result<(), ExportFailure> {
-    for media in project
-        .tracks
-        .iter()
-        .flat_map(|t| &t.clips)
-        .filter_map(|c| c.source.media())
-    {
+    for media in project.all_clips().filter_map(|c| c.source.media()) {
         let Some(asset) = project.media.iter().find(|a| a.id == media) else {
             return Err(ExportFailure::new(
                 ExportErrorKind::Internal,

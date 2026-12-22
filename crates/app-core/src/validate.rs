@@ -8,8 +8,8 @@ use uuid::Uuid;
 
 use crate::media::{MediaId, MediaKind, MediaValidationError, validate_media};
 use crate::model::{
-    CanvasBackground, Clip, ClipId, ClipSource, GroupId, LinkId, Project, ProjectSettings, Track,
-    TrackId, TrackKind,
+    CanvasBackground, Clip, ClipId, ClipSource, GroupId, LinkId, Project, ProjectSettings,
+    TimelineRef, Track, TrackId, TrackKind,
 };
 use crate::props::PropertyName;
 use crate::time::{MAX_IPC_FLICKS, Speed, Time};
@@ -23,7 +23,7 @@ pub const SAMPLE_RATES: [u32; 2] = [44_100, 48_000];
 
 #[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
 pub enum ValidationError {
-    /// Project, track and clip ids share one id space.
+    /// Project, track and clip ids share one id space, the ones inside compounds included.
     #[error("id {0} is used more than once")]
     DuplicateId(Uuid),
     #[error("project name is empty")]
@@ -64,7 +64,8 @@ pub enum ValidationError {
     /// The media's kind or audio does not match the clip (e.g. audio props without audio).
     #[error("clip {clip:?} does not match the type of media {media}")]
     ClipMediaMismatch { clip: ClipId, media: MediaId },
-    /// `source_in` is negative, or the used range runs past the media's end (images: not 0).
+    /// `source_in` is negative, or the used range runs past the media's end (images: not 0; a
+    /// compound may show more than its content, up to the largest supported time).
     #[error("clip {clip:?} uses a source range outside its media")]
     SourceRange { clip: ClipId },
     #[error("the magnetic main track has a gap or overlap before clip {clip:?}")]
@@ -138,6 +139,9 @@ pub enum ValidationError {
     /// image or a looping still.
     #[error("clip {clip:?} has an invalid speed curve")]
     SpeedCurve { clip: ClipId },
+    /// Compounds lie deeper inside each other than [`crate::model::MAX_COMPOUND_DEPTH`].
+    #[error("compound clip {clip:?} is nested too deep")]
+    CompoundTooDeep { clip: ClipId },
     /// A shape clip's style has a field out of range (design `stickers-shapes.md` §3.3).
     #[error("shape clip {clip:?} has style field {field} out of range")]
     Shape {
@@ -190,7 +194,8 @@ impl Project {
     /// main track while magnetic, links, groups, the canvas background and the track and master volumes. Clip times need not lie on
     /// the frame grid, so a frame-rate change never makes a project invalid. Media assets are
     /// checked by [`validate_media`]; their ids are unique among media (uuid v7 makes a clash with
-    /// a track or clip id practically impossible).
+    /// a track or clip id practically impossible). The timeline of a compound is checked like the
+    /// main one, with ids unique in the whole project; links, groups and markers are per timeline.
     pub fn validate(&self) -> Result<(), ValidationError> {
         if self.name.trim().is_empty() {
             return Err(ValidationError::EmptyName);
@@ -207,12 +212,7 @@ impl Project {
             }
         };
         unique(self.id.0)?;
-        for track in &self.tracks {
-            unique(track.id.0)?;
-            for clip in &track.clips {
-                unique(clip.id.0)?;
-            }
-        }
+        unique_ids(self.timeline(), &mut unique)?;
         validate_markers(&self.markers, MAX_IPC_FLICKS)?;
         let mut luts = HashSet::new();
         for lut in &self.luts {
@@ -221,7 +221,7 @@ impl Project {
             }
         }
         let mut instances = HashSet::new();
-        for clip in self.tracks.iter().flat_map(|t| &t.clips) {
+        for clip in self.all_clips() {
             for instance in &clip.effects {
                 if !instances.insert(instance.id) {
                     return Err(ValidationError::DuplicateEffect(instance.id));
@@ -235,38 +235,9 @@ impl Project {
         if !crate::props::track_volume_valid(self.master_volume) {
             return Err(ValidationError::MasterVolume);
         }
-        if let Some(track) = self
-            .tracks
-            .iter()
-            .find(|t| !crate::props::track_volume_valid(t.volume))
-        {
-            return Err(ValidationError::TrackVolume(track.id));
-        }
-
-        self.validate_sections()?;
         let media: HashMap<MediaId, &crate::media::MediaAsset> =
             self.media.iter().map(|m| (m.id, m)).collect();
-        for track in &self.tracks {
-            validate_clip_times(track)?;
-            for clip in &track.clips {
-                validate_clip(track.kind, clip, &media)?;
-                validate_markers(&clip.markers, clip.duration.flicks())?;
-            }
-            validate_transitions(track)?;
-        }
-        if self.magnetic
-            && let Some(main) = self.main()
-        {
-            let mut end = Time::ZERO;
-            for clip in &main.clips {
-                if clip.start != end {
-                    return Err(ValidationError::MainTrackNotContiguous { clip: clip.id });
-                }
-                end = clip.end();
-            }
-        }
-        self.validate_links()?;
-        self.validate_groups()?;
+        validate_timeline(self.timeline(), self.magnetic, &media, 0)?;
         let background_ok = match self.background {
             CanvasBackground::Color { .. } => true,
             CanvasBackground::Blur { amount } => (0.0..=1.0).contains(&amount),
@@ -279,9 +250,70 @@ impl Project {
         }
         validate_tracked_regions(&self.tracked_regions, &media)
     }
+}
 
-    /// Overlay tracks (video, text), then the main video track, then audio tracks.
-    fn validate_sections(&self) -> Result<(), ValidationError> {
+/// Hands every track and clip id of `timeline`, at any depth, to `unique`.
+fn unique_ids(
+    timeline: TimelineRef<'_>,
+    unique: &mut dyn FnMut(Uuid) -> Result<(), ValidationError>,
+) -> Result<(), ValidationError> {
+    for track in timeline.tracks {
+        unique(track.id.0)?;
+        for clip in &track.clips {
+            unique(clip.id.0)?;
+            if let Some(nested) = clip.source.timeline() {
+                unique_ids(nested.view(), unique)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The invariants of one timeline and of the compounds in it. `depth` counts the compounds
+/// around it.
+fn validate_timeline(
+    timeline: TimelineRef<'_>,
+    magnetic: bool,
+    media: &HashMap<MediaId, &crate::media::MediaAsset>,
+    depth: usize,
+) -> Result<(), ValidationError> {
+    let volume_ok = |t: &&Track| crate::props::track_volume_valid(t.volume);
+    if let Some(track) = timeline.tracks.iter().find(|t| !volume_ok(t)) {
+        return Err(ValidationError::TrackVolume(track.id));
+    }
+    let main = timeline.validate_sections()?;
+    for track in timeline.tracks {
+        validate_clip_times(track)?;
+        for clip in &track.clips {
+            validate_clip(track.kind, clip, media)?;
+            validate_markers(&clip.markers, clip.duration.flicks())?;
+            if let Some(nested) = clip.source.timeline() {
+                if depth == crate::model::MAX_COMPOUND_DEPTH {
+                    return Err(ValidationError::CompoundTooDeep { clip: clip.id });
+                }
+                validate_markers(&nested.markers, MAX_IPC_FLICKS)?;
+                validate_timeline(nested.view(), nested.magnetic, media, depth + 1)?;
+            }
+        }
+        validate_transitions(track)?;
+    }
+    if magnetic {
+        let mut end = Time::ZERO;
+        for clip in &main.clips {
+            if clip.start != end {
+                return Err(ValidationError::MainTrackNotContiguous { clip: clip.id });
+            }
+            end = clip.end();
+        }
+    }
+    timeline.validate_links()?;
+    timeline.validate_groups()
+}
+
+impl<'a> TimelineRef<'a> {
+    /// Overlay tracks (video, text), then the main video track, then audio tracks. Returns the
+    /// main track.
+    fn validate_sections(self) -> Result<&'a Track, ValidationError> {
         let main = self
             .main_index()
             .filter(|&i| self.tracks[i].kind == TrackKind::Video)
@@ -296,13 +328,13 @@ impl Project {
                 return Err(ValidationError::TrackSection(track.id));
             }
         }
-        Ok(())
+        Ok(&self.tracks[main])
     }
 
     /// Every link is used by at least two clips, on pairwise different tracks.
-    fn validate_links(&self) -> Result<(), ValidationError> {
+    fn validate_links(self) -> Result<(), ValidationError> {
         let mut groups: HashMap<LinkId, Vec<TrackId>> = HashMap::new();
-        for track in &self.tracks {
+        for track in self.tracks {
             for link in track.clips.iter().filter_map(|c| c.link) {
                 let tracks = groups.entry(link).or_default();
                 if tracks.contains(&track.id) {
@@ -318,7 +350,7 @@ impl Project {
     }
 
     /// Every group has at least two clips, on any tracks.
-    fn validate_groups(&self) -> Result<(), ValidationError> {
+    fn validate_groups(self) -> Result<(), ValidationError> {
         let mut counts: HashMap<GroupId, usize> = HashMap::new();
         for group in self.clips().filter_map(|c| c.group) {
             *counts.entry(group).or_default() += 1;
@@ -610,6 +642,30 @@ fn validate_clip(
                 }
             };
             if !range_ok {
+                return Err(ValidationError::SourceRange { clip: clip.id });
+            }
+        }
+        // Its content is checked by `validate_timeline`.
+        (
+            ClipSource::Compound {
+                source_in,
+                speed,
+                curve,
+                ..
+            },
+            TrackKind::Video,
+        ) => {
+            if clip.audio.is_none() {
+                return Err(mismatch);
+            }
+            if curve
+                .as_ref()
+                .is_some_and(|c| !c.is_valid() || *speed != Speed::NORMAL)
+            {
+                return Err(ValidationError::SpeedCurve { clip: clip.id });
+            }
+            let end = clip.source_end().unwrap_or(Time::ZERO);
+            if *source_in < Time::ZERO || end.flicks() > MAX_IPC_FLICKS {
                 return Err(ValidationError::SourceRange { clip: clip.id });
             }
         }

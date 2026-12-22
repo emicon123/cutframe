@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::model::Project;
 use crate::validate::ValidationError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 19;
+pub const CURRENT_SCHEMA_VERSION: u32 = 20;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
@@ -147,6 +147,9 @@ fn migrate(mut value: Value, version: u32) -> Result<Value, LoadError> {
     if version < 19 {
         value = speed_curves_step(value, 19);
     }
+    if version < 20 {
+        value = compounds_step(value, 20);
+    }
     Ok(value)
 }
 
@@ -155,6 +158,17 @@ fn migrate(mut value: Value, version: u32) -> Result<Value, LoadError> {
 /// to `to`. The bump exists so an older app refuses a file with curves (`TooNew`) instead of
 /// dropping them on save.
 fn speed_curves_step(mut value: Value, to: u32) -> Value {
+    if let Some(project) = value.as_object_mut() {
+        project.insert("schemaVersion".to_owned(), Value::from(to));
+    }
+    value
+}
+
+/// Compound clips (design `compound-group-speed-curves.md` §6, task 0640): older files have no clip
+/// with a `compound` source, so this step only sets `schemaVersion` to `to`. The bump makes an
+/// older app say the file is too new instead of calling it damaged. Self-contained, so a parallel
+/// schema change only renumbers it.
+fn compounds_step(mut value: Value, to: u32) -> Value {
     if let Some(project) = value.as_object_mut() {
         project.insert("schemaVersion".to_owned(), Value::from(to));
     }
@@ -1669,13 +1683,14 @@ mod tests {
     /// A curved clip with its linked sound, then a curved reversed clip and its linked sound, both
     /// split (design `compound-group-speed-curves.md` §6).
     #[test]
-    fn loads_v19_fixture_and_writes_it_back_unchanged() {
+    fn loads_v19_fixture_and_migrates_it_to_current() {
         let text = include_str!("../tests/fixtures/project-v19.json");
         let loaded = load(text).unwrap();
         assert_eq!(loaded.source_version, 19);
         let project = loaded.project;
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
-        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        let file: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(written, compounds_step(file, CURRENT_SCHEMA_VERSION));
         assert_eq!(from_json(&to_json(&project)).unwrap(), project);
 
         for track in &project.tracks[1..] {
@@ -1698,6 +1713,50 @@ mod tests {
             load(&slow).unwrap_err(),
             LoadError::Invalid(ValidationError::SpeedCurve { .. })
         ));
+    }
+
+    /// A compound with a speed curve holding a titled group, linked sound and another compound
+    /// (design `compound-group-speed-curves.md` §6).
+    #[test]
+    fn loads_v20_fixture_and_writes_it_back_unchanged() {
+        let text = include_str!("../tests/fixtures/project-v20.json");
+        let loaded = load(text).unwrap();
+        assert_eq!(loaded.source_version, 20);
+        let project = loaded.project;
+        let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
+        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(from_json(&to_json(&project)).unwrap(), project);
+
+        let [outer] = &project.tracks[0].clips[..] else {
+            panic!("one clip");
+        };
+        assert!(outer.curve().is_some());
+        let nested = project.nested_timeline(&[outer.id]).unwrap();
+        assert_eq!(
+            (nested.tracks.len(), nested.main_track),
+            (3, nested.tracks[1].id)
+        );
+        let inner = nested.tracks[1].clips.last().unwrap();
+        let deepest = project.nested_timeline(&[outer.id, inner.id]).unwrap();
+        assert_eq!(deepest.tracks.len(), 2);
+        assert_eq!(project.all_clips().count(), 9);
+
+        // The clips inside are checked like any others.
+        let twice = text.replace("0c2d3e4f8a92", "0c2d3e4f8a81");
+        assert!(matches!(
+            load(&twice).unwrap_err(),
+            LoadError::Invalid(ValidationError::DuplicateId(_))
+        ));
+    }
+
+    /// The compounds step only bumps the version.
+    #[test]
+    fn the_compounds_step_only_sets_the_version() {
+        let file = serde_json::json!({ "schemaVersion": 19, "tracks": [] });
+        assert_eq!(
+            compounds_step(file, 20),
+            serde_json::json!({ "schemaVersion": 20, "tracks": [] })
+        );
     }
 
     /// The speed-curves step only bumps the version.

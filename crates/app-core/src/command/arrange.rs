@@ -10,8 +10,7 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use super::{Command, CommandError, HistoryLabel, TrackTarget};
-use crate::media::MediaKind;
-use crate::model::{Clip, ClipId, ClipSource, GroupId, LinkId, Project, Track, TrackId};
+use crate::model::{Clip, ClipId, GroupId, LinkId, Project, Track, TrackId};
 use crate::time::{MAX_IPC_FLICKS, Time};
 use crate::timeline::{
     Follow, IdPool, expand_links, expand_selection, follow_main, main_changed, place_clip,
@@ -332,8 +331,8 @@ impl CompanionShifts {
 
 /// Moves one edge of a clip to `time` (`trimClip`, design §4.3).
 ///
-/// The edge is **clamped**, never rejected: to the source range of video and audio media
-/// (`source_in` at least 0, source end at most the media's duration, with the clip's speed and
+/// The edge is **clamped**, never rejected: to the source range of video and audio media and
+/// compounds (`source_in` at least 0, source end at most the media's or the content's end, with the clip's speed and
 /// direction: [`Clip::extend_room`]; images, freeze, colour and text clips have no limit), to at
 /// least one project frame (or the clip's current length if it is shorter), to the neighbouring
 /// clips (except on the magnetic main track), and to the same limits of every linked clip whose
@@ -415,9 +414,9 @@ struct Member {
     index: usize,
     /// On the magnetic main track: no neighbour limits, the later clips ripple.
     rippling_track: bool,
-    /// Length of the media's source for video and audio; `None` for images, colour and text.
+    /// Length of the source of video, audio and compounds; `None` for images, colour and text.
     source_length: Option<Time>,
-    /// Whether a start trim moves `source_in` (video and audio media).
+    /// Whether a start trim moves `source_in` (video, audio and compounds).
     has_source_in: bool,
 }
 
@@ -447,17 +446,12 @@ impl TrimClip {
                 if track.locked {
                     return Err(CommandError::TrackLocked(track.id));
                 }
-                let media = match &c.source {
-                    ClipSource::Media { media, .. } => project.media_asset(*media),
-                    _ => None,
-                };
-                let timed = media.filter(|m| m.kind != MediaKind::Image);
                 members.push(Member {
                     track: track_index,
                     index,
                     rippling_track: project.magnetic && track_index == main_index,
-                    source_length: timed.and_then(|m| m.info.duration),
-                    has_source_in: timed.is_some(),
+                    source_length: project.source_length(c),
+                    has_source_in: project.has_timed_source(c),
                 });
             }
         }

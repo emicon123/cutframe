@@ -1,4 +1,4 @@
-//! Speed, speed curves and reverse of media clips (design `clip-speed-audio.md` §3.4,
+//! Speed, speed curves and reverse of media and compound clips (design `clip-speed-audio.md` §3.4,
 //! `compound-group-speed-curves.md` §3.3).
 //!
 //! All work on a copy of the project and swap the tracks in only when the result is valid, so a
@@ -6,8 +6,7 @@
 
 use super::cut::ensure_unlocked;
 use super::{Command, CommandError, HistoryLabel};
-use crate::media::MediaKind;
-use crate::model::{Clip, ClipId, ClipSource, Project, Track, TrackId};
+use crate::model::{Clip, ClipId, ClipSource, Project, TimingMut, Track, TrackId};
 use crate::speed_curve::{CurvePoint, SpeedCurve, SpeedCurveChoice, curve_points_valid};
 use crate::time::{MAX_IPC_FLICKS, Speed, Time, saturate};
 use crate::timeline::{
@@ -15,10 +14,10 @@ use crate::timeline::{
     retime_keyframes, scale_keyframes,
 };
 
-/// The video and audio media clips among `clips` and their linked members, in track order then
+/// The video, audio and compound clips among `clips` and their linked members, in track order then
 /// clip order. Fails with [`CommandError::NothingToEdit`] for no clips,
-/// [`CommandError::ClipNotFound`], [`CommandError::PropertyNotApplicable`] when none is a video
-/// or audio media clip (images, freeze, colour and text clips are skipped) and
+/// [`CommandError::ClipNotFound`], [`CommandError::PropertyNotApplicable`] when none is a video,
+/// audio or compound clip (images, freeze, colour and text clips are skipped) and
 /// [`CommandError::TrackLocked`] when one of them is on a locked track.
 fn targets(project: &Project, clips: &[ClipId]) -> Result<Vec<ClipId>, CommandError> {
     if clips.is_empty() {
@@ -27,16 +26,8 @@ fn targets(project: &Project, clips: &[ClipId]) -> Result<Vec<ClipId>, CommandEr
     let targets: Vec<ClipId> = expand_links(project, clips)?
         .into_iter()
         .filter(|&id| {
-            project.clip(id).is_some_and(|(_, clip)| match clip.source {
-                ClipSource::Media {
-                    media, loop_len, ..
-                } => {
-                    loop_len.is_none()
-                        && project
-                            .media_asset(media)
-                            .is_some_and(|m| m.kind != MediaKind::Image)
-                }
-                _ => false,
+            project.clip(id).is_some_and(|(_, clip)| {
+                clip.source.loop_len().is_none() && project.has_timed_source(clip)
             })
         })
         .collect();
@@ -74,13 +65,12 @@ impl Timing {
     /// kept: the new source and duration. `None` when it has the timing already.
     fn of(&self, clip: &Clip) -> Result<Option<(ClipSource, Time)>, CommandError> {
         let mut source = clip.source.clone();
-        let ClipSource::Media {
+        let Some(TimingMut {
             source_in,
             speed,
             reverse,
             curve,
-            ..
-        } = &mut source
+        }) = source.timing_mut()
         else {
             return Ok(None);
         };
@@ -362,8 +352,8 @@ impl Command for SetClipReverse {
         let targets = targets(project, &self.clips)?;
         let mut next = project.clone();
         for id in targets {
-            if let ClipSource::Media { reverse, .. } = &mut clip_mut(&mut next, id).source {
-                *reverse = self.reverse;
+            if let Some(timing) = clip_mut(&mut next, id).source.timing_mut() {
+                *timing.reverse = self.reverse;
             }
         }
         crate::timeline::finish_tracks(&mut next)?;

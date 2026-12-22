@@ -30,8 +30,9 @@ pub use captions::CaptionWord;
 pub use document::{Document, EditPhase, HistoryPosition};
 pub use media::{MediaAsset, MediaId, MediaKind, cover_hash};
 pub use model::{
-    CanvasBackground, Clip, ClipId, ClipSource, GroupId, LinkId, LutId, LutItem, Marker, MarkerId,
-    Project, ProjectId, ProjectSettings, Rgba8, Track, TrackId, TrackKind,
+    CanvasBackground, Clip, ClipId, ClipSource, GroupId, LinkId, LutId, LutItem,
+    MAX_COMPOUND_DEPTH, Marker, MarkerId, Project, ProjectId, ProjectSettings, Rgba8, Timeline,
+    TimelineRef, Track, TrackId, TrackKind,
 };
 pub use props::{
     Animated, AudioProps, BlendMode, ChannelMode, CropInsets, Easing, FitMode, Flip, Keyframe,

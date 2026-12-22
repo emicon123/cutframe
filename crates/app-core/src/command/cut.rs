@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 
 use super::{Command, CommandError, Edge, HistoryLabel, TrimClip};
 use crate::captions::{CaptionPart, CaptionSplit};
-use crate::media::MediaKind;
 use crate::model::{Clip, ClipId, ClipSource, GroupId, LinkId, Project, Track, TrackId};
 use crate::time::Time;
 use crate::timeline::{
@@ -54,17 +53,6 @@ pub(super) fn ensure_unlocked<'a>(
     Ok(())
 }
 
-/// Whether a trim or split moves the clip's `source_in`: video and audio media. Images keep
-/// `source_in == 0`; freeze, colour and text clips have none.
-fn has_source_in(project: &Project, clip: &Clip) -> bool {
-    match &clip.source {
-        ClipSource::Media { media, .. } => project
-            .media_asset(*media)
-            .is_some_and(|m| m.kind != MediaKind::Image),
-        _ => false,
-    }
-}
-
 /// Splits clips at a time (`splitClips`, design §4.4).
 ///
 /// With `clips` empty, every clip under `at` on an unlocked track splits (a link group with a
@@ -73,7 +61,8 @@ fn has_source_in(project: &Project, clip: &Clip) -> bool {
 /// [`CommandError::TrackLocked`].
 ///
 /// A clip splits only when `at` lies inside it with both halves at least one project frame long;
-/// others are skipped. The right half gets a new id and, for video and audio, the source range of
+/// others are skipped. The right half gets a new id (a compound's copy of the content too) and, for
+/// video, audio and compounds, the source range of
 /// its part (speed and reverse kept; [`Clip::sub_source`]), the same props with keyframes
 /// partitioned, and no fade-in; the left half loses its fade-out and its transition (the right
 /// half keeps it: it ends at the old cut). The right halves of one link group share one new
@@ -155,7 +144,7 @@ impl Command for SplitClips {
                     split.push(clip);
                     continue;
                 }
-                let shifts_source = has_source_in(project, &clip);
+                let shifts_source = project.has_timed_source(&clip);
                 let mut right = split_clip(&mut clip, self.at, self.ids.take(), shifts_source);
                 right.link = clip
                     .link
@@ -182,7 +171,7 @@ impl Command for SplitClips {
 }
 
 /// Cuts `left` at `at` (inside it) and returns the right half with id `id`. With
-/// `shifts_source` (video and audio media) both halves get the source of their part
+/// `shifts_source` ([`Project::has_timed_source`]) both halves get the source of their part
 /// ([`Clip::sub_source`]): forward the right half's moves up, reversed the left half's does.
 /// A caption with word timings divides its text at the first word after the cut
 /// ([`crate::captions::split_words_at`], design `captions.md` §3.3).

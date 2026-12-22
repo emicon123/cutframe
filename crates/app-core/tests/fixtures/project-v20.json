@@ -1,0 +1,838 @@
+{
+  "schemaVersion": 20,
+  "id": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8a61",
+  "name": "Fixture v20",
+  "settings": {
+    "width": 1920,
+    "height": 1080,
+    "frameRate": {
+      "num": 30,
+      "den": 1
+    },
+    "sampleRate": 48000
+  },
+  "background": {
+    "kind": "color",
+    "color": "#000000ff"
+  },
+  "mainTrack": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8a70",
+  "magnetic": true,
+  "tracks": [
+    {
+      "id": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8a70",
+      "kind": "video",
+      "name": "Video 1",
+      "muted": false,
+      "hidden": false,
+      "locked": false,
+      "volume": 1.0,
+      "clips": [
+        {
+          "id": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8d01",
+          "name": "Outer",
+          "start": 0,
+          "duration": 688648648,
+          "source": {
+            "kind": "compound",
+            "timeline": {
+              "tracks": [
+                {
+                  "id": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8d02",
+                  "kind": "text",
+                  "name": "Text 1",
+                  "muted": false,
+                  "hidden": false,
+                  "locked": false,
+                  "volume": 1.0,
+                  "clips": [
+                    {
+                      "id": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8a81",
+                      "name": "Title",
+                      "start": 117600000,
+                      "duration": 1411200000,
+                      "source": {
+                        "kind": "text",
+                        "content": "Keyframes",
+                        "style": {
+                          "font": {
+                            "family": "Noto Sans",
+                            "weight": 400,
+                            "italic": false
+                          },
+                          "size": 0.08,
+                          "fill": {
+                            "color": "#ffffffff",
+                            "gradient": {
+                              "enabled": false,
+                              "to": "#ffd400ff",
+                              "angle": 90.0
+                            }
+                          },
+                          "underline": false,
+                          "case": "asTyped",
+                          "align": "center",
+                          "letterSpacing": 0.0,
+                          "lineSpacing": 1.2,
+                          "wrap": true,
+                          "wrapWidth": 0.9,
+                          "stroke": {
+                            "enabled": false,
+                            "color": "#000000ff",
+                            "width": 0.08
+                          },
+                          "shadow": {
+                            "enabled": false,
+                            "color": "#00000099",
+                            "blur": 0.06,
+                            "distance": 0.06,
+                            "angle": 45.0
+                          },
+                          "background": {
+                            "enabled": false,
+                            "color": "#000000b3",
+                            "padding": 0.25,
+                            "cornerRadius": 0.2
+                          },
+                          "glow": {
+                            "enabled": false,
+                            "color": "#ffffffcc",
+                            "radius": 0.3
+                          },
+                          "highlight": {
+                            "enabled": false,
+                            "color": "#ffd400ff",
+                            "boxEnabled": false,
+                            "boxColor": "#e0245eff"
+                          },
+                          "curve": 0.0
+                        },
+                        "words": []
+                      },
+                      "link": null,
+                      "group": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8b01",
+                      "visual": {
+                        "position": {
+                          "value": {
+                            "x": 0.0,
+                            "y": 0.0
+                          }
+                        },
+                        "scale": {
+                          "value": {
+                            "x": 1.0,
+                            "y": 1.0
+                          },
+                          "keyframes": [
+                            {
+                              "time": 0,
+                              "value": {
+                                "x": 0.5,
+                                "y": 0.5
+                              },
+                              "easing": "easeIn"
+                            },
+                            {
+                              "time": 705600000,
+                              "value": {
+                                "x": 1.0,
+                                "y": 1.0
+                              },
+                              "easing": "linear"
+                            }
+                          ]
+                        },
+                        "rotation": {
+                          "value": 0.0,
+                          "keyframes": [
+                            {
+                              "time": 0,
+                              "value": 0.0,
+                              "easing": {
+                                "bezier": {
+                                  "x1": 0.5,
+                                  "y1": -0.5,
+                                  "x2": 0.5,
+                                  "y2": 1.5
+                                }
+                              }
+                            },
+                            {
+                              "time": 1411200000,
+                              "value": 720.0,
+                              "easing": "linear"
+                            }
+                          ]
+                        },
+                        "opacity": {
+                          "value": 1.0
+                        },
+                        "crop": {
+                          "value": {
+                            "left": 0.0,
+                            "top": 0.0,
+                            "right": 0.0,
+                            "bottom": 0.0
+                          }
+                        },
+                        "flip": {
+                          "horizontal": false,
+                          "vertical": false
+                        },
+                        "fit": "fit"
+                      },
+                      "audio": null
+                    }
+                  ]
+                },
+                {
+                  "id": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8d03",
+                  "kind": "video",
+                  "name": "Video 1",
+                  "muted": false,
+                  "hidden": false,
+                  "locked": false,
+                  "volume": 1.0,
+                  "clips": [
+                    {
+                      "id": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8a90",
+                      "name": "clip",
+                      "start": 0,
+                      "duration": 635675675,
+                      "source": {
+                        "kind": "media",
+                        "media": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8a6b",
+                        "sourceIn": 0,
+                        "speed": 100,
+                        "reverse": false,
+                        "curve": {
+                          "points": [
+                            {
+                              "at": 0,
+                              "speed": 300
+                            },
+                            {
+                              "at": 222486486,
+                              "speed": 300
+                            },
+                            {
+                              "at": 286054054,
+                              "speed": 40
+                            },
+                            {
+                              "at": 413189189,
+                              "speed": 40
+                            },
+                            {
+                              "at": 476756756,
+                              "speed": 300
+                            },
+                            {
+                              "at": 635675675,
+                              "speed": 300
+                            }
+                          ],
+                          "offset": 0
+                        }
+                      },
+                      "link": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8b02",
+                      "group": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8b01",
+                      "visual": {
+                        "position": {
+                          "value": {
+                            "x": 0.0,
+                            "y": 0.0
+                          }
+                        },
+                        "scale": {
+                          "value": {
+                            "x": 1.0,
+                            "y": 1.0
+                          }
+                        },
+                        "rotation": {
+                          "value": 0.0
+                        },
+                        "opacity": {
+                          "value": 1.0
+                        },
+                        "crop": {
+                          "value": {
+                            "left": 0.0,
+                            "top": 0.0,
+                            "right": 0.0,
+                            "bottom": 0.0
+                          }
+                        },
+                        "flip": {
+                          "horizontal": false,
+                          "vertical": false
+                        },
+                        "fit": "fit"
+                      },
+                      "audio": null
+                    },
+                    {
+                      "id": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8a91",
+                      "name": "clip",
+                      "start": 635675675,
+                      "duration": 300000000,
+                      "source": {
+                        "kind": "media",
+                        "media": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8a6b",
+                        "sourceIn": 2855185715,
+                        "speed": 100,
+                        "reverse": true,
+                        "curve": {
+                          "points": [
+                            {
+                              "at": 0,
+                              "speed": 80
+                            },
+                            {
+                              "at": 168000000,
+                              "speed": 350
+                            },
+                            {
+                              "at": 336000000,
+                              "speed": 60
+                            },
+                            {
+                              "at": 504000000,
+                              "speed": 350
+                            },
+                            {
+                              "at": 672000000,
+                              "speed": 80
+                            }
+                          ],
+                          "offset": 0
+                        }
+                      },
+                      "link": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8c01",
+                      "group": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8b01",
+                      "visual": {
+                        "position": {
+                          "value": {
+                            "x": 0.0,
+                            "y": 0.0
+                          }
+                        },
+                        "scale": {
+                          "value": {
+                            "x": 1.0,
+                            "y": 1.0
+                          }
+                        },
+                        "rotation": {
+                          "value": 0.0
+                        },
+                        "opacity": {
+                          "value": 1.0
+                        },
+                        "crop": {
+                          "value": {
+                            "left": 0.0,
+                            "top": 0.0,
+                            "right": 0.0,
+                            "bottom": 0.0
+                          }
+                        },
+                        "flip": {
+                          "horizontal": false,
+                          "vertical": false
+                        },
+                        "fit": "fit"
+                      },
+                      "audio": null
+                    },
+                    {
+                      "id": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8d04",
+                      "name": "Inner",
+                      "start": 935675675,
+                      "duration": 372000000,
+                      "source": {
+                        "kind": "compound",
+                        "timeline": {
+                          "tracks": [
+                            {
+                              "id": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8d05",
+                              "kind": "video",
+                              "name": "Video 1",
+                              "muted": false,
+                              "hidden": false,
+                              "locked": false,
+                              "volume": 1.0,
+                              "clips": [
+                                {
+                                  "id": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8c02",
+                                  "name": "clip",
+                                  "start": 0,
+                                  "duration": 372000000,
+                                  "source": {
+                                    "kind": "media",
+                                    "media": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8a6b",
+                                    "sourceIn": 2116800000,
+                                    "speed": 100,
+                                    "reverse": true,
+                                    "curve": {
+                                      "points": [
+                                        {
+                                          "at": 0,
+                                          "speed": 80
+                                        },
+                                        {
+                                          "at": 168000000,
+                                          "speed": 350
+                                        },
+                                        {
+                                          "at": 336000000,
+                                          "speed": 60
+                                        },
+                                        {
+                                          "at": 504000000,
+                                          "speed": 350
+                                        },
+                                        {
+                                          "at": 672000000,
+                                          "speed": 80
+                                        }
+                                      ],
+                                      "offset": 300000000
+                                    }
+                                  },
+                                  "link": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8c03",
+                                  "visual": {
+                                    "position": {
+                                      "value": {
+                                        "x": 0.0,
+                                        "y": 0.0
+                                      }
+                                    },
+                                    "scale": {
+                                      "value": {
+                                        "x": 1.0,
+                                        "y": 1.0
+                                      }
+                                    },
+                                    "rotation": {
+                                      "value": 0.0
+                                    },
+                                    "opacity": {
+                                      "value": 1.0
+                                    },
+                                    "crop": {
+                                      "value": {
+                                        "left": 0.0,
+                                        "top": 0.0,
+                                        "right": 0.0,
+                                        "bottom": 0.0
+                                      }
+                                    },
+                                    "flip": {
+                                      "horizontal": false,
+                                      "vertical": false
+                                    },
+                                    "fit": "fit"
+                                  },
+                                  "audio": null
+                                }
+                              ]
+                            },
+                            {
+                              "id": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8d06",
+                              "kind": "audio",
+                              "name": "Audio 1",
+                              "muted": false,
+                              "hidden": false,
+                              "locked": false,
+                              "volume": 0.5,
+                              "clips": [
+                                {
+                                  "id": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8c05",
+                                  "name": "clip",
+                                  "start": 0,
+                                  "duration": 372000000,
+                                  "source": {
+                                    "kind": "media",
+                                    "media": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8a6b",
+                                    "sourceIn": 2116800000,
+                                    "speed": 100,
+                                    "reverse": true,
+                                    "curve": {
+                                      "points": [
+                                        {
+                                          "at": 0,
+                                          "speed": 80
+                                        },
+                                        {
+                                          "at": 168000000,
+                                          "speed": 350
+                                        },
+                                        {
+                                          "at": 336000000,
+                                          "speed": 60
+                                        },
+                                        {
+                                          "at": 504000000,
+                                          "speed": 350
+                                        },
+                                        {
+                                          "at": 672000000,
+                                          "speed": 80
+                                        }
+                                      ],
+                                      "offset": 300000000
+                                    }
+                                  },
+                                  "link": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8c03",
+                                  "visual": null,
+                                  "audio": {
+                                    "volume": {
+                                      "value": 1.0
+                                    },
+                                    "fadeIn": 0,
+                                    "fadeOut": 0,
+                                    "preservePitch": true,
+                                    "pan": 0.0,
+                                    "channels": "stereo"
+                                  }
+                                }
+                              ]
+                            }
+                          ],
+                          "mainTrack": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8d05",
+                          "magnetic": true
+                        },
+                        "sourceIn": 0,
+                        "speed": 100,
+                        "reverse": false
+                      },
+                      "link": null,
+                      "visual": {
+                        "position": {
+                          "value": {
+                            "x": 0.0,
+                            "y": 0.0
+                          }
+                        },
+                        "scale": {
+                          "value": {
+                            "x": 1.0,
+                            "y": 1.0
+                          }
+                        },
+                        "rotation": {
+                          "value": 0.0
+                        },
+                        "opacity": {
+                          "value": 1.0
+                        },
+                        "crop": {
+                          "value": {
+                            "left": 0.0,
+                            "top": 0.0,
+                            "right": 0.0,
+                            "bottom": 0.0
+                          }
+                        },
+                        "flip": {
+                          "horizontal": false,
+                          "vertical": false
+                        },
+                        "fit": "fit"
+                      },
+                      "audio": {
+                        "volume": {
+                          "value": 1.0
+                        },
+                        "fadeIn": 0,
+                        "fadeOut": 0,
+                        "preservePitch": true,
+                        "pan": 0.0,
+                        "channels": "stereo"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "id": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8d07",
+                  "kind": "audio",
+                  "name": "Audio 1",
+                  "muted": false,
+                  "hidden": false,
+                  "locked": false,
+                  "volume": 0.5,
+                  "clips": [
+                    {
+                      "id": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8a92",
+                      "name": "clip",
+                      "start": 0,
+                      "duration": 635675675,
+                      "source": {
+                        "kind": "media",
+                        "media": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8a6b",
+                        "sourceIn": 0,
+                        "speed": 100,
+                        "reverse": false,
+                        "curve": {
+                          "points": [
+                            {
+                              "at": 0,
+                              "speed": 300
+                            },
+                            {
+                              "at": 222486486,
+                              "speed": 300
+                            },
+                            {
+                              "at": 286054054,
+                              "speed": 40
+                            },
+                            {
+                              "at": 413189189,
+                              "speed": 40
+                            },
+                            {
+                              "at": 476756756,
+                              "speed": 300
+                            },
+                            {
+                              "at": 635675675,
+                              "speed": 300
+                            }
+                          ],
+                          "offset": 0
+                        }
+                      },
+                      "link": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8b02",
+                      "visual": null,
+                      "audio": {
+                        "volume": {
+                          "value": 1.0
+                        },
+                        "fadeIn": 0,
+                        "fadeOut": 0,
+                        "preservePitch": true,
+                        "pan": 0.0,
+                        "channels": "stereo"
+                      }
+                    },
+                    {
+                      "id": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8c04",
+                      "name": "clip",
+                      "start": 635675675,
+                      "duration": 300000000,
+                      "source": {
+                        "kind": "media",
+                        "media": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8a6b",
+                        "sourceIn": 2855185715,
+                        "speed": 100,
+                        "reverse": true,
+                        "curve": {
+                          "points": [
+                            {
+                              "at": 0,
+                              "speed": 80
+                            },
+                            {
+                              "at": 168000000,
+                              "speed": 350
+                            },
+                            {
+                              "at": 336000000,
+                              "speed": 60
+                            },
+                            {
+                              "at": 504000000,
+                              "speed": 350
+                            },
+                            {
+                              "at": 672000000,
+                              "speed": 80
+                            }
+                          ],
+                          "offset": 0
+                        }
+                      },
+                      "link": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8c01",
+                      "visual": null,
+                      "audio": {
+                        "volume": {
+                          "value": 1.0
+                        },
+                        "fadeIn": 0,
+                        "fadeOut": 0,
+                        "preservePitch": true,
+                        "pan": 0.0,
+                        "channels": "stereo"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "mainTrack": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8d03",
+              "magnetic": true
+            },
+            "sourceIn": 0,
+            "speed": 100,
+            "reverse": false,
+            "curve": {
+              "points": [
+                {
+                  "at": 0,
+                  "speed": 300
+                },
+                {
+                  "at": 241027027,
+                  "speed": 300
+                },
+                {
+                  "at": 309891892,
+                  "speed": 40
+                },
+                {
+                  "at": 447621621,
+                  "speed": 40
+                },
+                {
+                  "at": 516486486,
+                  "speed": 300
+                },
+                {
+                  "at": 688648648,
+                  "speed": 300
+                }
+              ],
+              "offset": 0
+            }
+          },
+          "link": null,
+          "visual": {
+            "position": {
+              "value": {
+                "x": 0.0,
+                "y": 0.0
+              }
+            },
+            "scale": {
+              "value": {
+                "x": 1.0,
+                "y": 1.0
+              }
+            },
+            "rotation": {
+              "value": 0.0
+            },
+            "opacity": {
+              "value": 1.0
+            },
+            "crop": {
+              "value": {
+                "left": 0.0,
+                "top": 0.0,
+                "right": 0.0,
+                "bottom": 0.0
+              }
+            },
+            "flip": {
+              "horizontal": false,
+              "vertical": false
+            },
+            "fit": "fit"
+          },
+          "audio": {
+            "volume": {
+              "value": 1.0
+            },
+            "fadeIn": 0,
+            "fadeOut": 0,
+            "preservePitch": true,
+            "pan": 0.0,
+            "channels": "stereo"
+          }
+        }
+      ]
+    }
+  ],
+  "media": [
+    {
+      "id": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8a6a",
+      "kind": "audio",
+      "path": {
+        "absolute": "C:/Music/song.wav",
+        "relative": null
+      },
+      "fingerprint": {
+        "size": 1000,
+        "modified": 0,
+        "hash": "0123456789abcdef0123456789abcdef"
+      },
+      "info": {
+        "container": "wav",
+        "origin": 0,
+        "duration": 7056000000,
+        "video": null,
+        "audio": [
+          {
+            "streamIndex": 0,
+            "codec": "pcm_s16le",
+            "sampleRate": 48000,
+            "channels": 2
+          }
+        ]
+      }
+    },
+    {
+      "id": "019a9a10-5b3c-7e2f-8a41-0c2d3e4f8a6b",
+      "kind": "video",
+      "path": {
+        "absolute": "C:/Videos/clip.mp4",
+        "relative": null
+      },
+      "fingerprint": {
+        "size": 2000,
+        "modified": 0,
+        "hash": "fedcba9876543210fedcba9876543210"
+      },
+      "info": {
+        "container": "mov",
+        "origin": 0,
+        "duration": 3528000000,
+        "video": {
+          "streamIndex": 0,
+          "codec": "h264",
+          "width": 1920,
+          "height": 1080,
+          "sampleAspect": {
+            "num": 1,
+            "den": 1
+          },
+          "rotation": "none",
+          "frameRate": {
+            "num": 30,
+            "den": 1
+          },
+          "pixelFormat": "yuv420p",
+          "bitDepth": 8,
+          "color": {
+            "primaries": null,
+            "transfer": null,
+            "matrix": null,
+            "range": null
+          },
+          "hdr": null
+        },
+        "audio": [
+          {
+            "streamIndex": 1,
+            "codec": "aac",
+            "sampleRate": 48000,
+            "channels": 2
+          }
+        ]
+      }
+    }
+  ],
+  "masterVolume": 0.8,
+  "masterLimiter": false
+}

@@ -159,6 +159,81 @@ pub struct Project {
     pub master_limiter: bool,
 }
 
+/// The tracks of a compound clip (design `compound-group-speed-curves.md` §4.1): what [`Project`]
+/// holds for the main timeline. Everything else (media, settings, LUTs, background, master
+/// volume) belongs to the project.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Timeline {
+    pub tracks: Vec<Track>,
+    pub main_track: TrackId,
+    pub magnetic: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub markers: Vec<Marker>,
+}
+
+/// How many compound clips may lie inside each other.
+pub const MAX_COMPOUND_DEPTH: usize = 4;
+
+/// The tracks of a project or of a compound clip.
+#[derive(Debug, Clone, Copy)]
+pub struct TimelineRef<'a> {
+    pub tracks: &'a [Track],
+    pub main_track: TrackId,
+}
+
+impl<'a> TimelineRef<'a> {
+    /// Every clip of every track, top track first; not the clips inside compounds.
+    pub fn clips(self) -> impl Iterator<Item = &'a Clip> {
+        self.tracks.iter().flat_map(|t| t.clips.iter())
+    }
+
+    pub fn main_index(self) -> Option<usize> {
+        self.tracks.iter().position(|t| t.id == self.main_track)
+    }
+
+    /// End of the last clip on any track.
+    pub fn duration(self) -> Time {
+        self.clips().map(Clip::end).max().unwrap_or(Time::ZERO)
+    }
+}
+
+impl Timeline {
+    pub fn view(&self) -> TimelineRef<'_> {
+        TimelineRef {
+            tracks: &self.tracks,
+            main_track: self.main_track,
+        }
+    }
+
+    /// Gives everything inside (nested compounds too) the id derived from the new clip `copy` and
+    /// the old id, so a copy shares no id with its original and redo recreates the same ids.
+    fn renew_ids(&mut self, copy: ClipId) {
+        let new = |id: uuid::Uuid| crate::effects::derive_id(copy.0, id);
+        self.main_track = TrackId(new(self.main_track.0));
+        for marker in &mut self.markers {
+            marker.id = MarkerId(new(marker.id.0));
+        }
+        for track in &mut self.tracks {
+            track.id = TrackId(new(track.id.0));
+            for clip in &mut track.clips {
+                clip.id = ClipId(new(clip.id.0));
+                clip.link = clip.link.map(|l| LinkId(new(l.0)));
+                clip.group = clip.group.map(|g| GroupId(new(g.0)));
+                for marker in &mut clip.markers {
+                    marker.id = MarkerId(new(marker.id.0));
+                }
+                for effect in &mut clip.effects {
+                    effect.id = crate::effects::derive_instance_id(copy, effect.id);
+                }
+                if let Some(nested) = clip.source.timeline_mut() {
+                    nested.renew_ids(copy);
+                }
+            }
+        }
+    }
+}
+
 /// The default of track and master volume (serde default for files before schema v16).
 fn unity() -> f32 {
     1.0
@@ -287,9 +362,8 @@ pub struct Clip {
     pub transition: Option<crate::transition::Transition>,
 }
 
-/// What a clip shows or plays.
+/// What a clip shows or plays. The UI gets it as a view type of the shell.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ClipSource {
     /// A video, audio or image file. `source_in` is the lowest media time of the used source
@@ -340,6 +414,26 @@ pub enum ClipSource {
     /// A vector shape (design `stickers-shapes.md` §3.3). Video tracks only; no audio.
     #[serde(rename_all = "camelCase")]
     Shape { style: ShapeStyle },
+    /// Clips combined into one (F2.90, schema v20, design `compound-group-speed-curves.md` §4).
+    /// Video tracks only, always with `visual` and `audio`. The timing works as for media, with the
+    /// time inside `timeline` as the source time; past the content the clip is empty and silent.
+    #[serde(rename_all = "camelCase")]
+    Compound {
+        timeline: Box<Timeline>,
+        source_in: Time,
+        speed: Speed,
+        reverse: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        curve: Option<SpeedCurve>,
+    },
+}
+
+/// The timing fields of a media or compound source, to change them.
+pub(crate) struct TimingMut<'a> {
+    pub source_in: &'a mut Time,
+    pub speed: &'a mut Speed,
+    pub reverse: &'a mut bool,
+    pub curve: &'a mut Option<SpeedCurve>,
 }
 
 impl ClipSource {
@@ -363,7 +457,47 @@ impl ClipSource {
         }
     }
 
-    /// The mapping of a media source.
+    /// The timeline of a compound.
+    pub fn timeline(&self) -> Option<&Timeline> {
+        match self {
+            ClipSource::Compound { timeline, .. } => Some(timeline),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn timeline_mut(&mut self) -> Option<&mut Timeline> {
+        match self {
+            ClipSource::Compound { timeline, .. } => Some(timeline),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn timing_mut(&mut self) -> Option<TimingMut<'_>> {
+        match self {
+            ClipSource::Media {
+                source_in,
+                speed,
+                reverse,
+                curve,
+                ..
+            }
+            | ClipSource::Compound {
+                source_in,
+                speed,
+                reverse,
+                curve,
+                ..
+            } => Some(TimingMut {
+                source_in,
+                speed,
+                reverse,
+                curve,
+            }),
+            _ => None,
+        }
+    }
+
+    /// The mapping of a media or compound source.
     fn mapping(&self) -> Option<Mapping<'_>> {
         match self {
             ClipSource::Media {
@@ -380,6 +514,19 @@ impl ClipSource {
                 loop_len: *loop_len,
                 curve: curve.as_ref(),
             }),
+            ClipSource::Compound {
+                source_in,
+                speed,
+                reverse,
+                curve,
+                ..
+            } => Some(Mapping {
+                source_in: *source_in,
+                speed: *speed,
+                reverse: *reverse,
+                loop_len: None,
+                curve: curve.as_ref(),
+            }),
             _ => None,
         }
     }
@@ -393,7 +540,7 @@ impl ClipSource {
     }
 }
 
-/// The timeline-to-source mapping of a media source (design `clip-speed-audio.md` §3.2 and
+/// The timeline-to-source mapping of a media or compound source (design `clip-speed-audio.md` §3.2 and
 /// `compound-group-speed-curves.md` §3.2), the only place it lives. Offsets `o` count from the
 /// clip's start and `d` is its duration. With `k(o)` the source time played in `o`:
 /// - constant speed `p` percent: `k(o) = floor(o p / 100)`, `span(d) = ceil(d p / 100)`
@@ -498,6 +645,25 @@ impl Mapping<'_> {
         }
     }
 
+    /// A length whose span is more than `free` for sure, at the lowest speed of `curve`.
+    fn bound(curve: &SpeedCurve, free: Time) -> i64 {
+        let fit = curve.min_speed().timeline_ceil(free + Time(2));
+        fit.flicks().saturating_add(2).max(0)
+    }
+
+    /// The longest duration whose used range, from `source_in` on, ends at or before `end`; not
+    /// positive when there is none.
+    fn longest(&self, end: Time) -> Time {
+        let free = end - self.source_in;
+        match self.curve {
+            Some(curve) => {
+                let overflows = |d: i64| self.span(Time(d)) > free;
+                Time(first(0, Self::bound(curve, free), overflows) - 1)
+            }
+            None => self.speed.timeline_floor(free),
+        }
+    }
+
     /// How far the start and the end edge can be extended with the used range inside
     /// `0..media_len`.
     fn room(&self, d: Time, media_len: Time) -> (Time, Time) {
@@ -519,16 +685,11 @@ impl Mapping<'_> {
                 room(self.speed.timeline_floor(whole) - d),
             );
         };
-        // More timeline than `free` source ever fills, at the lowest speed.
-        let bound = |free: Time| {
-            let fit = curve.min_speed().timeline_ceil(free + Time(2));
-            fit.flicks().saturating_add(2).max(0)
-        };
         let used = self.span(d);
         let start_overflows = |r: i64| -curve.advance(Time(-r)) > at_start;
         let end_overflows = |r: i64| self.span(d + Time(r)) - used > at_end;
         let largest = |free: Time, overflows: &dyn Fn(i64) -> bool| {
-            Time((first(0, bound(free), overflows) - 1).max(0))
+            Time((first(0, Self::bound(curve, free), overflows) - 1).max(0))
         };
         (
             largest(at_start, &start_overflows),
@@ -607,28 +768,61 @@ impl Clip {
         }
     }
 
+    /// All of `timeline` as one clip for a video track, at normal speed.
+    pub fn compound(name: impl Into<String>, start: Time, timeline: Timeline) -> Self {
+        let duration = timeline.view().duration();
+        Self {
+            source: ClipSource::Compound {
+                timeline: Box::new(timeline),
+                source_in: Time::ZERO,
+                speed: Speed::NORMAL,
+                reverse: false,
+                curve: None,
+            },
+            audio: Some(AudioProps::default()),
+            ..Self::color(name, start, duration, Rgba8::BLACK)
+        }
+    }
+
     pub fn end(&self) -> Time {
         self.start + self.duration
     }
 
-    /// `source_in` of a media clip; 0 for freeze, colour, text and shape clips.
-    pub fn source_in(&self) -> Time {
-        match self.source {
-            ClipSource::Media { source_in, .. } => source_in,
-            _ => Time::ZERO,
+    /// This clip and, for a compound, every clip inside it at any depth.
+    pub fn with_nested(&self) -> impl Iterator<Item = &Clip> {
+        let mut pending = vec![self];
+        std::iter::from_fn(move || {
+            let clip = pending.pop()?;
+            if let Some(timeline) = clip.source.timeline() {
+                let at = pending.len();
+                pending.extend(timeline.view().clips());
+                pending[at..].reverse();
+            }
+            Some(clip)
+        })
+    }
+
+    /// Gives everything inside a compound new ids, derived from the clip's id: call after a copy
+    /// got its new clip id ([`Clip::renew_effect_ids`] does).
+    pub(crate) fn renew_nested_ids(&mut self) {
+        let copy = self.id;
+        if let Some(timeline) = self.source.timeline_mut() {
+            timeline.renew_ids(copy);
         }
     }
 
-    /// Constant speed of a media clip; [`Speed::NORMAL`] with a speed curve
+    /// `source_in` of a media or compound clip; 0 for freeze, colour, text and shape clips.
+    pub fn source_in(&self) -> Time {
+        self.source.mapping().map_or(Time::ZERO, |m| m.source_in)
+    }
+
+    /// Constant speed of a media or compound clip; [`Speed::NORMAL`] with a speed curve
     /// ([`Clip::speed_at`]) and for every other clip.
     pub fn speed(&self) -> Speed {
-        match self.source {
-            ClipSource::Media { speed, .. } => speed,
-            _ => Speed::NORMAL,
-        }
+        self.source.mapping().map_or(Speed::NORMAL, |m| m.speed)
     }
 
-    /// The speed curve of a media clip.
+    /// The speed curve of a media or compound clip.
     pub fn curve(&self) -> Option<&SpeedCurve> {
         self.source.mapping().and_then(|m| m.curve)
     }
@@ -649,14 +843,14 @@ impl Clip {
             .map_or_else(|| self.speed(), SpeedCurve::min_speed)
     }
 
-    /// Whether a media clip plays backwards.
+    /// Whether a media or compound clip plays backwards.
     pub fn reversed(&self) -> bool {
-        matches!(self.source, ClipSource::Media { reverse: true, .. })
+        self.source.mapping().is_some_and(|m| m.reverse)
     }
 
     // ---- Source mapping: see [`Mapping`] ------------------------------------------------------
 
-    /// End of the used source range (exclusive) of a media clip; the loop's length for an
+    /// End of the used source range (exclusive) of a media or compound clip; the loop's length for an
     /// animated still. `None` for freeze, colour, text and shape clips.
     pub fn source_end(&self) -> Option<Time> {
         let mapping = self.source.mapping()?;
@@ -684,8 +878,8 @@ impl Clip {
         }
     }
 
-    /// The media time shown or played at timeline time `t` in `start..end()`: the mapping for
-    /// media clips, `source_time` itself for freeze clips. `None` outside the clip and for
+    /// The source time shown or played at timeline time `t` in `start..end()`: the mapping for
+    /// media and compound clips, `source_time` itself for freeze clips. `None` outside the clip and for
     /// colour, text and shape clips.
     pub fn source_time(&self, t: Time) -> Option<Time> {
         if t < self.start || t >= self.end() {
@@ -757,26 +951,28 @@ impl Clip {
     /// and within one flick at a constant speed. For a looping still the phase moves.
     ///
     /// Split, trim and trim-to-playhead use it, so `source_in` never moves without the curve.
-    /// Only for video and audio media: images keep `source_in == 0`. Other sources come back
-    /// unchanged.
+    /// Only for video and audio media and compounds ([`Project::has_timed_source`]): images keep
+    /// `source_in == 0`. Other sources come back unchanged.
     pub fn sub_source(&self, offset: Time, duration: Time) -> ClipSource {
         let mut part = self.source.clone();
-        if let (
-            Some(mapping),
-            ClipSource::Media {
-                source_in, curve, ..
-            },
-        ) = (self.source.mapping(), &mut part)
-        {
-            *source_in = mapping.part_in(offset, duration, self.duration);
-            if let Some(curve) = curve {
+        if let (Some(mapping), Some(timing)) = (self.source.mapping(), part.timing_mut()) {
+            *timing.source_in = mapping.part_in(offset, duration, self.duration);
+            if let Some(curve) = timing.curve {
                 curve.offset = curve.offset + offset;
             }
         }
         part
     }
 
-    /// How far the start and the end edge of a video or audio media clip can be extended, in
+    /// The longest duration with the clip's `source_in`, speed and direction whose used source
+    /// range ends at or before `end`; not positive when there is none. Media and compounds only.
+    pub(crate) fn longest_until(&self, end: Time) -> Time {
+        self.source
+            .mapping()
+            .map_or(self.duration, |m| m.longest(end))
+    }
+
+    /// How far the start and the end edge of a video, audio or compound clip can be extended, in
     /// timeline flicks, before the used source range leaves `0..media_len`. Each is at least 0.
     /// Forward, extending the start lowers `source_in` and extending the end raises
     /// `source_end`; reversed it is the other way round. Past a speed curve its end speed holds.
@@ -944,16 +1140,89 @@ impl Project {
             .find_map(|(index, track)| track.clips.iter().find(|c| c.id == id).map(|c| (index, c)))
     }
 
-    /// How many clips reference media `id`.
+    /// The tracks as a [`TimelineRef`].
+    pub fn timeline(&self) -> TimelineRef<'_> {
+        TimelineRef {
+            tracks: &self.tracks,
+            main_track: self.main_track,
+        }
+    }
+
+    /// The timeline of the last compound of `path` (clip ids from the main timeline inwards);
+    /// `None` when `path` is empty or a clip of it is missing or no compound.
+    pub fn nested_timeline(&self, path: &[ClipId]) -> Option<&Timeline> {
+        let (last, parents) = path.split_last()?;
+        let clip = if parents.is_empty() {
+            self.clip(*last)?.1
+        } else {
+            let parent = self.nested_timeline(parents)?.view();
+            parent.clips().find(|c| c.id == *last)?
+        };
+        clip.source.timeline()
+    }
+
+    /// The project with the timeline of the compound at `path` as its tracks, main track,
+    /// magnetic flag and markers: how an open compound is edited. `None` as
+    /// [`Project::nested_timeline`].
+    pub fn opened_at(&self, path: &[ClipId]) -> Option<Project> {
+        let timeline = self.nested_timeline(path)?;
+        Some(Project {
+            schema_version: self.schema_version,
+            id: self.id,
+            name: self.name.clone(),
+            settings: self.settings,
+            background: self.background.clone(),
+            main_track: timeline.main_track,
+            magnetic: timeline.magnetic,
+            tracks: timeline.tracks.clone(),
+            media: self.media.clone(),
+            markers: timeline.markers.clone(),
+            luts: self.luts.clone(),
+            tracked_regions: self.tracked_regions.clone(),
+            master_volume: self.master_volume,
+            master_limiter: self.master_limiter,
+        })
+    }
+
+    /// Whether trims, splits and speed changes move `clip` through a source: video and audio media
+    /// and compounds. Images keep `source_in == 0`; the other sources have none.
+    pub fn has_timed_source(&self, clip: &Clip) -> bool {
+        match &clip.source {
+            ClipSource::Media { media, .. } => self
+                .media_asset(*media)
+                .is_some_and(|m| m.kind != crate::media::MediaKind::Image),
+            ClipSource::Compound { .. } => true,
+            _ => false,
+        }
+    }
+
+    /// The length of a [timed source](Project::has_timed_source): the media's duration (`None` when
+    /// unknown), or the end of the last clip in a compound.
+    pub fn source_length(&self, clip: &Clip) -> Option<Time> {
+        match &clip.source {
+            ClipSource::Compound { timeline, .. } => Some(timeline.view().duration()),
+            ClipSource::Media { media, .. } if self.has_timed_source(clip) => {
+                self.media_asset(*media)?.info.duration
+            }
+            _ => None,
+        }
+    }
+
+    /// How many clips reference media `id`, the ones inside compounds included.
     pub fn media_users(&self, id: MediaId) -> usize {
-        self.clips()
+        self.all_clips()
             .filter(|c| c.source.media() == Some(id))
             .count()
     }
 
-    /// Every clip of every track, top track first.
+    /// Every clip of every track, top track first; not the clips inside compounds.
     pub fn clips(&self) -> impl Iterator<Item = &Clip> {
-        self.tracks.iter().flat_map(|t| t.clips.iter())
+        self.timeline().clips()
+    }
+
+    /// Every clip of the project, each compound followed by the clips inside it.
+    pub fn all_clips(&self) -> impl Iterator<Item = &Clip> {
+        self.clips().flat_map(Clip::with_nested)
     }
 
     pub fn track(&self, id: TrackId) -> Option<&Track> {
@@ -1011,15 +1280,18 @@ impl Project {
 
     /// End of the last clip on any track.
     pub fn duration(&self) -> Time {
-        self.tracks
-            .iter()
-            .flat_map(|t| t.clips.iter().map(Clip::end))
-            .max()
-            .unwrap_or(Time::ZERO)
+        self.timeline().duration()
     }
 
     /// The next free default name for a track of `kind`, e.g. "Video 2".
     pub fn next_track_name(&self, kind: TrackKind) -> String {
+        self.timeline().next_track_name(kind)
+    }
+}
+
+impl TimelineRef<'_> {
+    /// [`Project::next_track_name`].
+    pub(crate) fn next_track_name(self, kind: TrackKind) -> String {
         let prefix = match kind {
             TrackKind::Video => "Video",
             TrackKind::Audio => "Audio",

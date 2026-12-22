@@ -97,19 +97,25 @@ impl Interpolate for ParamValue {
 /// from both ids, so redoing the copy recreates the same id and later history entries that name
 /// it still apply.
 pub fn derive_instance_id(clip: ClipId, from: EffectInstanceId) -> EffectInstanceId {
+    EffectInstanceId(derive_id(clip.0, from.0))
+}
+
+/// The id of a copy of the thing `from` that belongs to the clip `clip`: always the same for the
+/// same two ids, different for others.
+pub(crate) fn derive_id(clip: uuid::Uuid, from: uuid::Uuid) -> uuid::Uuid {
     // Two rounds of a 64-bit finaliser (splitmix64) over both halves of both ids.
     fn mix(mut z: u64) -> u64 {
         z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         z ^ (z >> 31)
     }
-    let (a, b) = (clip.0.as_u128(), from.0.as_u128());
+    let (a, b) = (clip.as_u128(), from.as_u128());
     let lo = mix((a as u64) ^ mix((b >> 64) as u64 ^ 0x9e37_79b9_7f4a_7c15));
     let hi = mix(((a >> 64) as u64) ^ mix(b as u64 ^ 0xd1b5_4a32_d192_ed03));
     // Keep the UUID v7 version and variant bits, so the ids look like the others.
     let raw = (u128::from(hi) << 64) | u128::from(lo);
     let raw = (raw & !(0xf_u128 << 76) & !(0x3_u128 << 62)) | (0x7_u128 << 76) | (0x2_u128 << 62);
-    EffectInstanceId(uuid::Uuid::from_u128(raw))
+    uuid::Uuid::from_u128(raw)
 }
 
 impl EffectInstance {
@@ -215,12 +221,14 @@ pub(crate) fn clamp_value(kind: &ParamType, value: ParamValue) -> ParamValue {
 
 impl Clip {
     /// Gives every effect instance of this clip the id derived from the clip's id
-    /// ([`derive_instance_id`]): call after a copy got its new clip id.
+    /// ([`derive_instance_id`]), and everything inside a compound likewise: call after a copy got
+    /// its new clip id.
     pub fn renew_effect_ids(&mut self) {
         let clip = self.id;
         for instance in &mut self.effects {
             instance.id = derive_instance_id(clip, instance.id);
         }
+        self.renew_nested_ids();
     }
 
     /// The instance `id` of this clip.

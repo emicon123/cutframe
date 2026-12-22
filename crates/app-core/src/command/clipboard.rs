@@ -156,9 +156,8 @@ impl PasteClips {
         }
         let mut clips: Vec<(&ClipboardItem, Clip)> = Vec::with_capacity(self.ids.len());
         for (item, &id) in self.content.items.iter().zip(&self.ids) {
-            if let Some(media) = item.clip.source.media()
-                && project.media_asset(media).is_none()
-            {
+            let mut used = item.clip.with_nested().filter_map(|c| c.source.media());
+            if let Some(media) = used.find(|&m| project.media_asset(m).is_none()) {
                 return Err(CommandError::MediaNotFound(media));
             }
             let mut clip = item.clip.clone();

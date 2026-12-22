@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Command, CommandError, HistoryLabel};
+use super::{Command, CommandError, CommandScope, HistoryLabel, compound};
 use crate::media::{MediaId, MediaKind};
 use crate::model::{
     CanvasBackground, Clip, ClipId, ClipSource, DEFAULT_COLOR_DURATION, DEFAULT_IMAGE_DURATION,
@@ -477,11 +477,11 @@ fn insert_main(
     Ok(())
 }
 
-/// Removes every clip that uses `media` and clears a canvas background that shows it (back to
+/// Removes every clip that uses `media`, inside compounds too, and clears a canvas background that shows it (back to
 /// black), in the media design's remove-media `Batch` (design §4.9). The main track repacks, the
 /// other tracks follow to the removal point (never deleted), links and groups are normalised and
-/// emptied
-/// tracks removed. Fails with [`CommandError::TrackLocked`] when a clip of the media is on a locked
+/// emptied tracks removed; each compound that got shorter inside follows its content
+/// (`fit_clip`). Fails with [`CommandError::TrackLocked`] when a clip of the media is on a locked
 /// track. Succeeds without a change when nothing uses the media.
 #[derive(Debug)]
 pub struct RemoveClipsOfMedia {
@@ -505,37 +505,17 @@ impl Command for RemoveClipsOfMedia {
         HistoryLabel::RemoveMedia
     }
 
+    fn scope(&self) -> CommandScope {
+        CommandScope::Project
+    }
+
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
-        let uses = |c: &Clip| c.source.media() == Some(self.media);
-        if let Some(track) = project
-            .tracks
-            .iter()
-            .find(|t| t.locked && t.clips.iter().any(uses))
-        {
-            return Err(CommandError::TrackLocked(track.id));
-        }
         self.track_ids.rewind();
         let mut next = project.clone();
-        for track in &mut next.tracks {
-            track.clips.retain(|c| !uses(c));
-        }
+        remove_clips_of(&mut next, self.media, &mut self.track_ids)?;
         if next.background == (CanvasBackground::Image { media: self.media }) {
             next.background = CanvasBackground::default();
         }
-        repack_main(&mut next);
-        follow_main(
-            project,
-            &mut next,
-            Follow {
-                moved: &[],
-                delete_inside: false,
-                track_ids: &mut self.track_ids,
-            },
-        )?;
-        normalize_links(&mut next);
-        normalize_groups(&mut next);
-        remove_emptied_tracks(project, &mut next);
-        crate::transition::normalize_transitions(&mut next);
         self.previous = Some((
             std::mem::replace(&mut project.tracks, next.tracks),
             std::mem::replace(&mut project.background, next.background),
@@ -551,6 +531,56 @@ impl Command for RemoveClipsOfMedia {
     }
 }
 
+/// Takes the clips of `media` out of the timeline of `project`, the compounds in it first. On an
+/// error `project` is partly changed.
+fn remove_clips_of(
+    project: &mut Project,
+    media: MediaId,
+    track_ids: &mut IdPool<TrackId>,
+) -> Result<(), CommandError> {
+    let uses = |c: &Clip| c.source.media() == Some(media);
+    let compounds: Vec<ClipId> = project
+        .clips()
+        .filter(|c| c.source.timeline().is_some() && c.with_nested().any(uses))
+        .map(|c| c.id)
+        .collect();
+    for id in compounds {
+        let ((), old_length) = compound::inside(project, &[id], |nested| {
+            remove_clips_of(nested, media, track_ids)
+        })?;
+        compound::fit_clip(project, id, old_length, track_ids)?;
+    }
+    if !project.clips().any(uses) {
+        return Ok(());
+    }
+    if let Some(track) = project
+        .tracks
+        .iter()
+        .find(|t| t.locked && t.clips.iter().any(uses))
+    {
+        return Err(CommandError::TrackLocked(track.id));
+    }
+    let before = project.clone();
+    for track in &mut project.tracks {
+        track.clips.retain(|c| !uses(c));
+    }
+    repack_main(project);
+    follow_main(
+        &before,
+        project,
+        Follow {
+            moved: &[],
+            delete_inside: false,
+            track_ids,
+        },
+    )?;
+    normalize_links(project);
+    normalize_groups(project);
+    remove_emptied_tracks(&before, project);
+    crate::transition::normalize_transitions(project);
+    Ok(())
+}
+
 /// Points a clip at other media (`replaceClipMedia`, design §4.14), keeping its start, duration,
 /// link, group and props; its name becomes the new media's default clip name.
 ///
@@ -564,7 +594,8 @@ impl Command for RemoveClipsOfMedia {
 ///
 /// Fails, changing nothing, with [`CommandError::MediaNotFound`], [`CommandError::TrackLocked`],
 /// [`CommandError::TrackKindMismatch`] (audio-only media on a video track, media without sound on
-/// an audio track, any media on a text track) and [`CommandError::MediaTooShort`] (the media is
+/// an audio track, any media on a text track), [`CommandError::PropertyNotApplicable`] (a
+/// compound) and [`CommandError::MediaTooShort`] (the media is
 /// shorter than the clip's used source range).
 #[derive(Debug)]
 pub struct ReplaceClipMedia {
@@ -600,6 +631,9 @@ impl Command for ReplaceClipMedia {
         let track = &project.tracks[track];
         if track.locked {
             return Err(CommandError::TrackLocked(track.id));
+        }
+        if old.source.timeline().is_some() {
+            return Err(CommandError::PropertyNotApplicable);
         }
         let asset = project
             .media_asset(self.media)

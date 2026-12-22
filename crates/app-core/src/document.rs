@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::command::{Command, CommandError, HistoryLabel};
-use crate::model::Project;
+use crate::command::{Command, CommandError, CommandScope, HistoryLabel, InTimeline};
+use crate::model::{ClipId, Project};
 
 /// Maximum number of undo steps kept in memory. A batch or a gesture counts as one.
 pub const DEFAULT_HISTORY_LIMIT: usize = 500;
@@ -39,9 +39,19 @@ pub struct HistoryPosition(u64);
 /// Every edit applies its command to a clone of the current state and swaps the clone in only on
 /// success, so a failed command leaves the project untouched. Undo and redo mutate in place
 /// (copy-on-write via [`Arc::make_mut`]: they clone only while a snapshot is held elsewhere).
+///
+/// A compound clip can be open (design `compound-group-speed-curves.md` §4.2). Then
+/// [`Document::project`], [`Document::snapshot`] and [`Document::committed`] give the project with
+/// the tracks of that compound, and commands edit those; [`Document::root`] and its companions
+/// always give the whole project. Which compound is open is no edit and is not saved.
 #[derive(Debug)]
 pub struct Document {
-    project: Arc<Project>,
+    /// The whole project.
+    root: Arc<Project>,
+    /// Clip ids from the main timeline to the open compound; empty = the main timeline.
+    path: Vec<ClipId>,
+    /// `root` opened at `path`; `None` while `path` is empty.
+    view: Option<Arc<Project>>,
     undo: Vec<Entry>,
     redo: Vec<Entry>,
     history_limit: usize,
@@ -58,12 +68,15 @@ pub struct Document {
 struct Entry {
     id: u64,
     command: Box<dyn Command>,
+    /// The open path it was made at, which undo and redo open again; `None` for a command on the
+    /// whole project, which leaves the path alone.
+    path: Option<Vec<ClipId>>,
 }
 
 /// An open continuous edit ("replace from base", ADR-0006 §2).
 #[derive(Debug)]
 struct Gesture {
-    /// The state before the gesture. Every update and the commit apply to a clone of it.
+    /// The whole project before the gesture. Every update and the commit apply to a clone of it.
     base: Arc<Project>,
     /// Kind of the gesture's commands; updates and the commit of another kind are rejected.
     label: HistoryLabel,
@@ -72,7 +85,9 @@ struct Gesture {
 impl Document {
     pub fn new(project: Project) -> Self {
         Self {
-            project: Arc::new(project),
+            root: Arc::new(project),
+            path: Vec::new(),
+            view: None,
             undo: Vec::new(),
             redo: Vec::new(),
             history_limit: DEFAULT_HISTORY_LIMIT,
@@ -94,20 +109,96 @@ impl Document {
         self.gesture.is_some()
     }
 
-    /// The current state, including an open gesture's live value. Cheap to clone and safe to send
-    /// to other threads.
+    /// The current state of the open timeline, including an open gesture's live value. Cheap to
+    /// clone and safe to send to other threads.
     pub fn snapshot(&self) -> Arc<Project> {
-        Arc::clone(&self.project)
+        Arc::clone(self.view.as_ref().unwrap_or(&self.root))
     }
 
+    /// The project with the tracks of the open timeline.
     pub fn project(&self) -> &Project {
-        &self.project
+        self.view.as_ref().unwrap_or(&self.root)
     }
 
-    /// The state to save: an open gesture's base, so a half-finished gesture is never written
-    /// (ADR-0006 §3). Otherwise the same as [`Document::snapshot`]. Commits nothing.
+    /// [`Document::snapshot`] without an open gesture's live value: the gesture's base. Commits
+    /// nothing.
     pub fn committed(&self) -> Arc<Project> {
-        Arc::clone(self.gesture.as_ref().map_or(&self.project, |g| &g.base))
+        match &self.gesture {
+            None => self.snapshot(),
+            Some(gesture) => gesture
+                .base
+                .opened_at(&self.path)
+                .map_or_else(|| Arc::clone(&gesture.base), Arc::new),
+        }
+    }
+
+    /// The whole project, whichever compound is open, including an open gesture's live value.
+    pub fn root(&self) -> &Project {
+        &self.root
+    }
+
+    /// [`Document::root`] as a snapshot.
+    pub fn root_snapshot(&self) -> Arc<Project> {
+        Arc::clone(&self.root)
+    }
+
+    /// The state to save: the whole project, with an open gesture's base, so a half-finished
+    /// gesture is never written (ADR-0006 §3).
+    pub fn root_committed(&self) -> Arc<Project> {
+        Arc::clone(self.gesture.as_ref().map_or(&self.root, |g| &g.base))
+    }
+
+    /// Clip ids from the main timeline to the open compound; empty = the main timeline.
+    pub fn open_path(&self) -> &[ClipId] {
+        &self.path
+    }
+
+    /// Opens the compound at `path` (absolute; empty = back to the main timeline). No edit.
+    /// Returns `false` when it was open already. Fails with [`CommandError::GestureInProgress`]
+    /// while a gesture is open and with [`CommandError::ClipNotFound`] when `path` does not lead to a
+    /// compound.
+    pub fn set_open_path(&mut self, path: Vec<ClipId>) -> Result<bool, CommandError> {
+        if self.gesture.is_some() {
+            return Err(CommandError::GestureInProgress);
+        }
+        if let Some(&last) = path.last()
+            && self.root.nested_timeline(&path).is_none()
+        {
+            return Err(CommandError::ClipNotFound(last));
+        }
+        if path == self.path {
+            return Ok(false);
+        }
+        self.path = path;
+        self.refresh_view();
+        Ok(true)
+    }
+
+    /// Runs `edit` with the compound at `path` open, then opens the user's again (or its nearest
+    /// parent that is left): for jobs that finish after the user went elsewhere. Fails as
+    /// [`Document::set_open_path`], or with the error of `edit`. A gesture `edit` leaves open is
+    /// cancelled.
+    pub fn at_path<T>(
+        &mut self,
+        path: &[ClipId],
+        edit: impl FnOnce(&mut Self) -> Result<T, CommandError>,
+    ) -> Result<T, CommandError> {
+        let user = self.path.clone();
+        self.set_open_path(path.to_vec())?;
+        let result = edit(self);
+        self.gesture_cancel();
+        self.path = user;
+        self.refresh_view();
+        result
+    }
+
+    /// Brings the view up to date with the root and the path. The part of the path that does not
+    /// exist (any more) is dropped.
+    fn refresh_view(&mut self) {
+        while !self.path.is_empty() && self.root.nested_timeline(&self.path).is_none() {
+            self.path.pop();
+        }
+        self.view = self.root.opened_at(&self.path).map(Arc::new);
     }
 
     pub fn can_undo(&self) -> bool {
@@ -160,13 +251,14 @@ impl Document {
             return Err(CommandError::HistoryOutOfRange { index: target, len });
         }
         let mut changed = self.gesture_cancel();
-        while self.undo.len() > target && self.undo() {
+        while self.undo.len() > target && self.step_back() {
             changed = true;
         }
-        // `redo` returns `false` (and drops the redo stack) only for a buggy command; stop there.
-        while self.undo.len() < target && self.redo() {
+        // It returns `false` (and drops the redo stack) only for a buggy command; stop there.
+        while self.undo.len() < target && self.step_forward() {
             changed = true;
         }
+        self.refresh_view();
         Ok(changed)
     }
 
@@ -178,13 +270,27 @@ impl Document {
     /// Applies `command` and records it. On error, the project is unchanged.
     ///
     /// Fails with [`CommandError::GestureInProgress`] while a gesture is open.
-    pub fn execute(&mut self, mut command: Box<dyn Command>) -> Result<(), CommandError> {
+    pub fn execute(&mut self, command: Box<dyn Command>) -> Result<(), CommandError> {
         if self.gesture.is_some() {
             return Err(CommandError::GestureInProgress);
         }
-        self.project = Arc::new(applied(&self.project, command.as_mut())?);
-        self.record(command);
+        let (mut command, path) = self.at_open_path(command);
+        self.root = Arc::new(applied(&self.root, command.as_mut())?);
+        self.record(command, path);
+        self.refresh_view();
         Ok(())
+    }
+
+    /// `command` made to run on the whole project, and the path of its history entry.
+    fn at_open_path(&self, command: Box<dyn Command>) -> (Box<dyn Command>, Option<Vec<ClipId>>) {
+        match command.scope() {
+            CommandScope::Project => (command, None),
+            CommandScope::Timeline if self.path.is_empty() => (command, Some(Vec::new())),
+            CommandScope::Timeline => (
+                Box::new(InTimeline::new(self.path.clone(), command)),
+                Some(self.path.clone()),
+            ),
+        }
     }
 
     /// Runs `command` as the given step of a gesture: [`Document::gesture_update`] or
@@ -207,8 +313,9 @@ impl Document {
     /// On error nothing changes: the previous update stays visible and the gesture stays open (or
     /// is not opened). Fails with [`CommandError::GestureMismatch`] if `command` is a different
     /// kind than the open gesture.
-    pub fn gesture_update(&mut self, mut command: Box<dyn Command>) -> Result<(), CommandError> {
+    pub fn gesture_update(&mut self, command: Box<dyn Command>) -> Result<(), CommandError> {
         let base = self.gesture_base(command.as_ref())?;
+        let (mut command, _) = self.at_open_path(command);
         let draft = applied(&base, command.as_mut())?;
         if self.gesture.is_none() {
             self.gesture = Some(Gesture {
@@ -216,7 +323,8 @@ impl Document {
                 label: command.label(),
             });
         }
-        self.project = Arc::new(draft);
+        self.root = Arc::new(draft);
+        self.refresh_view();
         Ok(())
     }
 
@@ -225,14 +333,16 @@ impl Document {
     ///
     /// On error nothing changes and the gesture stays open; the caller commits another value or
     /// calls [`Document::gesture_cancel`].
-    pub fn gesture_commit(&mut self, mut command: Box<dyn Command>) -> Result<(), CommandError> {
+    pub fn gesture_commit(&mut self, command: Box<dyn Command>) -> Result<(), CommandError> {
         if self.gesture.is_none() {
             return self.execute(command);
         }
         let base = self.gesture_base(command.as_ref())?;
-        self.project = Arc::new(applied(&base, command.as_mut())?);
+        let (mut command, path) = self.at_open_path(command);
+        self.root = Arc::new(applied(&base, command.as_mut())?);
         self.gesture = None;
-        self.record(command);
+        self.record(command, path);
+        self.refresh_view();
         Ok(())
     }
 
@@ -242,39 +352,60 @@ impl Document {
         let Some(gesture) = self.gesture.take() else {
             return false;
         };
-        self.project = gesture.base;
+        self.root = gesture.base;
+        self.refresh_view();
         true
     }
 
     /// Returns `false` if there was nothing to undo. While a gesture is open, cancels it and does
-    /// nothing else (ADR-0006 §3).
+    /// nothing else (ADR-0006 §3). Opens the timeline the undone edit was made in.
     pub fn undo(&mut self) -> bool {
         if self.gesture_cancel() {
             return true;
         }
-        let Some(mut entry) = self.undo.pop() else {
-            return false;
-        };
-        entry.command.revert(Arc::make_mut(&mut self.project));
-        self.redo.push(entry);
-        true
+        let changed = self.step_back();
+        self.refresh_view();
+        changed
     }
 
     /// Returns `false` if there was nothing to redo. While a gesture is open, cancels it and does
-    /// nothing else (ADR-0006 §3).
+    /// nothing else (ADR-0006 §3). Opens the timeline the redone edit was made in.
     pub fn redo(&mut self) -> bool {
         if self.gesture_cancel() {
             return true;
         }
+        let changed = self.step_forward();
+        self.refresh_view();
+        changed
+    }
+
+    /// Reverts the newest applied entry and opens its path. The caller refreshes the view.
+    fn step_back(&mut self) -> bool {
+        let Some(mut entry) = self.undo.pop() else {
+            return false;
+        };
+        entry.command.revert(Arc::make_mut(&mut self.root));
+        if let Some(path) = &entry.path {
+            self.path.clone_from(path);
+        }
+        self.redo.push(entry);
+        true
+    }
+
+    /// Re-applies the newest undone entry and opens its path. The caller refreshes the view.
+    fn step_forward(&mut self) -> bool {
         let Some(mut entry) = self.redo.pop() else {
             return false;
         };
-        let project = Arc::make_mut(&mut self.project);
+        let project = Arc::make_mut(&mut self.root);
         // Redo replays a command on the exact state it was originally applied to, so it cannot
         // fail unless a command is buggy. Drop the redo stack rather than corrupt the project.
         if entry.command.apply(project).is_err() {
             self.redo.clear();
             return false;
+        }
+        if let Some(path) = &entry.path {
+            self.path.clone_from(path);
         }
         self.undo.push(entry);
         true
@@ -284,7 +415,7 @@ impl Document {
     /// `command` opens a new gesture.
     fn gesture_base(&self, command: &dyn Command) -> Result<Arc<Project>, CommandError> {
         match &self.gesture {
-            None => Ok(self.snapshot()),
+            None => Ok(self.root_snapshot()),
             Some(gesture) if gesture.label == command.label() => Ok(Arc::clone(&gesture.base)),
             Some(gesture) => Err(CommandError::GestureMismatch {
                 open: gesture.label,
@@ -294,11 +425,11 @@ impl Document {
     }
 
     /// Pushes an applied command as one history entry with a new id.
-    fn record(&mut self, command: Box<dyn Command>) {
+    fn record(&mut self, command: Box<dyn Command>, path: Option<Vec<ClipId>>) {
         self.redo.clear();
         let id = self.next_id;
         self.next_id += 1;
-        self.undo.push(Entry { id, command });
+        self.undo.push(Entry { id, command, path });
         if self.undo.len() > self.history_limit {
             self.floor = self.undo.remove(0).id;
         }

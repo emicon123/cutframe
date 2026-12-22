@@ -240,6 +240,9 @@ impl Handles {
                     .unwrap_or(Time::ZERO);
                 clip.extend_room(len)
             }
+            (ClipSource::Compound { timeline, .. }, _) => {
+                clip.extend_room(timeline.view().duration())
+            }
             _ => (unlimited, unlimited),
         };
         Some(Self {
@@ -340,6 +343,19 @@ pub enum ClipSourceView {
     Adjustment {},
     /// A vector shape. Video tracks only; no audio.
     Shape { style: app_core::shape::ShapeStyle },
+    /// Clips combined into one (F2.90); the clips inside are not sent here. Timed like media, with
+    /// the time inside as the source time. Video tracks only, always with `visual` and `audio`.
+    #[serde(rename_all = "camelCase")]
+    Compound {
+        source_in: Time,
+        /// Always 100 with a speed curve (`ClipView.speedCurve`).
+        speed: app_core::Speed,
+        reverse: bool,
+        /// End of the last clip inside: the limit for trims. The clip may show more, which is empty.
+        content_duration: Time,
+        /// How many clips are directly inside.
+        clip_count: u32,
+    },
 }
 
 impl ClipSourceView {
@@ -377,6 +393,19 @@ impl ClipSourceView {
             },
             ClipSource::Adjustment {} => Self::Adjustment {},
             ClipSource::Shape { style } => Self::Shape { style: *style },
+            ClipSource::Compound {
+                timeline,
+                source_in,
+                speed,
+                reverse,
+                curve: _,
+            } => Self::Compound {
+                source_in: *source_in,
+                speed: *speed,
+                reverse: *reverse,
+                content_duration: timeline.view().duration(),
+                clip_count: u32::try_from(timeline.view().clips().count()).unwrap_or(u32::MAX),
+            },
         }
     }
 }
@@ -414,17 +443,18 @@ pub struct ClipView {
     /// Media beyond the clip's edges, for the hatched no-handle band of a transition; present
     /// on clips of video tracks.
     pub handles: Option<Handles>,
-    /// Length of the clip's media, for trim limits; `None` for images, colour and text clips.
+    /// Length of the clip's media or of a compound's content, for trim limits; `None` for images,
+    /// colour and text clips.
     /// Freeze frames report their video's length.
     pub source_duration: Option<Time>,
-    /// End (exclusive) of the media range a video or audio clip uses: it plays `sourceIn` up to
-    /// here at its speed, or from here down to `sourceIn` when reversed. Draw filmstrips and
-    /// waveforms over this range. `None` for freeze, colour and text clips.
+    /// End (exclusive) of the source range a video, audio or compound clip uses: it plays
+    /// `sourceIn` up to here at its speed, or from here down to `sourceIn` when reversed. Draw
+    /// filmstrips and waveforms over this range. `None` for freeze, colour and text clips.
     pub source_end: Option<Time>,
     /// Tracked regions of the clip's media inside its used source range (task 0766), in
     /// creation order; empty for every clip that is not a video media clip.
     pub tracked_regions: Vec<TrackedRegionId>,
-    /// The speed curve of a video or audio clip (F2.95); absent for a constant speed.
+    /// The speed curve of a video, audio or compound clip (F2.95); absent for a constant speed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speed_curve: Option<SpeedCurveView>,
 }
@@ -537,11 +567,10 @@ impl ClipView {
                 .as_ref()
                 .map(|t| TransitionView::new(t, catalog)),
             handles: Handles::of(clip, kind, project),
-            source_duration: clip
-                .source
-                .media()
-                .and_then(|id| project.media_asset(id))
-                .and_then(|m| m.info.duration),
+            source_duration: match clip.source.media() {
+                Some(id) => project.media_asset(id).and_then(|m| m.info.duration),
+                None => project.source_length(clip),
+            },
             source_end: clip.source_end(),
             tracked_regions: project.regions_of_clip(clip).map(|r| r.id).collect(),
             speed_curve: SpeedCurveView::of(clip),
@@ -599,7 +628,7 @@ impl ProjectState {
                 media: {
                     let mut used_by: std::collections::HashMap<MediaId, u32> =
                         std::collections::HashMap::new();
-                    for media in project.clips().filter_map(|c| c.source.media()) {
+                    for media in project.all_clips().filter_map(|c| c.source.media()) {
                         *used_by.entry(media).or_default() += 1;
                     }
                     project
@@ -2298,6 +2327,56 @@ mod tests {
         assert_eq!(
             SpeedCurveView::of(&Clip::color("C", Time::ZERO, Time(9), Rgba8::BLACK)),
             None
+        );
+    }
+
+    /// A compound is sent as one clip with the length of its content; what is inside is not sent,
+    /// but its media count as used.
+    #[test]
+    fn a_compound_is_sent_without_its_content() {
+        use app_core::command::{CombineClips, Command, SetClipSpeed};
+        use app_core::media::samples;
+
+        let mut project = Project::new("View");
+        project.media = vec![samples::video(1)];
+        let video = project.media[0].id;
+        let mut clip = Clip::color("C", Time::ZERO, Time::from_seconds(4), Rgba8::BLACK);
+        clip.source = ClipSource::media_at(video, Time::from_seconds(1));
+        clip.audio = Some(AudioProps::default());
+        let id = clip.id;
+        project.tracks[0].clips.push(clip);
+        let mut combine = CombineClips::new(vec![id], "Compound 1");
+        combine.apply(&mut project).unwrap();
+        let twice = app_core::Speed::new(200).unwrap();
+        SetClipSpeed::new(vec![combine.clip_id()], twice)
+            .apply(&mut project)
+            .unwrap();
+
+        let view = ProjectState::new(
+            &Document::new(project.clone()),
+            1,
+            None,
+            false,
+            &crate::media_status::MediaStatuses::default(),
+            &app_core::effects::EffectCatalog::default(),
+            &engine::render::LutStore::default(),
+        )
+        .project;
+        assert_eq!(view.media[0].used_by, 1);
+        let clip = &view.tracks[0].clips[0];
+        assert_eq!(clip.source_duration, Some(Time::from_seconds(4)));
+        assert_eq!(clip.source_end, Some(Time::from_seconds(4)));
+        assert_eq!(clip.duration, Time::from_seconds(2));
+        assert_eq!(
+            clip.handles.as_ref().map(|h| (h.before, h.after)),
+            Some((Time::ZERO, Time::ZERO))
+        );
+        assert_eq!(
+            serde_json::to_value(&clip.source).unwrap(),
+            serde_json::json!({
+                "kind": "compound", "sourceIn": 0, "speed": 200, "reverse": false,
+                "contentDuration": Time::from_seconds(4), "clipCount": 1
+            })
         );
     }
 

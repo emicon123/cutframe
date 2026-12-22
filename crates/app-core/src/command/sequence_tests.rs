@@ -6,7 +6,7 @@ use proptest::prelude::*;
 
 use super::test_support::*;
 use super::*;
-use crate::model::{Clip, ClipId, Project, TrackKind};
+use crate::model::{Clip, ClipId, Project, Timeline, TrackKind};
 use crate::time::Time;
 use crate::timeline::{Anchor, anchor_of};
 use crate::{Document, EditPhase};
@@ -129,6 +129,16 @@ enum Op {
         volume: usize,
         drag: bool,
     },
+    Combine {
+        clips: Vec<usize>,
+    },
+    Uncombine {
+        clip: usize,
+    },
+    /// Opens a compound of the open timeline, or goes back to the parent timeline.
+    Open {
+        clip: Option<usize>,
+    },
     Undo,
     Redo,
 }
@@ -172,6 +182,9 @@ fn op() -> impl Strategy<Value = Op> {
         1 => (0..64usize, 0..12_000i64).prop_map(|(clip, ms)| Op::ToggleVolumeKey { clip, ms }),
         2 => (0..64usize, -1_000..6_000i64, 0..VOLUMES.len(), any::<bool>())
             .prop_map(|(clip, ms, volume, drag)| Op::VolumeKey { clip, ms, volume, drag }),
+        3 => prop::collection::vec(0..64usize, 1..4).prop_map(|clips| Op::Combine { clips }),
+        1 => (0..64usize).prop_map(|clip| Op::Uncombine { clip }),
+        2 => prop::option::weighted(0.7, 0..64usize).prop_map(|clip| Op::Open { clip }),
         1 => Just(Op::Undo),
         1 => Just(Op::Redo),
     ]
@@ -416,13 +429,96 @@ fn command(
                 .time;
             Box::new(SetVolumeKeyframe::new(id, key, ms(m), VOLUMES[volume]))
         }
-        Op::Undo | Op::Redo => return None,
+        Op::Combine { ref clips } => {
+            let ids = clips
+                .iter()
+                .map(|&c| pick(project, c))
+                .collect::<Option<Vec<_>>>()?;
+            Box::new(CombineClips::new(ids, "Compound"))
+        }
+        Op::Uncombine { clip } => {
+            let compounds: Vec<ClipId> = compounds(project);
+            let id = compounds.get(clip % compounds.len().max(1))?;
+            Box::new(UncombineClip::new(*id))
+        }
+        Op::Open { .. } | Op::Undo | Op::Redo => return None,
     })
+}
+
+fn compounds(project: &Project) -> Vec<ClipId> {
+    let compound = |c: &&Clip| c.source.timeline().is_some();
+    project.clips().filter(compound).map(|c| c.id).collect()
+}
+
+/// `inner` as a compound in a project with other clips around it: on the main track before a clip
+/// it pushes along, or on an overlay track with a clip 2 s after its end.
+fn wrapped(inner: Project, magnetic: bool, on_main: bool) -> (Project, ClipId) {
+    let mut p = empty();
+    p.media = inner.media;
+    p.magnetic = magnetic;
+    let timeline = Timeline {
+        tracks: inner.tracks,
+        main_track: inner.main_track,
+        magnetic: inner.magnetic,
+        markers: inner.markers,
+    };
+    p.push_clip(MAIN, color(0.0, 1.0));
+    let compound = Clip::compound("Compound", t(1.0), timeline);
+    let end = compound.end();
+    let mut later = color(0.0, 1.0);
+    let id = if on_main {
+        let id = p.push_clip(MAIN, compound);
+        later.start = end;
+        p.push_clip(MAIN, later);
+        p.push_clip(OVERLAY, color(0.5, 1.0));
+        let mut follower = color(0.0, 0.5);
+        follower.start = end + t(0.25);
+        p.push_clip(OVERLAY, follower);
+        id
+    } else {
+        let id = p.push_clip(OVERLAY, compound);
+        later.start = end + t(2.0);
+        p.push_clip(OVERLAY, later);
+        id
+    };
+    assert_eq!(p.validate(), Ok(()));
+    (p, id)
+}
+
+/// The document of a sequence: `sample` inside one compound per entry of `around` (magnetic, on the
+/// main track), innermost first, and open.
+fn opened(sample: Project, around: &[(bool, bool)]) -> Document {
+    let mut root = sample;
+    let mut path = Vec::new();
+    for &(magnetic, on_main) in around {
+        let (outer, id) = wrapped(root, magnetic, on_main);
+        root = outer;
+        path.insert(0, id);
+    }
+    let mut doc = Document::new(root);
+    doc.set_open_path(path).expect("the compounds exist");
+    doc
+}
+
+/// The project is valid, and the open timeline is what the path says.
+fn check_document(doc: &Document) -> Result<(), TestCaseError> {
+    check_invariants(doc.root())?;
+    match doc.root().opened_at(doc.open_path()) {
+        Some(view) => prop_assert_eq!(doc.project(), &view),
+        None => {
+            prop_assert!(doc.open_path().is_empty());
+            prop_assert!(
+                std::ptr::eq(doc.project(), doc.root()),
+                "no copy without a compound"
+            );
+        }
+    }
+    Ok(())
 }
 
 fn check_invariants(project: &Project) -> Result<(), TestCaseError> {
     prop_assert_eq!(project.validate(), Ok(()));
-    for c in project.clips() {
+    for c in project.all_clips() {
         let length = c
             .source
             .media()
@@ -435,26 +531,44 @@ fn check_invariants(project: &Project) -> Result<(), TestCaseError> {
     Ok(())
 }
 
+/// [`Op::Open`]: the `clip`-th compound of the open timeline, or the parent for `None`.
+fn open(doc: &mut Document, clip: Option<usize>) {
+    let mut path = doc.open_path().to_vec();
+    match clip {
+        Some(i) => {
+            let compounds = compounds(doc.project());
+            path.extend(compounds.get(i % compounds.len().max(1)));
+        }
+        None => {
+            path.pop();
+        }
+    }
+    doc.set_open_path(path).expect("the path exists");
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(128))]
 
     /// Random sequences of every timeline command keep the project valid, a failed command
     /// changes nothing, and undoing everything gives the start while redoing everything gives
-    /// the end.
+    /// the end. All of it holds inside an open compound, also a nested one.
     #[test]
     fn random_edit_sequences_keep_the_project_valid_and_undo_round_trips(
         magnetic in any::<bool>(),
         lengths in prop::collection::vec(0u8..16, 2..8),
+        around in prop::collection::vec(any::<(bool, bool)>(), 0..3),
         ops in prop::collection::vec(op(), 1..32),
     ) {
-        let start = sample(magnetic, &lengths);
-        let mut doc = Document::new(start.clone());
+        let mut doc = opened(sample(magnetic, &lengths), &around);
+        let start = doc.root().clone();
         let mut clipboard = None;
         for op in &ops {
             match op {
                 Op::Undo => { doc.undo(); }
                 Op::Redo => { doc.redo(); }
+                Op::Open { clip } => open(&mut doc, *clip),
                 _ => {
+                    let root = doc.root_snapshot();
                     let before = doc.project().clone();
                     let Some(command) = command(&before, op, &mut clipboard) else { continue };
                     let gesture = matches!(op, Op::Move { .. } | Op::Trim { .. });
@@ -482,21 +596,21 @@ proptest! {
                     };
                     prop_assert!(!doc.has_gesture(), "every gesture is closed");
                     if result.is_err() {
-                        prop_assert_eq!(doc.project(), &before, "a failed edit changes nothing");
+                        prop_assert_eq!(doc.root(), &*root, "a failed edit changes nothing");
                     }
                 }
             }
-            check_invariants(doc.project())?;
+            check_document(&doc)?;
         }
         let cursor = doc.history_cursor();
-        let end = doc.project().clone();
+        let end = doc.root().clone();
         while doc.undo() {}
-        check_invariants(doc.project())?;
-        prop_assert_eq!(doc.project(), &start, "undo of everything gives the start state");
+        check_document(&doc)?;
+        prop_assert_eq!(doc.root(), &start, "undo of everything gives the start state");
         while doc.redo() {}
         prop_assert_eq!(doc.history_cursor(), doc.history_len());
         if cursor == doc.history_len() {
-            prop_assert_eq!(doc.project(), &end, "redo of everything gives the end state");
+            prop_assert_eq!(doc.root(), &end, "redo of everything gives the end state");
         }
     }
 
@@ -506,20 +620,62 @@ proptest! {
     fn undoing_a_whole_sequence_restores_the_start(
         magnetic in any::<bool>(),
         lengths in prop::collection::vec(0u8..16, 2..8),
+        around in prop::collection::vec(any::<(bool, bool)>(), 0..3),
         ops in prop::collection::vec(op(), 1..24),
     ) {
-        let start = sample(magnetic, &lengths);
-        let mut doc = Document::new(start.clone());
+        let mut doc = opened(sample(magnetic, &lengths), &around);
+        let start = doc.root().clone();
         let mut clipboard = None;
         for op in &ops {
+            if let Op::Open { clip } = op {
+                open(&mut doc, *clip);
+                continue;
+            }
             let Some(command) = command(doc.project(), op, &mut clipboard) else { continue };
             let _ = doc.execute(command);
         }
-        let end = doc.project().clone();
+        let end = doc.root().clone();
         while doc.undo() {}
-        prop_assert_eq!(doc.project(), &start);
+        prop_assert_eq!(doc.root(), &start);
         while doc.redo() {}
-        prop_assert_eq!(doc.project(), &end);
+        prop_assert_eq!(doc.root(), &end);
+        doc.jump_to(0).expect("in range");
+        prop_assert_eq!(doc.root(), &start);
+        check_document(&doc)?;
+    }
+
+    /// Combining clips and uncombining them at once puts every clip of the project back at its
+    /// time, on a track of its kind.
+    #[test]
+    fn uncombining_restores_what_was_combined(
+        magnetic in any::<bool>(),
+        lengths in prop::collection::vec(0u8..16, 2..8),
+        picks in prop::collection::vec(0..64usize, 1..5),
+    ) {
+        let start = sample(magnetic, &lengths);
+        let ids: Vec<ClipId> = picks.iter().filter_map(|&i| pick(&start, i)).collect();
+        let mut combine = CombineClips::new(ids, "Compound");
+        let mut project = start.clone();
+        match combine.apply(&mut project) {
+            Ok(()) => {}
+            Err(CommandError::NotCombinable | CommandError::Overlap) => return Ok(()),
+            Err(err) => return Err(TestCaseError::fail(err.to_string())),
+        }
+        prop_assert_eq!(start.clips().count(), {
+            let clip = project.clip(combine.clip_id()).expect("the compound").1;
+            project.clips().count() - 1 + clip.source.timeline().expect("compound").view().clips().count()
+        });
+        UncombineClip::new(combine.clip_id()).apply(&mut project).expect("uncombine");
+        let places = |p: &Project| {
+            let mut places: Vec<_> = p
+                .tracks
+                .iter()
+                .flat_map(|t| t.clips.iter().map(move |c| (c.id, c.start, c.duration, c.source.clone(), t.kind, t.id == p.main_track)))
+                .collect();
+            places.sort_by_key(|p| p.0);
+            places
+        };
+        prop_assert_eq!(places(&project), places(&start));
     }
 }
 

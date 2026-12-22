@@ -14,6 +14,7 @@
 
 mod instance;
 
+pub(crate) use instance::derive_id;
 pub use instance::{
     EffectInstance, EffectInstanceId, EffectSettings, EffectValues, derive_instance_id,
 };

@@ -391,6 +391,13 @@ Each history entry stores the path it was made at. **Undo, redo and jump open th
 still exists), so the user sees what changed; `Project`-scope entries leave the path alone. The path is session state: not saved, not an
 edit, not dirty. A new document starts at the root.
 
+As built (B5):
+
+- `RelinkMedia` is `CommandScope::Project` too, like the two above.
+- Marker ids stay unique per list, not in the whole tree: existing files hold pasted clips whose markers share ids, and
+  a wider check would refuse to load them. The other ids are unique in the whole tree.
+- `at_path` cancels a gesture its closure leaves open. It fails while the user's gesture is open, so jobs wait as before.
+
 ### 4.3 When the inside changes length
 
 For each ancestor, innermost first:
@@ -402,6 +409,9 @@ For each ancestor, innermost first:
 - If the clip's length did not change, stop.
 
 It is part of the same undo step, and it runs on every gesture update, from the gesture's base.
+
+As built (B5): "ended at the old content end" is judged to within one frame, because durations round with a speed. A
+compound on a locked track keeps its length.
 
 ### 4.4 Combine and uncombine
 
@@ -433,6 +443,18 @@ the nested main track is empty, the lowest nested video track with clips does; n
 a free unlocked track of the same kind and name, else a new track, keeping their order. **The compound's own
 transform, effects, volume, fades and animations are dropped.**
 
+As built (B5):
+
+- The nested timeline is magnetic only when the parent is **and** its main clips are contiguous from 0.
+- The nested copy of the track the compound stays on gets volume 1, unmuted and shown, because the outer track still applies its
+  own. Off the main track, a muted, hidden or not 100 % track with other tracks taking part leads to a new track instead. On the main
+  track that is not possible, so there the other combined tracks also go through the main track's volume and mute.
+- On a magnetic main track uncombine is the exact reverse of combine: the compound first shrinks to the span of the clips that
+  take its place (the rest moves back), then those clips replace it, then gaps between them close.
+- Clips that would start before 0 after an uncombine move later together. Tracks left empty by either command are removed.
+- Uncombine also drops the compound's clip markers and the markers of its timeline. Its transition goes to the last clip in
+  its place.
+
 ### 4.5 What works on a compound clip
 
 | Works like a normal clip | Refused in this version |
@@ -445,6 +467,8 @@ transform, effects, volume, fades and animations are dropped.**
 | | Auto adjust (skipped) |
 
 Open the compound to do the refused things on the clips inside. Following a tracked object is possible inside it.
+
+As built (B5): on a compound, `InsertFreezeFrame` and `ReplaceClipMedia` fail with `PropertyNotApplicable`; `DetachAudio` skips it.
 
 ### 4.6 Rendering
 

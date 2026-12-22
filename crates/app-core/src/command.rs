@@ -7,6 +7,7 @@ mod background;
 mod captions;
 mod clipboard;
 mod clips;
+mod compound;
 mod cut;
 mod effects;
 mod freeze;
@@ -38,6 +39,8 @@ pub use clips::{
     AddClips, AddVoiceover, NewClipSource, Placement, RemoveClipsOfMedia, ReplaceClipMedia,
     TrackTarget,
 };
+pub(crate) use compound::InTimeline;
+pub use compound::{CombineClips, UncombineClip};
 pub use cut::{DeleteClips, DeleteGap, SetMagnetic, Side, SplitClips, TrimToPlayhead};
 pub use effects::{
     AddAdjustmentClip, AddEffect, AddFaceBlurs, AddLut, ApplyEffectToAll, AttachParams,
@@ -121,6 +124,10 @@ pub enum HistoryLabel {
     LinkClips,
     /// Clearing the link of clips (the link toggle's "off").
     UnlinkClips,
+    /// Combining clips into one compound clip (Alt+G, F2.90).
+    CombineClips,
+    /// Putting the clips of a compound back on the timeline (Alt+Shift+G).
+    UncombineClip,
     /// Moving the sound of video clips onto an audio track.
     DetachAudio,
     /// Pointing a clip at other media, keeping its place and props.
@@ -366,6 +373,13 @@ pub enum CommandError {
     /// No project LUT with this id.
     #[error("LUT {0:?} does not exist")]
     LutNotFound(crate::model::LutId),
+    /// The clips cannot become one compound (none draws, or the selected main-track clips are not
+    /// neighbours), or a compound has no picture clip to put back on the main track.
+    #[error("the clips cannot be combined or uncombined")]
+    NotCombinable,
+    /// A compound with a speed, a speed curve or reverse cannot be uncombined.
+    #[error("a compound clip with changed speed cannot be uncombined")]
+    CompoundRetimed,
 }
 
 /// A reversible edit.
@@ -378,6 +392,20 @@ pub trait Command: Send + Sync + std::fmt::Debug {
     fn label(&self) -> HistoryLabel;
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError>;
     fn revert(&mut self, project: &mut Project);
+    /// What `project` is while a compound clip is open.
+    fn scope(&self) -> CommandScope {
+        CommandScope::Timeline
+    }
+}
+
+/// Which tracks a command gets while a compound clip is open (design
+/// `compound-group-speed-curves.md` §4.2). The other fields of the project are the same for both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandScope {
+    /// The tracks of the open compound.
+    Timeline,
+    /// The whole project: commands about media used anywhere.
+    Project,
 }
 
 /// Several commands recorded as one history entry, e.g. "delete selection" (ADR-0006 §1).
@@ -399,6 +427,14 @@ impl Batch {
 impl Command for Batch {
     fn label(&self) -> HistoryLabel {
         self.label
+    }
+
+    /// `Project` when any child is.
+    fn scope(&self) -> CommandScope {
+        let mut scopes = self.commands.iter().map(|c| c.scope());
+        scopes
+            .find(|&scope| scope == CommandScope::Project)
+            .unwrap_or(CommandScope::Timeline)
     }
 
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
@@ -705,7 +741,7 @@ impl RemoveMedia {
     }
 }
 
-/// How many clips reference media `id` (the media panel's "used in timeline" count).
+/// How many clips of the project, inside compounds too, reference media `id` (the media panel's "used in timeline" count).
 pub fn media_users(project: &Project, id: MediaId) -> usize {
     project.media_users(id)
 }
@@ -713,6 +749,10 @@ pub fn media_users(project: &Project, id: MediaId) -> usize {
 impl Command for RemoveMedia {
     fn label(&self) -> HistoryLabel {
         HistoryLabel::RemoveMedia
+    }
+
+    fn scope(&self) -> CommandScope {
+        CommandScope::Project
     }
 
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
@@ -790,6 +830,11 @@ impl RelinkMedia {
 impl Command for RelinkMedia {
     fn label(&self) -> HistoryLabel {
         HistoryLabel::RelinkMedia
+    }
+
+    /// Clips anywhere may use the media, and none is changed.
+    fn scope(&self) -> CommandScope {
+        CommandScope::Project
     }
 
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
@@ -956,6 +1001,8 @@ mod tests {
             (HistoryLabel::ImportMedia, "importMedia"),
             (HistoryLabel::GroupClips, "groupClips"),
             (HistoryLabel::UngroupClips, "ungroupClips"),
+            (HistoryLabel::CombineClips, "combineClips"),
+            (HistoryLabel::UncombineClip, "uncombineClip"),
         ];
         for (label, key) in keys {
             assert_eq!(serde_json::to_value(label).unwrap(), key);

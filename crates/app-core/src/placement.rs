@@ -82,10 +82,14 @@ pub fn source_placement(
 }
 
 /// The display size of `clip`'s source picture, as the render graph uses it: media video and
-/// image clips and freeze frames whose media is in the project and has a video stream.
+/// image clips and freeze frames whose media is in the project and has a video stream. A compound
+/// is as large as the canvas.
 pub fn source_size(project: &Project, clip: &Clip) -> Option<(u32, u32)> {
     let media = match &clip.source {
         ClipSource::Media { media, .. } | ClipSource::Freeze { media, .. } => *media,
+        ClipSource::Compound { .. } => {
+            return Some((project.settings.width, project.settings.height));
+        }
         _ => return None,
     };
     let asset = project.media_asset(media)?;

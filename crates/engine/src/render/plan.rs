@@ -670,7 +670,8 @@ fn layer(
     catalog: &EffectCatalog,
 ) -> Option<(LayerPlan, Shape)> {
     let (content, source_size) = match &clip.source {
-        ClipSource::Adjustment {} => return None,
+        // A compound draws nothing yet (task 0640, phase B6).
+        ClipSource::Adjustment {} | ClipSource::Compound { .. } => return None,
         ClipSource::Color { color } => (LayerContent::Color(*color), None),
         ClipSource::Text {
             content,

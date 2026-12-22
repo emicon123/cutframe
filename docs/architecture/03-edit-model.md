@@ -34,6 +34,7 @@ pub trait Command: Send + Sync + Debug {
     fn label(&self) -> HistoryLabel;
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError>;
     fn revert(&mut self, project: &mut Project);
+    fn scope(&self) -> CommandScope { CommandScope::Timeline }
 }
 ```
 
@@ -50,6 +51,17 @@ pub trait Command: Send + Sync + Debug {
 Most timeline commands work on a clone of the project, swap `project.tracks` in only when the result
 validates, and keep the previous tracks for `revert`. That makes every edit transactional without
 each one repeating the "apply to a draft" code.
+
+**Open compound** (task 0640, design `compound-group-speed-curves.md` §4.2). `Document` holds the whole
+project (`root()`, `root_snapshot()`, `root_committed()`) and an open path: clip ids from the main
+timeline to a compound (`open_path`, `set_open_path`). `project()`, `snapshot()` and `committed()` give
+the project with the open timeline's tracks; with an empty path they are the root's own `Arc`. While a
+path is open, a `CommandScope::Timeline` command is wrapped in `InTimeline`, which swaps the nested
+timeline into the project, runs the command unchanged, swaps it back, lets every compound around it
+follow the length of its content (`fit_clip`) and validates the root. `CommandScope::Project` commands
+(`RemoveMedia`, `RemoveClipsOfMedia`, `RelinkMedia`, and a `Batch` with one of them) run on the root.
+Every entry stores its path, and undo, redo and `jump_to` open it (its longest prefix that is left).
+The path is session state: no edit, not saved. Jobs edit another timeline with `at_path`.
 
 ## 3. Command catalogue
 
@@ -76,6 +88,8 @@ each one repeating the "apply to a draft" code.
 | `SplitClips` | `splitClips` | splits at the playhead (each half ≥ 1 frame) | no clip to split, locked member |
 | `DeleteClips` | `deleteClips` / `rippleDeleteClips` / `cutClips` | delete, ripple delete, or the delete half of a cut | nothing selected, overlap while rippling, locked track |
 | `GroupClips` / `UngroupClips` | `groupClips` / `ungroupClips` | puts clips (with their linked and grouped companions) into one new group, or dissolves the whole groups of the listed clips (F2.91, task 0640) | fewer than two clips, none grouped, member on a locked track |
+| `CombineClips` | `combineClips` | clips with their linked and grouped companions become one compound clip on the main track (if a main clip is among them), the lowest selected video track or a new one; they keep their ids; what sticks out of the main clips ripples (F2.90, task 0640; no IPC yet) | no clip that draws or main clips that are not neighbours (`NotCombinable`), blank name, locked member, overlap off the magnetic track |
+| `UncombineClip` | `uncombineClip` | the clips of a compound go back to the timeline, trimmed to what it shows; its own properties are dropped (no IPC yet) | not a compound, speed, reverse or a curve on it (`CompoundRetimed`), locked track, nothing to take its place on the main track |
 | `DeleteGap` | `deleteGap` | closes a gap on one track and pulls followers | no gap there, locked track, overlap |
 | `TrimToPlayhead` | `trimToPlayhead` | Q / W: cuts the part of clips left or right of the playhead | nothing changed, locked track |
 | `SetMagnetic` | `setMagnetic` | turns the magnetic main track on or off (on = repack) | — |
@@ -316,7 +330,7 @@ gesture is impossible.
 - [ADR-0003 — IPC conventions](../adr/0003-ipc-conventions.md): stable keys and `editPhase`
 - [timeline-editing design](../design/timeline-editing.md): the full behavioural spec
 - **Target.** [compound-group-speed-curves design](../design/compound-group-speed-curves.md) (task 0640):
-  combine/uncombine, editing an open compound
+  the IPC of combine/uncombine and of opening a compound (the commands and the open path are implemented)
 - [02 — Domain model](02-domain-model.md), [05 — IPC contract](05-ipc-contract.md)
 - [diagrams/030 — Command and gesture](diagrams/030-command-and-gesture.md),
   [diagrams/020 — Timeline model](diagrams/020-timeline-model.md)

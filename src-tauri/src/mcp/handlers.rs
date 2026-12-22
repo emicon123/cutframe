@@ -168,6 +168,20 @@ fn clip_json(clip: &ClipView) -> Value {
         ),
         ClipSourceView::Adjustment {} => ("adjustment", None, None, None, false, None, None),
         ClipSourceView::Shape { .. } => ("shape", None, None, None, false, None, None),
+        ClipSourceView::Compound {
+            source_in,
+            speed,
+            reverse,
+            ..
+        } => (
+            "compound",
+            None,
+            Some(*source_in),
+            Some(speed.percent()),
+            *reverse,
+            None,
+            None,
+        ),
     };
     json!({
         "clipId": clip.id,

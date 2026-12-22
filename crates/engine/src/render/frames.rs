@@ -52,13 +52,15 @@ impl Pace {
     };
 
     /// The pace of `clip`'s video at timeline time `t`: `Still` for a freeze frame, else the
-    /// direction of its media source and its speed at that moment (a speed curve changes it).
+    /// direction of its source and its speed at that moment (a speed curve changes it).
     pub fn of(clip: &Clip, t: Time) -> Pace {
         let speed = clip.speed_at(t);
         match clip.source {
             ClipSource::Freeze { .. } => Pace::Still,
-            ClipSource::Media { reverse, .. } if reverse => Pace::Reverse { speed },
-            ClipSource::Media { .. } => Pace::Forward { speed },
+            ClipSource::Media { .. } | ClipSource::Compound { .. } if clip.reversed() => {
+                Pace::Reverse { speed }
+            }
+            ClipSource::Media { .. } | ClipSource::Compound { .. } => Pace::Forward { speed },
             ClipSource::Color { .. }
             | ClipSource::Text { .. }
             | ClipSource::Shape { .. }

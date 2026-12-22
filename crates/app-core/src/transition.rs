@@ -193,8 +193,12 @@ pub fn allowed_durations(track: &Track, index: usize, rate: FrameRate) -> Option
 /// - A transition that fits is never changed (also not one shorter than the minimum after a
 ///   frame-rate change), so running it on a valid project changes nothing.
 pub fn normalize_transitions(project: &mut Project) {
-    let rate = project.settings.frame_rate;
-    for track in &mut project.tracks {
+    normalize_tracks(&mut project.tracks, project.settings.frame_rate);
+}
+
+/// [`normalize_transitions`] for tracks that are not in a project yet.
+pub(crate) fn normalize_tracks(tracks: &mut [Track], rate: FrameRate) {
+    for track in tracks {
         normalize_track(track, rate);
     }
 }

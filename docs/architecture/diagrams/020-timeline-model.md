@@ -45,8 +45,14 @@ classDiagram
   }
   class ClipSource {
     media variant: MediaId, Time source_in, Option~SpeedCurve~ curve
+    compound variant: Timeline, Time source_in, Option~SpeedCurve~ curve
     color variant: Rgba8
     text variant: String
+  }
+  class Timeline {
+    TrackId main_track
+    bool magnetic
+    Vec~Marker~ markers
   }
   class VisualProps {
     Animated~Position~ position
@@ -78,10 +84,12 @@ classDiagram
   Clip "1" *-- "0..1" VisualProps
   Clip "1" *-- "0..1" AudioProps
   ClipSource "0..*" --> "0..1" MediaAsset : media variant only
+  ClipSource "1" *-- "0..1" Timeline : compound variant only
+  Timeline "1" *-- "0..*" Track
 ```
 
 `visual` is present **exactly** on clips of video and text tracks. `audio` is present on every
-audio-track clip and on a video-track media clip whose media has audio that was not detached. A
+audio-track clip, on every compound clip and on a video-track media clip whose media has audio that was not detached. A
 colour or text clip never has `audio`.
 
 ## 2. Track order

@@ -155,7 +155,7 @@ impl ApplySplitLayout {
 }
 
 /// What a clip's picture is: `Some(Some(size))` for media and freeze frames with a known upright
-/// size, `Some(None)` for colour cards (no source, they fill the canvas), `None` otherwise (text,
+/// size and compounds (canvas-sized), `Some(None)` for colour cards (no source, they fill the canvas), `None` otherwise (text,
 /// shapes and adjustment clips keep their place).
 fn picture_size(project: &Project, clip: &Clip) -> Option<Option<(f32, f32)>> {
     match &clip.source {
@@ -164,6 +164,10 @@ fn picture_size(project: &Project, clip: &Clip) -> Option<Option<(f32, f32)>> {
             let (w, h) = video.display_size();
             (w > 0 && h > 0).then_some(Some((w as f32, h as f32)))
         }
+        ClipSource::Compound { .. } => Some(Some((
+            project.settings.width as f32,
+            project.settings.height as f32,
+        ))),
         ClipSource::Color { .. } => Some(None),
         ClipSource::Text { .. } | ClipSource::Shape { .. } | ClipSource::Adjustment {} => None,
     }
