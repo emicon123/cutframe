@@ -731,6 +731,8 @@ export const pl: Translations = {
       setMasterLimiter: "Przełączenie limitera",
       recordVoiceover: "Nagranie lektora",
       extractAudio: "Wyodrębnienie dźwięku",
+      groupClips: "Grupowanie klipów",
+      ungroupClips: "Rozgrupowanie klipów",
     },
     unknown: "Ostatnia czynność",
   },

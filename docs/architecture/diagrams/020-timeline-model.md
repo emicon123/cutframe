@@ -41,6 +41,7 @@ classDiagram
     Time start
     Time duration
     Option~LinkId~ link
+    Option~GroupId~ group
   }
   class ClipSource {
     media variant: MediaId, Time source_in
@@ -107,6 +108,7 @@ The main track is permanent: it cannot be removed, moved or turned into another 
 | `start`, `duration` | clips in a track are sorted by `start` and never overlap; `duration > 0` and `start >= 0` |
 | `source` + `source_in` | `Clip::source_time(t) = source_in + (t - start)` is the only timeline→source mapping; `source_end()` is how much source a trim may use |
 | `link` | all members of a link group move, trim, split and delete together; a group that falls to one member is normalised away |
+| `group` | all members select, move, delete and copy together, on any tracks; a group that falls to one member is normalised away |
 | `visual`, `audio` | must match the track kind; their `check(duration)` ranges run on every command result |
 | `name` | display only: file name, `Colour`, or the text of a title |
 

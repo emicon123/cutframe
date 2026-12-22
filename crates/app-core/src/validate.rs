@@ -8,8 +8,8 @@ use uuid::Uuid;
 
 use crate::media::{MediaId, MediaKind, MediaValidationError, validate_media};
 use crate::model::{
-    CanvasBackground, Clip, ClipId, ClipSource, LinkId, Project, ProjectSettings, Track, TrackId,
-    TrackKind,
+    CanvasBackground, Clip, ClipId, ClipSource, GroupId, LinkId, Project, ProjectSettings, Track,
+    TrackId, TrackKind,
 };
 use crate::props::PropertyName;
 use crate::time::{MAX_IPC_FLICKS, Speed, Time};
@@ -73,6 +73,8 @@ pub enum ValidationError {
     LinkTooSmall(LinkId),
     #[error("link {0:?} has two clips on one track")]
     LinkSameTrack(LinkId),
+    #[error("group {0:?} has fewer than two clips")]
+    GroupTooSmall(GroupId),
     #[error("clip {clip:?} has property {property} out of range")]
     PropertyRange {
         clip: ClipId,
@@ -180,7 +182,7 @@ impl Project {
     /// non-blank name, unique ids, clips that have a positive duration, lie within
     /// `0..=MAX_IPC_FLICKS` and are sorted and non-overlapping on each track, the track sections
     /// around the main track, clip sources and props that fit their track and media, a contiguous
-    /// main track while magnetic, link groups, the canvas background and the track and master volumes. Clip times need not lie on
+    /// main track while magnetic, links, groups, the canvas background and the track and master volumes. Clip times need not lie on
     /// the frame grid, so a frame-rate change never makes a project invalid. Media assets are
     /// checked by [`validate_media`]; their ids are unique among media (uuid v7 makes a clash with
     /// a track or clip id practically impossible).
@@ -259,6 +261,7 @@ impl Project {
             }
         }
         self.validate_links()?;
+        self.validate_groups()?;
         let background_ok = match self.background {
             CanvasBackground::Color { .. } => true,
             CanvasBackground::Blur { amount } => (0.0..=1.0).contains(&amount),
@@ -305,6 +308,18 @@ impl Project {
         }
         match groups.into_iter().find(|(_, tracks)| tracks.len() < 2) {
             Some((link, _)) => Err(ValidationError::LinkTooSmall(link)),
+            None => Ok(()),
+        }
+    }
+
+    /// Every group has at least two clips, on any tracks.
+    fn validate_groups(&self) -> Result<(), ValidationError> {
+        let mut counts: HashMap<GroupId, usize> = HashMap::new();
+        for group in self.clips().filter_map(|c| c.group) {
+            *counts.entry(group).or_default() += 1;
+        }
+        match counts.into_iter().find(|(_, count)| *count < 2) {
+            Some((group, _)) => Err(ValidationError::GroupTooSmall(group)),
             None => Ok(()),
         }
     }
@@ -1349,6 +1364,20 @@ mod tests {
             project.validate(),
             Err(ValidationError::LinkSameTrack(link))
         );
+    }
+
+    #[test]
+    fn groups_need_two_clips_on_any_tracks() {
+        let mut project = timeline();
+        let group = GroupId::new();
+        named(&mut project, "Main").group = Some(group);
+        assert_eq!(
+            project.validate(),
+            Err(ValidationError::GroupTooSmall(group))
+        );
+        let main = project.main_index().unwrap();
+        project.tracks[main].clips[1].group = Some(group);
+        assert_eq!(project.validate(), Ok(()), "members may share a track");
     }
 
     #[test]

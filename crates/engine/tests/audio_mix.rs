@@ -40,6 +40,7 @@ fn clip(media: MediaId, start: Time, duration: Time, source_in: Time) -> Clip {
         duration,
         source: ClipSource::media_at(media, source_in),
         link: None,
+        group: None,
         visual: None,
         audio: Some(AudioProps::default()),
         animations: app_core::effects::ClipAnimations::default(),

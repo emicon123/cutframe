@@ -102,6 +102,8 @@ released, and `edit` only publishes when the closure reports a change (`state.rs
 | `cutClips` | `clips` | — | Copy + delete as one entry |
 | `pasteClips` | `at` | `ClipId[]` | |
 | `duplicateClips` | `clips` | `ClipId[]` | Paste after the selection |
+| `groupClips` | `clips` | — | Task 0640 (F2.91); any tracks, linked and grouped companions join, so groups merge; fewer than two clips: `invalidEdit` |
+| `ungroupClips` | `clips` | — | Dissolves the whole group of every listed clip; none grouped: `invalidEdit` |
 | `addMarker` | `target: MarkerTarget`, `time`, `label: string`, `color: Rgba8` | `MarkerId` | F2.88/F2.89; `target` is `{ kind: "project" }` or `{ kind: "clip", clip }`; sorted insert |
 | `removeMarker` | `target`, `marker` | — | |
 | `updateMarker` | `target`, `marker`, `time?`, `label?`, `color?` | — | `None`/omitted leaves a field alone; moving keeps the list sorted |

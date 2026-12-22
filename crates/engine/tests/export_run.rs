@@ -105,6 +105,7 @@ fn audio_clip(asset: &MediaAsset, start: Time, duration: Time, volume: f32) -> C
         duration,
         source: ClipSource::media_at(asset.id, Time::ZERO),
         link: None,
+        group: None,
         visual: None,
         audio: Some(AudioProps {
             volume: Animated::constant(volume),

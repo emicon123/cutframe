@@ -3,10 +3,10 @@
 //! Commands combine these: they change the main track, call [`repack_main`] and [`follow_main`],
 //! then [`normalize_links`], and end with [`finish_tracks`]. Each helper keeps the §3.4 invariants it is responsible for.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::command::CommandError;
-use crate::model::{Clip, ClipId, LinkId, Project, Track, TrackId, TrackKind};
+use crate::model::{Clip, ClipId, GroupId, LinkId, Project, Track, TrackId, TrackKind};
 use crate::time::Time;
 
 /// Whether `start..end` is free on `track`, ignoring the clips in `ignore`.
@@ -49,7 +49,7 @@ pub fn section_index(project: &Project, kind: TrackKind, index: Option<usize>) -
 /// (F1.28). Tracks that were already empty, new tracks and the main track are kept. Commands call
 /// it on commit only, so the layout does not jump under the pointer during a drag.
 pub fn remove_emptied_tracks(before: &Project, after: &mut Project) {
-    let had_clips: std::collections::HashSet<TrackId> = before
+    let had_clips: HashSet<TrackId> = before
         .tracks
         .iter()
         .filter(|t| !t.clips.is_empty())
@@ -91,12 +91,28 @@ pub fn normalize_links(project: &mut Project) {
     }
 }
 
+/// Clears the group of every clip whose group is left with fewer than two clips. Part of
+/// [`finish_tracks`]; commands that remove clips without it call this themselves.
+pub fn normalize_groups(project: &mut Project) {
+    let mut counts: HashMap<GroupId, usize> = HashMap::new();
+    for group in project.clips().filter_map(|c| c.group) {
+        *counts.entry(group).or_default() += 1;
+    }
+    for clip in project.tracks.iter_mut().flat_map(|t| t.clips.iter_mut()) {
+        if clip.group.is_some_and(|g| counts[&g] < 2) {
+            clip.group = None;
+        }
+    }
+}
+
 /// The last step of every command that changes track contents (move, trim, split, delete,
-/// ripple, speed, insert, paste, replace media, freeze, link edits): fixes the transitions the
-/// edit broke ([`crate::transition::normalize_transitions`]), then validates the result. Funnelling
-/// the commands' final check through here is what keeps a new command from forgetting the
-/// transitions: a broken transition would otherwise fail validation (`InvalidResult`).
+/// ripple, speed, insert, paste, replace media, freeze, link and group edits): clears groups left
+/// with one clip ([`normalize_groups`]), fixes the transitions the edit broke
+/// ([`crate::transition::normalize_transitions`]), then validates the result. Funnelling the
+/// commands' final check through here is what keeps a new command from forgetting the groups and
+/// transitions: a broken one would otherwise fail validation (`InvalidResult`).
 pub fn finish_tracks(next: &mut Project) -> Result<(), CommandError> {
+    normalize_groups(next);
     crate::transition::normalize_transitions(next);
     next.validate().map_err(CommandError::InvalidResult)
 }
@@ -104,7 +120,7 @@ pub fn finish_tracks(next: &mut Project) -> Result<(), CommandError> {
 /// `ids` and every clip linked to one of them (design §3.5), each once, in track order then
 /// clip order. Fails with [`CommandError::ClipNotFound`] for an id that is not in the project.
 pub fn expand_links(project: &Project, ids: &[ClipId]) -> Result<Vec<ClipId>, CommandError> {
-    let mut links = std::collections::HashSet::new();
+    let mut links = HashSet::new();
     for &id in ids {
         let (_, clip) = project.clip(id).ok_or(CommandError::ClipNotFound(id))?;
         links.extend(clip.link);
@@ -112,6 +128,40 @@ pub fn expand_links(project: &Project, ids: &[ClipId]) -> Result<Vec<ClipId>, Co
     Ok(project
         .clips()
         .filter(|c| ids.contains(&c.id) || c.link.is_some_and(|l| links.contains(&l)))
+        .map(|c| c.id)
+        .collect())
+}
+
+/// `ids` plus, to a fixed point, every clip sharing a link or a group with one of them (design
+/// `compound-group-speed-curves.md` §2), each once, in track order then clip order: what moving,
+/// deleting and copying `ids` affects. Trims, splits and speed changes use [`expand_links`]. Fails
+/// with [`CommandError::ClipNotFound`] for an id that is not in the project.
+pub fn expand_selection(project: &Project, ids: &[ClipId]) -> Result<Vec<ClipId>, CommandError> {
+    let mut links: HashSet<LinkId> = HashSet::new();
+    let mut groups: HashSet<GroupId> = HashSet::new();
+    for &id in ids {
+        let (_, clip) = project.clip(id).ok_or(CommandError::ClipNotFound(id))?;
+        links.extend(clip.link);
+        groups.extend(clip.group);
+    }
+    let companion = |c: &Clip, links: &HashSet<LinkId>, groups: &HashSet<GroupId>| {
+        c.link.is_some_and(|l| links.contains(&l)) || c.group.is_some_and(|g| groups.contains(&g))
+    };
+    loop {
+        let known = links.len() + groups.len();
+        for clip in project.clips() {
+            if companion(clip, &links, &groups) {
+                links.extend(clip.link);
+                groups.extend(clip.group);
+            }
+        }
+        if links.len() + groups.len() == known {
+            break;
+        }
+    }
+    Ok(project
+        .clips()
+        .filter(|c| ids.contains(&c.id) || companion(c, &links, &groups))
         .map(|c| c.id)
         .collect())
 }
@@ -185,7 +235,7 @@ pub fn nearest_boundary(clips: &[Clip], at: Time) -> Time {
 /// The ids of the clips in `after` that are not in `before`, in track order then clip order: the
 /// clips an edit created (e.g. the right halves of a split).
 pub fn added_clips(before: &Project, after: &Project) -> Vec<ClipId> {
-    let old: std::collections::HashSet<ClipId> = before.clips().map(|c| c.id).collect();
+    let old: HashSet<ClipId> = before.clips().map(|c| c.id).collect();
     after
         .clips()
         .filter(|c| !old.contains(&c.id))

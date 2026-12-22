@@ -39,6 +39,7 @@ fn project() -> (Project, ClipId) {
         duration,
         source: ClipSource::media_at(asset.id, Time::ZERO),
         link: None,
+        group: None,
         visual: Some(VisualProps::default()),
         audio: None,
         color: None,

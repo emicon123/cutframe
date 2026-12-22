@@ -178,6 +178,7 @@ fn sine_project(sample_rate: u32) -> Project {
         duration: ms(900),
         source: ClipSource::media_at(sine.id, Time::ZERO),
         link: None,
+        group: None,
         visual: None,
         audio: Some(AudioProps {
             volume: Animated::constant(0.5),

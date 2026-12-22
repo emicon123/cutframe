@@ -211,6 +211,7 @@ fn audible() -> Project {
         duration: Time(app_core::FLICKS_PER_SECOND / 2),
         source: ClipSource::media_at(id, Time::ZERO),
         link: None,
+        group: None,
         visual: None,
         audio: Some(AudioProps::default()),
         color: None,

@@ -178,7 +178,7 @@ pub fn all_tools() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "delete_clip",
-            description: "Delete one or more clips (and their linked members) from the timeline. Set ripple=true to close gaps.",
+            description: "Delete one or more clips (and their linked and grouped clips) from the timeline. Set ripple=true to close gaps.",
             input_schema: json!({
                 "type": "object",
                 "properties": {

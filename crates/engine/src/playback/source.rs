@@ -217,6 +217,7 @@ pub fn source_project(timeline: &Project, asset: &MediaAsset) -> Project {
         duration,
         source: ClipSource::media_at(asset.id, app_core::Time::ZERO),
         link: None,
+        group: None,
         visual: Some(VisualProps::default()),
         audio: sounds.then(AudioProps::default),
         animations: app_core::effects::ClipAnimations::default(),

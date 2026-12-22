@@ -67,6 +67,7 @@ fn paced_clip(
             loop_len: None,
         },
         link: None,
+        group: None,
         visual: None,
         audio: Some(AudioProps {
             preserve_pitch,

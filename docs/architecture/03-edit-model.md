@@ -56,7 +56,7 @@ each one repeating the "apply to a draft" code.
 | Command | `HistoryLabel` | What it does | Fails when |
 |---|---|---|---|
 | `AddTrack` | `addTrack` | inserts an empty track, clamped into its section | — |
-| `RemoveTrack` | `removeTrack` | removes a track and its clips | main track |
+| `RemoveTrack` | `removeTrack` | removes a track and its clips; links and groups left with one clip are cleared | main track |
 | `RenameTrack` | `renameTrack` | non-empty name | empty name |
 | `SetTrackVolume` | `setTrackVolume` | a track's volume `0..=4`; a gesture; works on locked tracks and the main track (F2.81) | unknown track, value not finite or out of range |
 | `SetMasterVolume` | `setMasterVolume` | `Project.master_volume` `0..=4`; a gesture (F2.81) | value not finite or out of range |
@@ -75,6 +75,7 @@ each one repeating the "apply to a draft" code.
 | `ApplyClipAttributes` | `pasteAttributes` | one target's visual and audio props replaced by a fitted copy of the source's; a paste is one `Batch` | unknown clip, value out of range for the target |
 | `SplitClips` | `splitClips` | splits at the playhead (each half ≥ 1 frame) | no clip to split, locked member |
 | `DeleteClips` | `deleteClips` / `rippleDeleteClips` / `cutClips` | delete, ripple delete, or the delete half of a cut | nothing selected, overlap while rippling, locked track |
+| `GroupClips` / `UngroupClips` | `groupClips` / `ungroupClips` | puts clips (with their linked and grouped companions) into one new group, or dissolves the whole groups of the listed clips (F2.91, task 0640) | fewer than two clips, none grouped, member on a locked track |
 | `DeleteGap` | `deleteGap` | closes a gap on one track and pulls followers | no gap there, locked track, overlap |
 | `TrimToPlayhead` | `trimToPlayhead` | Q / W: cuts the part of clips left or right of the playhead | nothing changed, locked track |
 | `SetMagnetic` | `setMagnetic` | turns the magnetic main track on or off (on = repack) | — |
@@ -214,6 +215,14 @@ synchronised with the picture:
 Links are `LinkId` values shared by members (`timeline::expand_links`). A command that removes or
 unlinks clips ends with `normalize_links`, which clears a group left with fewer than two members.
 
+Groups (`GroupId`, F2.91, design `compound-group-speed-curves.md` §2) are a hand-editing aid, not an
+attachment. Moving, deleting, cutting, copying and duplicating expand the listed clips with
+`timeline::expand_selection`: every clip that shares a link **or** a group, to a fixed point. Trim,
+split, trim to playhead, speed and following use links only, so each grouped clip off the main track
+follows its own moment. `finish_tracks` runs `normalize_groups`; the commands that remove clips
+without it (`RemoveTrack`, `RemoveClipsOfMedia`, `MergeCaptions`) call it themselves. A clip made
+from a member (detached sound, freeze frame, right half of a split caption) is in no group.
+
 ## 8. Clip operations in detail
 
 **Add (`AddClips`).** Sources become clips at start 0: a video takes the media's whole duration, an
@@ -227,9 +236,12 @@ a colour card `DEFAULT_COLOR_DURATION`. `Placement` decides where:
 | `Drop { track, start }` | on a given or new track at `start`; on the magnetic main track it is an insert |
 
 **Move (`MoveClips`).** The anchor clip goes to `start`, every other clip keeps its offset. A
-vertical move is allowed only when all clips are on the anchor's track (or linked to one that is);
+vertical move is allowed only when all clips are on the anchor's track (or linked to one that is), group members that come along included;
 otherwise `track` is ignored and only time changes. A clip that would start before 0 or overlap
-fails with `Overlap` — except on the magnetic main track, where insertion order decides.
+fails with `Overlap` — except on the magnetic main track, where insertion order decides. There the
+companions of the moved main clips shift by the actual change of the main clip they are linked to,
+else of the first main clip of their group, and hand that shift on through their own links and
+groups (`CompanionShifts`), so overlays and their sounds keep their offset to the block.
 
 **Trim (`TrimClip`).** The edge is **clamped**, never rejected: to the source range (`source_in >=
 0`, source end `<= media duration`, with the clip's speed and direction via `Clip::extend_room`), to
@@ -245,7 +257,8 @@ inside the clip is unchanged; extending an edge holds the edge value. Fades are 
 **Split (`SplitClips`).** A clip splits only when the playhead lies strictly inside with both halves
 at least one project frame long. Both halves get the `source_in` of their part (`Clip::sub_source_in`, video and
 audio; images keep 0; speed and reverse are kept), the same props with keyframes windowed to each half (boundary keyframes at the cut on both halves, as for a trim), no fade-in; the left half loses its
-fade-out. Right halves of one link group share one new link. Nothing moves, so nothing follows.
+fade-out. Right halves of one link group share one new link, those of one group one new group (a lone one
+ends ungrouped). Nothing moves, so nothing follows.
 A caption with word timings divides its text at the first word that starts at or after the cut
 (left: the text before it, trimmed; right: the rest, words shifted in time and bytes); when every
 word is on one side both halves keep the text and the other half has no words.
@@ -263,7 +276,7 @@ shift words with the content and clamp them into the clip; `SetText` re-times th
 moves and copies change no clip-local time. A caption cannot move to a text track or back (kinds
 differ).
 
-**Delete.** `DeleteClips` removes the selection and its linked members. On the magnetic main track
+**Delete.** `DeleteClips` removes the selection with its linked and grouped companions. On the magnetic main track
 it repacks; with `ripple` on a non-magnetic main track later clips shift left by the removed length
 before them. When the main track closes up, followers follow and those entirely inside a removed
 main clip are deleted with it. With only other tracks, `ripple` closes gaps per track.

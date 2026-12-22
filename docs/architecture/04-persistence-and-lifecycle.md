@@ -9,7 +9,7 @@
 
 | File | Folder | Schema | Written by |
 |---|---|---|---|
-| `<name>.cutframe` | wherever the user saves | project, `schemaVersion` 17 | Save / Save As |
+| `<name>.cutframe` | wherever the user saves | project, `schemaVersion` 18 | Save / Save As |
 | `<name>.cutframe.v<n>.bak` | next to the project | the untouched older file | first save over a file loaded from version `n` |
 | `preferences.json` | app **config** dir (roaming) | preferences, version 5 | Preferences → Save |
 | `presets.json` | app **config** dir | user presets, version 1: `adjust` look presets (task 0540) and `textPresets` `{ id, name, style }` (task 0590, at most 200; an invalid style is dropped with a warning on read) | `savePreset` / `deletePreset`, `saveTextPreset` / `deleteTextPreset` |
@@ -39,7 +39,7 @@ The project is pretty-printed JSON of the model in camelCase, tagged unions for 
 
 ```jsonc
 {
-  "schemaVersion": 17,
+  "schemaVersion": 18,
   "id": "0193…",                     // UUID v7
   "name": "Trip 2026",
   "settings": { "width": 1920, "height": 1080,
@@ -103,9 +103,9 @@ Key rules:
 ```mermaid
 flowchart LR
   read["read UTF-8 text"] --> json["parse JSON"]
-  json --> version{"schemaVersion present and 1..=17?"}
+  json --> version{"schemaVersion present and 1..=18?"}
   version -- "no" --> malformed["malformedProject"]
-  version -- "> 14" --> newer["projectTooNew"]
+  version -- "> 18" --> newer["projectTooNew"]
   version -- "yes" --> migrate["migrate step by step"]
   migrate --> deser["deserialize into Project"]
   deser --> validate{"Project::validate"}
@@ -119,7 +119,7 @@ project, records the recent entry and starts the background media check and prev
 
 ## 4. Schema history
 
-`CURRENT_SCHEMA_VERSION = 16`. Each step is a function on `serde_json::Value` with a fixture test that
+`CURRENT_SCHEMA_VERSION = 18`. Each step is a function on `serde_json::Value` with a fixture test that
 loads a file written by the previous version (`crates/app-core/tests/fixtures/project-vN.json`).
 
 | Step | Adds | Notes |
@@ -140,6 +140,7 @@ loads a file written by the previous version (`crates/app-core/tests/fixtures/pr
 | v14 → v15 | stored tracked regions (design `region-tracking.md` §8, task 0766) | `Project.trackedRegions` is optional on read and omitted when empty, so only the version is bumped (`tracked_regions_step`); fixture `project-v15.json` has a region and a title with follow keys |
 | v15 → v16 | track and master volume, clip pan (design `audio-basics.md` §7, task 0610) | every track without `volume` gets `1.0`, the project `masterVolume: 1.0`, every clip `audio` object without `pan` gets `0.0` (`audio_basics_step`, so older files round-trip unchanged); the fields are also `serde(default)` on read; fixture `project-v16.json` has a track at 50 %, the master at 80 %, a panned clip and keyframed volume |
 | v16 → v17 | clip channel mode, master limiter (design `audio-polish.md` §7, task 0611) | every clip `audio` object without `channels` gets `"stereo"`, the project `masterLimiter: true` (the limiter is on for migrated projects too; `audio_polish_step`); both are also `serde(default)` on read; fixture `project-v17.json` has a left-only clip, a swapped clip and the limiter off |
+| v17 → v18 | clip groups (design `compound-group-speed-curves.md` §6, task 0640) | `Clip.group` is optional on read and omitted when absent, so only the version is bumped (`groups_step`); fixture `project-v18.json` has a group over two tracks with one member linked to its sound |
 
 Steps that write a source shape write it as a **literal** of their own version (v2 → v3 writes
 `{ "kind": "text", "content" }`), never by serializing today's model types, so later model changes

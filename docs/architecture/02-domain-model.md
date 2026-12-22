@@ -37,7 +37,7 @@ flowchart LR
 
 | Field | Type | Meaning and invariant |
 |---|---|---|
-| `schema_version` | `u32` | Always `CURRENT_SCHEMA_VERSION` (17) in memory; a loaded older file was migrated first ([04](04-persistence-and-lifecycle.md) §4) |
+| `schema_version` | `u32` | Always `CURRENT_SCHEMA_VERSION` (18) in memory; a loaded older file was migrated first ([04](04-persistence-and-lifecycle.md) §4) |
 | `id` | `ProjectId` | UUID v7, stable across saves; the home screen and recovery use it |
 | `name` | `String` | Not empty (`ValidationError::EmptyName`); shown in the window title |
 | `settings` | `ProjectSettings` | Canvas size, frame rate, sample rate — the render/export target, not an edit |
@@ -89,6 +89,7 @@ ignored on the others (`ValidationError::TrackVolume`). Like mute it is a mix co
 | `start`, `duration` | Timeline position and length in flicks; `end() = start + duration` |
 | `source` | What it shows or plays: `media { media, source_in, speed, reverse, loop_len }` (`loop_len` set only for animated stills, which repeat `0..loop_len`; design `stickers-shapes.md` §3.2), `freeze { media, source_time }` (a held still of a video, video tracks only, no sound), `color { color }`, `text { content, style: TextStyle, words: Vec<CaptionWord>, spans: Vec<TextSpan> }` (§6.1, §6.2, §6.3; `spans` omitted when empty), `shape { style: ShapeStyle }` (a vector rectangle, ellipse, arrow or line, video tracks only, design `stickers-shapes.md` §3.3) |
 | `link` | `Option<LinkId>`: every clip of one link group moves, trims, splits and deletes together. A group with fewer than two members is normalised away |
+| `group` | `Option<GroupId>` (F2.91, schema v18): the clips of one group select, move, delete and copy together, but trim and split one by one. Members may share a track; a clip is in one group at most. At least two members (`ValidationError::GroupTooSmall`, `timeline::normalize_groups`) |
 | `visual` | Present **exactly** on clips of video, text and caption tracks (never on adjustment clips) |
 | `audio` | Present on clips that make sound: audio-track clips, and video-track media clips whose media has audio that was not detached |
 | `effects` | `Vec<EffectInstance>` in render order (task 0540): filters, `adjust` and effects. Only clips that draw (`visual`) and adjustment clips hold them; instance ids are unique in the project |
@@ -200,7 +201,7 @@ All ids are UUID v7 wrapped in a newtype (`id_type!`, `model.rs:9`), so they are
 time and cheap to copy. `ProjectId`, `TrackId` and `ClipId` share **one id space**, which is why
 `ValidationError::DuplicateId` can name a single violation. `MediaId` is an id in the same style, own
 namespace. `LinkId` is deliberately **not** a unique id: every member of a link group carries the
-same value.
+same value; `GroupId` works the same way.
 
 ## 6. Properties
 

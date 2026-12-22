@@ -1,15 +1,18 @@
-//! Links between clips: link, unlink and detach audio (design `timeline-editing.md` §3.5,
-//! §4.12, §4.13).
+//! Links and groups between clips: link, unlink and detach audio (design `timeline-editing.md`
+//! §3.5, §4.12, §4.13), group and ungroup (design `compound-group-speed-curves.md` §2).
 //!
-//! Move, trim, split and delete already expand a clip to its link group; these commands create
-//! and remove the groups. Each works on a copy of the project and swaps the tracks in only when
+//! Move, trim, split and delete already expand a clip to its link group, and move, delete and copy
+//! to its group; these commands create and remove both. Each works on a copy of the project and swaps the tracks in only when
 //! the result is valid, so a failed apply changes nothing.
 
 use std::collections::HashSet;
 
+use super::cut::ensure_unlocked;
 use super::{Command, CommandError, HistoryLabel};
-use crate::model::{Clip, ClipId, LinkId, Project, Track, TrackId, TrackKind};
-use crate::timeline::{IdPool, is_free, normalize_links, place_clip, section_index};
+use crate::model::{Clip, ClipId, GroupId, LinkId, Project, Track, TrackId, TrackKind};
+use crate::timeline::{
+    IdPool, expand_selection, is_free, normalize_links, place_clip, section_index,
+};
 
 /// The listed clips, each once, in track order then clip order, with their track index. Fails
 /// with [`CommandError::ClipNotFound`] for an unknown id and [`CommandError::TrackLocked`] for a
@@ -135,13 +138,121 @@ impl Command for UnlinkClips {
     }
 }
 
+/// Puts two or more clips, on any tracks, into one new group (`groupClips`, F2.91): they select,
+/// move, delete and copy together. The clips are expanded with [`expand_selection`] first, so
+/// linked clips join and grouping a grouped clip merges the groups. Fails with
+/// [`CommandError::NothingToEdit`] for fewer than two clips and [`CommandError::TrackLocked`] when a
+/// member is on a locked track.
+#[derive(Debug)]
+pub struct GroupClips {
+    clips: Vec<ClipId>,
+    group: GroupId,
+    previous: Option<Vec<Track>>,
+}
+
+impl GroupClips {
+    pub fn new(clips: Vec<ClipId>) -> Self {
+        Self {
+            clips,
+            group: GroupId::new(),
+            previous: None,
+        }
+    }
+}
+
+impl Command for GroupClips {
+    fn label(&self) -> HistoryLabel {
+        HistoryLabel::GroupClips
+    }
+
+    fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let members = expand_selection(project, &self.clips)?;
+        if members.len() < 2 {
+            return Err(CommandError::NothingToEdit);
+        }
+        ensure_unlocked(project, &members)?;
+        let mut next = project.clone();
+        for clip in next.tracks.iter_mut().flat_map(|t| t.clips.iter_mut()) {
+            if members.contains(&clip.id) {
+                clip.group = Some(self.group);
+            }
+        }
+        crate::timeline::finish_tracks(&mut next)?;
+        self.previous = Some(std::mem::replace(&mut project.tracks, next.tracks));
+        Ok(())
+    }
+
+    fn revert(&mut self, project: &mut Project) {
+        if let Some(tracks) = self.previous.take() {
+            project.tracks = tracks;
+        }
+    }
+}
+
+/// Dissolves the whole group of every listed clip (`ungroupClips`, F2.91). Links stay. Fails with
+/// [`CommandError::NothingToEdit`] when none of the clips is grouped and with
+/// [`CommandError::TrackLocked`] when a member is on a locked track.
+#[derive(Debug)]
+pub struct UngroupClips {
+    clips: Vec<ClipId>,
+    previous: Option<Vec<Track>>,
+}
+
+impl UngroupClips {
+    pub fn new(clips: Vec<ClipId>) -> Self {
+        Self {
+            clips,
+            previous: None,
+        }
+    }
+}
+
+impl Command for UngroupClips {
+    fn label(&self) -> HistoryLabel {
+        HistoryLabel::UngroupClips
+    }
+
+    fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let mut groups: HashSet<GroupId> = HashSet::new();
+        for &id in &self.clips {
+            let (_, clip) = project.clip(id).ok_or(CommandError::ClipNotFound(id))?;
+            groups.extend(clip.group);
+        }
+        if groups.is_empty() {
+            return Err(CommandError::NothingToEdit);
+        }
+        let grouped = |c: &Clip| c.group.is_some_and(|g| groups.contains(&g));
+        let members: Vec<ClipId> = project
+            .clips()
+            .filter(|c| grouped(c))
+            .map(|c| c.id)
+            .collect();
+        ensure_unlocked(project, &members)?;
+        let mut next = project.clone();
+        for clip in next.tracks.iter_mut().flat_map(|t| t.clips.iter_mut()) {
+            if grouped(clip) {
+                clip.group = None;
+            }
+        }
+        crate::timeline::finish_tracks(&mut next)?;
+        self.previous = Some(std::mem::replace(&mut project.tracks, next.tracks));
+        Ok(())
+    }
+
+    fn revert(&mut self, project: &mut Project) {
+        if let Some(tracks) = self.previous.take() {
+            project.tracks = tracks;
+        }
+    }
+}
+
 /// Moves the sound of video-track media clips onto audio tracks (`detachAudio`, design §3.5).
 ///
 /// For each listed video-track clip with `audio` props, a new audio clip with the same source
 /// (media, `source_in`, speed, direction), `start`, `duration` and name takes over the `audio`
 /// props, and the video clip's
 /// `audio` becomes `None`. The two are linked: the new clip joins the video clip's group, or both
-/// get a new link. The new clip goes on the first unlocked audio track where its range is free
+/// get a new link. The new clip is in no group and goes on the first unlocked audio track where its range is free
 /// and no member of its group lies, else on a new audio track at the top of the audio section.
 /// Other clips are skipped. Fails with [`CommandError::NothingToEdit`] when no clip was detached
 /// and with [`CommandError::TrackLocked`] for a listed clip on a locked track.
@@ -195,6 +306,7 @@ impl Command for DetachAudio {
             video.link = Some(link);
             let sound = Clip {
                 id: self.clip_ids.take(),
+                group: None,
                 visual: None,
                 audio: video.audio.take(),
                 ..video.clone()
@@ -238,5 +350,7 @@ fn new_audio_track(project: &mut Project, track_ids: &mut IdPool<TrackId>) -> us
     index
 }
 
+#[cfg(test)]
+mod group_tests;
 #[cfg(test)]
 mod tests;

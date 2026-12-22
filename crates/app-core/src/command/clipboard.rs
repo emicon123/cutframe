@@ -7,10 +7,10 @@
 use std::collections::{HashMap, HashSet};
 
 use super::{Command, CommandError, HistoryLabel};
-use crate::model::{Clip, ClipId, LinkId, Project, Track, TrackId, TrackKind};
+use crate::model::{Clip, ClipId, GroupId, LinkId, Project, Track, TrackId, TrackKind};
 use crate::time::Time;
 use crate::timeline::{
-    Follow, IdPool, expand_links, follow_main, is_free, nearest_boundary, normalize_links,
+    Follow, IdPool, expand_selection, follow_main, is_free, nearest_boundary, normalize_links,
     place_clip, repack_main, section_index,
 };
 
@@ -23,7 +23,7 @@ pub struct ClipboardContent {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClipboardItem {
-    /// A deep copy. Its id and link only regroup the copies; pasting gives new ones.
+    /// A deep copy. Its id, link and group only regroup the copies; pasting gives new ones.
     pub clip: Clip,
     /// The track it was copied from.
     pub track: TrackId,
@@ -35,13 +35,14 @@ pub struct ClipboardItem {
 }
 
 impl ClipboardContent {
-    /// Copies `clips` and their linked members. Fails with [`CommandError::NothingToEdit`] for
+    /// Copies `clips` with their linked and grouped companions ([`expand_selection`]).
+    /// Fails with [`CommandError::NothingToEdit`] for
     /// an empty list and [`CommandError::ClipNotFound`] for an unknown id.
     pub fn copy(project: &Project, clips: &[ClipId]) -> Result<Self, CommandError> {
         if clips.is_empty() {
             return Err(CommandError::NothingToEdit);
         }
-        let ids: HashSet<ClipId> = expand_links(project, clips)?.into_iter().collect();
+        let ids: HashSet<ClipId> = expand_selection(project, clips)?.into_iter().collect();
         let first = project
             .clips()
             .filter(|c| ids.contains(&c.id))
@@ -83,7 +84,8 @@ impl ClipboardContent {
 ///   when they fit. A locked track is never a paste target.
 ///
 /// Every pasted clip gets a new id ([`PasteClips::clip_ids`], fixed at construction so redo
-/// recreates them) and each copied link group one new link. Fails with
+/// recreates them), each copied link group one new link and each copied group one new group.
+/// Fails with
 /// [`CommandError::NothingToEdit`] for empty content and [`CommandError::MediaNotFound`] when
 /// copied media was removed from the project since.
 #[derive(Debug)]
@@ -93,6 +95,7 @@ pub struct PasteClips {
     label: HistoryLabel,
     ids: Vec<ClipId>,
     links: HashMap<LinkId, LinkId>,
+    groups: HashMap<GroupId, GroupId>,
     track_ids: IdPool<TrackId>,
     previous: Option<Vec<Track>>,
 }
@@ -106,18 +109,26 @@ impl PasteClips {
             .filter_map(|i| i.clip.link)
             .map(|l| (l, LinkId::new()))
             .collect();
+        let groups = content
+            .items
+            .iter()
+            .filter_map(|i| i.clip.group)
+            .map(|g| (g, GroupId::new()))
+            .collect();
         Self {
             content,
             at,
             label: HistoryLabel::PasteClips,
             ids,
             links,
+            groups,
             track_ids: IdPool::default(),
             previous: None,
         }
     }
 
-    /// Duplicates `clips` and their linked members (Ctrl+D): a paste of their copy at the
+    /// Duplicates `clips` with their linked and grouped companions (Ctrl+D): a paste of
+    /// their copy at the
     /// latest end among them, without touching the clipboard.
     pub fn duplicate(project: &Project, clips: &[ClipId]) -> Result<Self, CommandError> {
         let content = ClipboardContent::copy(project, clips)?;
@@ -154,6 +165,7 @@ impl PasteClips {
             clip.id = id;
             clip.renew_effect_ids();
             clip.link = clip.link.map(|l| self.links[&l]);
+            clip.group = clip.group.map(|g| self.groups[&g]);
             clips.push((item, clip));
         }
 

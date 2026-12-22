@@ -65,6 +65,7 @@ fn samples(path: &Path, repeat: i64) -> Vec<f32> {
             duration: length,
             source: ClipSource::media_at(id, Time::ZERO),
             link: None,
+            group: None,
             visual: None,
             audio: Some(AudioProps::default()),
             color: None,

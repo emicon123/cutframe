@@ -11,10 +11,10 @@ use serde::{Deserialize, Serialize};
 use super::{Command, CommandError, Edge, HistoryLabel, TrimClip};
 use crate::captions::{CaptionPart, CaptionSplit};
 use crate::media::MediaKind;
-use crate::model::{Clip, ClipId, ClipSource, LinkId, Project, Track, TrackId};
+use crate::model::{Clip, ClipId, ClipSource, GroupId, LinkId, Project, Track, TrackId};
 use crate::time::Time;
 use crate::timeline::{
-    Follow, IdPool, expand_links, follow_main, main_changed, normalize_links,
+    Follow, IdPool, expand_links, expand_selection, follow_main, main_changed, normalize_links,
     remove_emptied_tracks, repack_main, retime_keyframes, shift_clips,
 };
 
@@ -84,13 +84,15 @@ fn has_source_in(project: &Project, clip: &Clip) -> bool {
 /// its part (speed and reverse kept; [`Clip::sub_source_in`]), the same props with keyframes
 /// partitioned, and no fade-in; the left half loses its fade-out and its transition (the right
 /// half keeps it: it ends at the old cut). The right halves of one link group share one new
-/// link. Nothing moves, so nothing follows. Fails with [`CommandError::NothingToSplit`] when no clip split.
+/// link, and those of one group one new group (a lone right half ends ungrouped). Nothing moves,
+/// so nothing follows. Fails with [`CommandError::NothingToSplit`] when no clip split.
 #[derive(Debug)]
 pub struct SplitClips {
     clips: Vec<ClipId>,
     at: Time,
     ids: IdPool<ClipId>,
     links: IdPool<LinkId>,
+    groups: IdPool<GroupId>,
     previous: Option<Vec<Track>>,
 }
 
@@ -101,6 +103,7 @@ impl SplitClips {
             at,
             ids: IdPool::default(),
             links: IdPool::default(),
+            groups: IdPool::default(),
             previous: None,
         }
     }
@@ -144,12 +147,14 @@ impl Command for SplitClips {
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
         self.ids.rewind();
         self.links.rewind();
+        self.groups.rewind();
         let targets = self.targets(project)?;
         if targets.is_empty() {
             return Err(CommandError::NothingToSplit);
         }
         let mut next = project.clone();
         let mut new_links: HashMap<LinkId, LinkId> = HashMap::new();
+        let mut new_groups: HashMap<GroupId, GroupId> = HashMap::new();
         for track in &mut next.tracks {
             let mut split = Vec::with_capacity(track.clips.len());
             for mut clip in std::mem::take(&mut track.clips) {
@@ -162,6 +167,9 @@ impl Command for SplitClips {
                 right.link = clip
                     .link
                     .map(|l| *new_links.entry(l).or_insert_with(|| self.links.take()));
+                right.group = clip
+                    .group
+                    .map(|g| *new_groups.entry(g).or_insert_with(|| self.groups.take()));
                 split.push(clip);
                 split.push(right);
             }
@@ -276,8 +284,8 @@ fn split_clip(left: &mut Clip, at: Time, id: ClipId, shifts_source: bool) -> Cli
 
 /// Removes clips (`deleteClips`, `rippleDeleteClips`, `cutClips`; design §4.5, §3.7).
 ///
-/// The listed clips and their linked members are removed; one on a locked track fails the edit
-/// with [`CommandError::TrackLocked`].
+/// The listed clips and their linked and grouped companions ([`expand_selection`]) are removed;
+/// one on a locked track fails the edit with [`CommandError::TrackLocked`].
 ///
 /// - **Main-track clips removed:** on the magnetic main track the track repacks, so Delete always
 ///   closes the gap there. With `ripple` on a non-magnetic main track the later main clips shift
@@ -290,7 +298,7 @@ fn split_clip(left: &mut Clip, at: Time, id: ClipId, shifts_source: bool) -> Cli
 ///   them (a group with a member on the main track stays, as the main track holds it). A shift
 ///   into an occupied spot fails with [`CommandError::Overlap`].
 ///
-/// Links left with one clip are cleared and tracks the delete emptied are removed.
+/// Links and groups left with one clip are cleared and tracks the delete emptied are removed.
 #[derive(Debug)]
 pub struct DeleteClips {
     clips: Vec<ClipId>,
@@ -330,7 +338,9 @@ impl DeleteClips {
         if self.clips.is_empty() {
             return Err(CommandError::NothingToEdit);
         }
-        let ids: HashSet<ClipId> = expand_links(project, &self.clips)?.into_iter().collect();
+        let ids: HashSet<ClipId> = expand_selection(project, &self.clips)?
+            .into_iter()
+            .collect();
         ensure_unlocked(project, &ids)?;
 
         let mut next = project.clone();

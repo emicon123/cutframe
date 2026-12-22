@@ -100,6 +100,8 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::duplicate_clips,
             commands::link_clips,
             commands::unlink_clips,
+            commands::group_clips,
+            commands::ungroup_clips,
             commands::detach_audio,
             commands::replace_clip_media,
             commands::set_clip_property,

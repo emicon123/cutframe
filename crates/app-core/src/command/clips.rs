@@ -14,8 +14,8 @@ use crate::shape::ShapeStyle;
 use crate::text::{MAX_TEXT_LEN, TextStyle};
 use crate::time::{FrameRate, Time};
 use crate::timeline::{
-    Follow, IdPool, follow_main, is_free, nearest_boundary, normalize_links, place_clip,
-    remove_emptied_tracks, repack_main, section_index,
+    Follow, IdPool, follow_main, is_free, nearest_boundary, normalize_groups, normalize_links,
+    place_clip, remove_emptied_tracks, repack_main, section_index,
 };
 
 /// What a new clip shows.
@@ -255,6 +255,7 @@ fn new_clip(
             loop_len,
         },
         link: None,
+        group: None,
         visual: (lane == Lane::Video).then(VisualProps::default),
         audio: has_audio.then(AudioProps::default),
         color: None,
@@ -477,7 +478,8 @@ fn insert_main(
 
 /// Removes every clip that uses `media` and clears a canvas background that shows it (back to
 /// black), in the media design's remove-media `Batch` (design §4.9). The main track repacks, the
-/// other tracks follow to the removal point (never deleted), links are normalised and emptied
+/// other tracks follow to the removal point (never deleted), links and groups are normalised and
+/// emptied
 /// tracks removed. Fails with [`CommandError::TrackLocked`] when a clip of the media is on a locked
 /// track. Succeeds without a change when nothing uses the media.
 #[derive(Debug)]
@@ -530,6 +532,7 @@ impl Command for RemoveClipsOfMedia {
             },
         )?;
         normalize_links(&mut next);
+        normalize_groups(&mut next);
         remove_emptied_tracks(project, &mut next);
         crate::transition::normalize_transitions(&mut next);
         self.previous = Some((
@@ -548,7 +551,7 @@ impl Command for RemoveClipsOfMedia {
 }
 
 /// Points a clip at other media (`replaceClipMedia`, design §4.14), keeping its start, duration,
-/// link and props; its name becomes the new media's default clip name.
+/// link, group and props; its name becomes the new media's default clip name.
 ///
 /// Speed and reverse stay. `source_in` stays when the new media is long enough for the used
 /// source range from there, else it becomes 0; images always use 0 at 1x. A freeze frame keeps
@@ -796,6 +799,7 @@ impl AddVoiceover {
             duration: length - self.source_in,
             source: ClipSource::media_at(asset.id, self.source_in),
             link: None,
+            group: None,
             visual: None,
             audio: Some(AudioProps::default()),
             color: None,

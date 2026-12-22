@@ -79,6 +79,9 @@ pub struct UngroupClips { clips: Vec<ClipId>, previous: Option<Vec<Track>> }
   Fewer than two clips: `NothingToEdit`.
 - `UngroupClips` clears the group of every listed clip's whole group. No grouped clip: `NothingToEdit`.
 - Both fail with `TrackLocked` when a member is on a locked track.
+- As built (B1): `RemoveTrack`, `RemoveClipsOfMedia` and `MergeCaptions` remove clips without `finish_tracks`, so they
+  call `normalize_groups` themselves. `RemoveTrack` and `MergeCaptions` now normalise links too: before, they could
+  leave a link of one clip, which made the saved file fail validation. The right half of `SplitCaption` is ungrouped.
 
 ### 2.3 What uses groups
 
@@ -102,6 +105,9 @@ only. One addition, for the magnetic main track, where a drop snaps to a clip bo
 - `main_deltas` gets a second map keyed by `GroupId`, holding the actual shift of the group's **first** main
   member. Every other member shifts by its link's delta, else its group's delta, else `effective` as today.
   So overlays keep their offset to the main block wherever it lands, also when the dragged clip is an overlay.
+- As built (B1): a shift found this way is handed on through further links and groups to a fixed point, before
+  `effective` applies. Otherwise a sound linked to a grouped overlay, itself in no group (e.g. detached later),
+  would drift from it when the block snaps.
 - A member that would start before 0 or overlap: `Overlap`, nothing changes.
 
 ### 2.5 UI

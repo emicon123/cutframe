@@ -5,16 +5,16 @@ use std::path::{Path, PathBuf};
 use app_core::command::{AddCaptions, CaptionOrigin, MergeCaptions, SplitCaption};
 use app_core::command::{
     AddClips, AddMarker, AddTrack, AnimRef, Batch, ClearAnimation, Command, CommandError,
-    DeleteClips, DeleteGap, DetachAudio, Edge, HistoryLabel, InsertFreezeFrame, KeyframeRef,
-    LinkClips, MarkerTarget, MoveClips, MoveKeyframes, MoveTrack, NewClipSource, PasteClips,
-    Placement, PropertyKey, PropertyValue, RemoveClipsOfMedia, RemoveKeyframes, RemoveMarker,
-    RemoveMedia, RemoveTrack, RenameClip, RenameProject, RenameTrack, ReplaceClipMedia,
-    ResetClipProperties, SetCanvasBackground, SetClipAnimation, SetClipAnimationDuration,
-    SetClipColor, SetClipProperty, SetClipReverse, SetClipSpeed, SetKeyframeEasing, SetMagnetic,
-    SetMasterLimiter, SetMasterVolume, SetProjectSettings, SetShapeStyle, SetText,
-    SetTextSpanStyle, SetTextStyle, SetTrackFlag, SetTrackVolume, SetVolumeKeyframe,
-    ShapeStyleValue, Side, SplitClips, TextStyleValue, ToggleKeyframe, TrackFlag, TrackTarget,
-    TrimClip, TrimToPlayhead, UnlinkClips, UpdateMarker,
+    DeleteClips, DeleteGap, DetachAudio, Edge, GroupClips, HistoryLabel, InsertFreezeFrame,
+    KeyframeRef, LinkClips, MarkerTarget, MoveClips, MoveKeyframes, MoveTrack, NewClipSource,
+    PasteClips, Placement, PropertyKey, PropertyValue, RemoveClipsOfMedia, RemoveKeyframes,
+    RemoveMarker, RemoveMedia, RemoveTrack, RenameClip, RenameProject, RenameTrack,
+    ReplaceClipMedia, ResetClipProperties, SetCanvasBackground, SetClipAnimation,
+    SetClipAnimationDuration, SetClipColor, SetClipProperty, SetClipReverse, SetClipSpeed,
+    SetKeyframeEasing, SetMagnetic, SetMasterLimiter, SetMasterVolume, SetProjectSettings,
+    SetShapeStyle, SetText, SetTextSpanStyle, SetTextStyle, SetTrackFlag, SetTrackVolume,
+    SetVolumeKeyframe, ShapeStyleValue, Side, SplitClips, TextStyleValue, ToggleKeyframe,
+    TrackFlag, TrackTarget, TrimClip, TrimToPlayhead, UngroupClips, UnlinkClips, UpdateMarker,
 };
 use app_core::command::{RemoveTrackedRegion, RenameTrackedRegion};
 use app_core::effects::{AnimationSlot, ClipAnimation, EffectId, EffectKind, EffectRef};
@@ -179,10 +179,10 @@ fn ipc_time(time: Time) -> Result<Time, IpcError> {
 /// The whole drag is one undo step.
 ///
 /// `anchor` (the clip under the pointer, counted as listed) goes to the absolute `start`; the other
-/// `clips` keep their offset from it, and clips linked to them come along in time on their own
-/// tracks. `track` is where the anchor's clips go: allowed only when every listed clip is on the
-/// anchor's track (or linked to one there), otherwise the move is time-only and `track` is
-/// ignored. Pass the anchor's own track for a horizontal drag; `new.index` creates a track in the
+/// `clips` keep their offset from it, and clips linked to or grouped with them come along in time
+/// on their own tracks. `track` is where the anchor's clips go: allowed only when every listed clip
+/// and group member is on the anchor's track (or linked to one there), otherwise the move is
+/// time-only and `track` is ignored. Pass the anchor's own track for a horizontal drag; `new.index` creates a track in the
 /// section of the clip's kind. On the magnetic main track `start` picks the insertion slot (the
 /// other clips whose midpoint lies before it) and the track repacks; the overlays, captions and
 /// audio over moved main clips follow them. Tracks left empty are removed on `commit` only.
@@ -287,7 +287,7 @@ pub fn split_clips(
     Ok(added.unwrap_or_default())
 }
 
-/// Deletes clips and their linked members (Delete: `ripple: false`, `deleteClips`; Shift+Delete:
+/// Deletes clips with their linked and grouped clips (Delete: `ripple: false`, `deleteClips`; Shift+Delete:
 /// `ripple: true`, `rippleDeleteClips`). On the magnetic main track Delete always closes the gap.
 /// When main-track clips close up, the overlays, captions and audio over later clips follow, and
 /// the ones entirely inside a deleted main clip are deleted with it. With `ripple` and no
@@ -540,7 +540,7 @@ pub fn paste_clip_attributes(
     state.paste_clip_attributes(&app, clips)
 }
 
-/// Copies clips and their linked members to the app's clip clipboard (Ctrl+C). Not the system
+/// Copies clips with their linked and grouped clips to the app's clip clipboard (Ctrl+C). Not the system
 /// clipboard; cleared when a project is created, opened or restored. No undo step, no event.
 ///
 /// Errors: `invalidEdit` (no clips, unknown clip).
@@ -570,7 +570,8 @@ pub fn cut_clips(
 /// track (on the magnetic one at the clip boundary nearest `at`, with a ripple; the other pasted
 /// clips keep their offsets to them). Other clips go to their original track at `at` plus their
 /// offset when it is free and unlocked, else onto a new track above (video, text) or below
-/// (audio) the main track. Pasted link groups get new links.
+/// (audio) the main track. Pasted link groups get new links and pasted groups
+/// new groups.
 ///
 /// Errors: `invalidEdit` (the clipboard is empty, copied media was removed since, a time outside
 /// `0..=2^53` flicks), `trackLocked`.
@@ -585,7 +586,7 @@ pub fn paste_clips(
     state.paste_clips(&app, ipc_position(at)?)
 }
 
-/// Duplicates clips and their linked members right after the latest end among them (Ctrl+D,
+/// Duplicates clips with their linked and grouped clips right after the latest end among them (Ctrl+D,
 /// `duplicateClips`), like a paste there, without touching the clipboard. Returns the new clips'
 /// ids (select them).
 ///
@@ -642,6 +643,45 @@ pub fn unlink_clips(
 ) -> Result<(), IpcError> {
     state.edit(&app, |doc| {
         doc.execute(Box::new(UnlinkClips::new(clips))).map(Some)
+    })?;
+    Ok(())
+}
+
+/// Groups two or more clips on any tracks so they select, move, delete, cut, copy and duplicate
+/// together (`groupClips`, F2.91). Linked clips join, and grouping a grouped clip merges the whole
+/// groups. Trims, splits and property edits still apply per clip.
+///
+/// Errors: `trackLocked` (a member is on a locked track), `invalidEdit` (fewer than two clips,
+/// unknown clip).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn group_clips(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clips: Vec<ClipId>,
+) -> Result<(), IpcError> {
+    state.edit(&app, |doc| {
+        doc.execute(Box::new(GroupClips::new(clips))).map(Some)
+    })?;
+    Ok(())
+}
+
+/// Dissolves the whole group of every listed clip (`ungroupClips`, F2.91); one member is enough.
+/// Links stay.
+///
+/// Errors: `trackLocked` (a member is on a locked track), `invalidEdit` (none of the clips is
+/// grouped, unknown clip).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn ungroup_clips(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clips: Vec<ClipId>,
+) -> Result<(), IpcError> {
+    state.edit(&app, |doc| {
+        doc.execute(Box::new(UngroupClips::new(clips))).map(Some)
     })?;
     Ok(())
 }

@@ -39,10 +39,10 @@ export const commands = {
 	 *  The whole drag is one undo step.
 	 * 
 	 *  `anchor` (the clip under the pointer, counted as listed) goes to the absolute `start`; the other
-	 *  `clips` keep their offset from it, and clips linked to them come along in time on their own
-	 *  tracks. `track` is where the anchor's clips go: allowed only when every listed clip is on the
-	 *  anchor's track (or linked to one there), otherwise the move is time-only and `track` is
-	 *  ignored. Pass the anchor's own track for a horizontal drag; `new.index` creates a track in the
+	 *  `clips` keep their offset from it, and clips linked to or grouped with them come along in time
+	 *  on their own tracks. `track` is where the anchor's clips go: allowed only when every listed clip
+	 *  and group member is on the anchor's track (or linked to one there), otherwise the move is
+	 *  time-only and `track` is ignored. Pass the anchor's own track for a horizontal drag; `new.index` creates a track in the
 	 *  section of the clip's kind. On the magnetic main track `start` picks the insertion slot (the
 	 *  other clips whose midpoint lies before it) and the track repacks; the overlays, captions and
 	 *  audio over moved main clips follow them. Tracks left empty are removed on `commit` only.
@@ -80,7 +80,7 @@ export const commands = {
 	 */
 	splitClips: (clips: ClipId[], at: Time, options?: InvokeOptions) => __TAURI_INVOKE<ClipId[]>("split_clips", { clips, at }, options),
 	/**
-	 *  Deletes clips and their linked members (Delete: `ripple: false`, `deleteClips`; Shift+Delete:
+	 *  Deletes clips with their linked and grouped clips (Delete: `ripple: false`, `deleteClips`; Shift+Delete:
 	 *  `ripple: true`, `rippleDeleteClips`). On the magnetic main track Delete always closes the gap.
 	 *  When main-track clips close up, the overlays, captions and audio over later clips follow, and
 	 *  the ones entirely inside a deleted main clip are deleted with it. With `ripple` and no
@@ -172,7 +172,7 @@ export const commands = {
 	 */
 	pasteClipAttributes: (clips: ClipId[], options?: InvokeOptions) => __TAURI_INVOKE<null>("paste_clip_attributes", { clips }, options),
 	/**
-	 *  Copies clips and their linked members to the app's clip clipboard (Ctrl+C). Not the system
+	 *  Copies clips with their linked and grouped clips to the app's clip clipboard (Ctrl+C). Not the system
 	 *  clipboard; cleared when a project is created, opened or restored. No undo step, no event.
 	 * 
 	 *  Errors: `invalidEdit` (no clips, unknown clip).
@@ -190,14 +190,15 @@ export const commands = {
 	 *  track (on the magnetic one at the clip boundary nearest `at`, with a ripple; the other pasted
 	 *  clips keep their offsets to them). Other clips go to their original track at `at` plus their
 	 *  offset when it is free and unlocked, else onto a new track above (video, text) or below
-	 *  (audio) the main track. Pasted link groups get new links.
+	 *  (audio) the main track. Pasted link groups get new links and pasted groups
+	 *  new groups.
 	 * 
 	 *  Errors: `invalidEdit` (the clipboard is empty, copied media was removed since, a time outside
 	 *  `0..=2^53` flicks), `trackLocked`.
 	 */
 	pasteClips: (at: Time, options?: InvokeOptions) => __TAURI_INVOKE<ClipId[]>("paste_clips", { at }, options),
 	/**
-	 *  Duplicates clips and their linked members right after the latest end among them (Ctrl+D,
+	 *  Duplicates clips with their linked and grouped clips right after the latest end among them (Ctrl+D,
 	 *  `duplicateClips`), like a paste there, without touching the clipboard. Returns the new clips'
 	 *  ids (select them).
 	 * 
@@ -221,6 +222,23 @@ export const commands = {
 	 *  Errors: `trackLocked`, `invalidEdit` (none of the clips is linked, unknown clip).
 	 */
 	unlinkClips: (clips: ClipId[], options?: InvokeOptions) => __TAURI_INVOKE<null>("unlink_clips", { clips }, options),
+	/**
+	 *  Groups two or more clips on any tracks so they select, move, delete, cut, copy and duplicate
+	 *  together (`groupClips`, F2.91). Linked clips join, and grouping a grouped clip merges the whole
+	 *  groups. Trims, splits and property edits still apply per clip.
+	 * 
+	 *  Errors: `trackLocked` (a member is on a locked track), `invalidEdit` (fewer than two clips,
+	 *  unknown clip).
+	 */
+	groupClips: (clips: ClipId[], options?: InvokeOptions) => __TAURI_INVOKE<null>("group_clips", { clips }, options),
+	/**
+	 *  Dissolves the whole group of every listed clip (`ungroupClips`, F2.91); one member is enough.
+	 *  Links stay.
+	 * 
+	 *  Errors: `trackLocked` (a member is on a locked track), `invalidEdit` (none of the clips is
+	 *  grouped, unknown clip).
+	 */
+	ungroupClips: (clips: ClipId[], options?: InvokeOptions) => __TAURI_INVOKE<null>("ungroup_clips", { clips }, options),
 	/**
 	 *  Moves the sound of video-track media clips onto audio tracks as one undo step
 	 *  (`detachAudio`) and returns the new audio clips' ids, in track then time order. Each new clip
@@ -1973,6 +1991,11 @@ export type ClipView_Deserialize = {
 	source: ClipSource_Deserialize,
 	/**  Clips with the same link move, trim, split and delete together. */
 	link?: LinkId | null,
+	/**
+	 *  Clips with the same group select, move, delete and copy together (F2.91); `None` = in no
+	 *  group.
+	 */
+	group?: GroupId | null,
 	/**  Present on clips of video and text tracks. */
 	visual?: VisualProps_Deserialize | null,
 	/**  Present on clips that make sound. */
@@ -2025,6 +2048,11 @@ export type ClipView_Serialize = {
 	source: ClipSource_Serialize,
 	/**  Clips with the same link move, trim, split and delete together. */
 	link: LinkId | null,
+	/**
+	 *  Clips with the same group select, move, delete and copy together (F2.91); `None` = in no
+	 *  group.
+	 */
+	group: GroupId | null,
 	/**  Present on clips of video and text tracks. */
 	visual: VisualProps_Serialize | null,
 	/**  Present on clips that make sound. */
@@ -2900,6 +2928,13 @@ export type GpuInfoView_Serialize = {
 };
 
 /**
+ *  Clips that are selected, moved, deleted and copied together (F2.91, design
+ *  `compound-group-speed-curves.md` §2). Like [`LinkId`], every member carries the same value;
+ *  unlike a link, members may share a track and still trim and split one by one.
+ */
+export type GroupId = string;
+
+/**
  *  How much media a video-track clip has beyond its edges, in timeline flicks (its speed
  *  applied): what a transition can show of it before its start and after its end (design
  *  `effects.md` §4.5). Where a transition's half is longer, the renderer holds the edge frame:
@@ -3096,7 +3131,11 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 /**  A recorded voiceover take: its media, a new audio track and its clip (F2.78). */
 "recordVoiceover" | 
 /**  Writing the sound of media items to new audio files and adding them (F2.77). */
-"extractAudio";
+"extractAudio" | 
+/**  Grouping clips so they select, move, delete and copy together (F2.91). */
+"groupClips" | 
+/**  Dissolving the groups of clips. */
+"ungroupClips";
 
 export type HistoryState = HistoryState_Serialize | HistoryState_Deserialize;
 
@@ -5818,6 +5857,8 @@ export type MockCommandHandlers = {
     duplicateClips: (args: { clips: ClipId[] }) => ClipId[] | Promise<ClipId[]>,
     linkClips: (args: { clips: ClipId[] }) => null | Promise<null>,
     unlinkClips: (args: { clips: ClipId[] }) => null | Promise<null>,
+    groupClips: (args: { clips: ClipId[] }) => null | Promise<null>,
+    ungroupClips: (args: { clips: ClipId[] }) => null | Promise<null>,
     detachAudio: (args: { clips: ClipId[] }) => ClipId[] | Promise<ClipId[]>,
     replaceClipMedia: (args: { clip: ClipId; media: MediaId }) => null | Promise<null>,
     setClipProperty: (args: { clips: ClipId[]; value: PropertyValue; at: Time | null; phase: EditPhase }) => null | Promise<null>,
@@ -6010,6 +6051,8 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "duplicate_clips": return mockCommandHandler(mockHandlers.duplicateClips, "duplicate_clips", args);
             case "link_clips": return mockCommandHandler(mockHandlers.linkClips, "link_clips", args);
             case "unlink_clips": return mockCommandHandler(mockHandlers.unlinkClips, "unlink_clips", args);
+            case "group_clips": return mockCommandHandler(mockHandlers.groupClips, "group_clips", args);
+            case "ungroup_clips": return mockCommandHandler(mockHandlers.ungroupClips, "ungroup_clips", args);
             case "detach_audio": return mockCommandHandler(mockHandlers.detachAudio, "detach_audio", args);
             case "replace_clip_media": return mockCommandHandler(mockHandlers.replaceClipMedia, "replace_clip_media", args);
             case "set_clip_property": return mockCommandHandler(mockHandlers.setClipProperty, "set_clip_property", args);

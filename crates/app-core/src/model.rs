@@ -53,6 +53,12 @@ id_type!(
     LinkId
 );
 id_type!(
+    /// Clips that are selected, moved, deleted and copied together (F2.91, design
+    /// `compound-group-speed-curves.md` §2). Like [`LinkId`], every member carries the same value;
+    /// unlike a link, members may share a track and still trim and split one by one.
+    GroupId
+);
+id_type!(
     /// Identifies a timeline or clip marker (design `timeline-productivity.md` §3.1).
     MarkerId
 );
@@ -250,6 +256,10 @@ pub struct Clip {
     pub duration: Time,
     pub source: ClipSource,
     pub link: Option<LinkId>,
+    /// The clip's group (F2.91, schema v18); at least two clips carry the same value. Omitted when
+    /// `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<GroupId>,
     /// Present exactly on clips of video, text and caption tracks.
     pub visual: Option<VisualProps>,
     /// Present on clips that make sound: audio-track clips, and video-track media clips whose
@@ -366,6 +376,7 @@ impl Clip {
             duration,
             source: ClipSource::Color { color },
             link: None,
+            group: None,
             visual: Some(VisualProps::default()),
             audio: None,
             color: None,

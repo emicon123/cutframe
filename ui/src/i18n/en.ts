@@ -824,6 +824,8 @@ export const en = {
       setMasterLimiter: "Toggle Limiter",
       recordVoiceover: "Record Voiceover",
       extractAudio: "Extract Audio",
+      groupClips: "Group Clips",
+      ungroupClips: "Ungroup Clips",
     } satisfies Record<HistoryLabel, string>,
     /** Shown for a key this UI build does not know. */
     unknown: "Last Action",

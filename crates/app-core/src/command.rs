@@ -51,7 +51,7 @@ pub use keyframes::{
     SetKeyframeEasing, SetVolumeKeyframe, ToggleKeyframe,
 };
 pub use layout::{ApplySplitLayout, Cell, SplitLayout};
-pub use linking::{DetachAudio, LinkClips, UnlinkClips};
+pub use linking::{DetachAudio, GroupClips, LinkClips, UngroupClips, UnlinkClips};
 pub use markers::{AddMarker, MarkerTarget, RemoveMarker, RenameClip, SetClipColor, UpdateMarker};
 pub use properties::{
     PropertyKey, PropertyValue, ResetClipProperties, SetClipProperty, keyframe_time,
@@ -250,6 +250,10 @@ pub enum HistoryLabel {
     RecordVoiceover,
     /// Writing the sound of media items to new audio files and adding them (F2.77).
     ExtractAudio,
+    /// Grouping clips so they select, move, delete and copy together (F2.91).
+    GroupClips,
+    /// Dissolving the groups of clips.
+    UngroupClips,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -463,17 +467,17 @@ impl Command for AddTrack {
     }
 }
 
-/// Removes a track with all its clips. The main track cannot be removed
-/// ([`CommandError::MainTrack`]).
+/// Removes a track with all its clips. Links and groups left with one clip are cleared. The main
+/// track cannot be removed ([`CommandError::MainTrack`]).
 #[derive(Debug)]
 pub struct RemoveTrack {
     id: TrackId,
-    removed: Option<(usize, Track)>,
+    previous: Option<Vec<Track>>,
 }
 
 impl RemoveTrack {
     pub fn new(id: TrackId) -> Self {
-        Self { id, removed: None }
+        Self { id, previous: None }
     }
 }
 
@@ -489,13 +493,16 @@ impl Command for RemoveTrack {
         if self.id == project.main_track {
             return Err(CommandError::MainTrack);
         }
-        self.removed = Some((index, project.tracks.remove(index)));
+        self.previous = Some(project.tracks.clone());
+        project.tracks.remove(index);
+        crate::timeline::normalize_links(project);
+        crate::timeline::normalize_groups(project);
         Ok(())
     }
 
     fn revert(&mut self, project: &mut Project) {
-        if let Some((index, track)) = self.removed.take() {
-            project.tracks.insert(index, track);
+        if let Some(tracks) = self.previous.take() {
+            project.tracks = tracks;
         }
     }
 }
@@ -945,6 +952,8 @@ mod tests {
             (HistoryLabel::RenameProject, "renameProject"),
             (HistoryLabel::SetProjectSettings, "setProjectSettings"),
             (HistoryLabel::ImportMedia, "importMedia"),
+            (HistoryLabel::GroupClips, "groupClips"),
+            (HistoryLabel::UngroupClips, "ungroupClips"),
         ];
         for (label, key) in keys {
             assert_eq!(serde_json::to_value(label).unwrap(), key);

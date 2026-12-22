@@ -185,6 +185,7 @@ fn clip_json(clip: &ClipView) -> Value {
         "transition": clip.transition.as_ref().map(|t| t.effect.id.to_string()),
         "hasAudio": clip.audio.is_some(),
         "linkId": clip.link,
+        "groupId": clip.group,
     })
 }
 

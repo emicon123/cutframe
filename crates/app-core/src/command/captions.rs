@@ -204,7 +204,7 @@ fn caption_clip(project: &Project, id: ClipId) -> Result<(usize, usize), Command
 /// `byte_start >= at` (none: the last word's end) or, without words, `duration x chars(left) /
 /// chars(all)`; rounded to the frame grid. Words starting before `at` stay left (clamped into the
 /// left half), the others move right. The right half has a new id, the same style and visual
-/// (keyframes partitioned as by a timeline split) and no link.
+/// (keyframes partitioned as by a timeline split), no link and no group.
 ///
 /// Fails, changing nothing, with [`CommandError::ClipNotFound`], [`CommandError::TrackLocked`]
 /// and [`CommandError::InvalidValue`] (not a caption-track clip, `at` not a char boundary inside
@@ -305,6 +305,7 @@ impl SplitCaption {
         right.start = cut;
         right.duration = right_duration;
         right.link = None;
+        right.group = None;
         right.name = text_name(right_text);
         retime_keyframes(&mut left, Time::ZERO);
         retime_keyframes(&mut right, offset);
@@ -364,7 +365,7 @@ impl Command for SplitCaption {
 /// contents joined with `" "`. Words: each clip's words shifted by its start offset and its byte
 /// offset in the joined text; when some clips have words and others not, those get words spread
 /// over their own range by char count; when none has words, none. Style and visual are the first
-/// clip's; the other clips are removed.
+/// clip's; the other clips are removed, and links and groups left with one clip are cleared.
 ///
 /// Fails, changing nothing, with [`CommandError::ClipNotFound`], [`CommandError::TrackLocked`]
 /// and [`CommandError::InvalidValue`] (fewer than two clips, different tracks, not consecutive,
@@ -374,8 +375,7 @@ impl Command for SplitCaption {
 pub struct MergeCaptions {
     clips: Vec<ClipId>,
     merged: Option<ClipId>,
-    /// Track index, index of the first merged clip, the clips it replaced.
-    previous: Option<(usize, usize, Vec<Clip>)>,
+    previous: Option<Vec<crate::model::Track>>,
 }
 
 impl MergeCaptions {
@@ -480,17 +480,18 @@ impl Command for MergeCaptions {
             *merged_spans = spans;
         }
         self.merged = Some(merged.id);
-        let clips = &mut project.tracks[track_index].clips;
-        let removed: Vec<Clip> = clips.splice(first..=last, [merged]).collect();
-        self.previous = Some((track_index, first, removed));
+        self.previous = Some(project.tracks.clone());
+        project.tracks[track_index]
+            .clips
+            .splice(first..=last, [merged]);
+        crate::timeline::normalize_links(project);
+        crate::timeline::normalize_groups(project);
         Ok(())
     }
 
     fn revert(&mut self, project: &mut Project) {
-        if let Some((track_index, first, removed)) = self.previous.take() {
-            project.tracks[track_index]
-                .clips
-                .splice(first..=first, removed);
+        if let Some(tracks) = self.previous.take() {
+            project.tracks = tracks;
         }
     }
 }

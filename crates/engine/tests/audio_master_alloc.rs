@@ -116,6 +116,7 @@ fn project() -> Project {
         duration: Time::from_seconds(600),
         source: ClipSource::media_at(asset.id, Time::ZERO),
         link: None,
+        group: None,
         visual: None,
         audio: Some(AudioProps {
             channels: app_core::ChannelMode::Mono,

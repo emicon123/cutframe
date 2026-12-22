@@ -20,7 +20,7 @@ use crate::timeline::{
 /// lies at least one frame inside both ends, the clip and its linked members split at `t_n`
 /// ([`SplitClips`]) and the freeze goes between the halves; in the clip's first frame it goes
 /// before the clip, in its last frame after it. The freeze has the clip's name and visual props,
-/// no sound and no link, and lasts `duration`.
+/// no sound, no link and no group, and lasts `duration`.
 ///
 /// - **Main track:** the later main clips ripple by `duration` (repacked when magnetic) and the
 ///   clips on other tracks follow (§3.7); linked right halves, such as detached audio, shift
@@ -127,6 +127,7 @@ impl InsertFreezeFrame {
             duration: self.duration,
             source: ClipSource::Freeze { media, source_time },
             link: None,
+            group: None,
             visual: clip.visual.clone(),
             audio: None,
             animations: crate::effects::ClipAnimations::default(),

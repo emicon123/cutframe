@@ -40,6 +40,7 @@ fn plays_two_seconds_on_the_default_device() {
         duration: Time::from_seconds(1),
         source: ClipSource::media_at(asset.id, Time::ZERO),
         link: None,
+        group: None,
         visual: None,
         audio: Some(AudioProps {
             volume: app_core::Animated::constant(0.2),

@@ -12,11 +12,11 @@ use serde::{Deserialize, Serialize};
 use super::cut::set_source_in;
 use super::{Command, CommandError, HistoryLabel, TrackTarget};
 use crate::media::MediaKind;
-use crate::model::{Clip, ClipId, ClipSource, LinkId, Project, Track, TrackId};
+use crate::model::{Clip, ClipId, ClipSource, GroupId, LinkId, Project, Track, TrackId};
 use crate::time::{MAX_IPC_FLICKS, Time};
 use crate::timeline::{
-    Follow, IdPool, expand_links, follow_main, main_changed, place_clip, remove_emptied_tracks,
-    repack_main, retime_keyframes, section_index,
+    Follow, IdPool, expand_links, expand_selection, follow_main, main_changed, place_clip,
+    remove_emptied_tracks, repack_main, retime_keyframes, section_index,
 };
 
 /// Which edge of a clip a trim moves.
@@ -32,15 +32,18 @@ pub enum Edge {
 /// design §4.2).
 ///
 /// The anchor clip goes to `start`; every other clip keeps its time offset from the anchor. Clips
-/// linked to a moved clip move with it in time and stay on their own tracks (§3.5).
+/// linked to or grouped with a moved clip ([`expand_selection`]) move with it in time and stay on
+/// their own tracks (§3.5, design `compound-group-speed-curves.md` §2.4).
 ///
 /// - **Vertical move:** allowed only when every listed clip is on the anchor's track or linked to
-///   one that is; otherwise `track` is ignored and the move is time-only. The clips of the
+///   one that is, and so is every group member that comes along; otherwise `track` is ignored
+///   and the move is time-only. The clips of the
 ///   anchor's track go to `track` (an existing track of the same kind, or a new one created at
 ///   `New.index` in the section of that kind).
 /// - **Magnetic main track:** a clip moved onto it is inserted at the index given by `start` (the
 ///   number of the other main clips whose midpoint lies before it) and the track repacks. Clips
-///   linked to a moved main clip shift by that clip's actual change.
+///   linked to a moved main clip shift by that clip's actual change, clips grouped with moved
+///   main clips by the change of the first of them, so overlays keep their offset to the block.
 /// - **Elsewhere:** a clip that would start before 0 or overlap another clip fails with
 ///   [`CommandError::Overlap`].
 /// - When main-track clips shift, the clips on other tracks follow (§3.7).
@@ -116,7 +119,7 @@ impl MoveClips {
         if !listed.contains(&self.anchor) {
             listed.push(self.anchor);
         }
-        let moving = expand_links(project, &listed)?;
+        let moving = expand_selection(project, &listed)?;
         let track_of: HashMap<ClipId, usize> = project
             .tracks
             .iter()
@@ -130,20 +133,24 @@ impl MoveClips {
             }
         }
 
-        // A vertical move needs every listed clip on the anchor's track or linked to one there.
-        let anchor_links: HashSet<LinkId> = project.tracks[anchor_index]
-            .clips
-            .iter()
-            .filter(|c| listed.contains(&c.id))
-            .filter_map(|c| c.link)
-            .collect();
-        let vertical = listed.iter().all(|id| {
-            track_of[id] == anchor_index
-                || project
-                    .clip(*id)
-                    .and_then(|(_, c)| c.link)
-                    .is_some_and(|l| anchor_links.contains(&l))
-        });
+        // A vertical move needs every listed clip on the anchor's track or linked to one there, and
+        // the same for the group members that come along.
+        let on_anchor_track = |ids: &[ClipId]| {
+            let anchor_links: HashSet<LinkId> = project.tracks[anchor_index]
+                .clips
+                .iter()
+                .filter(|c| ids.contains(&c.id))
+                .filter_map(|c| c.link)
+                .collect();
+            ids.iter().all(|id| {
+                track_of[id] == anchor_index
+                    || project
+                        .clip(*id)
+                        .and_then(|(_, c)| c.link)
+                        .is_some_and(|l| anchor_links.contains(&l))
+            })
+        };
+        let vertical = on_anchor_track(&listed) && on_anchor_track(&moving);
 
         let mut next = project.clone();
         let target = if vertical {
@@ -176,7 +183,7 @@ impl MoveClips {
         let (to_main, others): (Vec<_>, Vec<_>) = taken
             .into_iter()
             .partition(|(origin, _)| magnetic && dest(*origin) == main);
-        let mut main_deltas: HashMap<LinkId, Time> = HashMap::new();
+        let mut shifts = CompanionShifts::default();
         let mut effective = delta;
         if !to_main.is_empty() {
             let block_start = to_main
@@ -190,7 +197,9 @@ impl MoveClips {
                 .iter()
                 .filter(|c| c.start + Time(c.duration.flicks() / 2) < block_start)
                 .count();
-            let old: Vec<(ClipId, Time)> = to_main.iter().map(|(_, c)| (c.id, c.start)).collect();
+            let mut old: Vec<(ClipId, Time)> =
+                to_main.iter().map(|(_, c)| (c.id, c.start)).collect();
+            old.sort_by_key(|&(_, start)| start);
             track
                 .clips
                 .splice(index..index, to_main.into_iter().map(|(_, c)| c));
@@ -199,22 +208,18 @@ impl MoveClips {
             for (id, old_start) in old {
                 let clip = main_clips.iter().find(|c| c.id == id).expect("inserted");
                 let actual = clip.start - old_start;
-                if let Some(link) = clip.link {
-                    main_deltas.insert(link, actual);
-                }
+                shifts.add(clip, actual);
                 if id == self.anchor {
                     effective = actual;
                 }
             }
         }
 
+        shifts.spread(others.iter().map(|(_, c)| c));
         let mut placed: Vec<(TrackId, Clip)> = others
             .into_iter()
             .map(|(origin, mut clip)| {
-                let shift = clip
-                    .link
-                    .and_then(|l| main_deltas.get(&l).copied())
-                    .unwrap_or(effective);
+                let shift = shifts.of(&clip).unwrap_or(effective);
                 clip.start = clip.start + shift;
                 (dest(origin), clip)
             })
@@ -278,6 +283,49 @@ impl MoveClips {
                 let at = section_index(next, kind, Some(index as usize));
                 next.tracks.insert(at, track);
                 Ok(id)
+            }
+        }
+    }
+}
+
+/// How far the companions of clips moved on the magnetic main track shift, where a drop snaps to a
+/// clip boundary: by their link's change, else by their group's.
+#[derive(Debug, Default)]
+struct CompanionShifts {
+    links: HashMap<LinkId, Time>,
+    groups: HashMap<GroupId, Time>,
+}
+
+impl CompanionShifts {
+    /// Records the shift of `clip` for its link and its group. The first clip recorded decides.
+    fn add(&mut self, clip: &Clip, shift: Time) {
+        if let Some(link) = clip.link {
+            self.links.entry(link).or_insert(shift);
+        }
+        if let Some(group) = clip.group {
+            self.groups.entry(group).or_insert(shift);
+        }
+    }
+
+    fn of(&self, clip: &Clip) -> Option<Time> {
+        let by_link = clip.link.and_then(|l| self.links.get(&l));
+        by_link
+            .or_else(|| clip.group.and_then(|g| self.groups.get(&g)))
+            .copied()
+    }
+
+    /// Hands the shifts on through chains of links and groups (the sound linked to a grouped
+    /// overlay shifts with that overlay), to a fixed point like [`expand_selection`].
+    fn spread<'a>(&mut self, clips: impl Iterator<Item = &'a Clip> + Clone) {
+        loop {
+            let known = self.links.len() + self.groups.len();
+            for clip in clips.clone() {
+                if let Some(shift) = self.of(clip) {
+                    self.add(clip, shift);
+                }
+            }
+            if self.links.len() + self.groups.len() == known {
+                return;
             }
         }
     }

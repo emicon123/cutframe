@@ -1,5 +1,5 @@
 //! Property tests over random edit sequences (design `timeline-editing.md` §11, task 0280 gate):
-//! no command leaves an invalid project (overlaps, gaps on a magnetic main track, broken links),
+//! no command leaves an invalid project (overlaps, gaps on a magnetic main track, broken links or groups),
 //! undo and redo round-trip, and ripples on the main track keep followers on their anchors.
 
 use proptest::prelude::*;
@@ -56,6 +56,12 @@ enum Op {
         clips: Vec<usize>,
     },
     Unlink {
+        clip: usize,
+    },
+    Group {
+        clips: Vec<usize>,
+    },
+    Ungroup {
         clip: usize,
     },
     Detach {
@@ -140,6 +146,8 @@ fn op() -> impl Strategy<Value = Op> {
         2 => (0..6usize, 0..3usize).prop_map(|(track, flag)| Op::Flag { track, flag }),
         2 => prop::collection::vec(0..64usize, 0..4).prop_map(|clips| Op::Link { clips }),
         1 => (0..64usize).prop_map(|clip| Op::Unlink { clip }),
+        2 => prop::collection::vec(0..64usize, 0..4).prop_map(|clips| Op::Group { clips }),
+        1 => (0..64usize).prop_map(|clip| Op::Ungroup { clip }),
         2 => (0..64usize).prop_map(|clip| Op::Detach { clip }),
         2 => (0..64usize, 0..4usize).prop_map(|(clip, media)| Op::Replace { clip, media }),
         1 => (0..6usize, 0..7u32).prop_map(|(track, index)| Op::MoveTrack { track, index }),
@@ -325,6 +333,14 @@ fn command(
                 .collect::<Option<Vec<_>>>()?;
             Box::new(LinkClips::new(ids))
         }
+        Op::Group { ref clips } => {
+            let ids = clips
+                .iter()
+                .map(|&c| pick(project, c))
+                .collect::<Option<Vec<_>>>()?;
+            Box::new(GroupClips::new(ids))
+        }
+        Op::Ungroup { clip } => Box::new(UngroupClips::new(vec![pick(project, clip)?])),
         Op::Unlink { clip } => Box::new(UnlinkClips::new(vec![pick(project, clip)?])),
         Op::Detach { clip } => Box::new(DetachAudio::new(vec![pick(project, clip)?])),
         Op::Replace { clip, media } => {

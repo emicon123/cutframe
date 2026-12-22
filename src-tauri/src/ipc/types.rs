@@ -12,9 +12,9 @@ use app_core::effects::{
 use app_core::media::{FilmstripLayout, HdrTransfer, MediaAsset};
 use app_core::tracking::{TrackedRegionId, TrackedRegionKind};
 use app_core::{
-    AudioProps, CanvasBackground, Clip, ClipId, ClipSource, Document, FrameRate, LinkId, Marker,
-    MediaId, MediaKind, Project, ProjectId, ProjectSettings, Rational, Rgba8, Time, Track, TrackId,
-    TrackKind, VisualProps,
+    AudioProps, CanvasBackground, Clip, ClipId, ClipSource, Document, FrameRate, GroupId, LinkId,
+    Marker, MediaId, MediaKind, Project, ProjectId, ProjectSettings, Rational, Rgba8, Time, Track,
+    TrackId, TrackKind, VisualProps,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -309,6 +309,9 @@ pub struct ClipView {
     pub source: ClipSource,
     /// Clips with the same link move, trim, split and delete together.
     pub link: Option<LinkId>,
+    /// Clips with the same group select, move, delete and copy together (F2.91); `None` = in no
+    /// group.
+    pub group: Option<GroupId>,
     /// Present on clips of video and text tracks.
     pub visual: Option<VisualProps>,
     /// Present on clips that make sound.
@@ -353,6 +356,7 @@ impl ClipView {
             duration: clip.duration,
             source: clip.source.clone(),
             link: clip.link,
+            group: clip.group,
             visual: clip.visual.clone(),
             audio: clip.audio.clone(),
             color: clip.color,

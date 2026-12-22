@@ -68,6 +68,7 @@ pub fn video(project: &Project, start: f64, duration: f64, source_in: f64) -> Cl
         duration: t(duration),
         source: ClipSource::media_at(project.media[0].id, t(source_in)),
         link: None,
+        group: None,
         visual: Some(VisualProps::default()),
         audio: Some(AudioProps::default()),
         color: None,

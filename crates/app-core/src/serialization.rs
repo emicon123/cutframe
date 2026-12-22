@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::model::Project;
 use crate::validate::ValidationError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 17;
+pub const CURRENT_SCHEMA_VERSION: u32 = 18;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
@@ -141,7 +141,21 @@ fn migrate(mut value: Value, version: u32) -> Result<Value, LoadError> {
     if version < 17 {
         value = audio_polish_step(value, 17);
     }
+    if version < 18 {
+        value = groups_step(value, 18);
+    }
     Ok(value)
+}
+
+/// Clip groups (design `compound-group-speed-curves.md` §6, task 0640): `Clip.group` is optional on
+/// read (absent = ungrouped), so this step only sets `schemaVersion` to `to`. The bump exists so an
+/// older app refuses a file with groups (`TooNew`) instead of dropping them on save.
+/// Self-contained, so a parallel schema change only renumbers it.
+fn groups_step(mut value: Value, to: u32) -> Value {
+    if let Some(project) = value.as_object_mut() {
+        project.insert("schemaVersion".to_owned(), Value::from(to));
+    }
+    value
 }
 
 /// Audio polish (design `audio-polish.md` §7, task 0611): `AudioProps.channels` and
@@ -1611,11 +1625,55 @@ mod tests {
         assert_eq!(song.volume.keyframes.len(), 3);
     }
 
-    /// The v17 fixture is exactly what this version writes: load → save gives the same JSON. It
-    /// has a clip playing its left channel only, one with swapped channels and the master limiter
+    /// The v18 fixture is exactly what this version writes: load → save gives the same JSON. It
+    /// has a group over two tracks (a title and two videos); the first video is linked to its
+    /// sound, which is not in the group (design `compound-group-speed-curves.md` §6).
+    #[test]
+    fn loads_v18_fixture_and_writes_it_back_unchanged() {
+        let text = include_str!("../tests/fixtures/project-v18.json");
+        let loaded = load(text).unwrap();
+        assert_eq!(loaded.source_version, 18);
+        let project = loaded.project;
+        let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
+        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(from_json(&to_json(&project)).unwrap(), project);
+
+        let title = &project.tracks[0].clips[0];
+        let [first, second] = &project.tracks[1].clips[..] else {
+            panic!("two main clips");
+        };
+        let sound = &project.tracks[2].clips[0];
+        assert!(title.group.is_some());
+        assert_eq!((first.group, second.group), (title.group, title.group));
+        assert_eq!(sound.group, None);
+        assert!(sound.link.is_some() && sound.link == first.link);
+    }
+
+    /// A file with a group of one clip does not load.
+    #[test]
+    fn a_group_of_one_is_rejected() {
+        let mut project = from_json(include_str!("../tests/fixtures/project-v18.json")).unwrap();
+        project.tracks[2].clips[0].group = Some(crate::model::GroupId::new());
+        assert!(matches!(
+            load(&to_json(&project)).unwrap_err(),
+            LoadError::Invalid(ValidationError::GroupTooSmall(_))
+        ));
+    }
+
+    /// The groups step only bumps the version.
+    #[test]
+    fn the_groups_step_only_sets_the_version() {
+        let file = serde_json::json!({ "schemaVersion": 17, "tracks": [] });
+        assert_eq!(
+            groups_step(file, 18),
+            serde_json::json!({ "schemaVersion": 18, "tracks": [] })
+        );
+    }
+
+    /// The v17 fixture migrates with only `schemaVersion` changed (the groups step). It has a clip playing its left channel only, one with swapped channels and the master limiter
     /// off (design `audio-polish.md` §7).
     #[test]
-    fn loads_v17_fixture_and_writes_it_back_unchanged() {
+    fn loads_v17_fixture_and_migrates_it_to_current() {
         use crate::model::TrackKind;
         use crate::props::ChannelMode;
 
@@ -1624,7 +1682,10 @@ mod tests {
         assert_eq!(loaded.source_version, 17);
         let project = loaded.project;
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
-        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(
+            written,
+            groups_step(serde_json::from_str(text).unwrap(), CURRENT_SCHEMA_VERSION)
+        );
         assert_eq!(from_json(&to_json(&project)).unwrap(), project);
 
         assert!(!project.master_limiter);
