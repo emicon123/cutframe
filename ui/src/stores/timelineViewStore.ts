@@ -1,6 +1,8 @@
 import { createStore } from "zustand/vanilla";
 
-import { DEFAULT_VIEWPORT, type Viewport } from "@/features/timeline/geometry";
+import { DEFAULT_VIEWPORT, type Viewport, zoomToFit } from "@/features/timeline/geometry";
+import { timelineKey } from "@/stores/openTimeline";
+import { useProjectStore } from "@/stores/projectStore";
 
 /** The timeline's in/out range (F2.97). `null` on an end that is not set. */
 export type TimelineRange = { in: number | null; out: number | null };
@@ -60,3 +62,26 @@ export function setRangeEnd(edge: "in" | "out", time: number) {
 export function clearRange() {
   timelineViewStore.setState({ range: EMPTY_RANGE });
 }
+
+/** Scroll, zoom and in/out range of the timelines of this project that are not open now. */
+const left = new Map<string, { viewport: Viewport; range: TimelineRange }>();
+
+// Each timeline (the main one, the inside of each compound clip) keeps its own scroll, zoom and
+// range, whatever opened another one: the breadcrumb, a double-click, undo. One opened for the first
+// time shows all of itself. The range is in the times of its timeline, so it never crosses over.
+useProjectStore.subscribe((s, previous) => {
+  if (s.state === previous.state || !previous.state || !s.state) return;
+  if (s.state.project.id !== previous.state.project.id) {
+    left.clear();
+    timelineViewStore.setState({ viewport: DEFAULT_VIEWPORT, range: EMPTY_RANGE });
+    return;
+  }
+  const from = timelineKey(previous.state);
+  const to = timelineKey(s.state);
+  if (from === to) return;
+  const { viewport, range, width } = timelineViewStore.getState();
+  left.set(from, { viewport, range });
+  timelineViewStore.setState(
+    left.get(to) ?? { viewport: zoomToFit(s.state.project.duration, width), range: EMPTY_RANGE },
+  );
+});

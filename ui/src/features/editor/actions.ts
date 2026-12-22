@@ -36,6 +36,13 @@ import { fileActions } from "@/features/project/fileActions";
 import { checkForUpdates } from "@/features/updater/updater";
 import { toggleVoiceover } from "@/features/voiceover/voiceoverStore";
 import {
+  combineSelection,
+  combineState,
+  openSelectedCompound,
+  selectedCompound,
+  uncombineSelection,
+} from "@/features/timeline/compounds";
+import {
   addBeatMarker,
   addTimelineMarker,
   copyClipAttributes,
@@ -89,6 +96,7 @@ import { keyframeSelectionStore } from "@/stores/keyframeSelectionStore";
 import { playheadStore, previewTimeline } from "@/stores/playheadStore";
 import { type ProjectState, useProjectStore } from "@/stores/projectStore";
 import { clearSelection, selectAll, selectionStore } from "@/stores/selectionStore";
+import { openCompoundsOf } from "@/stores/openTimeline";
 import { clearRange } from "@/stores/timelineViewStore";
 import { useUiStore } from "@/stores/uiStore";
 
@@ -151,6 +159,12 @@ export type ActionContext = {
   canGroup: boolean;
   /** A selected clip is in a group. */
   canUngroup: boolean;
+  /** The selection has a clip that draws, so it can become a compound clip (F2.90). */
+  canCombine: boolean;
+  /** Exactly one compound clip is selected: uncombine and open act on it. */
+  compoundSelected: boolean;
+  /** The inside of a compound clip is open instead of the main timeline. */
+  insideCompound: boolean;
   /** A selected clip still plays its own sound, so detach audio applies (F1.50). */
   canDetach: boolean;
   /** The first selected clip is media on a video or audio track, so replace media applies (F1.51). */
@@ -203,6 +217,8 @@ export type ClipFlags = Pick<
   | "linkToggle"
   | "canGroup"
   | "canUngroup"
+  | "canCombine"
+  | "compoundSelected"
   | "canDetach"
   | "canReplace"
   | "canReverse"
@@ -281,6 +297,9 @@ export type ActionId =
   | "select-backward"
   | "group"
   | "ungroup"
+  | "combine"
+  | "uncombine"
+  | "open-compound"
   | "link-toggle"
   | "detach-audio"
   | "replace-media"
@@ -471,8 +490,9 @@ export const ACTIONS: readonly Action[] = [
     blockDefault: true,
     // Something to export. Also while an export runs: a frame can be exported beside it, and the
     // dialog offers only that then (export.md §10.2).
-    enabled: (ctx) => editing(ctx) && ctx.canPlay,
-    run: openExportDialog,
+    // An open compound clip can be empty while the project is not.
+    enabled: (ctx) => editing(ctx) && (ctx.canPlay || ctx.insideCompound),
+    run: () => void openExportDialog(),
   },
   {
     id: "project-settings",
@@ -798,6 +818,30 @@ export const ACTIONS: readonly Action[] = [
     scope: "timeline",
     enabled: (ctx) => editing(ctx) && ctx.canUngroup,
     run: () => void ungroupSelection(),
+  },
+  // F2.90 (design `compound-group-speed-curves.md` §4). A double-click on a compound opens it too.
+  {
+    id: "combine",
+    label: t.edit.combine,
+    shortcuts: [{ key: "g", alt: true, code: "KeyG" }],
+    scope: "timeline",
+    enabled: (ctx) => editing(ctx) && ctx.canCombine,
+    run: () => void combineSelection(),
+  },
+  {
+    id: "uncombine",
+    label: t.edit.uncombine,
+    shortcuts: [{ key: "g", alt: true, shift: true, code: "KeyG" }],
+    scope: "timeline",
+    enabled: (ctx) => editing(ctx) && ctx.compoundSelected,
+    run: () => void uncombineSelection(),
+  },
+  {
+    id: "open-compound",
+    label: t.edit.openCompound,
+    scope: "timeline",
+    enabled: (ctx) => editing(ctx) && ctx.compoundSelected,
+    run: () => void openSelectedCompound(),
   },
   {
     id: "link-toggle",
@@ -1225,6 +1269,11 @@ export const MENUS: readonly Menu[] = [
       "group",
       "ungroup",
       "link-toggle",
+      SEPARATOR,
+      "combine",
+      "uncombine",
+      "open-compound",
+      SEPARATOR,
       "detach-audio",
       "replace-media",
       SEPARATOR,
@@ -1327,6 +1376,8 @@ const NO_CLIP_FLAGS: ClipFlags = {
   textClip: null,
   canGroup: false,
   canUngroup: false,
+  canCombine: false,
+  compoundSelected: false,
   canMergeCaptions: false,
   canKeyframe: false,
   hasKeyframes: false,
@@ -1359,6 +1410,7 @@ export function actionContext(
     redoLabel: history?.redoLabel ?? null,
     magnetic: state?.project.magnetic ?? false,
     canPlay: (state?.project.duration ?? 0) > 0,
+    insideCompound: openCompoundsOf(state).length > 0,
     hasCaptions: captionTracks(state?.project.tracks ?? []).length > 0,
     ...flags,
     ...selection,
@@ -1415,6 +1467,8 @@ export function clipFlags(state: ProjectState | null, selected: readonly ClipId[
     linkToggle: linkToggle(tracks, selected),
     canGroup: canGroup(tracks, selected),
     canUngroup: canUngroup(tracks, selected),
+    canCombine: combineState(tracks, state?.project.mainTrack, selected) !== null,
+    compoundSelected: selectedCompound(tracks, selected) !== null,
     canDetach: canDetachAudio(tracks, selected),
     canReplace: first !== null && canReplaceMedia(first.track.kind, first.clip),
     canReverse: reverse !== null,

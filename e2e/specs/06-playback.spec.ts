@@ -53,7 +53,8 @@ test("the master popover turns the limiter off and on as undoable edits", async 
   await page.getByTestId("master-volume").click();
   const limiter = page.getByTestId("master-volume-popover").getByTestId("master-limiter");
   await expect(limiter).toBeChecked();
-  await limiter.uncheck();
+  // A plain click: the box follows Rust's answer, and `uncheck()` fails unless it flips at once.
+  await limiter.click();
   await waitForSnapshot(page, (s) => !s.project.masterLimiter, "the limiter off");
   await expect(limiter).not.toBeChecked();
   await page.keyboard.press("Escape");

@@ -26,7 +26,7 @@ import { BEAT_MARKER_COLOR, beatOffset, beatTarget } from "./beatMarker";
 import type { GapSelection } from "./gap";
 import type { HitTrack } from "./hitTest";
 import { findClip, linkToggle } from "./linking";
-import { freezeTarget, mediaKinds, reverseState } from "./retime";
+import { freezesCompound, freezeTarget, mediaKinds, reverseState } from "./retime";
 import { clipsBeyond } from "./selection";
 import { type CutSelection, locateCut } from "./transitions";
 
@@ -188,6 +188,14 @@ export async function freezeAtPlayhead() {
   const project = useProjectStore.getState().state?.project;
   const at = playhead();
   const clip = project ? freezeTarget(project.tracks, mediaKinds(project.media), selectedClips(), at) : null;
+  if (project && freezesCompound(project, selectedClips(), clip, at)) {
+    showToast({
+      tone: "info",
+      text: t.timeline.compound.freezeRefused,
+      detail: t.timeline.compound.openInstead,
+    });
+    return;
+  }
   const created = await run(commands.insertFreezeFrame(clip, at));
   if (created !== undefined) setSelection([created]);
 }

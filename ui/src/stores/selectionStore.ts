@@ -4,6 +4,7 @@ import type { ClipId } from "@/bindings";
 import { type GapSelection, locateGap } from "@/features/timeline/gap";
 import { allClips, pruneSelection } from "@/features/timeline/selection";
 import { type CutSelection, locateCut } from "@/features/timeline/transitions";
+import { timelineKey } from "@/stores/openTimeline";
 import { useProjectStore } from "@/stores/projectStore";
 
 /**
@@ -59,9 +60,14 @@ export function selectAll() {
 
 // After every `project-changed`, drop ids that no longer exist, and the gap once it is closed or
 // filled, so undo, delete or opening another project never leaves ghost selections.
-useProjectStore.subscribe((s) => {
+useProjectStore.subscribe((s, previous) => {
   const { clips, gap, cut } = selectionStore.getState();
   if (clips.length === 0 && gap === null && cut === null) return;
+  // Another timeline is open (a compound clip opened or left, also by undo): nothing carries over.
+  if (timelineKey(s.state) !== timelineKey(previous.state)) {
+    clearSelection();
+    return;
+  }
   const tracks = s.state?.project.tracks ?? [];
   const kept = pruneSelection(tracks, clips);
   const keptGap = gap && locateGap(tracks, gap) ? gap : null;

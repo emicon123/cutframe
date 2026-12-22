@@ -42,6 +42,9 @@ const ctx = (overrides: Partial<ActionContext> = {}): ActionContext => ({
   linkToggle: null,
   canGroup: false,
   canUngroup: false,
+  canCombine: false,
+  compoundSelected: false,
+  insideCompound: false,
   canDetach: false,
   canReplace: false,
   canReverse: false,
@@ -283,6 +286,8 @@ describe("shortcutGroups", () => {
       { id: "select-backward", label: t.edit.selectBackward, keys: ["Ctrl+Shift+Left"] },
       { id: "group", label: t.edit.group, keys: ["Ctrl+G"] },
       { id: "ungroup", label: t.edit.ungroup, keys: ["Ctrl+Shift+G"] },
+      { id: "combine", label: t.edit.combine, keys: ["Alt+G"] },
+      { id: "uncombine", label: t.edit.uncombine, keys: ["Alt+Shift+G"] },
       { id: "freeze-frame", label: t.edit.freezeFrame, keys: ["Shift+F"] },
       { id: "add-text", label: t.edit.addText, keys: ["T"] },
       { id: "edit-text", label: t.edit.editText, keys: [t.keys.enter] },
@@ -357,7 +362,7 @@ describe("export action", () => {
     expect(item(ctx())).toMatchObject({ label: t.file.export, shortcut: "Ctrl+E", disabled: false });
     expect(getAction("export").blockDefault).toBe(true);
     getAction("export").run();
-    expect(useExportStore.getState().dialogOpen).toBe(true);
+    await vi.waitFor(() => expect(useExportStore.getState().dialogOpen).toBe(true));
     useExportStore.setState({ dialogOpen: false });
   });
 
@@ -601,6 +606,19 @@ describe("clipFlags", () => {
     },
   } as unknown as ProjectState;
 
+  it("offers export from inside an empty compound clip, and compound edits when they apply (F2.90)", () => {
+    const enabled = (id: "export" | "combine" | "uncombine" | "open-compound", c: Partial<ActionContext>) =>
+      isEnabled(getAction(id), ctx(c));
+    expect(enabled("export", { canPlay: false })).toBe(false);
+    expect(enabled("export", { canPlay: false, insideCompound: true })).toBe(true);
+    expect(enabled("combine", {})).toBe(false);
+    expect(enabled("combine", { canCombine: true })).toBe(true);
+    for (const id of ["uncombine", "open-compound"] as const) {
+      expect(enabled(id, { clipsSelected: true })).toBe(false);
+      expect(enabled(id, { compoundSelected: true })).toBe(true);
+    }
+  });
+
   it("derives group and ungroup from the selection with its companions", () => {
     expect(clipFlags(state, ["a", "b"])).toMatchObject({ canGroup: true, canUngroup: false });
     expect(clipFlags(state, ["a"])).toMatchObject({ canGroup: false, canUngroup: false });
@@ -613,6 +631,8 @@ describe("clipFlags", () => {
       linkToggle: null,
       canGroup: false,
       canUngroup: false,
+      canCombine: false,
+      compoundSelected: false,
       canDetach: false,
       canReplace: false,
       canReverse: false,

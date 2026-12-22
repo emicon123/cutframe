@@ -156,9 +156,9 @@ directly, so a drag or a playhead move does not re-render React.
 | `toastStore` | `stores/toastStore.ts` | `create` | the shown toasts (oldest first, at most 4; a repeated message moves to the end with a count) |
 | `uiStore` | `stores/uiStore.ts` | `create` | `view`, `started`, dialog flags, the left panel tab (`leftTab`), media panel layout/sort/filter, panel collapse mirror, `layoutVersion`, timeline `snapping`, track height, thumbnail size, ripple trim, markers panel open, rename request (persisted preferences in `localStorage`) |
 | `useCaptionStore` | `features/captions/captionStore.ts` | `create` | the auto captions dialog, the running transcription, the captions panel's track, *Apply to all captions*, the caption field caret |
-| `selectionStore` | `stores/selectionStore.ts` | `createStore` | selected clip ids **or** one selected gap **or** one selected cut (`{ clip }`, the clip before it; task 0550); pruned after every `project-changed` |
+| `selectionStore` | `stores/selectionStore.ts` | `createStore` | selected clip ids **or** one selected gap **or** one selected cut (`{ clip }`, the clip before it; task 0550); pruned after every `project-changed`, cleared when another timeline is open (`timelineKey`) |
 | `playheadStore` | `stores/playheadStore.ts` | `createStore` | mirror of the engine transport from `playback-tick`: time (flicks), state, rate, loop, dropped frames, the newest seek generation; `seekTo` / `stepTo` move it optimistically and send `seek` / `stepFrames` |
-| `timelineViewStore` | `stores/timelineViewStore.ts` | `createStore` | timeline viewport (scroll, zoom), lane width and the in/out `range`; read by the canvas, the zoom slider and the navigation/zoom actions |
+| `timelineViewStore` | `stores/timelineViewStore.ts` | `createStore` | timeline viewport (scroll, zoom), lane width and the in/out `range`, all kept per timeline (main and each compound clip) of the open project; read by the canvas, the zoom slider and the navigation/zoom actions |
 | `importStore` | `stores/importStore.ts` | `create` | running import/background jobs, per-file results, the last import summary |
 | `mediaDragStore` | `stores/mediaDragStore.ts` | `create` | the media item being dragged from the panel to the timeline |
 | `relinkStore` | `features/media-bin/relinkStore.ts` | `create` | the relink dialog's target and per-file outcomes |
@@ -256,7 +256,7 @@ in-window `MainMenu` stays on macOS, since the native menu holds none of the edi
 
 Actions: File (home, new, open, save, save as, import, project settings, exit), Edit (undo, redo,
 cut, copy, paste, duplicate, split, delete, ripple delete, trim left/right, group (Ctrl+G), ungroup
-(Ctrl+Shift+G), link toggle, detach audio, freeze frame (Shift+F), reverse (toggle),
+(Ctrl+Shift+G), combine, uncombine and open a compound clip, link toggle, detach audio, freeze frame (Shift+F), reverse (toggle),
 add text (T), edit text (Enter, the one selected title), magnetic, select all, deselect, history panel,
 preferences), View (media bin, inspector, history panel, zoom in/out/to fit,
 go to start/end, previous/next edit point, frame step back/forward by 1 and 10, reset panel layout,
@@ -625,6 +625,26 @@ the adjustment track under the pointer, or the first one with room, or a new one
 `add-adjustment-layer` (timeline toolbar, Edit menu, lane context menu) adds a neutral `adjust`
 clip at the playhead the same way and selects it. The export dialog lists LUTs that a clip uses
 and whose file is missing (`missingLutsInUse`) as a warning; they never block the export.
+
+**Compound clips** (task 0640, F2.90, design `compound-group-speed-curves.md` §4). Which timeline is
+open is Rust's: `ProjectView.openCompounds`, read through `stores/openTimeline.ts`. `openTimeline(path)`
+sends `openCompound` and resolves once the project and playhead stores show the answer. The path can
+change without the UI asking (undo, redo, history), so everything that depends on it follows
+`projectStore`: `selectionStore` clears itself, `timelineViewStore` swaps scroll, zoom and in/out range
+(a timeline opened for the first time is fitted), `CompoundBreadcrumb` lists the levels.
+- *Edit* (`timeline/compounds.ts`): `combine` (Alt+G, sends the localised numbered name), `uncombine`
+  (Alt+Shift+G) and `open-compound`, also in the clip menu; a double-click on a compound opens it, after
+  the transition, volume point and volume line checks. What cannot be done is said in an info toast with
+  the reason: main clips that are not neighbours, a retimed compound, freeze frame on a compound; after
+  uncombining a compound with settings of its own, a toast says that they are gone.
+- *Timeline*: colour token `--clip-compound`, dark bands at both ends, the layers sign before the name
+  and a badge with the number of clips; no filmstrip or waveform.
+- *Inspector*: transform with crop and fit (ratios of the canvas), looks, effects, audio, keyframes and
+  speed work as on media clips; tracking and face blur need a media clip and stay hidden. With nothing
+  selected, duration and track count are labelled as the compound's.
+- *Export*: `openExportDialog` is the only way to the dialog and leaves the compound first, so range, cover
+  and still times are main-timeline times. The caption and missing-LUT notices of the dialog count the
+  main timeline only: what is inside compounds is not sent to the UI.
 
 **Transitions on the timeline** (task 0550, F2.21-F2.27): video tracks draw a block over each
 transition's window in the lower half of the two clips (the upper half stays for clip moves and

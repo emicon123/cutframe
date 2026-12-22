@@ -236,6 +236,10 @@ export const en = {
     magnetic: "Magnetic main track",
     group: "Group clips",
     ungroup: "Ungroup clips",
+    /** F2.90: the selected clips become one clip, which can be opened and taken apart again. */
+    combine: "Combine into compound clip",
+    uncombine: "Uncombine compound clip",
+    openCompound: "Open compound clip",
     /** Static name of the link toggle (shortcut reference); the menu shows `link` or `unlink`. */
     linkToggle: "Link / unlink clips",
     link: "Link clips",
@@ -1203,6 +1207,9 @@ export const en = {
     sampleRate: "Sample rate",
     duration: "Duration",
     tracks: "Tracks",
+    /** The two above while a compound clip is open: they are the compound's. */
+    compoundDuration: "Compound clip duration",
+    compoundTracks: "Compound clip tracks",
     /** Header while clips are selected. */
     clip: (count: number) => (count === 1 ? "Clip" : `${count} clips`),
     /** The selected clips share no editable property. */
@@ -2105,6 +2112,25 @@ export const en = {
       speed: (factor: string) => `${factor}×`,
       reverse: "Reverse",
       freeze: "Freeze",
+    },
+    /** Compound clips (F2.90, design `compound-group-speed-curves.md` §4). */
+    compound: {
+      /** Name of a new one, numbered so that it is free. */
+      name: (n: number) => `Compound clip ${n}`,
+      /** Badge on the clip: how many clips are in it. */
+      clips: (n: number) => (n === 1 ? "1 clip" : `${n} clips`),
+      /** The way back above the tracks, and its first level. */
+      breadcrumb: "Open timeline",
+      main: "Main timeline",
+      combineFailed: "These clips could not be combined",
+      notNeighbours: "Clips combined from the main track must be next to each other.",
+      uncombineRefused: "This compound clip cannot be uncombined yet",
+      retimed: "Set its speed to 1×, without a curve or reverse, and try again.",
+      uncombined: "Compound clip uncombined",
+      settingsDropped:
+        "What was set on the compound clip itself (such as effects, transform, volume or markers) is gone. Undo brings it back.",
+      freezeRefused: "A compound clip has no frame to freeze",
+      openInstead: "Open the compound clip and freeze a clip inside it.",
     },
     rippleTrim: "Ripple trim",
     rippleTrimOn: "Ripple trim on: a trimmed edge moves the later clips",

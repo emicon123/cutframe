@@ -83,6 +83,7 @@ function ClipInspector({ items, project }: { items: InspectorItem[]; project: Pr
 }
 
 function ProjectInfo({ project }: { project: ProjectView_Serialize }) {
+  const inside = project.openCompounds.length > 0;
   return (
     <div className="flex flex-col gap-4 overflow-y-auto p-3">
       {/* Remount on outside changes (undo/redo) so the field shows the model's name. */}
@@ -94,8 +95,11 @@ function ProjectInfo({ project }: { project: ProjectView_Serialize }) {
         </Row>
         <Row label={t.inspector.frameRate}>{formatFrameRate(project.settings.frameRate)}</Row>
         <Row label={t.inspector.sampleRate}>{(project.settings.sampleRate / 1000).toFixed(1)} kHz</Row>
-        <Row label={t.inspector.duration}>{formatTimecode(project.duration, project.settings.frameRate)}</Row>
-        <Row label={t.inspector.tracks}>{project.tracks.length}</Row>
+        {/* Inside a compound clip both are the compound's, not the project's. */}
+        <Row label={inside ? t.inspector.compoundDuration : t.inspector.duration}>
+          {formatTimecode(project.duration, project.settings.frameRate)}
+        </Row>
+        <Row label={inside ? t.inspector.compoundTracks : t.inspector.tracks}>{project.tracks.length}</Row>
       </dl>
       <Separator />
       <CanvasSection project={project} />

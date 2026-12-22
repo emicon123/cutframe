@@ -194,7 +194,9 @@ export function clipFraction(clip: { start: Time; duration: Time }, time: number
 
 /** The constant speed that plays a clip's used source in the time it takes now. */
 export function averageSpeed(clip: Pick<ClipView_Serialize, "source" | "sourceEnd" | "duration">): Speed {
-  if (clip.source.kind !== "media" || clip.sourceEnd == null || clip.duration <= 0) return NORMAL_SPEED;
-  const percent = ((clip.sourceEnd - clip.source.sourceIn) * 100) / clip.duration;
+  const { source } = clip;
+  if (source.kind !== "media" && source.kind !== "compound") return NORMAL_SPEED;
+  if (clip.sourceEnd == null || clip.duration <= 0) return NORMAL_SPEED;
+  const percent = ((clip.sourceEnd - source.sourceIn) * 100) / clip.duration;
   return clamp(Math.round(percent), MIN_SPEED, MAX_SPEED);
 }

@@ -21,12 +21,20 @@ export function mediaKinds(media: readonly { id: MediaId; kind: MediaKind }[]): 
 }
 
 /**
- * Whether a clip can change speed and play reversed: video and audio media clips. Images, freeze
+ * Whether a clip can change speed and play reversed: video, audio and compound clips. Images, freeze
  * frames, colour and text clips cannot (`setClipSpeed` and `setClipReverse` skip them), and neither
  * can a looping animated sticker, whose mapping ignores speed and direction.
  */
 export function isRetimable(source: ClipSource, kinds: MediaKinds): boolean {
+  if (source.kind === "compound") return true;
   return source.kind === "media" && source.loopLen == null && isRetimableKind(kinds.get(source.media));
+}
+
+/** The speed and direction a clip plays its source with: 1× forward for clips without either. */
+export function playbackOf(source: ClipSource): { speed: Speed; reverse: boolean } {
+  return source.kind === "media" || source.kind === "compound"
+    ? { speed: source.speed, reverse: source.reverse }
+    : { speed: NORMAL_SPEED, reverse: false };
 }
 
 /** Whether media of `kind` can be retimed: video and audio, not images. */
@@ -57,7 +65,7 @@ function speedBadge(speed: Speed): string {
 
 /**
  * The badges drawn on a clip: its speed when not 1× ("2×") or the curve sign, a reverse marker, a freeze-frame
- * marker. A plain clip gets one shared empty list, so the draw path allocates nothing for it.
+ * marker; a compound clip first says how many clips are in it. A plain clip gets one shared empty list, so the draw path allocates nothing for it.
  */
 export function clipBadges({
   source,
@@ -67,12 +75,14 @@ export function clipBadges({
   speedCurve?: SpeedCurveView | null;
 }): readonly ClipBadge[] {
   if (source.kind === "freeze") return [t.timeline.badges.freeze];
-  if (source.kind !== "media") return NO_BADGES;
-  if (!speedCurve && source.speed === NORMAL_SPEED && !source.reverse) return NO_BADGES;
+  const { speed, reverse } = playbackOf(source);
+  const compound = source.kind === "compound";
+  if (!compound && !speedCurve && speed === NORMAL_SPEED && !reverse) return NO_BADGES;
   const badges: ClipBadge[] = [];
+  if (compound) badges.push(t.timeline.compound.clips(source.clipCount));
   if (speedCurve) badges.push(CURVE_BADGE);
-  else if (source.speed !== NORMAL_SPEED) badges.push(speedBadge(source.speed));
-  if (source.reverse) badges.push(t.timeline.badges.reverse);
+  else if (speed !== NORMAL_SPEED) badges.push(speedBadge(speed));
+  if (reverse) badges.push(t.timeline.badges.reverse);
   return badges;
 }
 
@@ -109,6 +119,25 @@ export function freezeTarget(
 }
 
 /**
+ * Whether the freeze-frame action would meet a compound clip, which has no frames of its own to
+ * freeze (§4.5): a selected one under `at`, or without a `target` (`freezeTarget`) the main-track
+ * one there, which Rust would pick.
+ */
+export function freezesCompound(
+  project: { tracks: readonly (RetimeTrack & { id: string })[]; mainTrack: string },
+  selected: readonly ClipId[],
+  target: ClipId | null,
+  at: number,
+): boolean {
+  const under = (clip: RetimeTrack["clips"][number]) =>
+    clip.source.kind === "compound" && clip.start <= at && at < clip.start + clip.duration;
+  if (target !== null) return false;
+  return project.tracks.some((track) =>
+    track.clips.some((clip) => (track.id === project.mainTrack || selected.includes(clip.id)) && under(clip)),
+  );
+}
+
+/**
  * What the reverse toggle does with `selected`: `null` when no selected clip can be reversed,
  * otherwise whether they all play reversed already (then the toggle turns reverse off).
  */
@@ -125,7 +154,7 @@ export function reverseState(
     for (const clip of track.clips) {
       if (!wanted.has(clip.id) || !isRetimable(clip.source, kinds)) continue;
       any = true;
-      if (clip.source.kind === "media" && !clip.source.reverse) all = false;
+      if (!playbackOf(clip.source).reverse) all = false;
     }
   return any ? { reversed: all } : null;
 }

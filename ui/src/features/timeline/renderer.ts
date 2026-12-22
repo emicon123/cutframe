@@ -83,6 +83,8 @@ export type TimelineTheme = {
   transition: string;
   /** Volume line on clips with sound (halo in `badge`). */
   volume: string;
+  /** Compound clips (F2.90). */
+  compound: string;
 };
 
 /** Reads the colour tokens from CSS custom properties defined in `index.css`. */
@@ -117,6 +119,7 @@ export function readTheme(element: Element): TimelineTheme {
     badge: v("--clip-badge"),
     transition: v("--clip-transition"),
     volume: v("--clip-volume"),
+    compound: v("--clip-compound"),
   };
 }
 
@@ -186,6 +189,9 @@ const LABEL_SHADE_HEIGHT = 40;
 const BADGE_HEIGHT = 15;
 const BADGE_PADDING = 5;
 const BADGE_GAP = 4;
+/** Width of the stacked layers before a compound clip's name, and of the bands at its ends. */
+const COMPOUND_SIGN_WIDTH = 13;
+const COMPOUND_EDGE_WIDTH = 4;
 /** Width of the wave on the speed-curve badge. */
 const CURVE_SIGN_WIDTH = 14;
 
@@ -279,6 +285,7 @@ export function clipLabel(clip: Pick<ClipView, "name" | "source">): string {
 function clipFill(clip: ClipView, kind: TrackKind, theme: TimelineTheme): string {
   // A colour label (F2.92) wins over the track colour; colour cards show their colour.
   if (clip.color) return clip.color;
+  if (clip.source.kind === "compound") return theme.compound;
   return clip.source.kind === "color" ? clip.source.color : theme.clip[kind];
 }
 
@@ -303,12 +310,15 @@ function drawClips(ctx: CanvasRenderingContext2D, track: TrackView, top: number,
     ctx.clip();
     if (offline) drawHatch(ctx, x, top, w, theme.invalid, height);
     else if (fromMedia) drawClipMedia(ctx, clip, source.media, track.kind, x, w, top, scene);
+    else if (source.kind === "compound") drawCompoundEdges(ctx, x, w, top + BODY_TOP, body, theme);
     // F1.36: the name, and the length under it (with the offline note for a missing file).
     ctx.fillStyle = theme.clipText;
     ctx.font = "500 12px 'Inter Variable', sans-serif";
     ctx.textBaseline = "top";
     const left = Math.max(x, 0) + 8;
-    ctx.fillText(clipLabel(clip), left, top + 9);
+    const sign = source.kind === "compound" ? COMPOUND_SIGN_WIDTH + 5 : 0;
+    if (sign > 0) drawCompoundSign(ctx, left, top + 15, theme.clipText);
+    ctx.fillText(clipLabel(clip), left + sign, top + 9);
     const duration = scene.durationText(clip.duration);
     ctx.font = "500 11px 'Inter Variable', sans-serif";
     ctx.globalAlpha = 0.75 * alpha;
@@ -325,7 +335,7 @@ function drawClips(ctx: CanvasRenderingContext2D, track: TrackView, top: number,
     const markRight = Math.min(x + w, width) - 10;
     if (clip.link && w >= LINK_MARK_MIN_WIDTH) drawLinkMark(ctx, markRight, top + 13, theme.clipText);
     const groupMark = groupMarkOffset(clip, w);
-    if (groupMark !== null) drawGroupMark(ctx, markRight - groupMark, top + 13, theme.clipText);
+    if (groupMark !== null) drawGroupMark(ctx, markRight - groupMark, top + 13, theme);
     drawClipMarkers(ctx, clip, x, w, top, height, theme);
     if (hasVolumeLine(clip)) drawVolumeLine(ctx, clip, x, w, top, scene, alpha, track.locked);
     ctx.restore();
@@ -756,11 +766,54 @@ export function groupMarkOffset(clip: Pick<ClipView, "link" | "group">, w: numbe
   return w >= LINK_MARK_MIN_WIDTH + offset ? offset : null;
 }
 
-/** Two overlapping squares at the top right of a grouped clip (design §2.5). */
-function drawGroupMark(ctx: CanvasRenderingContext2D, right: number, y: number, color: string) {
+/** Three stacked layers: the clip holds other clips (F2.90). */
+function drawCompoundSign(ctx: CanvasRenderingContext2D, x: number, mid: number, color: string) {
+  const half = COMPOUND_SIGN_WIDTH / 2;
   ctx.save();
   ctx.strokeStyle = color;
-  ctx.globalAlpha *= 0.85;
+  ctx.lineWidth = 1.3;
+  ctx.lineJoin = "round";
+  ctx.beginPath();
+  ctx.moveTo(x + half, mid - 6);
+  ctx.lineTo(x + 2 * half, mid - 2.5);
+  ctx.lineTo(x + half, mid + 1);
+  ctx.lineTo(x, mid - 2.5);
+  ctx.closePath();
+  for (const y of [mid + 0.5, mid + 3.5]) {
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + half, y + 3.5);
+    ctx.lineTo(x + 2 * half, y);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** Darker bands at both ends of a compound clip, like the sides of a box (clipped to the body). */
+function drawCompoundEdges(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  w: number,
+  y: number,
+  height: number,
+  theme: TimelineTheme,
+) {
+  if (w < COMPOUND_EDGE_WIDTH * 4) return;
+  ctx.fillStyle = theme.badge;
+  ctx.fillRect(x, y, COMPOUND_EDGE_WIDTH, height);
+  ctx.fillRect(x + w - COMPOUND_EDGE_WIDTH, y, COMPOUND_EDGE_WIDTH, height);
+}
+
+/**
+ * Two overlapping squares at the top right of a grouped clip (design §2.5), on a badge pill so
+ * that they stay readable over the name of a short clip and over a filmstrip.
+ */
+function drawGroupMark(ctx: CanvasRenderingContext2D, right: number, y: number, theme: TimelineTheme) {
+  ctx.save();
+  ctx.fillStyle = theme.badge;
+  ctx.beginPath();
+  ctx.roundRect(right - 12.5, y - 8.5, 18, 18, 4);
+  ctx.fill();
+  ctx.strokeStyle = theme.clipText;
   ctx.lineWidth = 1.5;
   for (const [dx, dy] of [
     [-9, -5],

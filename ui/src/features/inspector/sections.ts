@@ -71,10 +71,11 @@ export type InspectorSection = {
 export const hasVisual = (item: InspectorItem): boolean => item.clip.visual != null;
 
 /**
- * The clips that show a picture from a media file (video, image, freeze frame): crop and fit.
- * Colour and text clips are canvas-sized and ignore them.
+ * The clips that show a picture: one from a media file (video, image, freeze frame) or a compound
+ * clip's: crop and fit. Colour and text clips are canvas-sized and ignore them.
  */
-export const hasPicture = (item: InspectorItem): boolean => hasVisual(item) && item.media != null;
+export const hasPicture = (item: InspectorItem): boolean =>
+  hasVisual(item) && (item.media != null || item.clip.source.kind === "compound");
 
 /** Adjustment clips (F2.34): they draw nothing; only their Filter and Adjust tabs edit them. */
 export const isAdjustment = (item: InspectorItem): boolean => item.clip.source.kind === "adjustment";
@@ -85,12 +86,13 @@ export const hasLooks = (item: InspectorItem): boolean => hasVisual(item) || isA
 /** The clips that play sound: volume and fades (Audio section). */
 export const hasAudio = (item: InspectorItem): boolean => item.clip.audio != null;
 
-/** Video and audio media clips: speed, preserve pitch and reverse (Speed section). */
+/** Video, audio and compound clips: speed, preserve pitch and reverse (Speed section). */
 export const isRetimableItem = (item: InspectorItem): boolean =>
-  item.clip.source.kind === "media" &&
-  // A looping sticker ignores speed and direction (design `stickers-shapes.md` §3.2).
-  item.clip.source.loopLen == null &&
-  isRetimableKind(item.media?.kind);
+  item.clip.source.kind === "compound" ||
+  (item.clip.source.kind === "media" &&
+    // A looping sticker ignores speed and direction (design `stickers-shapes.md` §3.2).
+    item.clip.source.loopLen == null &&
+    isRetimableKind(item.media?.kind));
 
 /** Titles: the Text section and the style sections (design `text.md` §2). */
 export const isText = (item: InspectorItem): boolean => item.clip.source.kind === "text";

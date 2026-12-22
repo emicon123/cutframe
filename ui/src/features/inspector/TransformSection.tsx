@@ -366,6 +366,7 @@ export function TransformSection({ targets, project }: SectionProps) {
         <>
           <CropFields
             items={pictured}
+            canvas={project.settings}
             disabled={disabled}
             actions={
               <>
@@ -423,11 +424,16 @@ type PictureFieldProps = {
  * The display size the ratio presets compute insets from: the first clip's source, when every
  * clip's source is known and has the same shape (one inset set goes to all of them).
  */
-function presetSize(items: readonly InspectorItem[]): { width: number; height: number } | null {
-  const sizes = items.map(({ media }) => ({
-    width: media?.displayWidth ?? 0,
-    height: media?.displayHeight ?? 0,
-  }));
+function presetSize(
+  items: readonly InspectorItem[],
+  canvas: { width: number; height: number },
+): { width: number; height: number } | null {
+  const sizes = items.map(({ clip, media }) =>
+    // A compound clip's picture is the canvas.
+    clip.source.kind === "compound"
+      ? canvas
+      : { width: media?.displayWidth ?? 0, height: media?.displayHeight ?? 0 },
+  );
   const [first] = sizes;
   if (!first || sizes.some((size) => !(size.width > 0 && size.height > 0))) return null;
   const ratio = first.width / first.height;
@@ -441,7 +447,12 @@ const CROP_PROPERTY = {
   bottom: "cropBottom",
 } as const satisfies Record<keyof CropInsets, PropertyValue["property"]>;
 
-function CropFields({ items, disabled: locked, actions }: PictureFieldProps) {
+function CropFields({
+  items,
+  canvas,
+  disabled: locked,
+  actions,
+}: PictureFieldProps & { canvas: { width: number; height: number } }) {
   const visualOf = useVisualOf();
   const cropKeys = useKeyframeToggle(items, "crop");
   const disabled = locked || cropKeys.outside;
@@ -462,7 +473,7 @@ function CropFields({ items, disabled: locked, actions }: PictureFieldProps) {
   // A typed inset sets that edge only; Rust clamps it per clip against the opposite inset.
   const commitInset = (side: keyof CropInsets, value: number) =>
     commitOnce((v: number, phase) => sendCrop({ property: CROP_PROPERTY[side], value: v }, phase), value);
-  const size = presetSize(items);
+  const size = presetSize(items, canvas);
   const active = mixed ? null : size ? activeCropPreset(crop, size.width, size.height) : null;
 
   return (

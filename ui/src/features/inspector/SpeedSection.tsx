@@ -5,17 +5,10 @@
  */
 import { useState } from "react";
 
-import {
-  type ClipSource,
-  commands,
-  type CurvePoint,
-  type EditPhase,
-  type Speed,
-  SPEED_CURVE_PRESETS,
-} from "@/bindings";
+import { commands, type CurvePoint, type EditPhase, type Speed, SPEED_CURVE_PRESETS } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { MAX_SOUNDING_SPEED, NORMAL_SPEED, speedFactorText } from "@/features/timeline/retime";
+import { MAX_SOUNDING_SPEED, NORMAL_SPEED, playbackOf, speedFactorText } from "@/features/timeline/retime";
 import { t } from "@/i18n";
 import { beginGesture } from "@/ipc/gesture";
 import { formatTimecode } from "@/lib/time";
@@ -41,12 +34,8 @@ export function SpeedSection({ targets, project }: SectionProps) {
   // Preserve pitch is an audio property, so it goes to the clips that play sound.
   const sounding = targets.filter(hasAudio);
 
-  const speed = shared(targets, (item) => sourceSpeed(item.clip.source), NORMAL_SPEED);
-  const reverse = shared(
-    targets,
-    (item) => item.clip.source.kind === "media" && item.clip.source.reverse,
-    false,
-  );
+  const speed = shared(targets, (item) => playbackOf(item.clip.source).speed, NORMAL_SPEED);
+  const reverse = shared(targets, (item) => playbackOf(item.clip.source).reverse, false);
   const pitch = shared(sounding, (item) => item.clip.audio?.preservePitch ?? true, true);
   const duration = shared(targets, (item) => item.clip.duration, 0);
 
@@ -62,7 +51,10 @@ export function SpeedSection({ targets, project }: SectionProps) {
 
   const fastest = Math.max(
     ...targets.map((item) =>
-      Math.max(sourceSpeed(item.clip.source), ...(item.clip.speedCurve?.points ?? []).map((p) => p.speed)),
+      Math.max(
+        playbackOf(item.clip.source).speed,
+        ...(item.clip.speedCurve?.points ?? []).map((p) => p.speed),
+      ),
     ),
   );
   const muted = sounding.length > 0 && fastest > MAX_SOUNDING_SPEED;
@@ -212,13 +204,9 @@ function CurvePreview({ points }: { points: readonly CurvePoint[] }) {
     <svg
       aria-hidden
       viewBox={`-1 -1 ${PREVIEW.width + 2} ${PREVIEW.height + 2}`}
-      className="h-5 w-12 fill-none stroke-primary"
+      className="size-5 w-12 fill-none stroke-primary"
     >
       <path d={speedCurvePath(points, PREVIEW.width, PREVIEW.height)} strokeWidth={1.5} />
     </svg>
   );
-}
-
-function sourceSpeed(source: ClipSource): Speed {
-  return source.kind === "media" ? source.speed : NORMAL_SPEED;
 }

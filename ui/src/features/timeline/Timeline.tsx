@@ -112,6 +112,8 @@ import {
 import { addMediaClips } from "./addActions";
 import { createAutoScroll, USER_HOLD_MS } from "./autoScroll";
 import { ClipContextMenu } from "./ClipContextMenu";
+import { CompoundBreadcrumb } from "./CompoundBreadcrumb";
+import { openCompoundClip } from "./compounds";
 import { ReplaceMediaDialog } from "./ReplaceMediaDialog";
 import { closeReplaceMedia, replaceMediaStore } from "./replaceMediaStore";
 import { type Hit, hitTest } from "./hitTest";
@@ -158,6 +160,7 @@ export function Timeline() {
     <div className="flex h-full flex-col bg-timeline">
       <TimelineToolbar />
       <MarkersPanelSlot />
+      <CompoundBreadcrumb />
       <div className="flex min-h-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1 overflow-y-auto">
           <TrackHeaders
@@ -770,7 +773,7 @@ function TimelineCanvas({
     canvas.addEventListener("lostpointercapture", onPointerUp);
 
     // F2.02: a double-click on a title opens the docked editor below the preview; one on a
-    // clip's volume line resets the volume to 100 %.
+    // clip's volume line resets the volume to 100 %; one on a compound clip opens it (F2.90).
     const onDoubleClick = (event: MouseEvent) => {
       const rect = canvas.getBoundingClientRect();
       const tracks = useProjectStore.getState().state?.project.tracks ?? [];
@@ -787,7 +790,10 @@ function TimelineCanvas({
         return;
       }
       const hit = hitTest(x, y, tracks, viewport(), trackHeight);
-      if (hit.kind === "clip") editTextClip(tracks, hit.clip.id);
+      if (hit.kind !== "clip") return;
+      editTextClip(tracks, hit.clip.id);
+      // Opening pauses, which would spoil a voiceover take.
+      if (!useUiStore.getState().recording) void openCompoundClip(hit.clip.id);
     };
     canvas.addEventListener("dblclick", onDoubleClick);
 

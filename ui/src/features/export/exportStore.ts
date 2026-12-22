@@ -14,6 +14,7 @@ import {
 } from "@/bindings";
 import { t } from "@/i18n";
 import { run } from "@/stores/appStore";
+import { showMainTimeline } from "@/stores/openTimeline";
 import { useProjectStore } from "@/stores/projectStore";
 import { showToast } from "@/stores/toastStore";
 
@@ -234,8 +235,12 @@ export function finishExport(event: JobFinished): void {
   if (toast) showToast(toast);
 }
 
-export function openExportDialog(): void {
-  dispatch({ type: "dialog", open: true });
+/**
+ * Opens the export dialog, the only way to it. An open compound clip is left first: an export is
+ * the whole project, so the range, cover and still times must be times of the main timeline.
+ */
+export async function openExportDialog(): Promise<void> {
+  if (await showMainTimeline()) dispatch({ type: "dialog", open: true });
 }
 
 export function closeExportDialog(): void {

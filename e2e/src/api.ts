@@ -39,6 +39,10 @@ export type ClipSnapshot = {
   duration: number;
   source: { kind: string; [key: string]: unknown };
   visual: { [key: string]: unknown } | null;
+  /** The clip group (task 0640). */
+  group?: string | null;
+  /** The speed curve (task 0640); absent for a constant speed. */
+  speedCurve?: { points: { speed: number }[] } | null;
   /** Filters, `adjust` and effects (task 0540). */
   effects?: {
     id: string;
@@ -96,6 +100,8 @@ export type ProjectSnapshot = {
     /** The master true-peak limiter (audio-polish.md §3). */
     masterLimiter: boolean;
     tracks: TrackSnapshot[];
+    /** The open compound clips, outermost first (task 0640); empty on the main timeline. */
+    openCompounds: { clip: string; name: string }[];
     media: MediaSnapshot[];
     /** Tracked objects (task 0766): media-time span of each, no samples. */
     trackedRegions?: {
