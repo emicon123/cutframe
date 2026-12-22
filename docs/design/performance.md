@@ -469,10 +469,11 @@ the tests build in many places, so it is a task of its own. It was not prototype
 
 ```rust
 pub struct MemoryReading { pub budget: u64, pub used: u64 }        // bytes, this process
-pub struct BudgetInputs { pub device: DeviceKind, pub vram: Option<MemoryReading>, pub ram_total: u64 }
+pub struct BudgetInputs { pub device: DeviceKind, pub vram: Option<MemoryReading>, pub ram_total: Option<u64> }
 pub struct Budgets {
     pub source_cache: u64, pub raster_cache: u64, pub image_cache: u64,
     pub max_readers: usize, pub max_hw_readers: usize, pub heavy_threshold: u32,
+    pub lookahead: Time, pub half_quality: bool,                    // what `degraded` changes
 }
 pub enum Pressure { Normal, Tight, Critical }
 pub fn budgets(inputs: &BudgetInputs) -> Budgets;                       // pure
@@ -500,6 +501,27 @@ pub fn degraded(base: Budgets, pressure: Pressure) -> Budgets;          // pure
 - Export keeps its own `CacheBudget::EXPORT` and reader limits: it must not depend on what the
   preview does.
 
+**As built (B6), where it differs or adds:**
+
+- **Reading:** the adapter comes from wgpu itself (`Adapter::as_hal`, `raw_adapter()`), so no LUID
+  lookup. `ram_total` (`GlobalMemoryStatusEx`, feature `Win32_System_SystemInformation`) is an
+  `Option`: unknown counts as enough.
+- **Forced budget:** `CUTFRAME_VRAM_BUDGET_MB=<n>` replaces the budget and keeps the real usage, so
+  a manual run gets under pressure and recovers when it really frees memory. Tests inject whole
+  readings (`PreviewSetup::vram`).
+- **Shell:** `PreviewSetup::on_memory_pressure(Pressure)`, on the preview thread, only on changes;
+  `Pressure::holds_derived_work()` is true for `Tight` and `Critical`. A preview that gives up its
+  GPU reports `Normal`.
+- **An idle preview wakes once a second while the level is not `Normal`** (it presents nothing).
+  Reading only while awake would leave the shell's jobs held for as long as the user does nothing.
+  At `Normal` it sleeps without a timer, as before.
+- **What is on screen is never dropped.** Lower limits close only readers that the last frame did
+  not use and that are not primed for a clip about to start; the others go when they fall idle.
+  So 3 visible hardware readers stay 3 under `Critical`; a layer that appears later decodes in
+  software. After recovery that software reader keeps going while it is visible: reopening it would
+  stall the picture. Images and source textures of the current frame stay too, also over the budget.
+- **Half quality** lowers `Full` only; a user who chose `Half` or a quarter keeps it.
+
 ### 6.2 Present-rate log and spans
 
 The 5 s "preview present rate" line gains p50/p95 in ms for `plan`, `fetch`, `convert`, `composite`
@@ -507,7 +529,32 @@ and `present` (CPU time to record and submit; GPU time only where timestamp quer
 and `vram_used_mb`, `vram_budget_mb`, `pressure`, `source_cache_mb`, `readers`, `hw_readers`,
 `proxy_layers`, `cached_frames`. The same five steps are `tracing` spans at `trace` level.
 
+As built: each step is one field `"p50/p95"` (`convert_ms=1.43/6.29`), because `tracing` allows
+about 32 fields per event. `convert` and `composite` count only frames that were composited:
+re-presents of an unchanged canvas would hide the cost behind zeros. `present` starts after the
+surface is acquired, so it does not count the wait for vsync. The samples live in buffers allocated
+once. `cached_frames` comes with the render cache (B7).
+
+**Checked on the reference laptop (B6, release, 2026-12-22).** Three 4K HEVC layers playing into a
+960 x 540 window for 12 s (`preview::memory_tests`, ignored) while a forced reading went 50 %, 90 %,
+97 %, 50 %:
+
+| Second | Level | Canvas | Source cache | Hardware readers | Presents/s, Iris Xe / RTX 3070 Ti |
+|---|---|---|---|---|---|
+| 1 | Normal | 960 x 540 | 189 MB | 3 | 138 / 144 |
+| 3 | Tight | 960 x 540 | 94 MB | 3 | 135 / 144 |
+| 6 | Critical, one layer ended at 5 s | 480 x 270 | 95 MB | 2 | 143 / 144 |
+| 8 | Critical, a third layer starts | 480 x 270 | 95 MB | 2, and 1 software | 78 / 130 |
+| 11 | Normal | 960 x 540 | 189 MB | 2, and 1 software | 124 / 132 |
+
+The picture never stopped (longest gap 59 ms, at the start). The one visible cost is a third 4K
+layer that starts under `Critical` and has to decode in software: about 30 (Iris Xe) and 25 (RTX)
+dropped frames in its first second.
+
 ### 6.3 The two misses of render-graph.md §13
+
+**Results (B8): render-graph.md §13.** The gather stays (-17 % on the Iris Xe); the 2 ms budget is
+still missed by the original measurement. The plan was:
 
 - **4K P010 convert, 3.04 ms (budget 2):** replace the four `textureLoad`s per bilinear tap with one
   `textureGather` per plane component (a non-filtering sampler, coordinates at the shared texel

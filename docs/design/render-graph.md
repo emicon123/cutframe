@@ -376,7 +376,9 @@ Consequences:
    0.1 % of a 4K HDR frame: the sampler's limited weight precision is amplified by the
    BT.2020→BT.709 matrix and the gamut clip. With `f32` filtering hardware and software decode
    match on every GPU (a handful of near-black pixels at the clip differ by up to 6/255). Cost:
-   about +0.7 ms per 4K convert on the iGPU (§13). Images are uploaded as RGBA8 in stored
+   about +0.7 ms per 4K convert on the iGPU (§13). Since task 0700 the four texels of a tap come
+   from one `textureGather` per plane component (a non-filtering sampler at the shared texel
+   corner) with the same `f32` weights: same arithmetic, 17 % less GPU time on the iGPU. Images are uploaded as RGBA8 in stored
    orientation (`ConvertParams::for_image`: no matrix, full range) and turned by the pass.
 
 The constants and the tone curve also exist as plain Rust functions (`engine::color`), the
@@ -574,7 +576,7 @@ WARP) decodes in software; 4K60 HEVC then costs about 2 cores per reader.
 | Level | Lives on | Key | Bound | Purpose |
 |---|---|---|---|---|
 | Decode-ahead queue | each reader | pts | `READER_QUEUE_DEPTH = 6` frames (GPU); CPU frames also capped at 160 MB per reader | Smooth playback, progressive scrub (playback.md §7) |
-| Source textures | render thread | `(media, pts or image, convert size, ConvertParams)` | LRU, 256 MB of GPU memory for the preview, 2 frames per source for export | Paused edits (opacity slider, move, trim) re-composite without decoding or converting; a 24 fps clip in a 60 fps project converts each source frame once; images convert once |
+| Source textures | render thread | `(media, pts or image, convert size, ConvertParams)` | LRU, 128–256 MB of GPU memory for the preview by machine, half under memory pressure (performance.md §6.1), 512 MB and 2 frames per source for export | Paused edits (opacity slider, move, trim) re-composite without decoding or converting; a 24 fps clip in a 60 fps project converts each source frame once; images convert once |
 | Last canvas | render thread | the `RenderPlan` and the identities of its frames | 1 | Skip compositing when nothing changed; re-present after resize or zoom |
 
 - Frames held by the cache count against the hardware pool, so a cached `GpuFrame` is converted
@@ -804,8 +806,36 @@ Two rows miss the budget on the iGPU: the 4K convert (the `f32` filtering of §5
 convert per source frame, so 4K60 still needs only 3 ms of every 16.7 ms frame) and the offline
 frame's wall time (CPU upload and read-back of the test's 8-bit CPU source; the GPU part is
 within budget, and zero-copy sources have no upload). Task 0700 decides whether to optimise
-(e.g. sampler filtering for 8-bit SDR sources only). Not built: the `tracing` spans in the
-present-rate log; the numbers come from the ignored timing tests.
+(e.g. sampler filtering for 8-bit SDR sources only). The numbers come from the ignored timing
+tests; the per-step times in the present-rate log and the `tracing` spans came with task 0700
+(performance.md §6.2).
+
+**Measured in 0700** (release, same laptop and tests; 2026-12-22; "before" is the four
+`textureLoad`s per tap, "after" the `textureGather` of §5.2 step 8):
+
+| What | Budget | Iris Xe before | Iris Xe after | RTX 3070 Ti before → after |
+|---|---|---|---|---|
+| Convert 4K P010 → 1280 x 720, one per submission (the 0320 measurement), medians of 8 runs | ≤ 2 ms GPU | 3.04–4.44 ms | **2.53–4.64 ms: missed** | 0.18 → 0.18 ms |
+| The same, 12 converts in one submission, per convert, medians of 5 runs | - | 1.73–1.74 ms | 1.43–1.45 ms (-17 %) | 0.17 → 0.16 ms |
+| Offline 1080p frame excluding decode, waiting for each frame: wall time | ≤ 8 ms on the iGPU | 10.3–10.8 ms | **9.9–10.1 ms: missed** | 3.0–3.3 → 2.8–3.7 ms |
+| The same, GPU time | - | 3.77–3.79 ms | 3.30–3.32 ms | 0.28 → 0.24–0.27 ms |
+| Whole 1080p30 H.264 export, pipelined, NVENC `p4`, 30 s (`export_budget`) | - | 107–129 frames/s | 105–133 frames/s | 100–132 → 100–139 frames/s |
+
+- **Both budgets above are still missed.** They are not redefined; the extra rows are other
+  measurements of the same work.
+- With one convert per submission the iGPU's clock drifts between runs by more than the change, so
+  that row cannot show the gain. The 12-in-one row, measured in one process with both shaders,
+  repeats within 1 % and shows what the shader costs under steady load.
+- Accepted, as performance.md §6.3 plans: a convert runs once per source frame, so 4K60 needs about
+  3 ms of each 16.7 ms frame, and a proxy frame has a quarter of the pixels. The offline row waits
+  for every frame, which the export does not do: its upload, render, read-back and encode overlap,
+  and it needs about 7.5–10 ms per frame in total.
+- The export rate is unchanged within its spread. Only runs with no compiler running count (8 on the
+  Iris Xe, 5 on the RTX, per version, interleaved); both versions slowed down together as the laptop
+  warmed up. The export's render time per frame on the Iris Xe is about 0.1–0.2 ms higher after,
+  without an effect on the rate.
+- The 172.1 frames/s of export.md §10.3 (2026-12-15) did not repeat on this day, before or after
+  this change, so the difference is not from it; the cause was not looked for.
 
 ## 14. Task breakdown
 

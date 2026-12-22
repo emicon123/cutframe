@@ -148,7 +148,7 @@ layer and the audio ring is ready, or after 300 ms (`Playback::preroll_done` set
 of the timeline (clock at `duration` forward, at 0 in reverse) pauses on the last frame
 (`Playback::end`). Dropped frames are frames skipped at 1x plus frames first composited with a stale or
 missing layer; they reset at play start and go into the tick. After each new frame the scheduler's
-lookahead (1.5 s x rate, wrapping at the loop end) primes readers for clips that start soon
+lookahead (1.5 s x rate, 0.5 s under critical memory pressure, wrapping at the loop end) primes readers for clips that start soon
 (`ReaderPool::prime`, A/B readers per media; split points continue the same reader, also the halves
 of a reversed clip and a freeze frame at a split point). The pool gets the transport rate
 (`ReaderPool::set_rate`) and steers each reader by its layer's `Pace` ([§9.1](#91-speed-reverse-and-freeze-frames-task-0370)):
@@ -233,6 +233,26 @@ not change; only the file, its origin, stream index and frame source id do. When
 binds again and closes readers of other files, also while the preview is hidden. A proxy that cannot be
 read is reported once (`on_derived_failed`) and the same lookup goes on with the original.
 `on_proxy_layers` reports how many visible layers come from proxies.
+
+### 4.3 Memory budgets (task 0700)
+
+`crates/engine/src/budget.rs` holds the policy as pure functions (design `performance.md` §6):
+`budgets` picks the limits for the adapter and the RAM, `pressure` turns a reading into `Normal`,
+`Tight` or `Critical` with hysteresis, `degraded` lowers the limits. The render thread
+(`MemoryState` in `preview.rs`) reads the GPU memory once a second while it is awake
+(`QueryVideoMemoryInfo` of wgpu's own adapter; no reading on macOS, so always `Normal`) and applies
+a new level at once: `Compositor::set_budget`, `ReaderPool::set_limits`, the lookahead, and `Half`
+instead of `Full` quality while playing. Nothing on screen is dropped: a reader, image or texture
+used by the last frame stays until it falls idle.
+
+`PreviewSetup::on_memory_pressure` tells the shell, which holds its derived job lane while
+`Pressure::holds_derived_work()`. While a level other than `Normal` holds, an idle preview wakes once
+a second to notice its end, without presenting. Exports use `OfflineRenderer` with
+`CacheBudget::EXPORT` and are not affected.
+
+`CUTFRAME_VRAM_BUDGET_MB=<n>` forces the budget for manual checks. The 5 s "preview present rate"
+line (`engine::preview=debug`) shows the level, the usage and p50/p95 of `plan`, `fetch`, `convert`,
+`composite` and `present`; the same steps are spans at `trace` level.
 
 ## 5. GPU selection and fallback
 
@@ -415,7 +435,7 @@ record where 0320 differs. The parts that constrain every other document:
   (content, style, rich spans, karaoke spans, reveal, canvas) + scale (the layout cache key leaves
   the karaoke spans and the reveal out, so a new karaoke word or a typed char re-rasters without a
   new layout; the box margin is reserved whenever the highlight
-  box is on, so the layer rectangle never changes between words); at most 64 entries / 256 MB, dropped after 300 unused
+  box is on, so the layer rectangle never changes between words); at most 64 entries / 96–256 MB ([§4.3](#43-memory-budgets-task-0700)), dropped after 300 unused
   composites, cleared when the font library generation changes. Reveal headroom (task 0590): a
   cut reveal makes one raster per unit, a soft one per 1/8 unit; each is drawn until the next
   step and then never again, so the LRU evicts these first, and entries used in the current
