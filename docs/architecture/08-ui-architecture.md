@@ -351,7 +351,8 @@ stateDiagram-v2
   ([§7](#7-gestures)); it never builds a delta command.
 - The canvas redraws on `requestAnimationFrame`; `projectStore`, `selectionStore` and `playheadStore`
   are subscribed imperatively, so a drag or playback does not re-render React components. While
-  playing it redraws every animation frame with the extrapolated playhead; paused, only on change.
+  playing it extrapolates the playhead every animation frame and redraws only when something moved
+  by a pixel; paused, only on change.
   The transport bar's timecode is written to the DOM from a store subscription for the same reason.
 - Transport actions (`features/preview/transport.ts`, registry ids `play-pause` Space,
   `shuttle-reverse` J, `shuttle-pause` K, `shuttle-forward` L, `loop`) only send the command; the
