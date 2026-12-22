@@ -1,6 +1,6 @@
 # Design: clip groups, speed curves and compound clips
 
-- **Status:** Proposed (task 0640). After implementation this file is a record, not a spec.
+- **Status:** Implemented (task 0640, v0.10.0). A record, not a spec.
 - **Date:** 2026-12-22
 - **Features:** F2.91 (groups), F2.95 (speed curves), F2.90 (compound clips). None of them exists in the
   code today (searched `crates`, `src-tauri/src`, `ui/src` for compound, group id, speed curve, nested).
