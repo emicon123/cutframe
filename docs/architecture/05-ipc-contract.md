@@ -441,6 +441,8 @@ Every fallible command rejects with `IpcError`, serialized as `{ kind, message }
 | `invalidSubtitles` | A subtitle file had nothing usable | "Not a subtitle file / no captions" |
 | `invalidLut` | `importLut` / `relinkLut`: the `.cube` file is not a usable 3D LUT (the message names the line) | "Not a usable LUT" |
 | `microphoneBlocked` | `openRecorder`: the operating system denied microphone access (Windows privacy setting) | Say where to turn it on |
+| `diskFull` | Proxies and rendered previews (task 0700, the jobs that raise it are in progress): too little free disk space, or a write ran out of it; the partial file was deleted | "Not enough free disk space" |
+| `cacheFull` | As `diskFull`: `videoCacheLimitGb` is reached and everything in the store is in use | "Raise the limit in Preferences" |
 
 `message` is English diagnostics for the log. It is **never** shown to the user: the UI translates
 `kind` (ADR-0003 §4-5). `ipc/error.rs` has a test that asserts the exact `kind` strings, so renaming
