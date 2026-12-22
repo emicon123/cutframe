@@ -336,3 +336,252 @@ proptest! {
         prop_assert!(!within(room + Time(1)), "{room:?}");
     }
 }
+
+// ---- Compounds: nested frames, the playhead, used media (design §4.6, §4.8) -------------------
+
+const RATE: FrameRate = FrameRate::FPS_30;
+
+fn frame(n: i64) -> Time {
+    Time::from_frames(n, RATE)
+}
+
+/// A timeline with one 60 frame colour clip.
+fn sixty_frames() -> Timeline {
+    let mut track = Track::new(TrackKind::Video, "Video 1");
+    track
+        .clips
+        .push(Clip::color("inside", Time::ZERO, frame(60), Rgba8::BLACK));
+    Timeline {
+        main_track: track.id,
+        magnetic: false,
+        tracks: vec![track],
+        markers: Vec::new(),
+    }
+}
+
+/// [`sixty_frames`] as a compound at frame 10: `duration` frames from content frame `from` on.
+fn compound_clip(from: i64, duration: i64, percent: u16, reversed: bool) -> Clip {
+    let mut clip = Clip::compound("compound", frame(10), sixty_frames());
+    clip.duration = frame(duration);
+    if let ClipSource::Compound {
+        source_in,
+        speed,
+        reverse,
+        ..
+    } = &mut clip.source
+    {
+        *source_in = frame(from);
+        *speed = Speed::new(percent).unwrap();
+        *reverse = reversed;
+    }
+    clip
+}
+
+fn curved_compound() -> Clip {
+    let mut clip = compound_clip(0, 60, 100, false);
+    let points = crate::SpeedCurvePreset::Hero.points();
+    let built = SpeedCurve::build(&points, clip.duration).unwrap();
+    // Long enough for the mapping to stay inside the content.
+    while built.advance(clip.duration - Time(1)) >= frame(60) {
+        clip.duration = clip.duration - frame(1);
+    }
+    if let ClipSource::Compound { curve, .. } = &mut clip.source {
+        *curve = Some(built);
+    }
+    clip
+}
+
+fn nested(clip: &Clip, n: i64) -> i64 {
+    let t = clip.nested_frame_time(frame(10 + n), RATE.frame_duration());
+    t.unwrap().to_frames(RATE)
+}
+
+#[test]
+fn a_compound_shows_the_start_of_the_content_each_frame_covers() {
+    let plain = compound_clip(0, 60, 100, false);
+    assert_eq!([0, 1, 59].map(|n| nested(&plain, n)), [0, 1, 59]);
+    let trimmed = compound_clip(15, 30, 100, false);
+    assert_eq!([0, 29].map(|n| nested(&trimmed, n)), [15, 44]);
+    let fast = compound_clip(0, 30, 200, false);
+    assert_eq!([0, 1, 29].map(|n| nested(&fast, n)), [0, 2, 58]);
+    let reversed = compound_clip(0, 60, 100, true);
+    assert_eq!([0, 1, 59].map(|n| nested(&reversed, n)), [59, 58, 0]);
+    assert_eq!(
+        plain.nested_frame_time(frame(10), RATE.frame_duration()),
+        Some(Time::ZERO),
+        "exact, not only the same frame"
+    );
+    let color = Clip::color("c", Time::ZERO, frame(1), Rgba8::BLACK);
+    assert_eq!(color.nested_frame_time(Time::ZERO, frame(1)), None);
+}
+
+#[test]
+fn transition_handles_of_a_compound_hold_its_edge_frames() {
+    let whole = compound_clip(0, 60, 100, false);
+    assert_eq!([-1, -9, 60, 75].map(|n| nested(&whole, n)), [0, 0, 59, 59]);
+    // A trimmed one goes on into the hidden content first.
+    let trimmed = compound_clip(15, 30, 100, false);
+    assert_eq!(
+        [-1, -20, 30, 80].map(|n| nested(&trimmed, n)),
+        [14, 0, 45, 59]
+    );
+    let reversed = compound_clip(0, 60, 100, true);
+    assert_eq!([-1, 60].map(|n| nested(&reversed, n)), [59, 0]);
+}
+
+/// `clip` on the main track of a project, and the path into it.
+fn project_with(clip: Clip) -> (Project, Vec<ClipId>) {
+    let mut project = Project::new("compounds");
+    project.settings.frame_rate = RATE;
+    let path = vec![clip.id];
+    project.tracks[0].clips.push(clip);
+    (project, path)
+}
+
+#[test]
+fn the_playhead_follows_into_a_compound_and_back() {
+    for (what, clip) in [
+        ("plain", compound_clip(0, 60, 100, false)),
+        ("trimmed", compound_clip(15, 30, 100, false)),
+        ("fast", compound_clip(0, 30, 200, false)),
+        ("fast, not a whole ratio", compound_clip(3, 30, 170, false)),
+        ("slow", compound_clip(0, 120, 50, false)),
+        ("reversed", compound_clip(0, 60, 100, true)),
+        (
+            "reversed, trimmed and fast",
+            compound_clip(10, 20, 230, true),
+        ),
+        ("curved", curved_compound()),
+    ] {
+        let count = clip.duration.to_frames(RATE);
+        let (project, path) = project_with(clip.clone());
+        for n in 0..count {
+            let t = frame(10 + n);
+            let inside = project.playhead_between(&[], &path, t);
+            assert_eq!(
+                Some(inside),
+                clip.nested_frame_time(t, RATE.frame_duration()),
+                "{what}, frame {n}: the same picture"
+            );
+            let back = project.playhead_between(&path, &[], inside);
+            assert_eq!(back, t, "{what}, frame {n}: back where it was");
+        }
+        // Outside the clip: its start; the other way, its edges.
+        for t in [Time::ZERO, clip.end(), frame(500)] {
+            assert_eq!(project.playhead_between(&[], &path, t), Time::ZERO);
+        }
+    }
+}
+
+#[test]
+fn a_moment_the_compound_does_not_show_maps_to_its_nearest_edge() {
+    let (project, path) = project_with(compound_clip(15, 30, 100, false));
+    let out = |n| {
+        project
+            .playhead_between(&path, &[], frame(n))
+            .to_frames(RATE)
+    };
+    assert_eq!([0, 14, 15, 44, 45, 60].map(out), [10, 10, 10, 39, 39, 39]);
+    let (project, path) = project_with(compound_clip(15, 30, 100, true));
+    let out = |n| {
+        project
+            .playhead_between(&path, &[], frame(n))
+            .to_frames(RATE)
+    };
+    assert_eq!([0, 15, 44, 60].map(out), [39, 39, 10, 10]);
+    // The second nested frame that a 2x frame covers is still that frame.
+    let (project, path) = project_with(compound_clip(0, 30, 200, false));
+    let out = |n| {
+        project
+            .playhead_between(&path, &[], frame(n))
+            .to_frames(RATE)
+    };
+    assert_eq!([20, 21, 22].map(out), [20, 20, 21]);
+}
+
+#[test]
+fn the_playhead_moves_between_any_two_levels() {
+    let inner = compound_clip(0, 60, 100, false);
+    let mut timeline = sixty_frames();
+    timeline.tracks[0].clips = vec![inner.clone()];
+    let outer = Clip::compound("outer", frame(5), timeline);
+    let (project, _) = project_with(outer.clone());
+    let deep = [outer.id, inner.id];
+    let go = |from: &[ClipId], to: &[ClipId], n| {
+        project.playhead_between(from, to, frame(n)).to_frames(RATE)
+    };
+    assert_eq!(go(&[], &deep, 20), 5, "5 frames, then 10 more");
+    assert_eq!(go(&deep, &[], 5), 20);
+    assert_eq!(go(&deep, &deep[..1], 5), 15);
+    assert_eq!(go(&deep, &deep, 7), 7);
+    assert_eq!(go(&[], &deep, 7), 0, "before the inner clip");
+}
+
+#[test]
+fn only_media_that_is_shown_counts_as_used_in_a_range() {
+    let media: Vec<MediaId> = (1..=4).map(|n| MediaId(uuid::Uuid::from_u128(n))).collect();
+    let clip = |n: usize, start, duration| Clip {
+        source: ClipSource::media_at(media[n], Time::ZERO),
+        ..Clip::color("m", frame(start), frame(duration), Rgba8::BLACK)
+    };
+    // Inside: media 0 at 0..20, 1 at 20..40, 2 at 40..60, which a compound of 0..60 in the
+    // compound under test wraps once more.
+    let mut timeline = sixty_frames();
+    timeline.tracks[0].clips = vec![clip(0, 0, 20), clip(1, 20, 20), clip(2, 40, 20)];
+    let wrapped = Clip::compound("inner", Time::ZERO, timeline);
+    let mut timeline = sixty_frames();
+    timeline.tracks[0].clips = vec![wrapped];
+    let used = |change: &dyn Fn(&mut Clip), from, to| -> Vec<usize> {
+        let mut compound = compound_clip(20, 20, 100, false);
+        *compound.source.timeline_mut().unwrap() = timeline.clone();
+        change(&mut compound);
+        let (mut project, _) = project_with(compound);
+        project.tracks[0].clips.push(clip(3, 30, 10));
+        project
+            .media_in(frame(from), frame(to))
+            .iter()
+            .map(|id| media.iter().position(|m| m == id).unwrap())
+            .collect()
+    };
+    let same = |_: &mut Clip| {};
+    assert_eq!(used(&same, 0, 100), [1, 3], "frames 20..40 of the content");
+    assert_eq!(used(&same, 0, 10), [] as [usize; 0], "before the compound");
+    assert_eq!(used(&same, 30, 40), [3]);
+    let whole = |c: &mut Clip| {
+        *c = Clip {
+            source: whole_range(&c.source),
+            ..c.clone()
+        }
+    };
+    assert_eq!(used(&whole, 0, 30), [0], "only the first 20 frames");
+    let reversed = |c: &mut Clip| {
+        whole(c);
+        if let ClipSource::Compound { reverse, speed, .. } = &mut c.source {
+            *reverse = true;
+            *speed = Speed::new(300).unwrap();
+        }
+    };
+    assert_eq!(used(&reversed, 0, 30), [0, 1, 2]);
+    assert_eq!(used(&reversed, 10, 15), [2], "backwards from the end");
+    // A transition shows 5 frames of the content after the compound's end.
+    let dissolve = |c: &mut Clip| {
+        c.transition = Some(crate::Transition {
+            effect: crate::effects::EffectRef {
+                id: "cross-dissolve".parse().unwrap(),
+                version: 1,
+            },
+            duration: frame(10),
+            params: Default::default(),
+        });
+    };
+    assert_eq!(used(&dissolve, 0, 100), [1, 2, 3]);
+    assert_eq!(used(&dissolve, 0, 26), [1, 3], "the next clip's handle");
+}
+
+fn whole_range(source: &ClipSource) -> ClipSource {
+    let mut source = source.clone();
+    if let ClipSource::Compound { source_in, .. } = &mut source {
+        *source_in = Time::ZERO;
+    }
+    source
+}

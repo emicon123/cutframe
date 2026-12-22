@@ -17,11 +17,15 @@
 //! for `clip.source_time(t)` of its first frame, and the provider plays `n` frames from there at
 //! the pace (about `n x speed` source frames, downwards when reversed). Voices faster than 4x are
 //! skipped, not even read. A clip with a speed curve also carries a [`CurveVoice`]; it is always
-//! read (its stage is silent above 4x). Scrub grains ([`mix_scrub`]) play every voice at 1x forward.
+//! read (its stage is silent above 4x). A compound clip is a voice like any other whose PCM is the
+//! mix of the timeline inside it (`compound-group-speed-curves.md` §4.7): track mute and volume
+//! apply at every depth, the master volume and the limiter only at the root. Scrub grains ([`mix_scrub`]) play every voice at 1x forward.
 
 use app_core::media::MediaAsset;
 use app_core::model::{ClipId, ClipSource, TrackId};
-use app_core::{AudioProps, ChannelMode, Clip, Easing, MAX_SOUNDING_SPEED, Project, Time};
+use app_core::{
+    AudioProps, ChannelMode, Clip, Easing, MAX_SOUNDING_SPEED, Project, Time, TimelineRef,
+};
 
 use super::curve::CurveVoice;
 use super::stretch::AudioPace;
@@ -101,12 +105,45 @@ impl Default for MixLevels {
     }
 }
 
-/// One voice's read: PCM of `media` from `source_time` on.
+/// A timeline and the project whose media its clips play.
+#[derive(Debug, Clone, Copy)]
+pub struct MixTimeline<'a> {
+    pub project: &'a Project,
+    pub timeline: TimelineRef<'a>,
+}
+
+impl<'a> MixTimeline<'a> {
+    /// The project's own timeline.
+    pub fn root(project: &'a Project) -> Self {
+        Self {
+            project,
+            timeline: project.timeline(),
+        }
+    }
+
+    /// The timeline inside the compound `clip`; `None` for other clips.
+    pub fn inside(self, clip: &'a Clip) -> Option<Self> {
+        Some(Self {
+            timeline: clip.source.timeline()?.view(),
+            ..self
+        })
+    }
+}
+
+/// What a voice plays.
+#[derive(Debug, Clone, Copy)]
+pub enum VoiceSource<'a> {
+    Media(&'a MediaAsset),
+    /// The mix of everything inside a compound clip.
+    Compound(MixTimeline<'a>),
+}
+
+/// One voice's read: PCM of `source` from `source_time` on.
 #[derive(Debug, Clone, Copy)]
 pub struct Voice<'a> {
     pub clip: ClipId,
-    pub media: &'a MediaAsset,
-    /// Media time of the first frame to read (with [`AudioPace::reverse`], the first frame
+    pub source: VoiceSource<'a>,
+    /// Source time (media time, or the time inside the compound) of the first frame to read (with [`AudioPace::reverse`], the first frame
     /// plays the sample that contains it and the next ones go downwards).
     pub source_time: Time,
     pub sample_rate: u32,
@@ -143,8 +180,8 @@ pub fn mix_block(
     out: &mut [f32],
     levels: Option<&mut MixLevels>,
 ) {
-    mix(
-        project,
+    let levels = mix(
+        MixTimeline::root(project),
         start,
         frames,
         sample_rate,
@@ -153,6 +190,7 @@ pub fn mix_block(
         true,
         levels,
     );
+    master(project, &mut out[..2 * frames], levels);
 }
 
 /// [`mix_block`] for a scrub grain (playback.md §6.5): every voice plays at 1x forward from its
@@ -167,7 +205,7 @@ pub fn mix_scrub(
     out: &mut [f32],
 ) {
     mix(
-        project,
+        MixTimeline::root(project),
         start,
         frames,
         sample_rate,
@@ -176,22 +214,53 @@ pub fn mix_scrub(
         false,
         None,
     );
+    master(project, &mut out[..2 * frames], None);
 }
 
+/// [`mix_block`] of the timeline inside a compound: no master volume and no levels.
+pub(super) fn mix_nested(
+    source: MixTimeline<'_>,
+    start: Time,
+    frames: usize,
+    sample_rate: u32,
+    sources: &mut dyn PcmProvider,
+    out: &mut [f32],
+) {
+    mix(source, start, frames, sample_rate, sources, out, true, None);
+}
+
+/// Applies the master volume and writes the block's master peaks.
+fn master(project: &Project, out: &mut [f32], levels: Option<&mut MixLevels>) {
+    let volume = project.master_volume;
+    let mut peaks = [0.0f32; 2];
+    for frame in out.as_chunks_mut::<2>().0 {
+        for (sample, peak) in frame.iter_mut().zip(&mut peaks) {
+            *sample *= volume;
+            *peak = peak.max(sample.abs());
+        }
+    }
+    if let Some(levels) = levels {
+        levels.master = peaks;
+    }
+}
+
+/// The body of [`mix_block`], [`mix_scrub`] and [`mix_nested`], before the master volume. Gives
+/// `levels` back with the tracks' peaks.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the private body of the two public entry points"
+    reason = "the private body of the entry points"
 )]
-fn mix(
-    project: &Project,
+fn mix<'l>(
+    source: MixTimeline<'_>,
     start: Time,
     frames: usize,
     sample_rate: u32,
     sources: &mut dyn PcmProvider,
     out: &mut [f32],
     paced: bool,
-    mut levels: Option<&mut MixLevels>,
-) {
+    mut levels: Option<&'l mut MixLevels>,
+) -> Option<&'l mut MixLevels> {
+    let tracks = source.timeline.tracks;
     let out = &mut out[..2 * frames];
     out.fill(0.0);
     if let Some(levels) = levels.as_deref_mut() {
@@ -201,20 +270,24 @@ fn mix(
     let end = start + sample_offset(frames as i64, sample_rate);
     let mut scratch = [0.0f32; 2 * MIX_CHUNK_FRAMES];
     // A track at volume 0 is skipped like a muted one: not even read.
-    for track in project.tracks.iter().filter(|t| !t.muted && t.volume > 0.0) {
+    for track in tracks.iter().filter(|t| !t.muted && t.volume > 0.0) {
         // The track's peak over its voices (its clips never overlap: the peak of its sum).
         let mut track_peak: Option<f32> = None;
         let first = track.clips.partition_point(|c| c.end() <= start);
         for clip in track.clips[first..].iter().take_while(|c| c.start < end) {
-            let (Some(props), ClipSource::Media { media, .. }) = (&clip.audio, &clip.source) else {
+            let Some(props) = &clip.audio else {
                 continue;
             };
-            let Some(asset) = project.media_asset(*media) else {
-                continue;
+            let voice_source = match &clip.source {
+                ClipSource::Media { media, .. } => match source.project.media_asset(*media) {
+                    Some(asset) if !asset.info.audio.is_empty() => VoiceSource::Media(asset),
+                    _ => continue,
+                },
+                _ => match source.inside(clip) {
+                    Some(inside) => VoiceSource::Compound(inside),
+                    None => continue,
+                },
             };
-            if asset.info.audio.is_empty() {
-                continue;
-            }
             let pace = AudioPace::of(clip);
             if !pace.sounds() {
                 continue;
@@ -235,7 +308,7 @@ fn mix(
                 let pcm = &mut scratch[..2 * n];
                 let voice = Voice {
                     clip: clip.id,
-                    media: asset,
+                    source: voice_source,
                     source_time,
                     sample_rate,
                     pace,
@@ -266,17 +339,7 @@ fn mix(
             levels.raise_track(track.id, peak);
         }
     }
-    let master = project.master_volume;
-    let mut peaks = [0.0f32; 2];
-    for frame in out.as_chunks_mut::<2>().0 {
-        for (sample, peak) in frame.iter_mut().zip(&mut peaks) {
-            *sample *= master;
-            *peak = peak.max(sample.abs());
-        }
-    }
-    if let Some(levels) = levels {
-        levels.master = peaks;
-    }
+    levels
 }
 
 fn clamp_frames(k: i64, frames: usize) -> usize {
@@ -405,7 +468,8 @@ pub(crate) mod tests {
             self.reads
                 .push((voice.clip, voice.source_time, out.len() / 2));
             self.paces.push(voice.pace);
-            if self.silent.contains(&voice.media.id) {
+            if matches!(voice.source, VoiceSource::Media(asset) if self.silent.contains(&asset.id))
+            {
                 return false;
             }
             for frame in out.as_chunks_mut::<2>().0 {

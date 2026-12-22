@@ -188,8 +188,10 @@ unique in the whole tree, links and groups are checked per timeline, and more th
 `MAX_COMPOUND_DEPTH` (4) levels fail with `CompoundTooDeep`. `Project::clips()` walks the timeline,
 `Project::all_clips()` everything inside compounds too: use it for questions about the project
 (media use, missing files). A copy of a compound (split, paste, duplicate) gets nested ids derived
-from the new clip id and the old id. The render plan and the mixer still skip compounds, and no IPC
-command makes one yet (phases B6 to B8 of the design).
+from the new clip id and the old id. `Project::media_in(from, to)` lists the media a range reaches,
+through the trimmed and retimed window of every compound (the offline check of an export);
+`Clip::nested_frame_time` says which moment inside a compound a frame shows (the render plan), and
+`Project::playhead_between` moves a playhead between the timelines of two paths.
 
 Images always have `speed` 1x and `reverse` false, so they still run from `source_in == 0`.
 
@@ -500,6 +502,6 @@ project JSON in TypeScript.
 - [04 — Persistence and lifecycle](04-persistence-and-lifecycle.md): migrations and the file on disk
 - [05 — IPC contract](05-ipc-contract.md): every view type and stable key
 - [06 — Media pipeline](06-media-pipeline.md): how the probe fills `MediaInfo`
-- **Target.** [compound-group-speed-curves design](../design/compound-group-speed-curves.md) (task 0640): compound
-  clips in the picture, the sound and the IPC (groups, speed curves and the compound model are implemented)
+- [compound-group-speed-curves design](../design/compound-group-speed-curves.md) (task 0640): groups, speed
+  curves and compound clips
 - [diagrams/020 — Timeline model](diagrams/020-timeline-model.md)

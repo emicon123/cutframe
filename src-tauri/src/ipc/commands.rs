@@ -4,18 +4,18 @@ use std::path::{Path, PathBuf};
 
 use app_core::command::{AddCaptions, CaptionOrigin, MergeCaptions, SplitCaption};
 use app_core::command::{
-    AddClips, AddMarker, AddTrack, AnimRef, Batch, ClearAnimation, Command, CommandError,
-    DeleteClips, DeleteGap, DetachAudio, Edge, GroupClips, HistoryLabel, InsertFreezeFrame,
-    KeyframeRef, LinkClips, MarkerTarget, MoveClips, MoveKeyframes, MoveTrack, NewClipSource,
-    PasteClips, Placement, PropertyKey, PropertyValue, RemoveClipsOfMedia, RemoveKeyframes,
-    RemoveMarker, RemoveMedia, RemoveTrack, RenameClip, RenameProject, RenameTrack,
-    ReplaceClipMedia, ResetClipProperties, SetCanvasBackground, SetClipAnimation,
+    AddClips, AddMarker, AddTrack, AnimRef, Batch, ClearAnimation, CombineClips, Command,
+    CommandError, DeleteClips, DeleteGap, DetachAudio, Edge, GroupClips, HistoryLabel,
+    InsertFreezeFrame, KeyframeRef, LinkClips, MarkerTarget, MoveClips, MoveKeyframes, MoveTrack,
+    NewClipSource, PasteClips, Placement, PropertyKey, PropertyValue, RemoveClipsOfMedia,
+    RemoveKeyframes, RemoveMarker, RemoveMedia, RemoveTrack, RenameClip, RenameProject,
+    RenameTrack, ReplaceClipMedia, ResetClipProperties, SetCanvasBackground, SetClipAnimation,
     SetClipAnimationDuration, SetClipColor, SetClipProperty, SetClipReverse, SetClipSpeed,
     SetKeyframeEasing, SetMagnetic, SetMasterLimiter, SetMasterVolume, SetProjectSettings,
     SetShapeStyle, SetSpeedCurve, SetText, SetTextSpanStyle, SetTextStyle, SetTrackFlag,
     SetTrackVolume, SetVolumeKeyframe, ShapeStyleValue, Side, SplitClips, TextStyleValue,
-    ToggleKeyframe, TrackFlag, TrackTarget, TrimClip, TrimToPlayhead, UngroupClips, UnlinkClips,
-    UpdateMarker,
+    ToggleKeyframe, TrackFlag, TrackTarget, TrimClip, TrimToPlayhead, UncombineClip, UngroupClips,
+    UnlinkClips, UpdateMarker,
 };
 use app_core::command::{RemoveTrackedRegion, RenameTrackedRegion};
 use app_core::effects::{AnimationSlot, ClipAnimation, EffectId, EffectKind, EffectRef};
@@ -35,12 +35,12 @@ use super::IpcError;
 use super::events::{PlaybackTick, PreviewLayout};
 use super::types::{
     AboutInfo, AppInfo, AttachRegionRequest, BuildProfile, CacheInfo, ClipValues, EffectInfo,
-    ExportCapabilities, ExportCheck, ExportSettings, ExportTarget, FaceBlurRequest,
-    FollowRegionRequest, FontFamilyInfo, FontImport, JobId, McpClientConfigs, McpStatus,
-    ObjectTrackingRequest, PlaybackTarget, PreviewCursor, PreviewMode, PreviewOverlay,
-    PreviewQuality, PreviewRect, PreviewView, ProjectState, RecentProject, RecoveryEntry,
-    RegionBlurRequest, SeekMode, ShuttleKey, SpeechModel, SpeechModelInfo, SubtitleImport,
-    TextTemplate, TranscriptionSettings, UpdateInfo,
+    ExportCapabilities, ExportCheck, ExportSettings, FaceBlurRequest, FollowRegionRequest,
+    FontFamilyInfo, FontImport, JobId, McpClientConfigs, McpStatus, ObjectTrackingRequest,
+    PlaybackTarget, PreviewCursor, PreviewMode, PreviewOverlay, PreviewQuality, PreviewRect,
+    PreviewView, ProjectState, RecentProject, RecoveryEntry, RegionBlurRequest, SeekMode,
+    ShuttleKey, SpeechModel, SpeechModelInfo, SubtitleImport, TextTemplate, TranscriptionSettings,
+    UpdateInfo,
 };
 use super::types::{AudioInput, InputChannel, RecorderInfo};
 use crate::captions::{self, ModelStore, TranscriptionEnv};
@@ -667,6 +667,71 @@ pub fn group_clips(
         doc.execute(Box::new(GroupClips::new(clips))).map(Some)
     })?;
     Ok(())
+}
+
+/// Combines clips into one compound clip named `name` (the UI sends the localised name) and returns
+/// its id (`combineClips`, F2.90). Linked and grouped clips join. The clips move into the compound
+/// with their ids; nothing on screen or in the sound changes.
+///
+/// Errors: `trackLocked` (a clip is on a locked track), `invalidEdit` (no clip that draws, a cut
+/// that cannot be opened, clips that cannot be put on one track, unknown clip).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn combine_clips(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clips: Vec<ClipId>,
+    name: String,
+) -> Result<ClipId, IpcError> {
+    let command = CombineClips::new(clips, name);
+    let id = command.clip_id();
+    state.edit(&app, |doc| doc.execute(Box::new(command)).map(Some))?;
+    Ok(id)
+}
+
+/// Puts the clips the compound `clip` shows back on the timeline in its place and returns them
+/// (`uncombineClip`, F2.90). Parts the compound hides are trimmed away, and what was set on the
+/// compound itself (transform, effects, volume, fades, animations, markers) is dropped.
+///
+/// Errors: `trackLocked`, `invalidEdit` (unknown clip, not a compound, a compound with a speed, a
+/// speed curve or reverse, or nothing inside that can take its place on the main track).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn uncombine_clip(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clip: ClipId,
+) -> Result<Vec<ClipId>, IpcError> {
+    let added = state.edit(&app, |doc| {
+        let before = doc.snapshot();
+        doc.execute(Box::new(UncombineClip::new(clip)))?;
+        Ok(Some(app_core::timeline::added_clips(
+            &before,
+            doc.project(),
+        )))
+    })?;
+    Ok(added.unwrap_or_default())
+}
+
+/// Opens a compound clip for editing inside it: `path` holds the clip ids from the main timeline
+/// inwards, `[]` goes back to the main timeline (F2.90). From then on `projectChanged` carries the
+/// tracks, markers and duration of the open timeline and every edit acts there;
+/// `project.openCompounds` says where that is. Saving, exporting and measuring still cover the
+/// whole project. Not a history entry. Pauses playback and moves the playhead to the moment it
+/// showed (0 when it was outside the clip). `path` being open already changes nothing.
+///
+/// Errors: `invalidEdit` (`path` does not lead to a compound, or a gesture is open).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn open_compound(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: Vec<ClipId>,
+) -> Result<(), IpcError> {
+    state.open_compound(&app, path)
 }
 
 /// Dissolves the whole group of every listed clip (`ungroupClips`, F2.91); one member is enough.
@@ -2027,19 +2092,24 @@ pub async fn save_project_as(
     write(&app, &state, snapshot, path).await
 }
 
-/// Serializes and writes `snapshot` off the main thread, then marks it saved.
+/// Serializes `snapshot` and writes it to `path`. Blocking.
+pub(crate) fn write_file(snapshot: &SaveSnapshot, path: &Path) -> std::io::Result<()> {
+    // Media paths relative to this file (ADR-0002 §7); the open document is not changed.
+    let project = media_paths::with_relative_paths(&snapshot.project, Some(path));
+    let json = serialization::to_json(&project);
+    project_file::write_project_file(path, &json, snapshot.backup_of_version(path))
+}
+
+/// Writes `snapshot` off the main thread, then marks it saved.
 async fn write(
     app: &AppHandle,
     state: &AppState,
     snapshot: SaveSnapshot,
     path: PathBuf,
 ) -> Result<(), IpcError> {
-    let backup = snapshot.backup_of_version(&path);
-    let project = snapshot.project.clone();
+    let to_write = snapshot.clone();
     let (path, written) = tauri::async_runtime::spawn_blocking(move || {
-        // Media paths relative to this file (ADR-0002 §7); the open document is not changed.
-        let json = serialization::to_json(&media_paths::with_relative_paths(&project, Some(&path)));
-        let written = project_file::write_project_file(&path, &json, backup);
+        let written = write_file(&to_write, &path);
         (path, written)
     })
     .await?;
@@ -2197,8 +2267,7 @@ pub fn extract_audio(
 #[specta::specta]
 #[tracing::instrument(skip_all, err(Debug, level = "warn"))]
 pub fn measure_loudness(state: State<'_, AppState>) -> Result<JobId, IpcError> {
-    let (project, revision) = state.snapshot_at_revision();
-    Ok(state.loudness.start(&state.jobs, project, revision))
+    Ok(state.measure_loudness())
 }
 
 /// The audio input devices for the Voiceover panel, the system default first (design
@@ -2987,15 +3056,7 @@ pub async fn check_export(
     state: State<'_, AppState>,
     settings: ExportSettings,
 ) -> Result<ExportCheck, IpcError> {
-    let project = state.snapshot();
-    let report = matches!(settings.target, ExportTarget::Video { .. })
-        .then(|| state.encoder_probe.report_or_start(&state.jobs))
-        .flatten();
-    tauri::async_runtime::spawn_blocking(move || {
-        export::check(&project, &settings, report.as_deref(), &export::free_space)
-            .map(|checked| checked.check)
-    })
-    .await?
+    export::check_session(&state, settings).await
 }
 
 /// Starts exporting the current project with `settings` and returns the job id at once
@@ -3015,44 +3076,7 @@ pub async fn start_export(
     settings: ExportSettings,
     overwrite: bool,
 ) -> Result<JobId, IpcError> {
-    let still = matches!(settings.target, ExportTarget::Still { .. });
-    if !still && state.exports.running().is_some() {
-        return Err(IpcError::Busy("an export is running".into()));
-    }
-    let preview = state
-        .preview
-        .as_ref()
-        .filter(|preview| preview.is_available());
-    let gpu = preview.and_then(|preview| preview.gpu());
-    let transport = preview.map(|preview| std::sync::Arc::clone(preview.playback().shared()));
-    let (project, revision) = state.snapshot_at_revision();
-    let project_file = state.open_file();
-    let report = matches!(settings.target, ExportTarget::Video { .. })
-        .then(|| state.encoder_probe.report_or_start(&state.jobs))
-        .flatten();
-    let prepared = tauri::async_runtime::spawn_blocking(move || {
-        export::prepare(
-            project,
-            project_file,
-            &settings,
-            overwrite,
-            report.as_deref(),
-            &export::free_space,
-        )
-        .map(|prepared| prepared.at_revision(revision))
-    })
-    .await??;
-    let env = export::ExportEnv {
-        gpu,
-        probe: std::sync::Arc::clone(&state.encoder_probe),
-        slot: std::sync::Arc::clone(&state.exports),
-        transport,
-        files: std::sync::Arc::clone(&state.exported_files),
-        fonts: state.fonts.handle.clone(),
-        catalog: std::sync::Arc::clone(&state.effects),
-        luts: state.luts.clone(),
-    };
-    export::start(&state.jobs, env, prepared)
+    export::start_session(&state, settings, overwrite).await
 }
 
 /// Opens Explorer at a file this session exported, with the file selected (the export done
@@ -3178,7 +3202,7 @@ pub async fn start_transcription(
         max_chars: settings.max_chars,
         allow_download: settings.allow_download,
     };
-    captions::start(&state.jobs, env, state.snapshot(), request)
+    captions::start(&state.jobs, env, state.open_timeline(), request)
 }
 
 /// Finds the faces in `request.clip`, tracks them and adds one tracked `privacy-blur` per face
@@ -3213,7 +3237,7 @@ pub async fn start_face_blur(
         mode: request.mode,
         strength: request.strength,
     };
-    crate::face_blur::start(&state.jobs, env, state.snapshot(), request)
+    crate::face_blur::start(&state.jobs, env, state.open_timeline(), request)
 }
 
 /// Follows the box drawn on the frame at `request.at` through `request.clip`'s used source range
@@ -3244,7 +3268,7 @@ pub async fn start_object_tracking(
     crate::object_tracking::start(
         &state.jobs,
         std::sync::Arc::clone(&state.object_tracking),
-        state.snapshot(),
+        state.open_timeline(),
         request,
     )
 }

@@ -15,7 +15,9 @@
 //! it when given; project rate `CUTFRAME_PLAYBACK_FPS`, default 30), `jumpcuts` (2 s clips of
 //! the main clip at scattered source times), `transitions` (the jump cuts with a 1 s cross
 //! dissolve on every cut: two readers of the main track decode at once for half of the time, the
-//! heaviest frame of design `effects.md` §10). `CUTFRAME_PLAYBACK_SECONDS` limits the run (in
+//! heaviest frame of design `effects.md` §10), `compound` (`main` with the overlay clip at half
+//! size, both combined into one compound clip with a `glow` on it: design
+//! `compound-group-speed-curves.md` §8). `CUTFRAME_PLAYBACK_SECONDS` limits the run (in
 //! source seconds of the main clip). In `main`, `CUTFRAME_PLAYBACK_SPEED` (percent, default 100)
 //! and `CUTFRAME_PLAYBACK_REVERSE=1` set the main clip's speed and direction
 //! and `CUTFRAME_PLAYBACK_CURVE=1` gives it the `hero` speed curve instead
@@ -237,17 +239,43 @@ fn project() -> Project {
         }
     }
     project.media.push(main);
+    if env("CUTFRAME_PLAYBACK").as_deref() == Some("compound") {
+        use app_core::command::{CombineClips, Command};
+        use app_core::effects::{EffectInstance, EffectInstanceId, EffectRef};
+        if let Some(visual) = &mut project.tracks[0].clips[0].visual {
+            visual.scale = app_core::props::Animated::constant(app_core::Vec2 { x: 0.5, y: 0.5 });
+        }
+        let clips = project.clips().map(|c| c.id).collect();
+        let mut combine = CombineClips::new(clips, "Compound");
+        combine.apply(&mut project).expect("combine");
+        let id = combine.clip_id();
+        let mut clips = project.tracks.iter_mut().flat_map(|t| &mut t.clips);
+        let compound = clips.find(|c| c.id == id).expect("the compound");
+        compound.effects.push(EffectInstance::new(
+            EffectInstanceId::new(),
+            EffectRef {
+                id: "glow".parse().unwrap(),
+                version: 1,
+            },
+            &Default::default(),
+        ));
+    }
     project
 }
 
-/// The bundled `cross-dissolve` (the `transitions` scenario).
+/// The bundled `cross-dissolve` (the `transitions` scenario) and `glow` (`compound`).
 fn catalog() -> Arc<app_core::effects::EffectCatalog> {
     let mut source = app_core::effects::PackageSource::new(
         "cross-dissolve",
         include_str!("../../../effects/cross-dissolve/effect.json"),
     );
     source.shader = Some(include_str!("../../../effects/cross-dissolve/shader.wgsl").into());
-    let (catalog, errors) = app_core::effects::EffectCatalog::from_packages(vec![source]);
+    let mut glow = app_core::effects::PackageSource::new(
+        "glow",
+        include_str!("../../../effects/glow/effect.json"),
+    );
+    glow.shader = Some(include_str!("../../../effects/glow/shader.wgsl").into());
+    let (catalog, errors) = app_core::effects::EffectCatalog::from_packages(vec![source, glow]);
     assert!(errors.is_empty(), "{errors:?}");
     Arc::new(catalog)
 }

@@ -135,6 +135,7 @@ pub(super) fn layout_mask(
             let (w, h) = convert.display_size;
             w as f32 / h.max(1) as f32
         }
+        LayerContent::Compound(_) => plan.canvas.0 as f32 / plan.canvas.1.max(1) as f32,
         _ => {
             let (lu, lv) = (u.0.hypot(u.1), v.0.hypot(v.1));
             if lv > 0.0 { lu / lv } else { 1.0 }

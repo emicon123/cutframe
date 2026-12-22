@@ -599,6 +599,27 @@ flowchart TB
   moved rotated rectangle, chroma key, ProRes 4444 and VP9 alpha), the flat-colour formula test,
   overlay mask layout tests.
 
+### 9.5 Compound clips (task 0640, design `compound-group-speed-curves.md` §4.6)
+
+- **Plan.** `LayerContent::Compound(Box<RenderPlan>)`: the timeline inside, planned at
+  `Clip::nested_frame_time` with a transparent background and the same canvas and render size. At 1x every
+  nested layer samples exactly what it would without the compound; reversed, the mirrored frame; in a
+  transition handle the edge frame holds. `Pace::within` multiplies the speeds and combines the directions.
+- **Compositor.** One child `Compositor` per depth, made with the first compound and sharing the parent's
+  pipelines. It draws the nested plan into a render-size `Rgba16Float` texture in its own submission,
+  because uniform buffers are written once per submission. The parent uses the texture as a premultiplied
+  source, so effects, masks, crop, blend and transitions are the ordinary ones. `LayerKey::Nested`
+  counts child draws: an unchanged compound is not drawn again. Without a compound there is no
+  child, texture or extra pass.
+- **Frames.** Only the outermost `fetch` calls `begin_frame`, so inner and outer layers never share a
+  reader. Missing and stale counts add up over the levels. The playback scheduler primes the starts and
+  cuts inside a compound that plays forward; for a reversed one only its own start.
+- **Hit testing** and the preview layout see the compound as one clip. While one is open, the preview
+  shows only what is inside it ([03](03-edit-model.md)).
+- **Tests.** `tests/golden_effects/compounds.rs` (combined equals uncombined within 1/255, effect, mask,
+  transition, blend inside, reversed and curved, offline equals preview) and the plan and scheduler tests.
+  `render/timing.rs` measures the first frame; `tests/playback_hw.rs` has the `compound` scenario.
+
 ## 10. Failure handling summary
 
 | Failure | Behaviour |
@@ -618,7 +639,7 @@ flowchart TB
 - [ADR-0004 — Threading and model ownership](../adr/0004-threading-and-model-ownership.md)
 - [ADR-0005 — Preview presentation per platform](../adr/0005-preview-presentation-per-platform.md)
 - [render-graph design](../design/render-graph.md), [playback design](../design/playback.md)
-- **Target.** [compound-group-speed-curves design](../design/compound-group-speed-curves.md) (task 0640): nested render plans
+- [compound-group-speed-curves design](../design/compound-group-speed-curves.md) (task 0640): nested render plans
 - [05 — IPC contract](05-ipc-contract.md): preview commands, `AppInfo`
 - [06 — Media pipeline](06-media-pipeline.md): `/preview/frame`, preview products
 - [diagrams/070 — Preview presentation](diagrams/070-preview-presentation.md)

@@ -26,7 +26,7 @@ use speech::{ModelFile, ModelKind, SpeechError, Transcript};
 use crate::ipc::IpcError;
 use crate::ipc::events::TranscriptionReport;
 use crate::ipc::types::{JobId, JobStage};
-use crate::jobs::{JobContext, JobManager, ThreadPriority, edit_when_idle};
+use crate::jobs::{JobContext, JobManager, OpenTimeline, ThreadPriority, edit_timeline_when_idle};
 
 /// Where the models live, under the app data folder.
 pub const MODELS_DIR: &str = "models/whisper";
@@ -362,12 +362,12 @@ fn check(env: &TranscriptionEnv, project: &Project, request: &Request) -> Result
     Ok(())
 }
 
-/// Starts transcribing `project` (the snapshot taken by the command). Errors (immediate): `busy`,
+/// Starts transcribing `timeline` (as open when the command ran); the captions land there. Errors (immediate): `busy`,
 /// `unavailable` (CPU, model missing without `allow_download`), `invalidEdit`.
 pub fn start(
     jobs: &JobManager,
     env: TranscriptionEnv,
-    project: Arc<Project>,
+    timeline: OpenTimeline,
     request: Request,
 ) -> Result<JobId, IpcError> {
     let slot = Arc::clone(&env.slot);
@@ -376,7 +376,7 @@ pub fn start(
     if running.is_some() {
         return Err(IpcError::Busy("a transcription is running".into()));
     }
-    check(&env, &project, &request)?;
+    check(&env, &timeline.project, &request)?;
     let stage = if env.models.state(request.model).downloaded {
         JobStage::ExtractingAudio
     } else {
@@ -389,7 +389,7 @@ pub fn start(
         ThreadPriority::BelowNormal,
         move |ctx| {
             let id = ctx.id();
-            let result = run(&ctx, &env, &project, &request);
+            let result = run(&ctx, &env, &timeline, &request);
             env.slot.clear(id);
             ctx.finish(result);
         },
@@ -411,9 +411,10 @@ fn speech_error(err: SpeechError) -> IpcError {
 fn run(
     ctx: &JobContext,
     env: &TranscriptionEnv,
-    project: &Project,
+    timeline: &OpenTimeline,
     request: &Request,
 ) -> Result<(), IpcError> {
+    let project = &timeline.project;
     let cancelled = || IpcError::Cancelled("transcription cancelled".into());
     let file = request.model.file();
     if !env.models.state(request.model).downloaded {
@@ -470,10 +471,7 @@ fn run(
         language: transcript.language,
     };
     if !lines.is_empty() {
-        let added = edit_when_idle(ctx, |doc| {
-            if doc.project().id != project.id {
-                return Ok((None, false));
-            }
+        let added = edit_timeline_when_idle(ctx, timeline, |doc| {
             let command = AddCaptions::new(
                 lines.clone(),
                 request.style.clone(),
@@ -483,9 +481,9 @@ fn run(
             let track = command.track_id();
             doc.execute(Box::new(command))?;
             let count = doc.project().track(track).map_or(0, |t| t.clips.len());
-            Ok((Some((track, count)), true))
+            Ok(((track, count), true))
         })?;
-        let Some(Some((track, count))) = added else {
+        let Some((track, count)) = added else {
             return Err(cancelled());
         };
         report.track = Some(track);

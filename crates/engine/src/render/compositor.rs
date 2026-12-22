@@ -50,6 +50,16 @@
 //! bucket (LRU, at most [`RASTER_CACHE_ENTRIES`] entries and [`RASTER_CACHE_BYTES`]); a new font
 //! library generation clears the cache.
 //!
+//! **Compounds** (task 0640, design `compound-group-speed-curves.md` §4.6). A layer with a plan of
+//! its own ([`LayerContent::Compound`]) is drawn during the fetch by a child compositor, one per
+//! depth, into a render-sized texture kept for that clip, and submitted at once in an encoder of
+//! its own (uniform buffers hold one composite per submission). The parent then draws the
+//! texture like any premultiplied source, so effects, crop, blend modes, transitions and a
+//! blurred background need nothing special. The child shares the pipelines and the text engine
+//! but has its own uniforms, source cache (half the parent's budget) and effect textures. A
+//! compound whose plan and frames did not change is not drawn again. Without compounds none of
+//! this exists.
+//!
 //! **Caller contract.** Submit the encoder passed to `render` before the next `render` (the
 //! layer uniforms and the reused upload textures are written with `Queue::write_*`), then call
 //! [`Compositor::submitted`] so the hardware frames it sampled can be released after the GPU is
@@ -58,11 +68,11 @@
 //! [`OfflineRenderer`]: super::offline::OfflineRenderer
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
-use app_core::MediaId;
 use app_core::props::{BlendMode, CropInsets};
+use app_core::{ClipId, MediaId};
 use bytemuck::{Pod, Zeroable};
 
 use super::GpuContext;
@@ -213,6 +223,8 @@ enum LayerKey {
     Frame(FrameId),
     Missing,
     Failed(PlaceholderKind),
+    /// A compound: the number of the draw its texture holds ([`NestedSlot::draw`]).
+    Nested(u64),
 }
 
 /// A layer after the fetch.
@@ -222,6 +234,8 @@ enum Resolved {
     Source(usize),
     /// Draw the cached text raster (made in step 3 if missing).
     Raster(RasterKey),
+    /// Draw the texture of compound `nested[index]`.
+    Nested(usize),
     /// Premultiplied colour.
     Solid([f32; 4]),
     Stripes(PlaceholderKind),
@@ -482,6 +496,9 @@ const MODE_TEXTURE: u32 = 0;
 const MODE_SOLID: u32 = 1;
 const MODE_STRIPES: u32 = 2;
 
+/// Layers a new uniform buffer holds.
+const LAYER_CAPACITY: usize = 16;
+
 /// The layer pipeline and its per-layer uniforms (one buffer, dynamic offsets).
 #[derive(Debug)]
 struct LayerPass {
@@ -502,6 +519,24 @@ struct LayerPass {
 }
 
 impl LayerPass {
+    /// The same pipeline with uniforms of its own.
+    fn share(&self, device: &wgpu::Device) -> Self {
+        let uniforms = Self::buffer(device, self.stride, LAYER_CAPACITY);
+        let solid =
+            Self::bind_group_for(device, &self.layout, &uniforms, &self.sampler, &self.blank);
+        Self {
+            pipeline: self.pipeline.clone(),
+            layout: self.layout.clone(),
+            sampler: self.sampler.clone(),
+            blank: self.blank.clone(),
+            uniforms,
+            stride: self.stride,
+            capacity: LAYER_CAPACITY,
+            solid,
+            staging: Vec::new(),
+        }
+    }
+
     fn new(device: &wgpu::Device) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("layer"),
@@ -596,7 +631,7 @@ impl LayerPass {
             .create_view(&wgpu::TextureViewDescriptor::default());
         let alignment = u64::from(device.limits().min_uniform_buffer_offset_alignment).max(1);
         let stride = (std::mem::size_of::<LayerUniforms>() as u64).div_ceil(alignment) * alignment;
-        let capacity = 16;
+        let capacity = LAYER_CAPACITY;
         let uniforms = Self::buffer(device, stride, capacity);
         let solid = Self::bind_group_for(device, &layout, &uniforms, &sampler, &blank);
         Self {
@@ -684,6 +719,8 @@ enum Bind {
     Source(CacheKey),
     /// A text raster in the text cache.
     Raster(RasterKey),
+    /// The texture of compound `n` (`nested`).
+    Nested(usize),
     /// The blurred background.
     Blurred,
     /// The effect output of layer `n` (this composite's `fx_out`).
@@ -703,13 +740,14 @@ fn blend_index(mode: BlendMode) -> u32 {
 }
 
 /// The blend pass (design `compositing.md` §1): one pipeline per mode (`MODE` override constant),
-/// made when first used. Writes the whole canvas without hardware blending.
-#[derive(Debug)]
+/// made when first used and shared with the child compositors. Writes the whole canvas without
+/// hardware blending.
+#[derive(Debug, Clone)]
 struct BlendPass {
     module: wgpu::ShaderModule,
     layout: wgpu::BindGroupLayout,
     pipeline_layout: wgpu::PipelineLayout,
-    pipelines: HashMap<BlendMode, wgpu::RenderPipeline>,
+    pipelines: Arc<Mutex<HashMap<BlendMode, wgpu::RenderPipeline>>>,
 }
 
 impl BlendPass {
@@ -741,13 +779,13 @@ impl BlendPass {
             module,
             layout,
             pipeline_layout,
-            pipelines: HashMap::new(),
+            pipelines: Arc::default(),
         }
     }
 
     /// Draws `layer` blended with `mode` over `backdrop` (a copy of `canvas`) into `canvas`.
     fn draw(
-        &mut self,
+        &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         mode: BlendMode,
@@ -756,7 +794,11 @@ impl BlendPass {
         canvas: &wgpu::TextureView,
     ) {
         let (module, pipeline_layout) = (&self.module, &self.pipeline_layout);
-        let pipeline = self.pipelines.entry(mode).or_insert_with(|| {
+        let mut pipelines = self
+            .pipelines
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let pipeline = pipelines.entry(mode).or_insert_with(|| {
             let constants = [("MODE", f64::from(blend_index(mode)))];
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("blend.pipeline"),
@@ -921,6 +963,25 @@ impl BlurPass {
             min_filter: wgpu::FilterMode::Nearest,
             ..Default::default()
         });
+        Self::from_parts(device, pipeline, layout, sampler)
+    }
+
+    /// The same pipeline with uniforms and textures of its own.
+    fn share(&self, device: &wgpu::Device) -> Self {
+        Self::from_parts(
+            device,
+            self.pipeline.clone(),
+            self.layout.clone(),
+            self.sampler.clone(),
+        )
+    }
+
+    fn from_parts(
+        device: &wgpu::Device,
+        pipeline: wgpu::RenderPipeline,
+        layout: wgpu::BindGroupLayout,
+        sampler: wgpu::Sampler,
+    ) -> Self {
         let buffer = |label| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -1031,6 +1092,26 @@ struct Last {
     luts: u64,
 }
 
+/// The picture of one compound clip (module docs).
+#[derive(Debug)]
+struct NestedSlot {
+    clip: ClipId,
+    size: (u32, u32),
+    view: wgpu::TextureView,
+    /// Layer bind group of `view`; rebuilt when the uniform buffer is replaced.
+    bind_group: Option<wgpu::BindGroup>,
+    /// What the child compositor last drew into `view`.
+    last: Option<Last>,
+    /// The number of that draw, unique in its compositor.
+    draw: u64,
+    /// [`Compositor::fetches`] at the last use.
+    last_used: u64,
+}
+
+/// Fetches after which the texture of a compound that is not shown is dropped. More than the
+/// compounds of one depth that a frame shows, because they share the child compositor of the next.
+const NESTED_AGE: u64 = 32;
+
 /// Pipelines, the source-texture cache and the hold list of one consumer (the preview, or one
 /// export) on one device. Drop it when the device is lost.
 #[derive(Debug)]
@@ -1074,6 +1155,13 @@ pub struct Compositor {
     sides: Vec<[Option<(u32, Bind)>; 2]>,
     /// The layer bind group of each transition's result in the current composite.
     transition_out: Vec<Option<wgpu::BindGroup>>,
+    /// Draws the compounds of this compositor's plans (module docs); made for the first one.
+    child: Option<Box<Compositor>>,
+    nested: Vec<NestedSlot>,
+    /// Draws of compounds so far.
+    nested_draws: u64,
+    /// Fetches so far (the clock of `nested`).
+    fetches: u64,
 }
 
 impl Compositor {
@@ -1083,12 +1171,51 @@ impl Compositor {
     }
 
     pub fn with_config(gpu: &GpuContext, config: CompositorConfig) -> Self {
+        let device = &gpu.device;
+        Self::from_passes(
+            config,
+            ConvertPass::new(device),
+            LayerPass::new(device),
+            BlurPass::new(device),
+            FxRunner::new(device, &gpu.queue),
+            BlendPass::new(device),
+        )
+    }
+
+    /// The compositor for the compounds of this one's plans (module docs).
+    fn make_child(&self, gpu: &GpuContext) -> Self {
+        let device = &gpu.device;
+        let budget = CacheBudget {
+            max_bytes: self.config.budget.max_bytes / 2,
+            ..self.config.budget
+        };
+        Self::from_passes(
+            CompositorConfig {
+                budget,
+                ..self.config
+            },
+            self.convert.clone(),
+            self.layers.share(device),
+            self.blur.share(device),
+            self.fx.share(device),
+            self.blend.clone(),
+        )
+    }
+
+    fn from_passes(
+        config: CompositorConfig,
+        convert: ConvertPass,
+        layers: LayerPass,
+        blur: BlurPass,
+        fx: FxRunner,
+        blend: BlendPass,
+    ) -> Self {
         Self {
             config,
-            convert: ConvertPass::new(&gpu.device),
-            layers: LayerPass::new(&gpu.device),
-            blur: BlurPass::new(&gpu.device),
-            fx: FxRunner::new(&gpu.device, &gpu.queue),
+            convert,
+            layers,
+            blur,
+            fx,
             fx_out: Vec::new(),
             cache: SourceCache::new(config.budget),
             text: TextEngine::new(FontLibraryHandle::empty()),
@@ -1105,11 +1232,15 @@ impl Compositor {
             targets: Vec::new(),
             draws: Vec::new(),
             blended: Vec::new(),
-            blend: BlendPass::new(&gpu.device),
+            blend,
             blur_fill: None,
             background: None,
             sides: Vec::new(),
             transition_out: Vec::new(),
+            child: None,
+            nested: Vec::new(),
+            nested_draws: 0,
+            fetches: 0,
         }
     }
 
@@ -1120,21 +1251,43 @@ impl Compositor {
     /// Draws text with `fonts` from now on (a new compositor has no fonts).
     pub fn set_fonts(&mut self, fonts: FontLibraryHandle) {
         self.text.set_fonts(fonts);
+        self.forget_text();
+    }
+
+    /// Drops what was drawn with other fonts, inside compounds too.
+    fn forget_text(&mut self) {
         self.rasters.remove(|key| key.kind != RasterKind::Text);
+        self.forget_composites();
+        if let Some(child) = &mut self.child {
+            child.forget_text();
+        }
+    }
+
+    /// Forgets the last composite and those of the compounds.
+    fn forget_composites(&mut self) {
         self.last = None;
+        for slot in &mut self.nested {
+            slot.last = None;
+        }
     }
 
     /// Runs effect passes with `catalog`'s packages (a new compositor has none: every pass is
     /// bypassed). Pass the catalogue the plans are built with.
     pub fn set_catalog(&mut self, catalog: Arc<app_core::effects::EffectCatalog>) {
+        if let Some(child) = &mut self.child {
+            child.set_catalog(Arc::clone(&catalog));
+        }
         self.fx.set_catalog(catalog);
-        self.last = None;
+        self.forget_composites();
     }
 
     /// Looks LUTs up in `luts` (a new compositor has an empty store: LUTs render as none).
     pub fn set_luts(&mut self, luts: LutStore) {
+        if let Some(child) = &mut self.child {
+            child.set_luts(luts.clone());
+        }
         self.fx.set_luts(luts);
-        self.last = None;
+        self.forget_composites();
     }
 
     /// The text engine, also the [`TextMeasure`] to pass to `build_plan`, so the plan and the
@@ -1170,10 +1323,27 @@ impl Compositor {
         self.submitted(gpu);
         self.release_completed();
         if self.text.refresh() {
-            self.rasters.remove(|key| key.kind != RasterKind::Text);
-            self.last = None;
+            self.forget_text();
         }
-        let outcome = self.fetch(plan, frames);
+        frames.begin_frame();
+        let outcome = self.prepare(gpu, plan, frames, canvas, missing);
+        if outcome.drawn {
+            self.record(gpu, encoder, plan, canvas);
+        }
+        outcome
+    }
+
+    /// Steps 1 and 2: fetches (compounds are drawn here) and says whether [`Self::record`] has to
+    /// draw (`drawn`).
+    fn prepare(
+        &mut self,
+        gpu: &GpuContext,
+        plan: &RenderPlan,
+        frames: &mut dyn FrameProvider,
+        canvas: &wgpu::TextureView,
+        missing: MissingLayers,
+    ) -> RenderOutcome {
+        let outcome = self.fetch(gpu, plan, frames, missing);
         let keep = outcome.missing_layers > 0 && missing == MissingLayers::KeepCanvas;
         let luts = self.fx.lut_generation();
         let unchanged = self.last.as_ref().is_some_and(|last| {
@@ -1188,6 +1358,21 @@ impl Compositor {
             self.raster_misses.clear();
             return outcome;
         }
+        RenderOutcome {
+            drawn: true,
+            ..outcome
+        }
+    }
+
+    /// Steps 3 to 5 for the plan of the last [`Self::prepare`].
+    fn record(
+        &mut self,
+        gpu: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
+        plan: &RenderPlan,
+        canvas: &wgpu::TextureView,
+    ) {
+        let luts = self.fx.lut_generation();
         self.count += 1;
         self.convert_sources(gpu, encoder);
         self.raster_pending(gpu, plan);
@@ -1218,10 +1403,6 @@ impl Compositor {
                 });
             }
         }
-        RenderOutcome {
-            drawn: true,
-            ..outcome
-        }
     }
 
     /// Call right after submitting the encoder of the last [`Self::render`]: the hardware frames
@@ -1244,11 +1425,16 @@ impl Compositor {
     /// Drops the held hardware frames whose submission has completed.
     pub fn release_completed(&mut self) {
         self.holds.retain(|hold| !hold.done.load(Ordering::Acquire));
+        if let Some(child) = &mut self.child {
+            child.release_completed();
+        }
     }
 
     /// Hardware frames held until their submission completes (diagnostics, tests).
     pub fn held_frames(&self) -> usize {
-        self.unsubmitted.len() + self.holds.iter().map(|h| h.frames.len()).sum::<usize>()
+        self.unsubmitted.len()
+            + self.holds.iter().map(|h| h.frames.len()).sum::<usize>()
+            + self.child.as_ref().map_or(0, |child| child.held_frames())
     }
 
     /// Forgets the last composite, so the next render draws even if nothing changed (the
@@ -1258,14 +1444,21 @@ impl Compositor {
     }
 
     /// Step 1: one lookup per layer (and for an `Image` background) into `resolved`,
-    /// `background`, `keys` and `targets`.
-    fn fetch(&mut self, plan: &RenderPlan, frames: &mut dyn FrameProvider) -> RenderOutcome {
+    /// `background`, `keys` and `targets`. Compounds are drawn ([`Self::draw_nested`]).
+    fn fetch(
+        &mut self,
+        gpu: &GpuContext,
+        plan: &RenderPlan,
+        frames: &mut dyn FrameProvider,
+        missing: MissingLayers,
+    ) -> RenderOutcome {
+        self.fetches += 1;
+        self.expire_nested();
         self.resolved.clear();
         self.background = None;
         self.keys.clear();
         self.targets.clear();
         let mut outcome = RenderOutcome::default();
-        frames.begin_frame();
         self.raster_misses.clear();
         let scale = render_scale(plan.render_size, plan.canvas);
         for (index, layer) in plan.layers.iter().enumerate() {
@@ -1297,6 +1490,12 @@ impl Compositor {
                 self.resolved.push(Resolved::Raster(key));
                 continue;
             }
+            if let LayerContent::Compound(nested) = &layer.content {
+                let resolved =
+                    self.draw_nested(gpu, layer.clip, nested, frames, missing, &mut outcome);
+                self.resolved.push(resolved);
+                continue;
+            }
             let size = on_canvas_size(layer.transform, layer.crop, scale);
             let resolved = self.resolve(&layer.content, size, frames, &mut outcome);
             self.resolved.push(resolved);
@@ -1326,6 +1525,77 @@ impl Compositor {
         outcome
     }
 
+    /// Drops the textures of compounds that were not shown lately, and with the last of them the
+    /// child compositor once the GPU is done with its frames.
+    fn expire_nested(&mut self) {
+        let now = self.fetches;
+        self.nested
+            .retain(|slot| now.saturating_sub(slot.last_used) <= NESTED_AGE);
+        if self.nested.is_empty()
+            && let Some(child) = &self.child
+            && child.held_frames() == 0
+        {
+            self.child = None;
+        }
+    }
+
+    /// Draws `plan`, the inside of the compound `clip`, into the clip's texture unless that shows
+    /// it already, and submits it (module docs). Adds its late layers to `outcome` and pushes its
+    /// key.
+    fn draw_nested(
+        &mut self,
+        gpu: &GpuContext,
+        clip: ClipId,
+        plan: &RenderPlan,
+        frames: &mut dyn FrameProvider,
+        missing: MissingLayers,
+        outcome: &mut RenderOutcome,
+    ) -> Resolved {
+        let size = (plan.render_size.0.max(1), plan.render_size.1.max(1));
+        let known = |slot: &NestedSlot| slot.clip == clip && slot.size == size;
+        let index = self.nested.iter().position(known).unwrap_or_else(|| {
+            self.nested.push(NestedSlot {
+                clip,
+                size,
+                view: create_canvas(&gpu.device, size).1,
+                bind_group: None,
+                last: None,
+                draw: 0,
+                last_used: 0,
+            });
+            self.nested.len() - 1
+        });
+        let mut child = match self.child.take() {
+            Some(child) => child,
+            None => Box::new(self.make_child(gpu)),
+        };
+        // One text engine for every depth: it has the plan's layouts.
+        std::mem::swap(&mut child.text, &mut self.text);
+        let slot = &mut self.nested[index];
+        slot.last_used = self.fetches;
+        std::mem::swap(&mut child.last, &mut slot.last);
+        let drawn = child.prepare(gpu, plan, frames, &slot.view, missing);
+        if drawn.drawn {
+            let mut encoder = gpu
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("compositor.compound"),
+                });
+            child.record(gpu, &mut encoder, plan, &slot.view);
+            gpu.queue.submit([encoder.finish()]);
+            child.submitted(gpu);
+            self.nested_draws += 1;
+            slot.draw = self.nested_draws;
+        }
+        std::mem::swap(&mut child.last, &mut slot.last);
+        std::mem::swap(&mut child.text, &mut self.text);
+        outcome.stale_layers += drawn.stale_layers;
+        outcome.missing_layers += drawn.missing_layers;
+        self.keys.push(LayerKey::Nested(slot.draw));
+        self.child = Some(child);
+        Resolved::Nested(index)
+    }
+
     /// Looks up the frame of `content` drawn at `size` render pixels; pushes its key.
     fn resolve(
         &mut self,
@@ -1351,9 +1621,12 @@ impl Compositor {
                 self.keys.push(LayerKey::Plan);
                 return Resolved::Stripes(*kind);
             }
-            // Text and shape layers are resolved by `fetch` (they need the layer's transform);
-            // adjustment layers have no source.
-            LayerContent::Text(_) | LayerContent::Shape(_) | LayerContent::Adjustment => {
+            // Text, shape and compound layers are resolved by `fetch`; adjustment layers have no
+            // source.
+            LayerContent::Text(_)
+            | LayerContent::Shape(_)
+            | LayerContent::Compound(_)
+            | LayerContent::Adjustment => {
                 self.keys.push(LayerKey::Plan);
                 return Resolved::Skip;
             }
@@ -1526,6 +1799,9 @@ impl Compositor {
             for entry in self.rasters.entries.values_mut() {
                 entry.bind_group = None;
             }
+            for slot in &mut self.nested {
+                slot.bind_group = None;
+            }
             if let Some(targets) = self.blur.targets.as_mut() {
                 targets.composite = None;
             }
@@ -1678,6 +1954,12 @@ impl Compositor {
             {
                 entry.bind_group = Some(self.layers.bind_group(device, &entry.view));
             }
+            if let Bind::Nested(index) = bind
+                && let Some(slot) = self.nested.get_mut(*index)
+                && slot.bind_group.is_none()
+            {
+                slot.bind_group = Some(self.layers.bind_group(device, &slot.view));
+            }
             if let Bind::Raster(key) = bind
                 && let Some(entry) = self.rasters.entries.get_mut(key)
                 && entry.bind_group.is_none()
@@ -1707,6 +1989,11 @@ impl Compositor {
                     .fx_out
                     .get(index)
                     .and_then(Option::as_ref)
+                    .unwrap_or(&self.layers.solid),
+                Bind::Nested(index) => self
+                    .nested
+                    .get(index)
+                    .and_then(|slot| slot.bind_group.as_ref())
                     .unwrap_or(&self.layers.solid),
                 other => bind_group_of(&self.cache, &self.layers, other),
             };
@@ -1831,6 +2118,11 @@ impl Compositor {
                 .get(&key)
                 .and_then(|e| e.bind_group.as_ref())
                 .unwrap_or(&self.layers.solid),
+            Bind::Nested(index) => self
+                .nested
+                .get(index)
+                .and_then(|slot| slot.bind_group.as_ref())
+                .unwrap_or(&self.layers.solid),
             Bind::Fx(index) => self
                 .fx_out
                 .get(index)
@@ -1884,6 +2176,10 @@ impl Compositor {
                     .entries
                     .get(key)
                     .map(|entry| (entry.view.clone(), entry.size)),
+                Resolved::Nested(index) => self
+                    .nested
+                    .get(*index)
+                    .map(|slot| (slot.view.clone(), slot.size)),
                 Resolved::Solid(color) => {
                     let size = on_canvas_size(layer.transform, layer.crop, scale);
                     let view = self.fx.target(device, size);
@@ -2026,6 +2322,7 @@ fn bind_group_of<'a>(
         Bind::Solid
         | Bind::Blurred
         | Bind::Raster(_)
+        | Bind::Nested(_)
         | Bind::Fx(_)
         | Bind::Adjust(_)
         | Bind::Transition(_) => &layers.solid,
@@ -2056,6 +2353,7 @@ fn layer_uniforms(
     let (mode, color, color2, bind) = match resolved {
         Resolved::Skip => return None,
         Resolved::Raster(key) => (MODE_TEXTURE, [0.0; 4], [0.0; 4], Bind::Raster(*key)),
+        Resolved::Nested(index) => (MODE_TEXTURE, [0.0; 4], [0.0; 4], Bind::Nested(*index)),
         Resolved::Solid(color) => (MODE_SOLID, *color, [0.0; 4], Bind::Solid),
         Resolved::Stripes(kind) => {
             let [a, b] = stripes(*kind);
@@ -2256,6 +2554,68 @@ mod tests {
         let (half, _) = blur_kernel(1.0, (240, 135));
         assert!((half * 2.0 - sigma).abs() < 1e-4);
         assert_eq!(blur_kernel(1.0, (3840, 2160)).1, MAX_BLUR_RADIUS);
+    }
+
+    /// Provides nothing: the plans of these tests show colours only.
+    struct NoFrames;
+
+    impl FrameProvider for NoFrames {
+        fn begin_frame(&mut self) {}
+
+        fn video(
+            &mut self,
+            _: MediaId,
+            _: app_core::Time,
+            _: crate::render::Pace,
+            _: crate::render::FetchPolicy,
+        ) -> FrameLookup {
+            FrameLookup::Missing
+        }
+
+        fn image(&mut self, _: MediaId, _: crate::render::FetchPolicy) -> FrameLookup {
+            FrameLookup::Missing
+        }
+    }
+
+    #[test]
+    fn an_unchanged_compound_is_not_drawn_again_and_none_costs_nothing() {
+        let gpu = GpuContext::for_tests().expect("the test GPU");
+        let size = (64, 36);
+        let full = Affine2::rect(0.0, 0.0, 64.0, 36.0);
+        let (flat, _) = plan(size, size, full);
+        let (_canvas, view) = create_canvas(&gpu.device, size);
+        let mut compositor = Compositor::new(&gpu);
+        let draw = |compositor: &mut Compositor, plan: &RenderPlan| {
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            let outcome = compositor.render(&gpu, &mut encoder, plan, &mut NoFrames, &view);
+            gpu.queue.submit([encoder.finish()]);
+            compositor.submitted(&gpu);
+            outcome.drawn
+        };
+        assert!(draw(&mut compositor, &flat));
+        assert!(compositor.child.is_none() && compositor.nested.is_empty());
+
+        let mut outer = flat.clone();
+        outer.layers[0].content = LayerContent::Compound(Box::new(flat.clone()));
+        assert!(draw(&mut compositor, &outer));
+        assert_eq!(compositor.nested_draws, 1);
+        assert!(!draw(&mut compositor, &outer), "the same frame");
+        outer.layers[0].opacity = 0.5;
+        assert!(draw(&mut compositor, &outer));
+        assert_eq!(compositor.nested_draws, 1, "only the outer clip changed");
+        if let LayerContent::Compound(nested) = &mut outer.layers[0].content {
+            nested.layers[0].opacity = 0.5;
+        }
+        assert!(draw(&mut compositor, &outer));
+        assert_eq!(compositor.nested_draws, 2);
+
+        // Not shown for a while: everything made for it goes.
+        for step in 0..=NESTED_AGE {
+            let mut changed = flat.clone();
+            changed.layers[0].opacity = step as f32 / 100.0;
+            draw(&mut compositor, &changed);
+        }
+        assert!(compositor.child.is_none() && compositor.nested.is_empty());
     }
 
     #[test]

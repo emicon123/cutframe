@@ -31,7 +31,7 @@ use vision::{GreyImage, Region, RegionTracker, RegionTrackerOptions, StartError,
 use crate::ipc::IpcError;
 use crate::ipc::events::ObjectTrackingReport;
 use crate::ipc::types::{JobId, JobStage, TrackingFailure};
-use crate::jobs::{JobContext, JobManager, ThreadPriority, edit_when_idle};
+use crate::jobs::{JobContext, JobManager, OpenTimeline, ThreadPriority, edit_timeline_when_idle};
 
 /// Long side of the tracked pictures (design §5.1).
 pub const LONG_SIDE: u32 = 960;
@@ -192,7 +192,7 @@ fn check(project: &Project, request: &Request) -> Result<Target, IpcError> {
 pub fn start(
     jobs: &JobManager,
     slot: Arc<TrackingSlot>,
-    project: Arc<Project>,
+    timeline: OpenTimeline,
     request: Request,
 ) -> Result<JobId, IpcError> {
     // Held while the job is registered, so the job cannot clear the slot before it is set.
@@ -200,7 +200,7 @@ pub fn start(
     if running.is_some() {
         return Err(IpcError::Busy("an object is being tracked".into()));
     }
-    let target = check(&project, &request)?;
+    let target = check(&timeline.project, &request)?;
     let job_slot = Arc::clone(&slot);
     let id = jobs.start_dedicated(
         JobStage::TrackingObject,
@@ -208,7 +208,7 @@ pub fn start(
         ThreadPriority::BelowNormal,
         move |ctx| {
             let id = ctx.id();
-            let result = run(&ctx, &project, &request, &target);
+            let result = run(&ctx, &timeline, &request, &target);
             job_slot.clear(id);
             ctx.finish(result);
         },
@@ -277,7 +277,7 @@ enum Outcome {
 /// The job body; emits the report on success. The caller clears the slot and finishes the job.
 fn run(
     ctx: &JobContext,
-    project: &Project,
+    timeline: &OpenTimeline,
     request: &Request,
     target: &Target,
 ) -> Result<(), IpcError> {
@@ -352,7 +352,7 @@ fn run(
         tracing::info!(%err, "object tracking could not start");
         return report(
             ctx,
-            project,
+            timeline,
             request,
             Outcome::Failed(TrackingFailure::NoDetail),
         );
@@ -419,13 +419,13 @@ fn run(
             partial,
         }
     };
-    report(ctx, project, request, outcome)
+    report(ctx, timeline, request, outcome)
 }
 
 /// Stores the track (if any) once no gesture is open and emits the report.
 fn report(
     ctx: &JobContext,
-    project: &Project,
+    timeline: &OpenTimeline,
     request: &Request,
     outcome: Outcome,
 ) -> Result<(), IpcError> {
@@ -441,7 +441,8 @@ fn report(
     match outcome {
         Outcome::Failed(failure) => report.failure = Some(failure),
         Outcome::Track { track, partial } => {
-            let media = project
+            let media = timeline
+                .project
                 .clip(request.clip)
                 .and_then(|(_, c)| c.source.media())
                 .ok_or_else(|| IpcError::InvalidEdit("the clip was deleted".into()))?;
@@ -453,10 +454,7 @@ fn report(
                 name: None,
                 track,
             };
-            let stored = edit_when_idle(ctx, |doc| {
-                if doc.project().id != project.id {
-                    return Ok((None, false));
-                }
+            let stored = edit_timeline_when_idle(ctx, timeline, |doc| {
                 let same_media = doc
                     .project()
                     .clip(request.clip)
@@ -471,9 +469,9 @@ fn report(
                     .project()
                     .clip(request.clip)
                     .and_then(|(_, clip)| covered(clip, region.track.span()));
-                Ok((Some((id, covered)), true))
+                Ok(((id, covered), true))
             })?;
-            let Some(Some((id, covered))) = stored else {
+            let Some((id, covered)) = stored else {
                 return Err(IpcError::Cancelled("object tracking cancelled".into()));
             };
             report.region = Some(id);

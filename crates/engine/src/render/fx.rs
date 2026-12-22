@@ -26,7 +26,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
 use app_core::effects::{
     EffectCatalog, EffectId, EffectKind, EffectManifest, ParamMap, ParamType, ParamValue,
@@ -388,6 +388,10 @@ struct PoolTexture {
 /// A pipeline cache key: package, version and pass index.
 type PipelineKey = (EffectId, u32, usize);
 
+/// The compiled pipelines, `None` for a package that failed to compile (bypassed). Shared by a
+/// compositor and the ones it draws compounds with, all on one thread.
+type Pipelines = Arc<Mutex<HashMap<PipelineKey, Option<wgpu::RenderPipeline>>>>;
+
 /// Executes effect passes (module docs). One per compositor.
 #[derive(Debug)]
 pub(crate) struct FxRunner {
@@ -395,8 +399,7 @@ pub(crate) struct FxRunner {
     luts: LutStore,
     layouts: Layouts,
     sampler: wgpu::Sampler,
-    /// `None`: the package failed to compile (bypassed).
-    pipelines: HashMap<PipelineKey, Option<wgpu::RenderPipeline>>,
+    pipelines: Pipelines,
     uniforms: wgpu::Buffer,
     capacity: usize,
     frame_group: wgpu::BindGroup,
@@ -433,6 +436,41 @@ impl FxRunner {
             true,
             &lut_texels(&CubeLut::identity(2)),
         );
+        Self::from_parts(
+            device,
+            layouts,
+            sampler,
+            Pipelines::default(),
+            clear,
+            identity_lut,
+        )
+    }
+
+    /// A runner with the packages, LUTs and pipelines of this one and its own uniforms and
+    /// textures, so both can record between two submissions.
+    pub fn share(&self, device: &wgpu::Device) -> Self {
+        Self {
+            catalog: Arc::clone(&self.catalog),
+            luts: self.luts.clone(),
+            ..Self::from_parts(
+                device,
+                self.layouts.clone(),
+                self.sampler.clone(),
+                Arc::clone(&self.pipelines),
+                self.clear.clone(),
+                self.identity_lut.clone(),
+            )
+        }
+    }
+
+    fn from_parts(
+        device: &wgpu::Device,
+        layouts: Layouts,
+        sampler: wgpu::Sampler,
+        pipelines: Pipelines,
+        clear: wgpu::TextureView,
+        identity_lut: wgpu::TextureView,
+    ) -> Self {
         let capacity = 16;
         let uniforms = uniform_buffer(device, capacity);
         let (frame_group, params_group) =
@@ -442,7 +480,7 @@ impl FxRunner {
             luts: LutStore::default(),
             layouts,
             sampler,
-            pipelines: HashMap::new(),
+            pipelines,
             uniforms,
             capacity,
             frame_group,
@@ -459,7 +497,7 @@ impl FxRunner {
 
     pub fn set_catalog(&mut self, catalog: Arc<EffectCatalog>) {
         self.catalog = catalog;
-        self.pipelines.clear();
+        self.pipelines().clear();
     }
 
     pub fn set_luts(&mut self, luts: LutStore) {
@@ -469,6 +507,12 @@ impl FxRunner {
 
     pub fn lut_generation(&self) -> u64 {
         self.luts.generation()
+    }
+
+    fn pipelines(&self) -> MutexGuard<'_, HashMap<PipelineKey, Option<wgpu::RenderPipeline>>> {
+        self.pipelines
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// The draws `passes` need (one uniform slot each).
@@ -684,7 +728,7 @@ impl FxRunner {
                     ],
                 });
                 let key = (manifest.id.clone(), manifest.version, p);
-                let Some(Some(pipeline)) = self.pipelines.get(&key) else {
+                let Some(pipeline) = self.pipelines().get(&key).cloned().flatten() else {
                     continue;
                 };
                 {
@@ -701,7 +745,7 @@ impl FxRunner {
                         })],
                         ..Default::default()
                     });
-                    render.set_pipeline(pipeline);
+                    render.set_pipeline(&pipeline);
                     let offset = (slot as u64 * SLOT) as u32;
                     render.set_bind_group(0, &self.frame_group, &[offset]);
                     render.set_bind_group(1, &textures, &[]);
@@ -719,7 +763,7 @@ impl FxRunner {
     /// Makes the pipelines of `manifest` if needed; `false` when it is broken.
     fn compile(&mut self, device: &wgpu::Device, manifest: &EffectManifest) -> bool {
         let first = (manifest.id.clone(), manifest.version, 0);
-        if let Some(pipeline) = self.pipelines.get(&first) {
+        if let Some(pipeline) = self.pipelines().get(&first) {
             return pipeline.is_some();
         }
         let package = self
@@ -743,13 +787,13 @@ impl FxRunner {
         }
         if ok {
             for (pass, pipeline) in made.into_iter().enumerate() {
-                self.pipelines.insert(
+                self.pipelines().insert(
                     (manifest.id.clone(), manifest.version, pass),
                     Some(pipeline),
                 );
             }
         } else {
-            self.pipelines.insert(first, None);
+            self.pipelines().insert(first, None);
         }
         ok
     }
@@ -847,7 +891,7 @@ pub fn compile_catalog(device: &wgpu::Device, catalog: &EffectCatalog) -> Vec<(E
 }
 
 /// The bind group and pipeline layouts of every effect pipeline.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Layouts {
     frame: wgpu::BindGroupLayout,
     textures: wgpu::BindGroupLayout,

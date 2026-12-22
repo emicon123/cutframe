@@ -938,6 +938,55 @@ impl Clip {
         Some(mapped.max(Time::ZERO))
     }
 
+    /// The time inside a compound clip that its picture shows in the project frame starting at
+    /// `t_n` and lasting `frame` (design `compound-group-speed-curves.md` §4.6): the start of the
+    /// content the frame covers, so `min` over the frame of the mapped time. At 1x this is the
+    /// nested time of `t_n` itself; reversed, the start of the mirrored frame. Outside
+    /// `start..end()` (a transition handle) the mapping continues, but holds at the first and the
+    /// last frame of the content like media without a handle, or at the clip's own edge if that
+    /// lies past the content (where the compound is empty). `None` for other sources.
+    pub fn nested_frame_time(&self, t_n: Time, frame: Time) -> Option<Time> {
+        let content = self.source.timeline()?.view().duration();
+        let mapping = self.source.mapping()?;
+        let d = self.duration;
+        // The frame from offset `first` on, up to offset `last`.
+        let shown = |first: Time, last: Time| {
+            let last = last.min(first + frame - Time(1));
+            mapping
+                .at(first, d)
+                .min(mapping.at(last, d))
+                .max(Time::ZERO)
+        };
+        let o = t_n - self.start;
+        let end = d - Time(1);
+        if (Time::ZERO..=end).contains(&o) {
+            return Some(shown(o, end));
+        }
+        let edge = if o < Time::ZERO {
+            shown(Time::ZERO, end)
+        } else {
+            shown((d - frame).max(Time::ZERO), end)
+        };
+        let handle = shown(o, Time(i64::MAX));
+        Some(handle.min(edge.max(content - frame)))
+    }
+
+    /// The inverse of [`Clip::nested_frame_time`]: the start of the project frame (at `rate`) of
+    /// this compound clip that covers its nested time `content`; the clip's first or last frame
+    /// when it does not show `content`.
+    fn frame_of_nested(&self, content: Time, rate: FrameRate) -> Time {
+        let near = (self.start + self.offset_of_content(content)).to_frames(rate);
+        // The offset is exact to a flick or, reversed, to a frame: look at the neighbours too.
+        let frames = (near - 1..=near + 1)
+            .map(|n| Time::from_frames(n, rate))
+            .filter(|t| (self.start..self.end()).contains(t))
+            .filter_map(|t| Some((self.nested_frame_time(t, rate.frame_duration())?, t)));
+        // The frame whose content starts last before `content`, else the nearest.
+        frames
+            .min_by_key(|&(shown, _)| (shown > content, Time((content - shown).flicks().abs())))
+            .map_or(self.start, |(_, t)| t)
+    }
+
     /// The clip-local time at which a side of a transition evaluates its properties at timeline
     /// time `t` (design `effects.md` §4.5): `t - start` clamped to `0..=duration`, so keyframes
     /// hold their edge values in the handle.
@@ -1151,14 +1200,43 @@ impl Project {
     /// The timeline of the last compound of `path` (clip ids from the main timeline inwards);
     /// `None` when `path` is empty or a clip of it is missing or no compound.
     pub fn nested_timeline(&self, path: &[ClipId]) -> Option<&Timeline> {
+        self.compound_at(path)?.source.timeline()
+    }
+
+    /// The last clip of `path` (clip ids from the main timeline inwards); the ones before it must
+    /// be compounds.
+    pub fn compound_at(&self, path: &[ClipId]) -> Option<&Clip> {
         let (last, parents) = path.split_last()?;
-        let clip = if parents.is_empty() {
-            self.clip(*last)?.1
+        if parents.is_empty() {
+            Some(self.clip(*last)?.1)
         } else {
             let parent = self.nested_timeline(parents)?.view();
-            parent.clips().find(|c| c.id == *last)?
-        };
-        clip.source.timeline()
+            parent.clips().find(|c| c.id == *last)
+        }
+    }
+
+    /// Where playhead `t` of the compound opened at `from` goes when `to` is opened (paths as in
+    /// [`Project::nested_timeline`], empty = the main timeline), so the preview keeps showing the
+    /// same moment (design `compound-group-speed-curves.md` §4.8). Going in, a playhead outside
+    /// the clip goes to 0. Going out, a moment the clip does not show goes to its first or last
+    /// frame.
+    pub fn playhead_between(&self, from: &[ClipId], to: &[ClipId], t: Time) -> Time {
+        let rate = self.settings.frame_rate;
+        let common = from.iter().zip(to).take_while(|(a, b)| a == b).count();
+        let mut t = t;
+        for depth in (common + 1..=from.len()).rev() {
+            if let Some(clip) = self.compound_at(&from[..depth]) {
+                t = clip.frame_of_nested(t, rate);
+            }
+        }
+        for depth in common + 1..=to.len() {
+            t = self
+                .compound_at(&to[..depth])
+                .filter(|clip| (clip.start..clip.end()).contains(&t))
+                .and_then(|clip| clip.nested_frame_time(t, rate.frame_duration()))
+                .unwrap_or(Time::ZERO);
+        }
+        t
     }
 
     /// The project with the timeline of the compound at `path` as its tracks, main track,
@@ -1218,6 +1296,15 @@ impl Project {
     /// Every clip of every track, top track first; not the clips inside compounds.
     pub fn clips(&self) -> impl Iterator<Item = &Clip> {
         self.timeline().clips()
+    }
+
+    /// The media files whose picture or sound the clips use in `from..to` of the timeline, each
+    /// once, in timeline order. A compound counts only with what its own range shows, and a clip
+    /// also with what a transition shows past its edges. Hidden and muted tracks count too.
+    pub fn media_in(&self, from: Time, to: Time) -> Vec<MediaId> {
+        let mut found = Vec::new();
+        self.timeline().media_in(from, to, &mut found);
+        found
     }
 
     /// Every clip of the project, each compound followed by the clips inside it.
@@ -1290,6 +1377,43 @@ impl Project {
 }
 
 impl TimelineRef<'_> {
+    /// [`Project::media_in`], adding to `found`.
+    fn media_in(self, from: Time, to: Time, found: &mut Vec<MediaId>) {
+        for track in self.tracks {
+            // How far the transition of the clip before reaches into the one after it.
+            let mut lead = Time::ZERO;
+            for clip in &track.clips {
+                let tail = clip
+                    .transition
+                    .as_ref()
+                    .map_or(Time::ZERO, |t| t.after_cut());
+                let first = from.max(clip.start - lead);
+                let last = to.min(clip.end() + tail) - Time(1);
+                lead = clip
+                    .transition
+                    .as_ref()
+                    .map_or(Time::ZERO, |t| t.before_cut());
+                if first > last {
+                    continue;
+                }
+                if let Some(media) = clip.source.media() {
+                    if !found.contains(&media) {
+                        found.push(media);
+                    }
+                } else if let Some(timeline) = clip.source.timeline()
+                    && let (Some(a), Some(b)) = (
+                        clip.nested_frame_time(first, Time(1)),
+                        clip.nested_frame_time(last, Time(1)),
+                    )
+                {
+                    timeline
+                        .view()
+                        .media_in(a.min(b), a.max(b) + Time(1), found);
+                }
+            }
+        }
+    }
+
     /// [`Project::next_track_name`].
     pub(crate) fn next_track_name(self, kind: TrackKind) -> String {
         let prefix = match kind {

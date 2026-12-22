@@ -19,7 +19,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 use app_core::command::CommandError;
-use app_core::{Document, MediaId, Project};
+use app_core::{ClipId, Document, MediaId, Project};
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 
@@ -98,6 +98,47 @@ pub fn edit_when_idle<T>(
         }
         std::thread::sleep(GESTURE_RETRY);
     }
+}
+
+/// The timeline a job started on: the main one or an open compound clip.
+#[derive(Debug, Clone)]
+pub struct OpenTimeline {
+    /// The project as it was open ([`crate::state::AppState::snapshot`]).
+    pub project: Arc<Project>,
+    /// Clip ids from the main timeline to the open compound; empty = the main timeline.
+    pub path: Vec<ClipId>,
+}
+
+/// The main timeline.
+#[cfg(test)]
+impl From<Arc<Project>> for OpenTimeline {
+    fn from(project: Arc<Project>) -> Self {
+        Self {
+            project,
+            path: Vec::new(),
+        }
+    }
+}
+
+/// [`edit_when_idle`] in the timeline the job started on, wherever the user is by then (design
+/// `compound-group-speed-curves.md` §4.8). `Ok(None)` also when the project was replaced or the
+/// compound is gone.
+pub fn edit_timeline_when_idle<T>(
+    ctx: &JobContext,
+    timeline: &OpenTimeline,
+    mut edit: impl FnMut(&mut Document) -> Result<(T, bool), CommandError>,
+) -> Result<Option<T>, IpcError> {
+    let edited = edit_when_idle(ctx, |doc| {
+        let (root, path) = (doc.root(), &timeline.path);
+        if root.id != timeline.project.id
+            || (!path.is_empty() && root.nested_timeline(path).is_none())
+        {
+            return Ok((None, false));
+        }
+        let (value, changed) = doc.at_path(path, &mut edit)?;
+        Ok((Some(value), changed))
+    })?;
+    Ok(edited.flatten())
 }
 
 /// Which queue a task goes to.
@@ -738,6 +779,19 @@ pub(crate) mod tests {
                 finished: Mutex::new(Some(tx)),
             });
             (host, rx)
+        }
+
+        /// Combines `clips` of the document into a compound and returns the timeline inside it, as
+        /// a job started there gets it. The main timeline is open afterwards.
+        pub(crate) fn inside_compound(&self, clips: Vec<ClipId>) -> OpenTimeline {
+            let mut document = lock(&self.document);
+            let combine = app_core::command::CombineClips::new(clips, "Compound");
+            let path = vec![combine.clip_id()];
+            document.execute(Box::new(combine)).expect("combine");
+            document.set_open_path(path.clone()).expect("open");
+            let project = document.snapshot();
+            document.set_open_path(Vec::new()).expect("back");
+            OpenTimeline { project, path }
         }
 
         pub(crate) fn events(&self) -> Vec<Recorded> {

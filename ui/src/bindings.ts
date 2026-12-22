@@ -232,6 +232,35 @@ export const commands = {
 	 */
 	groupClips: (clips: ClipId[], options?: InvokeOptions) => __TAURI_INVOKE<null>("group_clips", { clips }, options),
 	/**
+	 *  Combines clips into one compound clip named `name` (the UI sends the localised name) and returns
+	 *  its id (`combineClips`, F2.90). Linked and grouped clips join. The clips move into the compound
+	 *  with their ids; nothing on screen or in the sound changes.
+	 * 
+	 *  Errors: `trackLocked` (a clip is on a locked track), `invalidEdit` (no clip that draws, a cut
+	 *  that cannot be opened, clips that cannot be put on one track, unknown clip).
+	 */
+	combineClips: (clips: ClipId[], name: string, options?: InvokeOptions) => __TAURI_INVOKE<ClipId>("combine_clips", { clips, name }, options),
+	/**
+	 *  Puts the clips the compound `clip` shows back on the timeline in its place and returns them
+	 *  (`uncombineClip`, F2.90). Parts the compound hides are trimmed away, and what was set on the
+	 *  compound itself (transform, effects, volume, fades, animations, markers) is dropped.
+	 * 
+	 *  Errors: `trackLocked`, `invalidEdit` (unknown clip, not a compound, a compound with a speed, a
+	 *  speed curve or reverse, or nothing inside that can take its place on the main track).
+	 */
+	uncombineClip: (clip: ClipId, options?: InvokeOptions) => __TAURI_INVOKE<ClipId[]>("uncombine_clip", { clip }, options),
+	/**
+	 *  Opens a compound clip for editing inside it: `path` holds the clip ids from the main timeline
+	 *  inwards, `[]` goes back to the main timeline (F2.90). From then on `projectChanged` carries the
+	 *  tracks, markers and duration of the open timeline and every edit acts there;
+	 *  `project.openCompounds` says where that is. Saving, exporting and measuring still cover the
+	 *  whole project. Not a history entry. Pauses playback and moves the playhead to the moment it
+	 *  showed (0 when it was outside the clip). `path` being open already changes nothing.
+	 * 
+	 *  Errors: `invalidEdit` (`path` does not lead to a compound, or a gesture is open).
+	 */
+	openCompound: (path: ClipId[], options?: InvokeOptions) => __TAURI_INVOKE<null>("open_compound", { path }, options),
+	/**
 	 *  Dissolves the whole group of every listed clip (`ungroupClips`, F2.91); one member is enough.
 	 *  Links stay.
 	 * 
@@ -2125,6 +2154,12 @@ export type ClipView_Serialize = {
 	speedCurve?: SpeedCurveView,
 };
 
+/**  An open compound clip, for the way back ("Main > Intro"). */
+export type CompoundCrumb = {
+	clip: ClipId,
+	name: string,
+};
+
 /**  Insets as fractions of the display-oriented source. */
 export type CropInsets = {
 	left: number | null,
@@ -3741,7 +3776,10 @@ export type MediaView_Deserialize = {
 	 *  relink.
 	 */
 	status: MediaStatus,
-	/**  How many clips reference this media (the "used in timeline" badge). */
+	/**
+	 *  How many clips of the whole project reference this media, inside compounds too (the "used
+	 *  in timeline" badge).
+	 */
 	usedBy: number,
 	/**
 	 *  Append as `?v=` to every `media://` URL of this item. Opaque; it changes whenever a relink
@@ -3786,7 +3824,10 @@ export type MediaView_Serialize = {
 	 *  relink.
 	 */
 	status: MediaStatus,
-	/**  How many clips reference this media (the "used in timeline" badge). */
+	/**
+	 *  How many clips of the whole project reference this media, inside compounds too (the "used
+	 *  in timeline" badge).
+	 */
 	usedBy: number,
 	/**
 	 *  Append as `?v=` to every `media://` URL of this item. Opaque; it changes whenever a relink
@@ -4634,14 +4675,27 @@ export type ProjectState_Serialize = {
 	dirty: boolean,
 };
 
+/**
+ *  The project as the timeline shows it. While a compound clip is open (`openCompound`),
+ *  `duration`, `mainTrack`, `magnetic`, `markers` and `tracks` are the compound's own.
+ */
 export type ProjectView = ProjectView_Serialize | ProjectView_Deserialize;
 
+/**
+ *  The project as the timeline shows it. While a compound clip is open (`openCompound`),
+ *  `duration`, `mainTrack`, `magnetic`, `markers` and `tracks` are the compound's own.
+ */
 export type ProjectView_Deserialize = {
 	id: ProjectId,
 	name: string,
 	settings: ProjectSettings,
 	/**  End of the last clip, in flicks. */
 	duration: Time,
+	/**
+	 *  The compound clips opened one inside another, outermost first; empty = the main timeline.
+	 *  The clip ids are the path `openCompound` takes. Undo and redo change it too.
+	 */
+	openCompounds: CompoundCrumb[],
 	/**  What fills the canvas behind the main track. */
 	background: CanvasBackground,
 	/**  The magnetic main track (always a video track in `tracks`). */
@@ -4676,12 +4730,21 @@ export type ProjectView_Deserialize = {
 	masterLimiter: boolean,
 };
 
+/**
+ *  The project as the timeline shows it. While a compound clip is open (`openCompound`),
+ *  `duration`, `mainTrack`, `magnetic`, `markers` and `tracks` are the compound's own.
+ */
 export type ProjectView_Serialize = {
 	id: ProjectId,
 	name: string,
 	settings: ProjectSettings,
 	/**  End of the last clip, in flicks. */
 	duration: Time,
+	/**
+	 *  The compound clips opened one inside another, outermost first; empty = the main timeline.
+	 *  The clip ids are the path `openCompound` takes. Undo and redo change it too.
+	 */
+	openCompounds: CompoundCrumb[],
 	/**  What fills the canvas behind the main track. */
 	background: CanvasBackground,
 	/**  The magnetic main track (always a video track in `tracks`). */
@@ -5932,6 +5995,9 @@ export type MockCommandHandlers = {
     linkClips: (args: { clips: ClipId[] }) => null | Promise<null>,
     unlinkClips: (args: { clips: ClipId[] }) => null | Promise<null>,
     groupClips: (args: { clips: ClipId[] }) => null | Promise<null>,
+    combineClips: (args: { clips: ClipId[]; name: string }) => ClipId | Promise<ClipId>,
+    uncombineClip: (args: { clip: ClipId }) => ClipId[] | Promise<ClipId[]>,
+    openCompound: (args: { path: ClipId[] }) => null | Promise<null>,
     ungroupClips: (args: { clips: ClipId[] }) => null | Promise<null>,
     detachAudio: (args: { clips: ClipId[] }) => ClipId[] | Promise<ClipId[]>,
     replaceClipMedia: (args: { clip: ClipId; media: MediaId }) => null | Promise<null>,
@@ -6127,6 +6193,9 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "link_clips": return mockCommandHandler(mockHandlers.linkClips, "link_clips", args);
             case "unlink_clips": return mockCommandHandler(mockHandlers.unlinkClips, "unlink_clips", args);
             case "group_clips": return mockCommandHandler(mockHandlers.groupClips, "group_clips", args);
+            case "combine_clips": return mockCommandHandler(mockHandlers.combineClips, "combine_clips", args);
+            case "uncombine_clip": return mockCommandHandler(mockHandlers.uncombineClip, "uncombine_clip", args);
+            case "open_compound": return mockCommandHandler(mockHandlers.openCompound, "open_compound", args);
             case "ungroup_clips": return mockCommandHandler(mockHandlers.ungroupClips, "ungroup_clips", args);
             case "detach_audio": return mockCommandHandler(mockHandlers.detachAudio, "detach_audio", args);
             case "replace_clip_media": return mockCommandHandler(mockHandlers.replaceClipMedia, "replace_clip_media", args);

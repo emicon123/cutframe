@@ -96,7 +96,7 @@ fn result(host: &FakeHost, id: JobId) -> Result<(), IpcError> {
 
 fn run_job(host: &Arc<FakeHost>, rx: &mpsc::Receiver<JobId>, request: Request) -> JobId {
     let jobs = JobManager::with_workers(host.clone(), 1);
-    let id = start(&jobs, Arc::default(), host.snapshot(), request).unwrap();
+    let id = start(&jobs, Arc::default(), host.snapshot().into(), request).unwrap();
     while wait_finished(rx) != id {}
     id
 }
@@ -168,7 +168,8 @@ fn bad_requests_fail_at_once() {
     let jobs = JobManager::with_workers(host.clone(), 1);
     let (project, clip) = project();
     let project = Arc::new(project);
-    let check = |request: Request| start(&jobs, Arc::default(), Arc::clone(&project), request);
+    let check =
+        |request: Request| start(&jobs, Arc::default(), Arc::clone(&project).into(), request);
     let good = head_request(clip);
     let invalid = |r: Result<JobId, IpcError>| matches!(r, Err(IpcError::InvalidEdit(_)));
     assert!(invalid(check(Request {
@@ -198,12 +199,12 @@ fn bad_requests_fail_at_once() {
     let mut locked = (*project).clone();
     let main = locked.main_index().unwrap();
     locked.tracks[main].locked = true;
-    let r = start(&jobs, Arc::default(), Arc::new(locked), good);
+    let r = start(&jobs, Arc::default(), Arc::new(locked).into(), good);
     assert!(matches!(r, Err(IpcError::TrackLocked(_))), "{r:?}");
 
     let slot = Arc::new(TrackingSlot::default());
     *slot.running.lock().unwrap() = Some(JobId(uuid::Uuid::nil()));
-    let r = start(&jobs, slot, Arc::clone(&project), good);
+    let r = start(&jobs, slot, Arc::clone(&project).into(), good);
     assert!(matches!(r, Err(IpcError::Busy(_))), "{r:?}");
 }
 
@@ -254,4 +255,21 @@ fn coverage_maps_media_time_to_the_timeline() {
     let one = Time::from_flicks(1);
     assert_eq!((a, b), (s(1) + half - one, s(2) - one));
     assert_eq!(covered(clip, (s(5), s(6))), None);
+}
+
+#[test]
+fn a_clip_inside_a_compound_is_tracked_after_the_user_left_it() {
+    let (host, rx) = FakeHost::new();
+    let (project, clip) = project();
+    *host.document.lock().unwrap() = Document::new(project);
+    let timeline = host.inside_compound(vec![clip]);
+    let jobs = JobManager::with_workers(host.clone(), 1);
+    let id = start(&jobs, Arc::default(), timeline, head_request(clip)).unwrap();
+    while wait_finished(&rx) != id {}
+    assert_eq!(result(&host, id), Ok(()));
+    let r = report(&host, id).expect("report");
+    assert!(r.covered_start.is_some(), "found inside the compound");
+    let doc = host.document.lock().unwrap();
+    assert!(doc.open_path().is_empty());
+    assert!(doc.root().tracked_region(r.region.unwrap()).is_some());
 }

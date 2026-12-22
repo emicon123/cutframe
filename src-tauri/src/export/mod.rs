@@ -32,7 +32,6 @@
 pub mod files;
 pub mod probe;
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -68,6 +67,7 @@ use crate::ipc::types::{
 };
 use crate::jobs::{JobContext, JobManager, Priority, ThreadPriority};
 use crate::media_status::StatusKey;
+use crate::state::AppState;
 
 /// Free space on the volume of a folder; [`free_space`] outside tests.
 pub type FreeSpace = dyn Fn(&Path) -> Option<u64> + Send + Sync;
@@ -472,45 +472,31 @@ fn low_disk_space(estimate: Option<u64>, free: Option<u64>, issues: &mut Vec<Exp
     }
 }
 
-/// The part of the timeline whose clips [`offline_media`] looks at.
+/// The part of the timeline [`offline_media`] looks at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Window {
     Whole,
-    /// `start..end` (the clips that overlap it).
+    /// `start..end`.
     Span(Time, Time),
-    /// One time (the clips that cover it).
+    /// One time.
     At(Time),
 }
 
-impl Window {
-    fn covers(self, clip: &app_core::Clip) -> bool {
-        match self {
-            Self::Whole => true,
-            Self::Span(start, end) => clip.start < end && clip.end() > start,
-            Self::At(t) => clip.start <= t && t < clip.end(),
-        }
-    }
-}
-
-/// The media files the clips in `window` (with all of a compound's) use that are missing, in timeline order, each once.
+/// The media files `window` shows or plays ([`Project::media_in`]) that are missing, in timeline
+/// order, each once.
 fn offline_media(project: &Project, window: Window) -> Vec<MediaId> {
-    let mut seen = HashSet::new();
-    project
-        .tracks
-        .iter()
-        .flat_map(|t| &t.clips)
-        .filter(|c| window.covers(c))
-        .flat_map(app_core::Clip::with_nested)
-        .filter_map(|c| c.source.media())
-        .filter(|&media| seen.insert(media))
-        .filter(|&media| {
-            project
-                .media
-                .iter()
-                .find(|a| a.id == media)
-                .is_some_and(|a| !Path::new(&a.path.absolute).is_file())
-        })
-        .collect()
+    let (from, to) = match window {
+        Window::Whole => (Time::ZERO, project.duration()),
+        Window::Span(start, end) => (start, end),
+        Window::At(t) => (t, t + Time(1)),
+    };
+    let mut media = project.media_in(from, to);
+    media.retain(|&id| {
+        project
+            .media_asset(id)
+            .is_some_and(|a| !Path::new(&a.path.absolute).is_file())
+    });
+    media
 }
 
 /// An export that passed `start_export`'s checks.
@@ -612,6 +598,69 @@ impl std::fmt::Debug for ExportEnv {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ExportEnv").finish_non_exhaustive()
     }
+}
+
+/// The session's probe result, if `settings` need one (starts the probe the first time).
+fn probe_report(state: &AppState, settings: &ExportSettings) -> Option<Arc<ProbeReport>> {
+    matches!(settings.target, ExportTarget::Video { .. })
+        .then(|| state.encoder_probe.report_or_start(&state.jobs))
+        .flatten()
+}
+
+/// `check_export`: [`check`] of the whole open project, also while a compound clip is open.
+pub async fn check_session(
+    state: &AppState,
+    settings: ExportSettings,
+) -> Result<ExportCheck, IpcError> {
+    let project = state.root_snapshot();
+    let report = probe_report(state, &settings);
+    tauri::async_runtime::spawn_blocking(move || {
+        check(&project, &settings, report.as_deref(), &free_space).map(|checked| checked.check)
+    })
+    .await?
+}
+
+/// `start_export` and the MCP `export_video`: [`prepare`] and [`start`] for the whole open
+/// project, also while a compound clip is open.
+pub async fn start_session(
+    state: &AppState,
+    settings: ExportSettings,
+    overwrite: bool,
+) -> Result<JobId, IpcError> {
+    let still = matches!(settings.target, ExportTarget::Still { .. });
+    if !still && state.exports.running().is_some() {
+        return Err(IpcError::Busy("an export is running".into()));
+    }
+    let preview = state
+        .preview
+        .as_ref()
+        .filter(|preview| preview.is_available());
+    let env = ExportEnv {
+        gpu: preview.and_then(|preview| preview.gpu()),
+        probe: Arc::clone(&state.encoder_probe),
+        slot: Arc::clone(&state.exports),
+        transport: preview.map(|preview| Arc::clone(preview.playback().shared())),
+        files: Arc::clone(&state.exported_files),
+        fonts: state.fonts.handle.clone(),
+        catalog: Arc::clone(&state.effects),
+        luts: state.luts.clone(),
+    };
+    let (project, revision) = state.root_at_revision();
+    let project_file = state.open_file();
+    let report = probe_report(state, &settings);
+    let prepared = tauri::async_runtime::spawn_blocking(move || {
+        prepare(
+            project,
+            project_file,
+            &settings,
+            overwrite,
+            report.as_deref(),
+            &free_space,
+        )
+        .map(|prepared| prepared.at_revision(revision))
+    })
+    .await??;
+    start(&state.jobs, env, prepared)
 }
 
 /// Starts the export job of `prepared` and returns its id at once. Errors: `busy` while a video

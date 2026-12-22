@@ -50,6 +50,13 @@
 //! its in / out / combo animations do not run. A transition whose package is unknown, of another
 //! kind, of a newer version or with values that no longer fit is a plain cut (the clip under the
 //! frame alone), and so is one whose side draws nothing (media without a picture).
+//!
+//! **Compounds** (task 0640, design `compound-group-speed-curves.md` §4.6): a compound clip is a
+//! layer with a plan of its own ([`LayerContent::Compound`]) for the timeline inside it, built by
+//! the same code with the same canvas and render size over a transparent background. Its time is
+//! [`Clip::nested_frame_time`], which is not snapped to the frame grid, so at 1x every nested
+//! layer samples exactly the time it had before combining. Nested video layers move at the pace
+//! of the compound times their own ([`Pace::within`]).
 
 use std::ops::Range;
 
@@ -64,7 +71,7 @@ use app_core::text::{TextSpan, reveal_units};
 use app_core::transition::{ActiveTransition, active_transition};
 use app_core::{
     CanvasBackground, Clip, ClipId, ClipSource, FitMode, LutId, MediaId, Project, Rgba8, TextFill,
-    TextGradient, TextStyle, Time, Track, TrackKind,
+    TextGradient, TextStyle, Time, TimelineRef, Track, TrackKind,
 };
 
 use super::convert::ConvertParams;
@@ -255,6 +262,10 @@ pub enum LayerContent {
     /// An adjustment clip: draws nothing itself, its [`LayerPlan::effects`] run over the canvas
     /// composited so far (task 0540). Placed over the whole canvas; not hit-tested.
     Adjustment,
+    /// A compound clip (design `compound-group-speed-curves.md` §4.6): the plan of the timeline
+    /// inside it over a transparent canvas, drawn into a texture that is then a premultiplied
+    /// source of canvas size.
+    Compound(Box<RenderPlan>),
 }
 
 /// What a text layer shows: the clip's content and style, plus fill overrides.
@@ -372,174 +383,350 @@ pub fn build_plan_options(
     let rate = project.settings.frame_rate;
     let frame = t.to_frames(rate);
     let time = Time::from_frames(frame, rate);
-    let canvas = (project.settings.width, project.settings.height);
-    let main = project.main_index();
-    // The main track and everything above it; without a main track (a broken project) all tracks.
-    let drawn = main.map_or(project.tracks.len(), |main| main + 1);
-    let mut layers = Vec::with_capacity(drawn);
-    let mut transitions = Vec::new();
-    // The main-track layer's index and shape, for a blurred background.
-    let mut main_layer = None;
-    for (index, track) in project.tracks[..drawn].iter().enumerate().rev() {
-        if track.kind == TrackKind::Audio || track.hidden {
-            continue;
-        }
-        if let Some(active) = active_transition(track, time)
-            && let Some((from, to, pass)) =
-                transition_sides(project, &active, time, rate, canvas, text, catalog, options)
-        {
-            let after_cut = time >= active.left.end();
-            let at = layers.len();
-            let plan = TransitionPlan {
-                from: at,
-                to: at + 1,
-                pass,
-                after_cut,
-            };
-            if Some(index) == main {
-                let (_, shape) = if after_cut { &to } else { &from };
-                main_layer = Some((plan.cut_layer(), *shape));
-            }
-            layers.push(from.0);
-            layers.push(to.0);
-            transitions.push(plan);
-            continue;
-        }
-        let Some(clip) = active_clip(track, time) else {
-            continue;
-        };
-        if track.kind == TrackKind::Adjustment {
-            if options.bypass_looks {
-                continue;
-            }
-            let effects = effect_passes(clip, time, rate, catalog);
-            if !effects.is_empty() {
-                layers.push(LayerPlan {
-                    clip: clip.id,
-                    content: LayerContent::Adjustment,
-                    transform: Affine2::rect(0.0, 0.0, canvas.0 as f32, canvas.1 as f32),
-                    crop: CropInsets::default(),
-                    opacity: 1.0,
-                    blend: BlendMode::Normal,
-                    effects,
-                });
-            }
-            continue;
-        }
-        let Some((layer, shape)) =
-            clip_layer(project, clip, time, rate, canvas, text, catalog, options)
-        else {
-            continue;
-        };
-        if Some(index) == main {
-            main_layer = Some((layers.len(), shape));
-        }
-        layers.push(layer);
-    }
+    let scene = Scene {
+        project,
+        rate,
+        canvas: (project.settings.width, project.settings.height),
+        render_size,
+        catalog,
+        options,
+    };
+    let root = scene.timeline(project.timeline(), time, Pace::NORMAL, text);
     RenderPlan {
         frame,
         time,
-        canvas,
+        canvas: scene.canvas,
         render_size,
-        background: background(project, canvas, main_layer),
-        layers,
-        transitions,
+        background: background(project, scene.canvas, root.main),
+        layers: root.layers,
+        transitions: root.transitions,
     }
 }
 
-/// The layer of `clip` at `t` with its effect passes (none for placeholders, none with
-/// [`PlanOptions::bypass_looks`]). `t` may lie in the clip's transition handle.
-#[allow(clippy::too_many_arguments)]
-fn clip_layer(
-    project: &Project,
-    clip: &Clip,
-    t: Time,
+/// What the layers of one plan are built from, at every depth of compounds.
+#[derive(Clone, Copy)]
+struct Scene<'a> {
+    project: &'a Project,
     rate: app_core::FrameRate,
     canvas: (u32, u32),
-    text: &mut dyn TextMeasure,
-    catalog: &EffectCatalog,
+    render_size: (u32, u32),
+    catalog: &'a EffectCatalog,
     options: PlanOptions,
-) -> Option<(LayerPlan, Shape)> {
-    let (mut layer, shape) = layer(
-        project,
-        clip,
-        t,
-        rate.frame_duration(),
-        canvas,
-        text,
-        catalog,
-    )?;
-    if !options.bypass_looks && !matches!(layer.content, LayerContent::Placeholder(_)) {
-        layer.effects = effect_passes(clip, t, rate, catalog);
-    }
-    Some((layer, shape))
+}
+
+/// The layers of one timeline at one time.
+struct Drawn {
+    layers: Vec<LayerPlan>,
+    transitions: Vec<TransitionPlan>,
+    /// The main-track layer's index and shape, for a blurred background.
+    main: Option<(usize, Shape)>,
 }
 
 /// One side of a transition: its layer and its shape (for a blurred background).
 type Side = (LayerPlan, Shape);
 
-/// Both sides and the pass of `active` at `t` (module docs), or `None` for a plain cut: the
-/// package is not an installed, valid transition, or a side draws nothing.
-#[allow(clippy::too_many_arguments)]
-fn transition_sides(
-    project: &Project,
-    active: &ActiveTransition<'_>,
-    t: Time,
-    rate: app_core::FrameRate,
-    canvas: (u32, u32),
-    text: &mut dyn TextMeasure,
-    catalog: &EffectCatalog,
-    options: PlanOptions,
-) -> Option<(Side, Side, EffectPass)> {
-    let transition = active.transition;
-    let manifest = catalog.get(&transition.effect.id)?;
-    if manifest.kind != EffectKind::Transition
-        || catalog
-            .check(&transition.effect, &transition.params)
-            .is_err()
-    {
-        return None;
+impl Scene<'_> {
+    /// The layers of `timeline` at `time`. `outer` is the pace of the compound it belongs to
+    /// ([`Pace::NORMAL`] for the project's own timeline).
+    fn timeline(
+        &self,
+        timeline: TimelineRef<'_>,
+        time: Time,
+        outer: Pace,
+        text: &mut dyn TextMeasure,
+    ) -> Drawn {
+        let tracks = timeline.tracks;
+        let main = timeline.main_index();
+        // The main track and everything above it; without a main track (a broken project) all
+        // tracks.
+        let drawn = main.map_or(tracks.len(), |main| main + 1);
+        let mut layers = Vec::with_capacity(drawn);
+        let mut transitions = Vec::new();
+        let mut main_layer = None;
+        for (index, track) in tracks[..drawn].iter().enumerate().rev() {
+            if track.kind == TrackKind::Audio || track.hidden {
+                continue;
+            }
+            if let Some(active) = active_transition(track, time)
+                && let Some((from, to, pass)) = self.transition_sides(&active, time, outer, text)
+            {
+                let after_cut = time >= active.left.end();
+                let at = layers.len();
+                let plan = TransitionPlan {
+                    from: at,
+                    to: at + 1,
+                    pass,
+                    after_cut,
+                };
+                if Some(index) == main {
+                    let (_, shape) = if after_cut { &to } else { &from };
+                    main_layer = Some((plan.cut_layer(), *shape));
+                }
+                layers.push(from.0);
+                layers.push(to.0);
+                transitions.push(plan);
+                continue;
+            }
+            let Some(clip) = active_clip(track, time) else {
+                continue;
+            };
+            if track.kind == TrackKind::Adjustment {
+                if self.options.bypass_looks {
+                    continue;
+                }
+                let effects = effect_passes(clip, time, self.rate, self.catalog);
+                if !effects.is_empty() {
+                    layers.push(LayerPlan {
+                        clip: clip.id,
+                        content: LayerContent::Adjustment,
+                        transform: Affine2::rect(
+                            0.0,
+                            0.0,
+                            self.canvas.0 as f32,
+                            self.canvas.1 as f32,
+                        ),
+                        crop: CropInsets::default(),
+                        opacity: 1.0,
+                        blend: BlendMode::Normal,
+                        effects,
+                    });
+                }
+                continue;
+            }
+            let Some((layer, shape)) = self.clip_layer(clip, time, outer, text) else {
+                continue;
+            };
+            if Some(index) == main {
+                main_layer = Some((layers.len(), shape));
+            }
+            layers.push(layer);
+        }
+        Drawn {
+            layers,
+            transitions,
+            main: main_layer,
+        }
     }
-    let params = super::fx::pack_params(manifest, &transition.params);
-    if params.is_empty() {
-        return None;
+
+    /// The layer of `clip` at `t` with its effect passes (none for placeholders, none with
+    /// [`PlanOptions::bypass_looks`]). `t` may lie in the clip's transition handle.
+    fn clip_layer(
+        &self,
+        clip: &Clip,
+        t: Time,
+        outer: Pace,
+        text: &mut dyn TextMeasure,
+    ) -> Option<Side> {
+        let (mut layer, shape) = self.layer(clip, t, outer, text)?;
+        if !self.options.bypass_looks && !matches!(layer.content, LayerContent::Placeholder(_)) {
+            layer.effects = effect_passes(clip, t, self.rate, self.catalog);
+        }
+        Some((layer, shape))
     }
-    let from = clip_layer(
-        project,
-        active.left,
-        t,
-        rate,
-        canvas,
-        text,
-        catalog,
-        options,
-    )?;
-    let to = clip_layer(
-        project,
-        active.right,
-        t,
-        rate,
-        canvas,
-        text,
-        catalog,
-        options,
-    )?;
-    let since = t - active.start;
-    let pass = EffectPass {
-        effect: EffectRef {
-            id: manifest.id.clone(),
-            version: manifest.version,
-        },
-        params,
-        mix: 1.0,
-        time: since.as_seconds_f64() as f32,
-        progress: active.progress,
-        seed: super::fx::seed_of(EffectInstanceId(active.left.id.0), active.right.id),
-        frame: u32::try_from(since.to_frames(rate).max(0)).unwrap_or(u32::MAX),
-        lut: None,
-    };
-    Some((from, to, pass))
+
+    /// Both sides and the pass of `active` at `t` (module docs), or `None` for a plain cut: the
+    /// package is not an installed, valid transition, or a side draws nothing.
+    fn transition_sides(
+        &self,
+        active: &ActiveTransition<'_>,
+        t: Time,
+        outer: Pace,
+        text: &mut dyn TextMeasure,
+    ) -> Option<(Side, Side, EffectPass)> {
+        let transition = active.transition;
+        let manifest = self.catalog.get(&transition.effect.id)?;
+        if manifest.kind != EffectKind::Transition
+            || self
+                .catalog
+                .check(&transition.effect, &transition.params)
+                .is_err()
+        {
+            return None;
+        }
+        let params = super::fx::pack_params(manifest, &transition.params);
+        if params.is_empty() {
+            return None;
+        }
+        let from = self.clip_layer(active.left, t, outer, text)?;
+        let to = self.clip_layer(active.right, t, outer, text)?;
+        let since = t - active.start;
+        let pass = EffectPass {
+            effect: EffectRef {
+                id: manifest.id.clone(),
+                version: manifest.version,
+            },
+            params,
+            mix: 1.0,
+            time: since.as_seconds_f64() as f32,
+            progress: active.progress,
+            seed: super::fx::seed_of(EffectInstanceId(active.left.id.0), active.right.id),
+            frame: u32::try_from(since.to_frames(self.rate).max(0)).unwrap_or(u32::MAX),
+            lut: None,
+        };
+        Some((from, to, pass))
+    }
+
+    /// The plan of the compound `clip` at `t` (module docs), over nothing; its video layers move
+    /// at `outer` times the clip's own pace.
+    fn compound(
+        &self,
+        clip: &Clip,
+        timeline: TimelineRef<'_>,
+        t: Time,
+        outer: Pace,
+        text: &mut dyn TextMeasure,
+    ) -> Option<RenderPlan> {
+        let time = clip.nested_frame_time(t, self.rate.frame_duration())?;
+        let nested = self.timeline(timeline, time, Pace::of(clip, t).within(outer), text);
+        Some(RenderPlan {
+            frame: time.to_frames(self.rate),
+            time,
+            canvas: self.canvas,
+            render_size: self.render_size,
+            background: BackgroundPlan::Color(TRANSPARENT),
+            layers: nested.layers,
+            transitions: nested.transitions,
+        })
+    }
+
+    fn layer(&self, clip: &Clip, t: Time, outer: Pace, text: &mut dyn TextMeasure) -> Option<Side> {
+        let Self {
+            project,
+            canvas,
+            catalog,
+            ..
+        } = *self;
+        let frame_duration = self.rate.frame_duration();
+        let (content, source_size) = match &clip.source {
+            ClipSource::Adjustment {} => return None,
+            // Canvas-sized, placed and cropped like media of that size.
+            ClipSource::Compound { timeline, .. } => {
+                let nested = self.compound(clip, timeline.view(), t, outer, text)?;
+                (LayerContent::Compound(Box::new(nested)), Some(canvas))
+            }
+            ClipSource::Color { color } => (LayerContent::Color(*color), None),
+            ClipSource::Text {
+                content,
+                style,
+                words,
+                spans,
+            } => {
+                // Animations (and so reveals) run inside the clip only, not in a transition handle.
+                let reveal = (t >= clip.start && t < clip.end())
+                    .then(|| {
+                        clip.animations.reveal_at(
+                            clip.duration,
+                            clip.handle_local_time(t),
+                            catalog,
+                            |unit| reveal_units(content, unit).len(),
+                        )
+                    })
+                    .flatten();
+                let layer = TextLayer {
+                    content: content.clone(),
+                    style: style.clone(),
+                    spans: karaoke_span(style, words, t - clip.start)
+                        .into_iter()
+                        .collect(),
+                    rich: spans.clone(),
+                    reveal,
+                };
+                let size = text.measure(&layer, canvas);
+                return Some(text_layer(clip, t, layer, size, canvas, catalog));
+            }
+            ClipSource::Shape { style } => {
+                let size = (
+                    style.size.x * canvas.0 as f32,
+                    style.size.y * canvas.0 as f32,
+                );
+                return Some(shape_layer(clip, t, *style, size, canvas, catalog));
+            }
+            // A freeze frame is a video layer held at its source time (`frame_sample_time`).
+            ClipSource::Freeze { media, .. } => match project.media_asset(*media) {
+                None => (LayerContent::Placeholder(PlaceholderKind::Offline), None),
+                Some(asset) => {
+                    let info = asset.info.video.as_ref()?;
+                    let content = LayerContent::Video {
+                        media: *media,
+                        sample_time: clip.handle_sample_time(t, frame_duration, None)?,
+                        pace: Pace::Still,
+                        convert: ConvertParams::for_video(info),
+                    };
+                    (content, Some(info.display_size()))
+                }
+            },
+            ClipSource::Media { media, .. } => match project.media_asset(*media) {
+                None => (LayerContent::Placeholder(PlaceholderKind::Offline), None),
+                Some(asset) => {
+                    let info = asset.info.video.as_ref()?;
+                    let content = match asset.kind {
+                        MediaKind::Video => LayerContent::Video {
+                            media: *media,
+                            sample_time: clip.handle_sample_time(
+                                t,
+                                frame_duration,
+                                media_length(asset, clip),
+                            )?,
+                            pace: Pace::of(clip, t).within(outer),
+                            // An animated still arrives as packed RGBA (design `stickers-shapes.md`
+                            // §5.3): straight alpha, no colour matrix.
+                            convert: if asset.info.animated {
+                                ConvertParams::for_image(info)
+                            } else {
+                                ConvertParams::for_video(info)
+                            },
+                        },
+                        MediaKind::Image => LayerContent::Image {
+                            media: *media,
+                            convert: ConvertParams::for_image(info),
+                        },
+                        MediaKind::Audio => return None,
+                    };
+                    (content, Some(info.display_size()))
+                }
+            },
+        };
+        let values = visual_values(clip, t, catalog);
+        let defaults = VisualProps::default();
+        let visual = clip.visual.as_ref().unwrap_or(&defaults);
+        // Colour cards and placeholders have no source of their own: canvas-sized, never cropped.
+        // Media and freeze layers are placed by `app_core::placement` (`source_placement`).
+        let (size, values) = match source_size {
+            Some(size) => (size, values),
+            None => (
+                canvas,
+                app_core::VisualValues {
+                    crop: CropInsets::default(),
+                    ..values
+                },
+            ),
+        };
+        let visible = visible_size(size, values.crop);
+        let SourcePlacement { transform, crop } = place_source(clip, &values, size, canvas);
+        let plan = LayerPlan {
+            clip: clip.id,
+            content,
+            transform,
+            crop,
+            opacity: values.opacity,
+            blend: visual.blend,
+            effects: Vec::new(),
+        };
+        let shape = Shape {
+            visible,
+            flip: visual.flip,
+        };
+        Some((plan, shape))
+    }
 }
+
+/// The background of a nested plan.
+const TRANSPARENT: Rgba8 = Rgba8 {
+    r: 0,
+    g: 0,
+    b: 0,
+    a: 0,
+};
 
 /// The preview's render size (§8): `canvas` fitted into `bounds` (the preview rectangle times the
 /// zoom, in pixels) but never larger than `canvas`, divided by `divisor` (1 full, 2 half,
@@ -658,133 +845,6 @@ fn active_clip(track: &Track, t: Time) -> Option<&Clip> {
 struct Shape {
     visible: (f64, f64),
     flip: Flip,
-}
-
-fn layer(
-    project: &Project,
-    clip: &Clip,
-    t: Time,
-    frame_duration: Time,
-    canvas: (u32, u32),
-    text: &mut dyn TextMeasure,
-    catalog: &EffectCatalog,
-) -> Option<(LayerPlan, Shape)> {
-    let (content, source_size) = match &clip.source {
-        // A compound draws nothing yet (task 0640, phase B6).
-        ClipSource::Adjustment {} | ClipSource::Compound { .. } => return None,
-        ClipSource::Color { color } => (LayerContent::Color(*color), None),
-        ClipSource::Text {
-            content,
-            style,
-            words,
-            spans,
-        } => {
-            // Animations (and so reveals) run inside the clip only, not in a transition handle.
-            let reveal = (t >= clip.start && t < clip.end())
-                .then(|| {
-                    clip.animations.reveal_at(
-                        clip.duration,
-                        clip.handle_local_time(t),
-                        catalog,
-                        |unit| reveal_units(content, unit).len(),
-                    )
-                })
-                .flatten();
-            let layer = TextLayer {
-                content: content.clone(),
-                style: style.clone(),
-                spans: karaoke_span(style, words, t - clip.start)
-                    .into_iter()
-                    .collect(),
-                rich: spans.clone(),
-                reveal,
-            };
-            let size = text.measure(&layer, canvas);
-            return Some(text_layer(clip, t, layer, size, canvas, catalog));
-        }
-        ClipSource::Shape { style } => {
-            let size = (
-                style.size.x * canvas.0 as f32,
-                style.size.y * canvas.0 as f32,
-            );
-            return Some(shape_layer(clip, t, *style, size, canvas, catalog));
-        }
-        // A freeze frame is a video layer held at its source time (`frame_sample_time`).
-        ClipSource::Freeze { media, .. } => match project.media_asset(*media) {
-            None => (LayerContent::Placeholder(PlaceholderKind::Offline), None),
-            Some(asset) => {
-                let info = asset.info.video.as_ref()?;
-                let content = LayerContent::Video {
-                    media: *media,
-                    sample_time: clip.handle_sample_time(t, frame_duration, None)?,
-                    pace: Pace::Still,
-                    convert: ConvertParams::for_video(info),
-                };
-                (content, Some(info.display_size()))
-            }
-        },
-        ClipSource::Media { media, .. } => match project.media_asset(*media) {
-            None => (LayerContent::Placeholder(PlaceholderKind::Offline), None),
-            Some(asset) => {
-                let info = asset.info.video.as_ref()?;
-                let content = match asset.kind {
-                    MediaKind::Video => LayerContent::Video {
-                        media: *media,
-                        sample_time: clip.handle_sample_time(
-                            t,
-                            frame_duration,
-                            media_length(asset, clip),
-                        )?,
-                        pace: Pace::of(clip, t),
-                        // An animated still arrives as packed RGBA (design `stickers-shapes.md`
-                        // §5.3): straight alpha, no colour matrix.
-                        convert: if asset.info.animated {
-                            ConvertParams::for_image(info)
-                        } else {
-                            ConvertParams::for_video(info)
-                        },
-                    },
-                    MediaKind::Image => LayerContent::Image {
-                        media: *media,
-                        convert: ConvertParams::for_image(info),
-                    },
-                    MediaKind::Audio => return None,
-                };
-                (content, Some(info.display_size()))
-            }
-        },
-    };
-    let values = visual_values(clip, t, catalog);
-    let defaults = VisualProps::default();
-    let visual = clip.visual.as_ref().unwrap_or(&defaults);
-    // Colour cards and placeholders have no source of their own: canvas-sized, never cropped.
-    // Media and freeze layers are placed by `app_core::placement` (`source_placement`).
-    let (size, values) = match source_size {
-        Some(size) => (size, values),
-        None => (
-            canvas,
-            app_core::VisualValues {
-                crop: CropInsets::default(),
-                ..values
-            },
-        ),
-    };
-    let visible = visible_size(size, values.crop);
-    let SourcePlacement { transform, crop } = place_source(clip, &values, size, canvas);
-    let plan = LayerPlan {
-        clip: clip.id,
-        content,
-        transform,
-        crop,
-        opacity: values.opacity,
-        blend: visual.blend,
-        effects: Vec::new(),
-    };
-    let shape = Shape {
-        visible,
-        flip: visual.flip,
-    };
-    Some((plan, shape))
 }
 
 /// The length [`Clip::handle_sample_time`] clamps a video clip's handle to: the media's duration,
@@ -2755,5 +2815,94 @@ mod tests {
             "t6_transition",
             build_plan_with(&project, ms(2100), (960, 540), &mut NoText, &catalog)
         );
+    }
+
+    /// The media layers of `plan` with the ones inside compounds, bottom to top.
+    fn media_layers(plan: &RenderPlan) -> Vec<(MediaId, Time, Pace)> {
+        let mut found = Vec::new();
+        for layer in &plan.layers {
+            match &layer.content {
+                LayerContent::Video {
+                    media,
+                    sample_time,
+                    pace,
+                    ..
+                } => found.push((*media, *sample_time, *pace)),
+                LayerContent::Compound(nested) => found.extend(media_layers(nested)),
+                _ => {}
+            }
+        }
+        found
+    }
+
+    /// Two videos, one of them from frame 7 on, a third of a frame into its source.
+    fn two_videos() -> Project {
+        let videos = [1, 2].map(|n| with_id(samples::video(n), 50 + u128::from(n)));
+        let frame = FrameRate::FPS_30.frame_duration().flicks();
+        let clip = |id, at: i64, video: &MediaAsset, source| {
+            media_clip(id, Time(at * frame), long(2), video.id, Time(source))
+        };
+        let mut project = project(
+            vec![track(
+                10,
+                TrackKind::Video,
+                vec![clip(100, 7, &videos[0], frame / 3)],
+            )],
+            track(11, TrackKind::Video, vec![clip(101, 0, &videos[1], SECOND)]),
+            Vec::new(),
+        );
+        project.media = videos.into();
+        project
+    }
+
+    fn combined(project: &Project) -> (Project, ClipId) {
+        use app_core::command::{CombineClips, Command};
+        let clips = project.clips().map(|c| c.id).collect();
+        let mut command = CombineClips::new(clips, "Compound");
+        let mut combined = project.clone();
+        command.apply(&mut combined).expect("combine");
+        (combined, command.clip_id())
+    }
+
+    #[test]
+    fn a_compound_at_1x_samples_exactly_what_its_clips_would() {
+        let plain = two_videos();
+        let (once, compound) = combined(&plain);
+        let (twice, _) = combined(&once);
+        for frame in 0..70 {
+            let t = Time::from_frames(frame, FrameRate::FPS_30);
+            let at = |project| build_plan(project, t, FULL_HD, &mut NoText);
+            let expected = media_layers(&at(&plain));
+            assert_eq!(media_layers(&at(&once)), expected, "frame {frame}");
+            assert_eq!(media_layers(&at(&twice)), expected, "nested, frame {frame}");
+        }
+        let plan = build_plan(&once, long(1), FULL_HD, &mut NoText);
+        assert_eq!(clip_ids(&plan), [compound.0.as_u128()], "one layer");
+        let LayerContent::Compound(nested) = &plan.layers[0].content else {
+            panic!("a compound");
+        };
+        assert_eq!(nested.render_size, plan.render_size);
+        assert_eq!(nested.background, BackgroundPlan::Color(TRANSPARENT));
+    }
+
+    #[test]
+    fn the_pace_inside_a_compound_is_its_own_times_the_compounds() {
+        let (mut project, id) = combined(&two_videos());
+        let main = project.main_index().unwrap();
+        let compound = &mut project.tracks[main].clips[0];
+        assert_eq!(compound.id, id);
+        let ClipSource::Compound { speed, reverse, .. } = &mut compound.source else {
+            panic!("a compound");
+        };
+        *speed = app_core::Speed::new(200).unwrap();
+        *reverse = true;
+        compound.duration = long(1);
+        let plan = build_plan(&project, ms(500), FULL_HD, &mut NoText);
+        let layers = media_layers(&plan);
+        assert_eq!(layers.len(), 2);
+        let twice = Pace::Reverse {
+            speed: app_core::Speed::new(200).unwrap(),
+        };
+        assert!(layers.iter().all(|(_, _, pace)| *pace == twice));
     }
 }

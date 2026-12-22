@@ -23,7 +23,7 @@ use crate::ipc::IpcError;
 use crate::ipc::events::{PlaybackTick, PreviewLayout, ProjectChanged};
 use crate::ipc::types::ProjectState;
 use crate::ipc::types::{JobId, MediaStatus, PlaybackTarget};
-use crate::jobs::JobManager;
+use crate::jobs::{JobManager, OpenTimeline};
 use crate::media_status::{self, MediaStatuses, StatusKey, StatusUpdate};
 use crate::preferences::{Preferences, Startup};
 use crate::preview::Preview;
@@ -169,7 +169,8 @@ impl PreferencesState {
 /// What a save writes, taken under the lock and written without it.
 #[derive(Debug, Clone)]
 pub struct SaveSnapshot {
-    /// The committed state: an open gesture's base, never its live value (ADR-0006 §3).
+    /// The committed state: an open gesture's base, never its live value (ADR-0006 §3). Always
+    /// the whole project, also while a compound clip is open.
     pub project: Arc<Project>,
     /// History position of `project`; the document is clean again only while it stays there.
     position: HistoryPosition,
@@ -498,18 +499,43 @@ impl AppState {
         self.lock().state()
     }
 
+    /// The open timeline, as the UI and the preview show it: while a compound clip is open, a
+    /// project with that compound's tracks (design `compound-group-speed-curves.md` §4.2). Never
+    /// save, export or measure this one: that is [`AppState::root_snapshot`]. The media, LUTs and
+    /// settings are the same in both.
     pub fn snapshot(&self) -> Arc<Project> {
         self.snapshot.load_full()
     }
 
-    /// The published project together with the revision it has (both read under the session
-    /// lock, so they belong together).
-    pub fn snapshot_at_revision(&self) -> (Arc<Project>, u64) {
-        let session = self.lock();
-        (session.document.snapshot(), session.revision)
+    /// The whole project, whatever compound clip is open.
+    pub fn root_snapshot(&self) -> Arc<Project> {
+        self.lock().document.root_snapshot()
     }
 
-    /// The committed state: an open gesture's base, never its live value (ADR-0006 §3).
+    /// The whole project together with the revision it has (both read under the session lock, so
+    /// they belong together).
+    pub fn root_at_revision(&self) -> (Arc<Project>, u64) {
+        let session = self.lock();
+        (session.document.root_snapshot(), session.revision)
+    }
+
+    /// Starts measuring the loudness of the whole project (`measure_loudness`).
+    pub fn measure_loudness(&self) -> JobId {
+        let (project, revision) = self.root_at_revision();
+        self.loudness.start(&self.jobs, project, revision)
+    }
+
+    /// The open timeline and where it is, for a job that edits its clips when it finishes.
+    pub fn open_timeline(&self) -> OpenTimeline {
+        let session = self.lock();
+        OpenTimeline {
+            project: session.document.snapshot(),
+            path: session.document.open_path().to_vec(),
+        }
+    }
+
+    /// The committed state of the open timeline: an open gesture's base, never its live value
+    /// (ADR-0006 §3).
     pub fn committed(&self) -> Arc<Project> {
         self.lock().document.committed()
     }
@@ -566,17 +592,86 @@ impl AppState {
         app: &AppHandle,
         edit: impl FnOnce(&mut Session) -> Result<Option<T>, IpcError>,
     ) -> Result<Option<T>, IpcError> {
-        let (result, state) = {
-            let mut session = self.lock();
-            let Some(result) = edit(&mut session)? else {
-                return Ok(None);
-            };
-            self.publish(&session.document);
-            (result, session.state())
+        let Some((result, state)) = self.apply(edit)? else {
+            return Ok(None);
         };
         // Emit outside the lock. Events may arrive out of order; the UI orders them by revision.
         ProjectChanged(state).emit(app)?;
         Ok(Some(result))
+    }
+
+    /// Runs `edit` and publishes the result: everything of [`AppState::edit_session`] but the
+    /// event. When undo or redo opens another compound (or leaves one), playback pauses and the
+    /// playhead stays where it is, within the new timeline.
+    fn apply<T>(
+        &self,
+        edit: impl FnOnce(&mut Session) -> Result<Option<T>, IpcError>,
+    ) -> Result<Option<(T, ProjectState)>, IpcError> {
+        let mut session = self.lock();
+        let path = session.document.open_path().to_vec();
+        let Some(result) = edit(&mut session)? else {
+            return Ok(None);
+        };
+        if session.document.open_path() == path {
+            self.publish(&session.document);
+        } else {
+            self.publish_elsewhere(&session.document, |playhead| playhead);
+        }
+        Ok(Some((result, session.state())))
+    }
+
+    /// Opens the compound clip at `path` for editing inside it (clip ids from the main timeline
+    /// inwards; empty = back to the main timeline) and notifies the UI. Not an edit: no history
+    /// entry, and the project stays as clean as it was. Pauses and moves the playhead to the
+    /// moment on screen in the other timeline. Nothing happens when `path` is open already.
+    pub fn open_compound(&self, app: &AppHandle, path: Vec<ClipId>) -> Result<(), IpcError> {
+        if let Some(state) = self.open_path(path)? {
+            ProjectChanged(state).emit(app)?;
+        }
+        Ok(())
+    }
+
+    /// [`AppState::open_compound`] without the event.
+    fn open_path(&self, path: Vec<ClipId>) -> Result<Option<ProjectState>, IpcError> {
+        let mut session = self.lock();
+        let from = session.document.open_path().to_vec();
+        if !session.document.set_open_path(path)? {
+            return Ok(None);
+        }
+        session.revision += 1;
+        let document = &session.document;
+        // Opening is about the timeline: a media item played on its own ends.
+        if let Ok(playback) = self.playback() {
+            let _ = playback.set_target(engine::playback::PlaybackTarget::Timeline);
+        }
+        self.publish_elsewhere(document, |playhead| {
+            document
+                .root()
+                .playhead_between(&from, document.open_path(), playhead)
+        });
+        Ok(Some(session.state()))
+    }
+
+    /// [`AppState::publish`] when another timeline was opened: pauses, and moves the playhead of
+    /// the old one to `playhead` of it (clamped to the new one). The preview wakes only then, so
+    /// it never shows the new timeline at the old time.
+    fn publish_elsewhere(&self, document: &Document, playhead: impl FnOnce(Time) -> Time) {
+        // While a media item plays on its own, the timeline's playhead waits (and is clamped).
+        let playback = self.playback().ok().filter(|playback| {
+            playback.status().target == engine::playback::PlaybackTarget::Timeline
+        });
+        let time = playback.map(|playback| {
+            playback.pause();
+            playback.set_skim(None);
+            playback.status().time
+        });
+        self.snapshot.store(document.snapshot());
+        if let (Some(playback), Some(time)) = (playback, time) {
+            playback.seek(playhead(time), SeekMode::Exact);
+        }
+        if let Some(preview) = &self.preview {
+            preview.snapshot_changed();
+        }
     }
 
     /// Replaces the open document with `project` (new or opened project) and notifies the UI.
@@ -588,16 +683,23 @@ impl AppState {
         file_path: Option<PathBuf>,
         source_version: u32,
     ) -> Result<(), IpcError> {
+        let state =
+            self.publish_replaced(|session| session.replace(project, file_path, source_version));
+        self.notify_autosave(Msg::Discard);
+        ProjectChanged(state).emit(app)?;
+        Ok(())
+    }
+
+    /// Replaces the document with `replace` and publishes it, on its main timeline, paused at 0.
+    fn publish_replaced(&self, replace: impl FnOnce(&mut Session)) -> ProjectState {
         let state = {
             let mut session = self.lock();
-            session.replace(project, file_path, source_version);
+            replace(&mut session);
             self.publish(&session.document);
             session.state()
         };
         self.reset_transport();
-        self.notify_autosave(Msg::Discard);
-        ProjectChanged(state).emit(app)?;
-        Ok(())
+        state
     }
 
     /// Replaces the open document with the recovery entry `old` and notifies the UI. Like
@@ -609,17 +711,13 @@ impl AppState {
         restored: Restored,
         old: uuid::Uuid,
     ) -> Result<(), IpcError> {
-        let state = {
-            let mut session = self.lock();
+        let state = self.publish_replaced(|session| {
             session.replace_restored(
                 restored.project,
                 restored.file_path,
                 restored.source_version,
             );
-            self.publish(&session.document);
-            session.state()
-        };
-        self.reset_transport();
+        });
         self.notify_autosave(Msg::Adopt { old });
         ProjectChanged(state).emit(app)?;
         Ok(())
@@ -724,14 +822,19 @@ impl AppState {
 
     #[cfg(test)]
     pub fn test_edit(&self, edit: impl FnOnce(&mut Document) -> Result<Option<()>, CommandError>) {
-        let mut session = self.lock();
-        session.edit(edit).expect("edit");
-        self.publish(&session.document);
+        self.apply(|session| session.edit(edit).map_err(IpcError::from))
+            .expect("edit");
+    }
+
+    /// [`AppState::open_compound`] without a window.
+    #[cfg(test)]
+    pub fn test_open(&self, path: Vec<ClipId>) -> Result<Option<ProjectState>, IpcError> {
+        self.open_path(path)
     }
 
     #[cfg(test)]
     pub fn test_replace(&self, project: Project, file_path: Option<PathBuf>, source_version: u32) {
-        self.lock().replace(project, file_path, source_version);
+        self.publish_replaced(|session| session.replace(project, file_path, source_version));
     }
 
     #[cfg(test)]
@@ -741,19 +844,14 @@ impl AppState {
         file_path: Option<PathBuf>,
         source_version: u32,
     ) {
-        self.lock()
-            .replace_restored(project, file_path, source_version);
+        self.publish_replaced(|session| {
+            session.replace_restored(project, file_path, source_version);
+        });
     }
 
     #[cfg(test)]
     pub fn test_mark_saved(&self, saved: &SaveSnapshot, path: PathBuf) {
         assert!(self.lock().mark_saved(saved, path));
-    }
-
-    /// The document's current snapshot (tests publish it by hand).
-    #[cfg(test)]
-    fn session_snapshot(&self) -> Arc<Project> {
-        self.lock().document.snapshot()
     }
 
     fn lock(&self) -> MutexGuard<'_, Session> {
@@ -856,10 +954,10 @@ impl Session {
     }
 
     fn save_snapshot(&self) -> SaveSnapshot {
-        // With an open gesture, `committed()` is its base and `position()` still the base's
+        // With an open gesture, `root_committed()` is its base and `position()` still the base's
         // position (gesture updates record nothing), so the pair always matches.
         SaveSnapshot {
-            project: self.document.committed(),
+            project: self.document.root_committed(),
             position: self.document.position(),
             generation: self.generation,
             file_path: self.file_path.clone(),
@@ -1525,7 +1623,6 @@ mod tests {
         let media = video.id;
         project.media.push(video);
         state.test_replace(project, None, CURRENT_SCHEMA_VERSION);
-        state.snapshot.store(state.session_snapshot());
         state.seek(Time::from_seconds(7), SeekMode::Exact).unwrap();
         while probe.next(WAIT).is_some() {}
 
@@ -1580,7 +1677,7 @@ mod tests {
         use crate::ipc::types::TransportStateView;
         let (state, probe) = app_state_with_preview();
         state.test_replace(timeline_of(10), None, CURRENT_SCHEMA_VERSION);
-        state.snapshot.store(state.session_snapshot());
+        while probe.next(WAIT).is_some() {}
 
         state.toggle_playback().unwrap();
         assert_eq!(probe.next(WAIT), Some(Wake::Transport));
@@ -1608,7 +1705,6 @@ mod tests {
     fn replacing_the_project_resets_the_transport() {
         let (state, probe) = app_state_with_preview();
         state.test_replace(timeline_of(10), None, CURRENT_SCHEMA_VERSION);
-        state.snapshot.store(state.session_snapshot());
         state.seek(Time::from_seconds(4), SeekMode::Exact).unwrap();
         state.toggle_playback().unwrap();
         while probe.next(WAIT).is_some() {}

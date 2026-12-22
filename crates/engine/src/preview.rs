@@ -1150,6 +1150,9 @@ impl Scene {
     /// (`PlanOptions::bypass_looks`) into `before`, then copies its left half over `canvas` (which
     /// holds the frame with looks) and draws the divider. The compositor's last canvas is then
     /// `before`, so the next compose of `canvas` draws again.
+    ///
+    /// Submits `encoder` first and goes on in a new one: the second composite writes the
+    /// uniforms and the compounds' textures that the first one reads.
     fn split(
         &mut self,
         gpu: &GpuContext,
@@ -1160,6 +1163,14 @@ impl Scene {
         time: Time,
     ) {
         let size = canvas.size;
+        let next = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("preview.split"),
+            });
+        gpu.queue
+            .submit([std::mem::replace(encoder, next).finish()]);
+        self.compositor.submitted(gpu);
         let slot = Canvas::ensure(before, gpu, size);
         let plan = crate::render::build_plan_options(
             project,

@@ -311,7 +311,7 @@ pub fn run_export_with(
     obs.stage(ExportStage::Preparing);
 
     let project = with_frame_rate(&req.project, &req.plan);
-    check_media(&project)?;
+    check_media(&project, req.plan.start(), req.plan.duration())?;
     let partial = partial_path(&req.output);
     remove_partial(&partial)?;
     let disk = DiskCheck::for_output(&req.output, hooks.free_space.unwrap_or(&free_space));
@@ -429,7 +429,7 @@ pub fn run_audio_export(
     let started = Instant::now();
     let _awake = KeepAwake::new();
     obs.stage(ExportStage::Preparing);
-    check_media(&req.project)?;
+    check_media(&req.project, req.plan.start(), req.plan.duration())?;
     let partial = partial_path(&req.output);
     remove_partial(&partial)?;
     let disk = DiskCheck::for_output(&req.output, &free_space);
@@ -517,9 +517,10 @@ fn encode_audio_file(
     Ok(audio.loudness())
 }
 
-/// Every media file a clip uses (inside a compound too) must be there (a file deleted after the dialog checked).
-fn check_media(project: &Project) -> Result<(), ExportFailure> {
-    for media in project.all_clips().filter_map(|c| c.source.media()) {
+/// Every media file the exported range shows or plays ([`Project::media_in`]) must be there (a file
+/// deleted after the dialog checked).
+fn check_media(project: &Project, start: Time, duration: Time) -> Result<(), ExportFailure> {
+    for media in project.media_in(start, start + duration) {
         let Some(asset) = project.media.iter().find(|a| a.id == media) else {
             return Err(ExportFailure::new(
                 ExportErrorKind::Internal,

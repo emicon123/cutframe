@@ -63,6 +63,13 @@ follow the length of its content (`fit_clip`) and validates the root. `CommandSc
 Every entry stores its path, and undo, redo and `jump_to` open it (its longest prefix that is left).
 The path is session state: no edit, not saved. Jobs edit another timeline with `at_path`.
 
+In the shell the split is by purpose. `AppState::snapshot()` and `committed()` are the open timeline: what
+the UI, the preview, playback and every tool keyed by clip ids use. `root_snapshot()`,
+`root_at_revision()` and `SaveSnapshot` are the whole project: save, save as, autosave, recovery, cover,
+export (also by MCP), loudness and the "used" badge of the media. Never write or export `snapshot()`.
+`AppState::open_compound` opens a path, pauses and maps the playhead; undo into another timeline pauses
+and clamps it. A replaced project opens on its main timeline (`src-tauri/src/compound_tests.rs`).
+
 ## 3. Command catalogue
 
 | Command | `HistoryLabel` | What it does | Fails when |
@@ -88,8 +95,8 @@ The path is session state: no edit, not saved. Jobs edit another timeline with `
 | `SplitClips` | `splitClips` | splits at the playhead (each half ≥ 1 frame) | no clip to split, locked member |
 | `DeleteClips` | `deleteClips` / `rippleDeleteClips` / `cutClips` | delete, ripple delete, or the delete half of a cut | nothing selected, overlap while rippling, locked track |
 | `GroupClips` / `UngroupClips` | `groupClips` / `ungroupClips` | puts clips (with their linked and grouped companions) into one new group, or dissolves the whole groups of the listed clips (F2.91, task 0640) | fewer than two clips, none grouped, member on a locked track |
-| `CombineClips` | `combineClips` | clips with their linked and grouped companions become one compound clip on the main track (if a main clip is among them), the lowest selected video track or a new one; they keep their ids; what sticks out of the main clips ripples (F2.90, task 0640; no IPC yet) | no clip that draws or main clips that are not neighbours (`NotCombinable`), blank name, locked member, overlap off the magnetic track |
-| `UncombineClip` | `uncombineClip` | the clips of a compound go back to the timeline, trimmed to what it shows; its own properties are dropped (no IPC yet) | not a compound, speed, reverse or a curve on it (`CompoundRetimed`), locked track, nothing to take its place on the main track |
+| `CombineClips` | `combineClips` | clips with their linked and grouped companions become one compound clip on the main track (if a main clip is among them), the lowest selected video track or a new one; they keep their ids; what sticks out of the main clips ripples (F2.90, task 0640) | no clip that draws or main clips that are not neighbours (`NotCombinable`), blank name, locked member, overlap off the magnetic track |
+| `UncombineClip` | `uncombineClip` | the clips of a compound go back to the timeline, trimmed to what it shows; its own properties are dropped | not a compound, speed, reverse or a curve on it (`CompoundRetimed`), locked track, nothing to take its place on the main track |
 | `DeleteGap` | `deleteGap` | closes a gap on one track and pulls followers | no gap there, locked track, overlap |
 | `TrimToPlayhead` | `trimToPlayhead` | Q / W: cuts the part of clips left or right of the playhead | nothing changed, locked track |
 | `SetMagnetic` | `setMagnetic` | turns the magnetic main track on or off (on = repack) | — |
@@ -329,8 +336,8 @@ gesture is impossible.
   from base
 - [ADR-0003 — IPC conventions](../adr/0003-ipc-conventions.md): stable keys and `editPhase`
 - [timeline-editing design](../design/timeline-editing.md): the full behavioural spec
-- **Target.** [compound-group-speed-curves design](../design/compound-group-speed-curves.md) (task 0640):
-  the IPC of combine/uncombine and of opening a compound (the commands and the open path are implemented)
+- [compound-group-speed-curves design](../design/compound-group-speed-curves.md) (task 0640): groups, speed
+  curves, compound clips and the open path
 - [02 — Domain model](02-domain-model.md), [05 — IPC contract](05-ipc-contract.md)
 - [diagrams/030 — Command and gesture](diagrams/030-command-and-gesture.md),
   [diagrams/020 — Timeline model](diagrams/020-timeline-model.md)

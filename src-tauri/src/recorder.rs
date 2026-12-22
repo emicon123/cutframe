@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use app_core::command::AddVoiceover;
 use app_core::media::{MediaAsset, MediaPath, validate_asset};
-use app_core::{MediaId, Project, Time};
+use app_core::{ClipId, MediaId, Project, Time};
 use engine::audio::record::drift::{Alignment, align_take, drift_report, resample_take};
 use engine::audio::record::{
     self, CpalInput, InputBackend, OpenError, Recorder, RecorderError, RecorderEvent, StartTake,
@@ -57,12 +57,14 @@ fn synthetic_input() -> Option<SyntheticInput> {
 }
 
 /// What a take changed around it, undone when it ends.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 struct RunRestore {
     /// Loop was on before the take.
     looping: bool,
     /// The take played the timeline (and may have muted it).
     played: bool,
+    /// The timeline the take belongs to: the path of the compound open at its start.
+    path: Vec<ClipId>,
 }
 
 /// The open recorder (at most one, while the Voiceover panel is open).
@@ -211,6 +213,7 @@ impl RecorderSlot {
         let mut restore = RunRestore {
             looping: false,
             played: play_timeline,
+            path: app.state::<AppState>().open_timeline().path,
         };
         let playhead = match &playback {
             Some(playback) if !play_timeline => {
@@ -270,8 +273,8 @@ impl RecorderSlot {
                 .ok_or_else(|| IpcError::Unavailable("no recorder is open".into()))?;
             recorder.stop().map_err(recorder_error)?
         };
-        self.end_run(app);
-        Ok(start_add_for(app, take))
+        let path = self.end_run(app);
+        Ok(start_add_for(app, take, path))
     }
 
     /// Ends the take, pauses playback and deletes the file.
@@ -288,13 +291,12 @@ impl RecorderSlot {
     }
 
     /// Undoes what [`Self::start`] changed around a take that played: pauses, plays the output
-    /// again, restores loop. A take without playback changed nothing.
-    fn end_run(&self, app: &AppHandle) {
-        let Some(restore) = lock(&self.run).take() else {
-            return;
-        };
+    /// again, restores loop. A take without playback changed nothing. Returns the timeline the
+    /// take belongs to.
+    fn end_run(&self, app: &AppHandle) -> Vec<ClipId> {
+        let restore = lock(&self.run).take().unwrap_or_default();
         if !restore.played {
-            return;
+            return restore.path;
         }
         if let Some(playback) = playback(app) {
             playback.pause();
@@ -303,6 +305,7 @@ impl RecorderSlot {
                 playback.set_loop(true);
             }
         }
+        restore.path
     }
 }
 
@@ -312,16 +315,16 @@ fn on_event(app: &AppHandle, event: RecorderEvent) {
         RecorderEvent::Status(status) => emit_status(app, RecorderStatus::from(status)),
         RecorderEvent::TakeEnded(take) => {
             let state = app.state::<AppState>();
-            state.recorder.end_run(app);
-            start_add_for(app, *take);
+            let path = state.recorder.end_run(app);
+            start_add_for(app, *take, path);
         }
     }
 }
 
-fn start_add_for(app: &AppHandle, take: Take) -> JobId {
+fn start_add_for(app: &AppHandle, take: Take, path: Vec<ClipId>) -> JobId {
     let state = app.state::<AppState>();
     let latency = state.preferences().get().recording_latency;
-    start_add(&state.jobs, take, latency)
+    start_add(&state.jobs, take, latency, path)
 }
 
 /// `Voiceover N`: one more than the tracks already named `Voiceover ...`.
@@ -336,9 +339,10 @@ fn voiceover_name(project: &Project) -> String {
 
 /// Starts the job that aligns `take` (with the latency correction `latency`), resamples it when
 /// its clocks drifted (stage `aligningTake`), probes it (stage `probing`) and adds it with
-/// `AddVoiceover` (one undo step). A take that cannot be added stays on disk (logged) so nothing
+/// `AddVoiceover` (one undo step) to the timeline `path` leads to (the compound open at its
+/// start; empty = the main timeline). A take that cannot be added stays on disk (logged) so nothing
 /// recorded is lost; a failed resampling keeps the original file and places it as it is.
-pub fn start_add(jobs: &JobManager, take: Take, latency: Time) -> JobId {
+pub fn start_add(jobs: &JobManager, take: Take, latency: Time, timeline: Vec<ClipId>) -> JobId {
     jobs.start(JobStage::Probing, Priority::Interactive, move |ctx| {
         let path = take.path.clone();
         let failed = |message: String| {
@@ -415,13 +419,15 @@ pub fn start_add(jobs: &JobManager, take: Take, latency: Time) -> JobId {
         tracing::info!(?start, ?source_in, frames = take.frames, "placing the take");
         let id = asset.id;
         let added = edit_when_idle(&ctx, |doc| {
-            let name = voiceover_name(doc.project());
-            doc.execute(Box::new(AddVoiceover::new(
-                asset.clone(),
-                start,
-                source_in,
-                name,
-            )))?;
+            doc.at_path(&timeline, |doc| {
+                let name = voiceover_name(doc.project());
+                doc.execute(Box::new(AddVoiceover::new(
+                    asset.clone(),
+                    start,
+                    source_in,
+                    name,
+                )))
+            })?;
             Ok(((), true))
         });
         match added {
@@ -565,7 +571,7 @@ mod tests {
 
         let (host, rx) = FakeHost::new();
         let jobs = JobManager::with_workers(host.clone(), 1);
-        let id = start_add(&jobs, take, Time::ZERO);
+        let id = start_add(&jobs, take, Time::ZERO, Vec::new());
         assert_eq!(wait_finished(&rx), id);
         assert!(
             host.events()
@@ -599,7 +605,7 @@ mod tests {
     fn add_and_place(take: Take) -> (Time, Time, Time, i64) {
         let (host, rx) = FakeHost::new();
         let jobs = JobManager::with_workers(host.clone(), 1);
-        let id = start_add(&jobs, take, Time::ZERO);
+        let id = start_add(&jobs, take, Time::ZERO, Vec::new());
         assert_eq!(wait_finished(&rx), id);
         let doc = host.document.lock().unwrap();
         let track = doc
@@ -661,6 +667,29 @@ mod tests {
             input,
             output,
         }
+    }
+
+    #[test]
+    fn a_take_lands_in_the_compound_it_was_recorded_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, rx) = FakeHost::new();
+        let mut project = Project::new("vo");
+        let black = app_core::Rgba8::BLACK;
+        let picture = app_core::Clip::color("C", Time::ZERO, Time::from_seconds(30), black);
+        let id = picture.id;
+        project.tracks[0].clips.push(picture);
+        *host.document.lock().unwrap() = app_core::Document::new(project);
+        let path = host.inside_compound(vec![id]).path;
+        let jobs = JobManager::with_workers(host.clone(), 1);
+        let take = drifting_take(dir.path(), 0.0, false);
+        let job = start_add(&jobs, take, Time::ZERO, path.clone());
+        assert_eq!(wait_finished(&rx), job);
+        let doc = host.document.lock().unwrap();
+        let named = |tracks: &[app_core::Track]| tracks.iter().any(|t| t.name == "Voiceover 1");
+        assert!(doc.open_path().is_empty());
+        assert!(!named(&doc.root().tracks));
+        assert!(named(&doc.root().nested_timeline(&path).unwrap().tracks));
+        assert_eq!(doc.root().media.len(), 1);
     }
 
     /// A 500 ppm drift over 12 s (6 ms) is resampled away: the file gets the timeline's pace.

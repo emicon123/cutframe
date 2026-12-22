@@ -311,17 +311,14 @@ fn unknown_media(project: &Project, plan: &RenderPlan) -> Option<MediaId> {
     {
         return Some(media);
     }
-    plan.layers
-        .iter()
-        .filter(|layer| matches!(layer.content, LayerContent::Placeholder(_)))
-        .find_map(|layer| {
-            project
-                .tracks
-                .iter()
-                .flat_map(|track| &track.clips)
-                .find(|clip| clip.id == layer.clip)
-                .and_then(|clip| clip.source.media())
-        })
+    plan.layers.iter().find_map(|layer| match &layer.content {
+        LayerContent::Placeholder(_) => project
+            .all_clips()
+            .find(|clip| clip.id == layer.clip)
+            .and_then(|clip| clip.source.media()),
+        LayerContent::Compound(nested) => unknown_media(project, nested),
+        _ => None,
+    })
 }
 
 /// A provider that records which media failed.

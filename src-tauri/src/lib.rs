@@ -2,6 +2,8 @@
 
 mod autosave;
 mod captions;
+#[cfg(test)]
+mod compound_tests;
 mod e2e;
 mod effects;
 mod export;
@@ -101,6 +103,9 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::link_clips,
             commands::unlink_clips,
             commands::group_clips,
+            commands::combine_clips,
+            commands::uncombine_clip,
+            commands::open_compound,
             commands::ungroup_clips,
             commands::detach_audio,
             commands::replace_clip_media,

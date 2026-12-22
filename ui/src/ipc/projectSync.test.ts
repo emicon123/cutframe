@@ -29,6 +29,7 @@ const project: ProjectState = {
     trackedRegions: [],
     masterVolume: 1,
     masterLimiter: true,
+    openCompounds: [],
   },
   history: { canUndo: false, canRedo: false, undoLabel: null, redoLabel: null, entries: [], current: 0 },
   filePath: null,

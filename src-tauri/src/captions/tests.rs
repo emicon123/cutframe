@@ -281,7 +281,7 @@ fn a_transcription_adds_one_caption_track_as_one_undo_step() {
     };
     let env = env("job", fake);
     let slot = Arc::clone(&env.slot);
-    let id = start(&jobs, env, Arc::new(project), request()).unwrap();
+    let id = start(&jobs, env, Arc::new(project).into(), request()).unwrap();
     while wait_finished(&rx) != id {}
     assert_eq!(slot.running(), None, "the slot is cleared");
     let doc = host.document.lock().unwrap();
@@ -328,10 +328,10 @@ fn a_second_transcription_is_busy_and_nothing_heard_adds_nothing() {
             gate: Some(gate),
         },
     );
-    let id = start(&jobs, env.clone(), Arc::clone(&project), request()).unwrap();
+    let id = start(&jobs, env.clone(), Arc::clone(&project).into(), request()).unwrap();
     assert_eq!(env.slot.running(), Some(id));
     assert!(matches!(
-        start(&jobs, env, project, request()),
+        start(&jobs, env, project.into(), request()),
         Err(IpcError::Busy(_))
     ));
     open.send(()).unwrap();
@@ -354,7 +354,13 @@ fn a_replaced_project_ends_cancelled_and_adds_nothing() {
         words: vec![word("Hej", 0)],
         gate: Some(gate),
     };
-    let id = start(&jobs, env("replaced", fake), Arc::new(project), request()).unwrap();
+    let id = start(
+        &jobs,
+        env("replaced", fake),
+        Arc::new(project).into(),
+        request(),
+    )
+    .unwrap();
     *host.document.lock().unwrap() = Document::new(Project::new("Other"));
     open.send(()).unwrap();
     while wait_finished(&rx) != id {}
@@ -371,7 +377,7 @@ fn start_checks_settings_cpu_timeline_and_model() {
     let jobs = JobManager::with_workers(host, 1);
     let audible = Arc::new(audible());
     let check = |env: TranscriptionEnv, project: &Arc<Project>, request: Request| {
-        start(&jobs, env, Arc::clone(project), request)
+        start(&jobs, env, Arc::clone(project).into(), request)
     };
     let silent = Arc::new(Project::new("Silent"));
     assert!(matches!(
@@ -436,4 +442,70 @@ fn the_model_store_reports_and_deletes() {
     store.delete(ModelKind::Fast).unwrap();
     assert_eq!(store.state(ModelKind::Fast).partial, None);
     store.delete(ModelKind::Accurate).unwrap();
+}
+
+/// [`audible`] with a picture clip, so the two can be combined; and their ids.
+fn combinable() -> (Project, Vec<ClipId>) {
+    let mut project = audible();
+    let half = project.tracks[1].clips[0].duration;
+    let black = app_core::Rgba8::BLACK;
+    let picture = Clip::color("picture", Time::ZERO, half, black);
+    project.tracks[0].clips.push(picture);
+    let ids = project.clips().map(|c| c.id).collect();
+    (project, ids)
+}
+
+#[test]
+fn captions_land_in_the_compound_they_were_started_in() {
+    let (host, rx) = FakeHost::new();
+    let (project, clips) = combinable();
+    *host.document.lock().unwrap() = Document::new(project);
+    // Started inside, the user is back on the main timeline by the end.
+    let timeline = host.inside_compound(clips);
+    let path = timeline.path.clone();
+    let jobs = JobManager::with_workers(host.clone(), 1);
+    let fake = Fake {
+        words: vec![word("Hej", 0)],
+        gate: None,
+    };
+    let id = start(&jobs, env("compound", fake), timeline, request()).unwrap();
+    while wait_finished(&rx) != id {}
+    let doc = host.document.lock().unwrap();
+    let captions = |tracks: &[app_core::Track]| {
+        let mut kinds = tracks.iter().map(|t| t.kind);
+        kinds.any(|kind| kind == TrackKind::Caption)
+    };
+    assert!(doc.open_path().is_empty(), "the user stays where they are");
+    assert!(!captions(&doc.root().tracks), "not on the main timeline");
+    assert!(captions(&doc.root().nested_timeline(&path).unwrap().tracks));
+    assert_eq!(doc.history_len(), 2, "combine, then one entry");
+    assert!(
+        host.events().iter().any(
+            |e| matches!(e, Recorded::Transcription(r) if r.captions == 1 && r.track.is_some())
+        )
+    );
+}
+
+#[test]
+fn a_job_whose_compound_is_gone_ends_cancelled_and_changes_nothing() {
+    let (host, rx) = FakeHost::new();
+    let (project, clips) = combinable();
+    *host.document.lock().unwrap() = Document::new(project);
+    let timeline = host.inside_compound(clips);
+    let jobs = JobManager::with_workers(host.clone(), 1);
+    let (open, gate) = mpsc::channel();
+    let fake = Fake {
+        words: vec![word("Hej", 0)],
+        gate: Some(gate),
+    };
+    let id = start(&jobs, env("gone", fake), timeline, request()).unwrap();
+    assert!(host.document.lock().unwrap().undo(), "uncombined meanwhile");
+    let before = host.document.lock().unwrap().snapshot();
+    open.send(()).unwrap();
+    while wait_finished(&rx) != id {}
+    assert!(host.events().iter().any(|e| matches!(
+        e,
+        Recorded::Finished(f) if f.job_id == id && matches!(f.result, Err(IpcError::Cancelled(_)))
+    )));
+    assert_eq!(host.document.lock().unwrap().snapshot(), before);
 }

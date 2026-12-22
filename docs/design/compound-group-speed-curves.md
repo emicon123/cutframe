@@ -494,6 +494,15 @@ As built (B5): on a compound, `InsertFreezeFrame` and `ReplaceClipMedia` fail wi
 
 A compound scaled above 100 % is enlarged from canvas resolution. Accepted.
 
+As built (B6):
+- In a transition handle the mapping does not continue past the edge: the compound holds its first or last frame
+  (`Clip::nested_frame_time`), as an exhausted media handle does. Past the content there is nothing to show.
+- The child compositors share the parent's pipelines, so the first draw of a compound only makes textures and buffers.
+- The preview's before/after split submits its first composite before it records the second, with or without a compound:
+  both write the same uniforms and compound textures.
+- A blurred canvas background uses the whole picture of a compound on the main track.
+- Blend modes and adjustment clips inside a compound act on what is inside only.
+
 ### 4.7 Sound
 
 `Voice.media` becomes `source: VoiceSource<'a>`: `Media(&MediaAsset)` or `Compound(TimelineRef<'a>)`. `mix()` works on a
@@ -507,6 +516,10 @@ pan of the compound then apply as for any voice. Track mute and volume inside ap
 
 There is no limiter inside. Export, loudness and the speech mixdown use the same path. Nothing touches the output callback.
 Each nesting level costs one 8 KB stack block, which depth 4 allows.
+
+As built (B7): the reader is an enum (`VoiceReader`), not a trait. A compound's voice is never taken over by another compound,
+because nothing says that two of them hold the same; its reader mixes a short stretch ahead after a seek. The limit of 16
+readers holds per nesting level.
 
 ### 4.8 Shell
 
@@ -523,6 +536,16 @@ The media list is identical in both, so import, relink, media status and `media:
 - **Export** always covers the whole project. The UI leaves the compound before it opens the export dialog, so range, cover and
   still times are main-timeline times.
 - **Open gesture:** `openCompound` fails with `GestureInProgress` (`invalidEdit`), as `execute` does.
+
+As built (B8):
+- The playhead mapping is `Project::playhead_between`. Going back lands on the frame of the clip that covers the moment, and on
+  its first or last frame when the clip does not show that moment.
+- When undo, redo or a jump changes the path, playback also pauses. Opening a compound ends a source preview.
+- `MediaView.usedBy` counts the clips of the whole project, not of the open timeline.
+- The offline check of `checkExport` and of the export itself is `Project::media_in(range)`: only media that the exported range
+  reaches, through the trimmed and retimed window of each compound. The engine used to check the whole project.
+- `checkExport`, `startExport` and MCP `export_video` share `check_session` / `start_session`, which take the root.
+- A voiceover whose compound is gone fails its job; the recorded file stays on disk.
 
 ```mermaid
 sequenceDiagram
@@ -607,6 +630,8 @@ If another task takes a number first, renumber.
 - 1080p30, three tracks, one with a `hero` curve on 1080p H.264: no dropped frames on the Iris Xe in the parts up to 4×.
 - One compound of two 1080p clips with one effect: no dropped frames on the Iris Xe. Cost: one render-size
   `Rgba16Float` texture and one more submission per visible compound.
+  Measured (B8, Iris Xe, 20 s): 0 dropped frames; a vsync step takes 2.6-2.8 ms on average with the compound, 2.0 ms without.
+  The first frame of a compound takes 11-14 ms, later ones about 4 ms.
 - `mix_block` with one pitch-preserving curved voice: under 10 % of the block time in a release build.
 
 ## 9. Tests

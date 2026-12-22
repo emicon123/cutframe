@@ -49,7 +49,10 @@ pub use feeder::{AudioEngine, AudioEvent, OutputInfo};
 pub use levels::LevelFrame;
 pub use loudness::{LiveLoudness, LoudnessMeasurement, LoudnessMeter};
 pub use master::MasterBus;
-pub use mix::{MAX_METERED_TRACKS, MixLevels, PcmProvider, Voice, mix_block, mix_scrub};
+pub use mix::{
+    MAX_METERED_TRACKS, MixLevels, MixTimeline, PcmProvider, Voice, VoiceSource, mix_block,
+    mix_scrub,
+};
 pub use reader::{AudioReader, AudioSources};
 pub use ring::{
     AudioBlock, AudioShared, BLOCK_FRAMES, BlockConsumer, BlockProducer, RING_BLOCKS,

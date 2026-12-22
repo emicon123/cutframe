@@ -27,6 +27,7 @@ const state: ProjectState = {
     trackedRegions: [],
     masterVolume: 1,
     masterLimiter: true,
+    openCompounds: [],
   },
   history: {
     canUndo: true,

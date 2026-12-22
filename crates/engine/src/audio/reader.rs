@@ -8,6 +8,9 @@
 //! [`TimeStage`] (speed other than 1x) or [`CurveStage`] (a speed curve) and, when reversed, windows read downwards; see
 //! [`AudioSources`].
 //!
+//! Compound clips (`compound-group-speed-curves.md` §4.7) are paced voices too, at any speed: their
+//! reader mixes the timeline inside with an [`AudioSources`] of its own ([`NestedReader`]).
+//!
 //! Both are plain owned values: construct and use them on any one thread (the feeder, the export
 //! thread). They allocate and do I/O, so never on the real-time callback.
 
@@ -19,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use app_core::media::MediaId;
 use app_core::model::{ClipId, ClipSource};
-use app_core::{FLICKS_PER_SECOND, Project, Time};
+use app_core::{FLICKS_PER_SECOND, MediaAsset, Project, Time};
 use rsmpeg::avcodec::AVCodecContext;
 use rsmpeg::avutil::{AVChannelLayout, AVFrame};
 use rsmpeg::error::RsmpegError;
@@ -27,7 +30,7 @@ use rsmpeg::ffi;
 use rsmpeg::swresample::SwrContext;
 
 use super::curve::{CurveStage, CurveVoice};
-use super::mix::{PcmProvider, Voice};
+use super::mix::{MixTimeline, PcmProvider, Voice, VoiceSource, mix_nested};
 use super::stretch::{AudioPace, TimeStage};
 use super::{sample_offset, samples_before};
 use crate::media::decode::open_decoder_with_threads;
@@ -54,7 +57,8 @@ const IDLE_CLOSE: Duration = Duration::from_secs(5);
 /// A media that failed to open is tried again after this long (a USB drive plugged back in).
 const RETRY_AFTER: Duration = Duration::from_secs(5);
 
-/// At most this many open readers per [`AudioSources`] (paced voices' readers included).
+/// At most this many open readers per [`AudioSources`] (paced voices' readers included, not those
+/// inside compounds, which have their own).
 const MAX_READERS: usize = 16;
 
 /// Reversed voices read the source in windows of this length, downwards (design §5.3): one
@@ -504,6 +508,157 @@ impl AudioReader {
     }
 }
 
+/// Frames a [`NestedReader`] mixes at a time.
+const NESTED_CHUNK_FRAMES: usize = 1024;
+
+/// The sound of a compound clip as a source: the mix of the timeline inside it, from the last seek
+/// on. The timeline comes with every call, because the project may change in between.
+#[derive(Debug)]
+struct NestedReader {
+    sources: AudioSources,
+    sample_rate: u32,
+    /// Time inside of the next frame to mix.
+    next: Time,
+    /// Frames mixed ahead by [`Self::prime`], from `ready_read` on.
+    ready: Vec<f32>,
+    ready_read: usize,
+    seeks: u64,
+}
+
+impl NestedReader {
+    fn new(sample_rate: u32) -> Self {
+        Self {
+            sources: AudioSources::new(),
+            sample_rate,
+            next: Time::ZERO,
+            ready: Vec::with_capacity(2 * BLOCK_PRIME_FRAMES),
+            ready_read: 0,
+            seeks: 0,
+        }
+    }
+
+    fn seek(&mut self, t: Time) {
+        self.seeks += 1;
+        self.next = t;
+        self.ready.clear();
+        self.ready_read = 0;
+    }
+
+    fn mix(&mut self, inside: MixTimeline<'_>, out: &mut [f32]) {
+        for chunk in out.chunks_mut(2 * NESTED_CHUNK_FRAMES) {
+            let frames = chunk.len() / 2;
+            let rate = self.sample_rate;
+            mix_nested(inside, self.next, frames, rate, &mut self.sources, chunk);
+            self.next = self.next + sample_offset(frames as i64, rate);
+        }
+    }
+
+    /// Mixes ahead after a seek, at most [`BLOCK_PRIME_FRAMES`].
+    fn prime(&mut self, inside: MixTimeline<'_>, frames: usize) {
+        if self.ready.is_empty() {
+            let mut ready = std::mem::take(&mut self.ready);
+            ready.resize(2 * frames.min(BLOCK_PRIME_FRAMES), 0.0);
+            self.mix(inside, &mut ready);
+            self.ready = ready;
+        }
+    }
+
+    fn read(&mut self, inside: MixTimeline<'_>, out: &mut [f32]) {
+        let ready = &self.ready[self.ready_read..];
+        let n = ready.len().min(out.len());
+        out[..n].copy_from_slice(&ready[..n]);
+        self.ready_read += n;
+        if self.ready_read == self.ready.len() {
+            self.ready.clear();
+            self.ready_read = 0;
+        }
+        self.mix(inside, &mut out[n..]);
+    }
+}
+
+/// The reader of a [`PacedVoice`].
+#[derive(Debug)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "a few hundred bytes for each paced voice; files are the common case"
+)]
+enum VoiceReader {
+    Media(AudioReader),
+    Nested(Box<NestedReader>),
+}
+
+impl VoiceReader {
+    fn sample_rate(&self) -> u32 {
+        match self {
+            VoiceReader::Media(reader) => reader.sample_rate(),
+            VoiceReader::Nested(reader) => reader.sample_rate,
+        }
+    }
+
+    fn seeks(&self) -> u64 {
+        match self {
+            VoiceReader::Media(reader) => reader.seeks(),
+            VoiceReader::Nested(reader) => reader.seeks + reader.sources.seeks(),
+        }
+    }
+
+    /// Open files.
+    fn files(&self) -> usize {
+        match self {
+            VoiceReader::Media(_) => 1,
+            VoiceReader::Nested(reader) => reader.sources.reader_count(),
+        }
+    }
+}
+
+/// A [`VoiceReader`] with what its voice plays now.
+struct Pcm<'a, 's> {
+    reader: &'a mut VoiceReader,
+    source: VoiceSource<'s>,
+}
+
+impl Pcm<'_, '_> {
+    fn sample_rate(&self) -> u32 {
+        self.reader.sample_rate()
+    }
+
+    fn seek(&mut self, t: Time) -> Result<(), MediaError> {
+        match self.reader {
+            VoiceReader::Media(reader) => reader.seek(t),
+            VoiceReader::Nested(reader) => {
+                reader.seek(t);
+                Ok(())
+            }
+        }
+    }
+
+    fn prime(&mut self, frames: usize) -> Result<(), MediaError> {
+        match (&mut *self.reader, self.source) {
+            (VoiceReader::Media(reader), _) => reader.prime(frames),
+            (VoiceReader::Nested(reader), VoiceSource::Compound(inside)) => {
+                reader.prime(inside, frames);
+                Ok(())
+            }
+            (VoiceReader::Nested(_), VoiceSource::Media(_)) => Ok(()),
+        }
+    }
+
+    fn read(&mut self, out: &mut [f32]) -> Result<(), MediaError> {
+        match (&mut *self.reader, self.source) {
+            (VoiceReader::Media(reader), _) => reader.read(out),
+            (VoiceReader::Nested(reader), VoiceSource::Compound(inside)) => {
+                reader.read(inside, out);
+                Ok(())
+            }
+            // `PacedVoice::serves` keeps these apart.
+            (VoiceReader::Nested(_), VoiceSource::Media(_)) => {
+                out.fill(0.0);
+                Ok(())
+            }
+        }
+    }
+}
+
 /// A source handed out downwards: windows of [`REVERSE_WINDOW`] decoded forward (one seek
 /// each), reversed in place. Sample indices are at the reader's rate; sample `i` is media time
 /// `sample_offset(i)`.
@@ -526,7 +681,7 @@ impl ReverseWindows {
     }
 
     /// Decodes the next window down if the current one is used up.
-    fn load(&mut self, reader: &mut AudioReader) -> Result<(), MediaError> {
+    fn load(&mut self, reader: &mut Pcm<'_, '_>) -> Result<(), MediaError> {
         if self.pos < self.len || self.top <= 0 {
             return Ok(());
         }
@@ -547,7 +702,7 @@ impl ReverseWindows {
     }
 
     /// Fills `out` (stereo interleaved) with the next frames downwards; silence below sample 0.
-    fn read(&mut self, reader: &mut AudioReader, out: &mut [f32]) -> Result<(), MediaError> {
+    fn read(&mut self, reader: &mut Pcm<'_, '_>, out: &mut [f32]) -> Result<(), MediaError> {
         let frames = out.len() / 2;
         let mut done = 0;
         while done < frames {
@@ -573,20 +728,32 @@ enum Stage {
     Curve(CurveStage),
 }
 
-/// Whether a voice needs a [`PacedVoice`]: anything but a constant 1x forward.
-fn is_paced(pace: AudioPace, curve: Option<&CurveVoice<'_>>) -> bool {
-    pace != AudioPace::NORMAL || curve.is_some()
+/// Whether a voice needs a [`PacedVoice`]: anything but media at a constant 1x forward.
+fn is_paced(source: VoiceSource<'_>, pace: AudioPace, curve: Option<&CurveVoice<'_>>) -> bool {
+    matches!(source, VoiceSource::Compound(_)) || pace != AudioPace::NORMAL || curve.is_some()
 }
 
-/// A voice that is not a constant 1x forward: it owns its reader (taken from the pool, given
+/// The audio stream of a media file that a voice reads.
+#[derive(Debug, Clone, PartialEq)]
+struct Origin {
+    media: MediaId,
+    path: String,
+    stream: u32,
+}
+
+/// The stream of `asset` that is played.
+fn stream_of(asset: &MediaAsset) -> Option<u32> {
+    asset.info.audio.first().map(|a| a.stream_index)
+}
+
+/// A voice that is a compound or not at a constant 1x forward: it owns its reader (taken from the pool, given
 /// back when the voice plays at 1x again), its [`Stage`] unless the speed is a constant 1x and
 /// its reverse windows.
 #[derive(Debug)]
 struct PacedVoice {
-    media: MediaId,
-    path: String,
-    stream: u32,
-    reader: AudioReader,
+    /// `None` for a compound.
+    origin: Option<Origin>,
+    reader: VoiceReader,
     pace: AudioPace,
     stage: Option<Stage>,
     reverse: ReverseWindows,
@@ -597,11 +764,9 @@ struct PacedVoice {
 }
 
 impl PacedVoice {
-    fn new(media: MediaId, path: &str, stream: u32, reader: AudioReader) -> Self {
+    fn new(origin: Option<Origin>, reader: VoiceReader) -> Self {
         Self {
-            media,
-            path: path.to_owned(),
-            stream,
+            origin,
             reader,
             pace: AudioPace::NORMAL,
             stage: None,
@@ -612,11 +777,17 @@ impl PacedVoice {
         }
     }
 
-    fn serves(&self, media: MediaId, path: &str, stream: u32, sample_rate: u32) -> bool {
-        self.media == media
-            && self.path == path
-            && self.stream == stream
-            && self.reader.sample_rate() == sample_rate
+    fn serves(&self, source: VoiceSource<'_>, sample_rate: u32) -> bool {
+        let same = match (&self.origin, source) {
+            (Some(origin), VoiceSource::Media(asset)) => {
+                origin.media == asset.id
+                    && origin.path == asset.path.absolute
+                    && Some(origin.stream) == stream_of(asset)
+            }
+            (None, VoiceSource::Compound(_)) => true,
+            _ => false,
+        };
+        same && self.reader.sample_rate() == sample_rate
     }
 
     /// Whether a read of `pace` and `curve` at source time `x` continues this voice within
@@ -642,6 +813,7 @@ impl PacedVoice {
     /// positions the reader its preroll before `x` in the reading direction.
     fn restart(
         &mut self,
+        source: VoiceSource<'_>,
         pace: AudioPace,
         curve: Option<&CurveVoice<'_>>,
         x: Time,
@@ -650,7 +822,7 @@ impl PacedVoice {
         self.pace = pace;
         self.next = x;
         if let Some(curve) = curve {
-            return self.restart_curve(curve, rate);
+            return self.restart_curve(source, curve, rate);
         }
         if pace.stretches() {
             match &mut self.stage {
@@ -676,12 +848,24 @@ impl PacedVoice {
             let top = samples_before(x + Time(1), rate);
             self.reverse.start(top + preroll);
         } else {
-            self.reader.seek(x - sample_offset(preroll, rate))?;
+            self.pcm(source).seek(x - sample_offset(preroll, rate))?;
         }
         Ok(())
     }
 
-    fn restart_curve(&mut self, curve: &CurveVoice<'_>, rate: u32) -> Result<(), MediaError> {
+    fn pcm<'s>(&mut self, source: VoiceSource<'s>) -> Pcm<'_, 's> {
+        Pcm {
+            reader: &mut self.reader,
+            source,
+        }
+    }
+
+    fn restart_curve(
+        &mut self,
+        source: VoiceSource<'_>,
+        curve: &CurveVoice<'_>,
+        rate: u32,
+    ) -> Result<(), MediaError> {
         let first = match &mut self.stage {
             Some(Stage::Curve(stage)) if stage.plays(curve, rate) => {
                 stage.restart(curve);
@@ -699,12 +883,12 @@ impl PacedVoice {
             self.reverse.start(-first);
             Ok(())
         } else {
-            self.reader.seek(sample_offset(first, rate))
+            self.pcm(source).seek(sample_offset(first, rate))
         }
     }
 
     /// Decodes ahead so the first `frames` frames are ready (a prefetched voice).
-    fn prime(&mut self, frames: usize) -> Result<(), MediaError> {
+    fn prime(&mut self, source: VoiceSource<'_>, frames: usize) -> Result<(), MediaError> {
         let Self {
             reader,
             reverse,
@@ -712,6 +896,7 @@ impl PacedVoice {
             pace,
             ..
         } = self;
+        let reader = &mut Pcm { reader, source };
         match stage {
             Some(stage) => {
                 let feed = &mut |chunk: &mut [f32]| {
@@ -733,7 +918,12 @@ impl PacedVoice {
 
     /// Fills `out` with the voice's next frames, from source time `x` (the continuation of the
     /// previous read), and moves `next` past them.
-    fn read(&mut self, x: Time, out: &mut [f32]) -> Result<(), MediaError> {
+    fn read(
+        &mut self,
+        source: VoiceSource<'_>,
+        x: Time,
+        out: &mut [f32],
+    ) -> Result<(), MediaError> {
         let Self {
             reader,
             reverse,
@@ -741,6 +931,7 @@ impl PacedVoice {
             pace,
             ..
         } = self;
+        let reader = &mut Pcm { reader, source };
         let mut feed = |chunk: &mut [f32]| {
             if pace.reverse {
                 reverse.read(reader, chunk)
@@ -812,6 +1003,9 @@ impl Slot {
 /// a jump, a pace change, a drifted stage) re-anchors it. At a split point the next clip takes
 /// over the previous clip's voice, and [`AudioSources::prefetch`] builds and primes the voices
 /// of jump cuts ahead, so no graph is built in the block that starts playing them.
+///
+/// A compound clip is a paced voice at every speed, with [`AudioSources`] of its own for what is
+/// inside; an error in there silences only the clip it happened to.
 #[derive(Debug, Default)]
 pub struct AudioSources {
     slots: Vec<Slot>,
@@ -830,12 +1024,23 @@ impl AudioSources {
         Self::default()
     }
 
-    /// Open readers (the paced voices' included).
+    /// Open readers (the paced voices' included, also inside compounds).
     pub fn reader_count(&self) -> usize {
-        self.slots.len() + self.voices.len()
+        self.slots.len()
+            + self
+                .voices
+                .values()
+                .map(|v| v.reader.files())
+                .sum::<usize>()
     }
 
-    /// Voices with a pace other than 1x forward (tests).
+    /// The readers that [`MAX_READERS`] limits.
+    fn own_readers(&self) -> usize {
+        let media = |v: &&PacedVoice| v.origin.is_some();
+        self.slots.len() + self.voices.values().filter(media).count()
+    }
+
+    /// Compounds and voices with a pace other than 1x forward (tests).
     pub fn paced_voice_count(&self) -> usize {
         self.voices.len()
     }
@@ -856,18 +1061,26 @@ impl AudioSources {
     /// Prepares the voices that start within `(from, from + window]` and that no reader will
     /// reach by decoding forward (jump cuts), so no seek happens when they start: 1x forward
     /// voices get a pre-seeked reader; paced voices a positioned reader, a built stage and their
-    /// first frames decoded.
+    /// first frames decoded. The same inside the compounds that play forward.
     pub fn prefetch(&mut self, project: &Project, from: Time, window: Time, sample_rate: u32) {
+        self.prefetch_in(MixTimeline::root(project), from, window, sample_rate);
+    }
+
+    fn prefetch_in(&mut self, source: MixTimeline<'_>, from: Time, window: Time, sample_rate: u32) {
         let until = from + window;
-        let active: HashSet<ClipId> = project
-            .tracks
+        let tracks = source.timeline.tracks;
+        let active: HashSet<ClipId> = tracks
             .iter()
             .flat_map(|t| t.clips.iter())
             .filter(|c| c.start <= from && from < c.end())
             .map(|c| c.id)
             .collect();
-        for track in project.tracks.iter().filter(|t| !t.muted) {
+        for track in tracks.iter().filter(|t| !t.muted) {
             for (i, clip) in track.clips.iter().enumerate() {
+                if let Some(inside) = source.inside(clip) {
+                    self.prefetch_compound(clip, inside, from, until, sample_rate, &active);
+                    continue;
+                }
                 if clip.start <= from || clip.start > until || clip.audio.is_none() {
                     continue;
                 }
@@ -881,18 +1094,19 @@ impl AudioSources {
                 if !pace.sounds() {
                     continue;
                 }
-                let Some(asset) = project.media_asset(media) else {
+                let Some(asset) = source.project.media_asset(media) else {
                     continue;
                 };
-                let Some(stream) = asset.info.audio.first().map(|a| a.stream_index) else {
+                let Some(stream) = stream_of(asset) else {
                     continue;
                 };
                 if self.failed_open.contains_key(&media) {
                     continue;
                 }
                 let previous = i.checked_sub(1).map(|p| &track.clips[p]);
-                if is_paced(pace, CurveVoice::of(clip, clip.start).as_ref()) {
-                    self.prefetch_paced(clip, previous, pace, asset, stream, sample_rate, &active);
+                let voice = VoiceSource::Media(asset);
+                if is_paced(voice, pace, CurveVoice::of(clip, clip.start).as_ref()) {
+                    self.prefetch_paced(clip, previous, pace, voice, sample_rate, &active);
                     continue;
                 }
                 let path = asset.path.absolute.as_str();
@@ -942,6 +1156,40 @@ impl AudioSources {
         }
     }
 
+    /// [`Self::prefetch`] for a compound: its own voice if it starts within `(from, until]`, and
+    /// what starts inside it from where its reader is.
+    fn prefetch_compound(
+        &mut self,
+        clip: &app_core::Clip,
+        inside: MixTimeline<'_>,
+        from: Time,
+        until: Time,
+        sample_rate: u32,
+        active: &HashSet<ClipId>,
+    ) {
+        let pace = AudioPace::of(clip);
+        if clip.audio.is_none() || !pace.sounds() || clip.end() <= from || clip.start > until {
+            return;
+        }
+        if clip.start > from {
+            let voice = VoiceSource::Compound(inside);
+            self.prefetch_paced(clip, None, pace, voice, sample_rate, active);
+        }
+        if clip.reversed() {
+            return; // Its windows read a second at a time.
+        }
+        let at = |t: Time| clip.source_time(t.clamp(clip.start, clip.end() - Time(1)));
+        if let (Some(voice), Some(first), Some(last)) =
+            (self.voices.get_mut(&clip.id), at(from), at(until))
+            && let VoiceReader::Nested(reader) = &mut voice.reader
+        {
+            let next = reader.next;
+            reader
+                .sources
+                .prefetch_in(inside, next, last - first, sample_rate);
+        }
+    }
+
     /// [`Self::prefetch`] for a paced voice: unless the clip has its voice already or continues
     /// the previous clip's (a split point), builds it at the clip's first source time.
     #[allow(clippy::too_many_arguments)]
@@ -950,19 +1198,17 @@ impl AudioSources {
         clip: &app_core::Clip,
         previous: Option<&app_core::Clip>,
         pace: AudioPace,
-        asset: &app_core::MediaAsset,
-        stream: u32,
+        source: VoiceSource<'_>,
         sample_rate: u32,
         active: &HashSet<ClipId>,
     ) {
-        let media = asset.id;
-        let path = asset.path.absolute.as_str();
+        let media = clip.source.media();
         let curve = CurveVoice::of(clip, clip.start);
         let Some(x) = clip.source_time(clip.start) else {
             return;
         };
         if self.voices.get(&clip.id).is_some_and(|v| {
-            v.serves(media, path, stream, sample_rate)
+            v.serves(source, sample_rate)
                 && match &curve {
                     Some(_) => v.continues(pace, curve.as_ref(), x, CONTINUE_TOLERANCE),
                     None => v.pace == pace && !matches!(v.stage, Some(Stage::Curve(_))),
@@ -982,7 +1228,7 @@ impl AudioSources {
                 p.source_end() == Some(clip.source_in())
             };
             p.end() == clip.start
-                && p.source.media() == Some(media)
+                && p.source.media() == media
                 && AudioPace::of(p) == pace
                 && contiguous
                 // A curved clip that is just starting to play gets its voice in the next block.
@@ -990,20 +1236,19 @@ impl AudioSources {
                     || self
                         .voices
                         .get(&p.id)
-                        .is_some_and(|v| v.serves(media, path, stream, sample_rate)))
+                        .is_some_and(|v| v.serves(source, sample_rate)))
         });
         if continues {
             return;
         }
-        let Some(reader) = self.take_reader(asset, stream, sample_rate, Some(active), None) else {
+        let Some(mut voice) = self.new_voice(source, sample_rate, Some(active), None) else {
             return;
         };
-        let mut voice = PacedVoice::new(media, path, stream, reader);
         if let Err(err) = voice
-            .restart(pace, curve.as_ref(), x)
-            .and_then(|()| voice.prime(BLOCK_PRIME_FRAMES))
+            .restart(source, pace, curve.as_ref(), x)
+            .and_then(|()| voice.prime(source, BLOCK_PRIME_FRAMES))
         {
-            self.log_once(media, &err);
+            self.log_voice(source, &err);
             return;
         }
         if let Some(old) = self.voices.insert(clip.id, voice) {
@@ -1017,10 +1262,17 @@ impl AudioSources {
         }
     }
 
+    fn log_voice(&mut self, source: VoiceSource<'_>, err: &MediaError) {
+        match source {
+            VoiceSource::Media(asset) => self.log_once(asset.id, err),
+            VoiceSource::Compound(_) => tracing::warn!(%err, "a compound's sound failed"),
+        }
+    }
+
     /// Makes room for one more reader: at the limit, closes the least recently used reader
     /// (pooled or a paced voice's) that no voice read in this block. False if all are busy.
     fn make_room(&mut self) -> bool {
-        if self.reader_count() < MAX_READERS {
+        if self.own_readers() < MAX_READERS {
             return true;
         }
         let block = self.block;
@@ -1034,7 +1286,7 @@ impl AudioSources {
         let voice = self
             .voices
             .iter()
-            .filter(|(_, v)| v.used_block != block)
+            .filter(|(_, v)| v.origin.is_some() && v.used_block != block)
             .min_by_key(|(_, v)| v.last_used)
             .map(|(id, v)| (*id, v.last_used));
         match (slot, voice) {
@@ -1131,13 +1383,38 @@ impl AudioSources {
         }
     }
 
-    /// Returns a paced voice's reader to the pool.
+    /// A new paced voice for `source` ([`Self::take_reader`]); a compound's opens nothing yet.
+    fn new_voice(
+        &mut self,
+        source: VoiceSource<'_>,
+        sample_rate: u32,
+        active: Option<&HashSet<ClipId>>,
+        owner: Option<ClipId>,
+    ) -> Option<PacedVoice> {
+        let VoiceSource::Media(asset) = source else {
+            let reader = Box::new(NestedReader::new(sample_rate));
+            return Some(PacedVoice::new(None, VoiceReader::Nested(reader)));
+        };
+        let stream = stream_of(asset)?;
+        let reader = self.take_reader(asset, stream, sample_rate, active, owner)?;
+        let origin = Origin {
+            media: asset.id,
+            path: asset.path.absolute.clone(),
+            stream,
+        };
+        Some(PacedVoice::new(Some(origin), VoiceReader::Media(reader)))
+    }
+
+    /// Returns a paced voice's reader to the pool; the one of a compound closes.
     fn give_back(&mut self, voice: PacedVoice) {
+        let (Some(origin), VoiceReader::Media(reader)) = (voice.origin, voice.reader) else {
+            return;
+        };
         self.slots.push(Slot {
-            media: voice.media,
-            path: voice.path,
-            stream: voice.stream,
-            reader: voice.reader,
+            media: origin.media,
+            path: origin.path,
+            stream: origin.stream,
+            reader,
             clip: None,
             primed: false,
             used_block: voice.used_block,
@@ -1148,10 +1425,15 @@ impl AudioSources {
     /// The reader for `voice`, positioned at its source time: one that is already there (the
     /// same clip, a split point, a primed jump cut), one shortly before it (decodes forward), an
     /// idle one of the same media (seeks), or a new one.
-    fn reader_for(&mut self, voice: &Voice<'_>, stream: u32) -> Result<Option<usize>, MediaError> {
+    fn reader_for(
+        &mut self,
+        voice: &Voice<'_>,
+        asset: &MediaAsset,
+        stream: u32,
+    ) -> Result<Option<usize>, MediaError> {
         let block = self.block;
-        let media = voice.media.id;
-        let path = voice.media.path.absolute.as_str();
+        let media = asset.id;
+        let path = asset.path.absolute.as_str();
         let rate = voice.sample_rate;
         let t = voice.source_time;
         let tolerance = sample_offset(1, rate).flicks().max(1) / 2 + 1;
@@ -1184,7 +1466,7 @@ impl AudioSources {
             .map(|(i, _)| i);
         let slot = match idle {
             Some(i) => Some(i),
-            None => self.open_slot(voice.media, stream, rate),
+            None => self.open_slot(asset, stream, rate),
         };
         if let Some(i) = slot {
             let reader = &mut self.slots[i].reader;
@@ -1199,70 +1481,66 @@ impl AudioSources {
     /// The paced voice of `voice.clip`, continued or re-anchored at its source time: its own
     /// voice if the read continues it, the voice of the clip before a split point, its own voice
     /// re-anchored, or a new one. `None` if no reader can be opened.
-    fn paced_for(
-        &mut self,
-        voice: &Voice<'_>,
-        stream: u32,
-    ) -> Result<Option<&mut PacedVoice>, MediaError> {
-        let media = voice.media.id;
-        let path = voice.media.path.absolute.as_str();
+    fn paced_for(&mut self, voice: &Voice<'_>) -> Result<Option<&mut PacedVoice>, MediaError> {
+        let source = voice.source;
         let rate = voice.sample_rate;
         let (pace, curve, x) = (voice.pace, voice.curve.as_ref(), voice.source_time);
         // A voice of other media (the clip's media was replaced) starts over.
         if self
             .voices
             .get(&voice.clip)
-            .is_some_and(|v| !v.serves(media, path, stream, rate))
+            .is_some_and(|v| !v.serves(source, rate))
             && let Some(old) = self.voices.remove(&voice.clip)
         {
             self.give_back(old);
         }
         if !self.voices.contains_key(&voice.clip) {
             // A split point: the voice of the previous clip ended exactly where this one starts.
+            // Compounds start anew, because nothing says that two of them hold the same.
             let exact = sample_offset(1, rate);
             let previous = self
                 .voices
                 .iter()
                 .find(|(_, v)| {
-                    v.serves(media, path, stream, rate) && v.continues(pace, curve, x, exact)
+                    v.origin.is_some()
+                        && v.serves(source, rate)
+                        && v.continues(pace, curve, x, exact)
                 })
                 .map(|(id, _)| *id);
             let taken = match previous.and_then(|id| self.voices.remove(&id)) {
                 Some(v) => v,
                 None => {
-                    let Some(reader) =
-                        self.take_reader(voice.media, stream, rate, None, Some(voice.clip))
-                    else {
+                    let Some(new) = self.new_voice(source, rate, None, Some(voice.clip)) else {
                         return Ok(None);
                     };
-                    PacedVoice::new(media, path, stream, reader)
+                    new
                 }
             };
             self.voices.insert(voice.clip, taken);
         }
         let v = self.voices.get_mut(&voice.clip).expect("inserted above");
         if !v.continues(pace, curve, x, CONTINUE_TOLERANCE) {
-            v.restart(pace, curve, x)?;
+            v.restart(source, pace, curve, x)?;
         } else if let (Some(Stage::Curve(stage)), Some(curve)) = (&mut v.stage, curve) {
             stage.align(curve);
         }
         Ok(Some(v))
     }
 
-    fn read_paced(&mut self, voice: &Voice<'_>, stream: u32, out: &mut [f32]) -> bool {
+    fn read_paced(&mut self, voice: &Voice<'_>, out: &mut [f32]) -> bool {
         let block = self.block;
-        let result = match self.paced_for(voice, stream) {
+        let result = match self.paced_for(voice) {
             Ok(Some(v)) => {
                 v.used_block = block;
                 v.last_used = Instant::now();
-                v.read(voice.source_time, out).map(|()| true)
+                v.read(voice.source, voice.source_time, out).map(|()| true)
             }
             Ok(None) => Ok(false),
             Err(err) => Err(err),
         };
         result.unwrap_or_else(|err| {
             self.voices.remove(&voice.clip);
-            self.log_once(voice.media.id, &err);
+            self.log_voice(voice.source, &err);
             self.dead.insert(voice.clip, self.block);
             false
         })
@@ -1299,22 +1577,27 @@ impl PcmProvider for AudioSources {
             *asked = self.block;
             return false;
         }
-        let Some(stream) = voice.media.info.audio.first().map(|a| a.stream_index) else {
+        let asset = match voice.source {
+            VoiceSource::Media(asset)
+                if !is_paced(voice.source, voice.pace, voice.curve.as_ref()) =>
+            {
+                asset
+            }
+            _ => return self.read_paced(voice, out),
+        };
+        let Some(stream) = stream_of(asset) else {
             return false;
         };
-        if is_paced(voice.pace, voice.curve.as_ref()) {
-            return self.read_paced(voice, stream, out);
-        }
         // Back at 1x forward (a pace gesture, a scrub grain): the voice's reader returns to
         // the pool.
         if let Some(old) = self.voices.remove(&voice.clip) {
             self.give_back(old);
         }
-        let slot = match self.reader_for(voice, stream) {
+        let slot = match self.reader_for(voice, asset, stream) {
             Ok(Some(slot)) => slot,
             Ok(None) => return false,
             Err(err) => {
-                self.log_once(voice.media.id, &err);
+                self.log_once(asset.id, &err);
                 self.dead.insert(voice.clip, self.block);
                 return false;
             }
@@ -1328,7 +1611,7 @@ impl PcmProvider for AudioSources {
             Ok(()) => true,
             Err(err) => {
                 self.slots.swap_remove(slot);
-                self.log_once(voice.media.id, &err);
+                self.log_once(asset.id, &err);
                 self.dead.insert(voice.clip, self.block);
                 false
             }

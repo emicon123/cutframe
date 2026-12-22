@@ -164,6 +164,10 @@ the next write.
 
 ## 5. Save flow
 
+`SaveSnapshot.project` is always the whole project (`Document::root_committed`), also while a compound
+clip is open; autosave and the cover use the same snapshot. Opening, creating or restoring a project
+starts on its main timeline.
+
 ```mermaid
 sequenceDiagram
   participant UI

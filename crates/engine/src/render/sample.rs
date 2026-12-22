@@ -145,7 +145,8 @@ pub fn pick_color(
     let mut renderer = OfflineRenderer::new(
         gpu,
         OfflineOptions {
-            max_readers: 1,
+            // One is enough unless the clip is a compound.
+            max_readers: 4,
             max_hw_readers: 1,
             below_normal_priority: true,
             failed_media: FailedMedia::Error,

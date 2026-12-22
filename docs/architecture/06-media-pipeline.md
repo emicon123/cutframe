@@ -366,7 +366,7 @@ flowchart LR
 `run_export(gpu, ExportRequest, &dyn ExportObserver)` runs on the dedicated below-normal `export`
 thread (`src-tauri/src/export/mod.rs` starts it and implements the observer over the job context):
 
-- **Preparing:** every media file a clip uses must exist (`mediaOffline { media }`), a stale
+- **Preparing:** every media file the exported range reaches (`Project::media_in`) must exist (`mediaOffline { media }`), a stale
   partial file of the same target is deleted, free space must be at least 64 MiB, then the
   `OfflineRenderer` (4 readers, 2 hardware, below normal), and per encoder attempt the video
   encoder, the AAC encoder and the muxer on the partial file.

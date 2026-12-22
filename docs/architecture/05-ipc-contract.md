@@ -105,6 +105,9 @@ released, and `edit` only publishes when the closure reports a change (`state.rs
 | `duplicateClips` | `clips` | `ClipId[]` | Paste after the selection |
 | `groupClips` | `clips` | — | Task 0640 (F2.91); any tracks, linked and grouped companions join, so groups merge; fewer than two clips: `invalidEdit` |
 | `ungroupClips` | `clips` | — | Dissolves the whole group of every listed clip; none grouped: `invalidEdit` |
+| `combineClips` | `clips`, `name` | `ClipId` | Task 0640 (F2.90); one compound clip in their place, linked and grouped companions join; the UI sends the localised name |
+| `uncombineClip` | `clip` | `ClipId[]` | The clips the compound shows go back to the timeline; its own transform, effects, volume and markers are dropped; a compound with a speed, a curve or reverse: `invalidEdit` |
+| `openCompound` | `path: ClipId[]` | — | Absolute path from the main timeline, `[]` = back. Not a history entry; pauses and maps the playhead. A bad path or an open gesture: `invalidEdit`. The path that is open already: no event |
 | `addMarker` | `target: MarkerTarget`, `time`, `label: string`, `color: Rgba8` | `MarkerId` | F2.88/F2.89; `target` is `{ kind: "project" }` or `{ kind: "clip", clip }`; sorted insert |
 | `removeMarker` | `target`, `marker` | — | |
 | `updateMarker` | `target`, `marker`, `time?`, `label?`, `color?` | — | `None`/omitted leaves a field alone; moving keeps the list sorted |
@@ -495,7 +498,7 @@ report. A `mediaOffline` failure also marks the media offline (`project-changed`
 
 | View | Extra over the model | Deliberately absent |
 |---|---|---|
-| `ProjectView` | `duration` (also carries `masterVolume`, task 0610, and `masterLimiter`, task 0611) | `schemaVersion` |
+| `ProjectView` | `openCompounds` (`{ clip, name }[]`, outermost first; empty = the main timeline): while it is not empty, `tracks`, `mainTrack`, `magnetic`, `markers` and `duration` are the open compound's; `duration` (also carries `masterVolume`, task 0610, and `masterLimiter`, task 0611) | `schemaVersion` |
 | `TrackView` | — | — |
 | `ClipView` | `speedCurve` (absent for a constant speed; task 0640): `points` of the visible window for the editor and `map` (clip offset → media time, 8 entries per piece, linear between) for drawing; `source` is a view enum (`ClipSourceView`, exported as `ClipSource`) without the raw curve; its `compound` variant (task 0640) has `sourceIn`, `speed`, `reverse`, `contentDuration` and `clipCount`, never the clips inside; `sourceDuration` (trim limit: the media, or the content of a compound); `effects[].missing` (task 0540); `transition` (`TransitionView` with `missing`) and `handles` (video-track clips; task 0550) | — |
 | `LutView` | `missing` (the file did not read or parse this session) | `relative` path |
@@ -530,6 +533,11 @@ Long work is a job, not a blocking command: `importMedia`, `relinkMedia`, `relin
 - A job that changes the model (an import finishing, a relink) goes through `JobHost::edit`, which
   waits for an open gesture to close (`edit_when_idle`, 50 ms retries) and then runs the normal
   command path ([03](03-edit-model.md) §4).
+- A job that edits clips (captions, face blur, object tracking, a voiceover) takes `AppState::open_timeline()`
+  when it starts and finishes in `edit_timeline_when_idle`, so its edit lands in the compound clip it
+  started in, wherever the user is by then. If the project was replaced or the compound is gone, there
+  is no edit (a voiceover fails and its file stays on disk).
+- Export and loudness jobs cover the whole project (`root_at_revision`).
 
 `MediaFileResult` is per input file, in input order:
 

@@ -51,6 +51,29 @@ impl Pace {
         speed: Speed::NORMAL,
     };
 
+    /// This pace inside a compound clip that itself moves at `outer`: the speeds multiply (kept
+    /// in the range of [`Speed`]) and two reversals cancel. A still stays still, and so does
+    /// everything inside a still.
+    pub fn within(self, outer: Pace) -> Pace {
+        let parts = |pace| match pace {
+            Pace::Forward { speed } => Some((speed, false)),
+            Pace::Reverse { speed } => Some((speed, true)),
+            Pace::Still => None,
+        };
+        let (Some((a, back_a)), Some((b, back_b))) = (parts(self), parts(outer)) else {
+            return Pace::Still;
+        };
+        let percent = (u32::from(a.percent()) * u32::from(b.percent()) + 50) / 100;
+        let percent = percent.clamp(u32::from(Speed::MIN), u32::from(Speed::MAX));
+        let speed = u16::try_from(percent).ok().and_then(Speed::new);
+        let speed = speed.unwrap_or(a);
+        if back_a == back_b {
+            Pace::Forward { speed }
+        } else {
+            Pace::Reverse { speed }
+        }
+    }
+
     /// The pace of `clip`'s video at timeline time `t`: `Still` for a freeze frame, else the
     /// direction of its source and its speed at that moment (a speed curve changes it).
     pub fn of(clip: &Clip, t: Time) -> Pace {
@@ -193,4 +216,29 @@ pub trait FrameProvider {
     /// The decoded picture of an image layer (decoded once, CPU, packed RGBA with straight
     /// alpha, in stored orientation).
     fn image(&mut self, media: MediaId, policy: FetchPolicy) -> FrameLookup;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paces_inside_a_compound_multiply_and_two_reversals_cancel() {
+        let forward = |p| Pace::Forward {
+            speed: Speed::new(p).unwrap(),
+        };
+        let reverse = |p| Pace::Reverse {
+            speed: Speed::new(p).unwrap(),
+        };
+        assert_eq!(forward(150).within(Pace::NORMAL), forward(150));
+        assert_eq!(forward(150).within(forward(200)), forward(300));
+        assert_eq!(forward(50).within(reverse(200)), reverse(100));
+        assert_eq!(reverse(50).within(reverse(50)), forward(25));
+        assert_eq!(
+            forward(Speed::MAX).within(forward(300)),
+            forward(Speed::MAX)
+        );
+        assert_eq!(Pace::Still.within(reverse(200)), Pace::Still);
+        assert_eq!(forward(100).within(Pace::Still), Pace::Still);
+    }
 }

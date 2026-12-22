@@ -409,7 +409,7 @@ impl Uniforms {
 }
 
 /// The convert pipeline. One per device; [`Self::encode`] records one draw per source frame.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct ConvertPass {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,

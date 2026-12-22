@@ -33,7 +33,7 @@ use vision::{Face, TrackerOptions, VisionError};
 use crate::ipc::IpcError;
 use crate::ipc::events::FaceBlurReport;
 use crate::ipc::types::{FaceBlurMode, JobId, JobStage};
-use crate::jobs::{JobContext, JobManager, ThreadPriority, edit_when_idle};
+use crate::jobs::{JobContext, JobManager, OpenTimeline, ThreadPriority, edit_timeline_when_idle};
 
 /// Long side of the analysed pictures of a video (design §5.1).
 pub const VIDEO_LONG_SIDE: u32 = 640;
@@ -184,7 +184,7 @@ fn check(project: &Project, request: &Request) -> Result<Target, IpcError> {
 pub fn start(
     jobs: &JobManager,
     env: FaceBlurEnv,
-    project: Arc<Project>,
+    timeline: OpenTimeline,
     request: Request,
 ) -> Result<JobId, IpcError> {
     let slot = Arc::clone(&env.slot);
@@ -193,14 +193,14 @@ pub fn start(
     if running.is_some() {
         return Err(IpcError::Busy("a face analysis is running".into()));
     }
-    let target = check(&project, &request)?;
+    let target = check(&timeline.project, &request)?;
     let id = jobs.start_dedicated(
         JobStage::DetectingFaces,
         "face-blur",
         ThreadPriority::BelowNormal,
         move |ctx| {
             let id = ctx.id();
-            let result = run(&ctx, &env, &project, &request, &target);
+            let result = run(&ctx, &env, &timeline, &request, &target);
             env.slot.clear(id);
             ctx.finish(result);
         },
@@ -285,7 +285,7 @@ fn media_error(err: MediaError) -> IpcError {
 fn run(
     ctx: &JobContext,
     env: &FaceBlurEnv,
-    project: &Project,
+    timeline: &OpenTimeline,
     request: &Request,
     target: &Target,
 ) -> Result<(), IpcError> {
@@ -412,10 +412,7 @@ fn run(
             .collect(),
             ..EffectSettings::default()
         };
-        let added = edit_when_idle(ctx, |doc| {
-            if doc.project().id != project.id {
-                return Ok((None, false));
-            }
+        let added = edit_timeline_when_idle(ctx, timeline, |doc| {
             let rate = doc.project().settings.frame_rate;
             let command = AddFaceBlurs::new(
                 request.clip,
@@ -426,12 +423,12 @@ fn run(
             );
             let ids = command.instance_ids(doc.project());
             match doc.execute(Box::new(command)) {
-                Ok(()) => Ok((Some(ids), true)),
-                Err(CommandError::NothingToEdit) => Ok((Some(Vec::new()), false)),
+                Ok(()) => Ok((ids, true)),
+                Err(CommandError::NothingToEdit) => Ok((Vec::new(), false)),
                 Err(err) => Err(err),
             }
         })?;
-        let Some(Some(ids)) = added else {
+        let Some(ids) = added else {
             return Err(cancelled());
         };
         report.effects = ids;

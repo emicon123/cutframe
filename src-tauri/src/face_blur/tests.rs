@@ -163,7 +163,7 @@ fn run_job(
 ) -> JobId {
     let jobs = JobManager::with_workers(host.clone(), 1);
     let snapshot = host.snapshot();
-    let id = start(&jobs, env, snapshot, request(clip)).unwrap();
+    let id = start(&jobs, env, snapshot.into(), request(clip)).unwrap();
     while wait_finished(rx) != id {}
     id
 }
@@ -264,9 +264,20 @@ fn cancel_keeps_the_cache_and_changes_nothing() {
         Some((entered_tx, gate)),
     );
     let jobs = JobManager::with_workers(host.clone(), 1);
-    let id = start(&jobs, env.clone(), Arc::new(project.clone()), request(clip)).unwrap();
+    let id = start(
+        &jobs,
+        env.clone(),
+        Arc::new(project.clone()).into(),
+        request(clip),
+    )
+    .unwrap();
     assert!(matches!(
-        start(&jobs, env.clone(), Arc::new(project.clone()), request(clip)),
+        start(
+            &jobs,
+            env.clone(),
+            Arc::new(project.clone()).into(),
+            request(clip)
+        ),
         Err(IpcError::Busy(_))
     ));
     // Cancel while the first frame is being detected.
@@ -296,7 +307,7 @@ fn a_replaced_project_cancels_and_a_deleted_clip_fails() {
     let (open, gate) = mpsc::channel();
     let (env1, _) = env(None, vec![face(0.5, 0.5)], Some((mpsc::channel().0, gate)));
     let jobs = JobManager::with_workers(host.clone(), 1);
-    let id = start(&jobs, env1, Arc::new(project.clone()), request(clip)).unwrap();
+    let id = start(&jobs, env1, Arc::new(project.clone()).into(), request(clip)).unwrap();
     *host.document.lock().unwrap() = Document::new(Project::new("Other"));
     open.send(()).unwrap();
     while wait_finished(&rx) != id {}
@@ -308,7 +319,7 @@ fn a_replaced_project_cancels_and_a_deleted_clip_fails() {
     let (open, gate) = mpsc::channel();
     let (env2, _) = env(None, vec![face(0.5, 0.5)], Some((mpsc::channel().0, gate)));
     let jobs = JobManager::with_workers(host.clone(), 1);
-    let id = start(&jobs, env2, Arc::new(project.clone()), request(clip)).unwrap();
+    let id = start(&jobs, env2, Arc::new(project.clone()).into(), request(clip)).unwrap();
     let mut without = project.clone();
     for track in &mut without.tracks {
         track.clips.clear();
@@ -325,7 +336,8 @@ fn requests_are_checked_before_a_job_starts() {
     let jobs = JobManager::with_workers(host, 1);
     let (project, clip) = project();
     let (env, _) = env(None, Vec::new(), None);
-    let try_start = |p: &Project, r: Request| start(&jobs, env.clone(), Arc::new(p.clone()), r);
+    let try_start =
+        |p: &Project, r: Request| start(&jobs, env.clone(), Arc::new(p.clone()).into(), r);
     let mut weak = request(clip);
     weak.strength = 0.5;
     assert!(matches!(
@@ -390,4 +402,23 @@ fn the_real_model_follows_the_panned_face() {
         app_core::Animated::constant(1.0),
         "visible throughout"
     );
+}
+
+#[test]
+fn faces_are_blurred_on_the_clip_inside_the_compound_the_user_left() {
+    let (host, rx) = FakeHost::new();
+    let (project, clip) = project();
+    *host.document.lock().unwrap() = Document::new(project);
+    let timeline = host.inside_compound(vec![clip]);
+    let path = timeline.path.clone();
+    let (env, _) = env(None, vec![face(0.3, 0.4)], None);
+    let jobs = JobManager::with_workers(host.clone(), 1);
+    let id = start(&jobs, env, timeline, request(clip)).unwrap();
+    while wait_finished(&rx) != id {}
+    assert_eq!(result(&host, id), Ok(()));
+    let doc = host.document.lock().unwrap();
+    assert!(doc.open_path().is_empty());
+    let inside = doc.root().opened_at(&path).unwrap();
+    assert_eq!(inside.clip(clip).unwrap().1.effects.len(), 1);
+    assert_eq!(report(&host, id).unwrap().effects.len(), 1);
 }

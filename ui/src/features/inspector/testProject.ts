@@ -115,6 +115,7 @@ export function projectState(tracks: TrackView_Serialize[], revision = 1): Proje
       trackedRegions: [],
       masterVolume: 1,
       masterLimiter: true,
+      openCompounds: [],
     },
     history: { canUndo: false, canRedo: false, undoLabel: null, redoLabel: null, entries: [], current: 0 },
     filePath: null,

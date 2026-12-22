@@ -60,6 +60,16 @@ pub struct HistoryEntryView {
     pub label: HistoryLabel,
 }
 
+/// An open compound clip, for the way back ("Main > Intro").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CompoundCrumb {
+    pub clip: ClipId,
+    pub name: String,
+}
+
+/// The project as the timeline shows it. While a compound clip is open (`openCompound`),
+/// `duration`, `mainTrack`, `magnetic`, `markers` and `tracks` are the compound's own.
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectView {
@@ -68,6 +78,9 @@ pub struct ProjectView {
     pub settings: ProjectSettings,
     /// End of the last clip, in flicks.
     pub duration: Time,
+    /// The compound clips opened one inside another, outermost first; empty = the main timeline.
+    /// The clip ids are the path `openCompound` takes. Undo and redo change it too.
+    pub open_compounds: Vec<CompoundCrumb>,
     /// What fills the canvas behind the main track.
     pub background: CanvasBackground,
     /// The magnetic main track (always a video track in `tracks`).
@@ -592,6 +605,7 @@ impl ProjectState {
         luts: &engine::render::LutStore,
     ) -> Self {
         let project = doc.project();
+        let path = doc.open_path();
         Self {
             revision,
             project: ProjectView {
@@ -600,6 +614,13 @@ impl ProjectState {
                 settings: project.settings,
                 duration: project.duration(),
                 background: project.background.clone(),
+                open_compounds: (1..=path.len())
+                    .filter_map(|depth| doc.root().compound_at(&path[..depth]))
+                    .map(|clip| CompoundCrumb {
+                        clip: clip.id,
+                        name: clip.name.clone(),
+                    })
+                    .collect(),
                 main_track: project.main_track,
                 magnetic: project.magnetic,
                 markers: project.markers.clone(),
@@ -628,7 +649,8 @@ impl ProjectState {
                 media: {
                     let mut used_by: std::collections::HashMap<MediaId, u32> =
                         std::collections::HashMap::new();
-                    for media in project.all_clips().filter_map(|c| c.source.media()) {
+                    // Everywhere in the project, not only in the open compound.
+                    for media in doc.root().all_clips().filter_map(|c| c.source.media()) {
                         *used_by.entry(media).or_default() += 1;
                     }
                     project
@@ -748,7 +770,8 @@ pub struct MediaView {
     /// check after open says otherwise; it changes at runtime when a file disappears, and after a
     /// relink.
     pub status: MediaStatus,
-    /// How many clips reference this media (the "used in timeline" badge).
+    /// How many clips of the whole project reference this media, inside compounds too (the "used
+    /// in timeline" badge).
     pub used_by: u32,
     /// Append as `?v=` to every `media://` URL of this item. Opaque; it changes whenever a relink
     /// changes the file's path or content, so the UI fetches the previews again (also after an

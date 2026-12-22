@@ -14,9 +14,16 @@
 //! before its own start: it is primed for its handle's first sample time there, also when it
 //! continues the previous clip's source (both sides are drawn at once, so the left clip's reader
 //! cannot serve it). The left clip's reader simply decodes on into its own handle.
+//!
+//! A compound clip (design `compound-group-speed-curves.md` §4.6) that starts needs what shows
+//! inside it then; while it plays forward, the clips that start inside it are looked for in the
+//! part of its timeline that the lookahead covers.
 
 use app_core::media::MediaKind;
-use app_core::{Clip, ClipSource, FrameRate, MediaAsset, MediaId, Project, Time, TrackKind};
+use app_core::transition::active_transition;
+use app_core::{
+    Clip, ClipSource, FrameRate, MediaAsset, MediaId, Project, Time, TimelineRef, Track, TrackKind,
+};
 
 use super::transport::Rate;
 use crate::render::Pace;
@@ -47,71 +54,151 @@ pub fn lookahead(project: &Project, t: Time, rate: Rate, looping: bool, needs: &
     let span = Time(LOOKAHEAD.flicks() * i64::from(rate.get()));
     let end = t + span;
     let duration = project.duration();
-    collect(project, t, end, false, Time::ZERO, needs);
+    let drawn = |t| first_frame_from(t, project.settings.frame_rate);
+    let root = |out| Level {
+        project,
+        timeline: project.timeline(),
+        drawn: &drawn,
+        out,
+        outer: Pace::NORMAL,
+    };
+    root(&|t| t).starting(t, end, false, needs);
     if looping && duration > Time::ZERO && end > duration {
         // After the wrap the clips at 0 start too.
         let rest = (end - duration).min(duration);
-        collect(project, Time::ZERO, rest, true, duration, needs);
+        root(&|t| t + duration).starting(Time::ZERO, rest, true, needs);
     }
     needs.sort_by_key(|need| need.starts);
 }
 
-/// Clips starting in `(from, to]` (`[from, to]` when `inclusive`), with `starts` offset by
-/// `offset`.
-fn collect(
-    project: &Project,
-    from: Time,
-    to: Time,
-    inclusive: bool,
-    offset: Time,
-    needs: &mut Vec<Need>,
-) {
-    let rate = project.settings.frame_rate;
-    let frame = rate.frame_duration();
-    let drawn = project
-        .main_index()
-        .map_or(project.tracks.len(), |main| main + 1);
-    for track in project.tracks[..drawn]
-        .iter()
-        .filter(|track| track.kind == TrackKind::Video && !track.hidden)
-    {
-        // A window starts at or after its left clip's start, so clips starting before `from`
-        // are never first drawn after it.
-        let first = track.clips.partition_point(|c| c.start < from);
-        for (index, clip) in track.clips.iter().enumerate().skip(first) {
-            let previous = index.checked_sub(1).map(|i| &track.clips[i]);
-            // Where the clip is first drawn: its window start when a transition leads into it.
-            let incoming = previous.and_then(|left| {
-                let transition = left.transition.as_ref()?;
-                (left.end() == clip.start).then(|| transition.window(left.end()).0)
-            });
-            let starts = incoming.unwrap_or(clip.start);
-            if starts > to {
-                break;
+/// A timeline (the project's, or one inside a compound) and how its times relate to the project
+/// frames that show it.
+struct Level<'a> {
+    project: &'a Project,
+    timeline: TimelineRef<'a>,
+    /// The time of this timeline that the first project frame at or after a time of it shows.
+    drawn: &'a dyn Fn(Time) -> Time,
+    /// The time on the project's timeline (for [`Need::starts`]) of a time of this one.
+    out: &'a dyn Fn(Time) -> Time,
+    /// The pace of the compound around it.
+    outer: Pace,
+}
+
+impl<'a> Level<'a> {
+    /// The tracks that decode video.
+    fn tracks(&self) -> impl Iterator<Item = &'a Track> + use<'a> {
+        let main = self.timeline.main_index();
+        let drawn = main.map_or(self.timeline.tracks.len(), |main| main + 1);
+        self.timeline.tracks[..drawn]
+            .iter()
+            .filter(|track| track.kind == TrackKind::Video && !track.hidden)
+    }
+
+    /// The needs of clips first drawn in `(from, to]` (`[from, to]` when `inclusive`).
+    fn starting(&self, from: Time, to: Time, inclusive: bool, needs: &mut Vec<Need>) {
+        let rate = self.project.settings.frame_rate;
+        for track in self.tracks() {
+            // A window starts at or after its left clip's start, so clips starting before `from`
+            // are never first drawn after it; compounds that go on may hold clips that are.
+            let first = track.clips.partition_point(|c| c.end() <= from);
+            for (index, clip) in track.clips.iter().enumerate().skip(first) {
+                let previous = index.checked_sub(1).map(|i| &track.clips[i]);
+                // Where the clip is first drawn: its window start when a transition leads into it.
+                let incoming = previous.and_then(|left| {
+                    let transition = left.transition.as_ref()?;
+                    (left.end() == clip.start).then(|| transition.window(left.end()).0)
+                });
+                let starts = incoming.unwrap_or(clip.start);
+                if starts > to {
+                    break;
+                }
+                let begins = starts > from || (inclusive && starts == from);
+                if let Some(timeline) = clip.source.timeline() {
+                    if begins {
+                        self.shown(clip, (self.drawn)(starts), (self.out)(starts), needs);
+                    }
+                    let shown_from = if begins { starts } else { from };
+                    self.inside(clip, timeline.view(), shown_from, to, needs);
+                } else if begins
+                    && (incoming.is_some()
+                        || !previous.is_some_and(|left| continues(left, clip, rate)))
+                {
+                    self.shown(clip, (self.drawn)(starts), (self.out)(starts), needs);
+                }
             }
-            if starts < from || (!inclusive && starts == from) {
-                continue;
+        }
+    }
+
+    /// The needs of clips that start inside the compound `clip` while `(from, to]` plays. None
+    /// inside a reversed one, whose readers would have to start at the end.
+    fn inside(
+        &self,
+        clip: &Clip,
+        timeline: TimelineRef<'_>,
+        from: Time,
+        to: Time,
+        needs: &mut Vec<Need>,
+    ) {
+        let frame = self.project.settings.frame_rate.frame_duration();
+        let last = to.min(clip.end() - Time(1));
+        if clip.reversed() || last < from {
+            return;
+        }
+        let nested = |t| clip.nested_frame_time(t, frame).unwrap_or(Time::ZERO);
+        // The timeline time that first shows a nested time.
+        let shows = |s| clip.start + clip.offset_of_content(s);
+        Level {
+            project: self.project,
+            timeline,
+            drawn: &|s| nested((self.drawn)(shows(s))),
+            out: &|s| (self.out)(shows(s)),
+            outer: Pace::of(clip, from).within(self.outer),
+        }
+        .starting(nested(from), nested(last), false, needs);
+    }
+
+    /// The needs of `clip` (all that shows, for a compound) drawn at `t`, which happens at
+    /// project time `starts`.
+    fn shown(&self, clip: &Clip, t: Time, starts: Time, needs: &mut Vec<Need>) {
+        let frame = self.project.settings.frame_rate.frame_duration();
+        let pace = Pace::of(clip, t).within(self.outer);
+        if let Some(timeline) = clip.source.timeline() {
+            let Some(nested) = clip.nested_frame_time(t, frame) else {
+                return;
+            };
+            let level = Level {
+                timeline: timeline.view(),
+                outer: pace,
+                ..*self
+            };
+            for track in level.tracks() {
+                if let Some(active) = active_transition(track, nested) {
+                    level.shown(active.left, nested, starts, needs);
+                    level.shown(active.right, nested, starts, needs);
+                } else if let Some(clip) = track
+                    .clips
+                    .iter()
+                    .find(|c| c.start <= nested && nested < c.end())
+                {
+                    level.shown(clip, nested, starts, needs);
+                }
             }
-            let (ClipSource::Media { media, .. } | ClipSource::Freeze { media, .. }) = clip.source
-            else {
-                continue;
-            };
-            let Some(asset) = video_asset(project, media) else {
-                continue;
-            };
-            if incoming.is_none() && previous.is_some_and(|left| continues(left, clip, rate)) {
-                continue;
-            }
-            let first_frame = first_frame_from(starts, rate);
-            let length = asset.info.duration.or_else(|| clip.source_end());
-            let Some(sample_time) = clip.handle_sample_time(first_frame, frame, length) else {
-                continue;
-            };
+            return;
+        }
+        let (ClipSource::Media { media, .. } | ClipSource::Freeze { media, .. }) = clip.source
+        else {
+            return;
+        };
+        let Some(asset) = video_asset(self.project, media) else {
+            return;
+        };
+        let length = asset.info.duration.or_else(|| clip.source_end());
+        if let Some(sample_time) = clip.handle_sample_time(t, frame, length) {
             needs.push(Need {
                 media,
                 sample_time,
-                pace: Pace::of(clip, first_frame),
-                starts: starts + offset,
+                pace,
+                starts,
             });
         }
     }
@@ -490,5 +577,60 @@ mod tests {
             needs(&project, 1.0, 1, false),
             [need(media, s(2.5) + Time(HALF), s(1.5))]
         );
+    }
+
+    /// `project` with everything after its first clip in one compound, which `change` edits.
+    fn with_compound(project: &Project, change: impl Fn(&mut Clip)) -> Project {
+        use app_core::command::{CombineClips, Command};
+        let clips: Vec<_> = project.clips().skip(1).map(|c| c.id).collect();
+        let mut combined = project.clone();
+        CombineClips::new(clips, "Compound")
+            .apply(&mut combined)
+            .expect("combine");
+        let main = combined.main_index().unwrap();
+        change(&mut combined.tracks[main].clips[1]);
+        combined
+    }
+
+    #[test]
+    fn clips_inside_a_compound_are_primed_like_clips_on_the_timeline() {
+        // The compound starts at 2 s and has a jump cut at 4 s.
+        let (plain, _) = one_media(&[(0.0, 2.0, 0.0), (2.0, 2.0, 3.0), (4.0, 2.0, 1.0)]);
+        let project = with_compound(&plain, |_| {});
+        for at in [0.0, 0.6, 1.9, 2.0, 2.7, 3.9, 4.0] {
+            assert_eq!(
+                needs(&project, at, 1, false),
+                needs(&plain, at, 1, false),
+                "at {at} s"
+            );
+        }
+        assert_eq!(needs(&project, 2.7, 1, false).len(), 1, "the cut inside");
+
+        // At 2x the cut inside comes 1 s after the compound's start.
+        let fast = with_compound(&plain, |clip| {
+            clip.duration = s(2.0);
+            let ClipSource::Compound { speed, .. } = &mut clip.source else {
+                panic!("a compound");
+            };
+            *speed = app_core::Speed::new(200).unwrap();
+        });
+        let inside = needs(&fast, 2.5, 1, false);
+        assert_eq!(inside.len(), 1);
+        assert!((inside[0].starts - s(3.0)).flicks().abs() <= 2 * HALF);
+        assert_eq!(
+            inside[0].pace,
+            Pace::Forward {
+                speed: app_core::Speed::new(200).unwrap()
+            }
+        );
+        // Backwards only the compound's start is primed.
+        let reversed = with_compound(&plain, |clip| {
+            let ClipSource::Compound { reverse, .. } = &mut clip.source else {
+                panic!("a compound");
+            };
+            *reverse = true;
+        });
+        assert_eq!(needs(&reversed, 0.6, 1, false).len(), 1);
+        assert_eq!(needs(&reversed, 2.7, 1, false), []);
     }
 }

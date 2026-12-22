@@ -494,6 +494,59 @@ fn composite_present_and_offline_frame() {
     );
 }
 
+/// The first frame with a compound clip on a compositor that is already drawing (task 0640,
+/// design `compound-group-speed-curves.md` §4.6): it makes the child compositor and the
+/// intermediate textures. Budget: about one frame at 30 fps more than a frame after it.
+#[test]
+#[ignore = "timing: hardware GPU and a release build"]
+fn first_frame_of_a_compound() {
+    let gpu = timing_gpu();
+    let canvas = (1920, 1080);
+    let render = super::plan::render_size(canvas, (1280, 720), 1);
+    let (_texture, view) = create_canvas(&gpu.device, render);
+    for _ in 0..3 {
+        let mut provider = Synthetic::new(2, canvas, false);
+        let flat: Vec<_> = (0..10)
+            .map(|n| plan_of(&provider, canvas, render, n))
+            .collect();
+        let compounds: Vec<_> = (10..20)
+            .map(|n| {
+                let mut inside = plan_of(&provider, canvas, render, n);
+                inside.background = BackgroundPlan::Color(Rgba8 {
+                    a: 0,
+                    ..Rgba8::BLACK
+                });
+                let mut plan = plan_of(&provider, canvas, render, n);
+                plan.layers.truncate(1);
+                plan.layers[0].content = LayerContent::Compound(Box::new(inside));
+                plan
+            })
+            .collect();
+        let mut compositor = Compositor::new(&gpu);
+        let mut frame = |plan: &RenderPlan| {
+            let started = Instant::now();
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            let outcome = compositor.render(&gpu, &mut encoder, plan, &mut provider, &view);
+            assert!(outcome.drawn);
+            gpu.queue.submit([encoder.finish()]);
+            compositor.submitted(&gpu);
+            gpu.device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .expect("wait");
+            started.elapsed()
+        };
+        let before: Vec<_> = flat.iter().map(&mut frame).collect();
+        let first = frame(&compounds[0]);
+        let after: Vec<_> = compounds[1..].iter().map(&mut frame).collect();
+        eprintln!(
+            "without a compound: median {}; its first frame {}; the next: median {}",
+            ms(median(before)),
+            ms(first),
+            ms(median(after))
+        );
+    }
+}
+
 /// 4K HEVC 10-bit decode + convert through `OfflineRenderer::render_frame` in sequence, at the
 /// canvas size and at 1080p (frames per second, decode path).
 #[test]

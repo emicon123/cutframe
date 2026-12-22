@@ -1958,6 +1958,10 @@ mod compositing;
 #[path = "golden_effects/video_effects.rs"]
 mod video_effects;
 
+/// Compound clips (task 0640).
+#[path = "golden_effects/compounds.rs"]
+mod compounds;
+
 // ---- Rich text, curved text, reveals (task 0590, design `text-advanced.md` §9) ---------------
 
 /// One title with rich-text `spans` (byte ranges found by text) on the text canvas.

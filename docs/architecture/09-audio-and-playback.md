@@ -348,6 +348,16 @@ allocates; restarting, feeding and taking never do (`tests/audio_master_alloc.rs
 the pitch kept costs about 1 % of real time with decoding (release). Scrub grains ignore the curve and
 are silent where it is faster than 4x.
 
+### 7.2 Compound clips (0640)
+
+A compound clip is a paced voice at every speed (`compound-group-speed-curves.md` §4.7). Its reader,
+`NestedReader`, runs the mixer over the timeline inside with an `AudioSources` of its own, so track volume,
+mute, fades and pan inside apply first and the compound's own gain, channel mode, speed, curve and reverse
+apply to the result. No limiter and no master volume inside. The timeline comes with every
+read, because the project may change between blocks. At 1x the sum equals the direct mix to the sample
+(`tests/audio_compound.rs`), and mixing does not allocate once the voices exist. The limit of 16 readers holds per
+nesting level. Playback, export, loudness and the speech mixdown share this path.
+
 ## 8. Skim and source preview (0340)
 
 - **What plays** is a `PlaySource` (`crates/engine/src/playback/source.rs`): the shell's timeline
@@ -372,7 +382,7 @@ are silent where it is faster than 4x.
 ## Links
 
 - [playback design](../design/playback.md), [export design](../design/export.md) (mixer reuse)
-- **Target.** [compound-group-speed-curves design](../design/compound-group-speed-curves.md) (task 0640): compound
+- [compound-group-speed-curves design](../design/compound-group-speed-curves.md) (task 0640): curves and compound
   sound
 - [ADR-0004 — Threading and model ownership](../adr/0004-threading-and-model-ownership.md)
 - [07 — Preview and render](07-preview-and-render.md): transport, frame choice, scheduler, ticks

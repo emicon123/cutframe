@@ -102,6 +102,9 @@ fn project_summary(app: &AppHandle) -> ToolOutcome {
         "durationSec": seconds(project.duration),
         "playheadSec": seconds(tick.time),
         "magnetic": project.magnetic,
+        "openCompounds": project.open_compounds.iter()
+            .map(|crumb| json!({ "clipId": crumb.clip, "name": crumb.name }))
+            .collect::<Vec<_>>(),
         "filePath": project_state.file_path,
         "dirty": project_state.dirty,
         "trackCount": project.tracks.len(),
@@ -675,12 +678,15 @@ async fn generate_captions(app: &AppHandle, args: &Value) -> Result<ToolOutcome,
         max_chars: settings.max_chars,
         allow_download: settings.allow_download,
     };
-    let before = state.snapshot();
-    let job = crate::captions::start(&state.jobs, env, before.clone(), request)
-        .map_err(|err| err.to_string())?;
+    let open = state.open_timeline();
+    let (before, path) = (Arc::clone(&open.project), open.path.clone());
+    let job =
+        crate::captions::start(&state.jobs, env, open, request).map_err(|err| err.to_string())?;
     let finished = wait_for_job(app, job, Duration::from_secs_f64(wait.clamp(0.0, 300.0))).await;
     let status = job_status(finished.as_ref());
-    let after = state.snapshot();
+    // The captions are in the timeline the job started on, wherever the user went since.
+    let root = state.root_snapshot();
+    let after = root.opened_at(&path).map_or(root, Arc::new);
     // Captions land on a caption track, new or existing: report the first one that gained clips.
     let before_clips: Vec<_> = before
         .tracks
@@ -1043,38 +1049,9 @@ async fn export_video(app: &AppHandle, args: &Value) -> Result<ToolOutcome, Stri
         },
     };
     let state = app.state::<AppState>();
-    let preview = state
-        .preview
-        .as_ref()
-        .filter(|preview| preview.is_available());
-    let env = crate::export::ExportEnv {
-        gpu: preview.and_then(|preview| preview.gpu()),
-        probe: Arc::clone(&state.encoder_probe),
-        slot: Arc::clone(&state.exports),
-        transport: preview.map(|preview| Arc::clone(preview.playback().shared())),
-        files: Arc::clone(&state.exported_files),
-        fonts: state.fonts.handle.clone(),
-        catalog: Arc::clone(&state.effects),
-        luts: state.luts.clone(),
-    };
-    let (project, revision) = state.snapshot_at_revision();
-    let project_file = state.open_file();
-    let report = state.encoder_probe.report_or_start(&state.jobs);
-    let prepared = tauri::async_runtime::spawn_blocking(move || {
-        crate::export::prepare(
-            project,
-            project_file,
-            &settings,
-            overwrite,
-            report.as_deref(),
-            &crate::export::free_space,
-        )
-        .map(|prepared| prepared.at_revision(revision))
-    })
-    .await
-    .map_err(|err| format!("the export preparation failed: {err}"))?
-    .map_err(|err| err.to_string())?;
-    let job = crate::export::start(&state.jobs, env, prepared).map_err(|err| err.to_string())?;
+    let job = crate::export::start_session(&state, settings, overwrite)
+        .await
+        .map_err(|err| err.to_string())?;
     let finished = wait_for_job(app, job, Duration::from_secs_f64(wait.clamp(0.0, 300.0))).await;
     let status = job_status(finished.as_ref());
     let exists = Path::new(&path).exists();
