@@ -941,6 +941,40 @@ pub enum ProxyState {
     Failed,
 }
 
+/// The heavy parts of the open timeline and whether the preview has them rendered
+/// (`getRenderCache`, `renderCacheChanged`; design `performance.md` §4.4).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderCacheView {
+    /// The `ProjectState.revision` it was computed for. While the project has a newer one, the
+    /// ranges may be out of date: the new timeline is looked at about 1 s after the last edit.
+    /// 0 before the first look.
+    pub project_revision: u64,
+    /// In time order, never overlapping; neighbours in the same state are one range. Empty when
+    /// nothing is heavy. Times are of the open timeline (inside an open compound clip: its own).
+    pub ranges: Vec<RenderCacheRange>,
+}
+
+/// One stretch of [`RenderCacheView`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderCacheRange {
+    pub start: Time,
+    pub end: Time,
+    pub state: RenderCacheState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum RenderCacheState {
+    /// Heavy and not rendered: playback may drop frames here.
+    Needed,
+    /// Being rendered now (also while its job is paused).
+    Rendering,
+    /// Playback shows the rendered file.
+    Ready,
+}
+
 /// What a job is doing; a stable key the UI translates (ADR-0003 §5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]

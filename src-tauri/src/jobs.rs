@@ -250,6 +250,7 @@ pub struct JobRequest {
     subject: Option<String>,
     key: Option<String>,
     priority: Priority,
+    quiet: bool,
 }
 
 impl JobRequest {
@@ -261,6 +262,7 @@ impl JobRequest {
             subject: None,
             key: None,
             priority: kind.policy().priority,
+            quiet: false,
         }
     }
 
@@ -279,6 +281,13 @@ impl JobRequest {
 
     pub fn priority(mut self, priority: Priority) -> Self {
         self.priority = priority;
+        self
+    }
+
+    /// Left out of the job list until [`JobContext::show`] or [`JobManager::raise`]: a job that
+    /// may find nothing to do.
+    pub fn quiet(mut self) -> Self {
+        self.quiet = true;
         self
     }
 }
@@ -311,7 +320,7 @@ pub enum HoldReason {
     Recording = 1 << 2,
     /// The user edits, seeks or drags: ends by itself 1 s after the last call.
     Activity = 1 << 3,
-    #[cfg_attr(not(test), expect(dead_code, reason = "set by the memory budgets"))]
+    /// The preview runs out of GPU memory (`performance.md` §6.1).
     MemoryPressure = 1 << 4,
 }
 
@@ -419,10 +428,18 @@ struct JobEntry {
     state: JobState,
     /// Its tasks wait in the pool's background queue, which playback holds.
     prefetch: bool,
+    /// Not in the list yet ([`JobRequest::quiet`]).
+    quiet: bool,
     cancel: Arc<AtomicBool>,
     progress: Arc<Progress>,
     /// (done, total) of the last `job-progress`, to emit only on change.
     reported: Option<(usize, usize)>,
+}
+
+impl JobEntry {
+    fn listed(&self) -> bool {
+        self.kind.policy().listed && !self.quiet
+    }
 }
 
 /// The unfinished jobs and the revision of their list.
@@ -443,10 +460,15 @@ impl Registry {
     fn update(&mut self, id: JobId, edit: impl FnOnce(&mut JobEntry) -> bool) {
         if let Some(job) = self.jobs.get_mut(&id)
             && edit(job)
-            && job.kind.policy().listed
+            && job.listed()
         {
             self.revision += 1;
         }
+    }
+
+    /// Lists a [`JobRequest::quiet`] job from now on.
+    fn show(&mut self, id: JobId) {
+        self.update(id, |job| std::mem::take(&mut job.quiet));
     }
 
     /// Takes over whether playback holds the background queue. Read here instead of reported by
@@ -454,20 +476,18 @@ impl Registry {
     fn sync_prefetch(&mut self, held: bool) {
         if self.prefetch_held != held {
             self.prefetch_held = held;
-            if self.jobs.values().any(|job| {
-                job.prefetch && job.state == JobState::Running && job.kind.policy().listed
-            }) {
+            if self
+                .jobs
+                .values()
+                .any(|job| job.prefetch && job.state == JobState::Running && job.listed())
+            {
                 self.revision += 1;
             }
         }
     }
 
     fn list(&self) -> JobList {
-        let mut jobs: Vec<_> = self
-            .jobs
-            .iter()
-            .filter(|(_, job)| job.kind.policy().listed)
-            .collect();
+        let mut jobs: Vec<_> = self.jobs.iter().filter(|(_, job)| job.listed()).collect();
         jobs.sort_by_key(|(_, job)| job.seq);
         JobList {
             revision: self.revision,
@@ -809,6 +829,7 @@ impl JobManager {
             subject,
             key,
             priority,
+            quiet,
         } = request;
         let id = JobId::new();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -834,6 +855,7 @@ impl JobManager {
                     stage,
                     state: JobState::Queued,
                     prefetch: pool && priority == Priority::Background,
+                    quiet,
                     cancel: Arc::clone(&cancel),
                     progress: Arc::clone(&progress),
                     reported: None,
@@ -849,6 +871,16 @@ impl JobManager {
             progress,
             inner: Arc::clone(&self.inner),
         })
+    }
+
+    /// The user now waits for job `id`: it goes before automatic ones and is in the list.
+    pub fn raise(&self, id: JobId) {
+        lock(&self.inner.registry).show(id);
+        self.inner.jobs_changed.notify_all();
+        let mut schedule = lock(&self.inner.schedule);
+        if let Some(job) = schedule.queued.iter_mut().find(|j| j.context.id == id) {
+            job.urgent = true;
+        }
     }
 
     /// A handle that queues tasks that belong to no job (no events), e.g. `media://` misses.
@@ -1123,6 +1155,11 @@ impl JobContext {
             }
             changed
         });
+    }
+
+    /// Lists a [`JobRequest::quiet`] job: it found something to do.
+    pub fn show(&self) {
+        lock(&self.inner.registry).show(self.id);
     }
 
     fn set_state(&self, state: JobState) {

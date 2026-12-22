@@ -1,6 +1,6 @@
 //! Proxies in the shell (design `docs/design/performance.md` §4.1-4.5): the owner of the store of
 //! derived video files, the rule that makes proxies without being asked, and the one place that
-//! tells the preview which files to read.
+//! tells the preview which files to read. The render cache is in [`render`].
 //!
 //! - Everything follows from [`Derived::sync`]: it compares the open project, the media statuses,
 //!   the preferences and the files in the store, publishes [`PreviewSources`], stops jobs nobody
@@ -18,6 +18,8 @@
 //! `AppState` may be taken under the store slot, never the other way round, and no lock is held
 //! while a proxy is encoded.
 
+mod render;
+
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -26,9 +28,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use app_core::media::MediaKind;
-use app_core::{MediaAsset, MediaId, Project};
+use app_core::{MediaAsset, MediaId, Project, Time};
 use engine::export::encoders::EncoderCandidate;
 use engine::export::plan::VideoCodec;
+use engine::export::run::run_export;
 use engine::media::MediaErrorKind;
 use engine::media::derived::{DerivedFile, DerivedKind, DerivedStore, PartialFile, StoreError};
 use engine::media::proxy::{
@@ -40,7 +43,7 @@ use tauri_specta::Event;
 
 use crate::export::EncoderProbe;
 use crate::ipc::IpcError;
-use crate::ipc::events::ProxyStatesChanged;
+use crate::ipc::events::{ProxyStatesChanged, RenderCacheChanged};
 use crate::ipc::types::{
     JobId, JobKind, JobStage, MediaProxy, MediaStatus, ProxyState, ProxyStates,
 };
@@ -48,6 +51,9 @@ use crate::jobs::{JobContext, JobManager, JobRequest, Priority};
 use crate::media_status::{self, MediaStatuses, StatusKey};
 use crate::preferences::Preferences;
 use crate::state::AppState;
+
+pub use render::{RenderGpu, ShownTimeline};
+use render::{RenderState, SegmentMaker};
 
 /// How long deleting waits for the preview (and a cancelled job) to close the files.
 const CLOSE_WAIT: Duration = Duration::from_secs(2);
@@ -71,6 +77,11 @@ pub trait DerivedHost: Send + Sync + 'static {
     /// Hands the preview the files it may read from now on. Must not block.
     fn publish(&self, sources: PreviewSources);
     fn states_changed(&self, event: ProxyStatesChanged);
+    /// The timeline the preview shows; `None` while the app starts.
+    fn shown(&self) -> Option<ShownTimeline>;
+    /// Where the timeline's playhead is.
+    fn playhead(&self) -> Time;
+    fn render_cache_changed(&self, event: RenderCacheChanged);
 }
 
 /// The app: [`AppState`], its preview and Tauri events.
@@ -103,6 +114,22 @@ impl DerivedHost for TauriDerivedHost {
             tracing::warn!(%err, "failed to emit proxy-states-changed");
         }
     }
+
+    fn shown(&self) -> Option<ShownTimeline> {
+        Some(self.app.try_state::<AppState>()?.shown_timeline())
+    }
+
+    fn playhead(&self) -> Time {
+        self.app
+            .try_state::<AppState>()
+            .map_or(Time::ZERO, |state| state.playhead())
+    }
+
+    fn render_cache_changed(&self, event: RenderCacheChanged) {
+        if let Err(err) = event.emit(&self.app) {
+            tracing::warn!(%err, "failed to emit render-cache-changed");
+        }
+    }
 }
 
 /// Makes one proxy: [`make_proxy`] in the app, a fake in tests.
@@ -120,6 +147,7 @@ type Maker = dyn Fn(
 struct Settings {
     use_proxies: bool,
     auto_proxies: bool,
+    auto_render_cache: bool,
     /// Bytes.
     limit: u64,
 }
@@ -129,12 +157,13 @@ impl From<&Preferences> for Settings {
         Self {
             use_proxies: preferences.use_proxies,
             auto_proxies: preferences.auto_proxies,
+            auto_render_cache: preferences.auto_render_cache,
             limit: u64::from(preferences.video_cache_limit_gb) << 30,
         }
     }
 }
 
-/// How a proxy job ended, as far as later decisions care.
+/// How a job ended, as far as later decisions care.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum End {
     Made,
@@ -216,7 +245,7 @@ impl ProxyJob {
     }
 }
 
-/// Why automatic proxies stopped.
+/// Why automatic work (proxies and rendered segments) stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stop {
     /// For the session.
@@ -242,16 +271,25 @@ struct State {
     clearing: bool,
     published: PreviewSources,
     reported: ProxyStates,
+    render: RenderState,
 }
 
 impl State {
+    fn stop_for(&mut self, end: End) {
+        match end {
+            End::DiskFull => self.stop = Some(Stop::DiskFull),
+            End::CacheFull if self.stop.is_none() => self.stop = Some(Stop::CacheFull),
+            _ => {}
+        }
+    }
+
     /// Takes over how finished jobs ended.
     fn settle(&mut self) {
+        let mut ends = self.render.settle();
         let Self {
             jobs,
             failed,
             declined,
-            stop,
             ..
         } = self;
         jobs.retain(|hash, job| {
@@ -265,15 +303,17 @@ impl State {
                 End::Failed => {
                     failed.insert(hash.clone());
                 }
-                End::DiskFull => *stop = Some(Stop::DiskFull),
-                End::CacheFull if stop.is_none() => *stop = Some(Stop::CacheFull),
                 End::Made => {
                     failed.remove(hash);
                 }
-                End::Cancelled | End::CacheFull | End::Moot => {}
+                End::Cancelled | End::DiskFull | End::CacheFull | End::Moot => {}
             }
+            ends.push(end);
             false
         });
+        for end in ends {
+            self.stop_for(end);
+        }
     }
 
     fn automatic(&self) -> bool {
@@ -288,6 +328,7 @@ impl State {
         for job in self.jobs.values() {
             job.withdraw(jobs);
         }
+        self.render.withdraw_all(jobs);
     }
 
     fn proxy_state(&self, asset: &MediaAsset, status: MediaStatus) -> ProxyState {
@@ -329,18 +370,21 @@ impl Slot {
     }
 }
 
-/// See the module docs. The render cache (F3.47) will share the slot, the sync and the pins.
+/// See the module docs.
 pub struct Derived {
     host: Box<dyn DerivedHost>,
     jobs: Arc<JobManager>,
     probe: Arc<EncoderProbe>,
     maker: Box<Maker>,
+    segment_maker: Box<SegmentMaker>,
     /// Held during store I/O, so syncs, evictions and deletions run one after another. Never
     /// taken on the main thread or while encoding.
     slot: Mutex<Slot>,
     state: Mutex<State>,
     /// A sync waits in the pool.
     sync_queued: AtomicBool,
+    /// [`Derived::timeline_changed`] waits in the pool.
+    follow_queued: AtomicBool,
 }
 
 impl std::fmt::Debug for Derived {
@@ -403,10 +447,10 @@ pub fn media_differs(a: &Project, b: &Project) -> bool {
 }
 
 /// Deletes the file of `hash` once the preview closed it. Sources without it must be published.
-fn delete_closed(store: &DerivedStore, hash: &str) -> io::Result<()> {
+fn delete_closed(store: &DerivedStore, kind: DerivedKind, hash: &str) -> io::Result<()> {
     let deadline = Instant::now() + CLOSE_WAIT;
     loop {
-        match store.remove(DerivedKind::Proxy, hash) {
+        match store.remove(kind, hash) {
             Err(_) if Instant::now() < deadline => std::thread::sleep(CLOSE_RETRY),
             // The sidecar goes first: a video that stays open is not served again, and the next
             // look at it or the next start deletes it.
@@ -485,7 +529,7 @@ impl Derived {
             probe,
             preferences,
             cache_root,
-            Box::new(make_proxy),
+            (Box::new(make_proxy), Box::new(run_export)),
         )
     }
 
@@ -495,13 +539,14 @@ impl Derived {
         probe: Arc<EncoderProbe>,
         preferences: &Preferences,
         cache_root: PathBuf,
-        maker: Box<Maker>,
+        (maker, segment_maker): (Box<Maker>, Box<SegmentMaker>),
     ) -> Arc<Self> {
         Arc::new(Self {
             host: Box::new(host),
             jobs,
             probe,
             maker,
+            segment_maker,
             slot: Mutex::new(Slot {
                 root: cache_root,
                 store: None,
@@ -517,8 +562,10 @@ impl Derived {
                 clearing: false,
                 published: PreviewSources::default(),
                 reported: ProxyStates::default(),
+                render: RenderState::default(),
             }),
             sync_queued: AtomicBool::new(false),
+            follow_queued: AtomicBool::new(false),
         })
     }
 
@@ -536,12 +583,13 @@ impl Derived {
         });
     }
 
-    /// Media was imported or relinked, or a project was opened: automatic proxies may run again
+    /// Media was imported or relinked, or a project was opened: automatic work may run again
     /// after a cleared or full cache.
     pub fn media_arrived(self: &Arc<Self>) {
         {
             let mut state = lock(&self.state);
             state.suspended = false;
+            state.render.suspended = false;
             if state.stop == Some(Stop::CacheFull) {
                 state.stop = None;
             }
@@ -561,7 +609,7 @@ impl Derived {
             return;
         };
         let usable = usable(&media);
-        let (settings, wanted) = {
+        let (settings, wanted, wanted_segments) = {
             let mut state = lock(&self.state);
             state.settle();
             let automatic = state.automatic();
@@ -577,37 +625,33 @@ impl Derived {
                 })
                 .map(|&hash| hash.to_owned())
                 .collect();
-            (state.settings, wanted)
+            state.stop_unwanted_render(&self.jobs);
+            let mut segments = state.render.look_up(&media, leaving);
+            if state.clearing {
+                segments.clear();
+            }
+            (state.settings, wanted, segments)
         };
         let store = slot.open(settings.limit).ok();
-        let ready: HashMap<String, DerivedFile> = wanted
-            .into_iter()
-            .filter_map(|hash| Some((store?.get(DerivedKind::Proxy, &hash)?, hash)))
-            .map(|(file, hash)| (hash, file))
-            .collect();
+        let look_up = |kind, hashes: Vec<String>| -> HashMap<String, DerivedFile> {
+            hashes
+                .into_iter()
+                .filter_map(|hash| Some((store?.get(kind, &hash)?, hash)))
+                .map(|(file, hash)| (hash, file))
+                .collect()
+        };
+        let ready = look_up(DerivedKind::Proxy, wanted);
+        let segments = look_up(DerivedKind::Render, wanted_segments);
 
         let mut state = lock(&self.state);
         state.ready = ready.keys().cloned().collect();
-        let sources = PreviewSources {
-            proxies: if settings.use_proxies {
-                ready
-            } else {
-                HashMap::new()
-            },
+        state.render.set_ready(segments);
+        let proxies = if settings.use_proxies {
+            ready
+        } else {
+            HashMap::new()
         };
-        // Pinned before published. Pins belong to the store, which may be a new one.
-        if let Some(store) = store {
-            store.set_pinned(
-                sources
-                    .proxies
-                    .keys()
-                    .map(|hash| (DerivedKind::Proxy, hash.clone())),
-            );
-        }
-        if state.published != sources {
-            state.published = sources.clone();
-            self.host.publish(sources);
-        }
+        self.publish(store, &mut state, proxies);
         if store.is_some() && state.automatic() {
             for asset in timeline_first(&media.project) {
                 let hash = asset.fingerprint.hash.as_str();
@@ -626,6 +670,36 @@ impl Derived {
         }
         drop(state);
         self.report_for(&media);
+        self.report_render();
+        self.follow_timeline();
+    }
+
+    /// Hands the preview `proxies` and the segments that are ready, if that is a change. The
+    /// caller holds the slot, so files are pinned before anything can evict them.
+    fn publish(
+        &self,
+        store: Option<&DerivedStore>,
+        state: &mut State,
+        proxies: HashMap<String, DerivedFile>,
+    ) {
+        let sources = PreviewSources {
+            proxies,
+            segments: state.render.segment_map(),
+        };
+        // Pinned before published. Pins belong to the store, which may be a new one.
+        if let Some(store) = store {
+            let proxies = sources
+                .proxies
+                .keys()
+                .map(|hash| (DerivedKind::Proxy, hash));
+            let segments = state.render.ready_hashes();
+            let segments = segments.map(|hash| (DerivedKind::Render, hash));
+            store.set_pinned(proxies.chain(segments).map(|(kind, h)| (kind, h.clone())));
+        }
+        if state.published != sources {
+            state.published = sources.clone();
+            self.host.publish(sources);
+        }
     }
 
     /// Sends the states of all media if one changed.
@@ -726,16 +800,7 @@ impl Derived {
             })?;
         // The file is stored under the content the project expects, so it must be made from it.
         self.check_original(ctx, asset)?;
-        let report = self
-            .probe
-            .report_or_start(&self.jobs)
-            .or_else(|| self.probe.wait(|| ctx.is_cancelled()))
-            .ok_or_else(Problem::cancelled)?;
-        let encoders = report.candidates(VideoCodec::H264, None);
-        if encoders.is_empty() {
-            let message = "no H.264 encoder is available";
-            return Err(Problem(End::Failed, IpcError::Unavailable(message.into())));
-        }
+        let encoders = self.encoders(ctx)?;
         let (store, out) = {
             let mut slot = lock(&self.slot);
             if ctx.is_cancelled() {
@@ -765,6 +830,21 @@ impl Derived {
             tracing::warn!(%err, hash, "cannot delete an unwanted proxy");
         }
         kept
+    }
+
+    /// The H.264 encoders to try, in order; never an empty list. Waits for the session's probe.
+    fn encoders(&self, ctx: &JobContext) -> Result<Vec<EncoderCandidate>, Problem> {
+        let report = self
+            .probe
+            .report_or_start(&self.jobs)
+            .or_else(|| self.probe.wait(|| ctx.is_cancelled()))
+            .ok_or_else(Problem::cancelled)?;
+        let encoders = report.candidates(VideoCodec::H264, None);
+        if encoders.is_empty() {
+            let message = "no H.264 encoder is available";
+            return Err(Problem(End::Failed, IpcError::Unavailable(message.into())));
+        }
+        Ok(encoders)
     }
 
     /// `Err` (and the media's status recorded) unless the original is there and unchanged.
@@ -861,33 +941,42 @@ impl Derived {
         }
         let mut slot = lock(&self.slot);
         self.sync_without(&mut slot, &hashes);
-        self.delete(&slot, &hashes);
+        self.delete(&slot, DerivedKind::Proxy, &hashes);
         self.sync_without(&mut slot, &HashSet::new());
         Ok(())
     }
 
     /// Deletes files the published sources do not name any more.
-    fn delete(&self, slot: &Slot, hashes: &HashSet<String>) {
+    fn delete(&self, slot: &Slot, kind: DerivedKind, hashes: &HashSet<String>) {
         let Some(store) = &slot.store else {
             return;
         };
         for hash in hashes {
-            if let Err(err) = delete_closed(store, hash) {
-                tracing::warn!(%err, hash, "cannot delete a proxy yet");
+            if let Err(err) = delete_closed(store, kind, hash) {
+                tracing::warn!(%err, ?kind, hash, "cannot delete a derived file yet");
             }
         }
     }
 
-    /// The preview could not read the proxy of `hash` and went back to the original: deletes it on
+    /// The preview could not read the proxy or segment `hash` and draws without it: deletes it on
     /// the pool. It is not made again this session without being asked. Never blocks.
     pub fn file_failed(self: &Arc<Self>, hash: String) {
-        tracing::warn!(hash, "the preview cannot read a proxy");
+        tracing::warn!(hash, "the preview cannot read a derived file");
         let this = Arc::clone(self);
         self.jobs.spawner().run(Priority::Interactive, move || {
-            lock(&this.state).failed.insert(hash.clone());
+            let kind = {
+                let mut state = lock(&this.state);
+                if state.render.knows(&hash) {
+                    state.render.fail(&hash);
+                    DerivedKind::Render
+                } else {
+                    state.failed.insert(hash.clone());
+                    DerivedKind::Proxy
+                }
+            };
             let mut slot = lock(&this.slot);
             this.sync_without(&mut slot, &HashSet::new());
-            this.delete(&slot, &HashSet::from([hash]));
+            this.delete(&slot, kind, &HashSet::from([hash]));
         });
     }
 
@@ -908,6 +997,7 @@ impl Derived {
             }
             if moved {
                 state.suspended = true;
+                state.render.suspended = true;
                 state.withdraw_all(&self.jobs);
             }
             previous
@@ -943,6 +1033,7 @@ impl Derived {
             let mut state = lock(&self.state);
             state.clearing = true;
             state.suspended = true;
+            state.render.suspended = true;
             state.withdraw_all(&self.jobs);
         }
         self.sync();
@@ -971,7 +1062,7 @@ impl Derived {
     fn has_jobs(&self) -> bool {
         let mut state = lock(&self.state);
         state.settle();
-        !state.jobs.is_empty()
+        !state.jobs.is_empty() || state.render.has_jobs()
     }
 }
 

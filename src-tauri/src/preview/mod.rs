@@ -23,8 +23,8 @@ use engine::audio::MixLevels;
 use engine::media::readers::PreviewSources;
 use engine::playback::{Playback, PlaybackTicks};
 use engine::preview::{
-    DerivedFailed, GpuChanged, LayoutChanged, MediaUnavailable, PreviewHandle, PreviewSetup,
-    ProxyLayers,
+    DerivedFailed, GpuChanged, LayoutChanged, MediaUnavailable, PressureChanged, PreviewHandle,
+    PreviewSetup, ProxyLayers,
 };
 use engine::render::{
     GpuError, GpuInfo, OffscreenFrame, PreviewLayout, PreviewOverlay, PreviewQuality, PreviewView,
@@ -35,6 +35,7 @@ use tauri_specta::Event;
 
 use crate::ipc::events::{self, AppInfoChanged, AudioLevels, PlaybackTick, ProxyLayersChanged};
 use crate::ipc::types::{AppInfo, PreviewCursor, PreviewMode, PreviewRect};
+use crate::jobs::HoldReason;
 
 /// Largest frame served to the UI in `frames` mode.
 const MAX_FRAME_SIZE: (u32, u32) = (1920, 1080);
@@ -75,8 +76,9 @@ impl Preview {
             on_media_unavailable: report_missing_media(app.clone()),
             on_tick: report_ticks(app.clone()),
             on_layout: report_layouts(app.clone()),
-            on_derived_failed: report_failed_proxies(app.clone()),
-            on_proxy_layers: report_proxy_layers(app),
+            on_derived_failed: report_failed_files(app.clone()),
+            on_proxy_layers: report_proxy_layers(app.clone()),
+            on_memory_pressure: hold_jobs_under_pressure(app),
             fonts,
             catalog,
             luts,
@@ -532,13 +534,24 @@ fn report_missing_media(app: AppHandle) -> MediaUnavailable {
     })
 }
 
-/// The engine's callback for a proxy it cannot read (preview thread): the shell deletes it.
-fn report_failed_proxies(app: AppHandle) -> DerivedFailed {
+/// The engine's callback for a proxy or segment it cannot read (preview thread): the shell deletes it.
+fn report_failed_files(app: AppHandle) -> DerivedFailed {
     Arc::new(move |hash| {
         if let Some(state) = app.try_state::<crate::state::AppState>()
             && let Some(derived) = &state.derived
         {
             derived.file_failed(hash);
+        }
+    })
+}
+
+/// The engine's memory-pressure callback (preview thread): proxies and rendered previews wait
+/// while GPU memory is short (design `performance.md` §6.1). Never blocks.
+fn hold_jobs_under_pressure(app: AppHandle) -> PressureChanged {
+    Box::new(move |pressure| {
+        if let Some(state) = app.try_state::<crate::state::AppState>() {
+            let held = pressure.holds_derived_work();
+            state.jobs.hold(HoldReason::MemoryPressure, held);
         }
     })
 }

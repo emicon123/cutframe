@@ -58,7 +58,7 @@ use crate::ipc::events::{
     JobFinished, JobProgress, JobsChanged, LoudnessReport, McpStatusChanged, MediaJobReport,
     ObjectTrackingReport, OpenFileRequested, PlaybackTick, PreviewLayout, PreviewPointer,
     ProjectChanged, ProxyLayersChanged, ProxyStatesChanged, QuitRequested, RecorderStatus,
-    TranscriptionReport, UpdateProgress,
+    RenderCacheChanged, TranscriptionReport, UpdateProgress,
 };
 use crate::jobs::{JobManager, Priority, TauriJobHost};
 use crate::preview::Preview;
@@ -190,6 +190,9 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::generate_proxies,
             commands::remove_proxies,
             commands::get_proxy_states,
+            commands::render_preview_cache,
+            commands::clear_preview_cache,
+            commands::get_render_cache,
             commands::remove_media,
             commands::relink_media,
             commands::relink_media_folder,
@@ -268,6 +271,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             JobsChanged,
             MediaJobReport,
             ProxyStatesChanged,
+            RenderCacheChanged,
             ProxyLayersChanged,
             OpenFileRequested,
             AppInfoChanged,

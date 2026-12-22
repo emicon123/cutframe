@@ -39,8 +39,8 @@ use super::types::{
     FontFamilyInfo, FontImport, JobId, JobList, McpClientConfigs, McpStatus, ObjectTrackingRequest,
     PlaybackTarget, PreviewCursor, PreviewMode, PreviewOverlay, PreviewQuality, PreviewRect,
     PreviewView, ProjectState, ProxyStates, RecentProject, RecoveryEntry, RegionBlurRequest,
-    SeekMode, ShuttleKey, SpeechModel, SpeechModelInfo, SubtitleImport, TextTemplate,
-    TranscriptionSettings, UpdateInfo,
+    RenderCacheView, SeekMode, ShuttleKey, SpeechModel, SpeechModelInfo, SubtitleImport,
+    TextTemplate, TranscriptionSettings, UpdateInfo,
 };
 use super::types::{AudioInput, InputChannel, RecorderInfo};
 use crate::captions::{self, ModelStore, TranscriptionEnv};
@@ -2447,6 +2447,42 @@ pub fn get_proxy_states(state: State<'_, AppState>) -> ProxyStates {
         .derived
         .as_ref()
         .map_or_else(ProxyStates::default, |derived| derived.states())
+}
+
+/// Renders the heavy parts of the open timeline for the preview now, ahead of automatic work and
+/// also when `autoRenderCache` is off. Returns the job at once (kind `renderCache`, stage
+/// `renderingPreview`): the one already at it, or a new one, which ends quickly when nothing is
+/// heavy or missing. Editing the timeline cancels it. Not an undo step. Fails with `unavailable`
+/// (no preview engine) or `busy` (the cache is being cleared). The job can end with `cacheFull`,
+/// `diskFull`, `unavailable` (no encoder, GPU lost), `fileNotFound` or `io`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn render_preview_cache(state: State<'_, AppState>) -> Result<JobId, IpcError> {
+    derived(&state)?.render_now()
+}
+
+/// Deletes the rendered parts of the open timeline and cancels the job that makes them. They are
+/// not made automatically again until the next import or open. Not an undo step. Fails with
+/// `unavailable` (no preview engine).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn clear_preview_cache(state: State<'_, AppState>) -> Result<(), IpcError> {
+    let derived = std::sync::Arc::clone(derived(&state)?);
+    tauri::async_runtime::spawn_blocking(move || derived.clear_segments()).await?;
+    Ok(())
+}
+
+/// The heavy parts of the open timeline; later changes come as `renderCacheChanged`. Empty
+/// without a preview engine.
+#[tauri::command]
+#[specta::specta]
+pub fn get_render_cache(state: State<'_, AppState>) -> RenderCacheView {
+    state
+        .derived
+        .as_ref()
+        .map_or_else(RenderCacheView::default, |derived| derived.render_cache())
 }
 
 fn derived<'a>(

@@ -11,13 +11,14 @@ use app_core::command::{
 use app_core::serialization::CURRENT_SCHEMA_VERSION;
 use app_core::{ClipId, Document, HistoryPosition, MAX_IPC_FLICKS, Project, ProjectId, Time};
 use arc_swap::ArcSwap;
+use engine::budget::{BudgetInputs, budgets};
 use engine::playback::{Playback, ShuttleKey};
 use engine::transport::SeekMode;
 use tauri::AppHandle;
 use tauri_specta::Event;
 
 use crate::autosave::{AutosaveHandle, Msg};
-use crate::derived::{self, Derived, OpenMedia};
+use crate::derived::{self, Derived, OpenMedia, RenderGpu, ShownTimeline};
 use crate::export::{EncoderProbe, ExportSlot, ExportedCover, ExportedFiles};
 use crate::fonts::Fonts;
 use crate::ipc::IpcError;
@@ -280,8 +281,11 @@ impl AppState {
     }
 
     /// Asks the preview to draw again although the project did not change (a new font library
-    /// generation). Does nothing without a preview.
+    /// generation, a LUT). Does nothing without a preview.
     pub fn redraw_preview(&self) {
+        if let Some(derived) = &self.derived {
+            derived.timeline_changed();
+        }
         if let Some(preview) = &self.preview {
             preview.redraw();
         }
@@ -538,6 +542,44 @@ impl AppState {
         }
     }
 
+    /// What the preview shows and draws with, read together with its revision.
+    pub fn shown_timeline(&self) -> ShownTimeline {
+        let (project, revision) = {
+            let session = self.lock();
+            // The published `Arc`: the preview compares it by identity.
+            (self.snapshot.load_full(), session.revision)
+        };
+        let gpu = self.preview.as_ref().and_then(|preview| {
+            let device = preview.gpu_info().device_type;
+            let inputs = BudgetInputs {
+                device,
+                vram: None,
+                ram_total: None,
+            };
+            Some(RenderGpu {
+                context: preview.gpu()?,
+                heavy_threshold: budgets(&inputs).heavy_threshold,
+            })
+        });
+        ShownTimeline {
+            project,
+            revision,
+            luts: self.luts.clone(),
+            fonts: self.fonts.handle.clone(),
+            catalog: Arc::clone(&self.effects),
+            gpu,
+        }
+    }
+
+    /// The playhead of the timeline; 0 without a preview or while a media item plays on its own.
+    pub fn playhead(&self) -> Time {
+        self.playback()
+            .map(|playback| playback.status())
+            .ok()
+            .filter(|status| status.target == engine::playback::PlaybackTarget::Timeline)
+            .map_or(Time::ZERO, |status| status.time)
+    }
+
     /// The whole project together with the revision it has (both read under the session lock, so
     /// they belong together).
     pub fn root_at_revision(&self) -> (Arc<Project>, u64) {
@@ -760,14 +802,15 @@ impl AppState {
         }
     }
 
-    /// Publishes the snapshot; proxies follow when its media files are others (import, remove,
+    /// Publishes the snapshot; the render cache follows, and proxies when its media files are others (import, remove,
     /// relink, their undo, another project).
     fn store_snapshot(&self, document: &Document) {
         let previous = self.snapshot.swap(document.snapshot());
-        if let Some(derived) = &self.derived
-            && derived::media_differs(&previous, document.project())
-        {
-            derived.queue_sync();
+        if let Some(derived) = &self.derived {
+            if derived::media_differs(&previous, document.project()) {
+                derived.queue_sync();
+            }
+            derived.timeline_changed();
         }
     }
 

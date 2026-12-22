@@ -914,6 +914,26 @@ export const commands = {
 	 */
 	getProxyStates: (options?: InvokeOptions) => __TAURI_INVOKE<ProxyStates>("get_proxy_states", undefined, options),
 	/**
+	 *  Renders the heavy parts of the open timeline for the preview now, ahead of automatic work and
+	 *  also when `autoRenderCache` is off. Returns the job at once (kind `renderCache`, stage
+	 *  `renderingPreview`): the one already at it, or a new one, which ends quickly when nothing is
+	 *  heavy or missing. Editing the timeline cancels it. Not an undo step. Fails with `unavailable`
+	 *  (no preview engine) or `busy` (the cache is being cleared). The job can end with `cacheFull`,
+	 *  `diskFull`, `unavailable` (no encoder, GPU lost), `fileNotFound` or `io`.
+	 */
+	renderPreviewCache: (options?: InvokeOptions) => __TAURI_INVOKE<JobId>("render_preview_cache", undefined, options),
+	/**
+	 *  Deletes the rendered parts of the open timeline and cancels the job that makes them. They are
+	 *  not made automatically again until the next import or open. Not an undo step. Fails with
+	 *  `unavailable` (no preview engine).
+	 */
+	clearPreviewCache: (options?: InvokeOptions) => __TAURI_INVOKE<null>("clear_preview_cache", undefined, options),
+	/**
+	 *  The heavy parts of the open timeline; later changes come as `renderCacheChanged`. Empty
+	 *  without a preview engine.
+	 */
+	getRenderCache: (options?: InvokeOptions) => __TAURI_INVOKE<RenderCacheView>("get_render_cache", undefined, options),
+	/**
 	 *  Removes media items from the project as one undo step (`removeMedia`), together with every
 	 *  clip that uses them (the UI warns first when `MediaView.usedBy` is not 0). Main-track gaps
 	 *  close and the clips over them follow; a canvas background showing a removed image goes back to
@@ -1486,6 +1506,7 @@ export const events = {
 	proxyStatesChanged: makeEvent<ProxyStatesChanged, ProxyStatesChanged>("proxy-states-changed"),
 	quitRequested: makeEvent<QuitRequested, QuitRequested>("quit-requested"),
 	recorderStatus: makeEvent<RecorderStatus_Serialize, RecorderStatus_Deserialize>("recorder-status"),
+	renderCacheChanged: makeEvent<RenderCacheChanged, RenderCacheChanged>("render-cache-changed"),
 	transcriptionReport: makeEvent<TranscriptionReport_Serialize, TranscriptionReport_Deserialize>("transcription-report"),
 	updateProgress: makeEvent<UpdateProgress_Serialize, UpdateProgress_Deserialize>("update-progress"),
 };
@@ -5251,6 +5272,45 @@ export type RejectedFont = {
 	reason: FontRejectReason,
 };
 
+/**
+ *  The heavy parts of the open timeline, or which of them are rendered, changed. Carries the whole
+ *  view and replaces the last one.
+ */
+export type RenderCacheChanged = RenderCacheView;
+
+/**  One stretch of [`RenderCacheView`]. */
+export type RenderCacheRange = {
+	start: Time,
+	end: Time,
+	state: RenderCacheState,
+};
+
+export type RenderCacheState = 
+/**  Heavy and not rendered: playback may drop frames here. */
+"needed" | 
+/**  Being rendered now (also while its job is paused). */
+"rendering" | 
+/**  Playback shows the rendered file. */
+"ready";
+
+/**
+ *  The heavy parts of the open timeline and whether the preview has them rendered
+ *  (`getRenderCache`, `renderCacheChanged`; design `performance.md` §4.4).
+ */
+export type RenderCacheView = {
+	/**
+	 *  The `ProjectState.revision` it was computed for. While the project has a newer one, the
+	 *  ranges may be out of date: the new timeline is looked at about 1 s after the last edit.
+	 *  0 before the first look.
+	 */
+	projectRevision: number,
+	/**
+	 *  In time order, never overlapping; neighbours in the same state are one range. Empty when
+	 *  nothing is heavy. Times are of the open timeline (inside an open compound clip: its own).
+	 */
+	ranges: RenderCacheRange[],
+};
+
 export type Result<T, E> = ({ Ok: T }) & { Err?: never } | ({ Err: E }) & { Ok?: never };
 
 /**  An sRGB colour with straight alpha, written as `"#rrggbbaa"` (lowercase hex). */
@@ -6274,6 +6334,9 @@ export type MockCommandHandlers = {
     generateProxies: (args: { media: MediaId[] }) => JobId[] | Promise<JobId[]>,
     removeProxies: (args: { media: MediaId[] }) => null | Promise<null>,
     getProxyStates: () => ProxyStates | Promise<ProxyStates>,
+    renderPreviewCache: () => JobId | Promise<JobId>,
+    clearPreviewCache: () => null | Promise<null>,
+    getRenderCache: () => RenderCacheView | Promise<RenderCacheView>,
     removeMedia: (args: { ids: MediaId[] }) => null | Promise<null>,
     relinkMedia: (args: { id: MediaId; path: string; allowMismatch: boolean }) => JobId | Promise<JobId>,
     relinkMediaFolder: (args: { folder: string }) => JobId | Promise<JobId>,
@@ -6476,6 +6539,9 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "generate_proxies": return mockCommandHandler(mockHandlers.generateProxies, "generate_proxies", args);
             case "remove_proxies": return mockCommandHandler(mockHandlers.removeProxies, "remove_proxies", args);
             case "get_proxy_states": return mockCommandHandler(mockHandlers.getProxyStates, "get_proxy_states", args);
+            case "render_preview_cache": return mockCommandHandler(mockHandlers.renderPreviewCache, "render_preview_cache", args);
+            case "clear_preview_cache": return mockCommandHandler(mockHandlers.clearPreviewCache, "clear_preview_cache", args);
+            case "get_render_cache": return mockCommandHandler(mockHandlers.getRenderCache, "get_render_cache", args);
             case "remove_media": return mockCommandHandler(mockHandlers.removeMedia, "remove_media", args);
             case "relink_media": return mockCommandHandler(mockHandlers.relinkMedia, "relink_media", args);
             case "relink_media_folder": return mockCommandHandler(mockHandlers.relinkMediaFolder, "relink_media_folder", args);

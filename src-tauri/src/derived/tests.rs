@@ -1,32 +1,61 @@
 //! The rules of [`Derived`] with a fake proxy maker, and one real proxy through the job lane.
 
 use std::sync::OnceLock;
+use std::sync::atomic::AtomicU64;
 use std::sync::mpsc::Receiver;
 
 use app_core::command::{AddMedia, RemoveMedia};
 use app_core::media::{MediaPath, samples};
-use app_core::{Clip, Document, Time, Timeline};
+use app_core::{Clip, Document, Timeline};
 use engine::export::encoders::{EncoderFilter, EncoderKind, OptionSet, ProbeReport};
 
 use super::*;
 use crate::ipc::events::JobFinished;
+use crate::ipc::types::RenderCacheView;
 use crate::jobs::HoldReason;
 use crate::jobs::tests::{FakeHost, Recorded};
 use crate::media_status::tests::asset_for;
 
-fn open_h264(_: &EncoderFilter) -> ProbeReport {
+pub(super) fn open_h264(_: &EncoderFilter) -> ProbeReport {
     ProbeReport::run_with(&EncoderFilter::default(), |kind, _| match kind {
         EncoderKind::OpenH264 => Ok(OptionSet::Full),
         _ => Err(engine::export::encoders::EncoderError::NotInBuild("fake")),
     })
 }
 
+pub(super) fn test_gpu() -> Arc<engine::render::GpuContext> {
+    static GPU: OnceLock<Arc<engine::render::GpuContext>> = OnceLock::new();
+    let new = || engine::render::GpuContext::for_tests().expect("the test GPU");
+    Arc::clone(GPU.get_or_init(|| Arc::new(new())))
+}
+
 /// [`DerivedHost`] over the document of a [`FakeHost`].
 #[derive(Clone)]
-struct Host {
-    app: Arc<FakeHost>,
-    published: Arc<Mutex<Vec<PreviewSources>>>,
+pub(super) struct Host {
+    pub app: Arc<FakeHost>,
+    pub published: Arc<Mutex<Vec<PreviewSources>>>,
     states: Arc<Mutex<Vec<ProxyStates>>>,
+    /// The render cache does nothing without one.
+    pub gpu: Option<RenderGpu>,
+    pub revision: Arc<AtomicU64>,
+    pub playhead: Arc<Mutex<Time>>,
+    pub luts: engine::render::LutStore,
+    pub views: Arc<Mutex<Vec<RenderCacheView>>>,
+}
+
+impl Host {
+    pub fn new(app: Arc<FakeHost>, gpu: Option<RenderGpu>) -> Self {
+        Self {
+            app,
+            gpu,
+            published: Arc::default(),
+            states: Arc::default(),
+            revision: Arc::new(AtomicU64::new(1)),
+            playhead: Arc::default(),
+            luts: Default::default(),
+            views: Arc::default(),
+        }
+    }
 }
 
 impl DerivedHost for Host {
@@ -38,7 +67,8 @@ impl DerivedHost for Host {
     }
 
     fn publish(&self, sources: PreviewSources) {
-        for file in sources.proxies.values() {
+        let segments = sources.segments.iter().flat_map(|map| &map.ready);
+        for file in sources.proxies.values().chain(segments.map(|(_, f)| f)) {
             assert!(file.path.is_file(), "published files exist");
         }
         lock(&self.published).push(sources);
@@ -46,6 +76,25 @@ impl DerivedHost for Host {
 
     fn states_changed(&self, event: ProxyStatesChanged) {
         lock(&self.states).push(event.0);
+    }
+
+    fn shown(&self) -> Option<ShownTimeline> {
+        Some(ShownTimeline {
+            project: lock(&self.app.document).snapshot(),
+            revision: self.revision.load(Ordering::Relaxed),
+            luts: self.luts.clone(),
+            fonts: engine::text::FontLibraryHandle::empty(),
+            catalog: Arc::default(),
+            gpu: self.gpu.clone(),
+        })
+    }
+
+    fn playhead(&self) -> Time {
+        *lock(&self.playhead)
+    }
+
+    fn render_cache_changed(&self, event: RenderCacheChanged) {
+        lock(&self.views).push(event.0);
     }
 }
 
@@ -95,11 +144,7 @@ impl Fixture {
         let dir = tempfile::tempdir().unwrap();
         let (app, finished) = FakeHost::new();
         let jobs = Arc::new(JobManager::with_workers(app.clone(), 1));
-        let host = Host {
-            app,
-            published: Arc::default(),
-            states: Arc::default(),
-        };
+        let host = Host::new(app, None);
         let script = Arc::<Script>::default();
         let derived = Derived::with_maker(
             host.clone(),
@@ -107,7 +152,10 @@ impl Fixture {
             Arc::new(EncoderProbe::with_runner(open_h264)),
             &preferences,
             dir.path().join("cache"),
-            fake_maker(Arc::clone(&script)),
+            (
+                fake_maker(Arc::clone(&script)),
+                Box::new(|_, _, _| unreachable!("no GPU, no segments")),
+            ),
         );
         Self {
             dir,
@@ -209,7 +257,7 @@ impl Fixture {
     }
 }
 
-fn until(what: &str, mut done: impl FnMut() -> bool) {
+pub(super) fn until(what: &str, mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(30);
     while !done() {
         assert!(Instant::now() < deadline, "timed out: {what}");
@@ -330,6 +378,7 @@ fn a_cancelled_proxy_is_not_made_again_without_being_asked() {
     f.script.hold.store(true, Ordering::Relaxed);
     f.hold_lane(false);
     f.wait_state(&b, ProxyState::Generating);
+    until("it encodes", || !f.made().is_empty());
     f.jobs.cancel(jobs[1].id);
     f.wait_state(&b, ProxyState::None);
     assert!(matches!(f.result(jobs[1].id), Err(IpcError::Cancelled(_))));
@@ -372,6 +421,7 @@ fn removing_stops_the_running_job() {
     let a = f.video("a.mp4", true);
     f.import(std::slice::from_ref(&a));
     f.wait_state(&a, ProxyState::Generating);
+    until("it encodes", || !f.made().is_empty());
     f.derived.remove(&[a.id]).unwrap();
     assert_eq!(f.state(&a), Some(ProxyState::None));
     f.wait_jobs_end();
@@ -661,6 +711,23 @@ impl DerivedHost for StateHost {
     fn publish(&self, _: PreviewSources) {}
 
     fn states_changed(&self, _: ProxyStatesChanged) {}
+
+    fn shown(&self) -> Option<ShownTimeline> {
+        let gpu = RenderGpu {
+            context: test_gpu(),
+            heavy_threshold: 1,
+        };
+        Some(ShownTimeline {
+            gpu: Some(gpu),
+            ..self.0.get()?.shown_timeline()
+        })
+    }
+
+    fn playhead(&self) -> Time {
+        Time::ZERO
+    }
+
+    fn render_cache_changed(&self, _: RenderCacheChanged) {}
 }
 
 #[test]
@@ -695,6 +762,17 @@ fn the_app_state_reports_every_change_of_the_media() {
     project.media = vec![samples::video(2), samples::video(3)];
     state.test_replace(project, None, 1);
     count(2);
+    // The render cache follows as well: what is analysed is what the preview shows.
+    let follows = |what: &str| {
+        until(what, || {
+            let shown = state.shown_timeline();
+            assert!(Arc::ptr_eq(&shown.project, &state.snapshot()));
+            derived.render_cache().project_revision == shown.revision
+        });
+    };
+    follows("the new project");
+    state.redraw_preview();
+    follows("the same project");
     assert!(!state.is_dirty());
 }
 
@@ -712,11 +790,7 @@ fn a_real_proxy_goes_through_the_job_lane_to_the_preview() {
     asset.info = probed.info;
     let (app, _finished) = FakeHost::new();
     let jobs = Arc::new(JobManager::with_workers(app.clone(), 1));
-    let host = Host {
-        app,
-        published: Arc::default(),
-        states: Arc::default(),
-    };
+    let host = Host::new(app, None);
     let derived = Derived::new(
         host.clone(),
         Arc::clone(&jobs),
