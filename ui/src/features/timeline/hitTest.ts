@@ -18,6 +18,7 @@ export type HitClip = {
   start: number;
   duration: number;
   link?: string | null;
+  group?: string | null;
   /** Clip markers (F2.89), clip-local times: snap targets of moves and trims (F2.85). */
   markers?: readonly { time: number }[];
 };

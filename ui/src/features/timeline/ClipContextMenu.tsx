@@ -1,6 +1,6 @@
 /**
  * The right-click menu of the timeline lanes (F1.56): the clip actions of the registry for the
- * clip under the pointer (selected first, with its link group), or paste and select all on an
+ * clip under the pointer (selected first, with its linked and grouped clips), or paste and select all on an
  * empty lane. Replace media opens a picker of compatible media from the media panel (F1.51). On a
  * keyframe diamond of a selected clip (F2.58, F2.59): the easing presets and delete. On a point of a
  * clip's volume line (F2.80): Delete point.
@@ -97,7 +97,7 @@ export function ClipContextMenu({
     }
     if (hit.kind === "clip") {
       const tracks = useProjectStore.getState().state?.project.tracks ?? [];
-      // An unselected clip is selected first (with its link group); a selected one keeps the selection.
+      // An unselected clip is selected first (with its companions); a selected one keeps the selection.
       setSelection(pressSelection(tracks, selectionStore.getState().clips, hit.clip.id, NO_MODIFIERS));
       setTarget({ kind: "clip", clip: hit.clip.id });
     } else {

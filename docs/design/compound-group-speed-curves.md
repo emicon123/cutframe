@@ -113,8 +113,9 @@ only. One addition, for the magnetic main track, where a drop snaps to a clip bo
 ### 2.5 UI
 
 `selection.ts` `withLinked` becomes `withCompanions` (links and groups to a fixed point), used by click, press,
-Ctrl/Shift, `D` and select forward/backward. Grouped clips get a small group badge. To edit one member alone,
-its trims and inspector edits already apply per clip; to move it alone, ungroup.
+Ctrl/Shift, `D` and select forward/backward. Grouped clips get a small group badge. Trims stay per
+clip. Clicking a member selects the whole group, so inspector edits apply to every member they fit; ungroup
+to edit or move one alone.
 
 ## 3. Speed curves
 

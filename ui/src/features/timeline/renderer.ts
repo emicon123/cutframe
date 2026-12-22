@@ -174,8 +174,10 @@ export type ClipProducts = {
 
 /** Opacity of the clips on a muted or hidden track (`trackDimmed`). */
 const DIMMED_ALPHA = 0.4;
-/** Clips narrower than this get no link marker. */
+/** Clips narrower than this get no link or group marker. */
 const LINK_MARK_MIN_WIDTH = 40;
+/** Room the link marker takes; a group marker beside it needs this much more clip. */
+const LINK_MARK_WIDTH = 17;
 /** Height of the waveform strip under a video clip's filmstrip. */
 const WAVE_STRIP_HEIGHT = 16;
 /** Height of the label shade over a filmstrip. */
@@ -318,8 +320,10 @@ function drawClips(ctx: CanvasRenderingContext2D, track: TrackView, top: number,
       after += ctx.measureText(scene.offlineLabel).width + 8;
     }
     drawBadges(ctx, clipBadges(clip.source), after, top + 25, Math.min(x + w, width) - 6, theme);
-    if (clip.link && w >= LINK_MARK_MIN_WIDTH)
-      drawLinkMark(ctx, Math.min(x + w, width) - 10, top + 13, theme.clipText);
+    const markRight = Math.min(x + w, width) - 10;
+    if (clip.link && w >= LINK_MARK_MIN_WIDTH) drawLinkMark(ctx, markRight, top + 13, theme.clipText);
+    const groupMark = groupMarkOffset(clip, w);
+    if (groupMark !== null) drawGroupMark(ctx, markRight - groupMark, top + 13, theme.clipText);
     drawClipMarkers(ctx, clip, x, w, top, height, theme);
     if (hasVolumeLine(clip)) drawVolumeLine(ctx, clip, x, w, top, scene, alpha, track.locked);
     ctx.restore();
@@ -721,6 +725,33 @@ function drawLinkMark(ctx: CanvasRenderingContext2D, right: number, y: number, c
   for (const cx of [right - 7, right - 2]) {
     ctx.beginPath();
     ctx.roundRect(cx - 4, y - 2.5, 8, 5, 2.5);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/**
+ * How far left of the marker corner a clip `w` px wide draws its group marker: beside the link
+ * marker when it has one. `null` for a clip in no group, or too narrow for its markers.
+ */
+export function groupMarkOffset(clip: Pick<ClipView, "link" | "group">, w: number): number | null {
+  if (!clip.group) return null;
+  const offset = clip.link ? LINK_MARK_WIDTH : 0;
+  return w >= LINK_MARK_MIN_WIDTH + offset ? offset : null;
+}
+
+/** Two overlapping squares at the top right of a grouped clip (design §2.5). */
+function drawGroupMark(ctx: CanvasRenderingContext2D, right: number, y: number, color: string) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.globalAlpha *= 0.85;
+  ctx.lineWidth = 1.5;
+  for (const [dx, dy] of [
+    [-9, -5],
+    [-5, -1],
+  ] as const) {
+    ctx.beginPath();
+    ctx.roundRect(right + dx, y + dy, 7, 7, 1.5);
     ctx.stroke();
   }
   ctx.restore();

@@ -10,7 +10,7 @@ import type { ClipId, Edge, TrackId, TrackKind, TrackTarget } from "@/bindings";
 import { clampNewTrackIndex, rowAt } from "./drop";
 import { trackAt, type Viewport } from "./geometry";
 import type { HitTrack } from "./hitTest";
-import { withLinked } from "./selection";
+import { withCompanions, withLinked } from "./selection";
 import { SNAP_PIXELS, snap, toFrameGrid } from "./snapping";
 
 export type DragContext = {
@@ -57,14 +57,27 @@ export type MovePlan = {
   /** Index of the anchor's track and its kind. */
   anchorTrack: number;
   kind: TrackKind;
-  /** Every listed clip sits on the anchor's track or is linked to one there. */
+  /**
+   * The clips can change track: every one of them, listed or coming along, sits on the anchor's
+   * track or is linked to one there. Otherwise the move is in time only (the rule of `MoveClips`).
+   */
   vertical: boolean;
-  /** The dragged clips with their linked members: they are not snap targets. */
+  /** The dragged clips with their linked and grouped companions: they are not snap targets. */
   group: ReadonlySet<ClipId>;
   /** Earliest start and latest end of `group` relative to the anchor's start. */
   before: number;
   after: number;
 };
+
+/** Whether every clip of `ids` is on `own` or linked to a clip of `ids` there. */
+function onTrack(tracks: readonly HitTrack[], own: HitTrack, ids: ReadonlySet<ClipId>): boolean {
+  const links = new Set(own.clips.flatMap((clip) => (ids.has(clip.id) && clip.link ? [clip.link] : [])));
+  return tracks.every(
+    (track) =>
+      track === own ||
+      track.clips.every((clip) => !ids.has(clip.id) || (clip.link != null && links.has(clip.link))),
+  );
+}
 
 /** The move of `selection` grabbed at `anchor`; `null` if the anchor is not on any track. */
 export function planMove(
@@ -77,21 +90,15 @@ export function planMove(
   const anchorClip = track?.clips.find((clip) => clip.id === anchor);
   if (!track || !anchorClip) return null;
   const clips = selection.includes(anchor) ? [...selection] : [...selection, anchor];
-  const group = new Set(withLinked(tracks, clips));
+  const group = new Set(withCompanions(tracks, clips));
 
-  const listed = new Set(clips);
-  const linksOnAnchorTrack = new Set(track.clips.flatMap((clip) => (clip.link ? [clip.link] : [])));
   let earliest = anchorClip.start;
   let latest = anchorClip.start + anchorClip.duration;
-  let vertical = true;
   for (const other of tracks) {
     for (const clip of other.clips) {
-      if (group.has(clip.id)) {
-        earliest = Math.min(earliest, clip.start);
-        latest = Math.max(latest, clip.start + clip.duration);
-      }
-      if (listed.has(clip.id) && other !== track && !(clip.link && linksOnAnchorTrack.has(clip.link)))
-        vertical = false;
+      if (!group.has(clip.id)) continue;
+      earliest = Math.min(earliest, clip.start);
+      latest = Math.max(latest, clip.start + clip.duration);
     }
   }
   return {
@@ -100,7 +107,7 @@ export function planMove(
     anchorStart: anchorClip.start,
     anchorTrack,
     kind: track.kind,
-    vertical,
+    vertical: onTrack(tracks, track, new Set(clips)) && onTrack(tracks, track, group),
     group,
     before: anchorClip.start - earliest,
     after: latest - anchorClip.start,

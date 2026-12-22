@@ -6,8 +6,16 @@ import type { ClipId } from "@/bindings";
 
 import type { HitTrack } from "./hitTest";
 
-/** `ids` plus every clip linked to one of them, in timeline order, without duplicates. */
-export function withLinked(tracks: readonly HitTrack[], ids: readonly ClipId[]): ClipId[] {
+/** What expanding a selection needs of a track. */
+type CompanionTrack = {
+  clips: readonly { id: ClipId; link?: string | null; group?: string | null }[];
+};
+
+/**
+ * `ids` plus every clip linked to one of them, in timeline order, without duplicates. For trims,
+ * which ignore clip groups; selecting and moving use `withCompanions`.
+ */
+export function withLinked(tracks: readonly CompanionTrack[], ids: readonly ClipId[]): ClipId[] {
   const wanted = new Set(ids);
   const links = new Set<string>();
   for (const track of tracks)
@@ -19,11 +27,34 @@ export function withLinked(tracks: readonly HitTrack[], ids: readonly ClipId[]):
   return result;
 }
 
+/**
+ * `ids` plus, to a fixed point, every clip sharing a link or a group with one of them (the sound
+ * linked to a grouped clip comes along too), in timeline order, without duplicates. Mirrors Rust's
+ * `timeline::expand_selection`, which moves, deletes, copies and groups the same clips.
+ */
+export function withCompanions(tracks: readonly CompanionTrack[], ids: readonly ClipId[]): ClipId[] {
+  const members = new Set(ids);
+  const links = new Set<string>();
+  const groups = new Set<string>();
+  let known: number;
+  do {
+    known = members.size + links.size + groups.size;
+    for (const track of tracks)
+      for (const { id, link, group } of track.clips) {
+        if (!members.has(id) && !(link && links.has(link)) && !(group && groups.has(group))) continue;
+        members.add(id);
+        if (link) links.add(link);
+        if (group) groups.add(group);
+      }
+  } while (members.size + links.size + groups.size > known);
+  return tracks.flatMap((track) => track.clips.filter((c) => members.has(c.id)).map((c) => c.id));
+}
+
 export type ClickModifiers = { ctrl: boolean; shift: boolean };
 
 /**
- * The selection after a click (pointer up without a drag) on `clip`: plain selects its link group
- * only, Shift adds the group, Ctrl toggles it.
+ * The selection after a click (pointer up without a drag) on `clip`: plain selects it with its
+ * companions (linked and grouped clips) only, Shift adds them, Ctrl toggles them.
  */
 export function clickSelection(
   tracks: readonly HitTrack[],
@@ -31,21 +62,22 @@ export function clickSelection(
   clip: ClipId,
   { ctrl, shift }: ClickModifiers,
 ): ClipId[] {
-  const group = withLinked(tracks, [clip]);
+  const group = withCompanions(tracks, [clip]);
   if (ctrl) {
     if (selected.includes(clip)) {
       const removed = new Set(group);
       return selected.filter((id) => !removed.has(id));
     }
-    return withLinked(tracks, [...selected, ...group]);
+    return withCompanions(tracks, [...selected, ...group]);
   }
-  if (shift) return withLinked(tracks, [...selected, ...group]);
+  if (shift) return withCompanions(tracks, [...selected, ...group]);
   return group;
 }
 
 /**
  * The selection when a press on `clip` starts: a clip already selected keeps the selection (so a
- * group can be dragged); otherwise its group replaces the selection, or joins it with Ctrl/Shift.
+ * group can be dragged); otherwise it and its companions replace the selection, or join it with
+ * Ctrl/Shift.
  */
 export function pressSelection(
   tracks: readonly HitTrack[],
@@ -54,8 +86,8 @@ export function pressSelection(
   { ctrl, shift }: ClickModifiers,
 ): ClipId[] {
   if (selected.includes(clip)) return [...selected];
-  const group = withLinked(tracks, [clip]);
-  return ctrl || shift ? withLinked(tracks, [...selected, ...group]) : group;
+  const group = withCompanions(tracks, [clip]);
+  return ctrl || shift ? withCompanions(tracks, [...selected, ...group]) : group;
 }
 
 /** Every clip on an unlocked track (Ctrl+A). */
@@ -75,7 +107,7 @@ export function clipsAtTime(tracks: readonly HitTrack[], time: number): ClipId[]
 }
 
 /**
- * F3.75: what `D` selects at the playhead, as the link group of the next clip under `time` that
+ * F3.75: what `D` selects at the playhead, as the next clip under `time` with its companions that
  * the selection does not hold yet. Repeated presses walk down the tracks through stacked clips,
  * then wrap, so every clip under the playhead is reachable without a pointer. `null` when nothing
  * is under the playhead, or when its clips are all selected already.
@@ -92,7 +124,7 @@ export function cycleSelectionAtTime(
   for (let i = 0; i < candidates.length; i++) {
     const id = candidates[(from + i) % candidates.length];
     if (id === undefined) continue;
-    const group = withLinked(tracks, [id]);
+    const group = withCompanions(tracks, [id]);
     if (!group.every((member) => current.has(member))) return group;
   }
   return null;
@@ -100,8 +132,8 @@ export function cycleSelectionAtTime(
 
 /**
  * The selection after "select forward/backward" (F2.98): `selected` plus every clip on an unlocked
- * track that starts at or after `time` (forward) or ends at or before it (backward), with the link
- * groups of the added clips.
+ * track that starts at or after `time` (forward) or ends at or before it (backward), with the
+ * companions of the added clips.
  */
 export function clipsBeyond(
   tracks: readonly HitTrack[],
@@ -117,7 +149,7 @@ export function clipsBeyond(
       if (inside) beyond.push(clip.id);
     }
   }
-  return withLinked(tracks, [...selected, ...beyond]);
+  return withCompanions(tracks, [...selected, ...beyond]);
 }
 
 /** `selected` without the ids that no longer exist; the same array when nothing was dropped. */

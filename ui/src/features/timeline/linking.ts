@@ -1,15 +1,18 @@
 /**
  * Which clip-level actions apply to a selection: the link toggle (timeline design §3.5, §4.12),
- * detach audio (§4.13) and replace media (§4.14). Pure functions over the track list; Rust
+ * group and ungroup (design compound-group-speed-curves §2), detach audio (§4.13) and replace media (§4.14). Pure functions over the track list; Rust
  * validates again and stays the source of truth, these only decide what the UI offers.
  */
 import type { ClipId, ClipSource, MediaView_Serialize, TrackKind } from "@/bindings";
+
+import { withCompanions } from "./selection";
 
 /** What these rules need of a clip. */
 export type LinkClip = {
   id: ClipId;
   duration: number;
   link?: string | null;
+  group?: string | null;
   source: ClipSource;
   /** `null` once the clip's sound is detached, or for clips that never make sound. */
   audio?: unknown;
@@ -40,6 +43,23 @@ export function linkToggle(tracks: readonly LinkTrack[], selected: readonly Clip
       tracksUsed.add(track.id);
     }
   return count >= 2 && !sameTrack ? "link" : null;
+}
+
+/**
+ * Whether grouping `selected` changes anything: with its companions it has at least two clips, and
+ * they are not one whole group already (that would only add an empty undo step).
+ */
+export function canGroup(tracks: readonly LinkTrack[], selected: readonly ClipId[]): boolean {
+  const members = new Set(withCompanions(tracks, selected));
+  const clips = tracks.flatMap((track) => track.clips.filter((clip) => members.has(clip.id)));
+  const group = clips[0]?.group;
+  return clips.length >= 2 && !(group && clips.every((clip) => clip.group === group));
+}
+
+/** Whether a selected clip is in a group, so ungroup applies. */
+export function canUngroup(tracks: readonly LinkTrack[], selected: readonly ClipId[]): boolean {
+  const wanted = new Set(selected);
+  return tracks.some((track) => track.clips.some((clip) => clip.group != null && wanted.has(clip.id)));
 }
 
 /** Whether a clip on a `kind` track still plays its own sound, so detach audio applies to it. */

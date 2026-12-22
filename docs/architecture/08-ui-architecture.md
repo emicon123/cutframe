@@ -255,9 +255,9 @@ never fires the menu item too, while one it ignores in a text field reaches the 
 in-window `MainMenu` stays on macOS, since the native menu holds none of the editor's actions.
 
 Actions: File (home, new, open, save, save as, import, project settings, exit), Edit (undo, redo,
-cut, copy, paste, duplicate, split, delete, ripple delete, trim left/right, link toggle, detach
-audio, freeze frame (Shift+F), reverse (toggle), add text (T), edit text (Enter, the one selected
-title), magnetic, select all, deselect, history panel,
+cut, copy, paste, duplicate, split, delete, ripple delete, trim left/right, group (Ctrl+G), ungroup
+(Ctrl+Shift+G), link toggle, detach audio, freeze frame (Shift+F), reverse (toggle),
+add text (T), edit text (Enter, the one selected title), magnetic, select all, deselect, history panel,
 preferences), View (media bin, inspector, history panel, zoom in/out/to fit,
 go to start/end, previous/next edit point, frame step back/forward by 1 and 10, reset panel layout,
 keyboard shortcuts), Help (keyboard shortcuts). An action may appear in several menus but is
@@ -274,16 +274,17 @@ registered once.
 | `navActions.ts` | the navigation and zoom actions: Left/Right through `stepFrames`, Home/End and edit points through `seekTo(..., "exact")`, then scroll the playhead into view |
 | `autoScroll.ts` | page-style auto-scroll while playing (forward and reverse), held off during a pointer drag and 1.5 s after a wheel scroll or zoom |
 | `hitTest.ts` | what is under the pointer: ruler, clip body/edge, lane, gap; drag threshold |
-| `selection.ts` | click / Ctrl-click / Shift-click / marquee selection, link expansion, pruning |
+| `selection.ts` | click / Ctrl-click / Shift-click / marquee selection, `D`, select beyond the playhead, pruning. All of them expand with `withCompanions` (links and clip groups to a fixed point, like Rust's `expand_selection`); `withLinked` (links only) is for trims, which ignore groups |
+| `linking.ts` | **pure** rules for what the UI offers: link toggle, `canGroup` (two or more clips with companions, not exactly one whole group already), `canUngroup`, detach audio, replace media |
 | `gap.ts` | find the gap under the pointer; describe a selected gap |
 | `snapping.ts` | snap candidates (clip edges, playhead, 0) and the nearest within a pixel budget |
-| `editDrag.ts` | **pure** move/trim planning: `planMove`, `moveValue`, `planTrim`, `trimValue`; snap targets are 0, the playhead, timeline markers, and the edges and clip markers (beat markers) of clips not being dragged |
+| `editDrag.ts` | **pure** move/trim planning: `planMove`, `moveValue`, `planTrim`, `trimValue`; a move takes linked and grouped clips along and changes track only when all of them are on the anchor's track or linked to a clip there (the rule of `MoveClips`), else it is in time only; there is no local ghost: every member is drawn where Rust's gesture draft puts it, also when a main-track drop snaps; snap targets are 0, the playhead, timeline markers, and the edges and clip markers (beat markers) of clips not being dragged |
 | `pointer.ts` | the pointer state machine: seek → clip / lane → move / trim → done |
 | `drop.ts` | file and media-panel drops: target track, start, placement |
 | `addActions.ts` | add media / colour at the playhead, append, drop placement |
 | `editActions.ts` | split, delete, ripple delete, trim to playhead, copy/cut/paste/duplicate, magnetic, freeze frame, reverse, markers, `addBeatMarker` (**B**: one `addMarker` per tap at the drawn playhead, a toast when no clip with sound is under it) |
 | `TrackHeaders.tsx` | the header column; video and audio tracks get the track volume button (`VolumePopover`, `setTrackVolume`, works on locked tracks, double-click resets to 100 %) and a 3 px level meter along the bottom (F2.81, F2.82) |
-| `renderer.ts` | canvas 2D drawing: ruler, lanes, clips (filmstrip, waveform, label shade, speed/reverse/freeze badges), gap, offline hatch, drop ghost, snap line, marquee |
+| `renderer.ts` | canvas 2D drawing: ruler, lanes, clips (filmstrip, waveform, label shade, speed/reverse/freeze badges, link and group markers), gap, offline hatch, drop ghost, snap line, marquee |
 | `clipVisuals.ts` | source range → filmstrip frame/tile mapping (`clipSourceMap`: `sourceIn .. sourceEnd`, mirrored when reversed, one frame for a freeze), waveform zoom levels (`buildPeakLevels`), filmstrip and waveform drawing |
 | `transitions.ts` | **pure** transitions (task 0550): cuts of a video track (`cutsOf`, `locateCut`), the window `[cut - floor(d/2), cut + ceil(d/2))`, the no-handle bands from `ClipView.handles` (`missingBands`), block span and rows (lower half of the clip body, at least 12 px), `transitionHit` (edges / body), `cutAtEdge`, `cutDropTarget` (nearest cut within 32 px for a library drag), `edgeDragDuration` (absolute duration, twice the drag, whole frames, at least `MIN_TRANSITION_FRAMES`) and `applyToAllClips` |
 | `keyframeMarks.ts` | **pure** keyframe diamonds of the selected clips (task 0520, F2.58): one per clip-local time (all properties), drawing position, hit-testing, press selection (`pressMarks`), and the `moveKeyframes` offset of a drag (`keyDragOffset`: whole frames rounded like Rust, snapped to playhead / markers / clip edges, `clipOffset` clamps per clip as Rust does) |
@@ -738,7 +739,7 @@ playhead for a keyframed property (the keyframe there is written or added), else
 stateDiagram-v2
   [*] --> idle
   idle --> idle: press while playing (pausePlayback only) / press on no layer at fit (clear selection)
-  idle --> pressed: press on a layer or handle (selects its link group unless already selected)
+  idle --> pressed: press on a layer or handle (selects it with its linked and grouped clips unless already selected)
   idle --> pan: press on no layer when zoomed, or middle button when zoomed
   pressed --> drag: past DRAG_THRESHOLD (not on a locked layer: cursor not-allowed)
   pressed --> idle: release

@@ -25,6 +25,8 @@ const CLIP_MENU: readonly MenuEntry[] = [
   "rename-clip",
   "replace-media",
   "-",
+  "group",
+  "ungroup",
   "link-toggle",
   "detach-audio",
   "-",

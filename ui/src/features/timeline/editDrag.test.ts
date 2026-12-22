@@ -102,6 +102,29 @@ describe("planMove", () => {
     expect([...(plan?.group ?? [])].sort()).toEqual(["a1", "m1"]);
   });
 
+  it("brings grouped clips along, in time only when they are on other tracks", () => {
+    const grouped: HitTrack[] = [
+      { id: "ov", kind: "video", locked: false, clips: [{ id: "o", start: S, duration: S, group: "G" }] },
+      {
+        id: "main",
+        kind: "video",
+        locked: false,
+        clips: [
+          { id: "a", start: 0, duration: 2 * S, group: "G" },
+          { id: "b", start: 2 * S, duration: S },
+          { id: "c", start: 3 * S, duration: S, group: "H" },
+          { id: "d", start: 4 * S, duration: S, group: "H" },
+        ],
+      },
+    ];
+    // Even when only the grabbed clip is listed.
+    const across = planMove(grouped, ["o"], "o");
+    expect(across).toMatchObject({ vertical: false, before: S, after: S });
+    expect([...(across?.group ?? [])].sort()).toEqual(["a", "o"]);
+    // A group on one track can change track.
+    expect(planMove(grouped, ["c", "d"], "d")).toMatchObject({ vertical: true, before: S, after: S });
+  });
+
   it("returns null for an unknown anchor", () => {
     expect(planMove(tracks, [], "nope")).toBeNull();
   });
@@ -182,6 +205,14 @@ describe("trimValue", () => {
     const start = planTrim(tracks, "o1", "start");
     if (!start) throw new Error("plan");
     expect(trimValue(start, ctx, 104)).toEqual({ time: 5 * S, snap: 5 * S });
+  });
+
+  it("trims a grouped clip alone: other members stay snap targets", () => {
+    const grouped = tracks.map((track) => ({
+      ...track,
+      clips: track.clips.map((clip) => ({ ...clip, group: "G" })),
+    }));
+    expect([...(planTrim(grouped, "m1", "end")?.group ?? [])].sort()).toEqual(["a1", "m1"]);
   });
 
   it("returns null for an unknown clip", () => {

@@ -45,6 +45,7 @@ import {
   detachSelectedAudio,
   duplicateSelection,
   freezeAtPlayhead,
+  groupSelection,
   markRange,
   nudgeSelection,
   pasteAtPlayhead,
@@ -55,10 +56,13 @@ import {
   toggleMagnetic,
   toggleReverseSelection,
   trimToPlayhead,
+  ungroupSelection,
 } from "@/features/timeline/editActions";
 import {
   canDetachAudio,
+  canGroup,
   canReplaceMedia,
+  canUngroup,
   findClip,
   linkToggle,
   type LinkToggle,
@@ -143,6 +147,10 @@ export type ActionContext = {
   cutSelected: boolean;
   /** What the link toggle would do with the selected clips (F1.49). */
   linkToggle: LinkToggle;
+  /** The selection with its companions is two or more clips, not one whole group already. */
+  canGroup: boolean;
+  /** A selected clip is in a group. */
+  canUngroup: boolean;
   /** A selected clip still plays its own sound, so detach audio applies (F1.50). */
   canDetach: boolean;
   /** The first selected clip is media on a video or audio track, so replace media applies (F1.51). */
@@ -193,6 +201,8 @@ export type SelectionFlags = Pick<ActionContext, "clipsSelected" | "gapSelected"
 export type ClipFlags = Pick<
   ActionContext,
   | "linkToggle"
+  | "canGroup"
+  | "canUngroup"
   | "canDetach"
   | "canReplace"
   | "canReverse"
@@ -269,6 +279,8 @@ export type ActionId =
   | "clear-range"
   | "select-forward"
   | "select-backward"
+  | "group"
+  | "ungroup"
   | "link-toggle"
   | "detach-audio"
   | "replace-media"
@@ -751,7 +763,7 @@ export const ACTIONS: readonly Action[] = [
     enabled: editing,
     run: clearRange,
   },
-  // F2.98: the playhead divides the timeline; the added clips keep their links.
+  // F2.98: the playhead divides the timeline; the added clips bring their linked and grouped clips.
   {
     id: "select-forward",
     label: t.edit.selectForward,
@@ -767,6 +779,25 @@ export const ACTIONS: readonly Action[] = [
     scope: "timeline",
     enabled: editing,
     run: () => selectBeyondPlayhead(-1),
+  },
+  // WebView2 opens its find bar on Ctrl+G, so the default is always blocked.
+  {
+    id: "group",
+    label: t.edit.group,
+    shortcuts: [{ key: "g", mod: true }],
+    blockDefault: true,
+    scope: "timeline",
+    enabled: (ctx) => editing(ctx) && ctx.canGroup,
+    run: () => void groupSelection(),
+  },
+  {
+    id: "ungroup",
+    label: t.edit.ungroup,
+    shortcuts: [{ key: "g", mod: true, shift: true }],
+    blockDefault: true,
+    scope: "timeline",
+    enabled: (ctx) => editing(ctx) && ctx.canUngroup,
+    run: () => void ungroupSelection(),
   },
   {
     id: "link-toggle",
@@ -1191,6 +1222,8 @@ export const MENUS: readonly Menu[] = [
       "select-forward",
       "select-backward",
       SEPARATOR,
+      "group",
+      "ungroup",
       "link-toggle",
       "detach-audio",
       "replace-media",
@@ -1292,6 +1325,8 @@ const NO_CLIP_FLAGS: ClipFlags = {
   canReverse: false,
   reversed: false,
   textClip: null,
+  canGroup: false,
+  canUngroup: false,
   canMergeCaptions: false,
   canKeyframe: false,
   hasKeyframes: false,
@@ -1378,6 +1413,8 @@ export function clipFlags(state: ProjectState | null, selected: readonly ClipId[
   );
   return {
     linkToggle: linkToggle(tracks, selected),
+    canGroup: canGroup(tracks, selected),
+    canUngroup: canUngroup(tracks, selected),
     canDetach: canDetachAudio(tracks, selected),
     canReplace: first !== null && canReplaceMedia(first.track.kind, first.clip),
     canReverse: reverse !== null,

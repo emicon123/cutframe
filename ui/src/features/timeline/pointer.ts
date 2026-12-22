@@ -50,7 +50,7 @@ import {
   planKeyDrag,
   pressMarks,
 } from "./keyframeMarks";
-import { type ClickModifiers, clickSelection, pressSelection, withLinked } from "./selection";
+import { type ClickModifiers, clickSelection, pressSelection, withCompanions } from "./selection";
 import { toFrameGrid } from "./snapping";
 import { cutAtEdge, edgeDragDuration, transitionHit, type TransitionHit } from "./transitions";
 import {
@@ -468,7 +468,7 @@ export function attachPointerInteraction(canvas: HTMLCanvasElement, deps: Pointe
     const marquee = { x0: s.x0, y0: s.y0, x1: x, y1: y };
     const inside = clipsInRect(marquee, tracks(), deps.viewport(), trackHeight());
     const base = s.mods.ctrl || s.mods.shift ? s.before : [];
-    setSelection(withLinked(tracks(), [...base, ...inside]));
+    setSelection(withCompanions(tracks(), [...base, ...inside]));
     setOverlay({ marquee });
   };
 

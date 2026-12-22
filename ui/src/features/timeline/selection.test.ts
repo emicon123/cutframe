@@ -9,6 +9,7 @@ import {
   cycleSelectionAtTime,
   pressSelection,
   pruneSelection,
+  withCompanions,
   withLinked,
 } from "./selection";
 
@@ -30,6 +31,50 @@ describe("withLinked", () => {
   it("adds linked members once, in timeline order", () => {
     expect(withLinked(tracks, ["a1", "v1"])).toEqual(["v1", "a1"]);
     expect(withLinked(tracks, ["v2"])).toEqual(["v2"]);
+  });
+});
+
+/** g1 and g2 are grouped; g2's sound s2 is only linked; x is in another group. */
+const grouped: HitTrack[] = [
+  {
+    id: "v",
+    kind: "video",
+    locked: false,
+    clips: [
+      { id: "g1", start: 0, duration: 10, group: "G" },
+      { id: "free", start: 10, duration: 10 },
+      { id: "g2", start: 20, duration: 10, group: "G", link: "L" },
+    ],
+  },
+  {
+    id: "a",
+    kind: "audio",
+    locked: false,
+    clips: [
+      { id: "s2", start: 20, duration: 10, link: "L" },
+      { id: "x", start: 40, duration: 10, group: "H" },
+    ],
+  },
+];
+
+describe("withCompanions", () => {
+  it("follows links and groups to a fixed point, from any member", () => {
+    for (const id of ["g1", "g2", "s2"]) expect(withCompanions(grouped, [id])).toEqual(["g1", "g2", "s2"]);
+    expect(withCompanions(grouped, ["free"])).toEqual(["free"]);
+    expect(withCompanions(grouped, [])).toEqual([]);
+  });
+
+  it("is what clicks, presses, D and select beyond the playhead use", () => {
+    const all = ["g1", "g2", "s2"];
+    expect(clickSelection(grouped, ["free"], "g1", none)).toEqual(all);
+    expect(clickSelection(grouped, [...all, "free"], "s2", { ctrl: true, shift: false })).toEqual(["free"]);
+    expect(pressSelection(grouped, [], "g2", none)).toEqual(all);
+    expect(cycleSelectionAtTime(grouped, [], 5)).toEqual(all);
+    expect(clipsBeyond(grouped, [], 20, 1)).toEqual([...all, "x"]);
+  });
+
+  it("leaves groups out of link expansion, which trims use", () => {
+    expect(withLinked(grouped, ["g2"])).toEqual(["g2", "s2"]);
   });
 });
 

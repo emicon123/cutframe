@@ -4,8 +4,10 @@ import { textSource } from "@/features/text/testStyle";
 
 import {
   canDetachAudio,
+  canGroup,
   canReplaceMedia,
   canReplaceWith,
+  canUngroup,
   findClip,
   type LinkClip,
   type LinkTrack,
@@ -59,6 +61,42 @@ describe("linkToggle", () => {
     expect(linkToggle(tracks, ["v2", "v3"])).toBeNull();
     expect(linkToggle(tracks, [])).toBeNull();
     expect(linkToggle(tracks, ["gone", "v2"])).toBeNull();
+  });
+});
+
+describe("canGroup and canUngroup", () => {
+  const grouped: LinkTrack[] = [
+    {
+      id: "main",
+      kind: "video",
+      clips: [media("g1", { group: "G" }), media("g2", { group: "G", link: "L" }), media("free")],
+    },
+    { id: "over", kind: "video", clips: [media("h1", { group: "H" }), media("h2", { group: "H" })] },
+    { id: "music", kind: "audio", clips: [media("s2", { link: "L" }), media("free2")] },
+  ];
+
+  it("groups two or more clips, on one track or several, counting linked ones", () => {
+    expect(canGroup(grouped, ["free", "free2"])).toBe(true);
+    expect(canGroup(tracks, ["v2", "v3"])).toBe(true);
+    expect(canGroup(tracks, ["v1"])).toBe(true);
+    expect(canGroup(grouped, ["free"])).toBe(false);
+    expect(canGroup(grouped, ["free", "gone"])).toBe(false);
+    expect(canGroup(grouped, [])).toBe(false);
+  });
+
+  it("does not regroup exactly one whole group, but adds to it and merges groups", () => {
+    expect(canGroup(grouped, ["h1", "h2"])).toBe(false);
+    expect(canGroup(grouped, ["h1"])).toBe(false);
+    expect(canGroup(grouped, ["h1", "free"])).toBe(true);
+    expect(canGroup(grouped, ["h1", "g1"])).toBe(true);
+    // s2 is linked to a member but not in the group yet.
+    expect(canGroup(grouped, ["g1"])).toBe(true);
+  });
+
+  it("ungroups when any selected clip is grouped", () => {
+    expect(canUngroup(grouped, ["free", "h1"])).toBe(true);
+    expect(canUngroup(grouped, ["free", "s2"])).toBe(false);
+    expect(canUngroup(grouped, [])).toBe(false);
   });
 });
 

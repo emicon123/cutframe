@@ -164,6 +164,16 @@ export async function toggleLinkSelection() {
   else if (next === "unlink") await run(commands.unlinkClips(clips));
 }
 
+/** Ctrl+G: groups the selection; Rust adds the companions and merges groups it touches. */
+export async function groupSelection() {
+  await run(commands.groupClips(selectedClips()));
+}
+
+/** Ctrl+Shift+G: dissolves the groups of the selected clips. */
+export async function ungroupSelection() {
+  await run(commands.ungroupClips(selectedClips()));
+}
+
 /** F1.50: moves the sound of the selected video clips to linked audio clips; selects those. */
 export async function detachSelectedAudio() {
   selectCreated(await run(commands.detachAudio(selectedClips())));

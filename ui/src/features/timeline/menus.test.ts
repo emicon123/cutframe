@@ -14,6 +14,8 @@ describe("contextMenuItems", () => {
       "copy",
       "cut",
       "duplicate",
+      "group",
+      "ungroup",
       "link-toggle",
       "detach-audio",
       "freeze-frame",

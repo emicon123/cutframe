@@ -40,6 +40,8 @@ const ctx = (overrides: Partial<ActionContext> = {}): ActionContext => ({
   gapSelected: false,
   cutSelected: false,
   linkToggle: null,
+  canGroup: false,
+  canUngroup: false,
   canDetach: false,
   canReplace: false,
   canReverse: false,
@@ -279,6 +281,8 @@ describe("shortcutGroups", () => {
       { id: "clear-range", label: t.edit.clearRange, keys: ["Shift+I", "Shift+O"] },
       { id: "select-forward", label: t.edit.selectForward, keys: ["Ctrl+Shift+Right"] },
       { id: "select-backward", label: t.edit.selectBackward, keys: ["Ctrl+Shift+Left"] },
+      { id: "group", label: t.edit.group, keys: ["Ctrl+G"] },
+      { id: "ungroup", label: t.edit.ungroup, keys: ["Ctrl+Shift+G"] },
       { id: "freeze-frame", label: t.edit.freezeFrame, keys: ["Shift+F"] },
       { id: "add-text", label: t.edit.addText, keys: ["T"] },
       { id: "edit-text", label: t.edit.editText, keys: [t.keys.enter] },
@@ -485,6 +489,22 @@ describe("timeline edit actions", () => {
     expect(item(ctx({ linkToggle: "link", editorOpen: false }), "link-toggle")?.disabled).toBe(true);
   });
 
+  it("offers group and ungroup with their shortcuts when they apply", () => {
+    expect(item(ctx(), "group")).toMatchObject({
+      label: t.edit.group,
+      disabled: true,
+      shortcut: "Ctrl+G",
+    });
+    expect(item(ctx({ canGroup: true }), "group")?.disabled).toBe(false);
+    expect(item(ctx(), "ungroup")).toMatchObject({
+      label: t.edit.ungroup,
+      disabled: true,
+      shortcut: "Ctrl+Shift+G",
+    });
+    expect(item(ctx({ canUngroup: true }), "ungroup")?.disabled).toBe(false);
+    expect(item(ctx({ canUngroup: true, editorOpen: false }), "ungroup")?.disabled).toBe(true);
+  });
+
   it("enables detach audio only for clips that still make sound", () => {
     expect(item(ctx({ clipsSelected: true }), "detach-audio")?.disabled).toBe(true);
     expect(item(ctx({ clipsSelected: true, canDetach: true }), "detach-audio")?.disabled).toBe(false);
@@ -581,11 +601,18 @@ describe("clipFlags", () => {
     },
   } as unknown as ProjectState;
 
+  it("derives group and ungroup from the selection with its companions", () => {
+    expect(clipFlags(state, ["a", "b"])).toMatchObject({ canGroup: true, canUngroup: false });
+    expect(clipFlags(state, ["a"])).toMatchObject({ canGroup: false, canUngroup: false });
+  });
+
   it("derives the link toggle and detach from the selected clips", () => {
     expect(clipFlags(state, ["a", "b"])).toMatchObject({ linkToggle: "link", canDetach: true });
     expect(clipFlags(state, ["b"])).toMatchObject({ linkToggle: null, canDetach: false });
     expect(clipFlags(null, ["a"])).toEqual({
       linkToggle: null,
+      canGroup: false,
+      canUngroup: false,
       canDetach: false,
       canReplace: false,
       canReverse: false,

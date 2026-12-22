@@ -190,6 +190,8 @@ export const pl: Translations = {
     paste: "Wklej",
     duplicate: "Duplikuj",
     magnetic: "Magnetyczna ścieżka główna",
+    group: "Grupuj klipy",
+    ungroup: "Rozgrupuj klipy",
     linkToggle: "Połącz / rozłącz klipy",
     link: "Połącz klipy",
     unlink: "Rozłącz klipy",

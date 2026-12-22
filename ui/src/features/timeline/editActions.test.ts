@@ -12,6 +12,7 @@ import {
   deleteSelection,
   detachSelectedAudio,
   freezeAtPlayhead,
+  groupSelection,
   moveTrack,
   nudgeSelection,
   pasteAtPlayhead,
@@ -22,6 +23,7 @@ import {
   toggleLinkSelection,
   toggleReverseSelection,
   trimToPlayhead,
+  ungroupSelection,
 } from "./editActions";
 
 const empty: IpcError = { kind: "invalidEdit", message: "the clipboard is empty" };
@@ -202,6 +204,8 @@ describe("link, detach and track actions over IPC", () => {
     mockCommands({
       linkClips: record("link", null),
       unlinkClips: record("unlink", null),
+      groupClips: record("group", null),
+      ungroupClips: record("ungroup", null),
       detachAudio: record("detach", ["new-audio"] as string[]),
       replaceClipMedia: record("replace", null),
       setTrackFlag: record("flag", null),
@@ -236,6 +240,16 @@ describe("link, detach and track actions over IPC", () => {
     setSelection(["v", "m"]);
     await toggleLinkSelection();
     expect(calls).toEqual([["link", { clips: ["v", "m"] }]]);
+  });
+
+  it("groups and ungroups the selection", async () => {
+    setSelection(["v", "m"]);
+    await groupSelection();
+    await ungroupSelection();
+    expect(calls).toEqual([
+      ["group", { clips: ["v", "m"] }],
+      ["ungroup", { clips: ["v", "m"] }],
+    ]);
   });
 
   it("sends nothing when the toggle does not apply", async () => {

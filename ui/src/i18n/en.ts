@@ -234,6 +234,8 @@ export const en = {
     paste: "Paste",
     duplicate: "Duplicate",
     magnetic: "Magnetic main track",
+    group: "Group clips",
+    ungroup: "Ungroup clips",
     /** Static name of the link toggle (shortcut reference); the menu shows `link` or `unlink`. */
     linkToggle: "Link / unlink clips",
     link: "Link clips",

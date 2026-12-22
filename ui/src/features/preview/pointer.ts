@@ -56,7 +56,7 @@ import {
   startTracking,
 } from "@/features/tracking/objectTracking";
 import { boxFromDrag, isBigEnough, type ScreenRegion } from "@/features/tracking/regionDraw";
-import { withLinked } from "@/features/timeline/selection";
+import { withCompanions } from "@/features/timeline/selection";
 import { beginGesture, type Gesture } from "@/ipc/gesture";
 import { isZoomWheel } from "@/lib/platform";
 import { playheadStore } from "@/stores/playheadStore";
@@ -243,7 +243,8 @@ export const appPointerDeps: PreviewPointerDeps = {
   pan: () => usePreviewStore.getState().pan,
   dragPan: dragPreviewPan,
   selection: () => selectionStore.getState().clips,
-  select: (clip) => setSelection(withLinked(useProjectStore.getState().state?.project.tracks ?? [], [clip])),
+  select: (clip) =>
+    setSelection(withCompanions(useProjectStore.getState().state?.project.tracks ?? [], [clip])),
   clear: clearSelection,
   prepare: prepareClip,
   values: clipValues,
