@@ -617,6 +617,7 @@ flowchart TB
 - [ADR-0004 — Threading and model ownership](../adr/0004-threading-and-model-ownership.md)
 - [ADR-0005 — Preview presentation per platform](../adr/0005-preview-presentation-per-platform.md)
 - [render-graph design](../design/render-graph.md), [playback design](../design/playback.md)
+- **Target.** [compound-group-speed-curves design](../design/compound-group-speed-curves.md) (task 0640): nested render plans
 - [05 — IPC contract](05-ipc-contract.md): preview commands, `AppInfo`
 - [06 — Media pipeline](06-media-pipeline.md): `/preview/frame`, preview products
 - [diagrams/070 — Preview presentation](diagrams/070-preview-presentation.md)

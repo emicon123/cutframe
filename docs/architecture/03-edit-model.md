@@ -299,6 +299,8 @@ gesture is impossible.
   from base
 - [ADR-0003 — IPC conventions](../adr/0003-ipc-conventions.md): stable keys and `editPhase`
 - [timeline-editing design](../design/timeline-editing.md): the full behavioural spec
+- **Target.** [compound-group-speed-curves design](../design/compound-group-speed-curves.md) (task 0640): groups, `SetSpeedCurve`,
+  combine/uncombine, editing an open compound
 - [02 — Domain model](02-domain-model.md), [05 — IPC contract](05-ipc-contract.md)
 - [diagrams/030 — Command and gesture](diagrams/030-command-and-gesture.md),
   [diagrams/020 — Timeline model](diagrams/020-timeline-model.md)

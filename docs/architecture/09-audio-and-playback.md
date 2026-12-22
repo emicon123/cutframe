@@ -346,6 +346,8 @@ feeder or export thread; the callback is unchanged.
 ## Links
 
 - [playback design](../design/playback.md), [export design](../design/export.md) (mixer reuse)
+- **Target.** [compound-group-speed-curves design](../design/compound-group-speed-curves.md) (task 0640): curved voices, compound
+  sound
 - [ADR-0004 — Threading and model ownership](../adr/0004-threading-and-model-ownership.md)
 - [07 — Preview and render](07-preview-and-render.md): transport, frame choice, scheduler, ticks
 - [05 — IPC contract](05-ipc-contract.md): transport commands and `playback-tick`

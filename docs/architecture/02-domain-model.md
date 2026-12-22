@@ -473,4 +473,6 @@ project JSON in TypeScript.
 - [04 — Persistence and lifecycle](04-persistence-and-lifecycle.md): migrations and the file on disk
 - [05 — IPC contract](05-ipc-contract.md): every view type and stable key
 - [06 — Media pipeline](06-media-pipeline.md): how the probe fills `MediaInfo`
+- **Target.** [compound-group-speed-curves design](../design/compound-group-speed-curves.md) (task 0640): `Clip.group`, speed
+  curves, compound clips
 - [diagrams/020 — Timeline model](diagrams/020-timeline-model.md)
