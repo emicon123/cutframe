@@ -488,6 +488,47 @@ fn copy_planes(frame: &AVFrame, layout: PlaneLayout, depth: SampleDepth) -> CpuF
     out
 }
 
+/// The swscale matrix id (`SWS_CS_*`) of `frame`'s Y'CbCr and whether its code values are full
+/// range, with the same defaults for untagged streams as the convert pass.
+pub(crate) fn sws_colorimetry(frame: &AVFrame) -> (c_int, bool) {
+    let src_rgb = descriptor(frame.format).is_some_and(|d| {
+        d.flags & u64::from(ffi::AV_PIX_FMT_FLAG_RGB | ffi::AV_PIX_FMT_FLAG_PAL) != 0
+    });
+    let matrix = match frame.colorspace {
+        ffi::AVCOL_SPC_BT709 | ffi::AVCOL_SPC_SMPTE240M => ffi::SWS_CS_ITU709,
+        ffi::AVCOL_SPC_BT2020_NCL | ffi::AVCOL_SPC_BT2020_CL => ffi::SWS_CS_BT2020,
+        ffi::AVCOL_SPC_BT470BG | ffi::AVCOL_SPC_SMPTE170M | ffi::AVCOL_SPC_FCC => {
+            ffi::SWS_CS_ITU601
+        }
+        _ if frame.height >= 720 => ffi::SWS_CS_ITU709,
+        _ => ffi::SWS_CS_ITU601,
+    } as c_int;
+    let name = pixel_format_name(frame.format);
+    let full = match frame.color_range {
+        ffi::AVCOL_RANGE_JPEG => true,
+        ffi::AVCOL_RANGE_MPEG => false,
+        _ => {
+            src_rgb
+                || name.starts_with("yuvj")
+                || name.starts_with("gray")
+                || name.starts_with("ya")
+        }
+    };
+    (matrix, full)
+}
+
+/// The deprecated full-range `yuvj` formats as their `yuv` twins (the range is set separately).
+pub(crate) fn sws_source_format(format: ffi::AVPixelFormat) -> ffi::AVPixelFormat {
+    match format {
+        ffi::AV_PIX_FMT_YUVJ420P => ffi::AV_PIX_FMT_YUV420P,
+        ffi::AV_PIX_FMT_YUVJ422P => ffi::AV_PIX_FMT_YUV422P,
+        ffi::AV_PIX_FMT_YUVJ444P => ffi::AV_PIX_FMT_YUV444P,
+        ffi::AV_PIX_FMT_YUVJ440P => ffi::AV_PIX_FMT_YUV440P,
+        ffi::AV_PIX_FMT_YUVJ411P => ffi::AV_PIX_FMT_YUV411P,
+        other => other,
+    }
+}
+
 /// A `sws_scale` context for one source format and size, and its reused output frame.
 struct Scaler {
     ctx: *mut ffi::SwsContext,
@@ -544,14 +585,7 @@ impl Scaler {
     }
 
     fn new(frame: &AVFrame, target: ffi::AVPixelFormat) -> Result<Self, MediaError> {
-        let src_format = match frame.format {
-            ffi::AV_PIX_FMT_YUVJ420P => ffi::AV_PIX_FMT_YUV420P,
-            ffi::AV_PIX_FMT_YUVJ422P => ffi::AV_PIX_FMT_YUV422P,
-            ffi::AV_PIX_FMT_YUVJ444P => ffi::AV_PIX_FMT_YUV444P,
-            ffi::AV_PIX_FMT_YUVJ440P => ffi::AV_PIX_FMT_YUV440P,
-            ffi::AV_PIX_FMT_YUVJ411P => ffi::AV_PIX_FMT_YUV411P,
-            other => other,
-        };
+        let src_format = sws_source_format(frame.format);
         let flags = ffi::SWS_POINT | ffi::SWS_ACCURATE_RND | ffi::SWS_FULL_CHR_H_INT;
         // SAFETY: valid sizes and formats; checked for NULL below and freed in `Drop`.
         let ctx = unsafe {
@@ -601,29 +635,7 @@ impl Scaler {
     /// and range and writes full-range RGB.
     fn set_colorimetry(&self, frame: &AVFrame, target: ffi::AVPixelFormat) {
         let rgb_out = matches!(target, ffi::AV_PIX_FMT_RGBA | ffi::AV_PIX_FMT_RGBA64LE);
-        let src_rgb = descriptor(frame.format).is_some_and(|d| {
-            d.flags & u64::from(ffi::AV_PIX_FMT_FLAG_RGB | ffi::AV_PIX_FMT_FLAG_PAL) != 0
-        });
-        let matrix = match frame.colorspace {
-            ffi::AVCOL_SPC_BT709 | ffi::AVCOL_SPC_SMPTE240M => ffi::SWS_CS_ITU709,
-            ffi::AVCOL_SPC_BT2020_NCL | ffi::AVCOL_SPC_BT2020_CL => ffi::SWS_CS_BT2020,
-            ffi::AVCOL_SPC_BT470BG | ffi::AVCOL_SPC_SMPTE170M | ffi::AVCOL_SPC_FCC => {
-                ffi::SWS_CS_ITU601
-            }
-            _ if frame.height >= 720 => ffi::SWS_CS_ITU709,
-            _ => ffi::SWS_CS_ITU601,
-        } as c_int;
-        let name = pixel_format_name(frame.format);
-        let full = match frame.color_range {
-            ffi::AVCOL_RANGE_JPEG => true,
-            ffi::AVCOL_RANGE_MPEG => false,
-            _ => {
-                src_rgb
-                    || name.starts_with("yuvj")
-                    || name.starts_with("gray")
-                    || name.starts_with("ya")
-            }
-        };
+        let (matrix, full) = sws_colorimetry(frame);
         let dst_full = if rgb_out { true } else { full };
         // SAFETY: `ctx` is valid; the coefficient tables are static.
         unsafe {

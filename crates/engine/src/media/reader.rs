@@ -146,6 +146,17 @@ impl<'c> VideoReader<'c> {
         &self.decoder
     }
 
+    /// The time base of the stream's timestamps.
+    pub(crate) fn time_base(&self) -> ffi::AVRational {
+        self.time_base
+    }
+
+    /// Drops the frames before the first keyframe, as after a [`seek`](Self::seek): the first
+    /// frame is then the one the preview's readers find first. Call right after opening.
+    pub(crate) fn start_at_keyframe(&mut self) {
+        self.need_key = true;
+    }
+
     /// Which frames the decoder skips from the next packet on (`AVCodecContext::skip_frame`):
     /// `AVDISCARD_DEFAULT`, `AVDISCARD_NONREF` (catch-up) or `AVDISCARD_NONKEY` (keyframes only).
     pub(crate) fn set_skip_frame(&mut self, discard: ffi::AVDiscard) {

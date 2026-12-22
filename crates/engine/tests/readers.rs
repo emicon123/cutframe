@@ -198,7 +198,7 @@ fn a_missing_file_is_offline_and_reported_once() {
         .iter()
         .filter_map(|e| match e {
             ReaderEvent::MediaUnavailable(id) => Some(*id),
-            ReaderEvent::FrameReady => None,
+            ReaderEvent::FrameReady | ReaderEvent::DerivedFailed(_) => None,
         })
         .collect();
     assert_eq!(unavailable, vec![asset.id, image.id], "once per media");

@@ -55,6 +55,23 @@ pub(crate) struct ReaderSource {
     /// Duration of one source frame (from the average frame rate; 1/30 s when unknown), for the
     /// catch-up rule.
     pub frame: Time,
+    /// The hash of the derived file `path` is; `None` for the original.
+    pub derived: Option<String>,
+}
+
+impl ReaderSource {
+    /// Reports that the media cannot be read. Not for a derived file, whose failure says nothing
+    /// about the media: the pool sees the failed reader and goes back to the original.
+    fn report(&self, notifier: &Notifier, kind: PlaceholderKind, err: &MediaError) {
+        if let Some(hash) = &self.derived {
+            tracing::debug!(media = %self.media, hash, %err, "cannot read a derived file");
+            return;
+        }
+        match kind {
+            PlaceholderKind::Offline => notifier.media_unavailable(self.media, err),
+            PlaceholderKind::DecodeError => notifier.decode_failed(self.media, err),
+        }
+    }
 }
 
 /// The hardware decoder a reader may open.
@@ -378,6 +395,11 @@ impl Reader {
         self.source.source
     }
 
+    /// The hash of the derived file it reads, if it does not read the original.
+    pub fn derived(&self) -> Option<&str> {
+        self.source.derived.as_deref()
+    }
+
     pub fn target(&self) -> Option<Time> {
         self.shared.lock().queue.target()
     }
@@ -617,7 +639,7 @@ impl<'c> Decoder<'c> {
                 }
                 Err(err) if placeholder_for(&err) == PlaceholderKind::Offline => return Err(err),
                 Err(err) => {
-                    if config.memory.fall_back(source.media, DecodePath::Software) {
+                    if config.memory.fall_back(source.source, DecodePath::Software) {
                         tracing::info!(media = %source.media, %err, "no hardware decoder for this stream; decoding in software");
                     }
                 }
@@ -648,7 +670,7 @@ impl<'c> Decoder<'c> {
                 }
                 Err(err) if placeholder_for(&err) == PlaceholderKind::Offline => return Err(err),
                 Err(err) => {
-                    if config.memory.fall_back(source.media, DecodePath::Software) {
+                    if config.memory.fall_back(source.source, DecodePath::Software) {
                         tracing::info!(media = %source.media, %err, "no VideoToolbox decoder for this stream; decoding in software");
                     }
                 }
@@ -719,7 +741,7 @@ impl<'c> Decoder<'c> {
                         frame = back;
                         self.wrapper = None;
                         self.path = DecodePath::Download;
-                        if memory.fall_back(source.media, DecodePath::Download) {
+                        if memory.fall_back(source.source, DecodePath::Download) {
                             tracing::warn!(media = %source.media, %err, "zero-copy wrap failed; downloading hardware frames");
                         }
                     }
@@ -828,10 +850,7 @@ fn run(shared: &Shared, mut config: ReaderConfig) {
         Some(Ok(decoder)) => decoder,
         Some(Err(err)) => {
             let kind = placeholder_for(&err);
-            match kind {
-                PlaceholderKind::Offline => shared.notifier.media_unavailable(source.media, &err),
-                PlaceholderKind::DecodeError => shared.notifier.decode_failed(source.media, &err),
-            }
+            source.report(&shared.notifier, kind, &err);
             shared.fail(kind);
             return;
         }
@@ -914,7 +933,7 @@ fn run(shared: &Shared, mut config: ReaderConfig) {
         match failure {
             Failure::Cancelled => {}
             Failure::Hardware(err) => {
-                if memory.fall_back(source.media, DecodePath::Software) {
+                if memory.fall_back(source.source, DecodePath::Software) {
                     tracing::warn!(
                         media = %source.media, %err, hw_active = decoder.hw_active(),
                         "hardware decode failed; reopening in software"
@@ -928,9 +947,7 @@ fn run(shared: &Shared, mut config: ReaderConfig) {
                     Some(Ok(decoder)) => decoder,
                     Some(Err(err)) => {
                         let kind = placeholder_for(&err);
-                        if kind == PlaceholderKind::Offline {
-                            shared.notifier.media_unavailable(source.media, &err);
-                        }
+                        source.report(&shared.notifier, kind, &err);
                         shared.fail(kind);
                         return;
                     }
@@ -945,7 +962,7 @@ fn run(shared: &Shared, mut config: ReaderConfig) {
             Failure::Decode(err) => {
                 tracing::debug!(media = %source.media, %err, "video decode error");
                 if failures.record(Instant::now()) {
-                    shared.notifier.decode_failed(source.media, &err);
+                    source.report(&shared.notifier, PlaceholderKind::DecodeError, &err);
                     shared.fail(PlaceholderKind::DecodeError);
                     return;
                 }

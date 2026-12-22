@@ -9,6 +9,7 @@
 //! - [`analysis`]: small upright frames on a media-time grid for face detection.
 //! - [`cache`]: the content-keyed preview cache on disk.
 //! - [`derived`]: the store of derived video files (preview proxies) with its size limit.
+//! - [`proxy`]: which media get a preview proxy, and making one.
 //! - `d3d12` (Windows): D3D12VA hardware decode on the render device and zero-copy frames.
 //! - `videotoolbox` (macOS): VideoToolbox hardware decode with frames copied back to the CPU.
 //! - [`readers`]: the video reader threads and the frame provider of the render graph.
@@ -31,6 +32,7 @@ pub(crate) mod input;
 pub mod picture;
 pub mod previews;
 pub mod probe;
+pub mod proxy;
 mod reader;
 pub mod readers;
 pub mod still;

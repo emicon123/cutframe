@@ -60,7 +60,7 @@
 //! whether a held context is still the current one.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -70,7 +70,7 @@ use arc_swap::{ArcSwap, ArcSwapOption};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded, unbounded};
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 
-use crate::media::readers::{ReaderEvent, ReaderOptions, ReaderPool};
+use crate::media::readers::{PreviewSources, ReaderEvent, ReaderOptions, ReaderPool};
 use crate::playback::pacing::{
     FramePicker, PREROLL_TIMEOUT, RefreshEstimate, TickDue, TickThrottle, reached_end,
 };
@@ -96,6 +96,15 @@ pub type GpuChanged = Box<dyn Fn(GpuInfo, bool) + Send>;
 /// or unreadable (render-graph.md §10). The shell marks the media offline (media-import.md
 /// §6.6).
 pub type MediaUnavailable = Arc<dyn Fn(MediaId) + Send + Sync>;
+
+/// Called on the preview thread, once per failure, with the hash of a derived file (a proxy)
+/// that cannot be read. The preview already reads the original again; the shell deletes the file
+/// and publishes sources without it ([`PreviewHandle::set_sources`]). Must not block.
+pub type DerivedFailed = Arc<dyn Fn(String) + Send + Sync>;
+
+/// Called on the preview thread when the number of visible video layers drawn from proxies
+/// changes (the "Proxy" badge shows while it is not 0). Must not block.
+pub type ProxyLayers = Box<dyn Fn(u32) + Send>;
 
 /// Called on the preview thread with a new layout of the paused frame on screen (see the module
 /// docs); the shell emits `preview-layout`. Must not block.
@@ -133,6 +142,11 @@ pub struct PreviewSetup {
     /// The project's parsed LUTs (task 0540 §B); the shell fills it and calls
     /// [`PreviewHandle::request_redraw`] after a change.
     pub luts: crate::render::LutStore,
+    /// The derived files the preview reads instead of originals (performance.md §4.3); change
+    /// them with [`PreviewHandle::set_sources`]. Nothing but the preview's readers sees them.
+    pub sources: PreviewSources,
+    pub on_derived_failed: DerivedFailed,
+    pub on_proxy_layers: ProxyLayers,
 }
 
 impl std::fmt::Debug for PreviewSetup {
@@ -179,6 +193,9 @@ impl PreviewSetup {
             fonts: crate::text::FontLibraryHandle::empty(),
             catalog: Arc::new(app_core::effects::EffectCatalog::default()),
             luts: crate::render::LutStore::default(),
+            sources: PreviewSources::default(),
+            on_derived_failed: Arc::new(|_| {}),
+            on_proxy_layers: Box::new(|_| {}),
         }
     }
 }
@@ -226,6 +243,8 @@ enum Message {
     SetCompare(bool),
     /// The shell published a new project snapshot.
     SnapshotChanged,
+    /// New [`PreviewSources`] were stored.
+    SourcesChanged,
     /// The playhead moved ([`TransportShared`] already holds the new time).
     Seek {
         generation: u32,
@@ -261,6 +280,7 @@ impl std::fmt::Debug for Message {
             Message::SetOverlay(_) => "SetOverlay",
             Message::SetCompare(_) => "SetCompare",
             Message::SnapshotChanged => "SnapshotChanged",
+            Message::SourcesChanged => "SourcesChanged",
             Message::Seek { .. } => "Seek",
             Message::Transport => "Transport",
             Message::Skim => "Skim",
@@ -323,6 +343,10 @@ pub struct PreviewHandle {
     presented: Arc<AtomicU64>,
     /// The last layout published by the render thread.
     layout: Arc<ArcSwap<PreviewLayout>>,
+    /// The derived files the render thread's readers may read.
+    sources: Arc<ArcSwap<PreviewSources>>,
+    /// Visible layers drawn from proxies in the last frame.
+    proxy_layers: Arc<AtomicU32>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -406,6 +430,10 @@ impl PreviewHandle {
             fonts: setup.fonts,
             catalog: setup.catalog,
             luts: setup.luts,
+            sources: Arc::new(ArcSwap::from_pointee(setup.sources)),
+            on_derived_failed: setup.on_derived_failed,
+            proxy_layers: Arc::new(AtomicU32::new(0)),
+            on_proxy_layers: setup.on_proxy_layers,
         };
         let mut handle = Self {
             tx,
@@ -417,6 +445,8 @@ impl PreviewHandle {
             available: Arc::clone(&shared.available),
             presented: Arc::clone(&shared.presented),
             layout,
+            sources: Arc::clone(&shared.sources),
+            proxy_layers: Arc::clone(&shared.proxy_layers),
             thread: None,
         };
         let thread = thread::Builder::new()
@@ -529,6 +559,25 @@ impl PreviewHandle {
         self.send(Message::SnapshotChanged);
     }
 
+    /// Replaces the derived files the preview reads instead of originals, and redraws. The
+    /// readers of files that are not in `sources` any more close as soon as the render thread
+    /// gets to it, also while hidden, so the files can then be deleted (pin the files of
+    /// `sources` first: `DerivedStore::set_pinned`). Never blocks.
+    pub fn set_sources(&self, sources: PreviewSources) {
+        self.sources.store(Arc::new(sources));
+        self.send(Message::SourcesChanged);
+    }
+
+    /// The derived files the preview may read now.
+    pub fn sources(&self) -> Arc<PreviewSources> {
+        self.sources.load_full()
+    }
+
+    /// Visible video layers drawn from proxies in the last frame in the window.
+    pub fn proxy_layers(&self) -> u32 {
+        self.proxy_layers.load(Ordering::Relaxed)
+    }
+
     /// Moves the playhead to `time`, clamped to `0..=duration` of the current snapshot, and
     /// redraws (see [`Playback::seek`]: `Exact` while playing prerolls again, `Scrub` pauses).
     /// Returns the new seek generation. Never blocks.
@@ -609,6 +658,7 @@ pub enum Wake {
     SetOverlay(PreviewOverlay),
     SetCompare(bool),
     SnapshotChanged,
+    SourcesChanged,
     Seek {
         generation: u32,
         mode: SeekMode,
@@ -643,6 +693,7 @@ impl WakeProbe {
             Message::SetOverlay(overlay) => Wake::SetOverlay(overlay),
             Message::SetCompare(on) => Wake::SetCompare(on),
             Message::SnapshotChanged => Wake::SnapshotChanged,
+            Message::SourcesChanged => Wake::SourcesChanged,
             Message::Seek { generation, mode } => Wake::Seek { generation, mode },
             Message::Transport => Wake::Transport,
             Message::Skim => Wake::Skim,
@@ -665,7 +716,8 @@ impl PreviewHandle {
     pub fn detached(snapshot: Arc<ArcSwap<Project>>) -> (Self, WakeProbe) {
         let (tx, rx) = unbounded();
         let frame_ready = FrameReadyNotifier::new(tx.clone());
-        let playback = Self::new_playback(&PreviewSetup::new(snapshot), &tx);
+        let setup = PreviewSetup::new(snapshot);
+        let playback = Self::new_playback(&setup, &tx);
         let handle = Self {
             tx,
             playback,
@@ -675,6 +727,8 @@ impl PreviewHandle {
             available: Arc::new(AtomicBool::new(true)),
             presented: Arc::new(AtomicU64::new(0)),
             layout: Arc::new(ArcSwap::from_pointee(PreviewLayout::default())),
+            sources: Arc::new(ArcSwap::from_pointee(setup.sources)),
+            proxy_layers: Arc::new(AtomicU32::new(0)),
             thread: None,
         };
         (handle, WakeProbe { rx, frame_ready })
@@ -749,6 +803,11 @@ struct Shared {
     fonts: crate::text::FontLibraryHandle,
     catalog: Arc<app_core::effects::EffectCatalog>,
     luts: crate::render::LutStore,
+    /// Read by the scene's readers only.
+    sources: Arc<ArcSwap<PreviewSources>>,
+    on_derived_failed: DerivedFailed,
+    proxy_layers: Arc<AtomicU32>,
+    on_proxy_layers: ProxyLayers,
 }
 
 /// Publishes the layout of the paused frame on screen: only when it differs from the last one
@@ -1036,12 +1095,16 @@ impl Scene {
     fn new(gpu: &Arc<GpuContext>, shared: &Shared) -> Self {
         let notifier = shared.frame_ready.clone();
         let unavailable = Arc::clone(&shared.on_media_unavailable);
-        let readers = ReaderPool::new(
+        let derived_failed = Arc::clone(&shared.on_derived_failed);
+        // The only pool that may read derived files (performance.md §4.3).
+        let readers = ReaderPool::for_preview(
             Some(Arc::clone(gpu)),
             ReaderOptions::default(),
+            Arc::clone(&shared.sources),
             move |event| match event {
                 ReaderEvent::FrameReady => notifier.notify(),
                 ReaderEvent::MediaUnavailable(media) => unavailable(media),
+                ReaderEvent::DerivedFailed(hash) => derived_failed(hash),
             },
         );
         let mut compositor = Compositor::new(gpu);
@@ -1774,6 +1837,12 @@ impl RenderLoop {
                 Handled::Redraw
             }
             Message::SnapshotChanged | Message::Skim => Handled::Redraw,
+            Message::SourcesChanged => {
+                if let Some(scene) = &mut self.scene {
+                    scene.readers.refresh_sources();
+                }
+                Handled::Redraw
+            }
             Message::Redraw => {
                 self.force_present = true;
                 Handled::Redraw
@@ -1949,6 +2018,15 @@ impl RenderLoop {
         );
         self.canvas = canvas;
         self.before = before;
+        let proxy_layers = self.scene().readers.proxy_layers();
+        if self
+            .shared
+            .proxy_layers
+            .swap(proxy_layers, Ordering::Relaxed)
+            != proxy_layers
+        {
+            (self.shared.on_proxy_layers)(proxy_layers);
+        }
         let late_layers = composed.late_layers;
         let rect = present_rect(canvas_size, surface_size, self.view);
         let layout = (!always).then(|| self.layout(&project, rect));

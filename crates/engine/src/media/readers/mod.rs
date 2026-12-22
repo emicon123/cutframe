@@ -20,31 +20,40 @@
 //! The owner gets [`ReaderEvent`]s through the callback given to [`ReaderPool::new`], from
 //! reader threads: `FrameReady` (coalesced: at most one until the next lookup that waits) and
 //! `MediaUnavailable` (once per media and pool).
+//!
+//! **Originals only.** [`ReaderPool::new`] reads the files of the project's media and nothing
+//! else. Only the preview's pool, made with [`ReaderPool::for_preview`], can be given derived
+//! files ([`PreviewSources`]): it reads a media's proxy where there is one, with the original's
+//! stream info, and goes back to the original when the proxy fails (`DerivedFailed`).
 
 mod decode_path;
 mod image;
 mod queue;
+mod sources;
 mod window;
 mod worker;
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use app_core::media::{MediaId, VideoStreamInfo};
 use app_core::{Project, Time};
+use arc_swap::ArcSwap;
 
 pub use decode_path::DecodePath;
+pub(crate) use decode_path::software_threads_here as software_decode_threads;
+pub use sources::PreviewSources;
 
 use self::decode_path::{
     HwSlots, PathInputs, PathMemory, hw_decode_allowed_by_env, initial_path, software_threads_here,
 };
 use self::image::{ImageCache, ImageJob};
 use self::queue::{CPU_QUEUE_BYTES, Mode};
+use self::sources::BindingFile;
 use self::window::REVERSE_WINDOW_BYTES;
 use self::worker::{Reader, ReaderConfig, ReaderSource, Steering};
 use super::error::{MediaError, MediaErrorKind};
@@ -83,7 +92,7 @@ pub(crate) const RETRY_AFTER: Duration = Duration::from_secs(5);
 pub(crate) const EXACT_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// What the pool reports to its owner (called from reader threads).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReaderEvent {
     /// A frame that a `BestAvailable` lookup did not have yet arrived (or its reader failed):
     /// draw again. Coalesced: sent at most once until a later lookup has to wait again.
@@ -91,6 +100,10 @@ pub enum ReaderEvent {
     /// The media's file is missing or unreadable. Sent once per media; the shell sets
     /// `MediaStatus::Offline` (media-import.md §6.6).
     MediaUnavailable(MediaId),
+    /// The derived file with this hash cannot be read. Sent once, from the pool's thread, and
+    /// only by a pool made with [`ReaderPool::for_preview`]. The pool reads the original again
+    /// until sources without this file were published; the shell deletes it.
+    DerivedFailed(String),
 }
 
 /// Reader limits (playback.md §7; export uses fewer, render-graph.md §4.5).
@@ -182,6 +195,11 @@ impl Notifier {
         set.lock().map(|mut set| set.insert(media)).unwrap_or(false)
     }
 
+    /// Reports a derived file that cannot be read (the pool does this once per file).
+    fn derived_failed(&self, hash: &str) {
+        (self.sink)(ReaderEvent::DerivedFailed(hash.to_owned()));
+    }
+
     /// Reports an offline media once.
     pub fn media_unavailable(&self, media: MediaId, err: &MediaError) {
         if Self::first(&self.unavailable, media) {
@@ -204,29 +222,38 @@ const DEFAULT_SOURCE_FRAME: Time = Time(app_core::FLICKS_PER_SECOND / 30);
 /// What the pool knows about one media of the snapshot.
 #[derive(Debug, Clone)]
 struct Binding {
-    path: PathBuf,
-    origin: Time,
+    /// The fingerprint hash: the key of derived files.
+    hash: String,
+    /// The original's stream info, whatever file is read.
     video: Option<VideoStreamInfo>,
-    /// [`crate::render::frames::FrameId::source`] of its video frames.
+    original: BindingFile,
+    /// The file video readers open: the original, or a derived file in the preview.
+    file: BindingFile,
+    /// [`crate::render::frames::FrameId::source`] of the video frames read from `file`.
     source: u64,
     /// An animated WebP: served from [`ReaderPool`]'s decoded animations, not a video reader.
     webp_animation: bool,
 }
 
 impl Binding {
+    /// Bound to the original.
     fn of(asset: &app_core::MediaAsset) -> Self {
         let video = asset.info.video.clone();
-        let mut hasher = DefaultHasher::new();
-        asset.path.absolute.hash(&mut hasher);
-        video.as_ref().map(|v| v.stream_index).hash(&mut hasher);
-        asset.info.origin.hash(&mut hasher);
+        let original = BindingFile::original(asset, video.as_ref());
         Self {
-            path: PathBuf::from(&asset.path.absolute),
-            origin: asset.info.origin,
+            hash: asset.fingerprint.hash.clone(),
             video,
-            source: hasher.finish(),
+            file: original.clone(),
+            source: original.source(),
+            original,
             webp_animation: asset.info.webp_animation(),
         }
+    }
+
+    /// Reads `file` from now on.
+    fn bind(&mut self, file: BindingFile) {
+        self.source = file.source();
+        self.file = file;
     }
 
     /// One source frame, from the stream's average frame rate.
@@ -245,7 +272,7 @@ impl Binding {
     /// The source id of the image decoded with long side at most `max_long_side`.
     fn image_source(&self, max_long_side: u32) -> u64 {
         let mut hasher = DefaultHasher::new();
-        self.source.hash(&mut hasher);
+        self.original.source().hash(&mut hasher);
         max_long_side.hash(&mut hasher);
         hasher.finish()
     }
@@ -283,7 +310,10 @@ pub struct ReaderPool {
     software_threads: i32,
     memory: Arc<PathMemory>,
     notifier: Arc<Notifier>,
-    bindings: HashMap<MediaId, Binding>,
+    /// Shared, so a lookup keeps its binding without copying the paths.
+    bindings: HashMap<MediaId, Arc<Binding>>,
+    /// `None`: originals only.
+    derived: Option<Derived>,
     canvas_long_side: u32,
     readers: Vec<Reader>,
     images: ImageCache,
@@ -302,6 +332,30 @@ pub struct ReaderPool {
     window_bytes: usize,
 }
 
+/// The derived files of a preview pool.
+struct Derived {
+    published: Arc<ArcSwap<PreviewSources>>,
+    /// The sources the bindings were made with.
+    bound: Arc<PreviewSources>,
+    /// Hashes of files that failed. They are not tried again until sources without them were
+    /// published (the shell deletes the file, and may make it again).
+    failed: HashSet<String>,
+    /// Lookups answered from proxies in this frame.
+    proxy_layers: u32,
+}
+
+impl Derived {
+    /// The file `binding` reads now.
+    fn file_for(&self, binding: &Binding) -> BindingFile {
+        self.bound
+            .proxies
+            .get(&binding.hash)
+            .filter(|file| !binding.webp_animation && !self.failed.contains(&file.hash))
+            .filter(|_| binding.video.is_some())
+            .map_or_else(|| binding.original.clone(), BindingFile::proxy)
+    }
+}
+
 impl std::fmt::Debug for ReaderPool {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ReaderPool")
@@ -314,7 +368,26 @@ impl std::fmt::Debug for ReaderPool {
 }
 
 impl ReaderPool {
-    /// A pool decoding for `gpu` (hardware decode needs it; `None` decodes everything in
+    /// The preview's pool: like [`Self::new`], but video frames of media that have a file in
+    /// `sources` are read from it. Only the preview may call this: exports, stills, colour
+    /// sampling and analysis read originals.
+    pub fn for_preview(
+        gpu: Option<Arc<GpuContext>>,
+        options: ReaderOptions,
+        sources: Arc<ArcSwap<PreviewSources>>,
+        events: impl Fn(ReaderEvent) + Send + Sync + 'static,
+    ) -> Self {
+        let mut pool = Self::new(gpu, options, events);
+        pool.derived = Some(Derived {
+            bound: sources.load_full(),
+            published: sources,
+            failed: HashSet::new(),
+            proxy_layers: 0,
+        });
+        pool
+    }
+
+    /// A pool of originals, decoding for `gpu` (hardware decode needs it; `None` decodes everything in
     /// software into CPU frames). `events` is called from reader threads.
     pub fn new(
         gpu: Option<Arc<GpuContext>>,
@@ -368,6 +441,7 @@ impl ReaderPool {
             images: ImageCache::new(Arc::clone(&notifier), options.below_normal_priority),
             notifier,
             bindings: HashMap::new(),
+            derived: None,
             canvas_long_side: 0,
             readers: Vec::new(),
             webp: HashMap::new(),
@@ -389,19 +463,82 @@ impl ReaderPool {
         self.bindings = project
             .media
             .iter()
-            .map(|asset| (asset.id, Binding::of(asset)))
+            .map(|asset| (asset.id, Arc::new(Binding::of(asset))))
             .collect();
+        self.rebind();
+        let bindings = &self.bindings;
+        self.webp.retain(|media, entry| {
+            bindings
+                .get(media)
+                .is_some_and(|b| b.webp_animation && b.source == entry.source)
+        });
+    }
+
+    /// Binds every media to the file it is read from now, and closes the readers of others.
+    fn rebind(&mut self) {
+        if let Some(derived) = &self.derived {
+            for binding in self.bindings.values_mut() {
+                let file = derived.file_for(binding);
+                if file != binding.file {
+                    Arc::make_mut(binding).bind(file);
+                }
+            }
+        }
         let bindings = &self.bindings;
         self.readers.retain(|reader| {
             bindings
                 .get(&reader.media())
                 .is_some_and(|b| b.source == reader.source())
         });
-        self.webp.retain(|media, entry| {
-            bindings
-                .get(media)
-                .is_some_and(|b| b.webp_animation && b.source == entry.source)
-        });
+    }
+
+    /// Takes the sources published last, if they are new: readers of files that are not in them
+    /// any more are closed, so the files can be deleted. Every frame does this too; call it when
+    /// no frame may come (the preview is hidden).
+    pub fn refresh_sources(&mut self) {
+        let Some(derived) = &mut self.derived else {
+            return;
+        };
+        let published = derived.published.load_full();
+        if Arc::ptr_eq(&published, &derived.bound) {
+            return;
+        }
+        derived
+            .failed
+            .retain(|hash| published.proxies.contains_key(hash));
+        derived.bound = published;
+        self.rebind();
+    }
+
+    /// How many video lookups of the current frame were served from proxies (0 for a pool of
+    /// originals): the visible layers drawn from one.
+    pub fn proxy_layers(&self) -> u32 {
+        self.derived.as_ref().map_or(0, |d| d.proxy_layers)
+    }
+
+    /// A derived file failed: reports it once and reads the original from now on.
+    fn derived_failed(&mut self, hash: &str) {
+        let Some(derived) = &mut self.derived else {
+            return;
+        };
+        if derived.failed.insert(hash.to_owned()) {
+            tracing::warn!(hash, "a derived video file failed; reading the original");
+            self.notifier.derived_failed(hash);
+        }
+        self.rebind();
+    }
+
+    /// Finds derived files whose readers failed without a lookup (primed ones).
+    fn check_derived(&mut self) {
+        let failed: Vec<String> = self
+            .readers
+            .iter()
+            .filter(|reader| reader.failed().is_some())
+            .filter_map(|reader| reader.derived().map(str::to_owned))
+            .collect();
+        for hash in failed {
+            self.derived_failed(&hash);
+        }
     }
 
     /// The transport: 0 paused (the default), else the playing rate (+-1, +-2, +-4, +-8).
@@ -561,14 +698,14 @@ impl ReaderPool {
     }
 
     fn spawn(&self, media: MediaId, binding: &Binding, reverse: bool) -> Option<Reader> {
-        let video = binding.video.as_ref()?;
+        binding.video.as_ref()?;
         let path = initial_path(PathInputs {
             hw_allowed: self.hw_allowed,
             hw_device: self.has_hw_device(),
             zero_copy: self.zero_copy,
-            extent: (video.width, video.height),
+            extent: binding.file.extent,
             min_extent: MIN_HW_EXTENT as u32,
-            remembered: self.memory.get(media),
+            remembered: self.memory.get(binding.source),
         });
         #[cfg(windows)]
         let hw = match (path, &self.hw_device, &self.gpu) {
@@ -624,10 +761,11 @@ impl ReaderPool {
             source: ReaderSource {
                 media,
                 source: binding.source,
-                path: binding.path.clone(),
-                stream: video.stream_index,
-                origin: binding.origin,
+                path: binding.file.path.clone(),
+                stream: binding.file.stream,
+                origin: binding.file.origin,
                 frame: binding.source_frame(),
+                derived: binding.file.derived.clone(),
             },
             path,
             #[cfg(any(windows, target_os = "macos"))]
@@ -748,7 +886,12 @@ impl ReaderPool {
             std::collections::hash_map::Entry::Occupied(_) => false,
             std::collections::hash_map::Entry::Vacant(slot) => {
                 let cancel = AtomicBool::new(false);
-                match super::webp::decode_animation(&binding.path, media, binding.source, &cancel) {
+                match super::webp::decode_animation(
+                    &binding.original.path,
+                    media,
+                    binding.source,
+                    &cancel,
+                ) {
                     Ok(animation) => {
                         let bytes = animation.frames.len() as u64
                             * u64::from(animation.size.0)
@@ -807,6 +950,13 @@ impl FrameProvider for ReaderPool {
         self.frame += 1;
         self.notifier.rearm();
         self.close_idle(Instant::now());
+        self.refresh_sources();
+        if self.derived.is_some() {
+            self.check_derived();
+        }
+        if let Some(derived) = &mut self.derived {
+            derived.proxy_layers = 0;
+        }
     }
 
     fn video(
@@ -816,7 +966,7 @@ impl FrameProvider for ReaderPool {
         pace: Pace,
         policy: FetchPolicy,
     ) -> FrameLookup {
-        let Some(binding) = self.bindings.get(&media).cloned() else {
+        let Some(mut binding) = self.bindings.get(&media).cloned() else {
             tracing::debug!(%media, "video lookup of a media that is not in the project");
             return FrameLookup::Failed(PlaceholderKind::Offline);
         };
@@ -827,14 +977,29 @@ impl FrameProvider for ReaderPool {
             return self.webp_frame(media, &binding, sample_time);
         }
         let (reverse, steering) = self.steering(policy, pace);
-        let Some(index) = self.pick(media, &binding, sample_time, reverse) else {
-            return FrameLookup::Missing;
-        };
-        let frame = self.frame;
-        let reader = &mut self.readers[index];
-        reader.last_used = Instant::now();
-        reader.used_in_frame = frame;
-        reader.lookup(sample_time, steering, policy)
+        loop {
+            let Some(index) = self.pick(media, &binding, sample_time, reverse) else {
+                return FrameLookup::Missing;
+            };
+            let frame = self.frame;
+            let reader = &mut self.readers[index];
+            reader.last_used = Instant::now();
+            reader.used_in_frame = frame;
+            let answer = reader.lookup(sample_time, steering, policy);
+            let Some(hash) = &binding.file.derived else {
+                return answer;
+            };
+            if !matches!(answer, FrameLookup::Failed(_)) {
+                if let Some(derived) = &mut self.derived {
+                    derived.proxy_layers += 1;
+                }
+                return answer;
+            }
+            // No placeholder for a broken derived file: ask the original instead.
+            self.derived_failed(hash);
+            let original = binding.original.clone();
+            Arc::make_mut(&mut binding).bind(original);
+        }
     }
 
     fn image(&mut self, media: MediaId, policy: FetchPolicy) -> FrameLookup {
@@ -852,14 +1017,16 @@ impl FrameProvider for ReaderPool {
         let job = ImageJob {
             media,
             source: binding.image_source(max_long_side),
-            path: binding.path.clone(),
+            path: binding.original.path.clone(),
             video,
-            origin: binding.origin,
+            origin: binding.original.origin,
             max_long_side,
         };
         self.images.lookup(job, policy)
     }
 }
 
+#[cfg(test)]
+mod preview_sources_tests;
 #[cfg(test)]
 mod tests;

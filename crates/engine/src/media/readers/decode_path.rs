@@ -6,8 +6,6 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use app_core::media::MediaId;
-
 /// `CUTFRAME_HWDECODE=off` (or `0`, `false`, any case) forces software decode, for debugging and
 /// for the "every fixture renders without hardware decode" check.
 pub(crate) const HWDECODE_ENV: &str = "CUTFRAME_HWDECODE";
@@ -63,7 +61,7 @@ pub(crate) struct PathInputs {
     pub extent: (u32, u32),
     /// Smallest width and height the hardware decoder is opened for.
     pub min_extent: u32,
-    /// What failed for this media earlier in the session.
+    /// What failed for this file earlier in the session.
     pub remembered: Option<DecodePath>,
 }
 
@@ -128,19 +126,20 @@ impl Drop for HwSlot {
     }
 }
 
-/// Hardware paths that failed per media, remembered for the session (render-graph.md §10), so a
-/// new reader of that media starts on the path that works.
+/// Hardware paths that failed per file (the source id of a binding), remembered for the session
+/// (render-graph.md §10), so a new reader of that file starts on the path that works. A proxy does
+/// not inherit what failed for its original.
 #[derive(Debug, Default)]
-pub(crate) struct PathMemory(Mutex<HashMap<MediaId, DecodePath>>);
+pub(crate) struct PathMemory(Mutex<HashMap<u64, DecodePath>>);
 
 impl PathMemory {
-    pub fn get(&self, media: MediaId) -> Option<DecodePath> {
-        self.0.lock().ok()?.get(&media).copied()
+    pub fn get(&self, source: u64) -> Option<DecodePath> {
+        self.0.lock().ok()?.get(&source).copied()
     }
 
-    /// Records that `media` falls back to `path`. True the first time (log it then): a path
+    /// Records that `source` falls back to `path`. True the first time (log it then): a path
     /// only ever moves down, from zero-copy to download to software.
-    pub fn fall_back(&self, media: MediaId, path: DecodePath) -> bool {
+    pub fn fall_back(&self, source: u64, path: DecodePath) -> bool {
         let Ok(mut map) = self.0.lock() else {
             return false;
         };
@@ -149,10 +148,10 @@ impl PathMemory {
             DecodePath::Download => 1,
             DecodePath::Software => 2,
         };
-        match map.get(&media) {
+        match map.get(&source) {
             Some(&old) if rank(old) >= rank(path) => false,
             _ => {
-                map.insert(media, path);
+                map.insert(source, path);
                 true
             }
         }
@@ -235,7 +234,7 @@ mod tests {
     #[test]
     fn remembered_paths_only_move_down() {
         let memory = PathMemory::default();
-        let media = MediaId::new();
+        let media = 7;
         assert_eq!(memory.get(media), None);
         assert!(memory.fall_back(media, DecodePath::Download));
         assert!(
@@ -247,5 +246,6 @@ mod tests {
         assert!(memory.fall_back(media, DecodePath::Software));
         assert!(!memory.fall_back(media, DecodePath::Download));
         assert_eq!(memory.get(media), Some(DecodePath::Software));
+        assert_eq!(memory.get(8), None, "another file");
     }
 }
