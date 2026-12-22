@@ -190,6 +190,9 @@ released, and `edit` only publishes when the closure reports a change (`state.rs
 | `importMedia` | `paths: string[]` | `JobId` | Files or folders; ≤ `MAX_IMPORT_FILES` |
 | `importMediaDialog` | `filterLabel: string` | `JobId \| null` | Native file dialog; `null` = cancelled |
 | `cancelJob` | `id: JobId` | — | Cancels cooperatively |
+| `generateProxies` | `media: MediaId[]` | `JobId[]` | Makes smaller copies for the preview ([06](06-media-pipeline.md) §6.2), ahead of automatic ones; stage `makingProxy`. No job for an item whose proxy is ready; the running job for one being made. No undo step, never dirty. `invalidEdit` (empty, unknown, cannot have one), `unavailable` (no preview engine, file offline or changed), `busy` (cache being cleared); job results also `diskFull`, `cacheFull`, `fileNotFound`, `io` |
+| `removeProxies` | `media: MediaId[]` | — | Cancels their jobs and deletes the files; not made automatically again this session; items without a proxy are fine |
+| `getProxyStates` | — | `ProxyStates { revision, media: { id, state }[] }` | `state`: `notEligible`, `none`, `queued`, `generating`, `ready`, `failed`; every media item of the project; later changes come as `proxy-states-changed` |
 | `listJobs` | — | `JobList` | The unfinished jobs in start order (§8); later changes come as `jobs-changed` |
 | `removeMedia` | `ids: MediaId[]` | — | Batch with the clips that use them |
 | `relinkMedia` | `id`, `path`, `allowMismatch` | `JobId` | Rejects a kind change |
@@ -239,7 +242,7 @@ JS API has no capability; the endpoint and key are `plugins.updater` in `tauri.c
 
 | Command | Arguments | Returns | Notes |
 |---|---|---|---|
-| `getExportCapabilities` | — | `ExportCapabilities { probed, encoders: EncoderStatus[] }` | Never blocks. The first call of a session starts the encoder probe (a job with stage `probingEncoders`, about 1-3 s of test encodes) and returns `probed: false` with no encoders; `export-capabilities-changed` brings the result once; later calls return the cache |
+| `getExportCapabilities` | — | `ExportCapabilities { probed, encoders: EncoderStatus[] }` | Never blocks. The first call of a session (or the first proxy job) starts the encoder probe (a job with stage `probingEncoders`, about 1-3 s of test encodes) and returns `probed: false` with no encoders; `export-capabilities-changed` brings the result once; later calls return the cache |
 | `checkExport` | `settings: ExportSettings` | `ExportCheck` | Async, file-system queries on a blocking worker; never touches the `Document`. For a video it starts the probe if needed; before it finished `encoder` is `null` and `codecUnavailable` is not reported (audio and stills need no probe). `invalidEdit` for a frame rate or custom bitrate outside the allowed values, or a still `time`, a range end or a `frame` cover `time` outside ±2^53 flicks |
 | `startExport` | `settings: ExportSettings`, `overwrite: bool` | `JobId` | Async. Re-runs the check on the current snapshot and starts the export job at once. `busy` while a video or audio export runs (never for a still), `fileExists` when the target exists without `overwrite`, `invalidEdit` for bad settings or a blocking issue, `unavailable` without a GPU (video and stills; audio needs none) |
 | `revealExportedFile` | `path: string` | — | Async. Explorer at the file, selected (the same helper as `revealMedia`). Only for a path a finished export of this session produced (`exportReport`'s `done.path`; compared case-insensitively after `std::path::absolute`, or after `canonicalize`): otherwise `invalidEdit`; `fileNotFound` when it is gone, `unavailable` when the shell fails |
@@ -441,7 +444,7 @@ Every fallible command rejects with `IpcError`, serialized as `{ kind, message }
 | `invalidSubtitles` | A subtitle file had nothing usable | "Not a subtitle file / no captions" |
 | `invalidLut` | `importLut` / `relinkLut`: the `.cube` file is not a usable 3D LUT (the message names the line) | "Not a usable LUT" |
 | `microphoneBlocked` | `openRecorder`: the operating system denied microphone access (Windows privacy setting) | Say where to turn it on |
-| `diskFull` | Proxies and rendered previews (task 0700, the jobs that raise it are in progress): too little free disk space, or a write ran out of it; the partial file was deleted | "Not enough free disk space" |
+| `diskFull` | Proxies and rendered previews (task 0700; so far proxy jobs raise it): too little free disk space, or a write ran out of it; the partial file was deleted | "Not enough free disk space" |
 | `cacheFull` | As `diskFull`: `videoCacheLimitGb` is reached and everything in the store is in use | "Raise the limit in Preferences" |
 
 `message` is English diagnostics for the log. It is **never** shown to the user: the UI translates
@@ -466,8 +469,10 @@ jobs are logged in `JobHandle::finish` (`warn`; `cancelled` at `info`). Log file
 | `media-job-report` | `{ jobId, files: MediaFileResult[] }` | Just before `job-finished` for an import or relink; **not** for a cancelled job |
 | `open-file-requested` | `{ path }` | A second launch passed a `.cutframe` path, or macOS opened one in the running app (`RunEvent::Opened`) after the UI took the launch path |
 | `quit-requested` | `{ unsaved, exporting }` | Close was stopped because the project is dirty or an export runs |
+| `proxy-states-changed` | `ProxyStates` | A media item's proxy state or the project's media changed; always all items. Drop one with an older `revision` |
+| `proxy-layers-changed` | `u32` | The number of visible preview layers drawn from proxies changed (0 until the first event): the "Proxy" badge shows while it is not 0 |
 | `app-info-changed` | `AppInfo` | The GPU was lost/restarted or the preview gave up |
-| `export-capabilities-changed` | `ExportCapabilities` | Once per session, when the encoder probe started by the first `getExportCapabilities` finished (before its `job-finished`) |
+| `export-capabilities-changed` | `ExportCapabilities` | Once per session, when the encoder probe started by the first `getExportCapabilities` or proxy job finished (before its `job-finished`) |
 | `export-report` | `{ jobId, outcome }` | Once per export, just before its `job-finished`; not for a cancelled export. `outcome` is `{ kind: "done", path, bytes, encoder?, elapsedMs, loudness? }` (`encoder` is `null` for audio and stills; `loudness` a `LoudnessMeasurement` of the sound handed to the encoder, `null` for stills and GIF, task 0611 B3) or `{ kind: "failed", error: ExportErrorKind, media?, keptPath?, detail }` |
 | `transcription-report` | `{ jobId, track?, captions, language }` | Once per successful transcription, just before its `job-finished`; `track` is `null` when nothing was recognised |
 | `face-blur-report` | `{ jobId, clip, effects, skipped }` | Once per successful face blur, just before its `job-finished`; `effects` are the added instance ids in stack order (empty: no face found, nothing added); `skipped` counts faces over the cap of 8 |
@@ -527,7 +532,7 @@ Long work is a job, not a blocking command: `importMedia`, `relinkMedia`, `relin
   `cancel_job` and `job-finished` are the same:
   - *own* lane (video and audio export, the encoder probe, transcription, face blur, object
     tracking): a named thread, one job per kind at a time, the next one queued;
-  - *derived* lane (`proxy`, `renderCache`; nothing starts them yet): one below-normal thread for
+  - *derived* lane (`proxy`, [06](06-media-pipeline.md) §6.2; `renderCache`, not started by anything yet): one below-normal thread for
     both, what the user asked for first, then proxies before rendered previews.
 - **Holds** (`JobManager::hold`): playback, a video export, a voiceover take and 1 s after every edit,
   seek, skim or gesture step keep the derived lane from starting a job, and stop a running one at

@@ -6,6 +6,7 @@ mod bench;
 mod captions;
 #[cfg(test)]
 mod compound_tests;
+mod derived;
 mod e2e;
 mod effects;
 mod export;
@@ -50,12 +51,14 @@ use tauri::{AppHandle, Manager, RunEvent, Window, WindowEvent};
 use tauri_plugin_window_state::StateFlags;
 use tauri_specta::{Builder, Event, collect_commands, collect_events};
 
+use crate::derived::{Derived, TauriDerivedHost};
 use crate::ipc::commands;
 use crate::ipc::events::{
     AppInfoChanged, AudioLevels, ExportCapabilitiesChanged, ExportReport, FaceBlurReport,
     JobFinished, JobProgress, JobsChanged, LoudnessReport, McpStatusChanged, MediaJobReport,
     ObjectTrackingReport, OpenFileRequested, PlaybackTick, PreviewLayout, PreviewPointer,
-    ProjectChanged, QuitRequested, RecorderStatus, TranscriptionReport, UpdateProgress,
+    ProjectChanged, ProxyLayersChanged, ProxyStatesChanged, QuitRequested, RecorderStatus,
+    TranscriptionReport, UpdateProgress,
 };
 use crate::jobs::{JobManager, Priority, TauriJobHost};
 use crate::preview::Preview;
@@ -184,6 +187,9 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::import_media_dialog,
             commands::cancel_job,
             commands::list_jobs,
+            commands::generate_proxies,
+            commands::remove_proxies,
+            commands::get_proxy_states,
             commands::remove_media,
             commands::relink_media,
             commands::relink_media_folder,
@@ -261,6 +267,8 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             JobFinished,
             JobsChanged,
             MediaJobReport,
+            ProxyStatesChanged,
+            ProxyLayersChanged,
             OpenFileRequested,
             AppInfoChanged,
             UpdateProgress,
@@ -463,8 +471,19 @@ pub fn run() {
                 Arc::clone(&effects),
                 state.luts.clone(),
             );
+            // Only the preview reads proxies.
+            let derived = preview.is_some().then(|| {
+                Derived::new(
+                    TauriDerivedHost::new(app.handle().clone()),
+                    Arc::clone(&state.jobs),
+                    Arc::clone(&state.encoder_probe),
+                    &preferences.get(),
+                    preferences.cache_root(),
+                )
+            });
             app.manage(
                 state
+                    .with_derived(derived.clone())
                     .with_fonts(fonts)
                     .with_effects(effects)
                     .with_presets(presets_path(app.handle()))
@@ -472,6 +491,10 @@ pub fn run() {
                     .with_preferences(preferences)
                     .with_recent(recent),
             );
+            // Opens the video cache and deletes what an interrupted session left there.
+            if let Some(derived) = derived {
+                derived.queue_sync();
+            }
             start_autosave(app.handle(), recovery, interval);
 
             // The local MCP connector (design `mcp-server.md` §6.1): disabled unless `mcp.json`

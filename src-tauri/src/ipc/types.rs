@@ -907,6 +907,40 @@ pub struct JobList {
     pub jobs: Vec<JobSummary>,
 }
 
+/// The proxies of the open project's media (`getProxyStates`, `proxyStatesChanged`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyStates {
+    /// Grows with every change. Ignore states older than the ones you have.
+    pub revision: u32,
+    /// Every media item of the project, in its order.
+    pub media: Vec<MediaProxy>,
+}
+
+/// One item of [`ProxyStates`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaProxy {
+    pub id: MediaId,
+    pub state: ProxyState,
+}
+
+/// Whether a media item has a smaller copy for the preview (design `performance.md` §4.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ProxyState {
+    /// Cannot have one: not a video, video with alpha or RGB, or its file is offline or changed.
+    NotEligible,
+    None,
+    Queued,
+    /// Being made (also while paused); progress comes with its job.
+    Generating,
+    /// On disk. The preview reads it while `useProxies` is on.
+    Ready,
+    /// Could not be made or read. `generateProxies` tries again.
+    Failed,
+}
+
 /// What a job is doing; a stable key the UI translates (ADR-0003 §5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]

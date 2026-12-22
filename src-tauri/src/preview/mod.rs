@@ -20,8 +20,12 @@ use std::time::Duration;
 use app_core::Project;
 use arc_swap::ArcSwap;
 use engine::audio::MixLevels;
+use engine::media::readers::PreviewSources;
 use engine::playback::{Playback, PlaybackTicks};
-use engine::preview::{GpuChanged, LayoutChanged, MediaUnavailable, PreviewHandle, PreviewSetup};
+use engine::preview::{
+    DerivedFailed, GpuChanged, LayoutChanged, MediaUnavailable, PreviewHandle, PreviewSetup,
+    ProxyLayers,
+};
 use engine::render::{
     GpuError, GpuInfo, OffscreenFrame, PreviewLayout, PreviewOverlay, PreviewQuality, PreviewView,
 };
@@ -29,7 +33,7 @@ use engine::transport::PlayState;
 use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_specta::Event;
 
-use crate::ipc::events::{self, AppInfoChanged, AudioLevels, PlaybackTick};
+use crate::ipc::events::{self, AppInfoChanged, AudioLevels, PlaybackTick, ProxyLayersChanged};
 use crate::ipc::types::{AppInfo, PreviewCursor, PreviewMode, PreviewRect};
 
 /// Largest frame served to the UI in `frames` mode.
@@ -70,7 +74,9 @@ impl Preview {
             on_gpu_changed: report_gpu_changes(app.clone(), Arc::clone(&native)),
             on_media_unavailable: report_missing_media(app.clone()),
             on_tick: report_ticks(app.clone()),
-            on_layout: report_layouts(app),
+            on_layout: report_layouts(app.clone()),
+            on_derived_failed: report_failed_proxies(app.clone()),
+            on_proxy_layers: report_proxy_layers(app),
             fonts,
             catalog,
             luts,
@@ -200,6 +206,12 @@ impl Preview {
     /// `AppState` published a new snapshot: the engine redraws.
     pub fn snapshot_changed(&self) {
         self.engine.snapshot_changed();
+    }
+
+    /// The derived files the engine reads instead of originals from now on (only
+    /// [`crate::derived`] calls it).
+    pub fn set_sources(&self, sources: PreviewSources) {
+        self.engine.set_sources(sources);
     }
 
     /// The transport (play, pause, shuttle, step, seek, loop).
@@ -516,6 +528,27 @@ fn report_missing_media(app: AppHandle) -> MediaUnavailable {
         match snapshot.media_asset(media) {
             Some(asset) => state.report_missing(&app, asset),
             None => tracing::debug!(%media, "missing media is no longer in the project"),
+        }
+    })
+}
+
+/// The engine's callback for a proxy it cannot read (preview thread): the shell deletes it.
+fn report_failed_proxies(app: AppHandle) -> DerivedFailed {
+    Arc::new(move |hash| {
+        if let Some(state) = app.try_state::<crate::state::AppState>()
+            && let Some(derived) = &state.derived
+        {
+            derived.file_failed(hash);
+        }
+    })
+}
+
+/// The engine's proxy-layer callback (preview thread, only on change): emits
+/// `proxy-layers-changed`, which never blocks.
+fn report_proxy_layers(app: AppHandle) -> ProxyLayers {
+    Box::new(move |layers| {
+        if let Err(err) = ProxyLayersChanged(layers).emit(&app) {
+            tracing::warn!(%err, "cannot emit proxy-layers-changed");
         }
     })
 }

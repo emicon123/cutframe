@@ -2,7 +2,7 @@
 //! (export.md §4.4).
 //!
 //! The probe runs once per session, on the first `get_export_capabilities` (the export dialog
-//! opening), never at app start: it wakes the discrete GPU of a hybrid laptop. It is a short job
+//! opening) or the first proxy job (`crate::derived`), never at app start: it wakes the discrete GPU of a hybrid laptop. It is a short job
 //! (`probingEncoders`) on its own thread, so it does not hold a pool worker for 1-3 s, and it
 //! ends with `export-capabilities-changed` and `job-finished`. It ignores `cancel_job`.
 

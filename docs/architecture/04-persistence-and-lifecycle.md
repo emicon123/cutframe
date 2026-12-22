@@ -22,6 +22,7 @@
 | `fonts/<file>.ttf/.otf/.ttc` | app data dir | imported fonts, deduplicated by content hash (ADR-0009 §6) | `import_fonts` |
 | `models/whisper/<file>` (+ `<file>.part`) | app data dir | speech models (ADR-0011 §3-4): downloaded on consent, verified by size and SHA-256, then renamed from the part file | transcription job; `delete_speech_model` |
 | `<cache root>/media/v1/…` | `<cacheDir or app_cache_dir>/cutframe-cache` | media cache, layout `v1` | preview generation |
+| `<cache root>/video/v1/…` | same | proxies ([06](06-media-pipeline.md) §6.1), layout `v1` | proxy jobs |
 
 Two rules hold for all of them:
 
@@ -275,7 +276,7 @@ sequenceDiagram
   as a decimal string (64-bit values do not survive a JS number) and file count; Clear cache only
   ever deletes inside that folder. `cacheDir` must be absolute — a relative one is rejected.
 - Preferences are read once on the main thread at start-up; `set_preferences` validates, writes
-  atomically and then applies the new interval and cache root to the running app.
+  atomically and then applies the new interval, cache root and proxy settings to the running app.
 
 ## 9. Autosave
 

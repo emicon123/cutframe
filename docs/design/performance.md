@@ -394,6 +394,12 @@ pub enum RenderCacheState { Needed, Rendering, Ready }
 - Errors: `invalidEdit` (unknown id, not eligible), `unavailable` (no GPU or encoder), and the new
   `diskFull` and `cacheFull`. Proxy state is not in `MediaView`: it would resend the whole project
   for something that is not model data.
+- **As built (B5).** `remove_proxies` is async (it waits until the preview closed the file). The badge
+  is a third event, `proxy-layers-changed` (`u32`), not part of `ProxyStates`: it comes from the
+  render thread. `proxy-states-changed` is not throttled; it is sent only when a state changed, and
+  bursts of project changes are merged. Offline and changed media is `notEligible`. Automatic proxies
+  also need `useProxies`, and start whenever heavy media without one appears (redo, back online,
+  a toggle turned on), not only after import and open. The first proxy job starts the encoder probe.
 - **Preferences v6:** `useProxies: bool = true`, `autoProxies: bool = true`,
   `autoRenderCache: bool = true`, `videoCacheLimitGb: u32 = 20`; migration step v5 → v6 with
   fixtures. The quick toggle goes through `setPreferences`.

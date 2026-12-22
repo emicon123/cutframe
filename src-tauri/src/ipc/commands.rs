@@ -38,9 +38,9 @@ use super::types::{
     ExportCapabilities, ExportCheck, ExportSettings, FaceBlurRequest, FollowRegionRequest,
     FontFamilyInfo, FontImport, JobId, JobList, McpClientConfigs, McpStatus, ObjectTrackingRequest,
     PlaybackTarget, PreviewCursor, PreviewMode, PreviewOverlay, PreviewQuality, PreviewRect,
-    PreviewView, ProjectState, RecentProject, RecoveryEntry, RegionBlurRequest, SeekMode,
-    ShuttleKey, SpeechModel, SpeechModelInfo, SubtitleImport, TextTemplate, TranscriptionSettings,
-    UpdateInfo,
+    PreviewView, ProjectState, ProxyStates, RecentProject, RecoveryEntry, RegionBlurRequest,
+    SeekMode, ShuttleKey, SpeechModel, SpeechModelInfo, SubtitleImport, TextTemplate,
+    TranscriptionSettings, UpdateInfo,
 };
 use super::types::{AudioInput, InputChannel, RecorderInfo};
 use crate::captions::{self, ModelStore, TranscriptionEnv};
@@ -2408,6 +2408,57 @@ pub fn list_jobs(state: State<'_, AppState>) -> JobList {
     state.jobs.list()
 }
 
+/// Makes proxies (smaller copies for the preview) of `media`, ahead of automatic ones, and
+/// returns the job ids at once (kind `proxy`, stage `makingProxy`). An item whose proxy is ready
+/// gets no job; one that is already being made returns that job. Not an undo step. Fails with
+/// `invalidEdit` (empty list, unknown id, media that cannot have a proxy), `unavailable` (no
+/// preview engine, the file is offline or changed) or `busy` (the cache is being cleared). A job
+/// can end with `diskFull`, `cacheFull`, `unavailable` (no encoder), `fileNotFound` or `io`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn generate_proxies(
+    state: State<'_, AppState>,
+    media: Vec<MediaId>,
+) -> Result<Vec<JobId>, IpcError> {
+    derived(&state)?.generate(&media)
+}
+
+/// Deletes the proxies of `media` and cancels jobs that make them; items without one are fine.
+/// They are not made automatically again this session. Not an undo step. Fails with `invalidEdit`
+/// (empty list, unknown id) or `unavailable` (no preview engine).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn remove_proxies(
+    state: State<'_, AppState>,
+    media: Vec<MediaId>,
+) -> Result<(), IpcError> {
+    let derived = std::sync::Arc::clone(derived(&state)?);
+    tauri::async_runtime::spawn_blocking(move || derived.remove(&media)).await?
+}
+
+/// The proxy state of every media item; later changes come as `proxyStatesChanged`. Empty
+/// without a preview engine.
+#[tauri::command]
+#[specta::specta]
+pub fn get_proxy_states(state: State<'_, AppState>) -> ProxyStates {
+    state
+        .derived
+        .as_ref()
+        .map_or_else(ProxyStates::default, |derived| derived.states())
+}
+
+fn derived<'a>(
+    state: &'a State<'_, AppState>,
+) -> Result<&'a std::sync::Arc<crate::derived::Derived>, IpcError> {
+    state
+        .derived
+        .as_ref()
+        .filter(|_| state.preview.as_ref().is_some_and(|p| p.is_available()))
+        .ok_or_else(|| IpcError::Unavailable("no preview engine".into()))
+}
+
 /// Removes media items from the project as one undo step (`removeMedia`), together with every
 /// clip that uses them (the UI warns first when `MediaView.usedBy` is not 0). Main-track gaps
 /// close and the clips over them follow; a canvas background showing a removed image goes back to
@@ -2564,7 +2615,7 @@ pub fn get_mcp_client_configs(mcp: State<'_, crate::mcp::McpState>) -> McpClient
 }
 
 /// Validates and replaces all preferences, writes the file, applies them (autosave interval, cache
-/// folder) and returns what is now in effect. Fails with `invalidEdit` (the message names the
+/// folder, proxies, the limit of the video cache) and returns what is now in effect. Fails with `invalidEdit` (the message names the
 /// field) when a value is out of range or `schemaVersion` is not current, and with `io` when the
 /// file or the cache folder cannot be written; then nothing changes. Not an undo step.
 #[tauri::command]
@@ -2601,6 +2652,10 @@ pub async fn set_preferences(
     if previous.autosave_interval != preferences.autosave_interval {
         state.set_autosave_interval(preferences.autosave_duration());
     }
+    if let Some(derived) = &state.derived {
+        let (derived, applied) = (std::sync::Arc::clone(derived), preferences.clone());
+        tauri::async_runtime::spawn_blocking(move || derived.apply(&applied, &root)).await?;
+    }
     Ok(preferences)
 }
 
@@ -2623,7 +2678,9 @@ pub async fn get_cache_info(state: State<'_, AppState>) -> Result<CacheInfo, Ipc
     Ok(CacheInfo::new(&root, stats))
 }
 
-/// Deletes everything inside the cache folder (never the folder itself or anything outside it).
+/// Deletes everything inside the cache folder (never the folder itself or anything outside it),
+/// proxies included: their jobs are cancelled and the preview goes back to the originals first.
+/// Automatic proxies are made again after the next import or open.
 /// Returns the info after clearing.
 #[tauri::command]
 #[specta::specta]
@@ -2634,9 +2691,16 @@ pub async fn clear_cache(state: State<'_, AppState>) -> Result<CacheInfo, IpcErr
     let root = store.cache_root();
     let stats = tauri::async_runtime::spawn_blocking({
         let root = root.clone();
+        let derived = state.derived.clone();
         move || {
-            preferences::clear_cache(&root)?;
-            preferences::cache_info(&root)
+            let delete = || {
+                preferences::clear_cache(&root)?;
+                preferences::cache_info(&root)
+            };
+            match derived {
+                Some(derived) => derived.clear(delete),
+                None => delete(),
+            }
         }
     })
     .await?

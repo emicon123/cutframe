@@ -272,13 +272,11 @@ impl JobRequest {
 
     /// While a job of the same kind and key is unfinished (and not cancelled), starting returns
     /// that one instead.
-    #[cfg_attr(not(test), expect(dead_code, reason = "first used by the proxy jobs"))]
     pub fn key(mut self, key: impl Into<String>) -> Self {
         self.key = Some(key.into());
         self
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "first used by the proxy jobs"))]
     pub fn priority(mut self, priority: Priority) -> Self {
         self.priority = priority;
         self
@@ -1071,7 +1069,6 @@ impl JobContext {
     /// Call between units of work that can wait. Returns at once when nothing holds background
     /// work or the job's kind does not yield; otherwise blocks until released (`paused` in the
     /// list). `Err` when the job was cancelled or the app is closing.
-    #[cfg_attr(not(test), expect(dead_code, reason = "first used by the proxy jobs"))]
     pub fn checkpoint(&self) -> Result<(), Cancelled> {
         let stopped = || self.is_cancelled() || self.inner.is_shut_down();
         if stopped() {

@@ -17,6 +17,7 @@ use tauri::AppHandle;
 use tauri_specta::Event;
 
 use crate::autosave::{AutosaveHandle, Msg};
+use crate::derived::{self, Derived, OpenMedia};
 use crate::export::{EncoderProbe, ExportSlot, ExportedCover, ExportedFiles};
 use crate::fonts::Fonts;
 use crate::ipc::IpcError;
@@ -46,9 +47,12 @@ pub struct AppState {
     /// Set in `setup` once the autosave thread runs; tests run without it.
     autosave: OnceLock<AutosaveHandle>,
     /// Background work (import, previews, the encoder probe, export).
-    pub jobs: JobManager,
+    pub jobs: Arc<JobManager>,
     /// Posters, filmstrips and waveforms for the media panel (`media://`).
     pub previews: Arc<Previews>,
+    /// Proxies for the preview (design `performance.md` §4); set in `setup` when there is a
+    /// preview, `None` in tests.
+    pub derived: Option<Arc<Derived>>,
     preferences: PreferencesState,
     /// Recent projects for the home screen (design `home-screen.md` §4).
     recent: RecentStore,
@@ -201,7 +205,7 @@ impl AppState {
     pub fn new(
         project: Project,
         recovery: RecoveryStore,
-        jobs: JobManager,
+        jobs: impl Into<Arc<JobManager>>,
         previews: Arc<Previews>,
     ) -> Self {
         let luts = engine::render::LutStore::default();
@@ -214,8 +218,9 @@ impl AppState {
             preview: None,
             recovery,
             autosave: OnceLock::new(),
-            jobs,
+            jobs: jobs.into(),
             previews,
+            derived: None,
             preferences: PreferencesState::new(
                 Startup {
                     preferences: Preferences::default(),
@@ -285,6 +290,11 @@ impl AppState {
     /// Attaches the preview, which must have been created with [`AppState::shared_snapshot`].
     pub fn with_preview(mut self, preview: Option<Preview>) -> Self {
         self.preview = preview;
+        self
+    }
+
+    pub fn with_derived(mut self, derived: Option<Arc<Derived>>) -> Self {
+        self.derived = derived;
         self
     }
 
@@ -392,9 +402,12 @@ impl AppState {
     }
 
     /// Starts the background preview job for `ids` (after an import), or for every asset of the
-    /// open project (`None`, after open).
+    /// open project (`None`, after open), and lets automatic proxies run for them.
     pub fn prefetch_previews(&self, ids: Option<Vec<app_core::MediaId>>) {
         previews::start_prefetch(&self.jobs, Arc::clone(&self.previews), ids);
+        if let Some(derived) = &self.derived {
+            derived.media_arrived();
+        }
     }
 
     /// Starts the background media check (`checkingMedia`) for the open project, cancelling one
@@ -425,6 +438,10 @@ impl AppState {
             }
             session.state()
         };
+        // Media that is offline or changed has no proxy.
+        if let Some(derived) = &self.derived {
+            derived.queue_sync();
+        }
         ProjectChanged(state).emit(app)?;
         Ok(())
     }
@@ -510,6 +527,15 @@ impl AppState {
     /// The whole project, whatever compound clip is open.
     pub fn root_snapshot(&self) -> Arc<Project> {
         self.lock().document.root_snapshot()
+    }
+
+    /// The whole project and the statuses of its media, read together.
+    pub fn open_media(&self) -> OpenMedia {
+        let session = self.lock();
+        OpenMedia {
+            project: session.document.root_snapshot(),
+            statuses: session.media_status.clone(),
+        }
     }
 
     /// The whole project together with the revision it has (both read under the session lock, so
@@ -666,7 +692,7 @@ impl AppState {
             playback.set_skim(None);
             playback.status().time
         });
-        self.snapshot.store(document.snapshot());
+        self.store_snapshot(document);
         if let (Some(playback), Some(time)) = (playback, time) {
             playback.seek(playhead(time), SeekMode::Exact);
         }
@@ -728,9 +754,20 @@ impl AppState {
     /// preview thread (render on change). Never blocks.
     fn publish(&self, document: &Document) {
         self.note_activity();
-        self.snapshot.store(document.snapshot());
+        self.store_snapshot(document);
         if let Some(preview) = &self.preview {
             preview.snapshot_changed();
+        }
+    }
+
+    /// Publishes the snapshot; proxies follow when its media files are others (import, remove,
+    /// relink, their undo, another project).
+    fn store_snapshot(&self, document: &Document) {
+        let previous = self.snapshot.swap(document.snapshot());
+        if let Some(derived) = &self.derived
+            && derived::media_differs(&previous, document.project())
+        {
+            derived.queue_sync();
         }
     }
 

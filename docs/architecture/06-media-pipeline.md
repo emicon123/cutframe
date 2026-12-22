@@ -203,7 +203,35 @@ sidecar.
   B-frames, every source frame at its own timestamp, no audio. It uses the export's encoder
   candidates and muxer (§11).
 
-The shell part (jobs, preferences, commands) is not wired yet.
+### 6.2 Proxies in the shell (`src-tauri/src/derived.rs`)
+
+`Derived` owns the store. One function, `sync`, compares the open project, the media statuses, the
+preferences and the store, and then
+
+1. cancels jobs nobody needs (media gone, offline or changed; automatic proxies turned off),
+2. pins the usable files, then publishes them to the preview (`PreviewSources`),
+3. starts automatic jobs,
+4. sends `proxy-states-changed` if a state changed.
+
+It runs on a worker after every change of the project's media (import, remove, relink, undo, open),
+of a media status or of the preferences, and at the end of each proxy job. It reads the disk, so
+never on the main thread. Jobs, files and states are keyed by the content hash.
+
+- **Automatic** proxies need `useProxies` and `autoProxies`; heavy, online media only, what the
+  timeline uses (also inside compounds) first, and no file larger than a quarter of the limit. Not
+  made: what the user cancelled or removed, or what failed, this session. `diskFull` stops them for
+  the session, `cacheFull` until the limit is raised or media arrives.
+- **The job** (derived lane) checks that the original is still there with the same content, waits for
+  the encoder probe, makes room, encodes and checks the original again. It holds no lock while it
+  encodes. The new file is published before `job-finished`.
+- **Offline and changed media** has no proxy in the preview, so it looks offline. The file stays for a
+  relink to the same content.
+- **Deleting** (remove, a file the preview reported as unreadable, Clear cache) publishes sources
+  without the file first, then retries for up to 2 s until the preview closed it.
+- **Clear cache** also cancels the jobs first; changing the folder does the same without deleting.
+  Both keep automatic proxies off until the next import or open. A lower limit evicts at once, except
+  what the preview reads. The cache size in Preferences counts the whole cache root, video included.
+- Without a preview engine there is no `Derived`, and no proxies.
 
 ## 7. `media://`
 

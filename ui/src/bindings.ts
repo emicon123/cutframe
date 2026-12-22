@@ -894,6 +894,26 @@ export const commands = {
 	/**  The unfinished jobs in start order; later changes come as `jobsChanged`. */
 	listJobs: (options?: InvokeOptions) => __TAURI_INVOKE<JobList_Serialize>("list_jobs", undefined, options),
 	/**
+	 *  Makes proxies (smaller copies for the preview) of `media`, ahead of automatic ones, and
+	 *  returns the job ids at once (kind `proxy`, stage `makingProxy`). An item whose proxy is ready
+	 *  gets no job; one that is already being made returns that job. Not an undo step. Fails with
+	 *  `invalidEdit` (empty list, unknown id, media that cannot have a proxy), `unavailable` (no
+	 *  preview engine, the file is offline or changed) or `busy` (the cache is being cleared). A job
+	 *  can end with `diskFull`, `cacheFull`, `unavailable` (no encoder), `fileNotFound` or `io`.
+	 */
+	generateProxies: (media: MediaId[], options?: InvokeOptions) => __TAURI_INVOKE<JobId[]>("generate_proxies", { media }, options),
+	/**
+	 *  Deletes the proxies of `media` and cancels jobs that make them; items without one are fine.
+	 *  They are not made automatically again this session. Not an undo step. Fails with `invalidEdit`
+	 *  (empty list, unknown id) or `unavailable` (no preview engine).
+	 */
+	removeProxies: (media: MediaId[], options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_proxies", { media }, options),
+	/**
+	 *  The proxy state of every media item; later changes come as `proxyStatesChanged`. Empty
+	 *  without a preview engine.
+	 */
+	getProxyStates: (options?: InvokeOptions) => __TAURI_INVOKE<ProxyStates>("get_proxy_states", undefined, options),
+	/**
 	 *  Removes media items from the project as one undo step (`removeMedia`), together with every
 	 *  clip that uses them (the UI warns first when `MediaView.usedBy` is not 0). Main-track gaps
 	 *  close and the clips over them follow; a canvas background showing a removed image goes back to
@@ -938,7 +958,7 @@ export const commands = {
 	getPreferences: (options?: InvokeOptions) => __TAURI_INVOKE<Preferences_Serialize>("get_preferences", undefined, options),
 	/**
 	 *  Validates and replaces all preferences, writes the file, applies them (autosave interval, cache
-	 *  folder) and returns what is now in effect. Fails with `invalidEdit` (the message names the
+	 *  folder, proxies, the limit of the video cache) and returns what is now in effect. Fails with `invalidEdit` (the message names the
 	 *  field) when a value is out of range or `schemaVersion` is not current, and with `io` when the
 	 *  file or the cache folder cannot be written; then nothing changes. Not an undo step.
 	 */
@@ -962,7 +982,9 @@ export const commands = {
 	/**  The effective cache folder and what it holds. */
 	getCacheInfo: (options?: InvokeOptions) => __TAURI_INVOKE<CacheInfo>("get_cache_info", undefined, options),
 	/**
-	 *  Deletes everything inside the cache folder (never the folder itself or anything outside it).
+	 *  Deletes everything inside the cache folder (never the folder itself or anything outside it),
+	 *  proxies included: their jobs are cancelled and the preview goes back to the originals first.
+	 *  Automatic proxies are made again after the next import or open.
 	 *  Returns the info after clearing.
 	 */
 	clearCache: (options?: InvokeOptions) => __TAURI_INVOKE<CacheInfo>("clear_cache", undefined, options),
@@ -1460,6 +1482,8 @@ export const events = {
 	previewLayout: makeEvent<PreviewLayout_Serialize, PreviewLayout_Deserialize>("preview-layout"),
 	previewPointer: makeEvent<PreviewPointer, PreviewPointer>("preview-pointer"),
 	projectChanged: makeEvent<ProjectChanged_Serialize, ProjectChanged_Deserialize>("project-changed"),
+	proxyLayersChanged: makeEvent<ProxyLayersChanged, ProxyLayersChanged>("proxy-layers-changed"),
+	proxyStatesChanged: makeEvent<ProxyStatesChanged, ProxyStatesChanged>("proxy-states-changed"),
 	quitRequested: makeEvent<QuitRequested, QuitRequested>("quit-requested"),
 	recorderStatus: makeEvent<RecorderStatus_Serialize, RecorderStatus_Deserialize>("recorder-status"),
 	transcriptionReport: makeEvent<TranscriptionReport_Serialize, TranscriptionReport_Deserialize>("transcription-report"),
@@ -3846,6 +3870,12 @@ export type MediaKind =
 /**  A still picture: a video stream with one frame and no duration. */
 "image";
 
+/**  One item of [`ProxyStates`]. */
+export type MediaProxy = {
+	id: MediaId,
+	state: ProxyState,
+};
+
 /**  Whether the media file is reachable. Session state, not saved (design §6.6). */
 export type MediaStatus = "online" | 
 /**  The file is missing (or its drive is not reachable): relink it. */
@@ -4992,6 +5022,37 @@ export type PropertyValue =
  *  animatable: `at` is ignored.
  */
 { property: "channels"; value: ChannelMode };
+
+/**
+ *  How many visible video layers of the preview are drawn from proxies now; the "Proxy" badge
+ *  shows while it is not 0. 0 until the first event; sent only on change.
+ */
+export type ProxyLayersChanged = number;
+
+/**  Whether a media item has a smaller copy for the preview (design `performance.md` §4.2). */
+export type ProxyState = 
+/**  Cannot have one: not a video, video with alpha or RGB, or its file is offline or changed. */
+"notEligible" | "none" | "queued" | 
+/**  Being made (also while paused); progress comes with its job. */
+"generating" | 
+/**  On disk. The preview reads it while `useProxies` is on. */
+"ready" | 
+/**  Could not be made or read. `generateProxies` tries again. */
+"failed";
+
+/**  The proxies of the open project's media (`getProxyStates`, `proxyStatesChanged`). */
+export type ProxyStates = {
+	/**  Grows with every change. Ignore states older than the ones you have. */
+	revision: number,
+	/**  Every media item of the project, in its order. */
+	media: MediaProxy[],
+};
+
+/**
+ *  The proxy state of a media item changed, or the project's media did. Carries all media of the
+ *  project. Drop one whose `revision` is older than the one shown.
+ */
+export type ProxyStatesChanged = ProxyStates;
 
 /**
  *  The user tried to close the main window while the project has unsaved changes or an export
@@ -6210,6 +6271,9 @@ export type MockCommandHandlers = {
     importMediaDialog: (args: { filterLabel: string }) => JobId | null | Promise<JobId | null>,
     cancelJob: (args: { id: JobId }) => null | Promise<null>,
     listJobs: () => JobList_Serialize | Promise<JobList_Serialize>,
+    generateProxies: (args: { media: MediaId[] }) => JobId[] | Promise<JobId[]>,
+    removeProxies: (args: { media: MediaId[] }) => null | Promise<null>,
+    getProxyStates: () => ProxyStates | Promise<ProxyStates>,
     removeMedia: (args: { ids: MediaId[] }) => null | Promise<null>,
     relinkMedia: (args: { id: MediaId; path: string; allowMismatch: boolean }) => JobId | Promise<JobId>,
     relinkMediaFolder: (args: { folder: string }) => JobId | Promise<JobId>,
@@ -6409,6 +6473,9 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "import_media_dialog": return mockCommandHandler(mockHandlers.importMediaDialog, "import_media_dialog", args);
             case "cancel_job": return mockCommandHandler(mockHandlers.cancelJob, "cancel_job", args);
             case "list_jobs": return mockCommandHandler(mockHandlers.listJobs, "list_jobs", args);
+            case "generate_proxies": return mockCommandHandler(mockHandlers.generateProxies, "generate_proxies", args);
+            case "remove_proxies": return mockCommandHandler(mockHandlers.removeProxies, "remove_proxies", args);
+            case "get_proxy_states": return mockCommandHandler(mockHandlers.getProxyStates, "get_proxy_states", args);
             case "remove_media": return mockCommandHandler(mockHandlers.removeMedia, "remove_media", args);
             case "relink_media": return mockCommandHandler(mockHandlers.relinkMedia, "relink_media", args);
             case "relink_media_folder": return mockCommandHandler(mockHandlers.relinkMediaFolder, "relink_media_folder", args);
