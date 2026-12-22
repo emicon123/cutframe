@@ -14,6 +14,10 @@
 //! Audio-only exports (task 0400) use the same muxer with one audio stream in a WAV, MP3 or
 //! iPod-style MP4 (`.m4a`, `+faststart`) container ([`AudioContainer`], [`Muxer::create_audio`]).
 //!
+//! Preview proxies (`media::proxy`, performance.md §4.2) use it with one video stream, the source's
+//! colour tags and the source's own timestamps ([`Muxer::create_video_only`],
+//! [`Muxer::write_video_at`]).
+//!
 //! [`StreamError`] is the error of the muxer and of the audio encoder ([`super::audio`]); the run
 //! loop maps it to its error kinds (`DiskFull`, `WriteFailed`, `EncoderFailed`, `Internal`).
 //!
@@ -69,27 +73,58 @@ pub const COLOR_SPACE: ffi::AVColorSpace = ffi::AVCOL_SPC_BT709;
 pub const COLOR_RANGE: ffi::AVColorRange = ffi::AVCOL_RANGE_MPEG;
 pub const CHROMA_LOCATION: ffi::AVChromaLocation = ffi::AVCHROMA_LOC_LEFT;
 
-/// Sets the export colour tags (BT.709 primaries, transfer and matrix, limited range, left
-/// chroma siting) on a video encoder context. Call before `avcodec_open2`.
-pub fn apply_color_tags(context: &mut AVCodecContext) {
-    // SAFETY: plain field writes on a valid, exclusively borrowed codec context.
-    let raw = unsafe { context.deref_mut() };
-    raw.color_primaries = COLOR_PRIMARIES;
-    raw.color_trc = COLOR_TRC;
-    raw.colorspace = COLOR_SPACE;
-    raw.color_range = COLOR_RANGE;
-    raw.chroma_sample_location = CHROMA_LOCATION;
+/// The colour a video stream is tagged with: on the encoder context, its frames and the stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ColorTags {
+    pub primaries: ffi::AVColorPrimaries,
+    pub transfer: ffi::AVColorTransferCharacteristic,
+    pub matrix: ffi::AVColorSpace,
+    pub range: ffi::AVColorRange,
+    pub chroma_location: ffi::AVChromaLocation,
 }
 
-/// The same tags on a frame sent to the encoder (some encoders read them from the frame).
+impl ColorTags {
+    /// Every exported file: BT.709 limited range, left chroma siting.
+    pub const EXPORT: ColorTags = ColorTags {
+        primaries: COLOR_PRIMARIES,
+        transfer: COLOR_TRC,
+        matrix: COLOR_SPACE,
+        range: COLOR_RANGE,
+        chroma_location: CHROMA_LOCATION,
+    };
+
+    /// Tags a video encoder context. Call before `avcodec_open2`.
+    pub fn apply_to_context(self, context: &mut AVCodecContext) {
+        // SAFETY: plain field writes on a valid, exclusively borrowed codec context.
+        let raw = unsafe { context.deref_mut() };
+        raw.color_primaries = self.primaries;
+        raw.color_trc = self.transfer;
+        raw.colorspace = self.matrix;
+        raw.color_range = self.range;
+        raw.chroma_sample_location = self.chroma_location;
+    }
+
+    /// Tags a frame sent to the encoder (some encoders read them from the frame).
+    pub fn apply_to_frame(self, frame: &mut AVFrame) {
+        // SAFETY: plain field writes on a valid, exclusively borrowed frame.
+        let raw = unsafe { frame.deref_mut() };
+        raw.color_primaries = self.primaries;
+        raw.color_trc = self.transfer;
+        raw.colorspace = self.matrix;
+        raw.color_range = self.range;
+        raw.chroma_location = self.chroma_location;
+    }
+}
+
+/// Sets the export colour tags ([`ColorTags::EXPORT`]) on a video encoder context. Call before
+/// `avcodec_open2`.
+pub fn apply_color_tags(context: &mut AVCodecContext) {
+    ColorTags::EXPORT.apply_to_context(context);
+}
+
+/// The same tags on a frame sent to the encoder.
 pub fn tag_frame(frame: &mut AVFrame) {
-    // SAFETY: plain field writes on a valid, exclusively borrowed frame.
-    let raw = unsafe { frame.deref_mut() };
-    raw.color_primaries = COLOR_PRIMARIES;
-    raw.color_trc = COLOR_TRC;
-    raw.colorspace = COLOR_SPACE;
-    raw.color_range = COLOR_RANGE;
-    raw.chroma_location = CHROMA_LOCATION;
+    ColorTags::EXPORT.apply_to_frame(frame);
 }
 
 /// How [`Muxer::create_with`] writes the file.
@@ -152,8 +187,8 @@ struct Track {
     packets: u64,
 }
 
-/// An output file being written: an MP4 with one video and one audio stream, or an audio-only
-/// file. Created on the partial path by the run loop after the encoders are open;
+/// An output file being written: an MP4 with one video and one audio stream, an audio-only
+/// file, or a video-only MP4. Created on the partial path by the run loop after the encoders are open;
 /// [`Self::finish`] writes the trailer and closes it. Dropping it without `finish` closes an
 /// unfinished file (the run loop deletes it).
 pub struct Muxer {
@@ -161,7 +196,8 @@ pub struct Muxer {
     path: PathBuf,
     /// `None` in an audio-only file.
     video: Option<Track>,
-    audio: Track,
+    /// `None` in a video-only file.
+    audio: Option<Track>,
 }
 
 impl std::fmt::Debug for Muxer {
@@ -197,7 +233,8 @@ impl Muxer {
         options: MuxOptions,
         cover: Option<&[u8]>,
     ) -> Result<Self, StreamError> {
-        Self::open(path, c"mp4", Some(video), audio, options, cover)
+        let video = Some((video, ColorTags::EXPORT, None));
+        Self::open(path, c"mp4", video, Some(audio), options, cover)
     }
 
     /// Creates `path` (an existing file is replaced) as an audio-only `container` with one
@@ -212,14 +249,40 @@ impl Muxer {
             faststart: container == AudioContainer::M4a,
             write_limit: None,
         };
-        Self::open(path, container.format_name(), None, audio, options, None)
+        Self::open(
+            path,
+            container.format_name(),
+            None,
+            Some(audio),
+            options,
+            None,
+        )
+    }
+
+    /// Creates `path` (an existing file is replaced) as an MP4 with one stream for the opened
+    /// encoder `video`, tagged with `color`, and writes the header. No `+faststart`: these are
+    /// local cache files, read with an index at the end. Packets are written with
+    /// [`Self::write_video_at`], whose timestamps are in `time_base` (the MP4 track keeps its
+    /// denominator, so they are stored exactly).
+    pub fn create_video_only(
+        path: &Path,
+        video: &AVCodecContext,
+        color: ColorTags,
+        time_base: ffi::AVRational,
+    ) -> Result<Self, StreamError> {
+        let options = MuxOptions {
+            faststart: false,
+            write_limit: None,
+        };
+        let video = Some((video, color, Some(time_base)));
+        Self::open(path, c"mp4", video, None, options, None)
     }
 
     fn open(
         path: &Path,
         format: &std::ffi::CStr,
-        video: Option<&AVCodecContext>,
-        audio: &AVCodecContext,
+        video: Option<(&AVCodecContext, ColorTags, Option<ffi::AVRational>)>,
+        audio: Option<&AVCodecContext>,
         options: MuxOptions,
         cover: Option<&[u8]>,
     ) -> Result<Self, StreamError> {
@@ -241,9 +304,14 @@ impl Muxer {
             .map_err(|err| StreamError::write(&err, "create the output file"))?;
 
         let video_track = video
-            .map(|video| add_stream(&mut output, video, true))
+            .map(|(video, color, time_base)| {
+                let time_base = time_base.unwrap_or(video.time_base);
+                add_stream(&mut output, video, time_base, Some(color))
+            })
             .transpose()?;
-        let audio_track = add_stream(&mut output, audio, false)?;
+        let audio_track = audio
+            .map(|audio| add_stream(&mut output, audio, audio.time_base, None))
+            .transpose()?;
         let cover = cover
             .map(|jpeg| add_cover_stream(&mut output, jpeg).map(|index| (index, jpeg)))
             .transpose()?;
@@ -274,15 +342,12 @@ impl Muxer {
         if let Some((index, jpeg)) = cover {
             write_cover_packet(&mut output, index, jpeg)?;
         }
-        let stream_tb = |track: &Track| output.streams()[track.index as usize].time_base;
-        let video = video_track.map(|track| Track {
-            stream: stream_tb(&track),
+        let opened = |track: Track| Track {
+            stream: output.streams()[track.index as usize].time_base,
             ..track
-        });
-        let audio = Track {
-            stream: stream_tb(&audio_track),
-            ..audio_track
         };
+        let video = video_track.map(opened);
+        let audio = audio_track.map(opened);
         Ok(Self {
             output,
             path: path.to_path_buf(),
@@ -299,7 +364,7 @@ impl Muxer {
 
     /// Audio packets written so far.
     pub fn audio_packets(&self) -> u64 {
-        self.audio.packets
+        self.audio.map_or(0, |track| track.packets)
     }
 
     /// Writes a packet from the video encoder (timestamps in its time base; CFR, so a packet
@@ -320,11 +385,32 @@ impl Muxer {
         Ok(())
     }
 
+    /// [`Self::write_video`] at `pts` lasting `duration` in the time base given to
+    /// [`Self::create_video_only`], whatever timestamps the encoder put on `packet`. For streams
+    /// without B-frames: `pts` must increase from packet to packet.
+    pub fn write_video_at(
+        &mut self,
+        mut packet: AVPacket,
+        pts: i64,
+        duration: i64,
+    ) -> Result<(), StreamError> {
+        packet.set_pts(pts);
+        packet.set_dts(pts);
+        packet.set_duration(duration);
+        self.write_video(packet)
+    }
+
     /// Writes a packet from the audio encoder (timestamps in its time base, `1 / sample_rate`).
     pub fn write_audio(&mut self, mut packet: AVPacket) -> Result<(), StreamError> {
-        let track = self.audio;
+        let Some(track) = self.audio else {
+            return Err(StreamError::Internal(
+                "an audio packet for a video-only file".into(),
+            ));
+        };
         self.write(&mut packet, track)?;
-        self.audio.packets += 1;
+        if let Some(audio) = &mut self.audio {
+            audio.packets += 1;
+        }
         Ok(())
     }
 
@@ -507,28 +593,29 @@ fn write_cover_packet(
         .map_err(|err| StreamError::write(&err, "write the cover"))
 }
 
-/// Adds a stream with the parameters of the opened encoder `context`.
+/// Adds a stream with the parameters of the opened encoder `context`, whose packets arrive in
+/// `time_base`: a video stream with the tags `color`, or an audio stream.
 fn add_stream(
     output: &mut AVFormatContextOutput,
     context: &AVCodecContext,
-    video: bool,
+    time_base: ffi::AVRational,
+    color: Option<ColorTags>,
 ) -> Result<Track, StreamError> {
-    let time_base = context.time_base;
     if time_base.num <= 0 || time_base.den <= 0 {
         return Err(StreamError::Internal(format!(
-            "encoder time base {}/{} is not set",
+            "packet time base {}/{} is not set",
             time_base.num, time_base.den
         )));
     }
     let mut parameters = context.extract_codecpar();
-    if video {
+    if let Some(color) = color {
         // SAFETY: plain field writes on valid, owned codec parameters.
         let raw = unsafe { parameters.deref_mut() };
-        raw.color_primaries = COLOR_PRIMARIES;
-        raw.color_trc = COLOR_TRC;
-        raw.color_space = COLOR_SPACE;
-        raw.color_range = COLOR_RANGE;
-        raw.chroma_location = CHROMA_LOCATION;
+        raw.color_primaries = color.primaries;
+        raw.color_trc = color.transfer;
+        raw.color_space = color.matrix;
+        raw.color_range = color.range;
+        raw.chroma_location = color.chroma_location;
         // QuickTime, iOS and some TVs refuse `hev1` (parameter sets in-band).
         raw.codec_tag = if raw.codec_id == ffi::AV_CODEC_ID_HEVC {
             HVC1
@@ -539,7 +626,7 @@ fn add_stream(
     let mut stream = output.new_stream();
     stream.set_codecpar(parameters);
     stream.set_time_base(time_base);
-    if video {
+    if color.is_some() {
         let rate = context.framerate;
         stream.set_avg_frame_rate(rate);
         // SAFETY: plain field write on the valid stream just created.

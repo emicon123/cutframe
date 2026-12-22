@@ -740,6 +740,7 @@ fn the_platform_encoder_chain_exports_playable_mp4s() {
             frame_rate: project.settings.frame_rate,
             video_kbps: 2_000,
             gop: 15,
+            ..EncoderSettings::PROBE
         };
         let encoder = open_encoder(candidate, &settings)
             .unwrap_or_else(|err| panic!("{:?} at 640 x 360: {err}", candidate.kind));

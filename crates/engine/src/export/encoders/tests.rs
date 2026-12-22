@@ -286,7 +286,7 @@ fn every_option_is_known_to_the_linked_encoders() {
                     Err(err) => panic!("{kind:?} {codec:?}: {err}"),
                 };
                 let mut context = AVCodecContext::new(&encoder);
-                set_private_options(&mut context, candidate, name)
+                set_private_options(&mut context, private_options(candidate), name)
                     .unwrap_or_else(|err| panic!("{kind:?} {codec:?} {options:?}: {err}"));
                 let formats = encoder.pix_fmts().unwrap_or_default();
                 assert!(

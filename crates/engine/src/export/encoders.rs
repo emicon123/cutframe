@@ -24,6 +24,7 @@ use rsmpeg::avutil::AVFrame;
 use rsmpeg::error::RsmpegError;
 use rsmpeg::ffi;
 
+use super::mux::ColorTags;
 use super::plan::{ExportPlan, VideoCodec};
 
 /// Which encoder implementation. Keys (`camelCase`) are used by `CUTFRAME_ENCODERS` and IPC.
@@ -151,7 +152,16 @@ pub struct EncoderCandidate {
     pub options: OptionSet,
 }
 
-/// Size, rate and bitrate an encoder is opened with.
+/// B-frames of an encoder session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BFrames {
+    /// What the candidate's option set says (exports).
+    Auto,
+    /// None: packets come in frame order, and a seek needs no reordering (proxies).
+    None,
+}
+
+/// Size, rate, bitrate and colour an encoder is opened with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EncoderSettings {
     pub width: u32,
@@ -159,6 +169,8 @@ pub struct EncoderSettings {
     pub frame_rate: FrameRate,
     pub video_kbps: u32,
     pub gop: u32,
+    pub b_frames: BFrames,
+    pub color: ColorTags,
 }
 
 impl EncoderSettings {
@@ -169,6 +181,8 @@ impl EncoderSettings {
         frame_rate: FrameRate::FPS_30,
         video_kbps: 4_000,
         gop: 15,
+        b_frames: BFrames::Auto,
+        color: ColorTags::EXPORT,
     };
 
     pub fn for_plan(plan: &ExportPlan) -> Self {
@@ -178,6 +192,8 @@ impl EncoderSettings {
             frame_rate: plan.frame_rate,
             video_kbps: plan.video_kbps,
             gop: plan.gop,
+            b_frames: BFrames::Auto,
+            color: ColorTags::EXPORT,
         }
     }
 }
@@ -340,14 +356,31 @@ fn find(candidate: EncoderCandidate) -> Result<(AVCodecRef<'static>, &'static st
     Ok((codec, name_str(name)))
 }
 
-/// Sets every private option of `candidate` on `context`. An unknown name or a rejected value is
+/// [`private_options`] with `b_frames` applied to the one encoder whose B-frames are a private
+/// option (AMF H.264; see [`b_frames`] for the others).
+fn session_options(
+    candidate: EncoderCandidate,
+    b_frames: BFrames,
+) -> Vec<(&'static CStr, &'static CStr)> {
+    let mut options = private_options(candidate);
+    if b_frames == BFrames::None {
+        for (name, value) in &mut options {
+            if *name == c"bf" {
+                *value = c"0";
+            }
+        }
+    }
+    options
+}
+
+/// Sets the private `options` of `encoder` on `context`. An unknown name or a rejected value is
 /// an error (never silently ignored, unlike an options dictionary).
 fn set_private_options(
     context: &mut AVCodecContext,
-    candidate: EncoderCandidate,
+    options: Vec<(&'static CStr, &'static CStr)>,
     encoder: &'static str,
 ) -> Result<(), EncoderError> {
-    for (name, value) in private_options(candidate) {
+    for (name, value) in options {
         // SAFETY: `priv_data` is the encoder's private context (an `AVClass`-based struct)
         // allocated by `avcodec_alloc_context3`; both strings are NUL-terminated.
         let ret = unsafe {
@@ -375,8 +408,7 @@ fn set_private_options(
 }
 
 /// Opens `candidate` at `settings`: VBR at `video_kbps` (`maxrate` 1.5x, `bufsize` 2x), closed
-/// GOP of `gop`, profile High (H.264) or Main (HEVC), BT.709 limited-range colour with left
-/// chroma siting, global headers (MP4), `time_base = 1 / fps`.
+/// GOP of `gop`, profile High (H.264) or Main (HEVC), the colour tags `color`, global headers (MP4), `time_base = 1 / fps`.
 pub fn open_encoder(
     candidate: EncoderCandidate,
     settings: &EncoderSettings,
@@ -400,7 +432,10 @@ pub fn open_encoder(
     context.set_sample_aspect_ratio(ffi::AVRational { num: 1, den: 1 });
     context.set_bit_rate(bit_rate);
     context.set_gop_size(i32::try_from(settings.gop).unwrap_or(i32::MAX));
-    context.set_max_b_frames(b_frames(candidate));
+    context.set_max_b_frames(match settings.b_frames {
+        BFrames::Auto => b_frames(candidate),
+        BFrames::None => 0,
+    });
     context.set_flags(
         context.flags
             | ffi::AV_CODEC_FLAG_GLOBAL_HEADER as i32
@@ -420,9 +455,10 @@ pub fn open_encoder(
             (*raw).thread_count = i32::try_from((cores / 2).max(1)).unwrap_or(1);
         }
     }
-    // The colour tags of export.md §4.6, in one place with the muxer's.
-    super::mux::apply_color_tags(&mut context);
-    set_private_options(&mut context, candidate, encoder)?;
+    // The colour tags (export.md §4.6), in one place with the muxer's.
+    settings.color.apply_to_context(&mut context);
+    let options = session_options(candidate, settings.b_frames);
+    set_private_options(&mut context, options, encoder)?;
     context.open(None).map_err(|err| EncoderError::Failed {
         encoder,
         stage: "open",
