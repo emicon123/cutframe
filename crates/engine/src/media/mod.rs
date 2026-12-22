@@ -8,6 +8,7 @@
 //!   [`picture`] (RGB pictures, JPEG), [`still`] (HEIF tile grids) and [`waveform`].
 //! - [`analysis`]: small upright frames on a media-time grid for face detection.
 //! - [`cache`]: the content-keyed preview cache on disk.
+//! - [`derived`]: the store of derived video files (preview proxies) with its size limit.
 //! - `d3d12` (Windows): D3D12VA hardware decode on the render device and zero-copy frames.
 //! - `videotoolbox` (macOS): VideoToolbox hardware decode with frames copied back to the CPU.
 //! - [`readers`]: the video reader threads and the frame provider of the render graph.
@@ -20,6 +21,7 @@ pub mod cache;
 #[cfg(windows)]
 mod d3d12;
 pub mod decode;
+pub mod derived;
 mod error;
 pub mod ffmpeg;
 pub mod fingerprint;

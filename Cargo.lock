@@ -1447,6 +1447,8 @@ dependencies = [
  "rsmpeg",
  "rtrb",
  "rusty_ffmpeg",
+ "serde",
+ "serde_json",
  "swash",
  "thiserror 2.0.21",
  "tiny-skia",
