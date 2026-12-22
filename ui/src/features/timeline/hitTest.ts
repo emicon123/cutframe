@@ -4,6 +4,7 @@
  */
 import type { ClipId, TrackKind } from "@/bindings";
 
+import { clipRange } from "./clipRange";
 import { RULER_HEIGHT, TRACK_HEIGHT, timeToX, trackAt, trackTop, type Viewport } from "./geometry";
 
 /** Width of the grab zone at each clip edge that starts a trim instead of a move. */
@@ -54,8 +55,14 @@ export function hitTest(
   const index = trackAt(y, tracks.length, trackHeight);
   const track = index === null ? undefined : tracks[index];
   if (index === null || !track) return { kind: "lane", track: null };
+  // A pixel of slack on both sides: the exact test is the one below.
+  const { first, end } = clipRange(
+    track.clips,
+    viewport.scroll + (x - 1) * viewport.flicksPerPixel,
+    viewport.scroll + (x + 1) * viewport.flicksPerPixel,
+  );
   // Later clips are drawn on top, so they win where clips touch.
-  for (let i = track.clips.length - 1; i >= 0; i--) {
+  for (let i = end - 1; i >= first; i--) {
     const clip = track.clips[i];
     if (!clip) continue;
     const left = timeToX(clip.start, viewport);

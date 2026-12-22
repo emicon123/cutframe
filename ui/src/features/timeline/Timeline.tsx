@@ -22,7 +22,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { type ComponentType, useEffect, useMemo, useRef } from "react";
+import { type ComponentType, useEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 
 import {
@@ -31,7 +31,6 @@ import {
   type Marker,
   type MediaId,
   type MediaView_Serialize,
-  type TrackId,
   type TrackKind,
   type TrackView,
 } from "@/bindings";
@@ -118,6 +117,7 @@ import { ReplaceMediaDialog } from "./ReplaceMediaDialog";
 import { closeReplaceMedia, replaceMediaStore } from "./replaceMediaStore";
 import { type Hit, hitTest } from "./hitTest";
 import { MarkersPanel } from "./MarkersPanel";
+import { createHeaderSelector } from "./headerTracks";
 import { TrackHeaders } from "./TrackHeaders";
 import { locateGap } from "./gap";
 import { dropPayload, dropPlacement, dropPreview, type DropPreview } from "./drop";
@@ -125,7 +125,7 @@ import { keyframeHit, keyframeMarks } from "./keyframeMarks";
 import { createClipMedia } from "./clipMedia";
 import { setZoomLevel } from "./navActions";
 import { attachPointerInteraction, type PointerOverlay } from "./pointer";
-import { drawTimeline, readTheme, type TimelineTheme } from "./renderer";
+import { drawTimeline, playheadX, readTheme, type TimelineTheme } from "./renderer";
 import { createTimelineSkimmer } from "./skimming";
 import { toFrameGrid } from "./snapping";
 import { cutDropTarget, transitionHit } from "./transitions";
@@ -135,6 +135,22 @@ const EMPTY_TRACKS: TrackView[] = [];
 const EMPTY_MEDIA: MediaView_Serialize[] = [];
 const EMPTY_MARKERS: Marker[] = [];
 
+/** The media lookups the canvas draws with, rebuilt only for a new media list. */
+function createMediaLookup() {
+  let list: readonly MediaView_Serialize[] | null = null;
+  let lookup: { media: ReadonlyMap<MediaId, MediaView_Serialize>; offline: ReadonlySet<MediaId> };
+  return (next: readonly MediaView_Serialize[]) => {
+    if (next !== list) {
+      list = next;
+      lookup = {
+        media: new Map(next.map((item) => [item.id, item])),
+        offline: new Set(next.filter((item) => item.status === "offline").map((item) => item.id)),
+      };
+    }
+    return lookup;
+  };
+}
+
 /** A double-click on a volume line: back to 100 % as one undo step (nothing when it is already). */
 function resetVolume(clip: ClipId, gain: number) {
   if (gain === 1) return;
@@ -143,41 +159,18 @@ function resetVolume(clip: ClipId, gain: number) {
   ).commit(1);
 }
 
+/**
+ * The timeline panel. Rust sends a whole new project for every edit and every step of a drag, so
+ * nothing here subscribes to it: only the track headers do, and only to what they show.
+ */
 export function Timeline() {
-  const tracks = useProjectStore((s) => s.state?.project.tracks ?? EMPTY_TRACKS);
-  const mainTrack = useProjectStore((s) => s.state?.project.mainTrack ?? null);
-  const media = useProjectStore((s) => s.state?.project.media ?? EMPTY_MEDIA);
-  const markers = useProjectStore((s) => s.state?.project.markers ?? EMPTY_MARKERS);
-  const trackHeight = useUiStore((s) => s.trackHeight);
-  const offline = useMemo(
-    () => new Set(media.filter((item) => item.status === "offline").map((item) => item.id)),
-    [media],
-  );
-  const mediaById = useMemo(() => new Map(media.map((item) => [item.id, item])), [media]);
-  const contentHeight = trackTop(tracks.length, trackHeight) + TRACK_GAP;
-
   return (
     <div className="flex h-full flex-col bg-timeline">
       <TimelineToolbar />
       <MarkersPanelSlot />
       <CompoundBreadcrumb />
       <div className="flex min-h-0 flex-1">
-        <div className="flex min-h-0 min-w-0 flex-1 overflow-y-auto">
-          <TrackHeaders
-            tracks={tracks}
-            mainTrack={mainTrack}
-            height={contentHeight}
-            trackHeight={trackHeight}
-          />
-          <TimelineCanvas
-            tracks={tracks}
-            mainTrack={mainTrack}
-            markers={markers}
-            offline={offline}
-            media={mediaById}
-            contentHeight={contentHeight}
-          />
-        </div>
+        <TimelineLanes />
         {/* F2.81, F2.82: outside the scroller, so the master stays in view with many tracks. */}
         <MasterStrip />
       </div>
@@ -188,6 +181,21 @@ export function Timeline() {
         <div className="w-7 shrink-0 border-l bg-panel" />
       </div>
       <ReplaceMediaHost />
+    </div>
+  );
+}
+
+/** The track headers and the canvas, in one vertical scroller. */
+function TimelineLanes() {
+  const [selectHeaders] = useState(createHeaderSelector);
+  const tracks = useProjectStore((s) => selectHeaders(s.state?.project.tracks ?? EMPTY_TRACKS));
+  const mainTrack = useProjectStore((s) => s.state?.project.mainTrack ?? null);
+  const trackHeight = useUiStore((s) => s.trackHeight);
+  const contentHeight = trackTop(tracks.length, trackHeight) + TRACK_GAP;
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 overflow-y-auto">
+      <TrackHeaders tracks={tracks} mainTrack={mainTrack} height={contentHeight} trackHeight={trackHeight} />
+      <TimelineCanvas contentHeight={contentHeight} />
     </div>
   );
 }
@@ -552,36 +560,15 @@ function ZoomSlider() {
 }
 
 /**
- * The canvas part. Viewport and playhead live in vanilla stores and trigger a redraw
- * directly, so scrolling, zooming and scrubbing never re-render React.
+ * The canvas part. It reads the project, the viewport and the playhead from their stores and
+ * redraws when they change, so editing, scrolling, zooming and scrubbing never re-render React.
  */
-function TimelineCanvas({
-  tracks,
-  mainTrack,
-  markers,
-  offline,
-  media,
-  contentHeight,
-}: {
-  tracks: TrackView[];
-  mainTrack: TrackId | null;
-  markers: Marker[];
-  offline: ReadonlySet<MediaId>;
-  media: ReadonlyMap<MediaId, MediaView_Serialize>;
-  contentHeight: number;
-}) {
+function TimelineCanvas({ contentHeight }: { contentHeight: number }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const sceneRef = useRef({ tracks, mainTrack, markers, offline, media });
   const dropRef = useRef<DropPreview | null>(null);
   const cutDropRef = useRef<{ track: number; time: number } | null>(null);
   const overlayRef = useRef<PointerOverlay>({ marquee: null, snapLine: null, readout: null });
-  const requestDrawRef = useRef<() => void>(() => undefined);
-
-  useEffect(() => {
-    sceneRef.current = { tracks, mainTrack, markers, offline, media };
-    requestDrawRef.current();
-  }, [tracks, mainTrack, markers, offline, media]);
 
   // Files from Explorer: one import step, then one add step at the drop position (F1.03).
   const hoveringFiles = useFileDrop(containerRef, (paths, point) => {
@@ -611,11 +598,20 @@ function TimelineCanvas({
     let theme: TimelineTheme = readTheme(container);
     let size = { width: 0, height: 0 };
     let frame = 0;
+    /** Something other than the playhead changed since the last draw. */
+    let stale = true;
+    let drawnPlayhead: number | null = null;
+    const mediaLookup = createMediaLookup();
     // A fresh timeline starts at the default zoom, scrolled to 0, as before the view was shared.
     setViewport(DEFAULT_VIEWPORT);
     const viewport = () => timelineViewStore.getState().viewport;
-    const requestDraw = () => {
+    /** Looks at the playhead in the next frame, and draws if it moved by a pixel. */
+    const requestFrame = () => {
       frame ||= requestAnimationFrame(draw);
+    };
+    const requestDraw = () => {
+      stale = true;
+      requestFrame();
     };
     // Filmstrip tiles and waveforms; a finished load redraws.
     const products = createClipMedia(requestDraw);
@@ -624,26 +620,36 @@ function TimelineCanvas({
     const draw = () => {
       frame = 0;
       // While playing, the playhead is extrapolated between ticks and the view follows it
-      // (F1.31), so every animation frame draws; paused, only changes do.
+      // (F1.31), so every animation frame looks at it; paused, only changes do.
       const now = performance.now();
       const transport = playheadStore.getState();
-      const playhead = displayTime(transport, now, useProjectStore.getState().state?.project.duration ?? 0);
+      const project = useProjectStore.getState().state?.project;
+      const playhead = displayTime(transport, now, project?.duration ?? 0);
       if (transport.state === "playing") {
         const current = viewport();
         // The scrollbar lives outside this effect; its scrolls hold following off too.
         const manual = now - timelineViewStore.getState().manualScrollAt < USER_HOLD_MS;
         const next = manual ? current : autoScroll.follow(current, size.width, playhead, transport.rate, now);
         if (next !== current) setViewport(next);
-        requestDraw();
+        requestFrame();
       }
+      // Zoomed out on a long project the playhead takes many frames to cross a pixel.
+      const x = playheadX(playhead, viewport(), size.width);
+      if (!stale && x === drawnPlayhead) return;
+      stale = false;
+      drawnPlayhead = x;
       const dpr = window.devicePixelRatio;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       products.beginFrame();
       const selection = selectionStore.getState();
       const selected = new Set(selection.clips);
+      const tracks = project?.tracks ?? EMPTY_TRACKS;
       drawTimeline(ctx, {
         ...size,
-        ...sceneRef.current,
+        ...mediaLookup(project?.media ?? EMPTY_MEDIA),
+        tracks,
+        mainTrack: project?.mainTrack ?? null,
+        markers: project?.markers ?? EMPTY_MARKERS,
         products,
         viewport: viewport(),
         playhead,
@@ -656,16 +662,15 @@ function TimelineCanvas({
         selected,
         cut: selection.cut?.clip ?? null,
         cutDrop: cutDropRef.current,
-        gap: locateGap(sceneRef.current.tracks, selection.gap),
+        gap: locateGap(tracks, selection.gap),
         marquee: overlayRef.current.marquee,
         snapLine: overlayRef.current.snapLine,
         readout: overlayRef.current.readout,
-        keyframes: keyframeMarks(sceneRef.current.tracks, selected, keyframeSelectionStore.getState().marks),
+        keyframes: keyframeMarks(tracks, selected, keyframeSelectionStore.getState().marks),
         durationText: formatClipDuration,
       });
       products.endFrame();
     };
-    requestDrawRef.current = requestDraw;
 
     const resize = new ResizeObserver(([entry]) => {
       if (!entry) return;
@@ -698,8 +703,11 @@ function TimelineCanvas({
       if (!s.skimming && prev.skimming) skimmer.leave();
     });
 
+    const unsubscribeProject = useProjectStore.subscribe((s, prev) => {
+      if (s.state?.project !== prev.state?.project) requestDraw();
+    });
     const unsubscribePlayhead = playheadStore.subscribe((s, prev) => {
-      if (s.time !== prev.time || s.state !== prev.state || s.rate !== prev.rate) requestDraw();
+      if (s.time !== prev.time || s.state !== prev.state || s.rate !== prev.rate) requestFrame();
       // Play and a target change clear the skim in the engine.
       if ((s.state === "playing" && prev.state !== "playing") || (s.source !== null && prev.source === null))
         skimmer.reset();
@@ -812,6 +820,7 @@ function TimelineCanvas({
       canvas.removeEventListener("pointerdown", onSkimLeave);
       window.removeEventListener("blur", onSkimLeave);
       unsubscribeSkimming();
+      unsubscribeProject();
       unsubscribePlayhead();
       unsubscribeSelection();
       unsubscribeKeyframes();
@@ -830,7 +839,6 @@ function TimelineCanvas({
       canvas.removeEventListener("pointerup", onPointerUp);
       canvas.removeEventListener("pointercancel", onPointerUp);
       canvas.removeEventListener("lostpointercapture", onPointerUp);
-      requestDrawRef.current = () => undefined;
     };
   }, []);
 

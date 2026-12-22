@@ -24,7 +24,8 @@ import { replaceClipMedia } from "./editActions";
 import { findClip, replacementMedia } from "./linking";
 
 export function ReplaceMediaDialog({ clip, onClose }: { clip: ClipId | null; onClose: () => void }) {
-  const project = useProjectStore((s) => s.state?.project);
+  // Mounted with the timeline: while closed it must not follow every edit.
+  const project = useProjectStore((s) => (clip === null ? undefined : s.state?.project));
   const [busy, setBusy] = useState(false);
   const found = clip && project ? findClip(project.tracks, clip) : null;
   const open = found !== null;

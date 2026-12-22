@@ -19,6 +19,7 @@ import {
   type PeakLevels,
   type TileSource,
 } from "./clipVisuals";
+import { clipRange } from "./clipRange";
 import type { DropPreview } from "./drop";
 import { normalizeRect, type Rect } from "./hitTest";
 import { type ClipMarks, DIAMOND_RADIUS, diamondY } from "./keyframeMarks";
@@ -205,6 +206,12 @@ function bodyHeight(trackHeight: number): number {
   return trackHeight - BODY_TOP * 2;
 }
 
+/** Where the playhead line is drawn, on a whole pixel; `null` while it is out of view. */
+export function playheadX(time: number, viewport: Viewport, width: number): number | null {
+  const x = Math.round(timeToX(time, viewport)) + 0.5;
+  return x >= 0 && x <= width ? x : null;
+}
+
 export function drawTimeline(ctx: CanvasRenderingContext2D, scene: Scene) {
   const { width, height, tracks, viewport, theme } = scene;
   const trackHeight = sceneTrackHeight(scene);
@@ -233,8 +240,8 @@ export function drawTimeline(ctx: CanvasRenderingContext2D, scene: Scene) {
   drawRuler(ctx, scene);
   if (scene.markers) drawMarkers(ctx, scene.markers, scene);
 
-  const x = Math.round(timeToX(scene.playhead, viewport)) + 0.5;
-  if (x >= 0 && x <= width) {
+  const x = playheadX(scene.playhead, viewport, width);
+  if (x !== null) {
     ctx.strokeStyle = theme.playhead;
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -294,7 +301,15 @@ function drawClips(ctx: CanvasRenderingContext2D, track: TrackView, top: number,
   const height = sceneTrackHeight(scene);
   const body = bodyHeight(height);
   const alpha = trackDimmed(track) ? DIMMED_ALPHA : 1;
-  for (const clip of track.clips) {
+  // A pixel of slack on both sides: the exact test is the one below.
+  const { first, end } = clipRange(
+    track.clips,
+    viewport.scroll - viewport.flicksPerPixel,
+    viewport.scroll + (width + 1) * viewport.flicksPerPixel,
+  );
+  for (let i = first; i < end; i++) {
+    const clip = track.clips[i];
+    if (!clip) continue;
     const x = timeToX(clip.start, viewport);
     const w = clip.duration / viewport.flicksPerPixel;
     if (x > width || x + w < 0) continue;

@@ -1480,8 +1480,22 @@ export function clipFlags(state: ProjectState | null, selected: readonly ClipId[
   };
 }
 
+let latestClipFlags: { state: ProjectState | null; selected: readonly ClipId[]; flags: ClipFlags } | null =
+  null;
+
+/**
+ * `clipFlags`, worked out once per project state and selection: it goes over every clip, and every
+ * mounted button and menu asks for it on every edit and drag step.
+ */
+function sharedClipFlags(state: ProjectState | null, selected: readonly ClipId[]): ClipFlags {
+  if (latestClipFlags?.state !== state || latestClipFlags.selected !== selected)
+    latestClipFlags = { state, selected, flags: clipFlags(state, selected) };
+  return latestClipFlags.flags;
+}
+
 /** Whether the selected diamonds still name keyframes of the selected clips. */
 function keyframeFlags(): KeyframeFlags {
+  if (keyframeSelectionStore.getState().marks.length === 0) return NO_KEYFRAMES;
   return { keyframesSelected: selectedKeyframeRefs().length > 0 };
 }
 
@@ -1520,7 +1534,7 @@ export function useActionContext(): ActionContext {
   const selection = useStore(selectionStore, useShallow(selectionFlags));
   const selected = useStore(selectionStore, (s) => s.clips);
   // Shallow-compared, so a project change (a drag update) re-renders only when a flag changes.
-  const clips = useProjectStore(useShallow((s) => clipFlags(s.state, selected)));
+  const clips = useProjectStore(useShallow((s) => sharedClipFlags(s.state, selected)));
   const project = useProjectStore(useShallow((s) => actionContext(s.state)));
   // Shallow-compared too: playback ticks re-render only on play/pause and loop changes.
   const playback = useStore(playheadStore, useShallow(playbackFlags));

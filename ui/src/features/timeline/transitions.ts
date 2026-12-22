@@ -47,12 +47,21 @@ export const MIN_BLOCK_PIXELS = 12;
 /** A library drag snaps to a cut this close to the pointer, in px. */
 export const CUT_DROP_PIXELS = 32;
 
-/** The cuts of `track` in time order; none off video tracks. */
+/** The cuts of a clip list, and the track index they were found for. */
+const cutLists = new WeakMap<readonly TransitionClip[], { index: number; cuts: readonly Cut[] }>();
+
+/**
+ * The cuts of `track` in time order; none off video tracks. Found once per clip list: every draw
+ * and pointer move asks for them, and a list from Rust is never changed in place.
+ */
 export function cutsOf<C extends TransitionClip>(
   track: Omit<TransitionTrack, "clips"> & { clips: readonly C[] },
   index: number,
-): Cut<C>[] {
+): readonly Cut<C>[] {
   if (track.kind !== "video") return [];
+  const known = cutLists.get(track.clips);
+  // The entry was built from this very list, so its clips are of type `C`.
+  if (known?.index === index) return known.cuts as readonly Cut<C>[];
   const clips = [...track.clips].sort((a, b) => a.start - b.start);
   const cuts: Cut<C>[] = [];
   for (let i = 0; i + 1 < clips.length; i++) {
@@ -62,6 +71,7 @@ export function cutsOf<C extends TransitionClip>(
     const time = left.start + left.duration;
     if (time === right.start) cuts.push({ track: index, left, right, time });
   }
+  cutLists.set(track.clips, { index, cuts });
   return cuts;
 }
 

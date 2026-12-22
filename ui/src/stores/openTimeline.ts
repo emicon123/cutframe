@@ -10,9 +10,10 @@ import { type ProjectState, useProjectStore } from "@/stores/projectStore";
 
 const MAIN: readonly CompoundCrumb[] = [];
 
-/** The open compounds, outermost first; empty on the main timeline. */
+/** The open compounds, outermost first; empty (always the same list) on the main timeline. */
 export function openCompoundsOf(state: ProjectState | null): readonly CompoundCrumb[] {
-  return state?.project.openCompounds ?? MAIN;
+  const crumbs = state?.project.openCompounds;
+  return crumbs && crumbs.length > 0 ? crumbs : MAIN;
 }
 
 /** Names the open timeline: equal for the same place in the same project. */

@@ -22,14 +22,7 @@ import {
 } from "lucide-react";
 import { type ComponentType, type PointerEvent, useEffect, useEffectEvent, useRef, useState } from "react";
 
-import {
-  commands,
-  type EditPhase,
-  type SubtitleFormat,
-  type TrackFlag,
-  type TrackKind,
-  type TrackView,
-} from "@/bindings";
+import { commands, type EditPhase, type SubtitleFormat, type TrackFlag, type TrackKind } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import {
   ContextMenu,
@@ -50,6 +43,7 @@ import { cn } from "@/lib/utils";
 import { moveTrack, removeTrack, setTrackFlag } from "./editActions";
 import { RULER_HEIGHT, TRACK_GAP } from "./geometry";
 import { pastThreshold } from "./hitTest";
+import type { HeaderTrack } from "./headerTracks";
 import { boundaryY, moveRange, type TrackDrop, trackDropAt, trackFlags } from "./tracks";
 
 type Icon = ComponentType<{ className?: string }>;
@@ -71,7 +65,7 @@ const FLAG_ICONS: Record<TrackFlag, { on: Icon; off: Icon }> = {
 
 const SUBTITLE_FORMATS: readonly SubtitleFormat[] = ["srt", "txt"];
 
-const flagValue = (track: TrackView, flag: TrackFlag) => track[flag];
+const flagValue = (track: HeaderTrack, flag: TrackFlag) => track[flag];
 
 /** Tracks whose clips can make sound get a volume control and a meter (F2.81, F2.82). */
 export const hasSound = (kind: TrackKind): boolean => kind === "video" || kind === "audio";
@@ -84,7 +78,7 @@ export function TrackHeaders({
   height,
   trackHeight,
 }: {
-  tracks: TrackView[];
+  tracks: readonly HeaderTrack[];
   mainTrack: string | null;
   height: number;
   /** Lane height in CSS px (F2.93). */
@@ -206,9 +200,9 @@ function TrackHeader({
   dragging,
   onMenuOpenChange,
 }: {
-  track: TrackView;
+  track: HeaderTrack;
   index: number;
-  tracks: TrackView[];
+  tracks: readonly HeaderTrack[];
   mainTrack: string | null;
   trackHeight: number;
   dragging: boolean;
@@ -315,7 +309,7 @@ function TrackHeader({
 }
 
 /** The track volume value; works on locked tracks too (a mix control, not a clip edit). */
-function TrackVolume({ track }: { track: TrackView }) {
+function TrackVolume({ track }: { track: HeaderTrack }) {
   const send = (volume: number, phase: EditPhase) => commands.setTrackVolume(track.id, volume, phase);
   return (
     <VolumePopover
@@ -330,7 +324,7 @@ function TrackVolume({ track }: { track: TrackView }) {
 }
 
 /** One header toggle; pressed while the flag is on. */
-function FlagButton({ track, flag }: { track: TrackView; flag: TrackFlag }) {
+function FlagButton({ track, flag }: { track: HeaderTrack; flag: TrackFlag }) {
   const on = flagValue(track, flag);
   const { on: OnIcon, off: OffIcon } = FLAG_ICONS[flag];
   const FlagIcon = on ? OnIcon : OffIcon;
