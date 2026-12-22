@@ -18,6 +18,7 @@ pub mod overlay;
 pub mod plan;
 pub(crate) mod present;
 pub mod sample;
+pub mod segments;
 #[cfg(test)]
 mod timing;
 pub mod view;
