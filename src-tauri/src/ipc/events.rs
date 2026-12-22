@@ -7,10 +7,10 @@ use engine::transport::PlayState;
 
 use super::IpcError;
 use super::types::{
-    AppInfo, ExportCapabilities, ExportOutcome, JobId, JobStage, LiveLoudness, LoudnessMeasurement,
-    MediaFileResult, PlaybackTarget, PreviewBox, PreviewHandles, PreviewLayer, PreviewMask,
-    PreviewPointerKind, ProjectState, RecorderProblem, RecorderState, StereoLevel, TrackLevel,
-    TransportStateView,
+    AppInfo, ExportCapabilities, ExportOutcome, JobId, JobList, JobStage, LiveLoudness,
+    LoudnessMeasurement, MediaFileResult, PlaybackTarget, PreviewBox, PreviewHandles, PreviewLayer,
+    PreviewMask, PreviewPointerKind, ProjectState, RecorderProblem, RecorderState, StereoLevel,
+    TrackLevel, TransportStateView,
 };
 
 /// The session's encoder probe finished (once per session, after the first
@@ -112,6 +112,12 @@ pub struct JobProgress {
     /// 0..=1, `None` while the amount of work is not known yet (e.g. folders being listed).
     pub progress: Option<f32>,
 }
+
+/// The list of jobs changed: one was added, removed, or changed its state or stage. Carries the
+/// whole list, at most 10 Hz. Progress alone does not send it (`job-progress` does). Drop a list
+/// whose `revision` is older than the one shown.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type, Event)]
+pub struct JobsChanged(pub JobList);
 
 /// The end of a job. After `cancel_job` the result is `{ Err: { kind: "cancelled" } }`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type, Event)]

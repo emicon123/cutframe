@@ -24,15 +24,16 @@ use crate::import::{FileResult, probe_file, walk};
 use crate::ipc::IpcError;
 use crate::ipc::events::MediaJobReport;
 use crate::ipc::types::{
-    JobId, JobStage, MediaErrorKind, MediaFileOutcome, MediaFileResult, MediaStatus,
+    JobId, JobKind, JobStage, MediaErrorKind, MediaFileOutcome, MediaFileResult, MediaStatus,
 };
-use crate::jobs::{JobContext, JobManager, Priority, edit_when_idle};
+use crate::jobs::{JobContext, JobManager, JobRequest, edit_when_idle, file_label};
 use crate::media_paths::normalise;
 use crate::media_status::StatusKey;
 
 /// Starts relinking media `id` to the file at `path`. Returns at once; stage `probing`.
 pub fn start_one(jobs: &JobManager, id: MediaId, path: PathBuf, allow_mismatch: bool) -> JobId {
-    jobs.start(JobStage::Probing, Priority::Interactive, move |ctx| {
+    let job = JobRequest::new(JobKind::Relink, JobStage::Probing).subject(file_label(&path));
+    jobs.start(job, move |ctx| {
         relink_one(ctx, id, &path, allow_mismatch);
     })
 }
@@ -40,13 +41,9 @@ pub fn start_one(jobs: &JobManager, id: MediaId, path: PathBuf, allow_mismatch: 
 /// Starts searching `folder` for every missing media file. Returns at once; stage
 /// `searchingFolder`.
 pub fn start_folder(jobs: &JobManager, folder: PathBuf) -> JobId {
-    jobs.start(
-        JobStage::SearchingFolder,
-        Priority::Interactive,
-        move |ctx| {
-            relink_folder(ctx, &folder);
-        },
-    )
+    let job =
+        JobRequest::new(JobKind::Relink, JobStage::SearchingFolder).subject(file_label(&folder));
+    jobs.start(job, move |ctx| relink_folder(ctx, &folder))
 }
 
 fn report(ctx: &JobContext, files: Vec<MediaFileResult>) {

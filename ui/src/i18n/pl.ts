@@ -912,6 +912,8 @@ export const pl: Translations = {
         trackingObject: "Śledzenie obiektu",
         measuringLoudness: "Pomiar głośności",
         aligningTake: "Wyrównywanie nagrania lektora",
+        makingProxy: "Tworzenie proxy",
+        renderingPreview: "Renderowanie podglądu",
       },
       unknownStage: "Trwa praca",
       percent: (value: number) => `${value}%`,

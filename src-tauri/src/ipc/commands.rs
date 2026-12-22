@@ -36,7 +36,7 @@ use super::events::{PlaybackTick, PreviewLayout};
 use super::types::{
     AboutInfo, AppInfo, AttachRegionRequest, BuildProfile, CacheInfo, ClipValues, EffectInfo,
     ExportCapabilities, ExportCheck, ExportSettings, FaceBlurRequest, FollowRegionRequest,
-    FontFamilyInfo, FontImport, JobId, McpClientConfigs, McpStatus, ObjectTrackingRequest,
+    FontFamilyInfo, FontImport, JobId, JobList, McpClientConfigs, McpStatus, ObjectTrackingRequest,
     PlaybackTarget, PreviewCursor, PreviewMode, PreviewOverlay, PreviewQuality, PreviewRect,
     PreviewView, ProjectState, RecentProject, RecoveryEntry, RegionBlurRequest, SeekMode,
     ShuttleKey, SpeechModel, SpeechModelInfo, SubtitleImport, TextTemplate, TranscriptionSettings,
@@ -2399,6 +2399,13 @@ pub async fn import_media_dialog(
 pub fn cancel_job(state: State<'_, AppState>, id: JobId) -> Result<(), IpcError> {
     state.jobs.cancel(id);
     Ok(())
+}
+
+/// The unfinished jobs in start order; later changes come as `jobsChanged`.
+#[tauri::command]
+#[specta::specta]
+pub fn list_jobs(state: State<'_, AppState>) -> JobList {
+    state.jobs.list()
 }
 
 /// Removes media items from the project as one undo step (`removeMedia`), together with every

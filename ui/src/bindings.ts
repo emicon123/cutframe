@@ -891,6 +891,8 @@ export const commands = {
 	 *  finished ids are ignored.
 	 */
 	cancelJob: (id: JobId, options?: InvokeOptions) => __TAURI_INVOKE<null>("cancel_job", { id }, options),
+	/**  The unfinished jobs in start order; later changes come as `jobsChanged`. */
+	listJobs: (options?: InvokeOptions) => __TAURI_INVOKE<JobList_Serialize>("list_jobs", undefined, options),
 	/**
 	 *  Removes media items from the project as one undo step (`removeMedia`), together with every
 	 *  clip that uses them (the UI warns first when `MediaView.usedBy` is not 0). Main-track gaps
@@ -1448,6 +1450,7 @@ export const events = {
 	faceBlurReport: makeEvent<FaceBlurReport, FaceBlurReport>("face-blur-report"),
 	jobFinished: makeEvent<JobFinished, JobFinished>("job-finished"),
 	jobProgress: makeEvent<JobProgress_Serialize, JobProgress_Deserialize>("job-progress"),
+	jobsChanged: makeEvent<JobsChanged_Serialize, JobsChanged_Deserialize>("jobs-changed"),
 	loudnessReport: makeEvent<LoudnessReport_Serialize, LoudnessReport_Deserialize>("loudness-report"),
 	mcpStatusChanged: makeEvent<McpStatusChanged_Serialize, McpStatusChanged_Deserialize>("mcp-status-changed"),
 	mediaJobReport: makeEvent<MediaJobReport, MediaJobReport>("media-job-report"),
@@ -3357,6 +3360,42 @@ export type JobFinished = {
 export type JobId = string;
 
 /**
+ *  What a job is for (design `performance.md` §3.1); a stable key. Unlike [`JobStage`] it never
+ *  changes while the job runs.
+ */
+export type JobKind = "import" | "mediaCheck" | "previews" | "relink" | "extractAudio" | "voiceover" | "loudness" | "transcription" | "faceBlur" | "objectTracking" | "export" | "encoderProbe" | 
+/**  Making a smaller copy of heavy media for the preview. */
+"proxy" | 
+/**  Rendering heavy timeline parts ahead for the preview. */
+"renderCache";
+
+/**
+ *  The unfinished jobs in start order (`listJobs`, `jobsChanged`). Media checks and the encoder
+ *  probe are left out.
+ */
+export type JobList = JobList_Serialize | JobList_Deserialize;
+
+/**
+ *  The unfinished jobs in start order (`listJobs`, `jobsChanged`). Media checks and the encoder
+ *  probe are left out.
+ */
+export type JobList_Deserialize = {
+	/**  Grows with every change except progress. Ignore a list older than the one you have. */
+	revision: number,
+	jobs: JobSummary_Deserialize[],
+};
+
+/**
+ *  The unfinished jobs in start order (`listJobs`, `jobsChanged`). Media checks and the encoder
+ *  probe are left out.
+ */
+export type JobList_Serialize = {
+	/**  Grows with every change except progress. Ignore a list older than the one you have. */
+	revision: number,
+	jobs: JobSummary_Serialize[],
+};
+
+/**
  *  Progress of a running job, at most 10 Hz per job, only when it moved. Never emitted after the
  *  job's `job-finished`.
  */
@@ -3430,7 +3469,72 @@ export type JobStage =
  *  Voiceover drift correction in the stop job: input frames resampled / frames (comes before
  *  `probing`, only when the take's clocks drifted 1 ms or more).
  */
-"aligningTake";
+"aligningTake" | 
+/**  Making a proxy of one media item. */
+"makingProxy" | 
+/**  Rendering heavy timeline parts ahead for the preview. */
+"renderingPreview";
+
+/**  Where a listed job is in its life. */
+export type JobState = 
+/**  Waits for a free worker, or for playback, edits or an export to end. */
+"queued" | "running" | 
+/**  Started, and waits for playback, edits, a recording or an export to end. */
+"paused";
+
+/**  One row of [`JobList`]. */
+export type JobSummary = JobSummary_Serialize | JobSummary_Deserialize;
+
+/**  One row of [`JobList`]. */
+export type JobSummary_Deserialize = {
+	id: JobId,
+	kind: JobKind,
+	stage: JobStage,
+	state: JobState,
+	/**
+	 *  0..=1 when the list was made; newer values come as `jobProgress`. `None` while the amount
+	 *  of work is not known.
+	 */
+	progress?: number | null,
+	/**  What the job works on, e.g. a file name. Data, not UI text. */
+	subject?: string | null,
+};
+
+/**  One row of [`JobList`]. */
+export type JobSummary_Serialize = {
+	id: JobId,
+	kind: JobKind,
+	stage: JobStage,
+	state: JobState,
+	/**
+	 *  0..=1 when the list was made; newer values come as `jobProgress`. `None` while the amount
+	 *  of work is not known.
+	 */
+	progress: number | null,
+	/**  What the job works on, e.g. a file name. Data, not UI text. */
+	subject: string | null,
+};
+
+/**
+ *  The list of jobs changed: one was added, removed, or changed its state or stage. Carries the
+ *  whole list, at most 10 Hz. Progress alone does not send it (`job-progress` does). Drop a list
+ *  whose `revision` is older than the one shown.
+ */
+export type JobsChanged = JobsChanged_Serialize | JobsChanged_Deserialize;
+
+/**
+ *  The list of jobs changed: one was added, removed, or changed its state or stage. Carries the
+ *  whole list, at most 10 Hz. Progress alone does not send it (`job-progress` does). Drop a list
+ *  whose `revision` is older than the one shown.
+ */
+export type JobsChanged_Deserialize = JobList_Deserialize;
+
+/**
+ *  The list of jobs changed: one was added, removed, or changed its state or stage. Carries the
+ *  whole list, at most 10 Hz. Progress alone does not send it (`job-progress` does). Drop a list
+ *  whose `revision` is older than the one shown.
+ */
+export type JobsChanged_Serialize = JobList_Serialize;
 
 export type Keyframe<T> = {
 	/**  Offset from the clip's start, in flicks. */
@@ -6073,6 +6177,7 @@ export type MockCommandHandlers = {
     discardRecording: () => null | Promise<null>,
     importMediaDialog: (args: { filterLabel: string }) => JobId | null | Promise<JobId | null>,
     cancelJob: (args: { id: JobId }) => null | Promise<null>,
+    listJobs: () => JobList_Serialize | Promise<JobList_Serialize>,
     removeMedia: (args: { ids: MediaId[] }) => null | Promise<null>,
     relinkMedia: (args: { id: MediaId; path: string; allowMismatch: boolean }) => JobId | Promise<JobId>,
     relinkMediaFolder: (args: { folder: string }) => JobId | Promise<JobId>,
@@ -6271,6 +6376,7 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "discard_recording": return mockCommandHandler(mockHandlers.discardRecording, "discard_recording", args);
             case "import_media_dialog": return mockCommandHandler(mockHandlers.importMediaDialog, "import_media_dialog", args);
             case "cancel_job": return mockCommandHandler(mockHandlers.cancelJob, "cancel_job", args);
+            case "list_jobs": return mockCommandHandler(mockHandlers.listJobs, "list_jobs", args);
             case "remove_media": return mockCommandHandler(mockHandlers.removeMedia, "remove_media", args);
             case "relink_media": return mockCommandHandler(mockHandlers.relinkMedia, "relink_media", args);
             case "relink_media_folder": return mockCommandHandler(mockHandlers.relinkMediaFolder, "relink_media_folder", args);

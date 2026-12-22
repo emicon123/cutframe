@@ -51,7 +51,7 @@ use tauri_specta::{Builder, Event, collect_commands, collect_events};
 use crate::ipc::commands;
 use crate::ipc::events::{
     AppInfoChanged, AudioLevels, ExportCapabilitiesChanged, ExportReport, FaceBlurReport,
-    JobFinished, JobProgress, LoudnessReport, McpStatusChanged, MediaJobReport,
+    JobFinished, JobProgress, JobsChanged, LoudnessReport, McpStatusChanged, MediaJobReport,
     ObjectTrackingReport, OpenFileRequested, PlaybackTick, PreviewLayout, PreviewPointer,
     ProjectChanged, QuitRequested, RecorderStatus, TranscriptionReport, UpdateProgress,
 };
@@ -181,6 +181,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::discard_recording,
             commands::import_media_dialog,
             commands::cancel_job,
+            commands::list_jobs,
             commands::remove_media,
             commands::relink_media,
             commands::relink_media_folder,
@@ -256,6 +257,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             QuitRequested,
             JobProgress,
             JobFinished,
+            JobsChanged,
             MediaJobReport,
             OpenFileRequested,
             AppInfoChanged,
@@ -601,6 +603,8 @@ fn on_window_event(window: &Window, event: &WindowEvent) {
             state.face_blur.cancel(&state.jobs);
             // And an object tracking run (design `region-tracking.md` §4.2).
             state.object_tracking.cancel(&state.jobs);
+            // Nothing queued starts any more, and a paused job wakes up and ends.
+            state.jobs.shutdown();
         }
         // The bridge removes its session file, so `cutframe --mcp` reports "not running" instead
         // of connecting to a dead pipe (design `mcp-server.md` §6.1).

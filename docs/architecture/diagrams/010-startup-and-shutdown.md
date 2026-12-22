@@ -86,7 +86,7 @@ stateDiagram-v2
 | main / Tauri event loop | process start | process exit |
 | `preview-render` | `Preview::create` in `setup` | `Shutdown` message, joined when the handle drops |
 | `media://` handlers (2) | protocol registration | process exit |
-| job pool workers | `JobManager` creation | process exit, in-flight jobs are abandoned |
+| job pool workers, `job-derived` | `JobManager` creation | window destroyed (`JobManager::shutdown`): nothing queued starts, paused jobs end; jobs still running are abandoned at process exit |
 | autosave | `Autosaver` creation | window destroyed; the join has a 2 s budget |
 | progress ticker | job pool creation | process exit |
 

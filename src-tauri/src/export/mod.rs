@@ -33,8 +33,8 @@ pub mod files;
 pub mod probe;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 
 use app_core::{MediaId, Project, ProjectId, Time};
 use engine::export::cover::{CoverSource, cover_frame};
@@ -63,9 +63,9 @@ use crate::ipc::IpcError;
 use crate::ipc::events::ExportReport;
 use crate::ipc::types::{
     COVER_IMAGE_EXTENSIONS, ExportCheck, ExportCover, ExportIssue, ExportOutcome, ExportSettings,
-    ExportTarget, JobId, JobStage, LoudnessMeasurement, MediaStatus,
+    ExportTarget, JobId, JobKind, JobStage, LoudnessMeasurement, MediaStatus,
 };
-use crate::jobs::{JobContext, JobManager, Priority, ThreadPriority};
+use crate::jobs::{HoldReason, JobContext, JobManager, JobRequest, JobSlot, SlotToken, file_label};
 use crate::media_status::StatusKey;
 use crate::state::AppState;
 
@@ -73,31 +73,7 @@ use crate::state::AppState;
 pub type FreeSpace = dyn Fn(&Path) -> Option<u64> + Send + Sync;
 
 /// The running export, if any.
-#[derive(Debug, Default)]
-pub struct ExportSlot {
-    running: Mutex<Option<JobId>>,
-}
-
-impl ExportSlot {
-    /// The job id of the running export.
-    pub fn running(&self) -> Option<JobId> {
-        *self.running.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Asks the running export to stop (quit).
-    pub fn cancel(&self, jobs: &JobManager) {
-        if let Some(id) = self.running() {
-            jobs.cancel(id);
-        }
-    }
-
-    fn clear(&self, id: JobId) {
-        let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
-        if *running == Some(id) {
-            *running = None;
-        }
-    }
-}
+pub type ExportSlot = JobSlot;
 
 /// The plan of one export target.
 #[derive(Debug, Clone)]
@@ -669,36 +645,23 @@ pub fn start(jobs: &JobManager, env: ExportEnv, prepared: Prepared) -> Result<Jo
     if prepared.needs_gpu() && env.gpu.is_none() {
         return Err(IpcError::Unavailable("no GPU for the export".into()));
     }
+    let job = JobRequest::new(JobKind::Export, JobStage::ExportPreparing)
+        .subject(file_label(&prepared.path));
     if let TargetPlan::Still(_) = prepared.plan {
-        let id = jobs.start(
-            JobStage::ExportPreparing,
-            Priority::Interactive,
-            move |ctx| {
-                run_job(&ctx, &env, prepared);
-            },
-        );
+        // On the pool: a still does not wait for a running video or audio export.
+        let id = jobs.start(job, move |ctx| run_job(&ctx, &env, prepared, None));
         tracing::info!(job = %id.0, "still export started");
         return Ok(id);
     }
-    // Held while the job is registered, so the job cannot clear the slot before it is set.
     let slot = Arc::clone(&env.slot);
-    let mut running = slot.running.lock().unwrap_or_else(PoisonError::into_inner);
-    if running.is_some() {
-        return Err(IpcError::Busy("an export is running".into()));
-    }
-    if let TargetPlan::Video { .. } = prepared.plan {
-        env.probe.report_or_start(jobs);
-    }
-    let id = jobs.start_dedicated(
-        JobStage::ExportPreparing,
-        "export",
-        ThreadPriority::BelowNormal,
-        move |ctx| run_job(&ctx, &env, prepared),
-    );
-    *running = Some(id);
-    drop(running);
-    tracing::info!(job = %id.0, "export started");
-    Ok(id)
+    slot.start("an export is running", |token| {
+        if let TargetPlan::Video { .. } = prepared.plan {
+            env.probe.report_or_start(jobs);
+        }
+        let id = jobs.start_long(job, move |ctx| run_job(&ctx, &env, prepared, Some(token)));
+        tracing::info!(job = %id.0, "export started");
+        Ok(id)
+    })
 }
 
 /// Runs the export of `prepared` on the calling thread.
@@ -755,6 +718,8 @@ fn run_target(
                 cover = ?request.cover,
                 "export"
             );
+            // Proxies and rendered previews wait: they need the same encoder and GPU.
+            let _hold = ctx.hold(HoldReason::Export);
             run_export(gpu()?, request, &observer)
         }
         TargetPlan::Audio(plan) => {
@@ -788,8 +753,8 @@ fn run_target(
     }
 }
 
-/// The body of the export job.
-fn run_job(ctx: &JobContext, env: &ExportEnv, prepared: Prepared) {
+/// The body of the export job. `token` is the export slot (stills do not take it).
+fn run_job(ctx: &JobContext, env: &ExportEnv, prepared: Prepared, token: Option<SlotToken>) {
     let result = run_target(ctx, env, &prepared);
     let id = ctx.id();
     let finished = match result {
@@ -827,7 +792,7 @@ fn run_job(ctx: &JobContext, env: &ExportEnv, prepared: Prepared) {
             Err(error)
         }
     };
-    env.slot.clear(id);
+    drop(token);
     ctx.clone().finish(finished);
 }
 

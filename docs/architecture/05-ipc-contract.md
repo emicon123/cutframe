@@ -190,6 +190,7 @@ released, and `edit` only publishes when the closure reports a change (`state.rs
 | `importMedia` | `paths: string[]` | `JobId` | Files or folders; ≤ `MAX_IMPORT_FILES` |
 | `importMediaDialog` | `filterLabel: string` | `JobId \| null` | Native file dialog; `null` = cancelled |
 | `cancelJob` | `id: JobId` | — | Cancels cooperatively |
+| `listJobs` | — | `JobList` | The unfinished jobs in start order (§8); later changes come as `jobs-changed` |
 | `removeMedia` | `ids: MediaId[]` | — | Batch with the clips that use them |
 | `relinkMedia` | `id`, `path`, `allowMismatch` | `JobId` | Rejects a kind change |
 | `relinkMediaFolder` | `folder: string` | `JobId` | Matches by fingerprint |
@@ -459,6 +460,7 @@ jobs are logged in `JobHandle::finish` (`warn`; `cancelled` at `info`). Log file
 | `project-changed` | `ProjectState` | After any visible change; order by `revision` |
 | `job-progress` | `{ jobId, stage, progress? }` | ≤ 10 Hz per job, only when it moved, never after `job-finished` |
 | `job-finished` | `{ jobId, result: { Ok: null } \| { Err: IpcError } }` | Once per job; a cancelled job reports `Err` with kind `cancelled` |
+| `jobs-changed` | `JobList { revision, jobs: { id, kind, stage, state, progress?, subject? }[] }` | A listed job was added, removed or changed state or stage; at most 10 Hz, always the whole list. Not for progress alone. Drop a list with an older `revision` |
 | `media-job-report` | `{ jobId, files: MediaFileResult[] }` | Just before `job-finished` for an import or relink; **not** for a cancelled job |
 | `open-file-requested` | `{ path }` | A second launch passed a `.cutframe` path, or macOS opened one in the running app (`RunEvent::Opened`) after the UI took the launch path |
 | `quit-requested` | `{ unsaved, exporting }` | Close was stopped because the project is dirty or an export runs |
@@ -518,18 +520,32 @@ Long work is a job, not a blocking command: `importMedia`, `relinkMedia`, `relin
 
 - A job runs on a pool of `clamp(cores/4, 1, 3)` workers, with `Interactive` and `Background`
   priorities (imports and relinks are interactive; preview generation and media checks are
-  background). Long jobs that would hold a worker for seconds or minutes (the encoder probe, export,
-  transcription)
-  run on their own named thread instead (`JobManager::start_dedicated`, optionally at below-normal
-  priority), registered in the same map, so progress, `cancel_job` and `job-finished` are the same.
+  background). Jobs that would hold a worker for seconds or minutes start with
+  `JobManager::start_long` in the lane of their `JobKind`, registered in the same map, so progress,
+  `cancel_job` and `job-finished` are the same:
+  - *own* lane (video and audio export, the encoder probe, transcription, face blur, object
+    tracking): a named thread, one job per kind at a time, the next one queued;
+  - *derived* lane (`proxy`, `renderCache`; nothing starts them yet): one below-normal thread for
+    both, what the user asked for first, then proxies before rendered previews.
+- **Holds** (`JobManager::hold`): playback, a video export, a voiceover take and 1 s after every edit,
+  seek, skim or gesture step keep the derived lane from starting a job, and stop a running one at
+  its next `JobContext::checkpoint` (state `paused`). It goes on when no reason is left; cancel and
+  shutdown wake it. Playback alone also holds the pool's background queue.
+- A `JobRequest` may carry a key: an unfinished, not cancelled job of the same kind and key is
+  returned instead of a second one.
+- Kinds that answer `busy` (captions, face blur, tracking, export) keep the running id in a `JobSlot`;
+  the job body owns its `SlotToken`, so the slot is free however the job ends.
+- `JobKind` says what a job is for and never changes; `JobState` is `queued`, `running` or `paused`.
+  `mediaCheck` and `encoderProbe` are not listed.
 - `JobStage` is a stable key: `probing`, `generatingPreviews`, `checkingMedia`, `searchingFolder`,
   `probingEncoders`, `exportPreparing`, `exportEncoding`, `exportFinalizing`, `downloadingModel`,
   `extractingAudio`, `transcribing`, `detectingFaces`, `trackingObject`, `measuringLoudness`,
-  `aligningTake`. A job may change its
+  `aligningTake`, `makingProxy`, `renderingPreview`. A job may change its
   stage while it runs (`JobContext::set_stage`); the next `job-progress` carries the new stage even
   if the progress did not move.
 - `progress` is `null` until the total is known (folder walking) and `0..=1` afterwards.
-- `cancel_job` sets a flag; the job checks it between files and finishes with `cancelled`.
+- `cancel_job` sets a flag; the job checks it between files and finishes with `cancelled`. An own or
+  derived job that has not started finishes at once; a queued pool job when its first task runs.
 - A job that changes the model (an import finishing, a relink) goes through `JobHost::edit`, which
   waits for an open gesture to close (`edit_when_idle`, 50 ms retries) and then runs the normal
   command path ([03](03-edit-model.md) §4).

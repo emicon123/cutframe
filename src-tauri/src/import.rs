@@ -19,8 +19,10 @@ use engine::media::{MediaError, Probed, fingerprint, has_media_extension, probe_
 
 use crate::ipc::IpcError;
 use crate::ipc::events::MediaJobReport;
-use crate::ipc::types::{JobId, JobStage, MediaErrorKind, MediaFileOutcome, MediaFileResult};
-use crate::jobs::{JobContext, JobManager, Priority, edit_when_idle};
+use crate::ipc::types::{
+    JobId, JobKind, JobStage, MediaErrorKind, MediaFileOutcome, MediaFileResult,
+};
+use crate::jobs::{JobContext, JobManager, JobRequest, Priority, edit_when_idle, only_file_label};
 use crate::media_paths::{normalise, path_key};
 
 /// Most media files one dropped folder may hold (recursively). A larger folder is reported as one
@@ -29,9 +31,8 @@ pub const MAX_IMPORT_FILES: usize = 2000;
 
 /// Starts importing `paths` (files or folders). Returns at once.
 pub fn start(jobs: &JobManager, paths: Vec<PathBuf>) -> JobId {
-    jobs.start(JobStage::Probing, Priority::Interactive, move |ctx| {
-        plan(ctx, &paths);
-    })
+    let job = JobRequest::new(JobKind::Import, JobStage::Probing).subject(only_file_label(&paths));
+    jobs.start(job, move |ctx| plan(ctx, &paths))
 }
 
 /// One entry of the import, in input order.
@@ -563,10 +564,13 @@ mod tests {
         let jobs = JobManager::with_workers(host.clone(), 1);
         let (gate_tx, gate_rx) = std::sync::mpsc::channel::<()>();
         let gate_rx = Mutex::new(gate_rx);
-        let blocker = jobs.start(JobStage::Probing, Priority::Interactive, move |ctx| {
-            gate_rx.lock().unwrap().recv().ok();
-            ctx.finish(Ok(()));
-        });
+        let blocker = jobs.start(
+            JobRequest::new(JobKind::Import, JobStage::Probing),
+            move |ctx| {
+                gate_rx.lock().unwrap().recv().ok();
+                ctx.finish(Ok(()));
+            },
+        );
         let id = start(&jobs, vec![fixture("h264-aac.mp4"), fixture("opus.ogg")]);
         jobs.cancel(id);
         gate_tx.send(()).unwrap();

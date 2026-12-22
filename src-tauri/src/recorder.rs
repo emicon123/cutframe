@@ -33,9 +33,10 @@ use crate::import::{FileResult, probe_file};
 use crate::ipc::IpcError;
 use crate::ipc::events::RecorderStatus;
 use crate::ipc::types::{
-    AudioInput, InputChannel, JobId, JobStage, RecorderInfo, RecorderProblem, RecorderState,
+    AudioInput, InputChannel, JobId, JobKind, JobStage, RecorderInfo, RecorderProblem,
+    RecorderState,
 };
-use crate::jobs::{JobManager, Priority, edit_when_idle};
+use crate::jobs::{HoldReason, JobManager, JobRequest, edit_when_idle, file_label};
 use crate::state::AppState;
 
 /// In the e2e build, set to any value: the recorder uses a synthetic input (a steady tone) instead
@@ -244,6 +245,8 @@ impl RecorderSlot {
             _ => None,
         };
         *lock(&self.run) = Some(restore);
+        let state = app.state::<AppState>();
+        state.jobs.hold(HoldReason::Recording, true);
         let started = recorder.start(StartTake {
             path: path.clone(),
             playhead,
@@ -295,6 +298,8 @@ impl RecorderSlot {
     /// take belongs to.
     fn end_run(&self, app: &AppHandle) -> Vec<ClipId> {
         let restore = lock(&self.run).take().unwrap_or_default();
+        let state = app.state::<AppState>();
+        state.jobs.hold(HoldReason::Recording, false);
         if !restore.played {
             return restore.path;
         }
@@ -343,7 +348,9 @@ fn voiceover_name(project: &Project) -> String {
 /// start; empty = the main timeline). A take that cannot be added stays on disk (logged) so nothing
 /// recorded is lost; a failed resampling keeps the original file and places it as it is.
 pub fn start_add(jobs: &JobManager, take: Take, latency: Time, timeline: Vec<ClipId>) -> JobId {
-    jobs.start(JobStage::Probing, Priority::Interactive, move |ctx| {
+    let job =
+        JobRequest::new(JobKind::Voiceover, JobStage::Probing).subject(file_label(&take.path));
+    jobs.start(job, move |ctx| {
         let path = take.path.clone();
         let failed = |message: String| {
             tracing::warn!(path = %path.display(), %message, "the take was not added");

@@ -14,8 +14,8 @@
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 
 use app_core::captions::{SegmentOptions, segment};
 use app_core::command::{AddCaptions, CAPTION_POSITION_RANGE, CaptionOrigin};
@@ -25,8 +25,10 @@ use speech::{ModelFile, ModelKind, SpeechError, Transcript};
 
 use crate::ipc::IpcError;
 use crate::ipc::events::TranscriptionReport;
-use crate::ipc::types::{JobId, JobStage};
-use crate::jobs::{JobContext, JobManager, OpenTimeline, ThreadPriority, edit_timeline_when_idle};
+use crate::ipc::types::{JobId, JobKind, JobStage};
+use crate::jobs::{
+    JobContext, JobManager, JobRequest, JobSlot, OpenTimeline, edit_timeline_when_idle,
+};
 
 /// Where the models live, under the app data folder.
 pub const MODELS_DIR: &str = "models/whisper";
@@ -36,30 +38,7 @@ pub const MAX_TRANSCRIPTION: Time = Time::from_seconds(60 * 60);
 pub const MAX_CHARS_RANGE: std::ops::RangeInclusive<u32> = 10..=80;
 
 /// The running transcription, if any (like the export slot).
-#[derive(Debug, Default)]
-pub struct TranscriptionSlot {
-    running: Mutex<Option<JobId>>,
-}
-
-impl TranscriptionSlot {
-    pub fn running(&self) -> Option<JobId> {
-        *self.running.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Asks the running transcription to stop (quit).
-    pub fn cancel(&self, jobs: &JobManager) {
-        if let Some(id) = self.running() {
-            jobs.cancel(id);
-        }
-    }
-
-    fn clear(&self, id: JobId) {
-        let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
-        if *running == Some(id) {
-            *running = None;
-        }
-    }
-}
+pub type TranscriptionSlot = JobSlot;
 
 /// The model files in one folder.
 #[derive(Debug, Clone)]
@@ -371,33 +350,23 @@ pub fn start(
     request: Request,
 ) -> Result<JobId, IpcError> {
     let slot = Arc::clone(&env.slot);
-    // Held while the job is registered, so the job cannot clear the slot before it is set.
-    let mut running = slot.running.lock().unwrap_or_else(PoisonError::into_inner);
-    if running.is_some() {
-        return Err(IpcError::Busy("a transcription is running".into()));
-    }
-    check(&env, &timeline.project, &request)?;
-    let stage = if env.models.state(request.model).downloaded {
-        JobStage::ExtractingAudio
-    } else {
-        JobStage::DownloadingModel
-    };
-    let model = request.model;
-    let id = jobs.start_dedicated(
-        stage,
-        "transcribe",
-        ThreadPriority::BelowNormal,
-        move |ctx| {
-            let id = ctx.id();
+    slot.start("a transcription is running", |token| {
+        check(&env, &timeline.project, &request)?;
+        let stage = if env.models.state(request.model).downloaded {
+            JobStage::ExtractingAudio
+        } else {
+            JobStage::DownloadingModel
+        };
+        let model = request.model;
+        let job = JobRequest::new(JobKind::Transcription, stage);
+        let id = jobs.start_long(job, move |ctx| {
             let result = run(&ctx, &env, &timeline, &request);
-            env.slot.clear(id);
+            drop(token);
             ctx.finish(result);
-        },
-    );
-    *running = Some(id);
-    drop(running);
-    tracing::info!(job = %id.0, ?model, "transcription started");
-    Ok(id)
+        });
+        tracing::info!(job = %id.0, ?model, "transcription started");
+        Ok(id)
+    })
 }
 
 fn speech_error(err: SpeechError) -> IpcError {

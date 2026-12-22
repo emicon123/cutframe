@@ -19,8 +19,8 @@ use app_core::MediaAsset;
 use engine::media::{MediaErrorKind, fingerprint, modified_millis};
 
 use crate::ipc::IpcError;
-use crate::ipc::types::{JobId, JobStage, MediaStatus};
-use crate::jobs::{JobContext, JobManager, Priority};
+use crate::ipc::types::{JobId, JobKind, JobStage, MediaStatus};
+use crate::jobs::{JobContext, JobManager, JobRequest, Priority};
 use crate::media_paths::path_key;
 
 /// What a status is about: a file path (case-folded on Windows) and the content expected there.
@@ -106,7 +106,10 @@ pub fn check(asset: &MediaAsset) -> MediaStatus {
 /// arrives as one status update (one `project-changed` if anything is not online). A cancelled
 /// check records nothing.
 pub fn start_check(jobs: &JobManager) -> JobId {
-    jobs.start(JobStage::CheckingMedia, Priority::Background, plan)
+    jobs.start(
+        JobRequest::new(JobKind::MediaCheck, JobStage::CheckingMedia),
+        plan,
+    )
 }
 
 fn plan(ctx: JobContext) {

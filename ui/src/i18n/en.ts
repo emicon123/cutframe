@@ -1023,6 +1023,8 @@ export const en = {
         trackingObject: "Tracking the object",
         measuringLoudness: "Measuring loudness",
         aligningTake: "Aligning the voiceover",
+        makingProxy: "Making proxy",
+        renderingPreview: "Rendering preview",
       } satisfies Record<JobStage, string>,
       /** Shown for a stage this UI build does not know. */
       unknownStage: "Working",

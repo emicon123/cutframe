@@ -20,8 +20,8 @@ use engine::media::cache::{PreviewCache, Product};
 use engine::media::{MediaError, MediaErrorKind, previews};
 
 use crate::ipc::IpcError;
-use crate::ipc::types::{JobId, JobStage};
-use crate::jobs::{JobContext, JobManager, JobSpawner, Priority};
+use crate::ipc::types::{JobId, JobKind, JobStage};
+use crate::jobs::{JobContext, JobManager, JobRequest, JobSpawner, Priority};
 
 /// Produces the bytes of one product: the engine's generators in the app, a fake in tests.
 pub type Generator =
@@ -339,8 +339,7 @@ pub fn start_prefetch(
     ids: Option<Vec<MediaId>>,
 ) -> JobId {
     jobs.start(
-        JobStage::GeneratingPreviews,
-        Priority::Background,
+        JobRequest::new(JobKind::Previews, JobStage::GeneratingPreviews),
         move |ctx| {
             plan(ctx, previews, ids);
         },

@@ -12,8 +12,8 @@ use std::time::Duration;
 use engine::export::encoders::{EncoderFilter, ProbeReport};
 
 use crate::ipc::events::ExportCapabilitiesChanged;
-use crate::ipc::types::{ExportCapabilities, JobStage};
-use crate::jobs::{JobManager, ThreadPriority};
+use crate::ipc::types::{ExportCapabilities, JobKind, JobStage};
+use crate::jobs::{JobManager, JobRequest};
 
 /// Runs the probe; [`ProbeReport::run`] outside tests.
 type Runner = fn(&EncoderFilter) -> ProbeReport;
@@ -102,10 +102,8 @@ impl EncoderProbe {
 
     fn start(self: &Arc<Self>, jobs: &JobManager) {
         let probe = Arc::clone(self);
-        jobs.start_dedicated(
-            JobStage::ProbingEncoders,
-            "encoder-probe",
-            ThreadPriority::Normal,
+        jobs.start_long(
+            JobRequest::new(JobKind::EncoderProbe, JobStage::ProbingEncoders),
             move |ctx| {
                 let filter = EncoderFilter::from_env();
                 let runner = probe.runner;

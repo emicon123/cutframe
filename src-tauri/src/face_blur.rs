@@ -15,7 +15,7 @@
 use std::collections::BTreeMap;
 use std::ops::{ControlFlow, Range};
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use app_core::command::{AddFaceBlurs, CommandError, PRIVACY_BLUR};
@@ -32,8 +32,10 @@ use vision::{Face, TrackerOptions, VisionError};
 
 use crate::ipc::IpcError;
 use crate::ipc::events::FaceBlurReport;
-use crate::ipc::types::{FaceBlurMode, JobId, JobStage};
-use crate::jobs::{JobContext, JobManager, OpenTimeline, ThreadPriority, edit_timeline_when_idle};
+use crate::ipc::types::{FaceBlurMode, JobId, JobKind, JobStage};
+use crate::jobs::{
+    JobContext, JobManager, JobRequest, JobSlot, OpenTimeline, edit_timeline_when_idle,
+};
 
 /// Long side of the analysed pictures of a video (design §5.1).
 pub const VIDEO_LONG_SIDE: u32 = 640;
@@ -45,30 +47,7 @@ pub const MAX_ANALYSIS: Time = Time::from_seconds(60 * 60);
 pub const STRENGTH_RANGE: std::ops::RangeInclusive<f32> = 0.005..=0.15;
 
 /// The running face blur, if any (like the transcription slot).
-#[derive(Debug, Default)]
-pub struct FaceBlurSlot {
-    running: Mutex<Option<JobId>>,
-}
-
-impl FaceBlurSlot {
-    pub fn running(&self) -> Option<JobId> {
-        *self.running.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Asks the running face blur to stop (quit).
-    pub fn cancel(&self, jobs: &JobManager) {
-        if let Some(id) = self.running() {
-            jobs.cancel(id);
-        }
-    }
-
-    fn clear(&self, id: JobId) {
-        let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
-        if *running == Some(id) {
-            *running = None;
-        }
-    }
-}
+pub type FaceBlurSlot = JobSlot;
 
 /// Face detection as the job sees it; the real one is [`vision::FaceDetector`], tests use fakes.
 pub trait Detect: Send {
@@ -188,27 +167,18 @@ pub fn start(
     request: Request,
 ) -> Result<JobId, IpcError> {
     let slot = Arc::clone(&env.slot);
-    // Held while the job is registered, so the job cannot clear the slot before it is set.
-    let mut running = slot.running.lock().unwrap_or_else(PoisonError::into_inner);
-    if running.is_some() {
-        return Err(IpcError::Busy("a face analysis is running".into()));
-    }
-    let target = check(&timeline.project, &request)?;
-    let id = jobs.start_dedicated(
-        JobStage::DetectingFaces,
-        "face-blur",
-        ThreadPriority::BelowNormal,
-        move |ctx| {
-            let id = ctx.id();
+    slot.start("a face analysis is running", |token| {
+        let target = check(&timeline.project, &request)?;
+        let job = JobRequest::new(JobKind::FaceBlur, JobStage::DetectingFaces);
+        let clip = request.clip;
+        let id = jobs.start_long(job, move |ctx| {
             let result = run(&ctx, &env, &timeline, &request, &target);
-            env.slot.clear(id);
+            drop(token);
             ctx.finish(result);
-        },
-    );
-    *running = Some(id);
-    drop(running);
-    tracing::info!(job = %id.0, clip = %request.clip.0, "face blur started");
-    Ok(id)
+        });
+        tracing::info!(job = %id.0, clip = %clip.0, "face blur started");
+        Ok(id)
+    })
 }
 
 /// The cached detections of one asset (`faces-v1.json`, design §5.5).

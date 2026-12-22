@@ -848,6 +848,65 @@ impl JobId {
     }
 }
 
+/// What a job is for (design `performance.md` §3.1); a stable key. Unlike [`JobStage`] it never
+/// changes while the job runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum JobKind {
+    Import,
+    MediaCheck,
+    Previews,
+    Relink,
+    ExtractAudio,
+    Voiceover,
+    Loudness,
+    Transcription,
+    FaceBlur,
+    ObjectTracking,
+    Export,
+    EncoderProbe,
+    /// Making a smaller copy of heavy media for the preview.
+    Proxy,
+    /// Rendering heavy timeline parts ahead for the preview.
+    RenderCache,
+}
+
+/// Where a listed job is in its life.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum JobState {
+    /// Waits for a free worker, or for playback, edits or an export to end.
+    Queued,
+    Running,
+    /// Started, and waits for playback, edits, a recording or an export to end.
+    Paused,
+}
+
+/// One row of [`JobList`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct JobSummary {
+    pub id: JobId,
+    pub kind: JobKind,
+    pub stage: JobStage,
+    pub state: JobState,
+    /// 0..=1 when the list was made; newer values come as `jobProgress`. `None` while the amount
+    /// of work is not known.
+    pub progress: Option<f32>,
+    /// What the job works on, e.g. a file name. Data, not UI text.
+    pub subject: Option<String>,
+}
+
+/// The unfinished jobs in start order (`listJobs`, `jobsChanged`). Media checks and the encoder
+/// probe are left out.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct JobList {
+    /// Grows with every change except progress. Ignore a list older than the one you have.
+    pub revision: u32,
+    pub jobs: Vec<JobSummary>,
+}
+
 /// What a job is doing; a stable key the UI translates (ADR-0003 §5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -887,6 +946,10 @@ pub enum JobStage {
     /// Voiceover drift correction in the stop job: input frames resampled / frames (comes before
     /// `probing`, only when the take's clocks drifted 1 ms or more).
     AligningTake,
+    /// Making a proxy of one media item.
+    MakingProxy,
+    /// Rendering heavy timeline parts ahead for the preview.
+    RenderingPreview,
 }
 
 /// Video codec of an export (export.md §6).
@@ -2500,6 +2563,8 @@ mod tests {
             (JobStage::ExportPreparing, "exportPreparing"),
             (JobStage::ExportEncoding, "exportEncoding"),
             (JobStage::ExportFinalizing, "exportFinalizing"),
+            (JobStage::MakingProxy, "makingProxy"),
+            (JobStage::RenderingPreview, "renderingPreview"),
         ];
         for (stage, key) in cases {
             assert_eq!(serde_json::to_value(stage).unwrap(), key);

@@ -132,6 +132,25 @@ and `wait` stay as they are.
 - The slots of captions, face blur and tracking keep registering the job under their lock. A slot is
   freed exactly where it is freed today.
 
+**As built (B1).** Details the code decided:
+
+- Holds act on the derived lane. The pool's background queue still waits for `Playback` only, as
+  before: every import is an edit, so `Activity` would delay each new thumbnail by 1 s. While
+  playback holds it, a started `previews` job is listed as `paused`.
+- A hold also keeps the derived lane from *starting* a job; the job stays `queued`.
+- `Export` is held for the whole video export after the encoder probe, not only while encoding:
+  opening the encoder competes for the same hardware. Audio and still exports hold nothing.
+- Still exports run on the pool (kind `export`), so a still does not wait for a running export.
+- Only own and derived jobs finish at once when cancelled before they start. A queued pool job
+  finishes when its first task runs, as before.
+- A job that never ran must free its slot too, so the four slots became one `JobSlot` whose
+  `SlotToken` is owned by the job body.
+- A cancelled job is not "live" for the dedupe key. A user request that hits a queued automatic job
+  moves it to the front.
+- `start_long` has no thread name: it comes from the kind. A body that returns without finishing
+  its job fails it with `internal`.
+- `JobManager::shutdown` runs when the main window is destroyed.
+
 ### 3.3 IPC
 
 ```rust

@@ -14,8 +14,8 @@ use engine::audio::loudness::{Cancelled, measure_timeline};
 
 use crate::ipc::IpcError;
 use crate::ipc::events::LoudnessReport;
-use crate::ipc::types::{JobId, JobStage, LoudnessMeasurement};
-use crate::jobs::{JobContext, JobManager, Priority};
+use crate::ipc::types::{JobId, JobKind, JobStage, LoudnessMeasurement};
+use crate::jobs::{JobContext, JobManager, JobRequest};
 
 /// The running measurement, cancelled when another one starts.
 #[derive(Debug, Default)]
@@ -40,8 +40,7 @@ impl LoudnessSlot {
 /// Starts the job. Returns at once.
 fn start(jobs: &JobManager, project: Arc<Project>, revision: u64) -> JobId {
     jobs.start(
-        JobStage::MeasuringLoudness,
-        Priority::Interactive,
+        JobRequest::new(JobKind::Loudness, JobStage::MeasuringLoudness),
         move |ctx| {
             let result = measure(&ctx, &project, ctx.cancel_flag(), revision);
             finish(ctx, result);

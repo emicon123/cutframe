@@ -23,7 +23,7 @@ use crate::ipc::IpcError;
 use crate::ipc::events::{PlaybackTick, PreviewLayout, ProjectChanged};
 use crate::ipc::types::ProjectState;
 use crate::ipc::types::{JobId, MediaStatus, PlaybackTarget};
-use crate::jobs::{JobManager, OpenTimeline};
+use crate::jobs::{HoldReason, JobManager, OpenTimeline};
 use crate::media_status::{self, MediaStatuses, StatusKey, StatusUpdate};
 use crate::preferences::{Preferences, Startup};
 use crate::preview::Preview;
@@ -656,6 +656,7 @@ impl AppState {
     /// the old one to `playhead` of it (clamped to the new one). The preview wakes only then, so
     /// it never shows the new timeline at the old time.
     fn publish_elsewhere(&self, document: &Document, playhead: impl FnOnce(Time) -> Time) {
+        self.note_activity();
         // While a media item plays on its own, the timeline's playhead waits (and is clamped).
         let playback = self.playback().ok().filter(|playback| {
             playback.status().target == engine::playback::PlaybackTarget::Timeline
@@ -726,16 +727,24 @@ impl AppState {
     /// Hands the document's current state to the engine: stores the snapshot, then wakes the
     /// preview thread (render on change). Never blocks.
     fn publish(&self, document: &Document) {
+        self.note_activity();
         self.snapshot.store(document.snapshot());
         if let Some(preview) = &self.preview {
             preview.snapshot_changed();
         }
     }
 
+    /// The user edits or moves through the timeline: proxies and rendered previews wait for 1 s
+    /// (design `performance.md` §3.2).
+    fn note_activity(&self) {
+        self.jobs.hold(HoldReason::Activity, true);
+    }
+
     /// Moves the playhead (the `seek` command). Returns the new seek generation. `time` outside
     /// ±2^53 flicks is `invalidEdit`; no preview engine is `unavailable`.
     pub fn seek(&self, time: Time, mode: SeekMode) -> Result<u32, IpcError> {
         check_ipc_time(time, "seek")?;
+        self.note_activity();
         Ok(self.playback()?.seek(time, mode))
     }
 
@@ -766,6 +775,7 @@ impl AppState {
 
     /// Pause and move whole frames (`step_frames`). Returns the new seek generation.
     pub fn step_frames(&self, frames: i32) -> Result<u32, IpcError> {
+        self.note_activity();
         Ok(self.playback()?.step(frames))
     }
 
@@ -782,6 +792,7 @@ impl AppState {
     pub fn set_skim(&self, time: Option<Time>) -> Result<(), IpcError> {
         if let Some(time) = time {
             check_ipc_time(time, "skim")?;
+            self.note_activity();
         }
         if let Ok(playback) = self.playback() {
             playback.set_skim(time);
@@ -1099,6 +1110,15 @@ mod tests {
             crate::jobs::JobManager::for_tests(),
             std::sync::Arc::new(crate::previews::Previews::new(None)),
         )
+    }
+
+    #[test]
+    fn an_edit_holds_background_work_and_a_no_op_does_not() {
+        let state = app_state();
+        state.test_edit(|_| Ok(None));
+        assert!(!state.jobs.is_held());
+        state.test_edit(|doc| doc.execute(Box::new(RenameProject::new("New"))).map(Some));
+        assert!(state.jobs.is_held());
     }
 
     #[test]

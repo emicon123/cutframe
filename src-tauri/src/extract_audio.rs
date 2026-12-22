@@ -22,8 +22,10 @@ use crate::generated_media::{Locations, reserve_path};
 use crate::import::{Candidate, FileResult, plan_assets, probe_file};
 use crate::ipc::IpcError;
 use crate::ipc::events::MediaJobReport;
-use crate::ipc::types::{JobId, JobStage, MediaErrorKind, MediaFileOutcome, MediaFileResult};
-use crate::jobs::{JobContext, JobManager, Priority, edit_when_idle};
+use crate::ipc::types::{
+    JobId, JobKind, JobStage, MediaErrorKind, MediaFileOutcome, MediaFileResult,
+};
+use crate::jobs::{JobContext, JobManager, JobRequest, edit_when_idle, only_file_label};
 
 /// One media item to extract, resolved on the main thread.
 #[derive(Debug, Clone)]
@@ -77,13 +79,9 @@ pub fn items(project: &Project, media: &[MediaId]) -> Result<Vec<Item>, IpcError
 
 /// Starts extracting `items` into the generated-media folder of `locations`. Returns at once.
 pub fn start(jobs: &JobManager, items: Vec<Item>, locations: Locations) -> JobId {
-    jobs.start(
-        JobStage::ExtractingAudio,
-        Priority::Interactive,
-        move |ctx| {
-            run(ctx, &items, &locations.dir());
-        },
-    )
+    let job = JobRequest::new(JobKind::ExtractAudio, JobStage::ExtractingAudio)
+        .subject(only_file_label(items.iter().map(|item| &item.source)));
+    jobs.start(job, move |ctx| run(ctx, &items, &locations.dir()))
 }
 
 fn total_frames(items: &[Item]) -> u64 {
@@ -372,14 +370,17 @@ mod tests {
         let project = host.document.lock().unwrap().project().clone();
         let list = items(&project, &[video, video]).unwrap();
         // Cancelled before it runs: the first chunk sees the flag.
-        let id = jobs.start(JobStage::ExtractingAudio, Priority::Interactive, {
-            let dir = dir.clone();
-            move |ctx| {
-                ctx.cancel_flag()
-                    .store(true, std::sync::atomic::Ordering::Relaxed);
-                run(ctx, &list, &dir);
-            }
-        });
+        let id = jobs.start(
+            JobRequest::new(JobKind::ExtractAudio, JobStage::ExtractingAudio),
+            {
+                let dir = dir.clone();
+                move |ctx| {
+                    ctx.cancel_flag()
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                    run(ctx, &list, &dir);
+                }
+            },
+        );
         assert_eq!(wait_finished(&rx), id);
         assert!(host.events().iter().any(|e| matches!(
             e,
