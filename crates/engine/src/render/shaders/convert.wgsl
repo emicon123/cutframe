@@ -30,6 +30,8 @@ struct Params {
 };
 
 @group(0) @binding(0) var<uniform> params: Params;
+// Nearest, clamped to the edge: `textureGather` needs one, it does not filter.
+@group(0) @binding(1) var texels: sampler;
 // Y' (or packed RGBA); planar: Cb, semi-planar: CbCr; planar: Cr.
 @group(0) @binding(2) var plane0: texture_2d<f32>;
 @group(0) @binding(3) var plane1: texture_2d<f32>;
@@ -197,6 +199,40 @@ fn source_uv(p: vec2<f32>) -> vec2<f32> {
 // layout (P010 and LSB-aligned 10-bit planes differ in the last bits) and which the HDR gamut
 // conversion amplifies near the gamut boundary. This way every GPU and every layout of the same
 // frame give the same values.
+struct Taps {
+    // The corner that the four texels around `uv` share, in texture coordinates: half a texel
+    // from every centre, so a gather there picks exactly these four.
+    corner: vec2<f32>,
+    f: vec2<f32>,
+};
+
+fn taps_at(size_in: vec2<u32>, uv: vec2<f32>) -> Taps {
+    let size = vec2<f32>(size_in);
+    let t = max(uv * size - 0.5, vec2<f32>(0.0));
+    let i0 = min(floor(t), size - 1.0);
+    return Taps((i0 + 1.0) / size, t - floor(t));
+}
+
+// `g` in gather order: bottom left, bottom right, top right, top left.
+fn weigh(g: vec4<f32>, f: vec2<f32>) -> f32 {
+    return mix(mix(g.w, g.z, f.x), mix(g.x, g.y, f.x), f.y);
+}
+
+// The first channel: one gather instead of four loads.
+fn bilinear_r(plane: texture_2d<f32>, uv: vec2<f32>) -> f32 {
+    let t = taps_at(textureDimensions(plane), uv);
+    return weigh(textureGather(0, plane, texels, t.corner), t.f);
+}
+
+fn bilinear_rg(plane: texture_2d<f32>, uv: vec2<f32>) -> vec2<f32> {
+    let t = taps_at(textureDimensions(plane), uv);
+    return vec2<f32>(
+        weigh(textureGather(0, plane, texels, t.corner), t.f),
+        weigh(textureGather(1, plane, texels, t.corner), t.f),
+    );
+}
+
+// All four channels: four gathers would not be cheaper than four loads.
 fn bilinear(plane: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
     let size = vec2<i32>(textureDimensions(plane));
     let t = max(uv * vec2<f32>(size) - 0.5, vec2<f32>(0.0));
@@ -218,15 +254,14 @@ fn fetch(uv: vec2<f32>) -> vec4<f32> {
     switch params.modes.x {
         case 0u: {
             return vec4<f32>(
-                bilinear(plane0, luma_uv).r,
-                bilinear(plane1, chroma_uv).r,
-                bilinear(plane2, chroma_uv).r,
+                bilinear_r(plane0, luma_uv),
+                bilinear_r(plane1, chroma_uv),
+                bilinear_r(plane2, chroma_uv),
                 1.0,
             );
         }
         case 1u: {
-            let cbcr = bilinear(plane1, chroma_uv).rg;
-            return vec4<f32>(bilinear(plane0, luma_uv).r, cbcr, 1.0);
+            return vec4<f32>(bilinear_r(plane0, luma_uv), bilinear_rg(plane1, chroma_uv), 1.0);
         }
         default: {
             return bilinear(plane0, luma_uv);

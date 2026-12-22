@@ -186,7 +186,15 @@ fn clip_asset(path: &std::path::Path) -> MediaAsset {
     }
 }
 
-/// Budget: convert of one 4K P010 frame to 1280 x 720 with the tone map, at most 2 ms GPU.
+/// Converts recorded into one submission for the sustained number.
+#[cfg(windows)]
+const SUSTAINED_CONVERTS: u32 = 12;
+
+/// Budget: convert of one 4K P010 frame to 1280 x 720 with the tone map, at most 2 ms GPU. The
+/// first number is one convert per submission, waited for: the budget's measurement, in which an
+/// integrated GPU never leaves its low clocks. The second is the time per convert of
+/// [`SUSTAINED_CONVERTS`] in one submission, which keeps the GPU busy; it varies far less between
+/// runs, so use it to compare two versions of the shader.
 #[cfg(windows)]
 #[test]
 #[ignore = "timing: hardware GPU, release build and CUTFRAME_TIMING_CLIP"]
@@ -233,28 +241,35 @@ fn convert_of_a_4k_p010_frame_to_720p() {
     });
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
     let timer = GpuTimer::new(&gpu);
-    let mut times = Vec::new();
-    for _ in 0..60 {
-        let source = gpu_source(surface);
-        let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        timer.begin(&mut encoder);
-        pass.encode(
-            &gpu.device,
-            &mut encoder,
-            &source,
-            &params,
-            &view,
-            (1280, 720),
+    for (converts, what) in [
+        (1, "one per submission (budget 2 ms)"),
+        (SUSTAINED_CONVERTS, "sustained, per convert"),
+    ] {
+        let mut times = Vec::new();
+        for _ in 0..60 {
+            let source = gpu_source(surface);
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            timer.begin(&mut encoder);
+            for _ in 0..converts {
+                pass.encode(
+                    &gpu.device,
+                    &mut encoder,
+                    &source,
+                    &params,
+                    &view,
+                    (1280, 720),
+                );
+            }
+            timer.end(&mut encoder);
+            surface.record_release(&mut encoder);
+            times.push(timer.submit(&gpu, encoder) / converts);
+        }
+        eprintln!(
+            "convert 4K P010 -> 1280x720 with tone map, {what}: median {}, min {}",
+            ms(median(times.clone())),
+            ms(*times.iter().min().expect("times"))
         );
-        timer.end(&mut encoder);
-        surface.record_release(&mut encoder);
-        times.push(timer.submit(&gpu, encoder));
     }
-    eprintln!(
-        "convert 4K P010 -> 1280x720 with tone map: median {}, min {} (budget 2 ms)",
-        ms(median(times.clone())),
-        ms(*times.iter().min().expect("times"))
-    );
 }
 
 /// A provider of synthetic 8-bit 4:2:0 CPU frames, one source per media; with `fresh` every

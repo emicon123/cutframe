@@ -413,6 +413,8 @@ impl Uniforms {
 pub(crate) struct ConvertPass {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
+    /// For `textureGather`: nearest, clamped to the edge.
+    texels: wgpu::Sampler,
     /// Bound to the plane slots a layout does not use.
     unused: wgpu::TextureView,
 }
@@ -446,6 +448,12 @@ impl ConvertPass {
                             std::mem::size_of::<Uniforms>() as u64
                         ),
                     },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
                     count: None,
                 },
                 texture(2),
@@ -499,9 +507,14 @@ impl ConvertPass {
                 view_formats: &[],
             })
             .create_view(&wgpu::TextureViewDescriptor::default());
+        let texels = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("convert.texels"),
+            ..Default::default()
+        });
         Self {
             pipeline,
             layout,
+            texels,
             unused,
         }
     }
@@ -537,6 +550,10 @@ impl ConvertPass {
                 wgpu::BindGroupEntry {
                     binding: 0,
                     resource: buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.texels),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
