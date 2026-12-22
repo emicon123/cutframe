@@ -95,7 +95,7 @@ struct Target {
     options: RegionTrackerOptions,
 }
 
-/// The tracking grid of `asset` played at `percent` (design §5.1): `n x d`, `d` the exact
+/// The tracking grid of `asset` played at `percent` or faster (design §5.1): `n x d`, `d` the exact
 /// source frame duration (1/30 s when unknown or not a whole number of flicks), `n` the most
 /// source frames one 1/30 s of timeline covers, at least 1.
 fn grid(asset: &MediaAsset, percent: u16) -> Time {
@@ -138,7 +138,6 @@ fn check(project: &Project, request: &Request) -> Result<Target, IpcError> {
         .ok_or_else(|| invalid("unknown clip"))?;
     let ClipSource::Media {
         media,
-        speed,
         loop_len: None,
         ..
     } = clip.source
@@ -159,7 +158,7 @@ fn check(project: &Project, request: &Request) -> Result<Target, IpcError> {
     if !Path::new(&asset.path.absolute).is_file() {
         return Err(IpcError::Unavailable("the media file is offline".into()));
     }
-    let grid = grid(asset, speed.percent());
+    let grid = grid(asset, clip.min_speed().percent());
     let g = grid.flicks();
     let end = clip.source_end().unwrap_or(clip.source_in());
     // One grid step more at both ends (as faces), on the grid.
@@ -492,29 +491,12 @@ fn report(
 /// The timeline span of `clip` whose media time is inside `span` (first and last sample),
 /// clamped to the clip; `None` when they do not meet.
 fn covered(clip: &app_core::Clip, (first, last): (Time, Time)) -> Option<(Time, Time)> {
-    let ClipSource::Media {
-        source_in,
-        speed,
-        reverse,
-        ..
-    } = clip.source
-    else {
+    if !matches!(clip.source, ClipSource::Media { .. }) {
         return None;
-    };
-    let source_end = clip.source_end()?;
-    // Timeline offset where the media offset `k` (from the clip's playing start) begins.
-    let offset = |s: Time| {
-        let k = if reverse {
-            source_end - Time::from_flicks(1) - s
-        } else {
-            s - source_in
-        };
-        clip.start + speed.timeline_ceil(k)
-    };
-    let (a, b) = (offset(first), offset(last));
+    }
+    let (a, b) = (clip.offset_of_content(first), clip.offset_of_content(last));
     let (a, b) = (a.min(b), a.max(b));
-    let (a, b) = (a.max(clip.start), b.min(clip.end()));
-    (a < b).then_some((a, b))
+    (a < b).then_some((clip.start + a, clip.start + b))
 }
 
 #[cfg(test)]

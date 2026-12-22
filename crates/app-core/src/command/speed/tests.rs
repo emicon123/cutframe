@@ -2,7 +2,7 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::command::test_support::*;
-use crate::{Document, EditPhase};
+use crate::{Document, EditPhase, SpeedCurvePreset};
 
 fn set_speed(clips: Vec<ClipId>, percent: u16) -> SetClipSpeed {
     SetClipSpeed::new(clips, speed(percent))
@@ -254,4 +254,226 @@ fn the_sound_of_a_later_main_clip_moves_with_it() {
     assert_eq!(clip(&after, b).start, t(1.0));
     assert_eq!(clip(&after, sb).start, t(1.0), "in sync with its video");
     assert_eq!(clip(&after, sb).duration, t(1.0));
+}
+
+// ---- Speed curves (design `compound-group-speed-curves.md` §3.3, §9) --------------------------
+
+fn preset(clips: Vec<ClipId>, preset: SpeedCurvePreset) -> SetSpeedCurve {
+    SetSpeedCurve::new(clips, &SpeedCurveChoice::Preset { preset }).unwrap()
+}
+
+fn custom(points: &[(u16, u16)]) -> SpeedCurveChoice {
+    SpeedCurveChoice::Custom {
+        points: points
+            .iter()
+            .map(|&(x, percent)| CurvePoint {
+                x,
+                speed: speed(percent),
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn a_curve_keeps_the_start_and_the_range_and_ripples_the_main_track() {
+    let mut p = empty();
+    let v = p.push_clip(MAIN, video(&p, 0.0, 4.0, 0.5));
+    let s = p.push_clip(AUDIO, sound(&p, 0.0, 4.0, 0.5));
+    link(&mut p, &[v, s]);
+    let c = p.push_clip(MAIN, color(4.0, 2.0));
+    let o = p.push_clip(OVERLAY, color(5.0, 0.5));
+    // Over source second 2.5 of the video.
+    let b = p.push_clip(OVERLAY, color(2.0, 0.5));
+    // 100 % to 300 % evenly: mean 200 %, so 4 s of source take 2 s.
+    let curve = custom(&[(0, 100), (10_000, 300)]);
+    let mut command = SetSpeedCurve::new(vec![v], &curve).unwrap();
+    let after = assert_reversible(&mut command, &p);
+    let curved = clip(&after, v);
+    assert_eq!((curved.start, curved.duration), (t(0.0), t(2.0)));
+    // The last flick at 300 % would play 3 flicks of source and shows one.
+    assert_eq!(
+        (curved.source_in(), curved.source_end()),
+        (t(0.5), Some(t(4.5) - Time(2)))
+    );
+    assert_eq!(curved.speed(), Speed::NORMAL);
+    assert_eq!(clip(&after, s).source, {
+        let ClipSource::Media { media, .. } = clip(&p, s).source else {
+            unreachable!()
+        };
+        let mut same = curved.source.clone();
+        if let ClipSource::Media { media: m, .. } = &mut same {
+            *m = media;
+        }
+        same
+    });
+    assert_eq!(clip(&after, s).duration, curved.duration, "in step");
+    assert_eq!(clip(&after, c).start, t(2.0));
+    assert_eq!(clip(&after, o).start, t(3.0));
+    let moment = clip(&after, b).start;
+    assert_eq!(curved.source_time(moment), Some(t(2.5)), "same content");
+    // The same choice again changes nothing; another one does; a constant speed removes it.
+    assert!(!command.changes(&after).unwrap());
+    assert!(
+        preset(vec![v], SpeedCurvePreset::Hero)
+            .changes(&after)
+            .unwrap()
+    );
+    let back = assert_reversible(&mut set_speed(vec![v], 100), &after);
+    let back = clip(&back, v);
+    assert_eq!(back.curve(), None);
+    assert_eq!(back.duration, t(4.0) - Time(2));
+}
+
+#[test]
+fn a_reversed_curve_keeps_its_first_frame() {
+    let mut p = empty();
+    let v = p.push_clip(MAIN, with_speed(video(&p, 0.0, 2.0, 0.5), 100, true));
+    for kind in SpeedCurvePreset::ALL {
+        let after = assert_reversible(&mut preset(vec![v], kind), &p);
+        let (old, new) = (clip(&p, v), clip(&after, v));
+        assert_eq!(new.source_end(), old.source_end(), "{kind:?}");
+        assert_eq!(new.source_time(new.start), old.source_time(old.start));
+        let lost = (new.source_in() - old.source_in()).flicks();
+        assert!((0..100).contains(&lost), "{kind:?}: {lost} flicks unused");
+    }
+}
+
+#[test]
+fn keyframes_and_markers_stay_on_their_content() {
+    let mut p = empty();
+    let v = p.push_clip(MAIN, video(&p, 0.0, 4.0, 0.0));
+    let times = [t(0.0), t(1.0), t(2.0), t(3.5), t(4.0)];
+    let c = &mut p.tracks[MAIN].clips[0];
+    c.visual.as_mut().unwrap().opacity.keyframes = times
+        .iter()
+        .enumerate()
+        .map(|(i, &time)| crate::Keyframe {
+            time,
+            value: i as f32 / 4.0,
+            easing: crate::Easing::Linear,
+        })
+        .collect();
+    c.markers = vec![crate::Marker {
+        id: crate::MarkerId::new(),
+        time: t(2.0),
+        label: String::new(),
+        color: crate::Rgba8::BLACK,
+    }];
+    for reverse in [false, true] {
+        p.tracks[MAIN].clips[0] = with_speed(p.tracks[MAIN].clips[0].clone(), 100, reverse);
+        let old = clip(&p, v).clone();
+        let check = |new: &Clip| {
+            let keys = &new.visual.as_ref().unwrap().opacity.keyframes;
+            assert_eq!(keys.len(), times.len());
+            for (key, &was) in keys.iter().zip(&times) {
+                let want = old.content_at(old.start + was);
+                let got = new.content_at(new.start + key.time);
+                // At most the source one timeline flick covers (10 at 10x) or the unused rest.
+                assert!((want - got).flicks().abs() < 100, "{want:?} vs {got:?}");
+            }
+            assert_eq!(keys[4].time, new.duration, "the last stays at the end");
+            let marker = new.markers[0].time;
+            assert_eq!(marker, keys[2].time);
+        };
+        let hero = assert_reversible(&mut preset(vec![v], SpeedCurvePreset::Hero), &p);
+        check(clip(&hero, v));
+        let flash = assert_reversible(&mut preset(vec![v], SpeedCurvePreset::FlashIn), &hero);
+        check(clip(&flash, v));
+        let constant = assert_reversible(&mut set_speed(vec![v], 200), &flash);
+        check(clip(&constant, v));
+    }
+}
+
+#[test]
+fn curves_are_refused_where_speeds_are() {
+    let mut p = empty();
+    let i = p.push_clip(OVERLAY, image(&p, 0.0, 1.0));
+    let short = p.push_clip(OVERLAY, video(&p, 2.0, 0.05, 0.0));
+    let a = p.push_clip(OVERLAY, video(&p, 4.0, 1.0, 0.0));
+    p.push_clip(OVERLAY, color(5.0, 1.0));
+    use SpeedCurvePreset::{Bullet, Hero};
+    assert_eq!(
+        try_apply(&p, preset(vec![i], Hero)),
+        Err(CommandError::PropertyNotApplicable)
+    );
+    assert_eq!(
+        try_apply(&p, preset(vec![short], Bullet)),
+        Err(CommandError::InvalidValue),
+        "under one frame"
+    );
+    let slow = custom(&[(0, 100), (10_000, 50)]);
+    assert_eq!(
+        try_apply(&p, SetSpeedCurve::new(vec![a], &slow).unwrap()),
+        Err(CommandError::Overlap)
+    );
+    for bad in [custom(&[(0, 100)]), custom(&[(0, 100), (10_000, 1001)])] {
+        assert!(matches!(
+            SetSpeedCurve::new(vec![a], &bad),
+            Err(CommandError::InvalidValue)
+        ));
+    }
+}
+
+#[test]
+fn split_and_trimmed_curves_keep_every_source_time() {
+    use crate::command::{Edge, SplitClips, TrimClip};
+    let mut p = empty();
+    for reverse in [false, true] {
+        p.tracks[MAIN].clips.clear();
+        let v = p.push_clip(MAIN, with_speed(video(&p, 0.0, 3.0, 0.5), 100, reverse));
+        let p = assert_reversible(&mut preset(vec![v], SpeedCurvePreset::Montage), &p);
+        let whole = clip(&p, v).clone();
+        let at = Time(whole.duration.flicks() * 2 / 5 + 7);
+        let split = assert_reversible(&mut SplitClips::new(vec![v], at), &p);
+        let halves = &split.tracks[MAIN].clips;
+        assert_eq!(halves.len(), 2);
+        for half in halves {
+            for f in 0..=100 {
+                let o = Time((half.duration.flicks() - 1) * f / 100);
+                assert_eq!(
+                    half.source_time(half.start + o),
+                    whole.source_time(half.start + o)
+                );
+            }
+        }
+        // Trim the end in and out again: the clip is what it was.
+        let mut trim = TrimClip::new(v, Edge::End, at, true);
+        let short = assert_reversible(&mut trim, &p);
+        assert_eq!(clip(&short, v).duration, at);
+        let mut trim = TrimClip::new(v, Edge::End, whole.duration, true);
+        let long = assert_reversible(&mut trim, &short);
+        assert_eq!(clip(&long, v), &whole);
+    }
+}
+
+proptest! {
+    /// The clip a curve makes never uses more source than before, wastes far less than an audio
+    /// sample (14 700 flicks), and re-applying the curve is a no-op.
+    #[test]
+    fn a_fitted_curve_uses_the_range(
+        span_ms in 200i64..4_000,
+        first in 10..=1000u16,
+        rest in prop::collection::vec((100..600u16, 10..=1000u16), 0..14),
+        last in 10..=1000u16,
+        reverse in any::<bool>(),
+    ) {
+        let mut points = vec![(0, first)];
+        for (step, percent) in rest {
+            points.push((points[points.len() - 1].0 + step, percent));
+        }
+        points.push((10_000, last));
+        let mut p = empty();
+        let v = p.push_clip(MAIN, with_speed(video(&p, 0.0, 0.1, 0.25), 100, reverse));
+        p.tracks[MAIN].clips[0].duration = Time(span_ms * S / 1000);
+        let choice = custom(&points);
+        let command = SetSpeedCurve::new(vec![v], &choice).unwrap();
+        let Ok(after) = try_apply(&p, command) else { return Ok(()) };
+        let (old, new) = (clip(&p, v), clip(&after, v));
+        let waste = (old.source_span() - new.source_span()).flicks();
+        prop_assert!((0..200).contains(&waste), "{waste} flicks unused");
+        prop_assert!(!SetSpeedCurve::new(vec![v], &choice).unwrap().changes(&after).unwrap());
+        // Constant again: at most the source of one flick at 10x is lost on the way.
+        let back = try_apply(&after, set_speed(vec![v], 100)).unwrap();
+        prop_assert!((old.duration - clip(&back, v).duration).flicks() < 200);
+    }
 }

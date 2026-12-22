@@ -25,7 +25,7 @@ pub fn all_tools() -> Vec<ToolDefinition> {
     vec![
         ToolDefinition {
             name: "get_project_summary",
-            description: "Read the open Cutframe project summary: resolution, fps, duration in seconds, playhead position, tracks, clips (IDs, names, start/end in seconds, speed, text, effects), media count, and undo/redo availability.",
+            description: "Read the open Cutframe project summary: resolution, fps, duration in seconds, playhead position, tracks, clips (IDs, names, start/end in seconds, speed or speed curve points (x 0..=10000 over the clip, speed in percent), text, effects), media count, and undo/redo availability.",
             input_schema: empty_object_schema(),
         },
         ToolDefinition {
@@ -294,12 +294,16 @@ pub fn all_tools() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "set_clip_speed",
-            description: "Set playback speed in percent (10..=10000, 100 = 1x) and/or reverse playback on video/audio clips.",
+            description: "Set the playback speed of video/audio clips: a constant speed in percent (10..=10000, 100 = 1x) or a speed curve preset (speed ramps; replaces the constant speed), and/or reverse playback. Clips keep their content, so their duration changes. Give at least one of speedPercent, curvePreset and reverse; speedPercent and curvePreset exclude each other.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "clipIds": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
                     "speedPercent": { "type": "integer", "minimum": 10, "maximum": 10000 },
+                    "curvePreset": {
+                        "type": "string",
+                        "enum": ["montage", "hero", "bullet", "jumpCut", "flashIn", "flashOut"]
+                    },
                     "reverse": { "type": "boolean" }
                 },
                 "required": ["clipIds"],

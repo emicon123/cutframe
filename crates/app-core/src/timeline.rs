@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::command::CommandError;
 use crate::model::{Clip, ClipId, GroupId, LinkId, Project, Track, TrackId, TrackKind};
+use crate::speed_curve::SpeedCurve;
 use crate::time::Time;
 
 /// Whether `start..end` is free on `track`, ignoring the clips in `ignore`.
@@ -210,11 +211,31 @@ pub fn scale_keyframes(clip: &mut Clip, old_duration: Time) {
     clip.visit_animated(&mut Scale(old_duration, new));
 }
 
+/// Moves the keyframes and markers of `clip` with the content `old` (the same clip before) showed
+/// at their times, when the old or the new timing is a speed curve (design
+/// `compound-group-speed-curves.md` §3.3). Markers that meet keep their order.
+pub fn remap_keyframes(clip: &mut Clip, old: &Clip) {
+    struct Map<F>(F);
+    impl<F: Fn(Time) -> Time> crate::animation::AnimatedVisitor for Map<F> {
+        fn visit<T: crate::animation::Interpolate>(&mut self, a: &mut crate::props::Animated<T>) {
+            a.map_times(&self.0);
+        }
+    }
+    let new = clip.clone();
+    let map = |t: Time| new.offset_of_content(old.content_at(old.start + t));
+    for marker in &mut clip.markers {
+        marker.time = map(marker.time);
+    }
+    clip.visit_animated(&mut Map(map));
+}
+
 /// Whether the main track's clips differ in position or content range between `before` and
 /// `after`: the test for "followers must follow" (§3.7).
 pub fn main_changed(before: &Project, after: &Project) -> bool {
     // A reverse toggle changes no key: it moves nothing, so nothing follows it.
-    let key = |c: &Clip| (c.id, c.start, c.duration, c.source_in());
+    fn key(c: &Clip) -> (ClipId, Time, Time, Time, Option<&SpeedCurve>) {
+        (c.id, c.start, c.duration, c.source_in(), c.curve())
+    }
     match (before.main(), after.main()) {
         (Some(a), Some(b)) => !a.clips.iter().map(key).eq(b.clips.iter().map(key)),
         _ => false,

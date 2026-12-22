@@ -221,6 +221,10 @@ keeps `scale_keyframes` (and today's marker behaviour).
 | `flashIn` | 0:500, 3000:300, 6000:100, 10000:100 |
 | `flashOut` | 0:100, 4000:100, 7000:300, 10000:500 |
 
+As built (B2): the last flick of a clip shows one flick of source, not `speed` of them, so the used range ends up to
+10 flicks early; with rule 3 less than 200 flicks stay unused. Re-applying the curve a clip already has is therefore
+recognised by rebuilding it for the current duration, and records nothing.
+
 ### 3.4 Interactions
 
 | With | Behaviour |
@@ -265,6 +269,14 @@ playing order (reversed clips through `ReverseWindows`, so its input always asce
 The mixer skips nothing for curved voices and keeps asking for `source_time(t)`; a read continues a voice when the
 clip, the curve and the timeline position continue (tolerance 2 ms, as today), else it re-anchors. Everything runs on
 the feeder or export thread; the output callback does not change. Scrub grains stay 1× forward.
+
+As built (B3):
+
+- The grain **centre** is mapped, not its start, so the 40 ms window does not shift sounds.
+- The correlation gets a cost of 35 % at the largest shift. Without it the source's own continuation wins at speeds
+  far from 1× and the shift adds to the spread inside a grain: bursts were up to 14 ms off. With it they stay within 5 ms.
+- A reversed voice plays source sample `i` when the map enters its span from above, as reversed clips at 1× do.
+- Scrub grains are silent where the curve is faster than 4×, like constant speeds.
 
 ### 3.7 View and drawing
 
@@ -534,6 +546,8 @@ open_compound(path: Vec<ClipId>)                            // absolute path; []
 **MCP.** Tools work on the open timeline. `get_project_summary` adds `openCompounds` and per clip `groupId`, `speedCurve` and kind `compound`.
 `set_clip_speed` gets an optional `curvePreset`. Its description already promises `reverse` and an optional
 `speedPercent`, but the handler ignores the first and requires the second: fix both there. No new tools.
+As built (B4): at least one of `speedPercent`, `curvePreset` and `reverse`; the first two exclude each other; one undo step. `speedCurve` holds the
+points of the visible window.
 
 ## 6. Project file
 

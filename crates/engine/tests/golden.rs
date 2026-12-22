@@ -139,6 +139,7 @@ fn loop_clip(asset: &MediaAsset, start: Time, duration: Time, loop_len: Time) ->
             speed: Speed::NORMAL,
             reverse: false,
             loop_len: Some(loop_len),
+            curve: None,
         },
         ..Clip::color("Loop", start, duration, Rgba8::BLACK)
     }
@@ -695,6 +696,7 @@ fn paced_clip(
             speed: Speed::new(percent).expect("speed"),
             reverse,
             loop_len: None,
+            curve: None,
         },
         ..media_clip(asset, start, duration, source_in)
     }

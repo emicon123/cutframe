@@ -54,13 +54,6 @@ pub(super) fn ensure_unlocked<'a>(
     Ok(())
 }
 
-/// Sets the `source_in` of a media clip.
-pub(super) fn set_source_in(clip: &mut Clip, value: Time) {
-    if let ClipSource::Media { source_in, .. } = &mut clip.source {
-        *source_in = value;
-    }
-}
-
 /// Whether a trim or split moves the clip's `source_in`: video and audio media. Images keep
 /// `source_in == 0`; freeze, colour and text clips have none.
 fn has_source_in(project: &Project, clip: &Clip) -> bool {
@@ -81,7 +74,7 @@ fn has_source_in(project: &Project, clip: &Clip) -> bool {
 ///
 /// A clip splits only when `at` lies inside it with both halves at least one project frame long;
 /// others are skipped. The right half gets a new id and, for video and audio, the source range of
-/// its part (speed and reverse kept; [`Clip::sub_source_in`]), the same props with keyframes
+/// its part (speed and reverse kept; [`Clip::sub_source`]), the same props with keyframes
 /// partitioned, and no fade-in; the left half loses its fade-out and its transition (the right
 /// half keeps it: it ends at the old cut). The right halves of one link group share one new
 /// link, and those of one group one new group (a lone right half ends ungrouped). Nothing moves,
@@ -189,8 +182,8 @@ impl Command for SplitClips {
 }
 
 /// Cuts `left` at `at` (inside it) and returns the right half with id `id`. With
-/// `shifts_source` (video and audio media) both halves get the `source_in` of their part
-/// ([`Clip::sub_source_in`]): forward the right half's moves up, reversed the left half's does.
+/// `shifts_source` (video and audio media) both halves get the source of their part
+/// ([`Clip::sub_source`]): forward the right half's moves up, reversed the left half's does.
 /// A caption with word timings divides its text at the first word after the cut
 /// ([`crate::captions::split_words_at`], design `captions.md` §3.3).
 fn split_clip(left: &mut Clip, at: Time, id: ClipId, shifts_source: bool) -> Clip {
@@ -211,11 +204,11 @@ fn split_clip(left: &mut Clip, at: Time, id: ClipId, shifts_source: bool) -> Cli
         _ => (CaptionSplit::NoWords, 0, Vec::new()),
     };
     let rest = left.end() - at;
-    let (left_in, right_in) = (
-        left.sub_source_in(Time::ZERO, offset),
-        left.sub_source_in(offset, rest),
-    );
     let mut right = left.clone();
+    if shifts_source {
+        right.source = left.sub_source(offset, rest);
+        left.source = left.sub_source(Time::ZERO, offset);
+    }
     right.id = id;
     right.renew_effect_ids();
     right.start = at;
@@ -228,10 +221,6 @@ fn split_clip(left: &mut Clip, at: Time, id: ClipId, shifts_source: bool) -> Cli
     // The transition belongs to the cut at the clip's end, which is now the right half's end
     // (design `effects.md` §4.4); `finish_tracks` shortens it if the right half is too short.
     left.transition = None;
-    if shifts_source {
-        set_source_in(left, left_in);
-        set_source_in(&mut right, right_in);
-    }
     left.duration = offset;
     if let Some(audio) = &mut left.audio {
         audio.fade_out = Time::ZERO;

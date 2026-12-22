@@ -19,6 +19,7 @@
 //! - [`record`]: voiceover recording: the input callback, the `audio-recorder` thread, take
 //!   placement.
 //! - [`wav`]: WAV files for extracted audio and voiceover takes (`hound`).
+//! - [`curve`]: [`CurveStage`], the sound of a speed curve.
 //! - [`reader`]: [`AudioReader`] (one FFmpeg demuxer, decoder and resampler per voice) and
 //!   [`AudioSources`], the [`PcmProvider`] over them. Usable on any thread.
 //!
@@ -26,6 +27,7 @@
 //! flicks after its start, exact for every rate WASAPI uses ([`sample_offset`]).
 
 pub mod callback;
+pub mod curve;
 pub mod feeder;
 pub mod levels;
 pub mod limiter;
@@ -42,6 +44,7 @@ pub mod wav;
 use app_core::{FLICKS_PER_SECOND, Time};
 
 pub use callback::{CallbackLoad, OutputCallback, OutputSample};
+pub use curve::{CurveStage, CurveVoice};
 pub use feeder::{AudioEngine, AudioEvent, OutputInfo};
 pub use levels::LevelFrame;
 pub use loudness::{LiveLoudness, LoudnessMeasurement, LoudnessMeter};

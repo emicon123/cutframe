@@ -57,7 +57,7 @@ pub use properties::{
     PropertyKey, PropertyValue, ResetClipProperties, SetClipProperty, keyframe_time,
 };
 pub use shape::{SetShapeStyle, ShapeStyleValue};
-pub use speed::{SetClipReverse, SetClipSpeed};
+pub use speed::{SetClipReverse, SetClipSpeed, SetSpeedCurve};
 pub use text::{SetText, SetTextSpanStyle, SetTextStyle, TextStyleValue};
 pub use tracking::{
     AddTrackedRegion, FollowTrackedRegion, RemoveTrackedRegion, RenameTrackedRegion,
@@ -137,6 +137,8 @@ pub enum HistoryLabel {
     SetClipProperty,
     /// Changing the speed of clips (one drag, typed value or preset).
     SetClipSpeed,
+    /// Giving clips a speed curve (one drag of a point, or a preset).
+    SetSpeedCurve,
     /// Turning reverse playback of clips on or off.
     SetClipReverse,
     /// Inserting a freeze frame of the frame under the playhead.

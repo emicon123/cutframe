@@ -770,6 +770,7 @@ export const en = {
       moveTrack: "Move Track",
       setClipProperty: "Change Clip Property",
       setClipSpeed: "Change Speed",
+      setSpeedCurve: "Speed Curve",
       setClipReverse: "Toggle Reverse",
       insertFreezeFrame: "Freeze Frame",
       resetClipProperties: "Reset Properties",

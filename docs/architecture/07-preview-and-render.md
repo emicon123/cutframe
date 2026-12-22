@@ -424,7 +424,7 @@ record where 0320 differs. The parts that constrain every other document:
 `docs/design/clip-speed-audio.md` §5.1–5.2 is the spec. What the render side does:
 
 - **`Pace`** (`render/frames.rs`): `Forward { speed }`, `Reverse { speed }` or `Still`, from the
-  clip (`Pace::of`). `LayerContent::Video` carries it and `FrameProvider::video(media,
+  clip at the frame's time (`Pace::of(clip, t)`: a speed curve changes the pace from frame to frame). `LayerContent::Video` carries it and `FrameProvider::video(media,
   sample_time, pace, policy)` receives it. It only steers decoding; the answer is always the last
   frame with `pts <= sample_time`.
 - **Freeze frames** (`ClipSource::Freeze`) are video layers at their `source_time` with
@@ -455,7 +455,8 @@ record where 0320 differs. The parts that constrain every other document:
   their first sample time near the end of their range on a reverse reader, freeze frames at their
   source time. A clip continues its predecessor (no priming) when, in the direction its reader
   decodes, its first sample time is at most two project frames of source past the previous clip's
-  last one (one flick back allowed for split rounding at speeds other than 1x).
+  last one (one flick back allowed for split rounding at speeds other than 1x);
+  the distance comes from `Clip::source_advance`, so it holds for speed curves too.
 - **Measured** (2026-11-27, ignored `tests/playback_hw.rs` with `CUTFRAME_PLAYBACK_SPEED` and
   `CUTFRAME_PLAYBACK_REVERSE`, release, 1280 x 720 composite, 1 s GOPs): on the Iris Xe, 1080p30
   H.264 at 2x, 0.5x and 4x (audio clock) and reversed (30 s) drop no frames; 4K30 HEVC at 2x drops

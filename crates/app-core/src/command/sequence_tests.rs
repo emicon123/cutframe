@@ -80,6 +80,11 @@ enum Op {
         percent: u16,
         drag: bool,
     },
+    Curve {
+        clip: usize,
+        preset: usize,
+        drag: bool,
+    },
     Reverse {
         clip: usize,
         on: bool,
@@ -153,6 +158,8 @@ fn op() -> impl Strategy<Value = Op> {
         1 => (0..6usize, 0..7u32).prop_map(|(track, index)| Op::MoveTrack { track, index }),
         2 => (0..64usize, prop_oneof![Just(10u16), Just(50), Just(100), Just(150), Just(200), Just(400), 10..=10_000u16], any::<bool>())
             .prop_map(|(clip, percent, drag)| Op::Speed { clip, percent, drag }),
+        2 => (0..64usize, 0..6usize, any::<bool>())
+            .prop_map(|(clip, preset, drag)| Op::Curve { clip, preset, drag }),
         1 => (0..64usize, any::<bool>()).prop_map(|(clip, on)| Op::Reverse { clip, on }),
         2 => (prop::option::of(0..64usize), 0..12_000i64).prop_map(|(clip, ms)| Op::Freeze { clip, ms }),
         2 => (0..64usize, 0..PROPERTY_VALUES.len(), any::<bool>())
@@ -352,6 +359,11 @@ fn command(
             let speed = crate::time::Speed::new(percent)?;
             Box::new(SetClipSpeed::new(vec![pick(project, clip)?], speed))
         }
+        Op::Curve { clip, preset, .. } => {
+            let preset = crate::SpeedCurvePreset::ALL[preset];
+            let choice = crate::SpeedCurveChoice::Preset { preset };
+            Box::new(SetSpeedCurve::new(vec![pick(project, clip)?], &choice).ok()?)
+        }
         Op::Reverse { clip, on } => Box::new(SetClipReverse::new(vec![pick(project, clip)?], on)),
         Op::Freeze { clip, ms: m } => {
             let clip = match clip {
@@ -449,6 +461,7 @@ proptest! {
                     let drag = matches!(
                         op,
                         Op::Speed { drag: true, .. }
+                            | Op::Curve { drag: true, .. }
                             | Op::Property { drag: true, .. }
                             | Op::TransitionDuration { .. }
                             | Op::TrackVolume { drag: true, .. }

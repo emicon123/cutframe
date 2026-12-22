@@ -18,6 +18,7 @@
 //! heaviest frame of design `effects.md` §10). `CUTFRAME_PLAYBACK_SECONDS` limits the run (in
 //! source seconds of the main clip). In `main`, `CUTFRAME_PLAYBACK_SPEED` (percent, default 100)
 //! and `CUTFRAME_PLAYBACK_REVERSE=1` set the main clip's speed and direction
+//! and `CUTFRAME_PLAYBACK_CURVE=1` gives it the `hero` speed curve instead
 //! (`clip-speed-audio.md` §8: 2x and 0.5x, reverse 1080p and 4K through the GOP-reverse reader).
 //! The run prints the process's working set before and its peak after (macOS: the resident set
 //! size before and after; VideoToolbox decode with copy-back, task 0450).
@@ -206,7 +207,17 @@ fn project() -> Project {
                 speed,
                 reverse,
                 loop_len: None,
+                curve: None,
             };
+            if env("CUTFRAME_PLAYBACK_CURVE").is_some_and(|v| v == "1") {
+                // 3x to 0.4x and back over the limit in source time.
+                let points = app_core::SpeedCurvePreset::Hero.points();
+                clip.duration = Time(limit.flicks() * 10 / 24);
+                let ClipSource::Media { curve, .. } = &mut clip.source else {
+                    unreachable!()
+                };
+                *curve = app_core::SpeedCurve::build(&points, clip.duration);
+            }
             eprintln!(
                 "main clip: {} s at {}%, reverse {reverse}",
                 clip.duration.as_seconds_f64(),

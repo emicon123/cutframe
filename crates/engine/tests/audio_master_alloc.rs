@@ -8,7 +8,9 @@ use std::cell::Cell;
 use app_core::media::{AudioStreamInfo, Fingerprint, MediaInfo, MediaPath};
 use app_core::model::{ClipId, ClipSource};
 use app_core::{AudioProps, Clip, MediaAsset, MediaId, MediaKind, Project, Time};
-use engine::audio::{MasterBus, MixLevels, PcmProvider, Voice, sample_offset};
+use engine::audio::{
+    CurveStage, MasterBus, MixLevels, PcmProvider, Voice, mix_block, sample_offset,
+};
 
 struct Counting;
 
@@ -164,6 +166,72 @@ fn master_bus_render_never_allocates() {
     project.master_limiter = false;
     let off = allocations(|| render_all(&project, &mut bus));
     assert_eq!(off, 0, "limiter off");
+}
+
+/// [`Noise`] through the stage of the voice's speed curve, as `AudioSources` runs it.
+struct Curved {
+    stage: CurveStage,
+    noise: Noise,
+    restarts: u32,
+}
+
+impl PcmProvider for Curved {
+    fn read(&mut self, voice: &Voice<'_>, out: &mut [f32]) -> bool {
+        let curve = voice.curve.expect("a curved clip");
+        if !self.stage.continues(&curve, Time::ZERO) {
+            self.stage.restart(&curve);
+            self.restarts += 1;
+        }
+        let noise = &mut self.noise;
+        self.stage
+            .take(out, &mut |chunk| {
+                noise.read(voice, chunk);
+                Ok(())
+            })
+            .is_ok()
+    }
+}
+
+/// `mix_block` with a curved clip: no allocation in the mixer or in the stage, not even when it
+/// starts over after a jump.
+#[test]
+fn mixing_a_speed_curve_never_allocates() {
+    for preserve_pitch in [true, false] {
+        for reverse in [false, true] {
+            let mut project = project();
+            let clip = &mut project.tracks[1].clips[0];
+            clip.audio.as_mut().unwrap().preserve_pitch = preserve_pitch;
+            clip.duration = Time::from_seconds(20);
+            if let ClipSource::Media {
+                curve, reverse: r, ..
+            } = &mut clip.source
+            {
+                let points = app_core::SpeedCurvePreset::Bullet.points();
+                *curve = app_core::SpeedCurve::build(&points, Time::from_seconds(20));
+                *r = reverse;
+            }
+            let voice = engine::audio::CurveVoice::of(clip, Time::ZERO).unwrap();
+            let mut sources = Curved {
+                stage: CurveStage::new(&voice, SR),
+                noise: Noise(3),
+                restarts: 0,
+            };
+            let mut out = vec![0.0f32; 2 * 1_152];
+            let count = allocations(|| {
+                for block in 0..2_000i64 {
+                    // A jump of 1 s every 500 blocks.
+                    let at = sample_offset(block * 256 + block / 500 * 48_000, SR);
+                    mix_block(&project, at, 256, SR, &mut sources, &mut out[..512], None);
+                }
+                for block in 0..100i64 {
+                    let at = sample_offset(block * 1_152, SR);
+                    mix_block(&project, at, 1_152, SR, &mut sources, &mut out, None);
+                }
+            });
+            assert_eq!(count, 0, "pitch {preserve_pitch} reverse {reverse}");
+            assert_eq!(sources.restarts, 4);
+        }
+    }
 }
 
 /// The live meter on the feeder: `add` (with its 100 ms readings) and `live` never allocate in

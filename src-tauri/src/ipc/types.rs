@@ -12,9 +12,9 @@ use app_core::effects::{
 use app_core::media::{FilmstripLayout, HdrTransfer, MediaAsset};
 use app_core::tracking::{TrackedRegionId, TrackedRegionKind};
 use app_core::{
-    AudioProps, CanvasBackground, Clip, ClipId, ClipSource, Document, FrameRate, GroupId, LinkId,
-    Marker, MediaId, MediaKind, Project, ProjectId, ProjectSettings, Rational, Rgba8, Time, Track,
-    TrackId, TrackKind, VisualProps,
+    AudioProps, CanvasBackground, Clip, ClipId, ClipSource, CurvePoint, Document, FrameRate,
+    GroupId, LinkId, Marker, MediaId, MediaKind, Project, ProjectId, ProjectSettings, Rational,
+    Rgba8, SpeedCurvePreset, Time, Track, TrackId, TrackKind, VisualProps,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -297,6 +297,90 @@ pub struct ClipValues {
     pub effects: Vec<app_core::effects::EffectValues>,
 }
 
+/// What a clip shows or plays: [`ClipSource`] for the UI, without the raw speed curve (the UI
+/// gets that ready to draw). Exported to TypeScript as `ClipSource`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(rename = "ClipSource")]
+pub enum ClipSourceView {
+    /// A video, audio or image file. `sourceIn` is the lowest media time of the used source range
+    /// (always 0 for images); the range ends at `ClipView.sourceEnd`.
+    #[serde(rename_all = "camelCase")]
+    Media {
+        media: MediaId,
+        source_in: Time,
+        /// Playback speed; always 100 on image media, on looping stills and with a speed curve.
+        speed: app_core::Speed,
+        /// Plays the used source range backwards. Always false on image media and on looping
+        /// stills.
+        reverse: bool,
+        /// Animated stills only: one loop of the source, in media time. The clip repeats
+        /// `0..loopLen` for its whole (freely trimmable) length; `sourceIn` is the phase.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        loop_len: Option<Time>,
+    },
+    /// A still of video `media` at media time `sourceTime` (freeze frame, F1.82). Video tracks
+    /// only; no audio.
+    #[serde(rename_all = "camelCase")]
+    Freeze { media: MediaId, source_time: Time },
+    /// A solid colour card.
+    Color { color: Rgba8 },
+    /// A title or a caption. `content` is the text as typed; line breaks are `'\n'`.
+    Text {
+        content: String,
+        style: app_core::text::TextStyle,
+        /// Word timings (captions); empty for titles and for captions without timings.
+        words: Vec<app_core::captions::CaptionWord>,
+        /// Rich-text overrides on byte ranges of `content` (F2.14); absent for plain text.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        spans: Vec<app_core::text::TextSpan>,
+    },
+    /// An adjustment segment: draws nothing itself; its clip's `effects` run over the canvas
+    /// composited below it. Adjustment tracks only.
+    Adjustment {},
+    /// A vector shape. Video tracks only; no audio.
+    Shape { style: app_core::shape::ShapeStyle },
+}
+
+impl ClipSourceView {
+    fn of(source: &ClipSource) -> Self {
+        match source {
+            ClipSource::Media {
+                media,
+                source_in,
+                speed,
+                reverse,
+                loop_len,
+                curve: _,
+            } => Self::Media {
+                media: *media,
+                source_in: *source_in,
+                speed: *speed,
+                reverse: *reverse,
+                loop_len: *loop_len,
+            },
+            ClipSource::Freeze { media, source_time } => Self::Freeze {
+                media: *media,
+                source_time: *source_time,
+            },
+            ClipSource::Color { color } => Self::Color { color: *color },
+            ClipSource::Text {
+                content,
+                style,
+                words,
+                spans,
+            } => Self::Text {
+                content: content.clone(),
+                style: style.clone(),
+                words: words.clone(),
+                spans: spans.clone(),
+            },
+            ClipSource::Adjustment {} => Self::Adjustment {},
+            ClipSource::Shape { style } => Self::Shape { style: *style },
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ClipView {
@@ -306,7 +390,7 @@ pub struct ClipView {
     pub duration: Time,
     /// Media (with `sourceIn`, `speed` in percent and `reverse`), freeze frame (`sourceTime`),
     /// colour or text.
-    pub source: ClipSource,
+    pub source: ClipSourceView,
     /// Clips with the same link move, trim, split and delete together.
     pub link: Option<LinkId>,
     /// Clips with the same group select, move, delete and copy together (F2.91); `None` = in no
@@ -340,6 +424,87 @@ pub struct ClipView {
     /// Tracked regions of the clip's media inside its used source range (task 0766), in
     /// creation order; empty for every clip that is not a video media clip.
     pub tracked_regions: Vec<TrackedRegionId>,
+    /// The speed curve of a video or audio clip (F2.95); absent for a constant speed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed_curve: Option<SpeedCurveView>,
+}
+
+/// A clip's speed curve, as the clip shows it now (after splits and trims).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeedCurveView {
+    /// The curve over the clip, for the editor: valid `custom` points of `setSpeedCurve`.
+    pub points: Vec<CurvePoint>,
+    /// The way from clip offsets to media times, for drawing filmstrips and waveforms:
+    /// interpolate linearly between entries. `offset` ascends from 0 to the clip's duration;
+    /// `source` ascends inside `sourceIn..=sourceEnd`, or descends when the clip is reversed.
+    pub map: Vec<CurveMapPoint>,
+}
+
+/// One entry of [`SpeedCurveView::map`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CurveMapPoint {
+    /// From the clip's start.
+    pub offset: Time,
+    /// Media time shown there.
+    pub source: Time,
+}
+
+impl SpeedCurveView {
+    /// Map entries per piece between two curve points: a waveform is off by at most 1/256 of the
+    /// speed change over the piece.
+    const STEPS: i64 = 8;
+
+    fn of(clip: &Clip) -> Option<Self> {
+        let curve = clip.curve()?;
+        let (first, last) = (clip.source_in(), clip.source_end()?);
+        let entry = |offset: Time| CurveMapPoint {
+            offset,
+            source: clip.content_at(clip.start + offset).clamp(first, last),
+        };
+        let inside = curve
+            .points
+            .iter()
+            .map(|p| p.at - curve.offset)
+            .filter(|&o| o > Time::ZERO && o < clip.duration);
+        let mut map = vec![entry(Time::ZERO)];
+        let mut from = Time::ZERO;
+        for to in inside.chain([clip.duration]) {
+            let length = i128::from((to - from).flicks());
+            for step in 1..=Self::STEPS {
+                let part = (length * i128::from(step) / i128::from(Self::STEPS)) as i64;
+                // A piece shorter than eight flicks has fewer entries.
+                if map[map.len() - 1].offset < from + Time(part) {
+                    map.push(entry(from + Time(part)));
+                }
+            }
+            from = to;
+        }
+        Some(Self {
+            points: curve.window_points(clip.duration),
+            map,
+        })
+    }
+}
+
+/// A built-in speed curve and its shape (the constant `SPEED_CURVE_PRESETS`).
+#[derive(Debug, Clone, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeedCurvePresetShape {
+    pub preset: SpeedCurvePreset,
+    pub points: Vec<CurvePoint>,
+}
+
+/// Every preset, in the order the UI lists them.
+pub fn speed_curve_presets() -> Vec<SpeedCurvePresetShape> {
+    SpeedCurvePreset::ALL
+        .into_iter()
+        .map(|preset| SpeedCurvePresetShape {
+            preset,
+            points: preset.points(),
+        })
+        .collect()
 }
 
 impl ClipView {
@@ -354,7 +519,7 @@ impl ClipView {
             name: clip.name.clone(),
             start: clip.start,
             duration: clip.duration,
-            source: clip.source.clone(),
+            source: ClipSourceView::of(&clip.source),
             link: clip.link,
             group: clip.group,
             visual: clip.visual.clone(),
@@ -379,6 +544,7 @@ impl ClipView {
                 .and_then(|m| m.info.duration),
             source_end: clip.source_end(),
             tracked_regions: project.regions_of_clip(clip).map(|r| r.id).collect(),
+            speed_curve: SpeedCurveView::of(clip),
         }
     }
 }
@@ -2074,6 +2240,68 @@ mod tests {
     }
 
     #[test]
+    fn a_speed_curve_is_sent_ready_to_draw() {
+        use app_core::SpeedCurveChoice;
+        use app_core::command::{Command, SetSpeedCurve, SplitClips};
+        use app_core::media::samples;
+
+        let mut project = Project::new("View");
+        project.media = vec![samples::video(1)];
+        let mut clip = Clip::color("C", Time::ZERO, Time::from_seconds(4), Rgba8::BLACK);
+        clip.source = ClipSource::media_at(project.media[0].id, Time::from_seconds(1));
+        clip.audio = Some(AudioProps::default());
+        let id = clip.id;
+        project.tracks[0].clips.push(clip);
+        let choice = SpeedCurveChoice::Preset {
+            preset: SpeedCurvePreset::Hero,
+        };
+        let mut command = SetSpeedCurve::new(vec![id], &choice).unwrap();
+        command.apply(&mut project).unwrap();
+
+        let whole = project.tracks[0].clips[0].clone();
+        let view = SpeedCurveView::of(&whole).unwrap();
+        assert_eq!(view.points, SpeedCurvePreset::Hero.points());
+        assert_eq!(view.map.len(), 5 * 8 + 1);
+        assert_eq!(
+            (view.map[0].offset, view.map[0].source),
+            (Time::ZERO, whole.source_in())
+        );
+        assert_eq!(
+            (view.map[40].offset, Some(view.map[40].source)),
+            (whole.duration, whole.source_end())
+        );
+        for w in view.map.windows(2) {
+            assert!(w[0].offset < w[1].offset && w[0].source < w[1].source);
+            // Between entries the straight line is close to the clip's own map.
+            let middle = Time((w[0].offset.flicks() + w[1].offset.flicks()) / 2);
+            let line = (w[0].source.flicks() + w[1].source.flicks()) / 2;
+            let exact = whole.source_time(middle).unwrap().flicks();
+            assert!((line - exact).abs() < app_core::FLICKS_PER_SECOND / 500);
+        }
+
+        // The second half of a split, reversed: its own window, downwards.
+        let at = Time(whole.duration.flicks() / 2 + 1);
+        SplitClips::new(vec![id], at).apply(&mut project).unwrap();
+        let mut half = project.tracks[0].clips[1].clone();
+        if let ClipSource::Media { reverse, .. } = &mut half.source {
+            *reverse = true;
+        }
+        let view = SpeedCurveView::of(&half).unwrap();
+        assert!(app_core::speed_curve::curve_points_valid(&view.points));
+        assert_eq!(view.points[0].speed.percent(), 40);
+        let last = view.map.len() - 1;
+        assert_eq!(view.map[last].source, half.source_in());
+        assert!(view.map.windows(2).all(|w| w[0].source > w[1].source));
+
+        let state = serde_json::to_value(&view).unwrap();
+        assert_eq!(state["map"][0]["offset"], 0);
+        assert_eq!(
+            SpeedCurveView::of(&Clip::color("C", Time::ZERO, Time(9), Rgba8::BLACK)),
+            None
+        );
+    }
+
+    #[test]
     fn project_view_counts_media_users_and_copies_clip_sources() {
         use app_core::media::samples;
 
@@ -2087,6 +2315,7 @@ mod tests {
             speed: app_core::Speed::new(250).unwrap(),
             reverse: true,
             loop_len: None,
+            curve: None,
         };
         project.tracks[0].clips.push(clip);
         let mut freeze = Clip::color("F", Time(10), Time(10), app_core::Rgba8::BLACK);

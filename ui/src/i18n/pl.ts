@@ -677,6 +677,7 @@ export const pl: Translations = {
       moveTrack: "Przesunięcie ścieżki",
       setClipProperty: "Zmiana właściwości klipu",
       setClipSpeed: "Zmiana prędkości",
+      setSpeedCurve: "Krzywa prędkości",
       setClipReverse: "Przełączenie odtwarzania wstecz",
       insertFreezeFrame: "Stopklatka",
       resetClipProperties: "Przywrócenie właściwości",

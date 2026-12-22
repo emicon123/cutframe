@@ -9,7 +9,6 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::cut::set_source_in;
 use super::{Command, CommandError, HistoryLabel, TrackTarget};
 use crate::media::MediaKind;
 use crate::model::{Clip, ClipId, ClipSource, GroupId, LinkId, Project, Track, TrackId};
@@ -340,7 +339,7 @@ impl CompanionShifts {
 /// clips (except on the magnetic main track), and to the same limits of every linked clip whose
 /// same edge was at the same time: those members trim by the same amount (§3.5).
 ///
-/// A trim keeps the content in place: the source range follows the edge ([`Clip::sub_source_in`];
+/// A trim keeps the content in place: the source range follows the edge ([`Clip::sub_source`];
 /// forward a start trim moves `source_in`, reversed an end trim does). On the magnetic main
 /// track the clip keeps its start instead (its content shifts) and the later main clips
 /// ripple; its trimmed linked members do the same, so they stay in sync. When a main clip changes,
@@ -523,8 +522,7 @@ impl TrimClip {
             match self.edge {
                 Edge::Start => {
                     if m.has_source_in {
-                        let source_in = c.sub_source_in(d, c.duration - d);
-                        set_source_in(c, source_in);
+                        c.source = c.sub_source(d, c.duration - d);
                     }
                     c.duration = c.duration - d;
                     if !ripple {
@@ -535,8 +533,7 @@ impl TrimClip {
                 Edge::End => {
                     if m.has_source_in {
                         // Reversed clips keep their range's top: the end edge moves `source_in`.
-                        let source_in = c.sub_source_in(Time::ZERO, c.duration + d);
-                        set_source_in(c, source_in);
+                        c.source = c.sub_source(Time::ZERO, c.duration + d);
                     }
                     c.duration = c.duration + d;
                     retime_keyframes(c, Time::ZERO);

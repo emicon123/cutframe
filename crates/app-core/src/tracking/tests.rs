@@ -21,6 +21,7 @@ fn clip(duration: f64, source_in: f64, percent: u16, reverse: bool) -> Clip {
         speed: Speed::new(percent).unwrap(),
         reverse,
         loop_len: None,
+        curve: None,
     };
     clip
 }

@@ -301,6 +301,7 @@ fn media_clip(percent: u16, reverse: bool) -> Clip {
         speed: Speed::new(percent).unwrap(),
         reverse,
         loop_len: None,
+        curve: None,
     };
     clip
 }

@@ -734,7 +734,7 @@ fn layer(
                             frame_duration,
                             media_length(asset, clip),
                         )?,
-                        pace: Pace::of(clip),
+                        pace: Pace::of(clip, t),
                         // An animated still arrives as packed RGBA (design `stickers-shapes.md`
                         // §5.3): straight alpha, no colour matrix.
                         convert: if asset.info.animated {
@@ -1158,6 +1158,7 @@ mod tests {
                 speed,
                 reverse,
                 loop_len,
+                curve,
                 ..
             } => ClipSource::Media {
                 media: video.id,
@@ -1165,6 +1166,7 @@ mod tests {
                 speed,
                 reverse,
                 loop_len,
+                curve,
             },
             ClipSource::Freeze { source_time, .. } => ClipSource::Freeze {
                 media: video.id,
@@ -1208,6 +1210,7 @@ mod tests {
             speed: app_core::Speed::new(percent).unwrap(),
             reverse,
             loop_len: None,
+            curve: None,
         }
     }
 
@@ -1226,6 +1229,47 @@ mod tests {
         let (shown, paces) = shown_with(media_source(long(1), 100, false), long(1), 30);
         assert_eq!(shown, (30..60).collect::<Vec<_>>());
         assert!(paces.iter().all(|&p| p == Pace::NORMAL));
+    }
+
+    /// A curved clip shows the source frames of the integer map, computed here from the closed
+    /// form of a ramp: S(t) = t + t^2 / 2 for 1x to 3x over 2 s. Preview and export use this
+    /// plan.
+    #[test]
+    fn a_speed_curve_picks_the_frames_of_the_integer_map() {
+        let points = [(0, 100), (10_000, 300)].map(|(x, percent)| app_core::CurvePoint {
+            x,
+            speed: app_core::Speed::new(percent).unwrap(),
+        });
+        let ramp = |reverse| {
+            let mut source = media_source(long(1), 100, reverse);
+            if let ClipSource::Media { curve, .. } = &mut source {
+                *curve = app_core::SpeedCurve::build(&points, long(2));
+            }
+            source
+        };
+        // In 60ths of a second, the centre of frame n is at 2n + 1 and S = c + c^2 / 120.
+        let played = |n: i64| {
+            let c = 2 * n + 1;
+            (120 * c + c * c, 240)
+        };
+        let (shown, paces) = shown_with(ramp(false), long(2), 60);
+        let want: Vec<i64> = (0..60).map(|n| 30 + played(n).0 / played(n).1).collect();
+        assert_eq!(shown, want);
+        // The pace hint is the speed at the frame's start.
+        let speeds: Vec<u16> = paces
+            .iter()
+            .map(|p| match p {
+                Pace::Forward { speed } => speed.percent(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert!(speeds.windows(2).all(|w| w[0] < w[1]) && (speeds[0], speeds[59]) == (100, 297));
+        // Backwards from the end of the range, 1 s + 4 s (one flick less is one shown).
+        let (shown, _) = shown_with(ramp(true), long(2), 60);
+        let want: Vec<i64> = (0..60)
+            .map(|n| (150 * played(n).1 - played(n).0 - 1).div_euclid(played(n).1))
+            .collect();
+        assert_eq!(shown, want);
     }
 
     #[test]

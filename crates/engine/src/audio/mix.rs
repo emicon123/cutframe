@@ -16,12 +16,14 @@
 //! Each voice carries its clip's [`AudioPace`] (clip-speed-audio.md §5.3): a chunk still asks
 //! for `clip.source_time(t)` of its first frame, and the provider plays `n` frames from there at
 //! the pace (about `n x speed` source frames, downwards when reversed). Voices faster than 4x are
-//! skipped, not even read. Scrub grains ([`mix_scrub`]) play every voice at 1x forward.
+//! skipped, not even read. A clip with a speed curve also carries a [`CurveVoice`]; it is always
+//! read (its stage is silent above 4x). Scrub grains ([`mix_scrub`]) play every voice at 1x forward.
 
 use app_core::media::MediaAsset;
 use app_core::model::{ClipId, ClipSource, TrackId};
-use app_core::{AudioProps, ChannelMode, Clip, Easing, Project, Time};
+use app_core::{AudioProps, ChannelMode, Clip, Easing, MAX_SOUNDING_SPEED, Project, Time};
 
+use super::curve::CurveVoice;
 use super::stretch::AudioPace;
 use super::{sample_offset, samples_before};
 
@@ -110,6 +112,9 @@ pub struct Voice<'a> {
     pub sample_rate: u32,
     /// How the voice plays its source (always normalized, [`AudioPace::normalized`]).
     pub pace: AudioPace,
+    /// The clip's speed curve from the first frame on (then `pace` is 1x); `None` for a constant
+    /// speed.
+    pub curve: Option<CurveVoice<'a>>,
 }
 
 /// Where the mixer gets PCM from: [`super::AudioSources`] (FFmpeg readers), or a fake in tests.
@@ -224,6 +229,9 @@ fn mix(
                 let Some(source_time) = clip.source_time(t) else {
                     break;
                 };
+                if !paced && clip.speed_at(t) > MAX_SOUNDING_SPEED {
+                    break;
+                }
                 let pcm = &mut scratch[..2 * n];
                 let voice = Voice {
                     clip: clip.id,
@@ -231,6 +239,7 @@ fn mix(
                     source_time,
                     sample_rate,
                     pace,
+                    curve: CurveVoice::of(clip, t).filter(|_| paced),
                 };
                 if sources.read(&voice, pcm) {
                     if props.channels != ChannelMode::Stereo {

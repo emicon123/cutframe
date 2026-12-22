@@ -44,7 +44,7 @@ classDiagram
     Option~GroupId~ group
   }
   class ClipSource {
-    media variant: MediaId, Time source_in
+    media variant: MediaId, Time source_in, Option~SpeedCurve~ curve
     color variant: Rgba8
     text variant: String
   }
@@ -106,7 +106,7 @@ The main track is permanent: it cannot be removed, moved or turned into another 
 | Field group | Consequence for every edit |
 |---|---|
 | `start`, `duration` | clips in a track are sorted by `start` and never overlap; `duration > 0` and `start >= 0` |
-| `source` + `source_in` | `Clip::source_time(t) = source_in + (t - start)` is the only timeline→source mapping; `source_end()` is how much source a trim may use |
+| `source` + `source_in` | `Clip::source_time(t)` is the only timeline→source mapping (`source_in + (t - start)` at 1x; through speed, reverse or the speed curve otherwise); `source_end()` is how much source a trim may use |
 | `link` | all members of a link group move, trim, split and delete together; a group that falls to one member is normalised away |
 | `group` | all members select, move, delete and copy together, on any tracks; a group that falls to one member is normalised away |
 | `visual`, `audio` | must match the track kind; their `check(duration)` ranges run on every command result |

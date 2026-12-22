@@ -16,6 +16,7 @@ pub mod placement;
 pub mod props;
 pub mod serialization;
 pub mod shape;
+pub mod speed_curve;
 pub mod subtitles;
 pub mod text;
 pub mod time;
@@ -37,6 +38,7 @@ pub use props::{
     Vec2, VisualProps,
 };
 pub use shape::{DEFAULT_SHAPE_DURATION, ShapeKind, ShapeStroke, ShapeStyle};
+pub use speed_curve::{CurvePoint, SpeedCurve, SpeedCurveChoice, SpeedCurvePreset, SpeedPoint};
 pub use text::{
     FontRef, TextAlign, TextBackground, TextCase, TextFill, TextGlow, TextGradient, TextHighlight,
     TextShadow, TextStroke, TextStyle,

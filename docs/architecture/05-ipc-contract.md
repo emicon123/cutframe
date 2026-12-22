@@ -20,6 +20,7 @@ Builder::<tauri::Wry>::new()
     .constant("FILMSTRIP_FRAME_HEIGHT", …)
     .constant("WAVEFORM_BUCKETS_PER_SECOND", …)
     .constant("POSTER_LONG_SIDE", …)
+    .constant("SPEED_CURVE_PRESETS", …)         // { preset, points }[], in UI order
     .constant("CLIP_SCALE_MIN", …)              // and CLIP_SCALE_MAX, CLIP_CROP_MIN_VISIBLE, PREVIEW_ZOOM_*
     .typ::<app_core::EditPhase>()
     .dangerously_cast_bigints_to_number()
@@ -113,6 +114,7 @@ released, and `edit` only publishes when the closure reports a change (`state.rs
 | `copyClipAttributes` | `clip` | — | F2.96; attribute clipboard only, not an edit, no event |
 | `pasteClipAttributes` | `clips` | — | One `Batch` per paste, fitted per target; `invalidEdit` when the clipboard is empty |
 | `setClipProperty` | `clips`, `value: PropertyValue`, `at: Time \| null`, `phase` | — | Task 0520 `at`: the playhead; a keyframed property gets the keyframe at `at` (frame-snapped) written or created, field values edit the value evaluated there; static and non-animatable properties ignore it; `invalidEdit` when `at` is outside a clip whose property is keyframed. Gesture for sliders; scale axes clamped by the UI to `CLIP_SCALE_MIN..=CLIP_SCALE_MAX` (0.01–100) in size. Field values (`positionX`/`Y`, `scaleX`/`Y`, `scaleXKeepRatio`/`scaleYKeepRatio`, `rotateBy`, `cropLeft`/`Top`/`Right`/`Bottom`, `flipHorizontal`/`Vertical`) change one field of each clip's own value; crop edges clamp per clip to leave `CLIP_CROP_MIN_VISIBLE`; any clip out of range fails the whole edit. Task 0610: `{ property: "pan", value }` (-1..=1, rejected outside, not animatable) on clips with sound; task 0611: `{ property: "channels", value: ChannelMode }` (`stereo`/`left`/`right`/`mono`/`swap`, not animatable) on clips with sound |
+| `setSpeedCurve` | `clips`, `curve: SpeedCurveChoice`, `phase` | — | Task 0640 (F2.95). `{ kind: "preset", preset }` or `{ kind: "custom", points: { x, speed }[] }`: 2 to 16 points, `x` from 0 to 10 000 over the clip in steps of at least 100, speed 10 to 1000 percent. Same targets, ripple and errors as `setClipSpeed`, which removes the curve; invalid points: `invalidEdit`. Gesture: send the whole curve in every call |
 | `resetClipProperties` | `clips`, `properties: ClipPropertyKey[] \| null` | — | Task 0350; `null` = every property, incl. `preservePitch`, `pan` and `channels`; one undo step |
 | `toggleKeyframe` | `targets: AnimRef[]`, `at` | — | Task 0520; `AnimRef = { clip, target: { kind: "clip", property: ClipPropertyKey } \| { kind: "effect", effect: EffectInstanceId, param } }` (`position`, `scale`, `rotation`, `opacity`, `crop`, `volume`; task 0540: an effect instance's `mix` on packages with an intensity, or any animatable parameter); removes the keyframe at the frame-snapped `at` or adds one with the value shown there (an unstored effect parameter starts from its default); one undo step; `invalidEdit` for a non-animatable property or `at` outside a clip |
 | `moveKeyframes` | `keys: KeyframeRef[]`, `offset`, `phase` | — | Task 0520; `KeyframeRef = { clip, target, time }` (clip-local, as before the drag); gesture with the absolute offset, rounded to frames, clamped per clip; `invalidEdit` on a collision or an unknown keyframe |
@@ -495,7 +497,7 @@ report. A `mediaOffline` failure also marks the media offline (`project-changed`
 |---|---|---|
 | `ProjectView` | `duration` (also carries `masterVolume`, task 0610, and `masterLimiter`, task 0611) | `schemaVersion` |
 | `TrackView` | — | — |
-| `ClipView` | `sourceDuration` (trim limit); `effects[].missing` (task 0540); `transition` (`TransitionView` with `missing`) and `handles` (video-track clips; task 0550) | — |
+| `ClipView` | `speedCurve` (absent for a constant speed; task 0640): `points` of the visible window for the editor and `map` (clip offset → media time, 8 entries per piece, linear between) for drawing; `source` is a view enum (`ClipSourceView`, exported as `ClipSource`) without the raw curve; `sourceDuration` (trim limit); `effects[].missing` (task 0540); `transition` (`TransitionView` with `missing`) and `handles` (video-track clips; task 0550) | — |
 | `LutView` | `missing` (the file did not read or parse this session) | `relative` path |
 | `MediaView` | `fileName`, `displayWidth/Height` (upright), `status`, `usedBy`, `previewVersion`, `filmstrip` | `fingerprint`, `size`, `modified`, `relative` path |
 | `HistoryState` | `entries`, `current` for the history panel | command payloads |

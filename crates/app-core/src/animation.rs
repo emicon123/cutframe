@@ -395,6 +395,16 @@ impl<T: Interpolate> Animated<T> {
         self.keyframes.dedup_by_key(|k| k.time);
     }
 
+    /// Moves every keyframe to `map` of its offset (a speed curve, design
+    /// `compound-group-speed-curves.md` §3.3). `map` is non-decreasing; keyframes that would share
+    /// a time keep the first, as in [`Animated::scale_times`].
+    pub fn map_times(&mut self, map: impl Fn(Time) -> Time) {
+        for key in &mut self.keyframes {
+            key.time = map(key.time);
+        }
+        self.keyframes.dedup_by_key(|k| k.time);
+    }
+
     /// The value at `local` as a constant (a freeze frame keeps the look of its moment).
     pub fn held_at(&self, local: Time) -> Self {
         Animated::constant(self.at(local))

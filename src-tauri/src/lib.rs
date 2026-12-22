@@ -122,6 +122,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::set_transition_param,
             commands::set_canvas_background,
             commands::set_clip_speed,
+            commands::set_speed_curve,
             commands::set_clip_reverse,
             commands::insert_freeze_frame,
             commands::set_track_flag,
@@ -285,6 +286,8 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
         // The range of `PreviewZoom::percent` (render-graph.md §8).
         .constant("PREVIEW_ZOOM_MIN_PERCENT", engine::render::MIN_ZOOM_PERCENT)
         .constant("PREVIEW_ZOOM_MAX_PERCENT", engine::render::MAX_ZOOM_PERCENT)
+        // The shapes behind the presets of `setSpeedCurve`, for drawing them.
+        .constant("SPEED_CURVE_PRESETS", ipc::types::speed_curve_presets())
         // The range of the absolute value of each `VisualProps::scale` axis (timeline-editing.md
         // §3.6); the UI clamps scale drags and typed values to it.
         .constant("CLIP_SCALE_MIN", decimal(app_core::props::MIN_SCALE))

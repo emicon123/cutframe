@@ -85,7 +85,8 @@ fn div_round(numerator: i128, denominator: i128) -> i128 {
     }
 }
 
-fn saturate(value: i128) -> i64 {
+/// `value` clamped to the `i64` range.
+pub(crate) fn saturate(value: i128) -> i64 {
     i64::try_from(value).unwrap_or(if value < 0 { i64::MIN } else { i64::MAX })
 }
 

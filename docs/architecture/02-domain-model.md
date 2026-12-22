@@ -37,7 +37,7 @@ flowchart LR
 
 | Field | Type | Meaning and invariant |
 |---|---|---|
-| `schema_version` | `u32` | Always `CURRENT_SCHEMA_VERSION` (18) in memory; a loaded older file was migrated first ([04](04-persistence-and-lifecycle.md) §4) |
+| `schema_version` | `u32` | Always `CURRENT_SCHEMA_VERSION` (19) in memory; a loaded older file was migrated first ([04](04-persistence-and-lifecycle.md) §4) |
 | `id` | `ProjectId` | UUID v7, stable across saves; the home screen and recovery use it |
 | `name` | `String` | Not empty (`ValidationError::EmptyName`); shown in the window title |
 | `settings` | `ProjectSettings` | Canvas size, frame rate, sample rate — the render/export target, not an edit |
@@ -87,7 +87,7 @@ ignored on the others (`ValidationError::TrackVolume`). Like mute it is a mix co
 | `color` | `Option<Rgba8>` colour label shown on the clip (F2.92); `None` keeps the track's default |
 | `markers` | Clip markers (F2.89): sorted by `time`, unique ids, offsets from the clip's start, always inside `0..=duration` |
 | `start`, `duration` | Timeline position and length in flicks; `end() = start + duration` |
-| `source` | What it shows or plays: `media { media, source_in, speed, reverse, loop_len }` (`loop_len` set only for animated stills, which repeat `0..loop_len`; design `stickers-shapes.md` §3.2), `freeze { media, source_time }` (a held still of a video, video tracks only, no sound), `color { color }`, `text { content, style: TextStyle, words: Vec<CaptionWord>, spans: Vec<TextSpan> }` (§6.1, §6.2, §6.3; `spans` omitted when empty), `shape { style: ShapeStyle }` (a vector rectangle, ellipse, arrow or line, video tracks only, design `stickers-shapes.md` §3.3) |
+| `source` | What it shows or plays: `media { media, source_in, speed, reverse, loop_len, curve }` (`curve`: a speed curve, §"Speed curves" below, omitted when absent; `loop_len` set only for animated stills, which repeat `0..loop_len`; design `stickers-shapes.md` §3.2), `freeze { media, source_time }` (a held still of a video, video tracks only, no sound), `color { color }`, `text { content, style: TextStyle, words: Vec<CaptionWord>, spans: Vec<TextSpan> }` (§6.1, §6.2, §6.3; `spans` omitted when empty), `shape { style: ShapeStyle }` (a vector rectangle, ellipse, arrow or line, video tracks only, design `stickers-shapes.md` §3.3) |
 | `link` | `Option<LinkId>`: every clip of one link group moves, trims, splits and deletes together. A group with fewer than two members is normalised away |
 | `group` | `Option<GroupId>` (F2.91, schema v18): the clips of one group select, move, delete and copy together, but trim and split one by one. Members may share a track; a clip is in one group at most. At least two members (`ValidationError::GroupTooSmall`, `timeline::normalize_groups`) |
 | `visual` | Present **exactly** on clips of video, text and caption tracks (never on adjustment clips) |
@@ -154,8 +154,9 @@ math. With `p` = speed, `a = source_in`, `d = duration`, `o = t - start`:
   the old `source_in + (t - start)`.
 - `Clip::frame_sample_time(t_n, frame)`: the source time at the frame centre, the time a video layer
   samples (and a freeze frame copies).
-- `Clip::sub_source_in(offset, duration)`: `source_in` of a part of the clip (split, trim), keeping
-  every content moment in place within one flick; reversed, the left part's `source_in` moves.
+- `Clip::sub_source(offset, duration)`: the source of a part of the clip (split, trim), keeping
+  every content moment in place within one flick; reversed, the left part's `source_in` moves. With
+  a speed curve it also moves the curve's `offset`, and every source time stays bit-identical.
 - `Clip::extend_room(media_len)`: how far each edge can grow before the range leaves the media
   (trim clamps).
 - `Clip::content_at(t)` / `offset_of_content(c)`: the anchor content of followers and its inverse.
@@ -164,6 +165,17 @@ A media clip with `loop_len` (an `animated` GIF/APNG/WebP still) repeats its sou
 `L = loop_len`, `source_time(t) = (a + o) mod L`, `source_end() == L`, `extend_room` is unlimited,
 `content_at`/`offset_of_content` wrap the same way, and speed/reverse are forbidden (design
 `stickers-shapes.md` §3.2).
+
+**Speed curves** (F2.95, schema v19, `speed_curve.rs`, design `compound-group-speed-curves.md` §3).
+`ClipSource::Media.curve: Option<SpeedCurve { points: 2..=16 { at, speed }, offset }>` is speed over
+timeline time, linear between points, `10..=1000` percent, the end speeds held outside. A clip shows
+the window `offset..offset + duration` of it. `SpeedCurve::source_at(u)` is the exact integral, one
+floor of an `i128` rational; with `K(o) = source_at(offset + o) - source_at(offset)` the helpers above
+use `a + K(o)` forward, `source_end - 1 - K(o)` reversed and `source_end = a + K(d - 1) + 1`; the
+inverses bisect the monotone `K`. The private `Mapping` in `model.rs` holds both cases, and the
+constant-speed formulas are unchanged. `Clip::speed_at(t)` is the rounded momentary speed, for
+pacing only. With a curve `speed` is 1x; images and looping stills never have one
+(`ValidationError::SpeedCurve`).
 
 Images always have `speed` 1x and `reverse` false, so they still run from `source_in == 0`.
 
@@ -240,7 +252,7 @@ flicks, exactly `v_i` at `t_i`. Lookup is a binary search.
 - Edits on `Animated`: `set_at` (static value, or the keyframe at a time), `add_key` (value
   evaluated there), `remove_key` (the last one's value becomes the static value), `clear(local)`,
   `cut_at` (a keyframe that changes nothing: the segment's curve split by de Casteljau
-  subdivision), `window(from, to)` (trim/split), `scale_times` (speed), `held_at` (freeze).
+  subdivision), `window(from, to)` (trim/split), `scale_times` (speed), `map_times` (speed curves), `held_at` (freeze).
 
 **Design.** Effect stacks, transitions, animations: [effects design](../design/effects.md) §4,
 [ADR-0008](../adr/0008-effects-as-data.md).
@@ -474,6 +486,6 @@ project JSON in TypeScript.
 - [04 — Persistence and lifecycle](04-persistence-and-lifecycle.md): migrations and the file on disk
 - [05 — IPC contract](05-ipc-contract.md): every view type and stable key
 - [06 — Media pipeline](06-media-pipeline.md): how the probe fills `MediaInfo`
-- **Target.** [compound-group-speed-curves design](../design/compound-group-speed-curves.md) (task 0640): `Clip.group`, speed
-  curves, compound clips
+- **Target.** [compound-group-speed-curves design](../design/compound-group-speed-curves.md) (task 0640): compound
+  clips (groups and speed curves are implemented)
 - [diagrams/020 — Timeline model](diagrams/020-timeline-model.md)

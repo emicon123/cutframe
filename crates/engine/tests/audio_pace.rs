@@ -65,6 +65,7 @@ fn paced_clip(
             speed,
             reverse,
             loop_len: None,
+            curve: None,
         },
         link: None,
         group: None,
@@ -555,16 +556,8 @@ fn a_split_point_of_a_paced_clip_continues_its_voice() {
         b.id = ClipId::new();
         b.start = at;
         b.duration = whole.duration - at;
-        let (a_in, b_in) = (
-            whole.sub_source_in(Time::ZERO, a.duration),
-            whole.sub_source_in(at, b.duration),
-        );
-        for (clip, source_in) in [(&mut a, a_in), (&mut b, b_in)] {
-            let ClipSource::Media { source_in: s, .. } = &mut clip.source else {
-                unreachable!()
-            };
-            *s = source_in;
-        }
+        a.source = whole.sub_source(Time::ZERO, a.duration);
+        b.source = whole.sub_source(at, b.duration);
         let frames = 48_000;
         let mut split_sources = AudioSources::new();
         let split = mix(
@@ -740,5 +733,341 @@ fn stage_cpu_per_voice() {
             total / seconds as f64 * 100.0,
             total / seconds as f64 * 1_000.0
         );
+    }
+}
+
+// ---- Speed curves (design `compound-group-speed-curves.md` §3.6, §9) --------------------------
+
+/// A clip playing `span` of source through `points` (`x`, percent) in `duration`.
+fn curved_clip(
+    media: MediaId,
+    start: Time,
+    source_in: Time,
+    duration: Time,
+    points: &[(u16, u16)],
+    reverse: bool,
+    preserve_pitch: bool,
+) -> Clip {
+    let points: Vec<app_core::CurvePoint> = points
+        .iter()
+        .map(|&(x, percent)| app_core::CurvePoint {
+            x,
+            speed: Speed::new(percent).unwrap(),
+        })
+        .collect();
+    let mut clip = paced_clip(
+        media,
+        start,
+        source_in,
+        duration,
+        100,
+        reverse,
+        preserve_pitch,
+    );
+    if let ClipSource::Media { curve, .. } = &mut clip.source {
+        *curve = app_core::SpeedCurve::build(&points, duration);
+    }
+    clip
+}
+
+/// Through the mixer and the FFmpeg readers: bursts land where the clip maps them, at the device
+/// rate and at 44.1 kHz.
+#[test]
+fn curved_bursts_land_where_the_clip_mapping_puts_them() {
+    let asset = asset_at(&fixture("bursts-48k.flac"));
+    // Mean 137.5 %: about 5.5 s of the 6 s source.
+    let points = [(0, 100), (3_000, 200), (6_000, 50), (10_000, 200)];
+    for (reverse, pitch, rate) in [
+        (false, true, SR),
+        (true, true, SR),
+        (false, false, SR),
+        (true, false, SR),
+        (false, true, 44_100),
+        (true, false, 44_100),
+    ] {
+        let clip = curved_clip(
+            asset.id,
+            Time::ZERO,
+            Time::ZERO,
+            seconds(4.0),
+            &points,
+            reverse,
+            pitch,
+        );
+        let project = project(asset.clone(), vec![clip.clone()]);
+        let frames = frames_of(4.0, rate);
+        let out = left(&mix_at(
+            &project,
+            &mut AudioSources::new(),
+            Time::ZERO,
+            frames,
+            rate,
+            256,
+        ));
+        let mut worst = 0.0f64;
+        let mut count = 0;
+        for c in burst_times() {
+            let t = clip.offset_of_content(seconds(c)).flicks() as f64 / FLICKS_PER_SECOND as f64;
+            if t > 0.1 && t < 3.9 {
+                let error = (burst_centre(&out, rate, t, 0.08) - t) * 1_000.0;
+                worst = worst.max(error.abs());
+                count += 1;
+            }
+        }
+        println!("reverse {reverse} pitch {pitch} {rate} Hz: worst {worst:.2} ms of {count}");
+        assert!(count >= 9);
+        assert!(worst <= if pitch { 8.0 } else { 3.0 }, "{worst} ms");
+    }
+}
+
+/// The halves of a split curved clip share one voice and sound bit-identical to the whole clip.
+#[test]
+fn a_split_point_of_a_curved_clip_is_inaudible() {
+    let asset = asset_at(&fixture("bursts-48k.flac"));
+    let points = [
+        (0, 80),
+        (2_500, 350),
+        (5_000, 60),
+        (7_500, 350),
+        (10_000, 80),
+    ];
+    for (reverse, pitch) in [(false, true), (false, false), (true, true), (true, false)] {
+        let duration = seconds(2.5);
+        let whole = curved_clip(
+            asset.id,
+            Time::ZERO,
+            seconds(0.1),
+            duration,
+            &points,
+            reverse,
+            pitch,
+        );
+        let at = Time(seconds(0.7).flicks() + 1_234);
+        let half = |from: Time, length: Time| Clip {
+            id: ClipId::new(),
+            source: whole.sub_source(from, length),
+            start: from,
+            duration: length,
+            ..whole.clone()
+        };
+        let halves = vec![half(Time::ZERO, at), half(at, duration - at)];
+        let frames = frames_of(2.6, SR);
+        let play = |clips: Vec<Clip>| {
+            let project = project(asset.clone(), clips);
+            let mut sources = AudioSources::new();
+            let mut out = Vec::new();
+            for step in 0..frames / 4_800 {
+                let from = sample_offset(4_800 * step as i64, SR);
+                sources.prefetch(&project, from, seconds(1.5), SR);
+                out.extend(mix(&project, &mut sources, from, 4_800));
+            }
+            (out, sources.seeks(), sources.reader_count())
+        };
+        let (one, seeks, readers) = play(vec![whole.clone()]);
+        assert_eq!(readers, 1);
+        let split = play(halves);
+        assert_eq!((split.1, split.2), (seeks, readers));
+        assert!(split.0 == one, "reverse {reverse} pitch {pitch}");
+    }
+}
+
+/// A jump cut to a curved clip is built ahead, and a seek into a curved clip plays what playing up
+/// to it would (pitch off: sample for sample).
+#[test]
+fn curved_clips_are_prepared_ahead_and_seek_exactly() {
+    let asset = asset_at(&fixture("bursts-48k.flac"));
+    let points = [(0, 100), (5_000, 300), (10_000, 50)];
+    let first = paced_clip(
+        asset.id,
+        Time::ZERO,
+        Time::ZERO,
+        seconds(1.0),
+        100,
+        false,
+        true,
+    );
+    // Off the sample grid.
+    let start = seconds(1.0) + Time(5_000);
+    let curved = curved_clip(
+        asset.id,
+        start,
+        seconds(1.0),
+        seconds(2.0),
+        &points,
+        false,
+        false,
+    );
+    let project = project(asset, vec![first, curved]);
+    let mut sources = AudioSources::new();
+    let mut ahead = Vec::new();
+    for step in 0..30 {
+        let from = sample_offset(4_800 * step, SR);
+        sources.prefetch(&project, from, seconds(0.5), SR);
+        if step == 9 {
+            assert_eq!(sources.paced_voice_count(), 1, "built ahead");
+        }
+        ahead.extend(mix(&project, &mut sources, from, 4_800));
+    }
+    assert_eq!(sources.seeks(), 1, "only the prefetch");
+    let cold = mix(&project, &mut AudioSources::new(), Time::ZERO, 144_000);
+    assert_eq!(ahead, cold);
+    let from = 81_111;
+    let sought = mix(
+        &project,
+        &mut AudioSources::new(),
+        sample_offset(from, SR),
+        30_000,
+    );
+    let there = 2 * from as usize;
+    let off = sought
+        .iter()
+        .zip(&cold[there..])
+        .fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+    assert!(off < 1e-6, "off by {off}");
+}
+
+/// A curve at a steady 1x and a clip without one sound the same; scrub grains do not use the
+/// curve and are silent where it is faster than 4x.
+#[test]
+fn a_flat_curve_is_1x_and_scrubbing_ignores_curves() {
+    use engine::audio::mix_scrub;
+    let asset = asset_at(&fixture("ramp-48k.flac"));
+    let plain = paced_clip(
+        asset.id,
+        Time::ZERO,
+        seconds(0.25),
+        seconds(1.0),
+        100,
+        false,
+        true,
+    );
+    let flat = curved_clip(
+        asset.id,
+        Time::ZERO,
+        seconds(0.25),
+        seconds(1.0),
+        &[(0, 100), (10_000, 100)],
+        false,
+        true,
+    );
+    let play = |clip: Clip| {
+        let project = project(asset.clone(), vec![clip]);
+        mix(&project, &mut AudioSources::new(), Time::ZERO, 48_000)
+    };
+    let (a, b) = (play(plain), play(flat));
+    let off = a
+        .iter()
+        .zip(&b)
+        .fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+    assert!(off < 1e-6, "off by {off}");
+
+    let fast = curved_clip(
+        asset.id,
+        Time::ZERO,
+        Time::ZERO,
+        seconds(0.4),
+        &[(0, 100), (10_000, 800)],
+        false,
+        true,
+    );
+    let project = project(asset, vec![fast]);
+    let mut sources = AudioSources::new();
+    let mut grain = |at: f64| {
+        let mut out = vec![0.0; 2 * 480];
+        mix_scrub(&project, seconds(at), 480, SR, &mut sources, &mut out);
+        rms(&out)
+    };
+    assert!(grain(0.05) > 0.1);
+    assert_eq!(grain(0.3), 0.0);
+}
+
+/// Real music (`CUTFRAME_TEST_MEDIA`) through the presets, the level of 50 ms pieces against the
+/// source they come from, next to `atempo` at constant speeds:
+/// `cargo test --release -p engine --test audio_pace music -- --ignored --nocapture`
+#[test]
+#[ignore = "needs the test media"]
+fn music_keeps_its_level_through_curves() {
+    let Ok(folder) = std::env::var("CUTFRAME_TEST_MEDIA") else {
+        println!("CUTFRAME_TEST_MEDIA is not set");
+        return;
+    };
+    let path = Path::new(&folder).join("audio-song-44k-stereo-2min.mp3");
+    let asset = asset_at(&path);
+    let mut reader = AudioReader::open(&path, 0, asset.info.origin, SR).unwrap();
+    let mut source = vec![0.0; 2 * 60 * 48_000];
+    reader.read(&mut source).unwrap();
+    let source = left(&source);
+    let report = |name: &str, clip: Clip| {
+        let project = project(asset.clone(), vec![clip.clone()]);
+        let frames = frames_of(9.9, SR);
+        let started = Instant::now();
+        let out = left(&mix(&project, &mut AudioSources::new(), Time::ZERO, frames));
+        let cost = started.elapsed().as_secs_f64() / 9.9 * 100.0;
+        let mut errors: Vec<f64> = (2..190)
+            .filter_map(|k| {
+                let (a, b) = (k * 2_400, (k + 1) * 2_400);
+                let at = |j: usize| {
+                    let t = clip.source_time(sample_offset(j as i64, SR)).unwrap();
+                    (t.flicks() / sample_offset(1, SR).flicks()) as usize
+                };
+                let (from, to) = (at(a).min(at(b)), at(a).max(at(b)));
+                let (want, got) = (rms(&source[from..to]), rms(&out[a..b]));
+                (want > 0.02).then(|| 20.0 * (got / want).log10())
+            })
+            .collect();
+        errors.sort_by(f64::total_cmp);
+        let n = errors.len();
+        println!(
+            "{name}: level error median {:+.2} dB, 5..95 % {:+.2}..{:+.2}, all {:+.2}..{:+.2} dB \
+             ({n} pieces), {cost:.1} % of real time with decoding",
+            errors[n / 2],
+            errors[n / 20],
+            errors[n - 1 - n / 20],
+            errors[0],
+            errors[n - 1],
+        );
+        assert!(errors[n / 2].abs() < 1.0);
+    };
+    let curves: [(&str, &[(u16, u16)]); 3] = [
+        (
+            "hero at 3x",
+            &[
+                (0, 300),
+                (3_500, 300),
+                (4_500, 40),
+                (6_500, 40),
+                (7_500, 300),
+                (10_000, 300),
+            ],
+        ),
+        ("flat 200 %", &[(0, 200), (10_000, 200)]),
+        ("flat 50 %", &[(0, 50), (10_000, 50)]),
+    ];
+    for (name, points) in curves {
+        for reverse in [false, true] {
+            let clip = curved_clip(
+                asset.id,
+                Time::ZERO,
+                seconds(5.0),
+                seconds(10.0),
+                points,
+                reverse,
+                true,
+            );
+            report(&format!("{name}, reverse {reverse}"), clip);
+        }
+    }
+    for percent in [200, 50] {
+        let span = seconds(f64::from(percent) / 10.0);
+        let clip = paced_clip(
+            asset.id,
+            Time::ZERO,
+            seconds(5.0),
+            span,
+            percent,
+            false,
+            true,
+        );
+        report(&format!("atempo {percent} %"), clip);
     }
 }

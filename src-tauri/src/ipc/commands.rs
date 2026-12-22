@@ -12,9 +12,10 @@ use app_core::command::{
     ReplaceClipMedia, ResetClipProperties, SetCanvasBackground, SetClipAnimation,
     SetClipAnimationDuration, SetClipColor, SetClipProperty, SetClipReverse, SetClipSpeed,
     SetKeyframeEasing, SetMagnetic, SetMasterLimiter, SetMasterVolume, SetProjectSettings,
-    SetShapeStyle, SetText, SetTextSpanStyle, SetTextStyle, SetTrackFlag, SetTrackVolume,
-    SetVolumeKeyframe, ShapeStyleValue, Side, SplitClips, TextStyleValue, ToggleKeyframe,
-    TrackFlag, TrackTarget, TrimClip, TrimToPlayhead, UngroupClips, UnlinkClips, UpdateMarker,
+    SetShapeStyle, SetSpeedCurve, SetText, SetTextSpanStyle, SetTextStyle, SetTrackFlag,
+    SetTrackVolume, SetVolumeKeyframe, ShapeStyleValue, Side, SplitClips, TextStyleValue,
+    ToggleKeyframe, TrackFlag, TrackTarget, TrimClip, TrimToPlayhead, UngroupClips, UnlinkClips,
+    UpdateMarker,
 };
 use app_core::command::{RemoveTrackedRegion, RenameTrackedRegion};
 use app_core::effects::{AnimationSlot, ClipAnimation, EffectId, EffectKind, EffectRef};
@@ -23,7 +24,8 @@ use app_core::subtitles::{self, SubtitleFormat};
 use app_core::tracking::TrackedRegionId;
 use app_core::{
     CanvasBackground, ClipId, Document, Easing, EditPhase, FrameRate, MAX_IPC_FLICKS, Marker,
-    MarkerId, MediaId, Project, ProjectSettings, Rgba8, Speed, Time, TrackId, TrackKind,
+    MarkerId, MediaId, Project, ProjectSettings, Rgba8, Speed, SpeedCurveChoice, Time, TrackId,
+    TrackKind,
 };
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -1103,7 +1105,8 @@ pub fn set_canvas_background(
 /// text clips are skipped. Each keeps its start and its used source range, so its duration becomes
 /// the range divided by the speed; on the magnetic main track the later clips ripple and the
 /// overlays, captions and audio over them follow (B-roll stays over the same moment of a sped-up
-/// clip). The new duration is in the next `projectChanged`. Fades shrink to fit.
+/// clip). The new duration is in the next `projectChanged`. Fades shrink to fit. A speed curve
+/// (`setSpeedCurve`) is removed.
 ///
 /// The slider is an ADR-0006 gesture like `moveClips`; presets and typed values are one `commit`.
 /// A speed every clip already has records nothing. An out-of-range speed fails argument parsing,
@@ -1125,6 +1128,38 @@ pub fn set_clip_speed(
 ) -> Result<(), IpcError> {
     let command = SetClipSpeed::new(clips, speed);
     state.edit(&app, |doc| {
+        let changes = command.changes(&doc.committed())?;
+        edit_if_changed(doc, phase, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
+/// Gives clips and their linked members a speed curve (`setSpeedCurve`): a preset
+/// (`SPEED_CURVE_PRESETS` has their points) or `2..=16` points of the user's own, `x` from 0 (the
+/// clip's start) to 10 000 (its end) in steps of at least 100, `speed` 10..=1000 percent, linear
+/// between points. Like `setClipSpeed`, each clip keeps its start and its used source range and
+/// gets the duration that plays the range; later clips ripple, and what lies over the clips and
+/// their keyframes and markers follow their moment. `ClipView.speedCurve` has the result;
+/// `setClipSpeed` goes back to a constant speed.
+///
+/// Dragging a point is an ADR-0006 gesture with the whole curve in every call; a preset is one
+/// `commit`. A curve every clip already has records nothing.
+///
+/// Errors: `overlap`, `trackLocked`, `invalidEdit` (points outside the limits above, no video or
+/// audio clip among them, a clip that would get shorter than one frame, no clips, unknown clip).
+#[tauri::command]
+#[specta::specta]
+// Gesture updates are rejected (overlap) many times a second during a drag: debug, not warn.
+#[tracing::instrument(skip_all, err(Debug, level = "debug"))]
+pub fn set_speed_curve(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clips: Vec<ClipId>,
+    curve: SpeedCurveChoice,
+    phase: EditPhase,
+) -> Result<(), IpcError> {
+    state.edit(&app, |doc| {
+        let command = SetSpeedCurve::new(clips, &curve)?;
         let changes = command.changes(&doc.committed())?;
         edit_if_changed(doc, phase, changes, Box::new(command))
     })?;

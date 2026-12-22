@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::model::Project;
 use crate::validate::ValidationError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 18;
+pub const CURRENT_SCHEMA_VERSION: u32 = 19;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
@@ -144,7 +144,21 @@ fn migrate(mut value: Value, version: u32) -> Result<Value, LoadError> {
     if version < 18 {
         value = groups_step(value, 18);
     }
+    if version < 19 {
+        value = speed_curves_step(value, 19);
+    }
     Ok(value)
+}
+
+/// Speed curves (design `compound-group-speed-curves.md` §6, task 0640): the `curve` of a media
+/// source is optional on read (absent = constant speed), so this step only sets `schemaVersion`
+/// to `to`. The bump exists so an older app refuses a file with curves (`TooNew`) instead of
+/// dropping them on save.
+fn speed_curves_step(mut value: Value, to: u32) -> Value {
+    if let Some(project) = value.as_object_mut() {
+        project.insert("schemaVersion".to_owned(), Value::from(to));
+    }
+    value
 }
 
 /// Clip groups (design `compound-group-speed-curves.md` §6, task 0640): `Clip.group` is optional on
@@ -1629,13 +1643,16 @@ mod tests {
     /// has a group over two tracks (a title and two videos); the first video is linked to its
     /// sound, which is not in the group (design `compound-group-speed-curves.md` §6).
     #[test]
-    fn loads_v18_fixture_and_writes_it_back_unchanged() {
+    fn loads_v18_fixture_and_migrates_it_to_current() {
         let text = include_str!("../tests/fixtures/project-v18.json");
         let loaded = load(text).unwrap();
         assert_eq!(loaded.source_version, 18);
         let project = loaded.project;
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
-        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(
+            written,
+            speed_curves_step(serde_json::from_str(text).unwrap(), CURRENT_SCHEMA_VERSION)
+        );
         assert_eq!(from_json(&to_json(&project)).unwrap(), project);
 
         let title = &project.tracks[0].clips[0];
@@ -1647,6 +1664,50 @@ mod tests {
         assert_eq!((first.group, second.group), (title.group, title.group));
         assert_eq!(sound.group, None);
         assert!(sound.link.is_some() && sound.link == first.link);
+    }
+
+    /// A curved clip with its linked sound, then a curved reversed clip and its linked sound, both
+    /// split (design `compound-group-speed-curves.md` §6).
+    #[test]
+    fn loads_v19_fixture_and_writes_it_back_unchanged() {
+        let text = include_str!("../tests/fixtures/project-v19.json");
+        let loaded = load(text).unwrap();
+        assert_eq!(loaded.source_version, 19);
+        let project = loaded.project;
+        let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
+        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(from_json(&to_json(&project)).unwrap(), project);
+
+        for track in &project.tracks[1..] {
+            let [hero, left, right] = &track.clips[..] else {
+                panic!("three clips");
+            };
+            assert_eq!(hero.curve().unwrap().points.len(), 6);
+            assert!(left.reversed() && right.reversed());
+            let (a, b) = (left.curve().unwrap(), right.curve().unwrap());
+            assert_eq!(a.points, b.points);
+            assert_eq!(b.offset, left.duration);
+            assert_eq!(
+                left.source_time(left.end() - crate::Time(1)).unwrap() - crate::Time(1),
+                right.source_time(right.start).unwrap(),
+                "the halves continue (at about 120 %)"
+            );
+        }
+        let slow = text.replacen("\"speed\": 300", "\"speed\": 1001", 1);
+        assert!(matches!(
+            load(&slow).unwrap_err(),
+            LoadError::Invalid(ValidationError::SpeedCurve { .. })
+        ));
+    }
+
+    /// The speed-curves step only bumps the version.
+    #[test]
+    fn the_speed_curves_step_only_sets_the_version() {
+        let file = serde_json::json!({ "schemaVersion": 18, "tracks": [] });
+        assert_eq!(
+            speed_curves_step(file, 19),
+            serde_json::json!({ "schemaVersion": 19, "tracks": [] })
+        );
     }
 
     /// A file with a group of one clip does not load.

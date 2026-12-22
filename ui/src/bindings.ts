@@ -487,7 +487,8 @@ export const commands = {
 	 *  text clips are skipped. Each keeps its start and its used source range, so its duration becomes
 	 *  the range divided by the speed; on the magnetic main track the later clips ripple and the
 	 *  overlays, captions and audio over them follow (B-roll stays over the same moment of a sped-up
-	 *  clip). The new duration is in the next `projectChanged`. Fades shrink to fit.
+	 *  clip). The new duration is in the next `projectChanged`. Fades shrink to fit. A speed curve
+	 *  (`setSpeedCurve`) is removed.
 	 * 
 	 *  The slider is an ADR-0006 gesture like `moveClips`; presets and typed values are one `commit`.
 	 *  A speed every clip already has records nothing. An out-of-range speed fails argument parsing,
@@ -498,6 +499,22 @@ export const commands = {
 	 *  them, a clip that would get shorter than one frame, no clips, unknown clip).
 	 */
 	setClipSpeed: (clips: ClipId[], speed: Speed, phase: EditPhase, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_clip_speed", { clips, speed, phase }, options),
+	/**
+	 *  Gives clips and their linked members a speed curve (`setSpeedCurve`): a preset
+	 *  (`SPEED_CURVE_PRESETS` has their points) or `2..=16` points of the user's own, `x` from 0 (the
+	 *  clip's start) to 10 000 (its end) in steps of at least 100, `speed` 10..=1000 percent, linear
+	 *  between points. Like `setClipSpeed`, each clip keeps its start and its used source range and
+	 *  gets the duration that plays the range; later clips ripple, and what lies over the clips and
+	 *  their keyframes and markers follow their moment. `ClipView.speedCurve` has the result;
+	 *  `setClipSpeed` goes back to a constant speed.
+	 * 
+	 *  Dragging a point is an ADR-0006 gesture with the whole curve in every call; a preset is one
+	 *  `commit`. A curve every clip already has records nothing.
+	 * 
+	 *  Errors: `overlap`, `trackLocked`, `invalidEdit` (points outside the limits above, no video or
+	 *  audio clip among them, a clip that would get shorter than one frame, no clips, unknown clip).
+	 */
+	setSpeedCurve: (clips: ClipId[], curve: SpeedCurveChoice, phase: EditPhase, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_speed_curve", { clips, curve, phase }, options),
 	/**
 	 *  Plays clips and their linked members backwards, or forwards again (`setClipReverse`). Only
 	 *  video and audio media clips change; start, duration and used source range stay, nothing moves.
@@ -1444,6 +1461,8 @@ export const PREVIEW_ZOOM_MIN_PERCENT = 25 as const;
 
 export const PROJECT_FILE_EXTENSION = "cutframe" as const;
 
+export const SPEED_CURVE_PRESETS = [{"points":[{"speed":80,"x":0},{"speed":350,"x":2500},{"speed":60,"x":5000},{"speed":350,"x":7500},{"speed":80,"x":10000}],"preset":"montage"},{"points":[{"speed":300,"x":0},{"speed":300,"x":3500},{"speed":40,"x":4500},{"speed":40,"x":6500},{"speed":300,"x":7500},{"speed":300,"x":10000}],"preset":"hero"},{"points":[{"speed":350,"x":0},{"speed":350,"x":4000},{"speed":25,"x":4500},{"speed":25,"x":5500},{"speed":350,"x":6000},{"speed":350,"x":10000}],"preset":"bullet"},{"points":[{"speed":100,"x":0},{"speed":100,"x":4600},{"speed":600,"x":5000},{"speed":100,"x":5400},{"speed":100,"x":10000}],"preset":"jumpCut"},{"points":[{"speed":500,"x":0},{"speed":300,"x":3000},{"speed":100,"x":6000},{"speed":100,"x":10000}],"preset":"flashIn"},{"points":[{"speed":100,"x":0},{"speed":100,"x":4000},{"speed":300,"x":7000},{"speed":500,"x":10000}],"preset":"flashOut"}] as const;
+
 export const WAVEFORM_BUCKETS_PER_SECOND = 100 as const;
 
 /* Types */
@@ -1832,18 +1851,23 @@ export type ClipId = string;
  */
 export type ClipPropertyKey = "position" | "scale" | "rotation" | "opacity" | "crop" | "flip" | "fit" | "blend" | "volume" | "fadeIn" | "fadeOut" | "preservePitch" | "pan" | "channels";
 
-/**  What a clip shows or plays. */
+/**
+ *  What a clip shows or plays: [`ClipSource`] for the UI, without the raw speed curve (the UI
+ *  gets that ready to draw). Exported to TypeScript as `ClipSource`.
+ */
 export type ClipSource = ClipSource_Serialize | ClipSource_Deserialize;
 
-/**  What a clip shows or plays. */
+/**
+ *  What a clip shows or plays: [`ClipSource`] for the UI, without the raw speed curve (the UI
+ *  gets that ready to draw). Exported to TypeScript as `ClipSource`.
+ */
 export type ClipSource_Deserialize = 
 /**
- *  A video, audio or image file. `source_in` is the lowest media time of the used source
- *  range, in flicks (seeked by timestamp, never a frame index); always 0 for images. The
- *  range is `source_in..`[`Clip::source_end`]; see [`Clip::source_time`] for the mapping.
+ *  A video, audio or image file. `sourceIn` is the lowest media time of the used source range
+ *  (always 0 for images); the range ends at `ClipView.sourceEnd`.
  */
 { kind: "media"; media: MediaId; sourceIn: Time; 
-/**  Playback speed; always [`Speed::NORMAL`] on image media and on looping stills. */
+/**  Playback speed; always 100 on image media, on looping stills and with a speed curve. */
 speed: Speed; 
 /**
  *  Plays the used source range backwards. Always false on image media and on looping
@@ -1852,50 +1876,41 @@ speed: Speed;
 reverse: boolean; 
 /**
  *  Animated stills only: one loop of the source, in media time. The clip repeats
- *  `0..loop_len` for its whole (freely trimmable) length; `source_in` is the phase
- *  (design `stickers-shapes.md` §3.2).
+ *  `0..loopLen` for its whole (freely trimmable) length; `sourceIn` is the phase.
  */
 loopLen?: Time | null } | 
 /**
- *  A still of video `media` at media time `source_time`: the frame a sample-and-hold lookup
- *  at that time returns (freeze frame, F1.82). Video tracks only; no audio.
+ *  A still of video `media` at media time `sourceTime` (freeze frame, F1.82). Video tracks
+ *  only; no audio.
  */
 { kind: "freeze"; media: MediaId; sourceTime: Time } | 
 /**  A solid colour card. */
 { kind: "color"; color: Rgba8 } | 
-/**
- *  A title or a caption (design `text.md` §3, `captions.md` §3). `content` is the text as
- *  typed; line breaks are `'\n'`.
- */
+/**  A title or a caption. `content` is the text as typed; line breaks are `'\n'`. */
 { kind: "text"; content: string; style: TextStyle; 
-/**
- *  Word timings (captions, [`crate::captions::words_valid`]); empty for titles and for
- *  captions without timings.
- */
+/**  Word timings (captions); empty for titles and for captions without timings. */
 words: CaptionWord[]; 
-/**
- *  Rich-text overrides on byte ranges of `content` (F2.14,
- *  [`crate::text::spans_valid`]); empty for plain text. Absent in files written before
- *  schema 14.
- */
+/**  Rich-text overrides on byte ranges of `content` (F2.14); absent for plain text. */
 spans?: TextSpan_Deserialize[] } | 
 /**
- *  An adjustment segment (design `effects.md` §4.2): draws nothing itself; its clip's
- *  `effects` run over the canvas composited below it. Adjustment tracks only.
+ *  An adjustment segment: draws nothing itself; its clip's `effects` run over the canvas
+ *  composited below it. Adjustment tracks only.
  */
 { kind: "adjustment" } | 
-/**  A vector shape (design `stickers-shapes.md` §3.3). Video tracks only; no audio. */
+/**  A vector shape. Video tracks only; no audio. */
 { kind: "shape"; style: ShapeStyle_Deserialize };
 
-/**  What a clip shows or plays. */
+/**
+ *  What a clip shows or plays: [`ClipSource`] for the UI, without the raw speed curve (the UI
+ *  gets that ready to draw). Exported to TypeScript as `ClipSource`.
+ */
 export type ClipSource_Serialize = 
 /**
- *  A video, audio or image file. `source_in` is the lowest media time of the used source
- *  range, in flicks (seeked by timestamp, never a frame index); always 0 for images. The
- *  range is `source_in..`[`Clip::source_end`]; see [`Clip::source_time`] for the mapping.
+ *  A video, audio or image file. `sourceIn` is the lowest media time of the used source range
+ *  (always 0 for images); the range ends at `ClipView.sourceEnd`.
  */
 { kind: "media"; media: MediaId; sourceIn: Time; 
-/**  Playback speed; always [`Speed::NORMAL`] on image media and on looping stills. */
+/**  Playback speed; always 100 on image media, on looping stills and with a speed curve. */
 speed: Speed; 
 /**
  *  Plays the used source range backwards. Always false on image media and on looping
@@ -1904,39 +1919,28 @@ speed: Speed;
 reverse: boolean; 
 /**
  *  Animated stills only: one loop of the source, in media time. The clip repeats
- *  `0..loop_len` for its whole (freely trimmable) length; `source_in` is the phase
- *  (design `stickers-shapes.md` §3.2).
+ *  `0..loopLen` for its whole (freely trimmable) length; `sourceIn` is the phase.
  */
 loopLen?: Time } | 
 /**
- *  A still of video `media` at media time `source_time`: the frame a sample-and-hold lookup
- *  at that time returns (freeze frame, F1.82). Video tracks only; no audio.
+ *  A still of video `media` at media time `sourceTime` (freeze frame, F1.82). Video tracks
+ *  only; no audio.
  */
 { kind: "freeze"; media: MediaId; sourceTime: Time } | 
 /**  A solid colour card. */
 { kind: "color"; color: Rgba8 } | 
-/**
- *  A title or a caption (design `text.md` §3, `captions.md` §3). `content` is the text as
- *  typed; line breaks are `'\n'`.
- */
+/**  A title or a caption. `content` is the text as typed; line breaks are `'\n'`. */
 { kind: "text"; content: string; style: TextStyle; 
-/**
- *  Word timings (captions, [`crate::captions::words_valid`]); empty for titles and for
- *  captions without timings.
- */
+/**  Word timings (captions); empty for titles and for captions without timings. */
 words: CaptionWord[]; 
-/**
- *  Rich-text overrides on byte ranges of `content` (F2.14,
- *  [`crate::text::spans_valid`]); empty for plain text. Absent in files written before
- *  schema 14.
- */
+/**  Rich-text overrides on byte ranges of `content` (F2.14); absent for plain text. */
 spans?: TextSpan_Serialize[] } | 
 /**
- *  An adjustment segment (design `effects.md` §4.2): draws nothing itself; its clip's
- *  `effects` run over the canvas composited below it. Adjustment tracks only.
+ *  An adjustment segment: draws nothing itself; its clip's `effects` run over the canvas
+ *  composited below it. Adjustment tracks only.
  */
 { kind: "adjustment" } | 
-/**  A vector shape (design `stickers-shapes.md` §3.3). Video tracks only; no audio. */
+/**  A vector shape. Video tracks only; no audio. */
 { kind: "shape"; style: ShapeStyle_Serialize };
 
 /**
@@ -2034,6 +2038,8 @@ export type ClipView_Deserialize = {
 	 *  creation order; empty for every clip that is not a video media clip.
 	 */
 	trackedRegions: TrackedRegionId[],
+	/**  The speed curve of a video or audio clip (F2.95); absent for a constant speed. */
+	speedCurve?: SpeedCurveView | null,
 };
 
 export type ClipView_Serialize = {
@@ -2091,6 +2097,8 @@ export type ClipView_Serialize = {
 	 *  creation order; empty for every clip that is not a video media clip.
 	 */
 	trackedRegions: TrackedRegionId[],
+	/**  The speed curve of a video or audio clip (F2.95); absent for a constant speed. */
+	speedCurve?: SpeedCurveView,
 };
 
 /**  Insets as fractions of the display-oriented source. */
@@ -2099,6 +2107,22 @@ export type CropInsets = {
 	top: number | null,
 	right: number | null,
 	bottom: number | null,
+};
+
+/**  One entry of [`SpeedCurveView::map`]. */
+export type CurveMapPoint = {
+	/**  From the clip's start. */
+	offset: Time,
+	/**  Media time shown there. */
+	source: Time,
+};
+
+/**  A point of a curve as the user edits it: a position in the clip and the speed there. */
+export type CurvePoint = {
+	/**  Position in the clip, `0..=10_000` (start to end). */
+	x: number,
+	/**  Percent, `10..=1000`. */
+	speed: Speed,
 };
 
 /**
@@ -3017,6 +3041,8 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 "setClipProperty" | 
 /**  Changing the speed of clips (one drag, typed value or preset). */
 "setClipSpeed" | 
+/**  Giving clips a speed curve (one drag of a point, or a preset). */
+"setSpeedCurve" | 
 /**  Turning reverse playback of clips on or off. */
 "setClipReverse" | 
 /**  Inserting a freeze frame of the frame under the playhead. */
@@ -5131,6 +5157,26 @@ export type SpeechModelInfo_Serialize = {
  */
 export type Speed = number;
 
+/**  The curve a user picks: a preset, or points of their own. */
+export type SpeedCurveChoice = { kind: "preset"; preset: SpeedCurvePreset } | 
+/**  `2..=16` points; the first `x` is 0, the last 10 000, steps at least 100. */
+{ kind: "custom"; points: CurvePoint[] };
+
+/**  The built-in curve shapes. */
+export type SpeedCurvePreset = "montage" | "hero" | "bullet" | "jumpCut" | "flashIn" | "flashOut";
+
+/**  A clip's speed curve, as the clip shows it now (after splits and trims). */
+export type SpeedCurveView = {
+	/**  The curve over the clip, for the editor: valid `custom` points of `setSpeedCurve`. */
+	points: CurvePoint[],
+	/**
+	 *  The way from clip offsets to media times, for drawing filmstrips and waveforms:
+	 *  interpolate linearly between entries. `offset` ascends from 0 to the clip's duration;
+	 *  `source` ascends inside `sourceIn..=sourceEnd`, or descends when the clip is reversed.
+	 */
+	map: CurveMapPoint[],
+};
+
 /**  A split-screen layout: the cells, as canvas fractions, in the order clips fill them. */
 export type SplitLayout = 
 /**  Two halves, left and right. */
@@ -5879,6 +5925,7 @@ export type MockCommandHandlers = {
     setTransitionParam: (args: { clips: ClipId[]; param: string; value: ParamValue; phase: EditPhase }) => null | Promise<null>,
     setCanvasBackground: (args: { background: CanvasBackground; phase: EditPhase }) => null | Promise<null>,
     setClipSpeed: (args: { clips: ClipId[]; speed: Speed; phase: EditPhase }) => null | Promise<null>,
+    setSpeedCurve: (args: { clips: ClipId[]; curve: SpeedCurveChoice; phase: EditPhase }) => null | Promise<null>,
     setClipReverse: (args: { clips: ClipId[]; reverse: boolean }) => null | Promise<null>,
     insertFreezeFrame: (args: { clip: ClipId | null; at: Time }) => ClipId | Promise<ClipId>,
     setTrackFlag: (args: { track: TrackId; flag: TrackFlag; value: boolean }) => null | Promise<null>,
@@ -6073,6 +6120,7 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "set_transition_param": return mockCommandHandler(mockHandlers.setTransitionParam, "set_transition_param", args);
             case "set_canvas_background": return mockCommandHandler(mockHandlers.setCanvasBackground, "set_canvas_background", args);
             case "set_clip_speed": return mockCommandHandler(mockHandlers.setClipSpeed, "set_clip_speed", args);
+            case "set_speed_curve": return mockCommandHandler(mockHandlers.setSpeedCurve, "set_speed_curve", args);
             case "set_clip_reverse": return mockCommandHandler(mockHandlers.setClipReverse, "set_clip_reverse", args);
             case "insert_freeze_frame": return mockCommandHandler(mockHandlers.insertFreezeFrame, "insert_freeze_frame", args);
             case "set_track_flag": return mockCommandHandler(mockHandlers.setTrackFlag, "set_track_flag", args);

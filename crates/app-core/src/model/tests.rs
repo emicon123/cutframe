@@ -12,8 +12,19 @@ fn media_clip(start: i64, duration: i64, source_in: i64, percent: u16, reverse: 
             speed: Speed::new(percent).expect("valid speed"),
             reverse,
             loop_len: None,
+            curve: None,
         },
         ..Clip::color("c", Time(start), Time(duration), Rgba8::BLACK)
+    }
+}
+
+/// The part of `clip` from `offset` on for `duration`, where it is on the timeline.
+fn part(clip: &Clip, offset: i64, duration: i64) -> Clip {
+    Clip {
+        source: clip.sub_source(Time(offset), Time(duration)),
+        start: clip.start + Time(offset),
+        duration: Time(duration),
+        ..clip.clone()
     }
 }
 
@@ -26,7 +37,7 @@ fn normal_speed_equals_the_plain_mapping() {
     }
     assert_eq!(clip.source_time(Time(999)), None);
     assert_eq!(clip.source_time(Time(1_500)), None);
-    assert_eq!(clip.sub_source_in(Time(100), Time(400)), Time(7_100));
+    assert_eq!(part(&clip, 100, 400).source_in(), Time(7_100));
 }
 
 #[test]
@@ -165,18 +176,8 @@ proptest! {
     fn split_keeps_content_in_place((clip, _) in any_clip(), at in 0.0..1.0f64, probe in 0.0..1.0f64) {
         prop_assume!(clip.duration > Time(1));
         let offset = Time(1 + (at * (clip.duration.flicks() - 1) as f64) as i64).min(clip.duration - Time(1));
-        let rest = clip.duration - offset;
-        let mut left = clip.clone();
-        let mut right = clip.clone();
-        let (left_in, right_in) = (clip.sub_source_in(Time::ZERO, offset), clip.sub_source_in(offset, rest));
-        left.duration = offset;
-        right.start = clip.start + offset;
-        right.duration = rest;
-        for (half, source_in) in [(&mut left, left_in), (&mut right, right_in)] {
-            if let ClipSource::Media { source_in: s, .. } = &mut half.source {
-                *s = source_in;
-            }
-        }
+        let (at, rest) = (offset.flicks(), (clip.duration - offset).flicks());
+        let (left, right) = (part(&clip, 0, at), part(&clip, at, rest));
         for half in [&left, &right] {
             prop_assert!(half.source_in() >= clip.source_in());
             prop_assert!(half.source_end() <= clip.source_end());
@@ -197,15 +198,141 @@ proptest! {
             } else {
                 (Time::ZERO, clip.duration + extra)
             };
-            let mut grown = clip.clone();
-            grown.duration = duration;
-            if let ClipSource::Media { source_in, .. } = &mut grown.source {
-                *source_in = clip.sub_source_in(offset, duration);
-            }
+            let grown = part(&clip, offset.flicks(), duration.flicks());
             grown.source_in() >= Time::ZERO && grown.source_end().unwrap() <= len
         };
         let room = if start_edge { start_room } else { end_room };
         prop_assert!(within(room));
         prop_assert!(!within(room + Time(1)));
+    }
+}
+
+// ---- Speed curves (design `compound-group-speed-curves.md` §3.2, §9) --------------------------
+
+/// A curved clip whose window lies anywhere on (or past) its curve, and the length of its media.
+fn curved_clip() -> impl Strategy<Value = (Clip, Time)> {
+    let points = (
+        10..=1000u16,
+        prop::collection::vec((1..400_000i64, 10..=1000u16), 1..16),
+    );
+    (
+        points,
+        -500_000..3_000_000i64,
+        0..1_000_000i64,
+        2..2_000_000i64,
+        0..1_000_000i64,
+        any::<bool>(),
+        0..1_000_000i64,
+    )
+        .prop_map(
+            |((first, rest), offset, start, duration, source_in, reverse, slack)| {
+                let mut clip = media_clip(start, duration, source_in, 100, reverse);
+                let mut points = vec![(0, first)];
+                for (step, percent) in rest {
+                    points.push((points[points.len() - 1].0 + step, percent));
+                }
+                let ClipSource::Media { curve, .. } = &mut clip.source else {
+                    unreachable!()
+                };
+                *curve = Some(SpeedCurve {
+                    points: points
+                        .iter()
+                        .map(|&(at, percent)| crate::SpeedPoint {
+                            at: Time(at),
+                            speed: Speed::new(percent).unwrap(),
+                        })
+                        .collect(),
+                    offset: Time(offset),
+                });
+                let len = clip.source_end().unwrap() + Time(slack);
+                (clip, len)
+            },
+        )
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(512))]
+
+    /// The clip stays inside its used range, plays it all, moves one way, and content maps back
+    /// to a moment that shows the same content.
+    #[test]
+    fn a_curved_clip_stays_in_range_and_round_trips(
+        (clip, _) in curved_clip(),
+        fractions in prop::collection::vec(0.0..1.0f64, 1..16),
+    ) {
+        let (a, end) = (clip.source_in(), clip.source_end().unwrap());
+        let mut times: Vec<Time> = fractions
+            .iter()
+            .map(|f| clip.start + Time((f * clip.duration.flicks() as f64) as i64))
+            .chain([clip.start, clip.end() - Time(1)])
+            .collect();
+        times.sort();
+        let shown: Vec<Time> = times.iter().map(|&t| clip.source_time(t).unwrap()).collect();
+        let (first, last) = (shown[0], shown[shown.len() - 1]);
+        prop_assert_eq!(
+            if clip.reversed() { (last, first) } else { (first, last) },
+            (a, end - Time(1)),
+            "the used range is exactly what plays"
+        );
+        let ordered = shown
+            .windows(2)
+            .all(|w| if clip.reversed() { w[0] >= w[1] } else { w[0] <= w[1] });
+        prop_assert!(ordered);
+        for &t in &times {
+            let content = clip.content_at(t);
+            let back = clip.start + clip.offset_of_content(content);
+            prop_assert!(back <= t);
+            prop_assert_eq!(clip.content_at(back), content);
+        }
+    }
+
+    /// Splitting (twice, so a part of a part too) leaves every source time bit-identical, forward
+    /// and reversed, inside the clip and in the handles past its edges.
+    #[test]
+    fn splits_of_a_curved_clip_are_bit_identical(
+        (clip, _) in curved_clip(),
+        cuts in (0.0..1.0f64, 0.0..1.0f64),
+        probes in prop::collection::vec(0.0..1.0f64, 4),
+    ) {
+        let d = clip.duration.flicks();
+        let cut = |d: i64, f: f64| (1 + (f * (d - 1) as f64) as i64).min(d - 1);
+        let first = cut(d, cuts.0);
+        let (left, right) = (part(&clip, 0, first), part(&clip, first, d - first));
+        let mut parts = vec![left, right.clone()];
+        if right.duration > Time(1) {
+            let r = right.duration.flicks();
+            let second = cut(r, cuts.1);
+            parts.push(part(&right, 0, second));
+            parts.push(part(&right, second, r - second));
+        }
+        for half in &parts {
+            prop_assert!(clip.source_in() <= half.source_in());
+            prop_assert!(half.source_end() <= clip.source_end());
+            for f in &probes {
+                let t = half.start + Time((f * half.duration.flicks() as f64) as i64);
+                prop_assert_eq!(half.source_time(t), clip.source_time(t));
+            }
+            for t in [half.start - Time(500), half.end() + Time(500)] {
+                prop_assert_eq!(half.content_at(t), clip.content_at(t));
+            }
+        }
+        // Trimming back out gives the clip back.
+        prop_assert_eq!(part(&right, -first, d), clip);
+    }
+
+    #[test]
+    fn the_room_of_a_curved_clip_is_exact(
+        (clip, len) in curved_clip(),
+        start_edge in any::<bool>(),
+    ) {
+        let (at_start, at_end) = clip.extend_room(len);
+        let within = |extra: Time| {
+            let offset = if start_edge { -extra } else { Time::ZERO };
+            let grown = part(&clip, offset.flicks(), (clip.duration + extra).flicks());
+            grown.source_in() >= Time::ZERO && grown.source_end().unwrap() <= len
+        };
+        let room = if start_edge { at_start } else { at_end };
+        prop_assert!(within(room), "{room:?}");
+        prop_assert!(!within(room + Time(1)), "{room:?}");
     }
 }

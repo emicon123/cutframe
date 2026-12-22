@@ -110,7 +110,7 @@ fn collect(
             needs.push(Need {
                 media,
                 sample_time,
-                pace: Pace::of(clip),
+                pace: Pace::of(clip, first_frame),
                 starts: starts + offset,
             });
         }
@@ -142,8 +142,8 @@ fn last_frame(clip: &Clip, rate: FrameRate) -> Time {
 
 /// `next` follows `previous` directly in the timeline and continues it in the same media's
 /// source, in the direction the reader of `previous` decodes: from the last sample time of
-/// `previous` to the first of `next` is at most two project frames of source (at the faster
-/// clip's speed), forward for forward and freeze clips, downwards for reversed ones. One flick
+/// `previous` to the first of `next` is at most two project frames of source (at the cut, the
+/// larger of what the two clips play in that time), forward for forward and freeze clips, downwards for reversed ones. One flick
 /// back is allowed (the rounding of a split at a speed other than 1x).
 fn continues(previous: &Clip, next: &Clip, rate: FrameRate) -> bool {
     if previous.end() != next.start
@@ -160,10 +160,10 @@ fn continues(previous: &Clip, next: &Clip, rate: FrameRate) -> bool {
     ) else {
         return false;
     };
+    let two = Time(2 * frame.flicks());
     let step = previous
-        .speed()
-        .max(next.speed())
-        .source_ceil(Time(2 * frame.flicks()));
+        .source_advance(previous.duration - two, two)
+        .max(next.source_advance(Time::ZERO, two));
     let gap = if next.reversed() {
         last - first
     } else {
@@ -315,7 +315,7 @@ mod tests {
     }
 
     /// A clip of `project`'s main track split at `at` seconds, both halves with the source
-    /// mapping the split gives (`Clip::sub_source_in`).
+    /// mapping the split gives (`Clip::sub_source`).
     fn split(project: &mut Project, at: f64) {
         let main = project.main_index().unwrap();
         let clip = project.tracks[main].clips.pop().unwrap();
@@ -330,14 +330,7 @@ mod tests {
             (&mut left, (Time::ZERO, offset)),
             (&mut right, (offset, rest)),
         ] {
-            let source_in = clip.sub_source_in(from, length);
-            if let ClipSource::Media {
-                source_in: ref mut s,
-                ..
-            } = half.source
-            {
-                *s = source_in;
-            }
+            half.source = clip.sub_source(from, length);
         }
         project.tracks[main].clips.extend([left, right]);
     }
@@ -376,6 +369,43 @@ mod tests {
         split(&mut project, 2.0);
         set_source(&mut project.tracks[main].clips[1], 100, true);
         assert_eq!(needs(&project, 1.0, 1, false).len(), 1);
+    }
+
+    #[test]
+    fn halves_of_a_curved_clip_continue_and_a_cut_is_primed_at_its_speed() {
+        for reverse in [false, true] {
+            for at in [0.5, 1.7, 2.0, 3.0] {
+                let (mut project, _) = one_media(&[(0.0, 4.0, 10.0)]);
+                let main = project.main_index().unwrap();
+                let clip = &mut project.tracks[main].clips[0];
+                set_source(clip, 100, reverse);
+                if let ClipSource::Media { ref mut curve, .. } = clip.source {
+                    let points = app_core::SpeedCurvePreset::Montage.points();
+                    *curve = app_core::SpeedCurve::build(&points, s(4.0));
+                }
+                split(&mut project, at);
+                assert_eq!(needs(&project, at - 0.4, 1, false), [], "{at} {reverse}");
+                // Without the first half the second starts cold: primed where the map says.
+                let clips = &mut project.tracks[main].clips;
+                clips[0] = Clip::color("C", Time::ZERO, s(at), Rgba8::BLACK);
+                let right = clips[1].clone();
+                let need = needs(&project, at - 0.4, 1, false);
+                assert_eq!(need.len(), 1);
+                assert_eq!(
+                    need[0].sample_time,
+                    right.source_time(s(at) + Time(HALF)).unwrap()
+                );
+                let speed = right.speed_at(s(at));
+                assert_eq!(
+                    need[0].pace,
+                    if reverse {
+                        Pace::Reverse { speed }
+                    } else {
+                        Pace::Forward { speed }
+                    }
+                );
+            }
+        }
     }
 
     #[test]

@@ -90,6 +90,7 @@ each one repeating the "apply to a draft" code.
 | `SetClipAnimation` | `setClipAnimation` | sets or clears one `in` / `out` / `combo` animation on every listed clip that draws; the duration is snapped to whole frames; a combo replaces in and out (and either of them replaces a combo) in the same undo step | no clip draws, empty or invalid duration/version, locked track |
 | `SetClipAnimationDuration` | `setClipAnimationDuration` | changes the length of an already set slot, snapped to whole frames; absolute, so a gesture's updates re-apply it; a gesture for the duration field | no listed clip has the slot, locked track |
 | `SetClipSpeed` | `setClipSpeed` | speed of video/audio clips and their links: start and used range stay, duration = range / speed, main track ripples, followers keep their content moment; a gesture for the slider | no video/audio clip, under one frame, overlap off the magnetic track, locked track |
+| `SetSpeedCurve` | `setSpeedCurve` | speed curve (preset or 2 to 16 points) of video/audio clips and their links; start and used range stay, the duration is the longest whose curve plays no more than the range (less than 200 flicks stay unused), ripple and followers as `SetClipSpeed`, which removes the curve; a gesture for dragging a point | invalid points, no video/audio clip, under one frame, overlap off the magnetic track, locked track |
 | `SetClipReverse` | `setClipReverse` | reverse on/off for video/audio clips and their links; nothing moves | no video/audio clip, locked track |
 | `InsertFreezeFrame` | `insertFreezeFrame` | splits a video clip at the playhead frame and inserts a `freeze` still of the shown frame; later clips ripple | no clip there, not a video clip, locked track, overlap |
 | `ResetClipProperties` | `resetClipProperties` | listed property keys (or all, incl. `preservePitch`, `pan` and `channels`) back to `VisualProps`/`AudioProps` defaults on every listed clip that has them; keyframes of a reset key are dropped | no clips or empty key list, no clip has a key, locked track |
@@ -247,7 +248,7 @@ groups (`CompanionShifts`), so overlays and their sounds keep their offset to th
 0`, source end `<= media duration`, with the clip's speed and direction via `Clip::extend_room`), to
 at least one project frame, to neighbouring clips (except on
 the magnetic main track) and to the same limits of linked members that shared the edge. A start trim
-moves `source_in` with the edge so the picture stays put (`Clip::sub_source_in`; on a reversed clip the end edge moves
+moves `source_in` with the edge so the picture stays put (`Clip::sub_source`, which also moves the window of a speed curve; on a reversed clip the end edge moves
 `source_in`); on the magnetic main track the clip keeps
 its start and the content shifts instead. Keyframes are retimed (`Animated::window`): where a trim
 drops keyframes on a side, a keyframe with the value evaluated at the new edge is inserted first
@@ -255,7 +256,7 @@ drops keyframes on a side, a keyframe with the value evaluated at the new edge i
 inside the clip is unchanged; extending an edge holds the edge value. Fades are shortened.
 
 **Split (`SplitClips`).** A clip splits only when the playhead lies strictly inside with both halves
-at least one project frame long. Both halves get the `source_in` of their part (`Clip::sub_source_in`, video and
+at least one project frame long. Both halves get the `source_in` of their part (`Clip::sub_source`, video and
 audio; images keep 0; speed and reverse are kept), the same props with keyframes windowed to each half (boundary keyframes at the cut on both halves, as for a trim), no fade-in; the left half loses its
 fade-out. Right halves of one link group share one new link, those of one group one new group (a lone one
 ends ungrouped). Nothing moves, so nothing follows.
@@ -265,7 +266,9 @@ word is on one side both halves keep the text and the other half has no words.
 
 **Keyframes in other edits (task 0520).** A speed change scales keyframe offsets by
 `new_duration / old_duration` (rounded to flicks; keyframes that collide keep the first), so they
-stay on the same content (`timeline::scale_keyframes`). A freeze frame holds every animated
+stay on the same content (`timeline::scale_keyframes`). When the old or the new timing is a speed
+curve, keyframes and clip markers go to the moment that shows their old content
+(`timeline::remap_keyframes`). A freeze frame holds every animated
 property at its value at the freeze point (`Clip::hold_animation`). A pasted attribute set is
 windowed to the target's length like a trim. Keyframe times written by commands are the playhead
 quantised down to its project frame, minus `clip.start` (`command::keyframe_time`).
@@ -312,7 +315,7 @@ gesture is impossible.
   from base
 - [ADR-0003 — IPC conventions](../adr/0003-ipc-conventions.md): stable keys and `editPhase`
 - [timeline-editing design](../design/timeline-editing.md): the full behavioural spec
-- **Target.** [compound-group-speed-curves design](../design/compound-group-speed-curves.md) (task 0640): groups, `SetSpeedCurve`,
+- **Target.** [compound-group-speed-curves design](../design/compound-group-speed-curves.md) (task 0640):
   combine/uncombine, editing an open compound
 - [02 — Domain model](02-domain-model.md), [05 — IPC contract](05-ipc-contract.md)
 - [diagrams/030 — Command and gesture](diagrams/030-command-and-gesture.md),

@@ -10,14 +10,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use app_core::command::{
-    AddClips, Batch, CommandError, DeleteClips, Edge, HistoryLabel, MoveClips, NewClipSource,
-    Placement, PropertyValue, SetClipProperty, SetClipSpeed, SetProjectSettings, SetText,
-    SetTextStyle, SplitClips, TextStyleValue, TrackTarget, TrimClip,
+    AddClips, Batch, Command, CommandError, DeleteClips, Edge, HistoryLabel, MoveClips,
+    NewClipSource, Placement, PropertyValue, SetClipProperty, SetClipReverse, SetClipSpeed,
+    SetProjectSettings, SetSpeedCurve, SetText, SetTextStyle, SplitClips, TextStyleValue,
+    TrackTarget, TrimClip,
 };
 use app_core::effects::{EffectSettings, ParamType, ParamValue};
 use app_core::{
-    ClipId, ClipSource, Document, FrameRate, MAX_IPC_FLICKS, MediaId, Project, ProjectSettings,
-    Speed, Time, TrackKind,
+    ClipId, Document, FrameRate, MAX_IPC_FLICKS, MediaId, Project, ProjectSettings, Speed,
+    SpeedCurveChoice, SpeedCurvePreset, Time, TrackKind,
 };
 use base64::Engine as _;
 use engine::render::{FailedMedia, OfflineOptions, OfflineRenderer, OutputFormat};
@@ -29,8 +30,8 @@ use uuid::Uuid;
 
 use crate::ipc::IpcError;
 use crate::ipc::types::{
-    ClipView, ExportQuality, ExportResolution, ExportSettings, ExportTarget, JobId, VideoCodec,
-    VideoExportSettings,
+    ClipSourceView, ClipView, ExportQuality, ExportResolution, ExportSettings, ExportTarget, JobId,
+    VideoCodec, VideoExportSettings,
 };
 use crate::jobs::JobSnapshot;
 use crate::state::AppState;
@@ -131,7 +132,7 @@ fn track_json(track: &crate::ipc::types::TrackView, main: app_core::TrackId) -> 
 
 fn clip_json(clip: &ClipView) -> Value {
     let (kind, media, source_in, speed, reversed, text, source_time) = match &clip.source {
-        ClipSource::Media {
+        ClipSourceView::Media {
             media,
             source_in,
             speed,
@@ -146,7 +147,7 @@ fn clip_json(clip: &ClipView) -> Value {
             None,
             None,
         ),
-        ClipSource::Freeze { media, source_time } => (
+        ClipSourceView::Freeze { media, source_time } => (
             "freeze",
             Some(*media),
             None,
@@ -155,8 +156,8 @@ fn clip_json(clip: &ClipView) -> Value {
             None,
             Some(*source_time),
         ),
-        ClipSource::Color { .. } => ("color", None, None, None, false, None, None),
-        ClipSource::Text { content, .. } => (
+        ClipSourceView::Color { .. } => ("color", None, None, None, false, None, None),
+        ClipSourceView::Text { content, .. } => (
             "text",
             None,
             None,
@@ -165,8 +166,8 @@ fn clip_json(clip: &ClipView) -> Value {
             Some(text_preview(content)),
             None,
         ),
-        ClipSource::Adjustment {} => ("adjustment", None, None, None, false, None, None),
-        ClipSource::Shape { .. } => ("shape", None, None, None, false, None, None),
+        ClipSourceView::Adjustment {} => ("adjustment", None, None, None, false, None, None),
+        ClipSourceView::Shape { .. } => ("shape", None, None, None, false, None, None),
     };
     json!({
         "clipId": clip.id,
@@ -179,6 +180,7 @@ fn clip_json(clip: &ClipView) -> Value {
         "sourceInSec": source_in.map(seconds),
         "sourceTimeSec": source_time.map(seconds),
         "speedPercent": speed,
+        "speedCurve": clip.speed_curve.as_ref().map(|curve| &curve.points),
         "reversed": reversed,
         "text": text,
         "effects": clip.effects.iter().map(|e| e.effect.id.to_string()).collect::<Vec<_>>(),
@@ -582,7 +584,7 @@ fn get_transcript(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> 
             continue;
         }
         for clip in &track.clips {
-            let ClipSource::Text { content, words, .. } = &clip.source else {
+            let ClipSourceView::Text { content, words, .. } = &clip.source else {
                 continue;
             };
             if start.is_some_and(|start| clip.start + clip.duration <= start)
@@ -804,20 +806,50 @@ fn set_clip_volume(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String>
 }
 
 fn set_clip_speed_tool(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
+    let (command, result) = speed_edit(args)?;
+    state_edit(app, |doc| doc.execute(command).map(|_| Some(())))?;
+    Ok(ToolOutcome::json(&result))
+}
+
+/// The edit `set_clip_speed` asks for (one undo step) and what the tool answers: a constant speed
+/// or a curve preset, reverse, or one of the first two with reverse.
+fn speed_edit(args: &Value) -> Result<(Box<dyn Command>, Value), String> {
     let clips = required_clip_ids(args, "clipIds")?;
-    let Some(percent) = opt_u32(args, "speedPercent")? else {
-        return Err("speedPercent is required (100 = 1x)".into());
+    let mut result = json!({ "clipIds": clips });
+    let mut commands: Vec<Box<dyn Command>> = Vec::new();
+    let (percent, preset) = (
+        opt_u32(args, "speedPercent")?,
+        opt_str(args, "curvePreset")?,
+    );
+    if percent.is_some() && preset.is_some() {
+        return Err("give speedPercent or curvePreset, not both".into());
+    }
+    if let Some(percent) = percent {
+        let speed = u16::try_from(percent)
+            .ok()
+            .and_then(Speed::new)
+            .ok_or_else(|| format!("speedPercent {percent} is outside 10..=10000"))?;
+        result["speedPercent"] = json!(speed.percent());
+        commands.push(Box::new(SetClipSpeed::new(clips.clone(), speed)));
+    }
+    if let Some(name) = preset {
+        let preset: SpeedCurvePreset = serde_json::from_value(json!(name))
+            .map_err(|_| format!("unknown curvePreset '{name}'"))?;
+        let command = SetSpeedCurve::new(clips.clone(), &SpeedCurveChoice::Preset { preset })
+            .map_err(|err| err.to_string())?;
+        result["curvePreset"] = json!(preset);
+        commands.push(Box::new(command));
+    }
+    if let Some(reverse) = opt_bool(args, "reverse")? {
+        result["reverse"] = json!(reverse);
+        commands.push(Box::new(SetClipReverse::new(clips, reverse)));
+    }
+    let command = match commands.len() {
+        0 => return Err("give speedPercent, curvePreset or reverse".into()),
+        1 => commands.remove(0),
+        _ => Box::new(Batch::new(commands[0].label(), commands)),
     };
-    let speed = u16::try_from(percent)
-        .ok()
-        .and_then(Speed::new)
-        .ok_or_else(|| format!("speedPercent {percent} is outside 10..=10000"))?;
-    let command = SetClipSpeed::new(clips.clone(), speed);
-    state_edit(app, |doc| doc.execute(Box::new(command)).map(|_| Some(())))?;
-    Ok(ToolOutcome::json(&json!({
-        "clipIds": clips,
-        "speedPercent": speed.percent(),
-    })))
+    Ok((command, result))
 }
 
 fn list_effects(app: &AppHandle) -> ToolOutcome {
@@ -1316,6 +1348,47 @@ mod tests {
             let flicks = (value * app_core::FLICKS_PER_SECOND as f64).round() as i64;
             assert_eq!(time.flicks(), flicks);
         }
+    }
+
+    #[test]
+    fn the_speed_tool_makes_one_edit_of_what_it_is_given() {
+        let edit = |mut args: Value| {
+            args["clipIds"] = json!([ClipId::new()]);
+            speed_edit(&args).map(|(command, result)| (command.label(), result))
+        };
+        for (args, label) in [
+            (json!({ "speedPercent": 200 }), HistoryLabel::SetClipSpeed),
+            (json!({ "reverse": true }), HistoryLabel::SetClipReverse),
+            (
+                json!({ "speedPercent": 50, "reverse": false }),
+                HistoryLabel::SetClipSpeed,
+            ),
+            (
+                json!({ "curvePreset": "flashIn", "reverse": true }),
+                HistoryLabel::SetSpeedCurve,
+            ),
+        ] {
+            let (got, result) = edit(args.clone()).unwrap();
+            assert_eq!(got, label);
+            for (key, value) in args.as_object().unwrap() {
+                assert_eq!(&result[key], value);
+            }
+        }
+        for args in [
+            json!({}),
+            json!({ "speedPercent": 9 }),
+            json!({ "curvePreset": "wobble" }),
+            json!({ "curvePreset": "hero", "speedPercent": 200 }),
+        ] {
+            assert!(edit(args.clone()).is_err(), "{args}");
+        }
+        // The presets the tool's schema offers are the ones there are.
+        let tools = mcp::tools::all_tools();
+        let tool = tools.iter().find(|t| t.name == "set_clip_speed").unwrap();
+        assert_eq!(
+            tool.input_schema["properties"]["curvePreset"]["enum"],
+            json!(SpeedCurvePreset::ALL)
+        );
     }
 
     #[test]

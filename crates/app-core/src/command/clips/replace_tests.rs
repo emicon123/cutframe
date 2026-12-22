@@ -244,3 +244,35 @@ fn replace_of_a_freeze_frame_needs_a_video() {
         })
     );
 }
+
+#[test]
+fn replace_keeps_a_curve_for_video_and_drops_it_for_images() {
+    let mut p = empty();
+    let v = p.push_clip(MAIN, video(&p, 0.0, 2.0, 1.0));
+    let choice = crate::SpeedCurveChoice::Preset {
+        preset: crate::SpeedCurvePreset::Hero,
+    };
+    let mut command = crate::command::SetSpeedCurve::new(vec![v], &choice).unwrap();
+    command.apply(&mut p).unwrap();
+    let curved = clip(&p, v).clone();
+    let mut other = crate::media::samples::video(20);
+    other.info.duration = Some(t(3.0));
+    let mut short = crate::media::samples::video(21);
+    short.info.duration = Some(t(1.9));
+    let still = crate::media::samples::image(22);
+    let ids = [other.id, short.id, still.id];
+    p.media.extend([other, short, still]);
+
+    let after = assert_reversible(&mut ReplaceClipMedia::new(v, ids[0]), &p);
+    let replaced = clip(&after, v);
+    assert_eq!(replaced.curve(), curved.curve());
+    assert_eq!(replaced.source_end(), curved.source_end());
+    // The clip is under 2 s long but plays 2 s of source.
+    assert!(curved.duration < t(1.9));
+    assert_eq!(
+        try_apply(&p, ReplaceClipMedia::new(v, ids[1])),
+        Err(CommandError::MediaTooShort)
+    );
+    let after = assert_reversible(&mut ReplaceClipMedia::new(v, ids[2]), &p);
+    assert_eq!(clip(&after, v).curve(), None);
+}

@@ -133,6 +133,11 @@ pub enum ValidationError {
     /// `source_in` outside `0..loop_len`, or speed/reverse on a loop.
     #[error("clip {clip:?} has an invalid loop")]
     ClipLoop { clip: ClipId },
+    /// A speed curve breaks its rules (design `compound-group-speed-curves.md` §3.1): invalid
+    /// points ([`crate::SpeedCurve::is_valid`]), a constant speed next to it, or a curve on an
+    /// image or a looping still.
+    #[error("clip {clip:?} has an invalid speed curve")]
+    SpeedCurve { clip: ClipId },
     /// A shape clip's style has a field out of range (design `stickers-shapes.md` §3.3).
     #[error("shape clip {clip:?} has style field {field} out of range")]
     Shape {
@@ -544,6 +549,7 @@ fn validate_clip(
                 speed,
                 reverse,
                 loop_len,
+                curve,
             },
             TrackKind::Video | TrackKind::Audio,
         ) => {
@@ -562,6 +568,15 @@ fn validate_clip(
                     clip: clip.id,
                     media: id,
                 });
+            }
+            if let Some(curve) = curve {
+                let curve_ok = curve.is_valid()
+                    && *speed == Speed::NORMAL
+                    && loop_len.is_none()
+                    && asset.kind != MediaKind::Image;
+                if !curve_ok {
+                    return Err(ValidationError::SpeedCurve { clip: clip.id });
+                }
             }
             if let Some(len) = loop_len {
                 let loop_ok = asset.kind == MediaKind::Video

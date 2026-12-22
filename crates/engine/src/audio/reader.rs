@@ -5,7 +5,7 @@
 //! [`AudioSources::prefetch`] pre-seeks an idle reader for a jump cut within the lookahead.
 //!
 //! Voices with a pace other than 1x forward (clip-speed-audio.md §5.3) own their reader, a
-//! [`TimeStage`] (speed other than 1x) and, when reversed, windows read downwards; see
+//! [`TimeStage`] (speed other than 1x) or [`CurveStage`] (a speed curve) and, when reversed, windows read downwards; see
 //! [`AudioSources`].
 //!
 //! Both are plain owned values: construct and use them on any one thread (the feeder, the export
@@ -26,6 +26,7 @@ use rsmpeg::error::RsmpegError;
 use rsmpeg::ffi;
 use rsmpeg::swresample::SwrContext;
 
+use super::curve::{CurveStage, CurveVoice};
 use super::mix::{PcmProvider, Voice};
 use super::stretch::{AudioPace, TimeStage};
 use super::{sample_offset, samples_before};
@@ -565,9 +566,21 @@ impl ReverseWindows {
     }
 }
 
-/// A voice whose pace is not 1x forward: it owns its reader (taken from the pool, given back
-/// when the voice plays at 1x again), its [`TimeStage`] when the speed is not 1x and its
-/// reverse windows.
+/// What turns a paced voice's source PCM into its output.
+#[derive(Debug)]
+enum Stage {
+    Constant(TimeStage),
+    Curve(CurveStage),
+}
+
+/// Whether a voice needs a [`PacedVoice`]: anything but a constant 1x forward.
+fn is_paced(pace: AudioPace, curve: Option<&CurveVoice<'_>>) -> bool {
+    pace != AudioPace::NORMAL || curve.is_some()
+}
+
+/// A voice that is not a constant 1x forward: it owns its reader (taken from the pool, given
+/// back when the voice plays at 1x again), its [`Stage`] unless the speed is a constant 1x and
+/// its reverse windows.
 #[derive(Debug)]
 struct PacedVoice {
     media: MediaId,
@@ -575,7 +588,7 @@ struct PacedVoice {
     stream: u32,
     reader: AudioReader,
     pace: AudioPace,
-    stage: Option<TimeStage>,
+    stage: Option<Stage>,
     reverse: ReverseWindows,
     /// Source time the next read of the voice continues from.
     next: Time,
@@ -606,29 +619,58 @@ impl PacedVoice {
             && self.reader.sample_rate() == sample_rate
     }
 
-    /// Whether a read of `pace` at source time `x` continues this voice within `tolerance`.
-    fn continues(&self, pace: AudioPace, x: Time, tolerance: Time) -> bool {
+    /// Whether a read of `pace` and `curve` at source time `x` continues this voice within
+    /// `tolerance`.
+    fn continues(
+        &self,
+        pace: AudioPace,
+        curve: Option<&CurveVoice<'_>>,
+        x: Time,
+        tolerance: Time,
+    ) -> bool {
+        match (&self.stage, curve) {
+            (Some(Stage::Curve(stage)), Some(curve)) => return stage.continues(curve, tolerance),
+            (Some(Stage::Curve(_)), None) | (_, Some(_)) => return false,
+            (_, None) => {}
+        }
         self.pace == pace
             && self.next != Time(i64::MIN)
             && (self.next - x).flicks().abs() <= tolerance.flicks()
     }
 
-    /// Re-anchors at source time `x` with `pace`: resets (or builds) the stage and positions
-    /// the reader its preroll before `x` in the reading direction.
-    fn restart(&mut self, pace: AudioPace, x: Time) -> Result<(), MediaError> {
+    /// Re-anchors at source time `x` with `pace` (and `curve`): resets (or builds) the stage and
+    /// positions the reader its preroll before `x` in the reading direction.
+    fn restart(
+        &mut self,
+        pace: AudioPace,
+        curve: Option<&CurveVoice<'_>>,
+        x: Time,
+    ) -> Result<(), MediaError> {
         let rate = self.reader.sample_rate();
         self.pace = pace;
+        self.next = x;
+        if let Some(curve) = curve {
+            return self.restart_curve(curve, rate);
+        }
         if pace.stretches() {
             match &mut self.stage {
-                Some(stage) if stage.plays(pace.speed, pace.preserve_pitch, rate) => {
+                Some(Stage::Constant(stage))
+                    if stage.plays(pace.speed, pace.preserve_pitch, rate) =>
+                {
                     stage.reset()?;
                 }
-                _ => self.stage = Some(TimeStage::new(pace.speed, pace.preserve_pitch, rate)?),
+                _ => {
+                    let stage = TimeStage::new(pace.speed, pace.preserve_pitch, rate)?;
+                    self.stage = Some(Stage::Constant(stage));
+                }
             }
         } else {
             self.stage = None;
         }
-        let preroll = self.stage.as_ref().map_or(0, |s| s.preroll_frames() as i64);
+        let preroll = match &self.stage {
+            Some(Stage::Constant(stage)) => stage.preroll_frames() as i64,
+            _ => 0,
+        };
         if pace.reverse {
             // The first frame plays the sample that contains `x`.
             let top = samples_before(x + Time(1), rate);
@@ -636,8 +678,29 @@ impl PacedVoice {
         } else {
             self.reader.seek(x - sample_offset(preroll, rate))?;
         }
-        self.next = x;
         Ok(())
+    }
+
+    fn restart_curve(&mut self, curve: &CurveVoice<'_>, rate: u32) -> Result<(), MediaError> {
+        let first = match &mut self.stage {
+            Some(Stage::Curve(stage)) if stage.plays(curve, rate) => {
+                stage.restart(curve);
+                stage.first_frame()
+            }
+            stage => {
+                let new = CurveStage::new(curve, rate);
+                let first = new.first_frame();
+                *stage = Some(Stage::Curve(new));
+                first
+            }
+        };
+        if curve.reverse {
+            // Frame `n` in playing order is media sample `-n - 1`.
+            self.reverse.start(-first);
+            Ok(())
+        } else {
+            self.reader.seek(sample_offset(first, rate))
+        }
     }
 
     /// Decodes ahead so the first `frames` frames are ready (a prefetched voice).
@@ -650,13 +713,19 @@ impl PacedVoice {
             ..
         } = self;
         match stage {
-            Some(stage) => stage.fill(frames, &mut |chunk| {
-                if pace.reverse {
-                    reverse.read(reader, chunk)
-                } else {
-                    reader.read(chunk)
+            Some(stage) => {
+                let feed = &mut |chunk: &mut [f32]| {
+                    if pace.reverse {
+                        reverse.read(reader, chunk)
+                    } else {
+                        reader.read(chunk)
+                    }
+                };
+                match stage {
+                    Stage::Constant(stage) => stage.fill(frames, feed),
+                    Stage::Curve(stage) => stage.prime(feed),
                 }
-            }),
+            }
             None if pace.reverse => reverse.load(reader),
             None => reader.prime(frames),
         }
@@ -680,7 +749,9 @@ impl PacedVoice {
             }
         };
         match stage {
-            Some(stage) => stage.take(out, &mut feed)?,
+            // The curve stage keeps its own place in the clip's map.
+            Some(Stage::Curve(stage)) => return stage.take(out, &mut feed),
+            Some(Stage::Constant(stage)) => stage.take(out, &mut feed)?,
             None => feed(out)?,
         }
         let rate = self.reader.sample_rate();
@@ -692,7 +763,7 @@ impl PacedVoice {
         } else {
             x + span
         };
-        if let Some(stage) = &self.stage {
+        if let Some(Stage::Constant(stage)) = &self.stage {
             let slack = samples_before(DRIFT_LIMIT, rate) as usize;
             let backlog = stage.backlog_frames();
             if backlog < -(slack as i64) || backlog > stage.backlog_limit(slack) {
@@ -735,7 +806,8 @@ impl Slot {
 ///
 /// Voices at 1x forward share the pool of readers by position (a split point continues, a jump
 /// cut is pre-seeked). A voice with another pace (clip-speed-audio.md §5.3) is a [`PacedVoice`]
-/// keyed by its clip: it owns a reader, a [`TimeStage`] and reverse windows. A read that
+/// keyed by its clip: it owns a reader, a [`TimeStage`] (or, with a speed curve, a [`CurveStage`])
+/// and reverse windows. A read that
 /// continues the voice's previous one (within 2 ms) feeds the stage on; anything else (a seek,
 /// a jump, a pace change, a drifted stage) re-anchors it. At a split point the next clip takes
 /// over the previous clip's voice, and [`AudioSources::prefetch`] builds and primes the voices
@@ -819,7 +891,7 @@ impl AudioSources {
                     continue;
                 }
                 let previous = i.checked_sub(1).map(|p| &track.clips[p]);
-                if pace != AudioPace::NORMAL {
+                if is_paced(pace, CurveVoice::of(clip, clip.start).as_ref()) {
                     self.prefetch_paced(clip, previous, pace, asset, stream, sample_rate, &active);
                     continue;
                 }
@@ -837,6 +909,7 @@ impl AudioSources {
                     p.end() == clip.start
                         && p.source.media() == Some(media)
                         && AudioPace::of(p) == AudioPace::NORMAL
+                        && p.curve().is_none()
                         && p.source_end() == Some(source_in)
                         && self.slots.iter().any(|s| serves(s) && s.clip == Some(p.id))
                 });
@@ -884,15 +957,26 @@ impl AudioSources {
     ) {
         let media = asset.id;
         let path = asset.path.absolute.as_str();
-        if self
-            .voices
-            .get(&clip.id)
-            .is_some_and(|v| v.serves(media, path, stream, sample_rate) && v.pace == pace)
-        {
+        let curve = CurveVoice::of(clip, clip.start);
+        let Some(x) = clip.source_time(clip.start) else {
+            return;
+        };
+        if self.voices.get(&clip.id).is_some_and(|v| {
+            v.serves(media, path, stream, sample_rate)
+                && match &curve {
+                    Some(_) => v.continues(pace, curve.as_ref(), x, CONTINUE_TOLERANCE),
+                    None => v.pace == pace && !matches!(v.stage, Some(Stage::Curve(_))),
+                }
+        }) {
             return; // already primed
         }
         let continues = previous.is_some_and(|p| {
-            let contiguous = if pace.reverse {
+            let before = CurveVoice::of(p, clip.start);
+            let contiguous = if let (Some(before), Some(curve)) = (&before, &curve) {
+                before.same_map(curve) && before.time == curve.time
+            } else if before.is_some() || curve.is_some() {
+                false
+            } else if pace.reverse {
                 clip.source_end() == Some(p.source_in())
             } else {
                 p.source_end() == Some(clip.source_in())
@@ -901,23 +985,22 @@ impl AudioSources {
                 && p.source.media() == Some(media)
                 && AudioPace::of(p) == pace
                 && contiguous
-                && self
-                    .voices
-                    .get(&p.id)
-                    .is_some_and(|v| v.serves(media, path, stream, sample_rate))
+                // A curved clip that is just starting to play gets its voice in the next block.
+                && (curve.is_some() && active.contains(&p.id)
+                    || self
+                        .voices
+                        .get(&p.id)
+                        .is_some_and(|v| v.serves(media, path, stream, sample_rate)))
         });
         if continues {
             return;
         }
-        let Some(x) = clip.source_time(clip.start) else {
-            return;
-        };
         let Some(reader) = self.take_reader(asset, stream, sample_rate, Some(active), None) else {
             return;
         };
         let mut voice = PacedVoice::new(media, path, stream, reader);
         if let Err(err) = voice
-            .restart(pace, x)
+            .restart(pace, curve.as_ref(), x)
             .and_then(|()| voice.prime(BLOCK_PRIME_FRAMES))
         {
             self.log_once(media, &err);
@@ -1124,7 +1207,7 @@ impl AudioSources {
         let media = voice.media.id;
         let path = voice.media.path.absolute.as_str();
         let rate = voice.sample_rate;
-        let (pace, x) = (voice.pace, voice.source_time);
+        let (pace, curve, x) = (voice.pace, voice.curve.as_ref(), voice.source_time);
         // A voice of other media (the clip's media was replaced) starts over.
         if self
             .voices
@@ -1140,7 +1223,9 @@ impl AudioSources {
             let previous = self
                 .voices
                 .iter()
-                .find(|(_, v)| v.serves(media, path, stream, rate) && v.continues(pace, x, exact))
+                .find(|(_, v)| {
+                    v.serves(media, path, stream, rate) && v.continues(pace, curve, x, exact)
+                })
                 .map(|(id, _)| *id);
             let taken = match previous.and_then(|id| self.voices.remove(&id)) {
                 Some(v) => v,
@@ -1156,8 +1241,10 @@ impl AudioSources {
             self.voices.insert(voice.clip, taken);
         }
         let v = self.voices.get_mut(&voice.clip).expect("inserted above");
-        if !v.continues(pace, x, CONTINUE_TOLERANCE) {
-            v.restart(pace, x)?;
+        if !v.continues(pace, curve, x, CONTINUE_TOLERANCE) {
+            v.restart(pace, curve, x)?;
+        } else if let (Some(Stage::Curve(stage)), Some(curve)) = (&mut v.stage, curve) {
+            stage.align(curve);
         }
         Ok(Some(v))
     }
@@ -1215,7 +1302,7 @@ impl PcmProvider for AudioSources {
         let Some(stream) = voice.media.info.audio.first().map(|a| a.stream_index) else {
             return false;
         };
-        if voice.pace != AudioPace::NORMAL {
+        if is_paced(voice.pace, voice.curve.as_ref()) {
             return self.read_paced(voice, stream, out);
         }
         // Back at 1x forward (a pace gesture, a scrub grain): the voice's reader returns to

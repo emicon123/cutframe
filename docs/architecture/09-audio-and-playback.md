@@ -27,6 +27,7 @@ picks the frame for that time. Without an output device the same path runs on wa
 | Loudness (EBU R128 via `ebur128`): live meter, export measurement, `measureLoudness` job | `crates/engine/src/audio/loudness.rs` (`LoudnessMeter`, `measure_timeline`), `src-tauri/src/loudness.rs` | implemented (0611 B3, section 6.3) |
 | Audio readers, `AudioSources` | `crates/engine/src/audio/reader.rs` | implemented |
 | Audio pace per voice: `AudioPace`, `TimeStage` (speed, pitch, reverse) | `crates/engine/src/audio/stretch.rs`, `reader.rs` (`PacedVoice`) | implemented (0370) |
+| Sound of speed curves: `CurveVoice`, `CurveStage` | `crates/engine/src/audio/curve.rs`, `reader.rs` (`PacedVoice`) | implemented (0640 B3, section 7.1) |
 | Voiceover recorder: input callback, `audio-recorder` writer thread, clock fits, `align_take`, `resample_take` | `crates/engine/src/audio/record.rs`, `record/drift.rs`, `src-tauri/src/recorder.rs` | implemented (0610 B4, drift and paused takes 0611 B4) |
 
 ## 2. Threads and data flow
@@ -289,6 +290,7 @@ feeder or export thread; the callback is unchanged.
 | 1x forward | the shared reader pool (section 6), no stage |
 | any other | a `PacedVoice` keyed by clip id in `AudioSources`: its own reader (taken from the pool, returned when the clip plays at 1x again), a `TimeStage` if the speed is not 1x, reverse windows if reversed |
 | faster than 4x | silent, not read |
+| speed curve | a `PacedVoice` with a `CurveStage` instead of the `TimeStage` (section 7.1), always read |
 
 - **`TimeStage`** is a `libavfilter` graph `abuffer -> chain -> aformat -> abuffersink`, stereo
   `f32` at the mix rate. Pitch preserved: `atempo` chained so each factor is within 0.5..=2
@@ -322,6 +324,30 @@ feeder or export thread; the callback is unchanged.
   for resampling and reverse, 1.3 ms for `atempo`, whose window scales with the rate).
 - **Upgrade path:** `signalsmith-stretch` (MIT) can replace the graph inside `TimeStage`.
 
+### 7.1 Speed curves (0640)
+
+`Voice.curve: Option<CurveVoice>` carries a curved clip's curve, the curve time of the first frame and
+the playing position at curve time 0; `pace` is then 1x, forward or reversed. `CurveStage`
+(`audio/curve.rs`) pulls the source in playing order (reversed through the same windows, so its input
+always ascends) into a fixed buffer. The position of every output frame comes from the clip's integer
+map, never from adding steps, so there is no drift and no re-anchoring:
+
+- `preserve_pitch` off: a 32-crossing Kaiser-windowed sinc at the exact position, cutoff `1 / speed`
+  above 1x. Clicks land within 0.5 output frame of the map after 1 s and after 10 minutes; tones above
+  the new Nyquist limit are 113 dB down; 1x parts are sample-exact.
+- `preserve_pitch` on: 40 ms Hann grains every 20 ms, each centred where the map puts it and shifted by
+  at most 8 ms to the best normalised correlation, with a cost for the shift (`SHIFT_COST`). Burst
+  centres stay within 5 ms (worst measured 4.3), also after 10 minutes; a 110 Hz to 3 kHz sine keeps its
+  pitch within 0.05 % and its level within 0.35 dB. On the test song the level of 50 ms pieces stays
+  within -2.1..+0.1 dB of the source at up to 3x (`atempo` at 2x: -2.4..+0.2 dB).
+- The gain falls from 1 at 3.5x to 0 at 4x of the momentary speed.
+
+A read continues the voice when origin, points, direction, pitch flag and time (within 2 ms) match, so
+the halves of a split share one voice and sound bit-identical to the whole clip. Building a stage
+allocates; restarting, feeding and taking never do (`tests/audio_master_alloc.rs`). One curved voice with
+the pitch kept costs about 1 % of real time with decoding (release). Scrub grains ignore the curve and
+are silent where it is faster than 4x.
+
 ## 8. Skim and source preview (0340)
 
 - **What plays** is a `PlaySource` (`crates/engine/src/playback/source.rs`): the shell's timeline
@@ -346,7 +372,7 @@ feeder or export thread; the callback is unchanged.
 ## Links
 
 - [playback design](../design/playback.md), [export design](../design/export.md) (mixer reuse)
-- **Target.** [compound-group-speed-curves design](../design/compound-group-speed-curves.md) (task 0640): curved voices, compound
+- **Target.** [compound-group-speed-curves design](../design/compound-group-speed-curves.md) (task 0640): compound
   sound
 - [ADR-0004 — Threading and model ownership](../adr/0004-threading-and-model-ownership.md)
 - [07 — Preview and render](07-preview-and-render.md): transport, frame choice, scheduler, ticks

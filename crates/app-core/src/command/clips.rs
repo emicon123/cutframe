@@ -253,6 +253,7 @@ fn new_clip(
             speed: crate::time::Speed::NORMAL,
             reverse: false,
             loop_len,
+            curve: None,
         },
         link: None,
         group: None,
@@ -629,13 +630,15 @@ impl Command for ReplaceClipMedia {
             }
             (_, MediaKind::Image) => ClipSource::media_at(self.media, Time::ZERO),
             _ => {
-                // Speed and reverse stay, so the clip keeps its length and direction; an animated
+                // Speed, curve and reverse stay, so the clip keeps its length and direction; an animated
                 // still loops instead, so it always plays at 1x forward.
                 let mut speed = old.speed();
                 let mut reverse = old.reversed();
+                let mut curve = old.curve().cloned();
                 let loop_len = if asset.info.animated {
                     speed = crate::time::Speed::NORMAL;
                     reverse = false;
+                    curve = None;
                     asset.info.duration
                 } else {
                     None
@@ -649,8 +652,7 @@ impl Command for ReplaceClipMedia {
                     },
                     None => Time::ZERO,
                     Some(length) => {
-                        let span = speed.source_ceil(old.duration);
-                        if span > length {
+                        if old.source_span() > length {
                             return Err(CommandError::MediaTooShort);
                         }
                         if old.source_end().is_some_and(|end| end <= length) {
@@ -666,6 +668,7 @@ impl Command for ReplaceClipMedia {
                     speed,
                     reverse,
                     loop_len,
+                    curve,
                 }
             }
         };

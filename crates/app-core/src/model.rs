@@ -6,6 +6,7 @@ use crate::effects::{ClipAnimations, EffectInstance};
 use crate::media::{MediaAsset, MediaId, MediaPath};
 use crate::props::{AudioProps, VisualProps};
 use crate::shape::ShapeStyle;
+use crate::speed_curve::SpeedCurve;
 use crate::time::{FrameRate, Speed, Time};
 
 macro_rules! id_type {
@@ -308,6 +309,10 @@ pub enum ClipSource {
         /// (design `stickers-shapes.md` §3.2).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         loop_len: Option<Time>,
+        /// Speed that changes over the clip (F2.95, schema v19). With a curve `speed` is
+        /// [`Speed::NORMAL`]; never on images and looping stills. Omitted when `None`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        curve: Option<SpeedCurve>,
     },
     /// A still of video `media` at media time `source_time`: the frame a sample-and-hold lookup
     /// at that time returns (freeze frame, F1.82). Video tracks only; no audio.
@@ -354,6 +359,28 @@ impl ClipSource {
             speed: Speed::NORMAL,
             reverse: false,
             loop_len: None,
+            curve: None,
+        }
+    }
+
+    /// The mapping of a media source.
+    fn mapping(&self) -> Option<Mapping<'_>> {
+        match self {
+            ClipSource::Media {
+                source_in,
+                speed,
+                reverse,
+                loop_len,
+                curve,
+                ..
+            } => Some(Mapping {
+                source_in: *source_in,
+                speed: *speed,
+                reverse: *reverse,
+                loop_len: *loop_len,
+                curve: curve.as_ref(),
+            }),
+            _ => None,
         }
     }
 
@@ -364,6 +391,164 @@ impl ClipSource {
             _ => None,
         }
     }
+}
+
+/// The timeline-to-source mapping of a media source (design `clip-speed-audio.md` §3.2 and
+/// `compound-group-speed-curves.md` §3.2), the only place it lives. Offsets `o` count from the
+/// clip's start and `d` is its duration. With `k(o)` the source time played in `o`:
+/// - constant speed `p` percent: `k(o) = floor(o p / 100)`, `span(d) = ceil(d p / 100)`
+/// - curve: `k(o)` is the exact integral of the curve ([`SpeedCurve::advance`]),
+///   `span(d) = k(d - 1) + 1`
+/// - `end = source_in + span(d)`; forward the source time is `source_in + k(o)`, reversed
+///   `end - 1 - k(o)`
+///
+/// Both stay inside `source_in..end` for every `o` in `0..d`. At 1x forward this is the plain
+/// `source_in + o`.
+#[derive(Clone, Copy)]
+struct Mapping<'a> {
+    source_in: Time,
+    speed: Speed,
+    reverse: bool,
+    loop_len: Option<Time>,
+    curve: Option<&'a SpeedCurve>,
+}
+
+impl Mapping<'_> {
+    fn k(&self, o: Time) -> Time {
+        match self.curve {
+            Some(curve) => curve.advance(o),
+            None => self.speed.source_floor(o),
+        }
+    }
+
+    fn span(&self, d: Time) -> Time {
+        match self.curve {
+            Some(_) if d <= Time::ZERO => Time::ZERO,
+            Some(curve) => curve.advance(d - Time(1)) + Time(1),
+            None => self.speed.source_ceil(d),
+        }
+    }
+
+    /// End of the used range (exclusive).
+    fn end(&self, d: Time) -> Time {
+        Time(
+            self.source_in
+                .flicks()
+                .saturating_add(self.span(d).flicks()),
+        )
+    }
+
+    /// The source time after `o`, continued past the clip's edges.
+    fn at(&self, o: Time, d: Time) -> Time {
+        let k = self.k(o);
+        if self.reverse {
+            self.end(d) - Time(1) - k
+        } else {
+            self.source_in + k
+        }
+    }
+
+    /// The length of a looping still.
+    fn looping(&self) -> Option<Time> {
+        self.loop_len.filter(|len| *len > Time::ZERO)
+    }
+
+    /// [`Mapping::at`], wrapped into `0..loop_len` for a looping still: the phase `source_in + k`.
+    fn wrapped(&self, o: Time, d: Time) -> Time {
+        match self.looping() {
+            Some(len) => Time(
+                self.source_in
+                    .flicks()
+                    .saturating_add(self.k(o).flicks())
+                    .rem_euclid(len.flicks()),
+            ),
+            None => self.at(o, d),
+        }
+    }
+
+    /// `source_in` of the part that starts at `offset` and lasts `n`.
+    fn part_in(&self, offset: Time, n: Time, d: Time) -> Time {
+        if self.looping().is_some() || !self.reverse {
+            return self.wrapped(offset, d);
+        }
+        match self.curve {
+            // k telescopes, so the part maps every moment exactly as the whole.
+            Some(_) => self.end(d) - Time(1) - self.k(offset + n - Time(1)),
+            None => self.end(d) - self.k(offset) - self.span(n),
+        }
+    }
+
+    /// The first offset in `0..=d` that shows `content`, or the nearest edge.
+    fn offset_of(&self, content: Time, d: Time) -> Time {
+        if let Some(len) = self.looping() {
+            let phase = (content.flicks() - self.source_in.flicks()).rem_euclid(len.flicks());
+            return Time(phase).clamp(Time::ZERO, d);
+        }
+        let distance = if self.reverse {
+            self.end(d) - Time(1) - content
+        } else {
+            content - self.source_in
+        };
+        match self.curve {
+            Some(curve) => {
+                let shown = |o: i64| o >= d.flicks() || curve.advance(Time(o)) >= distance;
+                Time(first(0, d.flicks(), shown))
+            }
+            None => self.speed.timeline_ceil(distance).clamp(Time::ZERO, d),
+        }
+    }
+
+    /// How far the start and the end edge can be extended with the used range inside
+    /// `0..media_len`.
+    fn room(&self, d: Time, media_len: Time) -> (Time, Time) {
+        let end = self.end(d);
+        // Free source below and above the used range; reversed, the start edge extends upwards.
+        let (at_start, at_end) = if self.reverse {
+            (media_len - end, self.source_in)
+        } else {
+            (self.source_in, media_len - end)
+        };
+        let Some(curve) = self.curve else {
+            let room = |t: Time| t.max(Time::ZERO);
+            // Exact limits: ceil(r p / 100) <= free source  <=>  r <= floor(free x 100 / p).
+            // At the end edge the other end of the range stays: the whole range up to the
+            // limit, minus what the clip already uses.
+            let whole = self.span(d) + at_end;
+            return (
+                room(self.speed.timeline_floor(at_start)),
+                room(self.speed.timeline_floor(whole) - d),
+            );
+        };
+        // More timeline than `free` source ever fills, at the lowest speed.
+        let bound = |free: Time| {
+            let fit = curve.min_speed().timeline_ceil(free + Time(2));
+            fit.flicks().saturating_add(2).max(0)
+        };
+        let used = self.span(d);
+        let start_overflows = |r: i64| -curve.advance(Time(-r)) > at_start;
+        let end_overflows = |r: i64| self.span(d + Time(r)) - used > at_end;
+        let largest = |free: Time, overflows: &dyn Fn(i64) -> bool| {
+            Time((first(0, bound(free), overflows) - 1).max(0))
+        };
+        (
+            largest(at_start, &start_overflows),
+            largest(at_end, &end_overflows),
+        )
+    }
+}
+
+/// The first value in `lo..=hi` that `holds`, which is false up to some point and true from it on
+/// (`hi` when none does).
+fn first(mut lo: i64, mut hi: i64, holds: impl Fn(i64) -> bool) -> i64 {
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if holds(mid) {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    lo
 }
 
 impl Clip {
@@ -434,7 +619,8 @@ impl Clip {
         }
     }
 
-    /// Speed of a media clip; [`Speed::NORMAL`] for every other clip.
+    /// Constant speed of a media clip; [`Speed::NORMAL`] with a speed curve
+    /// ([`Clip::speed_at`]) and for every other clip.
     pub fn speed(&self) -> Speed {
         match self.source {
             ClipSource::Media { speed, .. } => speed,
@@ -442,76 +628,76 @@ impl Clip {
         }
     }
 
+    /// The speed curve of a media clip.
+    pub fn curve(&self) -> Option<&SpeedCurve> {
+        self.source.mapping().and_then(|m| m.curve)
+    }
+
+    /// The speed at timeline time `t`, rounded to a percent: the curve's at that moment (the end
+    /// speed holds outside the curve), else [`Clip::speed`]. For pacing decoders, never for
+    /// mapping time.
+    pub fn speed_at(&self, t: Time) -> Speed {
+        match self.curve() {
+            Some(curve) => curve.speed_at(curve.offset + (t - self.start)),
+            None => self.speed(),
+        }
+    }
+
+    /// The lowest speed of the clip.
+    pub fn min_speed(&self) -> Speed {
+        self.curve()
+            .map_or_else(|| self.speed(), SpeedCurve::min_speed)
+    }
+
     /// Whether a media clip plays backwards.
     pub fn reversed(&self) -> bool {
         matches!(self.source, ClipSource::Media { reverse: true, .. })
     }
 
-    // ---- Source mapping (design `clip-speed-audio.md` §3.2) ----------------------------------
-    //
-    // The only place the timeline-to-source mapping lives. With p = speed percent, a = source_in,
-    // d = duration and o = t - start:
-    //   span = ceil(d p / 100), source_end = a + span, k(o) = floor(o p / 100)
-    //   forward: source_time = a + k(o)      reverse: source_time = source_end - 1 - k(o)
-    // Both stay inside a..source_end for every t in start..end(). At 1x forward this is the
-    // plain `source_in + (t - start)`.
+    // ---- Source mapping: see [`Mapping`] ------------------------------------------------------
 
-    /// End of the used source range (exclusive) of a media clip: `source_in + ceil(duration x
-    /// speed)`; the loop's length for an animated still. `None` for freeze, colour, text and
-    /// shape clips.
+    /// End of the used source range (exclusive) of a media clip; the loop's length for an
+    /// animated still. `None` for freeze, colour, text and shape clips.
     pub fn source_end(&self) -> Option<Time> {
-        match self.source {
-            ClipSource::Media {
-                source_in,
-                speed,
-                loop_len,
-                ..
-            } => Some(match loop_len {
-                Some(len) => len,
-                None => Time(
-                    source_in
-                        .flicks()
-                        .saturating_add(speed.source_ceil(self.duration).flicks()),
-                ),
-            }),
-            _ => None,
+        let mapping = self.source.mapping()?;
+        Some(
+            mapping
+                .loop_len
+                .unwrap_or_else(|| mapping.end(self.duration)),
+        )
+    }
+
+    /// Source time the clip plays from its start to its end; its duration for clips without media
+    /// (and images, which run at 1x).
+    pub fn source_span(&self) -> Time {
+        self.source
+            .mapping()
+            .map_or(self.duration, |m| m.span(self.duration))
+    }
+
+    /// Upper bound of the source time played in the `len` after offset `o` from the clip's start.
+    pub fn source_advance(&self, o: Time, len: Time) -> Time {
+        match self.source.mapping() {
+            Some(m) if m.curve.is_some() => m.k(o + len) - m.k(o) + Time(1),
+            Some(m) => m.span(len),
+            None => len,
         }
     }
 
-    /// The media time shown or played at timeline time `t` in `start..end()`: the mapping above
-    /// for media clips, `source_time` itself for freeze clips. `None` outside the clip and for
+    /// The media time shown or played at timeline time `t` in `start..end()`: the mapping for
+    /// media clips, `source_time` itself for freeze clips. `None` outside the clip and for
     /// colour, text and shape clips.
     pub fn source_time(&self, t: Time) -> Option<Time> {
         if t < self.start || t >= self.end() {
             return None;
         }
         match self.source {
-            ClipSource::Media {
-                source_in,
-                speed,
-                reverse,
-                loop_len,
-                ..
-            } => {
-                let k = speed.source_floor(t - self.start);
-                if let Some(len) = loop_len.filter(|len| len > &Time::ZERO) {
-                    return Some(Self::loop_phase(source_in, len, k));
-                }
-                Some(if reverse {
-                    self.source_end()? - Time(1) - k
-                } else {
-                    source_in + k
-                })
-            }
             ClipSource::Freeze { source_time, .. } => Some(source_time),
-            _ => None,
+            _ => self
+                .source
+                .mapping()
+                .map(|m| m.wrapped(t - self.start, self.duration)),
         }
-    }
-
-    /// The source time of a looping still after `k` timeline flicks from its start: the phase
-    /// `source_in + k` wrapped into `0..loop_len`.
-    fn loop_phase(source_in: Time, loop_len: Time, k: Time) -> Time {
-        Time((source_in.flicks().saturating_add(k.flicks())).rem_euclid(loop_len.flicks()))
     }
 
     /// Media time a video layer samples for project frame `t_n` (render-graph §4.1): the source
@@ -543,29 +729,19 @@ impl Clip {
         if t_n >= self.start && t_n < self.end() {
             return self.frame_sample_time(t_n, frame);
         }
-        match self.source {
-            ClipSource::Media {
-                source_in,
-                speed,
-                reverse,
-                ..
-            } => {
-                let centre = Time(t_n.flicks().saturating_add(frame.flicks() / 2));
-                let k = speed.source_floor(centre - self.start);
-                let mapped = if reverse {
-                    self.source_end()? - Time(1) - k
-                } else {
-                    source_in + k
-                };
-                let mapped = match media_len {
-                    Some(len) => mapped.min(len - Time(1)),
-                    None => mapped,
-                };
-                Some(mapped.max(Time::ZERO))
-            }
-            ClipSource::Freeze { source_time, .. } => Some(source_time),
-            _ => None,
+        if let ClipSource::Freeze { source_time, .. } = self.source {
+            return Some(source_time);
         }
+        let centre = Time(t_n.flicks().saturating_add(frame.flicks() / 2));
+        let mapped = self
+            .source
+            .mapping()?
+            .at(centre - self.start, self.duration);
+        let mapped = match media_len {
+            Some(len) => mapped.min(len - Time(1)),
+            None => mapped,
+        };
+        Some(mapped.max(Time::ZERO))
     }
 
     /// The clip-local time at which a side of a transition evaluates its properties at timeline
@@ -575,70 +751,40 @@ impl Clip {
         (t - self.start).clamp(Time::ZERO, self.duration)
     }
 
-    /// `source_in` of the part of this media clip that starts `offset` after its start and
-    /// lasts `duration` (a negative offset or a longer duration extends it), keeping every
-    /// content moment where it is on the timeline (within one flick):
-    /// - forward: `source_in + floor(offset x p / 100)`
-    /// - reverse: `source_end - floor(offset x p / 100) - ceil(duration x p / 100)`
-    /// - looping still: that phase wrapped into `0..loop_len`
+    /// The source of the part of this clip that starts `offset` after its start and lasts
+    /// `duration` (a negative offset or a longer duration extends it), keeping every content
+    /// moment where it is on the timeline: exactly with a speed curve, whose window moves along,
+    /// and within one flick at a constant speed. For a looping still the phase moves.
     ///
-    /// Split, trim and trim-to-playhead use it. Only meaningful for video and audio media
-    /// (images keep `source_in == 0`); 0 for every other source.
-    pub fn sub_source_in(&self, offset: Time, duration: Time) -> Time {
-        match self.source {
+    /// Split, trim and trim-to-playhead use it, so `source_in` never moves without the curve.
+    /// Only for video and audio media: images keep `source_in == 0`. Other sources come back
+    /// unchanged.
+    pub fn sub_source(&self, offset: Time, duration: Time) -> ClipSource {
+        let mut part = self.source.clone();
+        if let (
+            Some(mapping),
             ClipSource::Media {
-                source_in,
-                speed,
-                reverse,
-                loop_len,
-                ..
-            } => {
-                if let Some(len) = loop_len.filter(|len| len > &Time::ZERO) {
-                    return Self::loop_phase(source_in, len, speed.source_floor(offset));
-                }
-                if reverse {
-                    let end = self.source_end().unwrap_or(source_in);
-                    end - speed.source_floor(offset) - speed.source_ceil(duration)
-                } else {
-                    source_in + speed.source_floor(offset)
-                }
+                source_in, curve, ..
+            },
+        ) = (self.source.mapping(), &mut part)
+        {
+            *source_in = mapping.part_in(offset, duration, self.duration);
+            if let Some(curve) = curve {
+                curve.offset = curve.offset + offset;
             }
-            _ => Time::ZERO,
         }
+        part
     }
 
     /// How far the start and the end edge of a video or audio media clip can be extended, in
     /// timeline flicks, before the used source range leaves `0..media_len`. Each is at least 0.
     /// Forward, extending the start lowers `source_in` and extending the end raises
-    /// `source_end`; reversed it is the other way round. Unlimited for a looping still (it
-    /// repeats) and every other source.
+    /// `source_end`; reversed it is the other way round. Past a speed curve its end speed holds.
+    /// Unlimited for a looping still (it repeats) and every other source.
     pub fn extend_room(&self, media_len: Time) -> (Time, Time) {
-        let ClipSource::Media {
-            source_in,
-            speed,
-            reverse,
-            loop_len,
-            ..
-        } = self.source
-        else {
-            return (Time(i64::MAX), Time(i64::MAX));
-        };
-        if loop_len.is_some() {
-            return (Time(i64::MAX), Time(i64::MAX));
-        }
-        let end = self.source_end().unwrap_or(source_in);
-        let room = |t: Time| t.max(Time::ZERO);
-        // Exact limits: ceil(r p / 100) <= free source  <=>  r <= floor(free x 100 / p).
-        let below = room(speed.timeline_floor(source_in));
-        let above = room(speed.timeline_floor(media_len - end));
-        // Growing at the edge that keeps the other end of the range fixed: the whole range up to
-        // the limit, minus what the clip already uses.
-        let to_end = room(speed.timeline_floor(media_len - source_in) - self.duration);
-        let to_zero = room(speed.timeline_floor(end) - self.duration);
-        if reverse {
-            (above, to_zero)
-        } else {
-            (below, to_end)
+        match self.source.mapping() {
+            Some(m) if m.loop_len.is_none() => m.room(self.duration, media_len),
+            _ => (Time(i64::MAX), Time(i64::MAX)),
         }
     }
 
@@ -647,54 +793,19 @@ impl Clip {
     /// the offset from the start for freeze, colour, text and shape clips.
     pub fn content_at(&self, t: Time) -> Time {
         let offset = t - self.start;
-        match self.source {
-            ClipSource::Media {
-                source_in,
-                speed,
-                reverse,
-                loop_len,
-                ..
-            } => {
-                let k = speed.source_floor(offset);
-                if let Some(len) = loop_len.filter(|len| len > &Time::ZERO) {
-                    return Self::loop_phase(source_in, len, k);
-                }
-                if reverse {
-                    self.source_end().unwrap_or(source_in) - Time(1) - k
-                } else {
-                    source_in + k
-                }
-            }
-            _ => offset,
-        }
+        self.source
+            .mapping()
+            .map_or(offset, |m| m.wrapped(offset, self.duration))
     }
 
     /// The inverse of [`Clip::content_at`]: the offset from the start where `content` is shown,
     /// clamped to `0..=duration`. Exact for speeds of 1x and above; slower speeds show one source
     /// flick over several timeline flicks, so this returns the first of them.
     pub fn offset_of_content(&self, content: Time) -> Time {
-        let offset = match self.source {
-            ClipSource::Media {
-                source_in,
-                speed,
-                reverse,
-                loop_len,
-                ..
-            } => {
-                if let Some(len) = loop_len.filter(|len| len > &Time::ZERO) {
-                    let phase = (content.flicks() - source_in.flicks()).rem_euclid(len.flicks());
-                    return Time(phase).clamp(Time::ZERO, self.duration);
-                }
-                let from = if reverse {
-                    self.source_end().unwrap_or(source_in) - Time(1) - content
-                } else {
-                    content - source_in
-                };
-                speed.timeline_ceil(from)
-            }
-            _ => content,
-        };
-        offset.clamp(Time::ZERO, self.duration)
+        self.source.mapping().map_or_else(
+            || content.clamp(Time::ZERO, self.duration),
+            |m| m.offset_of(content, self.duration),
+        )
     }
 }
 
