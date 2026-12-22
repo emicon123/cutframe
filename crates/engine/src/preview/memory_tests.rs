@@ -48,7 +48,7 @@ fn setup(project: Project, vram: VramReader) -> (PreviewSetup, Receiver<Pressure
 }
 
 /// A render loop without its thread, and the messages sent to it.
-fn render_loop(
+pub(super) fn render_loop(
     setup: PreviewSetup,
     gpu: GpuContext,
     surface: Option<wgpu::Surface<'static>>,

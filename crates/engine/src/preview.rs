@@ -46,6 +46,11 @@
 //! most 60 Hz while playing, once after every change). With the preview hidden it wakes every
 //! [`HIDDEN_PLAYBACK_WAKE`] for ticks and end detection and presents nothing.
 //!
+//! **Render cache** (performance.md §4.4, [`render_cache`]): while playing forward at 1x or 2x, a
+//! frame inside a rendered segment of this very snapshot is shown from its file instead of being
+//! composited. Paused, scrubbing, in reverse, compared, or when the file's frame is late, it is
+//! composited live.
+//!
 //! **Memory** (performance.md §6, `crate::budget`): the thread picks its cache and reader limits
 //! for the machine, reads the GPU memory once a second while it is awake, and under pressure
 //! shrinks its caches, then its hardware readers, lookahead and playing resolution. The shell
@@ -65,6 +70,8 @@
 //! `on_gpu_changed` callback. Holders of the old `Arc` (readers, compositor state, an export) must
 //! drop every resource created on the old device and take the new context; `Arc::ptr_eq` tells
 //! whether a held context is still the current one.
+
+mod render_cache;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -91,10 +98,11 @@ use crate::render::overlay::{self, OverlayPass, PreviewLayout, PreviewOverlay};
 use crate::render::present::PresentPass;
 use crate::render::{
     AdapterMode, Compositor, CompositorConfig, FallbackReason, GpuContext, GpuError, GpuInfo,
-    MissingLayers, OUTPUT_FORMAT, OffscreenFrame, PreviewQuality, PreviewView, Readback,
+    LutStore, MissingLayers, OUTPUT_FORMAT, OffscreenFrame, PreviewQuality, PreviewView, Readback,
     RenderPlan, StepTimes, build_plan_with, create_canvas, present_rect, preview_render_size,
     render_size,
 };
+use crate::text::FontLibraryHandle;
 use crate::transport::{PlayState, SeekMode, TransportShared};
 
 /// Called on the preview thread after the GPU changed at runtime: the new report, and whether the
@@ -1173,6 +1181,10 @@ struct Scene {
     catalog: Arc<app_core::effects::EffectCatalog>,
     /// The project frame whose missing layer keeps the previous canvas, and since when.
     missing: Option<(i64, Instant)>,
+    luts: LutStore,
+    fonts: FontLibraryHandle,
+    /// The video layers of the frame where playback leaves the render cache next, and that frame.
+    exit: Option<(i64, Vec<Need>)>,
     /// The before/after divider: a white column of [`DIVIDER_WIDTH`] x this height.
     divider: Option<wgpu::Texture>,
 }
@@ -1189,6 +1201,8 @@ struct Composed {
     retry: Option<Duration>,
     /// Layers shown with a stale frame or without their frame (a reader was late).
     late_layers: u32,
+    /// Drawn from the render cache.
+    cached: bool,
     /// CPU time of making the plan, and of the compositor's steps.
     plan_time: Duration,
     times: StepTimes,
@@ -1231,6 +1245,9 @@ impl Scene {
             project: None,
             catalog: Arc::clone(&shared.catalog),
             missing: None,
+            luts: shared.luts.clone(),
+            fonts: shared.fonts.clone(),
+            exit: None,
             divider: None,
         }
     }
@@ -1247,7 +1264,8 @@ impl Scene {
 
     /// Composites the frame at `time` of `project` into `slot`'s canvas of `size` (the render
     /// size, render-graph.md §8). `hold` applies the missing-layer rule of §7: a layer whose
-    /// frame is missing keeps the previous canvas for [`MISSING_HOLD`].
+    /// frame is missing keeps the previous canvas for [`MISSING_HOLD`]. `cache` allows a picture of
+    /// the render cache instead of the composite ([`Self::cached`]).
     #[allow(clippy::too_many_arguments)]
     fn compose(
         &mut self,
@@ -1258,6 +1276,7 @@ impl Scene {
         time: Time,
         size: (u32, u32),
         hold: bool,
+        cache: bool,
         compare: Option<&mut Option<Canvas>>,
     ) -> Composed {
         if self
@@ -1267,6 +1286,7 @@ impl Scene {
         {
             self.readers.set_project(project);
             self.project = Some(Arc::clone(project));
+            self.exit = None;
         }
         let canvas = Canvas::ensure(slot, gpu, size);
         let started = Instant::now();
@@ -1292,14 +1312,30 @@ impl Scene {
         } else {
             MissingLayers::LeaveOut
         };
-        let outcome = self.compositor.render_with(
-            gpu,
-            encoder,
-            &plan,
-            &mut self.readers,
-            &canvas.view,
-            missing,
-        );
+        let cached = if cache && compare.is_none() {
+            self.cached(project, &plan)
+        } else {
+            None
+        };
+        let from_cache = cached.is_some();
+        let outcome = match cached {
+            Some((cached, mut frame)) => self.compositor.render_with(
+                gpu,
+                encoder,
+                &cached,
+                &mut frame,
+                &canvas.view,
+                missing,
+            ),
+            None => self.compositor.render_with(
+                gpu,
+                encoder,
+                &plan,
+                &mut self.readers,
+                &canvas.view,
+                missing,
+            ),
+        };
         let times = self.compositor.step_times();
         let frame = plan.frame;
         if outcome.drawn
@@ -1318,6 +1354,7 @@ impl Scene {
                 drawn: outcome.drawn,
                 retry: None,
                 late_layers,
+                cached: from_cache,
                 plan_time,
                 times,
             };
@@ -1336,6 +1373,7 @@ impl Scene {
             retry: (!outcome.drawn && keep)
                 .then(|| MISSING_HOLD.saturating_sub(now.duration_since(since))),
             late_layers,
+            cached: from_cache,
             plan_time,
             times,
         }
@@ -1574,6 +1612,8 @@ struct PlayRun {
 struct PlayWindow {
     skipped: u32,
     late: u32,
+    /// Frames shown from the render cache.
+    cached: u32,
     /// Largest |shown frame start - t_show| at present.
     av_offset_max: Time,
 }
@@ -1601,6 +1641,8 @@ struct Drawn {
     presented: bool,
     /// Layers of this composite that were late.
     late_layers: u32,
+    /// The picture came from the render cache.
+    cached: bool,
 }
 
 impl RenderLoop {
@@ -1970,6 +2012,7 @@ impl RenderLoop {
                     run.window.late += 1;
                     run.dropped = run.dropped.saturating_add(1);
                 }
+                run.window.cached += u32::from(drawn.is_some_and(|d| d.cached));
                 run.last = Some((frame, epoch));
                 playback.set_dropped(run.dropped);
             }
@@ -1985,9 +2028,7 @@ impl RenderLoop {
             let ahead = self.memory.limits.lookahead;
             scheduler::lookahead(&project, time, rate, looping, ahead, &mut self.needs);
             if let Some(scene) = &mut self.scene {
-                for need in &self.needs {
-                    scene.readers.prime(need.media, need.sample_time, need.pace);
-                }
+                scene.prime(&project, time, rate, looping, ahead, &self.needs);
             }
         }
         drawn.and_then(|d| d.retry.filter(|_| !d.presented))
@@ -2162,6 +2203,7 @@ impl RenderLoop {
             time,
             size,
             false,
+            false,
             compare.then_some(&mut before),
         );
         let offscreen = self.offscreen.as_mut()?;
@@ -2217,6 +2259,7 @@ impl RenderLoop {
             retry: None,
             presented: false,
             late_layers: 0,
+            cached: false,
         };
         let Some(surface_size) = self
             .window
@@ -2246,6 +2289,8 @@ impl RenderLoop {
             time,
             size,
             true,
+            // Paused, the picture is always drawn live.
+            always,
             compare.then_some(&mut before),
         );
         self.canvas = canvas;
@@ -2279,6 +2324,7 @@ impl RenderLoop {
                 retry: composed.retry,
                 presented: false,
                 late_layers,
+                cached: composed.cached,
             };
         }
 
@@ -2316,6 +2362,7 @@ impl RenderLoop {
                     retry: Some(delay),
                     presented: false,
                     late_layers,
+                    cached: composed.cached,
                 };
             }
         };
@@ -2388,6 +2435,7 @@ impl RenderLoop {
                 dropped = play.skipped + play.late,
                 skipped = play.skipped,
                 late = play.late,
+                cached_frames = play.cached,
                 av_offset_ms = (play.av_offset_max.as_seconds_f64() * 10_000.0).round() / 10.0,
                 underruns = audio.underruns,
                 ring_min_fill = audio.ring_min_fill,
@@ -2421,6 +2469,7 @@ impl RenderLoop {
             retry: composed.retry,
             presented: true,
             late_layers,
+            cached: composed.cached,
         }
     }
 

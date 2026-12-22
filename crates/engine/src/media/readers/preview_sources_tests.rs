@@ -183,6 +183,7 @@ type Published = Arc<ArcSwap<PreviewSources>>;
 fn sources(files: impl IntoIterator<Item = DerivedFile>) -> PreviewSources {
     PreviewSources {
         proxies: files.into_iter().map(|f| (f.hash.clone(), f)).collect(),
+        segments: None,
     }
 }
 

@@ -209,6 +209,7 @@ fn scrubbing_with_and_without_a_proxy() {
         scrub(&gpu, &asset, PreviewSources::default(), seeks);
         let sources = PreviewSources {
             proxies: [(hash, proxy)].into(),
+            segments: None,
         };
         scrub(&gpu, &asset, sources, seeks);
     }

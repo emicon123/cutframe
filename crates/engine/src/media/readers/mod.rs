@@ -25,7 +25,9 @@
 //! **Originals only.** [`ReaderPool::new`] reads the files of the project's media and nothing
 //! else. Only the preview's pool, made with [`ReaderPool::for_preview`], can be given derived
 //! files ([`PreviewSources`]): it reads a media's proxy where there is one, with the original's
-//! stream info, and goes back to the original when the proxy fails (`DerivedFailed`).
+//! stream info, and goes back to the original when the proxy fails (`DerivedFailed`). Rendered
+//! segments of the timeline ([`SegmentMap`]) are not media: only `ReaderPool::segment_frame`
+//! reads them.
 
 mod decode_path;
 mod image;
@@ -47,19 +49,24 @@ use arc_swap::ArcSwap;
 
 pub use decode_path::DecodePath;
 pub(crate) use decode_path::software_threads_here as software_decode_threads;
-pub use sources::PreviewSources;
+pub(crate) use sources::segment_stream;
+pub use sources::{PreviewSources, SegmentMap};
 
 use self::decode_path::{
     HwSlots, PathInputs, PathMemory, hw_decode_allowed_by_env, initial_path, software_threads_here,
 };
 use self::image::{ImageCache, ImageJob};
 use self::queue::{CPU_QUEUE_BYTES, Mode};
-use self::sources::BindingFile;
+use self::sources::{BindingFile, segment_media};
 use self::window::REVERSE_WINDOW_BYTES;
 use self::worker::{Reader, ReaderConfig, ReaderSource, Steering};
+use super::derived::DerivedFile;
 use super::error::{MediaError, MediaErrorKind};
 use crate::render::GpuContext;
-use crate::render::frames::{FetchPolicy, FrameLookup, FrameProvider, Pace, PlaceholderKind};
+use crate::render::frames::{
+    FetchPolicy, FrameLookup, FrameProvider, FrameRef, Pace, PlaceholderKind,
+};
+use crate::render::segments::Segment;
 
 #[cfg(windows)]
 use super::d3d12::{HwDevice, MIN_HW_EXTENT, READER_QUEUE_DEPTH};
@@ -346,6 +353,8 @@ struct Derived {
     failed: HashSet<String>,
     /// Lookups answered from proxies in this frame.
     proxy_layers: u32,
+    /// Bindings of the segments of `bound` played so far, by hash.
+    segments: HashMap<String, Arc<Binding>>,
 }
 
 impl Derived {
@@ -357,6 +366,21 @@ impl Derived {
             .filter(|file| !binding.webp_animation && !self.failed.contains(&file.hash))
             .filter(|_| binding.video.is_some())
             .map_or_else(|| binding.original.clone(), BindingFile::proxy)
+    }
+
+    /// Whether the render-cache segment `hash` may be read.
+    fn has_segment(&self, hash: &str) -> bool {
+        let map = self.bound.segments.as_ref();
+        map.is_some_and(|map| map.ready.iter().any(|(_, file)| file.hash == hash))
+            && !self.failed.contains(hash)
+    }
+
+    /// The segment that shows frame `frame` of `project`, unless its file failed.
+    fn segment_at(&self, project: &Arc<Project>, frame: i64) -> Option<&(Segment, DerivedFile)> {
+        let map = self.bound.segments.as_ref()?;
+        map.at(frame).filter(|(_, file)| {
+            Arc::ptr_eq(&map.project, project) && !self.failed.contains(&file.hash)
+        })
     }
 }
 
@@ -387,6 +411,7 @@ impl ReaderPool {
             published: sources,
             failed: HashSet::new(),
             proxy_layers: 0,
+            segments: HashMap::new(),
         });
         pool
     }
@@ -542,11 +567,15 @@ impl ReaderPool {
                 }
             }
         }
-        let bindings = &self.bindings;
+        let (bindings, derived) = (&self.bindings, &self.derived);
         self.readers.retain(|reader| {
             bindings
                 .get(&reader.media())
                 .is_some_and(|b| b.source == reader.source())
+                || reader
+                    .derived()
+                    .zip(derived.as_ref())
+                    .is_some_and(|(hash, derived)| derived.has_segment(hash))
         });
     }
 
@@ -561,10 +590,16 @@ impl ReaderPool {
         if Arc::ptr_eq(&published, &derived.bound) {
             return;
         }
+        derived.bound = published;
+        let bound = &derived.bound;
+        let segment = |hash: &String| {
+            let map = bound.segments.as_ref();
+            map.is_some_and(|map| map.ready.iter().any(|(_, file)| file.hash == *hash))
+        };
         derived
             .failed
-            .retain(|hash| published.proxies.contains_key(hash));
-        derived.bound = published;
+            .retain(|hash| bound.proxies.contains_key(hash) || segment(hash));
+        derived.segments.retain(|hash, _| segment(hash));
         self.rebind();
     }
 
@@ -574,13 +609,85 @@ impl ReaderPool {
         self.derived.as_ref().map_or(0, |d| d.proxy_layers)
     }
 
-    /// A derived file failed: reports it once and reads the original from now on.
+    /// The picture of frame `frame` of `project` from the render cache, when its segment is ready
+    /// and that very frame is decoded; `None`: draw the frame live. Steers the segment's reader
+    /// either way. Call [`FrameProvider::begin_frame`] first; `project` must be the snapshot on
+    /// screen (a segment of any other one is never used).
+    pub(crate) fn segment_frame(&mut self, project: &Arc<Project>, frame: i64) -> Option<FrameRef> {
+        let (media, binding, sample_time) = self.segment_source(project, frame)?;
+        let (reverse, steering) = self.steering(FetchPolicy::BestAvailable, Pace::NORMAL);
+        let index = self.pick(media, &binding, sample_time, reverse)?;
+        let reader = &mut self.readers[index];
+        reader.last_used = Instant::now();
+        reader.used_in_frame = self.frame;
+        match reader.lookup(sample_time, steering, FetchPolicy::BestAvailable) {
+            FrameLookup::Exact(frame) => Some(frame),
+            FrameLookup::Failed(_) => {
+                self.derived_failed(&binding.hash);
+                None
+            }
+            FrameLookup::Stale(_) | FrameLookup::Missing => None,
+        }
+    }
+
+    /// Playback gets to `frame` soon, the first one of a segment: [`Self::prime`] for its file.
+    pub(crate) fn prime_segment(&mut self, project: &Arc<Project>, frame: i64) {
+        if let Some((media, binding, sample_time)) = self.segment_source(project, frame) {
+            self.prime_binding(media, &binding, sample_time, Pace::NORMAL);
+        }
+    }
+
+    /// The segments of `project` that can be played, in time order.
+    pub(crate) fn segments(&self, project: &Arc<Project>) -> impl Iterator<Item = &Segment> {
+        let derived = self.derived.as_ref();
+        let map = derived.and_then(|derived| derived.bound.segments.as_ref());
+        map.filter(|map| Arc::ptr_eq(&map.project, project))
+            .into_iter()
+            .flat_map(|map| &map.ready)
+            .filter(move |(_, file)| derived.is_some_and(|d| !d.failed.contains(&file.hash)))
+            .map(|(segment, _)| segment)
+    }
+
+    /// Whether the bound segments were made with these generations of LUTs and fonts.
+    pub(crate) fn segments_match(&self, luts: u64, fonts: u64) -> bool {
+        let derived = self.derived.as_ref();
+        derived
+            .and_then(|derived| derived.bound.segments.as_ref())
+            .is_some_and(|map| (map.luts, map.fonts) == (luts, fonts))
+    }
+
+    /// Where frame `frame` of `project` is in the render cache: the file, and the time in it.
+    fn segment_source(
+        &mut self,
+        project: &Arc<Project>,
+        frame: i64,
+    ) -> Option<(MediaId, Arc<Binding>, Time)> {
+        let derived = self.derived.as_mut()?;
+        let (segment, file) = derived.segment_at(project, frame)?;
+        let media = segment_media(&file.hash)?;
+        let rate = project.settings.frame_rate;
+        let middle = Time(rate.frame_duration().flicks() / 2);
+        let sample_time = Time::from_frames(frame - segment.first_frame, rate) + middle;
+        let binding = match derived.segments.get(&file.hash) {
+            Some(binding) => Arc::clone(binding),
+            None => {
+                let binding = Arc::new(sources::segment_binding(file, project));
+                let hash = file.hash.clone();
+                derived.segments.insert(hash, Arc::clone(&binding));
+                binding
+            }
+        };
+        Some((media, binding, sample_time))
+    }
+
+    /// A derived file failed: reports it once and reads the original from now on (for a segment:
+    /// the timeline is drawn live).
     fn derived_failed(&mut self, hash: &str) {
         let Some(derived) = &mut self.derived else {
             return;
         };
         if derived.failed.insert(hash.to_owned()) {
-            tracing::warn!(hash, "a derived video file failed; reading the original");
+            tracing::warn!(hash, "a derived video file failed; doing without it");
             self.notifier.derived_failed(hash);
         }
         self.rebind();
@@ -603,6 +710,10 @@ impl ReaderPool {
     /// Export renders as if playing at 1x. Steers every later lookup (see `steering`).
     pub fn set_rate(&mut self, rate: i8) {
         self.rate = rate;
+    }
+
+    pub(crate) fn rate(&self) -> i8 {
+        self.rate
     }
 
     /// Which reader direction serves a layer of `pace` (true: GOP-reverse), and how its lookups
@@ -662,6 +773,10 @@ impl ReaderPool {
         if binding.webp_animation {
             return;
         }
+        self.prime_binding(media, &binding, sample_time, pace);
+    }
+
+    fn prime_binding(&mut self, media: MediaId, binding: &Binding, sample_time: Time, pace: Pace) {
         let source = binding.source;
         let frame = self.frame;
         let (reverse, steering) = self.steering(FetchPolicy::BestAvailable, pace);
@@ -697,7 +812,7 @@ impl ReaderPool {
                     let index = lru(&self.readers, &free)?;
                     self.readers.remove(index);
                 }
-                let reader = self.spawn(media, &binding, reverse)?;
+                let reader = self.spawn(media, binding, reverse)?;
                 self.readers.push(reader);
                 Some(self.readers.len() - 1)
             });
