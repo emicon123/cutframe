@@ -195,7 +195,12 @@ impl<'c> VideoReader<'c> {
             if self.cancel.load(Ordering::Relaxed) {
                 return Err(cancelled());
             }
-            match self.input.read_packet()? {
+            let packet = self.input.read_packet()?;
+            if self.cancel.load(Ordering::Relaxed) {
+                // The interrupted read may have cut the packet short.
+                return Err(cancelled());
+            }
+            match packet {
                 Some(packet) if packet.stream_index as usize == self.index => {
                     match self.decoder.send_packet(Some(&packet)) {
                         Ok(()) => {
@@ -254,6 +259,7 @@ impl<'c> VideoReader<'c> {
     }
 
     fn seek_ticks(&mut self, ts: i64) -> Result<(), MediaError> {
+        self.input.clear_error();
         // SAFETY: an opened input context and a valid stream index.
         let ret = unsafe {
             ffi::avformat_seek_file(
@@ -346,5 +352,40 @@ impl<'c> VideoReader<'c> {
         best.map(|frame| (frame, decoded > 1)).ok_or_else(|| {
             MediaError::new(MediaErrorKind::Damaged, "the video stream has no frames")
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A read interrupted by a newer seek leaves an error in FFmpeg's I/O context, which the MP4
+    /// demuxer used to return at the end of the file for ever after.
+    #[test]
+    fn the_end_is_found_after_an_interrupted_read() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/media/prores4444-alpha.mov");
+        let info = crate::media::probe(&path).expect("probe").info;
+        let cancel = AtomicBool::new(false);
+        let index = info.video.expect("video").stream_index;
+        let mut reader = VideoReader::open(&path, index, info.origin, &cancel).expect("open");
+        let count = |reader: &mut VideoReader<'_>| {
+            let mut frames = 0;
+            while reader.next_frame().expect("a frame or the end").is_some() {
+                frames += 1;
+            }
+            frames
+        };
+        let frames = count(&mut reader);
+        assert!(frames > 1);
+        reader.seek(Time::ZERO).expect("seek");
+        cancel.store(true, Ordering::Relaxed);
+        let interrupted = std::iter::from_fn(|| reader.input.read_packet().transpose())
+            .find_map(Result::err)
+            .expect("the read is interrupted");
+        assert_eq!(interrupted.kind, MediaErrorKind::Cancelled);
+        cancel.store(false, Ordering::Relaxed);
+        reader.seek(Time::ZERO).expect("seek");
+        assert_eq!(count(&mut reader), frames);
     }
 }

@@ -144,6 +144,19 @@ impl<'c> Input<'c> {
         name.split(',').next().unwrap_or_default().to_owned()
     }
 
+    /// Forgets the I/O error of an interrupted read. FFmpeg keeps the last error in the I/O
+    /// context, also across a seek, and the MP4 demuxer returns it instead of the end of the
+    /// file: without this a reader that was interrupted once never finds the end again.
+    pub(crate) fn clear_error(&mut self) {
+        // SAFETY: an opened input context; `pb` is NULL or its I/O context, used by nobody else
+        // during this call.
+        unsafe {
+            if let Some(pb) = (*self.as_mut_ptr()).pb.as_mut() {
+                pb.error = 0;
+            }
+        }
+    }
+
     /// The next packet, `Ok(None)` at the end of the file.
     pub(crate) fn read_packet(&mut self) -> Result<Option<rsmpeg::avcodec::AVPacket>, MediaError> {
         let mut packet = rsmpeg::avcodec::AVPacket::new();
