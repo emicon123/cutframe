@@ -831,10 +831,33 @@ impl AppState {
         }
     }
 
+    /// A state without a window, preview or files.
+    #[cfg(test)]
+    pub fn for_tests(project: Project) -> Self {
+        Self::new(
+            project,
+            RecoveryStore::new(PathBuf::new(), uuid::Uuid::now_v7()),
+            JobManager::for_tests(),
+            Arc::new(Previews::new(None)),
+        )
+    }
+
     #[cfg(test)]
     pub fn test_edit(&self, edit: impl FnOnce(&mut Document) -> Result<Option<()>, CommandError>) {
         self.apply(|session| session.edit(edit).map_err(IpcError::from))
             .expect("edit");
+    }
+
+    /// [`AppState::test_edit`] that gives the state the UI would get (for measurements).
+    #[cfg(test)]
+    pub fn test_edit_state(
+        &self,
+        edit: impl FnOnce(&mut Document) -> Result<Option<()>, CommandError>,
+    ) -> ProjectState {
+        self.apply(|session| session.edit(edit).map_err(IpcError::from))
+            .expect("edit")
+            .expect("the edit changes something")
+            .1
     }
 
     /// [`AppState::open_compound`] without a window.
@@ -1103,13 +1126,7 @@ mod tests {
     }
 
     fn app_state() -> AppState {
-        let recovery = crate::recovery::RecoveryStore::new(PathBuf::new(), uuid::Uuid::now_v7());
-        AppState::new(
-            Project::new("Test"),
-            recovery,
-            crate::jobs::JobManager::for_tests(),
-            std::sync::Arc::new(crate::previews::Previews::new(None)),
-        )
+        AppState::for_tests(Project::new("Test"))
     }
 
     #[test]

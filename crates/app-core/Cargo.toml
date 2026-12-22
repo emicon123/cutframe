@@ -10,6 +10,9 @@ publish.workspace = true
 [features]
 # Derives `specta::Type` so the Tauri shell can expose model types over IPC.
 specta = ["dep:specta"]
+# The `testing` module: generated projects for tests and benchmarks (`src-tauri` enables it for its
+# tests only, so it never ships).
+test-support = []
 
 [dependencies]
 serde.workspace = true

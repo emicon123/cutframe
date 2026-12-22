@@ -399,6 +399,37 @@ ignored release test in `src-tauri/src/bench.rs` prints a table, in under a minu
 | Segment analysis of the whole hour (background) | ≤ 2 s |
 | `drawTimeline` at 500 clips, zoomed in and whole project (Vitest with a stub context; e2e hook on the real canvas) | ≤ 4 ms / ≤ 8 ms |
 
+To open the same project in the app (its media is offline), write it to a file:
+`CUTFRAME_LONG_PROJECT_OUT=<path>.cutframe cargo test -p app-core write_long_project -- --ignored`,
+with `CUTFRAME_LONG_PROJECT_CLIPS=1000` for the variant.
+
+**Measured** (B8, 2026-12-22, release, the development PC with its usual programs open, no build
+running; p95 in ms, range of three runs):
+
+| | 500 clips | 1,000 clips |
+|---|---|---|
+| Split / trim / move / ripple delete | 0.75–0.92 / 0.83–1.12 / 0.83–1.40 / 0.74–1.01 | 1.63–2.25 / 1.94–2.62 / 2.02–2.93 / 1.83–2.47 |
+| Command + state + JSON, all kinds and gesture steps | 1.91–3.85 | 4.12–6.44 |
+| `ProjectState` JSON | 528 kB | 1,040 kB |
+| `build_plan` | 0.009–0.014 | 0.011–0.018 |
+
+500 clips meet the targets, except that single runs of trim, move and ripple delete pass 1 ms.
+1,000 clips miss the command, state and JSON targets at p95; the medians are 0.7–1.3 ms and
+2.6–3.0 ms. Causes:
+
+- **Commands copy the whole project twice** (the draft of `Document`, then the command's own next
+  state), then validate it and free the old one. One copy of 1,000 clips is 4,100 allocations and
+  1.1 MB (0.2–0.4 ms); validation is 0.15–0.3 ms.
+- **The history keeps a full copy of the tracks per entry:** 500 trims hold 256 MB at 500 clips
+  and 512 MB at 1,000.
+- **JSON** is almost half of the state's time, and 94 % of it is clips (about 980 bytes each).
+  History entries are 13 kB (1.3 %), and the history panel shows them, so step 4 below would gain
+  nothing and is dropped.
+
+The fix for the first two is a copy-on-write clip list (`Track.clips` behind an `Arc`), so copies
+and history entries share the tracks an edit does not touch. It changes a type that `engine` and
+the tests build in many places, so it is a task of its own. It was not prototyped.
+
 **Known costs, in the order to fix them if the numbers say so:**
 
 1. `cutsOf` copies and sorts all clips of every video track on every draw. Cache it per `clips`
@@ -407,7 +438,7 @@ ignored release test in `src-tauri/src/bench.rs` prints a table, in under a minu
    first visible one. The same helper serves `hitTest`.
 3. `Timeline.tsx` rebuilds `mediaById` and `offline` after every `project-changed`. Memoise on
    content, not on array identity.
-4. Every gesture step sends the full snapshot, including up to 500 history labels. If the 4 ms
+4. (Dropped, see above.) Every gesture step sends the full snapshot, including up to 500 history labels. If the 4 ms
    target is missed, first leave `history.entries` out of gesture steps. Patches would need an
    amendment of ADR-0003 and are not planned.
 

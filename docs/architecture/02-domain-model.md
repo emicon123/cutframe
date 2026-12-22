@@ -14,7 +14,10 @@ The model is `crates/app-core`. It is plain data plus pure rules:
   what exports `ui/src/bindings.ts`);
 - no file I/O, no clocks, no threads, no GPU, no FFmpeg — those are the shell's or the engine's job;
 - nothing mutates a `Project` directly: every change goes through a `Command` applied by a
-  `Document` ([03](03-edit-model.md)).
+  `Document` ([03](03-edit-model.md));
+- `testing/` (tests and the `test-support` feature only, never in the app) generates projects:
+  `long_project(500)` is the one-hour timeline of the benchmark in `src-tauri/src/bench.rs`
+  (design [performance.md](../design/performance.md) §5).
 
 ```mermaid
 flowchart LR

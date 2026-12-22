@@ -18,6 +18,8 @@ pub mod serialization;
 pub mod shape;
 pub mod speed_curve;
 pub mod subtitles;
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing;
 pub mod text;
 pub mod time;
 pub mod timeline;

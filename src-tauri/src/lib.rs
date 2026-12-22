@@ -1,6 +1,8 @@
 //! Desktop shell: wires the engine and the project model to the UI through Tauri.
 
 mod autosave;
+#[cfg(test)]
+mod bench;
 mod captions;
 #[cfg(test)]
 mod compound_tests;
