@@ -59,10 +59,8 @@ fn project(folder: &Path, catalog: &EffectCatalog, layers: usize, looks: usize) 
     for n in 0..layers {
         // The same file again starts elsewhere, so it needs a decoder of its own.
         let from = Time::from_seconds((n / assets.len()) as i64 * 8);
-        let mut clip = Clip {
-            source: ClipSource::media_at(assets[n % assets.len()].id, from),
-            ..Clip::color("V", Time::ZERO, Time::from_seconds(SECONDS), Rgba8::BLACK)
-        };
+        let mut clip = Clip::color("V", Time::ZERO, Time::from_seconds(SECONDS), Rgba8::BLACK);
+        clip.source = ClipSource::media_at(assets[n % assets.len()].id, from);
         let visual = clip.visual.as_mut().unwrap();
         let scale = 1.0 - n as f32 * 0.1;
         visual.opacity.value = 0.8;

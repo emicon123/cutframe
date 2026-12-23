@@ -514,11 +514,11 @@ manual checks on a friend's Mac are occasional.
 
 | ID | Feature | Notes | Status |
 |---|---|---|---|
-| F3.46 | Proxy media: generate, toggle, auto-use for 4K / heavy codecs | | ? |
-| F3.47 | Render cache: pre-render heavy timeline sections | | ? |
-| F3.48 | Background analysis jobs queue (waveforms, proxies, stabilisation, transcription) | ADR: long-running jobs | ? |
-| F3.49 | Smooth editing of long timelines (1h+, hundreds of clips) | | ? |
-| F3.50 | Memory and GPU budget management with graceful degradation | | ? |
+| F3.46 | Proxy media: generate, toggle, auto-use for 4K / heavy codecs | 0700 (`performance.md` §4): H.264 proxies up to 1920 px (LGPL encoders with the OS software fallback, GOP 10, exact source timestamps, no audio), made automatically for video above 1080p and heavy codecs or by hand from the media bin; *Use proxies* in the preview quality menu, "Proxy" badge, shared size limit (20 GB) with LRU clean-up. Only the preview can read them (`ReaderPool::for_preview`); export, stills and analysis cannot (red/blue test). Not in the project file, no undo step. Exact frame after a 4K HEVC seek, p95 on the Iris Xe: 657 → 50 ms (iPhone 4K30), 606 → 47 ms (Android 4K60). Engine, shell and Vitest tests, `21-performance.spec.ts`. Not manually tested on a Mac | done |
+| F3.47 | Render cache: pre-render heavy timeline sections | 0700 (`performance.md` §4.4): heavy sections are rendered from the originals in pieces of up to 5 s when idle or with *Render preview*, named by a hash of what is drawn (undo and redo hit again), shown only while playing forward at 1x or 2x; orange/blue/green strip under the ruler. Iris Xe, five 4K HEVC layers with three effects: 310 → 2 dropped frames in 9 s; usually one frame drops at a 5 s boundary. Proptests, live-against-cached test, Vitest, `21-performance.spec.ts`. Not manually tested on a Mac | done |
+| F3.48 | Background analysis jobs queue (waveforms, proxies, stabilisation, transcription) | 0700 (`performance.md` §3): kinds with their own policy, priorities, per-kind limits, one lane for proxies and rendered previews that yields to playback, export, recording and edits, dedupe, `listJobs` / `jobs-changed`; transcription, face blur and object tracking moved onto it with their IPC unchanged; job list with Cancel in the top bar. Stabilisation does not exist yet (task 0770). Rust and Vitest tests, `21-performance.spec.ts` | done |
+| F3.49 | Smooth editing of long timelines (1h+, hundreds of clips) | 0700 (`performance.md` §5): benchmark with a generated 1 h project (`long_timeline`). Clips are shared between the project and its history: 500 trims hold 5 MB instead of 256 MB; edits at 500 clips p95 0.3–0.5 ms; a clip edit no longer re-renders the timeline's React components. At 500 clips all targets are met; at 1,000 clips an edit can pass 1 ms, and state + JSON takes up to 6.5 ms (target 4) for 1.04 MB (target 1) | done |
+| F3.50 | Memory and GPU budget management with graceful degradation | 0700 (`performance.md` §6): limits for caches and readers by adapter, video memory and RAM (`engine::budget`), video-memory pressure from DXGI with four steps of degradation and recovery, checked on both GPUs with a forced budget; memory, readers and per-step times in the present-rate log. macOS has no reading and keeps fixed limits | done |
 
 ### Pro editing workflow
 

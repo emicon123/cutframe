@@ -679,9 +679,10 @@ fn cost_of_the_parts_of_a_frame() {
         clip.visual.as_mut().expect("visual").opacity.value = 0.9;
         clip
     };
-    let video = |provider: &Synthetic, n: usize| Clip {
-        source: ClipSource::media_at(provider.frames[n].0, Time::ZERO),
-        ..still(n)
+    let video = |provider: &Synthetic, n: usize| {
+        let mut clip = still(n);
+        clip.source = ClipSource::media_at(provider.frames[n].0, Time::ZERO);
+        clip
     };
     // The media the plans need to know; the frames come from the synthetic providers.
     let assets = |provider: &Synthetic, size: (u32, u32)| -> Vec<MediaAsset> {
