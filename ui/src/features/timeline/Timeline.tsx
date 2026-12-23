@@ -77,6 +77,7 @@ import { mediaDragStore, registerDropZone } from "@/stores/mediaDragStore";
 import { displayTime, playheadStore } from "@/stores/playheadStore";
 import { useProjectStore } from "@/stores/projectStore";
 import { keyframeSelectionStore } from "@/stores/keyframeSelectionStore";
+import { renderCacheStore, shownRenderCache } from "@/stores/renderCacheStore";
 import { selectionStore } from "@/stores/selectionStore";
 import {
   holdManualScroll,
@@ -95,6 +96,7 @@ import {
 
 import {
   DEFAULT_VIEWPORT,
+  RULER_HEIGHT,
   TIMELINE_CANVAS_TEST_ID,
   TIMELINE_SCROLLBAR_TEST_ID,
   TRACK_GAP,
@@ -110,6 +112,7 @@ import {
 } from "./geometry";
 import { addMediaClips } from "./addActions";
 import { createAutoScroll, USER_HOLD_MS } from "./autoScroll";
+import { cacheStateAt } from "./cacheStrip";
 import { ClipContextMenu } from "./ClipContextMenu";
 import { CompoundBreadcrumb } from "./CompoundBreadcrumb";
 import { openCompoundClip } from "./compounds";
@@ -657,6 +660,7 @@ function TimelineCanvas({ contentHeight }: { contentHeight: number }) {
         trackHeight: useUiStore.getState().trackHeight,
         thumbnailSize: useUiStore.getState().thumbnailSize,
         range: timelineViewStore.getState().range,
+        renderCache: shownRenderCache(),
         offlineLabel: t.timeline.offline,
         drop: dropRef.current,
         selected,
@@ -699,6 +703,19 @@ function TimelineCanvas({ contentHeight }: { contentHeight: number }) {
     canvas.addEventListener("pointerleave", onSkimLeave);
     canvas.addEventListener("pointerdown", onSkimLeave);
     window.addEventListener("blur", onSkimLeave);
+    // What the strip on the ruler says under the pointer, in words.
+    const onHintMove = (event: PointerEvent) => {
+      const rect = canvas.getBoundingClientRect();
+      const { ranges, stale } = shownRenderCache();
+      const state =
+        event.buttons === 0 && event.clientY - rect.top < RULER_HEIGHT
+          ? cacheStateAt(ranges, viewport(), size.width, event.clientX - rect.left)
+          : null;
+      const hint = state === null ? "" : t.timeline.renderCache[state];
+      const title = hint && stale ? t.timeline.renderCache.stale(hint) : hint;
+      if (canvas.title !== title) canvas.title = title;
+    };
+    canvas.addEventListener("pointermove", onHintMove);
     const unsubscribeSkimming = useUiStore.subscribe((s, prev) => {
       if (!s.skimming && prev.skimming) skimmer.leave();
     });
@@ -715,6 +732,7 @@ function TimelineCanvas({ contentHeight }: { contentHeight: number }) {
     const unsubscribeSelection = selectionStore.subscribe(requestDraw);
     const unsubscribeKeyframes = keyframeSelectionStore.subscribe(requestDraw);
     const unsubscribeView = timelineViewStore.subscribe(requestDraw);
+    const unsubscribeRenderCache = renderCacheStore.subscribe(requestDraw);
     // Track height and thumbnail size are preferences; changing them only redraws (F2.93).
     const unsubscribeUi = useUiStore.subscribe((s, prev) => {
       if (s.trackHeight !== prev.trackHeight || s.thumbnailSize !== prev.thumbnailSize) requestDraw();
@@ -819,12 +837,14 @@ function TimelineCanvas({ contentHeight }: { contentHeight: number }) {
       canvas.removeEventListener("pointerleave", onSkimLeave);
       canvas.removeEventListener("pointerdown", onSkimLeave);
       window.removeEventListener("blur", onSkimLeave);
+      canvas.removeEventListener("pointermove", onHintMove);
       unsubscribeSkimming();
       unsubscribeProject();
       unsubscribePlayhead();
       unsubscribeSelection();
       unsubscribeKeyframes();
       unsubscribeView();
+      unsubscribeRenderCache();
       unsubscribeUi();
       products.clear();
       detachPointer();

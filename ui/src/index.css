@@ -37,6 +37,10 @@
   --track-main: oklch(0.235 0.018 292);
   --ruler: oklch(0.23 0.01 285);
   --playhead: oklch(0.72 0.2 15);
+  /* Strip on the ruler: heavy parts not rendered, being rendered and ready for the preview. */
+  --cache-needed: oklch(0.72 0.17 50);
+  --cache-rendering: oklch(0.65 0.17 250);
+  --cache-ready: oklch(0.72 0.17 150);
   --clip-video: oklch(0.55 0.15 292);
   --clip-audio: oklch(0.6 0.13 165);
   --clip-text: oklch(0.7 0.14 75);

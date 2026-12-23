@@ -4,12 +4,13 @@
  * of it. Read-only except the dialog queue: specs change the project through the UI or the
  * tauri-specta commands, never through this object.
  */
-import type { TransportStateView } from "@/bindings";
+import type { RenderCacheRange, TransportStateView } from "@/bindings";
 import type { Box, Point } from "@/features/preview/manipulate";
 import { usePreviewStore } from "@/features/preview/previewStore";
 import { type DialogAnswer, type DialogRequest, dialogQueue } from "@/lib/dialogs";
 import { playheadStore } from "@/stores/playheadStore";
 import { type ProjectState, useProjectStore } from "@/stores/projectStore";
+import { renderCacheStore, shownRenderCache } from "@/stores/renderCacheStore";
 
 import { createTimelineGeometryHooks, type TimelineGeometryHooks } from "./timelineGeometry";
 
@@ -40,6 +41,12 @@ export type CutframeE2E = {
     canvasRect: Box;
     region: { clip: string; origin: Point; u: Point; v: Point } | null;
   };
+  /**
+   * The strip on the ruler: the heavy parts of the open timeline (flicks, in time order) and
+   * whether each is `needed`, `rendering` or `ready`. `stale`: the timeline was edited after the
+   * project revision they were computed for, and the strip is dimmed. `null` before the first view.
+   */
+  renderCache(): { projectRevision: number; stale: boolean; ranges: readonly RenderCacheRange[] } | null;
 };
 
 declare global {
@@ -61,6 +68,10 @@ export function createE2EHooks(): CutframeE2E {
     preview: () => {
       const { layout } = usePreviewStore.getState();
       return { dpr: window.devicePixelRatio, canvasRect: layout.canvasRect, region: layout.region ?? null };
+    },
+    renderCache: () => {
+      const { view } = renderCacheStore.getState();
+      return view && { projectRevision: view.projectRevision, ...shownRenderCache() };
     },
   };
 }

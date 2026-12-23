@@ -2172,6 +2172,17 @@ export const en = {
       freezeRefused: "A compound clip has no frame to freeze",
       openInstead: "Open the compound clip and freeze a clip inside it.",
     },
+    /** Timeline menu: renders the heavy parts ahead for smooth playback (`performance.md` §7). */
+    renderPreview: "Render preview",
+    clearPreview: "Delete rendered preview",
+    renderPreviewFailed: "The preview could not be rendered",
+    /** Tooltip of the coloured strip on the ruler. */
+    renderCache: {
+      needed: "Orange: a heavy part, not rendered yet. Playback may skip frames here",
+      rendering: "Blue: a heavy part, being rendered now",
+      ready: "Green: a heavy part, rendered. It plays smoothly",
+      stale: (state: string) => `${state} (may be out of date after the last edit)`,
+    },
     rippleTrim: "Ripple trim",
     rippleTrimOn: "Ripple trim on: a trimmed edge moves the later clips",
     rippleTrimOff: "Ripple trim off",

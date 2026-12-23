@@ -20,6 +20,7 @@ ui/src/App.tsx       providers, the two views, the global dialogs
 | `startJobSync()` | listens to `job-progress`, `media-job-report`, `job-finished`; feeds the import store and `jobResults` |
 | `startJobListSync()` | subscribes to `jobs-changed` and `job-progress`, then fetches `listJobs`; feeds `jobStore` |
 | `startProxySync()` | subscribes to `proxy-states-changed` and `proxy-layers-changed`, then fetches `getProxyStates`; feeds `proxyStore` |
+| `startRenderCacheSync()` | subscribes to `render-cache-changed`, then fetches `getRenderCache` (dropped if an event came first); feeds `renderCacheStore` |
 | `startProjectSync()` | subscribes to `project-changed`, `quit-requested`, `open-file-requested`, `app-info-changed`, cancels a stale gesture, fetches the first state, opens the launch path, then offers recovery |
 | `installShortcuts()` | one `keydown` listener that resolves the action registry |
 | `loadPreferences()` | fetches preferences, stores them and applies the UI language |
@@ -107,6 +108,12 @@ flowchart LR
   menu makes and removes proxies of the selected items that allow it (`proxyActions.ts`). Only jobs
   started there report a failure as a toast; automatic ones fail quietly. The size limit and the two
   automatic options are form fields of Preferences → Cache, sent by Save.
+- Render cache (task 0700, design `performance.md` §7): a 3 px strip at the bottom of the timeline
+  ruler marks the heavy parts: orange not rendered, blue being rendered, green ready; at 40 % opacity
+  after an edit until Rust has looked at the timeline again. Hovering a part on the ruler says the
+  same in words (the canvas's `title`, set without React). *Render preview* and *Delete rendered
+  preview* are in the right-click menu of an empty lane (`cacheActions.ts`); only a job started there
+  reports a failure as a toast.
 - `TopBar` shows the project name, the main menu and undo/redo buttons built from the action
   registry. Export (File → Export…, Ctrl+E; enabled whenever the timeline has content) opens
   `ExportDialog` (`features/export/`): a *Video / Audio only / Current frame* choice (task 0400)
@@ -174,6 +181,7 @@ directly, so a drag or a playhead move does not re-render React.
 | `importStore` | `stores/importStore.ts` | `create` | running import/background jobs, per-file results, the last import summary |
 | `jobStore` | `stores/jobStore.ts` | `create` | every unfinished job Rust lists (`JobList`, start order) with live progress and the *cancelling* flag; `applyList` drops a list whose `revision` is not newer, progress of an unlisted job is ignored |
 | `proxyStore` | `stores/proxyStore.ts` | `create` | the proxy state per media id (`applyStates` drops states whose `revision` is not newer) and `layers`, the number of preview layers drawn from proxies |
+| `renderCacheStore` | `stores/renderCacheStore.ts` | `createStore` | the latest `RenderCacheView` (an older `projectRevision` is ignored, the same one replaces), the revision that opened the shown timeline (older views are of another project or compound level: no strip) and the one of the last edit (older views are stale; a save is not an edit) |
 | `mediaDragStore` | `stores/mediaDragStore.ts` | `create` | the media item being dragged from the panel to the timeline |
 | `relinkStore` | `features/media-bin/relinkStore.ts` | `create` | the relink dialog's target and per-file outcomes |
 | `preferencesStore` | `features/preferences/preferencesStore.ts` | `create` | the preferences dialog's draft and the applied `Preferences` |
@@ -201,6 +209,8 @@ ui/src/ipc/projectSync.ts   events → stores, startup sequence
 ui/src/ipc/jobSync.ts       job events → importStore + jobResults
 ui/src/ipc/jobListSync.ts   jobs-changed + job-progress → jobStore
 ui/src/ipc/proxySync.ts     proxy-states-changed + proxy-layers-changed → proxyStore
+ui/src/ipc/renderCacheSync.ts  render-cache-changed → renderCacheStore
+ui/src/ipc/jobFailure.ts    toast for a failed job the user started
 ui/src/ipc/jobResults.ts    correlates media-job-report with job-finished for features that await a job
 ui/src/ipc/gesture.ts       coalesced gesture transport (ADR-0006)
 ui/src/ipc/media.ts         media:// URLs with ?v=previewVersion
@@ -301,6 +311,7 @@ registered once.
 | `editActions.ts` | split, delete, ripple delete, trim to playhead, copy/cut/paste/duplicate, magnetic, freeze frame, reverse, markers, `addBeatMarker` (**B**: one `addMarker` per tap at the drawn playhead, a toast when no clip with sound is under it) |
 | `TrackHeaders.tsx` | the header column; video and audio tracks get the track volume button (`VolumePopover`, `setTrackVolume`, works on locked tracks, double-click resets to 100 %) and a 3 px level meter along the bottom (F2.81, F2.82) |
 | `renderer.ts` | canvas 2D drawing: ruler, lanes, clips (filmstrip, waveform, label shade, speed/reverse/freeze badges, link and group markers), gap, offline hatch, drop ghost, snap line, marquee |
+| `cacheStrip.ts` | the render cache strip: ranges in view → whole-pixel bars (at least 2 px), the state under a pixel, drawing |
 | `clipVisuals.ts` | source range → filmstrip frame/tile mapping (`clipSourceMap`: `sourceIn .. sourceEnd`, mirrored when reversed, one frame for a freeze; `sourceAt` interpolates in `ClipView.speedCurve.map` for a clip with a speed curve, the mapping itself stays in Rust), waveform zoom levels (`buildPeakLevels`), filmstrip and waveform drawing |
 | `transitions.ts` | **pure** transitions (task 0550): cuts of a video track (`cutsOf`, `locateCut`), the window `[cut - floor(d/2), cut + ceil(d/2))`, the no-handle bands from `ClipView.handles` (`missingBands`), block span and rows (lower half of the clip body, at least 12 px), `transitionHit` (edges / body), `cutAtEdge`, `cutDropTarget` (nearest cut within 32 px for a library drag), `edgeDragDuration` (absolute duration, twice the drag, whole frames, at least `MIN_TRANSITION_FRAMES`) and `applyToAllClips` |
 | `keyframeMarks.ts` | **pure** keyframe diamonds of the selected clips (task 0520, F2.58): one per clip-local time (all properties), drawing position, hit-testing, press selection (`pressMarks`), and the `moveKeyframes` offset of a drag (`keyDragOffset`: whole frames rounded like Rust, snapped to playhead / markers / clip edges, `clipOffset` clamps per clip as Rust does) |
@@ -900,7 +911,8 @@ dialog (also used by `importFromDialog` in place of Rust's `importMediaDialog`),
 geometry in client px (`e2e/timelineGeometry.ts`, built on `features/timeline/geometry.ts` and the
 `timeline-canvas` element; `hitTest` agrees with it in its test), the `projectStore` snapshot,
 the playhead and the paused preview's layout (`preview()`: canvas rectangle and the tracking
-box's source-UV mapping in preview-window px, with `devicePixelRatio`). A normal build folds the `VITE_E2E` checks away and contains none of it. Controls the
+box's source-UV mapping in preview-window px, with `devicePixelRatio`) and the render cache strip
+(`renderCache()`: project revision, `stale`, ranges with their states). A normal build folds the `VITE_E2E` checks away and contains none of it. Controls the
 specs use carry `data-testid`s (`action-<id>` for action buttons, `menu-<menu>` and
 `menu-item-<id>` for the main menu, `home-*`, `media-*`, `relink-*`, `inspector-*`, `export-*`,
 `preferences-*`, `unsaved-*`). The specs live in `e2e/` and drive the app over CDP.

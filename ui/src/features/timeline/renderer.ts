@@ -5,13 +5,16 @@ import type {
   Marker,
   MediaId,
   MediaView_Serialize,
+  RenderCacheState,
   TrackId,
   TrackKind,
   TrackView,
 } from "@/bindings";
 import { firstLine } from "@/features/text/textGesture";
+import type { ShownRenderCache } from "@/stores/renderCacheStore";
 import type { TimelineRange } from "@/stores/timelineViewStore";
 
+import { drawCacheStrip } from "./cacheStrip";
 import {
   clipSourceMap,
   drawClipWaveform,
@@ -86,6 +89,8 @@ export type TimelineTheme = {
   volume: string;
   /** Compound clips (F2.90). */
   compound: string;
+  /** The strip of heavy parts on the ruler. */
+  cache: Record<RenderCacheState, string>;
 };
 
 /** Reads the colour tokens from CSS custom properties defined in `index.css`. */
@@ -121,6 +126,11 @@ export function readTheme(element: Element): TimelineTheme {
     transition: v("--clip-transition"),
     volume: v("--clip-volume"),
     compound: v("--clip-compound"),
+    cache: {
+      needed: v("--cache-needed"),
+      rendering: v("--cache-rendering"),
+      ready: v("--cache-ready"),
+    },
   };
 }
 
@@ -140,6 +150,8 @@ export type Scene = {
   markers?: readonly Marker[];
   /** In/out range (F2.97); the areas outside it are shaded. */
   range?: TimelineRange;
+  /** The heavy parts of the timeline (task 0700), drawn as a strip on the ruler. */
+  renderCache?: ShownRenderCache;
   /** Media whose file is missing; their clips get the offline look. */
   offline: ReadonlySet<MediaId>;
   offlineLabel: string;
@@ -238,6 +250,7 @@ export function drawTimeline(ctx: CanvasRenderingContext2D, scene: Scene) {
   if (scene.marquee) drawMarquee(ctx, scene.marquee, theme);
   if (scene.readout) drawReadout(ctx, scene.readout, scene);
   drawRuler(ctx, scene);
+  if (scene.renderCache) drawCacheStrip(ctx, scene.renderCache, viewport, width, theme.cache);
   if (scene.markers) drawMarkers(ctx, scene.markers, scene);
 
   const x = playheadX(scene.playhead, viewport, width);

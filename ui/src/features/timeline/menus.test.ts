@@ -38,10 +38,15 @@ describe("contextMenuItems", () => {
     expect(items).not.toContain("delete");
   });
 
+  it("offers the render cache commands on an empty lane only", () => {
+    expect(contextMenuItems("lane").slice(-2)).toEqual(["render-preview", "clear-preview"]);
+    expect(contextMenuItems("clip")).not.toContain("render-preview");
+  });
+
   it("names only registered actions", () => {
     const ids = new Set<string>(ACTIONS.map((a) => a.id));
     for (const entry of [...contextMenuItems("clip"), ...contextMenuItems("lane")])
-      if (entry !== "-" && entry !== "rename-clip" && entry !== "split-screen")
+      if (!["-", "rename-clip", "split-screen", "render-preview", "clear-preview"].includes(entry))
         expect(ids.has(entry)).toBe(true);
   });
 

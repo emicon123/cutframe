@@ -1,14 +1,16 @@
 /** What the timeline does not do again: React renders on edits, draws during playback (F3.49). */
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Profiler } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { track } from "@/features/inspector/testProject";
+import { t } from "@/i18n";
 import { FLICKS_PER_SECOND as S } from "@/lib/time";
 import { playheadStore } from "@/stores/playheadStore";
 import { type ProjectState, useProjectStore } from "@/stores/projectStore";
+import { applyRenderCache, initialRenderCacheState, renderCacheStore } from "@/stores/renderCacheStore";
 import { setSelection } from "@/stores/selectionStore";
 import { setViewport } from "@/stores/timelineViewStore";
 
@@ -87,6 +89,7 @@ afterEach(() => {
   setSelection([]);
   playheadStore.setState({ time: 0, at: 0, state: "paused", rate: 0 });
   useProjectStore.setState({ state: null });
+  renderCacheStore.setState(initialRenderCacheState);
 });
 
 describe("an edit of a clip", () => {
@@ -131,6 +134,44 @@ describe("a change of a track", () => {
     expect(screen.getByText("Voice")).toBeInTheDocument();
     const canvas = screen.getByTestId("timeline-canvas");
     expect(canvas.parentElement?.style.minHeight).toBe(`${trackTop(5) + 2}px`);
+  });
+});
+
+describe("the render cache strip", () => {
+  const view = (state: "needed" | "ready") => ({
+    projectRevision: 1,
+    ranges: [{ start: S, end: 2 * S, state }],
+  });
+  /** 80 px per second: the range is at x 80 to 160, in the last 3 of the ruler's 28 px. */
+  const strip = () => log.filter((line) => line === "fillRect(80,25,80,3)").length;
+
+  it("redraws when a part changes, without rendering React", () => {
+    mount(longProject(500));
+    act(() => applyRenderCache(view("needed")));
+    expect(frame()).toBe(1);
+    expect(strip()).toBe(1);
+    act(() => applyRenderCache(view("ready")));
+    expect(frame()).toBe(1);
+    expect(onRender).not.toHaveBeenCalled();
+  });
+
+  it("says in words what the part under the pointer is, on the ruler only", () => {
+    mount(longProject(500));
+    act(() => applyRenderCache(view("ready")));
+    const canvas = screen.getByTestId("timeline-canvas");
+    canvas.hasPointerCapture = () => false; // jsdom has no pointer capture
+    const move = (clientX: number, clientY: number, buttons = 0) => {
+      fireEvent(canvas, new MouseEvent("pointermove", { bubbles: true, clientX, clientY, buttons }));
+      return canvas.title;
+    };
+    expect(move(100, 10)).toBe(t.timeline.renderCache.ready);
+    expect(move(200, 10)).toBe("");
+    expect(move(100, 10)).not.toBe("");
+    expect(move(100, 60)).toBe("");
+    expect(move(100, 10, 1)).toBe("");
+    act(() => useProjectStore.getState().apply({ ...longProject(500, 2), dirty: true }));
+    expect(move(100, 10)).toBe(t.timeline.renderCache.stale(t.timeline.renderCache.ready));
+    expect(onRender).not.toHaveBeenCalled();
   });
 });
 

@@ -1,7 +1,7 @@
 /**
  * The right-click menu of the timeline lanes (F1.56): the clip actions of the registry for the
  * clip under the pointer (selected first, with its linked and grouped clips), or paste and select all on an
- * empty lane. Replace media opens a picker of compatible media from the media panel (F1.51). On a
+ * empty lane, with the render cache commands (task 0700). Replace media opens a picker of compatible media from the media panel (F1.51). On a
  * keyframe diamond of a selected clip (F2.58, F2.59): the easing presets and delete. On a point of a
  * clip's volume line (F2.80): Delete point.
  */
@@ -21,6 +21,7 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import {
+  type ActionId,
   actionLabel,
   getAction,
   isEnabled,
@@ -45,6 +46,7 @@ import { useProjectStore } from "@/stores/projectStore";
 import { selectionStore, setSelection } from "@/stores/selectionStore";
 import { useUiStore } from "@/stores/uiStore";
 
+import { clearPreview, renderPreview } from "./cacheActions";
 import type { Hit } from "./hitTest";
 import { contextMenuItems, type MenuEntry, type MenuTarget, splitLayoutsFor } from "./menus";
 import { pressSelection } from "./selection";
@@ -178,6 +180,18 @@ function MenuItem({ entry }: { entry: MenuEntry }) {
   if (entry === "-") return <ContextMenuSeparator />;
   if (entry === "rename-clip") return <RenameClipItem />;
   if (entry === "split-screen") return <SplitScreenItems />;
+  if (entry === "render-preview")
+    return (
+      <ContextMenuItem data-testid="timeline-render-preview" onSelect={() => void renderPreview()}>
+        {t.timeline.renderPreview}
+      </ContextMenuItem>
+    );
+  if (entry === "clear-preview")
+    return (
+      <ContextMenuItem data-testid="timeline-clear-preview" onSelect={() => void clearPreview()}>
+        {t.timeline.clearPreview}
+      </ContextMenuItem>
+    );
   return <ActionItem id={entry} />;
 }
 
@@ -223,7 +237,7 @@ function RenameClipItem() {
 }
 
 /** A registered action: the same label, shortcut and enabled state as in the Edit menu. */
-function ActionItem({ id }: { id: Exclude<MenuEntry, "-" | "rename-clip" | "split-screen"> }) {
+function ActionItem({ id }: { id: ActionId }) {
   const ctx = useActionContext();
   const action = getAction(id);
   const shortcut = shortcutLabel(action);

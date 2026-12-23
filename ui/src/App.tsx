@@ -31,12 +31,14 @@ import { startJobListSync } from "@/ipc/jobListSync";
 import { startJobSync } from "@/ipc/jobSync";
 import { startProjectSync } from "@/ipc/projectSync";
 import { startProxySync } from "@/ipc/proxySync";
+import { startRenderCacheSync } from "@/ipc/renderCacheSync";
 import { useUiStore } from "@/stores/uiStore";
 
 export function App() {
   useEffect(() => startJobSync(), []);
   useEffect(() => startJobListSync(), []);
   useEffect(() => startProxySync(), []);
+  useEffect(() => startRenderCacheSync(), []);
   useEffect(() => startExportSync(), []);
   useEffect(() => startCaptionSync(), []);
   useEffect(() => startFaceBlurSync(), []);

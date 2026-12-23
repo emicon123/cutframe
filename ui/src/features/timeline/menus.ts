@@ -5,7 +5,7 @@ import type { ActionId } from "@/features/editor/actions";
 /** The clip that was right-clicked, or an empty lane spot. */
 export type MenuTarget = { kind: "clip"; clip: ClipId } | { kind: "lane" };
 
-export type MenuEntry = ActionId | "rename-clip" | "split-screen" | "-";
+export type MenuEntry = ActionId | "rename-clip" | "split-screen" | "render-preview" | "clear-preview" | "-";
 
 const CLIP_MENU: readonly MenuEntry[] = [
   "split",
@@ -38,7 +38,17 @@ const CLIP_MENU: readonly MenuEntry[] = [
   "ripple-delete",
 ];
 
-const LANE_MENU: readonly MenuEntry[] = ["paste", "split", "-", "add-adjustment-layer", "-", "select-all"];
+const LANE_MENU: readonly MenuEntry[] = [
+  "paste",
+  "split",
+  "-",
+  "add-adjustment-layer",
+  "-",
+  "select-all",
+  "-",
+  "render-preview",
+  "clear-preview",
+];
 
 /** The split-screen layouts (F2.69) by the number of clips they place. */
 export const SPLIT_LAYOUTS: readonly { layout: SplitLayout; clips: number }[] = [
