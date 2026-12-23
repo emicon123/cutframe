@@ -12,7 +12,7 @@ import { FLICKS_PER_SECOND, type ProjectSnapshot } from "../src/api.ts";
 import { ffprobe } from "../src/ffprobe.ts";
 import { expect, test, workDir } from "../src/fixtures.ts";
 import { fixture } from "../src/paths.ts";
-import { compareFrames, expectFramesMatch, type Frame, litShare, readPreview } from "../src/preview.ts";
+import { expectFramesMatch, settledPreview } from "../src/preview.ts";
 import {
   allClips,
   appendToTimeline,
@@ -46,23 +46,6 @@ async function openClip(page: Page, id: string): Promise<ProjectSnapshot> {
   const box = await clipBox(page, id);
   await page.mouse.dblclick(box.centerX, box.y + 16);
   return waitForSnapshot(page, (s) => depth(s) === before + 1, "the compound clip open");
-}
-
-/** The paused preview once the seek has landed: two reads in a row show the same, lit picture. */
-async function settledPreview(page: Page): Promise<Frame> {
-  let last = await readPreview(page);
-  await expect
-    .poll(
-      async () => {
-        const next = await readPreview(page);
-        const same = litShare(next) > 0.1 && compareFrames(last, next).max === 0;
-        last = next;
-        return same;
-      },
-      { message: "a settled preview", intervals: [500], timeout: 20_000 },
-    )
-    .toBe(true);
-  return last;
 }
 
 /** `count` copies of `file` on the main track, the first two combined into a compound clip. */

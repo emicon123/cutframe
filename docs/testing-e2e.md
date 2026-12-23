@@ -9,7 +9,7 @@ the checklist for what only the real screen shows. Design: [e2e-testing](design/
 | Piece | Where |
 |---|---|
 | Rust test hooks: cargo feature `e2e` (`CUTFRAME_DATA_DIR`, no update check, no single instance) | `src-tauri/src/e2e.rs`, [architecture 01](architecture/01-system-context.md) |
-| UI test hooks: `VITE_E2E=1`, `window.__cutframeE2E` (dialog queue, timeline geometry, snapshot, playhead, preview layout), `data-testid`s | `ui/src/e2e/`, `ui/src/lib/dialogs.ts`, [architecture 08](architecture/08-ui-architecture.md) |
+| UI test hooks: `VITE_E2E=1`, `window.__cutframeE2E` (dialog queue, timeline geometry, snapshot, playhead, preview layout, render cache), `data-testid`s | `ui/src/e2e/`, `ui/src/lib/dialogs.ts`, [architecture 08](architecture/08-ui-architecture.md) |
 | Playwright Test suite (`@playwright/test`, exact version in `e2e/package.json`) | `e2e/` (workspace package `@cutframe/e2e`) |
 | Runner behind `pnpm e2e` / `pnpm e2e:app` | `e2e/run.ts` (run by Node directly, no build step) |
 | Results, screenshots, preview readbacks, app logs (git-ignored) | `e2e/results/` |
@@ -96,7 +96,7 @@ build on the dev PC.
 |---|---|
 | `fixtures.ts` | `test`/`expect`; `page` is the app's page; `app.restart(quitApp)` quits (File → Exit) and starts the app again with the same data folder; `workDir()` is the run's scratch folder (projects, exports, copied fixtures) |
 | `ui.ts` | `newProject`, `goHome`, `menu(page, "file", "save")`, `queueDialogs`, `importMedia`, `appendToTimeline`, `clickClip`, `drag`, `clickRuler`, `snapshot`, `waitForSnapshot`, `playhead`, `copyFixture`, `quitApp` |
-| `preview.ts` | `readPreview(page, w, h)` fetches `http://media.localhost/preview/frame?w=&h=` from the page (retries while `503`; the first answer may come before the decoder has delivered a new clip's frame and be black), `readDrawnPreview(page, drawn?)` reads until `drawn` holds (default: anything lit), for the first read after adding a clip, `savePreview` writes a PNG and attaches it, `compareFrames`/`expectFramesMatch` use the tolerance of `crates/engine/tests/golden.rs` (max channel difference 2, at most 0.1 % of pixels off by more than 1), `litShare`, `meanColor`, `meanLitColor` |
+| `preview.ts` | `readPreview(page, w, h)` fetches `http://media.localhost/preview/frame?w=&h=` from the page (retries while `503`; the first answer may come before the decoder has delivered a new clip's frame and be black), `readDrawnPreview(page, drawn?)` reads until `drawn` holds (default: anything lit), for the first read after adding a clip, `settledPreview` waits until two reads show the same picture (after a seek or a source change), `savePreview` writes a PNG and attaches it, `compareFrames`/`expectFramesMatch` use the tolerance of `crates/engine/tests/golden.rs` (max channel difference 2, at most 0.1 % of pixels off by more than 1), `psnr` and `worstBlockDifference` compare lossy copies, `litShare`, `meanColor`, `meanLitColor` |
 | `ffprobe.ts` | `ffprobe(file)` with `.ffmpeg/bin/ffprobe.exe` (JSON streams and format) |
 | `paths.ts` | `fixture(name)`: `crates/engine/tests/fixtures/media/` (generated, licence-clean media) |
 
@@ -110,8 +110,9 @@ import/export) are not covered by the queue.
 
 Specs that need real phone footage read the folder from `CUTFRAME_TEST_MEDIA` (design §5, "Real test
 media"; outside the repository) and call `test.skip` with a reason when it is not set. Today that is
-`02-import-relink.spec.ts` › "real phone footage from CUTFRAME_TEST_MEDIA imports". Set it once for
-the user (PowerShell): `[Environment]::SetEnvironmentVariable('CUTFRAME_TEST_MEDIA', 'D:\cutframe-testmedia', 'User')`.
+`02-import-relink.spec.ts` › "real phone footage from CUTFRAME_TEST_MEDIA imports", `13-stickers-shapes`, `17-face-blur`,
+`18-object-tracking`, `20-groups-compounds-curves` and the 4K tests of `21-performance`. Set it once
+for the user (PowerShell): `[Environment]::SetEnvironmentVariable('CUTFRAME_TEST_MEDIA', 'D:\cutframe-testmedia', 'User')`.
 
 ### Scenarios
 
@@ -133,6 +134,7 @@ the user (PowerShell): `[Environment]::SetEnvironmentVariable('CUTFRAME_TEST_MED
 | `13-stickers-shapes` | task 0600 | *Add sticker* places the generated animated GIF and WebP at the playhead as looping clips; a stretched sticker repeats every loop and survives save/reload; each shape kind from the timeline menu renders, the stroke toggle and a typed width edit the rectangle and undo/redo both; a 720p H.264 export holds the shapes (skips without `CUTFRAME_TEST_MEDIA`) |
 | `19-voiceover` | task 0610 (F2.78) | Edit → Record voiceover (toolbar button) opens the panel on the synthetic input, the input meter moves; with the countdown off a 1.5 s take lands on a new audio track; a discarded take adds nothing; closing the panel shows the inspector again; Ctrl+Z removes the take in one step |
 | `20-groups-compounds-curves` | task 0640 (F2.90, F2.91, F2.95) | a title and a clip grouped with Ctrl+G move together and ungroup; the hero curve changes the length, one undo takes it back; Alt+G combines two clips, a double-click opens the compound, a trim inside shortens it outside, undo from outside opens it again, Alt+Shift+G takes it apart; a retimed compound says why it is not uncombined; saving, reopening and exporting with a compound open cover the whole project; phone footage looks the same combined and exports with a curve on the compound (skips without `CUTFRAME_TEST_MEDIA`) |
+| `21-performance` | task 0700 | the cache preferences validate the limit and are kept; a proxy made by hand is cancelled from the job list (playback holds it there), made, removed, and Clear cache works while the preview uses it, all without an undo step or unsaved changes; 4K HEVC gets a proxy by itself (job, "P" mark, "Proxy" badge), *Use proxies* switches it off and on, both pictures match; a 4K export with a proxy active equals one without it far closer than a trip through 1080p would (both 4K tests skip without `CUTFRAME_TEST_MEDIA`); a stack of blurs is marked heavy, *Render preview* makes it ready, an edit undoes that, undo finds the same file again, playback runs through it, *Delete rendered preview* removes it; automatic rendering |
 
 ## 3. Interactive testing with Playwright MCP: `pnpm e2e:app`
 

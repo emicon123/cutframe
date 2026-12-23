@@ -71,6 +71,23 @@ export async function readDrawnPreview(
   }
 }
 
+/** The paused preview once a seek or a source change has landed: two reads in a row show the same, lit picture. */
+export async function settledPreview(page: Page): Promise<Frame> {
+  let last = await readPreview(page);
+  await expect
+    .poll(
+      async () => {
+        const next = await readPreview(page);
+        const same = litShare(next) > 0.1 && compareFrames(last, next).max === 0;
+        last = next;
+        return same;
+      },
+      { message: "a settled preview", intervals: [500], timeout: 20_000 },
+    )
+    .toBe(true);
+  return last;
+}
+
 // --- PNG ------------------------------------------------------------------------------------------
 
 const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
@@ -165,6 +182,34 @@ export function expectFramesMatch(reference: Frame, actual: Frame): void {
   ).toMatchObject({
     matches: true,
   });
+}
+
+/** PSNR in dB over the colour channels; `Infinity` for equal frames. */
+export function psnr(reference: Frame, actual: Frame): number {
+  if (reference.width !== actual.width || reference.height !== actual.height) {
+    throw new Error("psnr: the frames have different sizes");
+  }
+  let sum = 0;
+  for (let i = 0; i < reference.rgba.length; i += 4) {
+    for (let c = 0; c < 3; c++) sum += ((reference.rgba[i + c] ?? 0) - (actual.rgba[i + c] ?? 0)) ** 2;
+  }
+  const mse = sum / (reference.width * reference.height * 3);
+  return 10 * Math.log10(255 ** 2 / mse);
+}
+
+/**
+ * The largest difference between the mean colours of the same block of two frames (16 x 9 blocks).
+ * For pictures that went through a lossy copy: sharp edges may differ, but not the picture.
+ */
+export function worstBlockDifference(a: Frame, b: Frame): number {
+  let worst = 0;
+  for (let y = 0; y < 9; y++) {
+    for (let x = 0; x < 16; x++) {
+      const [p, q] = [a, b].map((f) => meanColor(f, x / 16, y / 9, (x + 1) / 16, (y + 1) / 9)) as [Rgb, Rgb];
+      worst = Math.max(worst, Math.abs(p.r - q.r), Math.abs(p.g - q.g), Math.abs(p.b - q.b));
+    }
+  }
+  return worst;
 }
 
 // --- simple measurements --------------------------------------------------------------------------

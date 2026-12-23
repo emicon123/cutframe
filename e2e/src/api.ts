@@ -124,6 +124,11 @@ export type ProjectSnapshot = {
   dirty: boolean;
 };
 
+/** A heavy part of the open timeline (flicks) in the render cache (task 0700). */
+export type RenderCacheRange = { start: number; end: number; state: "needed" | "rendering" | "ready" };
+/** `stale`: the timeline was edited after the revision the ranges were computed for. */
+export type RenderCache = { projectRevision: number; stale: boolean; ranges: RenderCacheRange[] };
+
 export type CutframeE2E = {
   version: 1;
   dialogs: {
@@ -154,6 +159,8 @@ export type CutframeE2E = {
     canvasRect: Box;
     region: { clip: string; origin: Point; u: Point; v: Point } | null;
   };
+  /** The strip on the ruler; `null` before the first view (task 0700). */
+  renderCache(): RenderCache | null;
 };
 
 type Point = { x: number; y: number };

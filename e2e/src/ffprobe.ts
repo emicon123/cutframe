@@ -47,9 +47,9 @@ export function rate(value: string | undefined): number {
 
 /**
  * The first decoded frame of `file`, packed RGBA8, for checking what an export actually contains
- * (an e2e stand-in for a golden still).
+ * (an e2e stand-in for a golden still). `filter` is an FFmpeg filter chain that keeps the size.
  */
-export function firstFrame(file: string): Frame {
+export function firstFrame(file: string, filter = "null"): Frame {
   const video = ffprobe(file).streams.find((stream) => stream.codec_type === "video");
   const width = video?.width ?? 0;
   const height = video?.height ?? 0;
@@ -57,7 +57,7 @@ export function firstFrame(file: string): Frame {
   if (!existsSync(FFMPEG)) throw new Error(`${FFMPEG} is missing: run \`pnpm setup:ffmpeg\``);
   const rgba = execFileSync(
     FFMPEG,
-    ["-v", "error", "-i", file, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-"],
+    ["-v", "error", "-i", file, "-vf", filter, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-"],
     { maxBuffer: width * height * 4 + 1024 * 1024 },
   );
   return { width, height, rgba };
