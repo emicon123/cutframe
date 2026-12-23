@@ -169,7 +169,7 @@ fn an_idle_preview_notices_the_end_of_the_pressure() {
 }
 
 #[cfg(windows)]
-mod hardware {
+pub(super) mod hardware {
     use std::num::NonZeroIsize;
     use std::path::PathBuf;
 
@@ -188,10 +188,10 @@ mod hardware {
     const SIZE: (u32, u32) = (960, 540);
 
     /// A small window that does not take the focus. Used on the thread that made it.
-    struct TestWindow(HWND);
+    pub(in crate::preview) struct TestWindow(HWND);
 
     impl TestWindow {
-        fn new() -> Self {
+        pub(in crate::preview) fn new(size: (u32, u32)) -> Self {
             // SAFETY: a system window class, no parent, menu, instance or data.
             let window = unsafe {
                 CreateWindowExW(
@@ -201,8 +201,8 @@ mod hardware {
                     WS_POPUP | WS_VISIBLE,
                     20,
                     20,
-                    SIZE.0 as i32,
-                    SIZE.1 as i32,
+                    size.0 as i32,
+                    size.1 as i32,
                     None,
                     None,
                     None,
@@ -212,7 +212,7 @@ mod hardware {
             Self(window.expect("a window"))
         }
 
-        fn native(&self) -> NativeWindow {
+        pub(in crate::preview) fn native(&self) -> NativeWindow {
             let window = NonZeroIsize::new(self.0.0 as isize).expect("a handle");
             NativeWindow::Window {
                 window: RawWindowHandle::Win32(Win32WindowHandle::new(window)),
@@ -222,7 +222,7 @@ mod hardware {
             }
         }
 
-        fn pump(&self) {
+        pub(in crate::preview) fn pump(&self) {
             let mut message = MSG::default();
             // SAFETY: a writable message, dispatched to windows of this thread.
             unsafe {
@@ -319,7 +319,7 @@ mod hardware {
             .with_test_writer()
             .try_init()
             .ok();
-        let window = TestWindow::new();
+        let window = TestWindow::new(SIZE);
         let vram = FakeVram::default();
         vram.set(50);
         let (setup, pressures) = setup(project, vram.reader());
@@ -424,7 +424,7 @@ mod hardware {
             .with_test_writer()
             .try_init()
             .ok();
-        let window = TestWindow::new();
+        let window = TestWindow::new(SIZE);
         let (setup, pressures) = setup(project, Arc::new(budget::read_vram));
         let preview = PreviewHandle::spawn_inner(setup, Some(window.native())).expect("a preview");
         preview.resize(SIZE.0, SIZE.1);

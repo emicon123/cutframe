@@ -71,6 +71,7 @@ use super::mux::{AudioContainer, MuxOptions, Muxer, StreamError, tag_frame};
 use super::nv12::{Nv12Error, Nv12Frame, Nv12Pass, YuvLayout, alloc_video_frame};
 use super::output::{free_space, partial_path};
 use super::plan::{AudioFormat, AudioPlan, ExportPlan};
+use crate::media::readers::ReaderOptions;
 use crate::render::{
     GpuContext, OfflineOptions, OfflineRenderer, OutputFormat, RenderError, RenderedFrame,
 };
@@ -339,7 +340,13 @@ pub fn run_export_with(
     let disk = DiskCheck::for_output(&req.output, hooks.free_space.unwrap_or(&free_space));
     disk.check()?;
 
-    let mut renderer = OfflineRenderer::new(Arc::clone(&gpu), OfflineOptions::default());
+    let mut options = OfflineOptions::default();
+    if segment {
+        // Heavy sections are where more than four videos show at once: a layer without a reader
+        // of its own seeks for every frame. As many as the preview has at most.
+        options.max_readers = ReaderOptions::default().max_readers;
+    }
+    let mut renderer = OfflineRenderer::new(Arc::clone(&gpu), options);
     renderer.set_fonts(req.fonts.clone());
     renderer.set_catalog(Arc::clone(&req.catalog));
     renderer.set_luts(req.luts.clone());

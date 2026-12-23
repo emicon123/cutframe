@@ -1977,7 +1977,10 @@ impl RenderLoop {
 
         if state == PlayState::Prerolling {
             let run = self.run.as_ref().expect("a run");
-            let first_frame = drawn.is_none_or(|d| d.late_layers == 0);
+            let cached = drawn.is_none_or(|d| d.cached);
+            let scene = self.scene.as_ref();
+            let first_frame = drawn.is_none_or(|d| d.late_layers == 0)
+                && (cached || !scene.is_some_and(|scene| scene.has_segment(&project, time)));
             if (first_frame && playback.audio().ring_ready())
                 || run.since.elapsed() >= PREROLL_TIMEOUT
             {

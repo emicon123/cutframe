@@ -25,6 +25,10 @@ use crate::render::segments::{Segment, SegmentContext, segments};
 use crate::render::{OfflineOptions, OfflineRenderer, OutputFormat, RenderedFrame};
 use crate::text::FontSources;
 
+#[cfg(windows)]
+#[path = "hardware.rs"]
+mod hardware;
+
 const SIZE: (u32, u32) = (320, 180);
 const BLUE: Rgba8 = Rgba8::rgb(0, 0, 255);
 const RED: Rgba8 = Rgba8::rgb(255, 0, 0);
@@ -311,6 +315,9 @@ fn a_segment_is_shown_only_while_playing_exactly_its_timeline() {
         assert!(is_red(center(&f.play_until_cached(&blue, 45))), "{what}");
     };
     cached(&mut f, "playing");
+    let at = |frame| Time::from_frames(frame, FrameRate::FPS_30);
+    assert!(f.scene().has_segment(&blue, at(30)), "preroll waits for it");
+    assert!(!f.scene().has_segment(&blue, at(60)));
     live(&mut f, &blue, false, false, "paused");
     live(&mut f, &blue, true, true, "compare");
     for rate in [0, -1, 4, 8] {
@@ -361,7 +368,11 @@ fn a_broken_segment_is_reported_and_drawn_live() {
     for _ in 0..3 {
         f.compose(&blue, 5, true, false);
     }
-    assert_eq!(*f.failed.lock().unwrap(), [segment.hash.clone()], "once");
+    assert_eq!(
+        *f.failed.lock().unwrap(),
+        std::slice::from_ref(&segment.hash),
+        "once"
+    );
     // The shell unpublishes and deletes it: nothing has it open.
     f.publish(&blue, Vec::new());
     f.scene().readers.refresh_sources();

@@ -870,9 +870,19 @@ impl ReaderPool {
         self.readers.iter().filter(|r| r.reverse).count()
     }
 
+    /// Closing waits for the decoder thread, tens of milliseconds for 4K hardware decoders. The
+    /// caller may be drawing, so another thread waits.
     fn close_idle(&mut self, now: Instant) {
-        self.readers
-            .retain(|reader| now.duration_since(reader.last_used) < IDLE_CLOSE);
+        let idle = |reader: &mut Reader| now.duration_since(reader.last_used) >= IDLE_CLOSE;
+        let closed: Vec<Reader> = self.readers.extract_if(.., idle).collect();
+        if closed.is_empty() {
+            return;
+        }
+        let thread = std::thread::Builder::new().name("close-readers".into());
+        // If the thread does not start, they are dropped here.
+        if let Err(err) = thread.spawn(move || drop(closed)) {
+            tracing::warn!(%err, "closed idle readers on the calling thread");
+        }
     }
 
     fn spawn(&self, media: MediaId, binding: &Binding, reverse: bool) -> Option<Reader> {

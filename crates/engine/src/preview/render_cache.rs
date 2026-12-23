@@ -67,6 +67,15 @@ impl Scene {
             .segments_match(self.luts.generation(), self.fonts.generation())
     }
 
+    /// Playback shows a segment at `time` as soon as it is decoded: worth a moment of preroll,
+    /// or a heavy section starts with frames drawn live.
+    pub(super) fn has_segment(&self, project: &Arc<Project>, time: Time) -> bool {
+        let frame = time.to_frames(project.settings.frame_rate);
+        self.uses_cache()
+            && self.cache_is_current()
+            && self.readers.segments(project).any(|s| s.contains(frame))
+    }
+
     /// Opens readers for what playback needs soon after the frame at `time`: clips that start
     /// (`needs`, from the scheduler), segments of the render cache that start, and the clips that
     /// show when it ends. Clips that start inside a segment need nothing.
