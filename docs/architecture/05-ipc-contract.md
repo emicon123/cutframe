@@ -193,6 +193,9 @@ released, and `edit` only publishes when the closure reports a change (`state.rs
 | `generateProxies` | `media: MediaId[]` | `JobId[]` | Makes smaller copies for the preview ([06](06-media-pipeline.md) §6.2), ahead of automatic ones; stage `makingProxy`. No job for an item whose proxy is ready; the running job for one being made. No undo step, never dirty. `invalidEdit` (empty, unknown, cannot have one), `unavailable` (no preview engine, file offline or changed), `busy` (cache being cleared); job results also `diskFull`, `cacheFull`, `fileNotFound`, `io` |
 | `removeProxies` | `media: MediaId[]` | — | Cancels their jobs and deletes the files; not made automatically again this session; items without a proxy are fine |
 | `getProxyStates` | — | `ProxyStates { revision, media: { id, state }[] }` | `state`: `notEligible`, `none`, `queued`, `generating`, `ready`, `failed`; every media item of the project; later changes come as `proxy-states-changed` |
+| `renderPreviewCache` | — | `JobId` | Renders the heavy parts of the open timeline for the preview ([07](07-preview-and-render.md) §4.4), also when `autoRenderCache` is off; kind `renderCache`, stage `renderingPreview`. Returns the live job if there is one; ends at once when nothing is missing. An edit cancels it. No undo step. `unavailable` (no preview engine), `busy` (cache being cleared); job results also `diskFull`, `cacheFull`, `fileNotFound`, `io` |
+| `clearPreviewCache` | — | — | Cancels that job and deletes the rendered parts of the open timeline; nothing is rendered by itself again until the next import, open or `renderPreviewCache` |
+| `getRenderCache` | — | `RenderCacheView { projectRevision, ranges: { start, end, state }[] }` | `state`: `needed`, `rendering`, `ready`. Merged, in time order, of the open timeline; light parts and parts with missing media are left out. While `projectRevision` is older than the project's, the ranges may be out of date. Later changes come as `render-cache-changed` |
 | `listJobs` | — | `JobList` | The unfinished jobs in start order (§8); later changes come as `jobs-changed` |
 | `removeMedia` | `ids: MediaId[]` | — | Batch with the clips that use them |
 | `relinkMedia` | `id`, `path`, `allowMismatch` | `JobId` | Rejects a kind change |
@@ -444,7 +447,7 @@ Every fallible command rejects with `IpcError`, serialized as `{ kind, message }
 | `invalidSubtitles` | A subtitle file had nothing usable | "Not a subtitle file / no captions" |
 | `invalidLut` | `importLut` / `relinkLut`: the `.cube` file is not a usable 3D LUT (the message names the line) | "Not a usable LUT" |
 | `microphoneBlocked` | `openRecorder`: the operating system denied microphone access (Windows privacy setting) | Say where to turn it on |
-| `diskFull` | Proxies and rendered previews (task 0700; so far proxy jobs raise it): too little free disk space, or a write ran out of it; the partial file was deleted | "Not enough free disk space" |
+| `diskFull` | Proxies and rendered previews (task 0700): too little free disk space, or a write ran out of it; the partial file was deleted | "Not enough free disk space" |
 | `cacheFull` | As `diskFull`: `videoCacheLimitGb` is reached and everything in the store is in use | "Raise the limit in Preferences" |
 
 `message` is English diagnostics for the log. It is **never** shown to the user: the UI translates
@@ -471,6 +474,7 @@ jobs are logged in `JobHandle::finish` (`warn`; `cancelled` at `info`). Log file
 | `quit-requested` | `{ unsaved, exporting }` | Close was stopped because the project is dirty or an export runs |
 | `proxy-states-changed` | `ProxyStates` | A media item's proxy state or the project's media changed; always all items. Drop one with an older `revision` |
 | `proxy-layers-changed` | `u32` | The number of visible preview layers drawn from proxies changed (0 until the first event): the "Proxy" badge shows while it is not 0 |
+| `render-cache-changed` | `RenderCacheView` | The timeline was analysed again (about 1 s after the last edit), a part began or finished rendering, or media went missing or came back; always the whole view. No event for an edit itself: compare `projectRevision` |
 | `app-info-changed` | `AppInfo` | The GPU was lost/restarted or the preview gave up |
 | `export-capabilities-changed` | `ExportCapabilities` | Once per session, when the encoder probe started by the first `getExportCapabilities` or proxy job finished (before its `job-finished`) |
 | `export-report` | `{ jobId, outcome }` | Once per export, just before its `job-finished`; not for a cancelled export. `outcome` is `{ kind: "done", path, bytes, encoder?, elapsedMs, loudness? }` (`encoder` is `null` for audio and stills; `loudness` a `LoudnessMeasurement` of the sound handed to the encoder, `null` for stills and GIF, task 0611 B3) or `{ kind: "failed", error: ExportErrorKind, media?, keptPath?, detail }` |
@@ -532,10 +536,10 @@ Long work is a job, not a blocking command: `importMedia`, `relinkMedia`, `relin
   `cancel_job` and `job-finished` are the same:
   - *own* lane (video and audio export, the encoder probe, transcription, face blur, object
     tracking): a named thread, one job per kind at a time, the next one queued;
-  - *derived* lane (`proxy`, [06](06-media-pipeline.md) §6.2; `renderCache`, not started by anything yet): one below-normal thread for
+  - *derived* lane (`proxy`, [06](06-media-pipeline.md) §6.2; `renderCache`, [07](07-preview-and-render.md) §4.4): one below-normal thread for
     both, what the user asked for first, then proxies before rendered previews.
-- **Holds** (`JobManager::hold`): playback, a video export, a voiceover take and 1 s after every edit,
-  seek, skim or gesture step keep the derived lane from starting a job, and stop a running one at
+- **Holds** (`JobManager::hold`): playback, a video export, a voiceover take, GPU memory pressure
+  ([07](07-preview-and-render.md) §4.3) and 1 s after every edit, seek, skim or gesture step keep the derived lane from starting a job, and stop a running one at
   its next `JobContext::checkpoint` (state `paused`). It goes on when no reason is left; cancel and
   shutdown wake it. Playback alone also holds the pool's background queue.
 - A `JobRequest` may carry a key: an unfinished, not cancelled job of the same kind and key is
@@ -543,7 +547,8 @@ Long work is a job, not a blocking command: `importMedia`, `relinkMedia`, `relin
 - Kinds that answer `busy` (captions, face blur, tracking, export) keep the running id in a `JobSlot`;
   the job body owns its `SlotToken`, so the slot is free however the job ends.
 - `JobKind` says what a job is for and never changes; `JobState` is `queued`, `running` or `paused`.
-  `mediaCheck` and `encoderProbe` are not listed.
+  `mediaCheck` and `encoderProbe` are not listed. A `JobRequest::quiet` job is listed only once it
+  finds something to do or the user asks for it (`renderCache`, which also just looks).
 - `JobStage` is a stable key: `probing`, `generatingPreviews`, `checkingMedia`, `searchingFolder`,
   `probingEncoders`, `exportPreparing`, `exportEncoding`, `exportFinalizing`, `downloadingModel`,
   `extractingAudio`, `transcribing`, `detectingFaces`, `trackingObject`, `measuringLoudness`,

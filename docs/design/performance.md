@@ -309,10 +309,10 @@ pub struct SegmentMap { pub project: Arc<Project>, pub ready: Vec<(Segment, Deri
 ```
 
 - **Cost of a frame:** video layer 2 (4 above 1080p without a proxy), image, text or shape 1, effect
-  pass 2 (each pass of a multi-pass package), adjustment layer 2 + its passes, blend other than
-  normal 1, blurred background 3, transition 3, compound = its own plan + 1. **Heavy** when the cost
+  pass 1 (each pass of a multi-pass package), adjustment layer 2 + its passes, blend other than
+  normal 2, blurred background 3, transition 3, compound = its own plan + 1. **Heavy** when the cost
   reaches the threshold for the adapter: software 6, integrated 10, discrete 24 (§6.1). The weights
-  are constants, checked once against the present-rate log in B7. No measured timing goes in, so
+  are constants, checked against GPU timings in B7 (§8). No measured timing goes in, so
   the strip is the same on every run.
 - **Segments:** each maximal run of heavy frames, cut every 5 s from its start. Runs shorter than
   0.5 s are ignored.
@@ -343,6 +343,21 @@ pub struct SegmentMap { pub project: Arc<Project>, pub ready: Vec<(Segment, Deri
 - **Lookahead:** `prime` the segment's reader 1.5 s ahead, and near its end the readers of the live
   clips after it, or leaving a segment would stall.
 - LUT or font changes clear the map at once and start a new analysis.
+- **As built (B7), where it differs or adds:**
+  - Segments are shown at 1x and 2x only; 4x and 8x decode keyframes only and are drawn live.
+  - Identical pictures share one hash and one file. The hash contains clip ids, so undo and moving
+    hit, but a copied clip misses.
+  - `SegmentMap` also names the LUT and font generations it was made with.
+  - Preroll waits (within its usual timeout) for a segment under the playhead, or a heavy section
+    would start with frames drawn live. Idle readers are closed on another thread: waiting for a 4K
+    hardware decoder to stop held up the frame 5 s into a segment.
+  - A segment is rendered with up to 8 readers (export: 4). With 4, a section of five 4K layers sought
+    for every frame and rendered at under 2 fps.
+  - An automatic job is absent from the job list until it renders something. After the user cancels
+    or clears it, automatic work waits for an import, another project or **Render preview**.
+  - Memory pressure holds the derived lane (§6).
+  - `projectRevision` of the view also follows revisions that change nothing visible (a cancelled
+    gesture, a media status, a compound opened and closed).
 
 ```mermaid
 sequenceDiagram
@@ -615,6 +630,17 @@ Import and export keep their own progress UI; the list shows those jobs as well.
 - **Segments:** proptest: undo and redo give the same hashes, moving a run keeps them, every edit that
   changes a heavy frame's plan changes them; one case each for LUT content, media hash, frame rate and
   canvas. A cached segment against the live frame: PSNR ≥ 38 dB.
+- **Render cache on hardware (B7)**, ignored, `CUTFRAME_GPU=integrated`, release:
+  - `render::timing::cost_of_the_parts_of_a_frame` prints the GPU time of each part next to its
+    weight. The first weights counted an effect pass double and a blend mode half.
+  - `render_cache::tests::hardware` plays 10 s of 4K HEVC layers at 60 fps in a 1920x1080 window. One
+    run on an Iris Xe (segments encoded by NVENC on the PC's other GPU), dropped frames of 540, live /
+    cached / live again: 2 layers with glow 14 / 1 / 2; 3 layers with glow, blur and vhs
+    81 / 1 / 88; 5 such layers 310 / 2 / 402. The segments rendered at 111, 41 and 15 fps. Live numbers
+    vary between runs (2 layers: 0 to 20); one frame at the 5 s boundary between two segments is
+    usually dropped.
+  - `long_timeline` in `src-tauri/src/bench.rs` times the analysis: target 2 s for 1 h and 500 clips,
+    measured p50 0.10 s (every frame heavy: 0.23 s).
 - **Budgets:** tables for `budgets`, `degraded`; hysteresis of `pressure`.
 - **Vitest:** job store (order, stale revision), strip geometry, menus, preferences, visible range.
 - **Scrub harness:** `crates/engine/tests/proxy_scrub_hw.rs`, ignored, modelled on `playback_hw.rs`,
@@ -652,8 +678,9 @@ updates `docs/architecture/` for what it changes; B8 updates the budget table in
 
 ## 10. Risks
 
-- **Cost weights are a guess** until B7 compares them with the log. A wrong weight costs disk or a
-  missed strip, never a wrong picture.
+- **Cost weights are approximate.** They follow the GPU time of one integrated GPU (§8) and do not
+  model decoding. The thresholds for software and discrete GPUs were not measured. A wrong weight
+  costs disk or a missed strip, never a wrong picture.
 - **`Debug` as hash input:** a derive change in a plan type changes every hash. That is only a cold
   cache, and the app version is in the hash anyway. A plan field must never hold something unstable
   (a pointer, a `HashMap`, a generation counter); the proptest in §8 catches it.

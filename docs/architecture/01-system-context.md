@@ -98,7 +98,7 @@ flowchart LR
 | `media://` handlers (2) | request parsing, cache hits, responder wiring | a miss hands the work to the pool and waits on a channel, not on a thread of its own |
 | job pool | import, relink, preview prefetch, media check | one job = one `JobId`; progress at most 10 Hz; edits land only when no gesture is open |
 | autosave | recovery files | takes a `SaveSnapshot` under a short document lock, writes outside it; a stuck disk delays at most 2 s of shutdown |
-| `job-derived` | proxies and rendered previews, one at a time (no such job exists yet) | below-normal priority; waits during playback, video export, recording and 1 s after an edit or seek ([05](05-ipc-contract.md) §8) |
+| `job-derived` | proxies and rendered previews, one at a time | below-normal priority; waits during playback, video export, recording, GPU memory pressure and 1 s after an edit or seek ([05](05-ipc-contract.md) §8) |
 | progress ticker | `job-progress` and `jobs-changed` emission | coalesces progress so a fast job cannot flood IPC |
 | `audio-feeder` | the `cpal` stream, audio readers, the mixer | may allocate and do I/O; above-normal priority ([09](09-audio-and-playback.md)) |
 | audio callback | the device buffer, the clock samples | no allocation, locks or I/O (ADR-0004); a counting-allocator test enforces it |

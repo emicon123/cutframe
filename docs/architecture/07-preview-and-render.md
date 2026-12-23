@@ -254,6 +254,30 @@ a second to notice its end, without presenting. Exports use `OfflineRenderer` wi
 line (`engine::preview=debug`) shows the level, the usage and p50/p95 of `plan`, `fetch`, `convert`,
 `composite` and `present`; the same steps are spans at `trace` level.
 
+### 4.4 Render cache (task 0700)
+
+Heavy stretches of the timeline are rendered ahead into video files and played from them.
+
+- **What is heavy** (`render/segments.rs`): `frame_cost` adds up fixed weights over a `RenderPlan`;
+  a run of frames that reach `Budgets::heavy_threshold` is cut every 5 s into `Segment`s. A
+  segment's hash covers everything its picture depends on: the plans of its frames (without frame
+  number and time), media, LUT, effect-package and font contents, frame rate, size and app version.
+  The same picture elsewhere, or again after an undo, is the same file.
+- **Who renders:** the `renderCache` job (`src-tauri/src/derived/render.rs`) on the derived lane. It
+  analyses the snapshot the preview shows, then renders the missing segments nearest to the playhead
+  with `run_export` and `OutputKind::PreviewSegment`: the export's renderer and encoder, originals
+  only, with up to 8 readers instead of 4. An edit cancels it and queues the next one. By itself it fills at most half of
+  `videoCacheLimitGb`.
+- **Who plays them:** only `Scene::compose` (`preview/render_cache.rs`), while playing forwards at
+  1x or 2x without compare. `SegmentMap` names the `Arc<Project>` and the LUT and font generations
+  it was computed for, and anything else on screen is drawn live: after an edit no old picture can
+  show, however late the shell is. So are paused, scrubbed and reverse frames, and a frame whose
+  segment is not decoded yet. The live plan is built every time, for hit-testing and the overlay.
+- **Lookahead:** the segment's reader opens before playback enters it, and the readers of the clips
+  after it before playback leaves. Preroll waits for a segment under the playhead.
+- `OfflineRenderer` has no way to a segment; a test exports a blue project while the preview plays a
+  red segment of it.
+
 ## 5. GPU selection and fallback
 
 `GpuContext` (`crates/engine/src/render/gpu.rs`) creates the surface **first**, then enumerates
@@ -666,6 +690,7 @@ flowchart TB
 | Missing media in a layer | `Offline` placeholder; one `MediaUnavailable` per media, then `AppState::report_missing` |
 | Corrupt frame | the previous frame is held; three failures in 1 s stop that reader (`DecodeError` placeholder) |
 | A proxy cannot be read | the original is read instead, no placeholder; one `on_derived_failed` per file |
+| A render-cache segment cannot be read | the timeline is drawn live; one `on_derived_failed`, the shell deletes the file and does not make it again by itself this session |
 | Hardware decoder fails or cannot wrap | that stream reopens with download or software decode, remembered per file for the session |
 
 ## Links
