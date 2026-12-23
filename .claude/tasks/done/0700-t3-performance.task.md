@@ -12,11 +12,11 @@
 These rows have not been audited yet (`?`). First check the code, set each row's status in the
 catalog, and drop anything already `done` from the scope.
 
-- [ ] `F3.46` Proxy media: generate, toggle, auto-use for 4K / heavy codecs — *?*
-- [ ] `F3.47` Render cache: pre-render heavy timeline sections — *?*
-- [ ] `F3.48` Background analysis jobs queue (waveforms, proxies, stabilisation, transcription) — *?*
-- [ ] `F3.49` Smooth editing of long timelines (1h+, hundreds of clips) — *?*
-- [ ] `F3.50` Memory and GPU budget management with graceful degradation — *?*
+- [x] `F3.46` Proxy media: generate, toggle, auto-use for 4K / heavy codecs — *?*
+- [x] `F3.47` Render cache: pre-render heavy timeline sections — *?*
+- [x] `F3.48` Background analysis jobs queue (waveforms, proxies, stabilisation, transcription) — *?*
+- [x] `F3.49` Smooth editing of long timelines (1h+, hundreds of clips) — *?*
+- [x] `F3.50` Memory and GPU budget management with graceful degradation — *?*
 
 ## Scope
 

@@ -1,6 +1,6 @@
 # Design: proxies, render cache, job queue and budgets
 
-- **Status:** Implemented (task 0700, v0.11.0). A record, not a spec.
+- **Status:** Implemented (task 0700, v0.10.1). A record, not a spec.
 - **Date:** 2026-12-22
 - **Features:** F3.46 (proxies), F3.47 (render cache), F3.48 (job queue), F3.49 (long timelines),
   F3.50 (memory and GPU budgets).
