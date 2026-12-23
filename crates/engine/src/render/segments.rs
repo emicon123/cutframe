@@ -38,7 +38,8 @@ pub const SEGMENT_SECONDS: i64 = 5;
 /// Shorter runs of heavy frames are not worth a file.
 const MIN_SECONDS: f64 = 0.5;
 
-/// Weights of [`frame_cost`].
+/// Weights of [`frame_cost`]: one point is roughly 0.1-0.45 ms of GPU time at 1280x720 on an Iris
+/// Xe (`render::timing::cost_of_the_parts_of_a_frame`).
 mod weight {
     pub const VIDEO: u32 = 2;
     /// Video above 1080p that is read without a proxy.
@@ -46,10 +47,10 @@ mod weight {
     /// Image, colour, text, shape.
     pub const STILL: u32 = 1;
     /// Each pass of an effect package.
-    pub const PASS: u32 = 2;
+    pub const PASS: u32 = 1;
     /// An adjustment layer, plus its passes.
     pub const ADJUSTMENT: u32 = 2;
-    pub const BLEND: u32 = 1;
+    pub const BLEND: u32 = 2;
     pub const BLURRED_BACKGROUND: u32 = 3;
     pub const TRANSITION: u32 = 3;
     /// A compound, plus the cost of its own plan.

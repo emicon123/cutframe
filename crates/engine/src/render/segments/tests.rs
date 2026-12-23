@@ -16,7 +16,7 @@ use super::*;
 use crate::media::derived::DerivedMeta;
 use crate::text::{FontLibraryHandle, FontSources};
 
-const HEAVY: u32 = 5;
+const HEAVY: u32 = 4;
 
 fn catalog_with(glow_shader: &str) -> EffectCatalog {
     let package = |id: &str, manifest: &str, shader: &str| {
@@ -158,7 +158,7 @@ fn a_frame_costs_the_sum_of_its_parts() {
     clip.visual.as_mut().unwrap().blend = BlendMode::Screen;
     let main = project.main_index().unwrap();
     project.tracks[main].clips = vec![clip];
-    let with_effect = 2 + 2 * passes + 1;
+    let with_effect = 2 + passes + 2;
     assert_eq!(cost(&project, &[]), with_effect);
 
     project.background = CanvasBackground::Blur { amount: 0.5 };
@@ -170,7 +170,7 @@ fn a_frame_costs_the_sum_of_its_parts() {
     let mut look = Clip::adjustment("A", Time::ZERO, ms(1000));
     look.effects = vec![effect("glow")];
     add_track(&mut project, TrackKind::Adjustment, look);
-    let all = with_effect + 3 + 1 + 2 + 2 * passes;
+    let all = with_effect + 3 + 1 + 2 + passes;
     assert_eq!(cost(&project, &[]), all);
 
     let clips = project.clips().map(|c| c.id).collect();
@@ -415,9 +415,7 @@ fn change() -> impl Strategy<Value = Change> {
 fn command(project: &Project, change: &Change) -> Box<dyn Command> {
     let clip = |n: usize| project.clips().nth(n % project.clips().count()).unwrap();
     match change {
-        Change::Property(n, value) => {
-            Box::new(SetClipProperty::new(vec![clip(*n).id], value.clone()))
-        }
+        Change::Property(n, value) => Box::new(SetClipProperty::new(vec![clip(*n).id], *value)),
         Change::Speed(percent) => {
             let media = project.all_clips().find(|c| c.source.media().is_some());
             let id = media.expect("the video").id;

@@ -622,3 +622,258 @@ fn offline_4k_hevc_decode_and_convert_rate() {
         );
     }
 }
+
+/// The packages of `effects/`.
+fn bundled_effects() -> app_core::effects::EffectCatalog {
+    use app_core::effects::{EffectCatalog, PackageSource};
+    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../effects");
+    let packages = std::fs::read_dir(folder)
+        .expect("effects")
+        .filter_map(|entry| {
+            let path = entry.ok()?.path();
+            let manifest = std::fs::read_to_string(path.join("effect.json")).ok()?;
+            let mut source = PackageSource::new(path.file_name()?.to_string_lossy(), manifest);
+            source.shader = std::fs::read_to_string(path.join("shader.wgsl")).ok();
+            Some(source)
+        })
+        .collect();
+    let (catalog, errors) = EffectCatalog::from_packages(packages);
+    assert!(errors.is_empty(), "{errors:?}");
+    catalog
+}
+
+/// The weights of `segments::frame_cost` against the GPU: what each part of a frame adds to the
+/// time of a composite, in ms and in "1 = one pass of a still layer". Several composites per
+/// submission keep the clocks of an integrated GPU up. Run it a few times and compare.
+#[test]
+#[ignore = "timing: hardware GPU and a release build"]
+fn cost_of_the_parts_of_a_frame() {
+    use std::collections::HashSet;
+
+    use app_core::effects::{EffectInstance, EffectInstanceId, EffectRef};
+    use app_core::props::BlendMode;
+    use app_core::{CanvasBackground, Clip, ClipSource, Timeline, Track, TrackKind, Transition};
+
+    use super::plan::{NoText, build_plan_with};
+    use super::segments::frame_cost;
+
+    /// Composites recorded into one submission.
+    const REPEAT: u32 = 6;
+    /// Copies of a part, so that it stands out of the noise.
+    const COPIES: usize = 4;
+
+    let gpu = timing_gpu();
+    let timer = GpuTimer::new(&gpu);
+    let catalog = Arc::new(bundled_effects());
+    let canvas = (1920, 1080);
+    let small = Synthetic::new(COPIES + 1, canvas, true);
+    let large = Synthetic::new(COPIES + 1, (3840, 2160), true);
+    let second = Time::from_seconds(1);
+    let effect_ref = |id: &str| {
+        let id = id.parse().expect("an id");
+        let version = catalog.get(&id).expect("bundled").version;
+        EffectRef { id, version }
+    };
+    let still = |n: usize| {
+        let mut clip = Clip::color("C", Time::ZERO, second, Rgba8::rgb(20 * n as u8, 90, 160));
+        clip.visual.as_mut().expect("visual").opacity.value = 0.9;
+        clip
+    };
+    let video = |provider: &Synthetic, n: usize| Clip {
+        source: ClipSource::media_at(provider.frames[n].0, Time::ZERO),
+        ..still(n)
+    };
+    // The media the plans need to know; the frames come from the synthetic providers.
+    let assets = |provider: &Synthetic, size: (u32, u32)| -> Vec<MediaAsset> {
+        let asset = |(id, _): &(MediaId, CpuFrame)| {
+            let mut asset = app_core::media::samples::video(1);
+            asset.id = *id;
+            let video = asset.info.video.as_mut().expect("video");
+            (video.width, video.height) = size;
+            asset
+        };
+        provider.frames.iter().map(asset).collect()
+    };
+    let project = |layers: Vec<Clip>| {
+        let mut project = Project::new("cost");
+        (project.settings.width, project.settings.height) = canvas;
+        project.magnetic = false;
+        project.media = assets(&small, canvas);
+        project.media.extend(assets(&large, (3840, 2160)));
+        let mut layers = layers.into_iter();
+        let main = project.main_index().expect("main");
+        project.tracks[main].clips = layers.next().into_iter().collect();
+        for clip in layers {
+            let mut track = Track::new(TrackKind::Video, "More");
+            track.clips = vec![clip];
+            project.tracks.insert(0, track);
+        }
+        project
+    };
+    let stills = |edit: &dyn Fn(&mut Clip)| {
+        let layers = (0..=COPIES).map(|n| {
+            let mut clip = still(n);
+            if n > 0 {
+                edit(&mut clip);
+            }
+            clip
+        });
+        project(layers.collect())
+    };
+    let with_effect = |id: &'static str| {
+        stills(&|clip: &mut Clip| {
+            clip.effects = vec![EffectInstance::new(
+                EffectInstanceId::new(),
+                effect_ref(id),
+                &Default::default(),
+            )];
+        })
+    };
+    let one = project(vec![still(0)]);
+    let five = stills(&|_| {});
+    let videos = |provider: &Synthetic, count: usize| {
+        project((0..count).map(|n| video(provider, n)).collect())
+    };
+    let transition = |id: &str| {
+        let mut project = project(vec![still(0)]);
+        let mut next = still(3);
+        next.start = second;
+        let main = project.main_index().expect("main");
+        project.tracks[main].clips[0].transition = Some(Transition {
+            effect: effect_ref(id),
+            duration: second,
+            params: Default::default(),
+        });
+        project.tracks[main].clips.push(next);
+        project
+    };
+    let blurred = || {
+        let mut project = videos(&small, 1);
+        let main = project.main_index().expect("main");
+        let clip = &mut project.tracks[main].clips[0];
+        clip.visual.as_mut().expect("visual").scale =
+            app_core::props::Animated::constant(app_core::Vec2 { x: 0.5, y: 0.5 });
+        project.background = CanvasBackground::Blur { amount: 0.5 };
+        project
+    };
+    let compounds = stills(&|clip: &mut Clip| {
+        let mut track = Track::new(TrackKind::Video, "In");
+        let mut inside = clip.clone();
+        inside.id = ClipId::new();
+        track.clips = vec![inside];
+        let timeline = Timeline {
+            main_track: track.id,
+            magnetic: false,
+            tracks: vec![track],
+            markers: Vec::new(),
+        };
+        *clip = Clip::compound("Compound", Time::ZERO, timeline);
+    });
+    let mut four_large = HashSet::new();
+    four_large.extend(large.frames.iter().map(|(id, _)| *id));
+
+    // (what, with it, without it, copies)
+    let cases: Vec<(&str, Project, &Project, usize)> = vec![
+        ("still layer", five.clone(), &one, COPIES),
+        ("video layer, 1080p", videos(&small, COPIES), &one, COPIES),
+        ("video layer, 4K", videos(&large, COPIES), &one, COPIES),
+        (
+            "filter teal-orange (1 pass)",
+            with_effect("teal-orange"),
+            &five,
+            COPIES,
+        ),
+        ("effect vhs (1 pass)", with_effect("vhs"), &five, COPIES),
+        ("effect glow", with_effect("glow"), &five, COPIES),
+        (
+            "effect gaussian-blur",
+            with_effect("gaussian-blur"),
+            &five,
+            COPIES,
+        ),
+        ("effect adjust", with_effect("adjust"), &five, COPIES),
+        (
+            "blend screen",
+            stills(&|clip: &mut Clip| {
+                clip.visual.as_mut().expect("visual").blend = BlendMode::Screen;
+            }),
+            &five,
+            COPIES,
+        ),
+        (
+            "adjustment layer, filter (1 pass)",
+            {
+                let mut project = one.clone();
+                let mut layer = Clip::adjustment("A", Time::ZERO, second);
+                layer.effects = vec![EffectInstance::new(
+                    EffectInstanceId::new(),
+                    effect_ref("teal-orange"),
+                    &Default::default(),
+                )];
+                let mut track = Track::new(TrackKind::Adjustment, "Adjustment");
+                track.clips = vec![layer];
+                project.tracks.insert(0, track);
+                project
+            },
+            &one,
+            1,
+        ),
+        ("compound of a still", compounds, &five, COPIES),
+        (
+            "transition cross-dissolve",
+            transition("cross-dissolve"),
+            &one,
+            1,
+        ),
+        ("transition whip-pan", transition("whip-pan"), &one, 1),
+        ("blurred background (+ video)", blurred(), &one, 1),
+    ];
+
+    for target in [(1280, 720), (1920, 1080)] {
+        let render = super::plan::render_size(canvas, target, 1);
+        let (_texture, view) = create_canvas(&gpu.device, render);
+        let frame = |project: &Project| -> (Duration, u32) {
+            let at = Time(second.flicks() * 9 / 10);
+            let mut plan = build_plan_with(project, at, render, &mut NoText, &catalog);
+            let cost = frame_cost(&plan, &catalog, &four_large);
+            let mut compositor = Compositor::new(&gpu);
+            compositor.set_catalog(Arc::clone(&catalog));
+            let mut frames = Synthetic {
+                frames: small.frames.iter().chain(&large.frames).cloned().collect(),
+                fresh: true,
+                pts: 0,
+            };
+            let mut times = Vec::new();
+            for round in 0..24 {
+                let mut encoder = gpu.device.create_command_encoder(&Default::default());
+                timer.begin(&mut encoder);
+                for _ in 0..REPEAT {
+                    // The same plan again would not be drawn.
+                    plan.frame += 1;
+                    let done = compositor.render(&gpu, &mut encoder, &plan, &mut frames, &view);
+                    assert!(done.drawn);
+                }
+                timer.end(&mut encoder);
+                let time = timer.submit(&gpu, encoder) / REPEAT;
+                compositor.submitted(&gpu);
+                if round >= 6 {
+                    times.push(time);
+                }
+            }
+            (median(times), cost)
+        };
+        eprintln!("\ncomposite at {render:?}: what one more costs");
+        let (alone, _) = frame(&one);
+        eprintln!("{:<32} {:>8}", "one still layer, whole frame", ms(alone));
+        for (what, with, without, copies) in &cases {
+            let ((with, more), (without, less)) = (frame(with), frame(without));
+            let each = with.saturating_sub(without) / *copies as u32;
+            eprintln!(
+                "{what:<32} {:>8} each, weight {:.1}, {:.3} ms per point",
+                ms(each),
+                f64::from(more - less) / *copies as f64,
+                each.as_secs_f64() * 1e3 * *copies as f64 / f64::from((more - less).max(1)),
+            );
+        }
+    }
+}
