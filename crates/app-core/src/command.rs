@@ -1191,7 +1191,7 @@ mod tests {
     #[test]
     fn media_used_by_clips_or_the_background_cannot_be_removed() {
         use crate::media::samples;
-        use crate::model::{Clip, ClipSource, Rgba8};
+        use crate::model::{Clip, ClipFields, ClipSource, Rgba8};
         use crate::time::Time;
 
         let mut project = Project::new("Test");
@@ -1201,16 +1201,18 @@ mod tests {
             project.media[1].id,
             project.media[2].id,
         );
-        let clip = |media| Clip {
-            source: ClipSource::media_at(media, Time::ZERO),
-            ..Clip::color("C", Time::ZERO, Time(10), Rgba8::BLACK)
+        let clip = |media| {
+            Clip::from(ClipFields {
+                source: ClipSource::media_at(media, Time::ZERO),
+                ..Clip::color("C", Time::ZERO, Time(10), Rgba8::BLACK).into()
+            })
         };
         project.tracks[0].clips = vec![
             clip(video),
-            Clip {
+            Clip::from(ClipFields {
                 start: Time(10),
-                ..clip(video)
-            },
+                ..clip(video).into()
+            }),
         ];
         project.background = CanvasBackground::Image { media: image };
         assert_eq!(project.validate(), Ok(()));

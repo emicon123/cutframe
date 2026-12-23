@@ -4,8 +4,8 @@ use app_core::command::{CommandError, SetProjectSettings};
 use app_core::media::samples;
 use app_core::serialization::{CURRENT_SCHEMA_VERSION, load, to_json};
 use app_core::{
-    AudioProps, Clip, ClipSource, CropInsets, Document, FitMode, FrameRate, MediaAsset, MediaId,
-    Project, ProjectSettings, Rgba8, Time, Track, TrackKind, Vec2, VisualProps,
+    AudioProps, Clip, ClipFields, ClipSource, CropInsets, Document, FitMode, FrameRate, MediaAsset,
+    MediaId, Project, ProjectSettings, Rgba8, Time, Track, TrackKind, Vec2, VisualProps,
 };
 use proptest::prelude::*;
 
@@ -133,7 +133,7 @@ fn track(kind: TrackKind, contiguous: bool, song: MediaId) -> impl Strategy<Valu
                 track.clips = spans
                     .into_iter()
                     .map(|(start, duration, name)| match kind {
-                        TrackKind::Video => Clip {
+                        TrackKind::Video => Clip::from(ClipFields {
                             visual: Some(visual.clone()),
                             ..Clip::color(
                                 name,
@@ -146,7 +146,8 @@ fn track(kind: TrackKind, contiguous: bool, song: MediaId) -> impl Strategy<Valu
                                     a: 4,
                                 },
                             )
-                        },
+                            .into()
+                        }),
                         TrackKind::Text | TrackKind::Caption => {
                             Clip::text(name.clone(), start, duration, name)
                         }
@@ -154,12 +155,12 @@ fn track(kind: TrackKind, contiguous: bool, song: MediaId) -> impl Strategy<Valu
                         TrackKind::Audio => {
                             let mut audio = AudioProps::default();
                             audio.volume.value = volume;
-                            Clip {
+                            Clip::from(ClipFields {
                                 source: ClipSource::media_at(song, start),
                                 visual: None,
                                 audio: Some(audio),
-                                ..Clip::color(name, start, duration, Rgba8::BLACK)
-                            }
+                                ..Clip::color(name, start, duration, Rgba8::BLACK).into()
+                            })
                         }
                     })
                     .collect();

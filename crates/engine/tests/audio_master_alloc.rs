@@ -7,7 +7,7 @@ use std::cell::Cell;
 
 use app_core::media::{AudioStreamInfo, Fingerprint, MediaInfo, MediaPath};
 use app_core::model::{ClipId, ClipSource};
-use app_core::{AudioProps, Clip, MediaAsset, MediaId, MediaKind, Project, Time};
+use app_core::{AudioProps, Clip, ClipFields, MediaAsset, MediaId, MediaKind, Project, Time};
 use engine::audio::{
     CurveStage, MasterBus, MixLevels, PcmProvider, Voice, mix_block, sample_offset,
 };
@@ -109,7 +109,7 @@ fn project() -> Project {
             animated: false,
         },
     };
-    let clip = Clip {
+    let clip = Clip::from(ClipFields {
         color: None,
         markers: Vec::new(),
         id: ClipId::new(),
@@ -127,7 +127,7 @@ fn project() -> Project {
         animations: app_core::effects::ClipAnimations::default(),
         effects: Vec::new(),
         transition: None,
-    };
+    });
     let mut project = Project::new("alloc");
     project.media.push(asset);
     project.tracks[1].clips = vec![clip];

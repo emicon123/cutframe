@@ -5,7 +5,7 @@ use proptest::prelude::*;
 use super::*;
 
 fn media_clip(start: i64, duration: i64, source_in: i64, percent: u16, reverse: bool) -> Clip {
-    Clip {
+    Clip::from(ClipFields {
         source: ClipSource::Media {
             media: MediaId(uuid::Uuid::nil()),
             source_in: Time(source_in),
@@ -14,18 +14,18 @@ fn media_clip(start: i64, duration: i64, source_in: i64, percent: u16, reverse: 
             loop_len: None,
             curve: None,
         },
-        ..Clip::color("c", Time(start), Time(duration), Rgba8::BLACK)
-    }
+        ..Clip::color("c", Time(start), Time(duration), Rgba8::BLACK).into()
+    })
 }
 
 /// The part of `clip` from `offset` on for `duration`, where it is on the timeline.
 fn part(clip: &Clip, offset: i64, duration: i64) -> Clip {
-    Clip {
+    Clip::from(ClipFields {
         source: clip.sub_source(Time(offset), Time(duration)),
         start: clip.start + Time(offset),
         duration: Time(duration),
-        ..clip.clone()
-    }
+        ..clip.clone().into()
+    })
 }
 
 #[test]
@@ -88,13 +88,13 @@ fn frame_sample_time_is_the_frame_centre() {
 
 #[test]
 fn freeze_holds_one_time() {
-    let clip = Clip {
+    let clip = Clip::from(ClipFields {
         source: ClipSource::Freeze {
             media: MediaId(uuid::Uuid::nil()),
             source_time: Time(42),
         },
-        ..Clip::color("f", Time(100), Time(50), Rgba8::BLACK)
-    };
+        ..Clip::color("f", Time(100), Time(50), Rgba8::BLACK).into()
+    });
     assert_eq!(clip.source_time(Time(100)), Some(Time(42)));
     assert_eq!(clip.source_time(Time(149)), Some(Time(42)));
     assert_eq!(clip.source_time(Time(150)), None);
@@ -520,9 +520,11 @@ fn the_playhead_moves_between_any_two_levels() {
 #[test]
 fn only_media_that_is_shown_counts_as_used_in_a_range() {
     let media: Vec<MediaId> = (1..=4).map(|n| MediaId(uuid::Uuid::from_u128(n))).collect();
-    let clip = |n: usize, start, duration| Clip {
-        source: ClipSource::media_at(media[n], Time::ZERO),
-        ..Clip::color("m", frame(start), frame(duration), Rgba8::BLACK)
+    let clip = |n: usize, start, duration| {
+        Clip::from(ClipFields {
+            source: ClipSource::media_at(media[n], Time::ZERO),
+            ..Clip::color("m", frame(start), frame(duration), Rgba8::BLACK).into()
+        })
     };
     // Inside: media 0 at 0..20, 1 at 20..40, 2 at 40..60, which a compound of 0..60 in the
     // compound under test wraps once more.
@@ -548,10 +550,10 @@ fn only_media_that_is_shown_counts_as_used_in_a_range() {
     assert_eq!(used(&same, 0, 10), [] as [usize; 0], "before the compound");
     assert_eq!(used(&same, 30, 40), [3]);
     let whole = |c: &mut Clip| {
-        *c = Clip {
+        *c = Clip::from(ClipFields {
             source: whole_range(&c.source),
-            ..c.clone()
-        }
+            ..c.clone().into()
+        })
     };
     assert_eq!(used(&whole, 0, 30), [0], "only the first 20 frames");
     let reversed = |c: &mut Clip| {
@@ -584,4 +586,44 @@ fn whole_range(source: &ClipSource) -> ClipSource {
         *source_in = Time::ZERO;
     }
     source
+}
+
+#[test]
+fn a_clip_is_saved_and_printed_like_its_fields() {
+    let project = crate::testing::long_project::long_project(500);
+    let compound = Clip::compound(
+        "Compound",
+        Time(5),
+        Timeline {
+            tracks: project.tracks.clone(),
+            main_track: project.main_track,
+            magnetic: true,
+            markers: Vec::new(),
+        },
+    );
+    for clip in project.clips().chain([&compound]) {
+        let fields = ClipFields::from(clip.clone());
+        let json = serde_json::to_string(clip).unwrap();
+        assert_eq!(json, serde_json::to_string(&fields).unwrap());
+        assert_eq!(&serde_json::from_str::<Clip>(&json).unwrap(), clip);
+        assert_eq!(
+            format!("{clip:#?}"),
+            format!("{fields:#?}").replacen("ClipFields", "Clip", 1)
+        );
+        assert_eq!(&Clip::from(fields), clip);
+    }
+}
+
+#[test]
+fn writing_a_copy_of_a_clip_leaves_the_original_alone() {
+    let original = Clip::color("A", Time(10), Time(100), Rgba8::BLACK);
+    let mut copy = original.clone();
+    copy.start = Time(50);
+    assert!(copy.shares_fields_with(&original), "a move copies nothing");
+    assert_ne!(copy, original);
+    assert_eq!((original.start, copy.end()), (Time(10), Time(150)));
+
+    copy.name = "B".into();
+    assert!(!copy.shares_fields_with(&original));
+    assert_eq!((original.name.as_str(), copy.name.as_str()), ("A", "B"));
 }

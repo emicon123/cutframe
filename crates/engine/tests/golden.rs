@@ -31,8 +31,8 @@ use app_core::media::MediaPath;
 use app_core::props::{Animated, CropInsets, FitMode, Flip, Vec2, VisualProps};
 use app_core::text::{SpanStyle, TextAlign, TextSpan};
 use app_core::{
-    CanvasBackground, Clip, ClipSource, FrameRate, MediaAsset, MediaId, Project, Rgba8, ShapeKind,
-    ShapeStroke, ShapeStyle, Speed, TextStyle, Time, Track, TrackKind,
+    CanvasBackground, Clip, ClipFields, ClipSource, FrameRate, MediaAsset, MediaId, Project, Rgba8,
+    ShapeKind, ShapeStroke, ShapeStyle, Speed, TextStyle, Time, Track, TrackKind,
 };
 use engine::media::{fingerprint, probe};
 use engine::render::{
@@ -124,15 +124,15 @@ fn color_clip(start: Time, duration: Time, color: Rgba8) -> Clip {
 }
 
 fn media_clip(asset: &MediaAsset, start: Time, duration: Time, source_in: Time) -> Clip {
-    Clip {
+    Clip::from(ClipFields {
         source: ClipSource::media_at(asset.id, source_in),
-        ..Clip::color("Media", start, duration, Rgba8::BLACK)
-    }
+        ..Clip::color("Media", start, duration, Rgba8::BLACK).into()
+    })
 }
 
 /// A looping sticker clip (design `stickers-shapes.md` §3.2): `loop_len` repeats for its length.
 fn loop_clip(asset: &MediaAsset, start: Time, duration: Time, loop_len: Time) -> Clip {
-    Clip {
+    Clip::from(ClipFields {
         source: ClipSource::Media {
             media: asset.id,
             source_in: Time::ZERO,
@@ -141,8 +141,8 @@ fn loop_clip(asset: &MediaAsset, start: Time, duration: Time, loop_len: Time) ->
             loop_len: Some(loop_len),
             curve: None,
         },
-        ..Clip::color("Loop", start, duration, Rgba8::BLACK)
-    }
+        ..Clip::color("Loop", start, duration, Rgba8::BLACK).into()
+    })
 }
 
 /// A shape clip at the project start, long enough for every frame a golden checks.
@@ -433,13 +433,13 @@ fn colour_background_and_colour_clips() {
         Vec::new(),
         vec![color_clip(Time::ZERO, ms(1000), Rgba8::rgb(200, 40, 10))],
         vec![(
-            vec![Clip {
+            vec![Clip::from(ClipFields {
                 visual: Some(app_core::props::VisualProps {
                     opacity: app_core::props::Animated::constant(0.5),
                     ..Default::default()
                 }),
-                ..color_clip(ms(1000), ms(1000), Rgba8::rgb(255, 255, 255))
-            }],
+                ..color_clip(ms(1000), ms(1000), Rgba8::rgb(255, 255, 255)).into()
+            })],
             false,
         )],
     );
@@ -689,7 +689,7 @@ fn paced_clip(
     percent: u16,
     reverse: bool,
 ) -> Clip {
-    Clip {
+    Clip::from(ClipFields {
         source: ClipSource::Media {
             media: asset.id,
             source_in,
@@ -698,8 +698,8 @@ fn paced_clip(
             loop_len: None,
             curve: None,
         },
-        ..media_clip(asset, start, duration, source_in)
-    }
+        ..media_clip(asset, start, duration, source_in).into()
+    })
 }
 
 fn numbered_project(main: Vec<Clip>, video: MediaAsset) -> Project {
@@ -805,13 +805,13 @@ fn a_freeze_frame_holds_the_frame_under_the_playhead() {
         render(&numbered_project(vec![original], video.clone()), 20),
     );
     let left = media_clip(&video, Time::ZERO, at, Time::ZERO);
-    let freeze = Clip {
+    let freeze = Clip::from(ClipFields {
         source: ClipSource::Freeze {
             media: video.id,
             source_time,
         },
-        ..Clip::color("Freeze", at, ms(1000), Rgba8::BLACK)
-    };
+        ..Clip::color("Freeze", at, ms(1000), Rgba8::BLACK).into()
+    });
     let right = media_clip(&video, at + ms(1000), ms(1000), at);
     let project = numbered_project(vec![left, freeze, right], video);
     let held = golden("freeze_frame", &project, 20);
@@ -1551,7 +1551,7 @@ fn text_project(titles: Vec<(&str, TextStyle, VisualProps)>) -> Project {
     let mut project = project(TEXT_CANVAS, vec![], vec![], vec![]);
     for (content, style, visual) in titles {
         let mut track = Track::new(TrackKind::Text, "Text");
-        track.clips = vec![Clip {
+        track.clips = vec![Clip::from(ClipFields {
             source: ClipSource::Text {
                 content: content.into(),
                 style,
@@ -1559,8 +1559,8 @@ fn text_project(titles: Vec<(&str, TextStyle, VisualProps)>) -> Project {
                 spans: Vec::new(),
             },
             visual: Some(visual),
-            ..Clip::text("Title", Time::ZERO, ms(1000), "")
-        }];
+            ..Clip::text("Title", Time::ZERO, ms(1000), "").into()
+        })];
         project.tracks.insert(0, track);
     }
     project.validate().expect("a valid project");
@@ -1898,14 +1898,14 @@ fn shapes_render_fill_and_stroke() {
 
     // A line scaled 2x and rotated 30 degrees: checks the raster's scale bucket and rotation.
     let line = style(ShapeKind::Line, Some(Rgba8::rgb(255, 255, 255)), None);
-    let rotated = Clip {
+    let rotated = Clip::from(ClipFields {
         visual: Some(VisualProps {
             rotation: Animated::constant(30.0),
             scale: Animated::constant(Vec2 { x: 2.0, y: 2.0 }),
             ..Default::default()
         }),
-        ..shape_clip(ShapeKind::Line, line)
-    };
+        ..shape_clip(ShapeKind::Line, line).into()
+    });
     golden("shape_line_rotated", &scene(rotated), 0);
 
     // Two half-transparent shapes over the background: premultiplied blending.

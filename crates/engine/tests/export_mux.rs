@@ -30,8 +30,8 @@ use std::sync::Arc;
 use app_core::media::MediaPath;
 use app_core::model::ClipId;
 use app_core::{
-    Animated, AudioProps, Clip, ClipSource, FLICKS_PER_SECOND, FrameRate, MediaAsset, MediaId,
-    Project, Rgba8, Time,
+    Animated, AudioProps, Clip, ClipFields, ClipSource, FLICKS_PER_SECOND, FrameRate, MediaAsset,
+    MediaId, Project, Rgba8, Time,
 };
 use engine::export::audio::{AudioEncoder, AudioFeed};
 use engine::export::mux::{MuxOptions, Muxer, StreamError, apply_color_tags, tag_frame};
@@ -371,7 +371,7 @@ fn sine_project() -> Project {
         Clip::color("Red", Time::ZERO, half, Rgba8::rgb(0xc0, 0x20, 0x20)),
         Clip::color("Blue", half, half, Rgba8::rgb(0x20, 0x40, 0xc0)),
     ];
-    project.tracks[1].clips = vec![Clip {
+    project.tracks[1].clips = vec![Clip::from(ClipFields {
         color: None,
         markers: Vec::new(),
         id: ClipId::new(),
@@ -389,7 +389,7 @@ fn sine_project() -> Project {
         animations: app_core::effects::ClipAnimations::default(),
         effects: Vec::new(),
         transition: None,
-    }];
+    })];
     project.media.push(sine);
     project.validate().expect("a valid project");
     project

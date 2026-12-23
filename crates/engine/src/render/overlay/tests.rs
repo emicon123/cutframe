@@ -1,6 +1,8 @@
 use app_core::media::samples;
 use app_core::props::{CropInsets, Flip, Vec2, VisualProps};
-use app_core::{Clip, ClipId, ClipSource, FitMode, Project, Rgba8, Time, Track, TrackKind};
+use app_core::{
+    Clip, ClipFields, ClipId, ClipSource, FitMode, Project, Rgba8, Time, Track, TrackKind,
+};
 use proptest::prelude::*;
 use uuid::Uuid;
 
@@ -18,12 +20,12 @@ fn video_project(visual: VisualProps) -> Project {
     let mut project = Project::new("Overlay");
     let video = samples::video(1);
     let main = project.main_index().expect("a main track");
-    project.tracks[main].clips = vec![Clip {
+    project.tracks[main].clips = vec![Clip::from(ClipFields {
         id: MAIN,
         source: ClipSource::media_at(video.id, Time::ZERO),
         visual: Some(visual),
-        ..Clip::color("Video", Time::ZERO, Time::from_seconds(5), Rgba8::BLACK)
-    }];
+        ..Clip::color("Video", Time::ZERO, Time::from_seconds(5), Rgba8::BLACK).into()
+    })];
     project.media = vec![video];
     project
 }
@@ -32,7 +34,7 @@ fn video_project(visual: VisualProps) -> Project {
 /// colour clip (`TOP`), the overlay track `locked` or not.
 fn two_layers(locked: bool) -> Project {
     let mut project = video_project(VisualProps::default());
-    let mut top = Clip {
+    let mut top = Clip::from(ClipFields {
         id: TOP,
         ..Clip::color(
             "Top",
@@ -45,7 +47,8 @@ fn two_layers(locked: bool) -> Project {
                 a: 255,
             },
         )
-    };
+        .into()
+    });
     top.visual.as_mut().expect("visual").scale.value = Vec2 { x: 0.5, y: 0.5 };
     let mut track = Track::new(TrackKind::Video, "Overlay");
     track.locked = locked;
@@ -552,7 +555,7 @@ mod warp {
         let mut project = Project::new("Overlay");
         project.settings.width = SIZE.0;
         project.settings.height = SIZE.1;
-        let mut clip = Clip {
+        let mut clip = Clip::from(ClipFields {
             id: MAIN,
             ..Clip::color(
                 "Red",
@@ -565,7 +568,8 @@ mod warp {
                     a: 255,
                 },
             )
-        };
+            .into()
+        });
         clip.visual.as_mut().expect("visual").scale.value = Vec2 { x: 0.5, y: 0.5 };
         let main = project.main_index().expect("a main track");
         project.tracks[main].clips = vec![clip];
@@ -757,10 +761,10 @@ fn transition_layout(t: Time, selected: &[ClipId]) -> PreviewLayout {
     assert!(errors.is_empty(), "{errors:?}");
     let mut project = Project::new("Transition");
     let main = project.main_index().expect("a main track");
-    let mut left = Clip {
+    let mut left = Clip::from(ClipFields {
         id: MAIN,
-        ..Clip::color("A", Time::ZERO, Time::from_seconds(2), Rgba8::BLACK)
-    };
+        ..Clip::color("A", Time::ZERO, Time::from_seconds(2), Rgba8::BLACK).into()
+    });
     left.transition = Some(app_core::Transition {
         effect: EffectRef {
             id: "dissolve".parse().unwrap(),
@@ -769,7 +773,7 @@ fn transition_layout(t: Time, selected: &[ClipId]) -> PreviewLayout {
         duration: Time::from_seconds(1),
         params: Default::default(),
     });
-    let right = Clip {
+    let right = Clip::from(ClipFields {
         id: TOP,
         ..Clip::color(
             "B",
@@ -777,7 +781,8 @@ fn transition_layout(t: Time, selected: &[ClipId]) -> PreviewLayout {
             Time::from_seconds(2),
             Rgba8::BLACK,
         )
-    };
+        .into()
+    });
     project.tracks[main].clips = vec![left, right];
     let plan = crate::render::plan::build_plan_with(&project, t, FULL_HD, &mut NoText, &catalog);
     assert_eq!(plan.transitions.len(), 1);

@@ -2042,10 +2042,10 @@ mod tests {
     /// Pins the clip part of the file format (§9 example).
     #[test]
     fn clip_serialized_form_is_stable() {
-        use crate::model::{Clip, ClipSource, LinkId, Rgba8};
+        use crate::model::{Clip, ClipFields, ClipSource, LinkId, Rgba8};
 
         let media = crate::media::samples::video(1);
-        let clip = Clip {
+        let clip = Clip::from(ClipFields {
             source: ClipSource::media_at(media.id, crate::time::Time(705_600_000)),
             link: Some(LinkId(uuid::Uuid::nil())),
             ..Clip::color(
@@ -2054,7 +2054,8 @@ mod tests {
                 crate::time::Time(10),
                 Rgba8::BLACK,
             )
-        };
+            .into()
+        });
         let value = serde_json::to_value(&clip).unwrap();
         let mut keys: Vec<_> = value.as_object().unwrap().keys().cloned().collect();
         keys.sort();

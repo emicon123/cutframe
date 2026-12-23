@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use app_core::effects::EffectCatalog;
 use app_core::lut::CubeLut;
 use app_core::media::MediaPath;
-use app_core::{Clip, ClipSource, FrameRate, LutId, MediaAsset, Track, TrackKind};
+use app_core::{Clip, ClipFields, ClipSource, FrameRate, LutId, MediaAsset, Track, TrackKind};
 
 use super::*;
 use crate::export::encoders::{EncoderCandidate, EncoderKind, OptionSet};
@@ -410,10 +410,10 @@ fn an_export_never_reads_a_segment() {
     let export = f.dir.join("export.mp4");
     run_export(gpu, request(&blue, &f.catalog, export.clone()), &Quiet).expect("an export");
     let asset = asset_at(&export);
-    let mut exported = project_of(vec![Clip {
+    let mut exported = project_of(vec![Clip::from(ClipFields {
         source: ClipSource::media_at(asset.id, Time::ZERO),
-        ..Clip::color("E", Time::ZERO, Time::from_seconds(4), RED)
-    }]);
+        ..Clip::color("E", Time::ZERO, Time::from_seconds(4), RED).into()
+    })]);
     exported.media = vec![asset];
     for frame in [0, 30, 59] {
         assert!(is_blue(offline_shows(&exported, frame)), "{frame}");
@@ -434,9 +434,11 @@ fn fixture(name: &str) -> PathBuf {
 fn heavy_video() -> (Project, Arc<EffectCatalog>) {
     use app_core::effects::{EffectInstance, EffectInstanceId, EffectRef, PackageSource};
     let asset = asset_at(&fixture("numbered-gop.mp4"));
-    let clip = |start: Time| Clip {
-        source: ClipSource::media_at(asset.id, start),
-        ..Clip::color("V", start, Time::from_seconds(1), Rgba8::BLACK)
+    let clip = |start: Time| {
+        Clip::from(ClipFields {
+            source: ClipSource::media_at(asset.id, start),
+            ..Clip::color("V", start, Time::from_seconds(1), Rgba8::BLACK).into()
+        })
     };
     let mut glowing = clip(Time::ZERO);
     glowing.effects = vec![EffectInstance::new(

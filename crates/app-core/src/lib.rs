@@ -32,7 +32,7 @@ pub use captions::CaptionWord;
 pub use document::{Document, EditPhase, HistoryPosition};
 pub use media::{MediaAsset, MediaId, MediaKind, cover_hash};
 pub use model::{
-    CanvasBackground, Clip, ClipId, ClipSource, GroupId, LinkId, LutId, LutItem,
+    CanvasBackground, Clip, ClipFields, ClipId, ClipSource, GroupId, LinkId, LutId, LutItem,
     MAX_COMPOUND_DEPTH, Marker, MarkerId, Project, ProjectId, ProjectSettings, Rgba8, Timeline,
     TimelineRef, Track, TrackId, TrackKind,
 };

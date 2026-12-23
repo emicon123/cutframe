@@ -7,7 +7,7 @@ use std::time::Duration;
 use app_core::captions::TimedWord;
 use app_core::media::MediaPath;
 use app_core::model::ClipSource;
-use app_core::{AudioProps, Clip, ClipId, Document, MediaAsset, MediaId, TrackKind};
+use app_core::{AudioProps, Clip, ClipFields, ClipId, Document, MediaAsset, MediaId, TrackKind};
 
 use super::*;
 use crate::jobs::tests::{FakeHost, Recorded, wait_finished};
@@ -204,7 +204,7 @@ fn audible() -> Project {
     let mut project = Project::new("Captions");
     let id = asset.id;
     project.media.push(asset);
-    project.tracks[1].clips = vec![Clip {
+    project.tracks[1].clips = vec![Clip::from(ClipFields {
         id: ClipId::new(),
         name: "tone".into(),
         start: Time::ZERO,
@@ -219,7 +219,7 @@ fn audible() -> Project {
         animations: app_core::effects::ClipAnimations::default(),
         effects: Vec::new(),
         transition: None,
-    }];
+    })];
     project.validate().unwrap();
     project
 }

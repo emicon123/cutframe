@@ -2,7 +2,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use app_core::media::{MediaPath, samples};
-use app_core::{Clip, ClipSource, FLICKS_PER_SECOND, FrameRate, Rgba8, Time};
+use app_core::{Clip, ClipFields, ClipSource, FLICKS_PER_SECOND, FrameRate, Rgba8, Time};
 use engine::export::encoders::{EncoderError, EncoderFilter, EncoderKind, OptionSet};
 
 use super::*;
@@ -148,10 +148,10 @@ fn the_check_lists_every_issue() {
     std::fs::write(&source_path, b"video").unwrap();
     source.path = MediaPath::absolute(source_path.to_string_lossy());
     for asset in [&offline, &source] {
-        with_media.tracks[0].clips.push(Clip {
+        with_media.tracks[0].clips.push(Clip::from(ClipFields {
             source: ClipSource::media_at(asset.id, Time::ZERO),
-            ..Clip::color("Media", seconds(1), seconds(1), Rgba8::BLACK)
-        });
+            ..Clip::color("Media", seconds(1), seconds(1), Rgba8::BLACK).into()
+        }));
     }
     with_media.media = vec![offline.clone(), source.clone()];
     let found = check_of(&with_media, &dir.path().join("SOURCE.MP4"), ok, &plenty);
@@ -393,10 +393,10 @@ fn a_failed_export_reports_the_error_and_finishes_with_io_or_internal() {
     let mut asset = samples::video(3);
     asset.path = MediaPath::absolute(copy.to_string_lossy());
     let mut project = project(1);
-    project.tracks[0].clips.push(Clip {
+    project.tracks[0].clips.push(Clip::from(ClipFields {
         source: ClipSource::media_at(asset.id, Time::ZERO),
-        ..Clip::color("Media", seconds(1), seconds(1), Rgba8::BLACK)
-    });
+        ..Clip::color("Media", seconds(1), seconds(1), Rgba8::BLACK).into()
+    }));
     project.media = vec![asset.clone()];
     let prepared = prepare(
         Arc::new(project),
@@ -561,10 +561,10 @@ fn still_checks_have_the_canvas_size_the_frame_time_and_the_offline_media_at_tha
     // 1 s colour clip, then a missing media file from 1 s to 2 s.
     let mut with_media = project(1);
     let offline = samples::video(4);
-    with_media.tracks[0].clips.push(Clip {
+    with_media.tracks[0].clips.push(Clip::from(ClipFields {
         source: ClipSource::media_at(offline.id, Time::ZERO),
-        ..Clip::color("Media", seconds(1), seconds(1), Rgba8::BLACK)
-    });
+        ..Clip::color("Media", seconds(1), seconds(1), Rgba8::BLACK).into()
+    }));
     with_media.media = vec![offline.clone()];
     let frame = FrameRate::FPS_30.frame_duration();
 
@@ -1055,10 +1055,10 @@ fn offline_media_is_listed_only_for_the_range_and_the_cover_frame() {
     // An offline clip at 2..3 s of a 4 s timeline.
     let mut with_media = project(4);
     let offline = samples::video(1);
-    with_media.tracks[0].clips.push(Clip {
+    with_media.tracks[0].clips.push(Clip::from(ClipFields {
         source: ClipSource::media_at(offline.id, Time::ZERO),
-        ..Clip::color("Media", seconds(2), seconds(1), Rgba8::BLACK)
-    });
+        ..Clip::color("Media", seconds(2), seconds(1), Rgba8::BLACK).into()
+    }));
     with_media.media = vec![offline.clone()];
     let issues_of = |range, cover| {
         check(

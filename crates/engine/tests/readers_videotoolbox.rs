@@ -28,8 +28,8 @@ use std::sync::Arc;
 
 use app_core::media::MediaPath;
 use app_core::{
-    CanvasBackground, Clip, ClipSource, FLICKS_PER_SECOND, FrameRate, MediaAsset, MediaId, Project,
-    Rgba8, Time,
+    CanvasBackground, Clip, ClipFields, ClipSource, FLICKS_PER_SECOND, FrameRate, MediaAsset,
+    MediaId, Project, Rgba8, Time,
 };
 use engine::export::encoders::{EncoderCandidate, EncoderKind, OptionSet};
 use engine::export::plan::{
@@ -123,10 +123,10 @@ fn source_project() -> Project {
         color: Rgba8::rgb(0x20, 0x40, 0x60),
     };
     let second = Time::from_seconds(1);
-    project.tracks[0].clips = vec![Clip {
+    project.tracks[0].clips = vec![Clip::from(ClipFields {
         source: ClipSource::media_at(h264.id, Time::ZERO),
-        ..Clip::color("Media", Time::ZERO, second, Rgba8::BLACK)
-    }];
+        ..Clip::color("Media", Time::ZERO, second, Rgba8::BLACK).into()
+    })];
     project.media = vec![h264];
     project.validate().expect("a valid project");
     project

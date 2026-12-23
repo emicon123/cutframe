@@ -25,8 +25,8 @@ use app_core::effects::{
 use app_core::media::MediaPath;
 use app_core::props::FitMode;
 use app_core::{
-    CanvasBackground, Clip, ClipSource, FrameRate, MediaAsset, MediaId, Project, Rgba8, Time,
-    Transition,
+    CanvasBackground, Clip, ClipFields, ClipSource, FrameRate, MediaAsset, MediaId, Project, Rgba8,
+    Time, Transition,
 };
 use engine::media::{fingerprint, probe};
 use engine::render::{
@@ -108,16 +108,16 @@ fn transition_project(video: &MediaAsset, image: &MediaAsset, effect: EffectRef)
         }
         clip
     };
-    let mut left = fill(Clip {
+    let mut left = fill(Clip::from(ClipFields {
         source: ClipSource::media_at(video.id, Time::ZERO),
-        ..Clip::color("A", Time::ZERO, Time::from_seconds(1), Rgba8::BLACK)
-    });
+        ..Clip::color("A", Time::ZERO, Time::from_seconds(1), Rgba8::BLACK).into()
+    }));
     left.transition = Some(Transition {
         effect,
         duration: Time::from_frames(WINDOW, FrameRate::FPS_30),
         params: Default::default(),
     });
-    let right = fill(Clip {
+    let right = fill(Clip::from(ClipFields {
         source: ClipSource::media_at(image.id, Time::ZERO),
         ..Clip::color(
             "B",
@@ -125,7 +125,8 @@ fn transition_project(video: &MediaAsset, image: &MediaAsset, effect: EffectRef)
             Time::from_seconds(1),
             Rgba8::BLACK,
         )
-    });
+        .into()
+    }));
     let main = project.main_index().unwrap();
     project.tracks[main].clips = vec![left, right];
     project.validate().expect("valid");
@@ -141,10 +142,10 @@ fn project(video: &MediaAsset, effect: EffectRef) -> Project {
         color: Rgba8::BLACK,
     };
     project.media = vec![video.clone()];
-    let mut clip = Clip {
+    let mut clip = Clip::from(ClipFields {
         source: ClipSource::media_at(video.id, Time::ZERO),
-        ..Clip::color("Preview", Time::ZERO, Time::from_seconds(1), Rgba8::BLACK)
-    };
+        ..Clip::color("Preview", Time::ZERO, Time::from_seconds(1), Rgba8::BLACK).into()
+    });
     if let Some(visual) = clip.visual.as_mut() {
         visual.fit = FitMode::Fill;
     }

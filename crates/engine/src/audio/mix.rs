@@ -450,7 +450,7 @@ const ANIMATED_CUT_FRAMES: usize = 64;
 pub(crate) mod tests {
     use app_core::media::{AudioStreamInfo, Fingerprint, MediaInfo, MediaPath};
     use app_core::model::{Track, TrackKind};
-    use app_core::{Animated, MediaId, MediaKind};
+    use app_core::{Animated, ClipFields, MediaId, MediaKind};
 
     use super::*;
 
@@ -507,7 +507,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn audio_clip(media: MediaId, start: Time, duration: Time, source_in: Time) -> Clip {
-        Clip {
+        Clip::from(ClipFields {
             color: None,
             markers: Vec::new(),
             id: ClipId::new(),
@@ -522,7 +522,7 @@ pub(crate) mod tests {
             animations: app_core::effects::ClipAnimations::default(),
             effects: Vec::new(),
             transition: None,
-        }
+        })
     }
 
     fn project_with(clips: Vec<Clip>, asset: MediaAsset) -> Project {

@@ -3,7 +3,7 @@ use std::sync::mpsc;
 
 use app_core::command::HistoryLabel;
 use app_core::media::MediaPath;
-use app_core::{Clip, Document, MediaId, Rational, Speed, VisualProps};
+use app_core::{Clip, ClipFields, Document, MediaId, Rational, Speed, VisualProps};
 
 use super::*;
 use crate::jobs::JobHost;
@@ -32,7 +32,7 @@ fn project() -> (Project, ClipId) {
     let asset = asset(&fixture("face-pan-2s.mkv"));
     let mut project = Project::new("Objects");
     let duration = asset.info.duration.unwrap();
-    let clip = Clip {
+    let clip = Clip::from(ClipFields {
         id: ClipId::new(),
         name: "pan".into(),
         start: Time::ZERO,
@@ -47,7 +47,7 @@ fn project() -> (Project, ClipId) {
         animations: app_core::effects::ClipAnimations::default(),
         effects: Vec::new(),
         transition: None,
-    };
+    });
     let id = clip.id;
     project.media.push(asset);
     let main = project.main_index().unwrap();

@@ -2,6 +2,7 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::media::samples;
+use crate::model::ClipFields;
 use crate::model::{ClipId, Rgba8, Track, TrackKind};
 use crate::props::{CropInsets, Flip, VisualProps};
 use crate::time::{FLICKS_PER_SECOND, Speed};
@@ -52,11 +53,11 @@ fn setup(edit_source: impl FnOnce(&mut Clip), edit_follower: impl FnOnce(&mut Cl
     let mut project = Project::new("Follow");
     project.media = vec![samples::video(1)];
     let media = project.media[0].id;
-    let mut source = Clip {
+    let mut source = Clip::from(ClipFields {
         id: ClipId::new(),
         source: ClipSource::media_at(media, Time::ZERO),
-        ..Clip::color("v", Time::ZERO, t(4.0), Rgba8::BLACK)
-    };
+        ..Clip::color("v", Time::ZERO, t(4.0), Rgba8::BLACK).into()
+    });
     edit_source(&mut source);
     let mut follower = Clip::text("title", t(1.0), t(2.0), "Hi");
     follower.visual.as_mut().unwrap().position = Animated::constant(Vec2 { x: 0.1, y: 0.2 });

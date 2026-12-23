@@ -2,6 +2,7 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::media::samples;
+use crate::model::ClipFields;
 use crate::model::{ClipId, Rgba8};
 use crate::props::{Animated, FitMode};
 
@@ -12,10 +13,10 @@ fn project() -> Project {
 }
 
 fn video_clip(project: &Project, visual: VisualProps) -> Clip {
-    Clip {
+    Clip::from(ClipFields {
         visual: Some(visual),
-        ..Clip::color("v", Time::ZERO, Time::from_seconds(4), Rgba8::MIGRATED_GRAY)
-    }
+        ..Clip::color("v", Time::ZERO, Time::from_seconds(4), Rgba8::MIGRATED_GRAY).into()
+    })
     .with_source(ClipSource::media_at(project.media[0].id, Time::ZERO))
 }
 

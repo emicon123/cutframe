@@ -13,7 +13,9 @@ use std::time::Instant;
 
 use app_core::media::MediaPath;
 use app_core::model::{ClipId, ClipSource};
-use app_core::{AudioProps, Clip, FLICKS_PER_SECOND, MediaAsset, MediaId, Project, Speed, Time};
+use app_core::{
+    AudioProps, Clip, ClipFields, FLICKS_PER_SECOND, MediaAsset, MediaId, Project, Speed, Time,
+};
 use engine::audio::{AudioReader, AudioSources, TimeStage, mix_block, sample_offset};
 use engine::media::{fingerprint, probe};
 
@@ -52,7 +54,7 @@ fn paced_clip(
     preserve_pitch: bool,
 ) -> Clip {
     let speed = Speed::new(percent).unwrap();
-    Clip {
+    Clip::from(ClipFields {
         color: None,
         markers: Vec::new(),
         id: ClipId::new(),
@@ -77,7 +79,7 @@ fn paced_clip(
         animations: app_core::effects::ClipAnimations::default(),
         effects: Vec::new(),
         transition: None,
-    }
+    })
 }
 
 fn project(asset: MediaAsset, clips: Vec<Clip>) -> Project {
@@ -843,12 +845,14 @@ fn a_split_point_of_a_curved_clip_is_inaudible() {
             pitch,
         );
         let at = Time(seconds(0.7).flicks() + 1_234);
-        let half = |from: Time, length: Time| Clip {
-            id: ClipId::new(),
-            source: whole.sub_source(from, length),
-            start: from,
-            duration: length,
-            ..whole.clone()
+        let half = |from: Time, length: Time| {
+            Clip::from(ClipFields {
+                id: ClipId::new(),
+                source: whole.sub_source(from, length),
+                start: from,
+                duration: length,
+                ..whole.clone().into()
+            })
         };
         let halves = vec![half(Time::ZERO, at), half(at, duration - at)];
         let frames = frames_of(2.6, SR);

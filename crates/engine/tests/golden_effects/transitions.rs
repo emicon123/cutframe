@@ -15,7 +15,7 @@
 use std::time::Duration;
 
 use app_core::effects::{EffectRef, ParamValue};
-use app_core::{ClipId, Transition};
+use app_core::{ClipFields, ClipId, Transition};
 use engine::render::LutStore;
 use uuid::Uuid;
 
@@ -96,10 +96,10 @@ fn alone(project: &Project, index: usize) -> Project {
     let clip = project.tracks[main].clips.remove(index);
     project.tracks[main].clips.clear();
     let mut track = Track::new(TrackKind::Video, "Alone");
-    track.clips = vec![Clip {
+    track.clips = vec![Clip::from(ClipFields {
         transition: None,
-        ..clip
-    }];
+        ..clip.into()
+    })];
     project.tracks.insert(0, track);
     project.validate().expect("valid");
     project

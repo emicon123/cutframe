@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use super::cut::ensure_unlocked;
 use super::{Command, CommandError, HistoryLabel, SplitClips};
 use crate::media::MediaKind;
-use crate::model::{Clip, ClipId, ClipSource, Project, Track, TrackId, TrackKind};
+use crate::model::{Clip, ClipFields, ClipId, ClipSource, Project, Track, TrackId, TrackKind};
 use crate::time::Time;
 use crate::timeline::{
     Follow, IdPool, expand_links, follow_main, main_changed, place_clip, repack_main, shift_clips,
@@ -118,7 +118,7 @@ impl InsertFreezeFrame {
         } else {
             clip.end()
         };
-        let mut freeze = Clip {
+        let mut freeze = Clip::from(ClipFields {
             id: self.id,
             name: clip.name.clone(),
             color: clip.color,
@@ -133,7 +133,7 @@ impl InsertFreezeFrame {
             animations: crate::effects::ClipAnimations::default(),
             effects: clip.effects.clone(),
             transition: None,
-        };
+        });
         // Its effects carry on with ids of their own (derived from the freeze's id).
         freeze.renew_effect_ids();
         // A still keeps the props of its moment; the animation goes on in the right half.

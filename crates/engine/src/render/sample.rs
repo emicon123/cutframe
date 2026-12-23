@@ -175,7 +175,7 @@ pub fn pick_color(
 mod tests {
     use app_core::effects::{EffectInstance, EffectInstanceId, EffectRef, EffectSettings};
     use app_core::media::samples;
-    use app_core::{Clip, ClipSource, Rgba8};
+    use app_core::{Clip, ClipFields, ClipSource, Rgba8};
 
     use super::*;
 
@@ -185,7 +185,7 @@ mod tests {
         let media = samples::video(1);
         let media_id = media.id;
         project.media.push(media);
-        let mut clip = Clip {
+        let mut clip = Clip::from(ClipFields {
             source: ClipSource::media_at(media_id, Time::ZERO),
             ..Clip::color(
                 "Clip",
@@ -193,7 +193,8 @@ mod tests {
                 Time::from_seconds(2),
                 Rgba8::BLACK,
             )
-        };
+            .into()
+        });
         clip.effects.push(EffectInstance::new(
             EffectInstanceId::new(),
             EffectRef {

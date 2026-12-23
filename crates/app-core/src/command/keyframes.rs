@@ -14,7 +14,7 @@ use super::properties::{Props, swap_props};
 use super::{Command, CommandError, HistoryLabel, PropertyKey, keyframe_time};
 use crate::animation::{AnimatedMut, with_animated};
 use crate::effects::{EffectInstanceId, ParamValue};
-use crate::model::{Clip, ClipId, Project};
+use crate::model::{Clip, ClipFields, ClipId, Project};
 use crate::props::{Animated, Easing, MAX_VOLUME};
 use crate::time::Time;
 
@@ -130,6 +130,7 @@ impl<'a> Edit<'a> {
                 || clip.audio != original.audio
                 || clip.effects != original.effects
             {
+                let clip = ClipFields::from(clip);
                 changed.push(Props {
                     clip: clip.id,
                     visual: clip.visual,

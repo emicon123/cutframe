@@ -205,7 +205,8 @@ pub(crate) fn normalize_tracks(tracks: &mut [Track], rate: FrameRate) {
 
 fn normalize_track(track: &mut Track, rate: FrameRate) {
     for index in 0..track.clips.len() {
-        if !has_cut(track, index) {
+        // Checked first: a write ends the sharing of the clip with the project before the edit.
+        if track.clips[index].transition.is_some() && !has_cut(track, index) {
             track.clips[index].transition = None;
         }
     }

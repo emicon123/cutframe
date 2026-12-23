@@ -8,7 +8,7 @@ use std::time::Duration;
 use app_core::effects::{EffectInstance, EffectInstanceId, EffectRef, EffectSettings, ParamValue};
 use app_core::props::BlendMode;
 use app_core::{
-    ClipId, Document, SpeedCurveChoice, SpeedCurvePreset, Transition,
+    ClipFields, ClipId, Document, SpeedCurveChoice, SpeedCurvePreset, Transition,
     command::{CombineClips, Command, SetClipReverse, SetClipSpeed, SetSpeedCurve},
 };
 use engine::render::LutStore;
@@ -94,10 +94,10 @@ fn busy_scene() -> Project {
     left.effects = vec![effect("adjust", &[("exposure", ParamValue::Number(0.3))])];
     let right = media_clip(&testsrc, ms(1000), ms(500), ms(500));
     let shape = with_visual(
-        Clip {
+        Clip::from(ClipFields {
             duration: ms(1500),
-            ..shape_clip(ShapeKind::Ellipse, ShapeStyle::default())
-        },
+            ..shape_clip(ShapeKind::Ellipse, ShapeStyle::default()).into()
+        }),
         |v| {
             v.opacity.value = 0.5;
             v.position.value = Vec2 { x: 0.3, y: 0.2 };

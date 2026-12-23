@@ -269,7 +269,7 @@ fn continues(previous: &Clip, next: &Clip, rate: FrameRate) -> bool {
 #[cfg(test)]
 mod tests {
     use app_core::media::samples;
-    use app_core::{FLICKS_PER_SECOND, Rgba8};
+    use app_core::{ClipFields, FLICKS_PER_SECOND, Rgba8};
 
     use super::*;
 
@@ -278,10 +278,10 @@ mod tests {
     }
 
     fn media_clip(media: MediaId, start: Time, duration: Time, source_in: Time) -> Clip {
-        Clip {
+        Clip::from(ClipFields {
             source: ClipSource::media_at(media, source_in),
-            ..Clip::color("V", start, duration, Rgba8::BLACK)
-        }
+            ..Clip::color("V", start, duration, Rgba8::BLACK).into()
+        })
     }
 
     fn need(media: MediaId, sample_time: Time, starts: Time) -> Need {
@@ -513,12 +513,14 @@ mod tests {
     fn freeze_frames_are_primed_unless_they_continue_a_split_point() {
         let (mut project, media) = one_media(&[(0.0, 2.0, 0.0)]);
         let main = project.main_index().unwrap();
-        let freeze = |start: f64, source_time: f64| Clip {
-            source: ClipSource::Freeze {
-                media,
-                source_time: s(source_time),
-            },
-            ..Clip::color("F", s(start), s(1.0), Rgba8::BLACK)
+        let freeze = |start: f64, source_time: f64| {
+            Clip::from(ClipFields {
+                source: ClipSource::Freeze {
+                    media,
+                    source_time: s(source_time),
+                },
+                ..Clip::color("F", s(start), s(1.0), Rgba8::BLACK).into()
+            })
         };
         // A freeze of source 7 s after a clip that ends at source 2 s: primed, still.
         project.tracks[main].clips.push(freeze(2.0, 7.0));

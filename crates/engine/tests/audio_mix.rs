@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use app_core::media::MediaPath;
 use app_core::model::{ClipId, ClipSource};
-use app_core::{Animated, AudioProps, Clip, MediaAsset, MediaId, Project, Time};
+use app_core::{Animated, AudioProps, Clip, ClipFields, MediaAsset, MediaId, Project, Time};
 use engine::audio::{AudioReader, AudioSources, mix_block, sample_offset};
 use engine::media::{fingerprint, probe};
 
@@ -31,7 +31,7 @@ fn asset_at(path: &Path) -> MediaAsset {
 }
 
 fn clip(media: MediaId, start: Time, duration: Time, source_in: Time) -> Clip {
-    Clip {
+    Clip::from(ClipFields {
         color: None,
         markers: Vec::new(),
         id: ClipId::new(),
@@ -46,7 +46,7 @@ fn clip(media: MediaId, start: Time, duration: Time, source_in: Time) -> Clip {
         animations: app_core::effects::ClipAnimations::default(),
         effects: Vec::new(),
         transition: None,
-    }
+    })
 }
 
 fn project(asset: MediaAsset, clips: Vec<Clip>) -> Project {

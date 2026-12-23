@@ -9,7 +9,7 @@ use std::collections::HashSet;
 
 use super::cut::ensure_unlocked;
 use super::{Command, CommandError, HistoryLabel};
-use crate::model::{Clip, ClipId, GroupId, LinkId, Project, Track, TrackId, TrackKind};
+use crate::model::{Clip, ClipFields, ClipId, GroupId, LinkId, Project, Track, TrackId, TrackKind};
 use crate::timeline::{
     IdPool, expand_selection, is_free, normalize_links, place_clip, section_index,
 };
@@ -304,13 +304,13 @@ impl Command for DetachAudio {
             };
             let video = clip_mut(&mut next, track, id);
             video.link = Some(link);
-            let sound = Clip {
+            let sound = Clip::from(ClipFields {
                 id: self.clip_ids.take(),
                 group: None,
                 visual: None,
                 audio: video.audio.take(),
-                ..video.clone()
-            };
+                ..video.clone().into()
+            });
             let target = audio_track_for(&next, &sound, link)
                 .unwrap_or_else(|| new_audio_track(&mut next, &mut self.track_ids));
             place_clip(&mut next.tracks[target], sound)?;

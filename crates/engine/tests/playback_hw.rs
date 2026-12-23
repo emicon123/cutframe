@@ -45,7 +45,8 @@ use std::time::{Duration, Instant};
 
 use app_core::media::MediaPath;
 use app_core::{
-    Clip, ClipSource, FrameRate, MediaAsset, MediaId, Project, Rgba8, Time, Track, TrackKind,
+    Clip, ClipFields, ClipSource, FrameRate, MediaAsset, MediaId, Project, Rgba8, Time, Track,
+    TrackKind,
 };
 use arc_swap::ArcSwap;
 use engine::media::readers::{ReaderOptions, ReaderPool};
@@ -72,10 +73,10 @@ fn asset_at(path: &Path) -> MediaAsset {
 }
 
 fn media_clip(media: MediaId, start: Time, duration: Time, source_in: Time) -> Clip {
-    Clip {
+    Clip::from(ClipFields {
         source: ClipSource::media_at(media, source_in),
-        ..Clip::color("V", start, duration, Rgba8::BLACK)
-    }
+        ..Clip::color("V", start, duration, Rgba8::BLACK).into()
+    })
 }
 
 /// The export observer of `CUTFRAME_PLAYBACK_EXPORT`: throttled while the transport plays,
@@ -215,11 +216,12 @@ fn project() -> Project {
             if env("CUTFRAME_PLAYBACK_CURVE").is_some_and(|v| v == "1") {
                 // 3x to 0.4x and back over the limit in source time.
                 let points = app_core::SpeedCurvePreset::Hero.points();
-                clip.duration = Time(limit.flicks() * 10 / 24);
+                let duration = Time(limit.flicks() * 10 / 24);
+                clip.duration = duration;
                 let ClipSource::Media { curve, .. } = &mut clip.source else {
                     unreachable!()
                 };
-                *curve = app_core::SpeedCurve::build(&points, clip.duration);
+                *curve = app_core::SpeedCurve::build(&points, duration);
             }
             eprintln!(
                 "main clip: {} s at {}%, reverse {reverse}",

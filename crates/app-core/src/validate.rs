@@ -736,6 +736,7 @@ fn validate_clip(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::ClipFields;
     use crate::time::FrameRate;
 
     fn clip(start: i64, duration: i64) -> Clip {
@@ -1022,9 +1023,11 @@ mod tests {
         let mut project = Project::new("Timeline");
         let (video, song, photo) = (samples::video(1), samples::audio(2), samples::image(3));
         let link = LinkId::new();
-        let media = |name: &str, media: MediaId, source_in: i64, duration: i64| Clip {
-            source: ClipSource::media_at(media, Time(source_in)),
-            ..clip_named(name, 0, duration)
+        let media = |name: &str, media: MediaId, source_in: i64, duration: i64| {
+            Clip::from(ClipFields {
+                source: ClipSource::media_at(media, Time(source_in)),
+                ..clip_named(name, 0, duration).into()
+            })
         };
         let mut main_clip = media("Main", video.id, 10, 1000);
         main_clip.link = Some(link);
@@ -1327,12 +1330,14 @@ mod tests {
     fn freeze_frames_are_stills_of_video_on_video_tracks() {
         use crate::model::ClipSource;
 
-        let freeze = |project: &Project, media: usize, source_time: i64| Clip {
-            source: ClipSource::Freeze {
-                media: project.media[media].id,
-                source_time: Time(source_time),
-            },
-            ..clip_named("Freeze", 1 << 41, 100)
+        let freeze = |project: &Project, media: usize, source_time: i64| {
+            Clip::from(ClipFields {
+                source: ClipSource::Freeze {
+                    media: project.media[media].id,
+                    source_time: Time(source_time),
+                },
+                ..clip_named("Freeze", 1 << 41, 100).into()
+            })
         };
         let five = Time::from_seconds(5).flicks();
         let mut project = timeline();

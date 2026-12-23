@@ -365,7 +365,9 @@ mod tests {
 
     use app_core::media::MediaPath;
     use app_core::props::{CropInsets, Vec2};
-    use app_core::{Clip, ClipSource, Easing, FrameRate, Keyframe, Rgba8, Track, TrackKind};
+    use app_core::{
+        Clip, ClipFields, ClipSource, Easing, FrameRate, Keyframe, Rgba8, Track, TrackKind,
+    };
 
     use super::*;
     use crate::media::readers::ReaderOptions;
@@ -393,10 +395,10 @@ mod tests {
     fn scene() -> Project {
         let video = asset("h264-aac.mp4");
         let image = asset("image-alpha.png");
-        let mut main = Clip {
+        let mut main = Clip::from(ClipFields {
             source: ClipSource::media_at(video.id, Time::ZERO),
-            ..Clip::color("V", Time::ZERO, Time::from_seconds(1), Rgba8::BLACK)
-        };
+            ..Clip::color("V", Time::ZERO, Time::from_seconds(1), Rgba8::BLACK).into()
+        });
         let visual = main.visual.as_mut().expect("visual");
         visual.crop.value = CropInsets {
             left: 0.1,
@@ -406,10 +408,10 @@ mod tests {
         };
         visual.flip.horizontal = true;
         visual.rotation.value = 20.0;
-        let mut overlay = Clip {
+        let mut overlay = Clip::from(ClipFields {
             source: ClipSource::media_at(image.id, Time::ZERO),
-            ..Clip::color("I", Time::ZERO, Time::from_seconds(1), Rgba8::BLACK)
-        };
+            ..Clip::color("I", Time::ZERO, Time::from_seconds(1), Rgba8::BLACK).into()
+        });
         let visual = overlay.visual.as_mut().expect("visual");
         visual.scale.value = Vec2 { x: 0.6, y: 0.4 };
         // Keyframed position and opacity (task 0520): frame 10 is inside eased segments.

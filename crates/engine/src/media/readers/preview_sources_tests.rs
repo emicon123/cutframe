@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::AtomicU32;
 
 use app_core::media::MediaPath;
-use app_core::{Clip, ClipSource, MediaAsset, Rgba8};
+use app_core::{Clip, ClipFields, ClipSource, MediaAsset, Rgba8};
 use rsmpeg::avutil::AVRational;
 use rsmpeg::error::RsmpegError;
 
@@ -215,10 +215,10 @@ fn project_of(asset: &MediaAsset, size: (u32, u32)) -> Project {
     project.settings.width = size.0;
     project.settings.height = size.1;
     let duration = asset.info.duration.expect("duration");
-    project.tracks[0].clips = vec![Clip {
+    project.tracks[0].clips = vec![Clip::from(ClipFields {
         source: ClipSource::media_at(asset.id, Time::ZERO),
-        ..Clip::color("V", Time::ZERO, duration, Rgba8::BLACK)
-    }];
+        ..Clip::color("V", Time::ZERO, duration, Rgba8::BLACK).into()
+    })];
     project.media = vec![asset.clone()];
     project
 }

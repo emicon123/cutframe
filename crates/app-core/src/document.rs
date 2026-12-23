@@ -1184,4 +1184,54 @@ mod tests {
             }
         }
     }
+
+    /// Clips of `after` that are no copies of a clip in `before`.
+    fn copies(before: &Project, after: &Project) -> usize {
+        let same = |c: &crate::Clip| {
+            before
+                .clip(c.id)
+                .is_some_and(|(_, b)| b.shares_fields_with(c))
+        };
+        after.clips().filter(|c| !same(c)).count()
+    }
+
+    #[test]
+    fn the_history_shares_the_clips_an_edit_does_not_change() {
+        use crate::command::{DeleteClips, Edge, SplitClips, TrimClip};
+
+        let project = crate::testing::long_project::long_project(500);
+        // A clip in the middle of the magnetic track, so the edits move hundreds of others.
+        let main = project.main().unwrap();
+        let clip = main.clips[main.clips.len() / 2..]
+            .iter()
+            .find(|c| c.link.is_none() && c.transition.is_none())
+            .unwrap();
+        let middle = clip.start + crate::Time(clip.duration.flicks() / 2);
+        let edits: [(Box<dyn Command>, usize); 3] = [
+            (Box::new(TrimClip::new(clip.id, Edge::End, middle, true)), 1),
+            (Box::new(SplitClips::new(vec![clip.id], middle)), 2),
+            (Box::new(DeleteClips::new(vec![clip.id], true)), 0),
+        ];
+        let mut doc = Document::new(project.clone());
+        for (command, changed) in edits {
+            let before = doc.snapshot();
+            let label = command.label();
+            doc.execute(command).unwrap();
+            let after = doc.snapshot();
+            // A shortened transition of a neighbour also counts.
+            let rewritten = copies(&before, &after);
+            assert!(
+                (changed..=changed + 2).contains(&rewritten),
+                "{label:?} copied {rewritten} clips"
+            );
+
+            // Undo puts back the tracks its entry kept: the same clips, not equal ones.
+            doc.undo();
+            assert_eq!(copies(&before, doc.project()), 0);
+            assert_eq!(*doc.project(), *before);
+            doc.redo();
+            assert_eq!(*doc.project(), *after);
+            doc.undo();
+        }
+    }
 }

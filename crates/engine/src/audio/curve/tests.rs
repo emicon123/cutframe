@@ -2,7 +2,7 @@
 //! the mute ramp, block sizes, splits, reversed playback, allocation-free windows and its cost.
 
 use app_core::model::{ClipId, ClipSource};
-use app_core::{AudioProps, CurvePoint, MediaId, Speed, SpeedCurvePreset, SpeedPoint};
+use app_core::{AudioProps, ClipFields, CurvePoint, MediaId, Speed, SpeedCurvePreset, SpeedPoint};
 
 use super::*;
 
@@ -13,7 +13,7 @@ fn seconds(s: f64) -> Time {
 }
 
 fn curved(curve: SpeedCurve, duration: Time, source_in: Time, reverse: bool, pitch: bool) -> Clip {
-    Clip {
+    Clip::from(ClipFields {
         color: None,
         markers: Vec::new(),
         id: ClipId::new(),
@@ -38,7 +38,7 @@ fn curved(curve: SpeedCurve, duration: Time, source_in: Time, reverse: bool, pit
         animations: app_core::effects::ClipAnimations::default(),
         effects: Vec::new(),
         transition: None,
-    }
+    })
 }
 
 fn through(points: &[(u16, u16)], duration: Time) -> SpeedCurve {
@@ -357,17 +357,17 @@ fn a_split_continues_the_stage() {
     for (reverse, pitch) in [(false, false), (false, true), (true, false), (true, true)] {
         let whole = curved(wave(duration), duration, seconds(0.5), reverse, pitch);
         let at = seconds(1.234_567);
-        let right = Clip {
+        let right = Clip::from(ClipFields {
             source: whole.sub_source(at, duration - at),
             start: at,
             duration: duration - at,
-            ..whole.clone()
-        };
-        let left = Clip {
+            ..whole.clone().into()
+        });
+        let left = Clip::from(ClipFields {
             source: whole.sub_source(Time::ZERO, at),
             duration: at,
-            ..whole.clone()
-        };
+            ..whole.clone().into()
+        });
         let one = CurveVoice::of(&whole, at).unwrap();
         for half in [&left, &right] {
             let voice = CurveVoice::of(half, at).unwrap();

@@ -35,20 +35,23 @@ fn text_source_mut(project: &mut Project, id: ClipId) -> Option<TextSourceMut<'_
         .iter_mut()
         .flat_map(|t| t.clips.iter_mut())
         .find(|c| c.id == id)
-        .and_then(|clip| match &mut clip.source {
-            ClipSource::Text {
-                content,
-                style,
-                words,
-                spans,
-            } => Some(TextSourceMut {
-                content,
-                style,
-                words,
-                spans,
-                duration: clip.duration,
-            }),
-            _ => None,
+        .and_then(|clip| {
+            let duration = clip.duration;
+            match &mut clip.source {
+                ClipSource::Text {
+                    content,
+                    style,
+                    words,
+                    spans,
+                } => Some(TextSourceMut {
+                    content,
+                    style,
+                    words,
+                    spans,
+                    duration,
+                }),
+                _ => None,
+            }
         })
 }
 

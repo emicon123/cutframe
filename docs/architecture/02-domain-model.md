@@ -98,6 +98,12 @@ ignored on the others (`ValidationError::TrackVolume`). Like mute it is a mix co
 | `effects` | `Vec<EffectInstance>` in render order (task 0540): filters, `adjust` and effects. Only clips that draw (`visual`) and adjustment clips hold them; instance ids are unique in the project |
 | `transition` | `Option<Transition>` (task 0550, schema v11): the transition into the next clip of the track. Only on video-track clips whose next clip starts exactly at `end()` |
 
+In memory a `Clip` is its `start` plus an `Arc<ClipFields>` with every other field (task 0700, design
+[`performance.md`](../design/performance.md) §5). Fields are read and written as if they were its own
+(`Deref`, and `DerefMut` with `Arc::make_mut`); copies share them until one is written, and a move
+writes only `start`. New clips with fields of their own are built as
+`Clip::from(ClipFields { .. })`. The file format and `Debug` output show one flat clip.
+
 **Effects on clips (task 0540, `crates/app-core/src/effects/instance.rs`, design `effects.md` §4.2
 and the 0540 addendum).** An `EffectInstance` is `{ id: EffectInstanceId, effect: EffectRef,
 enabled, mix: Animated<f32>, params: BTreeMap<String, Animated<ParamValue>>, lut: Option<LutId> }`.

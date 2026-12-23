@@ -580,10 +580,10 @@ fn offline_4k_hevc_decode_and_convert_rate() {
     project.settings.height = display.1;
     project.settings.frame_rate = app_core::FrameRate::FPS_60;
     project.media = vec![asset.clone()];
-    project.tracks[0].clips = vec![app_core::Clip {
+    project.tracks[0].clips = vec![app_core::Clip::from(app_core::ClipFields {
         source: app_core::ClipSource::media_at(asset.id, Time::ZERO),
-        ..app_core::Clip::color("clip", Time::ZERO, duration, Rgba8::BLACK)
-    }];
+        ..app_core::Clip::color("clip", Time::ZERO, duration, Rgba8::BLACK).into()
+    })];
     project.validate().expect("valid");
     let frames = duration.to_frames(project.settings.frame_rate).min(240);
     for (size, format) in [

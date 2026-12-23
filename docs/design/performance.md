@@ -439,32 +439,38 @@ To open the same project in the app (its media is offline), write it to a file:
 `CUTFRAME_LONG_PROJECT_OUT=<path>.cutframe cargo test -p app-core write_long_project -- --ignored`,
 with `CUTFRAME_LONG_PROJECT_CLIPS=1000` for the variant.
 
-**Measured** (B8, 2026-12-22, release, the development PC with its usual programs open, no build
-running; p95 in ms, range of three runs):
+**Measured** (2026-12-22, release, the development PC with its usual programs open, no build
+running; p95 in ms, range of three runs of each build, taken in turns). *Before* is the plain `Clip`,
+*after* the shared one described below:
 
-| | 500 clips | 1,000 clips |
-|---|---|---|
-| Split / trim / move / ripple delete | 0.75–0.92 / 0.83–1.12 / 0.83–1.40 / 0.74–1.01 | 1.63–2.25 / 1.94–2.62 / 2.02–2.93 / 1.83–2.47 |
-| Command + state + JSON, all kinds and gesture steps | 1.91–3.85 | 4.12–6.44 |
-| `ProjectState` JSON | 528 kB | 1,040 kB |
-| `build_plan` | 0.009–0.014 | 0.011–0.018 |
+| | 500 clips, before | 500, after | 1,000 clips, before | 1,000, after |
+|---|---|---|---|---|
+| Split | 1.08–1.20 | 0.32–0.37 | 1.91–2.14 | 0.73–0.84 |
+| Trim | 1.02–1.06 | 0.39–0.53 | 1.85–2.76 | 0.82–1.14 |
+| Move | 1.04–1.18 | 0.39–0.48 | 2.13–2.61 | 0.96–1.67 |
+| Ripple delete | 1.13–1.30 | 0.30–0.43 | 1.80–2.19 | 1.04–1.33 |
+| Undo, all kinds | 0.35–0.57 | 0.04–0.07 | 0.65–1.15 | 0.08–0.13 |
+| Command + state + JSON, all kinds and gesture steps | 2.10–3.44 | 1.91–3.50 | 4.21–7.91 | 4.00–6.49 |
+| History of 500 trims | 256 MB | 5 MB | 512 MB | 9 MB |
 
-500 clips meet the targets, except that single runs of trim, move and ripple delete pass 1 ms.
-1,000 clips miss the command, state and JSON targets at p95; the medians are 0.7–1.3 ms and
-2.6–3.0 ms. Causes:
+`ProjectState` JSON is 528 kB and 1,040 kB; `build_plan` stays below 0.03 ms.
 
-- **Commands copy the whole project twice** (the draft of `Document`, then the command's own next
-  state), then validate it and free the old one. One copy of 1,000 clips is 4,100 allocations and
-  1.1 MB (0.2–0.4 ms); validation is 0.15–0.3 ms.
-- **The history keeps a full copy of the tracks per entry:** 500 trims hold 256 MB at 500 clips
-  and 512 MB at 1,000.
-- **JSON** is almost half of the state's time, and 94 % of it is clips (about 980 bytes each).
-  History entries are 13 kB (1.3 %), and the history panel shows them, so step 4 below would gain
-  nothing and is dropped.
+500 clips meet every target. At 1,000 clips the medians of the commands are 0.4–0.9 ms, but the p95
+of trim, move and ripple delete still passes 1 ms in some runs, and state and JSON still miss 4 ms at
+p95 (medians 2.6–4.1 ms): building the state is 0.6–0.8 ms and the JSON 1.4–1.6 ms, and the
+sharing does not touch either. 94 % of the JSON is clips (about 980 bytes each). History entries
+are 13 kB (1.3 %), and the history panel shows them, so step 4 below would gain nothing and is dropped.
 
-The fix for the first two is a copy-on-write clip list (`Track.clips` behind an `Arc`), so copies
-and history entries share the tracks an edit does not touch. It changes a type that `engine` and
-the tests build in many places, so it is a task of its own. It was not prototyped.
+**Shared clips.** Every command copies the project twice (the draft of `Document`, then the
+command's own next state) and most keep the old tracks for undo. A `Clip` is therefore its `start`
+plus an `Arc` of all its other fields, copied on the first write
+([02 §3](../architecture/02-domain-model.md)). Sharing whole clip lists would not help, because an
+edit changes the list it works on. Sharing whole clips would leave about half of the memory: a trim
+on the magnetic main track moves every later clip, and the overlays and sounds with them. With
+`start` outside, a move copies nothing. The second copy per command stays: it is now 16 bytes per
+clip plus the media list, and it is what keeps a failing command from changing the project.
+`crates/app-core/tests/history_memory.rs` measures the history and fails when it grows:
+`cargo test -p app-core --features test-support --test history_memory -- --nocapture`.
 
 **Known costs, in the order to fix them if the numbers say so:**
 

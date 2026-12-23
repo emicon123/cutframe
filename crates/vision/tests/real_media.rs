@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use app_core::media::MediaPath;
 use app_core::tracking::{ANALYSIS_STEP, KeyframeOptions, region_keyframes};
-use app_core::{Clip, ClipSource, FrameRate, MediaAsset, Time, VisualProps};
+use app_core::{Clip, ClipFields, ClipSource, FrameRate, MediaAsset, Time, VisualProps};
 use engine::media::analysis::analysis_frames;
 use vision::{Face, FaceDetector, TrackerOptions, cap_tracks, iou, track_faces};
 
@@ -91,11 +91,11 @@ fn real_clips() {
             detect.as_secs_f64() * 1000.0 / frames.len().max(1) as f64,
         );
         // The clip as a whole on the timeline at 30 fps.
-        let clip = Clip {
+        let clip = Clip::from(ClipFields {
             source: ClipSource::media_at(asset.id, Time::ZERO),
             visual: Some(VisualProps::default()),
-            ..Clip::color("c", Time::ZERO, duration, app_core::Rgba8::BLACK)
-        };
+            ..Clip::color("c", Time::ZERO, duration, app_core::Rgba8::BLACK).into()
+        });
         for (i, track) in tracks.iter().enumerate() {
             // Coverage: track samples with a confident detection overlapping the tracked box.
             let hits = track

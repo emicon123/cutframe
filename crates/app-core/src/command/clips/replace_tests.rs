@@ -1,6 +1,7 @@
 use super::*;
 use crate::command::test_support::*;
 use crate::media::samples;
+use crate::model::ClipFields;
 
 /// `empty()` plus a silent 5 s video (index 3) and a 2 s video with sound (index 4).
 fn with_more_media() -> Project {
@@ -205,14 +206,14 @@ fn replace_keeps_speed_and_direction_and_checks_the_used_range() {
 #[test]
 fn replace_of_a_freeze_frame_needs_a_video() {
     let mut p = with_more_media();
-    let freeze = Clip {
+    let freeze = Clip::from(ClipFields {
         source: ClipSource::Freeze {
             media: p.media[0].id,
             source_time: t(3.0),
         },
         audio: None,
-        ..color(0.0, 2.0)
-    };
+        ..color(0.0, 2.0).into()
+    });
     let f = p.push_clip(MAIN, freeze);
     let short = p.media[4].id;
     let after = assert_reversible(&mut ReplaceClipMedia::new(f, short), &p);

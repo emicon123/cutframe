@@ -1,5 +1,7 @@
 //! The project model. Plain data: mutation happens only through [`crate::command::Command`]s.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
 use crate::effects::{ClipAnimations, EffectInstance};
@@ -322,9 +324,81 @@ impl Track {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// A clip on a track. Its fields are those of [`ClipFields`]; copies share all of them but `start`
+/// until one is written (copy-on-write). An edit works on copies of the project and the undo
+/// history keeps the tracks before each edit, so copying a clip must be cheap, and so must moving
+/// it: a trim on the magnetic main track moves every later clip (design `performance.md` §5).
+///
+/// A field is read and written as if it were declared here. Taking `&mut` of anything but `start`
+/// ends the sharing, so code that goes over many clips checks before it writes. To build a clip from
+/// its fields: `Clip::from(ClipFields { .. })`.
+#[derive(Clone, PartialEq, Deserialize)]
+#[serde(from = "ClipFields")]
 pub struct Clip {
+    /// Timeline position. `end() = start + duration`.
+    pub start: Time,
+    /// Everything else. Its own `start` is unused and always zero.
+    shared: Arc<ClipFields>,
+}
+
+#[cfg(test)]
+impl Clip {
+    /// Whether the two are copies of one clip that nothing wrote to (they may start elsewhere).
+    pub(crate) fn shares_fields_with(&self, other: &Clip) -> bool {
+        Arc::ptr_eq(&self.shared, &other.shared)
+    }
+}
+
+impl std::ops::Deref for Clip {
+    type Target = ClipFields;
+
+    fn deref(&self) -> &ClipFields {
+        &self.shared
+    }
+}
+
+impl std::ops::DerefMut for Clip {
+    fn deref_mut(&mut self) -> &mut ClipFields {
+        Arc::make_mut(&mut self.shared)
+    }
+}
+
+impl From<ClipFields> for Clip {
+    fn from(mut fields: ClipFields) -> Self {
+        let start = std::mem::replace(&mut fields.start, Time::ZERO);
+        Self {
+            start,
+            shared: Arc::new(fields),
+        }
+    }
+}
+
+impl From<Clip> for ClipFields {
+    fn from(clip: Clip) -> Self {
+        Self {
+            start: clip.start,
+            ..Arc::unwrap_or_clone(clip.shared)
+        }
+    }
+}
+
+impl std::fmt::Debug for Clip {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        borrowed::Clip::from(self).fmt(f)
+    }
+}
+
+impl Serialize for Clip {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        borrowed::Clip::from(self).serialize(serializer)
+    }
+}
+
+/// The fields of a [`Clip`], to build one and as they are in the project file.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[cfg_attr(test, derive(Serialize))] // To check `borrowed::Clip` against.
+#[serde(rename = "Clip", rename_all = "camelCase")]
+pub struct ClipFields {
     pub id: ClipId,
     pub name: String,
     /// Timeline position and length. `end() = start + duration`.
@@ -360,6 +434,74 @@ pub struct Clip {
     /// ([`crate::transition::normalize_transitions`]). Omitted when `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transition: Option<crate::transition::Transition>,
+}
+
+/// A [`Clip`] with its fields in one place, to print and to save it.
+mod borrowed {
+    use super::*;
+
+    #[derive(Debug, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct Clip<'a> {
+        id: ClipId,
+        name: &'a str,
+        start: Time,
+        duration: Time,
+        source: &'a ClipSource,
+        link: Option<LinkId>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        group: Option<GroupId>,
+        visual: &'a Option<VisualProps>,
+        audio: &'a Option<AudioProps>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        color: Option<Rgba8>,
+        #[serde(skip_serializing_if = "<[_]>::is_empty")]
+        markers: &'a [Marker],
+        #[serde(skip_serializing_if = "ClipAnimations::is_empty")]
+        animations: &'a ClipAnimations,
+        #[serde(skip_serializing_if = "<[_]>::is_empty")]
+        effects: &'a [EffectInstance],
+        #[serde(skip_serializing_if = "Option::is_none")]
+        transition: &'a Option<crate::transition::Transition>,
+    }
+
+    impl<'a> From<&'a super::Clip> for Clip<'a> {
+        fn from(clip: &'a super::Clip) -> Self {
+            // Every field by name: a new one does not compile until it is saved too.
+            let ClipFields {
+                id,
+                name,
+                start: _,
+                duration,
+                source,
+                link,
+                group,
+                visual,
+                audio,
+                color,
+                markers,
+                animations,
+                effects,
+                transition,
+            } = &*clip.shared;
+            Self {
+                id: *id,
+                name,
+                start: clip.start,
+                duration: *duration,
+                source,
+                link: *link,
+                group: *group,
+                visual,
+                audio,
+                color: *color,
+                markers,
+                animations,
+                effects,
+                transition,
+            }
+        }
+    }
 }
 
 /// What a clip shows or plays. The UI gets it as a view type of the shell.
@@ -715,7 +857,7 @@ fn first(mut lo: i64, mut hi: i64, holds: impl Fn(i64) -> bool) -> i64 {
 impl Clip {
     /// A colour card for a video track, with default visual props.
     pub fn color(name: impl Into<String>, start: Time, duration: Time, color: Rgba8) -> Self {
-        Self {
+        Self::from(ClipFields {
             id: ClipId::new(),
             name: name.into(),
             start,
@@ -730,16 +872,16 @@ impl Clip {
             animations: ClipAnimations::default(),
             effects: Vec::new(),
             transition: None,
-        }
+        })
     }
 
     /// An adjustment segment for an adjustment track: no `visual`, no `audio`, no effects yet.
     pub fn adjustment(name: impl Into<String>, start: Time, duration: Time) -> Self {
-        Self {
+        Self::from(ClipFields {
             source: ClipSource::Adjustment {},
             visual: None,
-            ..Self::color(name, start, duration, Rgba8::BLACK)
-        }
+            ..Self::color(name, start, duration, Rgba8::BLACK).into()
+        })
     }
 
     /// A title for a text track, with the default style and default visual props.
@@ -749,29 +891,29 @@ impl Clip {
         duration: Time,
         content: impl Into<String>,
     ) -> Self {
-        Self {
+        Self::from(ClipFields {
             source: ClipSource::Text {
                 content: content.into(),
                 style: crate::text::TextStyle::default(),
                 words: Vec::new(),
                 spans: Vec::new(),
             },
-            ..Self::color(name, start, duration, Rgba8::BLACK)
-        }
+            ..Self::color(name, start, duration, Rgba8::BLACK).into()
+        })
     }
 
     /// A vector shape for a video track, with the default visual props.
     pub fn shape(name: impl Into<String>, start: Time, duration: Time, style: ShapeStyle) -> Self {
-        Self {
+        Self::from(ClipFields {
             source: ClipSource::Shape { style },
-            ..Self::color(name, start, duration, Rgba8::BLACK)
-        }
+            ..Self::color(name, start, duration, Rgba8::BLACK).into()
+        })
     }
 
     /// All of `timeline` as one clip for a video track, at normal speed.
     pub fn compound(name: impl Into<String>, start: Time, timeline: Timeline) -> Self {
         let duration = timeline.view().duration();
-        Self {
+        Self::from(ClipFields {
             source: ClipSource::Compound {
                 timeline: Box::new(timeline),
                 source_in: Time::ZERO,
@@ -780,8 +922,8 @@ impl Clip {
                 curve: None,
             },
             audio: Some(AudioProps::default()),
-            ..Self::color(name, start, duration, Rgba8::BLACK)
-        }
+            ..Self::color(name, start, duration, Rgba8::BLACK).into()
+        })
     }
 
     pub fn end(&self) -> Time {

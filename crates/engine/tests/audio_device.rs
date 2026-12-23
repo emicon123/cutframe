@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use app_core::media::MediaPath;
 use app_core::model::{ClipId, ClipSource};
-use app_core::{AudioProps, Clip, MediaAsset, MediaId, Project, Time};
+use app_core::{AudioProps, Clip, ClipFields, MediaAsset, MediaId, Project, Time};
 use arc_swap::ArcSwap;
 use engine::audio::AudioEngine;
 use engine::media::{fingerprint, probe};
@@ -31,24 +31,26 @@ fn plays_two_seconds_on_the_default_device() {
         fingerprint: fingerprint(&path).unwrap(),
         info: probed.info,
     };
-    let clip = |start: i64| Clip {
-        color: None,
-        markers: Vec::new(),
-        id: ClipId::new(),
-        name: "sine".into(),
-        start: Time::from_seconds(start),
-        duration: Time::from_seconds(1),
-        source: ClipSource::media_at(asset.id, Time::ZERO),
-        link: None,
-        group: None,
-        visual: None,
-        audio: Some(AudioProps {
-            volume: app_core::Animated::constant(0.2),
-            ..AudioProps::default()
-        }),
-        animations: app_core::effects::ClipAnimations::default(),
-        effects: Vec::new(),
-        transition: None,
+    let clip = |start: i64| {
+        Clip::from(ClipFields {
+            color: None,
+            markers: Vec::new(),
+            id: ClipId::new(),
+            name: "sine".into(),
+            start: Time::from_seconds(start),
+            duration: Time::from_seconds(1),
+            source: ClipSource::media_at(asset.id, Time::ZERO),
+            link: None,
+            group: None,
+            visual: None,
+            audio: Some(AudioProps {
+                volume: app_core::Animated::constant(0.2),
+                ..AudioProps::default()
+            }),
+            animations: app_core::effects::ClipAnimations::default(),
+            effects: Vec::new(),
+            transition: None,
+        })
     };
     let mut project = Project::new("device");
     project.tracks[1].clips = vec![clip(0), clip(1)];

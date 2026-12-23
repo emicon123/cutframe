@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use app_core::media::MediaPath;
-use app_core::{Clip, ClipSource, MediaAsset, MediaId, Project, Rgba8, Time};
+use app_core::{Clip, ClipFields, ClipSource, MediaAsset, MediaId, Project, Rgba8, Time};
 use engine::media::readers::{ReaderOptions, ReaderPool};
 use engine::media::{fingerprint, probe};
 use engine::playback::scheduler::{self, Need};
@@ -49,10 +49,10 @@ fn project_of(path: &Path, limit: Time) -> (Project, MediaId) {
         project.settings.height = height;
     }
     let main = project.main_index().expect("main track");
-    project.tracks[main].clips.push(Clip {
+    project.tracks[main].clips.push(Clip::from(ClipFields {
         source: ClipSource::media_at(media, Time::ZERO),
-        ..Clip::color("V", Time::ZERO, duration, Rgba8::BLACK)
-    });
+        ..Clip::color("V", Time::ZERO, duration, Rgba8::BLACK).into()
+    }));
     project.media.push(asset);
     (project, media)
 }

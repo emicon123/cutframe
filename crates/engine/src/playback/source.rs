@@ -23,8 +23,8 @@ use std::sync::Arc;
 
 use app_core::model::DEFAULT_IMAGE_DURATION;
 use app_core::{
-    AudioProps, CanvasBackground, Clip, ClipId, ClipSource, FrameRate, MediaAsset, MediaId,
-    MediaKind, Project, ProjectId, Track, TrackId, TrackKind, VisualProps,
+    AudioProps, CanvasBackground, Clip, ClipFields, ClipId, ClipSource, FrameRate, MediaAsset,
+    MediaId, MediaKind, Project, ProjectId, Track, TrackId, TrackKind, VisualProps,
 };
 use arc_swap::{ArcSwap, ArcSwapOption};
 
@@ -208,7 +208,7 @@ pub fn source_project(timeline: &Project, asset: &MediaAsset) -> Project {
             .unwrap_or(DEFAULT_IMAGE_DURATION),
     };
     let sounds = asset.kind != MediaKind::Image && !asset.info.audio.is_empty();
-    let clip = Clip {
+    let clip = Clip::from(ClipFields {
         id: ClipId(id),
         name: asset.file_name().to_owned(),
         color: None,
@@ -223,7 +223,7 @@ pub fn source_project(timeline: &Project, asset: &MediaAsset) -> Project {
         animations: app_core::effects::ClipAnimations::default(),
         effects: Vec::new(),
         transition: None,
-    };
+    });
     let track = Track {
         id: TrackId(id),
         clips: vec![clip],

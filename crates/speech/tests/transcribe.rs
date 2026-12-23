@@ -17,7 +17,7 @@ use std::time::Instant;
 
 use app_core::media::MediaPath;
 use app_core::model::{ClipId, ClipSource};
-use app_core::{AudioProps, Clip, MediaAsset, MediaId, Project, Time};
+use app_core::{AudioProps, Clip, ClipFields, MediaAsset, MediaId, Project, Time};
 use engine::media::{fingerprint, probe};
 use engine::speech::{SPEECH_SAMPLE_RATE, mix_speech_audio};
 use speech::{ModelKind, Transcriber, cpu_supported};
@@ -58,21 +58,23 @@ fn samples(path: &Path, repeat: i64) -> Vec<f32> {
     let id = asset.id;
     project.media.push(asset);
     project.tracks[1].clips = (0..repeat)
-        .map(|i| Clip {
-            id: ClipId::new(),
-            name: "speech".into(),
-            start: Time(length.flicks() * i),
-            duration: length,
-            source: ClipSource::media_at(id, Time::ZERO),
-            link: None,
-            group: None,
-            visual: None,
-            audio: Some(AudioProps::default()),
-            color: None,
-            markers: Vec::new(),
-            animations: app_core::effects::ClipAnimations::default(),
-            effects: Vec::new(),
-            transition: None,
+        .map(|i| {
+            Clip::from(ClipFields {
+                id: ClipId::new(),
+                name: "speech".into(),
+                start: Time(length.flicks() * i),
+                duration: length,
+                source: ClipSource::media_at(id, Time::ZERO),
+                link: None,
+                group: None,
+                visual: None,
+                audio: Some(AudioProps::default()),
+                color: None,
+                markers: Vec::new(),
+                animations: app_core::effects::ClipAnimations::default(),
+                effects: Vec::new(),
+                transition: None,
+            })
         })
         .collect();
     mix_speech_audio(&project, &AtomicBool::new(false), &mut |_, _| {}).expect("not cancelled")

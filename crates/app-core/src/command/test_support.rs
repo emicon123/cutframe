@@ -3,7 +3,9 @@
 use super::{Command, CommandError};
 use crate::Document;
 use crate::media::samples;
-use crate::model::{Clip, ClipId, ClipSource, LinkId, Project, Rgba8, Track, TrackKind};
+use crate::model::{
+    Clip, ClipFields, ClipId, ClipSource, LinkId, Project, Rgba8, Track, TrackKind,
+};
 use crate::props::{AudioProps, VisualProps};
 use crate::time::{FLICKS_PER_SECOND, Time};
 use crate::timeline::place_clip;
@@ -61,7 +63,7 @@ pub fn color(start: f64, duration: f64) -> Clip {
 
 /// A clip of the 5 s video (with its sound) on a video track.
 pub fn video(project: &Project, start: f64, duration: f64, source_in: f64) -> Clip {
-    Clip {
+    Clip::from(ClipFields {
         id: ClipId::new(),
         name: "clip".into(),
         start: t(start),
@@ -76,23 +78,23 @@ pub fn video(project: &Project, start: f64, duration: f64, source_in: f64) -> Cl
         animations: crate::effects::ClipAnimations::default(),
         effects: Vec::new(),
         transition: None,
-    }
+    })
 }
 
 /// The video's sound on an audio track (as a detached clip would be).
 pub fn sound(project: &Project, start: f64, duration: f64, source_in: f64) -> Clip {
-    Clip {
+    Clip::from(ClipFields {
         visual: None,
-        ..video(project, start, duration, source_in)
-    }
+        ..video(project, start, duration, source_in).into()
+    })
 }
 
 pub fn image(project: &Project, start: f64, duration: f64) -> Clip {
-    Clip {
+    Clip::from(ClipFields {
         source: ClipSource::media_at(project.media[2].id, Time::ZERO),
         audio: None,
-        ..video(project, start, duration, 0.0)
-    }
+        ..video(project, start, duration, 0.0).into()
+    })
 }
 
 pub trait PushClip {

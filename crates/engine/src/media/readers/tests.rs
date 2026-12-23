@@ -276,10 +276,12 @@ fn edit(media: &MediaAsset, clips: &[(i64, i64, i64)]) -> Project {
     project.media = vec![media.clone()];
     let main = project.main_index().expect("main track");
     for &(start, duration, source_in) in clips {
-        project.tracks[main].clips.push(app_core::Clip {
-            source: app_core::ClipSource::media_at(media.id, ms(source_in)),
-            ..app_core::Clip::color("V", ms(start), ms(duration), app_core::Rgba8::BLACK)
-        });
+        project.tracks[main]
+            .clips
+            .push(app_core::Clip::from(app_core::ClipFields {
+                source: app_core::ClipSource::media_at(media.id, ms(source_in)),
+                ..app_core::Clip::color("V", ms(start), ms(duration), app_core::Rgba8::BLACK).into()
+            }));
     }
     project
 }

@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
-use app_core::{Clip, ClipId, ClipSource, Document, LutId, ProjectId, Rgba8};
+use app_core::{Clip, ClipFields, ClipId, ClipSource, Document, LutId, ProjectId, Rgba8};
 use engine::export::run::{ExportFailure, run_export};
 use engine::media::derived::DerivedMeta;
 use engine::media::readers::PreviewSources;
@@ -92,7 +92,7 @@ fn colour(start: i64, seconds: i64, colour: Rgba8) -> Vec<Clip> {
                 ..colour
             };
             let id = u128::from(u32::from_be_bytes([shade.r, shade.g, shade.b, 255]));
-            Clip {
+            Clip::from(ClipFields {
                 id: ClipId(uuid::Uuid::from_u128(id)),
                 ..Clip::color(
                     "C",
@@ -100,7 +100,8 @@ fn colour(start: i64, seconds: i64, colour: Rgba8) -> Vec<Clip> {
                     Time::from_seconds(5.min(seconds - at)),
                     shade,
                 )
-            }
+                .into()
+            })
         })
         .collect()
 }
@@ -594,10 +595,10 @@ fn segments_of_missing_media_are_left_out() {
     let asset = asset_for(&path, 1);
     let mut shown = project([
         colour(0, 2, RED),
-        vec![Clip {
+        vec![Clip::from(ClipFields {
             source: ClipSource::media_at(asset.id, Time::ZERO),
-            ..colour(4, 1, BLUE).remove(0)
-        }],
+            ..colour(4, 1, BLUE).remove(0).into()
+        })],
     ]);
     shown.media = vec![asset.clone()];
     f.open(shown.clone());

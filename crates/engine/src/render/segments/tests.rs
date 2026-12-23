@@ -8,7 +8,8 @@ use app_core::lut::CubeLut;
 use app_core::media::{MediaPath, samples};
 use app_core::props::{Animated, Easing, Keyframe};
 use app_core::{
-    CanvasBackground, Clip, ClipSource, Document, FrameRate, LutItem, Rgba8, Track, TrackKind,
+    CanvasBackground, Clip, ClipFields, ClipSource, Document, FrameRate, LutItem, Rgba8, Track,
+    TrackKind,
 };
 use proptest::prelude::*;
 
@@ -135,10 +136,10 @@ fn add_track(project: &mut Project, kind: TrackKind, clip: Clip) {
 fn a_frame_costs_the_sum_of_its_parts() {
     let video = samples::video(1);
     let media = video.id;
-    let mut clip = Clip {
+    let mut clip = Clip::from(ClipFields {
         source: ClipSource::media_at(media, Time::ZERO),
-        ..Clip::color("V", Time::ZERO, ms(1000), Rgba8::BLACK)
-    };
+        ..Clip::color("V", Time::ZERO, ms(1000), Rgba8::BLACK).into()
+    });
     let cost = |project: &Project, large: &[MediaId]| {
         let plan = build_plan_with(project, Time::ZERO, (640, 360), &mut NoText, catalog());
         frame_cost(&plan, catalog(), &large.iter().copied().collect())

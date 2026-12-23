@@ -4,6 +4,7 @@ use super::*;
 use crate::Document;
 use crate::EditPhase;
 use crate::media::samples;
+use crate::model::ClipFields;
 use crate::model::ClipSource;
 use crate::model::{Rgba8, TrackKind};
 use crate::props::{AudioProps, VisualProps};
@@ -59,7 +60,7 @@ fn color(start: f64, duration: f64) -> Clip {
 
 /// A clip of the 5 s video (with its sound) on a video track.
 fn video(project: &Project, start: f64, duration: f64, source_in: f64) -> Clip {
-    Clip {
+    Clip::from(ClipFields {
         id: ClipId::new(),
         name: "clip".into(),
         start: t(start),
@@ -74,23 +75,23 @@ fn video(project: &Project, start: f64, duration: f64, source_in: f64) -> Clip {
         animations: crate::effects::ClipAnimations::default(),
         effects: Vec::new(),
         transition: None,
-    }
+    })
 }
 
 /// The video's sound on an audio track (as a detached clip would be).
 fn sound(project: &Project, start: f64, duration: f64, source_in: f64) -> Clip {
-    Clip {
+    Clip::from(ClipFields {
         visual: None,
-        ..video(project, start, duration, source_in)
-    }
+        ..video(project, start, duration, source_in).into()
+    })
 }
 
 fn image(project: &Project, start: f64, duration: f64) -> Clip {
-    Clip {
+    Clip::from(ClipFields {
         source: ClipSource::media_at(project.media[2].id, Time::ZERO),
         audio: None,
-        ..video(project, start, duration, 0.0)
-    }
+        ..video(project, start, duration, 0.0).into()
+    })
 }
 
 trait PushClip {
@@ -322,12 +323,12 @@ fn followers_move_with_their_main_clip_and_locked_tracks_stay() {
     let card = p.push_clip(OVERLAY, color(16.0, 2.0));
     let music = p.push_clip(
         AUDIO,
-        Clip {
+        Clip::from(ClipFields {
             visual: None,
             audio: Some(AudioProps::default()),
             source: ClipSource::media_at(p.media[1].id, Time::ZERO),
-            ..video(&p, 0.0, 3.0, 0.0)
-        },
+            ..video(&p, 0.0, 3.0, 0.0).into()
+        }),
     );
     p.tracks[AUDIO].locked = true;
     assert_eq!(p.validate(), Ok(()));

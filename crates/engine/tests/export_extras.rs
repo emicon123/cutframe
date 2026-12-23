@@ -22,8 +22,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use app_core::media::MediaPath;
 use app_core::model::ClipId;
 use app_core::{
-    Animated, AudioProps, CanvasBackground, Clip, ClipSource, FLICKS_PER_SECOND, FrameRate,
-    MediaAsset, MediaId, Project, Rgba8, Time, Track, TrackKind,
+    Animated, AudioProps, CanvasBackground, Clip, ClipFields, ClipSource, FLICKS_PER_SECOND,
+    FrameRate, MediaAsset, MediaId, Project, Rgba8, Time, Track, TrackKind,
 };
 use engine::export::plan::{
     AudioFormat, ExportRange, StillFormat, plan_audio_export, plan_still_export,
@@ -169,7 +169,7 @@ fn sine_project(sample_rate: u32) -> Project {
         ms(900) + Time(7),
         Rgba8::rgb(0x40, 0x80, 0xc0),
     )];
-    project.tracks[1].clips = vec![Clip {
+    project.tracks[1].clips = vec![Clip::from(ClipFields {
         color: None,
         markers: Vec::new(),
         id: ClipId::new(),
@@ -187,7 +187,7 @@ fn sine_project(sample_rate: u32) -> Project {
         animations: app_core::effects::ClipAnimations::default(),
         effects: Vec::new(),
         transition: None,
-    }];
+    })];
     project.media.push(sine);
     project.validate().expect("a valid project");
     project
@@ -479,10 +479,10 @@ fn image_project() -> Project {
         Rgba8::rgb(20, 120, 200),
     )];
     let mut overlay = Track::new(TrackKind::Video, "Overlay");
-    overlay.clips = vec![Clip {
+    overlay.clips = vec![Clip::from(ClipFields {
         source: ClipSource::media_at(image.id, Time::ZERO),
-        ..Clip::color("Image", Time::ZERO, ms(1000), Rgba8::BLACK)
-    }];
+        ..Clip::color("Image", Time::ZERO, ms(1000), Rgba8::BLACK).into()
+    })];
     project.tracks.insert(0, overlay);
     project.media = vec![image];
     project.validate().expect("a valid project");

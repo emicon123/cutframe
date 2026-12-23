@@ -174,7 +174,7 @@ pub(super) mod hardware {
     use std::path::PathBuf;
 
     use app_core::media::MediaPath;
-    use app_core::{Clip, ClipSource, FrameRate, MediaAsset, Rgba8, Track, TrackKind};
+    use app_core::{Clip, ClipFields, ClipSource, FrameRate, MediaAsset, Rgba8, Track, TrackKind};
     use raw_window_handle::Win32WindowHandle;
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -263,7 +263,7 @@ pub(super) mod hardware {
         })
         .collect();
         let clip = |asset: usize, start: i64, length: i64, from: i64, opacity: f32| {
-            let mut clip = Clip {
+            let mut clip = Clip::from(ClipFields {
                 source: ClipSource::media_at(assets[asset].id, Time::from_seconds(from)),
                 ..Clip::color(
                     "V",
@@ -271,7 +271,8 @@ pub(super) mod hardware {
                     Time::from_seconds(length),
                     Rgba8::BLACK,
                 )
-            };
+                .into()
+            });
             clip.visual.get_or_insert_default().opacity.value = opacity;
             clip
         };

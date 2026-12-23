@@ -52,6 +52,14 @@ Most timeline commands work on a clone of the project, swap `project.tracks` in 
 validates, and keep the previous tracks for `revert`. That makes every edit transactional without
 each one repeating the "apply to a draft" code.
 
+Clones and history entries share the clips an edit does not change ([02 §3](02-domain-model.md)):
+copying the tracks costs 16 bytes and a reference count per clip, and an entry owns only the clips
+it rewrote. Moving a clip rewrites nothing, so a trim on the magnetic main track, which moves
+hundreds of clips, still copies one. The sharing ends at any `&mut` access to a field other than
+`start`, so code that walks every clip (`normalize_links`, `normalize_transitions`) checks before it
+writes. The test `the_history_shares_the_clips_an_edit_does_not_change` (`document.rs`) and the
+memory limit in `crates/app-core/tests/history_memory.rs` catch a helper that does not.
+
 **Open compound** (task 0640, design `compound-group-speed-curves.md` §4.2). `Document` holds the whole
 project (`root()`, `root_snapshot()`, `root_committed()`) and an open path: clip ids from the main
 timeline to a compound (`open_path`, `set_open_path`). `project()`, `snapshot()` and `committed()` give
@@ -177,7 +185,7 @@ or lost pointer capture.
   `HistoryOutOfRange` without changing anything when the target is past the end.
 
 `Document` is owned by one thread. Readers get `Arc<Project>` snapshots; undo/redo use
-`Arc::make_mut`, so they clone only while someone else holds a snapshot.
+`Arc::make_mut`, so they clone (sharing the clips) only while someone else holds a snapshot.
 
 ```mermaid
 stateDiagram-v2

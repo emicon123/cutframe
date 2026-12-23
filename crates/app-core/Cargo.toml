@@ -25,5 +25,10 @@ uuid.workspace = true
 [dev-dependencies]
 proptest.workspace = true
 
+# Measures the generated long project: `cargo test -p app-core --features test-support`.
+[[test]]
+name = "history_memory"
+required-features = ["test-support"]
+
 [lints]
 workspace = true

@@ -985,7 +985,7 @@ fn background(
 mod tests {
     use app_core::media::{MediaAsset, Rotation, samples};
     use app_core::props::{Flip, Vec2, VisualProps};
-    use app_core::{FrameRate, LinkId, ProjectId, Rational, TrackId};
+    use app_core::{ClipFields, FrameRate, LinkId, ProjectId, Rational, TrackId};
     use uuid::Uuid;
 
     use super::*;
@@ -1006,17 +1006,17 @@ mod tests {
     }
 
     fn color_clip(id: u128, start: Time, duration: Time, color: Rgba8) -> Clip {
-        Clip {
+        Clip::from(ClipFields {
             id: ClipId(Uuid::from_u128(id)),
-            ..Clip::color(format!("Color {id}"), start, duration, color)
-        }
+            ..Clip::color(format!("Color {id}"), start, duration, color).into()
+        })
     }
 
     fn media_clip(id: u128, start: Time, duration: Time, media: MediaId, source_in: Time) -> Clip {
-        Clip {
+        Clip::from(ClipFields {
             source: ClipSource::media_at(media, source_in),
-            ..color_clip(id, start, duration, Rgba8::BLACK)
-        }
+            ..color_clip(id, start, duration, Rgba8::BLACK).into()
+        })
     }
 
     fn with_id(mut asset: MediaAsset, id: u128) -> MediaAsset {
@@ -1235,10 +1235,10 @@ mod tests {
             },
             other => other,
         };
-        let clip = Clip {
+        let clip = Clip::from(ClipFields {
             source,
-            ..color_clip(100, Time::ZERO, duration, Rgba8::BLACK)
-        };
+            ..color_clip(100, Time::ZERO, duration, Rgba8::BLACK).into()
+        });
         let mut project = project(
             Vec::new(),
             track(10, TrackKind::Video, vec![clip]),
@@ -2114,10 +2114,10 @@ mod tests {
     }
 
     fn title(id: u128, start: Time, duration: Time, content: &str) -> Clip {
-        Clip {
+        Clip::from(ClipFields {
             id: ClipId(Uuid::from_u128(id)),
-            ..Clip::text(format!("Title {id}"), start, duration, content)
-        }
+            ..Clip::text(format!("Title {id}"), start, duration, content).into()
+        })
     }
 
     /// The animation packages of the text plan tests: fade in/out, a looping combo and the
@@ -2547,15 +2547,15 @@ mod tests {
     #[test]
     fn an_adjustment_clip_is_a_canvas_layer_above_the_tracks_below() {
         let catalog = look_catalog();
-        let mut adjustment = Clip {
+        let mut adjustment = Clip::from(ClipFields {
             id: ClipId(Uuid::from_u128(101)),
-            ..Clip::adjustment("Adjustment", Time::ZERO, long(2))
-        };
+            ..Clip::adjustment("Adjustment", Time::ZERO, long(2)).into()
+        });
         adjustment.effects = vec![instance(1, "tone", 1.0)];
-        let mut empty = Clip {
+        let mut empty = Clip::from(ClipFields {
             id: ClipId(Uuid::from_u128(102)),
-            ..Clip::adjustment("Empty", long(2), long(2))
-        };
+            ..Clip::adjustment("Empty", long(2), long(2)).into()
+        });
         empty.effects.clear();
         let project = project(
             vec![track(11, TrackKind::Adjustment, vec![adjustment, empty])],

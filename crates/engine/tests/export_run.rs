@@ -28,8 +28,8 @@ use std::time::{Duration, Instant};
 use app_core::media::MediaPath;
 use app_core::model::ClipId;
 use app_core::{
-    Animated, AudioProps, CanvasBackground, Clip, ClipSource, FLICKS_PER_SECOND, FrameRate,
-    MediaAsset, MediaId, Project, Rational, Rgba8, Time, Track, TrackKind,
+    Animated, AudioProps, CanvasBackground, Clip, ClipFields, ClipSource, FLICKS_PER_SECOND,
+    FrameRate, MediaAsset, MediaId, Project, Rational, Rgba8, Time, Track, TrackKind,
 };
 use engine::export::cover::CoverSource;
 use engine::export::encoders::{
@@ -90,14 +90,14 @@ fn ms(milliseconds: i64) -> Time {
 }
 
 fn media_clip(asset: &MediaAsset, start: Time, duration: Time) -> Clip {
-    Clip {
+    Clip::from(ClipFields {
         source: ClipSource::media_at(asset.id, Time::ZERO),
-        ..Clip::color("Media", start, duration, Rgba8::BLACK)
-    }
+        ..Clip::color("Media", start, duration, Rgba8::BLACK).into()
+    })
 }
 
 fn audio_clip(asset: &MediaAsset, start: Time, duration: Time, volume: f32) -> Clip {
-    Clip {
+    Clip::from(ClipFields {
         color: None,
         markers: Vec::new(),
         id: ClipId::new(),
@@ -115,7 +115,7 @@ fn audio_clip(asset: &MediaAsset, start: Time, duration: Time, volume: f32) -> C
         animations: app_core::effects::ClipAnimations::default(),
         effects: Vec::new(),
         transition: None,
-    }
+    })
 }
 
 /// A folder in the temp directory, deleted on drop.
@@ -1070,12 +1070,14 @@ fn export_budget() {
             .flicks();
         let cut = 3 * FLICKS_PER_SECOND;
         project.tracks[0].clips = (0..seconds / 3)
-            .map(|i| Clip {
-                source: ClipSource::media_at(
-                    video.id,
-                    Time((i * 7 * FLICKS_PER_SECOND) % (len - cut).max(1)),
-                ),
-                ..Clip::color("V", Time(i * cut), Time(cut), Rgba8::BLACK)
+            .map(|i| {
+                Clip::from(ClipFields {
+                    source: ClipSource::media_at(
+                        video.id,
+                        Time((i * 7 * FLICKS_PER_SECOND) % (len - cut).max(1)),
+                    ),
+                    ..Clip::color("V", Time(i * cut), Time(cut), Rgba8::BLACK).into()
+                })
             })
             .collect();
         project.media.push(video);

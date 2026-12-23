@@ -16,8 +16,8 @@ use crate::media::{
     MediaKind, MediaPath, Rotation, TRANSFER_HLG, VideoStreamInfo,
 };
 use crate::model::{
-    Clip, ClipId, ClipSource, LinkId, Marker, MarkerId, Project, ProjectId, Rgba8, Track, TrackId,
-    TrackKind,
+    Clip, ClipFields, ClipId, ClipSource, LinkId, Marker, MarkerId, Project, ProjectId, Rgba8,
+    Track, TrackId, TrackKind,
 };
 use crate::props::{Animated, AudioProps, Easing, Keyframe, Vec2, VisualProps};
 use crate::shape::{ShapeKind, ShapeStyle};
@@ -263,11 +263,11 @@ impl Generator {
 
     /// A clip of `source` with the props its kind has; the caller adds the rest.
     fn clip(&mut self, name: String, start: i64, frames: i64, source: ClipSource) -> Clip {
-        Clip {
+        Clip::from(ClipFields {
             id: ClipId(self.id()),
             source,
-            ..Clip::color(name, self.frames(start), self.frames(frames), Rgba8::BLACK)
-        }
+            ..Clip::color(name, self.frames(start), self.frames(frames), Rgba8::BLACK).into()
+        })
     }
 
     /// A clip of a random video, with its sound.
@@ -279,10 +279,10 @@ impl Generator {
         let source_in = Time(self.between(0, VIDEO_LENGTH.flicks() / 4));
         let name = format!("IMG_{:04}.MOV", self.between(0, 9_999));
         let source = ClipSource::media_at(media, source_in);
-        Clip {
+        Clip::from(ClipFields {
             audio: Some(AudioProps::default()),
-            ..self.clip(name, start, frames, source)
-        }
+            ..self.clip(name, start, frames, source).into()
+        })
     }
 
     fn photo(&mut self, start: i64, frames: i64) -> Clip {
@@ -336,9 +336,8 @@ impl Generator {
     /// Speed, looks, keyframes and sound of main clip `index`.
     fn dress(&mut self, index: usize, clip: &mut Clip) {
         let duration = clip.duration;
-        if let (ClipSource::Media { speed, curve, .. }, true) =
-            (&mut clip.source, clip.audio.is_some())
-        {
+        let sounds = clip.audio.is_some();
+        if let (ClipSource::Media { speed, curve, .. }, true) = (&mut clip.source, sounds) {
             match index % 50 {
                 5 | 18 | 31 | 43 => *speed = Speed::new(150).expect("valid speed"),
                 26 => *curve = SpeedCurve::build(&SpeedCurvePreset::Montage.points(), duration),
@@ -412,15 +411,15 @@ impl Generator {
         let mut sounds = Vec::with_capacity(count);
         for clip in candidates.step_by(4).take(count) {
             clip.link = Some(LinkId(self.id()));
-            sounds.push(Clip {
+            sounds.push(Clip::from(ClipFields {
                 id: ClipId(self.id()),
                 visual: None,
                 audio: clip.audio.take(),
                 animations: ClipAnimations::default(),
                 effects: Vec::new(),
                 transition: None,
-                ..clip.clone()
-            });
+                ..clip.clone().into()
+            }));
         }
         assert_eq!(sounds.len(), count, "enough videos on the main track");
         sounds
@@ -454,7 +453,8 @@ impl Generator {
         ];
         self.spread(count, (3, 6), |this, index, start, frames| {
             let content = TEXTS[index % TEXTS.len()];
-            let ClipSource::Text { style, .. } = Clip::text("", Time::ZERO, LENGTH, content).source
+            let ClipSource::Text { style, .. } =
+                ClipFields::from(Clip::text("", Time::ZERO, LENGTH, content)).source
             else {
                 unreachable!("a text clip has a text source");
             };
@@ -476,16 +476,18 @@ impl Generator {
     fn adjustments(&mut self, count: usize) -> Vec<Clip> {
         self.spread(count, (5, 20), |this, _, start, frames| {
             let look = this.look("adjust", 1.0, &[("temperature", 0.2), ("shadows", 0.1)]);
-            Clip {
+            Clip::from(ClipFields {
                 visual: None,
                 effects: vec![look],
-                ..this.clip(
-                    "Adjustment".into(),
-                    start,
-                    frames,
-                    ClipSource::Adjustment {},
-                )
-            }
+                ..this
+                    .clip(
+                        "Adjustment".into(),
+                        start,
+                        frames,
+                        ClipSource::Adjustment {},
+                    )
+                    .into()
+            })
         })
     }
 
@@ -528,25 +530,29 @@ impl Generator {
                 ..AudioProps::default()
             };
             audio.fade_out = this.frames(60);
-            Clip {
+            Clip::from(ClipFields {
                 visual: None,
                 audio: Some(audio),
-                ..this.clip(
-                    format!("Song {index}.mp3"),
-                    start,
-                    frames,
-                    ClipSource::media_at(media, Time::ZERO),
-                )
-            }
+                ..this
+                    .clip(
+                        format!("Song {index}.mp3"),
+                        start,
+                        frames,
+                        ClipSource::media_at(media, Time::ZERO),
+                    )
+                    .into()
+            })
         })
     }
 
     /// Voice-over takes: the sound of videos that are not shown.
     fn voice(&mut self, count: usize) -> Vec<Clip> {
-        self.spread(count, (10, 40), |this, index, start, frames| Clip {
-            name: format!("Voiceover {}", index + 1),
-            visual: None::<VisualProps>,
-            ..this.video(start, frames)
+        self.spread(count, (10, 40), |this, index, start, frames| {
+            Clip::from(ClipFields {
+                name: format!("Voiceover {}", index + 1),
+                visual: None::<VisualProps>,
+                ..this.video(start, frames).into()
+            })
         })
     }
 }

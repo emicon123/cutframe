@@ -12,9 +12,9 @@ use app_core::command::{
 };
 use app_core::media::MediaPath;
 use app_core::{
-    Animated, AudioProps, Clip, ClipId, ClipSource, Document, Easing, FLICKS_PER_SECOND, Keyframe,
-    MediaAsset, MediaId, Project, Rgba8, Speed, SpeedCurveChoice, SpeedCurvePreset, Time, Track,
-    TrackKind,
+    Animated, AudioProps, Clip, ClipFields, ClipId, ClipSource, Document, Easing,
+    FLICKS_PER_SECOND, Keyframe, MediaAsset, MediaId, Project, Rgba8, Speed, SpeedCurveChoice,
+    SpeedCurvePreset, Time, Track, TrackKind,
 };
 use engine::audio::{AudioSources, MixLevels, mix_block, mix_scrub, sample_offset, samples_before};
 use engine::media::{fingerprint, probe};
@@ -88,12 +88,12 @@ fn ms(milliseconds: i64) -> Time {
 }
 
 fn sound(media: MediaId, start: Time, duration: Time, source_in: Time) -> Clip {
-    Clip {
+    Clip::from(ClipFields {
         source: ClipSource::media_at(media, source_in),
         visual: None,
         audio: Some(AudioProps::default()),
-        ..Clip::color("A", start, duration, Rgba8::BLACK)
-    }
+        ..Clip::color("A", start, duration, Rgba8::BLACK).into()
+    })
 }
 
 /// A colour clip of `duration` on the main track (something that draws) and `sounds` on audio
@@ -284,11 +284,11 @@ fn a_paced_compound_sounds_like_the_paced_clip() {
     assert!(!video.info.audio.is_empty());
     let mut plain = Project::new("paced");
     let main = plain.main_index().unwrap();
-    plain.tracks[main].clips = vec![Clip {
+    plain.tracks[main].clips = vec![Clip::from(ClipFields {
         source: ClipSource::media_at(video.id, Time::ZERO),
         audio: Some(AudioProps::default()),
-        ..Clip::color("V", Time::ZERO, ms(900), Rgba8::BLACK)
-    }];
+        ..Clip::color("V", Time::ZERO, ms(900), Rgba8::BLACK).into()
+    })];
     plain.media = vec![video];
     plain.validate().expect("valid");
     let clip = ids(&plain)[0];

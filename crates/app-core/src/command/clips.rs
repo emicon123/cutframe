@@ -6,8 +6,9 @@ use serde::{Deserialize, Serialize};
 use super::{Command, CommandError, CommandScope, HistoryLabel, compound};
 use crate::media::{MediaId, MediaKind};
 use crate::model::{
-    CanvasBackground, Clip, ClipId, ClipSource, DEFAULT_COLOR_DURATION, DEFAULT_IMAGE_DURATION,
-    DEFAULT_SHAPE_DURATION, DEFAULT_TEXT_DURATION, Project, Rgba8, Track, TrackId, TrackKind,
+    CanvasBackground, Clip, ClipFields, ClipId, ClipSource, DEFAULT_COLOR_DURATION,
+    DEFAULT_IMAGE_DURATION, DEFAULT_SHAPE_DURATION, DEFAULT_TEXT_DURATION, Project, Rgba8, Track,
+    TrackId, TrackKind,
 };
 use crate::props::{AudioProps, VisualProps};
 use crate::shape::ShapeStyle;
@@ -202,15 +203,15 @@ fn new_clip(
             if content.len() > MAX_TEXT_LEN || style.check().is_err() {
                 return Err(CommandError::InvalidValue);
             }
-            let clip = Clip {
+            let clip = Clip::from(ClipFields {
                 source: ClipSource::Text {
                     content: content.clone(),
                     style,
                     words: Vec::new(),
                     spans: Vec::new(),
                 },
-                ..Clip::text(text_name(content), Time::ZERO, durations.text, "")
-            };
+                ..Clip::text(text_name(content), Time::ZERO, durations.text, "").into()
+            });
             return Ok((clip, Lane::Text));
         }
         NewClipSource::Shape { style } => {
@@ -242,7 +243,7 @@ fn new_clip(
     } else {
         None
     };
-    let clip = Clip {
+    let clip = Clip::from(ClipFields {
         id: ClipId::new(),
         name,
         start: Time::ZERO,
@@ -264,7 +265,7 @@ fn new_clip(
         animations: crate::effects::ClipAnimations::default(),
         effects: Vec::new(),
         transition: None,
-    };
+    });
     Ok((clip, lane))
 }
 
@@ -723,12 +724,12 @@ impl Command for ReplaceClipMedia {
             .rsplit_once('.')
             .map_or(name, |(stem, _)| stem)
             .to_owned();
-        let clip = Clip {
+        let clip = Clip::from(ClipFields {
             name,
             source,
             audio,
-            ..old.clone()
-        };
+            ..old.clone().into()
+        });
         let mut next = project.clone();
         let (track, _) = next.clip(self.clip).expect("clip exists");
         let slot = next.tracks[track]
@@ -829,7 +830,7 @@ impl AddVoiceover {
             .rsplit_once('.')
             .map_or(name, |(stem, _)| stem)
             .to_owned();
-        Ok(Clip {
+        Ok(Clip::from(ClipFields {
             id: self.clip,
             name,
             start: self.start,
@@ -844,7 +845,7 @@ impl AddVoiceover {
             animations: crate::effects::ClipAnimations::default(),
             effects: Vec::new(),
             transition: None,
-        })
+        }))
     }
 }
 
