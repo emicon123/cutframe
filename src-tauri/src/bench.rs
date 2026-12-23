@@ -5,6 +5,7 @@
 //!
 //! It prints a table and fails only when something does not work: a slow PC is not a broken build.
 
+use std::collections::HashMap;
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -17,7 +18,9 @@ use app_core::document::DEFAULT_HISTORY_LIMIT;
 use app_core::effects::EffectCatalog;
 use app_core::testing::long_project::{CLIPS, LENGTH, MANY_CLIPS, long_project};
 use app_core::{Clip, Document, EditPhase, Project, Time};
+use engine::render::LutStore;
 use engine::render::plan::{NoText, TextMeasure, build_plan_with};
+use engine::render::segments::{SegmentContext, large_media, segments};
 use engine::text::{FontLibraryHandle, FontSources, TextEngine};
 
 use crate::state::AppState;
@@ -30,6 +33,9 @@ const COMMAND_TARGET: Duration = Duration::from_millis(1);
 const STATE_TARGET: Duration = Duration::from_millis(4);
 const PLAN_TARGET: Duration = Duration::from_micros(100);
 const JSON_TARGET: usize = 1_000_000;
+/// The analysis of the render cache (§4.4), on below-normal threads.
+const ANALYSIS_TARGET: Duration = Duration::from_secs(2);
+const ANALYSES: usize = 5;
 
 #[derive(Debug, Clone, Copy)]
 enum Edit {
@@ -236,12 +242,7 @@ fn plans(project: &Project, catalog: &EffectCatalog) {
     };
     row("build_plan", measure(&mut NoText), Some(PLAN_TARGET));
 
-    let fonts = FontLibraryHandle::empty();
-    fonts.reload(&FontSources {
-        bundled: Some(repository("fonts")),
-        ..FontSources::default()
-    });
-    let mut text = TextEngine::new(fonts);
+    let mut text = TextEngine::new(bundled_fonts());
     row(
         "build_plan, first layout of the titles",
         measure(&mut text),
@@ -252,6 +253,47 @@ fn plans(project: &Project, catalog: &EffectCatalog) {
         measure(&mut text),
         None,
     );
+}
+
+fn bundled_fonts() -> FontLibraryHandle {
+    let fonts = FontLibraryHandle::empty();
+    fonts.reload(&FontSources {
+        bundled: Some(repository("fonts")),
+        ..FontSources::default()
+    });
+    fonts
+}
+
+/// What the render cache job does before it renders: the cost of every frame, and the hashes of
+/// the heavy ones. The first number is with the threshold of an integrated GPU, the second with
+/// every frame heavy.
+fn analysis(project: &Project, catalog: &EffectCatalog) {
+    let fonts = bundled_fonts().library();
+    let context = SegmentContext {
+        catalog,
+        luts: &LutStore::default(),
+        fonts: &fonts,
+        large_media: &large_media(project, &HashMap::new()),
+        app_version: env!("CARGO_PKG_VERSION"),
+    };
+    for (threshold, what) in [(10, "integrated GPU"), (1, "all heavy")] {
+        let mut found = 0;
+        let times = (0..ANALYSES)
+            .map(|_| {
+                let started = Instant::now();
+                found = segments(project, &context, threshold, &|| false)
+                    .expect("not cancelled")
+                    .len();
+                started.elapsed()
+            })
+            .collect();
+        row(
+            &format!("render cache analysis, {what}"),
+            times,
+            Some(ANALYSIS_TARGET),
+        );
+        println!("  {found} segments");
+    }
 }
 
 fn repository(folder: &str) -> PathBuf {
@@ -303,6 +345,7 @@ fn long_timeline() {
         commands(&project);
         states(&project, &catalog);
         plans(&project, &catalog);
+        analysis(&project, &catalog);
     }
     println!("\ntook {:.1} s", started.elapsed().as_secs_f64());
 }
