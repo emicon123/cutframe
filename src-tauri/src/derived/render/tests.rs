@@ -288,6 +288,50 @@ fn an_edit_misses_and_going_back_or_moving_hits_again() {
     assert_eq!(f.files().len(), 2);
 }
 
+/// The revision grows although the preview shows the very same timeline: a cancelled gesture, a
+/// media status, a compound opened and closed again. The view must not look out of date for ever.
+#[test]
+fn the_view_follows_a_revision_that_changes_nothing() {
+    let f = Fixture::new();
+    let revision = |f: &Fixture| f.derived.render_cache().project_revision;
+    f.open(project([colour(0, 6, RED)]));
+    f.settle();
+    f.made();
+    // Through an edit's notification and through a media status.
+    let notify: [fn(&Arc<Derived>); 2] = [Derived::timeline_changed, Derived::queue_sync];
+    for notify in notify {
+        let now = f.host.revision.fetch_add(1, Ordering::Relaxed) + 1;
+        notify(&f.derived);
+        until("the view has the new revision", || revision(&f) == now);
+        assert_eq!(lock(&f.host.views).last().unwrap().project_revision, now);
+    }
+    assert_eq!(f.view(), [(0, 180, Ready)]);
+    assert_eq!(f.made(), Vec::<u32>::new());
+
+    // While the job renders this timeline.
+    f.derived.clear_segments();
+    f.script.hold.store(true, Ordering::Relaxed);
+    let id = f.derived.render_now().unwrap();
+    f.wait_rendering();
+    let now = f.host.revision.fetch_add(1, Ordering::Relaxed) + 1;
+    f.derived.timeline_changed();
+    until("also during the job", || revision(&f) == now);
+    f.script.hold.store(false, Ordering::Relaxed);
+    f.result(id).unwrap();
+
+    // Another timeline and back before the queued job starts.
+    f.jobs.hold(HoldReason::Export, true);
+    let other = Document::new(project([colour(0, 6, BLUE)]));
+    let shown = std::mem::replace(&mut *lock(&f.host.app.document), other);
+    f.derived.timeline_changed();
+    until("a job waits", || f.derived.has_jobs());
+    *lock(&f.host.app.document) = shown;
+    let now = f.host.revision.fetch_add(1, Ordering::Relaxed) + 1;
+    f.derived.timeline_changed();
+    f.jobs.hold(HoldReason::Export, false);
+    until("after there and back", || revision(&f) == now);
+}
+
 #[test]
 fn nothing_heavy_means_no_segments_and_no_job_in_the_list() {
     let f = Fixture::new();

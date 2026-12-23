@@ -181,6 +181,19 @@ impl RenderState {
         }
     }
 
+    /// The analysis, if there is one of `inputs`, is also that of the later `revision`: revisions
+    /// grow without another timeline (a cancelled gesture, a media status, a compound opened and
+    /// closed). Returns whether there is.
+    fn is_analysed(&mut self, inputs: &Inputs, revision: u64) -> bool {
+        match &mut self.analysis {
+            Some(analysis) if analysis.inputs.same(inputs) => {
+                analysis.revision = analysis.revision.max(revision);
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn analysed(&self) -> &[Segment] {
         self.analysis.as_ref().map_or(&[], |a| &a.segments)
     }
@@ -426,23 +439,28 @@ impl Derived {
             return;
         };
         let playhead = self.host.playhead();
-        let mut state = lock(&self.state);
-        state.settle();
-        let now = Inputs::of(&shown, &state.published.proxies);
-        if let Some(job) = state.render.live() {
-            if job.inputs.as_ref().is_none_or(|inputs| inputs.same(&now)) {
-                return;
+        {
+            let mut state = lock(&self.state);
+            state.settle();
+            let now = Inputs::of(&shown, &state.published.proxies);
+            let analysed = state.render.is_analysed(&now, shown.revision);
+            let live = match state.render.live() {
+                Some(job) if job.inputs.as_ref().is_none_or(|inputs| inputs.same(&now)) => true,
+                Some(job) => {
+                    job.withdraw(&self.jobs);
+                    false
+                }
+                None => false,
+            };
+            if !live
+                && shown.gpu.is_some()
+                && !state.clearing
+                && (!analysed || state.next_segment(false, playhead).is_some())
+            {
+                self.start_render(&mut state, false);
             }
-            job.withdraw(&self.jobs);
         }
-        if shown.gpu.is_none() || state.clearing {
-            return;
-        }
-        let analysis = state.render.analysis.as_ref();
-        let analysed = analysis.is_some_and(|analysis| analysis.inputs.same(&now));
-        if !analysed || state.next_segment(false, playhead).is_some() {
-            self.start_render(&mut state, false);
-        }
+        self.report_render();
     }
 
     fn start_render(self: &Arc<Self>, state: &mut State, by_user: bool) -> JobId {
@@ -646,12 +664,8 @@ impl Derived {
         inputs: &Inputs,
         threshold: u32,
     ) -> Result<(), Problem> {
-        let known = lock(&self.state)
-            .render
-            .analysis
-            .as_ref()
-            .is_some_and(|a| a.inputs.same(inputs));
-        if known {
+        if lock(&self.state).render.is_analysed(inputs, shown.revision) {
+            self.report_render();
             return Ok(());
         }
         let started = Instant::now();
