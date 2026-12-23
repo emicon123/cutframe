@@ -71,16 +71,19 @@ export async function readDrawnPreview(
   }
 }
 
-/** The paused preview once a seek or a source change has landed: two reads in a row show the same, lit picture. */
+/** The paused preview once a seek or a source change has landed: three reads
+ * half a second apart show the same, lit picture. The first two come right after each other and can
+ * both still show the frame from before. */
 export async function settledPreview(page: Page): Promise<Frame> {
   let last = await readPreview(page);
+  let same = 0;
   await expect
     .poll(
       async () => {
         const next = await readPreview(page);
-        const same = litShare(next) > 0.1 && compareFrames(last, next).max === 0;
+        same = litShare(next) > 0.1 && compareFrames(last, next).max === 0 ? same + 1 : 0;
         last = next;
-        return same;
+        return same >= 2;
       },
       { message: "a settled preview", intervals: [500], timeout: 20_000 },
     )

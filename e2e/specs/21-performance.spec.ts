@@ -114,6 +114,8 @@ function derivedFiles(kind: "proxies" | "render"): string[] {
     .sort();
 }
 
+/** The button, not Space: a menu that just closed can take the keyboard focus back late. */
+const playPause = (page: Page) => page.getByTestId("action-play-pause").click();
 const badge = (page: Page) => page.getByTestId("preview-proxy-badge");
 const readyMark = (page: Page, file: string) => mediaItem(page, file).getByTestId("media-proxy-ready");
 const proxyJob = (page: Page) =>
@@ -208,14 +210,13 @@ test("a proxy made by hand: cancel, make, remove, and clear the cache while it i
   const before = work(await saveProject(page, "proxy-by-hand"));
 
   // Playback holds background work, so a proxy this small is still in the list to be cancelled.
-  await page.getByTestId("timeline-canvas").focus();
-  await page.keyboard.press("Space");
+  await playPause(page);
   await expect
     .poll(async () => {
       const { state, time } = await playhead(page);
-      return state === "playing" && time > 0;
+      return `${state} ${time > 0 ? "after" : "at"} 0`;
     })
-    .toBe(true);
+    .toBe("playing after 0");
   await proxyMenu(page, SMALL, "make");
   await openJobs(page);
   await expect(proxyJob(page)).toHaveCount(1);
@@ -227,8 +228,7 @@ test("a proxy made by hand: cancel, make, remove, and clear the cache while it i
   await expect(proxyJob(page)).toHaveCount(0);
   await closeJobs(page);
   expect((await playhead(page)).state, "cancelled while it still played").toBe("playing");
-  await page.getByTestId("timeline-canvas").focus();
-  await page.keyboard.press("Space");
+  await playPause(page);
   await expect.poll(async () => (await playhead(page)).state).toBe("paused");
   // Back onto the video clip.
   await clickRuler(page, SECOND / 2);
@@ -352,10 +352,10 @@ test("an export with a proxy in the preview is made from the 4K original", async
 
 // --- render cache ---------------------------------------------------------------------------------
 
-const EFFECTS = 5;
+const EFFECTS = 9;
 
 /**
- * Two clips, the first with a stack of blurs: 2 for the video and 6 for each three-pass blur is
+ * Two clips, the first with a stack of blurs: 2 for the video and 3 for each three-pass blur is
  * heavy on every adapter (a discrete GPU needs 24), also with one of them turned off.
  */
 async function heavyProject(page: Page): Promise<ProjectSnapshot> {
@@ -447,13 +447,12 @@ test("a heavy part is rendered on request, survives undo, plays, and is deleted"
   // dropped, so the part is still ready afterwards.
   await clickRuler(page, SECOND / 4);
   await expect.poll(async () => (await playhead(page)).time).toBeLessThan(SECOND);
-  await page.getByTestId("timeline-canvas").focus();
-  await page.keyboard.press("Space");
+  await playPause(page);
   await expect
     .poll(async () => (await playhead(page)).time, { timeout: 20_000 })
     .toBeGreaterThan(heavy.start + heavy.duration + SECOND / 4);
   // On a slow PC it may have reached the end and stopped by itself.
-  if ((await playhead(page)).state === "playing") await page.keyboard.press("Space");
+  if ((await playhead(page)).state === "playing") await playPause(page);
   await expect.poll(async () => (await playhead(page)).state).toBe("paused");
   await waitForRanges(page, "ready");
   expect(derivedFiles("render")).toEqual(rendered);
