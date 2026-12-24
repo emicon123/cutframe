@@ -155,6 +155,14 @@ with the import code and added with `Batch(ExtractAudio, [AddMedia])` through `e
 content already in the project is `alreadyImported` and its copy deleted; cancel deletes every
 file written.
 
+**Text to speech** (task 0720, `src-tauri/src/tts.rs`) uses the same folder and import code for the WAV
+files the system voices write, one per distinct text, and adds them with one `AddSpeech`.
+
+**Speech mixdown** (`crates/engine/src/speech.rs`): `speech_blocks` mixes the timeline at 16 kHz mono in
+blocks; transcription collects them, and `speech_envelope` reduces them to RMS in dBFS per 10 ms for
+silence detection (task 0720, design `speech-tools.md` §4.2). It runs on a job's thread, never on the
+audio thread.
+
 ### 6.2 Master stage and limiter (0611 B2, `design/audio-polish.md` §5.1)
 
 `MasterBus` (one per output on the feeder, per export, per loudness measurement; never shared)

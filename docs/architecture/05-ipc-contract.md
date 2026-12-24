@@ -315,7 +315,7 @@ Backend: `src-tauri/src/export/` (`probe.rs`: `EncoderProbe`, cached in `AppStat
 |---|---|---|
 | `listSpeechModels()` | `SpeechModelInfo[]` | `{ model: "accurate" \| "fast", bytes, downloaded, partialBytes? }` (byte counts are decimal strings) |
 | `deleteSpeechModel(model)` | `null` | `busy` while a transcription runs |
-| `startTranscription(settings)` | `JobId` | `TranscriptionSettings { model, language?, style, positionY, maxChars, allowDownload }`; stages `downloadingModel` / `extractingAudio` / `transcribing`, then `transcription-report` and `job-finished`; immediate `busy`, `invalidEdit` (nothing audible, over 60 min, unknown language, settings out of range), `unavailable` (model missing without `allowDownload`, CPU without AVX2/FMA); job results `cancelled`, `network`, `modelRejected`, `io`, `internal` |
+| `startTranscription(settings)` | `JobId` | `TranscriptionSettings { model, language?, style, positionY, maxChars, allowDownload, keepFillers }`; stages `downloadingModel` / `extractingAudio` / `transcribing`, then `transcription-report` and `job-finished`; immediate `busy`, `invalidEdit` (nothing audible, over 60 min, unknown language, settings out of range), `unavailable` (model missing without `allowDownload`, CPU without AVX2/FMA); job results `cancelled`, `network`, `modelRejected`, `io`, `internal` |
 | `splitCaption(clip, at)` | right half `ClipId` | `at` is a **UTF-8 byte** offset of the content (`splitCaption`) |
 | `mergeCaptions(clips)` | merged `ClipId` | consecutive captions of one track (`mergeCaptions`) |
 | `importSubtitlesDialog(filterLabel, style, positionY)` | `SubtitleImport \| null` | `.srt .ass .ssa .lrc`; one new caption track (`importSubtitles`); `{ track, captions, skipped }`; `invalidSubtitles`, `io`, `invalidEdit` |
@@ -355,6 +355,26 @@ the `faces-v1.json` cache, the job, the `Detect` seam), `engine::media::analysis
 samples cross IPC: the engine draws the tracked box (`setPreviewOverlay.region`, §4.7). Backend:
 `src-tauri/src/object_tracking.rs` (`TrackingSlot`, the grid, the job), `vision::region`,
 `engine::media::analysis::analysis_frames_backward`, `app_core::{tracking, placement}`.
+
+### 4.6e Speech tools (task 0720, design `speech-tools.md` §5)
+
+| Command | Returns | Notes |
+|---|---|---|
+| `getSpeechTracks()` | `SpeechTrack[]` | `{ track, forcesMain, isDefault }`: tracks with something to hear; `forcesMain` when the picture is always cut too (the main track, or one linked to it) |
+| `startSilenceAnalysis(track)` | `JobId` | Mixes only the speech of the track into a 10 ms loudness envelope kept in Rust; stage `analysingSpeech`, then `silence-analysis-report` and `job-finished`; immediate `busy`, `invalidEdit` (nothing to hear, over 60 min) |
+| `detectSilences(settings)` | `TimeRange[]` | `SilenceSettings { thresholdDb, minSilence, padding }`; instant, for every slider step; `stale`, `invalidEdit` |
+| `removeSilences(ranges, cutMain)` | — | The reviewed ranges, one entry (`removeSilences`); `stale`, `trackLocked`, `invalidEdit` |
+| `cutWords(words, speechTrack, cutMain, fillers)` | — | `WordRef { clip, index }[]` of one caption track, one entry (`cutWords`, or `removeFillerWords` with `fillers`); `trackLocked`, `invalidEdit` |
+| `findFillerWords(track, language)` | `FillerMatch[]` | `language: "pl" \| "en"`; `{ words, text, start, end, tier: "sound" \| "phrase" }`, in time order; changes nothing |
+| `listVoices()` | `VoiceInfo[]` | `{ id, name, language }`: the voices of the operating system; empty when there are none |
+| `startTextToSpeech(clips, voice, rate)` | `JobId` | Reads titles and captions into WAV files next to the project and adds them (`textToSpeech`); rate 0.5..=2; stage `synthesisingSpeech`, then `text-to-speech-report` and `job-finished`; immediate `invalidEdit` (nothing to read, over 2 000 clips), `unavailable` (no such voice) |
+
+An analysis is `stale` when the clips or the audibility of the tracks it would cut differ from what it
+heard, not when the revision grew: unrelated edits keep it and undo makes it valid again.
+`TranscriptionSettings.keepFillers` (4.6b) prompts whisper with filler words, for an explicit Polish or
+English only; it helps their spelling and does not promise that every one is kept. Backend:
+`src-tauri/src/{silence,tts}.rs` (`tts/windows.rs` WinRT, `tts/macos.rs` `/usr/bin/say`),
+`app_core::{silence, transcript, fillers}`, `engine::speech::speech_envelope`.
 
 ### 4.7 Preview placement
 
@@ -441,7 +461,8 @@ Every fallible command rejects with `IpcError`, serialized as `{ kind, message }
 | `updateRejected` | The downloaded update or its signature did not verify (or it is not an installer) | "Could not be verified"; nothing installed |
 | `updateNotWritable` | macOS: the app cannot replace itself where it is (started from the `.dmg` or Downloads, i.e. translocated, or no write access and the password prompt declined) | "Move it to Applications"; nothing installed, the update stays ready |
 | `fileExists` | Export: the target exists and `overwrite` was not set | Ask "Replace?", then call again with `overwrite` |
-| `busy` | Export, transcription, face blur or object tracking: one is already running | The start button stays disabled while one runs |
+| `busy` | Export, transcription, silence analysis, face blur or object tracking: one is already running | The start button stays disabled while one runs |
+| `stale` | `detectSilences` / `removeSilences`: no analysis matches the open timeline (task 0720) | "Analyse again" |
 | `network` | A speech-model download failed | "Check the connection"; starting again resumes the download |
 | `modelRejected` | A downloaded speech model failed its size or SHA-256 check (deleted) | "Download failed verification"; start again to re-download |
 | `invalidSubtitles` | A subtitle file had nothing usable | "Not a subtitle file / no captions" |
@@ -479,6 +500,8 @@ jobs are logged in `JobHandle::finish` (`warn`; `cancelled` at `info`). Log file
 | `export-capabilities-changed` | `ExportCapabilities` | Once per session, when the encoder probe started by the first `getExportCapabilities` or proxy job finished (before its `job-finished`) |
 | `export-report` | `{ jobId, outcome }` | Once per export, just before its `job-finished`; not for a cancelled export. `outcome` is `{ kind: "done", path, bytes, encoder?, elapsedMs, loudness? }` (`encoder` is `null` for audio and stills; `loudness` a `LoudnessMeasurement` of the sound handed to the encoder, `null` for stills and GIF, task 0611 B3) or `{ kind: "failed", error: ExportErrorKind, media?, keptPath?, detail }` |
 | `transcription-report` | `{ jobId, track?, captions, language }` | Once per successful transcription, just before its `job-finished`; `track` is `null` when nothing was recognised |
+| `silence-analysis-report` | `{ jobId, track, suggestedThresholdDb }` | Once per successful silence analysis, just before its `job-finished` |
+| `text-to-speech-report` | `{ jobId, clips, skipped, overlapping }` | Once per successful text to speech, just before its `job-finished`; `skipped`: texts blank or deleted meanwhile; `overlapping`: lines that sound into the next one |
 | `face-blur-report` | `{ jobId, clip, effects, skipped }` | Once per successful face blur, just before its `job-finished`; `effects` are the added instance ids in stack order (empty: no face found, nothing added); `skipped` counts faces over the cap of 8 |
 | `object-tracking-report` | `{ jobId, clip, region?, coveredStart?, coveredEnd?, partial, failure? }` | Once per successful tracking run, just before its `job-finished`; `region` is the stored region, `coveredStart..coveredEnd` the timeline span of `clip` it covers, `partial` = lost before at least one end of the clip; with nothing stored `failure` is `noDetail` (a box without texture) or `lostAtStart` |
 | `update-progress` | `{ state: "downloading", downloaded, total? }` \| `{ state: "ready" }` \| `{ state: "failed", error }` | During an `installUpdate` download, ≤ 10 Hz; byte counts are decimal strings; exactly one `ready` or `failed` per download |
@@ -534,8 +557,8 @@ Long work is a job, not a blocking command: `importMedia`, `relinkMedia`, `relin
   background). Jobs that would hold a worker for seconds or minutes start with
   `JobManager::start_long` in the lane of their `JobKind`, registered in the same map, so progress,
   `cancel_job` and `job-finished` are the same:
-  - *own* lane (video and audio export, the encoder probe, transcription, face blur, object
-    tracking): a named thread, one job per kind at a time, the next one queued;
+  - *own* lane (video and audio export, the encoder probe, transcription, silence analysis, text
+    to speech, face blur, object tracking): a named thread, one job per kind at a time, the next one queued;
   - *derived* lane (`proxy`, [06](06-media-pipeline.md) §6.2; `renderCache`, [07](07-preview-and-render.md) §4.4): one below-normal thread for
     both, what the user asked for first, then proxies before rendered previews.
 - **Holds** (`JobManager::hold`): playback, a video export, a voiceover take, GPU memory pressure
@@ -544,7 +567,7 @@ Long work is a job, not a blocking command: `importMedia`, `relinkMedia`, `relin
   shutdown wake it. Playback alone also holds the pool's background queue.
 - A `JobRequest` may carry a key: an unfinished, not cancelled job of the same kind and key is
   returned instead of a second one.
-- Kinds that answer `busy` (captions, face blur, tracking, export) keep the running id in a `JobSlot`;
+- Kinds that answer `busy` (captions, silence analysis, face blur, tracking, export) keep the running id in a `JobSlot`;
   the job body owns its `SlotToken`, so the slot is free however the job ends.
 - `JobKind` says what a job is for and never changes; `JobState` is `queued`, `running` or `paused`.
   `mediaCheck` and `encoderProbe` are not listed. A `JobRequest::quiet` job is listed only once it
@@ -552,7 +575,7 @@ Long work is a job, not a blocking command: `importMedia`, `relinkMedia`, `relin
 - `JobStage` is a stable key: `probing`, `generatingPreviews`, `checkingMedia`, `searchingFolder`,
   `probingEncoders`, `exportPreparing`, `exportEncoding`, `exportFinalizing`, `downloadingModel`,
   `extractingAudio`, `transcribing`, `detectingFaces`, `trackingObject`, `measuringLoudness`,
-  `aligningTake`, `makingProxy`, `renderingPreview`. A job may change its
+  `aligningTake`, `makingProxy`, `renderingPreview`, `analysingSpeech`, `synthesisingSpeech`. A job may change its
   stage while it runs (`JobContext::set_stage`); the next `job-progress` carries the new stage even
   if the progress did not move.
 - `progress` is `null` until the total is known (folder walking) and `0..=1` afterwards.
@@ -561,7 +584,7 @@ Long work is a job, not a blocking command: `importMedia`, `relinkMedia`, `relin
 - A job that changes the model (an import finishing, a relink) goes through `JobHost::edit`, which
   waits for an open gesture to close (`edit_when_idle`, 50 ms retries) and then runs the normal
   command path ([03](03-edit-model.md) §4).
-- A job that edits clips (captions, face blur, object tracking, a voiceover) takes `AppState::open_timeline()`
+- A job that edits clips (captions, text to speech, face blur, object tracking, a voiceover) takes `AppState::open_timeline()`
   when it starts and finishes in `edit_timeline_when_idle`, so its edit lands in the compound clip it
   started in, wherever the user is by then. If the project was replaced or the compound is gone, there
   is no edit (a voiceover fails and its file stays on disk).

@@ -1,4 +1,4 @@
-//! Reading titles and captions aloud (design `speech-tools.md` §6.2, F3.12): the voices of the
+//! Reading titles and captions aloud (design `speech-tools.md` §6.2, F3.09): the voices of the
 //! operating system and the job that turns texts into audio clips.
 //!
 //! - The voices are behind [`SpeechSynthesizer`]: `tts/windows.rs`, `tts/macos.rs`, and a tone

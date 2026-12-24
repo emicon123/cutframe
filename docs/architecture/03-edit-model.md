@@ -129,6 +129,8 @@ and clamps it. A replaced project opens on its main timeline (`src-tauri/src/com
 | `SplitCaption` | `splitCaption` | splits one caption at a byte of its text: time = start of the first word at or after the byte (no words: by characters), rounded to the frame grid; words partitioned; the right half is a new clip without a link | not a caption-track clip, bad byte, blank half, a half under one frame, locked track |
 | `MergeCaptions` | `mergeCaptions` | two or more consecutive captions of one track become the first one, extended to the last end; texts joined with a space; words shifted (clips without words get words spread by characters when another has words) | fewer than two, other tracks, not consecutive, too long, locked track |
 | `AddVoiceover` | `recordVoiceover` | one recorded take (F2.78, no IPC yet: the recorder job of task 0610 B4): adds the audio asset, a new audio track at the top of the audio section and one clip from `start` with the given `source_in`; fixed ids, so redo restores them | not an audio asset, bad times, blank track name, duplicate id or content |
+| `RemoveTimeRanges` | `removeSilences` / `cutWords` / `removeFillerWords` | cuts spans of time out of whole tracks and closes them up (§8, "Remove time ranges", task 0720) | unknown track or caption word, an empty range, nothing left on the cut tracks, `NothingToEdit`, a cut track or the track of a listed word locked |
+| `AddSpeech` | `textToSpeech` | adds synthesised audio assets and one clip per spoken text on new `Speech N` tracks at the top of the audio section, a further track where two lines overlap; existing tracks are never used (task 0720) | no clips, `start < 0`, blank name, media that is not audio, unknown or duplicate media |
 | `Batch` | chosen by caller | several edits as one entry (e.g. remove media + its clips) | first failing child |
 
 Selection is **not** in the model: the UI owns it and passes clip ids to every command. The clip
@@ -316,6 +318,19 @@ main clip are deleted with it. With only other tracks, `ripple` closes gaps per 
 **Gap (`DeleteGap`).** The gap is the free span containing `at`, including the span before the first
 clip. Later clips on the track and their linked members move left by its length; main-track changes
 make followers follow.
+
+**Remove time ranges (`RemoveTimeRanges`, task 0720, design `speech-tools.md` §3).** Silences, words
+and filler words are all lists of time ranges, rounded to the nearest frame.
+- *Cut tracks:* the given tracks closed over links (`cut_scope`; caption tracks never count). Every
+  range is cut out of all of them and one monotone map of time moves the rest up, so picture and
+  sound stay in sync at any speed, also with J/L cuts. The parts come from `split_clip`; the first
+  one keeps the clip id, parts of one link group between the same two ranges stay linked, and each
+  new cut gets a 5 ms audio fade against clicks. A rest under one frame goes with its range.
+- *Captions* move with the same map and are never split; listed words, and words wholly inside a
+  requested range, leave the text (`captions::remove_words`).
+- *Other clips* follow only when the main track is cut, by the same map instead of `follow_main`:
+  deleted inside a range, else moved with their start and trimmed at the next clip. They never change
+  track. Locked tracks and project markers stay.
 
 **Trim to playhead (Q / W).** Same clamping, links, ripple and following as `TrimClip`, applied to
 every clip the playhead lies strictly inside; with an empty selection the main-track clip under the
