@@ -11,6 +11,7 @@ import type {
   TrackKind,
   TrackView,
 } from "@/bindings";
+import { fadeGain } from "@/features/audio/audioFx";
 import { firstLine } from "@/features/text/textGesture";
 import type { ShownRenderCache } from "@/stores/renderCacheStore";
 import type { TimelineRange } from "@/stores/timelineViewStore";
@@ -472,6 +473,8 @@ function drawTransitions(
 const LOCKED_HANDLE_ALPHA = 0.4;
 /** Opacity of the shade over the part of a clip a fade attenuates. */
 const FADE_SHADE_ALPHA = 0.35;
+/** Straight pieces a curved fade ramp is drawn with. */
+const FADE_RAMP_STEPS = 16;
 
 /**
  * The volume line of a clip with sound (`volumeLine.ts`): its static volume as a straight line,
@@ -569,19 +572,27 @@ function drawFadeRamp(
   const kneeY = volumeY(drawnGainAt(clip, kneeTime), span);
   const bodyTop = top + BODY_TOP;
   const bottom = span.bottom;
+  const curve = (edge === "in" ? clip.audio?.fadeInCurve : clip.audio?.fadeOutCurve) ?? "linear";
+  // From silence at the corner to the knee, in the shape of the fade (F3.22).
+  const steps = curve === "linear" ? 1 : FADE_RAMP_STEPS;
+  const traceRamp = () => {
+    ctx.moveTo(corner, bottom);
+    for (let i = 1; i <= steps; i++) {
+      const x = i / steps;
+      ctx.lineTo(corner + (knee - corner) * x, bottom + (kneeY - bottom) * fadeGain(curve, x));
+    }
+  };
   ctx.globalAlpha = alpha * FADE_SHADE_ALPHA;
   ctx.fillStyle = theme.background;
   ctx.beginPath();
-  ctx.moveTo(corner, bottom);
-  ctx.lineTo(knee, kneeY);
+  traceRamp();
   ctx.lineTo(knee, bodyTop);
   ctx.lineTo(corner, bodyTop);
   ctx.closePath();
   ctx.fill();
   ctx.globalAlpha = alpha;
   ctx.beginPath();
-  ctx.moveTo(corner, bottom);
-  ctx.lineTo(knee, kneeY);
+  traceRamp();
   ctx.strokeStyle = theme.badge;
   ctx.lineWidth = 3;
   ctx.stroke();

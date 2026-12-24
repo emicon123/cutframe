@@ -71,6 +71,7 @@ describe("visibleSections", () => {
   it("shows Audio and Speed for a sounding video clip, Duration for stills", () => {
     expect(ids(["sounding"])).toEqual([
       ["audio", ["sounding"]],
+      ["audioEffects", ["sounding"]],
       ["beats", ["sounding"]],
       ["keyframes", ["sounding"]],
       ["speed", ["sounding"]],
@@ -93,6 +94,7 @@ describe("visibleSections", () => {
   it("treats a link group as one item: a video with its detached audio keeps Audio", () => {
     expect(ids(["video", "detached"])).toEqual([
       ["audio", ["detached"]],
+      ["audioEffects", ["detached"]],
       ["beats", ["detached"]],
       ["keyframes", ["detached"]],
       ["speed", ["video", "detached"]],
@@ -112,11 +114,13 @@ describe("visibleSections", () => {
   it("shows only the sections every selected item has in common", () => {
     expect(ids(["sounding", "song"])).toEqual([
       ["audio", ["sounding", "song"]],
+      ["audioEffects", ["sounding", "song"]],
       ["speed", ["sounding", "song"]],
     ]);
     expect(ids(["sounding", "color"])).toEqual([]);
     expect(ids(["video", "detached", "song"])).toEqual([
       ["audio", ["detached", "song"]],
+      ["audioEffects", ["detached", "song"]],
       ["speed", ["video", "detached", "song"]],
     ]);
   });
@@ -156,6 +160,7 @@ describe("visibleSections", () => {
       ["mask", ["video"]],
       ["chromaKey", ["video"]],
       ["audio", ["video"]],
+      ["audioEffects", ["video"]],
       ["beats", ["video"]],
       ["keyframes", ["video"]],
       ["speed", ["video"]],

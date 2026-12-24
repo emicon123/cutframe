@@ -5,6 +5,7 @@ import {
   type BuildProfile,
   type ChannelMode,
   type EffectKind,
+  type FadeCurve,
   type FaceBlurMode,
   type FillerLanguage,
   type FillerTier,
@@ -36,7 +37,17 @@ import {
   type TrackingFailure,
   type UiLanguage,
   type VideoCodec,
+  type VoiceEffectKind,
 } from "@/bindings";
+import type {
+  CompressorPreset,
+  CompressorSettings,
+  DuckingRole,
+  DuckValues,
+  EqBand,
+  EqPreset,
+  LoudnessTarget,
+} from "@/features/audio/audioFx";
 import type { CaptionMode } from "@/features/captions/captionStore";
 import type { PresetLabel } from "@/features/export/presets";
 import type { TextPresetId, TextTemplateId } from "@/features/text/presets";
@@ -305,6 +316,7 @@ export const en = {
     mediaBin: "Media bin",
     inspector: "Inspector",
     markersPanel: "Markers panel",
+    mixer: "Mixer",
     resetPanelLayout: "Reset panel layout",
     keyboardShortcuts: "Keyboard shortcuts",
     zoomIn: "Zoom in",
@@ -857,6 +869,9 @@ export const en = {
       blurTrackedObject: "Blur Tracked Object",
       followObject: "Follow Object",
       setTrackVolume: "Change Track Volume",
+      setTrackAudio: "Change Mixer",
+      reduceNoise: "Reduce Noise",
+      normalizeLoudness: "Normalise Loudness",
       setMasterVolume: "Change Master Volume",
       setMasterLimiter: "Toggle Limiter",
       recordVoiceover: "Record Voiceover",
@@ -1060,6 +1075,7 @@ export const en = {
         detectingFaces: "Finding faces",
         trackingObject: "Tracking the object",
         measuringLoudness: "Measuring loudness",
+        analysingNoise: "Learning the noise",
         analysingSpeech: "Listening for pauses",
         detectingBeats: "Detecting beats",
         synthesisingSpeech: "Reading aloud",
@@ -1283,6 +1299,16 @@ export const en = {
       silent: "−∞ dB",
       fadeIn: "Fade in",
       fadeOut: "Fade out",
+      /** The shapes of the fades (F3.22). */
+      fadeInCurve: "Fade in shape",
+      fadeOutCurve: "Fade out shape",
+      fadeCurves: {
+        linear: "Linear",
+        equalPower: "Equal power",
+        smooth: "Smooth",
+        slow: "Slow start",
+        fast: "Fast start",
+      } satisfies Record<FadeCurve, string>,
       /** F2.83: left/right balance of the selected clips. */
       pan: "Pan",
       panCenter: "C",
@@ -2390,6 +2416,131 @@ export const en = {
     /** While playing, when the preview could not keep up. */
     droppedFrames: (n: number) => (n === 1 ? "1 dropped frame" : `${n} dropped frames`),
     version: (v: string) => `v${v}`,
+  },
+  /** Audio effects of clips and tracks (F3.13-F3.19, design `pro-audio.md` §6). */
+  audioFx: {
+    title: "Audio effects",
+    units: { db: "dB", ms: "ms", ratio: ":1", hz: "Hz", semitones: "st" },
+    /** Settings that match no preset. */
+    custom: "Custom",
+    loudness: "Loudness",
+    target: "Loudness target",
+    /** Keyed by LUFS. */
+    targets: {
+      [-14]: "YouTube (−14 LUFS)",
+      [-16]: "Podcasts (−16 LUFS)",
+      [-23]: "Television (−23 LUFS)",
+    } satisfies Record<LoudnessTarget, string>,
+    normalizeClips: (clips: number) => (clips === 1 ? "Normalise clip" : `Normalise ${clips} clips`),
+    noise: "Noise reduction",
+    reduceNoise: "Learn noise and reduce it",
+    learnNoiseAgain: "Learn the noise again",
+    noiseHint: "Finds the steady background noise in the pauses and turns it down.",
+    denoise: "Noise reduction strength",
+    enhance: "Enhance voice",
+    voiceEffect: "Voice effect",
+    voiceEffects: {
+      none: "None",
+      chipmunk: "High voice",
+      monster: "Deep voice",
+      robot: "Robot",
+      telephone: "Telephone",
+      echo: "Echo",
+      reverb: "Room reverb",
+    } satisfies Record<VoiceEffectKind | "none", string>,
+    voiceAmount: "Effect strength",
+    pitch: "Pitch",
+    equalizer: "Equaliser",
+    equalizerPreset: "Equaliser preset",
+    equalizerPresets: {
+      flat: "Flat",
+      voice: "Clear voice",
+      warm: "Warm",
+      bright: "Bright",
+      bass: "More bass",
+      underVoice: "Music under a voice",
+    } satisfies Record<EqPreset, string>,
+    lowCut: "Low cut (0 = off)",
+    bands: {
+      low: "Bass (100 Hz)",
+      lowMid: "Low mids (300 Hz)",
+      mid: "Mids (1 kHz)",
+      highMid: "Presence (3.5 kHz)",
+      high: "Treble (10 kHz)",
+    } satisfies Record<EqBand, string>,
+    compressor: "Compressor",
+    compressorPreset: "Compressor preset",
+    compressorPresets: {
+      voice: "Even voice",
+      strong: "Strong",
+      music: "Music",
+      limiter: "Limiter",
+    } satisfies Record<CompressorPreset, string>,
+    compressorFields: {
+      threshold: "Threshold",
+      ratio: "Ratio",
+      attack: "Attack",
+      release: "Release",
+      makeup: "Make-up gain",
+    } satisfies Record<keyof CompressorSettings, string>,
+  },
+  /** The jobs that measure sound and change it (design `pro-audio.md` §5). */
+  soundJobs: {
+    normalizing: "Normalising…",
+    learningNoise: "Learning the noise…",
+    cancel: "Cancel",
+    normalizeTimeline: "Normalise the whole timeline",
+    normalizeTimelineTip: "Sets the master volume so the exported sound lands on the target.",
+    normalizeFailed: "The loudness could not be normalised",
+    noiseFailed: "The noise could not be learned",
+    silent: "The timeline is too quiet to measure",
+    /** `lufs` like "−14.0 LUFS". */
+    reached: (lufs: string) => `The timeline is now at ${lufs}`,
+    notReached: (lufs: string) => `${lufs} is out of reach with the master volume alone.`,
+    clipsNormalized: (clips: number) => (clips === 1 ? "1 clip normalised" : `${clips} clips normalised`),
+    nothingToNormalize: "The clips are too quiet to measure",
+    withoutSound: (clips: number) =>
+      clips === 1 ? "1 clip was left as it is." : `${clips} clips were left as they are.`,
+    limited: (clips: number) =>
+      clips === 1
+        ? "1 clip reached the highest volume before the target."
+        : `${clips} clips reached the highest volume before the target.`,
+    noiseReduced: (clips: number) =>
+      clips === 1 ? "Noise reduction is on for 1 clip" : `Noise reduction is on for ${clips} clips`,
+    noNoiseFound: "No pause was found to learn the noise from",
+    withoutPause: (clips: number) =>
+      clips === 1 ? "1 clip has no pause to learn from." : `${clips} clips have no pause to learn from.`,
+  },
+  /** The mixer panel (F3.24, F3.16, design `pro-audio.md` §6.2). */
+  mixer: {
+    title: "Mixer",
+    close: "Close the mixer",
+    level: (track: string) => `Level of ${track}`,
+    masterLeft: "Master level, left",
+    masterRight: "Master level, right",
+    pan: (track: string) => `Pan of ${track}`,
+    equalizer: "EQ",
+    compressor: "Compressor",
+    ducking: "Ducking",
+    /** The accessible name of a strip's button and the heading of its popover. */
+    settingsOf: (what: string, track: string) => `${what}: ${track}`,
+    duckingRole: "Role in ducking",
+    duckingRoles: {
+      trigger: "Turns ducked tracks down",
+      duck: "Goes quiet under speech",
+      ignore: "Not involved",
+    } satisfies Record<DuckingRole, string>,
+    duckingHints: {
+      trigger: "For voices. Does nothing until another track goes quiet under speech.",
+      duck: "For music. Comes back up when nobody speaks.",
+      ignore: "For sound effects: neither ducks nor is ducked.",
+    } satisfies Record<DuckingRole, string>,
+    duckFields: {
+      amount: "Turn down by",
+      threshold: "Speech louder than",
+      attack: "Turn down within",
+      release: "Come back within",
+    } satisfies Record<keyof DuckValues, string>,
   },
   /** The loudness readout and popover (design `audio-polish.md` §6.2). */
   loudness: {

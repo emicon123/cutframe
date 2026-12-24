@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AboutDialog } from "@/features/about/AboutDialog";
 import { startLoudnessSync } from "@/features/audio/loudness";
+import { startSoundJobSync } from "@/features/audio/soundJobs";
 import { startMeterSync } from "@/features/audio/meters";
 import { startBeatSync } from "@/features/beats/beatSync";
 import { startCaptionSync } from "@/features/captions/captionSync";
@@ -47,6 +48,7 @@ export function App() {
   useEffect(() => startObjectTrackingSync(), []);
   useEffect(() => startMeterSync(), []);
   useEffect(() => startLoudnessSync(), []);
+  useEffect(() => startSoundJobSync(), []);
   useEffect(() => startVoiceoverSync(), []);
   useEffect(() => startProjectSync(), []);
   useEffect(() => installShortcuts(), []);

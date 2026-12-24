@@ -16,6 +16,7 @@ import {
   ScanEye,
   Scissors,
   SlidersHorizontal,
+  SlidersVertical,
   Square,
   Trash2,
   Type,
@@ -55,6 +56,7 @@ import {
   useActionContext,
 } from "@/features/editor/actions";
 import { LoudnessButton } from "@/features/audio/LoudnessButton";
+import { MixerPanel } from "@/features/audio/MixerPanel";
 import { MasterStrip } from "@/features/audio/MasterStrip";
 import { t } from "@/i18n";
 import { beginGesture } from "@/ipc/gesture";
@@ -172,6 +174,7 @@ export function Timeline() {
     <div className="flex h-full flex-col bg-timeline">
       <TimelineToolbar />
       <MarkersPanelSlot />
+      <MixerSlot />
       <CompoundBreadcrumb />
       <div className="flex min-h-0 flex-1">
         <TimelineLanes />
@@ -286,6 +289,12 @@ function MarkersPanelSlot() {
   return open ? <MarkersPanel /> : null;
 }
 
+/** The mixer, mounted only while open (F3.24). */
+function MixerSlot() {
+  const open = useUiStore((s) => s.mixerOpen);
+  return open ? <MixerPanel /> : null;
+}
+
 function TimelineToolbar() {
   const addTrack = (kind: TrackKind) => void run(commands.addTrack(kind, null));
   return (
@@ -310,6 +319,7 @@ function TimelineToolbar() {
       <MarkersToggle />
       <ViewOptionsMenu />
       <div className="ml-auto flex items-center gap-1">
+        <MixerToggle />
         <LoudnessButton />
         <div className="mx-1 h-5 w-px bg-border" aria-hidden />
         <ActionButton id="zoom-out" icon={ZoomOut} />
@@ -494,6 +504,30 @@ function MarkersToggle() {
         </Button>
       </TooltipTrigger>
       <TooltipContent>{t.view.markersPanel}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** F3.24: shows or hides the mixer. */
+function MixerToggle() {
+  const open = useUiStore((s) => s.mixerOpen);
+  const setOpen = useUiStore((s) => s.setMixerOpen);
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-pressed={open}
+          aria-label={t.view.mixer}
+          data-testid="mixer-toggle"
+          className={cn(open && "bg-accent text-primary")}
+          onClick={() => setOpen(!open)}
+        >
+          <SlidersVertical className="size-3.5" aria-hidden />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{t.view.mixer}</TooltipContent>
     </Tooltip>
   );
 }
