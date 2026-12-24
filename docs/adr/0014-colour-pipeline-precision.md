@@ -95,6 +95,8 @@ Rejected options:
 
 ## Consequences and risks
 
+- The `adjust` golden references held the 8-bit LUT sampling (on average 0.4 code too dark) and were
+  recorded again on the Linux software adapter, whose numbers match WARP here.
 - 8-bit output of values between two codes differs by at most one code from plain rounding. Golden
   frames allow it; tests that compare such colours exactly need a tolerance of 1.
 - **H.264 export mostly loses the dither.** Measured on a still 1080p grey ramp of 16 codes:
