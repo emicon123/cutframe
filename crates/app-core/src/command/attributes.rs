@@ -60,6 +60,13 @@ impl ClipAttributes {
                 fit(&mut audio.volume, duration);
                 audio.fade_in = audio.fade_in.min(duration);
                 audio.fade_out = audio.fade_out.min(duration - audio.fade_in);
+                // The noise profile describes the recording, not a choice: a clip that was
+                // measured keeps its own.
+                if let Some(own) = clip.audio.as_ref()
+                    && !own.fx.noise_profile.is_empty()
+                {
+                    audio.fx.noise_profile = own.fx.noise_profile.clone();
+                }
                 audio
             });
         let error = |property| {

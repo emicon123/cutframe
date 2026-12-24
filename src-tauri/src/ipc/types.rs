@@ -277,6 +277,8 @@ pub struct TrackView {
     /// Linear gain of every voice of the track, 0..=4 (1 = unchanged; F2.81). Meaningful on
     /// tracks that can sound. Set with `setTrackVolume`.
     pub volume: f32,
+    /// Pan, equaliser, compressor and ducking (F3.16, F3.24). Set with `setTrackAudio`.
+    pub audio: app_core::TrackAudio,
     pub clips: Vec<ClipView>,
 }
 
@@ -290,6 +292,7 @@ impl TrackView {
             hidden: track.hidden,
             locked: track.locked,
             volume: track.volume,
+            audio: track.audio,
             clips: track
                 .clips
                 .iter()
@@ -860,6 +863,10 @@ pub enum JobKind {
     ExtractAudio,
     Voiceover,
     Loudness,
+    /// Bringing the timeline or clips to a loudness target.
+    LoudnessNormalization,
+    /// Learning the background noise of clips.
+    NoiseReduction,
     Transcription,
     /// Measuring the loudness of a track's speech to find its pauses.
     SilenceAnalysis,
@@ -1015,8 +1022,11 @@ pub enum JobStage {
     /// Object tracking: frames followed / frames of the clip's used range (both directions; a
     /// direction that lost the object counts its remaining frames as done).
     TrackingObject,
-    /// Measuring the loudness of the whole timeline (`measureLoudness`): samples done / samples.
+    /// Measuring loudness: of the whole timeline (`measureLoudness`, samples done / samples), or
+    /// before normalising (`normalizeLoudness`, `normalizeClips`; may jump to its end).
     MeasuringLoudness,
+    /// Learning the background noise of clips (`reduceNoise`).
+    AnalysingNoise,
     /// Measuring the loudness of a track's speech (`startSilenceAnalysis`): samples done / samples.
     AnalysingSpeech,
     /// Finding the beats of a clip (`startBeatDetection`): samples done / samples.

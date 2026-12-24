@@ -5,6 +5,7 @@
 
 pub mod adjust;
 pub mod animation;
+pub mod audio_fx;
 pub mod beats;
 pub mod captions;
 pub mod command;
@@ -32,6 +33,10 @@ pub mod transition;
 pub mod validate;
 
 pub use animation::{Interpolate, VisualValues};
+pub use audio_fx::{
+    AudioFx, Compressor, DuckSettings, Ducking, Equalizer, FadeCurve, TrackAudio, VoiceEffect,
+    VoiceEffectKind,
+};
 pub use beats::BeatChoice;
 pub use captions::CaptionWord;
 pub use document::{Document, EditPhase, HistoryPosition};

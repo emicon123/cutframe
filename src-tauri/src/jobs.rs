@@ -34,7 +34,7 @@ use crate::ipc::IpcError;
 use crate::ipc::events::{
     BeatDetectionReport, ExportCapabilitiesChanged, ExportReport, FaceBlurReport, JobFinished,
     JobProgress, JobsChanged, LoudnessReport, MediaJobReport, ObjectTrackingReport,
-    SilenceAnalysisReport, TextToSpeechReport, TranscriptionReport,
+    SilenceAnalysisReport, SoundJobReport, TextToSpeechReport, TranscriptionReport,
 };
 use crate::ipc::types::{JobId, JobKind, JobList, JobStage, JobState, JobSummary};
 use crate::media_status::StatusUpdate;
@@ -64,6 +64,8 @@ pub trait JobHost: Send + Sync + 'static {
     fn transcription_report(&self, event: TranscriptionReport);
     /// A loudness measurement finished (success only), just before its `job-finished`.
     fn loudness_report(&self, event: LoudnessReport);
+    /// What a sound job did (success only), just before its `job-finished`.
+    fn sound_job_report(&self, event: SoundJobReport);
     /// A silence analysis finished (success only), just before its `job-finished`.
     fn silence_analysis_report(&self, event: SilenceAnalysisReport);
     /// A beat detection finished (success only), just before its `job-finished`.
@@ -229,9 +231,13 @@ impl JobKind {
         }
         use ThreadPriority::{BelowNormal, Normal};
         match self {
-            Self::Import | Self::Relink | Self::ExtractAudio | Self::Voiceover | Self::Loudness => {
-                pool(Priority::Interactive, true)
-            }
+            Self::Import
+            | Self::Relink
+            | Self::ExtractAudio
+            | Self::Voiceover
+            | Self::Loudness
+            | Self::LoudnessNormalization
+            | Self::NoiseReduction => pool(Priority::Interactive, true),
             Self::MediaCheck => pool(Priority::Background, false),
             Self::Previews => pool(Priority::Background, true),
             Self::Transcription => own("transcribe", BelowNormal, true),
@@ -1432,6 +1438,12 @@ impl JobHost for TauriJobHost {
         }
     }
 
+    fn sound_job_report(&self, event: SoundJobReport) {
+        if let Err(err) = event.emit(&self.app) {
+            tracing::warn!(%err, "failed to emit sound-job-report");
+        }
+    }
+
     fn silence_analysis_report(&self, event: SilenceAnalysisReport) {
         if let Err(err) = event.emit(&self.app) {
             tracing::warn!(%err, "failed to emit silence-analysis-report");
@@ -1524,6 +1536,7 @@ pub(crate) mod tests {
         Cover(crate::export::ExportedCover),
         Transcription(TranscriptionReport),
         Loudness(LoudnessReport),
+        SoundJob(SoundJobReport),
         SilenceAnalysis(SilenceAnalysisReport),
         BeatDetection(BeatDetectionReport),
         TextToSpeech(TextToSpeechReport),
@@ -1603,6 +1616,10 @@ pub(crate) mod tests {
 
         fn loudness_report(&self, event: LoudnessReport) {
             lock(&self.events).push(Recorded::Loudness(event));
+        }
+
+        fn sound_job_report(&self, event: SoundJobReport) {
+            lock(&self.events).push(Recorded::SoundJob(event));
         }
 
         fn silence_analysis_report(&self, event: SilenceAnalysisReport) {

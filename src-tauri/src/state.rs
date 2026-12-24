@@ -32,6 +32,7 @@ use crate::preview::Preview;
 use crate::previews::{self, Previews};
 use crate::recent::{RecentEntry, RecentStore};
 use crate::recovery::{RecoveryStore, Restored};
+use crate::sound_jobs::SoundJob;
 
 #[derive(Debug)]
 pub struct AppState {
@@ -91,6 +92,8 @@ pub struct AppState {
     pub recorder: crate::recorder::RecorderSlot,
     /// The running `measureLoudness` job (design `audio-polish.md` §5.2.3).
     pub loudness: crate::loudness::LoudnessSlot,
+    /// The running normalising or noise job (design `pro-audio.md` §5).
+    pub sound_jobs: Arc<crate::jobs::JobSlot>,
 }
 
 /// The preferences in effect and where they live (design `preferences.md` §4).
@@ -251,6 +254,7 @@ impl AppState {
             object_tracking: Arc::default(),
             recorder: crate::recorder::RecorderSlot::default(),
             loudness: crate::loudness::LoudnessSlot::default(),
+            sound_jobs: Arc::default(),
         }
     }
 
@@ -599,6 +603,24 @@ impl AppState {
         self.loudness.start(&self.jobs, project, revision)
     }
 
+    /// Starts bringing the whole project to `target` LUFS (`normalize_loudness`).
+    pub fn normalize_loudness(&self, target: f32) -> Result<JobId, IpcError> {
+        let timeline = OpenTimeline {
+            project: self.root_at_revision().0,
+            path: Vec::new(),
+        };
+        self.start_sound_job(timeline, SoundJob::NormalizeTimeline { target })
+    }
+
+    /// Starts a job on clips of the open timeline (`normalize_clips`, `reduce_noise`).
+    pub fn start_clip_sound_job(&self, job: SoundJob) -> Result<JobId, IpcError> {
+        self.start_sound_job(self.open_timeline(), job)
+    }
+
+    fn start_sound_job(&self, timeline: OpenTimeline, job: SoundJob) -> Result<JobId, IpcError> {
+        crate::sound_jobs::start(&self.sound_jobs, &self.jobs, timeline, job)
+    }
+
     /// The open timeline and where it is, for a job that edits its clips when it finishes.
     pub fn open_timeline(&self) -> OpenTimeline {
         let session = self.lock();
@@ -774,6 +796,7 @@ impl AppState {
             session.state()
         };
         self.silence.clear(&self.jobs);
+        self.sound_jobs.cancel(&self.jobs);
         self.reset_transport();
         state
     }

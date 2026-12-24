@@ -305,6 +305,13 @@ pub struct Track {
     /// older files (= 1).
     #[serde(default = "unity")]
     pub volume: f32,
+    /// The rest of the mixer strip: pan, equaliser, compressor, ducking (F3.24, schema v21).
+    /// Omitted from JSON when nothing is set.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::audio_fx::TrackAudio::is_default"
+    )]
+    pub audio: crate::audio_fx::TrackAudio,
     /// Sorted by `start`, never overlapping.
     pub clips: Vec<Clip>,
 }
@@ -319,6 +326,7 @@ impl Track {
             hidden: false,
             locked: false,
             volume: 1.0,
+            audio: crate::audio_fx::TrackAudio::default(),
             clips: Vec::new(),
         }
     }
