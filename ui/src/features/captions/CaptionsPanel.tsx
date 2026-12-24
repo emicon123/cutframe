@@ -43,7 +43,8 @@ export function CaptionsPanel({ tabs }: { tabs?: ReactNode }) {
       // Delete and Ctrl+M act on the caption rows here, not on the timeline selection.
       data-shortcut-scope="captions"
     >
-      <header className="flex h-9 shrink-0 items-center justify-between gap-1 border-b px-3">
+      {/* The buttons wrap below the tabs in a narrow panel (longer tab names in Polish). */}
+      <header className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-x-1 border-b px-2 py-0.5">
         {tabs ?? <h2 className="font-semibold">{t.captions.title}</h2>}
         <div className="flex items-center gap-0.5">
           <Button

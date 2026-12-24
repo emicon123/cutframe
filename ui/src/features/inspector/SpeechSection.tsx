@@ -85,7 +85,7 @@ export function SpeechSection({ targets }: SectionProps) {
             >
               {voices.map((each) => (
                 <option key={each.id} value={each.id}>
-                  {tr.voiceName(each.name, languageName(each.language, locale))}
+                  {tr.voiceName(each.name, languageName(each.language.split("-")[0] ?? "", locale))}
                 </option>
               ))}
             </NativeSelect>

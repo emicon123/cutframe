@@ -256,7 +256,7 @@ function Setting({
       <div className="flex w-6 shrink-0 justify-center">{action}</div>
       <NumberField
         id={id}
-        className="w-20"
+        className="w-20 [&_input]:pr-7"
         value={value}
         format={formatInteger}
         parse={(text) => {
