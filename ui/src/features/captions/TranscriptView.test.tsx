@@ -181,6 +181,6 @@ describe("TranscriptView (F3.10)", () => {
     await show([caption("a", 0, ["Bez czasów"])]);
     expect(screen.getByText(tt.noTimings)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: tt.transcribe }));
-    expect(useCaptionStore.getState().dialogOpen).toBe(true);
+    expect(useCaptionStore.getState()).toMatchObject({ dialogOpen: true, keepFillers: true });
   });
 });

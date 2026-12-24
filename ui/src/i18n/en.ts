@@ -5,6 +5,8 @@ import {
   type ChannelMode,
   type EffectKind,
   type FaceBlurMode,
+  type FillerLanguage,
+  type FillerTier,
   type EncoderKind,
   type ExportErrorKind,
   type ExportIssue,
@@ -1946,6 +1948,24 @@ export const en = {
       noTimingsHint: "Imported subtitles usually lack them. Transcribe the speech to cut by words.",
       transcribe: "Transcribe…",
     },
+    /** F3.11: filler words found in the transcript, reviewed, then cut. */
+    fillers: {
+      open: "Filler words…",
+      title: "Filler words",
+      back: "Back to the transcript",
+      language: "Language of the speech",
+      languages: { pl: "Polish", en: "English" } satisfies Record<FillerLanguage, string>,
+      tiers: { sound: "Sounds", phrase: "Phrases" } satisfies Record<FillerTier, string>,
+      phraseHint: "Often real words: check them",
+      limit: "Speech recognition may leave some filler words out. Only those in the transcript are listed.",
+      nothing: "No filler words in this transcript.",
+      nothingHint: "Transcribe again with “Keep filler words” on to have more of them written down.",
+      list: "Filler words found",
+      cut: (text: string, time: string) => `Cut “${text}” at ${time}`,
+      play: "Go to 1 second before it",
+      remove: (n: number) => (n === 1 ? "Remove 1 filler word" : `Remove ${n} filler words`),
+      removeNone: "Remove filler words",
+    },
     /** F3.12: pauses found by their loudness, reviewed, then cut. */
     silences: {
       intro: "Finds the pauses in the speech. You choose which ones to cut before anything changes.",
@@ -2065,6 +2085,9 @@ export const en = {
       language: "Language",
       autoDetect: "Detect automatically",
       model: "Model",
+      keepFillers: "Keep filler words",
+      keepFillersHint: "Writes “um” and “uh” down so you can cut them. Some may still be left out.",
+      keepFillersLanguages: "Works when the language is set to Polish or English.",
       models: { accurate: "Accurate", fast: "Fast" } satisfies Record<SpeechModel, string>,
       modelHints: {
         accurate: "Best results, also for Polish. Slower.",

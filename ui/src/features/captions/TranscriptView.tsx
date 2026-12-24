@@ -16,6 +16,7 @@ import { playheadStore, seekTo } from "@/stores/playheadStore";
 import { cutWords } from "./captionActions";
 import { openTranscriptionDialog, useCaptionStore } from "./captionStore";
 import { CaptionTrackSelect } from "./CaptionTrackSelect";
+import { FillerList } from "./FillerList";
 import { useSpeechScope } from "./speechScope";
 import { SpeechScopeFields } from "./SpeechScopeFields";
 import {
@@ -64,7 +65,7 @@ function EmptyTranscript({ imported }: { imported: boolean }) {
         size="sm"
         className="mt-2"
         data-testid="transcript-transcribe"
-        onClick={() => openTranscriptionDialog()}
+        onClick={() => openTranscriptionDialog({ keepFillers: true })}
       >
         <Sparkles aria-hidden />
         {tt.transcribe}
@@ -90,6 +91,7 @@ function TrackTranscript({
     setStored(next && { signature: transcript.signature, selection: next });
   const count = selection ? selectionBounds(selection)[1] - selectionBounds(selection)[0] + 1 : 0;
   const { scope } = speech;
+  const [fillersOpen, setFillersOpen] = useState(false);
   const canCut = scope !== null && count > 0 && !track.locked;
 
   const cut = async () => {
@@ -97,21 +99,50 @@ function TrackTranscript({
     if (await cutWords(selectedRefs(transcript, selection), scope, false)) setStored(null);
   };
 
+  if (fillersOpen) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="shrink-0 border-b p-3">
+          <SpeechScopeFields {...speech} />
+        </div>
+        <FillerList
+          track={track.id}
+          locked={track.locked}
+          transcript={transcript}
+          scope={scope}
+          onClose={() => setFillersOpen(false)}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 flex-col gap-2 border-b p-3">
         <CaptionTrackSelect track={track.id} tracks={tracks} />
         <SpeechScopeFields {...speech} />
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={!canCut}
-          data-testid="transcript-cut"
-          onClick={() => void cut()}
-        >
-          <Scissors aria-hidden />
-          {count > 0 ? tt.cutCount(count) : tt.cut}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            size="xs"
+            variant="outline"
+            className="flex-1"
+            disabled={!canCut}
+            data-testid="transcript-cut"
+            onClick={() => void cut()}
+          >
+            <Scissors aria-hidden />
+            {count > 0 ? tt.cutCount(count) : tt.cut}
+          </Button>
+          <Button
+            size="xs"
+            variant="outline"
+            className="flex-1"
+            data-testid="transcript-fillers"
+            onClick={() => setFillersOpen(true)}
+          >
+            {t.captions.fillers.open}
+          </Button>
+        </div>
         <p className="text-xs text-muted-foreground">{track.locked ? t.captions.locked : tt.help}</p>
       </div>
       <TranscriptText
@@ -126,7 +157,7 @@ function TrackTranscript({
 }
 
 /** The position of the word under the pointer. */
-function positionOf(event: PointerEvent): number | null {
+function wordUnder(event: PointerEvent): number | null {
   const word = event.target instanceof Element ? event.target.closest("[data-position]") : null;
   return word ? Number(word.getAttribute("data-position")) : null;
 }
@@ -151,7 +182,7 @@ function TranscriptText({
 
   const onPointerDown = (event: PointerEvent) => {
     if (event.button !== 0) return;
-    const position = positionOf(event);
+    const position = wordUnder(event);
     const word = position === null ? undefined : words[position];
     if (position === null || !word) {
       onSelect(null);
@@ -172,7 +203,7 @@ function TranscriptText({
       dragging.current = false;
       return;
     }
-    const position = positionOf(event);
+    const position = wordUnder(event);
     if (position !== null && selection && position !== selection.head)
       onSelect({ ...selection, head: position });
   };

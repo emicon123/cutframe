@@ -6,7 +6,8 @@
  */
 import { create } from "zustand";
 
-import type { ClipId, JobId, JobStage, TrackId } from "@/bindings";
+import type { ClipId, FillerLanguage, JobId, JobStage, TrackId } from "@/bindings";
+import { locale } from "@/i18n";
 
 export type TranscriptionJob = {
   id: JobId;
@@ -24,6 +25,10 @@ export type CaptionMode = "lines" | "transcript" | "silences";
 export type CaptionCaret = { clip: ClipId; at: number };
 
 type CaptionStore = {
+  /** What *Keep filler words* starts with in the auto captions dialog opened now. */
+  keepFillers: boolean;
+  /** The language the filler words are looked for in. */
+  fillerLanguage: FillerLanguage;
   mode: CaptionMode;
   /** The track the speech tools cut along; `null` or a gone one takes Rust's default. */
   speechTrack: TrackId | null;
@@ -40,6 +45,8 @@ type CaptionStore = {
 };
 
 export const useCaptionStore = create<CaptionStore>()(() => ({
+  keepFillers: false,
+  fillerLanguage: locale,
   mode: "lines",
   speechTrack: null,
   cutMain: true,
@@ -54,6 +61,10 @@ export function setCaptionMode(mode: CaptionMode): void {
   useCaptionStore.setState({ mode });
 }
 
+export function setFillerLanguage(fillerLanguage: FillerLanguage): void {
+  useCaptionStore.setState({ fillerLanguage });
+}
+
 export function setSpeechTrack(speechTrack: TrackId): void {
   useCaptionStore.setState({ speechTrack });
 }
@@ -62,8 +73,9 @@ export function setCutMain(cutMain: boolean): void {
   useCaptionStore.setState({ cutMain });
 }
 
-export function openTranscriptionDialog(): void {
-  useCaptionStore.setState({ dialogOpen: true });
+/** `keepFillers`: opened to edit by the transcript, where filler words should show. */
+export function openTranscriptionDialog({ keepFillers = false }: { keepFillers?: boolean } = {}): void {
+  useCaptionStore.setState({ dialogOpen: true, keepFillers });
 }
 
 export function closeTranscriptionDialog(): void {

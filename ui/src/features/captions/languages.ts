@@ -84,6 +84,9 @@ export function languageSetting(code: string): string | null {
   return code === AUTO_LANGUAGE ? null : code;
 }
 
+/** Whether *Keep filler words* works for a picked option: Rust knows how to ask in these only. */
+export const canKeepFillers = (code: string): boolean => code === "pl" || code === "en";
+
 function safeStorage(): Storage | null {
   try {
     return typeof window === "undefined" ? null : window.localStorage;

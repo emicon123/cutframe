@@ -7,6 +7,8 @@ import { karaokeCaption } from "./testCaptions";
 import {
   buildTranscript,
   extendSelection,
+  matchContext,
+  matchFits,
   pickTranscriptTrack,
   selectedRefs,
   selectionBounds,
@@ -79,6 +81,44 @@ describe("buildTranscript", () => {
       { clip: "a", index: 2 },
       { clip: "b", index: 0 },
     ]);
+  });
+});
+
+describe("matchContext", () => {
+  const transcript = buildTranscript(track);
+
+  it("gives the words around a match, across lines", () => {
+    const words = [{ clip: "a", index: 2 }];
+    expect(matchContext(transcript, { words }, 2)).toEqual({ before: "Zażółć 🎬", after: "Druga linia." });
+    expect(matchContext(transcript, { words: [{ clip: "a", index: 0 }] }, 1)).toEqual({
+      before: "",
+      after: "🎬",
+    });
+  });
+
+  it("is empty for a word that is gone", () => {
+    expect(matchContext(transcript, { words: [{ clip: "x", index: 0 }] })).toEqual({ before: "", after: "" });
+  });
+});
+
+describe("matchFits", () => {
+  const transcript = buildTranscript(track);
+  const match = (index: number, text: string, start: number) => ({
+    words: [
+      { clip: "b", index },
+      { clip: "b", index: index + 1 },
+    ],
+    text,
+    start,
+    end: 130,
+    tier: "phrase" as const,
+  });
+
+  it("accepts a match of the shown transcript and drops one that names other words now", () => {
+    expect(matchFits(transcript, match(0, "Druga linia.", 100))).toBe(true);
+    expect(matchFits(transcript, match(0, "Druga linia.", 90))).toBe(false);
+    expect(matchFits(transcript, match(0, "Inna linia.", 100))).toBe(false);
+    expect(matchFits(transcript, match(1, "linia.", 120))).toBe(false);
   });
 });
 

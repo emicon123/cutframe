@@ -461,11 +461,11 @@ No render-graph, shader or audio-thread change. Preview and export play the resu
 | `features/captions/CaptionsPanel.tsx` | mode switch; *Lines* moves to its own component unchanged |
 | `captions/SpeechScopeFields.tsx`, `speechScope.ts` | speech track select and *Also cut the picture*; from `getSpeechTracks`, asked again on `projectChanged` (`ipc/projectQuery.ts`: at most once per frame, one at a time) |
 | `captions/TranscriptView.tsx`, `transcript.ts` (pure) | words from `ProjectView` (UTF-8 byte ranges to UTF-16, one place, tested), selection runs, current word. A memoised paragraph per caption, `content-visibility: auto`; the current word is found by binary search and only its paragraph re-renders |
-| `captions/FillerList.tsx` | matches in two groups, checkboxes; asks again on `projectChanged` |
+| `captions/FillerList.tsx` | matches in two groups, checkboxes; asks again on `projectChanged`, ignores matches whose words changed meanwhile; the checked ones are shaded on the timeline like pauses |
 | `captions/SilencesView.tsx`, `silenceStore.ts` | job, settings, ranges, unchecked pauses. A pause that overlaps an unchecked one stays unchecked, so a slider step that moves its edges never brings it back. `detectSilences` at most once per frame and one at a time, so answers stay in order; `stale` shows *Analyse again*; after a removal the view says how many pauses went and *Undo* brings the review back |
 | `captions/TranscriptionDialog.tsx`, `captionStore.ts` | *Keep filler words* switch; `openTranscriptionDialog({ keepFillers })` |
 | `captions/captionSync.ts` | the new job kinds and `silenceAnalysisReport` |
-| `timeline/renderer.ts`, `cutRanges.ts`, `stores/cutPreviewStore.ts` | `Scene.cutRanges`: a hatched overlay across the lanes over the checked pauses while *Silences* is open |
+| `timeline/renderer.ts`, `cutRanges.ts`, `stores/cutPreviewStore.ts` | `Scene.cutRanges`: a hatched overlay across the lanes over the checked pauses while *Silences* or the filler list is open |
 | `inspector/SpeechSection.tsx`, `timeline/menus.ts` | *Read aloud*; menu entry `read-aloud`, shown when a selected clip is a title or caption |
 | `i18n` (English and `pl.ts`) | all strings, four history labels, two job kinds, two stages, error `stale` |
 

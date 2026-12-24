@@ -1779,6 +1779,24 @@ export const pl: Translations = {
       noTimingsHint: "Zaimportowane napisy zwykle ich nie mają. Rozpoznaj mowę, aby wycinać słowa.",
       transcribe: "Rozpoznaj mowę…",
     },
+    fillers: {
+      open: "Wypełniacze…",
+      title: "Wypełniacze",
+      back: "Wróć do transkrypcji",
+      language: "Język mowy",
+      languages: { pl: "Polski", en: "Angielski" },
+      tiers: { sound: "Dźwięki", phrase: "Zwroty" },
+      phraseHint: "Często to zwykłe słowa: sprawdź je",
+      limit:
+        "Rozpoznawanie mowy może pominąć część wypełniaczy. Lista zawiera tylko te, które są w transkrypcji.",
+      nothing: "W tej transkrypcji nie ma wypełniaczy.",
+      nothingHint: "Rozpoznaj mowę ponownie z opcją „Zachowaj wypełniacze”, aby zapisać ich więcej.",
+      list: "Znalezione wypełniacze",
+      cut: (text: string, time: string) => `Wytnij „${text}” w ${time}`,
+      play: "Przejdź na 1 sekundę wcześniej",
+      remove: (n: number) => `Usuń ${count(n, "wypełniacz", "wypełniacze", "wypełniaczy")}`,
+      removeNone: "Usuń wypełniacze",
+    },
     silences: {
       intro: "Znajduje pauzy w mowie. Zanim cokolwiek się zmieni, wybierasz, które z nich wyciąć.",
       analyse: "Znajdź pauzy",
@@ -1883,6 +1901,10 @@ export const pl: Translations = {
       language: "Język",
       autoDetect: "Wykryj automatycznie",
       model: "Model",
+      keepFillers: "Zachowaj wypełniacze",
+      keepFillersHint:
+        "Zapisuje „yyy” i „eee”, żeby można było je wyciąć. Część i tak może zostać pominięta.",
+      keepFillersLanguages: "Działa, gdy wybrany jest język polski albo angielski.",
       models: { accurate: "Dokładny", fast: "Szybki" },
       modelHints: {
         accurate: "Najlepsze wyniki, także po polsku. Wolniejszy.",

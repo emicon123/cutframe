@@ -20,6 +20,7 @@ import {
 import { NativeSelect } from "@/components/ui/native-select";
 import { Field } from "@/features/export/Field";
 import { formatBytes } from "@/features/preferences/preferences";
+import { CheckField } from "@/features/inspector/fields";
 import { usePreviewOccluder } from "@/features/preview/occlusion";
 import { locale, t } from "@/i18n";
 import { logError } from "@/ipc/errors";
@@ -33,6 +34,7 @@ import { CAPTION_POSITIONS, type CaptionPosition, defaultMaxChars, positionY } f
 import { closeTranscriptionDialog, type TranscriptionJob, useCaptionStore } from "./captionStore";
 import {
   AUTO_LANGUAGE,
+  canKeepFillers,
   initialLanguage,
   languageOptions,
   languageSetting,
@@ -94,6 +96,7 @@ function TranscriptionBody({ settings }: { settings: ProjectSettings }) {
   const [preset, setPreset] = useState<CaptionPresetId>(DEFAULT_PRESET);
   const [maxChars, setMaxChars] = useState(() => defaultMaxChars(settings));
   const [position, setPosition] = useState<CaptionPosition>("bottom");
+  const [keepFillers, setKeepFillers] = useState(() => useCaptionStore.getState().keepFillers);
   const [consent, setConsent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
@@ -115,7 +118,7 @@ function TranscriptionBody({ settings }: { settings: ProjectSettings }) {
       positionY: positionY(position, settings),
       maxChars: Math.min(MAX_CHARS_RANGE[1], Math.max(MAX_CHARS_RANGE[0], Math.round(maxChars))),
       allowDownload,
-      keepFillers: false,
+      keepFillers: keepFillers && canKeepFillers(language),
     });
     setStarting(false);
     setConsent(false);
@@ -171,6 +174,18 @@ function TranscriptionBody({ settings }: { settings: ProjectSettings }) {
           ))}
         </NativeSelect>
       </Field>
+      <div className="grid gap-1 text-sm">
+        <CheckField
+          label={tt.keepFillers}
+          checked={keepFillers && canKeepFillers(language)}
+          disabled={!canKeepFillers(language)}
+          testId="transcription-keep-fillers"
+          onChange={setKeepFillers}
+        />
+        <p className="text-xs text-muted-foreground">
+          {canKeepFillers(language) ? tt.keepFillersHint : tt.keepFillersLanguages}
+        </p>
+      </div>
       <Field label={tt.model} htmlFor={ids.model}>
         <div className="flex gap-1.5">
           <NativeSelect

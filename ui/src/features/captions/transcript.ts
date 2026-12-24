@@ -3,7 +3,7 @@
  * its captions with their timeline times, selection runs and the word being spoken. Pure functions
  * over the project mirror; Rust decides what a cut removes.
  */
-import type { CaptionWord, ClipId, Time, WordRef } from "@/bindings";
+import type { CaptionWord, ClipId, FillerMatch, Time, WordRef } from "@/bindings";
 
 import { type CaptionTrack, pickTrack } from "./captions";
 
@@ -40,6 +40,7 @@ export type TranscriptLine = {
 
 export type Transcript = {
   lines: TranscriptLine[];
+  lineOf: ReadonlyMap<ClipId, TranscriptLine>;
   /** All words with timing, in time order. A *position* below is an index into this list. */
   words: TranscriptWord[];
   /** Equal for transcripts with the same words, so positions mean the same in both. */
@@ -87,7 +88,7 @@ export function buildTranscript(track: TranscriptTrack): Transcript {
     lines.push({ clip: clip.id, parts, first, wordCount: words.length - first });
   }
   const signature = JSON.stringify(lines.map((line) => [line.clip, line.parts.map((part) => part.text)]));
-  return { lines, words, signature };
+  return { lines, lineOf: new Map(lines.map((line) => [line.clip, line])), words, signature };
 }
 
 const hasWords = (track: TranscriptTrack): boolean =>
@@ -135,4 +136,37 @@ export function wordAt(words: readonly TranscriptWord[], time: Time): number | n
   }
   const word = words[lo - 1];
   return word && time < word.end ? lo - 1 : null;
+}
+
+/** Position of the word `ref` names, `null` when there is none. */
+export function positionOf(transcript: Transcript, { clip, index }: WordRef): number | null {
+  const line = transcript.lineOf.get(clip);
+  return line && index < line.wordCount ? line.first + index : null;
+}
+
+/**
+ * Whether `match` still names the words it was found in: Rust's answer can be older than the
+ * transcript shown, and its refs would then cut other words.
+ */
+export function matchFits(transcript: Transcript, match: FillerMatch): boolean {
+  const words = match.words.map((ref) => transcript.words[positionOf(transcript, ref) ?? -1]);
+  return words[0]?.start === match.start && words.map((word) => word?.text).join(" ") === match.text;
+}
+
+/** Up to `count` words on each side of `match`, to show it in its context. */
+export function matchContext(
+  transcript: Transcript,
+  match: Pick<FillerMatch, "words">,
+  count = 4,
+): { before: string; after: string } {
+  const [first] = match.words;
+  const at = first ? positionOf(transcript, first) : null;
+  if (at === null) return { before: "", after: "" };
+  const join = (from: number, to: number) =>
+    transcript.words
+      .slice(Math.max(0, from), to)
+      .map((word) => word.text)
+      .join(" ");
+  const end = at + match.words.length;
+  return { before: join(at - count, at), after: join(end, end + count) };
 }

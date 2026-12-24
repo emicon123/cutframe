@@ -10,7 +10,7 @@ import { useToastStore } from "@/stores/toastStore";
 import { useUiStore } from "@/stores/uiStore";
 
 import { finishTranscription, rememberReport, transcriptionProgress } from "./captionActions";
-import { useCaptionStore } from "./captionStore";
+import { openTranscriptionDialog, useCaptionStore } from "./captionStore";
 import { presetStyle } from "./presets";
 import { TranscriptionDialog } from "./TranscriptionDialog";
 
@@ -26,9 +26,9 @@ const MODELS: SpeechModelInfo_Serialize[] = [
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 const sent = (name: string) => calls.filter(([command]) => command === name).map(([, args]) => args);
 
-async function open() {
+async function open(fresh = true) {
   useProjectStore.setState({ state: projectState([track("main", "video", [])]) });
-  useCaptionStore.setState({ dialogOpen: true });
+  if (fresh) openTranscriptionDialog();
   render(<TranscriptionDialog />);
   await settle();
 }
@@ -99,6 +99,31 @@ describe("TranscriptionDialog (F3.01)", () => {
     expect(sent("startTranscription")).toMatchObject([
       { settings: { model: "fast", language: null, allowDownload: false } },
     ]);
+  });
+
+  it("keeps filler words only when asked, and only in Polish and English", async () => {
+    const sentKeep = () =>
+      sent("startTranscription").map((args) => (args as { settings: { keepFillers: boolean } }).settings);
+    openTranscriptionDialog({ keepFillers: true });
+    await open(false);
+    pickModel("fast");
+    const box = screen.getByLabelText<HTMLInputElement>(tt.keepFillers);
+    fireEvent.change(screen.getByLabelText(tt.language), { target: { value: "de" } });
+    expect(box.checked).toBe(false);
+    expect(box.disabled).toBe(true);
+    expect(screen.getByText(tt.keepFillersLanguages)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(tt.language), { target: { value: "pl" } });
+    expect(box.checked).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: tt.start }));
+    await settle();
+    expect(sentKeep()).toMatchObject([{ keepFillers: true }]);
+  });
+
+  it("starts without filler words from every other entry point", async () => {
+    openTranscriptionDialog({ keepFillers: true });
+    openTranscriptionDialog();
+    await open(false);
+    expect(screen.getByLabelText<HTMLInputElement>(tt.keepFillers).checked).toBe(false);
   });
 
   it("explains a busy transcription", async () => {
