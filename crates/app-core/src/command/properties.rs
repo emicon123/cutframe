@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Command, CommandError, HistoryLabel};
 use crate::animation::Interpolate;
+use crate::audio_fx::{Compressor, Equalizer, FadeCurve, VoiceEffect};
 use crate::model::{Clip, ClipId, Project};
 use crate::props::{
     Animated, AudioProps, BlendMode, ChannelMode, CropInsets, FitMode, Flip, MAX_SCALE,
@@ -84,6 +85,23 @@ pub enum PropertyValue {
     /// Which channels of the clip's stereo PCM play (F2.83, design `audio-polish.md` §3). Not
     /// animatable: `at` is ignored.
     Channels(ChannelMode),
+    /// The shape of the fade-in (F3.22).
+    FadeInCurve(FadeCurve),
+    /// The shape of the fade-out (F3.22).
+    FadeOutCurve(FadeCurve),
+    /// Noise reduction, 0..=1 (F3.14). Heard once the clip has a noise profile
+    /// ([`super::ReduceNoise`]). Like the other effects below not animatable: `at` is ignored.
+    Denoise(f32),
+    /// Semitones, -12..=12 (F3.17).
+    Pitch(f32),
+    /// Voice enhancement, 0..=1 (F3.15).
+    Enhance(f32),
+    /// All bands of the clip's equaliser (F3.18).
+    Equalizer(Equalizer),
+    /// The clip's compressor, `None` = off (F3.19).
+    Compressor(Option<Compressor>),
+    /// The clip's voice effect, `None` = off (F3.17).
+    VoiceEffect(Option<VoiceEffect>),
 }
 
 /// Names a property, e.g. for resetting it (task 0350). Exported to TypeScript as
@@ -107,6 +125,14 @@ pub enum PropertyKey {
     PreservePitch,
     Pan,
     Channels,
+    FadeInCurve,
+    FadeOutCurve,
+    Denoise,
+    Pitch,
+    Enhance,
+    Equalizer,
+    Compressor,
+    VoiceEffect,
 }
 
 impl PropertyValue {
@@ -138,6 +164,14 @@ impl PropertyValue {
             PropertyValue::PreservePitch(_) => PropertyKey::PreservePitch,
             PropertyValue::Pan(_) => PropertyKey::Pan,
             PropertyValue::Channels(_) => PropertyKey::Channels,
+            PropertyValue::FadeInCurve(_) => PropertyKey::FadeInCurve,
+            PropertyValue::FadeOutCurve(_) => PropertyKey::FadeOutCurve,
+            PropertyValue::Denoise(_) => PropertyKey::Denoise,
+            PropertyValue::Pitch(_) => PropertyKey::Pitch,
+            PropertyValue::Enhance(_) => PropertyKey::Enhance,
+            PropertyValue::Equalizer(_) => PropertyKey::Equalizer,
+            PropertyValue::Compressor(_) => PropertyKey::Compressor,
+            PropertyValue::VoiceEffect(_) => PropertyKey::VoiceEffect,
         }
     }
 
@@ -197,7 +231,15 @@ impl PropertyValue {
             | PropertyValue::FadeOut(_)
             | PropertyValue::PreservePitch(_)
             | PropertyValue::Pan(_)
-            | PropertyValue::Channels(_) => return None,
+            | PropertyValue::Channels(_)
+            | PropertyValue::FadeInCurve(_)
+            | PropertyValue::FadeOutCurve(_)
+            | PropertyValue::Denoise(_)
+            | PropertyValue::Pitch(_)
+            | PropertyValue::Enhance(_)
+            | PropertyValue::Equalizer(_)
+            | PropertyValue::Compressor(_)
+            | PropertyValue::VoiceEffect(_) => return None,
         }
         Some(v)
     }
@@ -213,6 +255,14 @@ impl PropertyValue {
             PropertyValue::PreservePitch(p) => a.preserve_pitch = p,
             PropertyValue::Pan(p) => a.pan = p,
             PropertyValue::Channels(c) => a.channels = c,
+            PropertyValue::FadeInCurve(v) => a.fade_in_curve = v,
+            PropertyValue::FadeOutCurve(v) => a.fade_out_curve = v,
+            PropertyValue::Denoise(v) => a.fx.denoise = v,
+            PropertyValue::Pitch(v) => a.fx.pitch = v,
+            PropertyValue::Enhance(v) => a.fx.enhance = v,
+            PropertyValue::Equalizer(v) => a.fx.equalizer = v,
+            PropertyValue::Compressor(v) => a.fx.compressor = v,
+            PropertyValue::VoiceEffect(v) => a.fx.voice = v,
             _ => return None,
         }
         Some(a)
@@ -486,7 +536,7 @@ impl Command for SetClipProperty {
 /// (`resetClipProperties`, F1.84; design `timeline-editing.md` §4.11).
 ///
 /// `None` resets every property: all visual ones (position, scale, rotation, opacity, crop, flip,
-/// fit) and all audio ones (volume, fades, preserve pitch, pan, channels), to [`VisualProps::default`] and
+/// fit) and all audio ones (volume, fades, preserve pitch, pan, channels, effects), to [`VisualProps::default`] and
 /// [`AudioProps::default`]. `Some(keys)` resets only those. An animated property is reset as a
 /// whole: its value goes back to the default and its keyframes are dropped. Visual keys apply to
 /// clips with `visual`, audio keys to clips with `audio`; no link expansion.
@@ -504,7 +554,7 @@ pub struct ResetClipProperties {
 }
 
 /// Every property key, for "reset all".
-const ALL_KEYS: [PropertyKey; 14] = [
+const ALL_KEYS: [PropertyKey; 22] = [
     PropertyKey::Position,
     PropertyKey::Scale,
     PropertyKey::Rotation,
@@ -519,6 +569,14 @@ const ALL_KEYS: [PropertyKey; 14] = [
     PropertyKey::PreservePitch,
     PropertyKey::Pan,
     PropertyKey::Channels,
+    PropertyKey::FadeInCurve,
+    PropertyKey::FadeOutCurve,
+    PropertyKey::Denoise,
+    PropertyKey::Pitch,
+    PropertyKey::Enhance,
+    PropertyKey::Equalizer,
+    PropertyKey::Compressor,
+    PropertyKey::VoiceEffect,
 ];
 
 impl ResetClipProperties {
@@ -600,7 +658,15 @@ fn reset_visual(visual: &mut VisualProps, key: PropertyKey) -> bool {
         | PropertyKey::FadeOut
         | PropertyKey::PreservePitch
         | PropertyKey::Pan
-        | PropertyKey::Channels => return false,
+        | PropertyKey::Channels
+        | PropertyKey::FadeInCurve
+        | PropertyKey::FadeOutCurve
+        | PropertyKey::Denoise
+        | PropertyKey::Pitch
+        | PropertyKey::Enhance
+        | PropertyKey::Equalizer
+        | PropertyKey::Compressor
+        | PropertyKey::VoiceEffect => return false,
     }
     true
 }
@@ -615,6 +681,17 @@ fn reset_audio(audio: &mut AudioProps, key: PropertyKey) -> bool {
         PropertyKey::PreservePitch => audio.preserve_pitch = default.preserve_pitch,
         PropertyKey::Pan => audio.pan = default.pan,
         PropertyKey::Channels => audio.channels = default.channels,
+        PropertyKey::FadeInCurve => audio.fade_in_curve = default.fade_in_curve,
+        PropertyKey::FadeOutCurve => audio.fade_out_curve = default.fade_out_curve,
+        PropertyKey::Denoise => {
+            audio.fx.denoise = default.fx.denoise;
+            audio.fx.noise_profile = default.fx.noise_profile;
+        }
+        PropertyKey::Pitch => audio.fx.pitch = default.fx.pitch,
+        PropertyKey::Enhance => audio.fx.enhance = default.fx.enhance,
+        PropertyKey::Equalizer => audio.fx.equalizer = default.fx.equalizer,
+        PropertyKey::Compressor => audio.fx.compressor = default.fx.compressor,
+        PropertyKey::VoiceEffect => audio.fx.voice = default.fx.voice,
         PropertyKey::Position
         | PropertyKey::Scale
         | PropertyKey::Rotation
@@ -631,7 +708,7 @@ fn reset_audio(audio: &mut AudioProps, key: PropertyKey) -> bool {
 /// (`None`: the clip lacks the property). Fails with `NothingToEdit` for no clips,
 /// `ClipNotFound`, `TrackLocked` for a clip that has the property on a locked track, and
 /// `PropertyNotApplicable` when no clip has it.
-fn updates(
+pub(super) fn updates(
     project: &Project,
     clips: &[ClipId],
     updated: impl Fn(&Clip) -> Result<Option<Props>, CommandError>,

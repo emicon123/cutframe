@@ -26,6 +26,7 @@ image-webp.workspace = true
 pollster.workspace = true
 raw-window-handle.workspace = true
 rsmpeg.workspace = true
+rustfft.workspace = true
 rtrb.workspace = true
 # The sidecars of derived video files (`media::derived`).
 serde.workspace = true

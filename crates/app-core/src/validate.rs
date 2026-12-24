@@ -157,6 +157,9 @@ pub enum ValidationError {
     /// A track volume that is not finite or outside `0..=MAX_TRACK_VOLUME` (F2.81).
     #[error("track {0:?} has a volume out of range")]
     TrackVolume(TrackId),
+    /// A track's pan, equaliser, compressor or ducking is out of range.
+    #[error("track {0:?} has audio settings out of range")]
+    TrackAudio(TrackId),
     /// A master volume that is not finite or outside `0..=MAX_TRACK_VOLUME` (F2.81).
     #[error("the master volume is out of range")]
     MasterVolume,
@@ -280,6 +283,9 @@ fn validate_timeline(
     let volume_ok = |t: &&Track| crate::props::track_volume_valid(t.volume);
     if let Some(track) = timeline.tracks.iter().find(|t| !volume_ok(t)) {
         return Err(ValidationError::TrackVolume(track.id));
+    }
+    if let Some(track) = timeline.tracks.iter().find(|t| t.audio.check().is_err()) {
+        return Err(ValidationError::TrackAudio(track.id));
     }
     let main = timeline.validate_sections()?;
     for track in timeline.tracks {

@@ -3,12 +3,13 @@
 //!
 //! Voices are the clips with `audio` props on unmuted tracks (hidden tracks still sound),
 //! main-track video clips with audio included. Each voice's PCM comes from a [`PcmProvider`],
-//! mapped by its clip's channel mode ([`app_core::ChannelMode::map`], audio-polish.md §5.3), then
-//! times `volume.at(local) x fade(local)`, the gain evaluated at the ends of each piece and
+//! mapped by its clip's channel mode ([`app_core::ChannelMode::map`], audio-polish.md §5.3), sent
+//! through the clip's effects ([`FxRack`], pro-audio.md §4), then times `volume.at(local) x fade(local)`, the gain evaluated at the ends of each piece and
 //! ramped per sample (pieces end at fade knees, volume keyframes and every 64 frames inside an
 //! animated volume segment); clip boundaries and keyframes are sample-accurate. Each voice is
-//! then scaled by its clip's pan gains ([`AudioProps::pan_gains`]) and its track's volume; the
-//! voices are summed, scaled by the master volume and metered ([`MixLevels`]); the result is
+//! then scaled by its clip's pan gains ([`AudioProps::pan_gains`]). The voices of a track are
+//! summed and go through its strip (equaliser, compressor, ducking), volume and pan. Tracks that
+//! others duck under are mixed before them. The tracks are summed, scaled by the master volume and metered ([`MixLevels`]); the result is
 //! **not** clamped: it goes to the master stage ([`super::MasterBus`]: limiter, then the final
 //! clamp; audio-polish.md §5.1). `mix_block` itself never allocates (the per-voice scratch and
 //! the levels are on the stack).
@@ -23,11 +24,14 @@
 
 use app_core::media::MediaAsset;
 use app_core::model::{ClipId, ClipSource, TrackId};
+use app_core::props::pan_gains;
 use app_core::{
-    AudioProps, ChannelMode, Clip, Easing, MAX_SOUNDING_SPEED, Project, Time, TimelineRef,
+    AudioProps, ChannelMode, Clip, Ducking, Easing, MAX_SOUNDING_SPEED, Project, Time, TimelineRef,
+    Track,
 };
 
 use super::curve::CurveVoice;
+use super::fx::{FxRack, strip_runs};
 use super::stretch::AudioPace;
 use super::{sample_offset, samples_before};
 
@@ -160,6 +164,15 @@ pub trait PcmProvider {
     /// A [`mix_block`] call begins (the reads that follow belong to one block).
     fn begin_block(&mut self) {}
 
+    /// Lends the effects' state for one mix; [`PcmProvider::put_rack`] brings it back. `None`
+    /// (the default): the sound is mixed without effects and ducking.
+    fn take_rack(&mut self) -> Option<Box<FxRack>> {
+        None
+    }
+
+    #[expect(clippy::boxed_local, reason = "the rack is lent, never moved")]
+    fn put_rack(&mut self, _rack: Box<FxRack>) {}
+
     /// Fills `out` (stereo interleaved `f32`, `out.len() / 2` frames) with the voice's PCM at
     /// `voice.sample_rate` from `voice.source_time`, at `voice.pace`. Returns false if the voice is silent
     /// (offline media, a decode error); `out` is ignored then.
@@ -260,52 +273,129 @@ fn mix<'l>(
     paced: bool,
     mut levels: Option<&'l mut MixLevels>,
 ) -> Option<&'l mut MixLevels> {
-    let tracks = source.timeline.tracks;
     let out = &mut out[..2 * frames];
     out.fill(0.0);
     if let Some(levels) = levels.as_deref_mut() {
         *levels = MixLevels::SILENT;
     }
     sources.begin_block();
-    let end = start + sample_offset(frames as i64, sample_rate);
-    let mut scratch = [0.0f32; 2 * MIX_CHUNK_FRAMES];
+    // Scrub grains are too short for effects with a memory.
+    let mut rack = if paced { sources.take_rack() } else { None };
+    if let Some(rack) = &mut rack {
+        rack.begin_block(sample_rate);
+    }
     // A track at volume 0 is skipped like a muted one: not even read.
-    for track in tracks.iter().filter(|t| !t.muted && t.volume > 0.0) {
-        // The track's peak over its voices (its clips never overlap: the peak of its sum).
-        let mut track_peak: Option<f32> = None;
+    let sounding = |t: &&Track| !t.muted && t.volume > 0.0;
+    let tracks = source.timeline.tracks;
+    let ducked = |t: &Track| t.audio.duck().is_some();
+    // The tracks that turn others down are mixed first, so the ducked ones can listen to them.
+    let ducking = rack.is_some() && tracks.iter().filter(sounding).any(ducked);
+    let mut track_pcm = [0.0f32; 2 * MIX_CHUNK_FRAMES];
+    let mut side = [0.0f32; 2 * MIX_CHUNK_FRAMES];
+    let mut done = 0;
+    while done < frames {
+        let n = (frames - done).min(MIX_CHUNK_FRAMES);
+        let time = start + sample_offset(done as i64, sample_rate);
+        let out = &mut out[2 * done..2 * (done + n)];
+        let side = &mut side[..2 * n];
+        if ducking {
+            side.fill(0.0);
+        }
+        for pass in [false, true] {
+            if pass && !ducking {
+                break;
+            }
+            for track in tracks.iter().filter(sounding) {
+                if ducking && ducked(track) != pass {
+                    continue;
+                }
+                let mut chunk = Chunk {
+                    source,
+                    start: time,
+                    frames: n,
+                    sample_rate,
+                    paced,
+                    rack: rack.as_deref_mut(),
+                };
+                let pcm = &mut track_pcm[..2 * n];
+                let Some(peak) = chunk.mix_track(track, sources, side, pcm) else {
+                    continue;
+                };
+                if let Some(levels) = levels.as_deref_mut() {
+                    levels.raise_track(track.id, peak);
+                }
+                for (sum, sample) in out.iter_mut().zip(&*pcm) {
+                    *sum += sample;
+                }
+                if ducking && track.audio.ducking == Ducking::Trigger {
+                    for (sum, sample) in side.iter_mut().zip(&*pcm) {
+                        *sum += sample;
+                    }
+                }
+            }
+        }
+        done += n;
+    }
+    if let Some(rack) = rack {
+        sources.put_rack(rack);
+    }
+    levels
+}
+
+/// At most [`MIX_CHUNK_FRAMES`] frames of a mix.
+struct Chunk<'a, 'r> {
+    source: MixTimeline<'a>,
+    start: Time,
+    frames: usize,
+    sample_rate: u32,
+    paced: bool,
+    rack: Option<&'r mut FxRack>,
+}
+
+impl<'a> Chunk<'a, '_> {
+    /// Mixes `track` into `pcm` (overwritten) with its strip, volume and pan, and returns its
+    /// peak; `None` (and `pcm` undefined) if nothing of it sounds.
+    fn mix_track(
+        &mut self,
+        track: &'a Track,
+        sources: &mut dyn PcmProvider,
+        side: &[f32],
+        pcm: &mut [f32],
+    ) -> Option<f32> {
+        let (start, sample_rate) = (self.start, self.sample_rate);
+        let end = start + sample_offset(self.frames as i64, sample_rate);
+        let strip = self.rack.is_some() && strip_runs(&track.audio);
+        let mut sounds = false;
+        pcm.fill(0.0);
         let first = track.clips.partition_point(|c| c.end() <= start);
-        for clip in track.clips[first..].iter().take_while(|c| c.start < end) {
-            let Some(props) = &clip.audio else {
+        let clips = track.clips[first..].iter().take_while(|c| c.start < end);
+        for (index, clip) in clips.enumerate() {
+            let Some((props, voice_source)) = voice_source(self.source, clip) else {
                 continue;
-            };
-            let voice_source = match &clip.source {
-                ClipSource::Media { media, .. } => match source.project.media_asset(*media) {
-                    Some(asset) if !asset.info.audio.is_empty() => VoiceSource::Media(asset),
-                    _ => continue,
-                },
-                _ => match source.inside(clip) {
-                    Some(inside) => VoiceSource::Compound(inside),
-                    None => continue,
-                },
             };
             let pace = AudioPace::of(clip);
             if !pace.sounds() {
                 continue;
             }
-            let pace = if paced { pace } else { AudioPace::NORMAL };
-            let k0 = clamp_frames(samples_before(clip.start - start, sample_rate), frames);
-            let k1 = clamp_frames(samples_before(clip.end() - start, sample_rate), frames);
-            let mut a = k0;
-            while a < k1 {
-                let n = (k1 - a).min(MIX_CHUNK_FRAMES);
-                let t = start + sample_offset(a as i64, sample_rate);
-                let Some(source_time) = clip.source_time(t) else {
-                    break;
+            let pace = if self.paced { pace } else { AudioPace::NORMAL };
+            let frame_of =
+                |t: Time| clamp_frames(samples_before(t - start, sample_rate), self.frames);
+            let (a, b) = (frame_of(clip.start), frame_of(clip.end()));
+            if a == b {
+                continue;
+            }
+            let paced = self.paced;
+            // The clip's sound from timeline time `t` on, in its channel mode; silence past its
+            // end.
+            let mut read = |t: Time, voice_pcm: &mut [f32]| {
+                let inside = samples_before(clip.end() - t, sample_rate);
+                let inside = clamp_frames(inside, voice_pcm.len() / 2);
+                let (voice_pcm, past) = voice_pcm.split_at_mut(2 * inside);
+                past.fill(0.0);
+                let Some(source_time) = clip.source_time(t).filter(|_| inside > 0) else {
+                    voice_pcm.fill(0.0);
+                    return false;
                 };
-                if !paced && clip.speed_at(t) > MAX_SOUNDING_SPEED {
-                    break;
-                }
-                let pcm = &mut scratch[..2 * n];
                 let voice = Voice {
                     clip: clip.id,
                     source: voice_source,
@@ -314,32 +404,79 @@ fn mix<'l>(
                     pace,
                     curve: CurveVoice::of(clip, t).filter(|_| paced),
                 };
-                if sources.read(&voice, pcm) {
-                    if props.channels != ChannelMode::Stereo {
-                        for frame in pcm.as_chunks_mut::<2>().0 {
-                            let (l, r) = props.channels.map(frame[0], frame[1]);
-                            *frame = [l, r];
-                        }
-                    }
-                    let (pan_left, pan_right) = props.pan_gains();
-                    let gain = Gain {
-                        clip,
-                        props,
-                        start,
-                        sample_rate,
-                        channels: [pan_left * track.volume, pan_right * track.volume],
-                    };
-                    let peak = gain.apply(a, a + n, pcm, out);
-                    track_peak = Some(track_peak.unwrap_or(0.0).max(peak));
+                if !paced && clip.speed_at(t) > MAX_SOUNDING_SPEED
+                    || !sources.read(&voice, voice_pcm)
+                {
+                    voice_pcm.fill(0.0);
+                    return false;
                 }
-                a += n;
+                if props.channels != ChannelMode::Stereo {
+                    for frame in voice_pcm.as_chunks_mut::<2>().0 {
+                        let (l, r) = props.channels.map(frame[0], frame[1]);
+                        *frame = [l, r];
+                    }
+                }
+                true
+            };
+            let t = start + sample_offset(a as i64, sample_rate);
+            let mut scratch = [0.0f32; 2 * MIX_CHUNK_FRAMES];
+            let voice_pcm = &mut scratch[..2 * (b - a)];
+            let read = match &mut self.rack {
+                Some(rack) if !props.fx.is_neutral() => {
+                    let previous = (first + index).checked_sub(1).map(|i| &track.clips[i]);
+                    let previous = previous.filter(|p| p.end() == clip.start).map(|p| p.id);
+                    rack.run_clip(clip.id, &props.fx, previous, t, voice_pcm, &mut read)
+                }
+                _ => read(t, voice_pcm),
+            };
+            if read {
+                let (left, right) = props.pan_gains();
+                let gain = Gain {
+                    clip,
+                    props,
+                    start,
+                    sample_rate,
+                    channels: [left, right],
+                };
+                gain.apply(a, b, voice_pcm, pcm);
+                sounds = true;
             }
         }
-        if let (Some(levels), Some(peak)) = (levels.as_deref_mut(), track_peak) {
-            levels.raise_track(track.id, peak);
+        if strip && let Some(rack) = &mut self.rack {
+            // Also in the gaps between clips: the compressor and the ducking move on.
+            rack.run_track(track.id, &track.audio, start, side, pcm);
         }
+        if !sounds {
+            return None;
+        }
+        let (left, right) = pan_gains(track.audio.pan);
+        let mut peak = 0.0f32;
+        for [l, r] in pcm.as_chunks_mut::<2>().0 {
+            *l *= track.volume * left;
+            *r *= track.volume * right;
+            peak = peak.max(l.abs()).max(r.abs());
+        }
+        Some(peak)
     }
-    levels
+}
+
+/// The audio props of `clip` and what it plays; `None` if it makes no sound.
+fn voice_source<'a>(
+    source: MixTimeline<'a>,
+    clip: &'a Clip,
+) -> Option<(&'a AudioProps, VoiceSource<'a>)> {
+    let props = clip.audio.as_ref()?;
+    let plays = match &clip.source {
+        ClipSource::Media { media, .. } => {
+            let asset = source.project.media_asset(*media)?;
+            if asset.info.audio.is_empty() {
+                return None;
+            }
+            VoiceSource::Media(asset)
+        }
+        _ => VoiceSource::Compound(source.inside(clip)?),
+    };
+    Some((props, plays))
 }
 
 fn clamp_frames(k: i64, frames: usize) -> usize {
@@ -352,7 +489,7 @@ struct Gain<'a> {
     props: &'a AudioProps,
     start: Time,
     sample_rate: u32,
-    /// The constant per-channel factors: pan gain x track volume, left and right.
+    /// The constant per-channel factors: the clip's pan gains, left and right.
     channels: [f32; 2],
 }
 
@@ -362,22 +499,32 @@ impl Gain<'_> {
         self.start + sample_offset(k as i64, self.sample_rate) - self.clip.start
     }
 
-    /// `fade_in x fade_out` at `local`, both linear.
+    /// `fade_in x fade_out` at `local`, each in its shape.
     fn fade(&self, local: Time) -> f32 {
         let fraction = |num: Time, den: Time| -> f32 {
             (num.flicks() as f64 / den.flicks() as f64).clamp(0.0, 1.0) as f32
         };
         let fade_in = if self.props.fade_in > Time::ZERO {
-            fraction(local, self.props.fade_in)
+            self.props
+                .fade_in_curve
+                .gain(fraction(local, self.props.fade_in))
         } else {
             1.0
         };
         let fade_out = if self.props.fade_out > Time::ZERO {
-            fraction(self.clip.duration - local, self.props.fade_out)
+            let left = fraction(self.clip.duration - local, self.props.fade_out);
+            self.props.fade_out_curve.gain(left)
         } else {
             1.0
         };
         fade_in * fade_out
+    }
+
+    /// Whether `local` is inside a fade that is not a straight line.
+    fn in_curved_fade(&self, local: Time) -> bool {
+        let props = self.props;
+        !props.fade_in_curve.is_linear() && local < props.fade_in
+            || !props.fade_out_curve.is_linear() && local >= self.clip.duration - props.fade_out
     }
 
     /// The first block frame at or after the clip-local time `at`, clamped into `a..=b`.
@@ -386,20 +533,18 @@ impl Gain<'_> {
         usize::try_from(k.max(0)).unwrap_or(usize::MAX).clamp(a, b)
     }
 
-    /// Adds `pcm` (the voice's frames `a..b` of the block) times the gain into `out`, and
-    /// returns the peak of what it added (the larger channel).
+    /// Adds `pcm` (the voice's frames `a..b` of the block) times the gain into `out`.
     ///
     /// The gain `volume x fade_in x fade_out` is evaluated at the ends of pieces and ramped
     /// linearly per sample (design `effects.md` §5.6). Pieces end at the fade knees, at every
     /// volume keyframe (sample-accurate: the first sample at or after it) and, inside an animated
-    /// volume segment, every [`ANIMATED_CUT_FRAMES`] frames, so eased curves and a keyframed
+    /// volume segment or a curved fade, every [`ANIMATED_CUT_FRAMES`] frames, so eased curves and a keyframed
     /// volume under a fade are followed within 0.1 dB. A `hold` segment keeps its value up to
     /// the next keyframe's sample. The cuts come from the sorted keyframes by binary search: no
     /// allocation.
-    fn apply(&self, a: usize, b: usize, pcm: &[f32], out: &mut [f32]) -> f32 {
+    fn apply(&self, a: usize, b: usize, pcm: &[f32], out: &mut [f32]) {
         let volume = &self.props.volume;
         let [left, right] = self.channels;
-        let mut peak = 0.0f32;
         let knees = [
             self.frame_of(self.props.fade_in, a, b),
             self.frame_of(self.clip.duration - self.props.fade_out, a, b),
@@ -415,7 +560,7 @@ impl Gain<'_> {
             if let Some(key) = volume.next_key_after(local) {
                 q = q.min(self.frame_of(key, a, b).max(p + 1));
             }
-            if easing.is_some_and(|e| e != Easing::Hold) {
+            if easing.is_some_and(|e| e != Easing::Hold) || self.in_curved_fade(local) {
                 q = q.min(p + ANIMATED_CUT_FRAMES);
             }
             let v0 = self.props.volume_at(local);
@@ -430,19 +575,15 @@ impl Gain<'_> {
             for j in p..q {
                 let g = g0 + step * (j - p) as f32;
                 let i = 2 * (j - a);
-                let l = pcm[i] * g * left;
-                let r = pcm[i + 1] * g * right;
-                out[2 * j] += l;
-                out[2 * j + 1] += r;
-                peak = peak.max(l.abs()).max(r.abs());
+                out[2 * j] += pcm[i] * g * left;
+                out[2 * j + 1] += pcm[i + 1] * g * right;
             }
             p = q;
         }
-        peak
     }
 }
 
-/// Inside an animated (non-hold) volume segment the gain is re-evaluated every this many frames
+/// Inside an animated (non-hold) volume segment and a curved fade the gain is re-evaluated every this many frames
 /// (1.3 ms at 48 kHz).
 const ANIMATED_CUT_FRAMES: usize = 64;
 
@@ -653,6 +794,33 @@ pub(crate) mod tests {
             assert!(close(v, expected), "sample {k}: {v} != {expected}");
         }
         assert!(left[1_000..].iter().all(|&v| v == 0.0));
+    }
+
+    /// Every fade shape follows its curve within 0.1 dB where it is audible.
+    #[test]
+    fn shaped_fades_follow_their_curves() {
+        use app_core::FadeCurve;
+
+        for curve in FadeCurve::ALL {
+            let asset = audio_asset(10);
+            let mut clip = audio_clip(asset.id, Time::ZERO, sample_offset(20_000, SR), Time::ZERO);
+            let props = clip.audio.as_mut().unwrap();
+            props.fade_in = sample_offset(9_600, SR);
+            props.fade_out = sample_offset(4_800, SR);
+            props.fade_in_curve = curve;
+            props.fade_out_curve = curve;
+            let project = project_with(vec![clip], asset);
+            let left = mixed_left(&project, 20_000);
+            for (k, &v) in left.iter().enumerate().take(20_000) {
+                let rising = curve.gain(k as f32 / 9_600.0);
+                let falling = curve.gain((20_000 - k) as f32 / 4_800.0);
+                let expected = rising * falling;
+                if expected > 0.01 {
+                    let db = 20.0 * (v / expected).log10();
+                    assert!(db.abs() < 0.1, "{curve:?}, sample {k}: {db} dB");
+                }
+            }
+        }
     }
 
     /// The left channel of `project` mixed in blocks of 256 frames (not aligned with keyframes).

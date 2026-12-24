@@ -515,7 +515,15 @@ impl Clip {
             | PropertyKey::FadeOut
             | PropertyKey::PreservePitch
             | PropertyKey::Pan
-            | PropertyKey::Channels => None,
+            | PropertyKey::Channels
+            | PropertyKey::FadeInCurve
+            | PropertyKey::FadeOutCurve
+            | PropertyKey::Denoise
+            | PropertyKey::Pitch
+            | PropertyKey::Enhance
+            | PropertyKey::Equalizer
+            | PropertyKey::Compressor
+            | PropertyKey::VoiceEffect => None,
         }
     }
 }

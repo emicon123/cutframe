@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::model::Project;
 use crate::validate::ValidationError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 20;
+pub const CURRENT_SCHEMA_VERSION: u32 = 21;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
@@ -150,7 +150,21 @@ fn migrate(mut value: Value, version: u32) -> Result<Value, LoadError> {
     if version < 20 {
         value = compounds_step(value, 20);
     }
+    if version < 21 {
+        value = pro_audio_step(value, 21);
+    }
     Ok(value)
+}
+
+/// Audio effects, fade shapes and mixer strips (design `pro-audio.md` §3.5, task 0730): all of them
+/// are optional on read and left out when nothing is set, so this step only sets `schemaVersion`
+/// to `to`. The bump exists so an older app refuses a file with them (`TooNew`) instead of
+/// dropping them on save.
+fn pro_audio_step(mut value: Value, to: u32) -> Value {
+    if let Some(project) = value.as_object_mut() {
+        project.insert("schemaVersion".to_owned(), Value::from(to));
+    }
+    value
 }
 
 /// Speed curves (design `compound-group-speed-curves.md` §6, task 0640): the `curve` of a media
@@ -1718,13 +1732,14 @@ mod tests {
     /// A compound with a speed curve holding a titled group, linked sound and another compound
     /// (design `compound-group-speed-curves.md` §6).
     #[test]
-    fn loads_v20_fixture_and_writes_it_back_unchanged() {
+    fn loads_v20_fixture_and_migrates_it_to_current() {
         let text = include_str!("../tests/fixtures/project-v20.json");
         let loaded = load(text).unwrap();
         assert_eq!(loaded.source_version, 20);
         let project = loaded.project;
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
-        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        let file: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(written, pro_audio_step(file, CURRENT_SCHEMA_VERSION));
         assert_eq!(from_json(&to_json(&project)).unwrap(), project);
 
         let [outer] = &project.tracks[0].clips[..] else {
@@ -1746,6 +1761,40 @@ mod tests {
         assert!(matches!(
             load(&twice).unwrap_err(),
             LoadError::Invalid(ValidationError::DuplicateId(_))
+        ));
+    }
+
+    /// The v21 fixture is exactly what this version writes: load → save gives the same JSON. It
+    /// has a voice with every clip effect, music with shaped fades on a ducked track with a mixer
+    /// strip, and a track that is left out of ducking (design `pro-audio.md` §3.5).
+    #[test]
+    fn loads_v21_fixture_and_writes_it_back_unchanged() {
+        use crate::audio_fx::{Ducking, FadeCurve, NOISE_BANDS, VoiceEffectKind};
+
+        let text = include_str!("../tests/fixtures/project-v21.json");
+        let loaded = load(text).unwrap();
+        assert_eq!(loaded.source_version, 21);
+        let project = loaded.project;
+        let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
+        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(from_json(&to_json(&project)).unwrap(), project);
+
+        let voice = project.tracks[3].clips[0].audio.as_ref().unwrap();
+        assert!(voice.fx.denoises() && voice.fx.compressor.is_some());
+        assert_eq!(voice.fx.noise_profile.len(), NOISE_BANDS);
+        assert_eq!(voice.fx.voice.unwrap().kind, VoiceEffectKind::Reverb);
+        let music = &project.tracks[2];
+        assert_eq!(music.audio.duck().unwrap().amount, 12.0);
+        let song = music.clips[0].audio.as_ref().unwrap();
+        assert_eq!(song.fade_in_curve, FadeCurve::EqualPower);
+        assert_eq!(song.fade_out_curve, FadeCurve::Smooth);
+        assert_eq!(project.tracks[1].audio.ducking, Ducking::Ignore);
+
+        let deaf = text.replacen("\"amount\": 12.0", "\"amount\": 99.0", 1);
+        assert_ne!(deaf, text);
+        assert!(matches!(
+            load(&deaf).unwrap_err(),
+            LoadError::Invalid(ValidationError::TrackAudio(_))
         ));
     }
 

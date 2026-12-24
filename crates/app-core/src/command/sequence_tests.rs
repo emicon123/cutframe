@@ -202,7 +202,7 @@ fn ms(ms: i64) -> Time {
 }
 
 /// Property values the sequences set, valid and not.
-const PROPERTY_VALUES: [PropertyValue; 13] = [
+const PROPERTY_VALUES: [PropertyValue; 17] = [
     PropertyValue::Volume(2.0),
     PropertyValue::PositionX(0.25),
     PropertyValue::ScaleXKeepRatio(3.0),
@@ -216,6 +216,13 @@ const PROPERTY_VALUES: [PropertyValue; 13] = [
     PropertyValue::Rotation(f32::NAN),
     PropertyValue::Pan(-0.5),
     PropertyValue::Pan(1.5),
+    PropertyValue::FadeInCurve(crate::FadeCurve::Smooth),
+    PropertyValue::Pitch(-4.0),
+    PropertyValue::Pitch(40.0),
+    PropertyValue::VoiceEffect(Some(crate::VoiceEffect {
+        kind: crate::VoiceEffectKind::Echo,
+        amount: 0.5,
+    })),
 ];
 
 /// Track, master and keyframe volumes the sequences set, valid and not.

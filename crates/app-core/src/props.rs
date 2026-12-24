@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::audio_fx::{AudioFx, FadeCurve};
 use crate::time::Time;
 
 /// Highest linear audio gain (+12 dB).
@@ -214,7 +215,7 @@ impl Default for VisualProps {
 pub struct AudioProps {
     /// Linear gain, 0..=4 (+12 dB); 1 = unchanged.
     pub volume: Animated<f32>,
-    /// Lengths of the linear fades, each >= 0, sum <= clip duration. Not animatable.
+    /// Lengths of the fades, each >= 0, sum <= clip duration. Not animatable.
     pub fade_in: Time,
     pub fade_out: Time,
     /// With a speed other than 1x: keep the pitch (time-stretch) or play faster and higher like
@@ -228,6 +229,15 @@ pub struct AudioProps {
     /// §3). Applied before volume, fade and pan. Not animatable. Absent in older files (= stereo).
     #[serde(default)]
     pub channels: ChannelMode,
+    /// The shapes of the fades (F3.22, schema v21). Not animatable. Omitted from JSON when linear.
+    #[serde(default, skip_serializing_if = "FadeCurve::is_linear")]
+    pub fade_in_curve: FadeCurve,
+    #[serde(default, skip_serializing_if = "FadeCurve::is_linear")]
+    pub fade_out_curve: FadeCurve,
+    /// The clip's audio effects (design `pro-audio.md` §3, schema v21). Not animatable. Omitted
+    /// from JSON when nothing is set.
+    #[serde(default, skip_serializing_if = "AudioFx::is_default")]
+    pub fx: AudioFx,
 }
 
 /// Which channels of a voice's stereo PCM play (design `audio-polish.md` §3, F2.83). Applied
@@ -274,6 +284,9 @@ impl Default for AudioProps {
             preserve_pitch: true,
             pan: 0.0,
             channels: ChannelMode::Stereo,
+            fade_in_curve: FadeCurve::Linear,
+            fade_out_curve: FadeCurve::Linear,
+            fx: AudioFx::default(),
         }
     }
 }
@@ -352,7 +365,7 @@ impl AudioProps {
         if !(-1.0..=1.0).contains(&self.pan) {
             return Err("pan");
         }
-        Ok(())
+        self.fx.check()
     }
 
     /// The (left, right) gains of [`AudioProps::pan`]: an equal-power balance normalised to unity
@@ -360,19 +373,24 @@ impl AudioProps {
     /// `θ = (pan + 1) π/4`: `left = min(1, √2 cos θ)`, `right = min(1, √2 sin θ)`. The near side
     /// stays at 1, the far side follows the sine curve to 0. Both are in `0..=1`.
     pub fn pan_gains(&self) -> (f32, f32) {
-        let pan = self.pan.clamp(-1.0, 1.0);
-        let theta = (pan + 1.0) * std::f32::consts::FRAC_PI_4;
-        let gain = |g: f32| (std::f32::consts::SQRT_2 * g).clamp(0.0, 1.0);
-        // The near side's formula is >= 1, so it is exactly 1 (no rounding just below unity);
-        // the centre is exactly unity on both sides, so an unpanned clip mixes bit for bit as
-        // before pan existed.
-        if pan == 0.0 {
-            (1.0, 1.0)
-        } else if pan < 0.0 {
-            (1.0, gain(theta.sin()))
-        } else {
-            (gain(theta.cos()), 1.0)
-        }
+        pan_gains(self.pan)
+    }
+}
+
+/// [`AudioProps::pan_gains`] of any balance (a track's too).
+pub fn pan_gains(pan: f32) -> (f32, f32) {
+    let pan = pan.clamp(-1.0, 1.0);
+    let theta = (pan + 1.0) * std::f32::consts::FRAC_PI_4;
+    let gain = |g: f32| (std::f32::consts::SQRT_2 * g).clamp(0.0, 1.0);
+    // The near side's formula is >= 1, so it is exactly 1 (no rounding just below unity);
+    // the centre is exactly unity on both sides, so an unpanned clip mixes bit for bit as
+    // before pan existed.
+    if pan == 0.0 {
+        (1.0, 1.0)
+    } else if pan < 0.0 {
+        (1.0, gain(theta.sin()))
+    } else {
+        (gain(theta.cos()), 1.0)
     }
 }
 

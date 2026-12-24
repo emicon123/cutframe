@@ -3,6 +3,7 @@
 mod animation;
 mod arrange;
 mod attributes;
+mod audio;
 mod background;
 mod captions;
 mod clipboard;
@@ -32,6 +33,7 @@ mod transitions;
 pub use animation::{SetClipAnimation, SetClipAnimationDuration};
 pub use arrange::{Edge, MoveClips, TrimClip};
 pub use attributes::{ApplyClipAttributes, ClipAttributes};
+pub use audio::{ReduceNoise, ScaleClipVolumes, SetTrackAudio};
 pub use background::SetCanvasBackground;
 pub use captions::{
     AddCaptions, CAPTION_POSITION_RANGE, CaptionOrigin, MergeCaptions, SplitCaption,
@@ -273,6 +275,12 @@ pub enum HistoryLabel {
     CutWords,
     /// Cutting filler words (F3.11).
     RemoveFillerWords,
+    /// Changing a track's pan, equaliser, compressor or ducking (one drag or toggle, F3.24).
+    SetTrackAudio,
+    /// Measuring the background noise of clips and turning it down (F3.14).
+    ReduceNoise,
+    /// Bringing clips or the whole timeline to a loudness target (F3.13).
+    NormalizeLoudness,
     /// Reading titles or captions aloud: the speech files, tracks and clips of one run (F3.09).
     TextToSpeech,
 }
