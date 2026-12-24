@@ -322,7 +322,7 @@ export const commands = {
 	 *  ones (`flip`, `fit`, fades, `preservePitch`, `pan`) ignore `at`. With `at: null` the static value is
 	 *  set, which an animated property does not show.
 	 */
-	setClipProperty: (clips: ClipId[], value: PropertyValue, at: Time | null, phase: EditPhase, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_clip_property", { clips, value, at, phase }, options),
+	setClipProperty: (clips: ClipId[], value: PropertyValue_Deserialize, at: Time | null, phase: EditPhase, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_clip_property", { clips, value, at, phase }, options),
 	/**
 	 *  Puts clip properties back to their defaults as one undo step (`resetClipProperties`, F1.84):
 	 *  `properties: null` resets everything (position 0,0; scale 1,1; rotation 0; opacity 1; no
@@ -589,6 +589,14 @@ export const commands = {
 	 */
 	setTrackVolume: (track: TrackId, volume: number | null, phase: EditPhase, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_track_volume", { track, volume, phase }, options),
 	/**
+	 *  Sets a track's mixer strip (`setTrackAudio`, F3.24, design `pro-audio.md` §3.4): pan,
+	 *  equaliser, compressor and its part in ducking, as a whole. A gesture like `setTrackVolume`,
+	 *  also on locked tracks and the main track. The current settings record nothing.
+	 * 
+	 *  Errors: `invalidEdit` (unknown track, a value out of range or not finite).
+	 */
+	setTrackAudio: (track: TrackId, audio: TrackAudio_Deserialize, phase: EditPhase, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_track_audio", { track, audio, phase }, options),
+	/**
 	 *  Sets the master volume (`setMasterVolume`, F2.81): the linear gain of the whole mix, 0..=4
 	 *  (1 = unchanged). A gesture like `setTrackVolume`. The current value records nothing.
 	 * 
@@ -837,6 +845,31 @@ export const commands = {
 	 *  timeline reports a measurement with every value `None`.
 	 */
 	measureLoudness: (options?: InvokeOptions) => __TAURI_INVOKE<JobId>("measure_loudness", undefined, options),
+	/**
+	 *  Brings the whole timeline to `target` LUFS (−40..=−5) with the master volume (F3.13, design
+	 *  `pro-audio.md` §5): measures it as the export mixes it, corrects and checks again, then sets
+	 *  the volume as one history entry. On success `sound-job-report` with the loudness reached comes
+	 *  just before `job-finished` `Ok`.
+	 * 
+	 *  Errors: `busy` (one of the three sound jobs runs), `invalidEdit` (a target out of range).
+	 */
+	normalizeLoudness: (target: number | null, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("normalize_loudness", { target }, options),
+	/**
+	 *  Brings each of `clips` on its own to `target` LUFS (−40..=−5) with its volume, keyframes
+	 *  included (F3.13): measured with its effects, without fades, track and master. Clips without
+	 *  sound and on locked tracks are left out. One history entry; reports like `normalizeLoudness`.
+	 * 
+	 *  Errors: `busy`, `invalidEdit` (a target out of range, no clip left).
+	 */
+	normalizeClips: (clips: ClipId[], target: number | null, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("normalize_clips", { clips, target }, options),
+	/**
+	 *  Learns the background noise of each of `clips` from its quietest passages and turns noise
+	 *  reduction on (F3.14); an amount already set stays. Clips without a pause are skipped. One
+	 *  history entry; reports like `normalizeLoudness`.
+	 * 
+	 *  Errors: `busy`, `invalidEdit` (no clip with sound on an unlocked track).
+	 */
+	reduceNoise: (clips: ClipId[], options?: InvokeOptions) => __TAURI_INVOKE<JobId>("reduce_noise", { clips }, options),
 	/**
 	 *  The audio input devices for the Voiceover panel, the system default first (design
 	 *  `audio-basics.md` §4). Errors: `unavailable` (the audio system failed).
@@ -1580,6 +1613,7 @@ export const events = {
 	recorderStatus: makeEvent<RecorderStatus_Serialize, RecorderStatus_Deserialize>("recorder-status"),
 	renderCacheChanged: makeEvent<RenderCacheChanged, RenderCacheChanged>("render-cache-changed"),
 	silenceAnalysisReport: makeEvent<SilenceAnalysisReport, SilenceAnalysisReport>("silence-analysis-report"),
+	soundJobReport: makeEvent<SoundJobReport_Serialize, SoundJobReport_Deserialize>("sound-job-report"),
 	textToSpeechReport: makeEvent<TextToSpeechReport, TextToSpeechReport>("text-to-speech-report"),
 	transcriptionReport: makeEvent<TranscriptionReport_Serialize, TranscriptionReport_Deserialize>("transcription-report"),
 	updateProgress: makeEvent<UpdateProgress_Serialize, UpdateProgress_Deserialize>("update-progress"),
@@ -1752,6 +1786,62 @@ export type AudioExportFormat =
 /**  AAC-LC, 256 kbps, in an MP4 audio file (`.m4a`). */
 "aac";
 
+/**
+ *  The effect chain of one clip, in processing order. It runs on the clip's sound after its speed
+ *  and channel mode, before volume, fades and pan. Neutral by default.
+ */
+export type AudioFx = AudioFx_Serialize | AudioFx_Deserialize;
+
+/**
+ *  The effect chain of one clip, in processing order. It runs on the clip's sound after its speed
+ *  and channel mode, before volume, fades and pan. Neutral by default.
+ */
+export type AudioFx_Deserialize = {
+	/**  Noise reduction (F3.14), `0..=1`; 0 = off. Needs [`Self::noise_profile`]. */
+	denoise?: number | null,
+	/**
+	 *  The measured level of the background noise in [`NOISE_BANDS`] bands, dBFS per hertz, or empty (not
+	 *  measured: noise reduction does nothing). Splits and copies keep it, so the noise reduction
+	 *  does not change at a cut.
+	 */
+	noiseProfile?: (number | null)[],
+	/**  Pitch change, semitones, `-12..=12`, without a change of speed (F3.17). */
+	pitch?: number | null,
+	/**
+	 *  Voice enhancement (F3.15), `0..=1`; 0 = off: less rumble and mud, more presence, an evener
+	 *  level.
+	 */
+	enhance?: number | null,
+	equalizer?: Equalizer_Deserialize,
+	compressor?: Compressor_Deserialize | null,
+	voice?: VoiceEffect | null,
+};
+
+/**
+ *  The effect chain of one clip, in processing order. It runs on the clip's sound after its speed
+ *  and channel mode, before volume, fades and pan. Neutral by default.
+ */
+export type AudioFx_Serialize = {
+	/**  Noise reduction (F3.14), `0..=1`; 0 = off. Needs [`Self::noise_profile`]. */
+	denoise: number | null,
+	/**
+	 *  The measured level of the background noise in [`NOISE_BANDS`] bands, dBFS per hertz, or empty (not
+	 *  measured: noise reduction does nothing). Splits and copies keep it, so the noise reduction
+	 *  does not change at a cut.
+	 */
+	noiseProfile: (number | null)[],
+	/**  Pitch change, semitones, `-12..=12`, without a change of speed (F3.17). */
+	pitch: number | null,
+	/**
+	 *  Voice enhancement (F3.15), `0..=1`; 0 = off: less rumble and mud, more presence, an evener
+	 *  level.
+	 */
+	enhance: number | null,
+	equalizer: Equalizer_Serialize,
+	compressor: Compressor_Serialize | null,
+	voice: VoiceEffect | null,
+};
+
 /**  An audio input device for the Voiceover panel (design `audio-basics.md` §4). */
 export type AudioInput = {
 	/**  Stable across runs; pass it to `openRecorder` and keep it in `recordingInput`. */
@@ -1837,7 +1927,7 @@ export type AudioProps = AudioProps_Serialize | AudioProps_Deserialize;
 export type AudioProps_Deserialize = {
 	/**  Linear gain, 0..=4 (+12 dB); 1 = unchanged. */
 	volume: Animated_Deserialize<number | null>,
-	/**  Lengths of the linear fades, each >= 0, sum <= clip duration. Not animatable. */
+	/**  Lengths of the fades, each >= 0, sum <= clip duration. Not animatable. */
 	fadeIn: Time,
 	fadeOut: Time,
 	/**
@@ -1855,13 +1945,21 @@ export type AudioProps_Deserialize = {
 	 *  §3). Applied before volume, fade and pan. Not animatable. Absent in older files (= stereo).
 	 */
 	channels?: ChannelMode,
+	/**  The shapes of the fades (F3.22, schema v21). Not animatable. Omitted from JSON when linear. */
+	fadeInCurve?: FadeCurve,
+	fadeOutCurve?: FadeCurve,
+	/**
+	 *  The clip's audio effects (design `pro-audio.md` §3, schema v21). Not animatable. Omitted
+	 *  from JSON when nothing is set.
+	 */
+	fx?: AudioFx_Deserialize,
 };
 
 /**  Audio properties of a clip that makes sound. */
 export type AudioProps_Serialize = {
 	/**  Linear gain, 0..=4 (+12 dB); 1 = unchanged. */
 	volume: Animated_Serialize<number | null>,
-	/**  Lengths of the linear fades, each >= 0, sum <= clip duration. Not animatable. */
+	/**  Lengths of the fades, each >= 0, sum <= clip duration. Not animatable. */
 	fadeIn: Time,
 	fadeOut: Time,
 	/**
@@ -1879,6 +1977,14 @@ export type AudioProps_Serialize = {
 	 *  §3). Applied before volume, fade and pan. Not animatable. Absent in older files (= stereo).
 	 */
 	channels: ChannelMode,
+	/**  The shapes of the fades (F3.22, schema v21). Not animatable. Omitted from JSON when linear. */
+	fadeInCurve?: FadeCurve,
+	fadeOutCurve?: FadeCurve,
+	/**
+	 *  The clip's audio effects (design `pro-audio.md` §3, schema v21). Not animatable. Omitted
+	 *  from JSON when nothing is set.
+	 */
+	fx?: AudioFx_Serialize,
 };
 
 export type AudioSummary = {
@@ -2000,7 +2106,7 @@ export type ClipId = string;
  *  Names a property, e.g. for resetting it (task 0350). Exported to TypeScript as
  *  `ClipPropertyKey`: `PropertyKey` is a built-in TypeScript type.
  */
-export type ClipPropertyKey = "position" | "scale" | "rotation" | "opacity" | "crop" | "flip" | "fit" | "blend" | "volume" | "fadeIn" | "fadeOut" | "preservePitch" | "pan" | "channels";
+export type ClipPropertyKey = "position" | "scale" | "rotation" | "opacity" | "crop" | "flip" | "fit" | "blend" | "volume" | "fadeIn" | "fadeOut" | "preservePitch" | "pan" | "channels" | "fadeInCurve" | "fadeOutCurve" | "denoise" | "pitch" | "enhance" | "equalizer" | "compressor" | "voiceEffect";
 
 /**
  *  What a clip shows or plays: [`ClipSource`] for the UI, without the raw speed curve (the UI
@@ -2282,6 +2388,37 @@ export type CompoundCrumb = {
 	name: string,
 };
 
+/**  A compressor with linked channels and a soft knee (F3.19). */
+export type Compressor = Compressor_Serialize | Compressor_Deserialize;
+
+/**  A compressor with linked channels and a soft knee (F3.19). */
+export type Compressor_Deserialize = {
+	/**  Level above which the gain is reduced, dBFS, `-60..=0`. */
+	threshold?: number | null,
+	/**  Input dB per output dB above the threshold, `1..=20`; 20 works as a limiter. */
+	ratio?: number | null,
+	/**  Milliseconds, `0.1..=200`. */
+	attack?: number | null,
+	/**  Milliseconds, `10..=2000`. */
+	release?: number | null,
+	/**  Gain after the reduction, dB, `0..=24`. */
+	makeup?: number | null,
+};
+
+/**  A compressor with linked channels and a soft knee (F3.19). */
+export type Compressor_Serialize = {
+	/**  Level above which the gain is reduced, dBFS, `-60..=0`. */
+	threshold: number | null,
+	/**  Input dB per output dB above the threshold, `1..=20`; 20 works as a limiter. */
+	ratio: number | null,
+	/**  Milliseconds, `0.1..=200`. */
+	attack: number | null,
+	/**  Milliseconds, `10..=2000`. */
+	release: number | null,
+	/**  Gain after the reduction, dB, `0..=24`. */
+	makeup: number | null,
+};
+
 /**  Insets as fractions of the display-oriented source. */
 export type CropInsets = {
 	left: number | null,
@@ -2305,6 +2442,54 @@ export type CurvePoint = {
 	/**  Percent, `10..=1000`. */
 	speed: Speed,
 };
+
+/**  How far and how fast a track is turned down while others speak (F3.16). */
+export type DuckSettings = DuckSettings_Serialize | DuckSettings_Deserialize;
+
+/**  How far and how fast a track is turned down while others speak (F3.16). */
+export type DuckSettings_Deserialize = {
+	/**  How much quieter the track gets, dB, `0..=40`. */
+	amount?: number | null,
+	/**  Level of the other tracks in the speech band that counts as speech, dBFS, `-60..=0`. */
+	threshold?: number | null,
+	/**  Milliseconds to turn down, `5..=2000`. */
+	attack?: number | null,
+	/**  Milliseconds to come back after the speech ended, `50..=5000`. */
+	release?: number | null,
+};
+
+/**  How far and how fast a track is turned down while others speak (F3.16). */
+export type DuckSettings_Serialize = {
+	/**  How much quieter the track gets, dB, `0..=40`. */
+	amount: number | null,
+	/**  Level of the other tracks in the speech band that counts as speech, dBFS, `-60..=0`. */
+	threshold: number | null,
+	/**  Milliseconds to turn down, `5..=2000`. */
+	attack: number | null,
+	/**  Milliseconds to come back after the speech ended, `50..=5000`. */
+	release: number | null,
+};
+
+/**  A track's part in automatic ducking. */
+export type Ducking = Ducking_Serialize | Ducking_Deserialize;
+
+/**  A track's part in automatic ducking. */
+export type Ducking_Deserialize = 
+/**  Speech on this track turns ducked tracks down. Changes nothing while no track is ducked. */
+"trigger" | 
+/**  Neither turns others down nor is turned down (sound effects, room noise). */
+"ignore" | 
+/**  Turned down while a `Trigger` track speaks (music). */
+{ duck: DuckSettings_Deserialize };
+
+/**  A track's part in automatic ducking. */
+export type Ducking_Serialize = 
+/**  Speech on this track turns ducked tracks down. Changes nothing while no track is ducked. */
+"trigger" | 
+/**  Neither turns others down nor is turned down (sound effects, room noise). */
+"ignore" | 
+/**  Turned down while a `Trigger` track speaks (music). */
+{ duck: DuckSettings_Serialize };
 
 /**
  *  How a keyframe's value runs into the next keyframe's. Externally tagged: the unit variants are
@@ -2573,6 +2758,41 @@ export type EncoderStatus = {
 	hardware: boolean,
 	/**  The session's test encode worked (`false` also when `CUTFRAME_ENCODERS` left it out). */
 	available: boolean,
+};
+
+/**  A five-band equaliser with a low cut (F3.18). Gains in dB, `-15..=15`; all 0 = off. */
+export type Equalizer = Equalizer_Serialize | Equalizer_Deserialize;
+
+/**  A five-band equaliser with a low cut (F3.18). Gains in dB, `-15..=15`; all 0 = off. */
+export type Equalizer_Deserialize = {
+	/**  Removes everything below this frequency, Hz (`20..=400`); 0 = off. */
+	lowCut?: number | null,
+	/**  Shelf below 100 Hz. */
+	low?: number | null,
+	/**  Bell at 300 Hz. */
+	lowMid?: number | null,
+	/**  Bell at 1 kHz. */
+	mid?: number | null,
+	/**  Bell at 3.5 kHz. */
+	highMid?: number | null,
+	/**  Shelf above 10 kHz. */
+	high?: number | null,
+};
+
+/**  A five-band equaliser with a low cut (F3.18). Gains in dB, `-15..=15`; all 0 = off. */
+export type Equalizer_Serialize = {
+	/**  Removes everything below this frequency, Hz (`20..=400`); 0 = off. */
+	lowCut: number | null,
+	/**  Shelf below 100 Hz. */
+	low: number | null,
+	/**  Bell at 300 Hz. */
+	lowMid: number | null,
+	/**  Bell at 1 kHz. */
+	mid: number | null,
+	/**  Bell at 3.5 kHz. */
+	highMid: number | null,
+	/**  Shelf above 10 kHz. */
+	high: number | null,
 };
 
 /**  The export encoders of this machine (`getExportCapabilities`, `exportCapabilitiesChanged`). */
@@ -2980,6 +3200,19 @@ export type FaceBlurRequest = {
 	strength: number | null,
 };
 
+/**  The shape of a fade between silence and full level (F3.22). A fade-out is the mirror image. */
+export type FadeCurve = 
+/**  Even steps of gain. */
+"linear" | 
+/**  A quarter sine: two crossing fades keep a constant power. */
+"equalPower" | 
+/**  Slow at both ends. */
+"smooth" | 
+/**  Most of the change close to silence: comes in late, leaves early. */
+"slow" | 
+/**  Most of the change close to full level: comes in early, leaves late. */
+"fast";
+
 export type FillerLanguage = "pl" | "en";
 
 /**  One filler in a transcript. */
@@ -3372,6 +3605,12 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 "cutWords" | 
 /**  Cutting filler words (F3.11). */
 "removeFillerWords" | 
+/**  Changing a track's pan, equaliser, compressor or ducking (one drag or toggle, F3.24). */
+"setTrackAudio" | 
+/**  Measuring the background noise of clips and turning it down (F3.14). */
+"reduceNoise" | 
+/**  Bringing clips or the whole timeline to a loudness target (F3.13). */
+"normalizeLoudness" | 
 /**  Reading titles or captions aloud: the speech files, tracks and clips of one run (F3.09). */
 "textToSpeech";
 
@@ -3524,7 +3763,11 @@ export type JobId = string;
  *  What a job is for (design `performance.md` §3.1); a stable key. Unlike [`JobStage`] it never
  *  changes while the job runs.
  */
-export type JobKind = "import" | "mediaCheck" | "previews" | "relink" | "extractAudio" | "voiceover" | "loudness" | "transcription" | 
+export type JobKind = "import" | "mediaCheck" | "previews" | "relink" | "extractAudio" | "voiceover" | "loudness" | 
+/**  Bringing the timeline or clips to a loudness target. */
+"loudnessNormalization" | 
+/**  Learning the background noise of clips. */
+"noiseReduction" | "transcription" | 
 /**  Measuring the loudness of a track's speech to find its pauses. */
 "silenceAnalysis" | 
 /**  Reading titles or captions aloud. */
@@ -3628,8 +3871,13 @@ export type JobStage =
  *  direction that lost the object counts its remaining frames as done).
  */
 "trackingObject" | 
-/**  Measuring the loudness of the whole timeline (`measureLoudness`): samples done / samples. */
+/**
+ *  Measuring loudness: of the whole timeline (`measureLoudness`, samples done / samples), or
+ *  before normalising (`normalizeLoudness`, `normalizeClips`; may jump to its end).
+ */
 "measuringLoudness" | 
+/**  Learning the background noise of clips (`reduceNoise`). */
+"analysingNoise" | 
 /**  Measuring the loudness of a track's speech (`startSilenceAnalysis`): samples done / samples. */
 "analysingSpeech" | 
 /**  Reading titles or captions aloud (`startTextToSpeech`): distinct texts done / texts. */
@@ -5090,7 +5338,19 @@ export type ProjectView_Serialize = {
  *  field of each clip's own current value and keep its other fields, so one inspector field can be
  *  edited on a selection whose clips differ (timeline-editing §4.10, note of 2026-11-29).
  */
-export type PropertyValue = 
+export type PropertyValue = PropertyValue_Serialize | PropertyValue_Deserialize;
+
+/**
+ *  One property and its new value. On an animated property (one with keyframes) and with an `at`
+ *  ([`SetClipProperty::at`]) the value is written as the keyframe at `at` (design `effects.md`
+ *  §4.4); otherwise it sets the static `Animated.value`.
+ * 
+ *  Whole-value variants (`Position`, `Scale`, `Crop`, `Flip`, ...) give every clip the same value.
+ *  Field variants (`PositionX`, `ScaleX`, `CropLeft`, `FlipHorizontal`, `RotateBy`, ...) change one
+ *  field of each clip's own current value and keep its other fields, so one inspector field can be
+ *  edited on a selection whose clips differ (timeline-editing §4.10, note of 2026-11-29).
+ */
+export type PropertyValue_Deserialize = 
 /**  Offset of the clip's centre from the canvas centre, in canvas widths and heights. */
 { property: "position"; value: Vec2 } | 
 /**  Only the x of the position; each clip keeps its y. Finite. */
@@ -5156,7 +5416,123 @@ export type PropertyValue =
  *  Which channels of the clip's stereo PCM play (F2.83, design `audio-polish.md` §3). Not
  *  animatable: `at` is ignored.
  */
-{ property: "channels"; value: ChannelMode };
+{ property: "channels"; value: ChannelMode } | 
+/**  The shape of the fade-in (F3.22). */
+{ property: "fadeInCurve"; value: FadeCurve } | 
+/**  The shape of the fade-out (F3.22). */
+{ property: "fadeOutCurve"; value: FadeCurve } | 
+/**
+ *  Noise reduction, 0..=1 (F3.14). Heard once the clip has a noise profile
+ *  ([`super::ReduceNoise`]). Like the other effects below not animatable: `at` is ignored.
+ */
+{ property: "denoise"; value: number | null } | 
+/**  Semitones, -12..=12 (F3.17). */
+{ property: "pitch"; value: number | null } | 
+/**  Voice enhancement, 0..=1 (F3.15). */
+{ property: "enhance"; value: number | null } | 
+/**  All bands of the clip's equaliser (F3.18). */
+{ property: "equalizer"; value: Equalizer_Deserialize } | 
+/**  The clip's compressor, `None` = off (F3.19). */
+{ property: "compressor"; value?: Compressor_Deserialize | null } | 
+/**  The clip's voice effect, `None` = off (F3.17). */
+{ property: "voiceEffect"; value?: VoiceEffect | null };
+
+/**
+ *  One property and its new value. On an animated property (one with keyframes) and with an `at`
+ *  ([`SetClipProperty::at`]) the value is written as the keyframe at `at` (design `effects.md`
+ *  §4.4); otherwise it sets the static `Animated.value`.
+ * 
+ *  Whole-value variants (`Position`, `Scale`, `Crop`, `Flip`, ...) give every clip the same value.
+ *  Field variants (`PositionX`, `ScaleX`, `CropLeft`, `FlipHorizontal`, `RotateBy`, ...) change one
+ *  field of each clip's own current value and keep its other fields, so one inspector field can be
+ *  edited on a selection whose clips differ (timeline-editing §4.10, note of 2026-11-29).
+ */
+export type PropertyValue_Serialize = 
+/**  Offset of the clip's centre from the canvas centre, in canvas widths and heights. */
+{ property: "position"; value: Vec2 } | 
+/**  Only the x of the position; each clip keeps its y. Finite. */
+{ property: "positionX"; value: number | null } | 
+/**  Only the y of the position; each clip keeps its x. Finite. */
+{ property: "positionY"; value: number | null } | 
+/**  `MIN_SCALE <= |s| <= MAX_SCALE` (0.01..=100) on each axis; negative mirrors. */
+{ property: "scale"; value: Vec2 } | 
+/**  Only the x scale (sign included); each clip keeps its y. Same range as `Scale`. */
+{ property: "scaleX"; value: number | null } | 
+/**  Only the y scale (sign included); each clip keeps its x. Same range as `Scale`. */
+{ property: "scaleY"; value: number | null } | 
+/**
+ *  The x scale (in `Scale`'s range), with each clip's y following so that the clip keeps its
+ *  own y/x ratio (the aspect lock). The derived y is clamped into the scale range, sign kept.
+ */
+{ property: "scaleXKeepRatio"; value: number | null } | 
+/**  The y scale, with each clip's x following its own x/y ratio; as `ScaleXKeepRatio`. */
+{ property: "scaleYKeepRatio"; value: number | null } | 
+/**  Degrees, clockwise, finite. */
+{ property: "rotation"; value: number | null } | 
+/**
+ *  Degrees added to each clip's own rotation (Rotate 90°). Relative to the state before the
+ *  edit, also in a gesture (every update re-applies to the gesture's base). The result is
+ *  wrapped by whole turns into `-360..=360` when it leaves that range (450° becomes 90°).
+ */
+{ property: "rotateBy"; value: number | null } | 
+/**  0..=1. */
+{ property: "opacity"; value: number | null } | 
+/**  Each inset >= 0, left + right < 1, top + bottom < 1. */
+{ property: "crop"; value: CropInsets } | 
+/**
+ *  Only the left inset; each clip keeps the others. Finite and >= 0, clamped per clip so that
+ *  at least `MIN_CROP_VISIBLE` of the source stays visible next to that clip's right inset.
+ */
+{ property: "cropLeft"; value: number | null } | 
+/**  Only the top inset; as `CropLeft`, against each clip's bottom inset. */
+{ property: "cropTop"; value: number | null } | 
+/**  Only the right inset; as `CropLeft`, against each clip's left inset. */
+{ property: "cropRight"; value: number | null } | 
+/**  Only the bottom inset; as `CropLeft`, against each clip's top inset. */
+{ property: "cropBottom"; value: number | null } | { property: "flip"; value: Flip } | 
+/**  Only the horizontal flip; each clip keeps its vertical one. */
+{ property: "flipHorizontal"; value: boolean } | 
+/**  Only the vertical flip; each clip keeps its horizontal one. */
+{ property: "flipVertical"; value: boolean } | { property: "fit"; value: FitMode } | 
+/**  How the clip combines with the layers below (F2.63). Not animatable. */
+{ property: "blend"; value: BlendMode } | 
+/**  Linear gain, 0..=4. */
+{ property: "volume"; value: number | null } | 
+/**  Fade-in length, >= 0; clamped per clip to its duration minus its fade-out. */
+{ property: "fadeIn"; value: Time } | 
+/**  Fade-out length, >= 0; clamped per clip to its duration minus its fade-in. */
+{ property: "fadeOut"; value: Time } | 
+/**  Keep the pitch at speeds other than 1x. */
+{ property: "preservePitch"; value: boolean } | 
+/**
+ *  Balance, -1 (left) ..= 1 (right), 0 = centre (F2.83). Values outside are rejected, not
+ *  clamped. Not animatable: `at` is ignored.
+ */
+{ property: "pan"; value: number | null } | 
+/**
+ *  Which channels of the clip's stereo PCM play (F2.83, design `audio-polish.md` §3). Not
+ *  animatable: `at` is ignored.
+ */
+{ property: "channels"; value: ChannelMode } | 
+/**  The shape of the fade-in (F3.22). */
+{ property: "fadeInCurve"; value: FadeCurve } | 
+/**  The shape of the fade-out (F3.22). */
+{ property: "fadeOutCurve"; value: FadeCurve } | 
+/**
+ *  Noise reduction, 0..=1 (F3.14). Heard once the clip has a noise profile
+ *  ([`super::ReduceNoise`]). Like the other effects below not animatable: `at` is ignored.
+ */
+{ property: "denoise"; value: number | null } | 
+/**  Semitones, -12..=12 (F3.17). */
+{ property: "pitch"; value: number | null } | 
+/**  Voice enhancement, 0..=1 (F3.15). */
+{ property: "enhance"; value: number | null } | 
+/**  All bands of the clip's equaliser (F3.18). */
+{ property: "equalizer"; value: Equalizer_Serialize } | 
+/**  The clip's compressor, `None` = off (F3.19). */
+{ property: "compressor"; value: Compressor_Serialize | null } | 
+/**  The clip's voice effect, `None` = off (F3.17). */
+{ property: "voiceEffect"; value: VoiceEffect | null };
 
 /**
  *  How many visible video layers of the preview are drawn from proxies now; the "Proxy" badge
@@ -5547,6 +5923,50 @@ export type SilenceSettings = {
 	minSilence: Time,
 	/**  Kept next to speech on both sides; 0..=1 s. */
 	padding: Time,
+};
+
+/**
+ *  What `normalizeLoudness`, `normalizeClips` or `reduceNoise` did, emitted once just before its
+ *  `job-finished` `Ok` (pro-audio.md §5).
+ */
+export type SoundJobReport = SoundJobReport_Serialize | SoundJobReport_Deserialize;
+
+/**
+ *  What `normalizeLoudness`, `normalizeClips` or `reduceNoise` did, emitted once just before its
+ *  `job-finished` `Ok` (pro-audio.md §5).
+ */
+export type SoundJobReport_Deserialize = {
+	jobId: JobId,
+	/**  Clips that were edited; for the whole timeline 1 when the master volume changed, else 0. */
+	changed: number,
+	/**
+	 *  Clips left alone: nothing to measure (silence, no pause to learn the noise from), or
+	 *  deleted or locked meanwhile.
+	 */
+	skipped: number,
+	/**  Edited clips whose volume is at the top of its range: they may be quieter than the target. */
+	limited: number,
+	/**  `normalizeLoudness`: the loudness reached, LUFS; `None` for a silent timeline. */
+	integrated?: number | null,
+};
+
+/**
+ *  What `normalizeLoudness`, `normalizeClips` or `reduceNoise` did, emitted once just before its
+ *  `job-finished` `Ok` (pro-audio.md §5).
+ */
+export type SoundJobReport_Serialize = {
+	jobId: JobId,
+	/**  Clips that were edited; for the whole timeline 1 when the master volume changed, else 0. */
+	changed: number,
+	/**
+	 *  Clips left alone: nothing to measure (silence, no pause to learn the noise from), or
+	 *  deleted or locked meanwhile.
+	 */
+	skipped: number,
+	/**  Edited clips whose volume is at the top of its range: they may be quieter than the target. */
+	limited: number,
+	/**  `normalizeLoudness`: the loudness reached, LUFS; `None` for a silent timeline. */
+	integrated: number | null,
 };
 
 /**  The overrides of one [`TextSpan`]; `None` inherits from the clip's [`TextStyle`]. */
@@ -5963,6 +6383,36 @@ export type TimeRange = {
 	end: Time,
 };
 
+/**
+ *  A track's mixer strip besides its volume and mute (F3.24). Runs on the sum of the track's
+ *  clips: equaliser, compressor, ducking, then volume and pan. Neutral by default.
+ */
+export type TrackAudio = TrackAudio_Serialize | TrackAudio_Deserialize;
+
+/**
+ *  A track's mixer strip besides its volume and mute (F3.24). Runs on the sum of the track's
+ *  clips: equaliser, compressor, ducking, then volume and pan. Neutral by default.
+ */
+export type TrackAudio_Deserialize = {
+	/**  Balance, as [`crate::AudioProps::pan`]. */
+	pan?: number | null,
+	equalizer?: Equalizer_Deserialize,
+	compressor?: Compressor_Deserialize | null,
+	ducking?: Ducking_Deserialize,
+};
+
+/**
+ *  A track's mixer strip besides its volume and mute (F3.24). Runs on the sum of the track's
+ *  clips: equaliser, compressor, ducking, then volume and pan. Neutral by default.
+ */
+export type TrackAudio_Serialize = {
+	/**  Balance, as [`crate::AudioProps::pan`]. */
+	pan: number | null,
+	equalizer: Equalizer_Serialize,
+	compressor: Compressor_Serialize | null,
+	ducking: Ducking_Serialize,
+};
+
 /**  A track's on/off switch. */
 export type TrackFlag = 
 /**  No audio from the track in preview and export. Editing is unaffected. */
@@ -6018,6 +6468,8 @@ export type TrackView_Deserialize = {
 	 *  tracks that can sound. Set with `setTrackVolume`.
 	 */
 	volume: number | null,
+	/**  Pan, equaliser, compressor and ducking (F3.16, F3.24). Set with `setTrackAudio`. */
+	audio: TrackAudio_Deserialize,
 	clips: ClipView_Deserialize[],
 };
 
@@ -6033,6 +6485,8 @@ export type TrackView_Serialize = {
 	 *  tracks that can sound. Set with `setTrackVolume`.
 	 */
 	volume: number | null,
+	/**  Pan, equaliser, compressor and ducking (F3.16, F3.24). Set with `setTrackAudio`. */
+	audio: TrackAudio_Serialize,
 	clips: ClipView_Serialize[],
 };
 
@@ -6370,6 +6824,27 @@ export type VisualValues = {
 	crop: CropInsets,
 };
 
+/**  A voice effect and its strength, `0..=1`. */
+export type VoiceEffect = {
+	kind: VoiceEffectKind,
+	amount: number | null,
+};
+
+/**  What a voice effect turns the sound into (F3.17). */
+export type VoiceEffectKind = 
+/**  Higher, up to an octave. */
+"chipmunk" | 
+/**  Lower, up to an octave. */
+"monster" | 
+/**  Metallic and monotone. */
+"robot" | 
+/**  The narrow band of a phone line. */
+"telephone" | 
+/**  Repeats that die away. */
+"echo" | 
+/**  A room around the voice. */
+"reverb";
+
 /**  A voice that can read texts aloud (`listVoices`). */
 export type VoiceInfo = {
 	/**  Opaque; for `startTextToSpeech`. */
@@ -6447,7 +6922,7 @@ export type MockCommandHandlers = {
     ungroupClips: (args: { clips: ClipId[] }) => null | Promise<null>,
     detachAudio: (args: { clips: ClipId[] }) => ClipId[] | Promise<ClipId[]>,
     replaceClipMedia: (args: { clip: ClipId; media: MediaId }) => null | Promise<null>,
-    setClipProperty: (args: { clips: ClipId[]; value: PropertyValue; at: Time | null; phase: EditPhase }) => null | Promise<null>,
+    setClipProperty: (args: { clips: ClipId[]; value: PropertyValue_Deserialize; at: Time | null; phase: EditPhase }) => null | Promise<null>,
     resetClipProperties: (args: { clips: ClipId[]; properties: ClipPropertyKey[] | null }) => null | Promise<null>,
     applySplitLayout: (args: { clips: ClipId[]; layout: SplitLayout }) => null | Promise<null>,
     pickPreviewColor: (args: { clip: ClipId; at: Time; point: Vec2 }) => Rgba8 | Promise<Rgba8>,
@@ -6470,6 +6945,7 @@ export type MockCommandHandlers = {
     insertFreezeFrame: (args: { clip: ClipId | null; at: Time }) => ClipId | Promise<ClipId>,
     setTrackFlag: (args: { track: TrackId; flag: TrackFlag; value: boolean }) => null | Promise<null>,
     setTrackVolume: (args: { track: TrackId; volume: number | null; phase: EditPhase }) => null | Promise<null>,
+    setTrackAudio: (args: { track: TrackId; audio: TrackAudio_Deserialize; phase: EditPhase }) => null | Promise<null>,
     setMasterVolume: (args: { volume: number | null; phase: EditPhase }) => null | Promise<null>,
     setMasterLimiter: (args: { enabled: boolean }) => null | Promise<null>,
     moveTrack: (args: { track: TrackId; index: number }) => null | Promise<null>,
@@ -6511,6 +6987,9 @@ export type MockCommandHandlers = {
     importMedia: (args: { paths: string[] }) => JobId | Promise<JobId>,
     extractAudio: (args: { media: MediaId[] }) => JobId | Promise<JobId>,
     measureLoudness: () => JobId | Promise<JobId>,
+    normalizeLoudness: (args: { target: number | null }) => JobId | Promise<JobId>,
+    normalizeClips: (args: { clips: ClipId[]; target: number | null }) => JobId | Promise<JobId>,
+    reduceNoise: (args: { clips: ClipId[] }) => JobId | Promise<JobId>,
     listAudioInputs: () => AudioInput[] | Promise<AudioInput[]>,
     openRecorder: (args: { input: string | null; channel: InputChannel }) => RecorderInfo | Promise<RecorderInfo>,
     closeRecorder: () => null | Promise<null>,
@@ -6683,6 +7162,7 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "insert_freeze_frame": return mockCommandHandler(mockHandlers.insertFreezeFrame, "insert_freeze_frame", args);
             case "set_track_flag": return mockCommandHandler(mockHandlers.setTrackFlag, "set_track_flag", args);
             case "set_track_volume": return mockCommandHandler(mockHandlers.setTrackVolume, "set_track_volume", args);
+            case "set_track_audio": return mockCommandHandler(mockHandlers.setTrackAudio, "set_track_audio", args);
             case "set_master_volume": return mockCommandHandler(mockHandlers.setMasterVolume, "set_master_volume", args);
             case "set_master_limiter": return mockCommandHandler(mockHandlers.setMasterLimiter, "set_master_limiter", args);
             case "move_track": return mockCommandHandler(mockHandlers.moveTrack, "move_track", args);
@@ -6724,6 +7204,9 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "import_media": return mockCommandHandler(mockHandlers.importMedia, "import_media", args);
             case "extract_audio": return mockCommandHandler(mockHandlers.extractAudio, "extract_audio", args);
             case "measure_loudness": return mockCommandHandler(mockHandlers.measureLoudness, "measure_loudness", args);
+            case "normalize_loudness": return mockCommandHandler(mockHandlers.normalizeLoudness, "normalize_loudness", args);
+            case "normalize_clips": return mockCommandHandler(mockHandlers.normalizeClips, "normalize_clips", args);
+            case "reduce_noise": return mockCommandHandler(mockHandlers.reduceNoise, "reduce_noise", args);
             case "list_audio_inputs": return mockCommandHandler(mockHandlers.listAudioInputs, "list_audio_inputs", args);
             case "open_recorder": return mockCommandHandler(mockHandlers.openRecorder, "open_recorder", args);
             case "close_recorder": return mockCommandHandler(mockHandlers.closeRecorder, "close_recorder", args);

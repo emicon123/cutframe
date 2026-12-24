@@ -41,6 +41,23 @@ pub struct LoudnessReport {
     pub measurement: LoudnessMeasurement,
 }
 
+/// What `normalizeLoudness`, `normalizeClips` or `reduceNoise` did, emitted once just before its
+/// `job-finished` `Ok` (pro-audio.md §5).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, specta::Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct SoundJobReport {
+    pub job_id: JobId,
+    /// Clips that were edited; for the whole timeline 1 when the master volume changed, else 0.
+    pub changed: u32,
+    /// Clips left alone: nothing to measure (silence, no pause to learn the noise from), or
+    /// deleted or locked meanwhile.
+    pub skipped: u32,
+    /// Edited clips whose volume is at the top of its range: they may be quieter than the target.
+    pub limited: u32,
+    /// `normalizeLoudness`: the loudness reached, LUFS; `None` for a silent timeline.
+    pub integrated: Option<f32>,
+}
+
 /// A transcription finished successfully, emitted once just before its `job-finished` `Ok`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type, Event)]
 #[serde(rename_all = "camelCase")]
