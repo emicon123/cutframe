@@ -24,6 +24,7 @@ pub mod text;
 pub mod time;
 pub mod timeline;
 pub mod tracking;
+pub mod transcript;
 pub mod transition;
 pub mod validate;
 
@@ -48,7 +49,9 @@ pub use text::{
 };
 pub use time::{
     FLICKS_PER_SECOND, FrameRate, MAX_IPC_FLICKS, MAX_SOUNDING_SPEED, Rational, Speed, Time,
+    TimeRange,
 };
+pub use transcript::WordRef;
 pub use transition::Transition;
 pub use validate::ValidationError;
 

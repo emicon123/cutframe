@@ -175,7 +175,7 @@ impl Command for SplitClips {
 /// ([`Clip::sub_source`]): forward the right half's moves up, reversed the left half's does.
 /// A caption with word timings divides its text at the first word after the cut
 /// ([`crate::captions::split_words_at`], design `captions.md` §3.3).
-fn split_clip(left: &mut Clip, at: Time, id: ClipId, shifts_source: bool) -> Clip {
+pub(super) fn split_clip(left: &mut Clip, at: Time, id: ClipId, shifts_source: bool) -> Clip {
     let offset = at - left.start;
     // Rich-text spans of a divided caption follow the bytes each half keeps (design
     // `text-advanced.md` §3.3); a split without division keeps them whole on both halves.

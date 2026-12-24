@@ -16,6 +16,7 @@ mod layout;
 mod linking;
 mod markers;
 mod properties;
+mod remove_ranges;
 #[cfg(test)]
 mod sequence_tests;
 mod shape;
@@ -59,6 +60,7 @@ pub use markers::{AddMarker, MarkerTarget, RemoveMarker, RenameClip, SetClipColo
 pub use properties::{
     PropertyKey, PropertyValue, ResetClipProperties, SetClipProperty, keyframe_time,
 };
+pub use remove_ranges::{CutKind, RemoveTimeRanges, cut_scope};
 pub use shape::{SetShapeStyle, ShapeStyleValue};
 pub use speed::{SetClipReverse, SetClipSpeed, SetSpeedCurve};
 pub use text::{SetText, SetTextSpanStyle, SetTextStyle, TextStyleValue};
@@ -263,6 +265,14 @@ pub enum HistoryLabel {
     GroupClips,
     /// Dissolving the groups of clips.
     UngroupClips,
+    /// Cutting pauses out of the timeline (F3.12).
+    RemoveSilences,
+    /// Cutting words picked in the transcript (F3.10).
+    CutWords,
+    /// Cutting filler words (F3.11).
+    RemoveFillerWords,
+    /// Reading titles or captions aloud: the speech files, tracks and clips of one run (F3.09).
+    TextToSpeech,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -1001,6 +1011,10 @@ mod tests {
             (HistoryLabel::ImportMedia, "importMedia"),
             (HistoryLabel::GroupClips, "groupClips"),
             (HistoryLabel::UngroupClips, "ungroupClips"),
+            (HistoryLabel::RemoveSilences, "removeSilences"),
+            (HistoryLabel::CutWords, "cutWords"),
+            (HistoryLabel::RemoveFillerWords, "removeFillerWords"),
+            (HistoryLabel::TextToSpeech, "textToSpeech"),
             (HistoryLabel::CombineClips, "combineClips"),
             (HistoryLabel::UncombineClip, "uncombineClip"),
         ];

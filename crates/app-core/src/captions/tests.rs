@@ -313,3 +313,96 @@ proptest! {
         prop_assert!(words_valid(&new_text, &out, ms(duration)));
     }
 }
+
+// ---- Removing words ---------------------------------------------------------------------------
+
+/// `content` with one word per token, 100 ms each.
+fn tokenised(content: &str) -> Vec<CaptionWord> {
+    let word = |(i, r): (usize, Range<u32>)| word(i as i64 * 100, i as i64 * 100 + 100, r);
+    tokens(content).into_iter().enumerate().map(word).collect()
+}
+
+/// `content` without the words at `gone`, and the words left.
+fn without(content: &str, gone: &[usize]) -> (String, Vec<String>) {
+    let words = tokenised(content);
+    let remove: Vec<bool> = (0..words.len()).map(|i| gone.contains(&i)).collect();
+    let (text, kept, _) = remove_words(content, &words, &[], &remove);
+    assert!(words_valid(&text, &kept, ms(100_000)), "{text:?} {kept:?}");
+    let spoken = spoken(&text, &kept).into_iter().map(str::to_owned);
+    let spoken = spoken.collect();
+    (text, spoken)
+}
+
+#[test]
+fn removed_words_leave_one_space_and_no_loose_ends() {
+    let text = "yyy Zażółć  gęślą\njaźń, no";
+    for (gone, left) in [
+        (&[][..], text),
+        (&[0], "Zażółć  gęślą\njaźń, no"),
+        (&[1], "yyy gęślą\njaźń, no"),
+        (&[2], "yyy Zażółć  jaźń, no"),
+        (&[4], "yyy Zażółć  gęślą\njaźń,"),
+        (&[1, 2], "yyy jaźń, no"),
+        (&[0, 4], "Zażółć  gęślą\njaźń,"),
+        (&[0, 1, 2, 3, 4], ""),
+    ] {
+        let (content, words) = without(text, gone);
+        assert_eq!(content, left, "without {gone:?}");
+        let expected: Vec<&str> = left.split_whitespace().collect();
+        assert_eq!(words, expected);
+    }
+}
+
+#[test]
+fn removed_syllables_and_text_without_timing_keep_what_is_around_them() {
+    // Karaoke syllables: no whitespace between the words.
+    let words = [word(0, 1, 0..2), word(1, 2, 2..4), word(2, 3, 5..8)];
+    let (text, kept, _) = remove_words("kara oke", &words, &[], &[false, true, false]);
+    assert_eq!(
+        (text.as_str(), spoken(&text, &kept)),
+        ("ka oke", vec!["ka", "oke"])
+    );
+    // "(b)" has no timing: it is not a word, so it stays.
+    let words = [word(0, 1, 0..1), word(1, 2, 6..7)];
+    let (text, kept, _) = remove_words("a (b) c", &words, &[], &[true, true]);
+    assert_eq!((text.as_str(), kept.len()), ("(b)", 0));
+}
+
+#[test]
+fn removed_words_take_their_spans_along() {
+    use crate::text::{SpanStyle, spans_valid};
+    let bold = SpanStyle {
+        weight: Some(700),
+        ..SpanStyle::default()
+    };
+    let span = |start, end| TextSpan {
+        start,
+        end,
+        style: bold,
+    };
+    let content = "żaba je żuka";
+    let words = tokenised(content);
+    // Bold: "ba je żu".
+    let spans = [span(3, 12)];
+    let (text, _, left) = remove_words(content, &words, &spans, &[false, true, false]);
+    assert_eq!(text, "żaba żuka");
+    assert_eq!(left, [span(3, 9)]);
+    assert_eq!(spans_valid(&text, &left), Ok(()));
+    let (text, _, left) = remove_words(content, &words, &spans, &[false, true, true]);
+    assert_eq!((text.as_str(), left), ("żaba", vec![span(3, 5)]));
+}
+
+proptest! {
+    /// Whatever words go, the rest is the same words in the same order with valid ranges.
+    #[test]
+    fn the_words_left_are_the_ones_not_removed(
+        tokens in prop::collection::vec(("[aąbż,.]{1,4}", "[ \n]{1,2}", any::<bool>()), 1..12),
+    ) {
+        let content: String = tokens.iter().map(|(t, s, _)| format!("{t}{s}")).collect();
+        let gone: Vec<usize> = (0..tokens.len()).filter(|&i| tokens[i].2).collect();
+        let (text, words) = without(&content, &gone);
+        let expected: Vec<&str> = tokens.iter().filter(|t| !t.2).map(|t| t.0.as_str()).collect();
+        prop_assert_eq!(&words, &expected);
+        prop_assert_eq!(text.split_whitespace().collect::<Vec<_>>(), expected);
+    }
+}

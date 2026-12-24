@@ -199,6 +199,35 @@ impl Neg for Time {
     }
 }
 
+/// A half-open span of timeline time, `start < end`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct TimeRange {
+    pub start: Time,
+    pub end: Time,
+}
+
+impl TimeRange {
+    pub const fn new(start: Time, end: Time) -> Self {
+        Self { start, end }
+    }
+}
+
+/// `ranges` sorted, with overlapping and touching ones joined and empty ones left out.
+pub fn merge_ranges(mut ranges: Vec<TimeRange>) -> Vec<TimeRange> {
+    ranges.retain(|r| r.start < r.end);
+    ranges.sort_unstable_by_key(|r| r.start);
+    ranges.dedup_by(|next, last| {
+        let joined = next.start <= last.end;
+        if joined {
+            last.end = last.end.max(next.end);
+        }
+        joined
+    });
+    ranges
+}
+
 /// Playback speed of a clip in percent of normal: 100 = 1x (design `clip-speed-audio.md` §3.1).
 ///
 /// Always within [`Speed::MIN`]`..=`[`Speed::MAX`]: deserialization rejects anything else, so no

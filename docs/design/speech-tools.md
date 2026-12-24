@@ -124,7 +124,8 @@ All steps work on one copy of the project; only a valid result is swapped in.
      one link per `(old link, k)`; the lowest surviving segment keeps the old link id. Parts keep
      their user group.
    - **No clicks:** at every new cut edge a part with `audio` gets a 5 ms fade (`CUT_FADE`; the split
-     cleared the old one there), limited to half the part. Outer edges keep their own fades.
+     cleared the old one there), limited to half the part. Outer edges keep their own fades,
+     shortened only where they would not leave room for it.
    - The first part keeps the clip id. When it is dropped, that id is gone from the project.
 6. **Captions** (§3.5) on unlocked caption tracks, always, whatever the scope.
 7. **Other clips** (§3.4), only when the main track is in the scope.
@@ -136,7 +137,8 @@ The magnetic main track stays contiguous from 0 without `repack_main`: its clips
 
 **Errors for the whole edit:** no range left after step 2 and no word listed: `NothingToEdit`. No clip
 left on the scope tracks: `InvalidValue`. Words listed but no range left (zero-length words): only
-the text changes, which is a valid edit.
+the text changes, which is a valid edit. A result equal to the old tracks (ranges only behind every
+clip that could move): `NothingToEdit`, so no empty history entry appears.
 
 **Project markers do not move.** `DeleteClips` with ripple does not touch `Project.markers` either
 (`command/cut.rs`), so this follows the existing rule. Clip markers follow their part.
@@ -161,7 +163,8 @@ So the command uses its own rule, on unlocked tracks outside the scope (caption 
 1. A clip wholly inside one range is deleted (as `delete_inside`). A link group outside the scope is
    deleted only when all its members lie inside one range.
 2. Otherwise `start' = map(start)` and the duration is kept. A link group moves as a unit by the delta
-   of its earliest member, so its own sync holds.
+   of its earliest member, so its own sync holds. A group with a member on a locked track stays
+   where it is, as in `follow_main`. Captions are not part of these groups.
 3. Let `old_end` be the last end of any scoped clip and `new_end = map(old_end)`. A clip that ended at
    or before `old_end` and would now end after `new_end` is trimmed to `new_end`. A clip that already
    outlasted `old_end` keeps its length.
@@ -467,6 +470,8 @@ fixture.
 | `detect_silences`, 1 h envelope, one slider step | 10 ms release | same |
 | Envelope of 1 h | 60 s; memory independent of length except the envelope | manual, logged |
 | Transcript of 10 000 words | no dropped frames while playing | manual |
+
+Measured (2026-12-24, release, the development PC): `RemoveTimeRanges` 3.1 ms.
 
 The command makes one project copy and one validation, and finds edges by merging sorted lists.
 Exception: every part of a **compound** carries a copy of its content, so 600 cuts in a compound with

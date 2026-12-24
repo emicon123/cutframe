@@ -13,7 +13,7 @@ use crate::time::{MAX_IPC_FLICKS, Time};
 use crate::timeline::retime_keyframes;
 
 /// `t` rounded to the nearest multiple of `frame` (halves up).
-fn round_to_frame(t: Time, frame: Time) -> Time {
+pub(super) fn round_to_frame(t: Time, frame: Time) -> Time {
     let (t, f) = (i128::from(t.flicks()), i128::from(frame.flicks()));
     let n = (t + f / 2).div_euclid(f);
     // Saturating: callers check the range afterwards.

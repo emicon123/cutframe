@@ -7,7 +7,7 @@ use proptest::prelude::*;
 use super::test_support::*;
 use super::*;
 use crate::model::{Clip, ClipId, Project, Timeline, TrackKind};
-use crate::time::Time;
+use crate::time::{Time, TimeRange};
 use crate::timeline::{Anchor, anchor_of};
 use crate::{Document, EditPhase};
 
@@ -34,6 +34,11 @@ enum Op {
     DeleteGap {
         track: usize,
         ms: i64,
+    },
+    /// Cuts `(start, length)` spans out of a track and what is linked to it.
+    CutRanges {
+        track: usize,
+        ranges: Vec<(i64, i64)>,
     },
     TrimToPlayhead {
         clip: Option<usize>,
@@ -153,6 +158,8 @@ fn op() -> impl Strategy<Value = Op> {
         3 => (prop::option::of(0..64usize), near.clone()).prop_map(|(clip, ms)| Op::Split { clip, ms }),
         3 => (0..64usize, any::<bool>()).prop_map(|(clip, ripple)| Op::Delete { clip, ripple }),
         2 => (0..6usize, near.clone()).prop_map(|(track, ms)| Op::DeleteGap { track, ms }),
+        2 => (0..6usize, prop::collection::vec((near.clone(), 1..1_500i64), 1..4))
+            .prop_map(|(track, ranges)| Op::CutRanges { track, ranges }),
         2 => (prop::option::of(0..64usize), near, any::<bool>())
             .prop_map(|(clip, ms, right)| Op::TrimToPlayhead { clip, ms, right }),
         1 => any::<bool>().prop_map(Op::Magnetic),
@@ -318,6 +325,19 @@ fn command(
             }
         }
         Op::DeleteGap { track: tr, ms: m } => Box::new(DeleteGap::new(track(tr)?, ms(m))),
+        Op::CutRanges {
+            track: tr,
+            ref ranges,
+        } => {
+            let range = |&(start, len)| TimeRange::new(ms(start), ms(start + len));
+            let ranges = ranges.iter().map(range).collect();
+            Box::new(RemoveTimeRanges::new(
+                ranges,
+                vec![track(tr)?],
+                vec![],
+                CutKind::Silences,
+            ))
+        }
         Op::TrimToPlayhead { clip, ms: m, right } => {
             let clips = match clip {
                 Some(c) => vec![pick(project, c)?],

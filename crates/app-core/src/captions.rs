@@ -9,6 +9,7 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
+use crate::text::{TextSpan, concat_spans, slice_spans};
 use crate::time::Time;
 
 /// The longest `words` list of one clip.
@@ -251,6 +252,84 @@ pub fn split_words_at(content: &str, words: &[CaptionWord], offset: Time) -> Cap
         left: (left_text, left_words),
         right: (content[b as usize..].to_owned(), right_words),
     }
+}
+
+/// `content` without the words flagged in `remove` (one flag per word of `words`, which are valid).
+///
+/// Where words went, one run of whitespace stays between what is left on both sides (the first
+/// one), and whitespace left at either end goes. Text between words that is not whitespace stays.
+/// Kept words and spans get their new byte ranges; times do not change.
+pub fn remove_words(
+    content: &str,
+    words: &[CaptionWord],
+    spans: &[TextSpan],
+    remove: &[bool],
+) -> (String, Vec<CaptionWord>, Vec<TextSpan>) {
+    if !remove.contains(&true) {
+        return (content.to_owned(), words.to_vec(), spans.to_vec());
+    }
+    // The text between removed words, each piece without the whitespace that would double up.
+    let mut pieces: Vec<Range<usize>> = Vec::new();
+    let mut spaced = true;
+    let mut add = |from: usize, to: usize| {
+        let mut text = &content[from..to];
+        if spaced {
+            text = text.trim_start();
+        }
+        if !text.is_empty() {
+            spaced = text.ends_with(char::is_whitespace);
+            pieces.push(to - text.len()..to);
+        }
+    };
+    let mut from = 0;
+    for (word, _) in words.iter().zip(remove).filter(|(_, gone)| **gone) {
+        add(from, word.byte_start as usize);
+        from = word.byte_end as usize;
+    }
+    add(from, content.len());
+
+    let mut text = String::with_capacity(content.len());
+    // (bytes of `content`, their start in `text`)
+    let mut placed: Vec<(Range<usize>, u32)> = Vec::with_capacity(pieces.len());
+    for piece in pieces {
+        placed.push((piece.clone(), text.len() as u32));
+        text.push_str(&content[piece]);
+    }
+    text.truncate(text.trim_end().len());
+
+    let mut kept = Vec::with_capacity(words.len());
+    let mut at = placed.iter().peekable();
+    for (word, _) in words.iter().zip(remove).filter(|(_, gone)| !**gone) {
+        // Kept words are in order and each lies in one piece.
+        while at
+            .next_if(|(p, _)| p.end <= word.byte_start as usize)
+            .is_some()
+        {}
+        let Some((piece, start)) = at.peek() else {
+            break;
+        };
+        let new = |byte: u32| {
+            let offset = (byte as usize).saturating_sub(piece.start) as u32;
+            (start + offset).min(text.len() as u32)
+        };
+        let word = CaptionWord {
+            byte_start: new(word.byte_start),
+            byte_end: new(word.byte_end),
+            ..*word
+        };
+        // A "word" of whitespace only may be gone with the whitespace.
+        if word.byte_start < word.byte_end {
+            kept.push(word);
+        }
+    }
+
+    let parts: Vec<(u32, Vec<TextSpan>)> = placed
+        .iter()
+        .map(|(p, start)| (*start, slice_spans(spans, p.start as u32..p.end as u32)))
+        .collect();
+    let parts: Vec<(u32, &[TextSpan])> = parts.iter().map(|(s, p)| (*s, &p[..])).collect();
+    let spans = slice_spans(&concat_spans(&parts), 0..text.len() as u32);
+    (text, kept, spans)
 }
 
 /// A recognised word in timeline time (from speech-to-text, ADR-0011 §6), text already trimmed.
