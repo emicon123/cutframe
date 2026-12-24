@@ -12,8 +12,10 @@
 //! newer version or values that do not fit into an instance the view flags `missing` (ADR-0008
 //! §6).
 
+pub mod curve;
 mod instance;
 
+pub use curve::CurveDomain;
 pub(crate) use instance::derive_id;
 pub use instance::{
     EffectInstance, EffectInstanceId, EffectSettings, EffectValues, derive_instance_id,
@@ -35,8 +37,8 @@ use crate::time::Time;
 /// Longest effect id, in bytes. Ids are `^[a-z0-9]+(-[a-z0-9]+)*$` and never renamed or reused
 /// (ADR-0008 §1).
 pub const MAX_EFFECT_ID_LEN: usize = 64;
-/// Most parameters one package may declare.
-pub const MAX_PARAMS: usize = 32;
+/// Most parameters one package may declare. The engine's uniform slot is the other limit.
+pub const MAX_PARAMS: usize = 64;
 /// Most passes one package may declare (design §3.2).
 pub const MAX_PASSES: usize = 4;
 /// Most options of a `choice` parameter.
@@ -190,6 +192,21 @@ pub enum ParamValue {
     Color(Rgba8),
     Point(Vec2),
     Choice(String),
+    /// The control points of a curve; none = the neutral curve (`curves-hsl.md` §3).
+    Curve(Vec<Vec2>),
+}
+
+impl ParamValue {
+    /// Whether every number in the value is finite: the check of a value without its manifest.
+    pub fn is_finite(&self) -> bool {
+        let point = |p: &Vec2| p.x.is_finite() && p.y.is_finite();
+        match self {
+            Self::Number(n) => n.is_finite(),
+            Self::Point(p) => point(p),
+            Self::Curve(points) => points.iter().all(point),
+            Self::Bool(_) | Self::Color(_) | Self::Choice(_) => true,
+        }
+    }
 }
 
 impl Default for ParamValue {
@@ -266,6 +283,10 @@ pub enum ParamType {
     Point {
         default: Vec2,
     },
+    /// The default is always the neutral curve.
+    Curve {
+        domain: CurveDomain,
+    },
 }
 
 impl ParamType {
@@ -278,6 +299,7 @@ impl ParamType {
             Self::Choice { .. } => "choice",
             Self::Color { .. } => "color",
             Self::Point { .. } => "point",
+            Self::Curve { .. } => "curve",
         }
     }
 
@@ -290,13 +312,17 @@ impl ParamType {
             Self::Choice { default, .. } => ParamValue::Choice(default.clone()),
             Self::Color { default } => ParamValue::Color(*default),
             Self::Point { default } => ParamValue::Point(*default),
+            Self::Curve { .. } => ParamValue::Curve(Vec::new()),
         }
     }
 
-    /// Whether keyframes may animate the parameter (design §3.2: everything but `bool` and
-    /// `choice`).
+    /// Whether keyframes may animate the parameter (design §3.2: everything but `bool`,
+    /// `choice` and `curve`).
     pub fn animatable(&self) -> bool {
-        !matches!(self, Self::Bool { .. } | Self::Choice { .. })
+        !matches!(
+            self,
+            Self::Bool { .. } | Self::Choice { .. } | Self::Curve { .. }
+        )
     }
 
     /// `Ok` when `value` is of this type and inside its range; `Err` explains what was expected.
@@ -325,6 +351,7 @@ impl ParamType {
                 && point.y.is_finite())
             .then_some(())
             .ok_or_else(|| "expected a point".to_owned()),
+            (Self::Curve { domain }, ParamValue::Curve(points)) => curve::check(*domain, points),
             (_, value) => Err(format!(
                 "expected a {} value, got {value:?}",
                 self.keyword()
@@ -1503,14 +1530,19 @@ fn parse_param(index: usize, value: &Value) -> Result<ParamSpec, PackageError> {
         object,
         &field,
         &[
-            "id", "type", "default", "min", "max", "step", "unit", "ui", "options", "name",
+            "id", "type", "default", "min", "max", "step", "unit", "ui", "options", "domain",
+            "name",
         ],
     )?;
     let id = string(required(object, &field, "id")?, &format!("{field}.id"))?.to_owned();
     validate_param_id(&id, &format!("{field}.id"))?;
     let name = localized(required(object, &field, "name")?, &format!("{field}.name"))?;
     let keyword = string(required(object, &field, "type")?, &format!("{field}.type"))?;
-    let default = required(object, &field, "default")?;
+    let default = match keyword {
+        // A curve starts neutral; there is nothing to choose.
+        "curve" => &Value::Null,
+        _ => required(object, &field, "default")?,
+    };
     let unit = object
         .get("unit")
         .map(|value| param_unit(value, &format!("{field}.unit")))
@@ -1641,14 +1673,42 @@ fn parse_param(index: usize, value: &Value) -> Result<ParamSpec, PackageError> {
                 },
             }
         }
+        "curve" => {
+            if object.contains_key("default") {
+                return Err(PackageError::manifest(
+                    format!("{field}.default"),
+                    "a curve always starts neutral",
+                ));
+            }
+            let at = format!("{field}.domain");
+            ParamType::Curve {
+                domain: match string(required(object, &field, "domain")?, &at)? {
+                    "tone" => CurveDomain::Tone,
+                    "hue" => CurveDomain::Hue,
+                    "luma" => CurveDomain::Luma,
+                    other => {
+                        return Err(PackageError::manifest(
+                            at,
+                            format!("\"{other}\" is not one of tone, hue, luma"),
+                        ));
+                    }
+                },
+            }
+        }
         other => {
             return Err(PackageError::manifest(
                 format!("{field}.type"),
-                format!("\"{other}\" is not one of float, int, bool, choice, color, point"),
+                format!("\"{other}\" is not one of float, int, bool, choice, color, point, curve"),
             ));
         }
     };
 
+    if object.contains_key("domain") && !matches!(kind, ParamType::Curve { .. }) {
+        return Err(PackageError::manifest(
+            format!("{field}.domain"),
+            "is only for curve parameters",
+        ));
+    }
     if !matches!(kind, ParamType::Float { .. }) {
         for (name, present) in [("unit", unit.is_some()), ("ui", ui.is_some())] {
             if present {

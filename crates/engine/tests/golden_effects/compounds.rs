@@ -43,7 +43,7 @@ fn clip_mut(project: &mut Project, id: ClipId) -> &mut Clip {
         .expect("the clip")
 }
 
-fn effect(id: &str, params: &[(&str, ParamValue)]) -> EffectInstance {
+pub(super) fn effect(id: &str, params: &[(&str, ParamValue)]) -> EffectInstance {
     EffectInstance::new(
         EffectInstanceId(Uuid::from_u128(0x0640)),
         EffectRef {

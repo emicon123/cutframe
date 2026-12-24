@@ -1962,6 +1962,10 @@ mod video_effects;
 #[path = "golden_effects/compounds.rs"]
 mod compounds;
 
+/// Curves and HSL (task 0760).
+#[path = "golden_effects/grading.rs"]
+mod grading;
+
 // ---- Rich text, curved text, reveals (task 0590, design `text-advanced.md` §9) ---------------
 
 /// One title with rich-text `spans` (byte ranges found by text) on the text canvas.

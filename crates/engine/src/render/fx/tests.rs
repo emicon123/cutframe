@@ -61,6 +61,43 @@ fn packing_uses_values_and_falls_back_to_defaults() {
 }
 
 #[test]
+fn curves_are_numbered_in_the_order_of_their_table_rows() {
+    let curve = |id: &str, domain: &str| {
+        format!(r#"{{"id":"{id}","type":"curve","domain":"{domain}","name":{{"en":"{id}"}}}}"#)
+    };
+    let manifest = manifest(&[curve("a", "tone"), curve("b", "hue"), curve("c", "luma")].join(","));
+    let flat = |y: f32| {
+        ParamValue::Curve(vec![
+            app_core::Vec2 { x: 0.0, y },
+            app_core::Vec2 { x: 0.9, y },
+        ])
+    };
+    let handles = |values: &ParamMap| -> Vec<u32> {
+        pack_params(&manifest, values)[..12]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| u32::from_le_bytes(*b))
+            .collect()
+    };
+    let mut values = ParamMap::new();
+    assert_eq!(handles(&values), [0, 0, 0]);
+    assert!(pack_curves(&manifest, &values).is_empty());
+    values.insert("a".into(), ParamValue::Curve(Vec::new()));
+    values.insert("b".into(), flat(1.0));
+    values.insert("c".into(), flat(0.25));
+    assert_eq!(handles(&values), [0, 1, 2]);
+    let table = pack_curves(&manifest, &values);
+    assert_eq!(table.len(), 2 * CURVE_SAMPLES);
+    assert!(table[..CURVE_SAMPLES].iter().all(|&v| v == 1.0));
+    assert!(table[CURVE_SAMPLES..].iter().all(|&v| v == -0.5));
+    // A curve that does not fit is neutral in both.
+    values.insert("b".into(), flat(2.0));
+    assert_eq!(handles(&values), [0, 0, 1]);
+    assert_eq!(pack_curves(&manifest, &values).len(), CURVE_SAMPLES);
+}
+
+#[test]
 fn a_layout_over_the_limit_is_refused() {
     // 17 colours: 272 bytes, over the 256-byte uniform slot.
     let many: Vec<String> = (0..17)

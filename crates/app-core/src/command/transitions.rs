@@ -67,14 +67,6 @@ fn locked(project: &Project, track: usize) -> Result<(), CommandError> {
     }
 }
 
-fn finite(value: &ParamValue) -> bool {
-    match value {
-        ParamValue::Number(n) => n.is_finite(),
-        ParamValue::Point(p) => p.x.is_finite() && p.y.is_finite(),
-        _ => true,
-    }
-}
-
 /// The package [`SetTransition`] puts on cuts, with what the handler read from its manifest.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TransitionChoice {
@@ -141,7 +133,7 @@ impl SetTransition {
             let bad_params = choice
                 .params
                 .as_ref()
-                .is_some_and(|params| !params.values().all(finite));
+                .is_some_and(|params| !params.values().all(ParamValue::is_finite));
             if choice.effect.version == 0 || bad_duration || bad_params {
                 return Err(CommandError::InvalidValue);
             }
@@ -330,7 +322,7 @@ impl SetTransitionParam {
     }
 
     fn updates(&self, project: &Project) -> Result<Updates, CommandError> {
-        if !finite(&self.value) {
+        if !self.value.is_finite() {
             return Err(CommandError::InvalidValue);
         }
         let mut applicable = false;
