@@ -1,4 +1,4 @@
-# ADR-0014: Colour pipeline: working space, precision, dithering and HDR gamut mapping
+# ADR-0014: Colour pipeline: working space, precision and output dither
 
 - **Status:** Accepted
 - **Date:** 2026-12-24
@@ -14,16 +14,11 @@ Tier 1 operator falls short. Delivery stays SDR Rec.709, 8-bit 4:2:0 (F3.32 and 
 
 An audit of the code on 2026-12-24 found most of the pipeline already in place since task 0320:
 10-bit planes reach the convert shader untruncated, and the converted source, every effect pass,
-transitions, compounds, blurs and the canvas are `Rgba16Float`. Two gaps are left:
-
-1. **The last step rounds.** The canvas becomes 8-bit in two places, the present/offline pass
-   (`present.wgsl`) and the export pass (`nv12.wgsl`), and both round to the nearest code. A smooth
-   10-bit or tone-mapped gradient, or one a curve has stretched, turns into visible steps there,
-   however precise the graph before it was.
-2. **The HDR gamut step clips each channel.** After the BT.2390 curve, BT.2020 light is converted
-   to BT.709 and every channel is clipped to 0..=1 on its own. Bright saturated colours lose their
-   gradation (a P3 red keeps the same lightness from 203 to 800 nits) and shift in hue (a bright
-   skin tone turns 11 degrees towards yellow at 800 nits).
+transitions, compounds, blurs and the canvas are `Rgba16Float`. One gap is left: **the last step
+rounds.** The canvas becomes 8-bit in two places, the present/offline pass (`present.wgsl`) and the
+export pass (`nv12.wgsl`), and both round to the nearest code. A smooth 10-bit or tone-mapped
+gradient, or one a curve has stretched, turns into visible steps there, however precise the graph
+before it was.
 
 ## Decision
 
@@ -34,38 +29,44 @@ transitions, compounds, blurs and the canvas are `Rgba16Float`. Two gaps are lef
    through `fx_to_linear` / `fx_to_display` only for operations that need linear light.
 2. **Dither once, at the step to 8 bits.** Both output passes add a fixed 8 x 8 ordered (Bayer)
    offset before rounding: `code = floor(v + 0.5 + d)`.
-   - `d = 0.875 * ((b + 0.5) / 64 - 0.5)` code values, `b` the Bayer index at the target pixel, so
-     `|d| <= 0.431`.
-   - The factor 0.875 leaves a dead zone of 0.069 code around each code value, wider than the
-     `Rgba16Float` rounding error (at most 0.0625 code at 8 bits). **A value that is an 8-bit code
-     stays that code**: an unedited 8-bit SDR clip is written as it was, without noise.
+   - `d = 0.75 * ((b + 0.5) / 64 - 0.5)` code values, `b` the Bayer index at the target pixel, so
+     `|d| <= 0.369`.
+   - The factor 0.75 leaves a dead zone of 0.13 code around each code value, wider than the error of
+     an 8-bit value stored in `Rgba16Float` (0.0625 code when the GPU rounds, 0.125 when it truncates,
+     which Direct3D allows). **A value that is an
+     8-bit code stays that code**: an unedited 8-bit SDR clip is written as it was, without noise.
    - R', G' and B' share one offset (the dither is neutral). In NV12, Cb uses `d` at the chroma
      pixel and Cr uses `-d`.
    - The pattern depends on the pixel position only, not on the frame: it is deterministic, equal
      in preview and export, and static, so inter-frame codecs need not code it anew each frame.
    - A 10-bit preview surface (`Rgb10a2Unorm`, chosen only when no 8-bit format exists) uses the
      same rule with 1/1023 steps.
-3. **HDR gamut mapping: halfway between clipping and desaturating.** For the HDR paths only, a
-   linear BT.709 colour with a channel outside `0..=1` becomes the mean of (a) the per-channel clip
-   and (b) the colour moved towards the grey of its own luminance until it fits. Colours inside the
-   gamut are not touched. The BT.2390 curve, its 203-nit target and the source-peak rule stay.
-4. **CPU and GPU stay in step.** `engine::color` holds the reference of the gamut mapping and of the
-   dither offset; `reference_nv12` includes the dither; the parity tests hold the shaders to them.
-   HDR posters use the same tone map but are not dithered (small JPEGs).
+3. **The Tier 1 HDR operator stays** (BT.2390 to 203 nits, BT.2020 to BT.709 with a per-channel
+   clip). HDR sources gain from the dither like every other 10-bit source. See "Rationale" for the
+   alternative that was tried.
+4. **CPU and GPU stay in step.** `engine::color::dither_offset` is the reference of the dither,
+   `reference_nv12` includes it, and the parity tests hold the shaders to them. HDR posters are not
+   dithered (small JPEGs).
 
 ## Rationale
 
 `Rgba16Float` has 1024 steps between 0.5 and 1 and more below, so it resolves 10-bit code values.
 Dithering is what carries that precision through an 8-bit delivery format.
 
-Gamut mapping, measured in OKLab on eight P3 colours at 50 to 800 nits (1000-nit source; hue error
-against the unclipped colour; lightness from 203 to 800 nits):
+**Gamut mapping, tried and not adopted.** The per-channel clip has a measurable weakness in bright
+saturated colours. In OKLab, on eight P3 colours at 50 to 800 nits (1000-nit source):
 
-| Mapping | Largest hue error | Skin at 800 nits | Red lightness |
+| Mapping | Largest hue error | Skin at 800 nits | Red lightness, 203 to 800 nits |
 |---|---|---|---|
-| Per-channel clip (before) | 11.4° | +11.4° | 0.635 to 0.639 (flat) |
+| Per-channel clip (kept) | 11.4° | +11.4° | 0.635 to 0.639 (flat) |
 | Desaturate at constant luminance | 9.8° | −2.8° | 0.649 to 0.723 |
-| **Mean of both** | **6.3°** | +5.1° | 0.642 to 0.684 |
+| Mean of both | 6.3° | +5.1° | 0.642 to 0.684 |
+
+Up to reference white (203 nits), where most of a phone picture lies, the clip is at most 4.6° off
+(green) and exact on skin. The mean of both was implemented and rendered: it turned the saturated
+red and yellow of the HLG test pattern pink and cream. That is a change of look for a gain in
+highlights only, so it needs real phone footage to judge. Revisit it if real clips show flat or
+shifted highlights in saturated colours.
 
 Rejected options:
 
@@ -88,10 +89,13 @@ Rejected options:
 
 - 8-bit output of values between two codes differs by at most one code from plain rounding. Golden
   frames allow it; tests that compare such colours exactly need a tolerance of 1.
-- **Encoders may remove the dither.** A lossy encoder at a low bitrate quantises one-code noise away
-  and some banding returns in the file. Stills and the preview are not affected.
+- **H.264 export mostly loses the dither.** Measured on a still 1080p grey ramp of 16 codes:
+  OpenH264 at 2, 8 and 16 Mb/s smooths the pattern away and the decoded file has the same one-code
+  bands as without it; the HEVC encoder tried (kvazaar, 8 Mb/s) keeps it. Hardware encoders were not
+  measured. So the dither helps the preview, PNG stills and covers for certain, and an exported file
+  only as far as its encoder keeps it. What always survives is the 10-bit precision before the
+  output: a graded 10-bit ramp has one-code steps where an 8-bit one jumps by three. Files without
+  any bands need 10-bit delivery (see the rejected options).
 - **Preview proxies and render-cache segments are 8-bit H.264** (performance.md). Strong curves on a
   proxy of a 10-bit clip can band in the preview only; export reads the originals.
-- The gamut mapping changes the look of bright saturated HDR colours, slightly paler than before,
-  also in existing projects. It was chosen from the numbers above; it still needs a look at real
-  phone footage.
+- The HDR look was not judged on real phone footage in this task (synthetic fixtures only).

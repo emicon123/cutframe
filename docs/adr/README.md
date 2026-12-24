@@ -22,4 +22,4 @@ Sections: Status, Date, Context, Decision, Rationale (incl. rejected options), C
 | [0011](0011-speech-to-text.md) | Local speech-to-text for auto captions (whisper.cpp via whisper-rs, CPU) | Proposed |
 | [0012](0012-animated-webp-decoder.md) | Animated WebP decoding outside FFmpeg (`image-webp`) | Accepted |
 | [0013](0013-face-detection-and-tracking.md) | On-device face detection (YuNet ONNX via `tract-onnx`) and classical tracking | Accepted (amended 2026-12-16) |
-| [0014](0014-colour-pipeline-precision.md) | Colour pipeline: working space, precision, dithering and HDR gamut mapping | Accepted |
+| [0014](0014-colour-pipeline-precision.md) | Colour pipeline: working space, precision and output dither | Accepted |

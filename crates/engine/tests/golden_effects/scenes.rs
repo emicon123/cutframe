@@ -105,6 +105,11 @@ fn instance(effect: &str, params: &[(&str, f32)], mix: f32) -> EffectInstance {
     )
 }
 
+/// An `adjust` instance with `params`.
+pub(super) fn adjust(params: &[(&str, f32)]) -> EffectInstance {
+    instance("adjust", params, 1.0)
+}
+
 /// The `WIDE` testsrc2 video filling the canvas with `effects`, a fixed clip id.
 fn scene(effects: Vec<EffectInstance>) -> Project {
     let video = asset("h264-aac.mp4");

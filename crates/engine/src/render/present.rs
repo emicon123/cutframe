@@ -2,18 +2,23 @@
 //! `Rgba16Float` canvas into an 8-bit target with a black letterbox. The preview presents into
 //! its `Bgra8Unorm` surface with it, and the offline output pass converts the canvas 1:1 into
 //! `Rgba8Unorm` R'G'B' with it (`OfflineRenderer`). Engine overlays (task 0360) are drawn after
-//! it, in the preview only. The preview's zoom and pan (`super::view`) only change the rectangle
+//! it, in the preview only. The canvas is dithered to the target's 8 bits (ADR-0014). The preview's zoom and pan (`super::view`) only change the rectangle
 //! the canvas is drawn into.
 
 use bytemuck::{Pod, Zeroable};
 
-const SHADER: &str = include_str!("shaders/present.wgsl");
+const SHADER: &str = concat!(
+    include_str!("shaders/dither.wgsl"),
+    include_str!("shaders/present.wgsl")
+);
 
 /// The shader's `Params`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 struct Uniforms {
     rect: [f32; 4],
+    /// The largest code value of the target in `x`.
+    levels: [f32; 4],
 }
 
 /// The pipeline for one target format. The uniform buffer is written with
@@ -25,6 +30,8 @@ pub(crate) struct PresentPass {
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     uniforms: wgpu::Buffer,
+    /// The largest code value of the target format: the step of the dither.
+    levels: f32,
     /// The bind group of the last canvas view, rebuilt when the canvas changes.
     bound: Option<(wgpu::TextureView, wgpu::BindGroup)>,
 }
@@ -117,6 +124,10 @@ impl PresentPass {
             layout,
             sampler,
             uniforms,
+            levels: match format {
+                wgpu::TextureFormat::Rgb10a2Unorm => 1023.0,
+                _ => 255.0,
+            },
             bound: None,
         }
     }
@@ -149,7 +160,11 @@ impl PresentPass {
         target: &wgpu::TextureView,
         rect: [f32; 4],
     ) {
-        queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&Uniforms { rect }));
+        let uniforms = Uniforms {
+            rect,
+            levels: [self.levels, 0.0, 0.0, 0.0],
+        };
+        queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
         if self.bound.as_ref().is_none_or(|(view, _)| view != canvas) {
             let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("present.bind_group"),

@@ -319,8 +319,10 @@ Consequences:
   show the same code values a media player shows.
 - **The preview surface stops being an sRGB format.** Today `WindowTarget::new` prefers an
   `*Srgb` surface format; with display-referred working values the surface must not re-encode.
-- **No dithering in tier 1.** Tone-mapped 10-bit gradients can band slightly at 8-bit output; an
-  ordered dither in the output pass is a 0750 option.
+- **Dither at the 8-bit output** *(added 2026-12-24 by task 0750, ADR-0014)*. The present/offline
+  pass and the export's NV12 pass add a fixed 8 x 8 ordered pattern before rounding, so tone-mapped
+  and graded 10-bit gradients do not band. Values on an 8-bit code are not touched. Until then the
+  output rounded to the nearest code.
 - Device features requested when the adapter has them (`GpuContext`, 0320):
   `TEXTURE_FORMAT_NV12`, `TEXTURE_FORMAT_P010` (zero-copy, DX12) and `TEXTURE_FORMAT_16BIT_NORM`
   (CPU 10-bit planes, available on every D3D12 adapter including WARP). Zero-copy is used only
@@ -878,8 +880,8 @@ and export error handling for `RenderError` (designed in export.md, task 0380).
 - **Decoder pool memory.** HEVC can keep 16 references; at 4K P010 a pool is several hundred MB.
   The reader limit in playback.md §7 bounds it, and idle readers close.
 - **Tone-map taste.** One fixed operator may look slightly dim or flat on some phone footage.
-  Task 0750 may tune the target peak or add saturation handling; the golden frames make any change
-  visible.
+  Task 0750 tried a softer gamut mapping and kept the operator (ADR-0014 "Rationale"); judge it
+  again on real phone footage. The golden frames make any change visible.
 - **Non-linear blending.** Display-referred compositing is the familiar look, but blurs and
   scaling are not physically correct. A switch to linear light later changes golden frames, not
   the contract.
