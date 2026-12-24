@@ -107,6 +107,8 @@ type UiStore = {
   rippleTrim: boolean;
   /** The markers panel under the toolbar (F2.88, F2.89). */
   markersPanelOpen: boolean;
+  /** The mixer under the toolbar (F3.24). */
+  mixerOpen: boolean;
   /** Bumped by "Rename clip" so the Inspector focuses its clip name field (F2.92). */
   renameClipRequest: number;
   /** Set by "Read aloud…" in the clip menu until the Inspector shows that section (F3.09). */
@@ -128,6 +130,7 @@ type UiStore = {
   setThumbnailSize: (size: number) => void;
   setRippleTrim: (on: boolean) => void;
   setMarkersPanelOpen: (open: boolean) => void;
+  setMixerOpen: (open: boolean) => void;
   requestClipRename: () => void;
   setReadAloudRequested: (requested: boolean) => void;
   setView: (view: View) => void;
@@ -169,6 +172,7 @@ export const useUiStore = create<UiStore>()((set) => ({
   thumbnailSize: readNumber(THUMBNAIL_KEY, MIN_THUMBNAIL_SIZE, MAX_THUMBNAIL_SIZE, MAX_THUMBNAIL_SIZE),
   rippleTrim: readNumber(RIPPLE_TRIM_KEY, 0, 1, 0) === 1,
   markersPanelOpen: false,
+  mixerOpen: false,
   renameClipRequest: 0,
   readAloudRequested: false,
   setSnapping: (snapping) => {
@@ -195,6 +199,7 @@ export const useUiStore = create<UiStore>()((set) => ({
     set({ rippleTrim: on });
   },
   setMarkersPanelOpen: (markersPanelOpen) => set({ markersPanelOpen }),
+  setMixerOpen: (mixerOpen) => set({ mixerOpen }),
   setReadAloudRequested: (readAloudRequested) => set({ readAloudRequested }),
   requestClipRename: () => set((s) => ({ renameClipRequest: s.renameClipRequest + 1 })),
   setView: (view) => set({ view }),

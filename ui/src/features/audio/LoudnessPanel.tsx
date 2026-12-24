@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { run } from "@/stores/appStore";
 import { useProjectStore } from "@/stores/projectStore";
 
+import { LoudnessTargetSelect } from "./fxFields";
 import {
   formatLoudness,
   formatLufs,
@@ -20,6 +21,8 @@ import {
   verdict,
   verdictText,
 } from "./loudness";
+import { SoundJobButton } from "./SoundJobButton";
+import { useSoundJobStore } from "./soundJobs";
 
 function Row({
   label,
@@ -64,7 +67,25 @@ export function LoudnessPanel() {
         <h4 className="text-xs font-semibold">{l.wholeTimeline}</h4>
         <WholeTimeline />
       </div>
+      <div className="grid gap-2 border-t pt-3">
+        <NormalizeTimeline />
+      </div>
     </div>
+  );
+}
+
+/** Brings the whole timeline to a chosen loudness (F3.13). */
+function NormalizeTimeline() {
+  const target = useSoundJobStore((s) => s.target);
+  const empty = useProjectStore((s) => (s.state?.project.duration ?? 0) === 0);
+  return (
+    <>
+      <LoudnessTargetSelect testId="loudness-target" />
+      <SoundJobButton request={{ kind: "timeline", target }} disabled={empty} testId="normalize-timeline">
+        {t.soundJobs.normalizeTimeline}
+      </SoundJobButton>
+      <p className="text-xs text-muted-foreground">{t.soundJobs.normalizeTimelineTip}</p>
+    </>
   );
 }
 
