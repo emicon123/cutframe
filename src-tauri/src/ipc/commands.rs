@@ -40,7 +40,7 @@ use super::types::{
     PlaybackTarget, PreviewCursor, PreviewMode, PreviewOverlay, PreviewQuality, PreviewRect,
     PreviewView, ProjectState, ProxyStates, RecentProject, RecoveryEntry, RegionBlurRequest,
     RenderCacheView, SeekMode, ShuttleKey, SpeechModel, SpeechModelInfo, SubtitleImport,
-    TextTemplate, TranscriptionSettings, UpdateInfo,
+    TextTemplate, TranscriptionSettings, UpdateInfo, VoiceInfo,
 };
 use super::types::{AudioInput, InputChannel, RecorderInfo};
 use crate::captions::{self, ModelStore, TranscriptionEnv};
@@ -3442,6 +3442,50 @@ pub fn remove_silences(
         }
     })?;
     removed.ok_or_else(crate::silence::stale)
+}
+
+/// The installed voices that can read texts aloud; empty when there is none, also on a system
+/// without speech synthesis.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn list_voices() -> Result<Vec<VoiceInfo>, IpcError> {
+    tauri::async_runtime::spawn_blocking(crate::tts::voices)
+        .await
+        .map_err(|err| IpcError::Internal(err.to_string()))
+}
+
+/// Reads the texts of `clips` (titles and captions; other clips are ignored) aloud with `voice`
+/// (an id from `listVoices`) at `rate` times its own speed, and adds the sound as audio clips
+/// that start with their texts, on new `Speech N` tracks, as one undoable edit (`textToSpeech`);
+/// returns the job id at once. Progress: `jobProgress` with stage `synthesisingSpeech` (distinct
+/// texts done / texts); then `textToSpeechReport` (success only) and `jobFinished`. The files go
+/// next to the project, or to Music for one never saved. A second run queues. Cancel with
+/// `cancelJob`.
+///
+/// Errors (immediate): `invalidEdit` (no text clip, only blank texts, more than 2 000 clips, rate
+/// outside 0.5..=2), `unavailable` (unknown voice, no voices). Job results: `cancelled` (also when
+/// the project was replaced or every text deleted meanwhile), `io`, `unavailable`, `internal`;
+/// then nothing is added and no file stays.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn start_text_to_speech(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clips: Vec<ClipId>,
+    voice: String,
+    rate: f32,
+) -> Result<JobId, IpcError> {
+    let voices = list_voices().await?;
+    crate::tts::start(
+        &state.jobs,
+        std::sync::Arc::new(crate::tts::installed),
+        state.open_timeline(),
+        crate::generated_media::Locations::of(&app)?,
+        &voices,
+        crate::tts::Request { clips, voice, rate },
+    )
 }
 
 /// Finds the faces in `request.clip`, tracks them and adds one tracked `privacy-blur` per face

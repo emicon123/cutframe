@@ -34,7 +34,7 @@ use crate::ipc::IpcError;
 use crate::ipc::events::{
     ExportCapabilitiesChanged, ExportReport, FaceBlurReport, JobFinished, JobProgress, JobsChanged,
     LoudnessReport, MediaJobReport, ObjectTrackingReport, SilenceAnalysisReport,
-    TranscriptionReport,
+    TextToSpeechReport, TranscriptionReport,
 };
 use crate::ipc::types::{JobId, JobKind, JobList, JobStage, JobState, JobSummary};
 use crate::media_status::StatusUpdate;
@@ -66,6 +66,8 @@ pub trait JobHost: Send + Sync + 'static {
     fn loudness_report(&self, event: LoudnessReport);
     /// A silence analysis finished (success only), just before its `job-finished`.
     fn silence_analysis_report(&self, event: SilenceAnalysisReport);
+    /// How reading texts aloud ended (success only), just before its `job-finished`.
+    fn text_to_speech_report(&self, event: TextToSpeechReport);
     /// How a face blur ended (success only), just before its `job-finished`.
     fn face_blur_report(&self, event: FaceBlurReport);
     /// How an object tracking run ended (success only), just before its `job-finished`.
@@ -232,6 +234,7 @@ impl JobKind {
             Self::Previews => pool(Priority::Background, true),
             Self::Transcription => own("transcribe", BelowNormal, true),
             Self::SilenceAnalysis => own("silence-analysis", BelowNormal, true),
+            Self::TextToSpeech => own("text-to-speech", BelowNormal, true),
             Self::FaceBlur => own("face-blur", BelowNormal, true),
             Self::ObjectTracking => own("object-tracking", BelowNormal, true),
             Self::Export => own("export", BelowNormal, true),
@@ -1432,6 +1435,12 @@ impl JobHost for TauriJobHost {
         }
     }
 
+    fn text_to_speech_report(&self, event: TextToSpeechReport) {
+        if let Err(err) = event.emit(&self.app) {
+            tracing::warn!(%err, "failed to emit text-to-speech-report");
+        }
+    }
+
     fn face_blur_report(&self, event: FaceBlurReport) {
         if let Err(err) = event.emit(&self.app) {
             tracing::warn!(%err, "failed to emit face-blur-report");
@@ -1507,6 +1516,7 @@ pub(crate) mod tests {
         Transcription(TranscriptionReport),
         Loudness(LoudnessReport),
         SilenceAnalysis(SilenceAnalysisReport),
+        TextToSpeech(TextToSpeechReport),
         FaceBlur(FaceBlurReport),
         ObjectTracking(ObjectTrackingReport),
     }
@@ -1587,6 +1597,10 @@ pub(crate) mod tests {
 
         fn silence_analysis_report(&self, event: SilenceAnalysisReport) {
             lock(&self.events).push(Recorded::SilenceAnalysis(event));
+        }
+
+        fn text_to_speech_report(&self, event: TextToSpeechReport) {
+            lock(&self.events).push(Recorded::TextToSpeech(event));
         }
 
         fn face_blur_report(&self, event: FaceBlurReport) {

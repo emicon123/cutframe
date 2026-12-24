@@ -356,7 +356,7 @@ after the first 30 s windows. The UI must not promise that every filler is found
 // Text to speech.
 pub struct VoiceInfo { pub id: String, pub name: String, /** BCP 47 */ pub language: String }
 #[tauri::command] pub async fn list_voices() -> Result<Vec<VoiceInfo>, IpcError>;   // spawn_blocking
-#[tauri::command] pub fn start_text_to_speech(app, state, clips: Vec<ClipId>, voice: String, rate: f32)
+#[tauri::command] pub async fn start_text_to_speech(app, state, clips: Vec<ClipId>, voice: String, rate: f32)
     -> Result<JobId, IpcError>;
 #[derive(Event)] pub struct TextToSpeechReport { pub job_id: JobId, pub clips: Vec<ClipId>,
     /** Texts blank or deleted meanwhile. */ pub skipped: u32,
@@ -401,7 +401,7 @@ mismatch; the handler turns that into `stale`.
 ### 6.2 Text to speech (`src-tauri/src/tts.rs`, `tts/windows.rs`, `tts/macos.rs`)
 
 ```rust
-pub trait SpeechSynthesizer: Send {
+pub trait SpeechSynthesizer {          // made on the job's thread, by a factory that is Send + Sync
     fn voices(&self) -> Result<Vec<VoiceInfo>, TtsError>;
     /// Writes a PCM WAV of `text` to `out`.
     fn synthesize(&mut self, text: &str, voice: &str, rate: f32, out: &Path, cancel: &AtomicBool)
@@ -410,7 +410,7 @@ pub trait SpeechSynthesizer: Send {
 ```
 
 - **Windows:** `Windows.Media.SpeechSynthesis`; `windows` features `Media_SpeechSynthesis`,
-  `Storage_Streams`, `Foundation_Collections`, `Win32_System_WinRT`. The calling thread runs
+  `Media_Core` (its synthesis methods need it), `Storage_Streams`, `Win32_System_WinRT`. The calling thread runs
   `RoInitialize(RO_INIT_MULTITHREADED)`. `AllVoices` gives the voices; `SetVoice`,
   `Options().SetSpeakingRate(rate)`, `SynthesizeTextToStreamAsync(text).join()`, then a `DataReader`
   copies the stream (already a WAV) to the file. The **text** call, not the SSML one, so `<`, `&` and
@@ -423,7 +423,7 @@ pub trait SpeechSynthesizer: Send {
 - **No voices:** `list_voices` returns an empty list, also when the class is not available (logged).
 
 **The job** (own below-normal thread, limit 1; a second one queues), like `recorder::start_add`:
-1. On the main thread: check the clips; snapshot texts, `OpenTimeline`, `Locations::of`.
+1. In the command (async: listing the voices blocks): check the clips; snapshot texts, `OpenTimeline`, `Locations::of`.
 2. Per **distinct** text: `reserve_path(dir, "Speech <first 30 chars>", "wav")`, synthesise,
    `probe_file`. Then `plan_assets`: equal audio (same text, or an earlier run) reuses the existing
    media and its new file is deleted. `AddVoiceover` would fail there with `DuplicateMedia`.
@@ -443,6 +443,10 @@ free, else to a new audio track. New tracks go to the top of the audio section a
 `Speech N`. Existing tracks are never used, so nothing is moved and it cannot fail for lack of space.
 Clips on one track never overlap, but long lines can **sound** at the same time; the report counts
 them and the toast suggests a faster rate. Clips are not linked to their text.
+
+**Checked (2026-12-24)** with the five Windows voices installed here: a 16 kHz mono WAV the probe reads,
+half as long at rate 2, markup characters taken as text. whisper `medium` heard "jaźń", "pokażę" and
+"zmontować" from both Polish voices, so Polish letters are spoken.
 
 In the e2e build `CUTFRAME_E2E_FAKE_VOICE` selects a fake that writes a tone (0.1 s per word).
 

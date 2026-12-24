@@ -863,6 +863,8 @@ pub enum JobKind {
     Transcription,
     /// Measuring the loudness of a track's speech to find its pauses.
     SilenceAnalysis,
+    /// Reading titles or captions aloud.
+    TextToSpeech,
     FaceBlur,
     ObjectTracking,
     Export,
@@ -1015,6 +1017,8 @@ pub enum JobStage {
     MeasuringLoudness,
     /// Measuring the loudness of a track's speech (`startSilenceAnalysis`): samples done / samples.
     AnalysingSpeech,
+    /// Reading titles or captions aloud (`startTextToSpeech`): distinct texts done / texts.
+    SynthesisingSpeech,
     /// Voiceover drift correction in the stop job: input frames resampled / frames (comes before
     /// `probing`, only when the take's clocks drifted 1 ms or more).
     AligningTake,
@@ -2940,6 +2944,18 @@ pub struct TranscriptionSettings {
     /// Asks for filler words ("yyy", "um") in the spelling `findFillerWords` looks for. Ignored
     /// unless `language` is `"pl"` or `"en"`. Not every filler is written down even so.
     pub keep_fillers: bool,
+}
+
+/// A voice that can read texts aloud (`listVoices`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceInfo {
+    /// Opaque; for `startTextToSpeech`.
+    pub id: String,
+    /// The operating system's name for it. Data, not UI text.
+    pub name: String,
+    /// BCP 47, e.g. `"pl-PL"`.
+    pub language: String,
 }
 
 /// The result of `import_subtitles_dialog`.

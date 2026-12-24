@@ -20,6 +20,7 @@ mod remove_ranges;
 #[cfg(test)]
 mod sequence_tests;
 mod shape;
+mod speech;
 mod speed;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -62,6 +63,7 @@ pub use properties::{
 };
 pub use remove_ranges::{CutKind, RemoveTimeRanges, cut_scope};
 pub use shape::{SetShapeStyle, ShapeStyleValue};
+pub use speech::{AddSpeech, SpeechClip};
 pub use speed::{SetClipReverse, SetClipSpeed, SetSpeedCurve};
 pub use text::{SetText, SetTextSpanStyle, SetTextStyle, TextStyleValue};
 pub use tracking::{

@@ -64,6 +64,20 @@ pub struct SilenceAnalysisReport {
     pub suggested_threshold_db: f32,
 }
 
+/// Titles or captions were read aloud, emitted once just before the job's `job-finished` `Ok`
+/// (design `speech-tools.md` §5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct TextToSpeechReport {
+    pub job_id: JobId,
+    /// The new audio clips, in time order.
+    pub clips: Vec<app_core::ClipId>,
+    /// Texts that were blank, or deleted meanwhile.
+    pub skipped: u32,
+    /// New clips that still sound when the next one starts: a faster rate may help.
+    pub overlapping: u32,
+}
+
 /// A face blur finished successfully, emitted once just before its `job-finished` `Ok`
 /// (design `face-tracking.md` §4.2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type, Event)]

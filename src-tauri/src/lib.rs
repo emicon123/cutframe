@@ -41,6 +41,7 @@ mod relink;
 mod silence;
 mod smoke_test;
 mod state;
+mod tts;
 mod updater;
 
 use std::path::{Path, PathBuf};
@@ -59,7 +60,8 @@ use crate::ipc::events::{
     JobFinished, JobProgress, JobsChanged, LoudnessReport, McpStatusChanged, MediaJobReport,
     ObjectTrackingReport, OpenFileRequested, PlaybackTick, PreviewLayout, PreviewPointer,
     ProjectChanged, ProxyLayersChanged, ProxyStatesChanged, QuitRequested, RecorderStatus,
-    RenderCacheChanged, SilenceAnalysisReport, TranscriptionReport, UpdateProgress,
+    RenderCacheChanged, SilenceAnalysisReport, TextToSpeechReport, TranscriptionReport,
+    UpdateProgress,
 };
 use crate::jobs::{JobManager, Priority, TauriJobHost};
 use crate::preview::Preview;
@@ -258,6 +260,8 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::start_silence_analysis,
             commands::detect_silences,
             commands::remove_silences,
+            commands::list_voices,
+            commands::start_text_to_speech,
             commands::start_face_blur,
             commands::start_object_tracking,
             commands::rename_tracked_region,
@@ -291,6 +295,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             TranscriptionReport,
             LoudnessReport,
             SilenceAnalysisReport,
+            TextToSpeechReport,
             FaceBlurReport,
             ObjectTrackingReport,
             McpStatusChanged,

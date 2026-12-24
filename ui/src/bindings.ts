@@ -1434,6 +1434,26 @@ export const commands = {
 	 */
 	removeSilences: (ranges: TimeRange[], cutMain: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_silences", { ranges, cutMain }, options),
 	/**
+	 *  The installed voices that can read texts aloud; empty when there is none, also on a system
+	 *  without speech synthesis.
+	 */
+	listVoices: (options?: InvokeOptions) => __TAURI_INVOKE<VoiceInfo[]>("list_voices", undefined, options),
+	/**
+	 *  Reads the texts of `clips` (titles and captions; other clips are ignored) aloud with `voice`
+	 *  (an id from `listVoices`) at `rate` times its own speed, and adds the sound as audio clips
+	 *  that start with their texts, on new `Speech N` tracks, as one undoable edit (`textToSpeech`);
+	 *  returns the job id at once. Progress: `jobProgress` with stage `synthesisingSpeech` (distinct
+	 *  texts done / texts); then `textToSpeechReport` (success only) and `jobFinished`. The files go
+	 *  next to the project, or to Music for one never saved. A second run queues. Cancel with
+	 *  `cancelJob`.
+	 * 
+	 *  Errors (immediate): `invalidEdit` (no text clip, only blank texts, more than 2 000 clips, rate
+	 *  outside 0.5..=2), `unavailable` (unknown voice, no voices). Job results: `cancelled` (also when
+	 *  the project was replaced or every text deleted meanwhile), `io`, `unavailable`, `internal`;
+	 *  then nothing is added and no file stays.
+	 */
+	startTextToSpeech: (clips: ClipId[], voice: string, rate: number | null, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_text_to_speech", { clips, voice, rate }, options),
+	/**
 	 *  Finds the faces in `request.clip`, tracks them and adds one tracked `privacy-blur` per face
 	 *  (centre, width, height keyframed; intensity held at 0 where the face is gone) as one undoable
 	 *  edit (`blurFaces`); returns the job id at once. Progress: `jobProgress` with stage
@@ -1560,6 +1580,7 @@ export const events = {
 	recorderStatus: makeEvent<RecorderStatus_Serialize, RecorderStatus_Deserialize>("recorder-status"),
 	renderCacheChanged: makeEvent<RenderCacheChanged, RenderCacheChanged>("render-cache-changed"),
 	silenceAnalysisReport: makeEvent<SilenceAnalysisReport, SilenceAnalysisReport>("silence-analysis-report"),
+	textToSpeechReport: makeEvent<TextToSpeechReport, TextToSpeechReport>("text-to-speech-report"),
 	transcriptionReport: makeEvent<TranscriptionReport_Serialize, TranscriptionReport_Deserialize>("transcription-report"),
 	updateProgress: makeEvent<UpdateProgress_Serialize, UpdateProgress_Deserialize>("update-progress"),
 };
@@ -3505,7 +3526,9 @@ export type JobId = string;
  */
 export type JobKind = "import" | "mediaCheck" | "previews" | "relink" | "extractAudio" | "voiceover" | "loudness" | "transcription" | 
 /**  Measuring the loudness of a track's speech to find its pauses. */
-"silenceAnalysis" | "faceBlur" | "objectTracking" | "export" | "encoderProbe" | 
+"silenceAnalysis" | 
+/**  Reading titles or captions aloud. */
+"textToSpeech" | "faceBlur" | "objectTracking" | "export" | "encoderProbe" | 
 /**  Making a smaller copy of heavy media for the preview. */
 "proxy" | 
 /**  Rendering heavy timeline parts ahead for the preview. */
@@ -3609,6 +3632,8 @@ export type JobStage =
 "measuringLoudness" | 
 /**  Measuring the loudness of a track's speech (`startSilenceAnalysis`): samples done / samples. */
 "analysingSpeech" | 
+/**  Reading titles or captions aloud (`startTextToSpeech`): distinct texts done / texts. */
+"synthesisingSpeech" | 
 /**
  *  Voiceover drift correction in the stop job: input frames resampled / frames (comes before
  *  `probing`, only when the take's clocks drifted 1 ms or more).
@@ -5912,6 +5937,20 @@ export type TextTemplate_Serialize = {
 };
 
 /**
+ *  Titles or captions were read aloud, emitted once just before the job's `job-finished` `Ok`
+ *  (design `speech-tools.md` §5).
+ */
+export type TextToSpeechReport = {
+	jobId: JobId,
+	/**  The new audio clips, in time order. */
+	clips: ClipId[],
+	/**  Texts that were blank, or deleted meanwhile. */
+	skipped: number,
+	/**  New clips that still sound when the next one starts: a faster rate may help. */
+	overlapping: number,
+};
+
+/**
  *  A point in time or a duration, in flicks.
  * 
  *  Exposed to TypeScript as `number`: values stay below 2^53 for timelines shorter than ~147 days.
@@ -6331,6 +6370,16 @@ export type VisualValues = {
 	crop: CropInsets,
 };
 
+/**  A voice that can read texts aloud (`listVoices`). */
+export type VoiceInfo = {
+	/**  Opaque; for `startTextToSpeech`. */
+	id: string,
+	/**  The operating system's name for it. Data, not UI text. */
+	name: string,
+	/**  BCP 47, e.g. `"pl-PL"`. */
+	language: string,
+};
+
 /**  Word `index` of the word timings of the caption `clip`. */
 export type WordRef = {
 	clip: ClipId,
@@ -6541,6 +6590,8 @@ export type MockCommandHandlers = {
     startSilenceAnalysis: (args: { track: TrackId }) => JobId | Promise<JobId>,
     detectSilences: (args: { settings: SilenceSettings }) => TimeRange[] | Promise<TimeRange[]>,
     removeSilences: (args: { ranges: TimeRange[]; cutMain: boolean }) => null | Promise<null>,
+    listVoices: () => VoiceInfo[] | Promise<VoiceInfo[]>,
+    startTextToSpeech: (args: { clips: ClipId[]; voice: string; rate: number | null }) => JobId | Promise<JobId>,
     startFaceBlur: (args: { request: FaceBlurRequest }) => JobId | Promise<JobId>,
     startObjectTracking: (args: { request: ObjectTrackingRequest }) => JobId | Promise<JobId>,
     renameTrackedRegion: (args: { region: TrackedRegionId; name: string }) => null | Promise<null>,
@@ -6752,6 +6803,8 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "start_silence_analysis": return mockCommandHandler(mockHandlers.startSilenceAnalysis, "start_silence_analysis", args);
             case "detect_silences": return mockCommandHandler(mockHandlers.detectSilences, "detect_silences", args);
             case "remove_silences": return mockCommandHandler(mockHandlers.removeSilences, "remove_silences", args);
+            case "list_voices": return mockCommandHandler(mockHandlers.listVoices, "list_voices", args);
+            case "start_text_to_speech": return mockCommandHandler(mockHandlers.startTextToSpeech, "start_text_to_speech", args);
             case "start_face_blur": return mockCommandHandler(mockHandlers.startFaceBlur, "start_face_blur", args);
             case "start_object_tracking": return mockCommandHandler(mockHandlers.startObjectTracking, "start_object_tracking", args);
             case "rename_tracked_region": return mockCommandHandler(mockHandlers.renameTrackedRegion, "rename_tracked_region", args);

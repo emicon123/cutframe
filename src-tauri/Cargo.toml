@@ -62,10 +62,15 @@ tempfile.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
+  # Text to speech (`tts/windows.rs`); its methods need `Media_Core`.
+  "Media_Core",
+  "Media_SpeechSynthesis",
+  "Storage_Streams",
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
   "Win32_System_LibraryLoader",
   "Win32_System_SystemInformation",
+  "Win32_System_WinRT",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_WindowsAndMessaging",
 ] }
