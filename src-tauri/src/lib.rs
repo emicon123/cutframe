@@ -1,6 +1,7 @@
 //! Desktop shell: wires the engine and the project model to the UI through Tauri.
 
 mod autosave;
+mod beats;
 #[cfg(test)]
 mod bench;
 mod captions;
@@ -56,12 +57,12 @@ use tauri_specta::{Builder, Event, collect_commands, collect_events};
 use crate::derived::{Derived, TauriDerivedHost};
 use crate::ipc::commands;
 use crate::ipc::events::{
-    AppInfoChanged, AudioLevels, ExportCapabilitiesChanged, ExportReport, FaceBlurReport,
-    JobFinished, JobProgress, JobsChanged, LoudnessReport, McpStatusChanged, MediaJobReport,
-    ObjectTrackingReport, OpenFileRequested, PlaybackTick, PreviewLayout, PreviewPointer,
-    ProjectChanged, ProxyLayersChanged, ProxyStatesChanged, QuitRequested, RecorderStatus,
-    RenderCacheChanged, SilenceAnalysisReport, TextToSpeechReport, TranscriptionReport,
-    UpdateProgress,
+    AppInfoChanged, AudioLevels, BeatDetectionReport, ExportCapabilitiesChanged, ExportReport,
+    FaceBlurReport, JobFinished, JobProgress, JobsChanged, LoudnessReport, McpStatusChanged,
+    MediaJobReport, ObjectTrackingReport, OpenFileRequested, PlaybackTick, PreviewLayout,
+    PreviewPointer, ProjectChanged, ProxyLayersChanged, ProxyStatesChanged, QuitRequested,
+    RecorderStatus, RenderCacheChanged, SilenceAnalysisReport, TextToSpeechReport,
+    TranscriptionReport, UpdateProgress,
 };
 use crate::jobs::{JobManager, Priority, TauriJobHost};
 use crate::preview::Preview;
@@ -260,6 +261,9 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::start_silence_analysis,
             commands::detect_silences,
             commands::remove_silences,
+            commands::start_beat_detection,
+            commands::clear_beats,
+            commands::cut_to_beats,
             commands::list_voices,
             commands::start_text_to_speech,
             commands::start_face_blur,
@@ -295,6 +299,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             TranscriptionReport,
             LoudnessReport,
             SilenceAnalysisReport,
+            BeatDetectionReport,
             TextToSpeechReport,
             FaceBlurReport,
             ObjectTrackingReport,
@@ -642,6 +647,7 @@ fn on_window_event(window: &Window, event: &WindowEvent) {
             // Quit cancels a transcription without asking (design `captions.md` 4.1).
             state.transcription.cancel(&state.jobs);
             state.silence.cancel(&state.jobs);
+            state.beats.cancel(&state.jobs);
             // And a face analysis (design `face-tracking.md` §4.1).
             state.face_blur.cancel(&state.jobs);
             // And an object tracking run (design `region-tracking.md` §4.2).

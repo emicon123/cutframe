@@ -475,8 +475,8 @@ manual checks on a friend's Mac are occasional.
 | F3.17 | Voice changer / voice effects (pitch, robot, echo, reverb, telephone, chipmunk, monster) | | ? |
 | F3.18 | Equaliser | | ? |
 | F3.19 | Compressor / limiter | 0611: master true-peak limiter (-1 dBTP, 8x oversampled detection, look-ahead read ahead so no A/V offset), shared by preview and export, switch in the master popover (`setMasterLimiter`, on by default). Tests: ceiling at 44.1/48/96 kHz against a 32x reference, transparency below the threshold, allocation test. No clip compressor. Not manually tested in `pnpm dev` | partial |
-| F3.20 | Automatic beat detection on music | | ? |
-| F3.21 | Auto-cut to the beat (place cuts on beat markers) | | ? |
+| F3.20 | Automatic beat detection on music | 0740 (design `beats.md`): Inspector → Beats → *Detect beats* on a clip with sound: spectral flux and a dynamic-programming beat tracker in our own code, written as beat markers (the ones of **B**) in one undo step, progress and cancel; says when there is no steady beat. Tests: tracker, onsets and the whole job on synthetic 120 BPM audio (at most 5.5 ms off), Vitest; e2e `24-beats` written, not run yet. Missing: not tried on real music or in `pnpm dev`; one tempo per clip | partial |
+| F3.21 | Auto-cut to the beat (place cuts on beat markers) | 0740 (design `beats.md` §5): *Cut to the beat*: shorten the main-track clips to end on beats (music stays, linked sound and titles follow) or split them at the beats; every 1-16 beats, counted from a chosen beat; one undo step. app-core tests and a proptest (cuts within half a frame of a marker), Vitest; e2e `24-beats` written, not run yet. Missing: not tried in `pnpm dev` | partial |
 | F3.22 | Audio fade curve shapes | | ? |
 | F3.23 | Vocal / instrumental separation | Out of scope (private hobby use): heavy ML model for little gain. Was: Model | n/a |
 | F3.24 | Audio mixer panel | | ? |

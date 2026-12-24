@@ -5,6 +5,7 @@
 
 pub mod adjust;
 pub mod animation;
+pub mod beats;
 pub mod captions;
 pub mod command;
 pub mod document;
@@ -31,6 +32,7 @@ pub mod transition;
 pub mod validate;
 
 pub use animation::{Interpolate, VisualValues};
+pub use beats::BeatChoice;
 pub use captions::CaptionWord;
 pub use document::{Document, EditPhase, HistoryPosition};
 pub use fillers::{FillerLanguage, FillerMatch, FillerTier};

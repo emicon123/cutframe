@@ -754,6 +754,11 @@ UI holds only what the user reviewed.
 | `readAloud.ts`, `inspector/SpeechSection.tsx` | *Read aloud*: installed voices (UI language first), rate, the job; a hint where to add a voice when there is none |
 | `stores/cutPreviewStore.ts`, `timeline/cutRanges.ts` | the checked spans, hatched across the timeline lanes while their panel is open |
 
+**Beats** (task 0740, design `beats.md` §2, §7; F3.20, F3.21): `features/beats/beatStore.ts` holds the running
+detection and how to cut (mode, every n-th beat, first beat; for the session) and shows the toasts;
+`beatSync.ts` feeds it `jobProgress` and `beatDetectionReport` (started in `App`); `inspector/BeatsSection.tsx`
+is the section for one clip with sound, revealed by *Beats…* in the clip menu.
+
 `ipc/projectQuery.ts` asks Rust again when the project changes (`useProjectQuery`) and merges calls into
 one per frame (`coalesced`).
 

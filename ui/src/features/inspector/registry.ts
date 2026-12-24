@@ -6,6 +6,7 @@ import { t } from "@/i18n";
 
 import { AdjustSection } from "./AdjustSection";
 import { AudioSection } from "./AudioSection";
+import { BeatsSection } from "./BeatsSection";
 import { ChromaKeySection } from "./ChromaKeySection";
 import { AnimationSection } from "./AnimationSection";
 import { ClipSection } from "./ClipSection";
@@ -87,6 +88,8 @@ export const SECTIONS: readonly InspectorSection[] = [
   { id: "mask", title: t.inspector.mask.title, applies: hasVisual, Component: MaskSection },
   { id: "chromaKey", title: t.inspector.chromaKey.title, applies: hasVisual, Component: ChromaKeySection },
   { id: "audio", title: t.inspector.audio.title, applies: hasAudio, Component: AudioSection },
+  // Beat detection and cutting to the beat (F3.20, F3.21, design `beats.md` §2): one music clip.
+  { id: "beats", title: t.inspector.beats.title, applies: hasAudio, single: true, Component: BeatsSection },
   // Keyframe navigation, add / remove at the playhead and easing (task 0520) of one clip or group.
   {
     id: "keyframes",

@@ -863,6 +863,8 @@ pub enum JobKind {
     Transcription,
     /// Measuring the loudness of a track's speech to find its pauses.
     SilenceAnalysis,
+    /// Finding the beats of a clip's music.
+    BeatDetection,
     /// Reading titles or captions aloud.
     TextToSpeech,
     FaceBlur,
@@ -1017,6 +1019,8 @@ pub enum JobStage {
     MeasuringLoudness,
     /// Measuring the loudness of a track's speech (`startSilenceAnalysis`): samples done / samples.
     AnalysingSpeech,
+    /// Finding the beats of a clip (`startBeatDetection`): samples done / samples.
+    DetectingBeats,
     /// Reading titles or captions aloud (`startTextToSpeech`): distinct texts done / texts.
     SynthesisingSpeech,
     /// Voiceover drift correction in the stop job: input frames resampled / frames (comes before

@@ -639,6 +639,9 @@ function drawDiamonds(
   ctx.restore();
 }
 
+/** Least distance of two marker ticks of one colour, px. */
+const MARKER_TICK_GAP = 5;
+
 /** Small ticks along a clip's bottom edge: its markers (F2.89). */
 function drawClipMarkers(
   ctx: CanvasRenderingContext2D,
@@ -651,9 +654,14 @@ function drawClipMarkers(
 ) {
   if (clip.markers.length === 0) return;
   const bottom = top + height - BODY_TOP;
+  // The beats of a whole song would melt into one band when zoomed out: ticks that would touch the
+  // one before in the same colour are left out.
+  let last = { x: Number.NEGATIVE_INFINITY, color: "" };
   for (const marker of clip.markers) {
     const mx = x + marker.time / (clip.duration / w || 1);
     if (mx < x || mx > x + w) continue;
+    if (mx - last.x < MARKER_TICK_GAP && marker.color === last.color) continue;
+    last = { x: mx, color: marker.color };
     ctx.fillStyle = marker.color;
     ctx.fillRect(Math.round(mx) - 1, bottom - 6, 3, 6);
   }

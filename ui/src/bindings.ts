@@ -1434,6 +1434,33 @@ export const commands = {
 	 */
 	removeSilences: (ranges: TimeRange[], cutMain: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_silences", { ranges, cutMain }, options),
 	/**
+	 *  Finds the beats of the music of `clip` and writes them as its beat markers, in place of the ones
+	 *  it had, as one undoable edit (`detectBeats`); returns the job id at once. Progress:
+	 *  `jobProgress` with stage `detectingBeats` (samples done / samples); then `beatDetectionReport`
+	 *  (success only; without a steady beat it says 0 and nothing changed) and `jobFinished`. Cancel
+	 *  with `cancelJob`; quitting cancels it too.
+	 * 
+	 *  Errors (immediate): `busy` (one runs), `trackLocked`, `invalidEdit` (unknown clip, no sound,
+	 *  longer than 60 min). Job results: `cancelled`, `stale` (the clip was trimmed, retimed or
+	 *  deleted meanwhile), `trackLocked`, `internal`.
+	 */
+	startBeatDetection: (clip: ClipId, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_beat_detection", { clip }, options),
+	/**
+	 *  Removes the beat markers of `clip`, detected or tapped, as one undoable edit (`clearBeats`).
+	 *  Errors: `trackLocked`, `invalidEdit` (unknown clip, no beat markers).
+	 */
+	clearBeats: (clip: ClipId, options?: InvokeOptions) => __TAURI_INVOKE<null>("clear_beats", { clip }, options),
+	/**
+	 *  Cuts the main track to the beat markers of `choice.track`, as one undoable edit (`cutToBeat`):
+	 *  `shorten` ends every clip on a beat and closes up, `split` splits the clips at the beats. The music stays where it is; other clips
+	 *  follow the main track as after a trim.
+	 * 
+	 *  Errors: `trackLocked`, `invalidEdit` (unknown track, `every` outside 1..=64 or `offset` not
+	 *  below it, no beats, every cut on a beat already, `shorten` with music on the main track or
+	 *  linked to it).
+	 */
+	cutToBeats: (choice: BeatChoice, mode: BeatCutMode, options?: InvokeOptions) => __TAURI_INVOKE<BeatCutReport>("cut_to_beats", { choice, mode }, options),
+	/**
 	 *  The installed voices that can read texts aloud; empty when there is none, also on a system
 	 *  without speech synthesis.
 	 */
@@ -1559,6 +1586,7 @@ export const commands = {
 export const events = {
 	appInfoChanged: makeEvent<AppInfoChanged_Serialize, AppInfoChanged_Deserialize>("app-info-changed"),
 	audioLevels: makeEvent<AudioLevels_Serialize, AudioLevels_Deserialize>("audio-levels"),
+	beatDetectionReport: makeEvent<BeatDetectionReport_Serialize, BeatDetectionReport_Deserialize>("beat-detection-report"),
 	exportCapabilitiesChanged: makeEvent<ExportCapabilitiesChanged, ExportCapabilitiesChanged>("export-capabilities-changed"),
 	exportReport: makeEvent<ExportReport_Serialize, ExportReport_Deserialize>("export-report"),
 	faceBlurReport: makeEvent<FaceBlurReport, FaceBlurReport>("face-blur-report"),
@@ -1887,6 +1915,63 @@ export type AudioSummary = {
 	channels: number,
 	/**  Number of audio streams in the file (OBS-style recordings have several). */
 	streamCount: number,
+};
+
+/**  Which beats get a cut. */
+export type BeatChoice = {
+	/**  The track with the beat markers. */
+	track: TrackId,
+	/**  A cut on every `every`-th beat, `1..=64`. */
+	every: number,
+	/**  The beat to count from, `0..every`: moves the cuts onto the first beat of the bar. */
+	offset: number,
+};
+
+/**  How the main track is cut to the beat. */
+export type BeatCutMode = 
+/**  Every clip is shortened to end on a beat, and the next one starts there. */
+"shorten" | 
+/**  The clips are split at the beats; nothing moves. */
+"split";
+
+/**  What a cut to the beat did. */
+export type BeatCutReport = {
+	/**  Cuts that lie on a beat now. */
+	cuts: number,
+	/**  Clips that end before the first beat they could end on; they keep their length. */
+	tooShort: number,
+};
+
+/**
+ *  A beat detection finished successfully, emitted once just before its `job-finished` `Ok`
+ *  (design `beats.md` §6).
+ */
+export type BeatDetectionReport = BeatDetectionReport_Serialize | BeatDetectionReport_Deserialize;
+
+/**
+ *  A beat detection finished successfully, emitted once just before its `job-finished` `Ok`
+ *  (design `beats.md` §6).
+ */
+export type BeatDetectionReport_Deserialize = {
+	jobId: JobId,
+	clip: ClipId,
+	/**  The beat markers written; 0 = no steady beat, nothing changed. */
+	beats: number,
+	/**  Beats per minute; `None` with fewer than two beats. */
+	bpm?: number | null,
+};
+
+/**
+ *  A beat detection finished successfully, emitted once just before its `job-finished` `Ok`
+ *  (design `beats.md` §6).
+ */
+export type BeatDetectionReport_Serialize = {
+	jobId: JobId,
+	clip: ClipId,
+	/**  The beat markers written; 0 = no steady beat, nothing changed. */
+	beats: number,
+	/**  Beats per minute; `None` with fewer than two beats. */
+	bpm: number | null,
 };
 
 /**
@@ -3373,7 +3458,13 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 /**  Cutting filler words (F3.11). */
 "removeFillerWords" | 
 /**  Reading titles or captions aloud: the speech files, tracks and clips of one run (F3.09). */
-"textToSpeech";
+"textToSpeech" | 
+/**  Beat markers on a music clip, found by the beat detection (F3.20). */
+"detectBeats" | 
+/**  Removing the beat markers of a clip. */
+"clearBeats" | 
+/**  Cutting the main track to the beat markers (F3.21). */
+"cutToBeat";
 
 export type HistoryState = HistoryState_Serialize | HistoryState_Deserialize;
 
@@ -3506,8 +3597,9 @@ export type IpcError =
  */
 { kind: "cacheFull"; message: string } | 
 /**
- *  The silence analysis is missing, or the sound it heard was edited since. Nothing changed;
- *  analyse again (or undo the edit).
+ *  The silence analysis is missing, or the sound it heard was edited since (also: a clip was
+ *  changed while its beats were being detected). Nothing changed; analyse again (or undo the
+ *  edit).
  */
 { kind: "stale"; message: string };
 
@@ -3527,6 +3619,8 @@ export type JobId = string;
 export type JobKind = "import" | "mediaCheck" | "previews" | "relink" | "extractAudio" | "voiceover" | "loudness" | "transcription" | 
 /**  Measuring the loudness of a track's speech to find its pauses. */
 "silenceAnalysis" | 
+/**  Finding the beats of a clip's music. */
+"beatDetection" | 
 /**  Reading titles or captions aloud. */
 "textToSpeech" | "faceBlur" | "objectTracking" | "export" | "encoderProbe" | 
 /**  Making a smaller copy of heavy media for the preview. */
@@ -3632,6 +3726,8 @@ export type JobStage =
 "measuringLoudness" | 
 /**  Measuring the loudness of a track's speech (`startSilenceAnalysis`): samples done / samples. */
 "analysingSpeech" | 
+/**  Finding the beats of a clip (`startBeatDetection`): samples done / samples. */
+"detectingBeats" | 
 /**  Reading titles or captions aloud (`startTextToSpeech`): distinct texts done / texts. */
 "synthesisingSpeech" | 
 /**
@@ -6590,6 +6686,9 @@ export type MockCommandHandlers = {
     startSilenceAnalysis: (args: { track: TrackId }) => JobId | Promise<JobId>,
     detectSilences: (args: { settings: SilenceSettings }) => TimeRange[] | Promise<TimeRange[]>,
     removeSilences: (args: { ranges: TimeRange[]; cutMain: boolean }) => null | Promise<null>,
+    startBeatDetection: (args: { clip: ClipId }) => JobId | Promise<JobId>,
+    clearBeats: (args: { clip: ClipId }) => null | Promise<null>,
+    cutToBeats: (args: { choice: BeatChoice; mode: BeatCutMode }) => BeatCutReport | Promise<BeatCutReport>,
     listVoices: () => VoiceInfo[] | Promise<VoiceInfo[]>,
     startTextToSpeech: (args: { clips: ClipId[]; voice: string; rate: number | null }) => JobId | Promise<JobId>,
     startFaceBlur: (args: { request: FaceBlurRequest }) => JobId | Promise<JobId>,
@@ -6803,6 +6902,9 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "start_silence_analysis": return mockCommandHandler(mockHandlers.startSilenceAnalysis, "start_silence_analysis", args);
             case "detect_silences": return mockCommandHandler(mockHandlers.detectSilences, "detect_silences", args);
             case "remove_silences": return mockCommandHandler(mockHandlers.removeSilences, "remove_silences", args);
+            case "start_beat_detection": return mockCommandHandler(mockHandlers.startBeatDetection, "start_beat_detection", args);
+            case "clear_beats": return mockCommandHandler(mockHandlers.clearBeats, "clear_beats", args);
+            case "cut_to_beats": return mockCommandHandler(mockHandlers.cutToBeats, "cut_to_beats", args);
             case "list_voices": return mockCommandHandler(mockHandlers.listVoices, "list_voices", args);
             case "start_text_to_speech": return mockCommandHandler(mockHandlers.startTextToSpeech, "start_text_to_speech", args);
             case "start_face_blur": return mockCommandHandler(mockHandlers.startFaceBlur, "start_face_blur", args);

@@ -175,7 +175,7 @@ function MarkerRow({
   };
   const name = marker.label || formatTimecode(time, frameRate);
   return (
-    <div className="group flex h-7 items-center gap-1.5 px-2 hover:bg-accent/60">
+    <div className="group flex h-7 items-center gap-1.5 px-2 [contain-intrinsic-size:auto_1.75rem] [content-visibility:auto] hover:bg-accent/60">
       <button
         type="button"
         aria-label={t.timeline.markers.color}

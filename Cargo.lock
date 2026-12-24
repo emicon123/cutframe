@@ -1446,6 +1446,7 @@ dependencies = [
  "raw-window-handle",
  "rsmpeg",
  "rtrb",
+ "rustfft",
  "rusty_ffmpeg",
  "serde",
  "serde_json",
