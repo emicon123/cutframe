@@ -16,7 +16,7 @@
 
 use std::ffi::CString;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use app_core::media::MediaPath;
@@ -25,6 +25,7 @@ use app_core::{
     Animated, AudioProps, CanvasBackground, Clip, ClipFields, ClipSource, FLICKS_PER_SECOND,
     FrameRate, MediaAsset, MediaId, Project, Rgba8, Time, Track, TrackKind,
 };
+use engine::audio::loudness::normalize_timeline;
 use engine::export::plan::{
     AudioFormat, ExportRange, StillFormat, plan_audio_export, plan_still_export,
 };
@@ -651,4 +652,40 @@ fn a_ranged_wav_is_exact_to_the_sample_and_starts_with_the_mix_at_its_start() {
         ranged[..100].iter().any(|s| s.abs() > 0.01),
         "the tone starts at once"
     );
+}
+
+/// Two seconds of the full-scale sine at `volume`, normalised to `target` and exported to WAV:
+/// the loudness of the file (task 0730, `pro-audio.md` §4.4).
+fn normalized_export_loudness(volume: f32, target: f32) -> f32 {
+    let mut project = sine_project(48_000);
+    let first = &mut project.tracks[1].clips[0];
+    first.audio.as_mut().unwrap().volume = Animated::constant(volume);
+    let mut second = first.clone();
+    second.id = ClipId::new();
+    second.start = first.end();
+    project.tracks[1].clips.push(second);
+    project.validate().expect("a valid project");
+
+    let found = normalize_timeline(&project, target, &mut |_, _| {}, &AtomicBool::new(false))
+        .expect("not cancelled")
+        .expect("not silent");
+    project.master_volume = found.master_volume;
+    let dir = TempDir::new(&format!("normalized-{volume}"));
+    let request = audio_request(project, AudioFormat::Wav, dir.file("mix.wav"));
+    let summary = run_audio_export(request, &Observer::default()).expect("the export");
+    let loudness = summary.loudness.expect("measured");
+    loudness.integrated.expect("audible")
+}
+
+#[test]
+fn the_export_of_a_normalized_timeline_is_within_1_lu_of_the_target() {
+    let _serial = serial();
+    // Turned up, turned down, and up into the limiter.
+    for (volume, target) in [(0.05, -23.0), (1.0, -14.0), (0.1, -7.0)] {
+        let integrated = normalized_export_loudness(volume, target);
+        assert!(
+            (integrated - target).abs() <= 1.0,
+            "volume {volume}: {integrated} LUFS for {target}"
+        );
+    }
 }
