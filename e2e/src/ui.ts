@@ -155,20 +155,45 @@ export async function appendToTimeline(page: Page, path: string): Promise<Projec
 
 // --- timeline -------------------------------------------------------------------------------------
 
+/** The scrolling track list around the timeline canvas; only part of it shows in a small window. */
+const TRACK_LIST = "xpath=ancestor::*[contains(concat(' ', @class, ' '), ' overflow-y-auto ')][1]";
+
+/**
+ * A clip's box in client px. Its track is scrolled into view first when the window is too low to
+ * show every track (the CI runner's screen is small), so the mouse can reach it.
+ */
 export async function clipBox(page: Page, id: string) {
-  const box = await page.evaluate((clip) => window.__cutframeE2E!.timeline.clip(clip), id);
+  const measure = () => page.evaluate((clip) => window.__cutframeE2E!.timeline.clip(clip), id);
+  let box = await measure();
+  if (!box) throw new Error(`clip ${id} has no box on the timeline`);
+  await page
+    .getByTestId("timeline-canvas")
+    .locator(TRACK_LIST)
+    .evaluate(
+      (list, lane) => {
+        const view = list.getBoundingClientRect();
+        if (lane.top < view.top) list.scrollTop -= view.top - lane.top;
+        else if (lane.bottom > view.bottom) list.scrollTop += lane.bottom - view.bottom;
+      },
+      { top: box.y, bottom: box.y + box.height },
+    );
+  box = await measure();
   if (!box) throw new Error(`clip ${id} has no box on the timeline`);
   return box;
 }
 
-/** Clicks the body of a clip on the timeline canvas (selects it). */
+/** Clicks the body of a clip on the timeline canvas (selects it), in the middle of what shows. */
 export async function clickClip(
   page: Page,
   id: string,
   modifiers: ("Shift" | "Control")[] = [],
 ): Promise<void> {
   const box = await clipBox(page, id);
-  await page.mouse.move(box.centerX, box.centerY);
+  const canvas = (await page.evaluate(() => window.__cutframeE2E!.timeline.canvas()))!;
+  const left = Math.max(box.x, canvas.x);
+  const right = Math.min(box.x + box.width, canvas.x + canvas.width);
+  if (left >= right) throw new Error(`clip ${id} is scrolled out of the timeline`);
+  await page.mouse.move((left + right) / 2, box.centerY);
   for (const key of modifiers) await page.keyboard.down(key);
   await page.mouse.down();
   await page.mouse.up();
@@ -190,6 +215,10 @@ export async function drag(
 
 /** Moves the playhead by clicking the ruler above the tracks at `time` (flicks). */
 export async function clickRuler(page: Page, time: number): Promise<void> {
+  await page
+    .getByTestId("timeline-canvas")
+    .locator(TRACK_LIST)
+    .evaluate((list) => (list.scrollTop = 0));
   const { x, y } = await page.evaluate((t) => {
     const timeline = window.__cutframeE2E!.timeline;
     return { x: timeline.timeToX(t)!, y: timeline.canvas()!.y + 6 };

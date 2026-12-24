@@ -76,10 +76,10 @@ async function exportedSeconds(page: Page, name: string): Promise<number> {
   await page.getByTestId("export-resolution").selectOption("p720");
   await page.getByTestId("export-codec").selectOption("h264");
   await page.getByTestId("export-start").click();
-  const done = page.getByTestId("export-done");
+  // By name: the dialog can still show the export of an earlier spec.
+  const done = page.locator(`[data-testid="export-done"][data-path*="${name}"]`);
   await expect(done).toBeVisible({ timeout: 180_000 });
   const path = (await done.getAttribute("data-path"))!;
-  expect(path).toContain(name);
   return Number(ffprobe(path).format.duration);
 }
 

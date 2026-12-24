@@ -27,14 +27,7 @@ function drums(): string {
   const file = join(workDir(), "drums-120.wav");
   const thump = "0.7*exp(-mod(t,0.5)/0.06)*sin(2*PI*90*mod(t,0.5))";
   const source = ["-f", "lavfi", "-i", `aevalsrc='${thump}':d=20:s=48000`];
-  execFileSync(FFMPEG, [
-    "-hide_banner",
-    "-loglevel",
-    "error",
-    "-y",
-    ...source,
-    file,
-  ]);
+  execFileSync(FFMPEG, ["-hide_banner", "-loglevel", "error", "-y", ...source, file]);
   return file;
 }
 
@@ -60,24 +53,19 @@ test("clips are cut to the beats of a 120 BPM track", async ({ page }) => {
   await page.getByTestId("beats-cut").click();
   const cut = await waitForSnapshot(
     page,
-    (s) =>
-      mainTrack(s).clips[0]!.duration < mainTrack(before).clips[0]!.duration,
+    (s) => mainTrack(s).clips[0]!.duration < mainTrack(before).clips[0]!.duration,
     "the clips are shortened",
   );
   for (const clip of mainTrack(cut).clips) {
     const end = clip.start + clip.duration - song.start;
     const off = Math.abs(end - Math.round(end / (S / 2)) * (S / 2));
-    expect(
-      off,
-      `${clip.id} ends ${off / FRAME} frames off the beat`,
-    ).toBeLessThanOrEqual(FRAME);
+    expect(off, `${clip.id} ends ${off / FRAME} frames off the beat`).toBeLessThanOrEqual(FRAME);
   }
 
   await page.getByTestId("action-undo").click();
   await waitForSnapshot(
     page,
-    (s) =>
-      mainTrack(s).clips[0]!.duration === mainTrack(before).clips[0]!.duration,
+    (s) => mainTrack(s).clips[0]!.duration === mainTrack(before).clips[0]!.duration,
     "one undo brings the lengths back",
   );
   await page.getByTestId("action-undo").click();
