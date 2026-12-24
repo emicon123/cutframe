@@ -14,8 +14,14 @@ Tier 1 operator falls short. Delivery stays SDR Rec.709, 8-bit 4:2:0 (F3.32 and 
 
 An audit of the code on 2026-12-24 found most of the pipeline already in place since task 0320:
 10-bit planes reach the convert shader untruncated, and the converted source, every effect pass,
-transitions, compounds, blurs and the canvas are `Rgba16Float`. One gap is left: **the last step
-rounds.** The canvas becomes 8-bit in two places, the present/offline pass (`present.wgsl`) and the
+transitions, compounds, blurs and the canvas are `Rgba16Float`. Two gaps are left.
+
+**LUTs were read with 8 bits.** `fx_lut` used the hardware's trilinear filter, whose weights have
+only 8 fractional bits. `adjust` reads a LUT for every pixel (a 2 x 2 x 2 identity when there is
+none), so any adjusted 10-bit clip was cut to about 256 levels. WARP showed it in CI; the Linux
+software adapter filters more precisely and did not.
+
+**The last step rounds.** The canvas becomes 8-bit in two places, the present/offline pass (`present.wgsl`) and the
 export pass (`nv12.wgsl`), and both round to the nearest code. A smooth 10-bit or tone-mapped
 gradient, or one a curve has stretched, turns into visible steps there, however precise the graph
 before it was.
@@ -27,6 +33,8 @@ before it was.
    R'G'B' (BT.1886), nominally `0..=1`. No pass between them may use a lower-precision target, and
    no effect may quantise or dither. Effects un-premultiply, work on display-referred values, and go
    through `fx_to_linear` / `fx_to_display` only for operations that need linear light.
+   Tables (LUTs, curves) are read with `textureLoad` and interpolated in `f32`, never with a linear
+   sampler: `fx_lut` now does this.
 2. **Dither once, at the step to 8 bits.** Both output passes add a fixed 8 x 8 ordered (Bayer)
    offset before rounding: `code = floor(v + 0.5 + d)`.
    - `d = 0.75 * ((b + 0.5) / 64 - 0.5)` code values, `b` the Bayer index at the target pixel, so

@@ -259,10 +259,28 @@ fn fx_saturation(rgb: vec3<f32>, s: f32) -> vec3<f32> {
   return mix(vec3<f32>(fx_luma(rgb)), rgb, s);
 }
 
+fn fx_lut_row(p: vec3<i32>, last: i32, f: f32) -> vec3<f32> {
+  let a = textureLoad(fx_lut_tex, p, 0).rgb;
+  let b = textureLoad(fx_lut_tex, vec3<i32>(min(p.x + 1, last), p.yz), 0).rgb;
+  return mix(a, b, f);
+}
+
+// Trilinear in f32: the sampler's weights have 8 bits, which would cut every pixel that passes
+// through a LUT (the 2x2x2 identity too) to 8 bits (ADR-0014).
 fn fx_lut(rgb: vec3<f32>) -> vec3<f32> {
-  let n = f32(textureDimensions(fx_lut_tex).x);
-  let c = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)) * ((n - 1.0) / n) + vec3<f32>(0.5 / n);
-  return textureSampleLevel(fx_lut_tex, fx_linear, c, 0.0).rgb;
+  let last = i32(textureDimensions(fx_lut_tex).x) - 1;
+  let c = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)) * f32(last);
+  let p = vec3<i32>(floor(c));
+  let f = c - floor(c);
+  let y1 = min(p.y + 1, last);
+  let z1 = min(p.z + 1, last);
+  let near = mix(fx_lut_row(p, last, f.x), fx_lut_row(vec3<i32>(p.x, y1, p.z), last, f.x), f.y);
+  let far = mix(
+    fx_lut_row(vec3<i32>(p.x, p.y, z1), last, f.x),
+    fx_lut_row(vec3<i32>(p.x, y1, z1), last, f.x),
+    f.y,
+  );
+  return mix(near, far, f.z);
 }
 
 // The change curve parameter `curve` makes at `x`: output minus input of a tone curve, -1..1 for
