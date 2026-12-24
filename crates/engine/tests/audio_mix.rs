@@ -313,6 +313,58 @@ fn the_speech_mix_is_16k_mono() {
     );
 }
 
+/// The blocks of the speech mix put together are the whole mix, and the envelope (design
+/// `speech-tools.md` §4.2) of tone, silence, quieter tone has their levels, 10 ms per value.
+#[test]
+fn the_speech_envelope_shows_tones_and_the_silence_between() {
+    use std::sync::atomic::AtomicBool;
+
+    use app_core::silence::ENVELOPE_FLOOR_DB;
+    use engine::speech::{Cancelled, mix_speech_audio, speech_blocks, speech_envelope};
+
+    let ms = |n: i64| Time(n * app_core::FLICKS_PER_SECOND / 1000);
+    let asset = asset_at(&fixture("sine-1k-48k.flac"));
+    let id = asset.id;
+    let mut quiet = clip(id, ms(600), ms(305), Time::ZERO);
+    quiet.audio.as_mut().unwrap().volume = app_core::Animated::constant(0.1);
+    let project = project(
+        asset,
+        vec![clip(id, Time::ZERO, ms(300), Time::ZERO), quiet],
+    );
+    let go = AtomicBool::new(false);
+
+    let mut blocks = Vec::new();
+    speech_blocks(&project, &go, &mut |_, _| {}, &mut |b| {
+        blocks.push(b.to_vec())
+    })
+    .unwrap();
+    assert!(blocks.len() > 1);
+    let whole = mix_speech_audio(&project, &go, &mut |_, _| {}).unwrap();
+    assert_eq!(blocks.concat(), whole);
+
+    let envelope = speech_envelope(&project, &go, &mut |_, _| {}).unwrap();
+    assert_eq!(envelope.len(), 91, "the last window is half full");
+    let loud = envelope[15];
+    // Away from the edges, where the resampler rings.
+    for (i, &level) in envelope.iter().enumerate() {
+        match i {
+            2..=27 => assert!((level - loud).abs() < 0.5, "{i}: {level}"),
+            32..=57 => assert_eq!(level, ENVELOPE_FLOOR_DB, "{i}"),
+            62..=87 => assert!((level - (loud - 20.0)).abs() < 0.5, "{i}: {level}"),
+            _ => {}
+        }
+    }
+    assert!(
+        (-4.0..0.0).contains(&loud),
+        "a full-scale sine is -3 dBFS: {loud}"
+    );
+    let stop = AtomicBool::new(true);
+    assert_eq!(
+        speech_envelope(&project, &stop, &mut |_, _| {}),
+        Err(Cancelled)
+    );
+}
+
 /// Export parity for the mixer gains (audio-basics.md §9): export, audio-only export and
 /// playback all mix with `mix_block`, so a real source through it shows the gain path: a track at
 /// 50 %, the clip panned hard left and the master at 50 % give a quarter on the left and silence

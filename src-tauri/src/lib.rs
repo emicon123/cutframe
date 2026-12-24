@@ -38,6 +38,7 @@ mod recent;
 mod recorder;
 mod recovery;
 mod relink;
+mod silence;
 mod smoke_test;
 mod state;
 mod updater;
@@ -58,7 +59,7 @@ use crate::ipc::events::{
     JobFinished, JobProgress, JobsChanged, LoudnessReport, McpStatusChanged, MediaJobReport,
     ObjectTrackingReport, OpenFileRequested, PlaybackTick, PreviewLayout, PreviewPointer,
     ProjectChanged, ProxyLayersChanged, ProxyStatesChanged, QuitRequested, RecorderStatus,
-    RenderCacheChanged, TranscriptionReport, UpdateProgress,
+    RenderCacheChanged, SilenceAnalysisReport, TranscriptionReport, UpdateProgress,
 };
 use crate::jobs::{JobManager, Priority, TauriJobHost};
 use crate::preview::Preview;
@@ -251,6 +252,9 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::list_speech_models,
             commands::delete_speech_model,
             commands::start_transcription,
+            commands::start_silence_analysis,
+            commands::detect_silences,
+            commands::remove_silences,
             commands::start_face_blur,
             commands::start_object_tracking,
             commands::rename_tracked_region,
@@ -283,6 +287,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             ExportReport,
             TranscriptionReport,
             LoudnessReport,
+            SilenceAnalysisReport,
             FaceBlurReport,
             ObjectTrackingReport,
             McpStatusChanged,
@@ -628,6 +633,7 @@ fn on_window_event(window: &Window, event: &WindowEvent) {
             state.shutdown_autosave();
             // Quit cancels a transcription without asking (design `captions.md` 4.1).
             state.transcription.cancel(&state.jobs);
+            state.silence.cancel(&state.jobs);
             // And a face analysis (design `face-tracking.md` §4.1).
             state.face_blur.cancel(&state.jobs);
             // And an object tracking run (design `region-tracking.md` §4.2).

@@ -255,8 +255,17 @@ Ranges: threshold -80..=-10 dB, minimum 100 ms..=10 s, padding 0..=1 s; outside:
 6. Edges round **inward** to the frame grid; spans without a full frame go.
 
 **Suggestion:** over covered windows above -90 dB, `noise` = 10th and `speech` = 90th percentile. If
-`speech - noise >= 10`: `noise + 0.35 * (speech - noise)`, else `speech - 20`. Clamped to -60..=-25,
-rounded to 1 dB; -45 without such windows. The constants are starting values to tune in B3.
+`speech - noise >= 10`: `noise + 0.25 * (speech - noise)`, else `speech - 20`. Clamped to -60..=-25,
+rounded to 1 dB; -45 without such windows.
+
+**Tuned (2026-12-24)** on five Windows voices (Paulina, Adam, David, Zira, Mark), four sentences each
+with pauses of 0.7, 1.5 and 0.6 s between them, at full level and at -14 dB, over white noise at -70,
+-55 and -45 dBFS (30 cases, minimum pause 0.5 s). With the factor 0.25 every inserted pause was found
+(plus the natural one between two sentences read together), 78 of 90 with both edges within 120 ms;
+the others are longer because a soft word end lies below the noise. With 100 ms padding no audible
+speech (10 ms windows above -50 dBFS and 3 dB over the noise) was cut; without padding up to 70 ms per
+case. The first guess, 0.35, cut up to 40 ms even with padding. Not tested: real rooms, where noise
+varies more and breaths fill the pauses.
 
 ### 4.4 Words and fillers (`app-core`, `transcript.rs`, `fillers.rs`, pure)
 
@@ -382,7 +391,8 @@ struct SilenceAnalysis { project: Arc<Project>, path: Vec<ClipId>, track: TrackI
 
 `SilenceAnalysis` jobs run on their own below-normal thread (limit 1); quit cancels them. The result
 replaces the previous one; opening another project clears it. It **matches** the open timeline when
-project id, path and frame rate are equal and so are the tracks of `cut_scope(track + main)`. This
+project id, path and frame rate are equal and so are, for every track of `cut_scope(track + main)`,
+its clips and whether it is audible (a rename, lock or volume change does not matter). This
 replaces a revision check: the revision also grows on media checks and unrelated edits, and after
 *Undo* the analysis is valid again. Clips are shared (`Arc`), so comparing is cheap.
 `remove_silences` checks this inside its `state.edit` closure, which returns `Ok(None)` for a

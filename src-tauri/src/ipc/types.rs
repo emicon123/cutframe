@@ -861,6 +861,8 @@ pub enum JobKind {
     Voiceover,
     Loudness,
     Transcription,
+    /// Measuring the loudness of a track's speech to find its pauses.
+    SilenceAnalysis,
     FaceBlur,
     ObjectTracking,
     Export,
@@ -1011,6 +1013,8 @@ pub enum JobStage {
     TrackingObject,
     /// Measuring the loudness of the whole timeline (`measureLoudness`): samples done / samples.
     MeasuringLoudness,
+    /// Measuring the loudness of a track's speech (`startSilenceAnalysis`): samples done / samples.
+    AnalysingSpeech,
     /// Voiceover drift correction in the stop job: input frames resampled / frames (comes before
     /// `probing`, only when the take's clocks drifted 1 ms or more).
     AligningTake,

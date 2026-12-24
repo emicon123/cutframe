@@ -1382,6 +1382,35 @@ export const commands = {
 	 */
 	startTranscription: (settings: TranscriptionSettings_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_transcription", { settings }, options),
 	/**
+	 *  Measures the loudness of the speech of `track` (its audible clips and the ones linked to them)
+	 *  in the open timeline, for [`detect_silences`] and [`remove_silences`]; returns the job id at
+	 *  once. Progress: `jobProgress` with stage `analysingSpeech` (samples done / samples); then
+	 *  `silenceAnalysisReport` (success only, with a suggested threshold) and `jobFinished`. The
+	 *  result replaces the previous one. Cancel with `cancelJob`; quitting cancels it too.
+	 * 
+	 *  Errors (immediate): `busy` (one runs), `invalidEdit` (nothing to hear on the track, timeline
+	 *  longer than 60 min). Job results: `cancelled`, `internal`.
+	 */
+	startSilenceAnalysis: (track: TrackId, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_silence_analysis", { track }, options),
+	/**
+	 *  The pauses of the analysed track with `settings`, sorted, on whole frames. Fast enough to call
+	 *  on every slider step (once per animation frame).
+	 * 
+	 *  Errors: `stale` (no analysis of the open timeline, or its sound was edited since),
+	 *  `invalidEdit` (threshold outside -80..=-10 dB, minimum outside 100 ms..=10 s, padding outside
+	 *  0..=1 s).
+	 */
+	detectSilences: (settings: SilenceSettings, options?: InvokeOptions) => __TAURI_INVOKE<TimeRange[]>("detect_silences", { settings }, options),
+	/**
+	 *  Cuts `ranges` (from [`detect_silences`]) out of the analysed track and every track linked to
+	 *  it, and with `cut_main` out of the main track too, as one undoable edit (`removeSilences`).
+	 *  What follows moves up; captions and other clips keep their place over the kept parts.
+	 * 
+	 *  Errors: `stale` (see [`detect_silences`]), `trackLocked`, `invalidEdit` (no range, an empty
+	 *  range, nothing would be left).
+	 */
+	removeSilences: (ranges: TimeRange[], cutMain: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_silences", { ranges, cutMain }, options),
+	/**
 	 *  Finds the faces in `request.clip`, tracks them and adds one tracked `privacy-blur` per face
 	 *  (centre, width, height keyframed; intensity held at 0 where the face is gone) as one undoable
 	 *  edit (`blurFaces`); returns the job id at once. Progress: `jobProgress` with stage
@@ -1507,6 +1536,7 @@ export const events = {
 	quitRequested: makeEvent<QuitRequested, QuitRequested>("quit-requested"),
 	recorderStatus: makeEvent<RecorderStatus_Serialize, RecorderStatus_Deserialize>("recorder-status"),
 	renderCacheChanged: makeEvent<RenderCacheChanged, RenderCacheChanged>("render-cache-changed"),
+	silenceAnalysisReport: makeEvent<SilenceAnalysisReport, SilenceAnalysisReport>("silence-analysis-report"),
 	transcriptionReport: makeEvent<TranscriptionReport_Serialize, TranscriptionReport_Deserialize>("transcription-report"),
 	updateProgress: makeEvent<UpdateProgress_Serialize, UpdateProgress_Deserialize>("update-progress"),
 };
@@ -3272,7 +3302,15 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 /**  Grouping clips so they select, move, delete and copy together (F2.91). */
 "groupClips" | 
 /**  Dissolving the groups of clips. */
-"ungroupClips";
+"ungroupClips" | 
+/**  Cutting pauses out of the timeline (F3.12). */
+"removeSilences" | 
+/**  Cutting words picked in the transcript (F3.10). */
+"cutWords" | 
+/**  Cutting filler words (F3.11). */
+"removeFillerWords" | 
+/**  Reading titles or captions aloud: the speech files, tracks and clips of one run (F3.09). */
+"textToSpeech";
 
 export type HistoryState = HistoryState_Serialize | HistoryState_Deserialize;
 
@@ -3403,7 +3441,12 @@ export type IpcError =
  *  The limit for proxies and rendered previews (`videoCacheLimitGb`) is reached and everything
  *  in the store is in use.
  */
-{ kind: "cacheFull"; message: string };
+{ kind: "cacheFull"; message: string } | 
+/**
+ *  The silence analysis is missing, or the sound it heard was edited since. Nothing changed;
+ *  analyse again (or undo the edit).
+ */
+{ kind: "stale"; message: string };
 
 /**  The end of a job. After `cancel_job` the result is `{ Err: { kind: "cancelled" } }`. */
 export type JobFinished = {
@@ -3418,7 +3461,9 @@ export type JobId = string;
  *  What a job is for (design `performance.md` §3.1); a stable key. Unlike [`JobStage`] it never
  *  changes while the job runs.
  */
-export type JobKind = "import" | "mediaCheck" | "previews" | "relink" | "extractAudio" | "voiceover" | "loudness" | "transcription" | "faceBlur" | "objectTracking" | "export" | "encoderProbe" | 
+export type JobKind = "import" | "mediaCheck" | "previews" | "relink" | "extractAudio" | "voiceover" | "loudness" | "transcription" | 
+/**  Measuring the loudness of a track's speech to find its pauses. */
+"silenceAnalysis" | "faceBlur" | "objectTracking" | "export" | "encoderProbe" | 
 /**  Making a smaller copy of heavy media for the preview. */
 "proxy" | 
 /**  Rendering heavy timeline parts ahead for the preview. */
@@ -3520,6 +3565,8 @@ export type JobStage =
 "trackingObject" | 
 /**  Measuring the loudness of the whole timeline (`measureLoudness`): samples done / samples. */
 "measuringLoudness" | 
+/**  Measuring the loudness of a track's speech (`startSilenceAnalysis`): samples done / samples. */
+"analysingSpeech" | 
 /**
  *  Voiceover drift correction in the stop job: input frames resampled / frames (comes before
  *  `probing`, only when the take's clocks drifted 1 ms or more).
@@ -5414,6 +5461,27 @@ export type Side =
 /**  Delete right of the playhead (W): the end edge moves to the playhead. */
 "right";
 
+/**
+ *  A silence analysis finished successfully, emitted once just before its `job-finished` `Ok`
+ *  (design `speech-tools.md` §5). `detectSilences` answers from now on.
+ */
+export type SilenceAnalysisReport = {
+	jobId: JobId,
+	track: TrackId,
+	/**  A threshold between the track's noise and its speech, in whole dBFS. */
+	suggestedThresholdDb: number | null,
+};
+
+/**  What counts as a pause. */
+export type SilenceSettings = {
+	/**  Louder windows are speech; dBFS, -80..=-10. */
+	thresholdDb: number | null,
+	/**  Shorter pauses stay; 100 ms..=10 s. */
+	minSilence: Time,
+	/**  Kept next to speech on both sides; 0..=1 s. */
+	padding: Time,
+};
+
 /**  The overrides of one [`TextSpan`]; `None` inherits from the clip's [`TextStyle`]. */
 export type SpanStyle = SpanStyle_Serialize | SpanStyle_Deserialize;
 
@@ -5799,6 +5867,12 @@ export type TextTemplate_Serialize = {
  *  Exposed to TypeScript as `number`: values stay below 2^53 for timelines shorter than ~147 days.
  */
 export type Time = number;
+
+/**  A half-open span of timeline time, `start < end`. */
+export type TimeRange = {
+	start: Time,
+	end: Time,
+};
 
 /**  A track's on/off switch. */
 export type TrackFlag = 
@@ -6395,6 +6469,9 @@ export type MockCommandHandlers = {
     listSpeechModels: () => SpeechModelInfo_Serialize[] | Promise<SpeechModelInfo_Serialize[]>,
     deleteSpeechModel: (args: { model: SpeechModel }) => null | Promise<null>,
     startTranscription: (args: { settings: TranscriptionSettings_Deserialize }) => JobId | Promise<JobId>,
+    startSilenceAnalysis: (args: { track: TrackId }) => JobId | Promise<JobId>,
+    detectSilences: (args: { settings: SilenceSettings }) => TimeRange[] | Promise<TimeRange[]>,
+    removeSilences: (args: { ranges: TimeRange[]; cutMain: boolean }) => null | Promise<null>,
     startFaceBlur: (args: { request: FaceBlurRequest }) => JobId | Promise<JobId>,
     startObjectTracking: (args: { request: ObjectTrackingRequest }) => JobId | Promise<JobId>,
     renameTrackedRegion: (args: { region: TrackedRegionId; name: string }) => null | Promise<null>,
@@ -6600,6 +6677,9 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "list_speech_models": return mockCommandHandler(mockHandlers.listSpeechModels, "list_speech_models", args);
             case "delete_speech_model": return mockCommandHandler(mockHandlers.deleteSpeechModel, "delete_speech_model", args);
             case "start_transcription": return mockCommandHandler(mockHandlers.startTranscription, "start_transcription", args);
+            case "start_silence_analysis": return mockCommandHandler(mockHandlers.startSilenceAnalysis, "start_silence_analysis", args);
+            case "detect_silences": return mockCommandHandler(mockHandlers.detectSilences, "detect_silences", args);
+            case "remove_silences": return mockCommandHandler(mockHandlers.removeSilences, "remove_silences", args);
             case "start_face_blur": return mockCommandHandler(mockHandlers.startFaceBlur, "start_face_blur", args);
             case "start_object_tracking": return mockCommandHandler(mockHandlers.startObjectTracking, "start_object_tracking", args);
             case "rename_tracked_region": return mockCommandHandler(mockHandlers.renameTrackedRegion, "rename_tracked_region", args);

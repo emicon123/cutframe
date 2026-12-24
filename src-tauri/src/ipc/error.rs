@@ -91,6 +91,10 @@ pub enum IpcError {
     /// in the store is in use.
     #[error("{0}")]
     CacheFull(String),
+    /// The silence analysis is missing, or the sound it heard was edited since. Nothing changed;
+    /// analyse again (or undo the edit).
+    #[error("{0}")]
+    Stale(String),
 }
 
 impl IpcError {
@@ -172,6 +176,7 @@ mod tests {
             (IpcError::MicrophoneBlocked("x".into()), "microphoneBlocked"),
             (IpcError::DiskFull("x".into()), "diskFull"),
             (IpcError::CacheFull("x".into()), "cacheFull"),
+            (IpcError::Stale("x".into()), "stale"),
         ];
         for (error, kind) in cases {
             assert_eq!(

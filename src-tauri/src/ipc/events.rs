@@ -53,6 +53,17 @@ pub struct TranscriptionReport {
     pub language: String,
 }
 
+/// A silence analysis finished successfully, emitted once just before its `job-finished` `Ok`
+/// (design `speech-tools.md` §5). `detectSilences` answers from now on.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, specta::Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct SilenceAnalysisReport {
+    pub job_id: JobId,
+    pub track: app_core::TrackId,
+    /// A threshold between the track's noise and its speech, in whole dBFS.
+    pub suggested_threshold_db: f32,
+}
+
 /// A face blur finished successfully, emitted once just before its `job-finished` `Ok`
 /// (design `face-tracking.md` §4.2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type, Event)]

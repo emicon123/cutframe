@@ -79,6 +79,8 @@ pub struct AppState {
     pub presets: crate::presets::PresetStore,
     /// The running transcription (one at a time, design `captions.md` §4.1).
     pub transcription: Arc<crate::captions::TranscriptionSlot>,
+    /// The silence analysis: the running one and the last result (design `speech-tools.md` §6.1).
+    pub silence: crate::silence::SilenceState,
     /// The running face blur (one at a time, design `face-tracking.md` §5.6).
     pub face_blur: Arc<crate::face_blur::FaceBlurSlot>,
     /// The running object tracking (one at a time, design `region-tracking.md` §4.2).
@@ -241,6 +243,7 @@ impl AppState {
             luts,
             presets: crate::presets::PresetStore::new(PathBuf::new()),
             transcription: Arc::default(),
+            silence: crate::silence::SilenceState::default(),
             face_blur: Arc::default(),
             object_tracking: Arc::default(),
             recorder: crate::recorder::RecorderSlot::default(),
@@ -767,6 +770,7 @@ impl AppState {
             self.publish(&session.document);
             session.state()
         };
+        self.silence.clear(&self.jobs);
         self.reset_transport();
         state
     }

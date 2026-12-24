@@ -205,7 +205,7 @@ pub fn suggest_threshold(envelope: &[f32], covered: &[TimeRange]) -> f32 {
     let percentile = |p: usize| levels[(levels.len() - 1) * p / 100];
     let (noise, speech) = (percentile(10), percentile(90));
     let threshold = if speech - noise >= 10.0 {
-        noise + 0.35 * (speech - noise)
+        noise + 0.25 * (speech - noise)
     } else {
         speech - 20.0
     };

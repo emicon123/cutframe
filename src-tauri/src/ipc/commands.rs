@@ -24,8 +24,8 @@ use app_core::subtitles::{self, SubtitleFormat};
 use app_core::tracking::TrackedRegionId;
 use app_core::{
     CanvasBackground, ClipId, Document, Easing, EditPhase, FrameRate, MAX_IPC_FLICKS, Marker,
-    MarkerId, MediaId, Project, ProjectSettings, Rgba8, Speed, SpeedCurveChoice, Time, TrackId,
-    TrackKind,
+    MarkerId, MediaId, Project, ProjectSettings, Rgba8, SilenceSettings, Speed, SpeedCurveChoice,
+    Time, TimeRange, TrackId, TrackKind,
 };
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -3310,6 +3310,71 @@ pub async fn start_transcription(
         allow_download: settings.allow_download,
     };
     captions::start(&state.jobs, env, state.open_timeline(), request)
+}
+
+/// Measures the loudness of the speech of `track` (its audible clips and the ones linked to them)
+/// in the open timeline, for [`detect_silences`] and [`remove_silences`]; returns the job id at
+/// once. Progress: `jobProgress` with stage `analysingSpeech` (samples done / samples); then
+/// `silenceAnalysisReport` (success only, with a suggested threshold) and `jobFinished`. The
+/// result replaces the previous one. Cancel with `cancelJob`; quitting cancels it too.
+///
+/// Errors (immediate): `busy` (one runs), `invalidEdit` (nothing to hear on the track, timeline
+/// longer than 60 min). Job results: `cancelled`, `internal`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn start_silence_analysis(
+    state: State<'_, AppState>,
+    track: TrackId,
+) -> Result<JobId, IpcError> {
+    state
+        .silence
+        .start(&state.jobs, state.open_timeline(), track)
+}
+
+/// The pauses of the analysed track with `settings`, sorted, on whole frames. Fast enough to call
+/// on every slider step (once per animation frame).
+///
+/// Errors: `stale` (no analysis of the open timeline, or its sound was edited since),
+/// `invalidEdit` (threshold outside -80..=-10 dB, minimum outside 100 ms..=10 s, padding outside
+/// 0..=1 s).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "debug"))]
+pub fn detect_silences(
+    state: State<'_, AppState>,
+    settings: SilenceSettings,
+) -> Result<Vec<TimeRange>, IpcError> {
+    state.silence.detect(&state.open_timeline(), &settings)
+}
+
+/// Cuts `ranges` (from [`detect_silences`]) out of the analysed track and every track linked to
+/// it, and with `cut_main` out of the main track too, as one undoable edit (`removeSilences`).
+/// What follows moves up; captions and other clips keep their place over the kept parts.
+///
+/// Errors: `stale` (see [`detect_silences`]), `trackLocked`, `invalidEdit` (no range, an empty
+/// range, nothing would be left).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn remove_silences(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ranges: Vec<TimeRange>,
+    cut_main: bool,
+) -> Result<(), IpcError> {
+    // Checked under the document lock, so nothing can be edited in between.
+    let removed = state.edit(&app, |doc| {
+        let path = doc.open_path().to_vec();
+        let command = state
+            .silence
+            .removal(doc.project(), &path, ranges, cut_main);
+        match command {
+            Some(command) => doc.execute(Box::new(command)).map(Some),
+            None => Ok(None),
+        }
+    })?;
+    removed.ok_or_else(crate::silence::stale)
 }
 
 /// Finds the faces in `request.clip`, tracks them and adds one tracked `privacy-blur` per face
