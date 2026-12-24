@@ -12,8 +12,8 @@ Music-synced editing.
 These rows have not been audited yet (`?`). First check the code, set each row's status in the
 catalog, and drop anything already `done` from the scope.
 
-- [ ] `F3.20` Automatic beat detection on music — *?*
-- [ ] `F3.21` Auto-cut to the beat (place cuts on beat markers) — *?*
+- [x] `F3.20` Automatic beat detection on music — *?*
+- [x] `F3.21` Auto-cut to the beat (place cuts on beat markers) — *?*
 
 ## Scope
 
@@ -26,3 +26,11 @@ catalog, and drop anything already `done` from the scope.
 - each row above is updated in `docs/feature-catalog.md` (status + short evidence note); partial rows say what is missing
 - `pnpm check` passes; after any IPC change `pnpm bindings` is re-run and `ui/src/bindings.ts` committed
 - architecture rules in `CLAUDE.md` hold (model changes are undoable commands, no frames over JSON IPC, integer flicks, LGPL-only FFmpeg, no reference-product names or assets)
+
+## Result (2026-12-24, not released)
+
+Design and measurements: `docs/design/beats.md`. Built in the cloud while the PC was off, on a branch
+with a pull request, without a version bump. Before the feature existed only the manual markers of F2.85.
+
+On synthetic 120 BPM audio the markers are at most 5.5 ms off, and cuts are within half a frame of
+their marker. Not manually tested: `pnpm dev`, real music, a real montage.
