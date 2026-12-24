@@ -1382,6 +1382,29 @@ export const commands = {
 	 */
 	startTranscription: (settings: TranscriptionSettings_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_transcription", { settings }, options),
 	/**
+	 *  The video and audio tracks with sound that can be searched for speech, in track order; one of
+	 *  them is the default. With `forcesMain`, cutting along the track always cuts the main track.
+	 */
+	getSpeechTracks: (options?: InvokeOptions) => __TAURI_INVOKE<SpeechTrack[]>("get_speech_tracks", undefined, options),
+	/**
+	 *  Cuts the time of `words` (of one caption track) out of `speech_track` and every track linked to
+	 *  it, and with `cut_main` out of the main track too, and removes the words from their captions,
+	 *  as one undoable edit (`cutWords`, or `removeFillerWords` with `fillers`). Neighbouring words
+	 *  are cut together with the pause between them. What follows moves up.
+	 * 
+	 *  Errors: `trackLocked`, `invalidEdit` (no words, an unknown word or track, words of several
+	 *  caption tracks, nothing would be left).
+	 */
+	cutWords: (words: WordRef[], speechTrack: TrackId, cutMain: boolean, fillers: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("cut_words", { words, speechTrack, cutMain, fillers }, options),
+	/**
+	 *  The filler words and phrases in the captions of `track`, in time order: sounds ("yyy", "um")
+	 *  that carry no meaning, and phrases ("znaczy", "you know") that may. Cut them with
+	 *  [`cut_words`].
+	 * 
+	 *  Errors: `invalidEdit` (unknown track, not a caption track).
+	 */
+	findFillerWords: (track: TrackId, language: FillerLanguage, options?: InvokeOptions) => __TAURI_INVOKE<FillerMatch[]>("find_filler_words", { track, language }, options),
+	/**
 	 *  Measures the loudness of the speech of `track` (its audible clips and the ones linked to them)
 	 *  in the open timeline, for [`detect_silences`] and [`remove_silences`]; returns the job id at
 	 *  once. Progress: `jobProgress` with stage `analysingSpeech` (samples done / samples); then
@@ -2935,6 +2958,25 @@ export type FaceBlurRequest = {
 	/**  `privacy-blur` `strength`, 0.005..=0.15. */
 	strength: number | null,
 };
+
+export type FillerLanguage = "pl" | "en";
+
+/**  One filler in a transcript. */
+export type FillerMatch = {
+	words: WordRef[],
+	/**  The words as written, joined with spaces. */
+	text: string,
+	/**  Timeline time of the first word's start and the last word's end. */
+	start: Time,
+	end: Time,
+	tier: FillerTier,
+};
+
+export type FillerTier = 
+/**  A hesitation ("yyy", "um"). */
+"sound" | 
+/**  Words that are often used as filler ("you know"). */
+"phrase";
 
 /**
  *  How a video's filmstrip is laid out: frame `i` shows media time `i * interval`, and tile `n`
@@ -5564,6 +5606,14 @@ export type SpeechModelInfo_Serialize = {
 	partialBytes: string | null,
 };
 
+/**  A track that can be searched for speech. */
+export type SpeechTrack = {
+	track: TrackId,
+	/**  The main track is always cut together with this one: it is the main track, or linked to it. */
+	forcesMain: boolean,
+	isDefault: boolean,
+};
+
 /**
  *  Playback speed of a clip in percent of normal: 100 = 1x (design `clip-speed-audio.md` §3.1).
  * 
@@ -6032,6 +6082,11 @@ export type TranscriptionSettings_Deserialize = {
 	maxChars: number,
 	/**  The user agreed to download the model if it is missing. */
 	allowDownload: boolean,
+	/**
+	 *  Asks for filler words ("yyy", "um") in the spelling `findFillerWords` looks for. Ignored
+	 *  unless `language` is `"pl"` or `"en"`. Not every filler is written down even so.
+	 */
+	keepFillers: boolean,
 };
 
 /**  What `start_transcription` transcribes with and how the captions look. */
@@ -6047,6 +6102,11 @@ export type TranscriptionSettings_Serialize = {
 	maxChars: number,
 	/**  The user agreed to download the model if it is missing. */
 	allowDownload: boolean,
+	/**
+	 *  Asks for filler words ("yyy", "um") in the spelling `findFillerWords` looks for. Ignored
+	 *  unless `language` is `"pl"` or `"en"`. Not every filler is written down even so.
+	 */
+	keepFillers: boolean,
 };
 
 /**
@@ -6271,6 +6331,12 @@ export type VisualValues = {
 	crop: CropInsets,
 };
 
+/**  Word `index` of the word timings of the caption `clip`. */
+export type WordRef = {
+	clip: ClipId,
+	index: number,
+};
+
 /* Tauri Specta runtime */
 type EventEmit<T> = [T] extends [null] ? () => Promise<void> : (payload: T) => Promise<void>;
 
@@ -6469,6 +6535,9 @@ export type MockCommandHandlers = {
     listSpeechModels: () => SpeechModelInfo_Serialize[] | Promise<SpeechModelInfo_Serialize[]>,
     deleteSpeechModel: (args: { model: SpeechModel }) => null | Promise<null>,
     startTranscription: (args: { settings: TranscriptionSettings_Deserialize }) => JobId | Promise<JobId>,
+    getSpeechTracks: () => SpeechTrack[] | Promise<SpeechTrack[]>,
+    cutWords: (args: { words: WordRef[]; speechTrack: TrackId; cutMain: boolean; fillers: boolean }) => null | Promise<null>,
+    findFillerWords: (args: { track: TrackId; language: FillerLanguage }) => FillerMatch[] | Promise<FillerMatch[]>,
     startSilenceAnalysis: (args: { track: TrackId }) => JobId | Promise<JobId>,
     detectSilences: (args: { settings: SilenceSettings }) => TimeRange[] | Promise<TimeRange[]>,
     removeSilences: (args: { ranges: TimeRange[]; cutMain: boolean }) => null | Promise<null>,
@@ -6677,6 +6746,9 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "list_speech_models": return mockCommandHandler(mockHandlers.listSpeechModels, "list_speech_models", args);
             case "delete_speech_model": return mockCommandHandler(mockHandlers.deleteSpeechModel, "delete_speech_model", args);
             case "start_transcription": return mockCommandHandler(mockHandlers.startTranscription, "start_transcription", args);
+            case "get_speech_tracks": return mockCommandHandler(mockHandlers.getSpeechTracks, "get_speech_tracks", args);
+            case "cut_words": return mockCommandHandler(mockHandlers.cutWords, "cut_words", args);
+            case "find_filler_words": return mockCommandHandler(mockHandlers.findFillerWords, "find_filler_words", args);
             case "start_silence_analysis": return mockCommandHandler(mockHandlers.startSilenceAnalysis, "start_silence_analysis", args);
             case "detect_silences": return mockCommandHandler(mockHandlers.detectSilences, "detect_silences", args);
             case "remove_silences": return mockCommandHandler(mockHandlers.removeSilences, "remove_silences", args);

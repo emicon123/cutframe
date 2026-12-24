@@ -17,15 +17,15 @@ use app_core::command::{
     ToggleKeyframe, TrackFlag, TrackTarget, TrimClip, TrimToPlayhead, UncombineClip, UngroupClips,
     UnlinkClips, UpdateMarker,
 };
-use app_core::command::{RemoveTrackedRegion, RenameTrackedRegion};
+use app_core::command::{CutKind, RemoveTimeRanges, RemoveTrackedRegion, RenameTrackedRegion};
 use app_core::effects::{AnimationSlot, ClipAnimation, EffectId, EffectKind, EffectRef};
 use app_core::serialization::{self, CURRENT_SCHEMA_VERSION};
 use app_core::subtitles::{self, SubtitleFormat};
 use app_core::tracking::TrackedRegionId;
 use app_core::{
-    CanvasBackground, ClipId, Document, Easing, EditPhase, FrameRate, MAX_IPC_FLICKS, Marker,
-    MarkerId, MediaId, Project, ProjectSettings, Rgba8, SilenceSettings, Speed, SpeedCurveChoice,
-    Time, TimeRange, TrackId, TrackKind,
+    CanvasBackground, ClipId, Document, Easing, EditPhase, FillerLanguage, FillerMatch, FrameRate,
+    MAX_IPC_FLICKS, Marker, MarkerId, MediaId, Project, ProjectSettings, Rgba8, SilenceSettings,
+    SpeechTrack, Speed, SpeedCurveChoice, Time, TimeRange, TrackId, TrackKind, WordRef,
 };
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -3308,8 +3308,75 @@ pub async fn start_transcription(
         position_y: settings.position_y,
         max_chars: settings.max_chars,
         allow_download: settings.allow_download,
+        keep_fillers: settings.keep_fillers,
     };
     captions::start(&state.jobs, env, state.open_timeline(), request)
+}
+
+/// The video and audio tracks with sound that can be searched for speech, in track order; one of
+/// them is the default. With `forcesMain`, cutting along the track always cuts the main track.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all)]
+pub fn get_speech_tracks(state: State<'_, AppState>) -> Vec<SpeechTrack> {
+    app_core::silence::speech_tracks(&state.snapshot())
+}
+
+/// Cuts the time of `words` (of one caption track) out of `speech_track` and every track linked to
+/// it, and with `cut_main` out of the main track too, and removes the words from their captions,
+/// as one undoable edit (`cutWords`, or `removeFillerWords` with `fillers`). Neighbouring words
+/// are cut together with the pause between them. What follows moves up.
+///
+/// Errors: `trackLocked`, `invalidEdit` (no words, an unknown word or track, words of several
+/// caption tracks, nothing would be left).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn cut_words(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    words: Vec<WordRef>,
+    speech_track: TrackId,
+    cut_main: bool,
+    fillers: bool,
+) -> Result<(), IpcError> {
+    state.edit(&app, |doc| {
+        let project = doc.project();
+        let ranges = app_core::transcript::word_ranges(project, &words)?;
+        let mut tracks = vec![speech_track];
+        if cut_main {
+            tracks.push(project.main_track);
+        }
+        let kind = if fillers {
+            CutKind::Fillers
+        } else {
+            CutKind::Words
+        };
+        doc.execute(Box::new(RemoveTimeRanges::new(ranges, tracks, words, kind)))
+            .map(Some)
+    })?;
+    Ok(())
+}
+
+/// The filler words and phrases in the captions of `track`, in time order: sounds ("yyy", "um")
+/// that carry no meaning, and phrases ("znaczy", "you know") that may. Cut them with
+/// [`cut_words`].
+///
+/// Errors: `invalidEdit` (unknown track, not a caption track).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn find_filler_words(
+    state: State<'_, AppState>,
+    track: TrackId,
+    language: FillerLanguage,
+) -> Result<Vec<FillerMatch>, IpcError> {
+    let project = state.snapshot();
+    let track = project
+        .track(track)
+        .filter(|track| track.kind == TrackKind::Caption)
+        .ok_or_else(|| IpcError::InvalidEdit("not a caption track".into()))?;
+    Ok(app_core::fillers::find_fillers(track, language))
 }
 
 /// Measures the loudness of the speech of `track` (its audible clips and the ones linked to them)

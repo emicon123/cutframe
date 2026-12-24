@@ -238,11 +238,13 @@ impl Transcriber {
 
     /// Transcribes 16 kHz mono `samples` (ADR-0011 §6): greedy decoding, no context between
     /// windows, token timestamps, at most 8 threads. `language` is a whisper code or `None` to
-    /// detect it. Checks `cancel` through whisper's abort callback; `progress` gets 0..=1.
+    /// detect it. `initial_prompt` is a text the model takes as said just before, which steers its
+    /// spelling. Checks `cancel` through whisper's abort callback; `progress` gets 0..=1.
     pub fn transcribe(
         &mut self,
         samples: &[f32],
         language: Option<&str>,
+        initial_prompt: Option<&str>,
         cancel: &AtomicBool,
         mut progress: &mut dyn FnMut(f32),
     ) -> Result<Transcript, SpeechError> {
@@ -262,6 +264,9 @@ impl Transcriber {
             .min(MAX_THREADS);
         params.set_n_threads(threads as c_int);
         params.set_language(Some(language.unwrap_or("auto")));
+        if let Some(prompt) = initial_prompt {
+            params.set_initial_prompt(prompt);
+        }
         params.set_translate(false);
         params.set_no_context(true);
         params.set_suppress_blank(true);

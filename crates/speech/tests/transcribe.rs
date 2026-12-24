@@ -101,7 +101,13 @@ fn transcribe_polish() {
     let mut transcriber = Transcriber::load(&path, kind).expect("model loads");
     let started = Instant::now();
     let transcript = transcriber
-        .transcribe(&audio, Some("pl"), &AtomicBool::new(false), &mut |_| {})
+        .transcribe(
+            &audio,
+            Some("pl"),
+            None,
+            &AtomicBool::new(false),
+            &mut |_| {},
+        )
         .expect("transcribes");
     let elapsed = started.elapsed();
     let heard: Vec<String> = transcript
@@ -148,7 +154,13 @@ fn timing() {
     let load = loaded.elapsed();
     let started = Instant::now();
     let transcript = transcriber
-        .transcribe(&audio, Some("pl"), &AtomicBool::new(false), &mut |_| {})
+        .transcribe(
+            &audio,
+            Some("pl"),
+            None,
+            &AtomicBool::new(false),
+            &mut |_| {},
+        )
         .expect("transcribes");
     let elapsed = started.elapsed().as_secs_f64();
     eprintln!(
@@ -169,7 +181,9 @@ fn silence_and_cancel() {
     let started = Instant::now();
     let mut last = 0.0;
     let transcript = transcriber
-        .transcribe(&silence, None, &AtomicBool::new(false), &mut |p| last = p)
+        .transcribe(&silence, None, None, &AtomicBool::new(false), &mut |p| {
+            last = p
+        })
         .expect("transcribes");
     eprintln!(
         "{kind:?}: 5 s of silence in {:?}, language {}, words {:?}",
@@ -178,7 +192,12 @@ fn silence_and_cancel() {
         transcript.words
     );
     assert_eq!(last, 1.0);
-    let cancelled =
-        transcriber.transcribe(&silence, Some("pl"), &AtomicBool::new(true), &mut |_| {});
+    let cancelled = transcriber.transcribe(
+        &silence,
+        Some("pl"),
+        None,
+        &AtomicBool::new(true),
+        &mut |_| {},
+    );
     assert_eq!(cancelled, Err(speech::SpeechError::Cancelled));
 }

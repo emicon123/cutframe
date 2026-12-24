@@ -242,6 +242,7 @@ pub trait Recogniser: Send {
         &mut self,
         samples: &[f32],
         language: Option<&str>,
+        initial_prompt: Option<&str>,
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(f32),
     ) -> Result<Transcript, SpeechError>;
@@ -252,10 +253,22 @@ impl Recogniser for speech::Transcriber {
         &mut self,
         samples: &[f32],
         language: Option<&str>,
+        initial_prompt: Option<&str>,
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(f32),
     ) -> Result<Transcript, SpeechError> {
-        speech::Transcriber::transcribe(self, samples, language, cancel, progress)
+        speech::Transcriber::transcribe(self, samples, language, initial_prompt, cancel, progress)
+    }
+}
+
+/// What whisper is told was said before, so it spells filler words the way
+/// `app_core::fillers` finds them (design `speech-tools.md` §4.5). `None` without a known
+/// language: the prompt would decide the detection.
+fn filler_prompt(language: Option<&str>) -> Option<&'static str> {
+    match language? {
+        "pl" => Some("Yyy, no więc, eee, tak, hmm, yyy, znaczy, mmm."),
+        "en" => Some("Um, so, uh, yeah, hmm, er, like, umm."),
+        _ => None,
     }
 }
 
@@ -297,6 +310,7 @@ pub struct Request {
     pub position_y: f32,
     pub max_chars: u32,
     pub allow_download: bool,
+    pub keep_fillers: bool,
 }
 
 /// The checks of `start_transcription` that need no job: settings, CPU, the timeline, the model.
@@ -410,13 +424,12 @@ fn run(
     let started = std::time::Instant::now();
     let mut recogniser =
         (env.load)(&env.models.path(request.model), request.model).map_err(speech_error)?;
+    let language = request.language.as_deref();
+    let prompt = filler_prompt(language).filter(|_| request.keep_fillers);
     let transcript = recogniser
-        .transcribe(
-            &samples,
-            request.language.as_deref(),
-            ctx.cancel_flag(),
-            &mut |p| ctx.set_progress((p.clamp(0.0, 1.0) * 1000.0) as usize, 1000),
-        )
+        .transcribe(&samples, language, prompt, ctx.cancel_flag(), &mut |p| {
+            ctx.set_progress((p.clamp(0.0, 1.0) * 1000.0) as usize, 1000)
+        })
         .map_err(speech_error)?;
     tracing::info!(
         words = transcript.words.len(),

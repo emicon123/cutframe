@@ -2937,6 +2937,9 @@ pub struct TranscriptionSettings {
     pub max_chars: u32,
     /// The user agreed to download the model if it is missing.
     pub allow_download: bool,
+    /// Asks for filler words ("yyy", "um") in the spelling `findFillerWords` looks for. Ignored
+    /// unless `language` is `"pl"` or `"en"`. Not every filler is written down even so.
+    pub keep_fillers: bool,
 }
 
 /// The result of `import_subtitles_dialog`.

@@ -654,6 +654,7 @@ async fn generate_captions(app: &AppHandle, args: &Value) -> Result<ToolOutcome,
         position_y: opt_f64(args, "positionY")?.unwrap_or(0.85).clamp(0.0, 1.0) as f32 - 0.5,
         max_chars: opt_u32(args, "maxChars")?.unwrap_or(32).clamp(10, 80),
         allow_download: opt_bool(args, "allowDownload")?.unwrap_or(true),
+        keep_fillers: false,
     };
     let wait = opt_f64(args, "waitSec")?.unwrap_or(60.0);
     let state = app.state::<AppState>();
@@ -677,6 +678,7 @@ async fn generate_captions(app: &AppHandle, args: &Value) -> Result<ToolOutcome,
         position_y: settings.position_y,
         max_chars: settings.max_chars,
         allow_download: settings.allow_download,
+        keep_fillers: settings.keep_fillers,
     };
     let open = state.open_timeline();
     let (before, path) = (Arc::clone(&open.project), open.path.clone());

@@ -162,6 +162,8 @@ fn a_cancelled_download_stops() {
 struct Fake {
     words: Vec<TimedWord>,
     gate: Option<mpsc::Receiver<()>>,
+    /// Told what prompt it got.
+    prompts: Option<mpsc::Sender<Option<String>>>,
 }
 
 impl Recogniser for Fake {
@@ -169,10 +171,14 @@ impl Recogniser for Fake {
         &mut self,
         samples: &[f32],
         _language: Option<&str>,
+        initial_prompt: Option<&str>,
         _cancel: &AtomicBool,
         progress: &mut dyn FnMut(f32),
     ) -> Result<Transcript, SpeechError> {
         assert!(!samples.is_empty());
+        if let Some(prompts) = &self.prompts {
+            prompts.send(initial_prompt.map(str::to_owned)).unwrap();
+        }
         if let Some(gate) = &self.gate {
             gate.recv_timeout(Duration::from_secs(30)).ok();
         }
@@ -259,6 +265,7 @@ fn request() -> Request {
         position_y: 0.3,
         max_chars: 32,
         allow_download: false,
+        keep_fillers: false,
     }
 }
 
@@ -266,6 +273,7 @@ fn silent_fake() -> Fake {
     Fake {
         words: vec![],
         gate: None,
+        prompts: None,
     }
 }
 
@@ -278,6 +286,7 @@ fn a_transcription_adds_one_caption_track_as_one_undo_step() {
     let fake = Fake {
         words: vec![word("Zażółć", 0), word("gęślą.", 100), word("Jaźń", 300)],
         gate: None,
+        prompts: None,
     };
     let env = env("job", fake);
     let slot = Arc::clone(&env.slot);
@@ -326,6 +335,7 @@ fn a_second_transcription_is_busy_and_nothing_heard_adds_nothing() {
         Fake {
             words: vec![],
             gate: Some(gate),
+            prompts: None,
         },
     );
     let id = start(&jobs, env.clone(), Arc::clone(&project).into(), request()).unwrap();
@@ -344,6 +354,33 @@ fn a_second_transcription_is_busy_and_nothing_heard_adds_nothing() {
 }
 
 #[test]
+fn keeping_fillers_prompts_in_polish_and_english_only() {
+    let prompt = |language: Option<&str>, keep_fillers: bool| {
+        let (host, rx) = FakeHost::new();
+        let jobs = JobManager::with_workers(host, 1);
+        let (prompts, got) = mpsc::channel();
+        let fake = Fake {
+            prompts: Some(prompts),
+            ..silent_fake()
+        };
+        let request = Request {
+            language: language.map(str::to_owned),
+            keep_fillers,
+            ..request()
+        };
+        let project = Arc::new(audible()).into();
+        let id = start(&jobs, env("prompt", fake), project, request).unwrap();
+        while wait_finished(&rx) != id {}
+        got.recv().unwrap()
+    };
+    assert!(prompt(Some("pl"), true).unwrap().contains("yyy"));
+    assert!(prompt(Some("en"), true).unwrap().contains("umm"));
+    assert_eq!(prompt(Some("de"), true), None);
+    assert_eq!(prompt(None, true), None, "it would decide the detection");
+    assert_eq!(prompt(Some("pl"), false), None);
+}
+
+#[test]
 fn a_replaced_project_ends_cancelled_and_adds_nothing() {
     let (host, rx) = FakeHost::new();
     let project = audible();
@@ -353,6 +390,7 @@ fn a_replaced_project_ends_cancelled_and_adds_nothing() {
     let fake = Fake {
         words: vec![word("Hej", 0)],
         gate: Some(gate),
+        prompts: None,
     };
     let id = start(
         &jobs,
@@ -467,6 +505,7 @@ fn captions_land_in_the_compound_they_were_started_in() {
     let fake = Fake {
         words: vec![word("Hej", 0)],
         gate: None,
+        prompts: None,
     };
     let id = start(&jobs, env("compound", fake), timeline, request()).unwrap();
     while wait_finished(&rx) != id {}
@@ -497,6 +536,7 @@ fn a_job_whose_compound_is_gone_ends_cancelled_and_changes_nothing() {
     let fake = Fake {
         words: vec![word("Hej", 0)],
         gate: Some(gate),
+        prompts: None,
     };
     let id = start(&jobs, env("gone", fake), timeline, request()).unwrap();
     assert!(host.document.lock().unwrap().undo(), "uncombined meanwhile");
