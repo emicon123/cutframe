@@ -1,12 +1,14 @@
 // Output of the canvas (docs/design/render-graph.md §4.2 step 4, §8): a bilinear scale of the
-// Rgba16Float canvas into an 8-bit target, black outside the canvas rectangle (letterbox). The
+// Rgba16Float canvas into an 8-bit target with an ordered dither (dither.wgsl), black outside the canvas rectangle (letterbox). The
 // preview presents with it; the offline output pass uses it 1:1 into Rgba8Unorm. R'G'B' are
-// written as they are (the target is never an sRGB format); the premultiplied canvas is shown
-// over black, so the output is opaque.
+// not transformed (the target is never an sRGB format); the premultiplied canvas is shown over
+// black, so the output is opaque.
 
 struct Params {
     // The canvas rectangle in target pixels: xy origin, zw size.
     rect: vec4<f32>,
+    // x: the largest code value of the target (255 or 1023).
+    levels: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -28,5 +30,9 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
-    return vec4<f32>(clamp(c.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+    let levels = params.levels.x;
+    let value = clamp(c.rgb, vec3<f32>(0.0), vec3<f32>(1.0)) * levels;
+    // Rounded here, so the unorm store is exact.
+    let code = floor(value + 0.5 + dither_offset(vec2<u32>(position.xy)));
+    return vec4<f32>(code / levels, 1.0);
 }

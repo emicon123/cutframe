@@ -12,7 +12,7 @@ Curves and HSL need a defined pipeline. Basic HDR→SDR tone mapping (F3.31) mov
 These rows have not been audited yet (`?`). First check the code, set each row's status in the
 catalog, and drop anything already `done` from the scope.
 
-- [ ] `F3.30` 10-bit (and higher) internal pipeline — *?*
+- [x] `F3.30` 10-bit (and higher) internal pipeline — *?*
 
 ## Scope
 
@@ -26,3 +26,14 @@ catalog, and drop anything already `done` from the scope.
 - each row above is updated in `docs/feature-catalog.md` (status + short evidence note); partial rows say what is missing
 - `pnpm check` passes; after any IPC change `pnpm bindings` is re-run and `ui/src/bindings.ts` committed
 - architecture rules in `CLAUDE.md` hold (model changes are undoable commands, no frames over JSON IPC, integer flicks, LGPL-only FFmpeg, no reference-product names or assets)
+
+## Result (2026-12-24, not released)
+
+Decision and measurements: `docs/adr/0014-colour-pipeline-precision.md`. The graph already worked in
+`Rgba16Float` from the 10-bit source to the canvas (task 0320); the missing part was the step to 8
+bits, which now has a fixed ordered dither in the preview, stills and export. The Tier 1 tone map
+stays: a softer gamut mapping was tried and rejected without real footage to judge it.
+
+Built in the cloud while the PC was off, on a branch with a pull request, without a version bump.
+The curves and HSL half of "Done when" is checked with `adjust` here; 0760 adds the effects. Not
+manually tested: `pnpm dev`, a real GPU, hardware encoders, HDR phone footage.

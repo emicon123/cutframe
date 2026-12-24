@@ -220,6 +220,22 @@ impl HdrToneMap {
     }
 }
 
+/// The ordered dither of the 8-bit output passes (ADR-0014 decision 2): the offset in code units
+/// that is added to a value at target pixel `(x, y)` before rounding, `floor(v + 0.5 + offset)`.
+/// An 8 x 8 Bayer pattern of at most ±0.369, so a value within 0.13 of a code value keeps that
+/// code: wider than the error of an 8-bit value in the `Rgba16Float` canvas (0.125 code when the
+/// GPU truncates), so 8-bit content passes unchanged. `shaders/dither.wgsl` mirrors it.
+pub fn dither_offset(x: u32, y: u32) -> f32 {
+    let (a, b) = (x ^ y, y);
+    let index = ((a & 1) << 5)
+        | ((b & 1) << 4)
+        | ((a & 2) << 2)
+        | ((b & 2) << 1)
+        | ((a & 4) >> 1)
+        | ((b & 4) >> 2);
+    0.75 * ((index as f32 + 0.5) / 64.0 - 0.5)
+}
+
 /// Inverse BT.1886 with a zero black level: relative display light `0..=1` to the signal.
 pub fn bt1886_encode(light: f32) -> f32 {
     pow0(light, 1.0 / DISPLAY_GAMMA)
@@ -589,6 +605,35 @@ mod tests {
             ColorRange::from_tag(Some("tv"), "yuvj420p", false),
             ColorRange::Limited
         );
+    }
+
+    #[test]
+    fn dither_keeps_codes_and_carries_values_between_them() {
+        let mut offsets: Vec<f32> = (0..64).map(|i| dither_offset(i % 8, i / 8)).collect();
+        assert_eq!(dither_offset(3, 5), dither_offset(11, 21), "8 x 8 tiles");
+        offsets.sort_by(f32::total_cmp);
+        assert!(
+            offsets
+                .windows(2)
+                .all(|w| close(w[1] - w[0], 0.75 / 64.0, 1e-6))
+        );
+        assert!(close(offsets.iter().sum::<f32>(), 0.0, 1e-5));
+
+        let mean = |v: f32| {
+            let sum: f32 = (0..64)
+                .map(|i| (v + 0.5 + dither_offset(i % 8, i / 8)).floor())
+                .sum();
+            sum / 64.0
+        };
+        // A code value, also after the worst Rgba16Float rounding, stays that code everywhere.
+        for error in [-0.125, 0.0, 0.125] {
+            assert_eq!(mean(100.0 + error), 100.0);
+        }
+        // Between codes the average of a tile follows the value (plain rounding: up to 0.5 off).
+        for i in 0..=100 {
+            let v = 100.0 + i as f32 / 100.0;
+            assert!((mean(v) - v).abs() <= 0.14, "{v} -> {}", mean(v));
+        }
     }
 
     fn params(
