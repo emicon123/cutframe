@@ -594,13 +594,6 @@ fn a_10_bit_ramp_stays_smooth_where_8_bits_band() {
         let mut renderer = renderer(scene_gpu(), FailedMedia::Placeholder);
         renderer.set_catalog(effects::bundled());
         let picture = Picture::new(size, render_with(&mut renderer, &project, 0, size));
-        // Three 8 x 8 tiles, to see the pattern when this fails on another adapter.
-        for x0 in [96, 104, 112] {
-            let tile: Vec<_> = (0..8)
-                .map(|y| std::array::from_fn::<_, 8, _>(|x| picture.pixel(x0 + x as u32, y)))
-                .collect();
-            eprintln!("{name} {} params, x {x0}: {tile:?}", grade.len());
-        }
         let means = column_means(&picture);
         means.windows(2).map(|w| w[1] - w[0]).collect()
     };

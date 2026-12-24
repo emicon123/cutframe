@@ -151,11 +151,12 @@ ff -loop 1 -framerate 30 -i ../../../../vision/tests/fixtures/faces-pd.jpg \
 # The same slow grey ramp, lossless: 10-bit codes 400 to 463 (one step every 8 pixels), and
 # rounded to 8 bits (100 to 116, one step every 32 pixels).
 RAMP="nullsrc=size=512x64:rate=10:duration=0.3"
-TAGS=(-color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709)
-ff -f lavfi -i "$RAMP" -vf "format=yuv420p10le,geq=lum='400+floor(X/8)':cb=512:cr=512" \
-  -c:v ffv1 "${TAGS[@]}" "${EXACT[@]}" grey-ramp-10bit.mkv
-ff -f lavfi -i "$RAMP" -vf "format=yuv420p,geq=lum='floor((400+floor(X/8))/4+0.5)':cb=128:cr=128" \
-  -c:v ffv1 "${TAGS[@]}" "${EXACT[@]}" grey-ramp-8bit.mkv
+# Tagged by a filter: the output options would convert the pictures.
+TAGS="setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709"
+ff -f lavfi -i "$RAMP" -vf "$TAGS,format=yuv420p10le,geq=lum='400+floor(X/8)':cb=512:cr=512" \
+  -c:v ffv1 "${EXACT[@]}" grey-ramp-10bit.mkv
+ff -f lavfi -i "$RAMP" -vf "$TAGS,format=yuv420p,geq=lum='floor((400+floor(X/8))/4+0.5)':cb=128:cr=128" \
+  -c:v ffv1 "${EXACT[@]}" grey-ramp-8bit.mkv
 
 # --- Broken files -------------------------------------------------------------------------------
 tools truncate h264-aac.mp4 truncated.mp4 40
