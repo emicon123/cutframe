@@ -47,9 +47,37 @@ pub fn log_dir(root: &Path) -> PathBuf {
     root.join("logs")
 }
 
+/// In the e2e build, the subtitle file *Import subtitles* reads instead of opening its native
+/// dialog, which a test cannot answer.
+pub const SUBTITLES_ENV: &str = "CUTFRAME_E2E_SUBTITLES";
+
+/// The file named by [`SUBTITLES_ENV`]'s value while it exists: a test creates it just before the
+/// import, and without it the dialog opens as usual. `None` unless this is the e2e build.
+pub fn subtitles(env: Option<&OsStr>) -> Option<PathBuf> {
+    subtitles_if(ENABLED, env)
+}
+
+fn subtitles_if(enabled: bool, env: Option<&OsStr>) -> Option<PathBuf> {
+    env.filter(|_| enabled)
+        .map(PathBuf::from)
+        .filter(|path| path.is_file())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subtitles_need_the_feature_and_an_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("import.ass");
+        let value = Some(file.as_os_str());
+        assert_eq!(subtitles_if(true, value), None, "no such file: the dialog");
+        std::fs::write(&file, "").unwrap();
+        assert_eq!(subtitles_if(true, value), Some(file.clone()));
+        assert_eq!(subtitles_if(false, value), None);
+        assert_eq!(subtitles_if(true, None), None);
+    }
 
     #[test]
     fn data_dir_follows_the_feature() {

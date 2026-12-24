@@ -40,6 +40,9 @@ async function cdpVersion(port: number): Promise<unknown> {
   }
 }
 
+/** The file *Import subtitles* reads instead of asking, once a spec has written it. */
+export const subtitlesFile = (dataDir: string): string => join(dataDir, "import-subtitles.ass");
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function isRunning(pid: number): boolean {
@@ -80,6 +83,10 @@ export async function startApp(options: {
       // The voiceover recorder records a steady synthetic tone (input id "synthetic") instead of
       // the PC's microphones, so recording works on any machine and never picks up the room.
       CUTFRAME_E2E_SYNTHETIC_INPUT: "1",
+      // Text to speech speaks a tone (voice "Test voice"), so it works without installed voices.
+      CUTFRAME_E2E_FAKE_VOICE: "1",
+      // Import subtitles reads this file while it exists, instead of opening its native dialog.
+      CUTFRAME_E2E_SUBTITLES: subtitlesFile(options.dataDir),
       // Chromium binds --remote-debugging-port to 127.0.0.1 only.
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
       PATH: `${FFMPEG_BIN}${process.platform === "win32" ? ";" : ":"}${process.env.PATH ?? ""}`,

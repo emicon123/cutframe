@@ -3758,6 +3758,22 @@ pub fn merge_captions(
     merged.ok_or_else(|| IpcError::Internal("merge returned no clip".into()))
 }
 
+/// The native dialog for a subtitle file; `None` when cancelled.
+async fn pick_subtitles(app: &AppHandle, filter_label: String) -> Option<PathBuf> {
+    let (tx, mut rx) = tauri::async_runtime::channel(1);
+    let mut dialog = app
+        .dialog()
+        .file()
+        .add_filter(filter_label, &["srt", "ass", "ssa", "lrc"]);
+    if let Some(window) = app.get_webview_window(crate::MAIN_WINDOW) {
+        dialog = dialog.set_parent(&window);
+    }
+    dialog.pick_file(move |file| {
+        tx.try_send(file).ok();
+    });
+    rx.recv().await.flatten()?.into_path().ok()
+}
+
 /// The file dialog (`.srt .ass .ssa .lrc`), then the file is read and parsed off the main thread
 /// and added as one new caption track (`importSubtitles`). UTF-8, UTF-16 with a BOM and
 /// Windows-1250 files are read. An ASS file's main style replaces `style` (keeping its
@@ -3775,18 +3791,11 @@ pub async fn import_subtitles_dialog(
     style: app_core::TextStyle,
     position_y: f32,
 ) -> Result<Option<SubtitleImport>, IpcError> {
-    let (tx, mut rx) = tauri::async_runtime::channel(1);
-    let mut dialog = app
-        .dialog()
-        .file()
-        .add_filter(filter_label, &["srt", "ass", "ssa", "lrc"]);
-    if let Some(window) = app.get_webview_window(crate::MAIN_WINDOW) {
-        dialog = dialog.set_parent(&window);
-    }
-    dialog.pick_file(move |file| {
-        tx.try_send(file).ok();
-    });
-    let Some(path) = rx.recv().await.flatten().and_then(|f| f.into_path().ok()) else {
+    let path = match crate::e2e::subtitles(std::env::var_os(crate::e2e::SUBTITLES_ENV).as_deref()) {
+        Some(path) => Some(path),
+        None => pick_subtitles(&app, filter_label).await,
+    };
+    let Some(path) = path else {
         return Ok(None);
     };
     let parsed = tauri::async_runtime::spawn_blocking(move || read_subtitles(&path))

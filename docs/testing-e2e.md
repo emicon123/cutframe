@@ -55,6 +55,11 @@ never embedded into a normal binary, and the e2e binary is never `target/debug/c
   records a steady tone instead of the PC's microphones (`src-tauri/src/recorder.rs`; only the e2e
   build honours it). Recording specs work on a machine without a microphone and never record the
   room; `pnpm e2e:app` gets the same input.
+- `CUTFRAME_E2E_FAKE_VOICE=1`: text to speech offers one voice, `Test voice`, that speaks a tone
+  (`src-tauri/src/tts.rs`), so it works without installed voices.
+- `CUTFRAME_E2E_SUBTITLES=<data folder>/import-subtitles.ass`: while that file exists, *Import
+  subtitles* reads it instead of opening its native dialog (`src-tauri/src/e2e.rs`). A spec writes it
+  just before the import and deletes it after (`subtitlesFile` in `app.ts`).
 
 It is stopped by pid with `taskkill /PID <pid> /T /F` (the app and its WebView2 processes), never by
 image name, so another Cutframe the user has open is not touched.
@@ -104,14 +109,14 @@ Rules for specs: drive the UI through `data-testid`s; queue dialog answers **bef
 that opens the dialog (an empty queue opens the real native dialog); read state through
 `__cutframeE2E.snapshot()`; never put model logic in TypeScript and never change the project except
 through the UI or an existing tauri-specta command. Dialogs that Rust opens (fonts, subtitle
-import/export) are not covered by the queue.
+import/export) are not covered by the queue; for the subtitle import use `CUTFRAME_E2E_SUBTITLES` (above).
 
 ### Real test media: `CUTFRAME_TEST_MEDIA`
 
 Specs that need real phone footage read the folder from `CUTFRAME_TEST_MEDIA` (design §5, "Real test
 media"; outside the repository) and call `test.skip` with a reason when it is not set. Today that is
 `02-import-relink.spec.ts` › "real phone footage from CUTFRAME_TEST_MEDIA imports", `13-stickers-shapes`, `17-face-blur`,
-`18-object-tracking`, `20-groups-compounds-curves` and the 4K tests of `21-performance`. Set it once
+`18-object-tracking`, `20-groups-compounds-curves`, `22-speech-tools` and the 4K tests of `21-performance`. Set it once
 for the user (PowerShell): `[Environment]::SetEnvironmentVariable('CUTFRAME_TEST_MEDIA', 'D:\cutframe-testmedia', 'User')`.
 
 ### Scenarios
@@ -135,6 +140,7 @@ for the user (PowerShell): `[Environment]::SetEnvironmentVariable('CUTFRAME_TEST
 | `19-voiceover` | task 0610 (F2.78) | Edit → Record voiceover (toolbar button) opens the panel on the synthetic input, the input meter moves; with the countdown off a 1.5 s take lands on a new audio track; a discarded take adds nothing; closing the panel shows the inspector again; Ctrl+Z removes the take in one step |
 | `20-groups-compounds-curves` | task 0640 (F2.90, F2.91, F2.95) | a title and a clip grouped with Ctrl+G move together and ungroup; the hero curve changes the length, one undo takes it back; Alt+G combines two clips, a double-click opens the compound, a trim inside shortens it outside, undo from outside opens it again, Alt+Shift+G takes it apart; a retimed compound says why it is not uncombined; saving, reopening and exporting with a compound open cover the whole project; phone footage looks the same combined and exports with a curve on the compound (skips without `CUTFRAME_TEST_MEDIA`) |
 | `21-performance` | task 0700 | the cache preferences validate the limit and are kept; a proxy made by hand is cancelled from the job list (playback holds it there), made, removed, and Clear cache works while the preview uses it, all without an undo step or unsaved changes; 4K HEVC gets a proxy by itself (job, "P" mark, "Proxy" badge), *Use proxies* switches it off and on, both pictures match; a 4K export with a proxy active equals one without it far closer than a trip through 1080p would (both 4K tests skip without `CUTFRAME_TEST_MEDIA`); a stack of blurs is marked heavy, *Render preview* makes it ready, an edit undoes that, undo finds the same file again, playback runs through it, *Delete rendered preview* removes it; automatic rendering |
+| `22-speech-tools` | task 0720 (F3.09-F3.12) | the phone clip with its sound muted for one second in three: three pauses found, a longer minimum hides them, one unchecked, two cut, one undo brings them and the review back; an imported ASS karaoke file as a transcript: a word cut from video and caption, the Polish hesitation found and cut, each undone in one step; a title read aloud by the fake voice onto a new audio track (skips without `CUTFRAME_TEST_MEDIA`) |
 
 ## 3. Interactive testing with Playwright MCP: `pnpm e2e:app`
 
