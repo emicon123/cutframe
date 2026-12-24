@@ -6,6 +6,7 @@ import type {
   MediaId,
   MediaView_Serialize,
   RenderCacheState,
+  TimeRange,
   TrackId,
   TrackKind,
   TrackView,
@@ -23,6 +24,7 @@ import {
   type TileSource,
 } from "./clipVisuals";
 import { clipRange } from "./clipRange";
+import { drawCutRanges } from "./cutRanges";
 import type { DropPreview } from "./drop";
 import { normalizeRect, type Rect } from "./hitTest";
 import { type ClipMarks, DIAMOND_RADIUS, diamondY } from "./keyframeMarks";
@@ -150,6 +152,8 @@ export type Scene = {
   markers?: readonly Marker[];
   /** In/out range (F2.97); the areas outside it are shaded. */
   range?: TimelineRange;
+  /** What a speech tool is about to cut (task 0720), shaded across the lanes. */
+  cutRanges?: readonly TimeRange[];
   /** The heavy parts of the timeline (task 0700), drawn as a strip on the ruler. */
   renderCache?: ShownRenderCache;
   /** Media whose file is missing; their clips get the offline look. */
@@ -244,6 +248,10 @@ export function drawTimeline(ctx: CanvasRenderingContext2D, scene: Scene) {
     drawTransitions(ctx, track, index, top, scene);
   });
 
+  if (scene.cutRanges) {
+    const bottom = trackTop(tracks.length, trackHeight);
+    drawCutRanges(ctx, scene.cutRanges, viewport, width, RULER_HEIGHT, bottom, theme.invalid);
+  }
   if (scene.range) drawRange(ctx, scene.range, scene);
   if (scene.drop) drawDrop(ctx, scene.drop, scene);
   if (scene.snapLine !== null) drawSnapLine(ctx, scene.snapLine, scene);

@@ -22,10 +22,11 @@ import { exportSubtitles, importSubtitles } from "./captionActions";
 import { CaptionLines } from "./CaptionLines";
 import { captionTracks, pickTrack } from "./captions";
 import { type CaptionMode, openTranscriptionDialog, setCaptionMode, useCaptionStore } from "./captionStore";
+import { SilencesView } from "./SilencesView";
 import { TranscriptView } from "./TranscriptView";
 
 const SUBTITLE_FORMATS: readonly SubtitleFormat[] = ["srt", "txt"];
-const MODES: readonly CaptionMode[] = ["lines", "transcript"];
+const MODES: readonly CaptionMode[] = ["lines", "transcript", "silences"];
 
 export function CaptionsPanel({ tabs }: { tabs?: ReactNode }) {
   const tracks = useProjectStore((s) => s.state?.project.tracks);
@@ -71,6 +72,8 @@ export function CaptionsPanel({ tabs }: { tabs?: ReactNode }) {
       <ModeSwitch mode={mode} />
       {mode === "transcript" && tracks ? (
         <TranscriptView tracks={captions} />
+      ) : mode === "silences" && tracks ? (
+        <SilencesView />
       ) : track && rate ? (
         <CaptionLines track={track} tracks={captions} rate={rate} />
       ) : (

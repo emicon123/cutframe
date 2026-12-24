@@ -73,6 +73,7 @@ import { isZoomWheel } from "@/lib/platform";
 import { formatClipDuration, frameDuration } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { run } from "@/stores/appStore";
+import { cutPreviewStore } from "@/stores/cutPreviewStore";
 import { mediaDragStore, registerDropZone } from "@/stores/mediaDragStore";
 import { displayTime, playheadStore } from "@/stores/playheadStore";
 import { useProjectStore } from "@/stores/projectStore";
@@ -661,6 +662,7 @@ function TimelineCanvas({ contentHeight }: { contentHeight: number }) {
         thumbnailSize: useUiStore.getState().thumbnailSize,
         range: timelineViewStore.getState().range,
         renderCache: shownRenderCache(),
+        cutRanges: cutPreviewStore.getState().ranges,
         offlineLabel: t.timeline.offline,
         drop: dropRef.current,
         selected,
@@ -733,6 +735,7 @@ function TimelineCanvas({ contentHeight }: { contentHeight: number }) {
     const unsubscribeKeyframes = keyframeSelectionStore.subscribe(requestDraw);
     const unsubscribeView = timelineViewStore.subscribe(requestDraw);
     const unsubscribeRenderCache = renderCacheStore.subscribe(requestDraw);
+    const unsubscribeCuts = cutPreviewStore.subscribe(requestDraw);
     // Track height and thumbnail size are preferences; changing them only redraws (F2.93).
     const unsubscribeUi = useUiStore.subscribe((s, prev) => {
       if (s.trackHeight !== prev.trackHeight || s.thumbnailSize !== prev.thumbnailSize) requestDraw();
@@ -845,6 +848,7 @@ function TimelineCanvas({ contentHeight }: { contentHeight: number }) {
       unsubscribeKeyframes();
       unsubscribeView();
       unsubscribeRenderCache();
+      unsubscribeCuts();
       unsubscribeUi();
       products.clear();
       detachPointer();

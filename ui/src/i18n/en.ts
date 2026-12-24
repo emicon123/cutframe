@@ -1946,6 +1946,37 @@ export const en = {
       noTimingsHint: "Imported subtitles usually lack them. Transcribe the speech to cut by words.",
       transcribe: "Transcribe…",
     },
+    /** F3.12: pauses found by their loudness, reviewed, then cut. */
+    silences: {
+      intro: "Finds the pauses in the speech. You choose which ones to cut before anything changes.",
+      analyse: "Find pauses",
+      analyseAgain: "Analyse again",
+      analysing: "Listening for pauses…",
+      busy: "Pauses are already being looked for.",
+      invalid: "There is nothing to hear on this track, or the timeline is longer than 60 minutes.",
+      failed: "The pauses could not be found",
+      removeFailed: "The pauses could not be removed",
+      threshold: "Threshold",
+      thresholdHint: "Sound quieter than this counts as silence. Raise it when background noise hides pauses",
+      suggested: "Use the suggested threshold",
+      minimum: "Shortest",
+      minimumHint: "Pauses shorter than this stay",
+      padding: "Keep around",
+      paddingHint: "How much of each pause stays next to the speech, so words are not clipped",
+      list: "Pauses found",
+      nothing: "No pauses with these settings. Raise the threshold or allow shorter pauses.",
+      selected: (checked: number, all: number) => `${checked} of ${all} selected`,
+      pauseAt: (time: string) => `Cut the pause at ${time}`,
+      play: "Go to 1 second before the pause",
+      /** E.g. "Remove 12 pauses (saves 1:23.4)". */
+      remove: (pauses: number, saved: string) =>
+        pauses === 1 ? `Remove 1 pause (saves ${saved})` : `Remove ${pauses} pauses (saves ${saved})`,
+      removeNone: "Remove pauses",
+      stale:
+        "The sound was edited after the analysis, so these pauses no longer fit. Undo the edit or analyse again.",
+      removed: (pauses: number) =>
+        `${pauses === 1 ? "1 pause removed" : `${pauses} pauses removed`}. Undo brings back the review.`,
+    },
     empty: "No captions yet",
     emptyHint: "Transcribe the speech of the timeline, or import a subtitle file.",
     autoCaptions: "Auto captions…",
