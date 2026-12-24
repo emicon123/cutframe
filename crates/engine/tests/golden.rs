@@ -594,6 +594,13 @@ fn a_10_bit_ramp_stays_smooth_where_8_bits_band() {
         let mut renderer = renderer(scene_gpu(), FailedMedia::Placeholder);
         renderer.set_catalog(effects::bundled());
         let picture = Picture::new(size, render_with(&mut renderer, &project, 0, size));
+        // Three 8 x 8 tiles, to see the pattern when this fails on another adapter.
+        for x0 in [96, 104, 112] {
+            let tile: Vec<_> = (0..8)
+                .map(|y| std::array::from_fn::<_, 8, _>(|x| picture.pixel(x0 + x as u32, y)))
+                .collect();
+            eprintln!("{name} {} params, x {x0}: {tile:?}", grade.len());
+        }
         let means = column_means(&picture);
         means.windows(2).map(|w| w[1] - w[0]).collect()
     };
@@ -995,9 +1002,10 @@ fn flip_mirrors_the_picture() {
         &transformed(|v| v.flip = flip(true, false)),
         10,
     );
+    // Each picture is dithered by at most one code, with a pattern that does not mirror.
     let diff = Diff::of(&mirrored(&upright), &horizontal);
     assert!(
-        diff.max <= 1,
+        diff.max <= 2,
         "a horizontal flip is the mirror image: {diff:?}"
     );
     let vertical = golden(
@@ -1010,7 +1018,7 @@ fn flip_mirrors_the_picture() {
     let both = render(&transformed(|v| v.flip = flip(true, true)), 10);
     let half_turn = render(&transformed(|v| v.rotation.value = 180.0), 10);
     let diff = Diff::of(&Picture::new(WIDE, both), &Picture::new(WIDE, half_turn));
-    assert!(diff.max <= 1, "{diff:?}");
+    assert!(diff.max <= 2, "{diff:?}");
 }
 
 #[test]

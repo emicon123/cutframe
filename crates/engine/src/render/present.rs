@@ -226,6 +226,10 @@ pub(crate) fn letterbox(canvas: (u32, u32), target: (u32, u32)) -> [f32; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::color::dither_offset;
+    use crate::render::GpuContext;
+    use crate::render::compositor::create_canvas;
+    use crate::render::offscreen::{OUTPUT_FORMAT, Readback};
 
     #[test]
     fn letterbox_fits_and_centres_on_whole_pixels() {
@@ -243,5 +247,61 @@ mod tests {
         );
         assert_eq!(letterbox((64, 36), (64, 36)), [0.0, 0.0, 64.0, 36.0]);
         assert_eq!(letterbox((1920, 1080), (0, 0)), [0.0, 0.0, 1.0, 1.0]);
+    }
+
+    /// The shader's dither is `color::dither_offset`: a flat canvas of a value between two codes
+    /// gives the same 8 x 8 pattern on the GPU, equal in R, G and B.
+    #[test]
+    fn a_flat_canvas_is_dithered_like_the_reference() {
+        let gpu = GpuContext::for_tests().expect("the test GPU (WARP on Windows, Metal on macOS)");
+        let size = (16, 16);
+        let (_texture, canvas) = create_canvas(&gpu.device, size);
+        let mut pass = PresentPass::new(&gpu.device, OUTPUT_FORMAT);
+        let mut readback = Readback::new(&gpu.device, size);
+        for code in [100.0f32, 100.3, 100.45, 100.8, 230.6] {
+            // The value an Rgba16Float texel holds: 11 significant bits.
+            let value = code / 255.0;
+            let ulp = 2f32.powi(value.log2().floor() as i32 - 10);
+            let stored = (value / ulp).round() * ulp;
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            let v = f64::from(stored);
+            encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("present.test"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &canvas,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: v,
+                            g: v,
+                            b: v,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.encode(
+                &gpu.device,
+                &gpu.queue,
+                &mut encoder,
+                &canvas,
+                size,
+                &readback.view,
+                size,
+            );
+            readback.encode_copy(&mut encoder);
+            let submission = gpu.queue.submit([encoder.finish()]);
+            let got = readback.read(&gpu, submission).expect("read-back").to_vec();
+            let expected: Vec<u8> = (0..256u32)
+                .flat_map(|i| {
+                    let c = (stored * 255.0 + 0.5 + dither_offset(i % 16, i / 16)).floor() as u8;
+                    [c, c, c, 255]
+                })
+                .collect();
+            assert_eq!(got, expected, "{code}");
+        }
     }
 }

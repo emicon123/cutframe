@@ -272,12 +272,14 @@ fn adjust_cpu_oracle() {
         let project = project(SMALL, Vec::new(), vec![clip], Vec::new());
         let picture = render_fx(&project, 0, &luts);
         let rgb = [colour.r, colour.g, colour.b].map(|c| f32::from(c) / 255.0);
-        let expected = app_core::adjust::basic(rgb, 0.4, -0.3, 0.25, 0.3, -0.2)
-            .map(|c| (c * 255.0).round() as i32);
-        let actual = picture.pixel(32, 18);
+        let expected = app_core::adjust::basic(rgb, 0.4, -0.3, 0.25, 0.3, -0.2).map(|c| c * 255.0);
+        // The mean of one tile of the output dither (ADR-0014).
+        let tile: Vec<_> = picture.pixels_in((32, 16, 40, 24)).collect();
+        let actual: [f32; 3] =
+            std::array::from_fn(|i| tile.iter().map(|p| f32::from(p[i])).sum::<f32>() / 64.0);
         for i in 0..3 {
             assert!(
-                (i32::from(actual[i]) - expected[i]).abs() <= 1,
+                (actual[i] - expected[i]).abs() <= 1.5,
                 "grey {grey:#x}: {actual:?} vs {expected:?}"
             );
         }
