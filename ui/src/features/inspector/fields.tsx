@@ -205,7 +205,7 @@ export function ValueField<T>({
         placeholder={mixed ? t.inspector.mixed : undefined}
         inputMode={inputMode}
         disabled={disabled}
-        className={cn("h-7 text-right tabular-nums", unit && "pr-6")}
+        className={cn("h-7 text-right tabular-nums", unit && (unit.length > 1 ? "pr-8" : "pr-6"))}
         onChange={(event) => setDraft(event.target.value)}
         onBlur={commit}
         onKeyDown={(event) => {

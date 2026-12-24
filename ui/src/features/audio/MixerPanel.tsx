@@ -105,8 +105,8 @@ function TrackStrip({ track }: { track: HeaderTrack }) {
   const muteText = t.timeline.flags.muted;
   return (
     <div role="group" aria-label={name} className={cn(ROW, "border-b py-1.5")} data-testid={testId}>
-      <div className="grid gap-1">
-        <div className="flex items-center gap-1">
+      <div className="grid min-w-0 gap-1">
+        <div className="flex min-w-0 items-center gap-1">
           <Button
             variant="ghost"
             size="icon-xs"
