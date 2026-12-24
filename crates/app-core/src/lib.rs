@@ -9,6 +9,7 @@ pub mod captions;
 pub mod command;
 pub mod document;
 pub mod effects;
+pub mod fillers;
 pub mod lut;
 pub mod media;
 pub mod model;
@@ -16,6 +17,7 @@ pub mod placement;
 pub mod props;
 pub mod serialization;
 pub mod shape;
+pub mod silence;
 pub mod speed_curve;
 pub mod subtitles;
 #[cfg(any(test, feature = "test-support"))]
@@ -31,6 +33,7 @@ pub mod validate;
 pub use animation::{Interpolate, VisualValues};
 pub use captions::CaptionWord;
 pub use document::{Document, EditPhase, HistoryPosition};
+pub use fillers::{FillerLanguage, FillerMatch, FillerTier};
 pub use media::{MediaAsset, MediaId, MediaKind, cover_hash};
 pub use model::{
     CanvasBackground, Clip, ClipFields, ClipId, ClipSource, GroupId, LinkId, LutId, LutItem,
@@ -42,6 +45,7 @@ pub use props::{
     Vec2, VisualProps,
 };
 pub use shape::{DEFAULT_SHAPE_DURATION, ShapeKind, ShapeStroke, ShapeStyle};
+pub use silence::{SilenceSettings, SpeechTrack};
 pub use speed_curve::{CurvePoint, SpeedCurve, SpeedCurveChoice, SpeedCurvePreset, SpeedPoint};
 pub use text::{
     FontRef, TextAlign, TextBackground, TextCase, TextFill, TextGlow, TextGradient, TextHighlight,

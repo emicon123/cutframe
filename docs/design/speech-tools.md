@@ -214,7 +214,7 @@ pub fn speech_clips(project: &Project, track: TrackId) -> Vec<ClipId>;
 ```
 
 Audible: `clip.audio.is_some()`, and the track is not muted and has `volume > 0`. `speech_tracks` lists
-the tracks with at least one speech clip. The default is the main track if listed, else the topmost
+the video and audio tracks with at least one speech clip (not a title track linked to sound). The default is the main track if listed, else the topmost
 audio track, else the first listed. With detached sound, the main track still qualifies through links.
 
 ### 4.2 Envelope (`engine::speech`)
@@ -274,6 +274,8 @@ pub fn find_fillers(track: &Track, language: FillerLanguage) -> Vec<FillerMatch>
 `word_ranges` numbers all words of the track in time order across its captions. A run of consecutive
 selected words is one range, from the first start to the last end, gaps and line breaks included. An
 empty range (zero-length word) is left out; the word still goes to the command as a listed word.
+A caption without word timings ends a run: the words around it are not neighbours, so its speech is
+never cut along unseen. No words at all: `InvalidValue`.
 
 Matching normalises each word: lowercase, then strip non-alphanumeric characters at both ends.
 
@@ -471,7 +473,8 @@ fixture.
 | Envelope of 1 h | 60 s; memory independent of length except the envelope | manual, logged |
 | Transcript of 10 000 words | no dropped frames while playing | manual |
 
-Measured (2026-12-24, release, the development PC): `RemoveTimeRanges` 3.1 ms.
+Measured (2026-12-24, release, the development PC): `RemoveTimeRanges` 3.1 ms;
+`detect_silences` 0.35 ms, `suggest_threshold` 2.1 ms (1 h envelope).
 
 The command makes one project copy and one validation, and finds edges by merging sorted lists.
 Exception: every part of a **compound** carries a copy of its content, so 600 cuts in a compound with

@@ -22,7 +22,7 @@ mod sequence_tests;
 mod shape;
 mod speed;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 mod text;
 mod tracking;
 mod tracks;
