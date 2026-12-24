@@ -5,7 +5,7 @@
 import { copyFileSync, mkdirSync } from "node:fs";
 import { basename, join } from "node:path";
 
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 import type { DialogAnswer, DialogRequest, ProjectSnapshot } from "./api.ts";
 import { workDir } from "./fixtures.ts";
@@ -225,3 +225,10 @@ export async function clickRuler(page: Page, time: number): Promise<void> {
   }, time);
   await page.mouse.click(x, y);
 }
+
+/**
+ * The finished export called `name`. By name, because the export dialog shows the previous export
+ * until a new one starts.
+ */
+export const exportDone = (page: Page, name: string): Locator =>
+  page.locator(`[data-testid="export-done"][data-path*="${name}"]`);

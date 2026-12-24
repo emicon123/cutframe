@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { expect, test, workDir } from "../src/fixtures.ts";
 import { ffprobe, rate } from "../src/ffprobe.ts";
 import { fixture } from "../src/paths.ts";
-import { appendToTimeline, importMedia, newProject } from "../src/ui.ts";
+import { appendToTimeline, exportDone, importMedia, newProject } from "../src/ui.ts";
 
 test("a 2-second 1080p H.264 export probes as expected", async ({ page }, testInfo) => {
   test.setTimeout(240_000);
@@ -32,7 +32,7 @@ test("a 2-second 1080p H.264 export probes as expected", async ({ page }, testIn
   });
   await page.getByTestId("export-start").click();
 
-  const done = page.getByTestId("export-done");
+  const done = exportDone(page, "e2e-export");
   await expect(done).toBeVisible({ timeout: 180_000 });
   const path = (await done.getAttribute("data-path"))!;
   expect(path.toLowerCase().startsWith(workDir().toLowerCase())).toBe(true);
