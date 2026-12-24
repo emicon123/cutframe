@@ -78,7 +78,7 @@ fn warp() -> Arc<GpuContext> {
             assert_eq!(info.backend, "Metal", "{info:?}");
         } else {
             assert!(info.software, "not the software adapter: {info:?}");
-            let _ = "LOCALONLY";
+            assert_eq!(info.backend, "Dx12", "{info:?}");
         }
         Arc::new(gpu)
     }))
