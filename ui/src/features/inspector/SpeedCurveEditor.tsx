@@ -85,10 +85,7 @@ export function SpeedCurveEditor({ points, clip, disabled = false, send }: Speed
           min: CURVE_MIN_SPEED,
           max: CURVE_MAX_SPEED,
           value: point.speed,
-          valueText: tc.pointValue(
-            speedFactorText(point.speed),
-            Math.round((point.x / CURVE_FULL) * 100),
-          ),
+          valueText: tc.pointValue(speedFactorText(point.speed), Math.round((point.x / CURVE_FULL) * 100)),
           readout: t.inspector.speed.preset(speedFactorText(point.speed)),
           vertical: isEndPoint(points, index),
         }))}

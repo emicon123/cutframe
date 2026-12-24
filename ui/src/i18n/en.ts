@@ -1722,7 +1722,7 @@ export const en = {
         hint: "Drag a point. Double-click to add or remove one.",
         addPoint: "Add point",
         point: (n: number, count: number) => `Point ${n} of ${count}`,
-        pointValue: (x: number, y: number) => `${x} → ${y}`,
+        pointValue: (x: string, y: number) => `${x} → ${y}`,
       },
       auto: "Auto",
       autoHint: "Correct white balance, exposure and levels from the frame at the playhead",

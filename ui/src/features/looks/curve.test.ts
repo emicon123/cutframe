@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import type { CurveDomain, Vec2 } from "@/bindings";
+import type { CurveDomain } from "@/bindings";
 
 import cases from "../../../../crates/app-core/tests/fixtures/curve-samples.json";
 import {
+  type ControlPoint,
   CURVE_MAX_POINTS,
   curvePath,
   dragPoint,
@@ -18,7 +19,7 @@ import {
   widestGap,
 } from "./curve";
 
-const S_CURVE: Vec2[] = [
+const S_CURVE: ControlPoint[] = [
   { x: 0, y: 0 },
   { x: 0.25, y: 0.1 },
   { x: 0.75, y: 0.9 },
@@ -51,7 +52,7 @@ describe("neutral curves", () => {
       expect(shownPoints(domain, [])).toBe(shown);
       expect(storedPoints(domain, shown)).toEqual([]);
     }
-    expect(shownPoints("tone", S_CURVE)).toBe(S_CURVE);
+    expect(shownPoints("tone", S_CURVE)).toEqual(S_CURVE);
     expect(storedPoints("tone", S_CURVE)).toEqual(S_CURVE);
   });
 });

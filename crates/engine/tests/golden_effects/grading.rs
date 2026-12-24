@@ -17,6 +17,11 @@ fn curve_param(list: &[(f32, f32)]) -> ParamValue {
     ParamValue::Curve(points(list))
 }
 
+/// A master curve that is about three times as steep as the diagonal around middle grey.
+pub(super) fn steep_curve() -> ParamValue {
+    curve_param(&[(0.3, 0.0), (0.7, 1.0)])
+}
+
 fn video_scene(params: &[(&str, ParamValue)]) -> Project {
     let video = asset("h264-aac.mp4");
     let mut clip = with_visual(media_clip(&video, Time::ZERO, ms(1000), Time::ZERO), |v| {
@@ -192,6 +197,7 @@ fn many_curved_clips_in_one_frame_keep_their_own_curves() {
                 curve_param(&[(0.0, level(i)), (1.0, level(i))]),
             )],
         )];
+        clip.renew_effect_ids();
         let visual = clip.visual.as_mut().unwrap();
         visual.scale.value = Vec2 { x: 0.05, y: 1.0 };
         visual.position.value.x = (i as f32 + 0.5) / 20.0 - 0.5;

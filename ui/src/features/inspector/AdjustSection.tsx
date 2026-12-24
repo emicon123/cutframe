@@ -205,9 +205,7 @@ function HslSliders({ group, ...rest }: Parameters<typeof Sliders>[0]) {
       const instance = lookOf(item.clip, "adjust", rest.kinds);
       return (
         instance !== null &&
-        hslParams(of).some(
-          (id) => isParamAnimated(instance, id) || (instance.params[id]?.value ?? 0) !== 0,
-        )
+        hslParams(of).some((id) => isParamAnimated(instance, id) || (instance.params[id]?.value ?? 0) !== 0)
       );
     });
   return (

@@ -5,11 +5,12 @@
 import { RotateCcw } from "lucide-react";
 import { useState } from "react";
 
-import type { CurveDomain, ParamInfo_Serialize, Vec2 } from "@/bindings";
+import type { CurveDomain, ParamInfo_Serialize } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { localized } from "@/features/library/effects";
 import { ensureAdjust, lookParamSender } from "@/features/looks/lookActions";
 import {
+  type ControlPoint,
   CURVE_MAX_POINTS,
   curvePath,
   dragPoint,
@@ -79,12 +80,16 @@ export function CurvesGroup({
 
   const ids = targets.map((item) => item.clip.id);
   const sender = lookParamSender(ids, "adjust", param.id);
-  const send = (value: readonly Vec2[], phase: Parameters<typeof sender>[1]) =>
+  const send = (value: readonly ControlPoint[], phase: Parameters<typeof sender>[1]) =>
     sender(storedPoints(domain, value), phase);
   const name = localized(param.name, locale);
   const percent = (value: number) => Math.round(value * 100);
   /** The value under a point: an output level, or a change from -100 to 100. */
   const amount = (y: number) => (domain === "tone" ? percent(y) : percent(y * 2 - 1));
+
+  /** "25 → 14", or "120° → 60" on a hue curve. */
+  const reading = ({ x, y }: ControlPoint) =>
+    tc.pointValue(domain === "hue" ? `${Math.round(x * 360)}°` : String(percent(x)), amount(y));
 
   const add = (at: { x: number; y: number } | null) => {
     const added = at
@@ -127,11 +132,8 @@ export function CurvesGroup({
         </Button>
       </div>
       {/* A drag on clips without `adjust` adds a neutral one first, so its updates have a target. */}
-      <div
-        className="flex flex-wrap gap-1.5"
-        onPointerDownCapture={() => !disabled && ensureAdjust(ids)}
-      >
-        <PointGraph<readonly Vec2[]>
+      <div className="flex flex-wrap gap-1.5" onPointerDownCapture={() => !disabled && ensureAdjust(ids)}>
+        <PointGraph<readonly ControlPoint[]>
           // Another curve is another graph: focus and open drags do not carry over.
           key={param.id}
           points={points.map((point, index) => ({
@@ -140,8 +142,8 @@ export function CurvesGroup({
             min: domain === "tone" ? 0 : -100,
             max: 100,
             value: amount(point.y),
-            valueText: tc.pointValue(percent(point.x), amount(point.y)),
-            readout: tc.pointValue(percent(point.x), amount(point.y)),
+            valueText: reading(point),
+            readout: reading(point),
             vertical: false,
           }))}
           label={name}
@@ -165,7 +167,10 @@ export function CurvesGroup({
           overlay={
             <div
               aria-hidden
-              className={cn("pointer-events-none absolute inset-x-0 -bottom-2 h-1 rounded-full", AXES[domain])}
+              className={cn(
+                "pointer-events-none absolute inset-x-0 -bottom-2 h-1 rounded-full",
+                AXES[domain],
+              )}
             />
           }
         >

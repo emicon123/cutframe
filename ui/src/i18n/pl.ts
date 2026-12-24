@@ -1555,7 +1555,7 @@ export const pl: Translations = {
         hint: "Przeciągnij punkt. Dwuklik dodaje lub usuwa punkt.",
         addPoint: "Dodaj punkt",
         point: (n: number, count: number) => `Punkt ${n} z ${count}`,
-        pointValue: (x: number, y: number) => `${x} → ${y}`,
+        pointValue: (x: string, y: number) => `${x} → ${y}`,
       },
       auto: "Auto",
       autoHint: "Popraw balans bieli, ekspozycję i poziomy na podstawie klatki w miejscu głowicy",

@@ -100,16 +100,7 @@ export const ADJUST_GROUP_IDS = ["light", "colour", "tone", "hsl", "curves", "de
 export type AdjustGroupId = (typeof ADJUST_GROUP_IDS)[number] | "other";
 
 /** The colours of the HSL sliders (`hsl<Colour>Hue`, `Sat`, `Lum`), round the hue circle. */
-export const HSL_COLOURS = [
-  "Red",
-  "Orange",
-  "Yellow",
-  "Green",
-  "Aqua",
-  "Blue",
-  "Purple",
-  "Magenta",
-] as const;
+export const HSL_COLOURS = ["Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta"] as const;
 
 export type HslColour = (typeof HSL_COLOURS)[number];
 

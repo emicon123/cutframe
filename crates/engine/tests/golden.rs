@@ -580,16 +580,16 @@ fn column_means(picture: &Picture) -> Vec<f64> {
 }
 
 /// Task 0750 "done when": a graded 10-bit source shows no banding that the 8-bit path shows
-/// (ADR-0014). The same slow grey ramp from a 10-bit and an 8-bit file, as it is and through a
-/// strong `adjust`.
+/// (ADR-0014). The same slow grey ramp from a 10-bit and an 8-bit file, as it is, through a strong
+/// `adjust`, through a steep curve, and through HSL (task 0760; tinted first, greys have no hue).
 #[test]
 fn a_10_bit_ramp_stays_smooth_where_8_bits_band() {
     let _serial = serial();
     let size = (512, 64);
-    let steps = |name: &str, grade: &[(&str, f32)]| -> Vec<f64> {
+    let steps = |name: &str, grade: &app_core::effects::EffectInstance| -> Vec<f64> {
         let ramp = asset(name);
         let mut clip = media_clip(&ramp, Time::ZERO, ms(300), Time::ZERO);
-        clip.effects = vec![effects::adjust(grade)];
+        clip.effects = vec![grade.clone()];
         let project = project(size, vec![ramp], vec![clip], Vec::new());
         let mut renderer = renderer(scene_gpu(), FailedMedia::Placeholder);
         renderer.set_catalog(effects::bundled());
@@ -599,13 +599,26 @@ fn a_10_bit_ramp_stays_smooth_where_8_bits_band() {
     };
     let flat = |steps: &[f64]| steps.iter().filter(|s| s.abs() < 0.05).count();
     let largest = |steps: &[f64]| steps.iter().copied().fold(0.0, f64::max);
-    let strong: &[(&str, f32)] = &[
+    let strong = effects::adjust(&[
         ("exposure", 0.2),
         ("contrast", 1.0),
         ("whites", 1.0),
         ("blacks", -1.0),
-    ];
-    for (grade, least) in [(&[][..], 0.2), (strong, 1.0)] {
+    ]);
+    let curve = compounds::effect("adjust", &[("curveMaster", grading::steep_curve())]);
+    let hsl = effects::adjust(&[
+        ("temperature", 1.0),
+        ("hslOrangeSat", 1.0),
+        ("hslOrangeLum", 1.0),
+        ("hslYellowSat", 1.0),
+        ("hslYellowLum", 1.0),
+    ]);
+    for (grade, least) in [
+        (&effects::adjust(&[]), 0.2),
+        (&strong, 1.0),
+        (&curve, 1.0),
+        (&hsl, 0.2),
+    ] {
         let fine = steps("grey-ramp-10bit.mkv", grade);
         let coarse = steps("grey-ramp-8bit.mkv", grade);
         eprintln!("10-bit steps {fine:.2?}\n8-bit steps {coarse:.2?}");

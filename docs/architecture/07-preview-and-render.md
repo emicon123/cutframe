@@ -548,7 +548,7 @@ flowchart TB
   `RenderPlan.layers` at its track's place. `PlanOptions { bypass_looks }` drops all of them
   (the before/after split); `build_plan_with` is `build_plan_options` with the defaults.
 - **Running packages** (`render/fx.rs`). The engine generates every pass module: a prelude
-  (`FxFrame` uniform, `src`/`prev`/`src_b`/`fx_lut_tex` bindings, `fx_sample`, `fx_luma`,
+  (`FxFrame` uniform, `src`/`prev`/`src_b`/`fx_lut_tex`/`fx_curve_tex` bindings, `fx_sample`, `fx_luma`,
   `fx_(un)premultiply`, `fx_hash`, `fx_to_linear`/`fx_to_display` (2.2), `fx_saturation`,
   `fx_lut`), the `Params` struct laid out from the manifest (f32/i32/u32, `vec2`, `vec4` colours,
   at most 256 bytes), the package's `shader.wgsl`, and a fullscreen-triangle wrapper that calls the

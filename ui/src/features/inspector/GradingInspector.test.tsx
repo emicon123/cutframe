@@ -170,12 +170,12 @@ describe("curves (F3.26)", () => {
   });
 
   it("adds, removes and resets", async () => {
-    const points = [
+    const [start, middle, end] = [
       { x: 0, y: 0 },
       { x: 0.5, y: 0.7 },
       { x: 1, y: 1 },
     ];
-    show([adjust({ curveMaster: { value: points } })], "curves");
+    show([adjust({ curveMaster: { value: [start, middle, end] } })], "curves");
     expect(screen.getByTestId("inspector-adjust-curve-curveMaster").dataset.set).toBe("true");
     expect(screen.getByTestId("inspector-adjust-curve-curveHueSat").dataset.set).toBe("false");
 
@@ -186,7 +186,7 @@ describe("curves (F3.26)", () => {
     fireEvent.click(screen.getByTestId("inspector-adjust-curve-reset"));
     await settle();
     expect(sent("setEffectParam")).toEqual([
-      setCurve("curveMaster", [points[0]!, { x: 0.25, y: 0.5 }, points[1]!, points[2]!]),
+      setCurve("curveMaster", [start, { x: 0.25, y: 0.5 }, middle, end]),
       // Back to the diagonal: stored as the neutral curve.
       setCurve("curveMaster", []),
       setCurve("curveMaster", []),
@@ -203,6 +203,8 @@ describe("curves (F3.26)", () => {
     // One point per main colour, in the middle.
     expect(screen.getAllByRole("slider", { name: /^Point/ })).toHaveLength(6);
     expect(point(0).getAttribute("aria-valuenow")).toBe("0");
+    act(() => point(2).focus());
+    expect(screen.getByTestId("adjust-curve-readout").textContent).toBe("120° → 0");
   });
 
   it("puts the first curve on a clip without adjust with one command", async () => {
