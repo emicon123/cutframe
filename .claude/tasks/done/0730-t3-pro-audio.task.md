@@ -12,15 +12,15 @@ Clean, consistent sound for voice-led videos.
 These rows have not been audited yet (`?`). First check the code, set each row's status in the
 catalog, and drop anything already `done` from the scope.
 
-- [ ] `F3.13` Loudness normalisation to a target (LUFS) — *?*
-- [ ] `F3.14` Noise reduction — *?*
-- [ ] `F3.15` Voice enhancement — *?*
-- [ ] `F3.16` Automatic ducking (music lowers under voice) — *?*
-- [ ] `F3.17` Voice changer / voice effects (pitch, robot, echo, reverb, telephone, chipmunk, monster) — *?*
-- [ ] `F3.18` Equaliser — *?*
-- [ ] `F3.19` Compressor / limiter — *?*
-- [ ] `F3.22` Audio fade curve shapes — *?*
-- [ ] `F3.24` Audio mixer panel — *?*
+- [x] `F3.13` Loudness normalisation to a target (LUFS) — *?*
+- [x] `F3.14` Noise reduction — *?*
+- [x] `F3.15` Voice enhancement — *?*
+- [x] `F3.16` Automatic ducking (music lowers under voice) — *?*
+- [x] `F3.17` Voice changer / voice effects (pitch, robot, echo, reverb, telephone, chipmunk, monster) — *?*
+- [x] `F3.18` Equaliser — *?*
+- [x] `F3.19` Compressor / limiter — *?*
+- [x] `F3.22` Audio fade curve shapes — *?*
+- [x] `F3.24` Audio mixer panel — *?*
 
 ## Scope
 
@@ -34,3 +34,9 @@ catalog, and drop anything already `done` from the scope.
 - each row above is updated in `docs/feature-catalog.md` (status + short evidence note); partial rows say what is missing
 - `pnpm check` passes; after any IPC change `pnpm bindings` is re-run and `ui/src/bindings.ts` committed
 - architecture rules in `CLAUDE.md` hold (model changes are undoable commands, no frames over JSON IPC, integer flicks, LGPL-only FFmpeg, no reference-product names or assets)
+
+## Result (2026-12-24, on a branch)
+
+Design: `docs/design/pro-audio.md`. Written with the PC switched off. Not manually tested: nobody has
+listened to the effects on real recordings or used the panels in the app on Windows, so the catalog
+rows are `partial` until then.

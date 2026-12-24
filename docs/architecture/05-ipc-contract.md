@@ -158,6 +158,7 @@ released, and `edit` only publishes when the closure reports a change (`state.rs
 | `removeTrack` | `id` | — | Refuses the main track |
 | `renameTrack` | `id`, `name` | — | Non-empty |
 | `setTrackVolume` | `track`, `volume: number`, `phase` | — | Task 0610 (F2.81); linear 0..=4; gesture; works on locked tracks; the current value records nothing; `invalidEdit` for an unknown track or a value out of range |
+| `setTrackAudio` | `track`, `audio: TrackAudio`, `phase` | — | Task 0730 (F3.16, F3.24); the whole mixer strip; gesture; works on locked tracks; `invalidEdit` for an unknown track or a setting out of range |
 | `setMasterVolume` | `volume: number`, `phase` | — | Task 0610 (F2.81); linear 0..=4; gesture; `invalidEdit` out of range |
 | `setMasterLimiter` | `enabled: boolean` | — | Task 0611; the −1 dBTP master true-peak limiter on/off; one history entry (`setMasterLimiter`), none when unchanged |
 | `renameProject` | `name` | — | Non-empty |
@@ -376,7 +377,19 @@ English only; it helps their spelling and does not promise that every one is kep
 `src-tauri/src/{silence,tts}.rs` (`tts/windows.rs` WinRT, `tts/macos.rs` `/usr/bin/say`),
 `app_core::{silence, transcript, fillers}`, `engine::speech::speech_envelope`.
 
-### 4.6f Beats (task 0740, design `beats.md` §6)
+### 4.6f Sound jobs (task 0730, design `pro-audio.md` §5)
+
+| Command | Returns | Notes |
+|---|---|---|
+| `normalizeLoudness(target)` | `JobId` | Finds the master volume that brings the main timeline to `target` LUFS (−40..=−5), limiter included; stage `measuringLoudness` |
+| `normalizeClips(clips, target)` | `JobId` | Measures each clip alone and scales its volume; stage `measuringLoudness` |
+| `reduceNoise(clips)` | `JobId` | Learns each clip's background noise and turns noise reduction on (at 50 % where it was off); stage `analysingNoise` |
+
+One of them at a time (`busy`); `invalidEdit` for a target out of range or no clip with sound on an
+unlocked track. Each is one undo step, made once no gesture is open; clips deleted or locked while
+it measured are left out. `sound-job-report`, then `job-finished`.
+
+### 4.6g Beats (task 0740, design `beats.md` §6)
 
 | Command | Returns | Notes |
 |---|---|---|
@@ -520,6 +533,7 @@ jobs are logged in `JobHandle::finish` (`warn`; `cancelled` at `info`). Log file
 | `preview-pointer` | `PreviewPointer { kind, x, y, button, buttons, ctrl, shift, alt, meta, deltaY }` | ADR-0005 amendment 2026-12-15, Windows only. From the preview window's procedure (main thread), one per mouse message over the native preview, not coalesced. `kind` is `down` / `move` / `up` / `cancel` / `wheel` / `dblclick`; `x`, `y` in preview-window pixels (§4.7), outside the window while the mouse is captured (from the first `down` to the `up` that leaves no button held); `button` 0 left, 1 middle, 2 right; `buttons` after the message, DOM bits (1 left, 2 right, 4 middle); `deltaY` for `wheel` in DOM sign, 100 per notch. A left double click is `down`, `up`, `dblclick`; a capture lost any other way (hidden preview, another window, app deactivated) is `cancel`. The window never takes keyboard focus. The UI re-dispatches each as a DOM event on the preview slot |
 | `playback-tick` | `PlaybackTick { time, state, rate, looping, seek, droppedFrames, target }` | From the render thread: at most 60 Hz while playing, and once after every play, pause, shuttle, seek, step, loop toggle, target change, preroll end, end of playback, project replacement and audio device loss (not after a skim change) |
 | `loudness-report` | `{ jobId, measurement: LoudnessMeasurement }` | Once per successful `measureLoudness`, just before its `job-finished`. `LoudnessMeasurement { integrated?, range?, truePeak?, maxMomentary?, maxShortTerm?, target, suggestedMasterVolume?, revision }`: LUFS / LU / dBTP, `null` = not measurable (silence or below −70 LUFS); `target` = −14 (YouTube); `suggestedMasterVolume` = the master volume that reaches the target (0..=4), `null` within 1 LU; `revision` = the `ProjectState.revision` measured (task 0611 B3) |
+| `sound-job-report` | `{ jobId, changed, skipped, limited, integrated? }` | Once per successful normalising or noise job (4.6f), just before its `job-finished`: counts of clips changed, without anything to measure, and stopped at the top of the volume range; `integrated` = the timeline's loudness after normalising it (task 0730) |
 | `audio-levels` | `AudioLevels { master: StereoLevel { left, right }, reduction, loudness?, tracks: TrackLevel { track, peak }[] }` | From the render thread's tick reporter: at most 30 Hz while playing at 1x, levels of what the audio clock says is audible (linear, 1.0 = 0 dBFS; master after the master volume and the limiter, before the clamp, task 0611; `reduction` the limiter's largest gain reduction in the window, dB ≥ 0; listed tracks had a sounding voice, at most 32); `loudness` = `LiveLoudness { momentary?, shortTerm?, integrated?, truePeak? }`, the newest reading (10 Hz) audible in the window, else `null` (keep the last; integrated and true peak restart with each play or seek, task 0611 B3); once with zeros, no tracks and no loudness when playback stops. Never while paused, scrubbing or shuttling (task 0610 B2) |
 | `recorder-status` | `RecorderStatus { state: monitoring \| recording \| closed, peak, recorded: Time, problem: deviceLost \| writeFailed \| droppedAudio \| null }` | From the `audio-recorder` thread while a recorder is open: at most 30 Hz and on every state change (`peak` = mono input peak since the last event, linear; `recorded` = take length so far). `closed` once on `closeRecorder` or after a lost device (an active take is then kept and added as on Stop). `problem` is sticky until the next take (task 0610 B4) |
 | `mcp-status-changed` | `McpStatus` | The MCP bridge started, stopped or failed (start-up, `setMcpEnabled`, a listen error) |
@@ -546,7 +560,7 @@ report. A `mediaOffline` failure also marks the media offline (`project-changed`
 | View | Extra over the model | Deliberately absent |
 |---|---|---|
 | `ProjectView` | `openCompounds` (`{ clip, name }[]`, outermost first; empty = the main timeline): while it is not empty, `tracks`, `mainTrack`, `magnetic`, `markers` and `duration` are the open compound's; `duration` (also carries `masterVolume`, task 0610, and `masterLimiter`, task 0611) | `schemaVersion` |
-| `TrackView` | — | — |
+| `TrackView` | `audio` (the mixer strip, task 0730; absent while neutral) | — |
 | `ClipView` | `speedCurve` (absent for a constant speed; task 0640): `points` of the visible window for the editor and `map` (clip offset → media time, 8 entries per piece, linear between) for drawing; `source` is a view enum (`ClipSourceView`, exported as `ClipSource`) without the raw curve; its `compound` variant (task 0640) has `sourceIn`, `speed`, `reverse`, `contentDuration` and `clipCount`, never the clips inside; `sourceDuration` (trim limit: the media, or the content of a compound); `effects[].missing` (task 0540); `transition` (`TransitionView` with `missing`) and `handles` (video-track clips; task 0550) | — |
 | `LutView` | `missing` (the file did not read or parse this session) | `relative` path |
 | `MediaView` | `fileName`, `displayWidth/Height` (upright), `status`, `usedBy`, `previewVersion`, `filmstrip` | `fingerprint`, `size`, `modified`, `relative` path |
@@ -578,7 +592,7 @@ Long work is a job, not a blocking command: `importMedia`, `relinkMedia`, `relin
   shutdown wake it. Playback alone also holds the pool's background queue.
 - A `JobRequest` may carry a key: an unfinished, not cancelled job of the same kind and key is
   returned instead of a second one.
-- Kinds that answer `busy` (captions, silence analysis, beat detection, face blur, tracking, export) keep the running id in a `JobSlot`;
+- Kinds that answer `busy` (captions, silence analysis, beat detection, sound jobs, face blur, tracking, export) keep the running id in a `JobSlot`;
   the job body owns its `SlotToken`, so the slot is free however the job ends.
 - `JobKind` says what a job is for and never changes; `JobState` is `queued`, `running` or `paused`.
   `mediaCheck` and `encoderProbe` are not listed. A `JobRequest::quiet` job is listed only once it
@@ -586,7 +600,8 @@ Long work is a job, not a blocking command: `importMedia`, `relinkMedia`, `relin
 - `JobStage` is a stable key: `probing`, `generatingPreviews`, `checkingMedia`, `searchingFolder`,
   `probingEncoders`, `exportPreparing`, `exportEncoding`, `exportFinalizing`, `downloadingModel`,
   `extractingAudio`, `transcribing`, `detectingFaces`, `trackingObject`, `measuringLoudness`,
-  `aligningTake`, `makingProxy`, `renderingPreview`, `analysingSpeech`, `synthesisingSpeech`. A job may change its
+  `aligningTake`, `makingProxy`, `renderingPreview`, `analysingSpeech`, `synthesisingSpeech`,
+  `analysingNoise`. A job may change its
   stage while it runs (`JobContext::set_stage`); the next `job-progress` carries the new stage even
   if the progress did not move.
 - `progress` is `null` until the total is known (folder walking) and `0..=1` afterwards.

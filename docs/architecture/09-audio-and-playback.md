@@ -22,6 +22,7 @@ picks the frame for that time. Without an output device the same path runs on wa
 | Ring and `AudioBlock` | `crates/engine/src/audio/ring.rs` | implemented |
 | Real-time callback | `crates/engine/src/audio/callback.rs` (`OutputCallback`) | implemented |
 | Mixer (shared with export), `MixLevels` | `crates/engine/src/audio/mix.rs` (`mix_block`) | implemented |
+| Clip effects, track strips, ducking | `crates/engine/src/audio/fx/` (`FxRack`) | implemented (0730, section 6.5) |
 | Master stage: read-ahead true-peak limiter (−1 dBTP), final clamp | `crates/engine/src/audio/master.rs` (`MasterBus`), `limiter.rs`, `oversample.rs` | implemented (0611 B2, section 6.2) |
 | Level meters: level ring, `take_due`, `AudioEngine::take_levels`, `audio-levels` | `crates/engine/src/audio/levels.rs`, `src-tauri/src/preview/mod.rs` (`LevelThrottle`) | implemented (0610 B2) |
 | Loudness (EBU R128 via `ebur128`): live meter, export measurement, `measureLoudness` job | `crates/engine/src/audio/loudness.rs` (`LoudnessMeter`, `measure_timeline`), `src-tauri/src/loudness.rs` | implemented (0611 B3, section 6.3) |
@@ -290,6 +291,23 @@ warning; cancel ends the job `cancelled`), then `probing`: probe the WAV with th
 `AddVoiceover` on a new "Voiceover N" track through `edit_when_idle` (`recordVoiceover`, one undo
 step), `media-added`. The job logs the drift in ppm, the fit spans and residuals. A take the job
 cannot add stays on disk and is logged.
+
+### 6.5 Effects, strips and ducking (0730, `design/pro-audio.md` §4)
+
+The full gain path of `mix_block`: voice PCM → channel mode → **clip chain** (noise reduction, pitch,
+enhancement, equaliser, compressor, voice effect) → clip volume × fade (shaped by `FadeCurve`) × pan →
+sum of the track → **track strip** (equaliser, compressor, ducking) → track volume × pan → sum.
+It works in pieces of `MIX_CHUNK_FRAMES`. With a ducked track the others are mixed first, and their sum
+without `Ignore` tracks drives the ducking.
+
+- Filters, envelopes and delay lines live in one `FxRack` per `AudioSources`, lent to the mixer
+  (`PcmProvider::take_rack` / `put_rack`). `AudioSources::dry()` has none: transcription and silence
+  detection hear clips without effects. Scrub grains are dry too.
+- A chain knows the time it expects next and starts anew after a jump. Touching clips hand it over.
+- Noise reduction and pitch need later sound: the clip chain reads ahead, so nothing is delayed.
+- Building a chain may allocate on the feeder; running one never does (`tests/audio_fx_alloc.rs`).
+- `normalize_timeline` (`loudness.rs`), `clip_loudness` and `clip_noise` (`clip.rs`) serve the sound jobs
+  ([05](05-ipc-contract.md) §4.6f).
 
 ## 7. Audio pace and the time stage (0370)
 

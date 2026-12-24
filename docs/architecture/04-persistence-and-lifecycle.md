@@ -9,7 +9,7 @@
 
 | File | Folder | Schema | Written by |
 |---|---|---|---|
-| `<name>.cutframe` | wherever the user saves | project, `schemaVersion` 20 | Save / Save As |
+| `<name>.cutframe` | wherever the user saves | project, `schemaVersion` 21 | Save / Save As |
 | `<name>.cutframe.v<n>.bak` | next to the project | the untouched older file | first save over a file loaded from version `n` |
 | `preferences.json` | app **config** dir (roaming) | preferences, version 6 | Preferences → Save |
 | `presets.json` | app **config** dir | user presets, version 1: `adjust` look presets (task 0540) and `textPresets` `{ id, name, style }` (task 0590, at most 200; an invalid style is dropped with a warning on read) | `savePreset` / `deletePreset`, `saveTextPreset` / `deleteTextPreset` |
@@ -40,7 +40,7 @@ The project is pretty-printed JSON of the model in camelCase, tagged unions for 
 
 ```jsonc
 {
-  "schemaVersion": 20,
+  "schemaVersion": 21,
   "id": "0193…",                     // UUID v7
   "name": "Trip 2026",
   "settings": { "width": 1920, "height": 1080,
@@ -104,7 +104,7 @@ Key rules:
 ```mermaid
 flowchart LR
   read["read UTF-8 text"] --> json["parse JSON"]
-  json --> version{"schemaVersion present and 1..=20?"}
+  json --> version{"schemaVersion present and 1..=21?"}
   version -- "no" --> malformed["malformedProject"]
   version -- "> 20" --> newer["projectTooNew"]
   version -- "yes" --> migrate["migrate step by step"]
@@ -144,6 +144,7 @@ loads a file written by the previous version (`crates/app-core/tests/fixtures/pr
 | v17 → v18 | clip groups (design `compound-group-speed-curves.md` §6, task 0640) | `Clip.group` is optional on read and omitted when absent, so only the version is bumped (`groups_step`); fixture `project-v18.json` has a group over two tracks with one member linked to its sound |
 | v18 → v19 | speed curves (design `compound-group-speed-curves.md` §6, task 0640) | the `curve` of a media source is optional on read and omitted when absent, so only the version is bumped (`speed_curves_step`); fixture `project-v19.json` has a curved clip and a split, reversed curved clip, both with linked sound |
 | v19 → v20 | compound clips (design `compound-group-speed-curves.md` §6, task 0640) | no older file has a `compound` source, so only the version is bumped (`compounds_step`); fixture `project-v20.json` has a compound with a speed curve that holds a titled group, linked sound and another compound |
+| v20 → v21 | pro audio (design `pro-audio.md` §3.5, task 0730) | effects, fade shapes and mixer strips are optional on read and omitted when neutral, so only the version is bumped (`pro_audio_step`); fixture `project-v21.json` has a clip with every effect, shaped fades and a ducked track |
 
 Steps that write a source shape write it as a **literal** of their own version (v2 → v3 writes
 `{ "kind": "text", "content" }`), never by serializing today's model types, so later model changes
