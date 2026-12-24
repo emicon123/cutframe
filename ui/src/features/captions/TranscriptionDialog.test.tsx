@@ -83,6 +83,7 @@ describe("TranscriptionDialog (F3.01)", () => {
           positionY: 0.38,
           maxChars: 32,
           allowDownload: true,
+          keepFillers: false,
         },
       },
     ]);

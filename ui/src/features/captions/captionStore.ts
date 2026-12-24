@@ -17,10 +17,18 @@ export type TranscriptionJob = {
   cancelling: boolean;
 };
 
+/** What the captions panel shows: the caption lines or one of the speech tools. */
+export type CaptionMode = "lines" | "transcript" | "silences";
+
 /** Where *Split caption at the cursor* splits: a caption field's caret, in UTF-8 bytes. */
 export type CaptionCaret = { clip: ClipId; at: number };
 
 type CaptionStore = {
+  mode: CaptionMode;
+  /** The track the speech tools cut along; `null` or a gone one takes Rust's default. */
+  speechTrack: TrackId | null;
+  /** *Also cut the picture*, where the speech track leaves a choice. */
+  cutMain: boolean;
   dialogOpen: boolean;
   job: TranscriptionJob | null;
   /** The caption track the panel shows; `null` picks the topmost one. */
@@ -32,12 +40,27 @@ type CaptionStore = {
 };
 
 export const useCaptionStore = create<CaptionStore>()(() => ({
+  mode: "lines",
+  speechTrack: null,
+  cutMain: true,
   dialogOpen: false,
   job: null,
   track: null,
   applyToAll: true,
   caret: null,
 }));
+
+export function setCaptionMode(mode: CaptionMode): void {
+  useCaptionStore.setState({ mode });
+}
+
+export function setSpeechTrack(speechTrack: TrackId): void {
+  useCaptionStore.setState({ speechTrack });
+}
+
+export function setCutMain(cutMain: boolean): void {
+  useCaptionStore.setState({ cutMain });
+}
 
 export function openTranscriptionDialog(): void {
   useCaptionStore.setState({ dialogOpen: true });

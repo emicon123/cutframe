@@ -30,6 +30,7 @@ const SELF_EXPLAINING_KINDS: ReadonlySet<string> = new Set([
   "overlap",
   "trackLocked",
   "mediaTooShort",
+  "stale",
   "cancelled",
 ] satisfies IpcError["kind"][]);
 

@@ -68,7 +68,7 @@ export function StatusBar() {
           type="button"
           role="status"
           className="flex min-w-0 items-center gap-1.5 rounded-sm hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
-          onClick={openTranscriptionDialog}
+          onClick={() => openTranscriptionDialog()}
         >
           <Captions className="size-3.5 shrink-0" aria-hidden />
           <span className="truncate tabular-nums">{transcription}</span>

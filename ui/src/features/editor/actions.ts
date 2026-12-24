@@ -927,7 +927,7 @@ export const ACTIONS: readonly Action[] = [
     id: "auto-captions",
     label: t.edit.autoCaptions,
     enabled: editing,
-    run: openTranscriptionDialog,
+    run: () => openTranscriptionDialog(),
   },
   {
     id: "merge-captions",

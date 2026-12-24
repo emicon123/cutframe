@@ -34,6 +34,7 @@ import {
   type UiLanguage,
   type VideoCodec,
 } from "@/bindings";
+import type { CaptionMode } from "@/features/captions/captionStore";
 import type { PresetLabel } from "@/features/export/presets";
 import type { TextPresetId, TextTemplateId } from "@/features/text/presets";
 
@@ -857,6 +858,10 @@ export const en = {
       extractAudio: "Extract Audio",
       groupClips: "Group Clips",
       ungroupClips: "Ungroup Clips",
+      removeSilences: "Remove Silences",
+      cutWords: "Cut Words",
+      removeFillerWords: "Remove Filler Words",
+      textToSpeech: "Read Aloud",
     } satisfies Record<HistoryLabel, string>,
     /** Shown for a key this UI build does not know. */
     unknown: "Last Action",
@@ -888,6 +893,7 @@ export const en = {
       microphoneBlocked: `Microphone access is blocked. On Windows, turn on Settings > Privacy & security > Microphone > Let desktop apps access your microphone. On macOS, allow ${APP_NAME} in System Settings > Privacy & Security > Microphone`,
       diskFull: "There is not enough free disk space.",
       cacheFull: "The cache limit is reached. Raise it in Preferences.",
+      stale: "The sound was edited after the analysis. Analyse it again",
     } satisfies Record<IpcError["kind"], string>,
     /** Shown for an unknown kind or a failure that is not an `IpcError`. */
     unknown: "Something went wrong",
@@ -1046,6 +1052,8 @@ export const en = {
         detectingFaces: "Finding faces",
         trackingObject: "Tracking the object",
         measuringLoudness: "Measuring loudness",
+        analysingSpeech: "Listening for pauses",
+        synthesisingSpeech: "Reading aloud",
         aligningTake: "Aligning the voiceover",
         makingProxy: "Making proxy",
         renderingPreview: "Rendering preview",
@@ -1909,6 +1917,35 @@ export const en = {
   captions: {
     title: "Captions",
     track: "Caption track",
+    /** What the captions panel shows (task 0720). */
+    modes: {
+      label: "Captions panel view",
+      lines: "Lines",
+      transcript: "Transcript",
+      silences: "Silences",
+    } satisfies Record<CaptionMode | "label", string>,
+    /** What the speech tools cut: the transcript, filler words and silences. */
+    scope: {
+      track: "Speech track",
+      cutPicture: "Also cut the picture",
+      cutPictureHint: "The video on the main track is cut at the same places as the speech",
+      forcedHint: "This speech belongs to the video on the main track, so both are always cut together",
+      none: "There is no speech to cut: no track has sound, or all of them are muted.",
+    },
+    /** F3.10: words cut out of the video by deleting them in the transcript. */
+    transcript: {
+      label: "Transcript",
+      help: "Select words and press Delete to cut them out of the video.",
+      hideHint: "Hide the caption track to keep its text out of the video.",
+      cut: "Cut selection",
+      cutCount: (words: number) => (words === 1 ? "Cut 1 word" : `Cut ${words} words`),
+      untimed: "No timing for this text, so it cannot be cut",
+      empty: "No transcript yet",
+      emptyHint: "Transcribe the speech to cut the video by deleting words.",
+      noTimings: "These captions have no word timings",
+      noTimingsHint: "Imported subtitles usually lack them. Transcribe the speech to cut by words.",
+      transcribe: "Transcribe…",
+    },
     empty: "No captions yet",
     emptyHint: "Transcribe the speech of the timeline, or import a subtitle file.",
     autoCaptions: "Auto captions…",

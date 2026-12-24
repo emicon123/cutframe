@@ -115,6 +115,7 @@ function TranscriptionBody({ settings }: { settings: ProjectSettings }) {
       positionY: positionY(position, settings),
       maxChars: Math.min(MAX_CHARS_RANGE[1], Math.max(MAX_CHARS_RANGE[0], Math.round(maxChars))),
       allowDownload,
+      keepFillers: false,
     });
     setStarting(false);
     setConsent(false);

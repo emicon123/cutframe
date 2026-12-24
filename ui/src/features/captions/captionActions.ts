@@ -14,6 +14,7 @@ import {
   type TrackId,
   type TranscriptionReport_Deserialize,
   type TranscriptionSettings_Deserialize,
+  type WordRef,
 } from "@/bindings";
 import { openPanel } from "@/features/editor/layout";
 import { fileNameOf } from "@/features/media-bin/dropTarget";
@@ -27,8 +28,15 @@ import { showToast } from "@/stores/toastStore";
 import { useUiStore } from "@/stores/uiStore";
 
 import { mergeForSelection } from "./captions";
-import { closeTranscriptionDialog, setCaptionTrack, setCaret, useCaptionStore } from "./captionStore";
+import {
+  closeTranscriptionDialog,
+  setCaptionMode,
+  setCaptionTrack,
+  setCaret,
+  useCaptionStore,
+} from "./captionStore";
 import { presetStyle } from "./presets";
+import type { SpeechScope } from "./speechScope";
 
 // ── Transcription ─────────────────────────────────────────────────────────────────────────────
 
@@ -95,9 +103,10 @@ export function finishTranscription(id: JobId, error: IpcError | null): void {
   showCaptionsPanel(track);
 }
 
-/** Opens the left panel on the Captions tab, showing `track`. */
+/** Opens the left panel on the Captions tab, showing `track` (as lines or as a transcript). */
 export function showCaptionsPanel(track: TrackId | null): void {
   if (track) setCaptionTrack(track);
+  if (useCaptionStore.getState().mode === "silences") setCaptionMode("lines");
   useUiStore.getState().setLeftTab("captions");
   openPanel("mediaBin");
 }
@@ -184,4 +193,12 @@ export function deleteCaptions(clips: readonly ClipId[]): void {
 /** Gives every listed caption the preset's whole style: one `setTextStyle` entry (F3.03). */
 export function applyCaptionStyle(clips: readonly ClipId[], style: TextStyle): void {
   if (clips.length > 0) void run(commands.setTextStyle([...clips], { key: "style", value: style }, "commit"));
+}
+
+// ── Transcript ────────────────────────────────────────────────────────────────────────────────
+
+/** Cuts `words` out of the video in one undo step (`cutWords`); `true` when it did. */
+export async function cutWords(words: WordRef[], scope: SpeechScope, fillers: boolean): Promise<boolean> {
+  if (words.length === 0) return false;
+  return (await run(commands.cutWords(words, scope.track, scope.cutMain, fillers))) !== undefined;
 }
