@@ -26,6 +26,7 @@ import {
   isText,
 } from "./sections";
 import { ShapeSection } from "./ShapeSection";
+import { SpeechSection } from "./SpeechSection";
 import { SpeedSection } from "./SpeedSection";
 import { TextSection } from "./TextSection";
 import {
@@ -61,6 +62,8 @@ export const SECTIONS: readonly InspectorSection[] = [
   { id: "background", title: tt.background.title, applies: isText, Component: BackgroundSection },
   { id: "glow", title: tt.glow.title, applies: isText, Component: GlowSection },
   { id: "highlight", title: t.captions.highlight.title, applies: isCaption, Component: HighlightSection },
+  // Text to speech (F3.09, design `speech-tools.md` §2).
+  { id: "readAloud", title: t.inspector.readAloud.title, applies: isText, Component: SpeechSection },
   { id: "transform", title: t.inspector.transform.title, applies: hasVisual, Component: TransformSection },
   // In/out/combo motion presets (F2.48-F2.52, task 0580): only clips that draw.
   {

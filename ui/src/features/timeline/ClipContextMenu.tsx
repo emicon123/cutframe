@@ -5,7 +5,7 @@
  * keyframe diamond of a selected clip (F2.58, F2.59): the easing presets and delete. On a point of a
  * clip's volume line (F2.80): Delete point.
  */
-import { Pencil } from "lucide-react";
+import { Pencil, Volume2 } from "lucide-react";
 import { useStore } from "zustand";
 import { type MouseEvent, type ReactNode, useState } from "react";
 
@@ -28,6 +28,7 @@ import {
   shortcutLabel,
   useActionContext,
 } from "@/features/editor/actions";
+import { hasCommon, inspectorItems, isText } from "@/features/inspector/sections";
 import { applySplitLayout } from "@/features/compositing/compositingActions";
 import { openPanel } from "@/features/editor/layout";
 import { EASING_PRESETS, easingKind, sharedEasing } from "@/features/keyframes/easing";
@@ -179,6 +180,7 @@ function KeyframeItems() {
 function MenuItem({ entry }: { entry: MenuEntry }) {
   if (entry === "-") return <ContextMenuSeparator />;
   if (entry === "rename-clip") return <RenameClipItem />;
+  if (entry === "read-aloud") return <ReadAloudItem />;
   if (entry === "split-screen") return <SplitScreenItems />;
   if (entry === "render-preview")
     return (
@@ -232,6 +234,25 @@ function RenameClipItem() {
     >
       <Pencil aria-hidden />
       {t.edit.renameClip}
+    </ContextMenuItem>
+  );
+}
+
+/** "Read aloud…" (F3.09) shows its Inspector section; only while the selection has that section. */
+function ReadAloudItem() {
+  const selected = useStore(selectionStore, (s) => s.clips);
+  const project = useProjectStore((s) => s.state?.project ?? null);
+  if (!project || !hasCommon(inspectorItems(project, selected), isText)) return null;
+  return (
+    <ContextMenuItem
+      data-testid="timeline-read-aloud"
+      onSelect={() => {
+        openPanel("inspector");
+        useUiStore.getState().setReadAloudRequested(true);
+      }}
+    >
+      <Volume2 aria-hidden />
+      {t.edit.readAloud}
     </ContextMenuItem>
   );
 }

@@ -464,12 +464,13 @@ No render-graph, shader or audio-thread change. Preview and export play the resu
 | `captions/FillerList.tsx` | matches in two groups, checkboxes; asks again on `projectChanged`, ignores matches whose words changed meanwhile; the checked ones are shaded on the timeline like pauses |
 | `captions/SilencesView.tsx`, `silenceStore.ts` | job, settings, ranges, unchecked pauses. A pause that overlaps an unchecked one stays unchecked, so a slider step that moves its edges never brings it back. `detectSilences` at most once per frame and one at a time, so answers stay in order; `stale` shows *Analyse again*; after a removal the view says how many pauses went and *Undo* brings the review back |
 | `captions/TranscriptionDialog.tsx`, `captionStore.ts` | *Keep filler words* switch; `openTranscriptionDialog({ keepFillers })` |
-| `captions/captionSync.ts` | the new job kinds and `silenceAnalysisReport` |
+| `captions/readAloud.ts` | voices, picked voice and rate, the job and its toast |
+| `captions/captionSync.ts` | the new job kinds, `silenceAnalysisReport` and `textToSpeechReport` |
 | `timeline/renderer.ts`, `cutRanges.ts`, `stores/cutPreviewStore.ts` | `Scene.cutRanges`: a hatched overlay across the lanes over the checked pauses while *Silences* or the filler list is open |
-| `inspector/SpeechSection.tsx`, `timeline/menus.ts` | *Read aloud*; menu entry `read-aloud`, shown when a selected clip is a title or caption |
+| `inspector/SpeechSection.tsx`, `timeline/menus.ts` | *Read aloud*; menu entry `read-aloud`, shown while the selection has that section (every selected clip or its link group is a title or caption) |
 | `i18n` (English and `pl.ts`) | all strings, four history labels, two job kinds, two stages, error `stale` |
 
-Last voice, rate and silence settings live in the UI store for the session. Nothing draws over the
+Last voice, rate and silence settings live in the stores above for the session. Nothing draws over the
 preview. With no voices the section shows: "No voices installed. Add one in Windows Settings → Time &
 language → Speech → Manage voices" (macOS: System Settings → Accessibility → Spoken Content).
 

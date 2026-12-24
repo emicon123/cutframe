@@ -271,6 +271,7 @@ export const en = {
     selectForward: "Select clips forward",
     selectBackward: "Select clips backward",
     renameClip: "Rename clip",
+    readAloud: "Read aloud…",
     /** F2.69 (task 0560): places 2-4 selected clips side by side, in rows or a grid. */
     splitScreen: {
       hint: "Split screen: select 2 to 4 clips that draw",
@@ -1441,6 +1442,31 @@ export const en = {
       reset: "Reset chroma key",
     },
     /** Blur faces (F3.39, task 0765; design `face-tracking.md` §6), at the top of Effects. */
+    /** F3.09: text to speech with the voices of the operating system. */
+    readAloud: {
+      title: "Read aloud",
+      voice: "Voice",
+      /** E.g. "Microsoft Paulina – Polish (Poland)"; the name is the system's. */
+      voiceName: (name: string, language: string) => `${name} – ${language}`,
+      rate: "Rate",
+      create: (clips: number) => (clips === 1 ? "Create speech" : `Create speech for ${clips} clips`),
+      hint: "Adds the speech as audio clips on a new track, each at the start of its text. Uses the voices installed on this computer, without the internet.",
+      creating: "Creating speech…",
+      failed: "The speech could not be created",
+      invalid: "The selected clips have no text to read.",
+      voiceGone: "This voice is no longer installed. Choose another one.",
+      noVoices: "No voices installed",
+      addVoiceWindows: "Add one in Windows Settings → Time & language → Speech → Manage voices.",
+      addVoiceMac: "Add one in System Settings → Accessibility → Spoken Content.",
+      checkAgain: "Check again",
+      added: (clips: number) => (clips === 1 ? "1 speech clip added" : `${clips} speech clips added`),
+      overlapping: (clips: number) =>
+        clips === 1
+          ? "1 of them is still speaking when the next one starts: a faster rate may help."
+          : `${clips} of them are still speaking when the next one starts: a faster rate may help.`,
+      skipped: (clips: number) =>
+        clips === 1 ? "1 clip without text was skipped." : `${clips} clips without text were skipped.`,
+    },
     faceBlur: {
       title: "Blur faces",
       button: "Blur faces",

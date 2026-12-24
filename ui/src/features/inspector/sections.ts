@@ -132,6 +132,30 @@ export function visibleSections(
   items: readonly InspectorItem[],
 ): VisibleSection[] {
   if (items.length === 0) return [];
+  const groups = linkGroups(items);
+  return sections.flatMap((section) => {
+    const targets = items.filter(section.applies);
+    if (!inEveryGroup(groups, section.applies) || (section.single && targets.length !== 1)) return [];
+    // A link group (`groups` is keyed by link id) counts as one item, so a clip and its detached
+    // audio still show the per-clip sections; the section edits the group's first clip.
+    if (section.oneGroup && groups.size !== 1) return [];
+    return [{ section, targets }];
+  });
+}
+
+/** Whether a section for clips that `applies` shows for `items` (see `visibleSections`). */
+export const hasCommon = (
+  items: readonly InspectorItem[],
+  applies: (item: InspectorItem) => boolean,
+): boolean => items.length > 0 && inEveryGroup(linkGroups(items), applies);
+
+const inEveryGroup = (
+  groups: ReadonlyMap<string, InspectorItem[]>,
+  applies: (item: InspectorItem) => boolean,
+): boolean => [...groups.values()].every((group) => group.some(applies));
+
+/** `items` by link group; an unlinked clip is a group of its own. */
+function linkGroups(items: readonly InspectorItem[]): Map<string, InspectorItem[]> {
   const groups = new Map<string, InspectorItem[]>();
   for (const item of items) {
     const key = item.clip.link ?? item.clip.id;
@@ -139,15 +163,7 @@ export function visibleSections(
     if (group) group.push(item);
     else groups.set(key, [item]);
   }
-  return sections.flatMap((section) => {
-    const targets = items.filter(section.applies);
-    const common = [...groups.values()].every((group) => group.some(section.applies));
-    if (!common || targets.length === 0 || (section.single && targets.length !== 1)) return [];
-    // A link group (`groups` is keyed by link id) counts as one item, so a clip and its detached
-    // audio still show the per-clip sections; the section edits the group's first clip.
-    if (section.oneGroup && groups.size !== 1) return [];
-    return [{ section, targets }];
-  });
+  return groups;
 }
 
 /** A value of the edited clips: the first one's, and whether the others differ from it. */

@@ -109,6 +109,8 @@ type UiStore = {
   markersPanelOpen: boolean;
   /** Bumped by "Rename clip" so the Inspector focuses its clip name field (F2.92). */
   renameClipRequest: number;
+  /** Set by "Read aloud…" in the clip menu until the Inspector shows that section (F3.09). */
+  readAloudRequested: boolean;
   /** The Voiceover panel takes the inspector column (F2.78). */
   voiceoverOpen: boolean;
   /**
@@ -127,6 +129,7 @@ type UiStore = {
   setRippleTrim: (on: boolean) => void;
   setMarkersPanelOpen: (open: boolean) => void;
   requestClipRename: () => void;
+  setReadAloudRequested: (requested: boolean) => void;
   setView: (view: View) => void;
   setStarted: () => void;
   setHistoryPanelOpen: (open: boolean) => void;
@@ -167,6 +170,7 @@ export const useUiStore = create<UiStore>()((set) => ({
   rippleTrim: readNumber(RIPPLE_TRIM_KEY, 0, 1, 0) === 1,
   markersPanelOpen: false,
   renameClipRequest: 0,
+  readAloudRequested: false,
   setSnapping: (snapping) => {
     writeToggle(SNAPPING_KEY, snapping);
     set({ snapping });
@@ -191,6 +195,7 @@ export const useUiStore = create<UiStore>()((set) => ({
     set({ rippleTrim: on });
   },
   setMarkersPanelOpen: (markersPanelOpen) => set({ markersPanelOpen }),
+  setReadAloudRequested: (readAloudRequested) => set({ readAloudRequested }),
   requestClipRename: () => set((s) => ({ renameClipRequest: s.renameClipRequest + 1 })),
   setView: (view) => set({ view }),
   setStarted: () => set({ started: true }),
