@@ -1,9 +1,9 @@
 # Design: speech tools (silence removal, transcript editing, filler words, text to speech)
 
-- **Status:** Proposed (task 0720). After implementation this file is a record, not a spec.
+- **Status:** Implemented (task 0720, v0.10.2). A record, not a spec.
 - **Date:** 2026-12-24
 - **Features:** F3.09 text to speech, F3.10 transcript editing, F3.11 filler words, F3.12 silence
-  removal. Audited 2026-12-24: none of them exists in the code.
+  removal. Audited 2026-12-24, before the work: none of them existed in the code.
 - **Builds on:** `captions.md` (caption tracks, word timings), `timeline-editing.md` §3.5, §3.7, §4.4
   (links, following, split), `audio-basics.md` §5.4-5.6 (generated media, voiceover job),
   `compound-group-speed-curves.md` (open timeline path); ADR-0003, 0004, 0006, 0011.

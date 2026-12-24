@@ -463,7 +463,7 @@ hint above +6 dB. A finished export with sound shows its loudness on the export 
 **Inspector** (`features/inspector/`, clip-speed-audio design §6): with no clip selected it shows
 the project (name, settings, length) and the **Canvas** section; otherwise the clip sections in
 `registry.ts` (`SECTIONS`: Text, Captions (caption clips only), Font, Paragraph, Gradient, Stroke,
-Shadow, Background, Glow, Highlight (caption clips only) for titles and captions, then Transform,
+Shadow, Background, Glow, Highlight (caption clips only) for titles and captions, then Read aloud (titles and captions), Transform,
 Animation, Filter, Adjust, Audio, Speed, Duration). `sections.ts` decides which show: a link group counts as one selected item, a section shows when every item has a clip it
 applies to (`applies`), and it edits every selected clip it applies to; `single` sections (Duration,
 sent as `trimClip`) need exactly one. Values come from the model (`shared`: the first value and
@@ -739,7 +739,23 @@ applies only when a title is selected.
 | `captionSync.ts` | `jobProgress` of the transcription and `transcriptionReport` into the above (started in `App`) |
 | `progress.ts` (tested) | stage text, percent and the download as "x MB of y MB"; the status bar line; the model option text |
 | `CaptionsPanel.tsx` | track picker, the track's position slider (`setClipProperty(positionY)` gesture over every caption), rows with start/end timecodes (`trimClip` commit), the text (`useTextEditor`, one `setText` entry), split at the caret (button or Ctrl+Shift+Enter), merge (button or Ctrl+M), delete (button or Delete); a split or merge waits for the blur's text commit. Click or Ctrl/Shift-click selects rows (the global selection, so the inspector follows) and seeks. Rows use `content-visibility: auto` instead of a virtualised list. `data-shortcut-scope`, so Delete acts on the rows |
-| `TranscriptionDialog.tsx` | language, model (size, downloaded or partial, delete), style preset, characters per line, position; a consent step before a download; then stage, progress and Cancel. Closing keeps the job running (status bar) |
+| `TranscriptionDialog.tsx` | language, model (size, downloaded or partial, delete), style preset, characters per line, position, *Keep filler words* (Polish and English only); a consent step before a download; then stage, progress and Cancel. Closing keeps the job running (status bar) |
+
+**Speech tools** (task 0720, design `speech-tools.md` §2, §7; F3.09-F3.12): `CaptionsPanel` switches between
+**Lines** (`CaptionLines.tsx`, the rows above), **Transcript** and **Silences**. Rust finds and cuts; the
+UI holds only what the user reviewed.
+
+| Module | Role |
+|---|---|
+| `speechScope.ts`, `SpeechScopeFields.tsx` | the speech track and *Also cut the picture* (locked on when Rust says `forcesMain`), shared by both modes |
+| `transcript.ts` (pure, tested), `TranscriptView.tsx` | the words of a caption track as text (UTF-8 word ranges to UTF-16), selection runs by mouse and keyboard, the spoken word while playing; Delete → `cutWords` |
+| `FillerList.tsx` | `findFillerWords` in two groups, sounds checked and phrases not; removal is `cutWords` with `fillers` |
+| `silenceStore.ts`, `SilencesView.tsx` | the analysis job, settings, found pauses and the ones the user keeps (matched by overlap, so a slider never re-checks one); `detectSilences` at most once per frame, late answers ignored; `stale` offers *Analyse again*, and undo brings the review back |
+| `readAloud.ts`, `inspector/SpeechSection.tsx` | *Read aloud*: installed voices (UI language first), rate, the job; a hint where to add a voice when there is none |
+| `stores/cutPreviewStore.ts`, `timeline/cutRanges.ts` | the checked spans, hatched across the timeline lanes while their panel is open |
+
+`ipc/projectQuery.ts` asks Rust again when the project changes (`useProjectQuery`) and merges calls into
+one per frame (`coalesced`).
 
 Elsewhere: the inspector's `CaptionStyleSection` (*Apply to all* switch, preset row) and
 `HighlightSection` (`TextStyleValue` `highlight`: switch, word colour, box and its colour; a hint
