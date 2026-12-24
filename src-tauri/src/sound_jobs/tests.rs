@@ -26,7 +26,7 @@ fn write_speech(path: &Path) {
             .wrapping_add(1_442_695_040_888_963_407);
         let hiss = 0.004 * ((seed >> 40) as f64 / f64::from(1u32 << 23) - 1.0);
         let phase = std::f64::consts::TAU * 440.0 * f64::from(k) / f64::from(SR);
-        let tone = if k / SR % 2 == 0 {
+        let tone = if (k / SR).is_multiple_of(2) {
             0.1 * phase.sin()
         } else {
             0.0
