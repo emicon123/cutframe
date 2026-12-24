@@ -460,11 +460,20 @@ result with the verdict against the measurement's target (−14 LUFS), **Set mas
 hint above +6 dB. A finished export with sound shows its loudness on the export card
 (`ExportProgress`) and, with the verdict, in the toast detail (`outcome.ts` `doneDetail`).
 
+**Pro audio** (task 0730, design `pro-audio.md` §6): `MixerPanel.tsx` is opened by the mixer button in
+the timeline toolbar (`uiStore.mixerOpen`), one row per video and audio track (mute, meter, volume,
+pan, popovers for equaliser, compressor and ducking) and the master. `audioFx.ts` (**pure**) fills in
+the neutral values Rust leaves out and holds presets, ranges and formats; `fxFields.tsx` are the
+equaliser and compressor fields shared with the inspector's `AudioEffectsSection`. `soundJobs.ts` is
+the store of the one running sound job (`startSoundJob`, `cancelSoundJob`, the remembered loudness
+target) and shows the result as a toast; `SoundJobButton` turns into progress while it runs.
+`headerTracks.ts` compares the strip by value, so an edit elsewhere re-renders no header.
+
 **Inspector** (`features/inspector/`, clip-speed-audio design §6): with no clip selected it shows
 the project (name, settings, length) and the **Canvas** section; otherwise the clip sections in
 `registry.ts` (`SECTIONS`: Text, Captions (caption clips only), Font, Paragraph, Gradient, Stroke,
 Shadow, Background, Glow, Highlight (caption clips only) for titles and captions, then Read aloud (titles and captions), Transform,
-Animation, Filter, Adjust, Audio, Speed, Duration). `sections.ts` decides which show: a link group counts as one selected item, a section shows when every item has a clip it
+Animation, Filter, Adjust, Audio, Audio effects, Speed, Duration). `sections.ts` decides which show: a link group counts as one selected item, a section shows when every item has a clip it
 applies to (`applies`), and it edits every selected clip it applies to; `single` sections (Duration,
 sent as `trimClip`) need exactly one. Values come from the model (`shared`: the first value and
 whether the others differ, shown as "Mixed"); clips on a locked track disable the controls.
