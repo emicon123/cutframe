@@ -47,6 +47,11 @@ never embedded into a normal binary, and the e2e binary is never `target/debug/c
   `CUTFRAME_E2E_CDP_PORT=<port>` picks another port: Windows sometimes reserves a range around 9222
   for Hyper-V/WSL (`netsh int ipv4 show excludedportrange protocol=tcp`, e.g. 9174-9273), and
   WebView2 then opens no endpoint at all (`no CDP endpoint ... within 60000 ms`).
+  An elevated app (run as administrator) opens none either: since version 150 the WebView2 Runtime
+  ignores the `WEBVIEW2_*` variables there, so run the suite from a normal terminal. The CI runner is
+  elevated, so `ci.yml` sets the port through the machine policy `AdditionalBrowserArguments`.
+  When no endpoint opens, the error lists the WebView2 command line, the reserved ports and the end
+  of the app log.
 - `CUTFRAME_DATA_DIR=<fresh temp folder>`: preferences, recent list, autosave, window state, the
   WebView2 profile (`localStorage`) and logs all go there, never to the user's
   `%APPDATA%\app.cutframe.editor`. Only the e2e build honours it. Because the profile is separate,
