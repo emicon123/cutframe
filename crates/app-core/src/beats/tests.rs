@@ -54,6 +54,20 @@ fn every_beat_of_a_steady_piece_is_found_at_common_tempos() {
 }
 
 #[test]
+fn a_slow_waltz_keeps_its_three_beats() {
+    // A bass note on one, a chord on two and nothing on three, like Satie's first Gymnopedie: four
+    // beats of 103 BPM last as long as such a bar.
+    let beats = grid(77.0, 0.4, 90.0);
+    let hits: Vec<_> = beats
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| i % 3 != 2)
+        .map(|(i, &t)| (t, if i % 3 == 0 { 1.0 } else { 0.7 }))
+        .collect();
+    assert_beats(&detect_beats(&onsets(90.0, 0.1, &hits)), &beats, 12);
+}
+
+#[test]
 fn a_very_fast_piece_gets_every_second_beat() {
     let hits: Vec<_> = grid(174.0, 0.33, 60.0).iter().map(|&t| (t, 1.0)).collect();
     let found = detect_beats(&onsets(60.0, 0.2, &hits));

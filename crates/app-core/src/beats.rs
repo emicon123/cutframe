@@ -27,7 +27,7 @@ const RATE: f64 = FLICKS_PER_SECOND as f64 / ONSET_STEP.flicks() as f64;
 const TEMPOS: (f64, f64) = (55.0, 210.0);
 /// The tempo preferred between a beat and its double or half, and how strongly (octaves).
 const USUAL_TEMPO: f64 = 120.0;
-const TEMPO_SPREAD: f64 = 1.2;
+const TEMPO_SPREAD: f64 = 1.0;
 /// How much a beat off the steady distance costs against the strength of its onset.
 const TIGHTNESS: f64 = 100.0;
 /// Below this share of the onsets' energy repeating at the tempo there is no beat.
@@ -123,11 +123,11 @@ fn beat_period(strength: &[f64]) -> Option<f64> {
     if energy <= 0.0 {
         return None;
     }
-    let table: Vec<f64> = (0..=4 * longest + 2)
+    let table: Vec<f64> = (0..=6 * longest + 3)
         .map(|lag| correlation(lag) / energy)
         .collect();
-    // Four beats make a bar in most music, and the bar repeats best. Accents three sixteenths apart
-    // repeat better than the beat itself does, but four of them are no bar.
+    // The bar repeats best: four beats, or three, or two bars of three. Accents three sixteenths
+    // apart can repeat better than the beat itself does, but make no such bar.
     let near = |lag: usize, slack: usize| {
         table[lag.saturating_sub(slack)..=lag + slack]
             .iter()
@@ -136,7 +136,8 @@ fn beat_period(strength: &[f64]) -> Option<f64> {
     };
     let score = |lag: usize| {
         let octaves = (lag as f64 / lag_of(USUAL_TEMPO)).log2() / TEMPO_SPREAD;
-        let repeats = 1.5 * table[lag] + near(2 * lag, 1) + 3.0 * near(4 * lag, 2);
+        let bar = near(4 * lag, 2).max(near(3 * lag, 2)).max(near(6 * lag, 3));
+        let repeats = 2.0 * table[lag] + near(2 * lag, 1) + 3.0 * bar;
         repeats * (-0.5 * octaves * octaves).exp()
     };
     let best = (shortest..=longest).max_by(|&a, &b| score(a).total_cmp(&score(b)))?;
