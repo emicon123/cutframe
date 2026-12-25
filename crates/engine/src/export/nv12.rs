@@ -4,8 +4,8 @@
 //!
 //! - **Conversion** (`render/shaders/nv12.wgsl`): the premultiplied canvas over black, R'G'B'
 //!   clamped to `0..=1`; `Y' = 0.2126 R' + 0.7152 G' + 0.0722 B'` as code `16 + 219 Y'`,
-//!   `Cb = (B' − Y') / 1.8556`, `Cr = (R' − Y') / 1.5748` as `128 + 224 C`, rounded to the nearest
-//!   code value, no dithering.
+//!   `Cb = (B' − Y') / 1.8556`, `Cr = (R' − Y') / 1.5748` as `128 + 224 C`, dithered with
+//!   the fixed 8 x 8 pattern of [`dither_offset`] and rounded (ADR-0014).
 //! - **Chroma siting: left.** Chroma sample `(i, j)` filters R'G'B' with weights 1/4, 1/2, 1/4 on
 //!   luma columns `2i − 1, 2i, 2i + 1` and 1/2, 1/2 on rows `2j, 2j + 1`, clamped at the edges.
 //! - **Ring.** [`Nv12Pass::submit`] records both passes and the copies into a free slot, submits
@@ -27,10 +27,13 @@ use bytemuck::{Pod, Zeroable};
 use rsmpeg::avutil::AVFrame;
 use rsmpeg::ffi;
 
-use crate::color::YuvMatrix;
+use crate::color::{YuvMatrix, dither_offset};
 use crate::render::GpuContext;
 
-const SHADER: &str = include_str!("../render/shaders/nv12.wgsl");
+const SHADER: &str = concat!(
+    include_str!("../render/shaders/dither.wgsl"),
+    include_str!("../render/shaders/nv12.wgsl")
+);
 
 /// Staging buffers in the read-back ring (export.md §4.3).
 pub const RING_SLOTS: usize = 3;
@@ -691,20 +694,20 @@ pub struct Nv12Planes {
     pub chroma: Vec<u8>,
 }
 
-/// `floor(value + 0.5)` as a code value (the shader's rounding).
-fn quantize(value: f32) -> u8 {
-    (value + 0.5).floor().clamp(0.0, 255.0) as u8
+/// `floor(value + 0.5 + dither)` as a code value (the shader's rounding).
+fn quantize(value: f32, dither: f32) -> u8 {
+    (value + 0.5 + dither).floor().clamp(0.0, 255.0) as u8
 }
 
 /// Y' code of working R'G'B' `rgb` (already clamped to `0..=1`).
-fn luma_code(m: &[[f32; 3]; 3], rgb: [f32; 3]) -> u8 {
+fn luma_code(m: &[[f32; 3]; 3], rgb: [f32; 3], dither: f32) -> u8 {
     let y = m[0][0] * rgb[0] + m[0][1] * rgb[1] + m[0][2] * rgb[2];
-    quantize(16.0 + 219.0 * y)
+    quantize(16.0 + 219.0 * y, dither)
 }
 
 /// The CPU reference of the NV12 pass (the definition `nv12.wgsl` is tested against):
 /// `rgba` holds the canvas values (premultiplied R'G'B'A, rows top to bottom, `size.0 x size.1`),
-/// shown over black. Same conversion, chroma filter and rounding as the shader.
+/// shown over black. Same conversion, chroma filter, dither and rounding as the shader.
 pub fn reference_nv12(rgba: &[[f32; 4]], size: (u32, u32)) -> Nv12Planes {
     let g = Geometry::new(size);
     let (w, h) = (g.size.0 as usize, g.size.1 as usize);
@@ -723,7 +726,7 @@ pub fn reference_nv12(rgba: &[[f32; 4]], size: (u32, u32)) -> Nv12Planes {
     let mut luma = Vec::with_capacity(w * h);
     for y in 0..h as isize {
         for x in 0..w as isize {
-            luma.push(luma_code(&m, at(x, y)));
+            luma.push(luma_code(&m, at(x, y), dither_offset(x as u32, y as u32)));
         }
     }
     let row_filtered = |x: isize, y: isize| -> [f32; 3] {
@@ -737,8 +740,9 @@ pub fn reference_nv12(rgba: &[[f32; 4]], size: (u32, u32)) -> Nv12Planes {
             let rgb: [f32; 3] = std::array::from_fn(|k| 0.5 * top[k] + 0.5 * bottom[k]);
             let cb = m[1][0] * rgb[0] + m[1][1] * rgb[1] + m[1][2] * rgb[2];
             let cr = m[2][0] * rgb[0] + m[2][1] * rgb[1] + m[2][2] * rgb[2];
-            chroma.push(quantize(128.0 + 224.0 * cb));
-            chroma.push(quantize(128.0 + 224.0 * cr));
+            let dither = dither_offset(i as u32, j as u32);
+            chroma.push(quantize(128.0 + 224.0 * cb, dither));
+            chroma.push(quantize(128.0 + 224.0 * cr, -dither));
         }
     }
     Nv12Planes {
@@ -764,7 +768,8 @@ mod tests {
             ([1.0; 3], [235, 128, 128]),
             ([128.0 / 255.0; 3], [126, 128, 128]),
             // Out of range values are clamped first.
-            ([-0.5, 2.0, -1.0], [173, 42, 26]),
+            ([-0.5; 3], [16, 128, 128]),
+            ([2.0; 3], [235, 128, 128]),
         ] {
             let planes = flat(rgb, (4, 2));
             assert!(planes.luma.iter().all(|&y| y == codes[0]), "{rgb:?}");
@@ -774,18 +779,27 @@ mod tests {
 
     #[test]
     fn primaries_match_bt709_limited() {
-        // BT.709 limited 8-bit codes of the primaries (ITU-R BT.709 table, rounded).
+        // BT.709 limited 8-bit codes of the primaries (ITU-R BT.709 table, rounded). They lie
+        // between two codes, so the dither may give the neighbour; the mean of a tile is right.
         for (rgb, codes) in [
             ([1.0, 0.0, 0.0], [63, 102, 240]),
             ([0.0, 1.0, 0.0], [173, 42, 26]),
             ([0.0, 0.0, 1.0], [32, 240, 118]),
+            ([-0.5, 2.0, -1.0], [173, 42, 26]),
         ] {
-            let planes = flat(rgb, (2, 2));
-            assert_eq!(
-                [planes.luma[0], planes.chroma[0], planes.chroma[1]],
-                codes,
-                "{rgb:?}"
-            );
+            let planes = flat(rgb, (16, 16));
+            let mean = |values: Vec<u8>| {
+                values.iter().map(|&v| f32::from(v)).sum::<f32>() / values.len() as f32
+            };
+            let channel = |c| planes.chroma.iter().skip(c).step_by(2).copied().collect();
+            let means = [
+                mean(planes.luma.clone()),
+                mean(channel(0)),
+                mean(channel(1)),
+            ];
+            for (mean, code) in means.into_iter().zip(codes) {
+                assert!((mean - code as f32).abs() <= 0.65, "{rgb:?}: {means:?}");
+            }
         }
     }
 

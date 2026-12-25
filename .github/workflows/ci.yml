@@ -136,6 +136,15 @@ jobs:
       - name: Tests (GPU tests run on WARP)
         run: cargo test --workspace
 
+      # A failing golden frame writes `<name>.actual.png` and an amplified `<name>.diff.png` here:
+      # the WARP rendering, needed to review or replace a reference without the Windows PC.
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() }}
+        with:
+          name: golden-frames-windows
+          path: target/golden/
+          if-no-files-found: ignore
+
       # `cargo test` runs `export_typescript_bindings`, which rewrites ui/src/bindings.ts. git
       # compares it after LF normalisation (.gitattributes), so only real contract drift fails here.
       - name: Generated bindings are up to date

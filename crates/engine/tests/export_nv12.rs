@@ -5,6 +5,7 @@
 //! - Parity: `Nv12Pass` on synthetic `Rgba16Float` canvases (ramps, colour bars, noise, values
 //!   out of range, premultiplied alpha) against `reference_nv12`: every code value within 1.
 //! - Exact codes: black, white and the 128/255 grey are 16/128/128, 235/128/128, 126/128/128.
+//! - Dither (ADR-0014): a slow ramp keeps rising, values on a code value stay exact.
 //! - The staging ring: order, `RingFull`, pipelined use as in the export loop, the copy into
 //!   NV12 and I420 `AVFrame`s with their strides.
 //! - The offline renderer's `GpuCanvas` through the pass equals the reference conversion of its
@@ -251,8 +252,48 @@ fn solid(gpu: &GpuContext, size: (u32, u32), grey: f32) -> (wgpu::Texture, wgpu:
     (texture, view)
 }
 
-fn luma_of(grey: f32) -> u8 {
-    reference_nv12(&[[grey, grey, grey, 1.0]], (1, 1)).luma[0]
+/// `code` is one of the two luma codes around `16 + 219 grey` (the pass dithers between them).
+fn is_luma_of(code: u8, grey: f32) -> bool {
+    (f32::from(code) - (16.0 + 219.0 * grey)).abs() < 1.0
+}
+
+/// A grey ramp slower than the 8-bit steps keeps rising in the export (ADR-0014): the mean of each
+/// 16-pixel column of the encoder's frame follows the canvas, where rounding would make 64-pixel
+/// bands with an error of up to half a code.
+#[test]
+fn a_slow_ramp_is_dithered_and_codes_stay_exact() {
+    let gpu = warp();
+    let size = (512, 64);
+    let luma = |x: u32| 100.0 + (x as f32 + 0.5) / 64.0;
+    let grey = |code: f32| (code - 16.0) / 219.0;
+    let pixels: Vec<[f32; 4]> = (0..size.1)
+        .flat_map(|_| (0..size.0).map(|x| [grey(luma(x)), grey(luma(x)), grey(luma(x)), 1.0]))
+        .collect();
+    let (planes, _) = convert(&gpu, size, &pixels);
+    assert!(planes.chroma.iter().all(|&c| c == 128), "grey stays grey");
+    for column in 0..size.0 / 16 {
+        let xs = column * 16..(column + 1) * 16;
+        let mean = |value: &dyn Fn(u32, u32) -> f32| -> f32 {
+            let values = (0..size.1).flat_map(|y| xs.clone().map(move |x| (x, y)));
+            values.map(|(x, y)| value(x, y)).sum::<f32>() / (16 * size.1) as f32
+        };
+        let got = mean(&|x, y| f32::from(planes.luma[(y * size.0 + x) as usize]));
+        let expected = mean(&|x, _| luma(x));
+        assert!(
+            (got - expected).abs() < 0.2,
+            "{column}: {got} for {expected}"
+        );
+    }
+
+    // Every luma code of 8-bit footage comes out as it went in, without noise.
+    let pixels: Vec<[f32; 4]> = (0..16 * 220)
+        .map(|i| grey(16.0 + (i % 220) as f32))
+        .map(|v| [v, v, v, 1.0])
+        .collect();
+    let (planes, _) = convert(&gpu, (220, 16), &pixels);
+    for (i, &y) in planes.luma.iter().enumerate() {
+        assert_eq!(usize::from(y), 16 + i % 220);
+    }
 }
 
 #[test]
@@ -271,7 +312,7 @@ fn the_ring_hands_out_frames_in_order_and_refuses_a_fourth() {
     for (n, &grey) in greys.iter().enumerate().take(RING_SLOTS) {
         let frame = pass.next_ready(true).unwrap().expect("a frame");
         assert_eq!(frame.index(), n as u64);
-        assert!(frame.luma_row(5).iter().all(|&y| y == luma_of(grey)));
+        assert!(frame.luma_row(5).iter().all(|&y| is_luma_of(y, grey)));
     }
     assert_eq!(pass.in_flight(), 0);
     assert!(pass.next_ready(true).unwrap().is_none());
@@ -281,7 +322,8 @@ fn the_ring_hands_out_frames_in_order_and_refuses_a_fourth() {
 fn a_pipelined_loop_copies_every_frame_into_avframes() {
     let gpu = warp();
     let size = (96, 54);
-    let greys: Vec<f32> = (0..10).map(|n| n as f32 / 10.0).collect();
+    // Greys on a luma code (16 + 21 n), which the dither leaves alone.
+    let greys: Vec<f32> = (0..10).map(|n| n as f32 * 21.0 / 219.0).collect();
     let canvases: Vec<_> = greys.iter().map(|&g| solid(&gpu, size, g)).collect();
     let mut pass = Nv12Pass::new(Arc::clone(&gpu), size);
     let mut nv12 = alloc_video_frame(size, YuvLayout::Nv12).unwrap();
@@ -290,7 +332,7 @@ fn a_pipelined_loop_copies_every_frame_into_avframes() {
     let mut check = |frame: Nv12Frame<'_>| {
         frame.copy_to_avframe(&mut nv12).unwrap();
         frame.copy_to_avframe(&mut i420).unwrap();
-        let expected = luma_of(greys[frame.index() as usize]);
+        let expected = 16 + 21 * frame.index() as u8;
         for picture in [&nv12, &i420] {
             for (plane, value, rows, bytes) in [
                 (0, expected, size.1, size.0),

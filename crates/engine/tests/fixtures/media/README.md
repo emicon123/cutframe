@@ -43,6 +43,7 @@ HEIF tile-grid container, and the broken files.
 | `animated.gif` | 3 frames at 5 fps of a pulsing disc on a transparent background (32x32) | `kind = video`, `animated`; golden `sticker_alpha`/`sticker_loop` |
 | `animated.png` | the same 3 frames as APNG (`apng` muxer) | `kind = video`, `animated` |
 | `animated.webp` | the same 3 frames as animated WebP (`libwebp_anim`) | `kind = video`, `animated`, decoded by `image-webp` (ADR-0012) |
+| `grey-ramp-10bit.mkv`, `grey-ramp-8bit.mkv` | 3 frames of the same 512x64 slow grey ramp, lossless FFV1: 10-bit luma 400 to 463 (one code per 8 pixels) and the same rounded to 8 bits | a graded 10-bit ramp shows no bands where the 8-bit one does (`tests/golden.rs`, ADR-0014) |
 | `image-grid.heic` | HEIF: a 2x1 `grid` of 64x64 HEVC tiles (128x64) with `irot` = 90° counter-clockwise | `kind = image`, grid size, `rotation = cw270` |
 | `face-pan-2s.mkv` | 2 s 320x180 30 fps MPEG-4 Part 2: a 90x90 head crop of the public-domain NASA photo `crates/vision/tests/fixtures/faces-pd.jpg` moving from x 10 to x 220 on a flat background (the only fixture not made from test sources) | face analysis end to end: one track following the pan (`src-tauri` face blur test, `tests/analysis.rs`) |
 | `truncated.mp4` | the first 40 % of `h264-aac.mp4` | `damaged` |

@@ -567,6 +567,57 @@ fn jpeg_with_exif_orientation_is_upright() {
     assert_ne!(picture.pixel(64, 36), [0x20, 0x40, 0x60, 255]);
 }
 
+/// The mean luma (0..=255) of each 16-pixel column of `picture`: what the eye sees of a dithered
+/// gradient.
+fn column_means(picture: &Picture) -> Vec<f64> {
+    let (width, height) = picture.size;
+    (0..width / 16)
+        .map(|i| {
+            let column = (i * 16, 0, (i + 1) * 16, height);
+            picture.pixels_in(column).map(luma).sum::<f64>() * 255.0 / f64::from(16 * height)
+        })
+        .collect()
+}
+
+/// Task 0750 "done when": a graded 10-bit source shows no banding that the 8-bit path shows
+/// (ADR-0014). The same slow grey ramp from a 10-bit and an 8-bit file, as it is and through a
+/// strong `adjust`.
+#[test]
+fn a_10_bit_ramp_stays_smooth_where_8_bits_band() {
+    let _serial = serial();
+    let size = (512, 64);
+    let steps = |name: &str, grade: &[(&str, f32)]| -> Vec<f64> {
+        let ramp = asset(name);
+        let mut clip = media_clip(&ramp, Time::ZERO, ms(300), Time::ZERO);
+        clip.effects = vec![effects::adjust(grade)];
+        let project = project(size, vec![ramp], vec![clip], Vec::new());
+        let mut renderer = renderer(scene_gpu(), FailedMedia::Placeholder);
+        renderer.set_catalog(effects::bundled());
+        let picture = Picture::new(size, render_with(&mut renderer, &project, 0, size));
+        let means = column_means(&picture);
+        means.windows(2).map(|w| w[1] - w[0]).collect()
+    };
+    let flat = |steps: &[f64]| steps.iter().filter(|s| s.abs() < 0.05).count();
+    let largest = |steps: &[f64]| steps.iter().copied().fold(0.0, f64::max);
+    let strong: &[(&str, f32)] = &[
+        ("exposure", 0.2),
+        ("contrast", 1.0),
+        ("whites", 1.0),
+        ("blacks", -1.0),
+    ];
+    for (grade, least) in [(&[][..], 0.2), (strong, 1.0)] {
+        let fine = steps("grey-ramp-10bit.mkv", grade);
+        let coarse = steps("grey-ramp-8bit.mkv", grade);
+        eprintln!("10-bit steps {fine:.2?}\n8-bit steps {coarse:.2?}");
+        // 8 bits: flat bands with a jump between them.
+        assert!(flat(&coarse) >= 10);
+        assert!(largest(&coarse) > 1.3 * largest(&fine));
+        // 10 bits: every column is brighter than the one before, also where the ramp is slower
+        // than one 8-bit code per column (that is the dither of the output pass).
+        assert!(fine.iter().all(|&s| s > least), "{fine:.2?}");
+    }
+}
+
 /// The tone map is wired (render-graph.md §5.2): the HDR picture is neither washed out to grey
 /// nor clipped, and its mid-tones are close to the SDR version of the same test pattern.
 fn assert_natural_hdr(name: &str, hdr: &Picture, sdr: &Picture) {
@@ -931,9 +982,10 @@ fn flip_mirrors_the_picture() {
         &transformed(|v| v.flip = flip(true, false)),
         10,
     );
+    // Each picture is dithered by at most one code, with a pattern that does not mirror.
     let diff = Diff::of(&mirrored(&upright), &horizontal);
     assert!(
-        diff.max <= 1,
+        diff.max <= 2,
         "a horizontal flip is the mirror image: {diff:?}"
     );
     let vertical = golden(
@@ -946,7 +998,7 @@ fn flip_mirrors_the_picture() {
     let both = render(&transformed(|v| v.flip = flip(true, true)), 10);
     let half_turn = render(&transformed(|v| v.rotation.value = 180.0), 10);
     let diff = Diff::of(&Picture::new(WIDE, both), &Picture::new(WIDE, half_turn));
-    assert!(diff.max <= 1, "{diff:?}");
+    assert!(diff.max <= 2, "{diff:?}");
 }
 
 #[test]

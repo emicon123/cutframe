@@ -1079,8 +1079,8 @@ adjust and as the oracle of a GPU-vs-CPU test).
 
 Prelude additions (generated, available to every package): `@group(1) @binding(3) var fx_lut_tex:
 texture_3d<f32>` (always bound; a 2x2x2 identity texture when the instance has no LUT, which is an
-exact identity under trilinear filtering), `fn fx_lut(rgb) -> vec3<f32>` (texel-centre mapping
-`c * (n-1)/n + 0.5/n`), `fx_to_linear`, `fx_to_display` (sRGB-like 2.2 transfer, matching
+exact identity under trilinear filtering), `fn fx_lut(rgb) -> vec3<f32>` (trilinear in `f32` with
+`textureLoad` since task 0750, ADR-0014: the sampler has 8-bit weights), `fx_to_linear`, `fx_to_display` (sRGB-like 2.2 transfer, matching
 render-graph §5.1), `fx_saturation(rgb, s)`. The manifest parser accepts `"lut": true` on `adjust`
 only.
 

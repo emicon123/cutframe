@@ -6,7 +6,8 @@
 //   default): horizontal weights 1/4, 1/2, 1/4 on luma columns 2i - 1, 2i, 2i + 1, vertical
 //   1/2, 1/2 on rows 2j, 2j + 1 (clamped at the edges); code 128 + 224 C.
 //
-// `textureLoad` only, f32, every code value rounded here (floor(x + 0.5)) and written as
+// `textureLoad` only, f32, every code value dithered (dither.wgsl; Cb and Cr with opposite signs)
+// and rounded here (floor(x + 0.5 + offset)), written as
 // code / 255, so the unorm store is exact. Mirrors `engine::export::nv12::reference_nv12`
 // operation by operation; the WARP parity test (`tests/export_nv12.rs`) holds them together.
 
@@ -33,8 +34,8 @@ fn rgb_at(x: i32, y: i32) -> vec3<f32> {
     return clamp(textureLoad(canvas, p, 0).rgb, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
-fn code(value: f32) -> f32 {
-    return floor(value + 0.5) / 255.0;
+fn code(value: f32, dither: f32) -> f32 {
+    return floor(value + 0.5 + dither) / 255.0;
 }
 
 @fragment
@@ -42,7 +43,7 @@ fn fs_luma(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let p = vec2<i32>(position.xy);
     let rgb = rgb_at(p.x, p.y);
     let y = dot(params.m0.xyz, rgb);
-    return vec4<f32>(code(16.0 + 219.0 * y), 0.0, 0.0, 1.0);
+    return vec4<f32>(code(16.0 + 219.0 * y, dither_offset(vec2<u32>(position.xy))), 0.0, 0.0, 1.0);
 }
 
 fn row_filtered(x: i32, y: i32) -> vec3<f32> {
@@ -57,5 +58,6 @@ fn fs_chroma(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let rgb = 0.5 * row_filtered(x, y) + 0.5 * row_filtered(x, y + 1);
     let cb = dot(params.m1.xyz, rgb);
     let cr = dot(params.m2.xyz, rgb);
-    return vec4<f32>(code(128.0 + 224.0 * cb), code(128.0 + 224.0 * cr), 0.0, 1.0);
+    let d = dither_offset(vec2<u32>(position.xy));
+    return vec4<f32>(code(128.0 + 224.0 * cb, d), code(128.0 + 224.0 * cr, -d), 0.0, 1.0);
 }

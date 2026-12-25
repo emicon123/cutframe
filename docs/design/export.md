@@ -290,7 +290,8 @@ impl Nv12Converter {
   premultiplied R'G'B'A over black, so R'G'B' are used as they are, clamped to 0..=1. BT.709
   limited range: `Y' = 0.2126 R' + 0.7152 G' + 0.0722 B'`, code `16 + 219 Y'`;
   `Cb = (B' − Y') / 1.8556`, `Cr = (R' − Y') / 1.5748`, code `128 + 224 C`; written to `unorm`
-  as `code / 255` (rounding to the nearest code value). No dithering (render-graph.md §5.1).
+  as `code / 255` after a fixed ordered dither (ADR-0014, task
+  0750; before it, rounding to the nearest code value).
 - **Chroma siting: left** (MPEG-2/H.264 default). Chroma sample `(i, j)` filters R'G'B' with
   horizontal weights 1/4, 1/2, 1/4 on luma columns `2i − 1, 2i, 2i + 1` (clamped at the edge) and
   1/2, 1/2 on rows `2j, 2j + 1`; the matrix is linear, so filtering R'G'B' first equals filtering

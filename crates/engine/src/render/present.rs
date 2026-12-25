@@ -2,18 +2,23 @@
 //! `Rgba16Float` canvas into an 8-bit target with a black letterbox. The preview presents into
 //! its `Bgra8Unorm` surface with it, and the offline output pass converts the canvas 1:1 into
 //! `Rgba8Unorm` R'G'B' with it (`OfflineRenderer`). Engine overlays (task 0360) are drawn after
-//! it, in the preview only. The preview's zoom and pan (`super::view`) only change the rectangle
+//! it, in the preview only. The canvas is dithered to the target's 8 bits (ADR-0014). The preview's zoom and pan (`super::view`) only change the rectangle
 //! the canvas is drawn into.
 
 use bytemuck::{Pod, Zeroable};
 
-const SHADER: &str = include_str!("shaders/present.wgsl");
+const SHADER: &str = concat!(
+    include_str!("shaders/dither.wgsl"),
+    include_str!("shaders/present.wgsl")
+);
 
 /// The shader's `Params`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 struct Uniforms {
     rect: [f32; 4],
+    /// The largest code value of the target in `x`.
+    levels: [f32; 4],
 }
 
 /// The pipeline for one target format. The uniform buffer is written with
@@ -25,6 +30,8 @@ pub(crate) struct PresentPass {
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     uniforms: wgpu::Buffer,
+    /// The largest code value of the target format: the step of the dither.
+    levels: f32,
     /// The bind group of the last canvas view, rebuilt when the canvas changes.
     bound: Option<(wgpu::TextureView, wgpu::BindGroup)>,
 }
@@ -117,6 +124,10 @@ impl PresentPass {
             layout,
             sampler,
             uniforms,
+            levels: match format {
+                wgpu::TextureFormat::Rgb10a2Unorm => 1023.0,
+                _ => 255.0,
+            },
             bound: None,
         }
     }
@@ -149,7 +160,11 @@ impl PresentPass {
         target: &wgpu::TextureView,
         rect: [f32; 4],
     ) {
-        queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&Uniforms { rect }));
+        let uniforms = Uniforms {
+            rect,
+            levels: [self.levels, 0.0, 0.0, 0.0],
+        };
+        queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
         if self.bound.as_ref().is_none_or(|(view, _)| view != canvas) {
             let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("present.bind_group"),
@@ -211,6 +226,10 @@ pub(crate) fn letterbox(canvas: (u32, u32), target: (u32, u32)) -> [f32; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::color::dither_offset;
+    use crate::render::GpuContext;
+    use crate::render::compositor::create_canvas;
+    use crate::render::offscreen::{OUTPUT_FORMAT, Readback};
 
     #[test]
     fn letterbox_fits_and_centres_on_whole_pixels() {
@@ -228,5 +247,61 @@ mod tests {
         );
         assert_eq!(letterbox((64, 36), (64, 36)), [0.0, 0.0, 64.0, 36.0]);
         assert_eq!(letterbox((1920, 1080), (0, 0)), [0.0, 0.0, 1.0, 1.0]);
+    }
+
+    /// The shader's dither is `color::dither_offset`: a flat canvas of a value between two codes
+    /// gives the same 8 x 8 pattern on the GPU, equal in R, G and B.
+    #[test]
+    fn a_flat_canvas_is_dithered_like_the_reference() {
+        let gpu = GpuContext::for_tests().expect("the test GPU (WARP on Windows, Metal on macOS)");
+        let size = (16, 16);
+        let (_texture, canvas) = create_canvas(&gpu.device, size);
+        let mut pass = PresentPass::new(&gpu.device, OUTPUT_FORMAT);
+        let mut readback = Readback::new(&gpu.device, size);
+        for code in [100.0f32, 100.3, 100.45, 100.8, 230.6] {
+            // The value an Rgba16Float texel holds: 11 significant bits.
+            let value = code / 255.0;
+            let ulp = 2f32.powi(value.log2().floor() as i32 - 10);
+            let stored = (value / ulp).round() * ulp;
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            let v = f64::from(stored);
+            encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("present.test"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &canvas,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: v,
+                            g: v,
+                            b: v,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.encode(
+                &gpu.device,
+                &gpu.queue,
+                &mut encoder,
+                &canvas,
+                size,
+                &readback.view,
+                size,
+            );
+            readback.encode_copy(&mut encoder);
+            let submission = gpu.queue.submit([encoder.finish()]);
+            let got = readback.read(&gpu, submission).expect("read-back").to_vec();
+            let expected: Vec<u8> = (0..256u32)
+                .flat_map(|i| {
+                    let c = (stored * 255.0 + 0.5 + dither_offset(i % 16, i / 16)).floor() as u8;
+                    [c, c, c, 255]
+                })
+                .collect();
+            assert_eq!(got, expected, "{code}");
+        }
     }
 }

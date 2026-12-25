@@ -147,6 +147,17 @@ ff -loop 1 -framerate 30 -i ../../../../vision/tests/fixtures/faces-pd.jpg \
   -filter_complex "[0:v]crop=120:120:250:57,scale=90:90[f];[1:v][f]overlay=x='10+105*t':y=45:shortest=1,format=yuv420p[v]" \
   -map "[v]" -c:v mpeg4 -q:v 4 -g 30 -t 2 "${EXACT[@]}" face-pan-2s.mkv
 
+# --- Bit depth (ADR-0014) -------------------------------------------------------------------------
+# The same slow grey ramp, lossless: 10-bit codes 400 to 463 (one step every 8 pixels), and
+# rounded to 8 bits (100 to 116, one step every 32 pixels).
+RAMP="nullsrc=size=512x64:rate=10:duration=0.3"
+# Tagged by a filter: the output options would convert the pictures.
+TAGS="setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709"
+ff -f lavfi -i "$RAMP" -vf "$TAGS,format=yuv420p10le,geq=lum='400+floor(X/8)':cb=512:cr=512" \
+  -c:v ffv1 "${EXACT[@]}" grey-ramp-10bit.mkv
+ff -f lavfi -i "$RAMP" -vf "$TAGS,format=yuv420p,geq=lum='floor((400+floor(X/8))/4+0.5)':cb=128:cr=128" \
+  -c:v ffv1 "${EXACT[@]}" grey-ramp-8bit.mkv
+
 # --- Broken files -------------------------------------------------------------------------------
 tools truncate h264-aac.mp4 truncated.mp4 40
 # A recording that crashed: Matroska written live (to a pipe: no duration, no cues), cut off in

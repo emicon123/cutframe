@@ -166,7 +166,8 @@ always once after a change.
 
 **Present configuration.** `AutoVsync`, `desired_maximum_frame_latency = 2`, a **non-sRGB** surface
 format (`Bgra8Unorm`, else `Rgba8Unorm`, else the first non-sRGB one): working values are already
-display-referred R'G'B'. The present pass scales the `Rgba16Float` canvas bilinearly into the surface
+display-referred R'G'B'. The present pass scales the `Rgba16Float` canvas bilinearly, dithered to 8 bits
+(`dither.wgsl`, ADR-0014; the export's NV12 pass uses the same pattern), into the surface
 at `present_rect`: letterboxed at `Fit`; at a zoom percentage the canvas (project pixels) times the
 percentage with the panned canvas point at the window centre, black outside the canvas. A failed
 acquire is retried after 16 ms (`Timeout`, `Outdated`, `Lost`) or
