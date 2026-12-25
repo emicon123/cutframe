@@ -651,9 +651,9 @@ function drawDiamonds(
 }
 
 /** Least distance of two marker ticks of one colour, px. */
-const MARKER_TICK_GAP = 5;
+const MARKER_TICK_GAP = 6;
 
-/** Small ticks along a clip's bottom edge: its markers (F2.89). */
+/** Small ticks along a clip's bottom edge: its markers (F2.89), with a dark halo like the volume line. */
 function drawClipMarkers(
   ctx: CanvasRenderingContext2D,
   clip: ClipView,
@@ -673,8 +673,10 @@ function drawClipMarkers(
     if (mx < x || mx > x + w) continue;
     if (mx - last.x < MARKER_TICK_GAP && marker.color === last.color) continue;
     last = { x: mx, color: marker.color };
+    ctx.fillStyle = theme.badge;
+    ctx.fillRect(Math.round(mx) - 2, bottom - 9, 5, 9);
     ctx.fillStyle = marker.color;
-    ctx.fillRect(Math.round(mx) - 1, bottom - 6, 3, 6);
+    ctx.fillRect(Math.round(mx) - 1, bottom - 8, 3, 8);
   }
   ctx.fillStyle = theme.clipText;
 }

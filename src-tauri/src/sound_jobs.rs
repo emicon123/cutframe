@@ -14,7 +14,7 @@ use app_core::command::{
 };
 use app_core::props::MAX_VOLUME;
 use app_core::{ClipId, Project};
-use engine::audio::clip::{clip_loudness, clip_noise};
+use engine::audio::clip::{clip_noise, normalize_clip};
 use engine::audio::loudness::{Cancelled, normalize_timeline};
 
 use crate::ipc::IpcError;
@@ -109,13 +109,15 @@ fn run(
     match job {
         SoundJob::NormalizeTimeline { target } => normalize_whole(ctx, timeline, *target),
         SoundJob::NormalizeClips { clips, target } => {
-            let levels = measure(ctx, clips, |clip, progress| {
-                clip_loudness(&timeline.project, clip, progress, ctx.cancel_flag())
+            let factors = measure(ctx, clips, |clip, progress| {
+                normalize_clip(
+                    &timeline.project,
+                    clip,
+                    *target,
+                    progress,
+                    ctx.cancel_flag(),
+                )
             })?;
-            let factors = levels
-                .into_iter()
-                .map(|(clip, level)| (clip, 10f32.powf((target - level) / 20.0)))
-                .collect();
             edit_clips(ctx, timeline, clips.len(), &factors, |factors| {
                 Box::new(ScaleClipVolumes::new(factors))
             })

@@ -392,6 +392,28 @@ fn seeks_and_block_sizes_do_not_change_the_result() {
     assert!(difference < -40.0, "{difference} dB");
 }
 
+/// The amount changes the sound of a voice, not how loud it is.
+#[test]
+fn enhancement_keeps_the_level_of_speech() {
+    // A voice's middle range at a usual level, -20 dBFS.
+    let pcm = sine(700.0, 0.14, SR as usize, SR);
+    let level = |enhance: f32| {
+        let fx = AudioFx {
+            enhance,
+            ..AudioFx::default()
+        };
+        let out = play(&mut FxRack::new(), &fx, &pcm, 0, 1_024);
+        db(rms(&out[SR as usize..]) / rms(&pcm[SR as usize..]))
+    };
+    for enhance in [0.25, 0.5, 0.75, 1.0] {
+        assert!(
+            level(enhance).abs() < 1.0,
+            "{enhance}: {} dB",
+            level(enhance)
+        );
+    }
+}
+
 /// A cut in the middle of a sentence is not heard: the second half goes on with the envelopes of
 /// the first.
 #[test]

@@ -116,13 +116,15 @@ impl EnhanceStage {
         }
     }
 
+    /// The make-up gain follows the slope, so that speech stays about as loud at every amount.
     fn levelling(amount: f32) -> Compressor {
+        let ratio = 1.0 + 2.0 * amount;
         Compressor {
             threshold: -28.0,
-            ratio: 1.0 + 2.0 * amount,
+            ratio,
             attack: 8.0,
             release: 180.0,
-            makeup: 8.0 * amount,
+            makeup: 10.5 * (1.0 - 1.0 / ratio),
         }
     }
 
@@ -157,8 +159,9 @@ impl EnhanceStage {
     }
 }
 
-/// How long speech may pause before the music starts to come back, ms.
-const DUCK_HOLD_MS: f32 = 350.0;
+/// How long speech may pause before the music starts to come back, ms. Pauses inside a sentence
+/// last up to about half a second.
+const DUCK_HOLD_MS: f32 = 600.0;
 /// Time constant of the speech level, ms.
 const DUCK_LEVEL_MS: f32 = 15.0;
 
