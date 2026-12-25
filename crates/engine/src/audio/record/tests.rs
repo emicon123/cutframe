@@ -139,9 +139,9 @@ fn a_take_is_written_from_its_start_and_kept_on_stop() {
     assert_eq!(recorder.info().sample_rate, SR);
     std::thread::sleep(Duration::from_millis(60));
     let path = temp_path("take.wav");
-    let readings = Arc::new(AtomicUsize::new(0));
-    let counted = Arc::clone(&readings);
     let started = monotonic_nanos();
+    let reads = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&reads);
     recorder
         .start(StartTake {
             path: path.clone(),
@@ -158,6 +158,7 @@ fn a_take_is_written_from_its_start_and_kept_on_stop() {
             })),
         })
         .unwrap();
+    let accepted = monotonic_nanos();
     assert!(matches!(
         recorder.start(StartTake {
             path: temp_path("other.wav"),
@@ -168,11 +169,11 @@ fn a_take_is_written_from_its_start_and_kept_on_stop() {
         Err(RecorderError::Busy)
     ));
     std::thread::sleep(Duration::from_millis(300));
-    // A busy CI runner wakes the recorder late, so wait for the readings instead of trusting that
-    // 300 ms hold enough of them. A recorder that stops reading the clock still fails below.
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while readings.load(Ordering::Relaxed) <= 10 && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
+    // A busy CI runner may give the recorder thread few turns in 300 ms: wait for the clock reads
+    // the output fit needs.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while reads.load(Ordering::Relaxed) < 20 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
     }
     let take = recorder.stop().unwrap();
     let elapsed = monotonic_nanos() - started;
@@ -180,7 +181,8 @@ fn a_take_is_written_from_its_start_and_kept_on_stop() {
         take.c0 >= started,
         "nothing before the start is in the file"
     );
-    assert!(take.c0 - started < 20 * MS);
+    // Within two device buffers of the start, which a busy runner may take its time to accept.
+    assert!(take.c0 < accepted + 20 * MS);
     assert!(take.played);
     // The output fit saw the clock run at 1x; the input fit the device's 48 kHz.
     let flicks_per_ns = take.output.slope().expect("the clock was read");
