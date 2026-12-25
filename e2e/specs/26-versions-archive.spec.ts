@@ -61,9 +61,8 @@ test("a collected project opens without the original files", async ({ page }, in
   await importMedia(page, [film]);
   const before = await appendToTimeline(page, film);
 
-  // A toast of an earlier spec has the same button.
-  const reveal = page.getByTestId("reveal-exported-file");
-  await expect(reveal).toHaveCount(0, { timeout: 15_000 });
+  // The top bar has the same button for the last export of an earlier spec.
+  const reveal = page.getByRole("status").getByTestId("reveal-exported-file");
   await queueDialogs(page, { kind: "open", value: target });
   await menu(page, "file", "collect-project");
   await expect(reveal).toBeVisible({ timeout: 30_000 });
