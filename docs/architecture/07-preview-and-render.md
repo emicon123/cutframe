@@ -391,6 +391,12 @@ record where 0320 differs. The parts that constrain every other document:
   quad to canvas pixels; `LayerPlan.crop` is the UV sub-rectangle it shows. Colour clips and plan
   placeholders are canvas-sized and ignore crop. Pinned by the plan test
   `placement_is_position_plus_rotation_scale_flip_of_local` and the `t5_transformed_blur` snapshot.
+- **Stabilisation** (task 0770, design `motion-analysis.md` §6). `LayerPlan.stabilize:
+  Option<StabilizeMap>` of video layers comes from `app_core::motion::stabilize_map` at the sampled media
+  time. The layer pass applies its two rows (`source0`, `source1`) to the UV after the crop, so it moves the
+  picture inside the layer: the quad, clip effects and masks stay where they are. Without it the rows are the identity.
+  Layers are sized for the clip's constant zoom, never for the map of one frame. Goldens `stabilize`,
+  `stabilize_crop_flip`, `stabilize_blur_background`.
 - **Canvas background.** `Color` is the clear colour. `Blur { amount }`: the main-track layer
   (`BackgroundPlan::Blur.main`: its index and its cropped, flipped picture placed with fill) is
   drawn into a quarter-render-size texture over black and blurred by a separable Gaussian

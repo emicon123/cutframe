@@ -193,10 +193,8 @@ fn sample(plane: &Plane, (cx, cy): Point, out: &mut [f32; PATCH * PATCH]) {
     let (x0, y0) = (cx - 0.5 - RADIUS as f32, cy - 0.5 - RADIUS as f32);
     let (ix, iy) = (x0.floor(), y0.floor());
     let (ax, ay) = (x0 - ix, y0 - iy);
-    let inside = ix >= 0.0
-        && iy >= 0.0
-        && ix as usize + PATCH + 1 <= plane.w
-        && iy as usize + PATCH + 1 <= plane.h;
+    let inside =
+        ix >= 0.0 && iy >= 0.0 && ix as usize + PATCH < plane.w && iy as usize + PATCH < plane.h;
     if !inside {
         for (j, row) in out.as_chunks_mut::<PATCH>().0.iter_mut().enumerate() {
             for (i, value) in row.iter_mut().enumerate() {

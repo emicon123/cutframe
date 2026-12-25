@@ -1,6 +1,6 @@
 # Design: scene cuts, stabilisation and auto reframe
 
-- **Status:** Proposed (task 0770)
+- **Status:** Implemented (task 0770)
 - **Date:** 2026-12-25
 - **Features:** F3.34 stabilisation, F3.40 auto reframe, F3.41 scene cuts. F3.38 and F3.39 are done
   (`region-tracking.md`, `face-tracking.md`).
@@ -131,7 +131,7 @@ pub fn source_frames(path, asset, range: Range<Time>, long_side: u32, cancel: &A
     visit: &mut dyn FnMut(SourceFrame<'_>) -> ControlFlow<()>) -> Result<AnalysisStats, MediaError>;
 ```
 
-The seek and back-off code is shared with `analysis_frames`. A frame without a timestamp follows the
+It seeks with the same back-off as `analysis_frames`. A frame without a timestamp follows the
 previous one by the nominal frame duration. Proxies keep the source's timestamps, so a path fits them too.
 
 ### 5.2 Cuts (`vision::scenes`)
@@ -139,9 +139,9 @@ previous one by the nominal frame duration. Proxies keep the source's timestamps
 ```rust
 impl SceneDetector {
     pub fn new() -> Self;
-    /// Feeds one frame; returns the time of a cut once it is certain (a few frames later).
-    pub fn push(&mut self, time: Time, rgb: &[u8], width: u32, height: u32) -> Option<Time>;
-    pub fn finish(&mut self) -> Option<Time>;
+    pub fn push(&mut self, time: Time, rgb: &[u8], width: u32, height: u32);
+    /// The first frame of every new scene.
+    pub fn finish(self) -> Vec<Time>;
 }
 ```
 
@@ -158,7 +158,7 @@ impl SceneDetector {
 impl MotionEstimator {
     pub fn new() -> Self;
     /// Motion of the picture from the previous frame to this one; `None` = not reliable (or first).
-    pub fn push(&mut self, frame: GreyImage) -> Option<app_core::motion::MotionStep>;
+    pub fn push(&mut self, frame: &GreyImage) -> Option<app_core::motion::MotionStep>;
 }
 ```
 
@@ -174,8 +174,8 @@ feeds `SceneDetector`) count as no motion.
 `P(t)`; `S(t)` is `P` smoothed, `C = S - P` per component. The stabilised picture `y` shows the source at
 `x = e^-C.s R(-C.angle) (y / zoom - C.d)`; `StabilizeMap::to_source` is that map on unit squares.
 
-- **Smoothing:** a straight line fitted to the samples within ±3 sigma with Gaussian weights, read at the
-  frame's time. A steady pan stays exactly as it is, also at the ends of the path, where a plain average
+- **Smoothing:** a straight line fitted to the samples within ±3 sigma with weights `(1 - u^2)^4`
+  (like a Gaussian, but zero at 3 sigma), read at the frame's time. A steady pan stays exactly as it is, also at the ends of the path, where a plain average
   would lag behind. Sigma in media time:
 
   | Level | Sigma | Largest zoom |
@@ -217,12 +217,12 @@ pub fn reframe(project: &Project, clip: &Clip, scenes: &[SubjectScene]) -> Resul
    stabilisation stay, with their keys. In/out animations are not counted in.
 2. **Path:** per project frame, the position that puts the subject on the canvas centre (`canvas_point` at
    position 0). Then a dead zone (the view rests while the subject is within 8 % of the canvas from the
-   centre) and a Gaussian of 0.6 s, inside one scene each.
+   centre) and a smoothing of 0.6 s, inside one scene each (the path is point-mirrored past its ends, so it does not lag there).
 3. **Clamp:** along the picture's own axes, so the canvas is covered at every rotation. A side without spare
    picture stays centred. The clamp comes after the smoothing.
 4. **Keys:** thinned like Follow, `Linear` inside a scene; the last key of a scene is `Hold` and the next
-   scene starts with a key on its first frame. Where crop or rotation have keys, the thinned path is clamped
-   again per key and the tolerance is taken off the spare picture.
+   scene starts with a key on its first frame. Where crop or rotation have keys, every frame gets a key, so
+   the canvas is covered between them too.
 
 **Subject.** *Automatic:* `source_frames` at a long side of 640 feeds the scene detector and, for grid
 points of the 15 fps face grid that are not in `faces-v1.json`, the face detector (the point `k` belongs to
@@ -230,7 +230,7 @@ the frame with `time <= k < until`). `track_faces` runs per scene; the face with
 area is its subject; a scene without one is centred. *A tracked object:* no analysis at all, the clip is
 one scene and the end positions hold where the object is not tracked.
 
-The face cache moves from `face_blur.rs` to `src-tauri/src/faces.rs` with its `Detect` seam and is shared.
+The face cache and its `Detect` seam stay in `face_blur.rs` and are shared from there.
 A run that saves reads the file again first and adds its frames, so two jobs do not lose each other's work.
 
 ## 8. IPC and jobs

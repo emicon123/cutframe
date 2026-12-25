@@ -588,6 +588,13 @@ selections and is hidden when every selected clip's media has a one-channel audi
   tracked object" select (`attachTrackedRegion`); the Transform section of a single clip gets a
   Follow row (`FollowRow.tsx`, `followCandidates.ts`: the regions of video clips on other video
   tracks overlapping it in time) that calls `followTrackedRegion` with the playhead as the anchor.
+- **Framing** (F3.34, F3.40, F3.41, task 0770, design `motion-analysis.md` §9, `FramingSection.tsx`, after
+  Transform, for clips of a video file): *Stabilise* (Off / Light / Medium / Strong; a plain edit when
+  `ClipView.motionCovered`, else a job; "Measure the whole clip" when the clip was made longer), *Auto
+  reframe* (all selected video clips; for one clip a select offers its tracked objects) and *Scene cuts*
+  (one clip). `features/framing/framingStore.ts` holds at most one running job of each kind, its progress and
+  the toasts; `startFramingSync` (from `App`) feeds the events. The clip menu starts the reframe and the
+  scene cuts directly.
 - **Canvas** (F1.76, `CanvasSection.tsx`): kind buttons Colour / Blur / Image (one
   `setCanvasBackground` commit each; switching starts from black, blur 50 % or the first image;
   Image is disabled without image media). Colour: a native `<input type="color">` driven by

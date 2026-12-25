@@ -425,15 +425,33 @@ fn correction_at(path: &MotionPath, t: Time, level: StabilizeLevel) -> Correctio
         .scaled(1.0 - outside.flicks() as f64 / FADE.flicks() as f64)
 }
 
+/// Fewer frames than this are not worth a thread (about 5 ms).
+const MIN_ZOOM_PART: usize = 2_000;
+
 /// The zoom that hides the borders of a picture of `aspect` over the media time `used`, at most the
 /// level's.
 pub fn zoom_for(path: &MotionPath, used: &Range<Time>, level: StabilizeLevel, aspect: f64) -> f32 {
     let samples = path.samples.as_slice();
     let first = path.samples.shown_at(used.start);
     let last = path.samples.shown_at((used.end - Time(1)).max(used.start));
-    let needed = (first..=last)
-        .map(|i| correction(samples, i, level).zoom(aspect))
-        .fold(1.0, f64::max);
+    let most = |range: Range<usize>| {
+        range
+            .map(|i| correction(samples, i, level).zoom(aspect))
+            .fold(1.0, f64::max)
+    };
+    // A level is changed on the main thread: a long clip is shared out, a normal one is one part.
+    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    let part = (last + 1 - first).div_ceil(threads).max(MIN_ZOOM_PART);
+    let needed = std::thread::scope(|scope| {
+        let parts: Vec<_> = (first + part..=last)
+            .step_by(part)
+            .map(|from| scope.spawn(move || most(from..(from + part).min(last + 1))))
+            .collect();
+        parts
+            .into_iter()
+            .map(|p| p.join().unwrap_or(f64::INFINITY))
+            .fold(most(first..(first + part).min(last + 1)), f64::max)
+    });
     // A little more, so that rounding to `f32` never leaves too little.
     let zoom = if needed > 1.0 { needed + 1e-4 } else { 1.0 };
     (zoom.min(f64::from(level.max_zoom()))) as f32

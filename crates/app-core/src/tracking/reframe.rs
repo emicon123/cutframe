@@ -72,6 +72,18 @@ impl Frame {
     }
 }
 
+/// The centre of the part of a box that lies in the picture: the box of an object that comes close
+/// can be larger than the picture and its centre outside it.
+fn seen_centre((center, size): (Vec2, Vec2)) -> Vec2 {
+    let axis = |c: f32, s: f32| {
+        f32::midpoint((c - s / 2.0).clamp(0.0, 1.0), (c + s / 2.0).clamp(0.0, 1.0))
+    };
+    Vec2 {
+        x: axis(center.x, size.x),
+        y: axis(center.y, size.y),
+    }
+}
+
 /// How `clip` fills the project's canvas and follows the subjects of `scenes`; `Ok(None)` when the
 /// picture has the canvas's ratio, so there is nothing to choose. Crop, rotation, flip and
 /// stabilisation stay as they are; in and out animations are not counted in.
@@ -139,7 +151,7 @@ pub fn reframe(
         let scene = scenes.iter().position(|s| s.range.contains(&sample));
         let subject = scene
             .and_then(|i| scenes[i].subject.as_ref())
-            .map(|track| track.value_at(sample).0);
+            .map(|track| seen_centre(track.value_at(sample)));
         let crop = visual.crop.at(local);
         let placement = SourcePlacement {
             transform: place(

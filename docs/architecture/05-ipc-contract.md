@@ -357,6 +357,23 @@ samples cross IPC: the engine draws the tracked box (`setPreviewOverlay.region`,
 `src-tauri/src/object_tracking.rs` (`TrackingSlot`, the grid, the job), `vision::region`,
 `engine::media::analysis::analysis_frames_backward`, `app_core::{tracking, placement}`.
 
+### 4.6d-2 Motion analysis (task 0770, design `motion-analysis.md` §8)
+
+| Command | Returns | Notes |
+|---|---|---|
+| `startSceneDetection(clip)` | `JobId` | Stage `detectingScenes`, then `scene-detection-report { jobId, clip, cuts }` and `job-finished`. Splits the clip at its cuts as one undo step `splitAtSceneCuts`; `cuts` 0 changes nothing |
+| `startStabilization(clip, level)` | `JobId` | `level` `light` \| `medium` \| `strong`. Stage `analyzingMotion` over the used range and 1 s on both sides, then `stabilization-report { jobId, clip, zoom }` and `job-finished`. Stores the motion and stabilises the clip as one undo step `stabilizeClip` |
+| `setStabilization(clip, level)` | — | No job: another level of a clip whose motion is stored (`stabilizeClip`, else `unavailable`), `null` turns it off (`removeStabilization`) |
+| `startAutoReframe(request)` | `JobId` | `AutoReframeRequest { clips, region }` (`region`: a tracked object to follow, one clip only; `null`: the main face of each scene). Stage `findingSubject`, then `auto-reframe-report { jobId, reframed, withoutSubject, unchanged }` and `job-finished`. One undo step `autoReframe` |
+
+Immediate errors: `busy` (a job of the same kind runs), `invalidEdit` (not a video media clip, a loop, a foreign region),
+`trackLocked`, `unavailable` (offline, over 60 minutes, over 54 000 frames for the stabilisation). Job results:
+`cancelled` (also when the project was replaced), `stale` (the clip was trimmed, retimed or deleted meanwhile; a
+stabilisation is only stale when it was deleted), `unavailable` / `io` (decode), `trackLocked`, `internal` (face model).
+`ClipView.motionCovered`: the motion of all the clip shows is stored. No samples cross IPC. Backend:
+`src-tauri/src/motion_analysis.rs` (`MotionSlots`, the three jobs), `engine::media::analysis::source_frames`,
+`vision::{SceneDetector, MotionEstimator}`, `app_core::{motion, tracking::reframe}`.
+
 ### 4.6e Speech tools (task 0720, design `speech-tools.md` §5)
 
 | Command | Returns | Notes |
@@ -484,7 +501,7 @@ Every fallible command rejects with `IpcError`, serialized as `{ kind, message }
 | `updateRejected` | The downloaded update or its signature did not verify (or it is not an installer) | "Could not be verified"; nothing installed |
 | `updateNotWritable` | macOS: the app cannot replace itself where it is (started from the `.dmg` or Downloads, i.e. translocated, or no write access and the password prompt declined) | "Move it to Applications"; nothing installed, the update stays ready |
 | `fileExists` | Export: the target exists and `overwrite` was not set | Ask "Replace?", then call again with `overwrite` |
-| `busy` | Export, transcription, silence analysis, beat detection, face blur or object tracking: one is already running | The start button stays disabled while one runs |
+| `busy` | Export, transcription, silence analysis, beat detection, face blur, object tracking, scene detection, stabilisation or reframe: one is already running | The start button stays disabled while one runs |
 | `stale` | `detectSilences` / `removeSilences`: no analysis matches the open timeline (task 0720); result of a beat detection whose clip changed (task 0740) | "Analyse again" |
 | `network` | A speech-model download failed | "Check the connection"; starting again resumes the download |
 | `modelRejected` | A downloaded speech model failed its size or SHA-256 check (deleted) | "Download failed verification"; start again to re-download |
@@ -583,7 +600,7 @@ Long work is a job, not a blocking command: `importMedia`, `relinkMedia`, `relin
   `JobManager::start_long` in the lane of their `JobKind`, registered in the same map, so progress,
   `cancel_job` and `job-finished` are the same:
   - *own* lane (video and audio export, the encoder probe, transcription, silence analysis, beat
-    detection, text to speech, face blur, object tracking): a named thread, one job per kind at a time, the next one queued;
+    detection, text to speech, face blur, object tracking, scene detection, stabilisation, reframe): a named thread, one job per kind at a time, the next one queued;
   - *derived* lane (`proxy`, [06](06-media-pipeline.md) §6.2; `renderCache`, [07](07-preview-and-render.md) §4.4): one below-normal thread for
     both, what the user asked for first, then proxies before rendered previews.
 - **Holds** (`JobManager::hold`): playback, a video export, a voiceover take, GPU memory pressure
@@ -592,7 +609,7 @@ Long work is a job, not a blocking command: `importMedia`, `relinkMedia`, `relin
   shutdown wake it. Playback alone also holds the pool's background queue.
 - A `JobRequest` may carry a key: an unfinished, not cancelled job of the same kind and key is
   returned instead of a second one.
-- Kinds that answer `busy` (captions, silence analysis, beat detection, sound jobs, face blur, tracking, export) keep the running id in a `JobSlot`;
+- Kinds that answer `busy` (captions, silence analysis, beat detection, sound jobs, face blur, tracking, scene detection, stabilisation, reframe, export) keep the running id in a `JobSlot`;
   the job body owns its `SlotToken`, so the slot is free however the job ends.
 - `JobKind` says what a job is for and never changes; `JobState` is `queued`, `running` or `paused`.
   `mediaCheck` and `encoderProbe` are not listed. A `JobRequest::quiet` job is listed only once it
@@ -601,7 +618,7 @@ Long work is a job, not a blocking command: `importMedia`, `relinkMedia`, `relin
   `probingEncoders`, `exportPreparing`, `exportEncoding`, `exportFinalizing`, `downloadingModel`,
   `extractingAudio`, `transcribing`, `detectingFaces`, `trackingObject`, `measuringLoudness`,
   `aligningTake`, `makingProxy`, `renderingPreview`, `analysingSpeech`, `synthesisingSpeech`,
-  `analysingNoise`. A job may change its
+  `analysingNoise`, `detectingScenes`, `analyzingMotion`, `findingSubject`. A job may change its
   stage while it runs (`JobContext::set_stage`); the next `job-progress` carries the new stage even
   if the progress did not move.
 - `progress` is `null` until the total is known (folder walking) and `0..=1` afterwards.
@@ -610,7 +627,7 @@ Long work is a job, not a blocking command: `importMedia`, `relinkMedia`, `relin
 - A job that changes the model (an import finishing, a relink) goes through `JobHost::edit`, which
   waits for an open gesture to close (`edit_when_idle`, 50 ms retries) and then runs the normal
   command path ([03](03-edit-model.md) §4).
-- A job that edits clips (captions, text to speech, face blur, object tracking, a voiceover) takes `AppState::open_timeline()`
+- A job that edits clips (captions, text to speech, face blur, object tracking, the motion analyses, a voiceover) takes `AppState::open_timeline()`
   when it starts and finishes in `edit_timeline_when_idle`, so its edit lands in the compound clip it
   started in, wherever the user is by then. If the project was replaced or the compound is gone, there
   is no edit (a voiceover fails and its file stays on disk).

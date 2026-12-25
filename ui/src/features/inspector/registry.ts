@@ -2,6 +2,7 @@
  * The inspector's clip sections, in display order. Adding a section is one entry here; the shell
  * picks the sections the selection has in common (`visibleSections`).
  */
+import { hasFraming } from "@/features/framing/framingStore";
 import { t } from "@/i18n";
 
 import { AdjustSection } from "./AdjustSection";
@@ -14,6 +15,7 @@ import { ClipSection } from "./ClipSection";
 import { DurationSection } from "./DurationSection";
 import { EffectsSection } from "./EffectsSection";
 import { FilterSection } from "./FilterSection";
+import { FramingSection } from "./FramingSection";
 import { KeyframesSection } from "./KeyframesSection";
 import { MaskSection } from "./MaskSection";
 import {
@@ -67,6 +69,8 @@ export const SECTIONS: readonly InspectorSection[] = [
   // Text to speech (F3.09, design `speech-tools.md` §2).
   { id: "readAloud", title: t.inspector.readAloud.title, applies: isText, Component: SpeechSection },
   { id: "transform", title: t.inspector.transform.title, applies: hasVisual, Component: TransformSection },
+  // Stabilise, auto reframe and scene cuts (F3.34, F3.40, F3.41, task 0770): clips of video files.
+  { id: "framing", title: t.inspector.framing.title, applies: hasFraming, Component: FramingSection },
   // In/out/combo motion presets (F2.48-F2.52, task 0580): only clips that draw.
   {
     id: "animation",

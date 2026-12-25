@@ -113,6 +113,16 @@ fn the_view_jumps_between_scenes_and_is_centred_without_a_subject() {
 }
 
 #[test]
+fn a_box_larger_than_the_picture_counts_only_where_it_is_seen() {
+    let v = |x, y| Vec2 { x, y };
+    let centre = seen_centre((v(0.3, 0.5), v(0.2, 0.4)));
+    assert!((centre.x - 0.3).abs() < 1e-6 && (centre.y - 0.5).abs() < 1e-6);
+    // From x -0.2 to 1.8, and from y 0.9 on.
+    let centre = seen_centre((v(0.8, 1.4), v(2.0, 1.0)));
+    assert!((centre.x - 0.5).abs() < 1e-6 && (centre.y - 0.95).abs() < 1e-6);
+}
+
+#[test]
 fn the_same_ratio_needs_nothing_and_a_photo_is_refused() {
     let project = empty();
     let clip = video(&project, 0.0, 2.0, 0.0);

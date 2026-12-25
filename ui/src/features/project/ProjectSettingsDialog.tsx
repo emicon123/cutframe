@@ -97,6 +97,7 @@ function SettingsForm({ initial, onDone }: { initial: ProjectSettings; onDone: (
       <Field label={t.projectSettings.resolution} htmlFor={ids.preset}>
         <NativeSelect
           id={ids.preset}
+          data-testid="project-settings-preset"
           value={form.preset}
           onChange={(e) => setForm(selectPreset(form, e.target.value as ResolutionPresetId))}
         >
@@ -158,7 +159,11 @@ function SettingsForm({ initial, onDone }: { initial: ProjectSettings; onDone: (
         <Button type="button" variant="ghost" onClick={onDone}>
           {t.projectSettings.cancel}
         </Button>
-        <Button type="submit" disabled={pending || !width.ok || !height.ok}>
+        <Button
+          type="submit"
+          disabled={pending || !width.ok || !height.ok}
+          data-testid="project-settings-apply"
+        >
           {t.projectSettings.apply}
         </Button>
       </DialogFooter>

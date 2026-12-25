@@ -241,3 +241,29 @@ proptest! {
         prop_assert!((shown.0 - back.0).hypot(shown.1 - back.1) < 0.02, "{shown:?} {back:?}");
     }
 }
+
+/// `cargo test -p app-core --release -- --ignored --nocapture motion_timing`
+#[test]
+#[ignore = "timing"]
+fn motion_timing() {
+    // Fifteen minutes at 60 fps, the longest path.
+    let steps = (0..MAX_MOTION_SAMPLES).map(|k| (Time(k as i64 * FRAME / 2), shake(k)));
+    let frames: Vec<_> = steps.collect();
+    let end = Time(MAX_MOTION_SAMPLES as i64 * FRAME / 2);
+    let path = MotionPath::new(MediaId::new(), end, &frames).unwrap();
+    let started = std::time::Instant::now();
+    let zoom = zoom_for(
+        &path,
+        &(Time::ZERO..end),
+        StabilizeLevel::Strong,
+        16.0 / 9.0,
+    );
+    let elapsed = started.elapsed();
+    println!(
+        "zoom {zoom}: {elapsed:?}, {:?} a frame",
+        elapsed / MAX_MOTION_SAMPLES as u32
+    );
+    let started = std::time::Instant::now();
+    assert!(path.check());
+    println!("check: {:?}", started.elapsed());
+}

@@ -136,6 +136,10 @@ and clamps it. A replaced project opens on its main timeline (`src-tauri/src/com
 | `AddSpeech` | `textToSpeech` | adds synthesised audio assets and one clip per spoken text on new `Speech N` tracks at the top of the audio section, a further track where two lines overlap; existing tracks are never used (task 0720) | no clips, `start < 0`, blank name, media that is not audio, unknown or duplicate media |
 | `SetBeatMarkers` | `detectBeats` / `clearBeats` (no beats) | replaces the clip markers in the beat colour, detected and tapped ones; other markers stay (task 0740, design `beats.md`) | unknown clip, `NothingToEdit`, locked track |
 | `cut_to_beats` (makes the command) | `cutToBeat` | the main track cut to the beat markers of a track: a `Batch` of `SplitClips`, or `ShortenToBeats` (every clip ends on a beat, the track closes up, others follow, the music's track stays; design `beats.md` §5) | unknown track, bad choice, `NothingToEdit`, *shorten* with music on or linked to the main track, locked track |
+| `split_at_scene_cuts` (makes the command) | `splitAtSceneCuts` | a `Batch` of `SplitClips` at the first project frame that shows the other side of each cut (speed, curves and reverse counted in; task 0770, design `motion-analysis.md` §3) | unknown clip, not a video media clip, `NothingToEdit`, locked track |
+| `StabilizeClip` | `stabilizeClip` | sets level and zoom, and stores a new motion path if it has one (paths of the media inside it go) | unknown clip, no video, a path of other media, `NothingToEdit`, locked track |
+| `RemoveStabilization` | `removeStabilization` | turns it off; the path stays | unknown clip, `NothingToEdit`, locked track |
+| `AutoReframe` | `autoReframe` | `fit = fill`, one scale and new `position` keys per clip | unknown clip, no picture, `NothingToEdit`, locked track |
 | `Batch` | chosen by caller | several edits as one entry (e.g. remove media + its clips) | first failing child |
 
 Selection is **not** in the model: the UI owns it and passes clip ids to every command. The clip
