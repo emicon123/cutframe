@@ -73,6 +73,47 @@ fn hits_between_the_beats_do_not_move_or_double_them() {
     assert_beats(&detect_beats(&onsets(60.0, 0.2, &hits)), &beats, 6);
 }
 
+/// Hits in sixteenths of a 4/4 bar, `(place, height)`, repeated at `bpm` for 90 s from 0.5 s.
+fn bars(bpm: f64, bar: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let sixteenth = 15.0 / bpm;
+    grid(bpm / 4.0, 0.5, 90.0)
+        .into_iter()
+        .flat_map(|start| bar.iter().map(move |&(at, h)| (start + at * sixteenth, h)))
+        .collect()
+}
+
+#[test]
+fn syncopated_accents_do_not_set_the_tempo() {
+    // Accents 3-3-3-3-4 and 6-6-4 sixteenths apart over a quieter beat, as in two real songs that
+    // were read as 109 instead of 82 and 80 instead of 120 BPM (2026-12-25).
+    let swung = [0.0, 3.0, 6.0, 9.0, 12.0].map(|at| (at, 1.0));
+    let tresillo = [0.0, 6.0, 12.0].map(|at| (at, 1.0));
+    let pulse = [0.0, 4.0, 8.0, 12.0].map(|at| (at, 0.6));
+    for (bpm, accents) in [(82.0, &swung[..]), (120.0, &tresillo[..])] {
+        let hits = bars(bpm, &[accents, &pulse[..]].concat());
+        let found = detect_beats(&onsets(90.0, 0.2, &hits));
+        let beats = grid(bpm, 0.5, 90.0);
+        assert_beats(&found, &beats[..found.len()], 11);
+        assert!(beats.len() - found.len() < 4, "{} beats", found.len());
+    }
+}
+
+#[test]
+fn a_quiet_passage_of_off_beats_does_not_shift_the_beat() {
+    let beats = grid(150.0, 0.5, 120.0);
+    let hits: Vec<_> = beats
+        .iter()
+        .map(|&t| {
+            if (50.0..80.0).contains(&t) {
+                (t + 0.2, 0.6)
+            } else {
+                (t, 1.0)
+            }
+        })
+        .collect();
+    assert_beats(&detect_beats(&onsets(120.0, 0.2, &hits)), &beats, 6);
+}
+
 #[test]
 fn a_missing_beat_is_filled_in_and_a_drifting_tempo_is_followed() {
     let mut beats = Vec::new();
