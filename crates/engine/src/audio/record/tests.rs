@@ -1,4 +1,5 @@
 use std::sync::Mutex;
+use std::sync::atomic::AtomicUsize;
 
 use super::*;
 
@@ -138,6 +139,8 @@ fn a_take_is_written_from_its_start_and_kept_on_stop() {
     assert_eq!(recorder.info().sample_rate, SR);
     std::thread::sleep(Duration::from_millis(60));
     let path = temp_path("take.wav");
+    let readings = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&readings);
     let started = monotonic_nanos();
     recorder
         .start(StartTake {
@@ -146,6 +149,7 @@ fn a_take_is_written_from_its_start_and_kept_on_stop() {
             play: true,
             // A timeline that plays at exactly the monotonic clock's pace from 2 s.
             clock: Some(Box::new(move || {
+                counted.fetch_add(1, Ordering::Relaxed);
                 let now = monotonic_nanos();
                 let since = now.checked_sub(started)?;
                 // 0.7056 flicks per nanosecond.
@@ -164,6 +168,12 @@ fn a_take_is_written_from_its_start_and_kept_on_stop() {
         Err(RecorderError::Busy)
     ));
     std::thread::sleep(Duration::from_millis(300));
+    // A busy CI runner wakes the recorder late, so wait for the readings instead of trusting that
+    // 300 ms hold enough of them. A recorder that stops reading the clock still fails below.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while readings.load(Ordering::Relaxed) <= 10 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
     let take = recorder.stop().unwrap();
     let elapsed = monotonic_nanos() - started;
     assert!(
