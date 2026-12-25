@@ -39,6 +39,10 @@ test("a wide clip follows the face in an upright canvas, undone in one step", as
     (s) => s.project.settings.height > s.project.settings.width,
     "upright canvas",
   );
+  // The backdrop takes mouse clicks until the closing dialog has faded out.
+  await expect(
+    page.locator("[data-slot=dialog-overlay], [data-slot=dialog-content]"),
+  ).toHaveCount(0);
 
   await clickClip(page, mainTrack(added).clips[0]!.id);
   await page.getByTestId("reframe-button").click();
