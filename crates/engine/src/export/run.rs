@@ -701,7 +701,7 @@ pub(super) fn render_failure(err: RenderError) -> ExportFailure {
 
 fn nv12_failure(err: Nv12Error) -> ExportFailure {
     let kind = match err {
-        Nv12Error::Poll(_) | Nv12Error::Map | Nv12Error::Range(_) => ExportErrorKind::Gpu,
+        Nv12Error::Poll(_) | Nv12Error::Map(_) | Nv12Error::Range(_) => ExportErrorKind::Gpu,
         Nv12Error::RingFull | Nv12Error::Frame(_) => ExportErrorKind::Internal,
     };
     ExportFailure::new(kind, err.to_string())

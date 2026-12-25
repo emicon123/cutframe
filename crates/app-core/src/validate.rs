@@ -458,11 +458,10 @@ fn validate_transitions(track: &Track) -> Result<(), ValidationError> {
         let outgoing = match &clip.transition {
             None => Time::ZERO,
             Some(transition) => {
-                let finite = transition.params.values().all(|value| match value {
-                    crate::effects::ParamValue::Number(n) => n.is_finite(),
-                    crate::effects::ParamValue::Point(p) => p.x.is_finite() && p.y.is_finite(),
-                    _ => true,
-                });
+                let finite = transition
+                    .params
+                    .values()
+                    .all(crate::effects::ParamValue::is_finite);
                 let ok = crate::transition::has_cut(track, index)
                     && transition.duration > Time::ZERO
                     && transition.effect.version >= 1
@@ -494,11 +493,6 @@ fn validate_effects(clip: &Clip) -> Result<(), ValidationError> {
     if clip.visual.is_none() && !adjustment {
         return Err(error);
     }
-    let finite = |value: &crate::effects::ParamValue| match value {
-        crate::effects::ParamValue::Number(n) => n.is_finite(),
-        crate::effects::ParamValue::Point(p) => p.x.is_finite() && p.y.is_finite(),
-        _ => true,
-    };
     for instance in &clip.effects {
         let ok = instance.effect.version >= 1
             && crate::props::check_animated(&instance.mix, clip.duration, "mix", |m| {
@@ -506,7 +500,10 @@ fn validate_effects(clip: &Clip) -> Result<(), ValidationError> {
             })
             .is_ok()
             && instance.params.values().all(|animated| {
-                crate::props::check_animated(animated, clip.duration, "param", finite).is_ok()
+                crate::props::check_animated(animated, clip.duration, "param", |value| {
+                    value.is_finite()
+                })
+                .is_ok()
             });
         if !ok {
             return Err(error);

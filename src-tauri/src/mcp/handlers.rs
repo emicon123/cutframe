@@ -1315,16 +1315,26 @@ fn param_value(
         (ParamType::Color { .. }, Value::String(value)) => {
             parse_color(value).map(ParamValue::Color)
         }
-        (ParamType::Point { .. }, Value::Object(point)) => {
-            let x = point.get("x").and_then(Value::as_f64).ok_or_else(invalid)?;
-            let y = point.get("y").and_then(Value::as_f64).ok_or_else(invalid)?;
-            Ok(ParamValue::Point(app_core::Vec2 {
-                x: x as f32,
-                y: y as f32,
-            }))
-        }
+        (ParamType::Point { .. }, point) => point_value(point)
+            .map(ParamValue::Point)
+            .ok_or_else(invalid),
+        (ParamType::Curve { .. }, Value::Array(points)) => points
+            .iter()
+            .map(point_value)
+            .collect::<Option<Vec<_>>>()
+            .map(ParamValue::Curve)
+            .ok_or_else(invalid),
         _ => Err(invalid()),
     }
+}
+
+/// A `{ "x", "y" }` object.
+fn point_value(value: &Value) -> Option<app_core::Vec2> {
+    let axis = |key| value.get(key).and_then(Value::as_f64).map(|v| v as f32);
+    Some(app_core::Vec2 {
+        x: axis("x")?,
+        y: axis("y")?,
+    })
 }
 
 #[cfg(test)]
@@ -1423,6 +1433,14 @@ mod tests {
             }
         );
         assert!(parse_color("red").is_err());
+    }
+
+    #[test]
+    fn points_need_both_axes() {
+        let point = |value| point_value(&value).map(|p| (p.x, p.y));
+        assert_eq!(point(json!({ "x": 0.25, "y": 1 })), Some((0.25, 1.0)));
+        assert_eq!(point(json!({ "x": 0.25 })), None);
+        assert_eq!(point(json!([0.25, 1])), None);
     }
 
     #[test]

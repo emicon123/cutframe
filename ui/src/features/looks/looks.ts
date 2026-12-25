@@ -95,21 +95,33 @@ export function filterGroups(
 // ── Adjust tab ──────────────────────────────────────────────────────────────────────────────────
 
 /** The Adjust tab's groups (addendum §A), in display order. */
-export const ADJUST_GROUP_IDS = ["light", "colour", "tone", "detail", "lut"] as const;
+export const ADJUST_GROUP_IDS = ["light", "colour", "tone", "hsl", "curves", "detail", "lut"] as const;
 
 export type AdjustGroupId = (typeof ADJUST_GROUP_IDS)[number] | "other";
 
-const ADJUST_GROUP_PARAMS: Readonly<Record<(typeof ADJUST_GROUP_IDS)[number], readonly string[]>> = {
+/** The colours of the HSL sliders (`hsl<Colour>Hue`, `Sat`, `Lum`), round the hue circle. */
+export const HSL_COLOURS = ["Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta"] as const;
+
+export type HslColour = (typeof HSL_COLOURS)[number];
+
+/** The slider parameters of one colour. */
+export const hslParams = (colour: HslColour): string[] =>
+  ["Hue", "Sat", "Lum"].map((value) => `hsl${colour}${value}`);
+
+const ADJUST_GROUP_PARAMS: Readonly<
+  Record<Exclude<(typeof ADJUST_GROUP_IDS)[number], "curves">, readonly string[]>
+> = {
   light: ["exposure", "brightness", "contrast"],
   colour: ["temperature", "tint", "saturation"],
   tone: ["highlights", "shadows", "whites", "blacks", "vibrance", "fade"],
+  hsl: HSL_COLOURS.flatMap(hslParams),
   detail: ["sharpen", "clarity", "vignette", "grain"],
   lut: ["lutAmount"],
 };
 
 export type AdjustGroup = { id: AdjustGroupId; params: ParamInfo_Serialize[] };
 
-/** Only `float` parameters get a slider; anything else in `adjust` is not shown (none today). */
+/** Only `float` parameters get a slider; curves have their own editor. */
 export const isSliderParam = (param: ParamInfo_Serialize): boolean => param.spec.type === "float";
 
 /**
@@ -122,7 +134,10 @@ export function adjustGroups(params: readonly ParamInfo_Serialize[]): AdjustGrou
   const known = new Set(Object.values(ADJUST_GROUP_PARAMS).flat());
   const groups: AdjustGroup[] = ADJUST_GROUP_IDS.map((id) => ({
     id,
-    params: ADJUST_GROUP_PARAMS[id].flatMap((paramId) => sliders.find((param) => param.id === paramId) ?? []),
+    params:
+      id === "curves"
+        ? params.filter((param) => param.spec.type === "curve")
+        : ADJUST_GROUP_PARAMS[id].flatMap((paramId) => sliders.find((param) => param.id === paramId) ?? []),
   }));
   const other = sliders.filter((param) => !known.has(param.id));
   if (other.length > 0) groups.push({ id: "other", params: other });

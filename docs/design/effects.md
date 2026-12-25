@@ -172,7 +172,7 @@ Rules (checked by `EffectManifest::parse`, which returns a typed error naming th
 
   The engine converts nothing else: `degrees` arrive as degrees, `percent` as the stored number.
   `unit` is a display hint for the UI only.
-- Parameter ids are camelCase ASCII, unique, at most 32 params; `mix` and names starting with
+- Parameter ids are camelCase ASCII, unique, at most 64 params (0760; a `curve` type came with it, `curves-hsl.md` §3); `mix` and names starting with
   `fx` are reserved. Defaults are inside the range.
 - `version` > 1 requires one migration step for every `from` in `1..version`. Steps apply in order:
   `rename`, then `remove`, then `setIfAbsent`. A migrated value that no longer fits the manifest

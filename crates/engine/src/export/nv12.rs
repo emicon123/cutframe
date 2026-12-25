@@ -21,14 +21,14 @@
 //! buffers on the shared device (ADR-0004 §6); nothing is shared with the preview but the queue.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
 
 use bytemuck::{Pod, Zeroable};
+use crossbeam_channel::{Receiver, TryRecvError};
 use rsmpeg::avutil::AVFrame;
 use rsmpeg::ffi;
 
 use crate::color::{YuvMatrix, dither_offset};
-use crate::render::GpuContext;
+use crate::render::{GpuContext, MAP_CALLBACK_TIMEOUT};
 
 const SHADER: &str = concat!(
     include_str!("../render/shaders/dither.wgsl"),
@@ -76,8 +76,8 @@ pub enum Nv12Error {
     RingFull,
     #[error("waiting for the GPU failed: {0}")]
     Poll(String),
-    #[error("mapping a staging buffer failed")]
-    Map,
+    #[error("mapping a staging buffer failed: {0}")]
+    Map(String),
     #[error("reading a mapped staging buffer failed: {0}")]
     Range(String),
     #[error("the encoder frame does not fit: {0}")]
@@ -130,10 +130,6 @@ struct Uniforms {
     m2: [f32; 4],
 }
 
-const MAP_PENDING: u8 = 0;
-const MAP_DONE: u8 = 1;
-const MAP_FAILED: u8 = 2;
-
 #[derive(Debug)]
 enum SlotState {
     Free,
@@ -142,6 +138,8 @@ enum SlotState {
         frame: u64,
         seq: u64,
         submission: wgpu::SubmissionIndex,
+        /// The result of the `map_async` callback.
+        mapped: Receiver<Result<(), wgpu::BufferAsyncError>>,
     },
 }
 
@@ -149,8 +147,6 @@ enum SlotState {
 struct Slot {
     buffer: wgpu::Buffer,
     state: SlotState,
-    /// Written by the `map_async` callback (`MAP_*`).
-    mapped: Arc<AtomicU8>,
 }
 
 /// The NV12 pass of one output size with its staging ring (review F48: every target is created
@@ -292,7 +288,6 @@ impl Nv12Pass {
                 mapped_at_creation: false,
             }),
             state: SlotState::Free,
-            mapped: Arc::new(AtomicU8::new(MAP_PENDING)),
         });
         Self {
             luma_texture,
@@ -361,7 +356,7 @@ impl Nv12Pass {
             self.bound = Some((canvas.clone(), bind_group));
         }
         let Some((_, bind_group)) = &self.bound else {
-            return Err(Nv12Error::Map);
+            return Err(Nv12Error::Map("no canvas is bound".into()));
         };
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("nv12"),
@@ -426,17 +421,16 @@ impl Nv12Pass {
             geometry.chroma,
         );
         let submission = self.gpu.queue.submit([encoder.finish()]);
-        slot.mapped.store(MAP_PENDING, Ordering::Release);
-        let mapped = Arc::clone(&slot.mapped);
+        let (tx, mapped) = crossbeam_channel::bounded(1);
         slot.buffer
             .map_async(wgpu::MapMode::Read, .., move |result| {
-                let state = if result.is_ok() { MAP_DONE } else { MAP_FAILED };
-                mapped.store(state, Ordering::Release);
+                let _ = tx.send(result);
             });
         slot.state = SlotState::Pending {
             frame,
             seq: self.next_seq,
             submission,
+            mapped,
         };
         self.next_seq += 1;
         Ok(())
@@ -463,33 +457,55 @@ impl Nv12Pass {
         let device = &self.gpu.device;
         let slot = &mut self.slots[index];
         let SlotState::Pending {
-            frame, submission, ..
+            frame,
+            submission,
+            mapped,
+            ..
         } = &slot.state
         else {
             return Ok(None);
         };
         let frame = *frame;
-        if slot.mapped.load(Ordering::Acquire) == MAP_PENDING {
-            let poll = if wait {
-                wgpu::PollType::Wait {
-                    submission_index: Some(submission.clone()),
-                    timeout: None,
+        let result = match mapped.try_recv() {
+            Err(TryRecvError::Empty) => {
+                let poll = if wait {
+                    wgpu::PollType::Wait {
+                        submission_index: Some(submission.clone()),
+                        timeout: None,
+                    }
+                } else {
+                    wgpu::PollType::Poll
+                };
+                device
+                    .poll(poll)
+                    .map_err(|err| Nv12Error::Poll(err.to_string()))?;
+                if wait {
+                    // The poll of another thread may have taken the callback and not run it yet.
+                    mapped
+                        .recv_timeout(MAP_CALLBACK_TIMEOUT)
+                        .map_err(|err| err.to_string())
+                } else {
+                    match mapped.try_recv() {
+                        Err(TryRecvError::Empty) => return Ok(None),
+                        result => result.map_err(|err| err.to_string()),
+                    }
                 }
-            } else {
-                wgpu::PollType::Poll
-            };
-            device
-                .poll(poll)
-                .map_err(|err| Nv12Error::Poll(err.to_string()))?;
-        }
-        match slot.mapped.load(Ordering::Acquire) {
-            MAP_DONE => {}
-            MAP_PENDING if !wait => return Ok(None),
-            _ => {
-                // A failed map leaves the buffer unmapped; the slot can be used again.
-                slot.state = SlotState::Free;
-                return Err(Nv12Error::Map);
             }
+            result => result.map_err(|err| err.to_string()),
+        };
+        let error = match result {
+            Ok(Ok(())) => None,
+            // A failed map leaves the buffer unmapped; the slot can be used again.
+            Ok(Err(err)) => Some(err.to_string()),
+            Err(err) => {
+                // No callback came: takes the pending map back.
+                slot.buffer.unmap();
+                Some(err)
+            }
+        };
+        if let Some(err) = error {
+            slot.state = SlotState::Free;
+            return Err(Nv12Error::Map(err));
         }
         let view = match slot.buffer.get_mapped_range(..) {
             Ok(view) => view,
@@ -755,6 +771,33 @@ pub fn reference_nv12(rgba: &[[f32; 4]], size: (u32, u32)) -> Nv12Planes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The poll of another thread can take our map callback and run it only after our wait
+    /// returned: the frame is late then, not lost.
+    #[test]
+    fn a_map_callback_that_another_thread_still_has_to_run_is_waited_for() {
+        let gpu = Arc::new(GpuContext::for_tests().expect("the test GPU"));
+        let (_texture, canvas) = crate::render::create_canvas(&gpu.device, (64, 32));
+        let mut pass = Nv12Pass::new(Arc::clone(&gpu), (64, 32));
+        pass.submit(&canvas, 7).unwrap();
+        // The real callback ran in this poll; hand its result over late, as the other thread would.
+        gpu.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        let (tx, late) = crossbeam_channel::bounded(1);
+        let SlotState::Pending { mapped, .. } = &mut pass.slots[0].state else {
+            panic!("the first slot is in flight");
+        };
+        let result = std::mem::replace(mapped, late).try_recv().unwrap();
+        assert!(pass.next_ready(false).unwrap().is_none(), "still in flight");
+        let other = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            tx.send(result).unwrap();
+        });
+        let frame = pass.next_ready(true).unwrap().expect("the late frame");
+        assert_eq!(frame.index(), 7);
+        other.join().unwrap();
+    }
 
     fn flat(rgb: [f32; 3], size: (u32, u32)) -> Nv12Planes {
         let pixels = vec![[rgb[0], rgb[1], rgb[2], 1.0]; (size.0 * size.1) as usize];

@@ -36,7 +36,7 @@ pub use gpu::{AdapterMode, DeviceKind, FallbackReason, GpuContext, GpuError, Gpu
 pub use offline::{
     FailedMedia, OfflineOptions, OfflineRenderer, OutputFormat, RenderError, RenderedFrame,
 };
-pub(crate) use offscreen::Readback;
+pub(crate) use offscreen::{MAP_CALLBACK_TIMEOUT, Readback};
 pub use offscreen::{OUTPUT_FORMAT, OffscreenFrame};
 pub use overlay::{
     CanvasGuides, Guide, LayoutHandles, LayoutLayer, LayoutMask, LayoutRegion, MASK_EFFECT,

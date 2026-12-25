@@ -1,6 +1,6 @@
 /**
  * Inspector → Adjust (F2.29-F2.36; design `effects.md` task 0540 §A, §J): the `adjust`
- * package's sliders in collapsible groups (Light, Colour, Tone, Detail, LUT), each a gesture with
+ * package's sliders in collapsible groups (Light, Colour, Tone, HSL, Curves, Detail, LUT), each a gesture with
  * a keyframe diamond; Auto, Reset, Apply to all and Save preset; the user's presets; the LUT
  * picker. Sliders show neutral values on clips without `adjust`: the first change adds it.
  */
@@ -28,6 +28,10 @@ import {
   type AdjustGroupId,
   adjustGroups,
   canAutoAdjust,
+  HSL_COLOURS,
+  type HslColour,
+  hslParams,
+  isParamAnimated,
   type KindMap,
   lookOf,
   presetName,
@@ -44,6 +48,7 @@ import {
 import { locale, t } from "@/i18n";
 import { cn } from "@/lib/utils";
 
+import { CurvesGroup } from "./CurvesGroup";
 import { LookEnabledButton, LookSlider, useLookCatalog } from "./lookFields";
 import { anyLocked, type InspectorItem, type SectionProps } from "./sections";
 
@@ -105,7 +110,13 @@ export function AdjustSection({ targets, project }: SectionProps) {
             {group.id === "lut" && (
               <LutPicker targets={targets} kinds={kinds} luts={project.luts} disabled={disabled} />
             )}
-            <Sliders group={group} targets={targets} kinds={kinds} disabled={disabled} />
+            {group.id === "curves" ? (
+              <CurvesGroup params={group.params} targets={targets} kinds={kinds} disabled={disabled} />
+            ) : group.id === "hsl" ? (
+              <HslSliders group={group} targets={targets} kinds={kinds} disabled={disabled} />
+            ) : (
+              <Sliders group={group} targets={targets} kinds={kinds} disabled={disabled} />
+            )}
           </Group>
         ))}
 
@@ -114,9 +125,12 @@ export function AdjustSection({ targets, project }: SectionProps) {
   );
 }
 
-/** A collapsible group of sliders; open by default. */
+/** The groups that start closed: tall, and not needed for a quick correction. */
+const CLOSED_AT_FIRST: readonly AdjustGroupId[] = ["hsl", "curves"];
+
+/** A collapsible group of sliders. */
 function Group({ id, children }: { id: AdjustGroupId; children: ReactNode }) {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(!CLOSED_AT_FIRST.includes(id));
   const panel = useId();
   return (
     <div className="flex flex-col gap-2">
@@ -168,6 +182,67 @@ function Sliders({
       />
     </div>
   ));
+}
+
+const SWATCHES: Readonly<Record<HslColour, string>> = {
+  Red: "bg-[#e5342c]",
+  Orange: "bg-[#f08a24]",
+  Yellow: "bg-[#ecd02b]",
+  Green: "bg-[#3fae49]",
+  Aqua: "bg-[#2bb8b8]",
+  Blue: "bg-[#3563e0]",
+  Purple: "bg-[#8440d6]",
+  Magenta: "bg-[#d63fc0]",
+};
+
+/** F3.25: pick a colour, then change its hue, saturation and lightness. */
+function HslSliders({ group, ...rest }: Parameters<typeof Sliders>[0]) {
+  const [colour, setColour] = useState<HslColour>("Red");
+  const wanted = hslParams(colour);
+  /** Some clip has a value or keyframes on a slider of `of`. */
+  const isSet = (of: HslColour) =>
+    rest.targets.some((item) => {
+      const instance = lookOf(item.clip, "adjust", rest.kinds);
+      return (
+        instance !== null &&
+        hslParams(of).some((id) => isParamAnimated(instance, id) || (instance.params[id]?.value ?? 0) !== 0)
+      );
+    });
+  return (
+    <>
+      <div role="group" aria-label={ta.hsl.choose} className="flex justify-between gap-1">
+        {HSL_COLOURS.map((name) => {
+          const label = isSet(name) ? ta.hsl.changed(ta.hsl.colours[name]) : ta.hsl.colours[name];
+          return (
+            <button
+              key={name}
+              type="button"
+              aria-label={label}
+              title={label}
+              aria-pressed={name === colour}
+              data-testid={`inspector-adjust-hsl-${name}`}
+              className="flex flex-col items-center gap-1 rounded-sm p-0.5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              onClick={() => setColour(name)}
+            >
+              <span
+                className={cn(
+                  "size-5 rounded-full border-2",
+                  SWATCHES[name],
+                  name === colour ? "border-foreground" : "border-transparent",
+                )}
+              />
+              <span className={cn("size-1 rounded-full", isSet(name) && "bg-primary")} />
+            </button>
+          );
+        })}
+      </div>
+      <Sliders
+        key={colour}
+        group={{ ...group, params: group.params.filter((param) => wanted.includes(param.id)) }}
+        {...rest}
+      />
+    </>
+  );
 }
 
 /** The LUT of the clips' `adjust`: a project LUT, "Import .cube…", and "Locate…" when missing. */

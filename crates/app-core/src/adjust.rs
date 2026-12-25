@@ -11,6 +11,8 @@
 //! - **Exposure** (linear): `x 2^(2 e)`, so `exposure` ±1 is ±2 stops.
 //! - **Levels** (display): white point `1 - 0.2 whites`, black point `-0.2 blacks`,
 //!   `(c - black) / (white - black)`.
+//! - **HSL and hue curves** (display, task 0760, design `curves-hsl.md` §5): [`hue`], [`hsl_at`]
+//!   and [`shift_colour`].
 //!
 //! [`auto`] analyses one small frame of a clip (task 0540 §C).
 
@@ -79,6 +81,79 @@ pub fn basic(
         out[i] = ((display - black) / (white - black)).clamp(0.0, 1.0);
     }
     out
+}
+
+/// The hue bands of the HSL sliders, in the order of the hue circle: the name in a parameter id
+/// (`hsl<Band>Hue`, `hsl<Band>Sat`, `hsl<Band>Lum`) and the centre in degrees.
+pub const HSL_BANDS: [(&str, f32); 8] = [
+    ("Red", 0.0),
+    ("Orange", 30.0),
+    ("Yellow", 60.0),
+    ("Green", 120.0),
+    ("Aqua", 180.0),
+    ("Blue", 240.0),
+    ("Purple", 270.0),
+    ("Magenta", 300.0),
+];
+/// Turns of the hue circle per unit of a band's hue slider (30 degrees).
+pub const HSL_HUE_RANGE: f32 = 1.0 / 12.0;
+/// Turns of the hue circle at the top of the hue-vs-hue curve (60 degrees).
+pub const CURVE_HUE_RANGE: f32 = 1.0 / 6.0;
+/// Lightness change per unit of lightness slider or curve, as a share of the pixel's chroma, so
+/// greys stay as they are.
+pub const LIGHTNESS_RANGE: f32 = 0.5;
+
+/// The hue of an R'G'B' colour in turns (0 = red, 1/3 = green), 0 for greys.
+pub fn hue([r, g, b]: [f32; 3]) -> f32 {
+    let max = r.max(g).max(b);
+    let chroma = max - r.min(g).min(b);
+    if chroma <= 0.0 {
+        return 0.0;
+    }
+    let sixths = if max == r {
+        (g - b) / chroma
+    } else if max == g {
+        (b - r) / chroma + 2.0
+    } else {
+        (r - g) / chroma + 4.0
+    };
+    (sixths / 6.0).rem_euclid(1.0)
+}
+
+/// The HSL values (hue, saturation, lightness) at `hue`: a smooth blend of the two nearest bands,
+/// so the weights always add up to 1.
+pub fn hsl_at(bands: &[[f32; 3]; 8], hue: f32) -> [f32; 3] {
+    let degrees = hue * 360.0;
+    let i = HSL_BANDS
+        .iter()
+        .rposition(|(_, centre)| *centre <= degrees)
+        .unwrap_or(0);
+    let start = HSL_BANDS[i].1;
+    let end = HSL_BANDS.get(i + 1).map_or(360.0, |(_, centre)| *centre);
+    let t = ((degrees - start) / (end - start)).clamp(0.0, 1.0);
+    let w = t * t * (3.0 - 2.0 * t);
+    let (a, b) = (bands[i], bands[(i + 1) % 8]);
+    std::array::from_fn(|k| a[k] + (b[k] - a[k]) * w)
+}
+
+/// One display colour with its hue turned by `turn` turns, its saturation multiplied by
+/// `saturation` and its lightness changed by `lightness`: the last step of the HSL sliders and the
+/// hue curves. Turning the hue keeps the luma.
+pub fn shift_colour(rgb: [f32; 3], turn: f32, saturation: f32, lightness: f32) -> [f32; 3] {
+    let max = rgb[0].max(rgb[1]).max(rgb[2]);
+    let min = rgb[0].min(rgb[1]).min(rgb[2]);
+    let target = luma(rgb);
+    // The pure hue scaled back to the colour's own chroma and floor.
+    let h = (hue(rgb) + turn).rem_euclid(1.0) * 6.0;
+    let turned = [
+        (h - 3.0).abs() - 1.0,
+        2.0 - (h - 2.0).abs(),
+        2.0 - (h - 4.0).abs(),
+    ]
+    .map(|c| min + (max - min) * c.clamp(0.0, 1.0));
+    let own = luma(turned);
+    let lift = lightness * LIGHTNESS_RANGE * (max - min);
+    turned.map(|c| (target + (c - own) * saturation + lift).clamp(0.0, 1.0))
 }
 
 /// Auto adjust (task 0540 §C) of one RGBA8 frame (`width` x `height`, straight alpha, rows top
@@ -279,5 +354,57 @@ mod tests {
         // Warm: more red, less blue.
         let warm = basic([0.5; 3], 0.5, 0.0, 0.0, 0.0, 0.0);
         assert!(warm[0] > 0.5 && warm[2] < 0.5 && (warm[1] - 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn hue_and_a_neutral_shift() {
+        assert_eq!(hue([0.5; 3]), 0.0);
+        for (rgb, turns) in [
+            ([1.0, 0.0, 0.0], 0.0),
+            ([1.0, 1.0, 0.0], 1.0 / 6.0),
+            ([0.0, 0.5, 0.0], 1.0 / 3.0),
+            ([0.2, 0.2, 0.9], 2.0 / 3.0),
+            ([1.0, 0.0, 1.0], 5.0 / 6.0),
+        ] {
+            assert!((hue(rgb) - turns).abs() < 1e-6, "{rgb:?}");
+        }
+        for rgb in [
+            [0.9, 0.2, 0.1],
+            [0.3, 0.31, 0.8],
+            [0.4; 3],
+            [0.0, 0.7, 0.65],
+        ] {
+            let same = shift_colour(rgb, 0.0, 1.0, 0.0);
+            assert!((0..3).all(|i| (same[i] - rgb[i]).abs() < 1e-6), "{rgb:?}");
+        }
+    }
+
+    #[test]
+    fn a_shift_keeps_luma_and_leaves_greys_alone() {
+        let rgb = [0.6, 0.35, 0.3];
+        let turned = shift_colour(rgb, 1.0 / 3.0, 1.0, 0.0);
+        assert!((luma(turned) - luma(rgb)).abs() < 1e-5);
+        assert!((hue(turned) - hue(rgb) - 1.0 / 3.0).abs() < 1e-4);
+        assert!(luma(shift_colour(rgb, 0.0, 1.0, 1.0)) > luma(rgb));
+        let grey = shift_colour([0.4; 3], 0.2, 2.0, 1.0);
+        assert!(grey.iter().all(|c| (c - 0.4).abs() < 1e-6));
+        let drained = shift_colour(rgb, 0.0, 0.0, 0.0);
+        assert!(drained.iter().all(|c| (c - luma(rgb)).abs() < 1e-6));
+    }
+
+    #[test]
+    fn a_band_has_its_full_weight_at_its_centre_only() {
+        for (i, (name, centre)) in HSL_BANDS.iter().enumerate() {
+            let mut bands = [[0.0; 3]; 8];
+            bands[i] = [1.0, 0.5, -1.0];
+            assert_eq!(hsl_at(&bands, centre / 360.0), [1.0, 0.5, -1.0], "{name}");
+            let next = HSL_BANDS[(i + 1) % 8].1 / 360.0;
+            assert_eq!(hsl_at(&bands, next), [0.0; 3], "{name}");
+        }
+        let all = [[0.3, -0.2, 0.1]; 8];
+        for step in 0..100 {
+            let at = hsl_at(&all, step as f32 / 100.0);
+            assert!((at[0] - 0.3).abs() < 1e-6 && (at[1] + 0.2).abs() < 1e-6);
+        }
     }
 }

@@ -3084,6 +3084,10 @@ pub enum ParamSpecView {
     },
     Color {},
     Point {},
+    /// A list of control points; an empty one is the neutral curve and the default.
+    Curve {
+        domain: app_core::effects::CurveDomain,
+    },
 }
 
 /// One option of a `choice` parameter.
@@ -3159,6 +3163,7 @@ impl ParamInfo {
                 },
                 ParamType::Color { default: _ } => ParamSpecView::Color {},
                 ParamType::Point { default: _ } => ParamSpecView::Point {},
+                ParamType::Curve { domain } => ParamSpecView::Curve { domain: *domain },
             },
             default: spec.default_value(),
             animatable: spec.kind.animatable(),
