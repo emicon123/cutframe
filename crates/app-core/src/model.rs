@@ -1462,6 +1462,20 @@ impl Project {
         self.clips().flat_map(Clip::with_nested)
     }
 
+    /// The font families of the titles and captions, each once, sorted.
+    pub fn font_families(&self) -> Vec<&str> {
+        let mut families: Vec<&str> = self
+            .all_clips()
+            .filter_map(|clip| match &clip.source {
+                ClipSource::Text { style, .. } => Some(style.font.family.as_str()),
+                _ => None,
+            })
+            .collect();
+        families.sort_unstable();
+        families.dedup();
+        families
+    }
+
     pub fn track(&self, id: TrackId) -> Option<&Track> {
         self.tracks.iter().find(|t| t.id == id)
     }

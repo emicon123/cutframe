@@ -179,7 +179,7 @@ pub fn project_path_for(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!("{}.{PROJECT_FILE_EXTENSION}", file_stem(name)))
 }
 
-fn file_stem(name: &str) -> String {
+pub fn file_stem(name: &str) -> String {
     let replaced: String = name
         .chars()
         .map(|c| {

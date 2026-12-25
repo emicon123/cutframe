@@ -532,8 +532,8 @@ manual checks on a friend's Mac are occasional.
 | F3.56 | Multiple timelines/sequences in one project | Out of scope (private hobby use): one video per project | n/a |
 | F3.57 | Multicam editing (sync by audio, switch angles) | Out of scope (private hobby use): rare in hobby recording; audio sync (F3.58) stays | n/a |
 | F3.58 | Sync clips by audio waveform | | ? |
-| F3.59 | Project versions / snapshots | | ? |
-| F3.60 | Collect files: copy project + all media into a folder (archive) | | ? |
+| F3.59 | Project versions / snapshots | 0800 (`versions-archive.md`): File → Project versions…; named versions stay until deleted, a save keeps one at most every 10 minutes and a restore keeps the replaced state (newest 20 of these); restoring is one undo step (`RestoreVersion`) and keeps the paths of relinked media. Versions stay on this computer. Tests: app-core, `versions.rs`, Vitest, E2E `27-versions-archive`. Not manually tested | done |
+| F3.60 | Collect files: copy project + all media into a folder (archive) | 0800 (`versions-archive.md` §4): File → Collect project files… copies media, LUTs and the imported fonts of titles into a new folder as a background job with cancel; missing files are named, an unfinished folder is deleted; opening a collected project adds its fonts. System fonts are not collected (licences). Tests: `archive.rs` (opens from another folder without the originals), Vitest, E2E `27-versions-archive`. Not tried on a second computer | done |
 | F3.61 | Interchange: import/export OpenTimelineIO / FCPXML / EDL | Out of scope (private hobby use): no other NLE to exchange projects with | n/a |
 | F3.62 | Screen recording built into the app | Out of scope (private hobby use): use OBS | n/a |
 | F3.63 | Webcam recording built into the app | Out of scope (private hobby use): use OBS | n/a |

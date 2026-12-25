@@ -885,6 +885,8 @@ pub enum JobKind {
     Proxy,
     /// Rendering heavy timeline parts ahead for the preview.
     RenderCache,
+    /// Collecting the project and its files into one folder.
+    Archive,
 }
 
 /// Where a listed job is in its life.
@@ -1043,6 +1045,8 @@ pub enum JobStage {
     MakingProxy,
     /// Rendering heavy timeline parts ahead for the preview.
     RenderingPreview,
+    /// Copying the project's files into a folder (`startArchive`): bytes done / bytes.
+    CopyingFiles,
 }
 
 /// Video codec of an export (export.md §6).

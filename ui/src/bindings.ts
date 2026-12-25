@@ -820,6 +820,40 @@ export const commands = {
 	 */
 	discardRecovery: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("discard_recovery", { id }, options),
 	/**
+	 *  The saved versions of the open project, newest first (F3.59): the ones the user named, those
+	 *  kept by saves and those a restore replaced.
+	 */
+	listProjectVersions: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectVersion[]>("list_project_versions", undefined, options),
+	/**
+	 *  Keeps the open project as it is now, unsaved edits included, as a version called `name`. It
+	 *  stays until it is deleted. Does not save the project and is not an undo step.
+	 * 
+	 *  Errors: `invalidEdit` (a blank name or one over 100 characters), `io`.
+	 */
+	createProjectVersion: (name: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectVersion>("create_project_version", { name }, options),
+	/**
+	 *  Replaces the open project with its version `id`, as one undo step (`restoreVersion`). The
+	 *  file on disk stays as it is until the next save. The replaced state is kept as a version
+	 *  first. Media relinked since then keeps its new place.
+	 * 
+	 *  Errors: `fileNotFound` (no such version), those of `openProject`, `io` (the replaced state
+	 *  could not be kept; nothing changed), `invalidEdit` (another project was opened meanwhile).
+	 */
+	restoreProjectVersion: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("restore_project_version", { id }, options),
+	/**  Deletes version `id` of the open project. One that is gone already is fine. */
+	deleteProjectVersion: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_project_version", { id }, options),
+	/**
+	 *  Starts collecting the open project as it is now, unsaved edits included, into a new folder
+	 *  named after it inside `folder` (absolute): the project file and a copy of every media file,
+	 *  LUT and imported font it uses (F3.60). The open project stays as it is. Progress comes as
+	 *  `jobProgress` with stage `copyingFiles` (bytes), then `archiveReport` and `jobFinished`;
+	 *  `cancelJob` stops it and deletes the new folder, as a failure does.
+	 * 
+	 *  Errors: `busy` (one is running), `invalidEdit` (`folder` is not absolute). The job fails with
+	 *  `diskFull` or `io`; a file that is not there is no failure but listed in the report.
+	 */
+	startArchive: (folder: string, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_archive", { folder }, options),
+	/**
 	 *  Starts importing `paths` (files or folders) and returns the job id at once. Progress comes as
 	 *  `jobProgress`, per-file outcomes as `mediaJobReport`, the end as `jobFinished`; all files that
 	 *  import successfully are added as one undo step (`importMedia`). Fails with `invalidEdit` for an
@@ -1631,6 +1665,7 @@ export const commands = {
 /** Events */
 export const events = {
 	appInfoChanged: makeEvent<AppInfoChanged_Serialize, AppInfoChanged_Deserialize>("app-info-changed"),
+	archiveReport: makeEvent<ArchiveReport, ArchiveReport>("archive-report"),
 	audioLevels: makeEvent<AudioLevels_Serialize, AudioLevels_Deserialize>("audio-levels"),
 	beatDetectionReport: makeEvent<BeatDetectionReport_Serialize, BeatDetectionReport_Deserialize>("beat-detection-report"),
 	exportCapabilitiesChanged: makeEvent<ExportCapabilitiesChanged, ExportCapabilitiesChanged>("export-capabilities-changed"),
@@ -1811,6 +1846,18 @@ export type AppInfo_Serialize = {
 	gpu: GpuInfoView_Serialize | null,
 	/**  `unavailable` also after the preview gave up following repeated GPU losses. */
 	previewMode: PreviewMode,
+};
+
+/**
+ *  A project was collected into a folder (`startArchive`), emitted once just before its
+ *  `job-finished` `Ok` (design `versions-archive.md` §4).
+ */
+export type ArchiveReport = {
+	jobId: JobId,
+	/**  The collected project file; `revealExportedFile` accepts it. */
+	path: string,
+	/**  File names of media and LUTs that could not be found, so they are not in the folder. */
+	missing: string[],
 };
 
 /**  What `attach_tracked_region` keys. */
@@ -3755,7 +3802,9 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 /**  Removing the beat markers of a clip. */
 "clearBeats" | 
 /**  Cutting the main track to the beat markers (F3.21). */
-"cutToBeat";
+"cutToBeat" | 
+/**  Going back to a saved version of the project (F3.59). */
+"restoreVersion";
 
 export type HistoryState = HistoryState_Serialize | HistoryState_Deserialize;
 
@@ -3921,7 +3970,9 @@ export type JobKind = "import" | "mediaCheck" | "previews" | "relink" | "extract
 /**  Making a smaller copy of heavy media for the preview. */
 "proxy" | 
 /**  Rendering heavy timeline parts ahead for the preview. */
-"renderCache";
+"renderCache" | 
+/**  Collecting the project and its files into one folder. */
+"archive";
 
 /**
  *  The unfinished jobs in start order (`listJobs`, `jobsChanged`). Media checks and the encoder
@@ -4038,7 +4089,9 @@ export type JobStage =
 /**  Making a proxy of one media item. */
 "makingProxy" | 
 /**  Rendering heavy timeline parts ahead for the preview. */
-"renderingPreview";
+"renderingPreview" | 
+/**  Copying the project's files into a folder (`startArchive`): bytes done / bytes. */
+"copyingFiles";
 
 /**  Where a listed job is in its life. */
 export type JobState = 
@@ -5405,6 +5458,18 @@ export type ProjectState_Serialize = {
 	filePath: string | null,
 	/**  Unsaved changes: the history moved since the last save or open, or a gesture is open. */
 	dirty: boolean,
+};
+
+/**  One saved version, without its project. */
+export type ProjectVersion = {
+	id: string,
+	kind: VersionKind,
+	/**  The user's name for it; empty for the other kinds. Data, not UI text. */
+	name: string,
+	/**  Unix milliseconds. */
+	createdAtMs: number,
+	/**  Length of the timeline, flicks. */
+	duration: Time,
 };
 
 /**
@@ -6904,6 +6969,15 @@ export type Vec2 = {
 	y: number | null,
 };
 
+/**  Why a version was kept. */
+export type VersionKind = 
+/**  The user asked for it and named it. */
+"manual" | 
+/**  Kept by a save. */
+"auto" | 
+/**  The state another version replaced. */
+"beforeRestore";
+
 /**  Hardware video codecs, by FFmpeg name (e.g. `hevc_videotoolbox`); filled on macOS only. */
 export type VideoAccelerationView = {
 	decoders: string[],
@@ -7168,6 +7242,11 @@ export type MockCommandHandlers = {
     listRecovery: () => RecoveryEntry_Serialize[] | Promise<RecoveryEntry_Serialize[]>,
     restoreRecovery: (args: { id: string }) => null | Promise<null>,
     discardRecovery: (args: { id: string }) => null | Promise<null>,
+    listProjectVersions: () => ProjectVersion[] | Promise<ProjectVersion[]>,
+    createProjectVersion: (args: { name: string }) => ProjectVersion | Promise<ProjectVersion>,
+    restoreProjectVersion: (args: { id: string }) => null | Promise<null>,
+    deleteProjectVersion: (args: { id: string }) => null | Promise<null>,
+    startArchive: (args: { folder: string }) => JobId | Promise<JobId>,
     importMedia: (args: { paths: string[] }) => JobId | Promise<JobId>,
     extractAudio: (args: { media: MediaId[] }) => JobId | Promise<JobId>,
     measureLoudness: () => JobId | Promise<JobId>,
@@ -7389,6 +7468,11 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "list_recovery": return mockCommandHandler(mockHandlers.listRecovery, "list_recovery", args);
             case "restore_recovery": return mockCommandHandler(mockHandlers.restoreRecovery, "restore_recovery", args);
             case "discard_recovery": return mockCommandHandler(mockHandlers.discardRecovery, "discard_recovery", args);
+            case "list_project_versions": return mockCommandHandler(mockHandlers.listProjectVersions, "list_project_versions", args);
+            case "create_project_version": return mockCommandHandler(mockHandlers.createProjectVersion, "create_project_version", args);
+            case "restore_project_version": return mockCommandHandler(mockHandlers.restoreProjectVersion, "restore_project_version", args);
+            case "delete_project_version": return mockCommandHandler(mockHandlers.deleteProjectVersion, "delete_project_version", args);
+            case "start_archive": return mockCommandHandler(mockHandlers.startArchive, "start_archive", args);
             case "import_media": return mockCommandHandler(mockHandlers.importMedia, "import_media", args);
             case "extract_audio": return mockCommandHandler(mockHandlers.extractAudio, "extract_audio", args);
             case "measure_loudness": return mockCommandHandler(mockHandlers.measureLoudness, "measure_loudness", args);

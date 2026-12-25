@@ -4,9 +4,10 @@ export type ToastTone = "info" | "success" | "error";
 
 /**
  * Buttons on a toast: open the logs folder (F0.09), or *Show in folder* and *Play* / *Open* for a
- * file an export wrote (`path` is `exportReport`'s `done.path`, F1.98).
+ * file an export wrote (`path` is `exportReport`'s `done.path`, F1.98). `revealOnly`: a file
+ * nothing plays, as a collected project (F3.60).
  */
-export type ToastAction = "openLogs" | { kind: "exportedFile"; path: string };
+export type ToastAction = "openLogs" | { kind: "exportedFile"; path: string; revealOnly?: boolean };
 
 export type Toast = {
   id: number;

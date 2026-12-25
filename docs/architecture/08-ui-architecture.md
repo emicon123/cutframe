@@ -779,6 +779,11 @@ detection and how to cut (mode, every n-th beat, first beat; for the session) an
 `beatSync.ts` feeds it `jobProgress` and `beatDetectionReport` (started in `App`); `inspector/BeatsSection.tsx`
 is the section for one clip with sound, revealed by *Beats…* in the clip menu.
 
+**Versions and archive** (task 0800, design `versions-archive.md`; F3.59, F3.60):
+`features/project/VersionsDialog.tsx` (File menu, mounted in `App`) lists, keeps, restores and deletes
+versions through `versions.ts`; `archive.ts` picks the folder, starts the job and shows its toast
+(`startArchiveSync` in `App`).
+
 `ipc/projectQuery.ts` asks Rust again when the project changes (`useProjectQuery`) and merges calls into
 one per frame (`coalesced`).
 

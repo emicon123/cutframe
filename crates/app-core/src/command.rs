@@ -19,6 +19,7 @@ mod linking;
 mod markers;
 mod properties;
 mod remove_ranges;
+mod restore;
 #[cfg(test)]
 mod sequence_tests;
 mod shape;
@@ -66,6 +67,7 @@ pub use properties::{
     PropertyKey, PropertyValue, ResetClipProperties, SetClipProperty, keyframe_time,
 };
 pub use remove_ranges::{CutKind, RemoveTimeRanges, cut_scope};
+pub use restore::RestoreVersion;
 pub use shape::{SetShapeStyle, ShapeStyleValue};
 pub use speech::{AddSpeech, SpeechClip};
 pub use speed::{SetClipReverse, SetClipSpeed, SetSpeedCurve};
@@ -293,6 +295,8 @@ pub enum HistoryLabel {
     ClearBeats,
     /// Cutting the main track to the beat markers (F3.21).
     CutToBeat,
+    /// Going back to a saved version of the project (F3.59).
+    RestoreVersion,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -1038,6 +1042,7 @@ mod tests {
             (HistoryLabel::DetectBeats, "detectBeats"),
             (HistoryLabel::ClearBeats, "clearBeats"),
             (HistoryLabel::CutToBeat, "cutToBeat"),
+            (HistoryLabel::RestoreVersion, "restoreVersion"),
             (HistoryLabel::CombineClips, "combineClips"),
             (HistoryLabel::UncombineClip, "uncombineClip"),
         ];

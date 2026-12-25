@@ -65,6 +65,11 @@ export function loadFonts(force = false): Promise<void> {
   return request;
 }
 
+/** Fetches the font list again if it was fetched before: opening a project can add fonts. */
+export function refreshFonts(): void {
+  if (loading || useFontStore.getState().fonts !== null) void loadFonts(true);
+}
+
 /** Forgets the cached list (tests). */
 export function resetFonts(): void {
   loading = null;
