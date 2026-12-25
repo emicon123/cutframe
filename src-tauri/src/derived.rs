@@ -381,6 +381,9 @@ pub struct Derived {
     /// taken on the main thread or while encoding.
     slot: Mutex<Slot>,
     state: Mutex<State>,
+    /// Held while proxy states are compared and sent, so two threads send them in the order of
+    /// their revisions. Taken before `state`.
+    reporting: Mutex<()>,
     /// A sync waits in the pool.
     sync_queued: AtomicBool,
     /// [`Derived::timeline_changed`] waits in the pool.
@@ -551,6 +554,7 @@ impl Derived {
                 root: cache_root,
                 store: None,
             }),
+            reporting: Mutex::default(),
             state: Mutex::new(State {
                 settings: preferences.into(),
                 jobs: HashMap::new(),
@@ -710,6 +714,7 @@ impl Derived {
     }
 
     fn report_for(&self, media: &OpenMedia) {
+        let _in_order = lock(&self.reporting);
         let states = {
             let mut state = lock(&self.state);
             let now: Vec<MediaProxy> = media
