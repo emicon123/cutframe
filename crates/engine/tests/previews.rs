@@ -8,7 +8,8 @@ use app_core::MediaAsset;
 use app_core::media::{FilmstripLayout, MediaKind, MediaPath, Rotation};
 use engine::media::picture::RgbImage;
 use engine::media::previews::{
-    asset_waveform, filmstrip_tile, filmstrip_tile_image, poster, poster_image,
+    FACE_SIZE, asset_waveform, face, face_image, filmstrip_tile, filmstrip_tile_image, poster,
+    poster_image,
 };
 use engine::media::still::decode_tile_grid;
 use engine::media::waveform::bucket_count;
@@ -331,4 +332,35 @@ fn a_missing_file_is_reported_as_not_found() {
     let (_, asset) = load("h264-aac.mp4");
     let err = poster_image(Path::new("/no/such/file.mp4"), &asset, &no_cancel()).unwrap_err();
     assert_eq!(err.kind, MediaErrorKind::FileNotFound);
+}
+
+/// The picture of a found face (task 0775) is cut around its box at its time: the head of
+/// `face-pan-2s.mkv` is in the middle at 1 s, and on the left at the start.
+#[test]
+fn a_face_picture_shows_the_face_at_its_time() {
+    use engine::media::cache::FaceCrop;
+    let (path, asset) = load("face-pan-2s.mkv");
+    let crop = |seconds: i64, x: u16| FaceCrop {
+        time: app_core::Time::from_seconds(seconds).flicks(),
+        x,
+        y: 5000,
+        width: 1600,
+        height: 2800,
+    };
+    let luma = |c: FaceCrop| {
+        let image = face_image(&path, &asset, c, &no_cancel()).unwrap();
+        assert_eq!(size(&image), (FACE_SIZE, FACE_SIZE));
+        luma_and_saturation(&image).0
+    };
+    let (middle_at_1, left_at_1) = (luma(crop(1, 5000)), luma(crop(1, 1500)));
+    let (middle_at_0, left_at_0) = (luma(crop(0, 5000)), luma(crop(0, 1500)));
+    assert!(middle_at_1 > left_at_1 + 20.0, "{middle_at_1} {left_at_1}");
+    assert!(left_at_0 > middle_at_0 + 20.0, "{left_at_0} {middle_at_0}");
+    // At the very edge the cut-out stays inside the picture.
+    luma(crop(1, 0));
+    assert!(
+        face(&path, &asset, crop(1, 5000), &no_cancel())
+            .unwrap()
+            .starts_with(&[0xFF, 0xD8])
+    );
 }

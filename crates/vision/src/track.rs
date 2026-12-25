@@ -258,8 +258,11 @@ fn meetings(
     matched: &[Option<usize>],
     match_iou: f32,
 ) -> Vec<bool> {
-    /// How much worse (in summed `1 - IoU`) the swapped assignment may be and still count.
-    const MARGIN: f32 = 0.5;
+    /// How much worse (in summed `1 - IoU`) the swapped assignment may be and still count: with
+    /// perfect predictions, two boxes overlapping by an IoU of 0.45 or more, so also two people
+    /// who walk past each other at a steady speed. Cutting too often costs the user one more tick;
+    /// too rarely, it blurs the wrong person.
+    const MARGIN: f32 = 1.1;
     let fit = |t: usize, d: usize| cost(&predictions[t], &detections[d], match_iou, 0);
     let mut met = vec![false; predictions.len()];
     for a in 0..predictions.len() {
