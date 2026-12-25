@@ -191,3 +191,52 @@ fn region_timing() {
         assert!(each <= Duration::from_millis(3), "{each:?}");
     }
 }
+
+/// The same budget while the box grows from 40 to 400 pixels (task 0776): the step cost must not
+/// follow the size of the object.
+#[test]
+#[ignore = "timing needs a release build: cargo test -p vision --release --test region -- --ignored --nocapture region_timing"]
+fn region_timing_of_a_growing_object() {
+    let base = textured(0);
+    let side = |i: usize| 40.0f32 * 10f32.powf(i as f32 / 60.0);
+    // The picture zoomed about its centre.
+    let zoomed = |zoom: f32| {
+        let (w, h) = (base.width as usize, base.height as usize);
+        let at = |v: usize, n: usize| {
+            let c = n as f32 / 2.0;
+            ((c + (v as f32 + 0.5 - c) / zoom) as usize).min(n - 1)
+        };
+        let data = (0..w * h)
+            .map(|i| base.data[at(i / w, h) * w + at(i % w, w)])
+            .collect();
+        GreyImage {
+            data,
+            ..base.clone()
+        }
+    };
+    let region = Region {
+        center: Vec2 { x: 0.5, y: 0.5 },
+        size: Vec2 {
+            x: side(0) / 960.0,
+            y: side(0) / 540.0,
+        },
+    };
+    let mut tracker =
+        RegionTracker::new(&zoomed(1.0), region, RegionTrackerOptions::default()).unwrap();
+    let mut spent = Duration::ZERO;
+    let mut last = 0.0;
+    for i in 1..=60 {
+        let frame = zoomed(side(i) / side(0));
+        let started = Instant::now();
+        let step = tracker.step(&frame);
+        spent += started.elapsed();
+        let Step::Found { region, .. } = step else {
+            panic!("{i}: {step:?}");
+        };
+        last = region.size.x * 960.0;
+    }
+    let each = spent / 60;
+    println!("region step 40 -> 400 box: {each:?} per frame, last side {last}");
+    assert!((last - 400.0).abs() <= 40.0, "{last}");
+    assert!(each <= Duration::from_millis(3), "{each:?}");
+}

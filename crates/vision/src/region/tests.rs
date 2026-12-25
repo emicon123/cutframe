@@ -186,6 +186,84 @@ fn follows_a_growing_object_within_five_percent() {
     );
 }
 
+/// Side of an object that comes closer at a constant speed: `a` at `t = 0`, `b` at `t = 1`.
+fn approach(a: f32, b: f32, t: f32) -> f32 {
+    a / (1.0 - t * (1.0 - a / b))
+}
+
+/// Every step finds the box, its side within `tolerance` of the truth and its centre within
+/// `tolerance` of the side.
+fn assert_follows(path: &[Object], tolerance: f32) {
+    for (i, (o, step)) in path[1..].iter().zip(run(path)).enumerate() {
+        let Step::Found { region, .. } = step else {
+            panic!("step {i}: {step:?}");
+        };
+        let side = region.size.x * W as f32;
+        let (x, y) = (region.center.x * W as f32, region.center.y * H as f32);
+        let off = (x - o.cx).hypot(y - o.cy);
+        assert!(
+            (side - o.side).abs() <= tolerance * o.side && off <= tolerance * o.side,
+            "step {i}: side {side} vs {}, centre off by {off}",
+            o.side
+        );
+    }
+}
+
+/// Task 0776: a far object that drives up to the camera. The box used to grow at most 2 % per
+/// frame, and its templates kept the few pixels of the first frame.
+#[test]
+fn follows_an_object_that_comes_eight_times_closer() {
+    let path: Vec<Object> = (0..90)
+        .map(|i| {
+            let t = i as f32 / 89.0;
+            Object {
+                side: approach(24.0, 200.0, t),
+                ..object(130.0 + 30.0 * t, 110.0 + 10.0 * t)
+            }
+        })
+        .collect();
+    assert_follows(&path, 0.1);
+}
+
+#[test]
+fn follows_an_object_that_drives_away() {
+    let path: Vec<Object> = (0..90)
+        .map(|i| {
+            let t = i as f32 / 89.0;
+            Object {
+                side: approach(24.0, 200.0, 1.0 - t),
+                ..object(160.0 - 30.0 * t, 120.0 - 10.0 * t)
+            }
+        })
+        .collect();
+    assert_follows(&path, 0.1);
+}
+
+#[test]
+fn follows_an_object_that_outgrows_the_picture() {
+    let path: Vec<Object> = (0..90)
+        .map(|i| {
+            let t = i as f32 / 89.0;
+            Object {
+                side: approach(40.0, 400.0, t),
+                ..object(160.0 + 30.0 * t, 120.0)
+            }
+        })
+        .collect();
+    assert_follows(&path, 0.12);
+}
+
+#[test]
+fn a_weak_match_far_from_the_prediction_is_not_enough() {
+    let start = object(160.0, 120.0);
+    let options = RegionTrackerOptions::default();
+    let tracker = RegionTracker::new(&frame(Some(start), None), region_of(start), options).unwrap();
+    let needed = |dx: f32| tracker.needed_score((160.0 + dx, 120.0), (160.0, 120.0));
+    assert_eq!(needed(0.0), options.lost_score);
+    assert!(needed(30.0) > options.lost_score && needed(30.0) < options.update_score);
+    assert!((needed(200.0) - options.update_score).abs() < 1e-6);
+}
+
 #[test]
 fn a_brightness_ramp_does_not_lose_it() {
     let path: Vec<Object> = (0..30)

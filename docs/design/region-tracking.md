@@ -557,6 +557,8 @@ impl RegionTracker {
 }
 ```
 
+> Steps 1, 3, 4 and 5 were changed by task 0776; see §5.5 for what differs.
+
 1. **Start.** Level `L` = the smallest level with `box long side / 2^L <= template_max` (at most
    4). Templates are cut from the start frame's pyramid at levels `L` and `max(0, L-2)..L` (the
    refinement levels, §3 below), at the box size. The first (anchor) template is kept forever.
@@ -607,6 +609,42 @@ pub fn finish_region_track(start: (Time, Region), backward: &[(Time, Region)],
 | Tracking `phone-1080p-h264-sdr-30s.mp4`, box from the middle (both ways) | ≤ 20 s | `info` log line `object tracked` (frames, found, misses, decode ms, track ms, partial) |
 | Tracking `phone-android-4k60-hevc-30s.mp4` (every second frame) | ≤ 60 s (decode bound) | same |
 | UI while tracking | responsive; job thread below normal, tracker single-threaded | manual |
+
+### 5.5 Objects that come closer (amendment 2026-12-25, task 0776)
+
+An object that starts far away and drives up to the camera was lost or only partly covered:
+
+- the parabola limited the scale to half a step, 2 % per frame, while an object near the camera
+  grows faster than that, and a small box had no scale at all (a 4 % step rounded to the same
+  number of pixels);
+- the levels and templates were fixed by the first box, so a grown box was compared with a few
+  enlarged pixels, and a step cost up to a second because the match ran at nearly full size;
+- a box partly outside the picture could not be matched where it was;
+- while the object was hidden, a weak match far away was accepted, and its jump became the
+  velocity that carried the prediction out of the picture (`Lost` at once).
+
+What changed (same public API and stored data):
+
+- **Levels follow the box.** `L` is chosen again (at most 5) and the templates are resampled when
+  the box differs from them by more than 15 %; the detail a closer object shows comes in through
+  the template update.
+- **Scale.** The size is predicted from the smoothed growth rate. Around it five sizes,
+  `exp(k * scale_step)` for `k` in `-2..=2`, are resampled from the picture to the template's size
+  (no rounding to pixels); score = template NCC + 0.5 x anchor NCC, so the size does not creep with
+  the adaptive template. A parabola gives the size between the steps.
+- **Anchor** (at most 64 px long, with its halves): compared at its own resolution, not enlarged.
+- **Picture edge.** Only the part of the box inside the picture is matched, less 10 % of the side
+  so the object can still move outwards. A box mostly outside is `Lost` only if it also covers less
+  than half the picture. `region_keyframes` cuts a box larger than the picture to its visible part.
+- **Far matches** need a higher score: `lost_score` at the prediction, rising to `update_score` one
+  box away.
+
+Known limit: an object with little contrast to its background in a heavily compressed picture still
+gets too small a box (66-73 % of its size after a 9x approach in the generated clips) or is lost.
+
+Not changed: after a real loss the blur stays at the last box (`always_visible`), so an object that
+is hidden for more than 0.5 s and comes back elsewhere is uncovered. The report says where tracking
+stopped.
 
 ## 6. Engine and preview impact
 
