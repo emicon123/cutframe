@@ -17,6 +17,7 @@ mod keyframes;
 mod layout;
 mod linking;
 mod markers;
+mod motion;
 mod properties;
 mod remove_ranges;
 #[cfg(test)]
@@ -62,6 +63,7 @@ pub use keyframes::{
 pub use layout::{ApplySplitLayout, Cell, SplitLayout};
 pub use linking::{DetachAudio, GroupClips, LinkClips, UngroupClips, UnlinkClips};
 pub use markers::{AddMarker, MarkerTarget, RemoveMarker, RenameClip, SetClipColor, UpdateMarker};
+pub use motion::{AutoReframe, RemoveStabilization, StabilizeClip, split_at_scene_cuts};
 pub use properties::{
     PropertyKey, PropertyValue, ResetClipProperties, SetClipProperty, keyframe_time,
 };
@@ -291,6 +293,14 @@ pub enum HistoryLabel {
     ClearBeats,
     /// Cutting the main track to the beat markers (F3.21).
     CutToBeat,
+    /// Splitting a clip where its video cuts to another scene (F3.41).
+    SplitAtSceneCuts,
+    /// Stabilising a clip, or changing how strongly (F3.34).
+    StabilizeClip,
+    /// Turning the stabilisation of a clip off.
+    RemoveStabilization,
+    /// Filling the canvas with clips and following their subject (F3.40).
+    AutoReframe,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -750,6 +760,8 @@ pub struct RemoveMedia {
     removed: Vec<(usize, MediaAsset)>,
     /// The removed media's tracked regions, (index before the removal, region), ascending.
     regions: Vec<(usize, crate::tracking::TrackedRegion)>,
+    /// Their motion paths, likewise.
+    paths: Vec<(usize, crate::motion::MotionPath)>,
 }
 
 impl RemoveMedia {
@@ -765,6 +777,7 @@ impl RemoveMedia {
             ids: unique,
             removed: Vec::new(),
             regions: Vec::new(),
+            paths: Vec::new(),
         }
     }
 }
@@ -772,6 +785,17 @@ impl RemoveMedia {
 /// How many clips of the project, inside compounds too, reference media `id` (the media panel's "used in timeline" count).
 pub fn media_users(project: &Project, id: MediaId) -> usize {
     project.media_users(id)
+}
+
+/// Takes the items that `gone` out of `items`: (index before, item), ascending, to be inserted again
+/// in this order.
+fn take<T>(items: &mut Vec<T>, gone: impl Fn(&T) -> bool) -> Vec<(usize, T)> {
+    let (taken, kept): (Vec<_>, Vec<_>) = std::mem::take(items)
+        .into_iter()
+        .enumerate()
+        .partition(|(_, item)| gone(item));
+    *items = kept.into_iter().map(|(_, item)| item).collect();
+    taken
 }
 
 impl Command for RemoveMedia {
@@ -804,24 +828,23 @@ impl Command for RemoveMedia {
             .map(|&index| (index, project.media.remove(index)))
             .collect();
         self.removed.reverse();
-        // The tracked regions of removed media go with it (design `region-tracking.md` §3.5).
-        let mut regions = Vec::new();
-        let mut index = 0;
-        project.tracked_regions.retain(|region| {
-            let keep = !self.ids.contains(&region.media);
-            if !keep {
-                regions.push((index, region.clone()));
-            }
-            index += 1;
-            keep
+        // The tracked regions and motion paths of removed media go with it (designs
+        // `region-tracking.md` §3.5, `motion-analysis.md` §3).
+        self.regions = take(&mut project.tracked_regions, |region| {
+            self.ids.contains(&region.media)
         });
-        self.regions = regions;
+        self.paths = take(&mut project.motion_paths, |path| {
+            self.ids.contains(&path.media)
+        });
         Ok(())
     }
 
     fn revert(&mut self, project: &mut Project) {
         for (index, region) in std::mem::take(&mut self.regions) {
             project.tracked_regions.insert(index, region);
+        }
+        for (index, path) in std::mem::take(&mut self.paths) {
+            project.motion_paths.insert(index, path);
         }
         for (index, asset) in std::mem::take(&mut self.removed) {
             project.media.insert(index, asset);
@@ -1036,6 +1059,10 @@ mod tests {
             (HistoryLabel::DetectBeats, "detectBeats"),
             (HistoryLabel::ClearBeats, "clearBeats"),
             (HistoryLabel::CutToBeat, "cutToBeat"),
+            (HistoryLabel::SplitAtSceneCuts, "splitAtSceneCuts"),
+            (HistoryLabel::StabilizeClip, "stabilizeClip"),
+            (HistoryLabel::RemoveStabilization, "removeStabilization"),
+            (HistoryLabel::AutoReframe, "autoReframe"),
             (HistoryLabel::CombineClips, "combineClips"),
             (HistoryLabel::UncombineClip, "uncombineClip"),
         ];

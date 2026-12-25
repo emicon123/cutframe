@@ -68,6 +68,7 @@ pub(super) fn layout_region(
     let placement = SourcePlacement {
         transform: layer.transform,
         crop: layer.crop,
+        stabilize: layer.stabilize,
     };
     let origin = to_window(placement.canvas_point((0.0, 0.0)));
     let u = sub(to_window(placement.canvas_point((1.0, 0.0))), origin);

@@ -36,13 +36,13 @@ use uuid::Uuid;
 use super::IpcError;
 use super::events::{PlaybackTick, PreviewLayout};
 use super::types::{
-    AboutInfo, AppInfo, AttachRegionRequest, BuildProfile, CacheInfo, ClipValues, EffectInfo,
-    ExportCapabilities, ExportCheck, ExportSettings, FaceBlurRequest, FollowRegionRequest,
-    FontFamilyInfo, FontImport, JobId, JobList, McpClientConfigs, McpStatus, ObjectTrackingRequest,
-    PlaybackTarget, PreviewCursor, PreviewMode, PreviewOverlay, PreviewQuality, PreviewRect,
-    PreviewView, ProjectState, ProxyStates, RecentProject, RecoveryEntry, RegionBlurRequest,
-    RenderCacheView, SeekMode, ShuttleKey, SpeechModel, SpeechModelInfo, SubtitleImport,
-    TextTemplate, TranscriptionSettings, UpdateInfo, VoiceInfo,
+    AboutInfo, AppInfo, AttachRegionRequest, AutoReframeRequest, BuildProfile, CacheInfo,
+    ClipValues, EffectInfo, ExportCapabilities, ExportCheck, ExportSettings, FaceBlurRequest,
+    FollowRegionRequest, FontFamilyInfo, FontImport, JobId, JobList, McpClientConfigs, McpStatus,
+    ObjectTrackingRequest, PlaybackTarget, PreviewCursor, PreviewMode, PreviewOverlay,
+    PreviewQuality, PreviewRect, PreviewView, ProjectState, ProxyStates, RecentProject,
+    RecoveryEntry, RegionBlurRequest, RenderCacheView, SeekMode, ShuttleKey, SpeechModel,
+    SpeechModelInfo, SubtitleImport, TextTemplate, TranscriptionSettings, UpdateInfo, VoiceInfo,
 };
 use super::types::{AudioInput, InputChannel, RecorderInfo};
 use crate::captions::{self, ModelStore, TranscriptionEnv};
@@ -3677,6 +3677,120 @@ pub async fn start_object_tracking(
         std::sync::Arc::clone(&state.object_tracking),
         state.open_timeline(),
         request,
+    )
+}
+
+/// Splits `clip` wherever its video cuts to another scene, as one undoable edit
+/// (`splitAtSceneCuts`); returns the job id at once. Progress: `jobProgress` with stage
+/// `detectingScenes`; then `sceneDetectionReport` (success only, also with no cut found: nothing
+/// changed), then `jobFinished`. Cancel with `cancelJob`; quitting cancels it too.
+///
+/// Errors (immediate): `busy` (a scene detection runs), `invalidEdit` (unknown clip; not a video media
+/// clip), `trackLocked`, `unavailable` (media offline; used range longer than 60 minutes). Job
+/// results: `cancelled` (also when the project was closed or replaced meanwhile), `stale` (the clip
+/// was trimmed, retimed or deleted meanwhile), `unavailable` / `io` (decoding failed),
+/// `trackLocked`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn start_scene_detection(
+    state: State<'_, AppState>,
+    clip: ClipId,
+) -> Result<JobId, IpcError> {
+    crate::motion_analysis::start_scene_detection(
+        &state.jobs,
+        &state.motion,
+        state.open_timeline(),
+        clip,
+    )
+}
+
+/// Measures the camera's motion in `clip` and steadies the picture (`stabilizeClip`, one undoable
+/// edit); returns the job id at once. The motion is stored in the project, so other levels and small
+/// trims need no new analysis (`ClipView.motionCovered`, `setStabilization`). Progress:
+/// `jobProgress` with stage `analyzingMotion`; then `stabilizationReport` (success only), then
+/// `jobFinished`. Cancel with `cancelJob`; quitting cancels it too.
+///
+/// Errors (immediate): `busy` (a stabilisation runs), `invalidEdit` (unknown clip; not a video media
+/// clip), `trackLocked`, `unavailable` (media offline; more than 54 000 frames, 30 minutes at
+/// 30 fps). Job results: `cancelled` (also when the project was closed or replaced meanwhile),
+/// `stale` (the clip was deleted meanwhile), `unavailable` / `io` (decoding failed), `trackLocked`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn start_stabilization(
+    state: State<'_, AppState>,
+    clip: ClipId,
+    level: app_core::motion::StabilizeLevel,
+) -> Result<JobId, IpcError> {
+    crate::motion_analysis::start_stabilization(
+        &state.jobs,
+        &state.motion,
+        state.open_timeline(),
+        clip,
+        level,
+    )
+}
+
+/// Changes how strongly `clip` is stabilised (`stabilizeClip`), or turns it off with `null`
+/// (`removeStabilization`). Errors: `unavailable` (the motion of what the clip shows is not stored:
+/// use `startStabilization`), `invalidEdit` (unknown clip, the same level, off already),
+/// `trackLocked`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn set_stabilization(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clip: ClipId,
+    level: Option<app_core::motion::StabilizeLevel>,
+) -> Result<(), IpcError> {
+    let project = state.snapshot();
+    if level.is_some()
+        && project
+            .clip(clip)
+            .is_some_and(|(_, c)| !project.motion_covered(c))
+    {
+        return Err(IpcError::Unavailable(
+            "the clip's motion is not measured".into(),
+        ));
+    }
+    state.edit(&app, |doc| {
+        crate::motion_analysis::set_stabilization(doc, clip, level).map(Some)
+    })?;
+    Ok(())
+}
+
+/// Makes `request.clips` fill the canvas and moves them so that their main face, or the tracked object
+/// `request.region`, stays in view, as one undoable edit (`autoReframe`); returns the job id at once.
+/// Their fit, scale and position keys are replaced. Progress: `jobProgress` with stage
+/// `findingSubject`; then `autoReframeReport` (success only), then `jobFinished`. Cancel with
+/// `cancelJob`; quitting cancels it too.
+///
+/// Errors (immediate): `busy` (a reframe runs), `invalidEdit` (no clips; unknown clip; not a video
+/// media clip; a region with several clips or not inside the clip), `trackLocked`, `unavailable`
+/// (media offline; more than 60 minutes in all). Job results: `cancelled` (also when the project was
+/// closed or replaced meanwhile), `stale` (a clip was trimmed, retimed or deleted meanwhile),
+/// `invalidEdit` (a rotated picture too small to fill the canvas), `unavailable` / `io` (decoding
+/// failed), `internal` (the face model failed), `trackLocked`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn start_auto_reframe(
+    state: State<'_, AppState>,
+    request: AutoReframeRequest,
+) -> Result<JobId, IpcError> {
+    let faces = crate::motion_analysis::FaceSource {
+        cache: state.previews.cache(),
+        load: std::sync::Arc::new(crate::face_blur::load_yunet),
+    };
+    crate::motion_analysis::start_auto_reframe(
+        &state.jobs,
+        &state.motion,
+        faces,
+        state.open_timeline(),
+        &request.clips,
+        request.region,
     )
 }
 

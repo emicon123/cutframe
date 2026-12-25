@@ -50,6 +50,8 @@ impl ClipAttributes {
                 fit(&mut visual.rotation, duration);
                 fit(&mut visual.opacity, duration);
                 fit(&mut visual.crop, duration);
+                // Belongs to the footage, like the noise profile: the target keeps its own.
+                visual.stabilize = clip.visual.as_ref().and_then(|own| own.stabilize);
                 visual
             });
         let audio = self

@@ -147,6 +147,19 @@ ff -loop 1 -framerate 30 -i ../../../../vision/tests/fixtures/faces-pd.jpg \
   -filter_complex "[0:v]crop=120:120:250:57,scale=90:90[f];[1:v][f]overlay=x='10+105*t':y=45:shortest=1,format=yuv420p[v]" \
   -map "[v]" -c:v mpeg4 -q:v 4 -g 30 -t 2 "${EXACT[@]}" face-pan-2s.mkv
 
+# --- Motion analysis (design motion-analysis.md) --------------------------------------------------
+# Three scenes of 1 s with a hard cut between them, and a tone.
+ff -f lavfi -i "testsrc2=size=160x90:rate=30:duration=1" -f lavfi -i "mandelbrot=size=160x90:rate=30" \
+  -f lavfi -i "smptebars=size=160x90:rate=30:duration=1" \
+  -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=3" \
+  -filter_complex "[0]setsar=1,format=yuv420p[a];[1]trim=duration=1,setpts=PTS-STARTPTS,setsar=1,format=yuv420p[b];[2]setsar=1,format=yuv420p[c];[a][b][c]concat=n=3[v]" \
+  -map "[v]" -map 3:a -c:v mpeg4 -q:v 10 -g 15 -c:a aac -b:a 32k "${EXACT[@]}" \
+  -movflags +faststart scene-cuts.mp4
+# A still pattern filmed by an unsteady camera: 3 s, the picture jumps by up to 16 pixels sideways and
+# 11 up and down (steps of 2, the chroma grid).
+ff -f lavfi -i "color=c=gray:s=384x216:r=30:d=3,format=yuv420p,geq=lum='128+40*sin(X/9+3*sin(Y/31))+40*sin(Y/7+2*sin(X/23))+25*sin((X+Y)/17)':cb='128+30*sin(X/40)':cr='128+30*sin(Y/30)',crop=320:180:x='32+round(10*sin(n*0.9)+6*sin(n*2.3))':y='18+round(7*sin(n*1.3+1)+4*sin(n*2.9))'" \
+  -c:v mpeg4 -q:v 5 -g 30 "${EXACT[@]}" shaky.mkv
+
 # --- Bit depth (ADR-0014) -------------------------------------------------------------------------
 # The same slow grey ramp, lossless: 10-bit codes 400 to 463 (one step every 8 pixels), and
 # rounded to 8 bits (100 to 116, one step every 32 pixels).

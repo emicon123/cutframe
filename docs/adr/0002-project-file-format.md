@@ -1,6 +1,6 @@
 # ADR-0002: Project file format and schema migrations
 
-- **Status:** Accepted (2026-11-22, with the amendment below)
+- **Status:** Accepted (2026-11-22, with the amendment below; amended 2026-12-25)
 - **Date:** 2026-11-21
 
 ## Context
@@ -115,3 +115,16 @@ Implementation details are in `docs/design/project-lifecycle.md`.
 4. **Backup naming:** the copy made on the first save of an older-schema file is
    `<file>.v<N>.bak` next to the file, where N is the schema version that was loaded (unchanged). An
    existing backup of that name is never overwritten.
+
+## Amendment 2026-12-25: motion paths
+
+For task 0770 (`docs/design/motion-analysis.md`). Point 5 keeps out of the file whatever can be made
+again. **Exception:** the measured camera motion of stabilised footage (`Project.motionPaths`, schema
+v23) is stored in it, compactly (16 characters per source frame, about 29 KB per minute at 30 fps).
+
+- **Why:** the picture depends on it. The render plan is a pure function of the project (preview, export,
+  render cache); with the path in a cache folder a project would look different on another PC or after the
+  cache was cleared. Posters, waveforms, proxies and face detections stay out: without them a
+  project looks the same.
+- **Cost:** a file can pass the 1 MB mentioned above with more than about half an hour of stabilised
+  footage. One path is limited to 54 000 frames (864 KB). The samples never cross IPC.

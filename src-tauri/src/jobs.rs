@@ -32,9 +32,10 @@ use tauri_specta::Event;
 
 use crate::ipc::IpcError;
 use crate::ipc::events::{
-    BeatDetectionReport, ExportCapabilitiesChanged, ExportReport, FaceBlurReport, JobFinished,
-    JobProgress, JobsChanged, LoudnessReport, MediaJobReport, ObjectTrackingReport,
-    SilenceAnalysisReport, SoundJobReport, TextToSpeechReport, TranscriptionReport,
+    AutoReframeReport, BeatDetectionReport, ExportCapabilitiesChanged, ExportReport,
+    FaceBlurReport, JobFinished, JobProgress, JobsChanged, LoudnessReport, MediaJobReport,
+    ObjectTrackingReport, SceneDetectionReport, SilenceAnalysisReport, SoundJobReport,
+    StabilizationReport, TextToSpeechReport, TranscriptionReport,
 };
 use crate::ipc::types::{JobId, JobKind, JobList, JobStage, JobState, JobSummary};
 use crate::media_status::StatusUpdate;
@@ -76,6 +77,12 @@ pub trait JobHost: Send + Sync + 'static {
     fn face_blur_report(&self, event: FaceBlurReport);
     /// How an object tracking run ended (success only), just before its `job-finished`.
     fn object_tracking_report(&self, event: ObjectTrackingReport);
+    /// A clip was split at its scene cuts (success only), just before its `job-finished`.
+    fn scene_detection_report(&self, event: SceneDetectionReport);
+    /// A clip was stabilised (success only), just before its `job-finished`.
+    fn stabilization_report(&self, event: StabilizationReport);
+    /// Clips were reframed (success only), just before the `job-finished`.
+    fn auto_reframe_report(&self, event: AutoReframeReport);
     /// Runs `edit` on the document like a command handler does: under the document lock,
     /// publishing the snapshot and emitting `project-changed` if `edit` returns `Ok(true)`.
     fn edit(
@@ -246,6 +253,9 @@ impl JobKind {
             Self::TextToSpeech => own("text-to-speech", BelowNormal, true),
             Self::FaceBlur => own("face-blur", BelowNormal, true),
             Self::ObjectTracking => own("object-tracking", BelowNormal, true),
+            Self::SceneDetection => own("scene-detection", BelowNormal, true),
+            Self::Stabilization => own("stabilization", BelowNormal, true),
+            Self::AutoReframe => own("auto-reframe", BelowNormal, true),
             Self::Export => own("export", BelowNormal, true),
             Self::EncoderProbe => own("encoder-probe", Normal, false),
             Self::Proxy | Self::RenderCache => KindPolicy {
@@ -1474,6 +1484,24 @@ impl JobHost for TauriJobHost {
         }
     }
 
+    fn scene_detection_report(&self, event: SceneDetectionReport) {
+        if let Err(err) = event.emit(&self.app) {
+            tracing::warn!(%err, "failed to emit scene-detection-report");
+        }
+    }
+
+    fn stabilization_report(&self, event: StabilizationReport) {
+        if let Err(err) = event.emit(&self.app) {
+            tracing::warn!(%err, "failed to emit stabilization-report");
+        }
+    }
+
+    fn auto_reframe_report(&self, event: AutoReframeReport) {
+        if let Err(err) = event.emit(&self.app) {
+            tracing::warn!(%err, "failed to emit auto-reframe-report");
+        }
+    }
+
     fn edit(
         &self,
         edit: &mut dyn FnMut(&mut Document) -> Result<bool, CommandError>,
@@ -1542,6 +1570,9 @@ pub(crate) mod tests {
         TextToSpeech(TextToSpeechReport),
         FaceBlur(FaceBlurReport),
         ObjectTracking(ObjectTrackingReport),
+        SceneDetection(SceneDetectionReport),
+        Stabilization(StabilizationReport),
+        AutoReframe(AutoReframeReport),
     }
 
     impl FakeHost {
@@ -1640,6 +1671,18 @@ pub(crate) mod tests {
 
         fn object_tracking_report(&self, event: ObjectTrackingReport) {
             lock(&self.events).push(Recorded::ObjectTracking(event));
+        }
+
+        fn scene_detection_report(&self, event: SceneDetectionReport) {
+            lock(&self.events).push(Recorded::SceneDetection(event));
+        }
+
+        fn stabilization_report(&self, event: StabilizationReport) {
+            lock(&self.events).push(Recorded::Stabilization(event));
+        }
+
+        fn auto_reframe_report(&self, event: AutoReframeReport) {
+            lock(&self.events).push(Recorded::AutoReframe(event));
         }
 
         fn edit(

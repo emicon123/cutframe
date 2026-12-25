@@ -63,8 +63,9 @@ use std::ops::Range;
 use app_core::captions::{CaptionWord, active_word};
 use app_core::effects::{EffectCatalog, EffectInstanceId, EffectKind, EffectRef, RevealValue};
 use app_core::media::MediaKind;
+use app_core::motion::{StabilizeMap, stabilize_map};
 use app_core::placement::{
-    SourcePlacement, place, place_box, place_source, visible_size, visual_values,
+    SourcePlacement, media_length, place, place_box, place_source, visible_size, visual_values,
 };
 use app_core::props::{BlendMode, CropInsets, Flip, Vec2, VisualProps};
 use app_core::text::{TextSpan, reveal_units};
@@ -173,6 +174,9 @@ pub struct LayerPlan {
     /// Fractions of the upright source cut from each side: the unit quad shows the source UV
     /// rectangle `(left, top)..(1 - right, 1 - bottom)`. Zero for colour clips and placeholders.
     pub crop: CropInsets,
+    /// How a stabilised video shows its source (F3.34, design `motion-analysis.md` §6): applied to
+    /// the UV after the crop, so to the picture with its clip effects.
+    pub stabilize: Option<StabilizeMap>,
     /// 0..=1, `VisualProps::opacity` at the plan's time. Applied to the premultiplied layer.
     pub opacity: f32,
     /// How the layer combines with what is below it (`VisualProps::blend`, design
@@ -488,6 +492,7 @@ impl Scene<'_> {
                             self.canvas.1 as f32,
                         ),
                         crop: CropInsets::default(),
+                        stabilize: None,
                         opacity: 1.0,
                         blend: BlendMode::Normal,
                         effects,
@@ -706,12 +711,19 @@ impl Scene<'_> {
             ),
         };
         let visible = visible_size(size, values.crop);
-        let SourcePlacement { transform, crop } = place_source(clip, &values, size, canvas);
+        let SourcePlacement {
+            transform, crop, ..
+        } = place_source(clip, &values, size, canvas);
+        let stabilize = match content {
+            LayerContent::Video { sample_time, .. } => stabilize_map(project, clip, sample_time),
+            _ => None,
+        };
         let plan = LayerPlan {
             clip: clip.id,
             content,
             transform,
             crop,
+            stabilize,
             opacity: values.opacity,
             blend: visual.blend,
             effects: Vec::new(),
@@ -853,13 +865,6 @@ struct Shape {
     flip: Flip,
 }
 
-/// The length [`Clip::handle_sample_time`] clamps a video clip's handle to: the media's duration,
-/// or the clip's own source range when the duration is unknown (only that is known to exist, as
-/// in the timeline's handle band).
-fn media_length(asset: &app_core::MediaAsset, clip: &Clip) -> Option<Time> {
-    asset.info.duration.or_else(|| clip.source_end())
-}
-
 /// A text layer of `size` canvas pixels: the measured box, centred, never cropped (module docs).
 fn text_layer(
     clip: &Clip,
@@ -885,6 +890,7 @@ fn text_layer(
         content: LayerContent::Text(layer),
         transform,
         crop: CropInsets::default(),
+        stabilize: None,
         opacity: values.opacity,
         blend: visual.blend,
         effects: Vec::new(),
@@ -926,6 +932,7 @@ fn shape_layer(
         content: LayerContent::Shape(style),
         transform,
         crop: CropInsets::default(),
+        stabilize: None,
         opacity: values.opacity,
         blend: visual.blend,
         effects: Vec::new(),

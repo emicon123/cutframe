@@ -14,8 +14,9 @@
 
 use crate::animation::VisualValues;
 use crate::effects::EffectCatalog;
-use crate::media::MediaKind;
+use crate::media::{MediaAsset, MediaKind};
 use crate::model::{Clip, ClipSource, Project};
+use crate::motion::{StabilizeMap, stabilize_map};
 use crate::props::{CropInsets, FitMode, Flip, Vec2, VisualProps};
 use crate::time::Time;
 
@@ -34,6 +35,22 @@ impl Affine2 {
         }
     }
 
+    /// The affine map that undoes this one; the identity for a degenerate map.
+    pub fn inverse(&self) -> Self {
+        let [[a, b, c], [d, e, f]] = self.rows.map(|row| row.map(f64::from));
+        let determinant = a * e - b * d;
+        if determinant.abs() < 1e-12 {
+            return Self::rect(0.0, 0.0, 1.0, 1.0);
+        }
+        let entry = |v: f64| (v / determinant) as f32;
+        Self {
+            rows: [
+                [entry(e), entry(-b), entry(b * f - e * c)],
+                [entry(-d), entry(a), entry(d * c - a * f)],
+            ],
+        }
+    }
+
     /// The canvas point of unit-quad point `(u, v)`.
     pub fn apply(&self, (u, v): (f32, f32)) -> (f32, f32) {
         let [x, y] = self.rows;
@@ -48,12 +65,19 @@ pub struct SourcePlacement {
     pub transform: Affine2,
     /// The crop insets at that moment (`LayerPlan.crop`).
     pub crop: CropInsets,
+    /// How a stabilised clip shows its source (`LayerPlan.stabilize`): between the source and the
+    /// crop.
+    pub stabilize: Option<StabilizeMap>,
 }
 
 impl SourcePlacement {
-    /// Canvas pixels of the source point `uv` (0..1 over the whole upright source, before crop):
+    /// Canvas pixels of the source point `uv` (0..1 over the whole upright source, before
+    /// stabilisation and crop):
     /// `transform((u - left) / (1 - left - right), (v - top) / (1 - top - bottom))`.
-    pub fn canvas_point(&self, (u, v): (f32, f32)) -> (f32, f32) {
+    pub fn canvas_point(&self, uv: (f32, f32)) -> (f32, f32) {
+        let (u, v) = self
+            .stabilize
+            .map_or(uv, |map| map.to_source.inverse().apply(uv));
         let crop = self.crop;
         let (kw, kh) = (
             (1.0 - crop.left - crop.right).max(1e-6),
@@ -78,7 +102,27 @@ pub fn source_placement(
     let size = source_size(project, clip)?;
     let values = visual_values(clip, t, catalog);
     let canvas = (project.settings.width, project.settings.height);
-    Some(place_source(clip, &values, size, canvas))
+    Some(SourcePlacement {
+        stabilize: stabilize_at(project, clip, t),
+        ..place_source(clip, &values, size, canvas)
+    })
+}
+
+/// How the project frame starting at `t` shows a stabilised clip's source: [`stabilize_map`] at the
+/// media time the render graph samples.
+pub fn stabilize_at(project: &Project, clip: &Clip, t: Time) -> Option<StabilizeMap> {
+    clip.visual.as_ref()?.stabilize?;
+    let asset = project.media_asset(clip.source.media()?)?;
+    let frame = project.settings.frame_rate.frame_duration();
+    let sample = clip.handle_sample_time(t, frame, media_length(asset, clip))?;
+    stabilize_map(project, clip, sample)
+}
+
+/// The length [`Clip::handle_sample_time`] clamps a video clip's handle to: the media's duration,
+/// or the clip's own source range when the duration is unknown (only that is known to exist, as
+/// in the timeline's handle band).
+pub fn media_length(asset: &MediaAsset, clip: &Clip) -> Option<Time> {
+    asset.info.duration.or_else(|| clip.source_end())
 }
 
 /// The display size of `clip`'s source picture, as the render graph uses it: media video and
@@ -100,7 +144,7 @@ pub fn source_size(project: &Project, clip: &Clip) -> Option<(u32, u32)> {
 }
 
 /// The placement of a source picture of display size `size` with the evaluated `values` (the
-/// render graph's media and freeze layers).
+/// render graph's media and freeze layers), without its stabilisation.
 pub fn place_source(
     clip: &Clip,
     values: &VisualValues,
@@ -120,7 +164,11 @@ pub fn place_source(
         values.position,
         visual.flip,
     );
-    SourcePlacement { transform, crop }
+    SourcePlacement {
+        transform,
+        crop,
+        stabilize: None,
+    }
 }
 
 /// The visible (cropped) part of a `size` picture.

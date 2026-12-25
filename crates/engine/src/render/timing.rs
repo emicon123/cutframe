@@ -383,6 +383,7 @@ fn plan_of(provider: &Synthetic, canvas: (u32, u32), render: (u32, u32), n: i64)
                     h * (1.0 - 2.0 * inset),
                 ),
                 crop: Default::default(),
+                stabilize: None,
                 opacity: if i == 0 { 1.0 } else { 0.5 },
                 blend: app_core::props::BlendMode::Normal,
                 effects: Vec::new(),

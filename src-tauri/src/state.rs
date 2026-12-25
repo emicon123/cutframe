@@ -88,6 +88,8 @@ pub struct AppState {
     pub face_blur: Arc<crate::face_blur::FaceBlurSlot>,
     /// The running object tracking (one at a time, design `region-tracking.md` §4.2).
     pub object_tracking: Arc<crate::object_tracking::TrackingSlot>,
+    /// The running scene detection, stabilisation and reframe (design `motion-analysis.md` §8).
+    pub motion: crate::motion_analysis::MotionSlots,
     /// The Voiceover panel's recorder (design `audio-basics.md` §5.5).
     pub recorder: crate::recorder::RecorderSlot,
     /// The running `measureLoudness` job (design `audio-polish.md` §5.2.3).
@@ -252,6 +254,7 @@ impl AppState {
             beats: Arc::default(),
             face_blur: Arc::default(),
             object_tracking: Arc::default(),
+            motion: crate::motion_analysis::MotionSlots::default(),
             recorder: crate::recorder::RecorderSlot::default(),
             loudness: crate::loudness::LoudnessSlot::default(),
             sound_jobs: Arc::default(),

@@ -27,7 +27,9 @@ use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
+use app_core::command::{Command, StabilizeClip};
 use app_core::media::MediaPath;
+use app_core::motion::{MotionPath, MotionStep, StabilizeLevel};
 use app_core::props::{Animated, CropInsets, FitMode, Flip, Vec2, VisualProps};
 use app_core::text::{SpanStyle, TextAlign, TextSpan};
 use app_core::{
@@ -1035,6 +1037,62 @@ fn crop_cuts_the_source_and_fits_what_is_left() {
     let upright = Picture::new(WIDE, render(&sdr_project(), 10));
     let diff = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).map(|(x, y)| x.abs_diff(y)).max();
     assert!(diff(picture.pixel(64, 36), upright.pixel(64, 36)) <= Some(24));
+}
+
+/// [`sdr_project`] with a camera that jumps to and fro, stabilised.
+fn stabilised(edit: impl FnOnce(&mut VisualProps)) -> Project {
+    let mut project = transformed(edit);
+    let clip = &mut project.tracks[0].clips[0];
+    let id = clip.id;
+    let media = project.media[0].id;
+    let steps: Vec<(Time, MotionStep)> = (0..30)
+        .map(|n| {
+            let jump = if n % 2 == 0 { 0.04 } else { -0.04 };
+            let step = MotionStep {
+                dx: jump,
+                dy: -jump / 2.0,
+                angle: jump,
+                ln_scale: 0.0,
+            };
+            (ms(n * 1000 / 30), step)
+        })
+        .collect();
+    let path = MotionPath::new(media, ms(1000), &steps).expect("a path");
+    let mut stabilize = StabilizeClip::new(id, StabilizeLevel::Medium, Some(path));
+    stabilize.apply(&mut project).expect("stabilised");
+    project
+}
+
+#[test]
+fn a_stabilised_frame_is_moved_inside_its_own_picture() {
+    let _serial = serial();
+    let picture = golden("stabilize", &stabilised(|_| {}), 10);
+    let plain = Picture::new(WIDE, render(&sdr_project(), 10));
+    assert!(Diff::of(&plain, &picture).max > 30, "the picture has moved");
+    // The layer keeps its place: 72 x 72 at x = 28, and shows no border of the source.
+    assert!(is_background(picture.pixel(27, 36)));
+    assert!(!is_background(picture.pixel(28, 36)));
+    assert!(!is_background(picture.pixel(99, 36)));
+    assert!(is_background(picture.pixel(100, 36)));
+
+    // Crop and flip apply to the steady picture.
+    let turned = |v: &mut VisualProps| {
+        v.crop.value = CropInsets {
+            left: 0.25,
+            top: 0.0,
+            right: 0.125,
+            bottom: 0.125,
+        };
+        v.flip = Flip {
+            horizontal: true,
+            vertical: false,
+        };
+    };
+    golden("stabilize_crop_flip", &stabilised(turned), 10);
+
+    let mut blurred = stabilised(|_| {});
+    blurred.background = CanvasBackground::Blur { amount: 0.5 };
+    golden("stabilize_blur_background", &blurred, 10);
 }
 
 #[test]

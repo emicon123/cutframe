@@ -125,6 +125,7 @@ pub(super) fn layout_mask(
     let placement = SourcePlacement {
         transform: layer.transform,
         crop: layer.crop,
+        stabilize: layer.stabilize,
     };
     let canvas_of = |uv: Point| placement.canvas_point(uv);
     let origin = to_window(canvas_of((0.0, 0.0)));

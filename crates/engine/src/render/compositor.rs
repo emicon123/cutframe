@@ -72,6 +72,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use app_core::motion::StabilizeMap;
 use app_core::props::{BlendMode, CropInsets};
 use app_core::{ClipId, MediaId};
 use bytemuck::{Pod, Zeroable};
@@ -520,6 +521,8 @@ struct LayerUniforms {
     row1: [f32; 4],
     dest: [f32; 4],
     uv: [f32; 4],
+    source0: [f32; 4],
+    source1: [f32; 4],
     color: [f32; 4],
     color2: [f32; 4],
     params: [f32; 4],
@@ -1572,14 +1575,14 @@ impl Compositor {
                 self.resolved.push(resolved);
                 continue;
             }
-            let size = on_canvas_size(layer.transform, layer.crop, scale);
+            let size = on_canvas_size(layer.transform, layer.crop, zoom_of(layer), scale);
             let resolved = self.resolve(&layer.content, size, frames, &mut outcome);
             self.resolved.push(resolved);
         }
         match &plan.background {
             BackgroundPlan::Color(_) => {}
             BackgroundPlan::Image { content, transform } => {
-                let size = on_canvas_size(*transform, CropInsets::default(), scale);
+                let size = on_canvas_size(*transform, CropInsets::default(), 1.0, scale);
                 self.background = Some(self.resolve(content, size, frames, &mut outcome));
             }
             BackgroundPlan::Blur {
@@ -1591,7 +1594,8 @@ impl Compositor {
                     (self.resolved.get(main.layer), plan.layers.get(main.layer))
                 {
                     let blur_scale = render_scale(blur_size(plan.render_size), plan.canvas);
-                    let size = on_canvas_size(main.transform, layer.crop, blur_scale);
+                    let size =
+                        on_canvas_size(main.transform, layer.crop, zoom_of(layer), blur_scale);
                     let target = &mut self.targets[*index];
                     target.size = (target.size.0.max(size.0), target.size.1.max(size.1));
                 }
@@ -1920,6 +1924,7 @@ impl Compositor {
                         &self.targets,
                         *transform,
                         CropInsets::default(),
+                        None,
                         1.0,
                         render,
                         plan.canvas,
@@ -1943,6 +1948,7 @@ impl Compositor {
                             &self.targets,
                             main.transform,
                             layer.crop,
+                            layer.stabilize,
                             1.0,
                             size,
                             plan.canvas,
@@ -1981,6 +1987,7 @@ impl Compositor {
                         &self.targets,
                         layer.transform,
                         layer.crop,
+                        layer.stabilize,
                         layer.opacity,
                         render,
                         plan.canvas,
@@ -2009,6 +2016,7 @@ impl Compositor {
                     &self.targets,
                     layer.transform,
                     layer.crop,
+                    layer.stabilize,
                     layer.opacity,
                     render,
                     plan.canvas,
@@ -2259,7 +2267,7 @@ impl Compositor {
                     .get(*index)
                     .map(|slot| (slot.view.clone(), slot.size)),
                 Resolved::Solid(color) => {
-                    let size = on_canvas_size(layer.transform, layer.crop, scale);
+                    let size = on_canvas_size(layer.transform, layer.crop, zoom_of(layer), scale);
                     let view = self.fx.target(device, size);
                     drop(canvas_pass(encoder, "compositor.fx_fill", &view, *color));
                     Some((view, (size.0.max(1), size.1.max(1))))
@@ -2423,6 +2431,7 @@ fn layer_uniforms(
     targets: &[Target],
     transform: Affine2,
     crop: CropInsets,
+    stabilize: Option<StabilizeMap>,
     opacity: f32,
     target: (u32, u32),
     canvas: (u32, u32),
@@ -2447,6 +2456,10 @@ fn layer_uniforms(
     };
     let mut uniforms = texture_uniforms(transform, target, canvas);
     uniforms.uv = [crop.left, crop.top, 1.0 - crop.right, 1.0 - crop.bottom];
+    if let Some(map) = stabilize {
+        uniforms.source0 = scaled_row(map.to_source, 0, 1.0);
+        uniforms.source1 = scaled_row(map.to_source, 1, 1.0);
+    }
     uniforms.color = color;
     uniforms.color2 = color2;
     uniforms.params = [opacity.clamp(0.0, 1.0), period, 0.0, 0.0];
@@ -2468,6 +2481,8 @@ fn texture_uniforms(transform: Affine2, target: (u32, u32), canvas: (u32, u32)) 
             scale.1,
         ],
         uv: [0.0, 0.0, 1.0, 1.0],
+        source0: [1.0, 0.0, 0.0, 0.0],
+        source1: [0.0, 1.0, 0.0, 0.0],
         color: [0.0; 4],
         color2: [0.0; 4],
         params: [1.0, 2.0, 0.0, 0.0],
@@ -2514,14 +2529,30 @@ pub(crate) fn gpu_source(surface: &crate::media::GpuFrame) -> SourceTextures {
 /// pixels (`scale` per canvas pixel): the lengths of the transformed unit quad's edges, divided by
 /// the visible fraction after crop (so the whole source is converted at that resolution), rounded
 /// up. Rotation, flip and negative scale do not change it.
-fn on_canvas_size(transform: Affine2, crop: CropInsets, (sx, sy): (f32, f32)) -> (u32, u32) {
+///
+/// `zoom` is the constant enlargement of a stabilised picture ([`zoom_of`]); its motion must not count,
+/// or every frame would need textures of another size.
+fn on_canvas_size(
+    transform: Affine2,
+    crop: CropInsets,
+    zoom: f32,
+    (sx, sy): (f32, f32),
+) -> (u32, u32) {
     let [x, y] = transform.rows;
     let width = (x[0] * sx).hypot(y[0] * sy);
     let height = (x[1] * sx).hypot(y[1] * sy);
     let visible_w = (1.0 - crop.left - crop.right).max(1e-3);
     let visible_h = (1.0 - crop.top - crop.bottom).max(1e-3);
     let side = |v: f32| v.ceil().clamp(1.0, 16384.0) as u32;
-    (side(width / visible_w), side(height / visible_h))
+    (
+        side(width * zoom / visible_w),
+        side(height * zoom / visible_h),
+    )
+}
+
+/// How much the stabilisation of `layer` enlarges its source.
+fn zoom_of(layer: &LayerPlan) -> f32 {
+    layer.stabilize.map_or(1.0, |map| map.zoom)
 }
 
 /// Row `row` of `transform` in render pixels.
@@ -2557,6 +2588,7 @@ mod tests {
             content: LayerContent::Color(app_core::Rgba8::BLACK),
             transform,
             crop: Default::default(),
+            stabilize: None,
             opacity: 1.0,
             blend: app_core::props::BlendMode::Normal,
             effects: Vec::new(),
@@ -2581,7 +2613,12 @@ mod tests {
             Affine2::rect(656.25, 0.0, 607.5, 1080.0),
         );
         assert_eq!(
-            on_canvas_size(l.transform, l.crop, render_scale(p.render_size, p.canvas)),
+            on_canvas_size(
+                l.transform,
+                l.crop,
+                zoom_of(&l),
+                render_scale(p.render_size, p.canvas)
+            ),
             (304, 540)
         );
         let (p, l) = plan(
@@ -2590,7 +2627,12 @@ mod tests {
             Affine2::rect(0.0, 0.0, 1920.0, 1080.0),
         );
         assert_eq!(
-            on_canvas_size(l.transform, l.crop, render_scale(p.render_size, p.canvas)),
+            on_canvas_size(
+                l.transform,
+                l.crop,
+                zoom_of(&l),
+                render_scale(p.render_size, p.canvas)
+            ),
             (1920, 1080)
         );
         // A quarter turn swaps nothing: the u edge is still the source's width.
@@ -2599,7 +2641,12 @@ mod tests {
         };
         let (p, l) = plan((400, 400), (400, 400), rotated);
         assert_eq!(
-            on_canvas_size(l.transform, l.crop, render_scale(p.render_size, p.canvas)),
+            on_canvas_size(
+                l.transform,
+                l.crop,
+                zoom_of(&l),
+                render_scale(p.render_size, p.canvas)
+            ),
             (50, 100)
         );
         // Mirrored: the same size. Cropped to the middle half: the whole source is converted at
@@ -2608,7 +2655,7 @@ mod tests {
             rows: [[-100.0, 0.0, 100.0], [0.0, 50.0, 0.0]],
         };
         assert_eq!(
-            on_canvas_size(mirrored, CropInsets::default(), (1.0, 1.0)),
+            on_canvas_size(mirrored, CropInsets::default(), 1.0, (1.0, 1.0)),
             (100, 50)
         );
         let crop = CropInsets {
@@ -2616,7 +2663,7 @@ mod tests {
             right: 0.25,
             ..CropInsets::default()
         };
-        assert_eq!(on_canvas_size(mirrored, crop, (1.0, 1.0)), (200, 50));
+        assert_eq!(on_canvas_size(mirrored, crop, 1.0, (1.0, 1.0)), (200, 50));
     }
 
     #[test]

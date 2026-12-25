@@ -184,17 +184,17 @@ pub fn start(
 /// The cached detections of one asset (`faces-v1.json`, design §5.5).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct FacesCache {
+pub(crate) struct FacesCache {
     detector: String,
     /// Flicks between grid points.
     grid: i64,
     long_side: u32,
     /// Per analysed grid index: `[cx, cy, w, h, score]` per face (empty: analysed, no face).
-    frames: BTreeMap<i64, Vec<[f32; 5]>>,
+    pub(crate) frames: BTreeMap<i64, Vec<[f32; 5]>>,
 }
 
 impl FacesCache {
-    fn new(long_side: u32) -> Self {
+    pub(crate) fn new(long_side: u32) -> Self {
         Self {
             detector: vision::DETECTOR_ID.to_owned(),
             grid: ANALYSIS_STEP.flicks(),
@@ -204,7 +204,7 @@ impl FacesCache {
     }
 
     /// The cache of `hash`, or an empty one when absent, unreadable or made differently.
-    fn load(cache: Option<&PreviewCache>, hash: &str, long_side: u32) -> Self {
+    pub(crate) fn load(cache: Option<&PreviewCache>, hash: &str, long_side: u32) -> Self {
         let fresh = Self::new(long_side);
         cache
             .and_then(|c| c.get(hash, Product::Faces))
@@ -215,7 +215,7 @@ impl FacesCache {
             .unwrap_or(fresh)
     }
 
-    fn save(&self, cache: Option<&PreviewCache>, hash: &str) {
+    pub(crate) fn save(&self, cache: Option<&PreviewCache>, hash: &str) {
         let Some(cache) = cache else { return };
         let bytes = match serde_json::to_vec(self) {
             Ok(bytes) => bytes,
@@ -226,7 +226,21 @@ impl FacesCache {
         }
     }
 
-    fn faces(&self, k: i64) -> Vec<Face> {
+    pub(crate) fn insert(&mut self, k: i64, found: &[Face]) {
+        let list = found
+            .iter()
+            .map(|f| [f.center.x, f.center.y, f.size.x, f.size.y, f.score])
+            .collect();
+        self.frames.insert(k, list);
+    }
+
+    /// With the frames of `other` added.
+    pub(crate) fn merged(mut self, other: Self) -> Self {
+        self.frames.extend(other.frames);
+        self
+    }
+
+    pub(crate) fn faces(&self, k: i64) -> Vec<Face> {
         self.frames
             .get(&k)
             .map(|list| {
@@ -307,11 +321,7 @@ fn run(
                 match detector.detect(picture) {
                     Ok(found) => {
                         detect_time += t.elapsed();
-                        let list = found
-                            .iter()
-                            .map(|f| [f.center.x, f.center.y, f.size.x, f.size.y, f.score])
-                            .collect();
-                        faces.frames.insert(k, list);
+                        faces.insert(k, &found);
                         done += 1;
                         ctx.set_progress(done, total);
                         ControlFlow::Continue(())

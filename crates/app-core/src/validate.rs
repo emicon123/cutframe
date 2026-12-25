@@ -154,6 +154,13 @@ pub enum ValidationError {
     /// `RegionTrack::check`, or more than `MAX_TRACKED_REGIONS` regions.
     #[error("tracked region {0:?} is invalid")]
     TrackedRegion(crate::tracking::TrackedRegionId),
+    /// A motion path of this media breaks its rules (design `motion-analysis.md` §3): not a video of
+    /// the project, `MotionPath::check`, or more than `MAX_MOTION_PATHS` paths.
+    #[error("a motion path of media {0} is invalid")]
+    MotionPath(MediaId),
+    /// Only videos and freeze frames can be stabilised.
+    #[error("clip {0:?} cannot be stabilised")]
+    Stabilize(ClipId),
     /// A track volume that is not finite or outside `0..=MAX_TRACK_VOLUME` (F2.81).
     #[error("track {0:?} has a volume out of range")]
     TrackVolume(TrackId),
@@ -251,7 +258,18 @@ impl Project {
         if !background_ok {
             return Err(ValidationError::Background);
         }
-        validate_tracked_regions(&self.tracked_regions, &media)
+        validate_tracked_regions(&self.tracked_regions, &media)?;
+        let bad_path = self.motion_paths.iter().enumerate().find(|(index, path)| {
+            *index >= crate::motion::MAX_MOTION_PATHS
+                || !path.check()
+                || media
+                    .get(&path.media)
+                    .is_none_or(|m| m.kind != MediaKind::Video)
+        });
+        if let Some((_, path)) = bad_path {
+            return Err(ValidationError::MotionPath(path.media));
+        }
+        Ok(())
     }
 }
 
@@ -729,6 +747,20 @@ fn validate_clip(
     };
     if let Some(visual) = &clip.visual {
         visual.check(clip.duration).map_err(property)?;
+        let steady = match &clip.source {
+            ClipSource::Media {
+                media: id,
+                loop_len: None,
+                ..
+            }
+            | ClipSource::Freeze { media: id, .. } => {
+                media.get(id).is_some_and(|m| m.kind == MediaKind::Video)
+            }
+            _ => false,
+        };
+        if visual.stabilize.is_some() && !steady {
+            return Err(ValidationError::Stabilize(clip.id));
+        }
     }
     if let Some(audio) = &clip.audio {
         audio.check(clip.duration).map_err(property)?;
