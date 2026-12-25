@@ -40,6 +40,8 @@ export type CutframeE2E = {
     dpr: number;
     canvasRect: Box;
     region: { clip: string; origin: Point; u: Point; v: Point } | null;
+    /** The face boxes drawn (task 0775): their corners in the same pixels. */
+    faces: readonly { region: string; corners: readonly Point[] }[];
   };
   /**
    * The strip on the ruler: the heavy parts of the open timeline (flicks, in time order) and
@@ -67,7 +69,12 @@ export function createE2EHooks(): CutframeE2E {
     },
     preview: () => {
       const { layout } = usePreviewStore.getState();
-      return { dpr: window.devicePixelRatio, canvasRect: layout.canvasRect, region: layout.region ?? null };
+      return {
+        dpr: window.devicePixelRatio,
+        canvasRect: layout.canvasRect,
+        region: layout.region ?? null,
+        faces: layout.faces ?? [],
+      };
     },
     renderCache: () => {
       const { view } = renderCacheStore.getState();

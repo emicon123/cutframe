@@ -3816,18 +3816,47 @@ pub async fn start_face_blur(
     state: State<'_, AppState>,
     request: FaceBlurRequest,
 ) -> Result<JobId, IpcError> {
-    let env = crate::face_blur::FaceBlurEnv {
+    let env = face_blur_env(&state)?;
+    let request = crate::face_blur::Request {
+        clip: request.clip,
+        action: crate::face_blur::Action::Blur {
+            mode: request.mode,
+            strength: request.strength,
+        },
+    };
+    crate::face_blur::start(&state.jobs, env, state.open_timeline(), request)
+}
+
+/// Finds the faces in `clip` and stores each as a tracked region of kind `face` (one undoable
+/// edit, `findFaces`) for the user to choose from; nothing is blurred. Returns the job id at once.
+/// A face stored before is kept as it is (its track may grow). Progress as `startFaceBlur`; then
+/// `facesFoundReport` (success only, also when no face was found) and `jobFinished`. Shares the
+/// detections and the one-at-a-time slot of `startFaceBlur`.
+///
+/// Errors as `startFaceBlur`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn start_find_faces(state: State<'_, AppState>, clip: ClipId) -> Result<JobId, IpcError> {
+    let request = crate::face_blur::Request {
+        clip,
+        action: crate::face_blur::Action::Find,
+    };
+    crate::face_blur::start(
+        &state.jobs,
+        face_blur_env(&state)?,
+        state.open_timeline(),
+        request,
+    )
+}
+
+fn face_blur_env(state: &AppState) -> Result<crate::face_blur::FaceBlurEnv, IpcError> {
+    Ok(crate::face_blur::FaceBlurEnv {
         slot: std::sync::Arc::clone(&state.face_blur),
         cache: state.previews.cache(),
         load: std::sync::Arc::new(crate::face_blur::load_yunet),
         effect: crate::face_blur::privacy_blur(&state.effects)?,
-    };
-    let request = crate::face_blur::Request {
-        clip: request.clip,
-        mode: request.mode,
-        strength: request.strength,
-    };
-    crate::face_blur::start(&state.jobs, env, state.open_timeline(), request)
+    })
 }
 
 /// Follows the box drawn on the frame at `request.at` through `request.clip`'s used source range
@@ -3899,67 +3928,51 @@ pub fn remove_tracked_region(
     Ok(())
 }
 
-/// Adds one `privacy-blur` following the region to `request.clip` (`blurTrackedObject`; centre,
-/// width and height keyframed, held at the ends of the region's span); returns its instance id.
-/// Errors: `invalidEdit` (unknown clip or region, a region of another media or never inside the
-/// clip, strength outside 0.005..=0.15), `trackLocked`, `unavailable` (`privacy-blur` not
-/// installed or without the expected params).
+/// Adds one `privacy-blur` per region to `request.clip`, each following its region, as one
+/// undoable edit (`blurFaces` when all are faces, else `blurTrackedObject`); returns the instance
+/// ids. A face is blurred only while it is there; an object's blur is held at the ends of its
+/// span. A region that already has its blur on the clip gets that one rewritten, not a second.
+/// Regions never visible inside the clip are skipped.
+/// Errors: `invalidEdit` (unknown clip or region, a region of another media or not inside the
+/// clip, no region or more than 8, none ever visible, strength outside 0.005..=0.15),
+/// `trackLocked`, `unavailable` (`privacy-blur` not installed or without the expected params).
 #[tauri::command]
 #[specta::specta]
 #[tracing::instrument(skip_all, err(Debug, level = "warn"))]
-pub fn blur_tracked_region(
+pub fn blur_tracked_regions(
     app: AppHandle,
     state: State<'_, AppState>,
     request: RegionBlurRequest,
-) -> Result<app_core::effects::EffectInstanceId, IpcError> {
-    use app_core::effects::{EffectSettings, ParamValue};
+) -> Result<Vec<app_core::effects::EffectInstanceId>, IpcError> {
     let effect = crate::face_blur::privacy_blur(&state.effects)?;
-    if !(request.strength.is_finite()
-        && crate::face_blur::STRENGTH_RANGE.contains(&request.strength))
-    {
-        return Err(IpcError::InvalidEdit(
-            "strength is outside 0.005..=0.15".into(),
-        ));
-    }
-    let settings = EffectSettings {
-        params: [
-            (
-                "mode".to_owned(),
-                ParamValue::Choice(request.mode.choice().to_owned()),
-            ),
-            ("strength".to_owned(), ParamValue::Number(request.strength)),
-        ]
-        .into_iter()
-        .collect(),
-        ..EffectSettings::default()
-    };
-    let id = state.edit(&app, |doc| {
+    let settings = crate::face_blur::blur_settings(request.mode, request.strength)?;
+    let ids = state.edit(&app, |doc| {
         let project = doc.project();
         let (_, clip) = project
             .clip(request.clip)
             .ok_or(CommandError::ClipNotFound(request.clip))?;
-        let track = project
-            .regions_of_clip(clip)
-            .find(|r| r.id == request.region)
-            .map(|r| r.track.clone())
-            .ok_or(CommandError::InvalidValue)?;
-        let rate = project.settings.frame_rate;
-        let command = app_core::command::AddFaceBlurs::new(
+        let mut regions: Vec<&app_core::tracking::TrackedRegion> = Vec::new();
+        for id in &request.regions {
+            let region = project
+                .regions_of_clip(clip)
+                .find(|r| r.id == *id)
+                .ok_or(CommandError::InvalidValue)?;
+            if regions.iter().all(|r| r.id != region.id) {
+                regions.push(region);
+            }
+        }
+        let command = app_core::command::AddFaceBlurs::for_regions(
             request.clip,
             effect.clone(),
             settings.clone(),
-            vec![track],
-            app_core::tracking::KeyframeOptions::for_object(rate),
-        )
-        .with_label(HistoryLabel::BlurTrackedObject);
+            &regions,
+            project.settings.frame_rate,
+        );
         let ids = command.instance_ids(project);
         doc.execute(Box::new(command))?;
-        ids.first()
-            .copied()
-            .map(Some)
-            .ok_or(CommandError::InvalidValue)
+        Ok(Some(ids))
     })?;
-    id.ok_or_else(|| IpcError::Internal("no instance added".into()))
+    Ok(ids.unwrap_or_default())
 }
 
 /// Keys `request.follower`'s position so it moves with the region as `request.source` shows it

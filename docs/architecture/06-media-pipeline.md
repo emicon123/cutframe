@@ -149,6 +149,10 @@ The face blur job uses a 1/15 s grid (`app_core::tracking::ANALYSIS_STEP`) and l
 (`Product::Faces`: `{ detector, grid, longSide, frames: { "<k>": [[cx, cy, w, h, score], ...] } }`,
 ignored when any of the first three differ).
 
+Pictures of found faces (task 0775): `media://face/<region id>?v=<previewVersion>` answers with a
+96 x 96 JPEG of the middle of the region's track, made on demand by `previews::face_image` and cached
+as a product keyed by the crop and time (`Product::Face`).
+
 `analysis_frames_backward(path, asset, range, grid, long_side, chunk, cancel, convert, visit)`
 (object tracking, task 0766) visits the same grid newest first: it cuts grid-aligned chunks of
 `chunk` (2 s) from the end of `range`, decodes each forward with `analysis_frames`, keeps the
@@ -158,7 +162,8 @@ seeks again 0.5, 1, 2 and 4 s earlier. The object tracking job uses long side 96
 `n x d` (`d` the exact source frame duration, else 1/30 s; `n` so a timeline second has about 30
 steps), and keeps no cache. `vision::region` is the tracker: zero-mean NCC template matching on a
 grey pyramid with constant-velocity prediction, an anchor template against drift, subpixel peaks
-and a three-scale size estimate; `finish_region_track` merges both directions, fills misses,
+and a predicted five-scale size estimate; levels and templates follow the size of the box, so an
+object may come closer until it outgrows the picture (task 0776). `finish_region_track` merges both directions, fills misses,
 smooths and thins.
 
 ## 6. The cache
@@ -169,6 +174,7 @@ smooths and thins.
 media/v1/<first 2 hex>/<hash>/poster.jpg
                             filmstrip-0000.jpg, filmstrip-0001.jpg, …
                             waveform.bin
+                            face-….jpg (pictures of found faces, task 0775)
                             faces-v1.json (face blur detections, never served by media://)
                             used          (mtime = last use, for LRU)
 ```

@@ -149,7 +149,8 @@ for the user (PowerShell): `[Environment]::SetEnvironmentVariable('CUTFRAME_TEST
 | `23-pro-audio` | task 0730 (F3.13-F3.24) | on a generated tone over hiss: noise learned at 50 % and undone in one step, a robot voice at 30 %; the mixer pans and ducks a track; the timeline normalised to -23 LUFS through the master volume and undone |
 | `24-beats` | task 0740 (F3.20, F3.21) | a made-up 120 BPM track: beats detected at about 120 BPM, three clips shortened so that each ends within one frame of a beat, both edits undone in one step each |
 | `25-curves-hsl` | task 0760 (F3.25, F3.26) | greens drained with an HSL slider and the red curve's black point dragged up, both seen in the preview readback; the drag undone and redone in one step; the curve reset |
-| `26-versions-archive` | task 0800 (F3.59, F3.60) | a version kept under a name brings a deleted clip back, undone in one step, and the replaced state is kept too; a collected project opens with its media after the original file was deleted |
+| `26-choose-faces` | task 0775 (F3.39) | "Find faces" on a photo of three people lists three and blurs none; one ticked by its box on the preview; "Blur selected" changes only that face in the preview readback; one undo |
+| `27-versions-archive` | task 0800 (F3.59, F3.60) | a version kept under a name brings a deleted clip back, undone in one step, and the replaced state is kept too; a collected project opens with its media after the original file was deleted |
 
 ## 3. Interactive testing with Playwright MCP: `pnpm e2e:app`
 

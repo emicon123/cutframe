@@ -93,6 +93,8 @@ pub fn has_product(asset: &MediaAsset, product: Product) -> bool {
         }
         // Written by the face blur job, not generated or served as a preview.
         Product::Faces => false,
+        // Only at `/face`, which takes the box from a stored region.
+        Product::Face(_) => asset.has_poster(),
     }
 }
 
@@ -106,6 +108,7 @@ fn engine_generator(
         Product::Poster => previews::poster(path, asset, cancel),
         Product::FilmstripTile(tile) => previews::filmstrip_tile(path, asset, tile, cancel),
         Product::Waveform => previews::asset_waveform(path, asset, cancel).map(|w| w.to_bytes()),
+        Product::Face(face) => previews::face(path, asset, face, cancel),
         Product::Faces => Err(MediaError::new(
             MediaErrorKind::UnsupportedFormat,
             "face detections are not a preview",

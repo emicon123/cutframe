@@ -221,6 +221,10 @@ screen; the engine draws the editing chrome because the DOM cannot draw over the
   draws, after the handles, the stored region's box at the layer's sample time (1.5 px `#FFD400`
   on a halo, only inside the region's span) and the box being drawn (white 15 % fill, 1 px white
   outline on a halo).
+- **Face boxes (task 0775).** `PreviewOverlay.faces` (`FacesTarget { clip, marks: { region, chosen }
+  }`) draws a box with the region's number (seven-segment digits made of rectangles: the overlay has
+  no text) around each listed face seen at the layer's sample time, white when not chosen and yellow
+  when chosen, and publishes the corners in `PreviewLayout.faces` for the UI's clicks.
 
 ### 4.2 Proxies (task 0700)
 

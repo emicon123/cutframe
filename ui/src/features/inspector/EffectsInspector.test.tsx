@@ -80,6 +80,7 @@ function instance(id: string, effect: string, enabled = true): EffectInstanceVie
     mix: { value: 1 },
     params: {},
     lut: null,
+    region: null,
     missing: false,
   };
 }

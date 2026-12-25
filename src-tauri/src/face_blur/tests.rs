@@ -132,8 +132,17 @@ fn env(
 fn request(clip: ClipId) -> Request {
     Request {
         clip,
-        mode: FaceBlurMode::Mosaic,
-        strength: 0.05,
+        action: Action::Blur {
+            mode: FaceBlurMode::Mosaic,
+            strength: 0.05,
+        },
+    }
+}
+
+fn find(clip: ClipId) -> Request {
+    Request {
+        clip,
+        action: Action::Find,
     }
 }
 
@@ -161,9 +170,18 @@ fn run_job(
     env: FaceBlurEnv,
     clip: ClipId,
 ) -> JobId {
+    run_request(host, rx, env, request(clip))
+}
+
+fn run_request(
+    host: &Arc<FakeHost>,
+    rx: &mpsc::Receiver<JobId>,
+    env: FaceBlurEnv,
+    request: Request,
+) -> JobId {
     let jobs = JobManager::with_workers(host.clone(), 1);
     let snapshot = host.snapshot();
-    let id = start(&jobs, env, snapshot.into(), request(clip)).unwrap();
+    let id = start(&jobs, env, snapshot.into(), request).unwrap();
     while wait_finished(rx) != id {}
     id
 }
@@ -339,7 +357,10 @@ fn requests_are_checked_before_a_job_starts() {
     let try_start =
         |p: &Project, r: Request| start(&jobs, env.clone(), Arc::new(p.clone()).into(), r);
     let mut weak = request(clip);
-    weak.strength = 0.5;
+    weak.action = Action::Blur {
+        mode: FaceBlurMode::Blur,
+        strength: 0.5,
+    };
     assert!(matches!(
         try_start(&project, weak),
         Err(IpcError::InvalidEdit(_))
@@ -421,4 +442,107 @@ fn faces_are_blurred_on_the_clip_inside_the_compound_the_user_left() {
     let inside = doc.root().opened_at(&path).unwrap();
     assert_eq!(inside.clip(clip).unwrap().1.effects.len(), 1);
     assert_eq!(report(&host, id).unwrap().effects.len(), 1);
+}
+
+fn found(host: &FakeHost, id: JobId) -> FacesFoundReport {
+    host.events()
+        .into_iter()
+        .find_map(|e| match e {
+            Recorded::FacesFound(r) if r.job_id == id => Some(r),
+            _ => None,
+        })
+        .expect("a report")
+}
+
+#[test]
+fn finding_stores_every_face_once_and_blurs_nothing() {
+    let (host, rx) = FakeHost::new();
+    let (project, clip) = project();
+    *host.document.lock().unwrap() = Document::new(project);
+    // Nine faces: more than one run may blur, so the cap must not apply here.
+    let faces: Vec<Face> = (0..9)
+        .map(|i| face(0.15 + 0.35 * (i % 3) as f32, 0.15 + 0.35 * (i / 3) as f32))
+        .collect();
+    let (env1, _) = env(None, faces.clone(), None);
+    let id = run_request(&host, &rx, env1, find(clip));
+    assert_eq!(result(&host, id), Ok(()));
+    let r = found(&host, id);
+    assert_eq!(
+        (r.faces.len(), r.added, r.skipped, r.meetings),
+        (9, 9, 0, 0)
+    );
+    {
+        let doc = host.document.lock().unwrap();
+        assert_eq!(doc.undo_label(), Some(HistoryLabel::FindFaces));
+        assert_eq!(doc.project().validate(), Ok(()));
+        let (_, c) = doc.project().clip(clip).unwrap();
+        assert!(c.effects.is_empty());
+        assert_eq!(doc.project().regions_of_clip(c).count(), 9);
+    }
+    // Again: the same faces, no history entry.
+    let (env2, _) = env(None, faces, None);
+    let id = run_request(&host, &rx, env2, find(clip));
+    assert_eq!(result(&host, id), Ok(()));
+    let again = found(&host, id);
+    assert_eq!((again.faces, again.added), (r.faces, 0));
+    assert_eq!(host.document.lock().unwrap().history_len(), 1);
+}
+
+#[test]
+fn finding_no_face_reports_it_and_a_freeze_frame_works() {
+    let (host, rx) = FakeHost::new();
+    let (mut project, clip) = project();
+    let media = project.media[0].id;
+    for track in &mut project.tracks {
+        for c in &mut track.clips {
+            c.source = ClipSource::Freeze {
+                media,
+                source_time: Time::from_seconds(1),
+            };
+        }
+    }
+    *host.document.lock().unwrap() = Document::new(project);
+    let (none, _) = env(None, Vec::new(), None);
+    let id = run_request(&host, &rx, none, find(clip));
+    assert_eq!(result(&host, id), Ok(()));
+    assert!(found(&host, id).faces.is_empty());
+    assert_eq!(host.document.lock().unwrap().history_len(), 0);
+
+    let (one, _) = env(None, vec![face(0.5, 0.5)], None);
+    let id = run_request(&host, &rx, one, find(clip));
+    let r = found(&host, id);
+    let doc = host.document.lock().unwrap();
+    let (_, c) = doc.project().clip(clip).unwrap();
+    let ids: Vec<_> = doc.project().regions_of_clip(c).map(|r| r.id).collect();
+    assert_eq!((ids.len(), &ids), (1, &r.faces));
+}
+
+/// Two faces, one chosen: only its box is blurred, wherever it is.
+#[test]
+fn blurring_one_found_face_leaves_the_other_alone() {
+    let (host, rx) = FakeHost::new();
+    let (project, clip) = project();
+    *host.document.lock().unwrap() = Document::new(project);
+    let (env, _) = env(None, vec![face(0.3, 0.4), face(0.7, 0.6)], None);
+    let id = run_request(&host, &rx, env, find(clip));
+    let chosen = found(&host, id).faces[1];
+    let mut doc = host.document.lock().unwrap();
+    let region = doc.project().tracked_region(chosen).unwrap().clone();
+    let rate = doc.project().settings.frame_rate;
+    let settings = blur_settings(FaceBlurMode::Blur, 0.04).unwrap();
+    doc.execute(Box::new(AddFaceBlurs::for_regions(
+        clip,
+        blur(),
+        settings,
+        &[&region],
+        rate,
+    )))
+    .unwrap();
+    let (_, c) = doc.project().clip(clip).unwrap();
+    assert_eq!(c.effects.len(), 1);
+    assert_eq!(c.effects[0].region, Some(chosen));
+    match c.effects[0].params["center"].at(Time::from_seconds(1)) {
+        ParamValue::Point(p) => assert!((p.x - region.track.samples[0].center.x).abs() < 1e-3),
+        other => panic!("{other:?}"),
+    }
 }

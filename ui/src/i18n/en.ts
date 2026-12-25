@@ -905,6 +905,7 @@ export const en = {
       clearAnimation: "Clear Animation",
       applySplitLayout: "Apply Split Layout",
       blurFaces: "Blur Faces",
+      findFaces: "Find Faces",
       trackObject: "Track Object",
       renameTrackedObject: "Rename Tracked Object",
       removeTrackedObject: "Delete Tracked Object",
@@ -1585,7 +1586,8 @@ export const en = {
     },
     faceBlur: {
       title: "Blur faces",
-      button: "Blur faces",
+      button: "Blur all faces",
+      find: "Find faces",
       mode: "Face blur style",
       modes: { blur: "Blur", mosaic: "Mosaic" } satisfies Record<FaceBlurMode, string>,
       strength: "Strength",
@@ -1606,6 +1608,22 @@ export const en = {
         n === 1
           ? "1 more face skipped: at most 8 are blurred per run."
           : `${n} more faces skipped: at most 8 are blurred per run.`,
+      findFailed: "Finding faces failed",
+      found: (n: number) => (n === 1 ? "Found 1 face" : `Found ${n} faces`),
+      meetings: "Some faces passed each other, so one person can be listed more than once: tick every entry.",
+      leftOut: (n: number) =>
+        n === 1 ? "1 smaller face was left out." : `${n} smaller faces were left out.`,
+      list: "Faces found in this clip",
+      choose: "Tick the faces to blur",
+      chooseAll: "All",
+      chooseNone: "None",
+      chooseFace: (name: string) => `Choose ${name}`,
+      boxes: "Show boxes on the preview",
+      blurChosen: (n: number) => (n === 0 ? "Blur selected" : `Blur selected (${n})`),
+      tooMany: (max: number) => `At most ${max} faces can be blurred at once.`,
+      returning:
+        "Someone who leaves the picture comes back as a new face. Watch the whole clip before you export.",
+      isBlurred: "blurred",
     },
     /**
      * Tracked objects (F3.38, task 0766; design `region-tracking.md` §7.2): track an object drawn

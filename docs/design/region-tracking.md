@@ -3,7 +3,7 @@
 - **Status:** Proposed (task 0766). After implementation this file is a record, not a spec.
 - **Date:** 2026-12-16
 - **Features:** F3.38 (attach text/sticker/effect to a moving object), F3.39 (tracked privacy
-  blur: plates and any region; faces shipped in 0765).
+  blur: plates and any region; faces shipped in 0765, choosing among them in 0775, §14).
 - **Builds on:** `face-tracking.md` (phase 1: `RegionTrack`, `region_keyframes`, `AddFaceBlurs`,
   `analysis_frames`, the job pattern; its §13 sketch is replaced by this file),
   `preview-manipulation.md` (engine-drawn overlay, `PreviewLayout`, `pointer.ts`, native input on
@@ -557,6 +557,8 @@ impl RegionTracker {
 }
 ```
 
+> Steps 1, 3, 4 and 5 were changed by task 0776; see §5.5 for what differs.
+
 1. **Start.** Level `L` = the smallest level with `box long side / 2^L <= template_max` (at most
    4). Templates are cut from the start frame's pyramid at levels `L` and `max(0, L-2)..L` (the
    refinement levels, §3 below), at the box size. The first (anchor) template is kept forever.
@@ -607,6 +609,42 @@ pub fn finish_region_track(start: (Time, Region), backward: &[(Time, Region)],
 | Tracking `phone-1080p-h264-sdr-30s.mp4`, box from the middle (both ways) | ≤ 20 s | `info` log line `object tracked` (frames, found, misses, decode ms, track ms, partial) |
 | Tracking `phone-android-4k60-hevc-30s.mp4` (every second frame) | ≤ 60 s (decode bound) | same |
 | UI while tracking | responsive; job thread below normal, tracker single-threaded | manual |
+
+### 5.5 Objects that come closer (amendment 2026-12-25, task 0776)
+
+An object that starts far away and drives up to the camera was lost or only partly covered:
+
+- the parabola limited the scale to half a step, 2 % per frame, while an object near the camera
+  grows faster than that, and a small box had no scale at all (a 4 % step rounded to the same
+  number of pixels);
+- the levels and templates were fixed by the first box, so a grown box was compared with a few
+  enlarged pixels, and a step cost up to a second because the match ran at nearly full size;
+- a box partly outside the picture could not be matched where it was;
+- while the object was hidden, a weak match far away was accepted, and its jump became the
+  velocity that carried the prediction out of the picture (`Lost` at once).
+
+What changed (same public API and stored data):
+
+- **Levels follow the box.** `L` is chosen again (at most 5) and the templates are resampled when
+  the box differs from them by more than 15 %; the detail a closer object shows comes in through
+  the template update.
+- **Scale.** The size is predicted from the smoothed growth rate. Around it five sizes,
+  `exp(k * scale_step)` for `k` in `-2..=2`, are resampled from the picture to the template's size
+  (no rounding to pixels); score = template NCC + 0.5 x anchor NCC, so the size does not creep with
+  the adaptive template. A parabola gives the size between the steps.
+- **Anchor** (at most 64 px long, with its halves): compared at its own resolution, not enlarged.
+- **Picture edge.** Only the part of the box inside the picture is matched, less 10 % of the side
+  so the object can still move outwards. A box mostly outside is `Lost` only if it also covers less
+  than half the picture. `region_keyframes` cuts a box larger than the picture to its visible part.
+- **Far matches** need a higher score: `lost_score` at the prediction, rising to `update_score` one
+  box away.
+
+Known limit: an object with little contrast to its background in a heavily compressed picture still
+gets too small a box (66-73 % of its size after a 9x approach in the generated clips) or is lost.
+
+Not changed: after a real loss the blur stays at the last box (`always_visible`), so an object that
+is hidden for more than 0.5 s and comes back elsewhere is uncovered. The report says where tracking
+stopped.
 
 ## 6. Engine and preview impact
 
@@ -910,3 +948,24 @@ stateDiagram-v2
 - **Schema v15**: an older app refuses projects with tracked regions (intended).
 - **Later (not designed):** follower scale with the object (`scale(t) = scale(a) x size(t) /
   size(a)`); rotation estimation; extending a track from its lost point; MCP tools (0920).
+
+## 14. Choosing which faces to blur (task 0775, added 2026-12-25)
+
+Steps B6 and F5 of §11, extended: the user blurs some faces and leaves the others sharp.
+
+| Question | Decision | Why |
+|---|---|---|
+| Where do found faces live? | Stored `TrackedRegion`s of kind `face`, one undo step `findFaces` | the type, names, rename and delete exist; a found face survives a restart |
+| How does the user tell faces apart? | A picture and a number per row, the same number on a box over the paused preview; box and row both tick | names like "Face 7" alone do not say who it is |
+| What is ticked at first? | Nothing | the user came to pick a few; "All" is one click |
+| Is the choice saved? | No, UI state only | the blurs are the result; a saved choice would be a second truth |
+| How many faces? | 64 per run, 256 regions per project; 8 per "Blur selected" | crowds must be listable; the blur cap is the render cost of 0765, and a second click blurs more |
+| Running "Find faces" again | Matched by box overlap: no duplicates, names and numbers kept, longer tracks grow | trimming a clip out and searching again is normal |
+| Two faces that meet | Both tracks are cut there (`split_meetings`) and the UI says one person may have several rows | linking by position can swap two people, which would blur the wrong one and expose the chosen one; a cut can only ask for one more tick |
+| Whose blur is it? | `EffectInstance.region`, optional, a label only | the effect row reads "Face 2 · Region blur"; schema 22 was not released yet, so no bump |
+| Blurring a face again | Its blur in that clip is rewritten | two blurs on one face cost twice and hide edits |
+| "Blur all faces" | Unchanged from 0765, cap 8, tracks not cut | everyone is blurred, so a swap does not matter |
+
+Limits: a person who leaves the picture for longer than the tracker bridges comes back as a new face
+(telling that it is the same person needs a face embedding model and its own ADR), so the list asks
+the user to watch the whole clip before export. Boxes are drawn on the paused preview only.

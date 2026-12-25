@@ -9,6 +9,10 @@
 //!   cancel or an error), links the detections into tracks ([`vision::track_faces`]), keeps the
 //!   8 largest, and applies `AddFaceBlurs` once no gesture is open. A project replaced
 //!   meanwhile ends `cancelled`. Success emits `face-blur-report`, then `job-finished`.
+//! - **Finding only** (task 0775, [`Action::Find`]) runs the same analysis but stores the faces in
+//!   the project (`AddFoundFaces`, history `findFaces`) for the user to choose from, instead of
+//!   blurring them. Tracks are cut where two faces meet, so none of them changes from one person
+//!   to another. It emits `faces-found-report`.
 //! - **The cache** is `faces-v1.json` in the asset's preview cache folder: raw detections per
 //!   grid index (scores down to [`vision::MIN_REPORTED_SCORE`]), keyed by the content hash.
 
@@ -18,10 +22,10 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use app_core::command::{AddFaceBlurs, CommandError, PRIVACY_BLUR};
+use app_core::command::{AddFaceBlurs, AddFoundFaces, CommandError, PRIVACY_BLUR};
 use app_core::effects::{EffectRef, EffectSettings, ParamValue};
 use app_core::media::MediaKind;
-use app_core::tracking::{ANALYSIS_STEP, KeyframeOptions};
+use app_core::tracking::{ANALYSIS_STEP, KeyframeOptions, MAX_FOUND_FACES, RegionTrack};
 use app_core::{ClipId, ClipSource, MediaAsset, Project, Time, Vec2};
 use engine::media::analysis::{analysis_frames, grid_indices};
 use engine::media::cache::{PreviewCache, Product};
@@ -31,7 +35,7 @@ use serde::{Deserialize, Serialize};
 use vision::{Face, TrackerOptions, VisionError};
 
 use crate::ipc::IpcError;
-use crate::ipc::events::FaceBlurReport;
+use crate::ipc::events::{FaceBlurReport, FacesFoundReport};
 use crate::ipc::types::{FaceBlurMode, JobId, JobKind, JobStage};
 use crate::jobs::{
     JobContext, JobManager, JobRequest, JobSlot, OpenTimeline, edit_timeline_when_idle,
@@ -91,8 +95,37 @@ impl std::fmt::Debug for FaceBlurEnv {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Request {
     pub clip: ClipId,
-    pub mode: FaceBlurMode,
-    pub strength: f32,
+    pub action: Action,
+}
+
+/// What happens with the faces.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Action {
+    /// Every face is blurred.
+    Blur { mode: FaceBlurMode, strength: f32 },
+    /// The faces are stored, nothing is blurred.
+    Find,
+}
+
+/// The settings of a new `privacy-blur`, or `invalidEdit` for a strength out of range.
+pub fn blur_settings(mode: FaceBlurMode, strength: f32) -> Result<EffectSettings, IpcError> {
+    if !(strength.is_finite() && STRENGTH_RANGE.contains(&strength)) {
+        return Err(IpcError::InvalidEdit(
+            "strength is outside 0.005..=0.15".into(),
+        ));
+    }
+    Ok(EffectSettings {
+        params: [
+            (
+                "mode".to_owned(),
+                ParamValue::Choice(mode.choice().to_owned()),
+            ),
+            ("strength".to_owned(), ParamValue::Number(strength)),
+        ]
+        .into_iter()
+        .collect(),
+        ..EffectSettings::default()
+    })
 }
 
 /// What one run analyses: the asset, its file, the media-time range, picture size and tracker.
@@ -107,8 +140,8 @@ struct Target {
 /// The checks of `start_face_blur` that need no job; the analysis target.
 fn check(project: &Project, request: &Request) -> Result<Target, IpcError> {
     let invalid = |what: &str| IpcError::InvalidEdit(what.into());
-    if !(request.strength.is_finite() && STRENGTH_RANGE.contains(&request.strength)) {
-        return Err(invalid("strength is outside 0.005..=0.15"));
+    if let Action::Blur { mode, strength } = request.action {
+        blur_settings(mode, strength)?;
     }
     let (track, clip) = project
         .clip(request.clip)
@@ -345,14 +378,23 @@ fn run(
             )
         })
         .collect();
-    let options = if target.still {
-        TrackerOptions::still()
-    } else {
-        TrackerOptions::default()
+    let find = request.action == Action::Find;
+    let options = TrackerOptions {
+        split_meetings: find,
+        ..if target.still {
+            TrackerOptions::still()
+        } else {
+            TrackerOptions::default()
+        }
     };
-    let tracks = vision::track_faces(&frames, &options);
+    let (tracks, meetings) = vision::track_faces_counted(&frames, &options);
     let found = tracks.len();
-    let (tracks, skipped) = vision::cap_tracks(tracks, vision::MAX_TRACKS);
+    let most = if find {
+        MAX_FOUND_FACES
+    } else {
+        vision::MAX_TRACKS
+    };
+    let (tracks, skipped) = vision::cap_tracks(tracks, most);
     tracing::info!(
         frames = total,
         cached,
@@ -360,32 +402,98 @@ fn run(
         detect_ms = detect_time.as_millis() as u64,
         tracks = found,
         elapsed_ms = started.elapsed().as_millis() as u64,
+        meetings,
         "faces analysed"
     );
+    match request.action {
+        Action::Blur { mode, strength } => {
+            let settings = blur_settings(mode, strength)?;
+            blur_all(ctx, env, timeline, request.clip, settings, tracks, skipped)
+        }
+        Action::Find => store(
+            ctx,
+            timeline,
+            request.clip,
+            asset,
+            tracks,
+            skipped,
+            meetings,
+        ),
+    }
+}
 
+/// Stores the faces in the project once no gesture is open and emits the report.
+fn store(
+    ctx: &JobContext,
+    timeline: &OpenTimeline,
+    clip: ClipId,
+    asset: &MediaAsset,
+    tracks: Vec<RegionTrack>,
+    skipped: u32,
+    meetings: u32,
+) -> Result<(), IpcError> {
+    let mut report = FacesFoundReport {
+        job_id: ctx.id(),
+        clip,
+        faces: Vec::new(),
+        added: 0,
+        skipped,
+        meetings,
+    };
+    if !tracks.is_empty() {
+        let stored = edit_timeline_when_idle(ctx, timeline, |doc| {
+            let same_media = doc
+                .project()
+                .clip(clip)
+                .is_some_and(|(_, c)| c.source.media() == Some(asset.id));
+            if !same_media {
+                return Err(CommandError::ClipNotFound(clip));
+            }
+            let command = AddFoundFaces::new(asset.id, tracks.clone());
+            let outcome = command.outcome(doc.project());
+            match doc.execute(Box::new(command)) {
+                Ok(()) => Ok((outcome, true)),
+                // Every face was stored before.
+                Err(CommandError::NothingToEdit) => Ok((outcome, false)),
+                Err(err) => Err(err),
+            }
+        })?;
+        let Some(outcome) = stored else {
+            return Err(IpcError::Cancelled("finding faces cancelled".into()));
+        };
+        for id in outcome.regions {
+            if !report.faces.contains(&id) {
+                report.faces.push(id);
+            }
+        }
+        report.added = outcome.added as u32;
+        report.skipped += outcome.skipped as u32;
+    }
+    ctx.host().faces_found_report(report);
+    Ok(())
+}
+
+/// Blurs every track once no gesture is open and emits the report.
+fn blur_all(
+    ctx: &JobContext,
+    env: &FaceBlurEnv,
+    timeline: &OpenTimeline,
+    clip: ClipId,
+    settings: EffectSettings,
+    tracks: Vec<RegionTrack>,
+    skipped: u32,
+) -> Result<(), IpcError> {
     let mut report = FaceBlurReport {
         job_id: ctx.id(),
-        clip: request.clip,
+        clip,
         effects: Vec::new(),
         skipped,
     };
     if !tracks.is_empty() {
-        let settings = EffectSettings {
-            params: [
-                (
-                    "mode".to_owned(),
-                    ParamValue::Choice(request.mode.choice().to_owned()),
-                ),
-                ("strength".to_owned(), ParamValue::Number(request.strength)),
-            ]
-            .into_iter()
-            .collect(),
-            ..EffectSettings::default()
-        };
         let added = edit_timeline_when_idle(ctx, timeline, |doc| {
             let rate = doc.project().settings.frame_rate;
             let command = AddFaceBlurs::new(
-                request.clip,
+                clip,
                 env.effect.clone(),
                 settings.clone(),
                 tracks.clone(),
@@ -399,7 +507,7 @@ fn run(
             }
         })?;
         let Some(ids) = added else {
-            return Err(cancelled());
+            return Err(IpcError::Cancelled("face blur cancelled".into()));
         };
         report.effects = ids;
     }

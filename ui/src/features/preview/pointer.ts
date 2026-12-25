@@ -32,6 +32,7 @@ import {
   type PreviewGuide_Deserialize,
   type PropertyValue,
   type RegionBox,
+  type TrackedRegionId,
   type Time,
   type VisualValues,
 } from "@/bindings";
@@ -55,6 +56,7 @@ import {
   setTrackingDraft,
   startTracking,
 } from "@/features/tracking/objectTracking";
+import { hitFace, toggleFace } from "@/features/tracking/faceChoice";
 import { boxFromDrag, isBigEnough, type ScreenRegion } from "@/features/tracking/regionDraw";
 import { withCompanions } from "@/features/timeline/selection";
 import { beginGesture, type Gesture } from "@/ipc/gesture";
@@ -71,6 +73,7 @@ import {
   HANDLE_RADIUS,
   hitHandle,
   hitLayer,
+  insideQuad,
   lockAxis,
   movedPosition,
   type Point,
@@ -146,6 +149,8 @@ export type PreviewPointerDeps = {
   /** A box big enough was released: tracking starts (and the mode ends). */
   track?: (clip: ClipId, box: RegionBox) => void;
   disarmRegion?: () => void;
+  /** A click on a found face's box ticks or unticks it (task 0775). */
+  toggleFace?: (region: TrackedRegionId) => void;
 };
 
 type Clip = ProjectState["project"]["tracks"][number]["clips"][number];
@@ -264,6 +269,7 @@ export const appPointerDeps: PreviewPointerDeps = {
   setDraft: setTrackingDraft,
   track: (clip, box) => void startTracking(clip, box),
   disarmRegion: disarmTracking,
+  toggleFace,
 };
 
 /** Ctrl+wheel travel (CSS px of `deltaY`) per zoom step; one mouse notch is about 100. */
@@ -349,6 +355,12 @@ export function attachPreviewPointer(
     return layer ? { kind: "move", layer } : null;
   };
 
+  /** The found face under `p`; the clip's own handles come first. */
+  const faceAt = (layout: ScreenLayout, p: Point, target: Target | null): TrackedRegionId | null =>
+    deps.toggleFace && (!target || target.kind === "move")
+      ? hitFace(layout.faces ?? [], (corners) => insideQuad(corners, p))
+      : null;
+
   const cursorFor = (target: Target): string => {
     if (target.kind === "corner") return cornerCursor(target.layer, target.index);
     if (target.kind === "rotate") return ROTATE_CURSOR;
@@ -366,7 +378,13 @@ export function attachPreviewPointer(
       setCursor(idleCursor());
       return;
     }
-    const target = targetAt(deps.layout(), here(event));
+    const layout = deps.layout();
+    const p = here(event);
+    const target = targetAt(layout, p);
+    if (faceAt(layout, p, target)) {
+      setCursor("pointer");
+      return;
+    }
     setCursor(target ? cursorFor(target) || idleCursor() : idleCursor());
   };
 
@@ -558,6 +576,12 @@ export function attachPreviewPointer(
       return;
     }
     const target = targetAt(layout, p0);
+    const face = faceAt(layout, p0, target);
+    if (face) {
+      event.preventDefault();
+      deps.toggleFace?.(face);
+      return;
+    }
     if (!target) {
       deps.clear();
       if (deps.zoomed()) startPan(event);
@@ -712,6 +736,7 @@ export function attachPreviewPointer(
 
   const onDoubleClick = (event: MouseEvent) => {
     if (event.button !== 0 || deps.playing() || !deps.editText || deps.regionDraw?.()) return;
+    if (faceAt(deps.layout(), here(event), null)) return;
     const layer = hitLayer(deps.layout(), here(event), deps.selection());
     if (layer) deps.editText(layer.clip);
   };

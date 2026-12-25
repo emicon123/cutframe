@@ -33,8 +33,9 @@ use tauri_specta::Event;
 use crate::ipc::IpcError;
 use crate::ipc::events::{
     ArchiveReport, BeatDetectionReport, ExportCapabilitiesChanged, ExportReport, FaceBlurReport,
-    JobFinished, JobProgress, JobsChanged, LoudnessReport, MediaJobReport, ObjectTrackingReport,
-    SilenceAnalysisReport, SoundJobReport, TextToSpeechReport, TranscriptionReport,
+    FacesFoundReport, JobFinished, JobProgress, JobsChanged, LoudnessReport, MediaJobReport,
+    ObjectTrackingReport, SilenceAnalysisReport, SoundJobReport, TextToSpeechReport,
+    TranscriptionReport,
 };
 use crate::ipc::types::{JobId, JobKind, JobList, JobStage, JobState, JobSummary};
 use crate::media_status::StatusUpdate;
@@ -76,6 +77,8 @@ pub trait JobHost: Send + Sync + 'static {
     fn text_to_speech_report(&self, event: TextToSpeechReport);
     /// How a face blur ended (success only), just before its `job-finished`.
     fn face_blur_report(&self, event: FaceBlurReport);
+    /// The faces of a clip were found (just before its `job-finished`).
+    fn faces_found_report(&self, event: FacesFoundReport);
     /// How an object tracking run ended (success only), just before its `job-finished`.
     fn object_tracking_report(&self, event: ObjectTrackingReport);
     /// Runs `edit` on the document like a command handler does: under the document lock,
@@ -1477,6 +1480,12 @@ impl JobHost for TauriJobHost {
         }
     }
 
+    fn faces_found_report(&self, event: FacesFoundReport) {
+        if let Err(err) = event.emit(&self.app) {
+            tracing::warn!(%err, "failed to emit faces-found-report");
+        }
+    }
+
     fn object_tracking_report(&self, event: ObjectTrackingReport) {
         if let Err(err) = event.emit(&self.app) {
             tracing::warn!(%err, "failed to emit object-tracking-report");
@@ -1551,6 +1560,7 @@ pub(crate) mod tests {
         Archive(ArchiveReport),
         TextToSpeech(TextToSpeechReport),
         FaceBlur(FaceBlurReport),
+        FacesFound(FacesFoundReport),
         ObjectTracking(ObjectTrackingReport),
     }
 
@@ -1650,6 +1660,10 @@ pub(crate) mod tests {
 
         fn face_blur_report(&self, event: FaceBlurReport) {
             lock(&self.events).push(Recorded::FaceBlur(event));
+        }
+
+        fn faces_found_report(&self, event: FacesFoundReport) {
+            lock(&self.events).push(Recorded::FacesFound(event));
         }
 
         fn object_tracking_report(&self, event: ObjectTrackingReport) {

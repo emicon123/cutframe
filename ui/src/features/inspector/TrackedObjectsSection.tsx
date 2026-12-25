@@ -6,13 +6,11 @@
  * row can blur or delete its object.
  */
 import { Trash2 } from "lucide-react";
-import { useRef, useState } from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 
 import type { TrackedRegionView } from "@/bindings";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { strengthRange } from "@/features/effects/faceBlur";
 import {
   armTracking,
@@ -26,16 +24,13 @@ import {
   useTrackingStore,
 } from "@/features/tracking/objectTracking";
 import { regionLabel } from "@/features/tracking/regionName";
-import {
-  blurTrackedObject,
-  removeTrackedObject,
-  renameTrackedObject,
-} from "@/features/tracking/trackingActions";
+import { blurTrackedObject, removeTrackedObject } from "@/features/tracking/trackingActions";
 import { t } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { playheadStore } from "@/stores/playheadStore";
 
 import { useLookCatalog } from "./lookFields";
+import { RegionName } from "./RegionName";
 import type { InspectorItem } from "./sections";
 
 const tt = t.inspector.tracking;
@@ -56,7 +51,8 @@ export function TrackedObjectsSection({
   const { effects } = useLookCatalog();
   if (!canTrackObjects(item)) return null;
   const byId = new Map(regions.map((region) => [region.id, region]));
-  const rows = clip.trackedRegions.flatMap((id) => byId.get(id) ?? []);
+  // Faces have their own list, under Blur faces.
+  const rows = clip.trackedRegions.flatMap((id) => byId.get(id) ?? []).filter((r) => r.kind === "object");
   const running = job?.clip === clip.id ? job : null;
   const armed = drawing?.clip === clip.id;
   const reason = trackDisabledReason(item, job, playheadOver);
@@ -127,61 +123,14 @@ function TrackedObjectRow({
   onSelect: () => void;
   onBlur: () => void;
 }) {
-  const [editing, setEditing] = useState(false);
-  // Enter / Escape end the edit; the blur that may follow must not end it a second time.
-  const ended = useRef(false);
   const label = regionLabel(region);
-  const edit = () => {
-    ended.current = false;
-    setEditing(true);
-  };
-  const finish = (value: string | null) => {
-    if (ended.current) return;
-    ended.current = true;
-    setEditing(false);
-    if (value !== null) renameTrackedObject(region.id, value, region.name ?? null);
-  };
   return (
     <li
       className={cn("flex items-center gap-1 rounded-sm px-1", selected && "bg-accent")}
       data-testid={`tracked-object-row-${region.id}`}
       data-selected={selected}
     >
-      {editing ? (
-        <Input
-          autoFocus
-          aria-label={tt.renameLabel(label)}
-          className="h-6 flex-1 px-1.5 text-xs md:text-xs"
-          defaultValue={region.name ?? ""}
-          placeholder={tt.defaultNames[region.kind](region.number)}
-          maxLength={100}
-          data-testid="tracked-object-name-input"
-          onKeyDown={(event) => {
-            if (event.key === "Enter") finish(event.currentTarget.value);
-            if (event.key === "Escape") {
-              // Only the edit ends: not the draw mode, the selection or full screen.
-              event.stopPropagation();
-              finish(null);
-            }
-          }}
-          onBlur={(event) => finish(event.currentTarget.value)}
-        />
-      ) : (
-        <button
-          type="button"
-          className="min-w-0 flex-1 truncate rounded-sm py-0.5 text-left text-xs focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-          title={tt.renameHint}
-          aria-pressed={selected}
-          data-testid="tracked-object-name"
-          onClick={onSelect}
-          onDoubleClick={edit}
-          onKeyDown={(event) => {
-            if (event.key === "F2") edit();
-          }}
-        >
-          {label}
-        </button>
-      )}
+      <RegionName region={region} pressed={selected} onClick={onSelect} />
       <Button
         size="xs"
         variant="outline"

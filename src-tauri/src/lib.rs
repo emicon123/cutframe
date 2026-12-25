@@ -61,11 +61,11 @@ use crate::derived::{Derived, TauriDerivedHost};
 use crate::ipc::commands;
 use crate::ipc::events::{
     AppInfoChanged, ArchiveReport, AudioLevels, BeatDetectionReport, ExportCapabilitiesChanged,
-    ExportReport, FaceBlurReport, JobFinished, JobProgress, JobsChanged, LoudnessReport,
-    McpStatusChanged, MediaJobReport, ObjectTrackingReport, OpenFileRequested, PlaybackTick,
-    PreviewLayout, PreviewPointer, ProjectChanged, ProxyLayersChanged, ProxyStatesChanged,
-    QuitRequested, RecorderStatus, RenderCacheChanged, SilenceAnalysisReport, SoundJobReport,
-    TextToSpeechReport, TranscriptionReport, UpdateProgress,
+    ExportReport, FaceBlurReport, FacesFoundReport, JobFinished, JobProgress, JobsChanged,
+    LoudnessReport, McpStatusChanged, MediaJobReport, ObjectTrackingReport, OpenFileRequested,
+    PlaybackTick, PreviewLayout, PreviewPointer, ProjectChanged, ProxyLayersChanged,
+    ProxyStatesChanged, QuitRequested, RecorderStatus, RenderCacheChanged, SilenceAnalysisReport,
+    SoundJobReport, TextToSpeechReport, TranscriptionReport, UpdateProgress,
 };
 use crate::jobs::{JobManager, Priority, TauriJobHost};
 use crate::preview::Preview;
@@ -279,10 +279,11 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::list_voices,
             commands::start_text_to_speech,
             commands::start_face_blur,
+            commands::start_find_faces,
             commands::start_object_tracking,
             commands::rename_tracked_region,
             commands::remove_tracked_region,
-            commands::blur_tracked_region,
+            commands::blur_tracked_regions,
             commands::follow_tracked_region,
             commands::attach_tracked_region,
             commands::split_caption,
@@ -316,6 +317,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             ArchiveReport,
             TextToSpeechReport,
             FaceBlurReport,
+            FacesFoundReport,
             ObjectTrackingReport,
             McpStatusChanged,
             AudioLevels,

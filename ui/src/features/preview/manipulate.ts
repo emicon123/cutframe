@@ -15,6 +15,7 @@ import {
   type PreviewLayout,
 } from "@/bindings";
 import { normalizeMask, type ScreenMask } from "@/features/compositing/mask";
+import type { ScreenFace } from "@/features/tracking/faceChoice";
 import { normalizeRegion, type ScreenRegion } from "@/features/tracking/regionDraw";
 
 export type Point = { x: number; y: number };
@@ -40,6 +41,8 @@ export type ScreenLayout = {
   mask: ScreenMask | null;
   /** The source-UV mapping of the clip the tracking box is drawn on (task 0766); absent: none. */
   region?: ScreenRegion | null;
+  /** The boxes of the faces to choose from (task 0775); absent: none. */
+  faces?: readonly ScreenFace[];
 };
 
 export const EMPTY_LAYOUT: ScreenLayout = {
@@ -80,7 +83,12 @@ export function normalizeLayout(raw: PreviewLayout): ScreenLayout {
   const rotate = raw.handles ? point(raw.handles.rotate) : null;
   const handles = raw.handles && rotate ? { clip: raw.handles.clip, rotate } : null;
   const mask = handles ? normalizeMask(raw.mask) : null;
-  return { canvasRect, layers, handles, mask, region: normalizeRegion(raw.region) };
+  const faces: ScreenFace[] = [];
+  for (const face of raw.faces) {
+    const [a, b, c, d] = face.corners.map(point);
+    if (a && b && c && d) faces.push({ region: face.region, corners: [a, b, c, d] });
+  }
+  return { canvasRect, layers, handles, mask, region: normalizeRegion(raw.region), faces };
 }
 
 /** A pointer position in window pixels: relative to the preview area, times `devicePixelRatio`. */

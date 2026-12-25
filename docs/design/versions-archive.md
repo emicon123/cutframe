@@ -130,4 +130,4 @@ sequenceDiagram
 - **src-tauri:** versions: round trip, names, the 10-minute rule, the cap, broken files. Archive: opens
   from another folder after the originals are gone, equal names, a file used twice, missing files,
   busy, failure and cancel, fonts.
-- **Vitest:** the dialog and the archive toasts. **E2E:** `26-versions-archive`.
+- **Vitest:** the dialog and the archive toasts. **E2E:** `27-versions-archive`.
