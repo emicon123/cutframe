@@ -34,5 +34,11 @@ Design: `docs/design/curves-hsl.md`. HSL and curves are parameters of the `adjus
 packages of their own, so presets, "apply to all", adjustment layers and compare work with them.
 Curves cannot be keyframed.
 
-Built in the cloud while the PC was off, on a branch with a pull request on top of 0750, without a
-version bump. Not manually tested: `pnpm dev`, real-time playback on a real GPU, real footage.
+Built in the cloud on a branch with a pull request on top of 0750, without a version bump. Then
+measured on the PC (RTX 3070 Ti, Intel Iris Xe): with every curve and HSL slider set
+(`CUTFRAME_PLAYBACK_GRADE=1`), 4K30 HDR and 1080p30 playback drops no frames. Not tested: real phone
+footage, 60 fps material.
+
+Also fixed on this branch: an export could fail with "mapping a staging buffer failed" when another
+thread (the preview, a second export) used the GPU at the same moment (`export/nv12.rs`,
+`render/offscreen.rs`).
