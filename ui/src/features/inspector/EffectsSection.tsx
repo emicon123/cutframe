@@ -78,7 +78,7 @@ export function EffectsSection({ targets, project }: SectionProps) {
   const entries = stackEntries(item.clip, catalog);
   return (
     <>
-      <FaceBlurRow item={item} />
+      <FaceBlurRow item={item} regions={project.trackedRegions} />
       <TrackedObjectsSection item={item} regions={project.trackedRegions} />
       <AddEffect clip={item.clip.id} effects={effects} disabled={disabled} />
       {entries.length === 0 ? (
@@ -161,7 +161,10 @@ function EffectRow({
   if (!entry) return null;
   const { instance, info } = entry;
   const ref: EffectInstanceRef = { clip: item.clip.id, effect: instance.id };
-  const name = info ? localized(info.name, locale) : instance.effect.id;
+  const effectName = info ? localized(info.name, locale) : instance.effect.id;
+  // A blur made from a tracked object or a found face says whose it is.
+  const region = regions.find((r) => r.id === instance.region);
+  const name = region ? `${regionLabel(region)} · ${effectName}` : effectName;
   const up = moveTarget(entries, row, -1);
   const down = moveTarget(entries, row, 1);
   const testId = `inspector-effect-${row}`;

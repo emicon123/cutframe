@@ -13,6 +13,7 @@ import {
   events,
   type FaceBlurMode,
   type FaceBlurReport,
+  type FacesFoundReport,
   type IpcError,
   type JobId,
   type JobProgress_Deserialize,
@@ -26,6 +27,8 @@ import { showToast, type ToastInput } from "@/stores/toastStore";
 
 export type FaceBlurJob = {
   id: JobId;
+  /** Blurring every face, or only finding them to choose from (task 0775). */
+  action: "blur" | "find";
   /** The analysed clip: only its inspector shows the progress. */
   clip: ClipId;
   /** 0..=1, `null` until the first `job-progress`. */
@@ -93,10 +96,16 @@ export function disabledReason(item: InspectorItem, job: FaceBlurJob | null): st
 
 /** `faceBlurReport`s by job, kept until the job's `jobFinished` is handled. */
 const reports = new Map<JobId, FaceBlurReport>();
+/** `facesFoundReport`s by job, likewise. */
+const found = new Map<JobId, FacesFoundReport>();
 
 /** Fed by `startFaceBlurSync`: the report arrives just before the job's `jobFinished`. */
 export function rememberFaceBlurReport(report: FaceBlurReport): void {
   reports.set(report.jobId, report);
+}
+
+export function rememberFacesFound(report: FacesFoundReport): void {
+  found.set(report.jobId, report);
 }
 
 /** Fed by `startFaceBlurSync`: progress of the running analysis (other jobs are ignored). */
@@ -122,17 +131,35 @@ export function startErrorText(error: unknown): string {
  * An immediate failure (`busy`, `invalidEdit`, `trackLocked`, `unavailable`) becomes a toast.
  */
 export async function startFaceBlur(clip: ClipId, defaultStrength: number): Promise<void> {
-  const { mode, strength, job } = useFaceBlurStore.getState();
-  if (job) return;
+  const { mode, strength } = useFaceBlurStore.getState();
+  await startJob(clip, "blur", () =>
+    commands.startFaceBlur({ clip, mode, strength: strength ?? defaultStrength }),
+  );
+}
+
+/** Finds the faces of `clip` for the user to choose from (task 0775); blurs nothing. */
+export async function startFindFaces(clip: ClipId): Promise<void> {
+  await startJob(clip, "find", () => commands.startFindFaces(clip));
+}
+
+const failedText = (action: FaceBlurJob["action"]) =>
+  action === "find" ? t.inspector.faceBlur.findFailed : t.inspector.faceBlur.failed;
+
+async function startJob(
+  clip: ClipId,
+  action: FaceBlurJob["action"],
+  start: () => Promise<JobId>,
+): Promise<void> {
+  if (useFaceBlurStore.getState().job) return;
   let id: JobId;
   try {
-    id = await commands.startFaceBlur({ clip, mode, strength: strength ?? defaultStrength });
+    id = await start();
   } catch (error) {
     logError(error);
-    showToast({ tone: "error", text: t.inspector.faceBlur.failed, detail: startErrorText(error) });
+    showToast({ tone: "error", text: failedText(action), detail: startErrorText(error) });
     return;
   }
-  useFaceBlurStore.setState({ job: { id, clip, progress: null, cancelling: false } });
+  useFaceBlurStore.setState({ job: { id, action, clip, progress: null, cancelling: false } });
   void waitForJob(id).then(({ error }) => finishFaceBlur(id, error));
 }
 
@@ -156,16 +183,32 @@ export function reportToast(report: FaceBlurReport | undefined): ToastInput {
   };
 }
 
+/** The toast after "Find faces": how many there are, and what to watch out for when choosing. */
+export function foundToast(report: FacesFoundReport | undefined): ToastInput {
+  const tf = t.inspector.faceBlur;
+  const faces = report?.faces.length ?? 0;
+  if (!report || faces === 0) return { tone: "info", text: tf.noFaces };
+  const notes = [
+    report.meetings > 0 ? tf.meetings : null,
+    report.skipped > 0 ? tf.leftOut(report.skipped) : null,
+  ].filter((note) => note !== null);
+  return { tone: "success", text: tf.found(faces), detail: notes.join(" ") || undefined };
+}
+
 /** The end of an analysis: the report's toast, nothing after a cancel, else the failure. */
 export function finishFaceBlur(id: JobId, error: IpcError | null): void {
   const report = reports.get(id);
+  const faces = found.get(id);
   reports.delete(id);
-  if (useFaceBlurStore.getState().job?.id === id) useFaceBlurStore.setState({ job: null });
+  found.delete(id);
+  const { job } = useFaceBlurStore.getState();
+  const action = job?.id === id ? job.action : faces ? "find" : "blur";
+  if (job?.id === id) useFaceBlurStore.setState({ job: null });
   if (error) {
-    if (error.kind !== "cancelled") showToast(errorToast(error, t.inspector.faceBlur.failed));
+    if (error.kind !== "cancelled") showToast(errorToast(error, failedText(action)));
     return;
   }
-  showToast(reportToast(report));
+  showToast(action === "find" ? foundToast(faces) : reportToast(report));
 }
 
 /**
@@ -177,6 +220,7 @@ export function startFaceBlurSync(): () => void {
   const subscriptions = [
     events.jobProgress.listen((e) => faceBlurProgress(e.payload)),
     events.faceBlurReport.listen((e) => rememberFaceBlurReport(e.payload)),
+    events.facesFoundReport.listen((e) => rememberFacesFound(e.payload)),
   ];
   for (const subscription of subscriptions) {
     subscription.catch(useAppStore.getState().reportError);

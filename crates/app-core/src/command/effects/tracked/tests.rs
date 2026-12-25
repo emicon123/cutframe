@@ -5,6 +5,7 @@ use crate::effects::{EffectInstance, EffectInstanceId, EffectRef, EffectSettings
 use crate::model::ClipId;
 use crate::props::Vec2;
 use crate::time::Time;
+use crate::tracking::TrackedRegionKind;
 use crate::tracking::{RegionSample, RegionTrack, TrackedRegion};
 
 fn instance(effect: &str) -> EffectInstance {

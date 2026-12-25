@@ -73,6 +73,7 @@ function show(selected: string, options: { locked?: boolean; regions?: string[] 
               mix: { value: 1 },
               params: {},
               lut: null,
+              region: null,
               missing: false,
             },
           ],
@@ -113,7 +114,7 @@ beforeEach(() => {
     cancelJob: record("cancelJob"),
     renameTrackedRegion: record("renameTrackedRegion"),
     removeTrackedRegion: record("removeTrackedRegion"),
-    blurTrackedRegion: record("blurTrackedRegion", "fx-2"),
+    blurTrackedRegions: record("blurTrackedRegions", ["fx-2"]),
     followTrackedRegion: record("followTrackedRegion"),
     attachTrackedRegion: record("attachTrackedRegion"),
     evaluateClip: () => ({ visual: null, volume: null, effects: [] }),
@@ -187,8 +188,8 @@ describe("Tracked objects section (F3.38)", () => {
     await settle();
     expect(sent("renameTrackedRegion")).toEqual([{ region: "r1", name: "Dog" }]);
     // An untouched strength slider sends the package default, never `null`.
-    expect(sent("blurTrackedRegion")).toEqual([
-      { request: { clip: "video", region: "r1", mode: "blur", strength: 0.04 } },
+    expect(sent("blurTrackedRegions")).toEqual([
+      { request: { clip: "video", regions: ["r1"], mode: "blur", strength: 0.04 } },
     ]);
     expect(sent("removeTrackedRegion")).toEqual([{ region: "r1" }]);
   });

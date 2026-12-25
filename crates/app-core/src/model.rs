@@ -1488,30 +1488,46 @@ impl Project {
     }
 
     /// The tracked regions of `clip`'s media whose span `[first, last]` intersects the clip's used
-    /// source range `[source_in, source_end)`: media clips only (not freeze frames, images or
-    /// looping stills).
+    /// source range `[source_in, source_end)`. Regions of kind `face` (task 0775) also belong to
+    /// photo clips (all faces of the photo) and to freeze frames (the faces seen at the frozen
+    /// time); a face seen in one analysed frame only (found on a freeze frame) belongs to no video
+    /// clip, since nothing says where it is in the other frames.
     pub fn regions_of_clip<'a>(
         &'a self,
         clip: &'a Clip,
     ) -> impl Iterator<Item = &'a crate::tracking::TrackedRegion> + 'a {
-        let range = match clip.source {
-            ClipSource::Media {
-                media,
-                loop_len: None,
-                ..
-            } if self
-                .media_asset(media)
-                .is_some_and(|m| m.kind == crate::media::MediaKind::Video) =>
-            {
-                clip.source_end().map(|end| (media, clip.source_in(), end))
-            }
-            _ => None,
-        };
+        use crate::media::MediaKind;
+        use crate::tracking::{ANALYSIS_STEP, TrackedRegionKind};
+        let kind = clip
+            .source
+            .media()
+            .and_then(|id| self.media_asset(id))
+            .map(|m| m.kind);
         self.tracked_regions.iter().filter(move |region| {
-            range.is_some_and(|(media, from, to)| {
-                let (first, last) = region.track.span();
-                region.media == media && first < to && last >= from
-            })
+            if clip.source.media() != Some(region.media) {
+                return false;
+            }
+            let face = region.kind == TrackedRegionKind::Face;
+            let single = region.track.samples.len() == 1;
+            let (first, last) = region.track.span();
+            match (&clip.source, kind) {
+                (ClipSource::Media { .. } | ClipSource::Freeze { .. }, Some(MediaKind::Image)) => {
+                    face
+                }
+                (ClipSource::Media { loop_len: None, .. }, Some(MediaKind::Video)) => {
+                    !(face && single)
+                        && clip
+                            .source_end()
+                            .is_some_and(|to| first < to && last >= clip.source_in())
+                }
+                (ClipSource::Freeze { source_time, .. }, Some(MediaKind::Video)) if face => {
+                    // One sample: seen on the grid point at or before the frozen time.
+                    let half = Time::from_flicks(ANALYSIS_STEP.flicks() / 2);
+                    let hold = if single { ANALYSIS_STEP } else { half };
+                    first - half <= *source_time && *source_time <= last + hold
+                }
+                _ => false,
+            }
         })
     }
 

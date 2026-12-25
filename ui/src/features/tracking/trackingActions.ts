@@ -36,10 +36,25 @@ export function removeTrackedObject(region: TrackedRegionId): void {
  * `defaultStrength` stands in for an untouched slider: the command takes a number, never `null`.
  */
 export function blurTrackedObject(clip: ClipId, region: TrackedRegionId, defaultStrength: number): void {
+  void blurRegions(clip, [region], defaultStrength, t.inspector.tracking.blurFailed);
+}
+
+/** One blur per region (at most `MAX_BLURRED_REGIONS`), one undo step; whether it worked. */
+export function blurRegions(
+  clip: ClipId,
+  regions: readonly TrackedRegionId[],
+  defaultStrength: number,
+  failed: string,
+): Promise<boolean> {
   const { mode, strength } = useFaceBlurStore.getState();
-  void attempt(
-    commands.blurTrackedRegion({ clip, region, mode, strength: strength ?? defaultStrength }),
-    t.inspector.tracking.blurFailed,
+  return attempt(
+    commands.blurTrackedRegions({
+      clip,
+      regions: [...regions],
+      mode,
+      strength: strength ?? defaultStrength,
+    }),
+    failed,
   );
 }
 

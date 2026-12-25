@@ -3,7 +3,7 @@
 - **Status:** Proposed (task 0766). After implementation this file is a record, not a spec.
 - **Date:** 2026-12-16
 - **Features:** F3.38 (attach text/sticker/effect to a moving object), F3.39 (tracked privacy
-  blur: plates and any region; faces shipped in 0765).
+  blur: plates and any region; faces shipped in 0765, choosing among them in 0775, §14).
 - **Builds on:** `face-tracking.md` (phase 1: `RegionTrack`, `region_keyframes`, `AddFaceBlurs`,
   `analysis_frames`, the job pattern; its §13 sketch is replaced by this file),
   `preview-manipulation.md` (engine-drawn overlay, `PreviewLayout`, `pointer.ts`, native input on
@@ -948,3 +948,24 @@ stateDiagram-v2
 - **Schema v15**: an older app refuses projects with tracked regions (intended).
 - **Later (not designed):** follower scale with the object (`scale(t) = scale(a) x size(t) /
   size(a)`); rotation estimation; extending a track from its lost point; MCP tools (0920).
+
+## 14. Choosing which faces to blur (task 0775, added 2026-12-25)
+
+Steps B6 and F5 of §11, extended: the user blurs some faces and leaves the others sharp.
+
+| Question | Decision | Why |
+|---|---|---|
+| Where do found faces live? | Stored `TrackedRegion`s of kind `face`, one undo step `findFaces` | the type, names, rename and delete exist; a found face survives a restart |
+| How does the user tell faces apart? | A picture and a number per row, the same number on a box over the paused preview; box and row both tick | names like "Face 7" alone do not say who it is |
+| What is ticked at first? | Nothing | the user came to pick a few; "All" is one click |
+| Is the choice saved? | No, UI state only | the blurs are the result; a saved choice would be a second truth |
+| How many faces? | 64 per run, 256 regions per project; 8 per "Blur selected" | crowds must be listable; the blur cap is the render cost of 0765, and a second click blurs more |
+| Running "Find faces" again | Matched by box overlap: no duplicates, names and numbers kept, longer tracks grow | trimming a clip out and searching again is normal |
+| Two faces that meet | Both tracks are cut there (`split_meetings`) and the UI says one person may have several rows | linking by position can swap two people, which would blur the wrong one and expose the chosen one; a cut can only ask for one more tick |
+| Whose blur is it? | `EffectInstance.region`, optional, a label only | the effect row reads "Face 2 · Region blur"; schema 22 was not released yet, so no bump |
+| Blurring a face again | Its blur in that clip is rewritten | two blurs on one face cost twice and hide edits |
+| "Blur all faces" | Unchanged from 0765, cap 8, tracks not cut | everyone is blurred, so a swap does not matter |
+
+Limits: a person who leaves the picture for longer than the tracker bridges comes back as a new face
+(telling that it is the same person needs a face embedding model and its own ADR), so the list asks
+the user to watch the whole clip before export. Boxes are drawn on the paused preview only.

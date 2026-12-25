@@ -13,6 +13,7 @@ use app_core::media::{
     VideoStreamInfo,
 };
 
+use super::cache::FaceCrop;
 use super::error::{MediaError, MediaErrorKind};
 use super::picture::{RgbImage, encode_jpeg, fit_long_side, frame_to_rgb};
 use super::reader::VideoReader;
@@ -120,6 +121,69 @@ pub fn upright_picture(
 /// The poster as JPEG.
 pub fn poster(path: &Path, asset: &MediaAsset, cancel: &AtomicBool) -> Result<Vec<u8>, MediaError> {
     encode_jpeg(&poster_image(path, asset, cancel)?)
+}
+
+/// Side of a [`face_image`], pixels.
+pub const FACE_SIZE: u32 = 96;
+
+/// A face as a square [`FACE_SIZE`] picture: its box with some room around it, cut from the
+/// upright frame shown at its time (task 0775).
+pub fn face_image(
+    path: &Path,
+    asset: &MediaAsset,
+    face: FaceCrop,
+    cancel: &AtomicBool,
+) -> Result<RgbImage, MediaError> {
+    /// The picture's side in units of the face box's longer side.
+    const ROOM: f32 = 1.5;
+    let (width, height) = video_of(asset)?.display_size();
+    let unit = |v: u16| f32::from(v) / 10_000.0;
+    let long = width.max(height).max(1);
+    let side = (unit(face.width) * width as f32).max(unit(face.height) * height as f32) * ROOM;
+    // Large enough that the cut-out needs no enlarging, as far as the source has the pixels.
+    let wanted = (FACE_SIZE as f32 * long as f32 / side.max(1.0)).ceil() as u32;
+    let long_side = wanted.clamp(320, 1920).min(long);
+    let time = Time::from_flicks(face.time.max(0));
+    let step = app_core::tracking::ANALYSIS_STEP;
+    // The analysis grid point the face was found on.
+    let k = (time.flicks() + step.flicks() / 2).div_euclid(step.flicks());
+    let range = Time::from_flicks(k * step.flicks())..Time::from_flicks((k + 1) * step.flicks());
+    let mut picture = None;
+    super::analysis::analysis_frames(
+        path,
+        asset,
+        range,
+        step,
+        long_side,
+        &|_| false,
+        cancel,
+        &mut |_, frame| {
+            picture = Some(frame.clone());
+            std::ops::ControlFlow::Break(())
+        },
+    )?;
+    let picture = picture.ok_or_else(|| no_product("no frame at the face"))?;
+    let (w, h) = (picture.width as f32, picture.height as f32);
+    let side = (side * w / width.max(1) as f32).clamp(1.0, w.min(h));
+    let corner =
+        |centre: f32, length: f32| (centre * length - side / 2.0).clamp(0.0, length - side);
+    let cut = picture.cropped(
+        corner(unit(face.x), w) as u32,
+        corner(unit(face.y), h) as u32,
+        (side as u32).max(1),
+        (side as u32).max(1),
+    );
+    cut.cover(FACE_SIZE, FACE_SIZE)
+}
+
+/// [`face_image`] as JPEG.
+pub fn face(
+    path: &Path,
+    asset: &MediaAsset,
+    face: FaceCrop,
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, MediaError> {
+    encode_jpeg(&face_image(path, asset, face, cancel)?)
 }
 
 /// The smallest `w x h` with the aspect of `source` that covers `target`.

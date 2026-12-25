@@ -1,11 +1,12 @@
 /**
  * Inspector → Effects → Blur faces (F3.39, task 0765; design `face-tracking.md` §2, §6): Blur /
  * Mosaic, strength and the button that finds the clip's faces in the background and adds a
- * tracked `privacy-blur` per face. While the analysis of this clip runs, a progress bar and Cancel.
+ * tracked `privacy-blur` per face; "Find faces" only lists them, to blur the chosen ones
+ * (task 0775, `FaceList`). While the analysis of this clip runs, a progress bar and Cancel.
  */
 import { useShallow } from "zustand/react/shallow";
 
-import type { FaceBlurMode } from "@/bindings";
+import type { FaceBlurMode, TrackedRegionView } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import {
@@ -16,12 +17,14 @@ import {
   setFaceBlurMode,
   setFaceBlurStrength,
   startFaceBlur,
+  startFindFaces,
   strengthRange,
   useFaceBlurStore,
 } from "@/features/effects/faceBlur";
 import { t } from "@/i18n";
 import { cn } from "@/lib/utils";
 
+import { FaceList } from "./FaceList";
 import { useLookCatalog } from "./lookFields";
 import type { InspectorItem } from "./sections";
 
@@ -29,7 +32,13 @@ const tf = t.inspector.faceBlur;
 
 const MODES: readonly FaceBlurMode[] = ["blur", "mosaic"];
 
-export function FaceBlurRow({ item }: { item: InspectorItem }) {
+export function FaceBlurRow({
+  item,
+  regions,
+}: {
+  item: InspectorItem;
+  regions: readonly TrackedRegionView[];
+}) {
   const { job, mode, strength } = useFaceBlurStore(
     useShallow((s) => ({ job: s.job, mode: s.mode, strength: s.strength })),
   );
@@ -81,7 +90,7 @@ export function FaceBlurRow({ item }: { item: InspectorItem }) {
             />
           </div>
           {/* A disabled button gets no pointer events, so the reason sits on a wrapper. */}
-          <span title={reason ?? tf.hint} className="flex">
+          <span title={reason ?? tf.hint} className="flex gap-1">
             <Button
               size="xs"
               variant="outline"
@@ -92,12 +101,23 @@ export function FaceBlurRow({ item }: { item: InspectorItem }) {
             >
               {tf.button}
             </Button>
+            <Button
+              size="xs"
+              variant="outline"
+              className="flex-1"
+              disabled={reason !== null}
+              data-testid="find-faces-button"
+              onClick={() => void startFindFaces(item.clip.id)}
+            >
+              {tf.find}
+            </Button>
           </span>
           <p className="text-2xs text-muted-foreground" data-testid="face-blur-hint">
             {reason ?? tf.hint}
           </p>
         </>
       )}
+      <FaceList item={item} regions={regions} defaultStrength={range.default} />
     </div>
   );
 }

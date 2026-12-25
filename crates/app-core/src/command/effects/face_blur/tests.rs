@@ -222,3 +222,95 @@ fn a_project_with_face_blurs_round_trips_through_json() {
     let json = crate::serialization::to_json(&after);
     assert_eq!(crate::serialization::from_json(&json).unwrap(), after);
 }
+
+fn stored(p: &Project, kind: TrackedRegionKind, number: u32, y: f32) -> TrackedRegion {
+    TrackedRegion {
+        id: TrackedRegionId::new(),
+        media: p.media[0].id,
+        kind,
+        number,
+        name: None,
+        track: face(1.0, 2.0, y),
+    }
+}
+
+#[test]
+fn chosen_regions_are_keyed_as_their_kind_asks_and_named() {
+    let (p, v, _) = project();
+    let one = stored(&p, TrackedRegionKind::Face, 1, 0.3);
+    let object = stored(&p, TrackedRegionKind::Object, 1, 0.7);
+    let blurs = |regions: &[&TrackedRegion]| {
+        AddFaceBlurs::for_regions(v, blur(), mosaic(), regions, FrameRate::FPS_30)
+    };
+    assert_eq!(blurs(&[&one]).label(), HistoryLabel::BlurFaces);
+    assert_eq!(
+        blurs(&[&one, &object]).label(),
+        HistoryLabel::BlurTrackedObject
+    );
+    let after = assert_reversible(&mut blurs(&[&one, &object]), &p);
+    let effects = &clip(&after, v).effects;
+    assert_eq!(effects.len(), 3);
+    assert_eq!(effects[1].region, Some(one.id));
+    // A face: the wide pad, and off while the face is not there.
+    assert_eq!(effects[1].params["width"].value, ParamValue::Number(0.15));
+    assert_eq!(effects[1].mix_at(t(3.0)), 0.0);
+    // An object: the small pad, and held.
+    match effects[2].params["width"].value {
+        ParamValue::Number(w) => assert!((w - 0.11).abs() < 1e-5),
+        ref other => panic!("{other:?}"),
+    }
+    assert_eq!(effects[2].mix_at(t(3.0)), 1.0);
+}
+
+#[test]
+fn blurring_a_face_again_rewrites_its_blur() {
+    let (p, v, _) = project();
+    let one = stored(&p, TrackedRegionKind::Face, 1, 0.3);
+    let two = stored(&p, TrackedRegionKind::Face, 2, 0.6);
+    let run = |settings, regions: &[&TrackedRegion]| {
+        AddFaceBlurs::for_regions(v, blur(), settings, regions, FrameRate::FPS_30)
+    };
+    let mut p = try_apply(&p, run(mosaic(), &[&one])).unwrap();
+    let id = clip(&p, v).effects[1].id;
+    for track in &mut p.tracks {
+        for c in &mut track.clips {
+            if let Some(effect) = c.effects.get_mut(1) {
+                effect.enabled = false;
+                effect.params.insert(
+                    "feather".into(),
+                    Animated::constant(ParamValue::Number(0.4)),
+                );
+            }
+        }
+    }
+    let mut strong = mosaic();
+    strong
+        .params
+        .insert("strength".into(), ParamValue::Number(0.1));
+    let mut command = run(strong, &[&two, &one]);
+    let ids = command.instance_ids(&p);
+    let after = assert_reversible(&mut command, &p);
+    let effects = &clip(&after, v).effects;
+    assert_eq!(effects.len(), 3, "one new blur, one rewritten");
+    assert_eq!((effects[1].id, ids[1]), (id, id));
+    assert!(effects[1].enabled);
+    assert_eq!(effects[1].params["strength"].value, ParamValue::Number(0.1));
+    assert_eq!(effects[1].params["feather"].value, ParamValue::Number(0.4));
+}
+
+#[test]
+fn more_than_eight_chosen_regions_are_refused() {
+    let (p, v, _) = project();
+    let regions: Vec<_> = (0..9)
+        .map(|n| stored(&p, TrackedRegionKind::Face, n + 1, 0.1 * n as f32))
+        .collect();
+    let refs: Vec<&TrackedRegion> = regions.iter().collect();
+    let run = |r: &[&TrackedRegion]| {
+        try_apply(
+            &p,
+            AddFaceBlurs::for_regions(v, blur(), mosaic(), r, FrameRate::FPS_30),
+        )
+    };
+    assert_eq!(run(&refs).unwrap_err(), CommandError::InvalidValue);
+    assert!(run(&refs[..8]).is_ok());
+}

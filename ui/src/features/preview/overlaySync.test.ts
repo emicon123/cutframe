@@ -12,6 +12,9 @@ import {
   armTracking,
   useTrackingStore,
 } from "@/features/tracking/objectTracking";
+import { listFaces, toggleFace, useFaceChoiceStore } from "@/features/tracking/faceChoice";
+import { clip, projectState, track } from "@/features/inspector/testProject";
+import { useProjectStore } from "@/stores/projectStore";
 import { selectionStore, setSelection } from "@/stores/selectionStore";
 
 import { EMPTY_LAYOUT } from "./manipulate";
@@ -46,6 +49,7 @@ const initial: PreviewLayout_Serialize = {
   handles: null,
   mask: null,
   region: null,
+  faces: [],
 };
 
 beforeEach(() => {
@@ -85,6 +89,7 @@ describe("preview overlay sync", () => {
         canvasGuides: { safeAreas: false, thirds: false, center: false, socialUi: false },
         mask: null,
         region: null,
+        faces: null,
       },
     ]);
   });
@@ -148,5 +153,31 @@ describe("preview overlay sync", () => {
     nextFrame();
     await vi.waitFor(() => expect(sent).toHaveLength(4));
     expect(sent[3]?.region).toBeNull();
+  });
+
+  it("sends the boxes of the listed clip's faces, and a ticked one again (task 0775)", async () => {
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    const state = projectState([track("main", "video", [clip("a", { trackedRegions: ["f1", "f2"] })])]);
+    const face = (id: string, number: number) =>
+      ({ id, media: "a", kind: "face", number, name: null, start: 0, end: 1 }) as const;
+    state.project.trackedRegions = [face("f1", 1), face("f2", 2)];
+    useProjectStore.setState({ state });
+    const close = listFaces("a");
+    toggleFace("f2");
+    nextFrame();
+    await vi.waitFor(() =>
+      expect(sent.at(-1)?.faces).toEqual({
+        clip: "a",
+        faces: [
+          { region: "f1", chosen: false },
+          { region: "f2", chosen: true },
+        ],
+      }),
+    );
+    close();
+    nextFrame();
+    await vi.waitFor(() => expect(sent.at(-1)?.faces).toBeNull());
+    useFaceChoiceStore.setState({ listed: null, chosen: new Set() });
+    useProjectStore.setState({ state: null });
   });
 });

@@ -20,7 +20,9 @@ pub use detect::{
 pub use region::{
     GreyImage, Region, RegionTracker, RegionTrackerOptions, StartError, Step, finish_region_track,
 };
-pub use track::{MAX_TRACKS, MIN_DETECTION_RATIO, TrackerOptions, cap_tracks, track_faces};
+pub use track::{
+    MAX_TRACKS, MIN_DETECTION_RATIO, TrackerOptions, cap_tracks, track_faces, track_faces_counted,
+};
 
 /// Why detection failed.
 #[derive(Debug, thiserror::Error)]

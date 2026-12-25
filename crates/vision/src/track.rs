@@ -34,6 +34,11 @@ pub struct TrackerOptions {
     /// Tracks where fewer than this share of the frames from first to last detection have a
     /// detection are dropped ([`MIN_DETECTION_RATIO`]).
     pub min_detection_ratio: f32,
+    /// Where two faces meet closely enough that the boxes alone cannot tell who is who
+    /// afterwards, end both tracks and start new ones (task 0775: the user chooses single faces,
+    /// so a track must never change from one person to another). `false` when every face is
+    /// blurred anyway.
+    pub split_meetings: bool,
 }
 
 impl Default for TrackerOptions {
@@ -46,6 +51,7 @@ impl Default for TrackerOptions {
             min_length: Time::from_flicks(app_core::FLICKS_PER_SECOND * 3 / 10),
             min_detections: 3,
             min_detection_ratio: MIN_DETECTION_RATIO,
+            split_meetings: false,
         }
     }
 }
@@ -65,9 +71,22 @@ impl TrackerOptions {
 #[derive(Debug, Clone)]
 struct Live {
     observations: Vec<(usize, Face)>,
+    /// It is (or was, since its last detection) mixed up with another face
+    /// ([`TrackerOptions::split_meetings`]).
+    met: bool,
+    /// One end of it is such a meeting: part of a longer track, so it is kept however short.
+    cut: bool,
 }
 
 impl Live {
+    fn new(frame: usize, face: Face) -> Self {
+        Self {
+            observations: vec![(frame, face)],
+            met: false,
+            cut: false,
+        }
+    }
+
     fn last(&self) -> (usize, Face) {
         self.observations[self.observations.len() - 1]
     }
@@ -118,6 +137,16 @@ fn cost(predicted: &Face, detection: &Face, match_iou: f32, missed: usize) -> Op
 /// [`RegionTrack::check`] and has one sample per analysed frame from its first to its last
 /// detection. Tracks are ordered by first appearance, then by size (largest first).
 pub fn track_faces(frames: &[(Time, Vec<Face>)], options: &TrackerOptions) -> Vec<RegionTrack> {
+    track_faces_counted(frames, options).0
+}
+
+/// [`track_faces`], and how many times a track was cut because two faces met
+/// ([`TrackerOptions::split_meetings`]).
+pub fn track_faces_counted(
+    frames: &[(Time, Vec<Face>)],
+    options: &TrackerOptions,
+) -> (Vec<RegionTrack>, u32) {
+    let mut cuts = 0;
     let max_gap = options.max_gap.min(MAX_SAMPLE_GAP);
     let mut live: Vec<Live> = Vec::new();
     let mut ended: Vec<Live> = Vec::new();
@@ -135,8 +164,9 @@ pub fn track_faces(frames: &[(Time, Vec<Face>)], options: &TrackerOptions) -> Ve
             .collect();
         // Greedy assignment by ascending cost.
         let mut pairs: Vec<(f32, f32, usize, usize)> = Vec::new();
+        let predictions: Vec<Face> = live.iter().map(|t| t.predicted(frames, index)).collect();
         for (t, track) in live.iter().enumerate() {
-            let predicted = track.predicted(frames, index);
+            let predicted = predictions[t];
             for (d, detection) in detections.iter().enumerate() {
                 if let Some((c, distance)) = cost(
                     &predicted,
@@ -154,21 +184,38 @@ pub fn track_faces(frames: &[(Time, Vec<Face>)], options: &TrackerOptions) -> Ve
                 .then(a.2.cmp(&b.2))
                 .then(a.3.cmp(&b.3))
         });
-        let mut track_used = vec![false; live.len()];
+        let mut track_used: Vec<Option<usize>> = vec![None; live.len()];
         let mut detection_used = vec![false; detections.len()];
         for (_, _, t, d) in pairs {
-            if track_used[t] || detection_used[d] {
+            if track_used[t].is_some() || detection_used[d] {
                 continue;
             }
-            track_used[t] = true;
+            track_used[t] = Some(d);
             detection_used[d] = true;
             live[t].observations.push((index, detections[d]));
         }
+        if options.split_meetings {
+            let meeting = meetings(&predictions, &detections, &track_used, options.match_iou);
+            for (t, now) in meeting.into_iter().enumerate() {
+                if now {
+                    live[t].met = true;
+                } else if live[t].met && track_used[t].is_some() {
+                    // Apart again: who is who is a guess, so a new track starts here.
+                    let Some((_, face)) = live[t].observations.pop() else {
+                        continue;
+                    };
+                    let mut next = Live::new(index, face);
+                    next.cut = true;
+                    let mut before = std::mem::replace(&mut live[t], next);
+                    before.cut = true;
+                    ended.push(before);
+                    cuts += 1;
+                }
+            }
+        }
         for (d, detection) in detections.into_iter().enumerate() {
             if !detection_used[d] {
-                live.push(Live {
-                    observations: vec![(index, detection)],
-                });
+                live.push(Live::new(index, detection));
             }
         }
     }
@@ -176,6 +223,9 @@ pub fn track_faces(frames: &[(Time, Vec<Face>)], options: &TrackerOptions) -> Ve
     let mut tracks: Vec<(Time, f32, RegionTrack)> = ended
         .into_iter()
         .filter(|track| {
+            if track.cut {
+                return track.observations.len() >= 2;
+            }
             let first = frames[track.observations[0].0].0;
             let last = frames[track.last().0].0;
             let span = track.last().0 - track.observations[0].0 + 1;
@@ -193,7 +243,49 @@ pub fn track_faces(frames: &[(Time, Vec<Face>)], options: &TrackerOptions) -> Ve
         })
         .collect();
     tracks.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)));
-    tracks.into_iter().map(|(_, _, track)| track).collect()
+    (
+        tracks.into_iter().map(|(_, _, track)| track).collect(),
+        cuts,
+    )
+}
+
+/// Which tracks cannot be told from another one on this frame: two tracks whose detections would
+/// fit about as well the other way round, or a track without a detection where the face of
+/// another track is (one face hides the other).
+fn meetings(
+    predictions: &[Face],
+    detections: &[Face],
+    matched: &[Option<usize>],
+    match_iou: f32,
+) -> Vec<bool> {
+    /// How much worse (in summed `1 - IoU`) the swapped assignment may be and still count: with
+    /// perfect predictions, two boxes overlapping by an IoU of 0.45 or more, so also two people
+    /// who walk past each other at a steady speed. Cutting too often costs the user one more tick;
+    /// too rarely, it blurs the wrong person.
+    const MARGIN: f32 = 1.1;
+    let fit = |t: usize, d: usize| cost(&predictions[t], &detections[d], match_iou, 0);
+    let mut met = vec![false; predictions.len()];
+    for a in 0..predictions.len() {
+        for b in a + 1..predictions.len() {
+            let mixed = match (matched[a], matched[b]) {
+                (Some(da), Some(db)) => match (fit(a, db), fit(b, da)) {
+                    (Some(x), Some(y)) => {
+                        let own = |t, d| fit(t, d).map_or(1.0, |c| c.0);
+                        x.0 + y.0 <= own(a, da) + own(b, db) + MARGIN
+                    }
+                    _ => false,
+                },
+                (Some(da), None) => fit(b, da).is_some(),
+                (None, Some(db)) => fit(a, db).is_some(),
+                (None, None) => false,
+            };
+            if mixed {
+                met[a] = true;
+                met[b] = true;
+            }
+        }
+    }
+    met
 }
 
 /// One sample per analysed frame from the first to the last observation: misses filled by

@@ -188,3 +188,86 @@ fn cap_keeps_the_largest_longest_tracks_in_order() {
     let (all, none) = cap_tracks(kept.clone(), MAX_TRACKS);
     assert_eq!((all, none), (kept, 0));
 }
+
+fn splitting() -> TrackerOptions {
+    TrackerOptions {
+        split_meetings: true,
+        ..TrackerOptions::default()
+    }
+}
+
+/// Every sample of `track` lies on one person's path: `paths[p](frame)` is the centre of `p`.
+fn person(track: &RegionTrack, paths: &[&dyn Fn(f32) -> (f32, f32)]) -> Option<usize> {
+    paths.iter().position(|path| {
+        track.samples.iter().all(|s| {
+            let k = s.time.flicks() as f32 / ANALYSIS_STEP.flicks() as f32;
+            let (x, y) = path(k);
+            (s.center.x - x).abs() < 0.06 && (s.center.y - y).abs() < 0.06
+        })
+    })
+}
+
+#[test]
+fn a_face_that_passes_behind_another_never_becomes_the_other_person() {
+    // A walks right, B walks left on the same line; while they overlap only one is detected, and
+    // both turn back after meeting: the case where positions alone follow the wrong person.
+    let a = |k: f32| (0.5 - (k - 20.0).abs() * 0.02, 0.5);
+    let b = |k: f32| (0.5 + (k - 20.0).abs() * 0.02, 0.5);
+    let input = frames(41, |k| {
+        let (pa, pb) = (a(k as f32), b(k as f32));
+        if (pa.0 - pb.0).abs() < 0.08 {
+            vec![face(pa.0, pa.1, 0.1)]
+        } else {
+            vec![face(pa.0, pa.1, 0.1), face(pb.0, pb.1, 0.1)]
+        }
+    });
+    let (tracks, cuts) = track_faces_counted(&input, &splitting());
+    assert!(cuts >= 1);
+    // Clear of the meeting every track belongs to one person, and both persons are covered.
+    for track in &tracks {
+        assert!(track.check());
+        assert!(person(track, &[&a, &b]).is_some(), "{:?}", track.span());
+    }
+    for (k, path) in [
+        (2.0, &a as &dyn Fn(f32) -> (f32, f32)),
+        (2.0, &b),
+        (38.0, &a),
+        (38.0, &b),
+    ] {
+        let t = Time::from_flicks(k as i64 * ANALYSIS_STEP.flicks());
+        assert!(tracks.iter().any(|track| {
+            let (first, last) = track.span();
+            let (c, _) = track.value_at(t);
+            first <= t && t <= last && (c.x - path(k).0).abs() < 0.02
+        }));
+    }
+}
+
+#[test]
+fn faces_side_by_side_or_passing_at_a_distance_are_not_cut() {
+    // Cheek to cheek for 3 s, and two rows passing each other.
+    let still = frames(45, |_| vec![face(0.4, 0.5, 0.1), face(0.51, 0.5, 0.1)]);
+    let (tracks, cuts) = track_faces_counted(&still, &splitting());
+    assert_eq!((tracks.len(), cuts), (2, 0));
+    let passing = frames(40, |k| {
+        let e = k as f32 / 39.0;
+        vec![face(0.1 + 0.8 * e, 0.3, 0.1), face(0.9 - 0.8 * e, 0.6, 0.1)]
+    });
+    let (tracks, cuts) = track_faces_counted(&passing, &splitting());
+    assert_eq!((tracks.len(), cuts), (2, 0));
+}
+
+#[test]
+fn without_splitting_a_meeting_changes_nothing() {
+    let input = frames(40, |k| {
+        let e = k as f32 / 39.0;
+        vec![
+            face(0.1 + 0.8 * e, 0.5, 0.1),
+            face(0.9 - 0.8 * e, 0.52, 0.1),
+        ]
+    });
+    let (whole, none) = track_faces_counted(&input, &TrackerOptions::default());
+    assert_eq!((whole.len(), none), (2, 0));
+    let (parts, cuts) = track_faces_counted(&input, &splitting());
+    assert_eq!((parts.len(), cuts), (4, 2));
+}

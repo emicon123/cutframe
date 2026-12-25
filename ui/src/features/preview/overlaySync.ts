@@ -8,7 +8,8 @@
  *   when the engine still has the old overlay), on every selection change, on a DPR change, and
  *   on a guide change at most once per animation frame. It also carries the tracking box (task
  *   0766): the armed clip with the box being drawn (at most once per animation frame while
- *   dragging), or the selected tracked object's box.
+ *   dragging), or the selected tracked object's box; and the numbered boxes of the faces to
+ *   choose from while their list is open (task 0775).
  * - `previewLayout` events land in `previewStore.layout`; `getPreviewLayout` fills it once at
  *   start-up unless an event came first.
  */
@@ -21,6 +22,7 @@ import {
   type TrackView_Serialize,
 } from "@/bindings";
 import { instanceOf, MASK_ID } from "@/features/compositing/mask";
+import { facesTarget, useFaceChoiceStore } from "@/features/tracking/faceChoice";
 import { regionTarget, useTrackingStore } from "@/features/tracking/objectTracking";
 import { logError } from "@/ipc/errors";
 import { watchDevicePixelRatio } from "@/lib/pixelRatio";
@@ -35,6 +37,7 @@ let frame: number | null = null;
 let sentRatio = 1;
 let sentMask: string | null = null;
 let sentRegion: string | null = null;
+let sentFaces: string | null = null;
 
 /**
  * The mask of the one selected clip that draws (its linked audio aside), or `null`: its handles
@@ -64,6 +67,16 @@ const currentRegion = () =>
     selectionStore.getState().clips,
   );
 
+const currentFaces = () => {
+  const project = useProjectStore.getState().state?.project;
+  return facesTarget(
+    useFaceChoiceStore.getState(),
+    project?.tracks ?? [],
+    project?.trackedRegions ?? [],
+    selectionStore.getState().clips,
+  );
+};
+
 function sendOverlay(): void {
   if (frame !== null) cancelAnimationFrame(frame);
   frame = null;
@@ -72,6 +85,8 @@ function sendOverlay(): void {
   sentMask = JSON.stringify(mask);
   const region = currentRegion();
   sentRegion = JSON.stringify(region);
+  const faces = currentFaces();
+  sentFaces = JSON.stringify(faces);
   commands
     .setPreviewOverlay({
       selected: [...selectionStore.getState().clips],
@@ -80,6 +95,7 @@ function sendOverlay(): void {
       canvasGuides: { ...usePreviewStore.getState().guides },
       mask,
       region,
+      faces,
     })
     .catch(logTransportError("setPreviewOverlay"));
 }
@@ -132,12 +148,20 @@ export function startPreviewSync(): () => void {
   // A mask added, removed or turned off (the selection stays) and a canvas guide toggled.
   // A tracked region removed (its box goes away) too.
   const stopProject = useProjectStore.subscribe(() => {
-    if (JSON.stringify(currentMask()) !== sentMask || JSON.stringify(currentRegion()) !== sentRegion)
+    if (
+      JSON.stringify(currentMask()) !== sentMask ||
+      JSON.stringify(currentRegion()) !== sentRegion ||
+      JSON.stringify(currentFaces()) !== sentFaces
+    )
       sendOverlay();
   });
   // The draw mode, the box being drawn (once per frame while dragging) and the selected row.
   const stopTracking = useTrackingStore.subscribe(() => {
     if (JSON.stringify(currentRegion()) !== sentRegion) sendNextFrame();
+  });
+  // The face list opened or closed, a face ticked, the boxes turned on or off.
+  const stopFaces = useFaceChoiceStore.subscribe(() => {
+    if (JSON.stringify(currentFaces()) !== sentFaces) sendNextFrame();
   });
   const stopGuides = usePreviewStore.subscribe((s, before) => {
     if (s.guides !== before.guides) sendOverlay();
@@ -157,6 +181,7 @@ export function startPreviewSync(): () => void {
     unsubscribe();
     stopProject();
     stopTracking();
+    stopFaces();
     stopGuides();
     window.removeEventListener("resize", onResize);
     stopRatio();

@@ -27,6 +27,11 @@ export function filmstripTileUrl(item: Versioned, tile: number): string {
   return mediaUrl(`filmstrip/${item.id}?tile=${tile}&v=${version(item)}`);
 }
 
+/** 96 x 96 JPEG of a found face (a tracked region of kind `face`) of `item`. */
+export function faceUrl(item: Versioned, region: string): string {
+  return mediaUrl(`face/${region}?v=${version(item)}`);
+}
+
 /** Binary waveform (see `parseWaveform`) of audio and of video with audio. */
 export function waveformUrl(item: Versioned): string {
   return mediaUrl(`waveform/${item.id}?v=${version(item)}`);

@@ -74,10 +74,18 @@ describe("normalizeLayout", () => {
         },
       ],
       handles: { clip: "a", rotate: { x: 1, y: 2 } },
+      faces: [
+        { region: "f1", corners: good.corners.slice() as never },
+        {
+          region: "f2",
+          corners: [{ x: null, y: 0 }, good.corners[1], good.corners[2], good.corners[3]],
+        },
+      ],
     };
     const result = normalizeLayout(raw);
     expect(result.layers.map((l) => l.clip)).toEqual(["a"]);
     expect(result.handles).toEqual({ clip: "a", rotate: { x: 1, y: 2 } });
+    expect(result.faces?.map((f) => f.region)).toEqual(["f1"]);
     expect(
       normalizeLayout({ ...raw, canvasRect: { x: null, y: 0, width: 1, height: 1 } }).canvasRect.width,
     ).toBe(0);

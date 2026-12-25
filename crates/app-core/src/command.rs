@@ -71,7 +71,7 @@ pub use speech::{AddSpeech, SpeechClip};
 pub use speed::{SetClipReverse, SetClipSpeed, SetSpeedCurve};
 pub use text::{SetText, SetTextSpanStyle, SetTextStyle, TextStyleValue};
 pub use tracking::{
-    AddTrackedRegion, FollowTrackedRegion, RemoveTrackedRegion, RenameTrackedRegion,
+    AddFoundFaces, AddTrackedRegion, FollowTrackedRegion, RemoveTrackedRegion, RenameTrackedRegion,
     next_region_number,
 };
 pub use tracks::{
@@ -247,6 +247,8 @@ pub enum HistoryLabel {
     ApplySplitLayout,
     /// Tracked blurs on every face found in a clip (F3.39): all instances of one run.
     BlurFaces,
+    /// Storing the faces found in a clip, to choose from (task 0775).
+    FindFaces,
     /// Storing an object tracked from a box drawn on the preview (F3.38, task 0766).
     TrackObject,
     /// Renaming a tracked object.
