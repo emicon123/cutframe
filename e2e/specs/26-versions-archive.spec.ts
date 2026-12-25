@@ -3,7 +3,7 @@
  * version brings a deleted clip back in one undo step, and a collected project opens with its media
  * after the original files are gone.
  */
-import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, test, workDir } from "../src/fixtures.ts";
@@ -61,12 +61,16 @@ test("a collected project opens without the original files", async ({ page }, in
   await importMedia(page, [film]);
   const before = await appendToTimeline(page, film);
 
+  // A toast of an earlier spec has the same button.
+  const reveal = page.getByTestId("reveal-exported-file");
+  await expect(reveal).toHaveCount(0, { timeout: 15_000 });
   await queueDialogs(page, { kind: "open", value: target });
   await menu(page, "file", "collect-project");
-  await expect(page.getByTestId("reveal-exported-file")).toBeVisible({ timeout: 30_000 });
+  await expect(reveal).toBeVisible({ timeout: 30_000 });
   const [name] = readdirSync(target);
   const file = join(target, name!, `${name}.cutframe`);
-  expect(existsSync(file)).toBe(true);
+  // The whole list, so a failure shows what is there instead.
+  expect(readdirSync(target, { recursive: true })).toContain(join(name!, `${name}.cutframe`));
 
   // Another project first: the open one may still read the originals.
   await newProject(page);
