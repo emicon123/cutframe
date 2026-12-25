@@ -82,7 +82,9 @@ function ToastItem({ toast }: { toast: Toast }) {
             {t.toasts.openLogs}
           </Button>
         )}
-        {typeof toast.action === "object" && <ExportedFileButtons path={toast.action.path} />}
+        {typeof toast.action === "object" && (
+          <ExportedFileButtons path={toast.action.path} revealOnly={toast.action.revealOnly} />
+        )}
       </div>
       <button
         type="button"

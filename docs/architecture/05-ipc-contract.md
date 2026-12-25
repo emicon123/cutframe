@@ -399,6 +399,18 @@ it measured are left out. `sound-job-report`, then `job-finished`.
 
 Backend: `src-tauri/src/beats.rs`, `engine::beats` (onsets), `app_core::beats` (tracker, choice).
 
+### 4.6h Versions and archive (task 0800, design `versions-archive.md` §5)
+
+| Command | Returns | Notes |
+|---|---|---|
+| `listProjectVersions()` | `ProjectVersion[]` | Kept versions of the open project, newest first; unreadable files are left out |
+| `createProjectVersion(name)` | `ProjectVersion` | Keeps the committed project under a name of 1 to 100 characters |
+| `restoreProjectVersion(id)` | — | Keeps the present state first, then one undo step (`restoreVersion`) |
+| `deleteProjectVersion(id)` | — | Deletes it for good |
+| `startArchive(folder)` | `JobId` | Copies the project and its files into a new folder there; job kind `archive`, stage `copyingFiles`, then `archive-report` and `job-finished`; immediate `busy`; job result `diskFull` |
+
+Backend: `src-tauri/src/versions.rs`, `src-tauri/src/archive.rs`.
+
 ### 4.7 Preview placement
 
 | Command | Arguments | Returns | Notes |
@@ -525,6 +537,7 @@ jobs are logged in `JobHandle::finish` (`warn`; `cancelled` at `info`). Log file
 | `transcription-report` | `{ jobId, track?, captions, language }` | Once per successful transcription, just before its `job-finished`; `track` is `null` when nothing was recognised |
 | `silence-analysis-report` | `{ jobId, track, suggestedThresholdDb }` | Once per successful silence analysis, just before its `job-finished` |
 | `beat-detection-report` | `{ jobId, clip, beats, bpm? }` | Once per successful beat detection, just before its `job-finished`; `beats` 0 = no steady beat, nothing changed |
+| `archive-report` | `{ jobId, path, missing }` | Once per successful archive, just before its `job-finished`; `path` is the new project file, `missing` the names of files that were not there to copy |
 | `text-to-speech-report` | `{ jobId, clips, skipped, overlapping }` | Once per successful text to speech, just before its `job-finished`; `skipped`: texts blank or deleted meanwhile; `overlapping`: lines that sound into the next one |
 | `face-blur-report` | `{ jobId, clip, effects, skipped }` | Once per successful face blur, just before its `job-finished`; `effects` are the added instance ids in stack order (empty: no face found, nothing added); `skipped` counts faces over the cap of 8 |
 | `object-tracking-report` | `{ jobId, clip, region?, coveredStart?, coveredEnd?, partial, failure? }` | Once per successful tracking run, just before its `job-finished`; `region` is the stored region, `coveredStart..coveredEnd` the timeline span of `clip` it covers, `partial` = lost before at least one end of the clip; with nothing stored `failure` is `noDetail` (a box without texture) or `lostAtStart` |

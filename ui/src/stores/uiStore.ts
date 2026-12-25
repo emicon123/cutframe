@@ -81,6 +81,8 @@ type UiStore = {
   historyPanelOpen: boolean;
   shortcutsOpen: boolean;
   projectSettingsOpen: boolean;
+  /** File → Project versions… (F3.59). */
+  versionsOpen: boolean;
   /** Media panel view: grid of thumbnails or a dense list. */
   mediaLayout: MediaLayout;
   mediaSort: MediaSortKey;
@@ -141,6 +143,7 @@ type UiStore = {
   setHistoryPanelOpen: (open: boolean) => void;
   setShortcutsOpen: (open: boolean) => void;
   setProjectSettingsOpen: (open: boolean) => void;
+  setVersionsOpen: (open: boolean) => void;
   setPreferencesOpen: (open: boolean) => void;
   setAboutOpen: (open: boolean) => void;
   setPanelCollapsed: (panel: PanelKey, collapsed: boolean) => void;
@@ -156,6 +159,7 @@ export const useUiStore = create<UiStore>()((set) => ({
   historyPanelOpen: false,
   shortcutsOpen: false,
   projectSettingsOpen: false,
+  versionsOpen: false,
   voiceoverOpen: false,
   recording: false,
   setVoiceoverOpen: (voiceoverOpen) => set({ voiceoverOpen }),
@@ -212,6 +216,7 @@ export const useUiStore = create<UiStore>()((set) => ({
   setHistoryPanelOpen: (historyPanelOpen) => set({ historyPanelOpen }),
   setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
   setProjectSettingsOpen: (projectSettingsOpen) => set({ projectSettingsOpen }),
+  setVersionsOpen: (versionsOpen) => set({ versionsOpen }),
   setPreferencesOpen: (preferencesOpen) => set({ preferencesOpen }),
   setAboutOpen: (aboutOpen) => set({ aboutOpen }),
   setPanelCollapsed: (panel, collapsed) =>

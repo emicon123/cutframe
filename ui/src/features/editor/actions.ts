@@ -32,6 +32,7 @@ import {
 import { FIT } from "@/features/preview/previewView";
 import { playFromStart, shuttle, toggleLoop, togglePlayback } from "@/features/preview/transport";
 import { addAdjustmentLayer } from "@/features/looks/lookActions";
+import { collectProject } from "@/features/project/archive";
 import { fileActions } from "@/features/project/fileActions";
 import { checkForUpdates } from "@/features/updater/updater";
 import { toggleVoiceover } from "@/features/voiceover/voiceoverStore";
@@ -262,6 +263,8 @@ export type ActionId =
   | "import-media"
   | "export"
   | "project-settings"
+  | "project-versions"
+  | "collect-project"
   | "exit"
   | "undo"
   | "redo"
@@ -493,6 +496,19 @@ export const ACTIONS: readonly Action[] = [
     // An open compound clip can be empty while the project is not.
     enabled: (ctx) => editing(ctx) && (ctx.canPlay || ctx.insideCompound),
     run: () => void openExportDialog(),
+  },
+  // F3.59, F3.60 (design `versions-archive.md` §2).
+  {
+    id: "project-versions",
+    label: t.file.versions,
+    enabled: editing,
+    run: () => ui().setVersionsOpen(true),
+  },
+  {
+    id: "collect-project",
+    label: t.file.collect,
+    enabled: editing,
+    run: () => void collectProject(),
   },
   {
     id: "project-settings",
@@ -1213,6 +1229,8 @@ export const MENUS: readonly Menu[] = [
       SEPARATOR,
       "save",
       "save-as",
+      "project-versions",
+      "collect-project",
       SEPARATOR,
       "import-media",
       "add-sticker",
