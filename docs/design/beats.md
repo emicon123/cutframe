@@ -63,11 +63,11 @@ counted twice.
 ### 4.2 Beats (`app_core::beats`)
 
 1. Subtract the mean of ±0.5 s, clip at 0, divide by the deviation.
-2. **Tempo:** the autocorrelation at lags of 55..210 BPM, plus its values at two times the lag
-   and at the bar (weights 2, 1 and 3), weighted by a log-Gaussian around 120 BPM (1 octave). The bar
-   repeats best; it is the best of three, four and six beats. Accents three sixteenths apart can
-   repeat better than the beat but make no such bar. Below 12 % periodicity there is no beat. The exact period is read off the peak at four times
-   the lag.
+2. **Tempo:** the autocorrelation at lags of 55..210 BPM, plus its values at twice the lag and at the
+   bar (weights 2, 1 and 3), weighted by a log-Gaussian around 120 BPM (1 octave). The bar repeats
+   best; it is the best of three, four and six beats. Accents three sixteenths apart can repeat
+   better than the beat but make no such bar. Below 12 % periodicity there is no beat. The exact
+   period is read off the peak at four times the lag.
 3. **Beats:** an even grid (spacing and offset with the most onset strength, fitted from the middle
    outwards). Dynamic programming over the onsets with a cost of `100 ln²(distance / period)` runs too
    and wins when the grid hits less than 70 % of its onsets: live music drifts.
@@ -76,11 +76,12 @@ counted twice.
 **Measured** on made-up pop patterns (75, 120 and 150 BPM, ten phases each, about 2 200 beats): every
 beat found, 1.9 ms early on average, at most 5.5 ms off. In the app on Windows: under 0.5 s a song.
 
-**Measured on music (2026-12-25):** four real songs in the app gave a wrong tempo twice (82 read as 109,
-120 as 80: the tracker followed syncopated accents), so the bar weight and the grid were added. A bar of four
-alone lost the beat of a piece in 3/4 (Satie's first Gymnopedie), hence the bars of three. On 39
-pieces with known beats (31 MIDI pieces of OpenMSX, 8 songs of Frets on Fire, from Ubuntu's packages)
-the tempo is now off by a third in 2 instead of 8; 7 get every second beat (150 BPM and up).
+**Measured on music (2026-12-25):** four real songs in the app gave a wrong tempo twice (82 read as
+109, 120 as 80: the tracker followed syncopated accents), so the bar weight and the grid were added. A
+bar of four alone lost the beat of a piece in 3/4 (Satie's first Gymnopedie), hence the bars of three.
+All four now read right (82, 120, 150 and 77 BPM; 120 wins over 80 by only 4 %). On 39 pieces with
+known beats (31 MIDI pieces of OpenMSX, 8 songs of Frets on Fire, from Ubuntu's packages) the tempo is
+now off by a third in 2 instead of 8; 7 get every second beat (150 BPM and up).
 
 Known limits: one tempo per clip (a slow drift is followed, a change of tempo is not; split the clip
 there), rubato, bars of five or seven beats, and music that stresses the off-beat: its markers
