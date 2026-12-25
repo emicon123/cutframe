@@ -20,6 +20,7 @@ mod markers;
 mod motion;
 mod properties;
 mod remove_ranges;
+mod restore;
 #[cfg(test)]
 mod sequence_tests;
 mod shape;
@@ -68,12 +69,13 @@ pub use properties::{
     PropertyKey, PropertyValue, ResetClipProperties, SetClipProperty, keyframe_time,
 };
 pub use remove_ranges::{CutKind, RemoveTimeRanges, cut_scope};
+pub use restore::RestoreVersion;
 pub use shape::{SetShapeStyle, ShapeStyleValue};
 pub use speech::{AddSpeech, SpeechClip};
 pub use speed::{SetClipReverse, SetClipSpeed, SetSpeedCurve};
 pub use text::{SetText, SetTextSpanStyle, SetTextStyle, TextStyleValue};
 pub use tracking::{
-    AddTrackedRegion, FollowTrackedRegion, RemoveTrackedRegion, RenameTrackedRegion,
+    AddFoundFaces, AddTrackedRegion, FollowTrackedRegion, RemoveTrackedRegion, RenameTrackedRegion,
     next_region_number,
 };
 pub use tracks::{
@@ -249,6 +251,8 @@ pub enum HistoryLabel {
     ApplySplitLayout,
     /// Tracked blurs on every face found in a clip (F3.39): all instances of one run.
     BlurFaces,
+    /// Storing the faces found in a clip, to choose from (task 0775).
+    FindFaces,
     /// Storing an object tracked from a box drawn on the preview (F3.38, task 0766).
     TrackObject,
     /// Renaming a tracked object.
@@ -301,6 +305,8 @@ pub enum HistoryLabel {
     RemoveStabilization,
     /// Filling the canvas with clips and following their subject (F3.40).
     AutoReframe,
+    /// Going back to a saved version of the project (F3.59).
+    RestoreVersion,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -1063,6 +1069,7 @@ mod tests {
             (HistoryLabel::StabilizeClip, "stabilizeClip"),
             (HistoryLabel::RemoveStabilization, "removeStabilization"),
             (HistoryLabel::AutoReframe, "autoReframe"),
+            (HistoryLabel::RestoreVersion, "restoreVersion"),
             (HistoryLabel::CombineClips, "combineClips"),
             (HistoryLabel::UncombineClip, "uncombineClip"),
         ];

@@ -10,7 +10,7 @@ use crate::command::{Command, CommandError, HistoryLabel};
 use crate::effects::{EffectManifest, ParamType, ParamValue};
 use crate::model::Project;
 use crate::props::Animated;
-use crate::tracking::{KeyframeOptions, TrackedRegionId, TrackedRegionKind, region_keyframes};
+use crate::tracking::{TrackedRegionId, region_keyframes};
 
 /// The mask package's id (`effects/mask`).
 pub const MASK: &str = "mask";
@@ -45,8 +45,7 @@ impl AttachParams {
 
 /// Keys the parameters [`AttachParams`] names on `instance` to `region` (history `FollowObject`),
 /// replacing their keys. Keyframes from [`region_keyframes`] with
-/// [`KeyframeOptions::for_object`] for objects and [`KeyframeOptions::for_rate`] for faces, at the
-/// project's frame rate. Errors: `ClipNotFound`, `EffectNotFound`, `TrackLocked`,
+/// [`crate::tracking::TrackedRegionKind::keyframe_options`] at the project's frame rate. Errors: `ClipNotFound`, `EffectNotFound`, `TrackLocked`,
 /// `InvalidValue` (the instance's package does not match `params`, a region of another media or
 /// never inside the clip).
 #[derive(Debug)]
@@ -77,10 +76,7 @@ impl AttachTrackedRegion {
             .find(|r| r.id == self.region)
             .ok_or(CommandError::InvalidValue)?;
         let rate = project.settings.frame_rate;
-        let mut options = match region.kind {
-            TrackedRegionKind::Object => KeyframeOptions::for_object(rate),
-            TrackedRegionKind::Face => KeyframeOptions::for_rate(rate),
-        };
+        let mut options = region.kind.keyframe_options(rate);
         // The media's display aspect (the mask measures in input heights).
         let aspect = clip
             .source
@@ -111,6 +107,7 @@ impl AttachTrackedRegion {
                     params.insert(PRIVACY_BLUR_WIDTH.to_owned(), number(keys.width.clone()));
                     params.insert(PRIVACY_BLUR_HEIGHT.to_owned(), number(keys.height.clone()));
                     instance.mix = keys.visible.clone();
+                    instance.region = Some(self.region);
                 }
                 AttachParams::Mask if id == MASK => {
                     let width = map(keys.width.clone(), |w| {

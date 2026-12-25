@@ -302,7 +302,7 @@ On the dev PC, release build, from the jobs' log lines (decoding and vision time
   blurred background, preview equal to export; old goldens unchanged.
 - **`src-tauri`:** each job to its edit, no result, `stale`, refusals, cancel; reframe with a fake detector and a
   warm cache. **Vitest:** the section's states, menu entries, toasts.
-- **E2E:** `26-scene-cuts`, `27-stabilization` (jitter falls, off restores it), `28-auto-reframe` (`face-pan-2s.mkv` to
+- **E2E:** `28-scene-cuts`, `29-stabilization` (jitter falls, off restores it), `30-auto-reframe` (`face-pan-2s.mkv` to
   9:16, the face stays in view). New tiny fixtures `scene-cuts.mp4` and `shaky.mkv` from `generate.sh`.
 - **Manual, open:** hand-held phone footage (thresholds, rolling shutter), edited videos, a talking head to 9:16.
 

@@ -570,6 +570,15 @@ selections and is hidden when every selected clip's media has a one-channel audi
   through `waitForJob`: a toast "Blurred N faces" (plus the faces skipped over the cap) or "No
   faces found", nothing after a cancel, else the error. The added `privacy-blur` instances appear
   as ordinary effect rows through `project-changed`.
+- **Choosing faces** (task 0775, design `region-tracking.md` §14, `FaceList.tsx` under the row).
+  "Find faces" (`startFindFaces`, the same job state with `action: "find"`) blurs nothing; the toast
+  counts the faces and warns when some passed each other, because one person then has several rows.
+  The list shows the clip's regions of kind `face`: picture (`faceUrl`), number, tick, name
+  (`RegionName.tsx`, shared with tracked objects), "blurred" (`EffectInstanceView.region`) and Delete.
+  The ticked set, which clip's list is open and whether the boxes are shown are UI state in
+  `features/tracking/faceChoice.ts`; nothing is ticked at first. "Blur selected"
+  (`blurTrackedRegions`) takes up to 8. While the list is open `overlaySync` sends `faces`, and a
+  click on a box ticks the smallest one under the pointer (`hitFace`); handles come first.
 - **Tracked objects** (F3.38, task 0766, design `region-tracking.md` §7, `TrackedObjectsSection.tsx`
   under Blur faces, only for clips of a video file): "Track object" (disabled with the reason while
   a tracking job runs, the track is locked, the media is offline or the playhead is off the clip)
@@ -583,7 +592,7 @@ selections and is hidden when every selected clip's media has a one-channel audi
   (`noDetail`, `lostAtStart`). Rows list `ClipView.trackedRegions` with names from
   `ProjectView.trackedRegions` (`regionLabel`: the name or "Object N"); a click selects one (its box
   is drawn yellow on the paused preview), a double-click or F2 renames it, and each row has Blur
-  (`blurTrackedRegion` with the face blur row's mode and strength, the package default for an
+  (`blurTrackedRegions` with the face blur row's mode and strength, the package default for an
   untouched slider) and Delete. An effect row whose package has a `point` parameter gets a "Follow
   tracked object" select (`attachTrackedRegion`); the Transform section of a single clip gets a
   Follow row (`FollowRow.tsx`, `followCandidates.ts`: the regions of video clips on other video
@@ -777,6 +786,11 @@ detection and how to cut (mode, every n-th beat, first beat; for the session) an
 `beatSync.ts` feeds it `jobProgress` and `beatDetectionReport` (started in `App`); `inspector/BeatsSection.tsx`
 is the section for one clip with sound, revealed by *Beats…* in the clip menu.
 
+**Versions and archive** (task 0800, design `versions-archive.md`; F3.59, F3.60):
+`features/project/VersionsDialog.tsx` (File menu, mounted in `App`) lists, keeps, restores and deletes
+versions through `versions.ts`; `archive.ts` picks the folder, starts the job and shows its toast
+(`startArchiveSync` in `App`).
+
 `ipc/projectQuery.ts` asks Rust again when the project changes (`useProjectQuery`) and merges calls into
 one per frame (`coalesced`).
 
@@ -802,7 +816,7 @@ guides, nothing is drawn in the DOM.
 | `manipulate.ts` (pure, tested) | `normalizeLayout` (drops non-finite points), `toWindow` (client → preview-window px: `(client − area) × dpr`), `hitLayer` (point in the convex quad, either winding; a selected layer under the pointer wins, else the top-most), `hitHandle` (rotation handle, then nearest corner, within 8 CSS px; never on a locked layer), `cornerCursor` (by the on-screen diagonal), the drag values (below) and move snapping |
 | `pointer.ts` | `attachPreviewPointer(element, deps)`: the state machine below, Ctrl+wheel zoom and panning; stores and IPC come in as `PreviewPointerDeps` (`appPointerDeps` in the app, fakes in tests). `PreviewArea`'s `usePreviewPointer` attaches it to the picture element |
 | `nativeInput.ts` | Windows, `native` mode: `preview-pointer` → `pointerdown/move/up/cancel` (`pointerId` 1, mouse), `wheel`, `dblclick` on the slot, client position `(round(slot.left × dpr) + x) / dpr`; blurs the focused element on `down`; a `MutationObserver` maps `style.cursor` to `PreviewCursor`. `pointer.ts` sets DOM pointer capture for trusted events only |
-| `overlaySync.ts` | `startPreviewSync()` (from `App`): `previewLayout` → `previewStore.layout`, `getPreviewLayout` once unless an event came first; `setPreviewOverlay({ selected, guides, pixelRatio, canvasGuides, mask, region })` at start-up, on every selection change, on a `devicePixelRatio` change (window `resize`) and, through `setPreviewGuides`, on a guide change at most once per animation frame. `region` (task 0766, `regionTarget`) is the armed clip with the box being drawn (resent at most once per animation frame while dragging) or the selected tracked object's clip and id |
+| `overlaySync.ts` | `startPreviewSync()` (from `App`): `previewLayout` → `previewStore.layout`, `getPreviewLayout` once unless an event came first; `setPreviewOverlay({ selected, guides, pixelRatio, canvasGuides, mask, region, faces })` at start-up, on every selection change, on a `devicePixelRatio` change (window `resize`) and, through `setPreviewGuides`, on a guide change at most once per animation frame. `region` (task 0766, `regionTarget`) is the armed clip with the box being drawn (resent at most once per animation frame while dragging) or the selected tracked object's clip and id |
 
 **Track object draw mode** (task 0766). While `objectTracking.drawing` is set, `pointer.ts` shows a
 crosshair; a press (paused only; while playing it pauses) on the picture needs

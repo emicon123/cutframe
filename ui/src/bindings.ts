@@ -820,6 +820,40 @@ export const commands = {
 	 */
 	discardRecovery: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("discard_recovery", { id }, options),
 	/**
+	 *  The saved versions of the open project, newest first (F3.59): the ones the user named, those
+	 *  kept by saves and those a restore replaced.
+	 */
+	listProjectVersions: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectVersion[]>("list_project_versions", undefined, options),
+	/**
+	 *  Keeps the open project as it is now, unsaved edits included, as a version called `name`. It
+	 *  stays until it is deleted. Does not save the project and is not an undo step.
+	 * 
+	 *  Errors: `invalidEdit` (a blank name or one over 100 characters), `io`.
+	 */
+	createProjectVersion: (name: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectVersion>("create_project_version", { name }, options),
+	/**
+	 *  Replaces the open project with its version `id`, as one undo step (`restoreVersion`). The
+	 *  file on disk stays as it is until the next save. The replaced state is kept as a version
+	 *  first. Media relinked since then keeps its new place.
+	 * 
+	 *  Errors: `fileNotFound` (no such version), those of `openProject`, `io` (the replaced state
+	 *  could not be kept; nothing changed), `invalidEdit` (another project was opened meanwhile).
+	 */
+	restoreProjectVersion: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("restore_project_version", { id }, options),
+	/**  Deletes version `id` of the open project. One that is gone already is fine. */
+	deleteProjectVersion: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_project_version", { id }, options),
+	/**
+	 *  Starts collecting the open project as it is now, unsaved edits included, into a new folder
+	 *  named after it inside `folder` (absolute): the project file and a copy of every media file,
+	 *  LUT and imported font it uses (F3.60). The open project stays as it is. Progress comes as
+	 *  `jobProgress` with stage `copyingFiles` (bytes), then `archiveReport` and `jobFinished`;
+	 *  `cancelJob` stops it and deletes the new folder, as a failure does.
+	 * 
+	 *  Errors: `busy` (one is running), `invalidEdit` (`folder` is not absolute). The job fails with
+	 *  `diskFull` or `io`; a file that is not there is no failure but listed in the report.
+	 */
+	startArchive: (folder: string, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_archive", { folder }, options),
+	/**
 	 *  Starts importing `paths` (files or folders) and returns the job id at once. Progress comes as
 	 *  `jobProgress`, per-file outcomes as `mediaJobReport`, the end as `jobFinished`; all files that
 	 *  import successfully are added as one undo step (`importMedia`). Fails with `invalidEdit` for an
@@ -1531,6 +1565,16 @@ export const commands = {
 	 */
 	startFaceBlur: (request: FaceBlurRequest, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_face_blur", { request }, options),
 	/**
+	 *  Finds the faces in `clip` and stores each as a tracked region of kind `face` (one undoable
+	 *  edit, `findFaces`) for the user to choose from; nothing is blurred. Returns the job id at once.
+	 *  A face stored before is kept as it is (its track may grow). Progress as `startFaceBlur`; then
+	 *  `facesFoundReport` (success only, also when no face was found) and `jobFinished`. Shares the
+	 *  detections and the one-at-a-time slot of `startFaceBlur`.
+	 * 
+	 *  Errors as `startFaceBlur`.
+	 */
+	startFindFaces: (clip: ClipId, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_find_faces", { clip }, options),
+	/**
 	 *  Follows the box drawn on the frame at `request.at` through `request.clip`'s used source range
 	 *  (both directions) and stores the result as one undoable edit (`trackObject`); returns the job
 	 *  id at once. Progress: `jobProgress` with stage `trackingObject`; then `objectTrackingReport`
@@ -1605,13 +1649,16 @@ export const commands = {
 	 */
 	removeTrackedRegion: (region: TrackedRegionId, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_tracked_region", { region }, options),
 	/**
-	 *  Adds one `privacy-blur` following the region to `request.clip` (`blurTrackedObject`; centre,
-	 *  width and height keyframed, held at the ends of the region's span); returns its instance id.
-	 *  Errors: `invalidEdit` (unknown clip or region, a region of another media or never inside the
-	 *  clip, strength outside 0.005..=0.15), `trackLocked`, `unavailable` (`privacy-blur` not
-	 *  installed or without the expected params).
+	 *  Adds one `privacy-blur` per region to `request.clip`, each following its region, as one
+	 *  undoable edit (`blurFaces` when all are faces, else `blurTrackedObject`); returns the instance
+	 *  ids. A face is blurred only while it is there; an object's blur is held at the ends of its
+	 *  span. A region that already has its blur on the clip gets that one rewritten, not a second.
+	 *  Regions never visible inside the clip are skipped.
+	 *  Errors: `invalidEdit` (unknown clip or region, a region of another media or not inside the
+	 *  clip, no region or more than 8, none ever visible, strength outside 0.005..=0.15),
+	 *  `trackLocked`, `unavailable` (`privacy-blur` not installed or without the expected params).
 	 */
-	blurTrackedRegion: (request: RegionBlurRequest, options?: InvokeOptions) => __TAURI_INVOKE<EffectInstanceId>("blur_tracked_region", { request }, options),
+	blurTrackedRegions: (request: RegionBlurRequest, options?: InvokeOptions) => __TAURI_INVOKE<EffectInstanceId[]>("blur_tracked_regions", { request }, options),
 	/**
 	 *  Keys `request.follower`'s position so it moves with the region as `request.source` shows it
 	 *  (`followObject`), keeping the follower's offset from the object at `request.at`; its position
@@ -1666,12 +1713,14 @@ export const commands = {
 /** Events */
 export const events = {
 	appInfoChanged: makeEvent<AppInfoChanged_Serialize, AppInfoChanged_Deserialize>("app-info-changed"),
+	archiveReport: makeEvent<ArchiveReport, ArchiveReport>("archive-report"),
 	audioLevels: makeEvent<AudioLevels_Serialize, AudioLevels_Deserialize>("audio-levels"),
 	autoReframeReport: makeEvent<AutoReframeReport, AutoReframeReport>("auto-reframe-report"),
 	beatDetectionReport: makeEvent<BeatDetectionReport_Serialize, BeatDetectionReport_Deserialize>("beat-detection-report"),
 	exportCapabilitiesChanged: makeEvent<ExportCapabilitiesChanged, ExportCapabilitiesChanged>("export-capabilities-changed"),
 	exportReport: makeEvent<ExportReport_Serialize, ExportReport_Deserialize>("export-report"),
 	faceBlurReport: makeEvent<FaceBlurReport, FaceBlurReport>("face-blur-report"),
+	facesFoundReport: makeEvent<FacesFoundReport, FacesFoundReport>("faces-found-report"),
 	jobFinished: makeEvent<JobFinished, JobFinished>("job-finished"),
 	jobProgress: makeEvent<JobProgress_Serialize, JobProgress_Deserialize>("job-progress"),
 	jobsChanged: makeEvent<JobsChanged_Serialize, JobsChanged_Deserialize>("jobs-changed"),
@@ -1848,6 +1897,18 @@ export type AppInfo_Serialize = {
 	gpu: GpuInfoView_Serialize | null,
 	/**  `unavailable` also after the preview gave up following repeated GPU losses. */
 	previewMode: PreviewMode,
+};
+
+/**
+ *  A project was collected into a folder (`startArchive`), emitted once just before its
+ *  `job-finished` `Ok` (design `versions-archive.md` §4).
+ */
+export type ArchiveReport = {
+	jobId: JobId,
+	/**  The collected project file; `revealExportedFile` accepts it. */
+	path: string,
+	/**  File names of media and LUTs that could not be found, so they are not in the folder. */
+	missing: string[],
 };
 
 /**  What `attach_tracked_region` keys. */
@@ -2817,6 +2878,8 @@ export type EffectInstanceView_Deserialize = {
 	params: { [key in string]: Animated_Deserialize<ParamValue> },
 	/**  The imported LUT of an `adjust` instance. */
 	lut?: LutId | null,
+	/**  The tracked region a `privacy-blur` was made from (it may have been deleted since). */
+	region?: TrackedRegionId | null,
 	/**
 	 *  The package is not installed, or only an older version is: the instance is skipped when
 	 *  rendering and kept in the project.
@@ -2836,6 +2899,8 @@ export type EffectInstanceView_Serialize = {
 	params: { [key in string]: Animated_Serialize<ParamValue> },
 	/**  The imported LUT of an `adjust` instance. */
 	lut: LutId | null,
+	/**  The tracked region a `privacy-blur` was made from (it may have been deleted since). */
+	region: TrackedRegionId | null,
 	/**
 	 *  The package is not installed, or only an older version is: the instance is skipped when
 	 *  rendering and kept in the project.
@@ -3385,6 +3450,29 @@ export type FaceBlurRequest = {
 	strength: number | null,
 };
 
+/**
+ *  The faces of a clip were found (`startFindFaces`), emitted once just before the job's
+ *  `job-finished` `Ok` (design `region-tracking.md` §14).
+ */
+export type FacesFoundReport = {
+	jobId: JobId,
+	clip: ClipId,
+	/**
+	 *  The stored regions (kind `face`) of the faces found in the clip, new ones and those stored
+	 *  before; empty when no face was found.
+	 */
+	faces: TrackedRegionId[],
+	/**  How many of them are new. */
+	added: number,
+	/**  Faces left out: more than 64 in the clip, or the project is full. */
+	skipped: number,
+	/**
+	 *  Times a face's track was cut because two faces met: the same person then has several
+	 *  entries, and each must be chosen.
+	 */
+	meetings: number,
+};
+
 /**  The shape of a fade between silence and full level (F3.22). A fade-out is the mirror image. */
 export type FadeCurve = 
 /**  Even steps of gain. */
@@ -3760,6 +3848,8 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 "applySplitLayout" | 
 /**  Tracked blurs on every face found in a clip (F3.39): all instances of one run. */
 "blurFaces" | 
+/**  Storing the faces found in a clip, to choose from (task 0775). */
+"findFaces" | 
 /**  Storing an object tracked from a box drawn on the preview (F3.38, task 0766). */
 "trackObject" | 
 /**  Renaming a tracked object. */
@@ -3811,7 +3901,9 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 /**  Turning the stabilisation of a clip off. */
 "removeStabilization" | 
 /**  Filling the canvas with clips and following their subject (F3.40). */
-"autoReframe";
+"autoReframe" | 
+/**  Going back to a saved version of the project (F3.59). */
+"restoreVersion";
 
 export type HistoryState = HistoryState_Serialize | HistoryState_Deserialize;
 
@@ -3983,7 +4075,9 @@ export type JobKind = "import" | "mediaCheck" | "previews" | "relink" | "extract
 /**  Making a smaller copy of heavy media for the preview. */
 "proxy" | 
 /**  Rendering heavy timeline parts ahead for the preview. */
-"renderCache";
+"renderCache" | 
+/**  Collecting the project and its files into one folder. */
+"archive";
 
 /**
  *  The unfinished jobs in start order (`listJobs`, `jobsChanged`). Media checks and the encoder
@@ -4106,7 +4200,9 @@ export type JobStage =
 /**  Making a proxy of one media item. */
 "makingProxy" | 
 /**  Rendering heavy timeline parts ahead for the preview. */
-"renderingPreview";
+"renderingPreview" | 
+/**  Copying the project's files into a folder (`startArchive`): bytes done / bytes. */
+"copyingFiles";
 
 /**  Where a listed job is in its life. */
 export type JobState = 
@@ -4953,6 +5049,27 @@ export type PreviewCursor =
 /**  The rotation handle (shown as a crosshair: there are no custom cursors). */
 "rotate" | "notAllowed";
 
+/**  A face box on screen (`PreviewLayout.faces`). */
+export type PreviewFace = {
+	region: TrackedRegionId,
+	/**  The box's corners in order around it. */
+	corners: [PreviewPoint, PreviewPoint, PreviewPoint, PreviewPoint],
+};
+
+export type PreviewFaceMark = {
+	region: TrackedRegionId,
+	chosen: boolean,
+};
+
+/**
+ *  The faces to choose from (`setPreviewOverlay.faces`): each one that is in the picture at the
+ *  paused frame gets a box with its number, yellow and filled when chosen, else white.
+ */
+export type PreviewFacesTarget = {
+	clip: ClipId,
+	faces: PreviewFaceMark[],
+};
+
 /**
  *  A snapping guide in canvas (project) pixels, origin at the canvas' top left. `null` (a
  *  non-finite number) drops the guide.
@@ -5046,6 +5163,8 @@ export type PreviewLayout_Deserialize = {
 	 *  the frame (with or without handles); `None` otherwise.
 	 */
 	region?: PreviewRegion | null,
+	/**  The boxes of `setPreviewOverlay.faces` in the picture at the frame, for clicks on them. */
+	faces: PreviewFace[],
 };
 
 /**
@@ -5078,6 +5197,8 @@ export type PreviewLayout_Serialize = {
 	 *  the frame (with or without handles); `None` otherwise.
 	 */
 	region: PreviewRegion | null,
+	/**  The boxes of `setPreviewOverlay.faces` in the picture at the frame, for clicks on them. */
+	faces: PreviewFace[],
 };
 
 /**
@@ -5195,6 +5316,8 @@ export type PreviewOverlay_Deserialize = {
 	mask?: PreviewMaskTarget | null,
 	/**  The tracking box to draw on a clip (task 0766). `null`: none. */
 	region?: PreviewRegionTarget_Deserialize | null,
+	/**  The numbered face boxes to draw on a clip (task 0775). `null`: none. */
+	faces?: PreviewFacesTarget | null,
 };
 
 /**
@@ -5224,6 +5347,8 @@ export type PreviewOverlay_Serialize = {
 	mask: PreviewMaskTarget | null,
 	/**  The tracking box to draw on a clip (task 0766). `null`: none. */
 	region: PreviewRegionTarget_Serialize | null,
+	/**  The numbered face boxes to draw on a clip (task 0775). `null`: none. */
+	faces: PreviewFacesTarget | null,
 };
 
 /**
@@ -5444,6 +5569,18 @@ export type ProjectState_Serialize = {
 	filePath: string | null,
 	/**  Unsaved changes: the history moved since the last save or open, or a gesture is open. */
 	dirty: boolean,
+};
+
+/**  One saved version, without its project. */
+export type ProjectVersion = {
+	id: string,
+	kind: VersionKind,
+	/**  The user's name for it; empty for the other kinds. Data, not UI text. */
+	name: string,
+	/**  Unix milliseconds. */
+	createdAtMs: number,
+	/**  Length of the timeline, flicks. */
+	duration: Time,
 };
 
 /**
@@ -5963,10 +6100,11 @@ export type RecoveryEntry_Serialize = {
 	savedAtMs: number,
 };
 
-/**  What `blur_tracked_region` adds. */
+/**  What `blur_tracked_regions` adds. */
 export type RegionBlurRequest = {
 	clip: ClipId,
-	region: TrackedRegionId,
+	/**  The regions to blur, 1 to 8. */
+	regions: TrackedRegionId[],
 	mode: FaceBlurMode,
 	/**  `privacy-blur` `strength`, 0.005..=0.15. */
 	strength: number | null,
@@ -6981,6 +7119,15 @@ export type Vec2 = {
 	y: number | null,
 };
 
+/**  Why a version was kept. */
+export type VersionKind = 
+/**  The user asked for it and named it. */
+"manual" | 
+/**  Kept by a save. */
+"auto" | 
+/**  The state another version replaced. */
+"beforeRestore";
+
 /**  Hardware video codecs, by FFmpeg name (e.g. `hevc_videotoolbox`); filled on macOS only. */
 export type VideoAccelerationView = {
 	decoders: string[],
@@ -7255,6 +7402,11 @@ export type MockCommandHandlers = {
     listRecovery: () => RecoveryEntry_Serialize[] | Promise<RecoveryEntry_Serialize[]>,
     restoreRecovery: (args: { id: string }) => null | Promise<null>,
     discardRecovery: (args: { id: string }) => null | Promise<null>,
+    listProjectVersions: () => ProjectVersion[] | Promise<ProjectVersion[]>,
+    createProjectVersion: (args: { name: string }) => ProjectVersion | Promise<ProjectVersion>,
+    restoreProjectVersion: (args: { id: string }) => null | Promise<null>,
+    deleteProjectVersion: (args: { id: string }) => null | Promise<null>,
+    startArchive: (args: { folder: string }) => JobId | Promise<JobId>,
     importMedia: (args: { paths: string[] }) => JobId | Promise<JobId>,
     extractAudio: (args: { media: MediaId[] }) => JobId | Promise<JobId>,
     measureLoudness: () => JobId | Promise<JobId>,
@@ -7346,6 +7498,7 @@ export type MockCommandHandlers = {
     listVoices: () => VoiceInfo[] | Promise<VoiceInfo[]>,
     startTextToSpeech: (args: { clips: ClipId[]; voice: string; rate: number | null }) => JobId | Promise<JobId>,
     startFaceBlur: (args: { request: FaceBlurRequest }) => JobId | Promise<JobId>,
+    startFindFaces: (args: { clip: ClipId }) => JobId | Promise<JobId>,
     startObjectTracking: (args: { request: ObjectTrackingRequest }) => JobId | Promise<JobId>,
     startSceneDetection: (args: { clip: ClipId }) => JobId | Promise<JobId>,
     startStabilization: (args: { clip: ClipId; level: StabilizeLevel }) => JobId | Promise<JobId>,
@@ -7353,7 +7506,7 @@ export type MockCommandHandlers = {
     startAutoReframe: (args: { request: AutoReframeRequest_Deserialize }) => JobId | Promise<JobId>,
     renameTrackedRegion: (args: { region: TrackedRegionId; name: string }) => null | Promise<null>,
     removeTrackedRegion: (args: { region: TrackedRegionId }) => null | Promise<null>,
-    blurTrackedRegion: (args: { request: RegionBlurRequest }) => EffectInstanceId | Promise<EffectInstanceId>,
+    blurTrackedRegions: (args: { request: RegionBlurRequest }) => EffectInstanceId[] | Promise<EffectInstanceId[]>,
     followTrackedRegion: (args: { request: FollowRegionRequest }) => null | Promise<null>,
     attachTrackedRegion: (args: { request: AttachRegionRequest }) => null | Promise<null>,
     splitCaption: (args: { clip: ClipId; at: number }) => ClipId | Promise<ClipId>,
@@ -7479,6 +7632,11 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "list_recovery": return mockCommandHandler(mockHandlers.listRecovery, "list_recovery", args);
             case "restore_recovery": return mockCommandHandler(mockHandlers.restoreRecovery, "restore_recovery", args);
             case "discard_recovery": return mockCommandHandler(mockHandlers.discardRecovery, "discard_recovery", args);
+            case "list_project_versions": return mockCommandHandler(mockHandlers.listProjectVersions, "list_project_versions", args);
+            case "create_project_version": return mockCommandHandler(mockHandlers.createProjectVersion, "create_project_version", args);
+            case "restore_project_version": return mockCommandHandler(mockHandlers.restoreProjectVersion, "restore_project_version", args);
+            case "delete_project_version": return mockCommandHandler(mockHandlers.deleteProjectVersion, "delete_project_version", args);
+            case "start_archive": return mockCommandHandler(mockHandlers.startArchive, "start_archive", args);
             case "import_media": return mockCommandHandler(mockHandlers.importMedia, "import_media", args);
             case "extract_audio": return mockCommandHandler(mockHandlers.extractAudio, "extract_audio", args);
             case "measure_loudness": return mockCommandHandler(mockHandlers.measureLoudness, "measure_loudness", args);
@@ -7570,6 +7728,7 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "list_voices": return mockCommandHandler(mockHandlers.listVoices, "list_voices", args);
             case "start_text_to_speech": return mockCommandHandler(mockHandlers.startTextToSpeech, "start_text_to_speech", args);
             case "start_face_blur": return mockCommandHandler(mockHandlers.startFaceBlur, "start_face_blur", args);
+            case "start_find_faces": return mockCommandHandler(mockHandlers.startFindFaces, "start_find_faces", args);
             case "start_object_tracking": return mockCommandHandler(mockHandlers.startObjectTracking, "start_object_tracking", args);
             case "start_scene_detection": return mockCommandHandler(mockHandlers.startSceneDetection, "start_scene_detection", args);
             case "start_stabilization": return mockCommandHandler(mockHandlers.startStabilization, "start_stabilization", args);
@@ -7577,7 +7736,7 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "start_auto_reframe": return mockCommandHandler(mockHandlers.startAutoReframe, "start_auto_reframe", args);
             case "rename_tracked_region": return mockCommandHandler(mockHandlers.renameTrackedRegion, "rename_tracked_region", args);
             case "remove_tracked_region": return mockCommandHandler(mockHandlers.removeTrackedRegion, "remove_tracked_region", args);
-            case "blur_tracked_region": return mockCommandHandler(mockHandlers.blurTrackedRegion, "blur_tracked_region", args);
+            case "blur_tracked_regions": return mockCommandHandler(mockHandlers.blurTrackedRegions, "blur_tracked_regions", args);
             case "follow_tracked_region": return mockCommandHandler(mockHandlers.followTrackedRegion, "follow_tracked_region", args);
             case "attach_tracked_region": return mockCommandHandler(mockHandlers.attachTrackedRegion, "attach_tracked_region", args);
             case "split_caption": return mockCommandHandler(mockHandlers.splitCaption, "split_caption", args);

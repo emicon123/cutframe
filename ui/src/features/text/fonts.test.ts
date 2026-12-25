@@ -3,7 +3,15 @@ import { afterEach, describe, expect, it } from "vitest";
 import { type FontFamilyInfo, mockCommands } from "@/bindings";
 import { t } from "@/i18n";
 
-import { groupFonts, importToast, isMissingFont, loadFonts, resetFonts, useFontStore } from "./fonts";
+import {
+  groupFonts,
+  importToast,
+  isMissingFont,
+  loadFonts,
+  refreshFonts,
+  resetFonts,
+  useFontStore,
+} from "./fonts";
 
 const font = (family: string, source: FontFamilyInfo["source"]): FontFamilyInfo => ({
   family,
@@ -87,6 +95,16 @@ describe("loadFonts", () => {
     expect(calls).toBe(1);
     expect(useFontStore.getState().fonts).toEqual(FONTS);
     await loadFonts(true);
+    expect(calls).toBe(2);
+  });
+
+  it("refreshes only a list that was fetched", async () => {
+    let calls = 0;
+    mockCommands({ listFonts: () => (calls++, FONTS) });
+    refreshFonts();
+    expect(calls).toBe(0);
+    await loadFonts();
+    refreshFonts();
     expect(calls).toBe(2);
   });
 });

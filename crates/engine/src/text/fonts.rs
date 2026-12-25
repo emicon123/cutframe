@@ -117,6 +117,27 @@ impl FontLibrary {
         self.names.get(&name.to_lowercase()).map(String::as_str)
     }
 
+    /// The font files inside `folder` that have a face of one of `families` (matched
+    /// case-insensitively), each once, sorted.
+    pub fn files_in(&self, folder: &Path, families: &[&str]) -> Vec<PathBuf> {
+        let wanted: HashSet<String> = families.iter().map(|name| name.to_lowercase()).collect();
+        let files: std::collections::BTreeSet<PathBuf> = self
+            .db
+            .faces()
+            .filter(|face| {
+                let family = face.families.first();
+                family.is_some_and(|(name, _)| wanted.contains(&name.to_lowercase()))
+            })
+            .filter_map(|face| match &face.source {
+                fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _) => {
+                    path.starts_with(folder).then(|| path.clone())
+                }
+                fontdb::Source::Binary(_) => None,
+            })
+            .collect();
+        files.into_iter().collect()
+    }
+
     /// The weight of `family`'s face closest to `requested`, among faces of the requested slant
     /// when the family has any (else among all its faces). Ties go to the heavier face. `None`
     /// when the family is not in the library.

@@ -32,10 +32,10 @@ use tauri_specta::Event;
 
 use crate::ipc::IpcError;
 use crate::ipc::events::{
-    AutoReframeReport, BeatDetectionReport, ExportCapabilitiesChanged, ExportReport,
-    FaceBlurReport, JobFinished, JobProgress, JobsChanged, LoudnessReport, MediaJobReport,
-    ObjectTrackingReport, SceneDetectionReport, SilenceAnalysisReport, SoundJobReport,
-    StabilizationReport, TextToSpeechReport, TranscriptionReport,
+    ArchiveReport, AutoReframeReport, BeatDetectionReport, ExportCapabilitiesChanged, ExportReport,
+    FaceBlurReport, FacesFoundReport, JobFinished, JobProgress, JobsChanged, LoudnessReport,
+    MediaJobReport, ObjectTrackingReport, SceneDetectionReport, SilenceAnalysisReport,
+    SoundJobReport, StabilizationReport, TextToSpeechReport, TranscriptionReport,
 };
 use crate::ipc::types::{JobId, JobKind, JobList, JobStage, JobState, JobSummary};
 use crate::media_status::StatusUpdate;
@@ -71,10 +71,14 @@ pub trait JobHost: Send + Sync + 'static {
     fn silence_analysis_report(&self, event: SilenceAnalysisReport);
     /// A beat detection finished (success only), just before its `job-finished`.
     fn beat_detection_report(&self, event: BeatDetectionReport);
+    /// A project was collected into a folder (success only), just before its `job-finished`.
+    fn archive_report(&self, event: ArchiveReport);
     /// How reading texts aloud ended (success only), just before its `job-finished`.
     fn text_to_speech_report(&self, event: TextToSpeechReport);
     /// How a face blur ended (success only), just before its `job-finished`.
     fn face_blur_report(&self, event: FaceBlurReport);
+    /// The faces of a clip were found (just before its `job-finished`).
+    fn faces_found_report(&self, event: FacesFoundReport);
     /// How an object tracking run ended (success only), just before its `job-finished`.
     fn object_tracking_report(&self, event: ObjectTrackingReport);
     /// A clip was split at its scene cuts (success only), just before its `job-finished`.
@@ -256,6 +260,7 @@ impl JobKind {
             Self::SceneDetection => own("scene-detection", BelowNormal, true),
             Self::Stabilization => own("stabilization", BelowNormal, true),
             Self::AutoReframe => own("auto-reframe", BelowNormal, true),
+            Self::Archive => own("archive", BelowNormal, true),
             Self::Export => own("export", BelowNormal, true),
             Self::EncoderProbe => own("encoder-probe", Normal, false),
             Self::Proxy | Self::RenderCache => KindPolicy {
@@ -1466,6 +1471,12 @@ impl JobHost for TauriJobHost {
         }
     }
 
+    fn archive_report(&self, event: ArchiveReport) {
+        if let Err(err) = event.emit(&self.app) {
+            tracing::warn!(%err, "failed to emit archive-report");
+        }
+    }
+
     fn text_to_speech_report(&self, event: TextToSpeechReport) {
         if let Err(err) = event.emit(&self.app) {
             tracing::warn!(%err, "failed to emit text-to-speech-report");
@@ -1475,6 +1486,12 @@ impl JobHost for TauriJobHost {
     fn face_blur_report(&self, event: FaceBlurReport) {
         if let Err(err) = event.emit(&self.app) {
             tracing::warn!(%err, "failed to emit face-blur-report");
+        }
+    }
+
+    fn faces_found_report(&self, event: FacesFoundReport) {
+        if let Err(err) = event.emit(&self.app) {
+            tracing::warn!(%err, "failed to emit faces-found-report");
         }
     }
 
@@ -1567,8 +1584,10 @@ pub(crate) mod tests {
         SoundJob(SoundJobReport),
         SilenceAnalysis(SilenceAnalysisReport),
         BeatDetection(BeatDetectionReport),
+        Archive(ArchiveReport),
         TextToSpeech(TextToSpeechReport),
         FaceBlur(FaceBlurReport),
+        FacesFound(FacesFoundReport),
         ObjectTracking(ObjectTrackingReport),
         SceneDetection(SceneDetectionReport),
         Stabilization(StabilizationReport),
@@ -1661,12 +1680,20 @@ pub(crate) mod tests {
             lock(&self.events).push(Recorded::BeatDetection(event));
         }
 
+        fn archive_report(&self, event: ArchiveReport) {
+            lock(&self.events).push(Recorded::Archive(event));
+        }
+
         fn text_to_speech_report(&self, event: TextToSpeechReport) {
             lock(&self.events).push(Recorded::TextToSpeech(event));
         }
 
         fn face_blur_report(&self, event: FaceBlurReport) {
             lock(&self.events).push(Recorded::FaceBlur(event));
+        }
+
+        fn faces_found_report(&self, event: FacesFoundReport) {
+            lock(&self.events).push(Recorded::FacesFound(event));
         }
 
         fn object_tracking_report(&self, event: ObjectTrackingReport) {

@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use app_core::command::RestoreVersion;
 use app_core::command::{AddCaptions, CaptionOrigin, MergeCaptions, SplitCaption};
 use app_core::command::{
     AddClips, AddMarker, AddTrack, AnimRef, Batch, ClearAnimation, CombineClips, Command,
@@ -25,9 +26,9 @@ use app_core::subtitles::{self, SubtitleFormat};
 use app_core::tracking::TrackedRegionId;
 use app_core::{
     BeatChoice, CanvasBackground, ClipId, Document, Easing, EditPhase, FillerLanguage, FillerMatch,
-    FrameRate, MAX_IPC_FLICKS, Marker, MarkerId, MediaId, Project, ProjectSettings, Rgba8,
-    SilenceSettings, SpeechTrack, Speed, SpeedCurveChoice, Time, TimeRange, TrackId, TrackKind,
-    WordRef,
+    FrameRate, MAX_IPC_FLICKS, Marker, MarkerId, MediaId, Project, ProjectId, ProjectSettings,
+    Rgba8, SilenceSettings, SpeechTrack, Speed, SpeedCurveChoice, Time, TimeRange, TrackId,
+    TrackKind, WordRef,
 };
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -45,6 +46,7 @@ use super::types::{
     SpeechModelInfo, SubtitleImport, TextTemplate, TranscriptionSettings, UpdateInfo, VoiceInfo,
 };
 use super::types::{AudioInput, InputChannel, RecorderInfo};
+use crate::archive;
 use crate::captions::{self, ModelStore, TranscriptionEnv};
 use crate::export;
 use crate::import;
@@ -57,6 +59,7 @@ use crate::relink;
 use crate::sound_jobs::SoundJob;
 use crate::state::{AppState, SaveSnapshot};
 use crate::updater;
+use crate::versions::{ProjectVersion, VersionStore};
 
 /// Name of a project made by `new_project` and of the one open at startup.
 pub const DEFAULT_PROJECT_NAME: &str = "Untitled project";
@@ -1727,13 +1730,16 @@ pub async fn import_fonts_dialog(
     import_font_files(&app, paths).await.map(Some)
 }
 
+/// The folder of the imported fonts.
+fn imported_fonts_dir(app: &AppHandle) -> Result<PathBuf, IpcError> {
+    let data = app.path().app_data_dir()?;
+    Ok(data.join(crate::fonts::IMPORTED_FONTS_DIR))
+}
+
 /// Copies and loads `paths` off the async runtime (hashing and the library rebuild block), then
 /// redraws the preview so titles with a newly available family re-render.
 async fn import_font_files(app: &AppHandle, paths: Vec<PathBuf>) -> Result<FontImport, IpcError> {
-    let into = app
-        .path()
-        .app_data_dir()?
-        .join(crate::fonts::IMPORTED_FONTS_DIR);
+    let into = imported_fonts_dir(app)?;
     let state = app.state::<AppState>();
     let fonts = state.fonts.clone();
     let report = tauri::async_runtime::spawn_blocking(move || {
@@ -2063,12 +2069,15 @@ pub async fn open_project(
     path: String,
 ) -> Result<(), IpcError> {
     let path = std::path::absolute(PathBuf::from(path)).map_err(|err| IpcError::io(&err))?;
+    let fonts = state.fonts.clone();
+    let imported_fonts = imported_fonts_dir(&app)?;
     let (path, loaded) = tauri::async_runtime::spawn_blocking(move || {
         let loaded = project_file::read_project_file(&path).map(|mut loaded| {
             // ADR-0002 §7: media next to the project (relative path) wins over the absolute path.
             media_paths::resolve_paths(&mut loaded.project, &path);
             // The project's LUTs (task 0540 §B); a missing or broken file is left out.
             let luts = crate::luts::read_all(&loaded.project);
+            add_archived_fonts(&fonts, &loaded.project, &path, &imported_fonts);
             (loaded, luts)
         });
         (path, loaded)
@@ -2084,6 +2093,24 @@ pub async fn open_project(
     state.prefetch_previews(None);
     state.record_recent(entry).await;
     Ok(())
+}
+
+/// Adds the fonts of the archive around the project at `file` that `project` misses (design
+/// `versions-archive.md` §4.3). Never a reason not to open the project: failures are logged.
+fn add_archived_fonts(fonts: &crate::fonts::Fonts, project: &Project, file: &Path, into: &Path) {
+    // Waits for the font scan only when there is a folder to look at.
+    if !file.with_file_name(archive::FONTS_DIR).is_dir() {
+        return;
+    }
+    fonts.wait_ready();
+    let missing = archive::missing_fonts(project, file, &fonts.handle.library());
+    if missing.is_empty() {
+        return;
+    }
+    match fonts.handle.import(&missing, into) {
+        Ok(report) => tracing::info!(families = ?report.families, "fonts of the archive added"),
+        Err(err) => tracing::warn!(%err, "cannot add the fonts of the archive"),
+    }
 }
 
 /// Saves to the open project's file. Returns `false` if the project has no file yet: nothing was
@@ -2141,11 +2168,166 @@ async fn write(
     .await?;
     written.map_err(|err| IpcError::io(&err))?;
     let mut entry = RecentEntry::new(&snapshot.project, &path);
+    keep_version(app, &snapshot, path.clone()).await;
     state.mark_saved(app, &snapshot, path)?;
     // An export cover made before the project had a file (task 0650).
     entry.custom_cover = state.take_cover_override(snapshot.project.id);
     state.record_recent(entry).await;
     Ok(())
+}
+
+/// Keeps an automatic version after a save when one is due (design `versions-archive.md` §3.2).
+/// The save has succeeded: a failure here is only logged.
+async fn keep_version(app: &AppHandle, snapshot: &SaveSnapshot, path: PathBuf) {
+    let project = std::sync::Arc::clone(&snapshot.project);
+    let store = versions(app, project.id);
+    let kept = tauri::async_runtime::spawn_blocking(move || {
+        store?
+            .record_save(&project, &path, std::time::SystemTime::now())
+            .map_err(|err| IpcError::io(&err))
+    })
+    .await
+    .map_err(IpcError::from)
+    .flatten();
+    if let Err(err) = kept {
+        tracing::warn!(%err, "cannot keep a version of the saved project");
+    }
+}
+
+/// The versions of `project`.
+fn versions(app: &AppHandle, project: ProjectId) -> Result<VersionStore, IpcError> {
+    Ok(VersionStore::new(&app.path().app_data_dir()?, project))
+}
+
+/// The saved versions of the open project, newest first (F3.59): the ones the user named, those
+/// kept by saves and those a restore replaced.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn list_project_versions(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<ProjectVersion>, IpcError> {
+    let store = versions(&app, state.root_snapshot().id)?;
+    tauri::async_runtime::spawn_blocking(move || store.list())
+        .await?
+        .map_err(|err| IpcError::io(&err))
+}
+
+/// Keeps the open project as it is now, unsaved edits included, as a version called `name`. It
+/// stays until it is deleted. Does not save the project and is not an undo step.
+///
+/// Errors: `invalidEdit` (a blank name or one over 100 characters), `io`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn create_project_version(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    name: String,
+) -> Result<ProjectVersion, IpcError> {
+    let snapshot = state.save_snapshot();
+    let store = versions(&app, snapshot.project.id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let now = std::time::SystemTime::now();
+        store.create(&snapshot.project, snapshot.file_path.as_deref(), &name, now)
+    })
+    .await?
+}
+
+/// Replaces the open project with its version `id`, as one undo step (`restoreVersion`). The
+/// file on disk stays as it is until the next save. The replaced state is kept as a version
+/// first. Media relinked since then keeps its new place.
+///
+/// Errors: `fileNotFound` (no such version), those of `openProject`, `io` (the replaced state
+/// could not be kept; nothing changed), `invalidEdit` (another project was opened meanwhile).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn restore_project_version(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: Uuid,
+) -> Result<(), IpcError> {
+    let snapshot = state.save_snapshot();
+    let store = versions(&app, snapshot.project.id)?;
+    let (version, luts) = tauri::async_runtime::spawn_blocking(move || {
+        let mut version = store.load(id)?.project;
+        let file = snapshot.file_path.as_deref();
+        if let Some(file) = file {
+            media_paths::resolve_paths(&mut version, file);
+        }
+        store
+            .record_before_restore(&snapshot.project, file, std::time::SystemTime::now())
+            .map_err(|err| IpcError::io(&err))?;
+        let luts = crate::luts::read_all(&version);
+        Ok::<_, IpcError>((version, luts))
+    })
+    .await??;
+    // Added, not replaced: undo needs the LUTs of the state before.
+    for (id, lut) in luts {
+        if !state.luts.contains(id) {
+            state.insert_lut(id, lut);
+        }
+    }
+    state.edit(&app, |doc| {
+        doc.execute(Box::new(RestoreVersion::new(version)))
+            .map(Some)
+    })?;
+    // The version may use media that was removed since, and may be gone from the disk.
+    state.check_media();
+    state.prefetch_previews(None);
+    Ok(())
+}
+
+/// Deletes version `id` of the open project. One that is gone already is fine.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn delete_project_version(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: Uuid,
+) -> Result<(), IpcError> {
+    let store = versions(&app, state.root_snapshot().id)?;
+    tauri::async_runtime::spawn_blocking(move || store.delete(id))
+        .await?
+        .map_err(|err| IpcError::io(&err))
+}
+
+/// Starts collecting the open project as it is now, unsaved edits included, into a new folder
+/// named after it inside `folder` (absolute): the project file and a copy of every media file,
+/// LUT and imported font it uses (F3.60). The open project stays as it is. Progress comes as
+/// `jobProgress` with stage `copyingFiles` (bytes), then `archiveReport` and `jobFinished`;
+/// `cancelJob` stops it and deletes the new folder, as a failure does.
+///
+/// Errors: `busy` (one is running), `invalidEdit` (`folder` is not absolute). The job fails with
+/// `diskFull` or `io`; a file that is not there is no failure but listed in the report.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn start_archive(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    folder: String,
+) -> Result<JobId, IpcError> {
+    let project = state.save_snapshot().project;
+    let fonts = state.fonts.clone();
+    let imported = imported_fonts_dir(&app)?;
+    let contents = tauri::async_runtime::spawn_blocking(move || {
+        fonts.wait_ready();
+        let library = fonts.handle.library();
+        let fonts = library.files_in(&imported, &project.font_families());
+        archive::Contents { project, fonts }
+    })
+    .await?;
+    archive::start(
+        &state.jobs,
+        &state.archive,
+        std::sync::Arc::clone(&state.exported_files),
+        contents,
+        PathBuf::from(folder),
+    )
 }
 
 /// Changes canvas size, frame rate and sample rate as one undoable entry. Clip times are kept
@@ -2237,6 +2419,7 @@ pub fn confirm_close(app: AppHandle) -> Result<(), IpcError> {
     if let Some(state) = app.try_state::<AppState>() {
         state.exports.cancel(&state.jobs);
         state.transcription.cancel(&state.jobs);
+        state.archive.cancel(&state.jobs);
     }
     let window = app
         .get_webview_window(crate::MAIN_WINDOW)
@@ -3633,18 +3816,47 @@ pub async fn start_face_blur(
     state: State<'_, AppState>,
     request: FaceBlurRequest,
 ) -> Result<JobId, IpcError> {
-    let env = crate::face_blur::FaceBlurEnv {
+    let env = face_blur_env(&state)?;
+    let request = crate::face_blur::Request {
+        clip: request.clip,
+        action: crate::face_blur::Action::Blur {
+            mode: request.mode,
+            strength: request.strength,
+        },
+    };
+    crate::face_blur::start(&state.jobs, env, state.open_timeline(), request)
+}
+
+/// Finds the faces in `clip` and stores each as a tracked region of kind `face` (one undoable
+/// edit, `findFaces`) for the user to choose from; nothing is blurred. Returns the job id at once.
+/// A face stored before is kept as it is (its track may grow). Progress as `startFaceBlur`; then
+/// `facesFoundReport` (success only, also when no face was found) and `jobFinished`. Shares the
+/// detections and the one-at-a-time slot of `startFaceBlur`.
+///
+/// Errors as `startFaceBlur`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn start_find_faces(state: State<'_, AppState>, clip: ClipId) -> Result<JobId, IpcError> {
+    let request = crate::face_blur::Request {
+        clip,
+        action: crate::face_blur::Action::Find,
+    };
+    crate::face_blur::start(
+        &state.jobs,
+        face_blur_env(&state)?,
+        state.open_timeline(),
+        request,
+    )
+}
+
+fn face_blur_env(state: &AppState) -> Result<crate::face_blur::FaceBlurEnv, IpcError> {
+    Ok(crate::face_blur::FaceBlurEnv {
         slot: std::sync::Arc::clone(&state.face_blur),
         cache: state.previews.cache(),
         load: std::sync::Arc::new(crate::face_blur::load_yunet),
         effect: crate::face_blur::privacy_blur(&state.effects)?,
-    };
-    let request = crate::face_blur::Request {
-        clip: request.clip,
-        mode: request.mode,
-        strength: request.strength,
-    };
-    crate::face_blur::start(&state.jobs, env, state.open_timeline(), request)
+    })
 }
 
 /// Follows the box drawn on the frame at `request.at` through `request.clip`'s used source range
@@ -3830,67 +4042,51 @@ pub fn remove_tracked_region(
     Ok(())
 }
 
-/// Adds one `privacy-blur` following the region to `request.clip` (`blurTrackedObject`; centre,
-/// width and height keyframed, held at the ends of the region's span); returns its instance id.
-/// Errors: `invalidEdit` (unknown clip or region, a region of another media or never inside the
-/// clip, strength outside 0.005..=0.15), `trackLocked`, `unavailable` (`privacy-blur` not
-/// installed or without the expected params).
+/// Adds one `privacy-blur` per region to `request.clip`, each following its region, as one
+/// undoable edit (`blurFaces` when all are faces, else `blurTrackedObject`); returns the instance
+/// ids. A face is blurred only while it is there; an object's blur is held at the ends of its
+/// span. A region that already has its blur on the clip gets that one rewritten, not a second.
+/// Regions never visible inside the clip are skipped.
+/// Errors: `invalidEdit` (unknown clip or region, a region of another media or not inside the
+/// clip, no region or more than 8, none ever visible, strength outside 0.005..=0.15),
+/// `trackLocked`, `unavailable` (`privacy-blur` not installed or without the expected params).
 #[tauri::command]
 #[specta::specta]
 #[tracing::instrument(skip_all, err(Debug, level = "warn"))]
-pub fn blur_tracked_region(
+pub fn blur_tracked_regions(
     app: AppHandle,
     state: State<'_, AppState>,
     request: RegionBlurRequest,
-) -> Result<app_core::effects::EffectInstanceId, IpcError> {
-    use app_core::effects::{EffectSettings, ParamValue};
+) -> Result<Vec<app_core::effects::EffectInstanceId>, IpcError> {
     let effect = crate::face_blur::privacy_blur(&state.effects)?;
-    if !(request.strength.is_finite()
-        && crate::face_blur::STRENGTH_RANGE.contains(&request.strength))
-    {
-        return Err(IpcError::InvalidEdit(
-            "strength is outside 0.005..=0.15".into(),
-        ));
-    }
-    let settings = EffectSettings {
-        params: [
-            (
-                "mode".to_owned(),
-                ParamValue::Choice(request.mode.choice().to_owned()),
-            ),
-            ("strength".to_owned(), ParamValue::Number(request.strength)),
-        ]
-        .into_iter()
-        .collect(),
-        ..EffectSettings::default()
-    };
-    let id = state.edit(&app, |doc| {
+    let settings = crate::face_blur::blur_settings(request.mode, request.strength)?;
+    let ids = state.edit(&app, |doc| {
         let project = doc.project();
         let (_, clip) = project
             .clip(request.clip)
             .ok_or(CommandError::ClipNotFound(request.clip))?;
-        let track = project
-            .regions_of_clip(clip)
-            .find(|r| r.id == request.region)
-            .map(|r| r.track.clone())
-            .ok_or(CommandError::InvalidValue)?;
-        let rate = project.settings.frame_rate;
-        let command = app_core::command::AddFaceBlurs::new(
+        let mut regions: Vec<&app_core::tracking::TrackedRegion> = Vec::new();
+        for id in &request.regions {
+            let region = project
+                .regions_of_clip(clip)
+                .find(|r| r.id == *id)
+                .ok_or(CommandError::InvalidValue)?;
+            if regions.iter().all(|r| r.id != region.id) {
+                regions.push(region);
+            }
+        }
+        let command = app_core::command::AddFaceBlurs::for_regions(
             request.clip,
             effect.clone(),
             settings.clone(),
-            vec![track],
-            app_core::tracking::KeyframeOptions::for_object(rate),
-        )
-        .with_label(HistoryLabel::BlurTrackedObject);
+            &regions,
+            project.settings.frame_rate,
+        );
         let ids = command.instance_ids(project);
         doc.execute(Box::new(command))?;
-        ids.first()
-            .copied()
-            .map(Some)
-            .ok_or(CommandError::InvalidValue)
+        Ok(Some(ids))
     })?;
-    id.ok_or_else(|| IpcError::Internal("no instance added".into()))
+    Ok(ids.unwrap_or_default())
 }
 
 /// Keys `request.follower`'s position so it moves with the region as `request.source` shows it

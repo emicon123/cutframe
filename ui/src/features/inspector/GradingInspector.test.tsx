@@ -66,6 +66,7 @@ function adjust(params: EffectInstanceView_Serialize["params"] = {}): EffectInst
     mix: { value: 1 },
     params,
     lut: null,
+    region: null,
     missing: false,
   };
 }

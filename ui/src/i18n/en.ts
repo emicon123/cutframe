@@ -39,6 +39,7 @@ import {
   type UiLanguage,
   type VideoCodec,
   type VoiceEffectKind,
+  type VersionKind,
 } from "@/bindings";
 import type {
   CompressorPreset,
@@ -131,6 +132,9 @@ export const en = {
     exportSubtitles: "Export subtitles…",
     export: "Export…",
     projectSettings: "Project settings…",
+    /** F3.59, F3.60 (design `versions-archive.md` §2). */
+    versions: "Project versions…",
+    collect: "Collect project files…",
     exit: "Exit",
     /** Name of the project file type in the native open/save dialogs. */
     filterName: `${APP_NAME} project`,
@@ -194,6 +198,44 @@ export const en = {
     restoreItem: (name: string) => `Restore “${name}”`,
     discardItem: (name: string) => `Discard “${name}”`,
     later: "Later",
+  },
+  /** File → Project versions… (F3.59). */
+  versions: {
+    title: "Project versions",
+    description:
+      "Go back to an earlier state of this project. Saving also keeps a version every 10 minutes, the newest 20 stay.",
+    name: "Keep the project as it is now",
+    namePlaceholder: "Name, e.g. Before the new intro",
+    keep: "Keep version",
+    list: "Versions",
+    empty: "No versions yet",
+    kinds: { auto: "Automatic", beforeRestore: "Before restoring" } satisfies Record<
+      Exclude<VersionKind, "manual">,
+      string
+    >,
+    /** E.g. "Nov 22, 2026, 3:04 PM · 4:10": when it was kept and how long the video was. */
+    details: (time: string, duration: string) => `${time} · ${duration}`,
+    restore: "Restore",
+    restoreItem: (name: string) => `Restore “${name}”`,
+    delete: "Delete",
+    deleteItem: (name: string) => `Delete “${name}”`,
+    /** Takes the question after a click on Delete back. */
+    keepIt: "Keep",
+    restored: (name: string) => `Restored “${name}”`,
+    undoHint: "Undo takes you back to where you were.",
+    close: "Close",
+  },
+  /** File → Collect project files… (F3.60). */
+  archive: {
+    folderTitle: "Choose where to put the project folder",
+    started: "Collecting project files…",
+    done: "The project and all its files are in one folder",
+    incomplete: (count: number) =>
+      count === 1
+        ? "Project collected, but 1 file was not found"
+        : `Project collected, but ${count} files were not found`,
+    failed: "The project could not be collected",
+    busy: "The project is already being collected",
   },
   projectSettings: {
     title: "Project settings",
@@ -866,6 +908,7 @@ export const en = {
       clearAnimation: "Clear Animation",
       applySplitLayout: "Apply Split Layout",
       blurFaces: "Blur Faces",
+      findFaces: "Find Faces",
       trackObject: "Track Object",
       renameTrackedObject: "Rename Tracked Object",
       removeTrackedObject: "Delete Tracked Object",
@@ -892,6 +935,7 @@ export const en = {
       stabilizeClip: "Stabilise Clip",
       removeStabilization: "Turn Off Stabilisation",
       autoReframe: "Auto Reframe",
+      restoreVersion: "Restore Version",
     } satisfies Record<HistoryLabel, string>,
     /** Shown for a key this UI build does not know. */
     unknown: "Last Action",
@@ -1088,6 +1132,7 @@ export const en = {
         analysingNoise: "Learning the noise",
         analysingSpeech: "Listening for pauses",
         detectingBeats: "Detecting beats",
+        copyingFiles: "Collecting project files",
         synthesisingSpeech: "Reading aloud",
         aligningTake: "Aligning the voiceover",
         makingProxy: "Making proxy",
@@ -1599,7 +1644,8 @@ export const en = {
     },
     faceBlur: {
       title: "Blur faces",
-      button: "Blur faces",
+      button: "Blur all faces",
+      find: "Find faces",
       mode: "Face blur style",
       modes: { blur: "Blur", mosaic: "Mosaic" } satisfies Record<FaceBlurMode, string>,
       strength: "Strength",
@@ -1620,6 +1666,22 @@ export const en = {
         n === 1
           ? "1 more face skipped: at most 8 are blurred per run."
           : `${n} more faces skipped: at most 8 are blurred per run.`,
+      findFailed: "Finding faces failed",
+      found: (n: number) => (n === 1 ? "Found 1 face" : `Found ${n} faces`),
+      meetings: "Some faces passed each other, so one person can be listed more than once: tick every entry.",
+      leftOut: (n: number) =>
+        n === 1 ? "1 smaller face was left out." : `${n} smaller faces were left out.`,
+      list: "Faces found in this clip",
+      choose: "Tick the faces to blur",
+      chooseAll: "All",
+      chooseNone: "None",
+      chooseFace: (name: string) => `Choose ${name}`,
+      boxes: "Show boxes on the preview",
+      blurChosen: (n: number) => (n === 0 ? "Blur selected" : `Blur selected (${n})`),
+      tooMany: (max: number) => `At most ${max} faces can be blurred at once.`,
+      returning:
+        "Someone who leaves the picture comes back as a new face. Watch the whole clip before you export.",
+      isBlurred: "blurred",
     },
     /**
      * Tracked objects (F3.38, task 0766; design `region-tracking.md` §7.2): track an object drawn

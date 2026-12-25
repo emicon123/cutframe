@@ -334,6 +334,7 @@ download, the job), `app_core::{captions, subtitles}`, `engine::speech`, `crates
 | Command | Returns | Notes |
 |---|---|---|
 | `startFaceBlur(request)` | `JobId` | `FaceBlurRequest { clip, mode: "blur" \| "mosaic", strength }` (`strength` 0.005..=0.15); stage `detectingFaces` (analysed grid frames / total, cached ones done at once), then `face-blur-report` and `job-finished`. The result is one `privacy-blur` instance per face (centre, width, height keyframed; `mix` hold keys where the face is gone), applied as one undo step `blurFaces` once no gesture is open. Immediate `busy`, `invalidEdit` (unknown clip, not a video/image/freeze clip, strength out of range), `trackLocked`, `unavailable` (media offline, `privacy-blur` missing or without its params, source range over 60 min); job results `cancelled` (also when the project was replaced), `unavailable` / `io` (decode), `invalidEdit` (clip deleted meanwhile), `trackLocked`, `internal` (model) |
+| `startFindFaces(clip)` | `JobId` | task 0775. The same analysis, cache, slot, stage, checks and errors, but blurs nothing: it stores the faces as `TrackedRegion`s of kind `face` in one undo step `findFaces` (none when every face is known), then sends `faces-found-report { jobId, clip, faces, added, skipped, meetings }`: all the clip's faces the run saw, how many are new, how many did not fit, and how often two faces met so that their tracks were cut |
 
 Cancel is `cancelJob`; quit cancels it. No frames, detections or keyframes cross IPC: the new
 instances arrive in the next `ProjectState`. Backend: `src-tauri/src/face_blur.rs` (`FaceBlurSlot`,
@@ -347,7 +348,7 @@ the `faces-v1.json` cache, the job, the `Detect` seam), `engine::media::analysis
 | `startObjectTracking(request)` | `JobId` | `ObjectTrackingRequest { clip, at, center, size }` (box in the clip's upright source, 0..1, at least 2 % per side, inside the picture; `at` = the playhead, inside the clip). Stage `trackingObject` (frames followed / frames of the used range, both directions), then `object-tracking-report` and `job-finished`. Stores one `TrackedRegion` as one undo step `trackObject` once no gesture is open. Immediate `busy`, `invalidEdit` (unknown clip, not a video media clip, `at` outside, bad box), `trackLocked`, `unavailable` (offline, range over 60 min); job results `cancelled` (also when the project was replaced), `unavailable` / `io` (decode), `invalidEdit` (clip deleted or its media changed meanwhile) |
 | `renameTrackedRegion(region, name)` | — | `renameTrackedObject`; blank = default name ("Object {number}", shown by the UI). `invalidEdit` |
 | `removeTrackedRegion(region)` | — | `removeTrackedObject`; keyframes made from it stay. `invalidEdit` |
-| `blurTrackedRegion(request)` | `EffectInstanceId` | `RegionBlurRequest { clip, region, mode, strength }`: one `privacy-blur` following the region (`blurTrackedObject`). `invalidEdit`, `trackLocked`, `unavailable` (`privacy-blur` missing) |
+| `blurTrackedRegions(request)` | `EffectInstanceId[]` | `RegionBlurRequest { clip, regions, mode, strength }`: one `privacy-blur` per region (1 to 8 different ones), all one undo step `blurTrackedObject`; a region already blurred in the clip gets its blur rewritten. `EffectInstanceView.region` tells whose blur it is. `invalidEdit`, `trackLocked`, `unavailable` (`privacy-blur` missing) |
 | `followTrackedRegion(request)` | — | `FollowRegionRequest { follower, source, region, at }`: keys the follower's position (`followObject`), keeping its offset from the object at `at`. `invalidEdit`, `trackLocked` |
 | `attachTrackedRegion(request)` | — | `AttachRegionRequest { instance, region }`: keys the effect's point (and size for `privacy-blur` / `mask`) to a region of the same clip (`followObject`). `invalidEdit`, `trackLocked` |
 
@@ -416,6 +417,18 @@ it measured are left out. `sound-job-report`, then `job-finished`.
 
 Backend: `src-tauri/src/beats.rs`, `engine::beats` (onsets), `app_core::beats` (tracker, choice).
 
+### 4.6h Versions and archive (task 0800, design `versions-archive.md` §5)
+
+| Command | Returns | Notes |
+|---|---|---|
+| `listProjectVersions()` | `ProjectVersion[]` | Kept versions of the open project, newest first; unreadable files are left out |
+| `createProjectVersion(name)` | `ProjectVersion` | Keeps the committed project under a name of 1 to 100 characters |
+| `restoreProjectVersion(id)` | — | Keeps the present state first, then one undo step (`restoreVersion`) |
+| `deleteProjectVersion(id)` | — | Deletes it for good |
+| `startArchive(folder)` | `JobId` | Copies the project and its files into a new folder there; job kind `archive`, stage `copyingFiles`, then `archive-report` and `job-finished`; immediate `busy`; job result `diskFull` |
+
+Backend: `src-tauri/src/versions.rs`, `src-tauri/src/archive.rs`.
+
 ### 4.7 Preview placement
 
 | Command | Arguments | Returns | Notes |
@@ -426,7 +439,7 @@ Backend: `src-tauri/src/beats.rs`, `engine::beats` (onsets), `app_core::beats` (
 | `setPreviewQuality` | `quality: PreviewQuality` (`full` / `half` / `quarter`) | — | Render size divided by 1, 2, 4 (render-graph §8); a UI preference, next frame, also while playing |
 | `setPreviewCompare` | `enabled: bool` | — | Task 0540; the before/after split (left without filters, `adjust`, effects and adjustment clips, right with them, a white divider); preview and `renderFrame` only, never saved or exported; reset to off on project close |
 | `setPreviewView` | `view: PreviewView { zoom: { kind: "fit" } \| { kind: "percent", percent }, panX, panY }` | — | `percent` clamped to `PREVIEW_ZOOM_MIN_PERCENT..=PREVIEW_ZOOM_MAX_PERCENT` (25–400), pan in canvas fractions from the centre clamped to ±0.5 (`null` = 0), ignored at `fit`; black outside the canvas |
-| `setPreviewOverlay` | `overlay: PreviewOverlay { selected: ClipId[], guides: ({ axis: "vertical", x } \| { axis: "horizontal", y })[], pixelRatio }` | — | Task 0360. What the engine draws over the paused picture: outlines on the selected clips' layers, handles on the handle clip, guides in canvas pixels. `pixelRatio` (`devicePixelRatio`) clamped to 0.5–8, `null` = 1; a `null` guide coordinate drops the guide; at most 32 guides. Optional `mask` (task 0560) and `region: { clip, draft?: RegionBox, tracked?: TrackedRegionId }` (task 0766: the box being drawn in source UV, white; a stored region's box at the frame, yellow); `PreviewLayout.region { clip, origin, uAxis, vAxis }` maps source UV to window pixels for the drag. Send on selection change, guide change (≤ once per animation frame), DPR change and start-up |
+| `setPreviewOverlay` | `overlay: PreviewOverlay { selected: ClipId[], guides: ({ axis: "vertical", x } \| { axis: "horizontal", y })[], pixelRatio }` | — | Task 0360. What the engine draws over the paused picture: outlines on the selected clips' layers, handles on the handle clip, guides in canvas pixels. `pixelRatio` (`devicePixelRatio`) clamped to 0.5–8, `null` = 1; a `null` guide coordinate drops the guide; at most 32 guides. Optional `mask` (task 0560) and `region: { clip, draft?: RegionBox, tracked?: TrackedRegionId }` (task 0766: the box being drawn in source UV, white; a stored region's box at the frame, yellow); `PreviewLayout.region { clip, origin, uAxis, vAxis }` maps source UV to window pixels for the drag. Optional `faces: { clip, faces: { region, chosen }[] }` (task 0775): numbered boxes of the faces to choose from; `PreviewLayout.faces { region, corners }[]` are those at the frame, for clicks. Send on selection change, guide change (≤ once per animation frame), DPR change and start-up |
 | `getPreviewLayout` | — | `PreviewLayout` | Task 0360. The last `preview-layout` (start-up, webview reload); empty without an engine or before the first paused frame |
 
 `setPreviewRect` and `setPreviewVisible` are called by a `ResizeObserver` in `PreviewArea`, not by a
@@ -542,6 +555,7 @@ jobs are logged in `JobHandle::finish` (`warn`; `cancelled` at `info`). Log file
 | `transcription-report` | `{ jobId, track?, captions, language }` | Once per successful transcription, just before its `job-finished`; `track` is `null` when nothing was recognised |
 | `silence-analysis-report` | `{ jobId, track, suggestedThresholdDb }` | Once per successful silence analysis, just before its `job-finished` |
 | `beat-detection-report` | `{ jobId, clip, beats, bpm? }` | Once per successful beat detection, just before its `job-finished`; `beats` 0 = no steady beat, nothing changed |
+| `archive-report` | `{ jobId, path, missing }` | Once per successful archive, just before its `job-finished`; `path` is the new project file, `missing` the names of files that were not there to copy |
 | `text-to-speech-report` | `{ jobId, clips, skipped, overlapping }` | Once per successful text to speech, just before its `job-finished`; `skipped`: texts blank or deleted meanwhile; `overlapping`: lines that sound into the next one |
 | `face-blur-report` | `{ jobId, clip, effects, skipped }` | Once per successful face blur, just before its `job-finished`; `effects` are the added instance ids in stack order (empty: no face found, nothing added); `skipped` counts faces over the cap of 8 |
 | `object-tracking-report` | `{ jobId, clip, region?, coveredStart?, coveredEnd?, partial, failure? }` | Once per successful tracking run, just before its `job-finished`; `region` is the stored region, `coveredStart..coveredEnd` the timeline span of `clip` it covers, `partial` = lost before at least one end of the clip; with nothing stored `failure` is `noDetail` (a box without texture) or `lostAtStart` |

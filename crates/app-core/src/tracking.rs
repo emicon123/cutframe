@@ -11,7 +11,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::media::MediaId;
+use crate::media::{MediaId, MediaKind};
 use crate::model::Clip;
 use crate::props::{Animated, Easing, Keyframe, Vec2};
 use crate::time::{FrameRate, Time};
@@ -27,6 +27,10 @@ pub const MAX_SAMPLES: usize = 100_000;
 
 /// Most tracked regions one project may hold.
 pub const MAX_TRACKED_REGIONS: usize = 256;
+/// Most faces one "Find faces" run stores (task 0775): the largest ones are kept.
+pub const MAX_FOUND_FACES: usize = 64;
+/// Most regions one blur command follows: each is three GPU passes at source size.
+pub const MAX_BLURRED_REGIONS: usize = 8;
 /// Longest user name of a tracked region, in chars.
 pub const MAX_REGION_NAME: usize = 100;
 /// Thinning tolerance of stored tracks' centres, picture fractions (1 px of a 1920 px picture).
@@ -48,6 +52,25 @@ pub enum TrackedRegionKind {
     Object,
     /// Found by the face detector ("Find faces").
     Face,
+}
+
+impl TrackedRegionKind {
+    /// Whether a region of this kind may belong to media of kind `media`: objects are tracked in
+    /// videos, faces are found in videos and photos.
+    pub fn fits(self, media: MediaKind) -> bool {
+        match self {
+            Self::Object => media == MediaKind::Video,
+            Self::Face => matches!(media, MediaKind::Video | MediaKind::Image),
+        }
+    }
+
+    /// The keyframe options of a region of this kind at the project's `rate`.
+    pub fn keyframe_options(self, rate: FrameRate) -> KeyframeOptions {
+        match self {
+            Self::Object => KeyframeOptions::for_object(rate),
+            Self::Face => KeyframeOptions::for_rate(rate),
+        }
+    }
 }
 
 /// A region of a media file followed over time, kept in the project so several followers can use
@@ -245,13 +268,9 @@ pub fn region_keyframes(
         return None;
     }
     let padded = |center: Vec2, size: Vec2| -> Values {
-        let (lo, hi) = options.size_range;
-        [
-            center.x,
-            center.y,
-            (size.x * options.pad.x).clamp(lo, hi),
-            (size.y * options.pad.y).clamp(lo, hi),
-        ]
+        let (x, width) = fit_side(center.x, size.x * options.pad.x, options.size_range);
+        let (y, height) = fit_side(center.y, size.y * options.pad.y, options.size_range);
+        [x, y, width, height]
     };
     // A single observation (a photo, a freeze frame): the region is there for the whole clip.
     if track.samples.len() == 1 {
@@ -364,6 +383,21 @@ pub fn region_keyframes(
     })
 }
 
+/// Centre and length of one box side, clamped to `range`. A side longer than the range (an object
+/// right in front of the camera) is first cut to the picture: shortening it about its own centre
+/// would uncover the edge the object still reaches.
+fn fit_side(center: f32, length: f32, (lo, hi): (f32, f32)) -> (f32, f32) {
+    if length <= hi {
+        return (center, length.max(lo));
+    }
+    let start = (center - length / 2.0).max(0.0);
+    let end = (center + length / 2.0).min(1.0);
+    if end <= start {
+        return (center, hi);
+    }
+    ((start + end) / 2.0, (end - start).clamp(lo, hi))
+}
+
 fn constant(v: Values) -> RegionKeyframes {
     RegionKeyframes {
         center: Animated::constant(Vec2 { x: v[0], y: v[1] }),
@@ -410,6 +444,7 @@ fn thin(
     keep
 }
 
+pub mod faces;
 pub mod follow;
 pub mod reframe;
 

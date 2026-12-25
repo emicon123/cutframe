@@ -12,6 +12,8 @@
 //! - `/filmstrip/<mediaId>?tile=<n>&v=<v>`: JPEG strip of the tile's frames side by side, each
 //!   `frameWidth x 96` (video).
 //! - `/waveform/<mediaId>?v=<v>`: binary waveform, `CFWF` layout (video with audio, audio).
+//! - `/face/<regionId>?v=<v>`: 96 x 96 JPEG of a found face (a tracked region of kind `face`, task
+//!   0775) where it is largest in the picture; `v` is its media's version.
 //! - `/cover/<hash>`: JPEG cover of a recent project (home screen), by content hash (no `v`: the
 //!   hash is the content key). From the covers folder, else copied there from the preview cache's
 //!   poster; `400` unless 32 lowercase hex characters, `404` when neither has it.
@@ -31,9 +33,10 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use app_core::effects::{EffectCatalog, EffectId};
+use app_core::tracking::{RegionSample, TrackedRegionId, TrackedRegionKind};
 use app_core::{MediaAsset, MediaId, Project};
 use crossbeam_channel::{Sender, TrySendError};
-use engine::media::cache::{Product, valid_hash};
+use engine::media::cache::{FaceCrop, Product, valid_hash};
 use tauri::http::{Response, StatusCode};
 use tauri::{Manager, Runtime};
 
@@ -69,6 +72,11 @@ pub enum Route {
         id: EffectId,
         version: u32,
     },
+    /// The picture of a found face, by tracked region (task 0775).
+    Face {
+        id: TrackedRegionId,
+        version: String,
+    },
     PreviewFrame,
 }
 
@@ -96,6 +104,17 @@ pub fn parse(path: &str, query: &str) -> Result<Route, StatusCode> {
                 .and_then(|v| v.parse::<u32>().ok())
                 .ok_or(StatusCode::BAD_REQUEST)?;
             return Ok(Route::EffectPreview { id, version });
+        }
+        ["face", id] => {
+            let id = id
+                .parse::<uuid::Uuid>()
+                .map(TrackedRegionId)
+                .map_err(|_| StatusCode::BAD_REQUEST)?;
+            let version = param("v")
+                .filter(|v| !v.is_empty())
+                .ok_or(StatusCode::BAD_REQUEST)?
+                .to_owned();
+            return Ok(Route::Face { id, version });
         }
         [kind @ ("poster" | "filmstrip" | "waveform"), id] => (*kind, *id),
         _ => return Err(StatusCode::NOT_FOUND),
@@ -208,6 +227,23 @@ fn find(project: &Project, id: MediaId) -> Option<&MediaAsset> {
     project.media.iter().find(|m| m.id == id)
 }
 
+/// The picture of a stored face: its largest sample, preferring ones wholly inside the picture.
+fn face_product(project: &Project, id: TrackedRegionId) -> Option<(MediaId, Product)> {
+    let region = project
+        .tracked_region(id)
+        .filter(|r| r.kind == TrackedRegionKind::Face)?;
+    let rank = |s: &RegionSample| {
+        let inside = |c: f32, size: f32| c - size / 2.0 >= 0.0 && c + size / 2.0 <= 1.0;
+        let whole = inside(s.center.x, s.size.x) && inside(s.center.y, s.size.y);
+        (whole, s.size.x * s.size.y)
+    };
+    let best = region.track.samples.iter().max_by(|a, b| {
+        let (a, b) = (rank(a), rank(b));
+        a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
+    })?;
+    Some((region.media, Product::Face(FaceCrop::new(best))))
+}
+
 fn serve(context: &ServerContext, pending: Pending) {
     let Pending {
         path,
@@ -223,6 +259,13 @@ fn serve(context: &ServerContext, pending: Pending) {
         Route::Cover { hash } => return respond(cover(context, &hash)),
         Route::EffectPreview { id, version } => {
             return respond(effect_preview(context, &id, version));
+        }
+        Route::Face { id, version } => {
+            let project = (context.snapshot)();
+            let Some((media, product)) = face_product(&project, id) else {
+                return respond(error(StatusCode::NOT_FOUND, "unknown face"));
+            };
+            (media, product, version)
         }
         Route::Product {
             id,
@@ -428,6 +471,18 @@ mod tests {
                 }
             )),
             Ok(true)
+        );
+        let face = TrackedRegionId::new();
+        assert_eq!(
+            route(format!("/face/{}", face.0), "v=abc"),
+            Ok(Route::Face {
+                id: face,
+                version: "abc".into()
+            })
+        );
+        assert_eq!(
+            route(format!("/face/{}", face.0), ""),
+            Err(StatusCode::BAD_REQUEST)
         );
         assert_eq!(parse("/preview/frame", "w=1&h=1"), Ok(Route::PreviewFrame));
         assert_eq!(

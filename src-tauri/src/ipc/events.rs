@@ -81,6 +81,18 @@ pub struct SilenceAnalysisReport {
     pub suggested_threshold_db: f32,
 }
 
+/// A project was collected into a folder (`startArchive`), emitted once just before its
+/// `job-finished` `Ok` (design `versions-archive.md` §4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveReport {
+    pub job_id: JobId,
+    /// The collected project file; `revealExportedFile` accepts it.
+    pub path: String,
+    /// File names of media and LUTs that could not be found, so they are not in the folder.
+    pub missing: Vec<String>,
+}
+
 /// A beat detection finished successfully, emitted once just before its `job-finished` `Ok`
 /// (design `beats.md` §6).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, specta::Type, Event)]
@@ -120,6 +132,25 @@ pub struct FaceBlurReport {
     pub effects: Vec<app_core::effects::EffectInstanceId>,
     /// Faces found but not blurred because of the cap of 8 per run.
     pub skipped: u32,
+}
+
+/// The faces of a clip were found (`startFindFaces`), emitted once just before the job's
+/// `job-finished` `Ok` (design `region-tracking.md` §14).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct FacesFoundReport {
+    pub job_id: JobId,
+    pub clip: app_core::ClipId,
+    /// The stored regions (kind `face`) of the faces found in the clip, new ones and those stored
+    /// before; empty when no face was found.
+    pub faces: Vec<app_core::tracking::TrackedRegionId>,
+    /// How many of them are new.
+    pub added: u32,
+    /// Faces left out: more than 64 in the clip, or the project is full.
+    pub skipped: u32,
+    /// Times a face's track was cut because two faces met: the same person then has several
+    /// entries, and each must be chosen.
+    pub meetings: u32,
 }
 
 /// An object tracking run ended successfully (also with nothing stored), emitted once just before
@@ -328,6 +359,8 @@ pub struct PreviewLayout {
     /// The source-UV mapping of `setPreviewOverlay.region.clip` when it has an exposed layer at
     /// the frame (with or without handles); `None` otherwise.
     pub region: Option<super::types::PreviewRegion>,
+    /// The boxes of `setPreviewOverlay.faces` in the picture at the frame, for clicks on them.
+    pub faces: Vec<super::types::PreviewFace>,
 }
 
 impl From<&engine::render::PreviewLayout> for PreviewLayout {
@@ -350,6 +383,11 @@ impl From<&engine::render::PreviewLayout> for PreviewLayout {
                 .region
                 .as_ref()
                 .map(super::types::PreviewRegion::from),
+            faces: layout
+                .faces
+                .iter()
+                .map(super::types::PreviewFace::from)
+                .collect(),
         }
     }
 }

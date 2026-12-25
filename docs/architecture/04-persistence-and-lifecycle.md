@@ -19,6 +19,7 @@
 | `covers/<hash>.jpg` | app data dir | a JPEG copy of a project's first poster | home screen, on demand |
 | `covers/<id>.jpg` | app data dir | the home-size cover of a project's last export with a cover | export job, on `done` |
 | `recovery/<session>.json` + `.lock` | app data dir | one autosave envelope + the live lock | autosave thread |
+| `versions/<project id>/<version id>.json` | app data dir | one kept version, envelope version 1, see §10a | Project versions dialog, a save (at most every 10 min), a restore |
 | `fonts/<file>.ttf/.otf/.ttc` | app data dir | imported fonts, deduplicated by content hash (ADR-0009 §6) | `import_fonts` |
 | `models/whisper/<file>` (+ `<file>.part`) | app data dir | speech models (ADR-0011 §3-4): downloaded on consent, verified by size and SHA-256, then renamed from the part file | transcription job; `delete_speech_model` |
 | `<cache root>/media/v1/…` | `<cacheDir or app_cache_dir>/cutframe-cache` | media cache, layout `v1` | preview generation |
@@ -323,6 +324,20 @@ budget at shutdown (`SHUTDOWN_TIMEOUT`); a stuck disk can delay exit by at most 
 
 The UI offers recovery after the launch path is opened, and only over the view it ends up in (the
 editor, or the home screen when nothing was opened).
+
+## 10a. Versions and the archive
+
+Design: `versions-archive.md` (task 0800).
+
+- **Versions** (`src-tauri/src/versions.rs`): the folder is `app_data_dir/versions/<project id>`. The
+  envelope holds the project exactly as a save writes it, and `load` runs the normal parse → migrate →
+  validate pipeline. Named versions stay until deleted; of the automatic ones (after a save, before a
+  restore) the newest 20 stay. A failed automatic version after a save is only logged. A restore is the
+  undoable `RestoreVersion` command, not a second open.
+- **Archive** (`src-tauri/src/archive.rs`): a background job copies the media, the LUTs and the
+  imported fonts of the titles into a new `<project name>/` folder and writes the project file last;
+  cancel or failure deletes that folder. `open_project` imports from a `fonts/` folder beside the project
+  the families that its titles use and the library lacks.
 
 ## 11. Lifecycle
 

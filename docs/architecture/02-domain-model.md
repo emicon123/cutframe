@@ -419,6 +419,18 @@ follower's offset at the anchor time and thins with RDP), and `AttachTrackedRegi
 the box visible outside the span). The shell blurs a stored region with `AddFaceBlurs` and one
 track under the label `blurTrackedObject`.
 
+**Found faces** (task 0775, design `region-tracking.md` §14). `AddFoundFaces` (`findFaces`) stores
+the tracks of one face analysis as regions of kind `face`, at most `MAX_FOUND_FACES` (64) per run and
+never past the project's 256. `tracking::faces::plan_faces` matches them by box overlap with the
+faces already stored, so a second run adds no duplicates, keeps names and numbers, and only grows a
+face that was followed further. A face with a single sample belongs to photo clips and to freeze
+frames of that moment, not to video clips. `AddFaceBlurs::for_regions` blurs 1 to
+`MAX_BLURRED_REGIONS` (8) stored regions in one step, with the keyframe options of each region's kind
+(`TrackedRegionKind::keyframe_options`: faces are padded 1.5 x 1.6 and unblurred where they are
+gone); a region that already has a blur in the clip gets that blur rewritten, not a second one.
+`EffectInstance.region` (optional) names the region an effect was made from. It is a label for the
+UI: it changes no picture, and may point to a region that was deleted.
+
 `app_core::placement` (moved from `engine::render::plan` in the same task) is the one source of
 the source → canvas mapping: `source_placement(project, clip, t, catalog)` gives the layer's
 `Affine2` and crop exactly as the render plan builds them, and `SourcePlacement::canvas_point`

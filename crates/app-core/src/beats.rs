@@ -2,10 +2,12 @@
 //! the timeline times of beat markers, and which of them a cut goes on. The engine measures the
 //! onsets (`engine::beats`).
 //!
-//! The tracker is the dynamic programme of Ellis, "Beat Tracking by Dynamic Programming" (2007):
-//! one tempo for the whole piece from the autocorrelation of the onsets, then the chain of beats
-//! that best trades onset strength against a steady distance. The chain may drift around the
-//! tempo, so live music stays on the beat; a piece that changes its tempo for good does not.
+//! One tempo for the whole piece comes from the autocorrelation of the onsets. Music made to a click
+//! gets an even grid at that tempo, which stays on the beat through quiet passages and off-beat
+//! accents. Where no grid fits, the beats are the chain of Ellis, "Beat Tracking by Dynamic
+//! Programming" (2007), that best trades onset strength against a steady distance. The chain may
+//! drift around the tempo, so live music stays on the beat; a piece that changes its tempo for good
+//! does not.
 
 use serde::{Deserialize, Serialize};
 
@@ -25,11 +27,13 @@ const RATE: f64 = FLICKS_PER_SECOND as f64 / ONSET_STEP.flicks() as f64;
 const TEMPOS: (f64, f64) = (55.0, 210.0);
 /// The tempo preferred between a beat and its double or half, and how strongly (octaves).
 const USUAL_TEMPO: f64 = 120.0;
-const TEMPO_SPREAD: f64 = 0.9;
+const TEMPO_SPREAD: f64 = 1.0;
 /// How much a beat off the steady distance costs against the strength of its onset.
 const TIGHTNESS: f64 = 100.0;
 /// Below this share of the onsets' energy repeating at the tempo there is no beat.
 const MIN_PERIODICITY: f64 = 0.12;
+/// The share of the freer chain's onsets an even grid has to hit to be taken instead.
+const GRID_SHARE: f64 = 0.7;
 /// The onset near a beat it is moved onto, in values to each side.
 const SNAP: usize = 3;
 
@@ -46,8 +50,15 @@ pub fn detect_beats(onsets: &[f32]) -> Vec<Time> {
         return Vec::new();
     };
     let smooth = smoothed(&strength, period / 32.0);
-    let beats = without_weak_ends(&best_chain(&smooth, period), &smooth);
-    beats
+    let chain = best_chain(&smooth, period);
+    let grid = steady_grid(&smooth, period);
+    let hit = |beats: &[usize]| beats.iter().map(|&beat| smooth[beat]).sum::<f64>();
+    let beats = if hit(&grid) >= GRID_SHARE * hit(&chain) {
+        grid
+    } else {
+        chain
+    };
+    without_weak_ends(&beats, &smooth)
         .into_iter()
         .map(|beat| {
             let at = snapped(&strength, beat);
@@ -112,10 +123,11 @@ fn beat_period(strength: &[f64]) -> Option<f64> {
     if energy <= 0.0 {
         return None;
     }
-    let table: Vec<f64> = (0..=4 * longest + 2)
+    let table: Vec<f64> = (0..=6 * longest + 3)
         .map(|lag| correlation(lag) / energy)
         .collect();
-    // A beat also repeats after two and four of its periods.
+    // The bar repeats best: four beats, or three, or two bars of three. Accents three sixteenths
+    // apart can repeat better than the beat itself does, but make no such bar.
     let near = |lag: usize, slack: usize| {
         table[lag.saturating_sub(slack)..=lag + slack]
             .iter()
@@ -124,7 +136,8 @@ fn beat_period(strength: &[f64]) -> Option<f64> {
     };
     let score = |lag: usize| {
         let octaves = (lag as f64 / lag_of(USUAL_TEMPO)).log2() / TEMPO_SPREAD;
-        let repeats = table[lag] + 0.5 * near(2 * lag, 1) + 0.25 * near(4 * lag, 2);
+        let bar = near(4 * lag, 2).max(near(3 * lag, 2)).max(near(6 * lag, 3));
+        let repeats = 2.0 * table[lag] + near(2 * lag, 1) + 3.0 * bar;
         repeats * (-0.5 * octaves * octaves).exp()
     };
     let best = (shortest..=longest).max_by(|&a, &b| score(a).total_cmp(&score(b)))?;
@@ -199,6 +212,45 @@ fn best_chain(strength: &[f64], period: f64) -> Vec<usize> {
     let mut chain: Vec<usize> = std::iter::successors(last, |&at| before[at]).collect();
     chain.reverse();
     chain
+}
+
+/// The evenly spaced beats, about `period` apart, that hit the most onset strength. The spacing gets
+/// finer while the window around the middle grows to the whole piece.
+fn steady_grid(strength: &[f64], period: f64) -> Vec<usize> {
+    let middle = strength.len() as f64 / 2.0;
+    let beats = |period: f64, first: f64, reach: f64| {
+        let count = (reach / period) as i64;
+        (-count..=count)
+            .map(move |i| (middle + first + i as f64 * period).round())
+            .filter(|&at| at >= 0.0 && at < strength.len() as f64)
+            .map(|at| at as usize)
+    };
+    let (mut best, mut first) = (period, 0.0);
+    let mut reach = 16.0 * period;
+    // The tempo is known to about 2 %.
+    let mut steps = (0.02 * reach).ceil() as i64;
+    loop {
+        // One step moves the beats at both ends of the window by one value.
+        let step = period / reach;
+        let around = best;
+        let mut most = f64::MIN;
+        for spacing in (-steps..=steps).map(|i| around + i as f64 * step) {
+            for offset in 0..spacing.ceil() as usize {
+                let hit = beats(spacing, offset as f64, reach)
+                    .map(|at| strength[at])
+                    .sum::<f64>();
+                if hit > most {
+                    (most, best, first) = (hit, spacing, offset as f64);
+                }
+            }
+        }
+        if reach >= middle {
+            return beats(best, first, middle + period).collect();
+        }
+        reach *= 2.0;
+        // Twice the step before, to each side.
+        steps = 4;
+    }
 }
 
 /// `beats` without those at both ends the music has no onset for (a fade-out, a pause).

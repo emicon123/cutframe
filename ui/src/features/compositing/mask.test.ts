@@ -24,6 +24,7 @@ const instance = (effect: string, params: Record<string, unknown> = {}): EffectI
     mix: { value: 1, keyframes: [] },
     params: Object.fromEntries(Object.entries(params).map(([key, value]) => [key, { value, keyframes: [] }])),
     lut: null,
+    region: null,
     missing: false,
   }) as EffectInstanceView_Serialize;
 

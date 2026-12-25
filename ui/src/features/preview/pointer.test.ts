@@ -603,3 +603,45 @@ describe("preview pointer: keyframed transform (app deps)", () => {
     expect(update?.value.value.y).toBeCloseTo(-0.3);
   });
 });
+
+describe("preview pointer: choosing faces (task 0775)", () => {
+  const face = (region: string, pivot: Point, size: number) => ({
+    region,
+    corners: rect("", pivot, size, size).corners,
+  });
+
+  beforeEach(() => {
+    detach();
+    detach = attachPreviewPointer(element, {
+      ...deps,
+      toggleFace: (region) => log.push(`toggle ${region}`),
+    });
+    layout = {
+      canvasRect,
+      layers: [bg],
+      handles: null,
+      mask: null,
+      faces: [face("wide", { x: 500, y: 250 }, 200), face("small", { x: 540, y: 250 }, 40)],
+    };
+  });
+
+  it("toggles the smallest face under a click and moves nothing", () => {
+    drag({ x: 540, y: 250 }, { x: 600, y: 300 });
+    pointer("pointerup", 600, 300);
+    pointer("pointerdown", 420, 250);
+    pointer("pointerup", 420, 250);
+    expect(log).toEqual(["toggle small", "toggle wide"]);
+    pointer("pointermove", 420, 250);
+    expect(element.style.cursor).toBe("pointer");
+  });
+
+  it("leaves clicks beside the boxes, and all clicks while playing, to the clips", () => {
+    pointer("pointerdown", 100, 100);
+    pointer("pointerup", 100, 100);
+    expect(log).toEqual(["select bg"]);
+    playing = true;
+    pointer("pointerdown", 540, 250);
+    pointer("pointerup", 540, 250);
+    expect(log).not.toContain("toggle small");
+  });
+});

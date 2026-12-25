@@ -140,6 +140,7 @@ and clamps it. A replaced project opens on its main timeline (`src-tauri/src/com
 | `StabilizeClip` | `stabilizeClip` | sets level and zoom, and stores a new motion path if it has one (paths of the media inside it go) | unknown clip, no video, a path of other media, `NothingToEdit`, locked track |
 | `RemoveStabilization` | `removeStabilization` | turns it off; the path stays | unknown clip, `NothingToEdit`, locked track |
 | `AutoReframe` | `autoReframe` | `fit = fill`, one scale and new `position` keys per clip | unknown clip, no picture, `NothingToEdit`, locked track |
+| `RestoreVersion` | `restoreVersion` | swaps the whole project for a kept version (task 0800, design `versions-archive.md`); media with the same id and content and LUTs with the same id keep their current paths | a version of another project |
 | `Batch` | chosen by caller | several edits as one entry (e.g. remove media + its clips) | first failing child |
 
 Selection is **not** in the model: the UI owns it and passes clip ids to every command. The clip

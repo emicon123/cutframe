@@ -165,6 +165,8 @@ pub struct EffectInstanceView {
     pub params: BTreeMap<String, app_core::Animated<ParamValue>>,
     /// The imported LUT of an `adjust` instance.
     pub lut: Option<app_core::LutId>,
+    /// The tracked region a `privacy-blur` was made from (it may have been deleted since).
+    pub region: Option<TrackedRegionId>,
     /// The package is not installed, or only an older version is: the instance is skipped when
     /// rendering and kept in the project.
     pub missing: bool,
@@ -182,6 +184,7 @@ impl EffectInstanceView {
             mix: instance.mix.clone(),
             params: instance.params.clone(),
             lut: instance.lut,
+            region: instance.region,
             missing: catalog.check_instance(instance).is_err(),
         }
     }
@@ -892,6 +895,8 @@ pub enum JobKind {
     Proxy,
     /// Rendering heavy timeline parts ahead for the preview.
     RenderCache,
+    /// Collecting the project and its files into one folder.
+    Archive,
 }
 
 /// Where a listed job is in its life.
@@ -1056,6 +1061,8 @@ pub enum JobStage {
     MakingProxy,
     /// Rendering heavy timeline parts ahead for the preview.
     RenderingPreview,
+    /// Copying the project's files into a folder (`startArchive`): bytes done / bytes.
+    CopyingFiles,
 }
 
 /// Video codec of an export (export.md §6).
@@ -1849,6 +1856,43 @@ pub struct PreviewOverlay {
     /// The tracking box to draw on a clip (task 0766). `null`: none.
     #[serde(default)]
     pub region: Option<PreviewRegionTarget>,
+    /// The numbered face boxes to draw on a clip (task 0775). `null`: none.
+    #[serde(default)]
+    pub faces: Option<PreviewFacesTarget>,
+}
+
+/// The faces to choose from (`setPreviewOverlay.faces`): each one that is in the picture at the
+/// paused frame gets a box with its number, yellow and filled when chosen, else white.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewFacesTarget {
+    pub clip: ClipId,
+    pub faces: Vec<PreviewFaceMark>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewFaceMark {
+    pub region: TrackedRegionId,
+    pub chosen: bool,
+}
+
+/// A face box on screen (`PreviewLayout.faces`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewFace {
+    pub region: TrackedRegionId,
+    /// The box's corners in order around it.
+    pub corners: [PreviewPoint; 4],
+}
+
+impl From<&engine::render::LayoutFace> for PreviewFace {
+    fn from(face: &engine::render::LayoutFace) -> Self {
+        Self {
+            region: face.region,
+            corners: face.corners.map(PreviewPoint::from),
+        }
+    }
 }
 
 /// The tracking box of `setPreviewOverlay` (design `region-tracking.md` §4.4). Drawn when `clip`
@@ -2021,6 +2065,17 @@ impl From<PreviewOverlay> for engine::render::PreviewOverlay {
                         size: b.size,
                     }),
                 tracked: r.tracked,
+            }),
+            faces: overlay.faces.map(|f| engine::render::FacesTarget {
+                clip: f.clip,
+                marks: f
+                    .faces
+                    .iter()
+                    .map(|m| engine::render::FaceMark {
+                        region: m.region,
+                        chosen: m.chosen,
+                    })
+                    .collect(),
             }),
         }
     }
@@ -2370,6 +2425,7 @@ mod tests {
             motion_path: Vec::new(),
             mask: None,
             region: None,
+            faces: Vec::new(),
         };
         let json = serde_json::to_value(crate::ipc::events::PreviewLayout::from(&layout)).unwrap();
         let point = |x: f32, y: f32| serde_json::json!({ "x": x, "y": y });
@@ -2386,6 +2442,7 @@ mod tests {
                 "handles": { "clip": clip.0.to_string(), "rotate": point(32.0, -24.0) },
                 "mask": null,
                 "region": null,
+                "faces": [],
             })
         );
         assert_eq!(
@@ -2396,6 +2453,7 @@ mod tests {
                 "handles": null,
                 "mask": null,
                 "region": null,
+                "faces": [],
             })
         );
     }
@@ -2923,12 +2981,13 @@ pub struct AutoReframeRequest {
     pub region: Option<TrackedRegionId>,
 }
 
-/// What `blur_tracked_region` adds.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, specta::Type)]
+/// What `blur_tracked_regions` adds.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RegionBlurRequest {
     pub clip: ClipId,
-    pub region: TrackedRegionId,
+    /// The regions to blur, 1 to 8.
+    pub regions: Vec<TrackedRegionId>,
     pub mode: FaceBlurMode,
     /// `privacy-blur` `strength`, 0.005..=0.15.
     pub strength: f32,

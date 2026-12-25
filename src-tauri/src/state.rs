@@ -96,6 +96,8 @@ pub struct AppState {
     pub loudness: crate::loudness::LoudnessSlot,
     /// The running normalising or noise job (design `pro-audio.md` §5).
     pub sound_jobs: Arc<crate::jobs::JobSlot>,
+    /// The running archive job (design `versions-archive.md` §4).
+    pub archive: Arc<crate::jobs::JobSlot>,
 }
 
 /// The preferences in effect and where they live (design `preferences.md` §4).
@@ -258,6 +260,7 @@ impl AppState {
             recorder: crate::recorder::RecorderSlot::default(),
             loudness: crate::loudness::LoudnessSlot::default(),
             sound_jobs: Arc::default(),
+            archive: Arc::default(),
         }
     }
 

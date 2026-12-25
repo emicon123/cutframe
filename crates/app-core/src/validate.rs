@@ -398,7 +398,7 @@ fn validate_tracked_regions(
         let ok = ids.insert(region.id)
             && media
                 .get(&region.media)
-                .is_some_and(|m| m.kind == MediaKind::Video)
+                .is_some_and(|m| region.kind.fits(m.kind))
             && region.number >= 1
             && numbers.insert((region.media, region.kind, region.number))
             && region.name.as_deref().is_none_or(TrackedRegion::name_valid)

@@ -2,6 +2,7 @@ import { commands, PROJECT_FILE_EXTENSION } from "@/bindings";
 import { exportRunning, stopExport } from "@/features/export/exportStore";
 import { askCancelExport } from "@/features/export/quitPrompt";
 import { type FailureContext, showErrorDialog } from "@/features/notifications/errorDialogStore";
+import { refreshFonts } from "@/features/text/fonts";
 import { t } from "@/i18n";
 import { logError } from "@/ipc/errors";
 import { displayProjectName } from "@/lib/defaultNames";
@@ -211,7 +212,11 @@ const projectFilter = () => [{ name: t.file.filterName, extensions: [PROJECT_FIL
 /** The app's file actions, wired to Rust commands and the native dialogs. */
 export const fileActions: FileActions = createFileActions({
   newProject: () => commands.newProject(null),
-  openProject: (path) => commands.openProject(path),
+  openProject: async (path) => {
+    await commands.openProject(path);
+    // A collected project brings its fonts along.
+    refreshFonts();
+  },
   saveProject: () => commands.saveProject(),
   saveProjectAs: (path) => commands.saveProjectAs(path),
   confirmClose: () => commands.confirmClose(),

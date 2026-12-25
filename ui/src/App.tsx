@@ -22,9 +22,11 @@ import { PreferencesDialog } from "@/features/preferences/PreferencesDialog";
 import { loadPreferences } from "@/features/preferences/preferencesStore";
 import { startPreviewSync } from "@/features/preview/overlaySync";
 import { syncPreviewSettings } from "@/features/preview/previewStore";
+import { startArchiveSync } from "@/features/project/archive";
 import { ProjectSettingsDialog } from "@/features/project/ProjectSettingsDialog";
 import { RecoveryDialog } from "@/features/project/RecoveryDialog";
 import { UnsavedChangesDialog } from "@/features/project/UnsavedChangesDialog";
+import { VersionsDialog } from "@/features/project/VersionsDialog";
 import { useWindowTitle } from "@/features/project/useWindowTitle";
 import { startObjectTrackingSync } from "@/features/tracking/objectTracking";
 import { checkOnStartup, startUpdateSync } from "@/features/updater/updater";
@@ -46,6 +48,7 @@ export function App() {
   useEffect(() => startCaptionSync(), []);
   useEffect(() => startBeatSync(), []);
   useEffect(() => startFramingSync(), []);
+  useEffect(() => startArchiveSync(), []);
   useEffect(() => startFaceBlurSync(), []);
   useEffect(() => startObjectTrackingSync(), []);
   useEffect(() => startMeterSync(), []);
@@ -76,6 +79,7 @@ export function App() {
       {/* Home unmounts the editor, and with it the native preview (`setPreviewVisible(false)`). */}
       {view === "editor" ? <EditorLayout /> : started && <HomeScreen />}
       <ProjectSettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
+      <VersionsDialog />
       {/* Before ShortcutsDialog, which Preferences → Shortcuts opens on top of it. */}
       <PreferencesDialog />
       <ShortcutsDialog />

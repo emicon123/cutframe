@@ -39,9 +39,9 @@ pub use offline::{
 pub(crate) use offscreen::{MAP_CALLBACK_TIMEOUT, Readback};
 pub use offscreen::{OUTPUT_FORMAT, OffscreenFrame};
 pub use overlay::{
-    CanvasGuides, Guide, LayoutHandles, LayoutLayer, LayoutMask, LayoutRegion, MASK_EFFECT,
-    MaskTarget, PreviewLayout, PreviewOverlay, RegionBox, RegionTarget, layout as preview_layout,
-    tessellate_guides,
+    CanvasGuides, FaceMark, FacesTarget, Guide, LayoutFace, LayoutHandles, LayoutLayer, LayoutMask,
+    LayoutRegion, MASK_EFFECT, MaskTarget, PreviewLayout, PreviewOverlay, RegionBox, RegionTarget,
+    layout as preview_layout, tessellate_guides,
 };
 pub use plan::{
     Affine2, BackgroundPlan, BlurSource, EffectPass, FillSpan, FixedMeasure, LayerContent,

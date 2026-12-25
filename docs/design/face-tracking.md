@@ -586,7 +586,7 @@ Ordered; each step is one reviewable commit. `pnpm check` before each.
 ## 13. Phase 2 (optional, not designed in detail): track any region, follow a track
 
 *Superseded 2026-12-16 by `region-tracking.md` (task 0766), which designs phase 2 in full. The
-sketch below is kept as history.*
+sketch below is kept as history. Choosing which faces to blur: `region-tracking.md` §14 (task 0775).*
 
 - **Region tracker (F3.38/F3.39 plates):** the user draws a box on the preview (engine-drawn
   handles, as the transform handles, `07-preview-and-render.md`), the same job machinery decodes

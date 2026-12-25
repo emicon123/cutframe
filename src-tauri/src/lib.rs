@@ -1,5 +1,6 @@
 //! Desktop shell: wires the engine and the project model to the UI through Tauri.
 
+mod archive;
 mod autosave;
 mod beats;
 #[cfg(test)]
@@ -46,6 +47,7 @@ mod sound_jobs;
 mod state;
 mod tts;
 mod updater;
+mod versions;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -59,12 +61,13 @@ use tauri_specta::{Builder, Event, collect_commands, collect_events};
 use crate::derived::{Derived, TauriDerivedHost};
 use crate::ipc::commands;
 use crate::ipc::events::{
-    AppInfoChanged, AudioLevels, AutoReframeReport, BeatDetectionReport, ExportCapabilitiesChanged,
-    ExportReport, FaceBlurReport, JobFinished, JobProgress, JobsChanged, LoudnessReport,
-    McpStatusChanged, MediaJobReport, ObjectTrackingReport, OpenFileRequested, PlaybackTick,
-    PreviewLayout, PreviewPointer, ProjectChanged, ProxyLayersChanged, ProxyStatesChanged,
-    QuitRequested, RecorderStatus, RenderCacheChanged, SceneDetectionReport, SilenceAnalysisReport,
-    SoundJobReport, StabilizationReport, TextToSpeechReport, TranscriptionReport, UpdateProgress,
+    AppInfoChanged, ArchiveReport, AudioLevels, AutoReframeReport, BeatDetectionReport,
+    ExportCapabilitiesChanged, ExportReport, FaceBlurReport, FacesFoundReport, JobFinished,
+    JobProgress, JobsChanged, LoudnessReport, McpStatusChanged, MediaJobReport,
+    ObjectTrackingReport, OpenFileRequested, PlaybackTick, PreviewLayout, PreviewPointer,
+    ProjectChanged, ProxyLayersChanged, ProxyStatesChanged, QuitRequested, RecorderStatus,
+    RenderCacheChanged, SceneDetectionReport, SilenceAnalysisReport, SoundJobReport,
+    StabilizationReport, TextToSpeechReport, TranscriptionReport, UpdateProgress,
 };
 use crate::jobs::{JobManager, Priority, TauriJobHost};
 use crate::preview::Preview;
@@ -182,6 +185,11 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::list_recovery,
             commands::restore_recovery,
             commands::discard_recovery,
+            commands::list_project_versions,
+            commands::create_project_version,
+            commands::restore_project_version,
+            commands::delete_project_version,
+            commands::start_archive,
             commands::import_media,
             commands::extract_audio,
             commands::measure_loudness,
@@ -273,6 +281,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::list_voices,
             commands::start_text_to_speech,
             commands::start_face_blur,
+            commands::start_find_faces,
             commands::start_object_tracking,
             commands::start_scene_detection,
             commands::start_stabilization,
@@ -280,7 +289,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::start_auto_reframe,
             commands::rename_tracked_region,
             commands::remove_tracked_region,
-            commands::blur_tracked_region,
+            commands::blur_tracked_regions,
             commands::follow_tracked_region,
             commands::attach_tracked_region,
             commands::split_caption,
@@ -311,8 +320,10 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             SoundJobReport,
             SilenceAnalysisReport,
             BeatDetectionReport,
+            ArchiveReport,
             TextToSpeechReport,
             FaceBlurReport,
+            FacesFoundReport,
             ObjectTrackingReport,
             SceneDetectionReport,
             StabilizationReport,
