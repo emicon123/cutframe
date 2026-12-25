@@ -35,5 +35,6 @@ bits, which now has a fixed ordered dither in the preview, stills and export. Th
 stays: a softer gamut mapping was tried and rejected without real footage to judge it.
 
 Built in the cloud while the PC was off, on a branch with a pull request, without a version bump.
-The curves and HSL half of "Done when" is checked with `adjust` here; 0760 adds the effects. Not
-manually tested: `pnpm dev`, a real GPU, hardware encoders, HDR phone footage.
+The curves and HSL half of "Done when" is checked with `adjust` here; 0760 adds the effects. Checked
+on 2026-12-25 on an RTX 3070 Ti and an Iris Xe: engine tests, hardware golden frames, hardware
+encoders and generated HLG and PQ clips. Not manually tested: `pnpm dev`, real HDR phone footage.

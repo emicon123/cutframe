@@ -37,6 +37,6 @@ catalog, and drop anything already `done` from the scope.
 
 ## Result (2026-12-24, on a branch)
 
-Design: `docs/design/pro-audio.md`. Written with the PC switched off. Not manually tested: nobody has
-listened to the effects on real recordings or used the panels in the app on Windows, so the catalog
-rows are `partial` until then.
+Design: `docs/design/pro-audio.md`. Measured in the app on the PC on 2026-12-25 with synthesised
+speech (§9). Not manually tested: nobody has listened to the effects on real recordings, so the
+catalog rows are `partial` until then.

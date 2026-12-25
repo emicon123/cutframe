@@ -33,6 +33,7 @@ Inspector section **Beats**, for one selected clip with sound; *Beats...* in the
 
 Each of the three edits is one undo step: `detectBeats`, `clearBeats`, `cutToBeat`. Fast pieces (above
 about 165 BPM) usually get every second beat; *every 2 beats* of the real tempo is then *every beat*.
+Slow pieces with eighth-note hats can get two markers a beat (82 BPM read as 164); choose twice the step.
 
 ## 3. Model (`app-core`)
 
@@ -70,7 +71,9 @@ counted twice.
 
 **Measured (2026-12-24)** on made-up pop patterns (kick, snare, eighth-note hats, off-beat bass, chords,
 noise; 75, 120 and 150 BPM, ten phases each, about 2 200 beats): every beat found, 1.9 ms early on
-average, at most 5.5 ms off. **Not tested: real recordings.** Known limits: one tempo per clip (a slow
+average, at most 5.5 ms off. In the app on Windows (2026-12-25): made-up songs of 82, 110, 150 and 172
+BPM read as 164, 110, 150 and 86, a median of 1.2-1.6 ms from the nearest onset, under 0.4 s for four
+minutes. **Not tested: real recordings.** Known limits: one tempo per clip (a slow
 drift is followed, a change of tempo is not; split the clip there), rubato, and music without
 percussion.
 

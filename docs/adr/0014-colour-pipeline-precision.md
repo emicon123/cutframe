@@ -96,16 +96,26 @@ Rejected options:
 ## Consequences and risks
 
 - The `adjust` golden references held the 8-bit LUT sampling (on average 0.4 code too dark) and were
-  recorded again on the Linux software adapter, whose numbers match WARP here.
+  recorded again on the Linux software adapter, whose numbers match WARP here. The HDR, transition and
+  other references that moved by the dither were recorded again on WARP.
 - 8-bit output of values between two codes differs by at most one code from plain rounding. Golden
   frames allow it; tests that compare such colours exactly need a tolerance of 1.
-- **H.264 export mostly loses the dither.** Measured on a still 1080p grey ramp of 16 codes:
-  OpenH264 at 2, 8 and 16 Mb/s smooths the pattern away and the decoded file has the same one-code
-  bands as without it; the HEVC encoder tried (kvazaar, 8 Mb/s) keeps it. Hardware encoders were not
-  measured. So the dither helps the preview, PNG stills and covers for certain, and an exported file
-  only as far as its encoder keeps it. What always survives is the 10-bit precision before the
-  output: a graded 10-bit ramp has one-code steps where an 8-bit one jumps by three. Files without
-  any bands need 10-bit delivery (see the rejected options).
+- **How much of the dither an export keeps depends on the encoder.** Share of 8x8 tiles that still
+  hold the pattern, measured on a still 1080p grey ramp at Recommended quality (RTX 3070 Ti, Iris Xe,
+  2026-12-25):
+
+  | Encoder | H.264 | HEVC |
+  |---|---|---|
+  | NVENC | 97.8% | 97.3% |
+  | Quick Sync | 97.8% | 97.1% |
+  | Media Foundation, hardware | 39.7% | 89.3% |
+  | Media Foundation, software | 0% | - |
+  | OpenH264 | 0% | - |
+
+  AMF was not measured. Where the pattern is smoothed away, the file has the same one-code bands as
+  without it. What always survives is the 10-bit precision before the output: a graded 10-bit ramp
+  has one-code steps where an 8-bit one jumps by three. Files without any bands on every encoder
+  need 10-bit delivery (see the rejected options).
 - **Preview proxies and render-cache segments are 8-bit H.264** (performance.md). Strong curves on a
   proxy of a 10-bit clip can band in the preview only; export reads the originals.
 - The HDR look was not judged on real phone footage in this task (synthetic fixtures only).
