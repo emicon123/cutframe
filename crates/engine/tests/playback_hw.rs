@@ -29,6 +29,9 @@
 //! paused; `CUTFRAME_PLAYBACK_COLD=1` starts playing right away instead (the reader opens and
 //! seeks during the preroll).
 //!
+//! `CUTFRAME_PLAYBACK_GRADE=1` puts `adjust` on every clip with all 8 curves and all 24 HSL sliders
+//! set, the heaviest grade of design `curves-hsl.md`.
+//!
 //! `CUTFRAME_PLAYBACK_FRAMES=1` prints every late and skipped frame.
 //!
 //! `CUTFRAME_PLAYBACK_EXPORT=1` runs a 1080p export of the same project (YouTube 1080p,
@@ -242,6 +245,11 @@ fn project() -> Project {
         }
     }
     project.media.push(main);
+    if env("CUTFRAME_PLAYBACK_GRADE").is_some_and(|v| v == "1") {
+        for clip in project.tracks.iter_mut().flat_map(|t| &mut t.clips) {
+            clip.effects.push(full_grade());
+        }
+    }
     if env("CUTFRAME_PLAYBACK").as_deref() == Some("compound") {
         use app_core::command::{CombineClips, Command};
         use app_core::effects::{EffectInstance, EffectInstanceId, EffectRef};
@@ -266,7 +274,37 @@ fn project() -> Project {
     project
 }
 
-/// The bundled `cross-dissolve` (the `transitions` scenario) and `glow` (`compound`).
+/// `adjust` with every curve and HSL slider away from neutral.
+fn full_grade() -> app_core::effects::EffectInstance {
+    use app_core::effects::{EffectInstance, EffectInstanceId, EffectRef, ParamType, ParamValue};
+    let id: app_core::effects::EffectId = "adjust".parse().unwrap();
+    let mut instance = EffectInstance::new(
+        EffectInstanceId::new(),
+        EffectRef {
+            id: id.clone(),
+            version: 1,
+        },
+        &Default::default(),
+    );
+    let catalog = catalog();
+    let manifest = catalog.get(&id).expect("adjust");
+    let points = [(0.0, 0.1), (0.5, 0.6), (0.9, 0.8)].map(|(x, y)| app_core::Vec2 { x, y });
+    for spec in &manifest.params {
+        let value = match spec.kind {
+            ParamType::Curve { .. } => ParamValue::Curve(points.to_vec()),
+            _ if spec.id.starts_with("hsl") => ParamValue::Number(0.3),
+            _ => continue,
+        };
+        instance
+            .params
+            .insert(spec.id.clone(), app_core::props::Animated::constant(value));
+    }
+    assert_eq!(instance.params.len(), 8 + 24);
+    instance
+}
+
+/// The bundled `cross-dissolve` (the `transitions` scenario), `glow` (`compound`) and `adjust`
+/// (`CUTFRAME_PLAYBACK_GRADE`).
 fn catalog() -> Arc<app_core::effects::EffectCatalog> {
     let mut source = app_core::effects::PackageSource::new(
         "cross-dissolve",
@@ -278,7 +316,13 @@ fn catalog() -> Arc<app_core::effects::EffectCatalog> {
         include_str!("../../../effects/glow/effect.json"),
     );
     glow.shader = Some(include_str!("../../../effects/glow/shader.wgsl").into());
-    let (catalog, errors) = app_core::effects::EffectCatalog::from_packages(vec![source, glow]);
+    let mut adjust = app_core::effects::PackageSource::new(
+        "adjust",
+        include_str!("../../../effects/adjust/effect.json"),
+    );
+    adjust.shader = Some(include_str!("../../../effects/adjust/shader.wgsl").into());
+    let (catalog, errors) =
+        app_core::effects::EffectCatalog::from_packages(vec![source, glow, adjust]);
     assert!(errors.is_empty(), "{errors:?}");
     Arc::new(catalog)
 }
