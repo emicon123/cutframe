@@ -241,6 +241,16 @@ jobs:
       # (debug profile, `--features e2e`, own target/e2e folder; design e2e-testing.md §6). With
       # `package=true` it builds the app a second time, so it adds several minutes; the runner has no GPU, so the app renders
       # on WARP like the smoke test. Specs that need the owner's real media (CUTFRAME_TEST_MEDIA) skip.
+      #
+      # The runner's user is an elevated administrator, and since version 150 the WebView2 Runtime
+      # ignores the WEBVIEW2_* variables of elevated apps (MicrosoftEdge/WebView2Feedback#5640), so
+      # the CDP port of e2e/src/app.ts never reaches it. The machine policy still does.
+      - name: Let the e2e build open its CDP port on the elevated runner
+        if: inputs.e2e
+        run: |
+          $key = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Path $key -Force | Out-Null
+          New-ItemProperty -Path $key -Name 'cutframe.exe' -Value '--remote-debugging-port=9222' -PropertyType String -Force | Out-Null
       - name: End-to-end suite (pnpm e2e)
         if: inputs.e2e
         run: pnpm e2e

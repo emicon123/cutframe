@@ -91,8 +91,9 @@ pub enum IpcError {
     /// in the store is in use.
     #[error("{0}")]
     CacheFull(String),
-    /// The silence analysis is missing, or the sound it heard was edited since. Nothing changed;
-    /// analyse again (or undo the edit).
+    /// The silence analysis is missing, or the sound it heard was edited since (also: a clip was
+    /// changed while its beats were being detected). Nothing changed; analyse again (or undo the
+    /// edit).
     #[error("{0}")]
     Stale(String),
 }

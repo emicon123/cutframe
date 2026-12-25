@@ -72,6 +72,7 @@ describe("visibleSections", () => {
     expect(ids(["sounding"])).toEqual([
       ["audio", ["sounding"]],
       ["audioEffects", ["sounding"]],
+      ["beats", ["sounding"]],
       ["keyframes", ["sounding"]],
       ["speed", ["sounding"]],
       ["clip", ["sounding"]],
@@ -94,6 +95,7 @@ describe("visibleSections", () => {
     expect(ids(["video", "detached"])).toEqual([
       ["audio", ["detached"]],
       ["audioEffects", ["detached"]],
+      ["beats", ["detached"]],
       ["keyframes", ["detached"]],
       ["speed", ["video", "detached"]],
       ["clip", ["video", "detached"]],
@@ -159,6 +161,7 @@ describe("visibleSections", () => {
       ["chromaKey", ["video"]],
       ["audio", ["video"]],
       ["audioEffects", ["video"]],
+      ["beats", ["video"]],
       ["keyframes", ["video"]],
       ["speed", ["video"]],
       ["clip", ["video"]],

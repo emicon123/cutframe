@@ -37,6 +37,7 @@ import {
   queueDialogs,
   snapshot,
   waitForSnapshot,
+  exportDone,
 } from "../src/ui.ts";
 
 const SECOND = FLICKS_PER_SECOND;
@@ -163,8 +164,7 @@ async function exportStart(page: Page, name: string): Promise<string> {
   await page.getByTestId("export-resolution").selectOption("p2160");
   await page.getByTestId("export-codec").selectOption("h264");
   await page.getByTestId("export-start").click();
-  // The note of an earlier export stays until the next one is done, so look for this file's.
-  const done = page.locator(`[data-testid="export-done"][data-path*="${name}"]`);
+  const done = exportDone(page, name);
   await expect(done).toBeVisible({ timeout: 120_000 });
   await expect(page.getByTestId("export-dialog")).toBeHidden();
   return (await done.getAttribute("data-path"))!;

@@ -8,7 +8,7 @@
  * e2e build (`--features e2e`) honours it.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { APP_EXE, APP_STATE_FILE, FFMPEG_BIN } from "./paths.ts";
@@ -108,8 +108,42 @@ export async function startApp(options: {
     if ((await cdpVersion(port)) !== null) return { pid, port, dataDir: options.dataDir };
     await sleep(250);
   }
+  const report = startReport(options.dataDir);
   stopApp(pid);
-  throw new Error(`no CDP endpoint on ${cdpEndpoint(port)} within ${options.timeoutMs ?? 60_000} ms`);
+  throw new Error(
+    `no CDP endpoint on ${cdpEndpoint(port)} within ${options.timeoutMs ?? 60_000} ms\n${report}`,
+  );
+}
+
+/**
+ * What tells apart the reasons for a missing CDP endpoint, for runs nobody can look at (CI): the
+ * WebView2 command lines (did the port reach them?), the port ranges Windows keeps for itself and
+ * the end of the app log.
+ */
+function startReport(dataDir: string): string {
+  const output = (command: string, args: string[]): string => {
+    try {
+      return execFileSync(command, args, { encoding: "utf8", timeout: 30_000 }).trim();
+    } catch (error) {
+      return String(error);
+    }
+  };
+  const parts: string[] = [];
+  if (process.platform === "win32") {
+    const browsers =
+      "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | " +
+      "Where-Object { $_.CommandLine -notmatch '--type=' } | ForEach-Object { $_.CommandLine }";
+    parts.push(
+      `WebView2 browser processes:\n${output("powershell", ["-NoProfile", "-Command", browsers]) || "none"}`,
+      output("netsh", ["int", "ipv4", "show", "excludedportrange", "protocol=tcp"]),
+    );
+  }
+  const logs = logsDir(dataDir);
+  const lines = existsSync(logs)
+    ? readdirSync(logs).flatMap((name) => readFileSync(join(logs, name), "utf8").trimEnd().split("\n"))
+    : [];
+  parts.push(`End of the app log:\n${lines.slice(-60).join("\n") || "empty"}`);
+  return parts.join("\n\n");
 }
 
 /**

@@ -164,6 +164,10 @@ blocks; transcription collects them, and `speech_envelope` reduces them to RMS i
 silence detection (task 0720, design `speech-tools.md` §4.2). It runs on a job's thread, never on the
 audio thread.
 
+**Onsets** (`crates/engine/src/beats.rs`, task 0740, design `beats.md` §4.1): `onset_strength` runs the
+same blocks of a single clip through a short FFT and keeps one value per 10 ms, the spectral flux, for the
+beat tracker in `app_core::beats`.
+
 ### 6.2 Master stage and limiter (0611 B2, `design/audio-polish.md` §5.1)
 
 `MasterBus` (one per output on the feeder, per export, per loudness measurement; never shared)

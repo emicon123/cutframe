@@ -28,6 +28,7 @@ describe("contextMenuItems", () => {
     expect(items).toContain("replace-media");
     expect(items).toContain("rename-clip");
     expect(items).toContain("read-aloud");
+    expect(items).toContain("beats");
     expect(items).toContain("copy-attributes");
     expect(items).toContain("paste-attributes");
   });
@@ -37,6 +38,7 @@ describe("contextMenuItems", () => {
     expect(items).toContain("paste");
     expect(items).not.toContain("replace-media");
     expect(items).not.toContain("read-aloud");
+    expect(items).not.toContain("beats");
     expect(items).not.toContain("delete");
   });
 
@@ -49,7 +51,15 @@ describe("contextMenuItems", () => {
     const ids = new Set<string>(ACTIONS.map((a) => a.id));
     for (const entry of [...contextMenuItems("clip"), ...contextMenuItems("lane")])
       if (
-        !["-", "rename-clip", "read-aloud", "split-screen", "render-preview", "clear-preview"].includes(entry)
+        ![
+          "-",
+          "rename-clip",
+          "read-aloud",
+          "beats",
+          "split-screen",
+          "render-preview",
+          "clear-preview",
+        ].includes(entry)
       )
         expect(ids.has(entry)).toBe(true);
   });

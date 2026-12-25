@@ -5,7 +5,7 @@
  * keyframe diamond of a selected clip (F2.58, F2.59): the easing presets and delete. On a point of a
  * clip's volume line (F2.80): Delete point.
  */
-import { Pencil, Volume2 } from "lucide-react";
+import { AudioLines, Pencil, Volume2 } from "lucide-react";
 import { useStore } from "zustand";
 import { type MouseEvent, type ReactNode, useState } from "react";
 
@@ -28,7 +28,7 @@ import {
   shortcutLabel,
   useActionContext,
 } from "@/features/editor/actions";
-import { hasCommon, inspectorItems, isText } from "@/features/inspector/sections";
+import { hasAudio, hasCommon, inspectorItems, isText } from "@/features/inspector/sections";
 import { applySplitLayout } from "@/features/compositing/compositingActions";
 import { openPanel } from "@/features/editor/layout";
 import { EASING_PRESETS, easingKind, sharedEasing } from "@/features/keyframes/easing";
@@ -181,6 +181,7 @@ function MenuItem({ entry }: { entry: MenuEntry }) {
   if (entry === "-") return <ContextMenuSeparator />;
   if (entry === "rename-clip") return <RenameClipItem />;
   if (entry === "read-aloud") return <ReadAloudItem />;
+  if (entry === "beats") return <BeatsItem />;
   if (entry === "split-screen") return <SplitScreenItems />;
   if (entry === "render-preview")
     return (
@@ -234,6 +235,27 @@ function RenameClipItem() {
     >
       <Pencil aria-hidden />
       {t.edit.renameClip}
+    </ContextMenuItem>
+  );
+}
+
+/** "Beats…" (F3.20) shows its Inspector section; only for one selected clip with sound. */
+function BeatsItem() {
+  const selected = useStore(selectionStore, (s) => s.clips);
+  const project = useProjectStore((s) => s.state?.project ?? null);
+  if (!project) return null;
+  const items = inspectorItems(project, selected);
+  if (!hasCommon(items, hasAudio) || items.filter(hasAudio).length !== 1) return null;
+  return (
+    <ContextMenuItem
+      data-testid="timeline-beats"
+      onSelect={() => {
+        openPanel("inspector");
+        useUiStore.getState().setBeatsRequested(true);
+      }}
+    >
+      <AudioLines aria-hidden />
+      {t.edit.beats}
     </ContextMenuItem>
   );
 }

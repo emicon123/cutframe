@@ -6,7 +6,14 @@ import type { ActionId } from "@/features/editor/actions";
 export type MenuTarget = { kind: "clip"; clip: ClipId } | { kind: "lane" };
 
 export type MenuEntry =
-  ActionId | "rename-clip" | "read-aloud" | "split-screen" | "render-preview" | "clear-preview" | "-";
+  | ActionId
+  | "rename-clip"
+  | "read-aloud"
+  | "beats"
+  | "split-screen"
+  | "render-preview"
+  | "clear-preview"
+  | "-";
 
 const CLIP_MENU: readonly MenuEntry[] = [
   "split",
@@ -26,6 +33,7 @@ const CLIP_MENU: readonly MenuEntry[] = [
   "rename-clip",
   "replace-media",
   "read-aloud",
+  "beats",
   "-",
   "group",
   "ungroup",

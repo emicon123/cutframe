@@ -5,6 +5,7 @@ import { AboutDialog } from "@/features/about/AboutDialog";
 import { startLoudnessSync } from "@/features/audio/loudness";
 import { startSoundJobSync } from "@/features/audio/soundJobs";
 import { startMeterSync } from "@/features/audio/meters";
+import { startBeatSync } from "@/features/beats/beatSync";
 import { startCaptionSync } from "@/features/captions/captionSync";
 import { TranscriptionDialog } from "@/features/captions/TranscriptionDialog";
 import { startFaceBlurSync } from "@/features/effects/faceBlur";
@@ -42,6 +43,7 @@ export function App() {
   useEffect(() => startRenderCacheSync(), []);
   useEffect(() => startExportSync(), []);
   useEffect(() => startCaptionSync(), []);
+  useEffect(() => startBeatSync(), []);
   useEffect(() => startFaceBlurSync(), []);
   useEffect(() => startObjectTrackingSync(), []);
   useEffect(() => startMeterSync(), []);

@@ -19,6 +19,7 @@ import {
   queueDialogs,
   snapshot,
   waitForSnapshot,
+  exportDone,
 } from "../src/ui.ts";
 
 type Span = { start: number; end: number; style: { [key: string]: unknown } };
@@ -174,7 +175,7 @@ test("rich text, curve, styles, templates and a typewriter survive save and expo
   await page.getByTestId("export-resolution").selectOption("p1080");
   await page.getByTestId("export-codec").selectOption("h264");
   await page.getByTestId("export-start").click();
-  const done = page.getByTestId("export-done");
+  const done = exportDone(page, "e2e-text-advanced");
   await expect(done).toBeVisible({ timeout: 240_000 });
   const path = (await done.getAttribute("data-path"))!;
   expect(existsSync(path)).toBe(true);

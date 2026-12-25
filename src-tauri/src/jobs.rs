@@ -32,9 +32,9 @@ use tauri_specta::Event;
 
 use crate::ipc::IpcError;
 use crate::ipc::events::{
-    ExportCapabilitiesChanged, ExportReport, FaceBlurReport, JobFinished, JobProgress, JobsChanged,
-    LoudnessReport, MediaJobReport, ObjectTrackingReport, SilenceAnalysisReport, SoundJobReport,
-    TextToSpeechReport, TranscriptionReport,
+    BeatDetectionReport, ExportCapabilitiesChanged, ExportReport, FaceBlurReport, JobFinished,
+    JobProgress, JobsChanged, LoudnessReport, MediaJobReport, ObjectTrackingReport,
+    SilenceAnalysisReport, SoundJobReport, TextToSpeechReport, TranscriptionReport,
 };
 use crate::ipc::types::{JobId, JobKind, JobList, JobStage, JobState, JobSummary};
 use crate::media_status::StatusUpdate;
@@ -68,6 +68,8 @@ pub trait JobHost: Send + Sync + 'static {
     fn sound_job_report(&self, event: SoundJobReport);
     /// A silence analysis finished (success only), just before its `job-finished`.
     fn silence_analysis_report(&self, event: SilenceAnalysisReport);
+    /// A beat detection finished (success only), just before its `job-finished`.
+    fn beat_detection_report(&self, event: BeatDetectionReport);
     /// How reading texts aloud ended (success only), just before its `job-finished`.
     fn text_to_speech_report(&self, event: TextToSpeechReport);
     /// How a face blur ended (success only), just before its `job-finished`.
@@ -240,6 +242,7 @@ impl JobKind {
             Self::Previews => pool(Priority::Background, true),
             Self::Transcription => own("transcribe", BelowNormal, true),
             Self::SilenceAnalysis => own("silence-analysis", BelowNormal, true),
+            Self::BeatDetection => own("beat-detection", BelowNormal, true),
             Self::TextToSpeech => own("text-to-speech", BelowNormal, true),
             Self::FaceBlur => own("face-blur", BelowNormal, true),
             Self::ObjectTracking => own("object-tracking", BelowNormal, true),
@@ -1447,6 +1450,12 @@ impl JobHost for TauriJobHost {
         }
     }
 
+    fn beat_detection_report(&self, event: BeatDetectionReport) {
+        if let Err(err) = event.emit(&self.app) {
+            tracing::warn!(%err, "failed to emit beat-detection-report");
+        }
+    }
+
     fn text_to_speech_report(&self, event: TextToSpeechReport) {
         if let Err(err) = event.emit(&self.app) {
             tracing::warn!(%err, "failed to emit text-to-speech-report");
@@ -1529,6 +1538,7 @@ pub(crate) mod tests {
         Loudness(LoudnessReport),
         SoundJob(SoundJobReport),
         SilenceAnalysis(SilenceAnalysisReport),
+        BeatDetection(BeatDetectionReport),
         TextToSpeech(TextToSpeechReport),
         FaceBlur(FaceBlurReport),
         ObjectTracking(ObjectTrackingReport),
@@ -1614,6 +1624,10 @@ pub(crate) mod tests {
 
         fn silence_analysis_report(&self, event: SilenceAnalysisReport) {
             lock(&self.events).push(Recorded::SilenceAnalysis(event));
+        }
+
+        fn beat_detection_report(&self, event: BeatDetectionReport) {
+            lock(&self.events).push(Recorded::BeatDetection(event));
         }
 
         fn text_to_speech_report(&self, event: TextToSpeechReport) {

@@ -389,6 +389,16 @@ One of them at a time (`busy`); `invalidEdit` for a target out of range or no cl
 unlocked track. Each is one undo step, made once no gesture is open; clips deleted or locked while
 it measured are left out. `sound-job-report`, then `job-finished`.
 
+### 4.6g Beats (task 0740, design `beats.md` §6)
+
+| Command | Returns | Notes |
+|---|---|---|
+| `startBeatDetection(clip)` | `JobId` | Finds the beats of the clip's sound and writes them as beat markers, in place of the old ones (`detectBeats`); stage `detectingBeats`, then `beat-detection-report` and `job-finished`; immediate `busy`, `trackLocked`, `invalidEdit` (no sound, over 60 min); job result `stale` when the clip was trimmed, retimed or deleted meanwhile |
+| `clearBeats(clip)` | — | Removes the beat markers, also tapped ones; `trackLocked`, `invalidEdit` (none) |
+| `cutToBeats(choice, mode)` | `BeatCutReport` | `BeatChoice { track, every, offset }`, `mode: "shorten" \| "split"`; one entry (`cutToBeat`); `{ cuts, tooShort }`; `trackLocked`, `invalidEdit` (nothing to cut, *shorten* with music that belongs to the main track) |
+
+Backend: `src-tauri/src/beats.rs`, `engine::beats` (onsets), `app_core::beats` (tracker, choice).
+
 ### 4.7 Preview placement
 
 | Command | Arguments | Returns | Notes |
@@ -474,8 +484,8 @@ Every fallible command rejects with `IpcError`, serialized as `{ kind, message }
 | `updateRejected` | The downloaded update or its signature did not verify (or it is not an installer) | "Could not be verified"; nothing installed |
 | `updateNotWritable` | macOS: the app cannot replace itself where it is (started from the `.dmg` or Downloads, i.e. translocated, or no write access and the password prompt declined) | "Move it to Applications"; nothing installed, the update stays ready |
 | `fileExists` | Export: the target exists and `overwrite` was not set | Ask "Replace?", then call again with `overwrite` |
-| `busy` | Export, transcription, silence analysis, face blur or object tracking: one is already running | The start button stays disabled while one runs |
-| `stale` | `detectSilences` / `removeSilences`: no analysis matches the open timeline (task 0720) | "Analyse again" |
+| `busy` | Export, transcription, silence analysis, beat detection, face blur or object tracking: one is already running | The start button stays disabled while one runs |
+| `stale` | `detectSilences` / `removeSilences`: no analysis matches the open timeline (task 0720); result of a beat detection whose clip changed (task 0740) | "Analyse again" |
 | `network` | A speech-model download failed | "Check the connection"; starting again resumes the download |
 | `modelRejected` | A downloaded speech model failed its size or SHA-256 check (deleted) | "Download failed verification"; start again to re-download |
 | `invalidSubtitles` | A subtitle file had nothing usable | "Not a subtitle file / no captions" |
@@ -514,6 +524,7 @@ jobs are logged in `JobHandle::finish` (`warn`; `cancelled` at `info`). Log file
 | `export-report` | `{ jobId, outcome }` | Once per export, just before its `job-finished`; not for a cancelled export. `outcome` is `{ kind: "done", path, bytes, encoder?, elapsedMs, loudness? }` (`encoder` is `null` for audio and stills; `loudness` a `LoudnessMeasurement` of the sound handed to the encoder, `null` for stills and GIF, task 0611 B3) or `{ kind: "failed", error: ExportErrorKind, media?, keptPath?, detail }` |
 | `transcription-report` | `{ jobId, track?, captions, language }` | Once per successful transcription, just before its `job-finished`; `track` is `null` when nothing was recognised |
 | `silence-analysis-report` | `{ jobId, track, suggestedThresholdDb }` | Once per successful silence analysis, just before its `job-finished` |
+| `beat-detection-report` | `{ jobId, clip, beats, bpm? }` | Once per successful beat detection, just before its `job-finished`; `beats` 0 = no steady beat, nothing changed |
 | `text-to-speech-report` | `{ jobId, clips, skipped, overlapping }` | Once per successful text to speech, just before its `job-finished`; `skipped`: texts blank or deleted meanwhile; `overlapping`: lines that sound into the next one |
 | `face-blur-report` | `{ jobId, clip, effects, skipped }` | Once per successful face blur, just before its `job-finished`; `effects` are the added instance ids in stack order (empty: no face found, nothing added); `skipped` counts faces over the cap of 8 |
 | `object-tracking-report` | `{ jobId, clip, region?, coveredStart?, coveredEnd?, partial, failure? }` | Once per successful tracking run, just before its `job-finished`; `region` is the stored region, `coveredStart..coveredEnd` the timeline span of `clip` it covers, `partial` = lost before at least one end of the clip; with nothing stored `failure` is `noDetail` (a box without texture) or `lostAtStart` |
@@ -571,8 +582,8 @@ Long work is a job, not a blocking command: `importMedia`, `relinkMedia`, `relin
   background). Jobs that would hold a worker for seconds or minutes start with
   `JobManager::start_long` in the lane of their `JobKind`, registered in the same map, so progress,
   `cancel_job` and `job-finished` are the same:
-  - *own* lane (video and audio export, the encoder probe, transcription, silence analysis, text
-    to speech, face blur, object tracking): a named thread, one job per kind at a time, the next one queued;
+  - *own* lane (video and audio export, the encoder probe, transcription, silence analysis, beat
+    detection, text to speech, face blur, object tracking): a named thread, one job per kind at a time, the next one queued;
   - *derived* lane (`proxy`, [06](06-media-pipeline.md) §6.2; `renderCache`, [07](07-preview-and-render.md) §4.4): one below-normal thread for
     both, what the user asked for first, then proxies before rendered previews.
 - **Holds** (`JobManager::hold`): playback, a video export, a voiceover take, GPU memory pressure
@@ -581,7 +592,7 @@ Long work is a job, not a blocking command: `importMedia`, `relinkMedia`, `relin
   shutdown wake it. Playback alone also holds the pool's background queue.
 - A `JobRequest` may carry a key: an unfinished, not cancelled job of the same kind and key is
   returned instead of a second one.
-- Kinds that answer `busy` (captions, silence analysis, sound jobs, face blur, tracking, export) keep the running id in a `JobSlot`;
+- Kinds that answer `busy` (captions, silence analysis, beat detection, sound jobs, face blur, tracking, export) keep the running id in a `JobSlot`;
   the job body owns its `SlotToken`, so the slot is free however the job ends.
 - `JobKind` says what a job is for and never changes; `JobState` is `queued`, `running` or `paused`.
   `mediaCheck` and `encoderProbe` are not listed. A `JobRequest::quiet` job is listed only once it

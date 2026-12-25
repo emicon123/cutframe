@@ -5,6 +5,7 @@ mod arrange;
 mod attributes;
 mod audio;
 mod background;
+mod beats;
 mod captions;
 mod clipboard;
 mod clips;
@@ -35,6 +36,7 @@ pub use arrange::{Edge, MoveClips, TrimClip};
 pub use attributes::{ApplyClipAttributes, ClipAttributes};
 pub use audio::{ReduceNoise, ScaleClipVolumes, SetTrackAudio};
 pub use background::SetCanvasBackground;
+pub use beats::{BeatCutMode, BeatCutReport, SetBeatMarkers, cut_to_beats};
 pub use captions::{
     AddCaptions, CAPTION_POSITION_RANGE, CaptionOrigin, MergeCaptions, SplitCaption,
 };
@@ -283,6 +285,12 @@ pub enum HistoryLabel {
     NormalizeLoudness,
     /// Reading titles or captions aloud: the speech files, tracks and clips of one run (F3.09).
     TextToSpeech,
+    /// Beat markers on a music clip, found by the beat detection (F3.20).
+    DetectBeats,
+    /// Removing the beat markers of a clip.
+    ClearBeats,
+    /// Cutting the main track to the beat markers (F3.21).
+    CutToBeat,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -1025,6 +1033,9 @@ mod tests {
             (HistoryLabel::CutWords, "cutWords"),
             (HistoryLabel::RemoveFillerWords, "removeFillerWords"),
             (HistoryLabel::TextToSpeech, "textToSpeech"),
+            (HistoryLabel::DetectBeats, "detectBeats"),
+            (HistoryLabel::ClearBeats, "clearBeats"),
+            (HistoryLabel::CutToBeat, "cutToBeat"),
             (HistoryLabel::CombineClips, "combineClips"),
             (HistoryLabel::UncombineClip, "uncombineClip"),
         ];

@@ -28,6 +28,7 @@ import {
   queueDialogs,
   snapshot,
   waitForSnapshot,
+  exportDone,
 } from "../src/ui.ts";
 
 const SECOND = FLICKS_PER_SECOND;
@@ -76,10 +77,9 @@ async function exportedSeconds(page: Page, name: string): Promise<number> {
   await page.getByTestId("export-resolution").selectOption("p720");
   await page.getByTestId("export-codec").selectOption("h264");
   await page.getByTestId("export-start").click();
-  const done = page.getByTestId("export-done");
+  const done = exportDone(page, name);
   await expect(done).toBeVisible({ timeout: 180_000 });
   const path = (await done.getAttribute("data-path"))!;
-  expect(path).toContain(name);
   return Number(ffprobe(path).format.duration);
 }
 
@@ -107,7 +107,12 @@ test("grouped clips select and move together, and ungroup", async ({ page }) => 
   const box = await clipBox(page, video.id);
   const dx = SECOND / (await flicksPerPixel(page));
   await drag(page, { x: box.centerX, y: box.centerY }, { x: box.centerX + dx, y: box.centerY });
-  const moved = await waitForSnapshot(page, (s) => main(s)[0]!.start > 0, "the group moved");
+  // The move shows live before it is an edit, and until then Rust refuses other commands.
+  const moved = await waitForSnapshot(
+    page,
+    (s) => main(s)[0]!.start > 0 && s.history.current > grouped.history.current,
+    "the group moved",
+  );
   const by = main(moved)[0]!.start - video.start;
   expect(near(by, SECOND), `moved by ${by}`).toBe(true);
   expect(allClips(moved).find((clip) => clip.id === title.id)!.start).toBe(title.start + by);

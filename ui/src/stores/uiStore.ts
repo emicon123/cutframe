@@ -133,6 +133,9 @@ type UiStore = {
   setMixerOpen: (open: boolean) => void;
   requestClipRename: () => void;
   setReadAloudRequested: (requested: boolean) => void;
+  /** Set by "Beats…" in the clip menu until the Inspector shows that section (F3.20). */
+  beatsRequested: boolean;
+  setBeatsRequested: (requested: boolean) => void;
   setView: (view: View) => void;
   setStarted: () => void;
   setHistoryPanelOpen: (open: boolean) => void;
@@ -201,6 +204,8 @@ export const useUiStore = create<UiStore>()((set) => ({
   setMarkersPanelOpen: (markersPanelOpen) => set({ markersPanelOpen }),
   setMixerOpen: (mixerOpen) => set({ mixerOpen }),
   setReadAloudRequested: (readAloudRequested) => set({ readAloudRequested }),
+  beatsRequested: false,
+  setBeatsRequested: (beatsRequested) => set({ beatsRequested }),
   requestClipRename: () => set((s) => ({ renameClipRequest: s.renameClipRequest + 1 })),
   setView: (view) => set({ view }),
   setStarted: () => set({ started: true }),

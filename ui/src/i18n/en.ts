@@ -1,5 +1,6 @@
 import {
   type AudioExportFormat,
+  type BeatCutMode,
   type BlendMode,
   type BuildProfile,
   type ChannelMode,
@@ -283,6 +284,7 @@ export const en = {
     selectBackward: "Select clips backward",
     renameClip: "Rename clip",
     readAloud: "Read aloud…",
+    beats: "Beats…",
     /** F2.69 (task 0560): places 2-4 selected clips side by side, in rows or a grid. */
     splitScreen: {
       hint: "Split screen: select 2 to 4 clips that draw",
@@ -880,6 +882,9 @@ export const en = {
       cutWords: "Cut Words",
       removeFillerWords: "Remove Filler Words",
       textToSpeech: "Read Aloud",
+      detectBeats: "Detect Beats",
+      clearBeats: "Remove Beat Markers",
+      cutToBeat: "Cut to the Beat",
     } satisfies Record<HistoryLabel, string>,
     /** Shown for a key this UI build does not know. */
     unknown: "Last Action",
@@ -1072,6 +1077,7 @@ export const en = {
         measuringLoudness: "Measuring loudness",
         analysingNoise: "Learning the noise",
         analysingSpeech: "Listening for pauses",
+        detectingBeats: "Detecting beats",
         synthesisingSpeech: "Reading aloud",
         aligningTake: "Aligning the voiceover",
         makingProxy: "Making proxy",
@@ -1466,6 +1472,46 @@ export const en = {
       picking: "Click the colour to remove in the preview. Esc cancels.",
       params: { intensity: "Intensity", edge: "Edge softness", spill: "Spill removal" },
       reset: "Reset chroma key",
+    },
+    /** F3.20, F3.21: beat detection and cutting to the beat. */
+    beats: {
+      title: "Beats",
+      detect: "Detect beats",
+      detectAgain: "Detect again",
+      detecting: "Detecting beats…",
+      clear: "Remove the beat markers",
+      hint: "Finds the beats of the music and marks them on the clip. Clips snap to the marks.",
+      count: (beats: number) => (beats === 1 ? "1 beat" : `${beats} beats`),
+      tempo: (bpm: number) => `about ${bpm} BPM`,
+      found: (beats: number) => (beats === 1 ? "1 beat found" : `${beats} beats found`),
+      none: "No steady beat found",
+      noneHint: "You can still tap the beats with B while the music plays.",
+      failed: "The beats could not be detected",
+      clipChanged: "The clip was changed in the meantime. Try again.",
+      cutTitle: "Cut to the beat",
+      mode: "How",
+      modes: { shorten: "Shorten clips", split: "Split clips" } satisfies Record<BeatCutMode, string>,
+      modeHints: {
+        shorten:
+          "Shortens the clips on the main track so that each one ends on a beat. The music stays in place.",
+        split: "Splits the clips on the main track at the beats. Nothing moves.",
+      } satisfies Record<BeatCutMode, string>,
+      onlySplit: "This music belongs to the main track, so its clips can only be split.",
+      every: "Cut on",
+      everyBeats: (beats: number) => (beats === 1 ? "Every beat" : `Every ${beats} beats`),
+      from: "Count from",
+      fromHint: "Moves the cuts to another beat, e.g. onto the first beat of the bar",
+      beatNumber: (beat: number) => `Beat ${beat}`,
+      cut: "Cut to the beat",
+      cuts: (cuts: number) => (cuts === 1 ? "1 cut on the beat" : `${cuts} cuts on the beat`),
+      tooShort: (clips: number) =>
+        clips === 1
+          ? "1 clip is too short to reach a beat and kept its length."
+          : `${clips} clips are too short to reach a beat and kept their length.`,
+      nothingToCut: "Nothing to cut to the beat",
+      nothingToCutHint:
+        "No clip on the main track has a beat to cut on, or all cuts are on the beat already.",
+      cutFailed: "Could not cut to the beat",
     },
     /** Blur faces (F3.39, task 0765; design `face-tracking.md` §6), at the top of Effects. */
     /** F3.09: text to speech with the voices of the operating system. */

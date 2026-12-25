@@ -81,6 +81,19 @@ pub struct SilenceAnalysisReport {
     pub suggested_threshold_db: f32,
 }
 
+/// A beat detection finished successfully, emitted once just before its `job-finished` `Ok`
+/// (design `beats.md` §6).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, specta::Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct BeatDetectionReport {
+    pub job_id: JobId,
+    pub clip: app_core::ClipId,
+    /// The beat markers written; 0 = no steady beat, nothing changed.
+    pub beats: u32,
+    /// Beats per minute; `None` with fewer than two beats.
+    pub bpm: Option<f32>,
+}
+
 /// Titles or captions were read aloud, emitted once just before the job's `job-finished` `Ok`
 /// (design `speech-tools.md` §5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type, Event)]

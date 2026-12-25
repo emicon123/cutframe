@@ -27,6 +27,7 @@ import {
   playhead,
   queueDialogs,
   waitForSnapshot,
+  exportDone,
 } from "../src/ui.ts";
 
 const SECOND = FLICKS_PER_SECOND;
@@ -130,9 +131,7 @@ test("animated stickers loop across a stretched clip and survive save/reload", a
   await menu(page, "file", "save");
   await waitForSnapshot(page, (s) => s.filePath === file && !s.dirty, "saved");
   await goHome(page);
-  await page
-    .locator(`[data-testid="recent-project"][data-path="${file.replaceAll("\\", "\\\\")}"]`)
-    .click();
+  await page.locator(`[data-testid="recent-project"][data-path="${file.replaceAll("\\", "\\\\")}"]`).click();
   const reopened = await waitForSnapshot(page, (s) => s.filePath === file, "reopened");
   const reloaded = allClips(reopened).find((clip) => clip.id === sticker.id)!;
   expect(reloaded.source.loopLen).toBe(3 * SECOND);
@@ -204,11 +203,7 @@ test("shapes render, edit with undo/redo and export", async ({ page }, testInfo)
   const width = page.getByTestId("inspector-shape-width");
   await width.fill("60");
   await width.press("Enter");
-  const widened = await waitForSnapshot(
-    page,
-    (s) => shapeStyle(s, rectangle.id).size.x > 0.59,
-    "width 60 %",
-  );
+  const widened = await waitForSnapshot(page, (s) => shapeStyle(s, rectangle.id).size.x > 0.59, "width 60 %");
   expect(shapeStyle(widened, rectangle.id).size.x).toBeCloseTo(0.6, 3);
 
   // The preview shows the shapes over the background.
@@ -252,7 +247,7 @@ test("shapes render, edit with undo/redo and export", async ({ page }, testInfo)
   await page.getByTestId("export-resolution").selectOption("p720");
   await page.getByTestId("export-codec").selectOption("h264");
   await page.getByTestId("export-start").click();
-  const done = page.getByTestId("export-done");
+  const done = exportDone(page, "e2e-stickers-shapes");
   await expect(done).toBeVisible({ timeout: 180_000 });
   const path = (await done.getAttribute("data-path"))!;
 

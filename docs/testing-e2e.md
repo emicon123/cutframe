@@ -47,6 +47,11 @@ never embedded into a normal binary, and the e2e binary is never `target/debug/c
   `CUTFRAME_E2E_CDP_PORT=<port>` picks another port: Windows sometimes reserves a range around 9222
   for Hyper-V/WSL (`netsh int ipv4 show excludedportrange protocol=tcp`, e.g. 9174-9273), and
   WebView2 then opens no endpoint at all (`no CDP endpoint ... within 60000 ms`).
+  An elevated app (run as administrator) opens none either: since version 150 the WebView2 Runtime
+  ignores the `WEBVIEW2_*` variables there, so run the suite from a normal terminal. The CI runner is
+  elevated, so `ci.yml` sets the port through the machine policy `AdditionalBrowserArguments`.
+  When no endpoint opens, the error lists the WebView2 command line, the reserved ports and the end
+  of the app log.
 - `CUTFRAME_DATA_DIR=<fresh temp folder>`: preferences, recent list, autosave, window state, the
   WebView2 profile (`localStorage`) and logs all go there, never to the user's
   `%APPDATA%\app.cutframe.editor`. Only the e2e build honours it. Because the profile is separate,
@@ -142,6 +147,7 @@ for the user (PowerShell): `[Environment]::SetEnvironmentVariable('CUTFRAME_TEST
 | `21-performance` | task 0700 | the cache preferences validate the limit and are kept; a proxy made by hand is cancelled from the job list (playback holds it there), made, removed, and Clear cache works while the preview uses it, all without an undo step or unsaved changes; 4K HEVC gets a proxy by itself (job, "P" mark, "Proxy" badge), *Use proxies* switches it off and on, both pictures match; a 4K export with a proxy active equals one without it far closer than a trip through 1080p would (both 4K tests skip without `CUTFRAME_TEST_MEDIA`); a stack of blurs is marked heavy, *Render preview* makes it ready, an edit undoes that, undo finds the same file again, playback runs through it, *Delete rendered preview* removes it; automatic rendering |
 | `22-speech-tools` | task 0720 (F3.09-F3.12) | the phone clip with its sound muted for one second in three: three pauses found, a longer minimum hides them, one unchecked, two cut, one undo brings them and the review back; an imported ASS karaoke file as a transcript: a word cut from video and caption, the Polish hesitation found and cut, each undone in one step; a title read aloud by the fake voice onto a new audio track (skips without `CUTFRAME_TEST_MEDIA`) |
 | `23-pro-audio` | task 0730 (F3.13-F3.24) | on a generated tone over hiss: noise learned at 50 % and undone in one step, a robot voice at 30 %; the mixer pans and ducks a track; the timeline normalised to -23 LUFS through the master volume and undone |
+| `24-beats` | task 0740 (F3.20, F3.21) | a made-up 120 BPM track: beats detected at about 120 BPM, three clips shortened so that each ends within one frame of a beat, both edits undone in one step each |
 
 ## 3. Interactive testing with Playwright MCP: `pnpm e2e:app`
 

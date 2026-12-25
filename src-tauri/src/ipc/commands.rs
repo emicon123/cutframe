@@ -17,15 +17,17 @@ use app_core::command::{
     TextStyleValue, ToggleKeyframe, TrackFlag, TrackTarget, TrimClip, TrimToPlayhead,
     UncombineClip, UngroupClips, UnlinkClips, UpdateMarker,
 };
+use app_core::command::{BeatCutMode, BeatCutReport, SetBeatMarkers};
 use app_core::command::{CutKind, RemoveTimeRanges, RemoveTrackedRegion, RenameTrackedRegion};
 use app_core::effects::{AnimationSlot, ClipAnimation, EffectId, EffectKind, EffectRef};
 use app_core::serialization::{self, CURRENT_SCHEMA_VERSION};
 use app_core::subtitles::{self, SubtitleFormat};
 use app_core::tracking::TrackedRegionId;
 use app_core::{
-    CanvasBackground, ClipId, Document, Easing, EditPhase, FillerLanguage, FillerMatch, FrameRate,
-    MAX_IPC_FLICKS, Marker, MarkerId, MediaId, Project, ProjectSettings, Rgba8, SilenceSettings,
-    SpeechTrack, Speed, SpeedCurveChoice, Time, TimeRange, TrackId, TrackKind, WordRef,
+    BeatChoice, CanvasBackground, ClipId, Document, Easing, EditPhase, FillerLanguage, FillerMatch,
+    FrameRate, MAX_IPC_FLICKS, Marker, MarkerId, MediaId, Project, ProjectSettings, Rgba8,
+    SilenceSettings, SpeechTrack, Speed, SpeedCurveChoice, Time, TimeRange, TrackId, TrackKind,
+    WordRef,
 };
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -3507,6 +3509,63 @@ pub fn remove_silences(
         }
     })?;
     removed.ok_or_else(crate::silence::stale)
+}
+
+/// Finds the beats of the music of `clip` and writes them as its beat markers, in place of the ones
+/// it had, as one undoable edit (`detectBeats`); returns the job id at once. Progress:
+/// `jobProgress` with stage `detectingBeats` (samples done / samples); then `beatDetectionReport`
+/// (success only; without a steady beat it says 0 and nothing changed) and `jobFinished`. Cancel
+/// with `cancelJob`; quitting cancels it too.
+///
+/// Errors (immediate): `busy` (one runs), `trackLocked`, `invalidEdit` (unknown clip, no sound,
+/// longer than 60 min). Job results: `cancelled`, `stale` (the clip was trimmed, retimed or
+/// deleted meanwhile), `trackLocked`, `internal`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn start_beat_detection(state: State<'_, AppState>, clip: ClipId) -> Result<JobId, IpcError> {
+    crate::beats::start(&state.jobs, &state.beats, state.open_timeline(), clip)
+}
+
+/// Removes the beat markers of `clip`, detected or tapped, as one undoable edit (`clearBeats`).
+/// Errors: `trackLocked`, `invalidEdit` (unknown clip, no beat markers).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn clear_beats(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clip: ClipId,
+) -> Result<(), IpcError> {
+    state.edit(&app, |doc| {
+        doc.execute(Box::new(SetBeatMarkers::new(clip, &[])))
+            .map(Some)
+    })?;
+    Ok(())
+}
+
+/// Cuts the main track to the beat markers of `choice.track`, as one undoable edit (`cutToBeat`):
+/// `shorten` ends every clip on a beat and closes up, `split` splits the clips at the beats. The music stays where it is; other clips
+/// follow the main track as after a trim.
+///
+/// Errors: `trackLocked`, `invalidEdit` (unknown track, `every` outside 1..=64 or `offset` not
+/// below it, no beats, every cut on a beat already, `shorten` with music on the main track or
+/// linked to it).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn cut_to_beats(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    choice: BeatChoice,
+    mode: BeatCutMode,
+) -> Result<BeatCutReport, IpcError> {
+    let report = state.edit(&app, |doc| {
+        let (command, report) = app_core::command::cut_to_beats(doc.project(), &choice, mode)?;
+        doc.execute(command)?;
+        Ok(Some(report))
+    })?;
+    Ok(report.unwrap_or_default())
 }
 
 /// The installed voices that can read texts aloud; empty when there is none, also on a system
