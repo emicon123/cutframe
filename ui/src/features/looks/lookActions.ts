@@ -4,7 +4,15 @@
  * added first). Instance refs are looked up when a value is sent, from the latest project state,
  * so a slider keeps working after Rust replaced an instance.
  */
-import { commands, type ClipId, type EditPhase, type LutId, type TrackId, type Time } from "@/bindings";
+import {
+  commands,
+  type ClipId,
+  type EditPhase,
+  type LutId,
+  type ParamValue,
+  type TrackId,
+  type Time,
+} from "@/bindings";
 import { useLibraryStore } from "@/features/library/libraryStore";
 import { openDialog } from "@/lib/dialogs";
 import { t } from "@/i18n";
@@ -76,13 +84,13 @@ export function resetLook(clips: readonly ClipId[], kind: LookKind): void {
 }
 
 /**
- * The sender of one look parameter's slider or field (`mix` for a filter's intensity): an
+ * The sender of one look parameter's slider, field or curve (`mix` for a filter's intensity): an
  * ADR-0006 gesture with the playhead as `at` (a keyframed parameter gets its keyframe there).
  * Clips that have no instance of `kind` yet get one with the value as a static setting when the
  * value is committed; updates for them are skipped until their instance exists.
  */
 export function lookParamSender(clips: readonly ClipId[], kind: LookKind, param: string) {
-  return (value: number, phase: EditPhase): Promise<unknown> => {
+  return (value: ParamValue, phase: EditPhase): Promise<unknown> => {
     const current = clipsOf(clips);
     const map = kinds();
     const refs = lookRefs(current, kind, map);

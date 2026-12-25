@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::model::Project;
 use crate::validate::ValidationError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 21;
+pub const CURRENT_SCHEMA_VERSION: u32 = 22;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
@@ -153,7 +153,20 @@ fn migrate(mut value: Value, version: u32) -> Result<Value, LoadError> {
     if version < 21 {
         value = pro_audio_step(value, 21);
     }
+    if version < 22 {
+        value = grading_step(value, 22);
+    }
     Ok(value)
+}
+
+/// Curves and HSL (design `curves-hsl.md` §4, task 0760): they are parameters of `adjust` that
+/// older files do not have, so this step only sets `schemaVersion` to `to`. The bump makes an older
+/// app, which cannot read a curve value, say the file is too new instead of calling it damaged.
+fn grading_step(mut value: Value, to: u32) -> Value {
+    if let Some(project) = value.as_object_mut() {
+        project.insert("schemaVersion".to_owned(), Value::from(to));
+    }
+    value
 }
 
 /// Audio effects, fade shapes and mixer strips (design `pro-audio.md` §3.5, task 0730): all of them
@@ -1764,11 +1777,37 @@ mod tests {
         ));
     }
 
-    /// The v21 fixture is exactly what this version writes: load → save gives the same JSON. It
+    /// The v22 fixture is exactly what this version writes: load → save gives the same JSON. Its
+    /// clip has an S-shaped master curve, a one-point hue curve and a keyframed HSL slider.
+    #[test]
+    fn loads_v22_fixture_and_writes_it_back_unchanged() {
+        use crate::effects::ParamValue;
+
+        let text = include_str!("../tests/fixtures/project-v22.json");
+        let loaded = load(text).unwrap();
+        assert_eq!(loaded.source_version, 22);
+        let project = loaded.project;
+        let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
+        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+
+        let params = &project.tracks[0].clips[0].effects[0].params;
+        let points = |name: &str| match &params[name].value {
+            ParamValue::Curve(points) => points.len(),
+            other => panic!("{name}: {other:?}"),
+        };
+        assert_eq!((points("curveMaster"), points("curveHueSat")), (4, 1));
+        assert_eq!(params["hslBlueSat"].keyframes.len(), 2);
+
+        let broken = text.replacen("\"y\": 0.18", "\"y\": 1e99", 1);
+        assert_ne!(broken, text);
+        assert!(load(&broken).is_err());
+    }
+
+    /// The v21 fixture migrates with only `schemaVersion` changed (the grading step). It
     /// has a voice with every clip effect, music with shaped fades on a ducked track with a mixer
     /// strip, and a track that is left out of ducking (design `pro-audio.md` §3.5).
     #[test]
-    fn loads_v21_fixture_and_writes_it_back_unchanged() {
+    fn loads_v21_fixture_and_migrates_it_to_current() {
         use crate::audio_fx::{Ducking, FadeCurve, NOISE_BANDS, VoiceEffectKind};
 
         let text = include_str!("../tests/fixtures/project-v21.json");
@@ -1776,7 +1815,10 @@ mod tests {
         assert_eq!(loaded.source_version, 21);
         let project = loaded.project;
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
-        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(
+            written,
+            grading_step(serde_json::from_str(text).unwrap(), CURRENT_SCHEMA_VERSION)
+        );
         assert_eq!(from_json(&to_json(&project)).unwrap(), project);
 
         let voice = project.tracks[3].clips[0].audio.as_ref().unwrap();

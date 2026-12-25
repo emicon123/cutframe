@@ -162,6 +162,7 @@ RenderPlan {
                     0,
                     0,
                 ],
+                curves: [],
                 mix: 1.0,
                 time: 0.6,
                 progress: 0.6,

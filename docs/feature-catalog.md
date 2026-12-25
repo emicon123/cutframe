@@ -485,8 +485,8 @@ manual checks on a friend's Mac are occasional.
 
 | ID | Feature | Notes | Status |
 |---|---|---|---|
-| F3.25 | HSL: per-hue-range hue/saturation/lightness | | ? |
-| F3.26 | Curves: master, R, G, B, hue-vs-sat, etc. | | ? |
+| F3.25 | HSL: per-hue-range hue/saturation/lightness | 0760 (design `curves-hsl.md`): Inspector → Adjust → HSL: eight colours, each with hue, saturation and lightness, keyframes, presets, apply to all and adjustment layers. Shader tested against the model and golden frames, no banding on a 10-bit source, Vitest, e2e `25-curves-hsl`. Missing: real-time playback on a real GPU and a manual check on the PC | partial |
+| F3.26 | Curves: master, R, G, B, hue-vs-sat, etc. | 0760 (design `curves-hsl.md`): Inspector → Adjust → Curves: RGB, R, G, B, hue vs hue, saturation and lightness, brightness vs saturation; up to 16 points, no overshoot, one undo step per drag; no keyframes on curves. app-core tests and a proptest, shader against the model, golden frames, Vitest, e2e `25-curves-hsl`. Missing: real-time playback on a real GPU and a manual check on the PC | partial |
 | F3.27 | Colour wheels: lift, gamma, gain, offset | Out of scope (private hobby use): pro grading | n/a |
 | F3.28 | Scopes: waveform, vectorscope, histogram, RGB parade | Out of scope (private hobby use): pro grading | n/a |
 | F3.29 | Colour match between clips | Out of scope (private hobby use): pro grading | n/a |

@@ -538,7 +538,8 @@ selections and is hidden when every selected clip's media has a one-channel audi
   `"mix"`, a gesture with the playhead as `at`) with its diamond, the eye toggle
   (`setEffectEnabled`) and Apply to all (`applyEffectToAll`, one clip that draws). *Adjust*
   (`AdjustSection.tsx`): Auto (`autoAdjust`, media and freeze clips only), Reset (`resetEffect`,
-  the LUT stays), Apply to all, the eye toggle, collapsible groups of sliders with diamonds, the
+  the LUT stays), Apply to all, the eye toggle, collapsible groups of sliders with diamonds (HSL and
+  Curves, task 0760, start closed; `CurvesGroup.tsx` has no diamonds, curves are not keyframed), the
   LUT picker (project LUTs, `setEffectLut`; "Import .cube…" through `openDialog` → `importLut`;
   a missing LUT shows a badge and "Locate…" → `relinkLut`) and the user's presets
   (`looks/presetStore.ts`: `listPresets` once, an inline name field for `savePreset`,
@@ -635,7 +636,8 @@ selections and is hidden when every selected clip's media has a one-channel audi
   (F2.95, design `compound-group-speed-curves.md` §3): opening Curve only shows it, the first edit
   makes the curve; choosing Constant on a clip with a curve commits `setClipSpeed` at its average
   speed, so its length stays. `SPEED_CURVE_PRESETS` draws the preset buttons.
-  `SpeedCurveEditor.tsx` is an SVG graph with one HTML `role="slider"` per point (focus, arrow
+  `SpeedCurveEditor.tsx` (on `PointGraph.tsx`, shared with the colour curves of `CurvesGroup.tsx`,
+  task 0760) is an SVG graph with one HTML `role="slider"` per point (focus, arrow
   keys, Shift for fine steps, Home / End, Delete); `speedCurve.ts` is the pure part (log axis,
   limits of `setSpeedCurve`, insert / move / remove). A drag is one gesture that sends the whole
   curve, measured from the press, in shares of the clip, so the changing duration does not move

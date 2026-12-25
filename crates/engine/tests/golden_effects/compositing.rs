@@ -29,7 +29,7 @@ fn instance(effect: &str, params: &[(&str, ParamValue)]) -> EffectInstance {
     )
 }
 
-fn render_c(project: &Project, n: i64) -> Picture {
+pub(super) fn render_c(project: &Project, n: i64) -> Picture {
     let size = (project.settings.width, project.settings.height);
     let mut renderer = renderer(scene_gpu(), FailedMedia::Placeholder);
     renderer.set_catalog(bundled());

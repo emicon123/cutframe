@@ -9,12 +9,14 @@
 //!
 //! Value encoding: `float` is `f32`, `int` is `i32`, `bool` is `u32` (0 or 1), `choice` is the
 //! `u32` index of the option in the manifest, `color` is a `vec4<f32>` of the straight R'G'B'A
-//! components in `0..=1`, `point` a `vec2<f32>`.
+//! components in `0..=1`, `point` a `vec2<f32>`, `curve` the `u32` handle `fx_curve` takes: 0 for
+//! the neutral curve, else its row in the curve table plus 1 ([`pack_curves`]).
 //!
 //! **Bindings.** Group 0: `fx: FxFrame` (dynamic offset) and the linear clamp sampler
 //! `fx_linear`. Group 1: `src` (the instance's input), `prev` (the previous pass's output, `src`
-//! for the first pass), `src_b` (transitions; a transparent texel otherwise) and `fx_lut_tex` (the
-//! instance's LUT, a 2x2x2 identity when it has none). Group 2: `params` (dynamic offset). All
+//! for the first pass), `src_b` (transitions; a transparent texel otherwise), `fx_lut_tex` (the
+//! instance's LUT, a 2x2x2 identity when it has none) and `fx_curve_tex` (the instance's curves, one
+//! row of [`CURVE_SAMPLES`] each). Group 2: `params` (dynamic offset). All
 //! uniforms of one composite live in one buffer: slot `i` holds `FxFrame` at `i * SLOT` and
 //! `Params` at `i * SLOT + PARAMS_OFFSET`.
 //!
@@ -29,7 +31,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
 use app_core::effects::{
-    EffectCatalog, EffectId, EffectKind, EffectManifest, ParamMap, ParamType, ParamValue,
+    EffectCatalog, EffectId, EffectKind, EffectManifest, ParamMap, ParamType, ParamValue, curve,
 };
 use app_core::lut::CubeLut;
 use app_core::{ClipId, LutId};
@@ -44,6 +46,10 @@ pub const MAX_PARAMS_BYTES: usize = 256;
 const SLOT: u64 = 512;
 /// Offset of `Params` inside a slot.
 const PARAMS_OFFSET: u64 = 256;
+/// Samples of one curve in the table a shader reads (design `curves-hsl.md` §5).
+pub const CURVE_SAMPLES: usize = 256;
+/// Curve tables kept on the GPU; more curved clips than this in one frame upload again.
+const MAX_CURVE_TABLES: usize = 16;
 /// Pool textures kept between composites.
 const MAX_POOL: usize = 24;
 
@@ -62,7 +68,9 @@ impl FieldKind {
         match kind {
             ParamType::Float { .. } => Self::F32,
             ParamType::Int { .. } => Self::I32,
-            ParamType::Bool { .. } | ParamType::Choice { .. } => Self::U32,
+            ParamType::Bool { .. } | ParamType::Choice { .. } | ParamType::Curve { .. } => {
+                Self::U32
+            }
             ParamType::Point { .. } => Self::Vec2,
             ParamType::Color { .. } => Self::Vec4,
         }
@@ -131,6 +139,7 @@ pub fn pack_params(manifest: &EffectManifest, values: &ParamMap) -> Vec<u8> {
         return Vec::new();
     };
     let mut bytes = vec![0u8; layout.size];
+    let mut curves = 0u32;
     for (spec, &offset) in manifest.params.iter().zip(&layout.offsets) {
         let value = values
             .get(&spec.id)
@@ -156,10 +165,31 @@ pub fn pack_params(manifest: &EffectManifest, values: &ParamMap) -> Vec<u8> {
                     put(i * 4, (f32::from(channel) / 255.0).to_le_bytes());
                 }
             }
+            (ParamType::Curve { .. }, ParamValue::Curve(points)) if !points.is_empty() => {
+                curves += 1;
+                put(0, curves.to_le_bytes());
+            }
             _ => {}
         }
     }
     bytes
+}
+
+/// The curve table of `values`: [`CURVE_SAMPLES`] changes (`curve::table`) for every curve that is
+/// not neutral, in manifest order, which is the order [`pack_params`] numbers them in. Empty when
+/// all of them are neutral.
+pub fn pack_curves(manifest: &EffectManifest, values: &ParamMap) -> Vec<f32> {
+    let mut table = Vec::new();
+    for spec in &manifest.params {
+        if let ParamType::Curve { domain } = spec.kind
+            && let Some(value @ ParamValue::Curve(points)) = values.get(&spec.id)
+            && !points.is_empty()
+            && spec.kind.fits(value).is_ok()
+        {
+            table.extend(curve::table(domain, points, CURVE_SAMPLES));
+        }
+    }
+    table
 }
 
 /// The prelude every pass module starts with (module docs, design §5.3), before `Params`.
@@ -182,6 +212,7 @@ struct FxFrame {
 @group(1) @binding(1) var prev: texture_2d<f32>;
 @group(1) @binding(2) var src_b: texture_2d<f32>;
 @group(1) @binding(3) var fx_lut_tex: texture_3d<f32>;
+@group(1) @binding(4) var fx_curve_tex: texture_2d<f32>;
 
 fn fx_sample(t: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
   return textureSampleLevel(t, fx_linear, uv, 0.0);
@@ -250,6 +281,22 @@ fn fx_lut(rgb: vec3<f32>) -> vec3<f32> {
     f.y,
   );
   return mix(near, far, f.z);
+}
+
+// The change curve parameter `curve` makes at `x`: output minus input of a tone curve, -1..1 for
+// the others, 0 for a neutral one. Interpolated here: sampler weights have too few bits and
+// differ between GPUs.
+fn fx_curve(curve: u32, x: f32) -> f32 {
+  if (curve == 0u) {
+    return 0.0;
+  }
+  let last = i32(textureDimensions(fx_curve_tex).x) - 1;
+  let at = clamp(x, 0.0, 1.0) * f32(last);
+  let i = min(i32(at), last - 1);
+  let row = i32(curve) - 1;
+  let a = textureLoad(fx_curve_tex, vec2<i32>(i, row), 0).r;
+  let b = textureLoad(fx_curve_tex, vec2<i32>(i + 1, row), 0).r;
+  return mix(a, b, at - f32(i));
 }
 ";
 
@@ -431,6 +478,10 @@ pub(crate) struct FxRunner {
     identity_lut: wgpu::TextureView,
     /// Uploaded LUTs: the `Arc` they were made from (by address) and the view.
     lut_textures: HashMap<LutId, (usize, wgpu::TextureView)>,
+    /// Uploaded curve tables, the most recently used last.
+    curve_textures: Vec<(Vec<f32>, wgpu::TextureView)>,
+    /// Bound for an instance without curves.
+    no_curves: wgpu::TextureView,
 }
 
 impl FxRunner {
@@ -454,6 +505,7 @@ impl FxRunner {
             true,
             &lut_texels(&CubeLut::identity(2)),
         );
+        let no_curves = curve_texture(device, queue, &[0.0; CURVE_SAMPLES]);
         Self::from_parts(
             device,
             layouts,
@@ -461,6 +513,7 @@ impl FxRunner {
             Pipelines::default(),
             clear,
             identity_lut,
+            no_curves,
         )
     }
 
@@ -477,6 +530,7 @@ impl FxRunner {
                 Arc::clone(&self.pipelines),
                 self.clear.clone(),
                 self.identity_lut.clone(),
+                self.no_curves.clone(),
             )
         }
     }
@@ -488,6 +542,7 @@ impl FxRunner {
         pipelines: Pipelines,
         clear: wgpu::TextureView,
         identity_lut: wgpu::TextureView,
+        no_curves: wgpu::TextureView,
     ) -> Self {
         let capacity = 16;
         let uniforms = uniform_buffer(device, capacity);
@@ -510,6 +565,8 @@ impl FxRunner {
             clear,
             identity_lut,
             lut_textures: HashMap::new(),
+            curve_textures: Vec::new(),
+            no_curves,
         }
     }
 
@@ -687,6 +744,7 @@ impl FxRunner {
         for (n, (index, manifest)) in runnable.iter().enumerate() {
             let pass = &passes[*index];
             let lut = self.lut_view(device, queue, pass.lut);
+            let curves = self.curve_view(device, queue, &pass.curves);
             let src = current.clone();
             let mut prev = current.clone();
             let count = manifest.passes.len();
@@ -742,6 +800,10 @@ impl FxRunner {
                         wgpu::BindGroupEntry {
                             binding: 3,
                             resource: wgpu::BindingResource::TextureView(&lut),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 4,
+                            resource: wgpu::BindingResource::TextureView(&curves),
                         },
                     ],
                 });
@@ -840,6 +902,31 @@ impl FxRunner {
         self.lut_textures.insert(id, (address, view.clone()));
         view
     }
+
+    /// The view of a curve table ([`pack_curves`]), uploaded when it is new.
+    fn curve_view(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        table: &[f32],
+    ) -> wgpu::TextureView {
+        if table.is_empty() {
+            return self.no_curves.clone();
+        }
+        let known = self.curve_textures.iter().position(|(t, _)| t == table);
+        let entry = match known {
+            Some(at) => self.curve_textures.remove(at),
+            None => {
+                if self.curve_textures.len() >= MAX_CURVE_TABLES {
+                    self.curve_textures.remove(0);
+                }
+                (table.to_vec(), curve_texture(device, queue, table))
+            }
+        };
+        let view = entry.1.clone();
+        self.curve_textures.push(entry);
+        view
+    }
 }
 
 /// Compiles pass `pass` of `manifest` inside a validation error scope.
@@ -929,11 +1016,11 @@ impl Layouts {
             },
             count: None,
         };
-        let texture = |binding, view_dimension| wgpu::BindGroupLayoutEntry {
+        let texture = |binding, view_dimension, filterable| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
             ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                sample_type: wgpu::TextureSampleType::Float { filterable },
                 view_dimension,
                 multisampled: false,
             },
@@ -954,10 +1041,12 @@ impl Layouts {
         let textures = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("fx.texture_layout"),
             entries: &[
-                texture(0, wgpu::TextureViewDimension::D2),
-                texture(1, wgpu::TextureViewDimension::D2),
-                texture(2, wgpu::TextureViewDimension::D2),
-                texture(3, wgpu::TextureViewDimension::D3),
+                texture(0, wgpu::TextureViewDimension::D2, true),
+                texture(1, wgpu::TextureViewDimension::D2, true),
+                texture(2, wgpu::TextureViewDimension::D2, true),
+                texture(3, wgpu::TextureViewDimension::D3, true),
+                // `R32Float` cannot be filtered on every GPU.
+                texture(4, wgpu::TextureViewDimension::D2, false),
             ],
         });
         let params = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1062,6 +1151,37 @@ fn texture_3d_or_2d(
             offset: 0,
             bytes_per_row: Some(w * 8),
             rows_per_image: Some(h),
+        },
+        size,
+    );
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+/// The `R32Float` texture of a curve table: [`CURVE_SAMPLES`] wide, one row per curve.
+fn curve_texture(device: &wgpu::Device, queue: &wgpu::Queue, table: &[f32]) -> wgpu::TextureView {
+    let width = CURVE_SAMPLES as u32;
+    let size = wgpu::Extent3d {
+        width,
+        height: (table.len() / CURVE_SAMPLES) as u32,
+        depth_or_array_layers: 1,
+    };
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("fx.curves"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::R32Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        texture.as_image_copy(),
+        bytemuck::cast_slice(table),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(width * 4),
+            rows_per_image: None,
         },
         size,
     );

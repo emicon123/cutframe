@@ -172,21 +172,13 @@ macro_rules! stack_command {
 /// Checks static settings before they become an instance: finite numbers, `mix` in `0..=1`, and
 /// a LUT that is in the project. Ranges and types against the manifest are the handler's check.
 fn check_settings(project: &Project, settings: &EffectSettings) -> Result<(), CommandError> {
-    let finite = settings.params.values().all(finite_value);
+    let finite = settings.params.values().all(ParamValue::is_finite);
     let mix_ok = settings.mix.is_none_or(|m| (0.0..=1.0).contains(&m));
     let lut_ok = settings.lut.is_none_or(|id| project.lut(id).is_some());
     if finite && mix_ok && lut_ok {
         Ok(())
     } else {
         Err(CommandError::InvalidValue)
-    }
-}
-
-fn finite_value(value: &ParamValue) -> bool {
-    match value {
-        ParamValue::Number(n) => n.is_finite(),
-        ParamValue::Point(p) => p.x.is_finite() && p.y.is_finite(),
-        _ => true,
     }
 }
 
@@ -427,7 +419,7 @@ impl SetEffectParam {
     }
 
     fn updates(&self, project: &Project) -> Result<Stacks, CommandError> {
-        if !finite_value(&self.value) {
+        if !self.value.is_finite() {
             return Err(CommandError::InvalidValue);
         }
         let rate = project.settings.frame_rate;

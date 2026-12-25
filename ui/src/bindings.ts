@@ -2512,6 +2512,15 @@ export type CropInsets = {
 	bottom: number | null,
 };
 
+/**  What a curve maps, which decides its neutral shape and how its ends behave. */
+export type CurveDomain = 
+/**  Input level to output level. Neutral: the diagonal. Flat beyond the first and last point. */
+"tone" | 
+/**  Hue (0 = red, 1/3 = green, 2/3 = blue) to an amount, 0.5 = no change. Cyclic. */
+"hue" | 
+/**  Brightness (display luma) to an amount, 0.5 = no change. Flat beyond the ends. */
+"luma";
+
 /**  One entry of [`SpeedCurveView::map`]. */
 export type CurveMapPoint = {
 	/**  From the clip's start. */
@@ -4609,10 +4618,14 @@ export type ParamInfo_Serialize = {
 export type ParamSpecView = ParamSpecView_Serialize | ParamSpecView_Deserialize;
 
 /**  The type of a parameter with its limits (design §3.2), tagged by `type`. */
-export type ParamSpecView_Deserialize = { type: "float"; min: number | null; max: number | null; step?: number | null } | { type: "int"; min: number; max: number } | { type: "bool" } | { type: "choice"; options: ChoiceOptionView[] } | { type: "color" } | { type: "point" };
+export type ParamSpecView_Deserialize = { type: "float"; min: number | null; max: number | null; step?: number | null } | { type: "int"; min: number; max: number } | { type: "bool" } | { type: "choice"; options: ChoiceOptionView[] } | { type: "color" } | { type: "point" } | 
+/**  A list of control points; an empty one is the neutral curve and the default. */
+{ type: "curve"; domain: CurveDomain };
 
 /**  The type of a parameter with its limits (design §3.2), tagged by `type`. */
-export type ParamSpecView_Serialize = { type: "float"; min: number | null; max: number | null; step: number | null } | { type: "int"; min: number; max: number } | { type: "bool" } | { type: "choice"; options: ChoiceOptionView[] } | { type: "color" } | { type: "point" };
+export type ParamSpecView_Serialize = { type: "float"; min: number | null; max: number | null; step: number | null } | { type: "int"; min: number; max: number } | { type: "bool" } | { type: "choice"; options: ChoiceOptionView[] } | { type: "color" } | { type: "point" } | 
+/**  A list of control points; an empty one is the neutral curve and the default. */
+{ type: "curve"; domain: CurveDomain };
 
 /**  Display hint for a `float` parameter's widget (design §3.2). */
 export type ParamUi = "slider" | "angle";
@@ -4629,7 +4642,9 @@ export type ParamUnit = "none" |
  *  A parameter value. Untagged; the manifest decides which variant is valid. The order matters
  *  for deserialization: a choice id is kebab-case and never parses as a colour (design §3.3).
  */
-export type ParamValue = boolean | number | null | Rgba8 | Vec2 | string;
+export type ParamValue = boolean | number | null | Rgba8 | Vec2 | string | 
+/**  The control points of a curve; none = the neutral curve (`curves-hsl.md` §3). */
+Vec2[];
 
 /**  Where [`AddClips`] puts its clips. Several clips go one after another. */
 export type Placement = 

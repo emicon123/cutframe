@@ -2,7 +2,14 @@
 //! tests, stills) and the preview's offscreen frames (legacy Linux `frames` mode, the smoke
 //! test's offscreen step).
 
+use std::time::Duration;
+
 use super::GpuContext;
+
+/// How long to wait for a map callback after the GPU finished the submission. A wait returns when
+/// the work is done, but wgpu runs the callbacks outside its locks, on whichever thread's poll or
+/// submit collected them: another user of the device may still be about to run ours.
+pub(crate) const MAP_CALLBACK_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Format of 8-bit output read back to the CPU: R'G'B'A written as they are (render-graph.md
 /// §5.1: display-referred working values, so never an `*Srgb` format).
@@ -114,7 +121,8 @@ impl Readback {
             submission_index: Some(submission),
             timeout: None,
         })?;
-        rx.try_recv().map_err(|_| ReadbackError::NotMapped)??;
+        rx.recv_timeout(MAP_CALLBACK_TIMEOUT)
+            .map_err(|_| ReadbackError::NotMapped)??;
         {
             let mapped = slice.get_mapped_range()?;
             let row = self.size.0 as usize * 4;

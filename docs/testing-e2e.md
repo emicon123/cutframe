@@ -148,6 +148,7 @@ for the user (PowerShell): `[Environment]::SetEnvironmentVariable('CUTFRAME_TEST
 | `22-speech-tools` | task 0720 (F3.09-F3.12) | the phone clip with its sound muted for one second in three: three pauses found, a longer minimum hides them, one unchecked, two cut, one undo brings them and the review back; an imported ASS karaoke file as a transcript: a word cut from video and caption, the Polish hesitation found and cut, each undone in one step; a title read aloud by the fake voice onto a new audio track (skips without `CUTFRAME_TEST_MEDIA`) |
 | `23-pro-audio` | task 0730 (F3.13-F3.24) | on a generated tone over hiss: noise learned at 50 % and undone in one step, a robot voice at 30 %; the mixer pans and ducks a track; the timeline normalised to -23 LUFS through the master volume and undone |
 | `24-beats` | task 0740 (F3.20, F3.21) | a made-up 120 BPM track: beats detected at about 120 BPM, three clips shortened so that each ends within one frame of a beat, both edits undone in one step each |
+| `25-curves-hsl` | task 0760 (F3.25, F3.26) | greens drained with an HSL slider and the red curve's black point dragged up, both seen in the preview readback; the drag undone and redone in one step; the curve reset |
 
 ## 3. Interactive testing with Playwright MCP: `pnpm e2e:app`
 

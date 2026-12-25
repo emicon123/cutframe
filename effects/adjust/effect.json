@@ -10,21 +10,25 @@
     "pl": "Korekta"
   },
   "description": {
-    "en": "Light, colour, tone and detail corrections, plus an imported LUT.",
-    "pl": "Korekta światła, koloru, tonów i szczegółów oraz importowany LUT."
+    "en": "Light, colour, tone and detail corrections, HSL, curves and an imported LUT.",
+    "pl": "Korekta światła, koloru, tonów i szczegółów, HSL, krzywe oraz importowany LUT."
   },
   "tags": {
     "en": [
       "adjust",
       "colour",
       "exposure",
-      "lut"
+      "lut",
+      "hsl",
+      "curves"
     ],
     "pl": [
       "korekta",
       "kolor",
       "ekspozycja",
-      "lut"
+      "lut",
+      "hsl",
+      "krzywe"
     ]
   },
   "passes": [
@@ -277,6 +281,414 @@
       "name": {
         "en": "LUT amount",
         "pl": "Siła LUT"
+      }
+    },
+    {
+      "id": "hslRedHue",
+      "type": "float",
+      "default": 0.0,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Reds: hue",
+        "pl": "Czerwienie: odcień"
+      }
+    },
+    {
+      "id": "hslRedSat",
+      "type": "float",
+      "default": 0.0,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Reds: saturation",
+        "pl": "Czerwienie: nasycenie"
+      }
+    },
+    {
+      "id": "hslRedLum",
+      "type": "float",
+      "default": 0.0,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Reds: lightness",
+        "pl": "Czerwienie: jasność"
+      }
+    },
+    {
+      "id": "hslOrangeHue",
+      "type": "float",
+      "default": 0.0,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Oranges: hue",
+        "pl": "Pomarańcze: odcień"
+      }
+    },
+    {
+      "id": "hslOrangeSat",
+      "type": "float",
+      "default": 0.0,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Oranges: saturation",
+        "pl": "Pomarańcze: nasycenie"
+      }
+    },
+    {
+      "id": "hslOrangeLum",
+      "type": "float",
+      "default": 0.0,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Oranges: lightness",
+        "pl": "Pomarańcze: jasność"
+      }
+    },
+    {
+      "id": "hslYellowHue",
+      "type": "float",
+      "default": 0.0,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Yellows: hue",
+        "pl": "Żółcie: odcień"
+      }
+    },
+    {
+      "id": "hslYellowSat",
+      "type": "float",
+      "default": 0.0,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Yellows: saturation",
+        "pl": "Żółcie: nasycenie"
+      }
+    },
+    {
+      "id": "hslYellowLum",
+      "type": "float",
+      "default": 0.0,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Yellows: lightness",
+        "pl": "Żółcie: jasność"
+      }
+    },
+    {
+      "id": "hslGreenHue",
+      "type": "float",
+      "default": 0.0,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Greens: hue",
+        "pl": "Zielenie: odcień"
+      }
+    },
+    {
+      "id": "hslGreenSat",
+      "type": "float",
+      "default": 0.0,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Greens: saturation",
+        "pl": "Zielenie: nasycenie"
+      }
+    },
+    {
+      "id": "hslGreenLum",
+      "type": "float",
+      "default": 0.0,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Greens: lightness",
+        "pl": "Zielenie: jasność"
+      }
+    },
+    {
+      "id": "hslAquaHue",
+      "type": "float",
+      "default": 0.0,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Aquas: hue",
+        "pl": "Cyjany: odcień"
+      }
+    },
+    {
+      "id": "hslAquaSat",
+      "type": "float",
+      "default": 0.0,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Aquas: saturation",
+        "pl": "Cyjany: nasycenie"
+      }
+    },
+    {
+      "id": "hslAquaLum",
+      "type": "float",
+      "default": 0.0,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Aquas: lightness",
+        "pl": "Cyjany: jasność"
+      }
+    },
+    {
+      "id": "hslBlueHue",
+      "type": "float",
+      "default": 0.0,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Blues: hue",
+        "pl": "Błękity: odcień"
+      }
+    },
+    {
+      "id": "hslBlueSat",
+      "type": "float",
+      "default": 0.0,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Blues: saturation",
+        "pl": "Błękity: nasycenie"
+      }
+    },
+    {
+      "id": "hslBlueLum",
+      "type": "float",
+      "default": 0.0,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Blues: lightness",
+        "pl": "Błękity: jasność"
+      }
+    },
+    {
+      "id": "hslPurpleHue",
+      "type": "float",
+      "default": 0.0,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Purples: hue",
+        "pl": "Fiolety: odcień"
+      }
+    },
+    {
+      "id": "hslPurpleSat",
+      "type": "float",
+      "default": 0.0,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Purples: saturation",
+        "pl": "Fiolety: nasycenie"
+      }
+    },
+    {
+      "id": "hslPurpleLum",
+      "type": "float",
+      "default": 0.0,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Purples: lightness",
+        "pl": "Fiolety: jasność"
+      }
+    },
+    {
+      "id": "hslMagentaHue",
+      "type": "float",
+      "default": 0.0,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Magentas: hue",
+        "pl": "Magenty: odcień"
+      }
+    },
+    {
+      "id": "hslMagentaSat",
+      "type": "float",
+      "default": 0.0,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Magentas: saturation",
+        "pl": "Magenty: nasycenie"
+      }
+    },
+    {
+      "id": "hslMagentaLum",
+      "type": "float",
+      "default": 0.0,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Magentas: lightness",
+        "pl": "Magenty: jasność"
+      }
+    },
+    {
+      "id": "curveMaster",
+      "type": "curve",
+      "domain": "tone",
+      "name": {
+        "en": "Master curve",
+        "pl": "Krzywa główna"
+      }
+    },
+    {
+      "id": "curveRed",
+      "type": "curve",
+      "domain": "tone",
+      "name": {
+        "en": "Red curve",
+        "pl": "Krzywa czerwieni"
+      }
+    },
+    {
+      "id": "curveGreen",
+      "type": "curve",
+      "domain": "tone",
+      "name": {
+        "en": "Green curve",
+        "pl": "Krzywa zieleni"
+      }
+    },
+    {
+      "id": "curveBlue",
+      "type": "curve",
+      "domain": "tone",
+      "name": {
+        "en": "Blue curve",
+        "pl": "Krzywa błękitu"
+      }
+    },
+    {
+      "id": "curveHueHue",
+      "type": "curve",
+      "domain": "hue",
+      "name": {
+        "en": "Hue vs hue",
+        "pl": "Odcień względem odcienia"
+      }
+    },
+    {
+      "id": "curveHueSat",
+      "type": "curve",
+      "domain": "hue",
+      "name": {
+        "en": "Hue vs saturation",
+        "pl": "Nasycenie względem odcienia"
+      }
+    },
+    {
+      "id": "curveHueLum",
+      "type": "curve",
+      "domain": "hue",
+      "name": {
+        "en": "Hue vs lightness",
+        "pl": "Jasność względem odcienia"
+      }
+    },
+    {
+      "id": "curveLumaSat",
+      "type": "curve",
+      "domain": "luma",
+      "name": {
+        "en": "Brightness vs saturation",
+        "pl": "Nasycenie względem jasności"
       }
     }
   ]

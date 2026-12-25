@@ -192,6 +192,8 @@ pub struct EffectPass {
     /// The `Params` uniform bytes (`fx::pack_params`), every value at the frame, defaults filled
     /// in.
     pub params: Vec<u8>,
+    /// The curve table `params` refers to (`fx::pack_curves`); empty without curves.
+    pub curves: Vec<f32>,
     /// 0..=1; 1 for packages without `mix`.
     pub mix: f32,
     /// Clip-local seconds at the frame.
@@ -544,6 +546,7 @@ impl Scene<'_> {
             return None;
         }
         let params = super::fx::pack_params(manifest, &transition.params);
+        let curves = super::fx::pack_curves(manifest, &transition.params);
         if params.is_empty() {
             return None;
         }
@@ -556,6 +559,7 @@ impl Scene<'_> {
                 version: manifest.version,
             },
             params,
+            curves,
             mix: 1.0,
             time: since.as_seconds_f64() as f32,
             progress: active.progress,
@@ -812,7 +816,8 @@ fn effect_passes(
             if mix <= 0.0 {
                 return None;
             }
-            let params = super::fx::pack_params(manifest, &instance.params_at(manifest, local));
+            let values = instance.params_at(manifest, local);
+            let params = super::fx::pack_params(manifest, &values);
             if params.is_empty() {
                 return None;
             }
@@ -822,6 +827,7 @@ fn effect_passes(
                     version: manifest.version,
                 },
                 params,
+                curves: super::fx::pack_curves(manifest, &values),
                 mix,
                 time: running.as_seconds_f64() as f32,
                 progress,

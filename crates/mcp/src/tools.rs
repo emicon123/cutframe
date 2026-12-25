@@ -326,7 +326,7 @@ pub fn all_tools() -> Vec<ToolDefinition> {
                     "mix": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
                     "params": {
                         "type": "object",
-                        "description": "Optional map of parameter name -> numeric/boolean/color value."
+                        "description": "Optional map of parameter name -> value: a number, a boolean, a colour, a choice id, a point {x, y}, or for a curve a list of points {x, y} between 0 and 1, sorted by x (an empty list is neutral; hue and luma curves are neutral at y = 0.5)."
                     }
                 },
                 "required": ["clipIds", "effectId"],

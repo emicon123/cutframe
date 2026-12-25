@@ -37,8 +37,22 @@ fn the_adjust_package_is_neutral_by_default() {
     let manifest = EffectManifest::parse(text).expect("adjust parses");
     assert_eq!(manifest.kind, EffectKind::Adjust);
     assert!(manifest.lut && !manifest.mix);
-    assert_eq!(manifest.params.len(), 17);
+    // 17 sliders, 8 x 3 HSL sliders and 8 curves.
+    assert_eq!(manifest.params.len(), 17 + 24 + 8);
+    for (band, _) in app_core::adjust::HSL_BANDS {
+        for value in ["Hue", "Sat", "Lum"] {
+            assert!(manifest.param(&format!("hsl{band}{value}")).is_some());
+        }
+    }
     for spec in &manifest.params {
+        if spec.id.starts_with("curve") {
+            assert_eq!(
+                spec.default_value(),
+                app_core::effects::ParamValue::Curve(Vec::new())
+            );
+            assert!(!spec.kind.animatable());
+            continue;
+        }
         let neutral = if spec.id == "lutAmount" { 1.0 } else { 0.0 };
         assert_eq!(
             spec.default_value(),
