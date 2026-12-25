@@ -1,7 +1,7 @@
 # Design: pro audio (loudness targets, noise reduction, effects, ducking, mixer)
 
-- **Status:** Implemented (task 0730). A record, not a spec. Written and tested without a listening
-  test: how the effects *sound* on real recordings is still to be judged by ear (§9).
+- **Status:** Implemented (task 0730). A record, not a spec. How the effects *sound* on real
+  recordings is still to be judged by ear (§9).
 - **Date:** 2026-12-24
 - **Features:** F3.13 loudness normalisation, F3.14 noise reduction, F3.15 voice enhancement, F3.16
   ducking, F3.17 voice effects, F3.18 equaliser, F3.19 compressor, F3.22 fade shapes, F3.24 mixer.
@@ -112,7 +112,7 @@ block sizes. The device callback never sees effects at all.
 - **Enhancement:** four filters (rumble and mud out, presence and air in) and gentle levelling.
 - **Compressor:** linked channels, 6 dB soft knee.
 - **Ducking:** the level of the side signal between 200 Hz and 4 kHz against the threshold, held for
-  350 ms so that the music does not pump between words.
+  600 ms so that the music does not pump in the pauses of a sentence (these reach half a second).
 - **Equaliser:** second-order filters from the RBJ cookbook.
 
 ### 4.4 Measuring and normalising
@@ -121,7 +121,9 @@ block sizes. The device callback never sees effects at all.
   corrects the master volume, at most five times, until it is within 0.3 LU. The later corrections
   make up for what the limiter takes back. The best render wins when the target cannot be reached
   (volume at its top of ×4, limiter saturated). A silent timeline has no answer.
-- `clip_loudness` measures one clip alone with its volume and effects, without fades, track or master.
+- `normalize_clip` does the same for the volume of one clip, played alone with its effects, without
+  fades, track and master volume but through the limiter: without it, a voice with high peaks came
+  out 1.2 LU too quiet at −14 LUFS.
 - `clip_noise` measures the noise of the clip's sound before its volume and effects.
 
 `tests/export_extras.rs` exports normalised timelines to WAV and checks the loudness of what was
@@ -152,6 +154,8 @@ hide the native preview while open. Levels go straight to the DOM as in the head
 
 - Effect settings are not keyframed.
 - The profile is stationary: noise that changes (a passing car) stays.
+- Its 32 bands average a single narrow tone away: a 6 kHz whine drops only 5 dB at 100 %. Hum at the
+  low end, where bands are narrow, drops well.
 - Two effects of the voice list at once are not possible.
 - Beat, silence and speech detection hear the clips without effects.
 
@@ -163,8 +167,14 @@ hide the native preview while open. Levels go straight to the DOM as in the head
 - **src-tauri:** the jobs end to end with real files, `busy`, cancel, locked and deleted clips.
 - **Vitest:** section, mixer, helpers, job store. **E2E:** `23-pro-audio`.
 
-## 9. Not verified
+## 9. Checked on the PC (2026-12-25)
 
-Nobody has listened to it yet. On the PC, with real recordings: noise reduction on a phone clip
+In the app, with synthesised Polish and English speech over noise and hum, measured in the exported
+files: pauses 14 dB quieter at 50 % noise reduction and 21 dB at 100 %, speech unchanged within 1 dB;
+ducking by exactly the set amount; no clipping or shift from any effect; four tracks with effects
+played for 20 s without an underrun. Fixed after these measurements: normalising single clips behind
+the limiter, enhancement that got quieter at 50 %, ducking that let the music rise inside a sentence.
+
+Nobody has listened to it yet. Still to judge by ear, with real recordings: noise reduction on a phone clip
 (warbling, dull consonants), enhancement at 100 %, each voice effect, music under speech with the
 default ducking times, and playback without drop-outs with effects on several tracks.

@@ -302,7 +302,7 @@ without `Ignore` tracks drives the ducking.
 - A chain knows the time it expects next and starts anew after a jump. Touching clips hand it over.
 - Noise reduction and pitch need later sound: the clip chain reads ahead, so nothing is delayed.
 - Building a chain may allocate on the feeder; running one never does (`tests/audio_fx_alloc.rs`).
-- `normalize_timeline` (`loudness.rs`), `clip_loudness` and `clip_noise` (`clip.rs`) serve the sound jobs
+- `normalize_timeline` (`loudness.rs`), `normalize_clip` and `clip_noise` (`clip.rs`) serve the sound jobs
   ([05](05-ipc-contract.md) §4.6f).
 
 ## 7. Audio pace and the time stage (0370)
