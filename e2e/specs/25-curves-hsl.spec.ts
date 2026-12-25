@@ -73,7 +73,9 @@ test("an HSL slider and a curve change the picture", async ({
   await page.getByTestId("inspector-adjust-group-curves").click();
   await page.getByTestId("inspector-adjust-curve-curveRed").click();
   const editor = page.getByTestId("adjust-curve-editor");
-  await editor.scrollIntoViewIfNeeded();
+  // Centred, not only "if needed": a half-visible graph counts as visible, and the black point sits
+  // at its bottom, outside the panel.
+  await editor.evaluate((e) => e.scrollIntoView({ block: "center" }));
   const point = (await page.getByTestId("adjust-curve-point-0").boundingBox())!;
   const graph = (await editor.boundingBox())!;
   const from = { x: point.x + point.width / 2, y: point.y + point.height / 2 };
