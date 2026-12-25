@@ -262,7 +262,7 @@ fn seconds(media: app_core::MediaId, start: i64, duration: i64) -> Clip {
 }
 
 /// A voice-like tone: 1 kHz in bursts with rare peaks four times as loud, so the limiter works.
-struct Peaky;
+pub(in crate::audio) struct Peaky;
 
 impl PcmProvider for Peaky {
     fn read(&mut self, voice: &Voice<'_>, out: &mut [f32]) -> bool {
@@ -279,7 +279,8 @@ impl PcmProvider for Peaky {
 
 fn normalized(project: &Project, target: f32) -> Option<Normalized> {
     let cancel = AtomicBool::new(false);
-    normalize_with(project, target, &mut Peaky, &mut |_, _| {}, &cancel).unwrap()
+    let max = MAX_SUGGESTED_MASTER;
+    normalize_with(project, target, max, &mut Peaky, &mut |_, _| {}, &cancel).unwrap()
 }
 
 #[test]

@@ -187,8 +187,9 @@ fn clips_are_brought_to_one_level_and_silent_ones_are_skipped() {
     let project = f.host.snapshot();
     let cancel = AtomicBool::new(false);
     for clip in &f.clips[..2] {
-        let level = clip_loudness(&project, *clip, &mut |_, _| {}, &cancel).unwrap();
-        assert!((level.unwrap() + 23.0).abs() < 0.2, "{level:?}");
+        // On the target already: nothing is left to correct.
+        let factor = normalize_clip(&project, *clip, -23.0, &mut |_, _| {}, &cancel).unwrap();
+        assert_eq!(factor, Some(1.0));
     }
     assert_eq!(f.audio(f.clips[2]).volume.value, 0.0);
     assert!(f.host.document.lock().unwrap().undo());

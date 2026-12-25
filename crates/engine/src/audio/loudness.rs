@@ -265,12 +265,22 @@ pub fn normalize_timeline(
     progress: &mut dyn FnMut(u64, u64),
     cancel: &AtomicBool,
 ) -> Result<Option<Normalized>, Cancelled> {
-    normalize_with(project, target, &mut AudioSources::new(), progress, cancel)
+    let sources = &mut AudioSources::new();
+    normalize_with(
+        project,
+        target,
+        MAX_SUGGESTED_MASTER,
+        sources,
+        progress,
+        cancel,
+    )
 }
 
-fn normalize_with(
+/// [`normalize_timeline`] over any provider, with a master volume up to `max`.
+pub(super) fn normalize_with(
     project: &Project,
     target: f32,
+    max: f32,
     sources: &mut dyn super::mix::PcmProvider,
     progress: &mut dyn FnMut(u64, u64),
     cancel: &AtomicBool,
@@ -309,7 +319,7 @@ fn normalize_with(
         });
         last = Some(now);
         let volume = now.master_volume * 10f32.powf(miss / response / 20.0);
-        project.master_volume = volume.min(MAX_SUGGESTED_MASTER);
+        project.master_volume = volume.min(max);
         if project.master_volume == now.master_volume {
             break;
         }
@@ -318,4 +328,4 @@ fn normalize_with(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
