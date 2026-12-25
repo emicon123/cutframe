@@ -23,6 +23,7 @@ import {
   type IpcError,
   type JobStage,
   MAX_IMPORT_FILES,
+  type StabilizeLevel,
   type MediaErrorKind,
   type MediaKind,
   type MediaStatus,
@@ -327,6 +328,8 @@ export const en = {
     renameClip: "Rename clip",
     readAloud: "Read aloud…",
     beats: "Beats…",
+    autoReframe: "Auto reframe",
+    sceneCuts: "Split at scene cuts",
     /** F2.69 (task 0560): places 2-4 selected clips side by side, in rows or a grid. */
     splitScreen: {
       hint: "Split screen: select 2 to 4 clips that draw",
@@ -928,6 +931,10 @@ export const en = {
       detectBeats: "Detect Beats",
       clearBeats: "Remove Beat Markers",
       cutToBeat: "Cut to the Beat",
+      splitAtSceneCuts: "Split at Scene Cuts",
+      stabilizeClip: "Stabilise Clip",
+      removeStabilization: "Turn Off Stabilisation",
+      autoReframe: "Auto Reframe",
       restoreVersion: "Restore Version",
     } satisfies Record<HistoryLabel, string>,
     /** Shown for a key this UI build does not know. */
@@ -1118,6 +1125,9 @@ export const en = {
         transcribing: "Transcribing",
         detectingFaces: "Finding faces",
         trackingObject: "Tracking the object",
+        detectingScenes: "Finding scene cuts",
+        analyzingMotion: "Measuring the camera motion",
+        findingSubject: "Finding the subject",
         measuringLoudness: "Measuring loudness",
         analysingNoise: "Learning the noise",
         analysingSpeech: "Listening for pauses",
@@ -1519,6 +1529,54 @@ export const en = {
       reset: "Reset chroma key",
     },
     /** F3.20, F3.21: beat detection and cutting to the beat. */
+    /** Stabilise, auto reframe and scene cuts (F3.34, F3.40, F3.41, task 0770). */
+    framing: {
+      title: "Framing",
+      running: "Another clip is being analysed.",
+      clipChanged: "The clip was changed in the meantime. Try again.",
+      stabilize: {
+        title: "Stabilise",
+        off: "Off",
+        levels: { light: "Light", medium: "Medium", strong: "Strong" } satisfies Record<
+          StabilizeLevel,
+          string
+        >,
+        hint: "Takes the shake out of hand-held video. The picture is enlarged a little to hide its moving edges.",
+        running: "Measuring the camera motion…",
+        enlarged: (percent: number) =>
+          percent === 0 ? "The picture is not enlarged." : `The picture is enlarged by ${percent}%.`,
+        done: "Clip stabilised",
+        steady: "The clip is steady already",
+        outdated: "The clip shows a part of the video that has not been measured yet.",
+        again: "Measure the whole clip",
+        failed: "The clip could not be stabilised",
+      },
+      reframe: {
+        title: "Auto reframe",
+        subject: "Keep in view",
+        face: "Main face",
+        button: (clips: number) => (clips === 1 ? "Reframe" : `Reframe ${clips} clips`),
+        hint: "Fills the canvas and moves the picture so that the subject stays in view. Replaces the clip's position and scale.",
+        running: "Finding the subject…",
+        done: (clips: number) => (clips === 1 ? "Clip reframed" : `${clips} clips reframed`),
+        centred: (clips: number) =>
+          clips === 1
+            ? "No face was found in 1 clip, so it is centred."
+            : `No face was found in ${clips} clips, so they are centred.`,
+        unchanged: "Nothing to reframe",
+        unchangedHint: "The video has the same shape as the canvas. Change the canvas size first.",
+        failed: "Could not reframe",
+      },
+      scenes: {
+        title: "Scene cuts",
+        button: "Split at scene cuts",
+        hint: "Splits an edited video wherever it cuts to another scene.",
+        running: "Finding scene cuts…",
+        found: (cuts: number) => (cuts === 1 ? "Split at 1 scene cut" : `Split at ${cuts} scene cuts`),
+        none: "No scene cuts found",
+        failed: "The scene cuts could not be found",
+      },
+    },
     beats: {
       title: "Beats",
       detect: "Detect beats",

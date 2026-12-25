@@ -284,6 +284,7 @@ impl PropertyValue {
             flip: visual.flip,
             fit: visual.fit,
             blend: visual.blend,
+            stabilize: visual.stabilize,
         };
         let changed = self.set_visual_value(&evaluated)?;
         let mut v = visual.clone();

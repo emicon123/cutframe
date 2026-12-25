@@ -170,6 +170,41 @@ pub struct ObjectTrackingReport {
     pub failure: Option<super::types::TrackingFailure>,
 }
 
+/// A clip was looked through for scene cuts, emitted once just before the job's `job-finished` `Ok`
+/// (design `motion-analysis.md` §8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct SceneDetectionReport {
+    pub job_id: JobId,
+    pub clip: app_core::ClipId,
+    /// Splits made; 0 when the video has one scene (nothing was changed).
+    pub cuts: u32,
+}
+
+/// A clip was stabilised, emitted once just before the job's `job-finished` `Ok` (design
+/// `motion-analysis.md` §8).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct StabilizationReport {
+    pub job_id: JobId,
+    pub clip: app_core::ClipId,
+    /// How much the picture is enlarged to hide its moving borders; 1 when it was steady already.
+    pub zoom: f32,
+}
+
+/// Clips were reframed for the canvas, emitted once just before the job's `job-finished` `Ok`
+/// (design `motion-analysis.md` §8). Every clip of the request is in `reframed` or `unchanged`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoReframeReport {
+    pub job_id: JobId,
+    pub reframed: Vec<app_core::ClipId>,
+    /// Those of `reframed` in which nobody was found: they fill the canvas, centred.
+    pub without_subject: Vec<app_core::ClipId>,
+    /// Clips whose picture has the ratio of the canvas already.
+    pub unchanged: Vec<app_core::ClipId>,
+}
+
 /// The local MCP bridge started, stopped or failed (design `mcp-server.md` §6.1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type, Event)]
 pub struct McpStatusChanged(pub super::types::McpStatus);

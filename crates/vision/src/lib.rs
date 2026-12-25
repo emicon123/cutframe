@@ -6,20 +6,26 @@
 //!   (design `region-tracking.md` §5).
 //! - [`track_faces`]: the pure classical tracker that links per-frame detections into
 //!   [`app_core::tracking::RegionTrack`]s.
+//! - [`SceneDetector`] and [`MotionEstimator`]: hard cuts and the camera's motion (design
+//!   `motion-analysis.md` §5), classical too.
 //!
 //! Frames arrive as plain RGB buffers: this crate does not depend on `engine`.
 
 mod detect;
+mod motion;
 mod region;
+mod scenes;
 mod track;
 
 pub use detect::{
     DETECTOR_ID, DETECTOR_THREADS, Face, FaceDetector, MIN_REPORTED_SCORE, MODEL, MODEL_SHA256,
     NMS_IOU, iou,
 };
+pub use motion::MotionEstimator;
 pub use region::{
     GreyImage, Region, RegionTracker, RegionTrackerOptions, StartError, Step, finish_region_track,
 };
+pub use scenes::SceneDetector;
 pub use track::{
     MAX_TRACKS, MIN_DETECTION_RATIO, TrackerOptions, cap_tracks, track_faces, track_faces_counted,
 };

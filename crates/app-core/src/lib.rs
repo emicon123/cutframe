@@ -15,6 +15,7 @@ pub mod fillers;
 pub mod lut;
 pub mod media;
 pub mod model;
+pub mod motion;
 pub mod placement;
 pub mod props;
 pub mod serialization;

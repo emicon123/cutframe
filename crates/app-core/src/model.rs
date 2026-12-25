@@ -150,6 +150,10 @@ pub struct Project {
     /// unique ids. Omitted when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tracked_regions: Vec<crate::tracking::TrackedRegion>,
+    /// The camera's motion through parts of videos, for stabilised clips (F3.34, schema v23, design
+    /// `motion-analysis.md` §3). Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub motion_paths: Vec<crate::motion::MotionPath>,
     /// Linear gain of the whole mix before the final clamp, `0..=`[`crate::props::MAX_TRACK_VOLUME`]; 1 =
     /// unchanged (F2.81, schema v16). Not animatable. Absent in older files (= 1).
     #[serde(default = "unity")]
@@ -1316,6 +1320,7 @@ impl Project {
             markers: Vec::new(),
             luts: Vec::new(),
             tracked_regions: Vec::new(),
+            motion_paths: Vec::new(),
             master_volume: 1.0,
             master_limiter: true,
         }
@@ -1407,6 +1412,7 @@ impl Project {
             markers: timeline.markers.clone(),
             luts: self.luts.clone(),
             tracked_regions: self.tracked_regions.clone(),
+            motion_paths: self.motion_paths.clone(),
             master_volume: self.master_volume,
             master_limiter: self.master_limiter,
         })

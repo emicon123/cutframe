@@ -242,6 +242,7 @@ pub fn source_project(timeline: &Project, asset: &MediaAsset) -> Project {
         media: vec![asset.clone()],
         luts: Vec::new(),
         tracked_regions: Vec::new(),
+        motion_paths: Vec::new(),
         master_volume: 1.0,
         // The source monitor plays the file as it is.
         master_limiter: false,

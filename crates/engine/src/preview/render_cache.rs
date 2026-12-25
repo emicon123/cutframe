@@ -42,6 +42,7 @@ impl Scene {
             },
             transform: Affine2::rect(0.0, 0.0, width as f32, height as f32),
             crop: Default::default(),
+            stabilize: None,
             opacity: 1.0,
             blend: Default::default(),
             effects: Vec::new(),

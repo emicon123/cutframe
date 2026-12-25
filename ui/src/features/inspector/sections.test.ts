@@ -153,6 +153,7 @@ describe("visibleSections", () => {
       ]);
     expect(shown(["video"])).toEqual([
       ["transform", ["video"]],
+      ["framing", ["video"]],
       ["animation", ["video"]],
       ["filter", ["video"]],
       ["adjust", ["video"]],

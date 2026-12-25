@@ -12,6 +12,10 @@ struct Layer {
     dest: vec4<f32>,
     // xy: source UV at the quad's top-left corner, zw: at its bottom-right corner (crop).
     uv: vec4<f32>,
+    // A point of the shown picture to source UV: u = dot(source0.xyz, (x, y, 1)). The identity unless
+    // the layer is stabilised.
+    source0: vec4<f32>,
+    source1: vec4<f32>,
     // Premultiplied colour (solid) or the first stripe colour.
     color: vec4<f32>,
     // The second stripe colour (premultiplied).
@@ -48,7 +52,8 @@ fn vs_main(@builtin(vertex_index) index: u32) -> VertexOut {
     let ndc = vec2<f32>(pixel.x / layer.dest.x * 2.0 - 1.0, 1.0 - pixel.y / layer.dest.y * 2.0);
     var out: VertexOut;
     out.position = vec4<f32>(ndc, 0.0, 1.0);
-    out.uv = mix(layer.uv.xy, layer.uv.zw, unit);
+    let shown = vec3<f32>(mix(layer.uv.xy, layer.uv.zw, unit), 1.0);
+    out.uv = vec2<f32>(dot(layer.source0.xyz, shown), dot(layer.source1.xyz, shown));
     return out;
 }
 

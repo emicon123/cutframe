@@ -243,6 +243,131 @@ pub fn analysis_frames_backward<T>(
     Ok(total)
 }
 
+/// One frame of [`source_frames`].
+#[derive(Debug)]
+pub struct SourceFrame<'a> {
+    /// The media time from which the frame is shown.
+    pub time: Time,
+    /// The time of the next frame.
+    pub until: Time,
+    pub picture: &'a RgbImage,
+}
+
+/// Every frame `asset`'s video shows inside `range`, each once, in order, upright with the long side
+/// `long_side` (design `motion-analysis.md` §5.1). Unlike [`analysis_frames`] nothing is repeated
+/// or left out, and the times are those of the source, so variable frame rates come out right. The
+/// first frame's `time` is `range.start` and the last one's `until` is `range.end`. A frame without a
+/// timestamp follows the one before by the nominal frame duration. Stops early when `visit` breaks;
+/// fails with `Cancelled` soon after `cancel` is set.
+pub fn source_frames(
+    path: &Path,
+    asset: &MediaAsset,
+    range: Range<Time>,
+    long_side: u32,
+    cancel: &AtomicBool,
+    visit: &mut dyn FnMut(SourceFrame<'_>) -> ControlFlow<()>,
+) -> Result<AnalysisStats, MediaError> {
+    let mut stats = AnalysisStats::default();
+    let video = asset
+        .info
+        .video
+        .as_ref()
+        .filter(|_| asset.kind == MediaKind::Video && asset.info.duration.is_some())
+        .ok_or_else(|| MediaError::new(MediaErrorKind::UnsupportedFormat, "not a video"))?;
+    if range.start >= range.end {
+        return Ok(stats);
+    }
+    let nominal = video
+        .frame_rate
+        .map(|rate| {
+            i64::from(rate.den()) * app_core::FLICKS_PER_SECOND / i64::from(rate.num().max(1))
+        })
+        .filter(|&d| d > 0)
+        .unwrap_or(app_core::FLICKS_PER_SECOND / 30);
+    let (width, height) = video.display_size();
+    let (w, h) = stored_size(video, fit_long_side(width, height, long_side));
+    let mut reader = VideoReader::open(path, video.stream_index, asset.info.origin, cancel)?;
+
+    let started = Instant::now();
+    // Like `analysis_frames`: a seek can land after its target, so go further back until it does not.
+    let mut first = None;
+    for attempt in 0..=SEEK_BACK_OFFS {
+        let back = match attempt {
+            0 => Time::ZERO,
+            n => Time::from_flicks(SEEK_BACK_OFF.flicks() << (n - 1)),
+        };
+        reader.seek((range.start - back).max(Time::ZERO))?;
+        stats.seeks += 1;
+        first = reader.next_frame()?;
+        let late = first
+            .as_ref()
+            .is_none_or(|(time, _)| time.is_some_and(|t| t > range.start));
+        if !late || range.start <= back {
+            break;
+        }
+    }
+    if first.is_none() {
+        // An imprecise index left nothing after the seek.
+        reader.rewind()?;
+        stats.seeks += 1;
+        first = reader.next_frame()?;
+    }
+    let mut shown: Option<(Time, AVFrame)> = None;
+    let mut next = first;
+    let mut waiting = Duration::ZERO;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(cancelled());
+        }
+        let ahead = match next.take() {
+            Some((time, frame)) => {
+                stats.decoded += 1;
+                let after = |t: Time| t + Time::from_flicks(nominal);
+                let time = time
+                    .or_else(|| shown.as_ref().map(|(t, _)| after(*t)))
+                    .unwrap_or(range.start);
+                // Never back in time: the frame before is then not shown at all.
+                let time = shown.as_ref().map_or(time, |(t, _)| time.max(*t));
+                Some((time, frame))
+            }
+            None => None,
+        };
+        let until = ahead
+            .as_ref()
+            .map_or(range.end, |(t, _)| (*t).min(range.end));
+        if let Some((time, frame)) = &shown {
+            // The first visited frame stands for everything from the start of the range on.
+            let time = if stats.visited == 0 {
+                range.start
+            } else {
+                *time
+            };
+            if until > time {
+                let picture = frame_to_rgb(frame, w, h, video)?.rotated(video.rotation);
+                stats.visited += 1;
+                let visiting = Instant::now();
+                let flow = visit(SourceFrame {
+                    time,
+                    until,
+                    picture: &picture,
+                });
+                waiting += visiting.elapsed();
+                if flow.is_break() {
+                    break;
+                }
+            }
+        }
+        match ahead {
+            Some((time, _)) if time >= range.end && shown.is_some() => break,
+            None => break,
+            Some(ahead) => shown = Some(ahead),
+        }
+        next = reader.next_frame()?;
+    }
+    stats.decode_time = started.elapsed().saturating_sub(waiting);
+    Ok(stats)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

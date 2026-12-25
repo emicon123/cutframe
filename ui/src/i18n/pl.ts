@@ -247,6 +247,8 @@ export const pl: Translations = {
     renameClip: "Zmień nazwę klipu",
     readAloud: "Przeczytaj na głos…",
     beats: "Rytm…",
+    autoReframe: "Automatyczne kadrowanie",
+    sceneCuts: "Podziel na sceny",
     splitScreen: {
       hint: "Podzielony ekran: zaznacz od 2 do 4 klipów z obrazem",
       layout: (name: string) => `Podzielony ekran: ${name}`,
@@ -803,6 +805,10 @@ export const pl: Translations = {
       detectBeats: "Wykrycie rytmu",
       clearBeats: "Usunięcie znaczników rytmu",
       cutToBeat: "Cięcie do rytmu",
+      splitAtSceneCuts: "Podział na sceny",
+      stabilizeClip: "Stabilizacja klipu",
+      removeStabilization: "Wyłączenie stabilizacji",
+      autoReframe: "Automatyczne kadrowanie",
       restoreVersion: "Przywrócenie wersji",
     },
     unknown: "Ostatnia czynność",
@@ -976,6 +982,9 @@ export const pl: Translations = {
         transcribing: "Rozpoznawanie mowy",
         detectingFaces: "Wyszukiwanie twarzy",
         trackingObject: "Śledzenie obiektu",
+        detectingScenes: "Wyszukiwanie cięć scen",
+        analyzingMotion: "Pomiar ruchu kamery",
+        findingSubject: "Wyszukiwanie głównej postaci",
         measuringLoudness: "Pomiar głośności",
         analysingNoise: "Rozpoznawanie szumu",
         analysingSpeech: "Szukanie pauz",
@@ -1354,6 +1363,52 @@ export const pl: Translations = {
       picking: "Kliknij w podglądzie kolor do usunięcia. Esc anuluje.",
       params: { intensity: "Intensywność", edge: "Miękkość krawędzi", spill: "Usuwanie przebarwień" },
       reset: "Przywróć kluczowanie",
+    },
+    framing: {
+      title: "Stabilizacja i kadrowanie",
+      running: "Trwa analiza innego klipu.",
+      clipChanged: "Klip został w tym czasie zmieniony. Spróbuj ponownie.",
+      stabilize: {
+        title: "Stabilizacja",
+        off: "Wył.",
+        levels: { light: "Lekka", medium: "Średnia", strong: "Mocna" },
+        hint: "Usuwa drgania z nagrań z ręki. Obraz jest lekko powiększany, żeby ukryć jego ruchome krawędzie.",
+        running: "Pomiar ruchu kamery…",
+        enlarged: (percent: number) =>
+          percent === 0 ? "Obraz nie jest powiększony." : `Obraz jest powiększony o ${percent}%.`,
+        done: "Klip ustabilizowany",
+        steady: "Klip jest już stabilny",
+        outdated: "Klip pokazuje fragment nagrania, który nie był jeszcze mierzony.",
+        again: "Zmierz cały klip",
+        failed: "Nie udało się ustabilizować klipu",
+      },
+      reframe: {
+        title: "Automatyczne kadrowanie",
+        subject: "Pokazuj",
+        face: "Główna twarz",
+        button: (clips: number) =>
+          clips === 1 ? "Wykadruj" : `Wykadruj ${count(clips, "klip", "klipy", "klipów")}`,
+        hint: "Wypełnia kadr i przesuwa obraz tak, żeby główna postać była widoczna. Zastępuje położenie i skalę klipu.",
+        running: "Wyszukiwanie głównej postaci…",
+        done: (clips: number) =>
+          clips === 1 ? "Klip wykadrowany" : `Wykadrowano ${count(clips, "klip", "klipy", "klipów")}`,
+        centred: (clips: number) =>
+          clips === 1
+            ? "W 1 klipie nie znaleziono twarzy, więc obraz jest na środku."
+            : `Klipy bez znalezionej twarzy: ${clips}. Obraz jest w nich na środku.`,
+        unchanged: "Nie ma czego kadrować",
+        unchangedHint: "Nagranie ma ten sam kształt co kadr. Najpierw zmień rozmiar kadru.",
+        failed: "Nie udało się wykadrować",
+      },
+      scenes: {
+        title: "Cięcia scen",
+        button: "Podziel na sceny",
+        hint: "Dzieli zmontowane nagranie wszędzie tam, gdzie zmienia się scena.",
+        running: "Wyszukiwanie cięć scen…",
+        found: (cuts: number) => `Podzielono w ${count(cuts, "miejscu", "miejscach", "miejscach")}`,
+        none: "Nie znaleziono cięć scen",
+        failed: "Nie udało się wyszukać cięć scen",
+      },
     },
     beats: {
       title: "Rytm",

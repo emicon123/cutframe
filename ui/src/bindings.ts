@@ -1590,6 +1590,54 @@ export const commands = {
 	 */
 	startObjectTracking: (request: ObjectTrackingRequest, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_object_tracking", { request }, options),
 	/**
+	 *  Splits `clip` wherever its video cuts to another scene, as one undoable edit
+	 *  (`splitAtSceneCuts`); returns the job id at once. Progress: `jobProgress` with stage
+	 *  `detectingScenes`; then `sceneDetectionReport` (success only, also with no cut found: nothing
+	 *  changed), then `jobFinished`. Cancel with `cancelJob`; quitting cancels it too.
+	 * 
+	 *  Errors (immediate): `busy` (a scene detection runs), `invalidEdit` (unknown clip; not a video media
+	 *  clip), `trackLocked`, `unavailable` (media offline; used range longer than 60 minutes). Job
+	 *  results: `cancelled` (also when the project was closed or replaced meanwhile), `stale` (the clip
+	 *  was trimmed, retimed or deleted meanwhile), `unavailable` / `io` (decoding failed),
+	 *  `trackLocked`.
+	 */
+	startSceneDetection: (clip: ClipId, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_scene_detection", { clip }, options),
+	/**
+	 *  Measures the camera's motion in `clip` and steadies the picture (`stabilizeClip`, one undoable
+	 *  edit); returns the job id at once. The motion is stored in the project, so other levels and small
+	 *  trims need no new analysis (`ClipView.motionCovered`, `setStabilization`). Progress:
+	 *  `jobProgress` with stage `analyzingMotion`; then `stabilizationReport` (success only), then
+	 *  `jobFinished`. Cancel with `cancelJob`; quitting cancels it too.
+	 * 
+	 *  Errors (immediate): `busy` (a stabilisation runs), `invalidEdit` (unknown clip; not a video media
+	 *  clip), `trackLocked`, `unavailable` (media offline; more than 54 000 frames, 30 minutes at
+	 *  30 fps). Job results: `cancelled` (also when the project was closed or replaced meanwhile),
+	 *  `stale` (the clip was deleted meanwhile), `unavailable` / `io` (decoding failed), `trackLocked`.
+	 */
+	startStabilization: (clip: ClipId, level: StabilizeLevel, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_stabilization", { clip, level }, options),
+	/**
+	 *  Changes how strongly `clip` is stabilised (`stabilizeClip`), or turns it off with `null`
+	 *  (`removeStabilization`). Errors: `unavailable` (the motion of what the clip shows is not stored:
+	 *  use `startStabilization`), `invalidEdit` (unknown clip, the same level, off already),
+	 *  `trackLocked`.
+	 */
+	setStabilization: (clip: ClipId, level: StabilizeLevel | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_stabilization", { clip, level }, options),
+	/**
+	 *  Makes `request.clips` fill the canvas and moves them so that their main face, or the tracked object
+	 *  `request.region`, stays in view, as one undoable edit (`autoReframe`); returns the job id at once.
+	 *  Their fit, scale and position keys are replaced. Progress: `jobProgress` with stage
+	 *  `findingSubject`; then `autoReframeReport` (success only), then `jobFinished`. Cancel with
+	 *  `cancelJob`; quitting cancels it too.
+	 * 
+	 *  Errors (immediate): `busy` (a reframe runs), `invalidEdit` (no clips; unknown clip; not a video
+	 *  media clip; a region with several clips or not inside the clip), `trackLocked`, `unavailable`
+	 *  (media offline; more than 60 minutes in all). Job results: `cancelled` (also when the project was
+	 *  closed or replaced meanwhile), `stale` (a clip was trimmed, retimed or deleted meanwhile),
+	 *  `invalidEdit` (a rotated picture too small to fill the canvas), `unavailable` / `io` (decoding
+	 *  failed), `internal` (the face model failed), `trackLocked`.
+	 */
+	startAutoReframe: (request: AutoReframeRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_auto_reframe", { request }, options),
+	/**
 	 *  Renames a tracked region (`renameTrackedObject`); `name` empty or blank restores the default
 	 *  name ("Object {number}", shown by the UI). Errors: `invalidEdit` (unknown region, a name over
 	 *  100 characters, the same name).
@@ -1667,6 +1715,7 @@ export const events = {
 	appInfoChanged: makeEvent<AppInfoChanged_Serialize, AppInfoChanged_Deserialize>("app-info-changed"),
 	archiveReport: makeEvent<ArchiveReport, ArchiveReport>("archive-report"),
 	audioLevels: makeEvent<AudioLevels_Serialize, AudioLevels_Deserialize>("audio-levels"),
+	autoReframeReport: makeEvent<AutoReframeReport, AutoReframeReport>("auto-reframe-report"),
 	beatDetectionReport: makeEvent<BeatDetectionReport_Serialize, BeatDetectionReport_Deserialize>("beat-detection-report"),
 	exportCapabilitiesChanged: makeEvent<ExportCapabilitiesChanged, ExportCapabilitiesChanged>("export-capabilities-changed"),
 	exportReport: makeEvent<ExportReport_Serialize, ExportReport_Deserialize>("export-report"),
@@ -1689,8 +1738,10 @@ export const events = {
 	quitRequested: makeEvent<QuitRequested, QuitRequested>("quit-requested"),
 	recorderStatus: makeEvent<RecorderStatus_Serialize, RecorderStatus_Deserialize>("recorder-status"),
 	renderCacheChanged: makeEvent<RenderCacheChanged, RenderCacheChanged>("render-cache-changed"),
+	sceneDetectionReport: makeEvent<SceneDetectionReport, SceneDetectionReport>("scene-detection-report"),
 	silenceAnalysisReport: makeEvent<SilenceAnalysisReport, SilenceAnalysisReport>("silence-analysis-report"),
 	soundJobReport: makeEvent<SoundJobReport_Serialize, SoundJobReport_Deserialize>("sound-job-report"),
+	stabilizationReport: makeEvent<StabilizationReport, StabilizationReport>("stabilization-report"),
 	textToSpeechReport: makeEvent<TextToSpeechReport, TextToSpeechReport>("text-to-speech-report"),
 	transcriptionReport: makeEvent<TranscriptionReport_Serialize, TranscriptionReport_Deserialize>("transcription-report"),
 	updateProgress: makeEvent<UpdateProgress_Serialize, UpdateProgress_Deserialize>("update-progress"),
@@ -2084,6 +2135,36 @@ export type AudioSummary = {
 	streamCount: number,
 };
 
+/**
+ *  Clips were reframed for the canvas, emitted once just before the job's `job-finished` `Ok`
+ *  (design `motion-analysis.md` §8). Every clip of the request is in `reframed` or `unchanged`.
+ */
+export type AutoReframeReport = {
+	jobId: JobId,
+	reframed: ClipId[],
+	/**  Those of `reframed` in which nobody was found: they fill the canvas, centred. */
+	withoutSubject: ClipId[],
+	/**  Clips whose picture has the ratio of the canvas already. */
+	unchanged: ClipId[],
+};
+
+/**  What `start_auto_reframe` works on (design `motion-analysis.md` §8). */
+export type AutoReframeRequest = AutoReframeRequest_Serialize | AutoReframeRequest_Deserialize;
+
+/**  What `start_auto_reframe` works on (design `motion-analysis.md` §8). */
+export type AutoReframeRequest_Deserialize = {
+	clips: ClipId[],
+	/**  The tracked object to keep in view (one clip only); `null` finds the main face by itself. */
+	region?: TrackedRegionId | null,
+};
+
+/**  What `start_auto_reframe` works on (design `motion-analysis.md` §8). */
+export type AutoReframeRequest_Serialize = {
+	clips: ClipId[],
+	/**  The tracked object to keep in view (one clip only); `null` finds the main face by itself. */
+	region: TrackedRegionId | null,
+};
+
 /**  Which beats get a cut. */
 export type BeatChoice = {
 	/**  The track with the beat markers. */
@@ -2464,6 +2545,11 @@ export type ClipView_Deserialize = {
 	 *  creation order; empty for every clip that is not a video media clip.
 	 */
 	trackedRegions: TrackedRegionId[],
+	/**
+	 *  The camera's motion is known for everything the clip shows, so `setStabilization` can turn
+	 *  stabilisation on without an analysis.
+	 */
+	motionCovered: boolean,
 	/**  The speed curve of a video, audio or compound clip (F2.95); absent for a constant speed. */
 	speedCurve?: SpeedCurveView | null,
 };
@@ -2524,6 +2610,11 @@ export type ClipView_Serialize = {
 	 *  creation order; empty for every clip that is not a video media clip.
 	 */
 	trackedRegions: TrackedRegionId[],
+	/**
+	 *  The camera's motion is known for everything the clip shows, so `setStabilization` can turn
+	 *  stabilisation on without an analysis.
+	 */
+	motionCovered: boolean,
 	/**  The speed curve of a video, audio or compound clip (F2.95); absent for a constant speed. */
 	speedCurve?: SpeedCurveView,
 };
@@ -3803,6 +3894,14 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 "clearBeats" | 
 /**  Cutting the main track to the beat markers (F3.21). */
 "cutToBeat" | 
+/**  Splitting a clip where its video cuts to another scene (F3.41). */
+"splitAtSceneCuts" | 
+/**  Stabilising a clip, or changing how strongly (F3.34). */
+"stabilizeClip" | 
+/**  Turning the stabilisation of a clip off. */
+"removeStabilization" | 
+/**  Filling the canvas with clips and following their subject (F3.40). */
+"autoReframe" | 
 /**  Going back to a saved version of the project (F3.59). */
 "restoreVersion";
 
@@ -3966,7 +4065,13 @@ export type JobKind = "import" | "mediaCheck" | "previews" | "relink" | "extract
 /**  Finding the beats of a clip's music. */
 "beatDetection" | 
 /**  Reading titles or captions aloud. */
-"textToSpeech" | "faceBlur" | "objectTracking" | "export" | "encoderProbe" | 
+"textToSpeech" | "faceBlur" | "objectTracking" | 
+/**  Splitting a clip where its video cuts to another scene. */
+"sceneDetection" | 
+/**  Measuring the camera's motion in a clip to steady it. */
+"stabilization" | 
+/**  Moving clips inside a canvas of another ratio so that their subject stays in view. */
+"autoReframe" | "export" | "encoderProbe" | 
 /**  Making a smaller copy of heavy media for the preview. */
 "proxy" | 
 /**  Rendering heavy timeline parts ahead for the preview. */
@@ -4068,6 +4173,12 @@ export type JobStage =
  *  direction that lost the object counts its remaining frames as done).
  */
 "trackingObject" | 
+/**  Scene cuts of a clip (`startSceneDetection`): media time looked at / the clip's. */
+"detectingScenes" | 
+/**  The camera's motion in a clip (`startStabilization`): media time measured / to measure. */
+"analyzingMotion" | 
+/**  Faces and scenes for `startAutoReframe`: media time looked at / that of all clips. */
+"findingSubject" | 
 /**
  *  Measuring loudness: of the whole timeline (`measureLoudness`, samples done / samples), or
  *  before normalising (`normalizeLoudness`, `normalizeClips`; may jump to its end).
@@ -6055,6 +6166,17 @@ export type Result<T, E> = ({ Ok: T }) & { Err?: never } | ({ Err: E }) & { Ok?:
 /**  An sRGB colour with straight alpha, written as `"#rrggbbaa"` (lowercase hex). */
 export type Rgba8 = string;
 
+/**
+ *  A clip was looked through for scene cuts, emitted once just before the job's `job-finished` `Ok`
+ *  (design `motion-analysis.md` §8).
+ */
+export type SceneDetectionReport = {
+	jobId: JobId,
+	clip: ClipId,
+	/**  Splits made; 0 when the video has one scene (nothing was changed). */
+	cuts: number,
+};
+
 /**  How a `seek` is meant (playback.md §8). */
 export type SeekMode = 
 /**  A click, a step or the end of a drag: show the exact frame. */
@@ -6349,6 +6471,34 @@ export type SplitLayout =
 "oneTwo" | 
 /**  Four quarters, row by row. */
 "grid";
+
+/**
+ *  A clip was stabilised, emitted once just before the job's `job-finished` `Ok` (design
+ *  `motion-analysis.md` §8).
+ */
+export type StabilizationReport = {
+	jobId: JobId,
+	clip: ClipId,
+	/**  How much the picture is enlarged to hide its moving borders; 1 when it was steady already. */
+	zoom: number | null,
+};
+
+/**  The stabilisation of a clip ([`crate::props::VisualProps::stabilize`]). */
+export type Stabilize = {
+	level: StabilizeLevel,
+	/**
+	 *  How much the picture is enlarged to hide its moving borders, `1..=`[`MAX_STABILIZE_ZOOM`]. The
+	 *  same over the whole clip.
+	 */
+	zoom: number | null,
+};
+
+/**  How strongly a clip is stabilised. */
+export type StabilizeLevel = 
+/**  Takes out jitter; the picture stays lively. */
+"light" | "medium" | 
+/**  As if on a tripod or a dolly. */
+"strong";
 
 /**  A stereo peak, linear (1.0 = 0 dBFS). */
 export type StereoLevel = {
@@ -7043,6 +7193,11 @@ export type VisualProps_Deserialize = {
 	fit: FitMode,
 	/**  Not animatable. Omitted from JSON when normal (schema v12). */
 	blend?: BlendMode,
+	/**
+	 *  Steadies a shaky video (F3.34, schema v23, design `motion-analysis.md` §6). Not animatable.
+	 *  Video media and freeze frames only. Omitted from JSON when off.
+	 */
+	stabilize?: Stabilize | null,
 };
 
 /**  Visual properties of a clip that draws (everything on video and text tracks). */
@@ -7067,6 +7222,11 @@ export type VisualProps_Serialize = {
 	fit: FitMode,
 	/**  Not animatable. Omitted from JSON when normal (schema v12). */
 	blend?: BlendMode,
+	/**
+	 *  Steadies a shaky video (F3.34, schema v23, design `motion-analysis.md` §6). Not animatable.
+	 *  Video media and freeze frames only. Omitted from JSON when off.
+	 */
+	stabilize?: Stabilize,
 };
 
 /**
@@ -7340,6 +7500,10 @@ export type MockCommandHandlers = {
     startFaceBlur: (args: { request: FaceBlurRequest }) => JobId | Promise<JobId>,
     startFindFaces: (args: { clip: ClipId }) => JobId | Promise<JobId>,
     startObjectTracking: (args: { request: ObjectTrackingRequest }) => JobId | Promise<JobId>,
+    startSceneDetection: (args: { clip: ClipId }) => JobId | Promise<JobId>,
+    startStabilization: (args: { clip: ClipId; level: StabilizeLevel }) => JobId | Promise<JobId>,
+    setStabilization: (args: { clip: ClipId; level: StabilizeLevel | null }) => null | Promise<null>,
+    startAutoReframe: (args: { request: AutoReframeRequest_Deserialize }) => JobId | Promise<JobId>,
     renameTrackedRegion: (args: { region: TrackedRegionId; name: string }) => null | Promise<null>,
     removeTrackedRegion: (args: { region: TrackedRegionId }) => null | Promise<null>,
     blurTrackedRegions: (args: { request: RegionBlurRequest }) => EffectInstanceId[] | Promise<EffectInstanceId[]>,
@@ -7566,6 +7730,10 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "start_face_blur": return mockCommandHandler(mockHandlers.startFaceBlur, "start_face_blur", args);
             case "start_find_faces": return mockCommandHandler(mockHandlers.startFindFaces, "start_find_faces", args);
             case "start_object_tracking": return mockCommandHandler(mockHandlers.startObjectTracking, "start_object_tracking", args);
+            case "start_scene_detection": return mockCommandHandler(mockHandlers.startSceneDetection, "start_scene_detection", args);
+            case "start_stabilization": return mockCommandHandler(mockHandlers.startStabilization, "start_stabilization", args);
+            case "set_stabilization": return mockCommandHandler(mockHandlers.setStabilization, "set_stabilization", args);
+            case "start_auto_reframe": return mockCommandHandler(mockHandlers.startAutoReframe, "start_auto_reframe", args);
             case "rename_tracked_region": return mockCommandHandler(mockHandlers.renameTrackedRegion, "rename_tracked_region", args);
             case "remove_tracked_region": return mockCommandHandler(mockHandlers.removeTrackedRegion, "remove_tracked_region", args);
             case "blur_tracked_regions": return mockCommandHandler(mockHandlers.blurTrackedRegions, "blur_tracked_regions", args);

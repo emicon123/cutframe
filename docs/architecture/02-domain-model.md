@@ -40,7 +40,7 @@ flowchart LR
 
 | Field | Type | Meaning and invariant |
 |---|---|---|
-| `schema_version` | `u32` | Always `CURRENT_SCHEMA_VERSION` (22) in memory; a loaded older file was migrated first ([04](04-persistence-and-lifecycle.md) §4) |
+| `schema_version` | `u32` | Always `CURRENT_SCHEMA_VERSION` (23) in memory; a loaded older file was migrated first ([04](04-persistence-and-lifecycle.md) §4) |
 | `id` | `ProjectId` | UUID v7, stable across saves; the home screen and recovery use it |
 | `name` | `String` | Not empty (`ValidationError::EmptyName`); shown in the window title |
 | `settings` | `ProjectSettings` | Canvas size, frame rate, sample rate — the render/export target, not an edit |
@@ -53,6 +53,7 @@ flowchart LR
 | `master_volume` | `f32` | Linear gain of the whole mix before the final clamp, `0..=MAX_TRACK_VOLUME` (4); 1 = unchanged; not animatable (F2.81, schema v16; `ValidationError::MasterVolume`) |
 | `master_limiter` | `bool` | The master true-peak limiter (ceiling −1 dBTP) after the master volume; default on, also for migrated files (schema v17, design `audio-polish.md` §3) |
 | `luts` | `Vec<LutItem>` | Imported `.cube` LUTs (task 0540): `{ id: LutId, name, path: MediaPath }`, unique ids, non-blank names; referenced like media (relative path written on save), unused entries kept |
+| `motion_paths` | `Vec<MotionPath>` | Measured camera motion per media (task 0770, §6.5); omitted when empty |
 
 `Project::new(name)` creates exactly one magnetic video main track ("Video 1") and one audio track
 ("Audio 1"), an empty media list and the default settings (1920×1080, 30 fps, 48 kHz).
@@ -299,7 +300,7 @@ combo) in one undo step. Schema v9 stores the three slots.
 
 | Type | Fields | Range checked by `check(duration)` |
 |---|---|---|
-| `VisualProps` | `position`, `scale`, `rotation`, `opacity`, `crop`, `flip`, `fit`, `blend` (task 0560, not animated, omitted when normal) | finite position; scale `0.01 <= abs <= 100` per axis (`MIN_SCALE`, `MAX_SCALE`; negative mirrors); opacity `0..=1`; crop insets `>= 0` with `left+right < 1`, `top+bottom < 1` |
+| `VisualProps` | `position`, `scale`, `rotation`, `opacity`, `crop`, `flip`, `fit`, `blend` (task 0560, not animated, omitted when normal), `stabilize` (task 0770, `{ level, zoom }`, omitted when off, §6.5) | finite position; scale `0.01 <= abs <= 100` per axis (`MIN_SCALE`, `MAX_SCALE`; negative mirrors); opacity `0..=1`; crop insets `>= 0` with `left+right < 1`, `top+bottom < 1` |
 | `AudioProps` | `volume`, `fade_in`, `fade_out`, `preserve_pitch` (time-stretch vs. tape-style resample off 1x, default true), `pan` (F2.83, schema v16: balance -1 left ..= 1 right, not animatable; `pan_gains()` is the capped equal-power law, unity at centre, never above 1), `channels: ChannelMode` (F2.83, schema v17: `stereo` / `left` / `right` / `mono` / `swap`, applied to the voice's stereo PCM before volume, fade and pan; `ChannelMode::map`; not animatable), `fade_in_curve` / `fade_out_curve: FadeCurve` (F3.22) and `fx: AudioFx` (F3.14-F3.19: noise reduction with its learned profile, pitch, enhancement, equaliser, compressor, voice effect; schema v21, not animatable, design `pro-audio.md` §3) | volume `0..=MAX_VOLUME` (4, i.e. +12 dB); fades `>= 0`, sum `<= duration`; pan `-1..=1` |
 
 Keyframes are sorted, unique in `time` and inside `0..=duration`, with valid easings — the same
@@ -434,6 +435,25 @@ UI: it changes no picture, and may point to a region that was deleted.
 the source → canvas mapping: `source_placement(project, clip, t, catalog)` gives the layer's
 `Affine2` and crop exactly as the render plan builds them, and `SourcePlacement::canvas_point`
 maps a source UV to canvas pixels; the render plan and the preview overlay call it too.
+
+### 6.5 Camera motion, stabilisation and reframe (task 0770, design `motion-analysis.md`)
+
+`motion.rs`: `Project.motion_paths: Vec<MotionPath { media, start, end, samples }>` (schema v23) holds
+the camera's motion over a media range: one step (shift, rotation, scale) per **source frame**, keyed by
+its timestamp, packed to 12 bytes a frame and stored as base64. It belongs to the media, so trims,
+splits and speed changes keep it valid. `validate` checks video media, rising times, the caps
+(`MAX_MOTION_SAMPLES` 54 000 a path, `MAX_MOTION_PATHS` 256) and that no path lies inside another of its media;
+`RemoveMedia` drops the media's paths and its revert restores them.
+
+`VisualProps.stabilize: Option<Stabilize { level, zoom }>` turns it on for a clip.
+`stabilize_map(project, clip, t)` smooths the path at plan time and gives `to_source`, the affine map from
+the shown picture to the source, and never reads outside the source: what the level's largest zoom cannot hide
+is corrected less. `SourcePlacement.stabilize` carries it, so `canvas_point` (overlays, Follow, reframe) sees
+the steady picture. `Project::motion_covered(clip)` says whether a path covers what the clip shows.
+
+`tracking::reframe::reframe(project, clip, scenes)` is pure: it makes a clip `fill` the canvas and bakes
+`position` keys that keep the subject of each scene in view (dead zone, smoothing, clamped so the canvas stays
+covered, a `Hold` key at every cut).
 
 ## 7. Media assets
 

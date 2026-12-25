@@ -29,6 +29,7 @@ mod macos_menu;
 mod mcp;
 mod media_paths;
 mod media_status;
+mod motion_analysis;
 mod object_tracking;
 mod preferences;
 mod presets;
@@ -60,12 +61,13 @@ use tauri_specta::{Builder, Event, collect_commands, collect_events};
 use crate::derived::{Derived, TauriDerivedHost};
 use crate::ipc::commands;
 use crate::ipc::events::{
-    AppInfoChanged, ArchiveReport, AudioLevels, BeatDetectionReport, ExportCapabilitiesChanged,
-    ExportReport, FaceBlurReport, FacesFoundReport, JobFinished, JobProgress, JobsChanged,
-    LoudnessReport, McpStatusChanged, MediaJobReport, ObjectTrackingReport, OpenFileRequested,
-    PlaybackTick, PreviewLayout, PreviewPointer, ProjectChanged, ProxyLayersChanged,
-    ProxyStatesChanged, QuitRequested, RecorderStatus, RenderCacheChanged, SilenceAnalysisReport,
-    SoundJobReport, TextToSpeechReport, TranscriptionReport, UpdateProgress,
+    AppInfoChanged, ArchiveReport, AudioLevels, AutoReframeReport, BeatDetectionReport,
+    ExportCapabilitiesChanged, ExportReport, FaceBlurReport, FacesFoundReport, JobFinished,
+    JobProgress, JobsChanged, LoudnessReport, McpStatusChanged, MediaJobReport,
+    ObjectTrackingReport, OpenFileRequested, PlaybackTick, PreviewLayout, PreviewPointer,
+    ProjectChanged, ProxyLayersChanged, ProxyStatesChanged, QuitRequested, RecorderStatus,
+    RenderCacheChanged, SceneDetectionReport, SilenceAnalysisReport, SoundJobReport,
+    StabilizationReport, TextToSpeechReport, TranscriptionReport, UpdateProgress,
 };
 use crate::jobs::{JobManager, Priority, TauriJobHost};
 use crate::preview::Preview;
@@ -281,6 +283,10 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::start_face_blur,
             commands::start_find_faces,
             commands::start_object_tracking,
+            commands::start_scene_detection,
+            commands::start_stabilization,
+            commands::set_stabilization,
+            commands::start_auto_reframe,
             commands::rename_tracked_region,
             commands::remove_tracked_region,
             commands::blur_tracked_regions,
@@ -319,6 +325,9 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             FaceBlurReport,
             FacesFoundReport,
             ObjectTrackingReport,
+            SceneDetectionReport,
+            StabilizationReport,
+            AutoReframeReport,
             McpStatusChanged,
             AudioLevels,
             RecorderStatus
@@ -669,6 +678,8 @@ fn on_window_event(window: &Window, event: &WindowEvent) {
             state.face_blur.cancel(&state.jobs);
             // And an object tracking run (design `region-tracking.md` §4.2).
             state.object_tracking.cancel(&state.jobs);
+            // And the motion analyses (design `motion-analysis.md` §8).
+            state.motion.cancel(&state.jobs);
             // Nothing queued starts any more, and a paused job wakes up and ends.
             state.jobs.shutdown();
         }

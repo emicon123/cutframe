@@ -52,6 +52,7 @@ export function clip(id: string, overrides: Partial<ClipView_Serialize> = {}): C
     sourceDuration: 10 * S,
     sourceEnd: 2 * S,
     trackedRegions: [],
+    motionCovered: false,
     ...overrides,
   };
 }

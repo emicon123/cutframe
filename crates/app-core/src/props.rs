@@ -191,6 +191,10 @@ pub struct VisualProps {
     /// Not animatable. Omitted from JSON when normal (schema v12).
     #[serde(default, skip_serializing_if = "BlendMode::is_normal")]
     pub blend: BlendMode,
+    /// Steadies a shaky video (F3.34, schema v23, design `motion-analysis.md` §6). Not animatable.
+    /// Video media and freeze frames only. Omitted from JSON when off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stabilize: Option<crate::motion::Stabilize>,
 }
 
 impl Default for VisualProps {
@@ -204,6 +208,7 @@ impl Default for VisualProps {
             flip: Flip::default(),
             fit: FitMode::Fit,
             blend: BlendMode::Normal,
+            stabilize: None,
         }
     }
 }
@@ -341,7 +346,11 @@ impl VisualProps {
             insets.iter().all(|i| i.is_finite() && *i >= 0.0)
                 && c.left + c.right < 1.0
                 && c.top + c.bottom < 1.0
-        })
+        })?;
+        if self.stabilize.is_some_and(|s| !s.check()) {
+            return Err("stabilize");
+        }
+        Ok(())
     }
 }
 

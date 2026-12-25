@@ -29,6 +29,8 @@ describe("contextMenuItems", () => {
     expect(items).toContain("rename-clip");
     expect(items).toContain("read-aloud");
     expect(items).toContain("beats");
+    expect(items).toContain("auto-reframe");
+    expect(items).toContain("scene-cuts");
     expect(items).toContain("copy-attributes");
     expect(items).toContain("paste-attributes");
   });
@@ -56,6 +58,8 @@ describe("contextMenuItems", () => {
           "rename-clip",
           "read-aloud",
           "beats",
+          "auto-reframe",
+          "scene-cuts",
           "split-screen",
           "render-preview",
           "clear-preview",

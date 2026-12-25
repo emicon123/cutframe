@@ -1,5 +1,5 @@
-//! `media::analysis::analysis_frames` against the committed fixtures (design
-//! `face-tracking.md` §5.2, §9).
+//! `media::analysis` against the committed fixtures: `analysis_frames` (design `face-tracking.md`
+//! §5.2, §9) and `source_frames` (design `motion-analysis.md` §5.1).
 
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
@@ -7,7 +7,7 @@ use std::sync::atomic::AtomicBool;
 
 use app_core::media::MediaPath;
 use app_core::{MediaAsset, Time};
-use engine::media::analysis::analysis_frames;
+use engine::media::analysis::{analysis_frames, source_frames};
 use engine::media::picture::RgbImage;
 use engine::media::{MediaErrorKind, fingerprint, probe};
 
@@ -233,4 +233,112 @@ fn backward_analysis_visits_the_forward_grid_in_reverse() {
     )
     .unwrap_err();
     assert_eq!(err.kind, MediaErrorKind::Cancelled);
+}
+
+/// Time, end and picture of every frame in `range`.
+fn sources(
+    path: &Path,
+    asset: &MediaAsset,
+    range: std::ops::Range<Time>,
+) -> Vec<(Time, Time, RgbImage)> {
+    let mut seen = Vec::new();
+    source_frames(
+        path,
+        asset,
+        range,
+        64,
+        &AtomicBool::new(false),
+        &mut |frame| {
+            seen.push((frame.time, frame.until, frame.picture.clone()));
+            ControlFlow::Continue(())
+        },
+    )
+    .unwrap();
+    seen
+}
+
+/// Every frame ends where the next one starts, and together they fill `range`.
+fn assert_fills(seen: &[(Time, Time, RgbImage)], range: &std::ops::Range<Time>) {
+    assert_eq!(seen.first().unwrap().0, range.start);
+    assert_eq!(seen.last().unwrap().1, range.end);
+    for pair in seen.windows(2) {
+        assert!(pair[0].0 < pair[1].0);
+        assert_eq!(pair[0].1, pair[1].0);
+    }
+}
+
+fn frames(n: i64) -> Time {
+    Time::from_flicks(n * app_core::FLICKS_PER_SECOND / 30)
+}
+
+#[test]
+fn every_source_frame_is_visited_once_from_the_middle_of_a_gop() {
+    let (path, asset) = load("numbered-gop.mp4");
+    // Frame 17 is five frames into its GOP; the range starts and ends inside a frame.
+    let half = frames(1).flicks() / 2;
+    let range = frames(17) + Time::from_flicks(half)..frames(40) + Time::from_flicks(half);
+    let seen = sources(&path, &asset, range.clone());
+    let numbers: Vec<u32> = seen.iter().map(|(_, _, picture)| number(picture)).collect();
+    assert_eq!(numbers, (17..=40).collect::<Vec<_>>());
+    assert_fills(&seen, &range);
+    let off = (seen[1].0 - frames(18)).flicks().abs();
+    assert!(off < app_core::FLICKS_PER_SECOND / 10_000, "{off}");
+}
+
+#[test]
+fn source_frames_keep_a_variable_frame_rate() {
+    // Frames 10 to 19 of 60 are missing.
+    let (path, asset) = load("hevc-portrait-cw90-vfr.mov");
+    let range = Time::ZERO..asset.info.duration.unwrap();
+    let seen = sources(&path, &asset, range.clone());
+    assert_eq!(seen.len(), 50);
+    assert_fills(&seen, &range);
+    let longest = seen
+        .iter()
+        .map(|(time, until, _)| (*until - *time).flicks())
+        .max();
+    let expected = frames(11).flicks();
+    assert!((longest.unwrap() - expected).abs() < app_core::FLICKS_PER_SECOND / 500);
+
+    let (path, asset) = load("vfr-audio-offset.ts");
+    let range = Time::ZERO..asset.info.duration.unwrap();
+    assert_fills(&sources(&path, &asset, range.clone()), &range);
+}
+
+#[test]
+fn source_frames_stop_and_cancel_and_need_a_video() {
+    let (path, asset) = load("numbered-gop.mp4");
+    let range = Time::ZERO..frames(30);
+    let mut count = 0;
+    let stats = source_frames(
+        &path,
+        &asset,
+        range.clone(),
+        64,
+        &AtomicBool::new(false),
+        &mut |_| {
+            count += 1;
+            if count == 3 {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!((count, stats.visited), (3, 3));
+    let go_on = &mut |_: engine::media::analysis::SourceFrame<'_>| ControlFlow::Continue(());
+    let err = source_frames(
+        &path,
+        &asset,
+        range.clone(),
+        64,
+        &AtomicBool::new(true),
+        go_on,
+    )
+    .unwrap_err();
+    assert_eq!(err.kind, MediaErrorKind::Cancelled);
+    let (path, asset) = load("exif-orientation-6.jpg");
+    let err = source_frames(&path, &asset, range, 64, &AtomicBool::new(false), go_on).unwrap_err();
+    assert_eq!(err.kind, MediaErrorKind::UnsupportedFormat);
 }

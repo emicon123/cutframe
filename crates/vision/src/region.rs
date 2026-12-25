@@ -142,10 +142,10 @@ pub enum Step {
 
 /// One float plane of the pyramid.
 #[derive(Debug, Clone)]
-struct Plane {
-    w: usize,
-    h: usize,
-    data: Vec<f32>,
+pub(crate) struct Plane {
+    pub(crate) w: usize,
+    pub(crate) h: usize,
+    pub(crate) data: Vec<f32>,
 }
 
 impl Plane {
@@ -154,7 +154,7 @@ impl Plane {
     }
 
     /// Bilinear sample at continuous coordinates (pixel centres at `i + 0.5`), clamped.
-    fn sample(&self, x: f32, y: f32) -> f32 {
+    pub(crate) fn sample(&self, x: f32, y: f32) -> f32 {
         let fx = (x - 0.5).clamp(0.0, (self.w - 1) as f32);
         let fy = (y - 0.5).clamp(0.0, (self.h - 1) as f32);
         let (x0, y0) = (fx.floor() as usize, fy.floor() as usize);
@@ -182,7 +182,7 @@ impl Plane {
     }
 }
 
-fn pyramid(frame: &GreyImage, levels: usize) -> Vec<Plane> {
+pub(crate) fn pyramid(frame: &GreyImage, levels: usize) -> Vec<Plane> {
     let mut planes = vec![Plane {
         w: frame.width as usize,
         h: frame.height as usize,

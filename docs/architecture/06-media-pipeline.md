@@ -166,6 +166,14 @@ and a predicted five-scale size estimate; levels and templates follow the size o
 object may come closer until it outgrows the picture (task 0776). `finish_region_track` merges both directions, fills misses,
 smooths and thins.
 
+`source_frames(path, asset, range, long_side, cancel, visit)` (scene cuts, stabilisation, reframe, task 0770)
+visits every frame shown inside `range` once, with its real time span (`SourceFrame { time, until,
+picture }`): variable frame rates come out right, nothing is repeated or skipped. `vision::SceneDetector`
+finds hard cuts (colour difference and histogram against the frames around it, flashes ignored);
+`vision::MotionEstimator` follows up to 200 corners with pyramidal Lucas-Kanade and fits the similarity most of
+them share (RANSAC), about 7 ms a frame at long side 640. The reframe job reads and fills the face cache
+above: grid point `k` belongs to the frame with `time <= k * grid < until`.
+
 ## 6. The cache
 
 `engine::media::cache::PreviewCache`, at `<cache root>/media/v1/`:

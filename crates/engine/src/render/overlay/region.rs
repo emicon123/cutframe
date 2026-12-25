@@ -87,6 +87,7 @@ fn placement_of(layer: &LayerPlan) -> SourcePlacement {
     SourcePlacement {
         transform: layer.transform,
         crop: layer.crop,
+        stabilize: layer.stabilize,
     }
 }
 

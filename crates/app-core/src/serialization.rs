@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::model::Project;
 use crate::validate::ValidationError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 22;
+pub const CURRENT_SCHEMA_VERSION: u32 = 23;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
@@ -156,6 +156,9 @@ fn migrate(mut value: Value, version: u32) -> Result<Value, LoadError> {
     if version < 22 {
         value = grading_step(value, 22);
     }
+    if version < 23 {
+        value = motion_step(value, 23);
+    }
     Ok(value)
 }
 
@@ -286,6 +289,16 @@ fn audio_basics_step(mut value: Value, to: u32) -> Value {
 /// exists so an older app refuses a file with tracked regions (`TooNew`) instead of dropping them
 /// on save. Self-contained, so a parallel schema change only renumbers it.
 fn tracked_regions_step(mut value: Value, to: u32) -> Value {
+    if let Some(project) = value.as_object_mut() {
+        project.insert("schemaVersion".to_owned(), Value::from(to));
+    }
+    value
+}
+
+/// Stabilisation (design `motion-analysis.md` §4, task 0770): `Project.motionPaths` and
+/// `VisualProps.stabilize` are optional on read, so this step only sets `schemaVersion` to `to`.
+/// The bump makes an older app refuse the file instead of dropping them on save.
+fn motion_step(mut value: Value, to: u32) -> Value {
     if let Some(project) = value.as_object_mut() {
         project.insert("schemaVersion".to_owned(), Value::from(to));
     }
@@ -1777,10 +1790,47 @@ mod tests {
         ));
     }
 
-    /// The v22 fixture is exactly what this version writes: load → save gives the same JSON. Its
-    /// clip has an S-shaped master curve, a one-point hue curve and a keyframed HSL slider.
+    /// The v23 fixture is exactly what this version writes: load → save gives the same JSON. Its
+    /// video clip is stabilised, with one stored motion path.
     #[test]
-    fn loads_v22_fixture_and_writes_it_back_unchanged() {
+    fn loads_v23_fixture_and_writes_it_back_unchanged() {
+        use crate::motion::{StabilizeLevel, stabilize_map};
+
+        let text = include_str!("../tests/fixtures/project-v23.json");
+        let loaded = load(text).unwrap();
+        assert_eq!(loaded.source_version, 23);
+        let project = loaded.project;
+        let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
+        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+
+        let clip = &project.tracks[0].clips[0];
+        let stabilize = clip.visual.as_ref().unwrap().stabilize.unwrap();
+        assert_eq!(stabilize.level, StabilizeLevel::Medium);
+        assert!(project.motion_covered(clip));
+        assert_eq!(project.motion_paths[0].samples.as_slice().len(), 60);
+        assert!(stabilize_map(&project, clip, clip.source_in()).is_some());
+
+        // A path of a media that is not there, and samples that are not base64.
+        let path = project.motion_paths[0].media.to_string();
+        let at = text.rfind(&path).unwrap();
+        let other = format!(
+            "{}019a9a10-5b3c-7e2f-8a41-0c2d3e4f8fff{}",
+            &text[..at],
+            &text[at + path.len()..]
+        );
+        assert!(matches!(
+            load(&other).unwrap_err(),
+            LoadError::Invalid(ValidationError::MotionPath(_))
+        ));
+        let broken = text.replacen("\"samples\": \"", "\"samples\": \"?", 1);
+        assert_ne!(broken, text);
+        assert!(matches!(load(&broken).unwrap_err(), LoadError::Json(_)));
+    }
+
+    /// The v22 fixture migrates with only `schemaVersion` changed (the motion step). Its clip has
+    /// an S-shaped master curve, a one-point hue curve and a keyframed HSL slider.
+    #[test]
+    fn loads_v22_fixture_and_migrates_it_to_current() {
         use crate::effects::ParamValue;
 
         let text = include_str!("../tests/fixtures/project-v22.json");
@@ -1788,7 +1838,10 @@ mod tests {
         assert_eq!(loaded.source_version, 22);
         let project = loaded.project;
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
-        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(
+            written,
+            motion_step(serde_json::from_str(text).unwrap(), CURRENT_SCHEMA_VERSION)
+        );
 
         let params = &project.tracks[0].clips[0].effects[0].params;
         let points = |name: &str| match &params[name].value {

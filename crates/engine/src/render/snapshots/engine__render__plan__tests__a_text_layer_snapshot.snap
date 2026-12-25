@@ -149,6 +149,7 @@ RenderPlan {
                 right: 0.0,
                 bottom: 0.0,
             },
+            stabilize: None,
             opacity: 1.0,
             blend: Normal,
             effects: [],

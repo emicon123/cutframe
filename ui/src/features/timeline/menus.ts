@@ -10,6 +10,8 @@ export type MenuEntry =
   | "rename-clip"
   | "read-aloud"
   | "beats"
+  | "auto-reframe"
+  | "scene-cuts"
   | "split-screen"
   | "render-preview"
   | "clear-preview"
@@ -34,6 +36,8 @@ const CLIP_MENU: readonly MenuEntry[] = [
   "replace-media",
   "read-aloud",
   "beats",
+  "auto-reframe",
+  "scene-cuts",
   "-",
   "group",
   "ungroup",

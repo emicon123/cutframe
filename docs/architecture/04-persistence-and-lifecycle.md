@@ -9,7 +9,7 @@
 
 | File | Folder | Schema | Written by |
 |---|---|---|---|
-| `<name>.cutframe` | wherever the user saves | project, `schemaVersion` 22 | Save / Save As |
+| `<name>.cutframe` | wherever the user saves | project, `schemaVersion` 23 | Save / Save As |
 | `<name>.cutframe.v<n>.bak` | next to the project | the untouched older file | first save over a file loaded from version `n` |
 | `preferences.json` | app **config** dir (roaming) | preferences, version 6 | Preferences → Save |
 | `presets.json` | app **config** dir | user presets, version 1: `adjust` look presets (task 0540) and `textPresets` `{ id, name, style }` (task 0590, at most 200; an invalid style is dropped with a warning on read) | `savePreset` / `deletePreset`, `saveTextPreset` / `deleteTextPreset` |
@@ -41,7 +41,7 @@ The project is pretty-printed JSON of the model in camelCase, tagged unions for 
 
 ```jsonc
 {
-  "schemaVersion": 22,
+  "schemaVersion": 23,
   "id": "0193…",                     // UUID v7
   "name": "Trip 2026",
   "settings": { "width": 1920, "height": 1080,
@@ -105,7 +105,7 @@ Key rules:
 ```mermaid
 flowchart LR
   read["read UTF-8 text"] --> json["parse JSON"]
-  json --> version{"schemaVersion present and 1..=22?"}
+  json --> version{"schemaVersion present and 1..=23?"}
   version -- "no" --> malformed["malformedProject"]
   version -- "> 20" --> newer["projectTooNew"]
   version -- "yes" --> migrate["migrate step by step"]
@@ -121,7 +121,7 @@ project, records the recent entry and starts the background media check and prev
 
 ## 4. Schema history
 
-`CURRENT_SCHEMA_VERSION = 20`. Each step is a function on `serde_json::Value` with a fixture test that
+`CURRENT_SCHEMA_VERSION = 23`. Each step is a function on `serde_json::Value` with a fixture test that
 loads a file written by the previous version (`crates/app-core/tests/fixtures/project-vN.json`).
 
 | Step | Adds | Notes |
@@ -147,6 +147,7 @@ loads a file written by the previous version (`crates/app-core/tests/fixtures/pr
 | v19 → v20 | compound clips (design `compound-group-speed-curves.md` §6, task 0640) | no older file has a `compound` source, so only the version is bumped (`compounds_step`); fixture `project-v20.json` has a compound with a speed curve that holds a titled group, linked sound and another compound |
 | v20 → v21 | pro audio (design `pro-audio.md` §3.5, task 0730) | effects, fade shapes and mixer strips are optional on read and omitted when neutral, so only the version is bumped (`pro_audio_step`); fixture `project-v21.json` has a clip with every effect, shaped fades and a ducked track |
 | v21 → v22 | curves and HSL (design `curves-hsl.md` §4, task 0760) | new `adjust` parameters, stored only when set, so only the version is bumped (`grading_step`): an older app cannot read a curve value; fixture `project-v22.json` has two curves and a keyframed HSL slider |
+| v22 → v23 | camera motion and stabilisation (design `motion-analysis.md` §4, task 0770) | `Project.motionPaths` and `VisualProps.stabilize` are optional on read and omitted when absent, so only the version is bumped (`motion_step`); fixture `project-v23.json` has a motion path and a stabilised clip |
 
 Steps that write a source shape write it as a **literal** of their own version (v2 → v3 writes
 `{ "kind": "text", "content" }`), never by serializing today's model types, so later model changes

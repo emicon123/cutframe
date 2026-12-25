@@ -446,6 +446,7 @@ fn thin(
 
 pub mod faces;
 pub mod follow;
+pub mod reframe;
 
 #[cfg(test)]
 mod tests;

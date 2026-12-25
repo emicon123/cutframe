@@ -251,6 +251,7 @@ mod warp_tests {
             content: LayerContent::Color(Rgba8 { r, g, b, a: 255 }),
             transform: Affine2::rect(x, y, 32.0, 32.0),
             crop: CropInsets::default(),
+            stabilize: None,
             opacity: 1.0,
             blend: app_core::props::BlendMode::Normal,
             effects: Vec::new(),

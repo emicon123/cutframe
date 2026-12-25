@@ -5,7 +5,7 @@
  * keyframe diamond of a selected clip (F2.58, F2.59): the easing presets and delete. On a point of a
  * clip's volume line (F2.80): Delete point.
  */
-import { AudioLines, Pencil, Volume2 } from "lucide-react";
+import { AudioLines, Pencil, Scissors, UserRoundSearch, Volume2 } from "lucide-react";
 import { useStore } from "zustand";
 import { type MouseEvent, type ReactNode, useState } from "react";
 
@@ -31,6 +31,13 @@ import {
 import { hasAudio, hasCommon, inspectorItems, isText } from "@/features/inspector/sections";
 import { applySplitLayout } from "@/features/compositing/compositingActions";
 import { openPanel } from "@/features/editor/layout";
+import {
+  autoReframe,
+  canAnalyse,
+  framingDisabledReason,
+  splitAtScenes,
+  useFramingStore,
+} from "@/features/framing/framingStore";
 import { EASING_PRESETS, easingKind, sharedEasing } from "@/features/keyframes/easing";
 import {
   deleteSelectedKeyframes,
@@ -182,6 +189,8 @@ function MenuItem({ entry }: { entry: MenuEntry }) {
   if (entry === "rename-clip") return <RenameClipItem />;
   if (entry === "read-aloud") return <ReadAloudItem />;
   if (entry === "beats") return <BeatsItem />;
+  if (entry === "auto-reframe") return <AutoReframeItem />;
+  if (entry === "scene-cuts") return <SceneCutsItem />;
   if (entry === "split-screen") return <SplitScreenItems />;
   if (entry === "render-preview")
     return (
@@ -256,6 +265,54 @@ function BeatsItem() {
     >
       <AudioLines aria-hidden />
       {t.edit.beats}
+    </ContextMenuItem>
+  );
+}
+
+/** The selected clips of video files, or none when something else that draws is selected too. */
+function useSelectedVideos() {
+  const selected = useStore(selectionStore, (s) => s.clips);
+  const project = useProjectStore((s) => s.state?.project ?? null);
+  const items = project ? inspectorItems(project, selected) : [];
+  return hasCommon(items, canAnalyse) ? items.filter(canAnalyse) : [];
+}
+
+/** "Auto reframe" (F3.40) of the selected video clips, around the main face of each. */
+function AutoReframeItem() {
+  const videos = useSelectedVideos();
+  const job = useFramingStore((s) => s.reframe);
+  if (videos.length === 0) return null;
+  return (
+    <ContextMenuItem
+      disabled={framingDisabledReason(videos, job) !== null}
+      data-testid="timeline-auto-reframe"
+      onSelect={() =>
+        void autoReframe(
+          videos.map((item) => item.clip.id),
+          null,
+        )
+      }
+    >
+      <UserRoundSearch aria-hidden />
+      {t.edit.autoReframe}
+    </ContextMenuItem>
+  );
+}
+
+/** "Split at scene cuts" (F3.41); only for one selected video clip. */
+function SceneCutsItem() {
+  const videos = useSelectedVideos();
+  const job = useFramingStore((s) => s.sceneCuts);
+  const [video] = videos;
+  if (!video || videos.length !== 1) return null;
+  return (
+    <ContextMenuItem
+      disabled={framingDisabledReason(videos, job) !== null}
+      data-testid="timeline-scene-cuts"
+      onSelect={() => void splitAtScenes(video.clip.id)}
+    >
+      <Scissors aria-hidden />
+      {t.edit.sceneCuts}
     </ContextMenuItem>
   );
 }
