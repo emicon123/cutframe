@@ -1,19 +1,19 @@
-//! Measuring one clip alone (design `pro-audio.md` §4.4): its loudness, to bring clips to one
-//! level, and its background noise, to learn what noise reduction takes away.
+//! Measuring one clip alone (design `pro-audio.md` §4.4): the volume that brings it to a loudness, and its background noise, to learn what noise reduction takes away.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use app_core::model::ClipId;
+use app_core::props::MAX_VOLUME;
 use app_core::{Animated, AudioFx, AudioProps, Project, Time, TrackAudio};
 
 use super::fx::NoiseMeter;
-use super::loudness::{Cancelled, measure_with};
+use super::loudness::{Cancelled, Normalized, normalize_with};
 use super::mix::{MIX_CHUNK_FRAMES, PcmProvider, mix_block};
 use super::reader::AudioSources;
 use super::{sample_offset, samples_before};
 
-/// `project` with nothing but `clip`, at 0, on a neutral track and master, without fades and
-/// transitions. `None` for a clip without sound.
+/// `project` with nothing but `clip`, at 0, on a neutral track and at master volume 1, without fades
+/// and transitions. The master limiter stays as it is. `None` for a clip without sound.
 fn solo(project: &Project, clip: ClipId) -> Option<Project> {
     let track = project
         .tracks
@@ -21,7 +21,6 @@ fn solo(project: &Project, clip: ClipId) -> Option<Project> {
         .position(|t| t.clips.iter().any(|c| c.id == clip))?;
     let mut project = project.clone();
     project.master_volume = 1.0;
-    project.master_limiter = false;
     project.tracks.swap(0, track);
     project.tracks.truncate(1);
     let track = &mut project.tracks[0];
@@ -39,30 +38,49 @@ fn solo(project: &Project, clip: ClipId) -> Option<Project> {
     Some(project)
 }
 
-/// The integrated loudness of `clip` as it plays, with its own volume and effects but without
-/// fades, track and master, LUFS. `None`: no sound, or nothing above the −70 LUFS gate.
-/// `progress(done, total)` in samples.
-pub fn clip_loudness(
+/// The factor for the volume of `clip` (keyframes included) that brings it to `target` LUFS, played
+/// alone with its volume and effects through the master limiter, without fades, track and master
+/// volume. No volume goes above [`MAX_VOLUME`]. `None`: no sound, or nothing above the −70 LUFS
+/// gate. `progress(done, total)` in samples of all renders it may take.
+pub fn normalize_clip(
     project: &Project,
     clip: ClipId,
+    target: f32,
     progress: &mut dyn FnMut(u64, u64),
     cancel: &AtomicBool,
 ) -> Result<Option<f32>, Cancelled> {
-    clip_loudness_with(project, clip, &mut AudioSources::new(), progress, cancel)
+    let sources = &mut AudioSources::new();
+    let found = normalize_clip_with(project, clip, target, sources, progress, cancel)?;
+    Ok(found.map(|found| found.master_volume))
 }
 
-fn clip_loudness_with(
+fn normalize_clip_with(
     project: &Project,
     clip: ClipId,
+    target: f32,
     sources: &mut dyn PcmProvider,
     progress: &mut dyn FnMut(u64, u64),
     cancel: &AtomicBool,
-) -> Result<Option<f32>, Cancelled> {
+) -> Result<Option<Normalized>, Cancelled> {
     let Some(solo) = solo(project, clip) else {
         return Ok(None);
     };
-    let rate = solo.settings.sample_rate;
-    Ok(measure_with(&solo, rate, sources, progress, cancel)?.integrated)
+    let Some(audio) = &solo.tracks[0].clips[0].audio else {
+        return Ok(None);
+    };
+    let volume = &audio.volume;
+    let loudest = if volume.keyframes.is_empty() {
+        volume.value
+    } else {
+        volume.keyframes.iter().map(|k| k.value).fold(0.0, f32::max)
+    };
+    if loudest <= 0.0 {
+        return Ok(None);
+    }
+    // Between the clip and the limiter there are only gains, so the master volume stands in for
+    // the clip's.
+    let max = MAX_VOLUME / loudest;
+    normalize_with(&solo, target, max, sources, progress, cancel)
 }
 
 /// The noise profile of `clip`'s sound before its volume and effects

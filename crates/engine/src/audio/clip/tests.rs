@@ -3,6 +3,8 @@ use std::f64::consts::TAU;
 use app_core::{Clip, Compressor, Time};
 
 use super::*;
+use crate::audio::loudness::measure_with;
+use crate::audio::loudness::tests::Peaky;
 use crate::audio::mix::Voice;
 use crate::audio::mix::tests::{audio_asset, audio_clip};
 
@@ -62,9 +64,19 @@ fn project() -> (Project, Clip, Clip) {
     (project, first, second)
 }
 
-fn loudness(project: &Project, clip: &Clip) -> Option<f32> {
+fn normalize(project: &Project, clip: &Clip, target: f32) -> Option<Normalized> {
     let cancel = AtomicBool::new(false);
-    clip_loudness_with(project, clip.id, &mut speech(), &mut |_, _| {}, &cancel).unwrap()
+    let progress = &mut |_, _| {};
+    normalize_clip_with(project, clip.id, target, &mut speech(), progress, &cancel).unwrap()
+}
+
+/// The loudness of `clip` as it is.
+fn loudness(project: &Project, clip: &Clip) -> Option<f32> {
+    let solo = solo(project, clip.id)?;
+    let cancel = AtomicBool::new(false);
+    let rate = solo.settings.sample_rate;
+    let measured = measure_with(&solo, rate, &mut speech(), &mut |_, _| {}, &cancel);
+    measured.unwrap().integrated
 }
 
 fn noise(project: &Project, clip: &Clip) -> Option<Vec<f32>> {
@@ -84,10 +96,53 @@ fn a_clip_is_measured_with_its_own_volume_alone() {
     audio.fade_in = Time::from_seconds(4);
     let halved = loudness(&project, &first).unwrap();
     assert!((halved - base + 6.02).abs() < 0.2, "{halved} vs {base}");
-    // Corrected by the difference, it lands on the target.
+    // Scaled by the factor, it lands on the target.
+    let factor = normalize(&project, &first, -20.0).unwrap().master_volume;
     let audio = project.tracks[1].clips[0].audio.as_mut().unwrap();
-    audio.volume.value *= 10f32.powf((-20.0 - halved) / 20.0);
-    assert!((loudness(&project, &first).unwrap() + 20.0).abs() < 0.2);
+    audio.volume.value *= factor;
+    assert!((loudness(&project, &first).unwrap() + 20.0).abs() < 0.4);
+}
+
+/// The limiter takes level back from a clip turned up into it; the factor makes up for that.
+#[test]
+fn a_clip_reaches_the_target_behind_the_limiter() {
+    let cancel = AtomicBool::new(false);
+    let (mut project, first, _) = project();
+    let mut factor = |limiter: bool| {
+        project.master_limiter = limiter;
+        let progress = &mut |_, _| {};
+        let found = normalize_clip_with(&project, first.id, -9.5, &mut Peaky, progress, &cancel);
+        let found = found.unwrap().expect("a loudness");
+        assert!((found.integrated + 9.5).abs() <= 0.5, "{found:?}");
+        // The clip with its new volume, measured as an export would play it.
+        let mut solo = solo(&project, first.id).unwrap();
+        solo.tracks[0].clips[0].audio.as_mut().unwrap().volume.value = found.master_volume;
+        let rate = solo.settings.sample_rate;
+        let played = measure_with(&solo, rate, &mut Peaky, progress, &cancel).unwrap();
+        let played = played.integrated.unwrap();
+        assert!((played + 9.5).abs() <= 0.5, "{played}");
+        found.master_volume
+    };
+    let (limited, free) = (factor(true), factor(false));
+    assert!(limited > 1.05 * free, "{limited} vs {free}");
+}
+
+#[test]
+fn a_clip_is_not_turned_up_beyond_the_volume_range() {
+    let (mut project, first, _) = project();
+    let volume = &mut project.tracks[1].clips[0].audio.as_mut().unwrap().volume;
+    volume.value = 0.01;
+    // -40 dB below, 52 dB of room up to the largest volume.
+    let found = normalize(&project, &first, -20.0).unwrap();
+    assert!((found.integrated + 20.0).abs() <= 0.5, "{found:?}");
+    project.tracks[1].clips[0]
+        .audio
+        .as_mut()
+        .unwrap()
+        .volume
+        .value = 3.0;
+    let found = normalize(&project, &first, -1.0).unwrap();
+    assert!(found.master_volume <= MAX_VOLUME / 3.0 + 1e-6, "{found:?}");
 }
 
 #[test]
@@ -99,12 +154,12 @@ fn silence_and_unknown_clips_have_no_loudness() {
         .unwrap()
         .volume
         .value = 0.0;
-    assert_eq!(loudness(&project, &first), None);
+    assert_eq!(normalize(&project, &first, -14.0), None);
     project.tracks[1].clips[1].audio = None;
-    assert_eq!(loudness(&project, &second), None);
+    assert_eq!(normalize(&project, &second, -14.0), None);
     assert_eq!(noise(&project, &second), None);
     project.tracks[1].clips.pop();
-    assert_eq!(loudness(&project, &second), None);
+    assert_eq!(normalize(&project, &second, -14.0), None);
 }
 
 #[test]
@@ -125,6 +180,8 @@ fn cancelling_stops_the_measurement() {
     let (project, first, _) = project();
     let cancel = AtomicBool::new(true);
     let progress = &mut |_, _| {};
-    assert!(clip_loudness_with(&project, first.id, &mut speech(), progress, &cancel).is_err());
+    assert!(
+        normalize_clip_with(&project, first.id, -14.0, &mut speech(), progress, &cancel).is_err()
+    );
     assert!(clip_noise_with(&project, first.id, &mut speech(), progress, &cancel).is_err());
 }
