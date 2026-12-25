@@ -39,6 +39,11 @@ export type ClipSnapshot = {
   duration: number;
   source: { kind: string; [key: string]: unknown };
   visual: { [key: string]: unknown } | null;
+  /** The effect chain (task 0730); absent while neutral. */
+  audio?: {
+    volume: unknown;
+    fx?: { denoise?: number; noiseProfile?: number[]; voice?: { kind: string; amount: number } | null };
+  } | null;
   /** The clip group (task 0640). */
   group?: string | null;
   /** The speed curve (task 0640); absent for a constant speed. */
@@ -69,6 +74,8 @@ export type TrackSnapshot = {
   id: string;
   kind: string;
   name: string;
+  /** The mixer strip (task 0730). */
+  audio?: { pan?: number; ducking?: unknown };
   clips: ClipSnapshot[];
 };
 export type MediaSnapshot = {
@@ -99,6 +106,7 @@ export type ProjectSnapshot = {
     mainTrack: string;
     /** The master true-peak limiter (audio-polish.md §3). */
     masterLimiter: boolean;
+    masterVolume?: number;
     tracks: TrackSnapshot[];
     /** The open compound clips, outermost first (task 0640); empty on the main timeline. */
     openCompounds: { clip: string; name: string }[];

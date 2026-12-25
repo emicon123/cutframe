@@ -1,12 +1,14 @@
 /**
  * Inspector → Audio (F1.77, F1.78, F2.83): volume in percent with a dB readout, pan (L100 … C …
  * R100), the channel mode (stereo, left only, … ; design `audio-polish.md` §6.4), fade in and
- * fade out.
+ * fade out with their shapes (F3.22).
  */
 import { use } from "react";
 
-import { type ChannelMode, commands, type EditPhase, type Time } from "@/bindings";
+import { type ChannelMode, commands, type EditPhase, type FadeCurve, type Time } from "@/bindings";
 import { NativeSelect } from "@/components/ui/native-select";
+import { FADE_CURVES } from "@/features/audio/audioFx";
+import { ChoiceSelect } from "@/features/audio/fxFields";
 import { t } from "@/i18n";
 import { frameDuration } from "@/lib/time";
 import { run } from "@/stores/appStore";
@@ -64,6 +66,8 @@ export function AudioSection({ targets, project }: SectionProps) {
   const resetChannels = () => void run(commands.resetClipProperties(ids, ["channels"]));
   const fadeIn = shared(targets, (item) => item.clip.audio?.fadeIn ?? 0, 0);
   const fadeOut = shared(targets, (item) => item.clip.audio?.fadeOut ?? 0, 0);
+  const fadeInCurve = shared<FadeCurve>(targets, (i) => i.clip.audio?.fadeInCurve ?? "linear", "linear");
+  const fadeOutCurve = shared<FadeCurve>(targets, (i) => i.clip.audio?.fadeOutCurve ?? "linear", "linear");
   // Display only: the slider ends where the longest clip runs out of room; Rust clamps each clip.
   const fadeInMax = Math.max(...targets.map((i) => fadeLimit(i.clip.duration, i.clip.audio?.fadeOut ?? 0)));
   const fadeOutMax = Math.max(...targets.map((i) => fadeLimit(i.clip.duration, i.clip.audio?.fadeIn ?? 0)));
@@ -160,6 +164,20 @@ export function AudioSection({ targets, project }: SectionProps) {
         unit={t.inspector.units.seconds}
         send={sendFadeIn}
       />
+      {(fadeIn.value > 0 || fadeIn.mixed) && (
+        <ChoiceSelect
+          label={t.inspector.audio.fadeInCurve}
+          value={fadeInCurve.mixed ? null : fadeInCurve.value}
+          placeholder={t.inspector.mixed}
+          options={FADE_CURVES}
+          names={t.inspector.audio.fadeCurves}
+          disabled={disabled}
+          onChange={(value) =>
+            void run(commands.setClipProperty(ids, { property: "fadeInCurve", value }, null, "commit"))
+          }
+          testId="inspector-fade-in-curve"
+        />
+      )}
       <SliderField
         label={t.inspector.audio.fadeOut}
         value={fadeOut.value}
@@ -173,6 +191,20 @@ export function AudioSection({ targets, project }: SectionProps) {
         unit={t.inspector.units.seconds}
         send={sendFadeOut}
       />
+      {(fadeOut.value > 0 || fadeOut.mixed) && (
+        <ChoiceSelect
+          label={t.inspector.audio.fadeOutCurve}
+          value={fadeOutCurve.mixed ? null : fadeOutCurve.value}
+          placeholder={t.inspector.mixed}
+          options={FADE_CURVES}
+          names={t.inspector.audio.fadeCurves}
+          disabled={disabled}
+          onChange={(value) =>
+            void run(commands.setClipProperty(ids, { property: "fadeOutCurve", value }, null, "commit"))
+          }
+          testId="inspector-fade-out-curve"
+        />
+      )}
     </>
   );
 }

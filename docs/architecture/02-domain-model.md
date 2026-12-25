@@ -40,7 +40,7 @@ flowchart LR
 
 | Field | Type | Meaning and invariant |
 |---|---|---|
-| `schema_version` | `u32` | Always `CURRENT_SCHEMA_VERSION` (19) in memory; a loaded older file was migrated first ([04](04-persistence-and-lifecycle.md) §4) |
+| `schema_version` | `u32` | Always `CURRENT_SCHEMA_VERSION` (21) in memory; a loaded older file was migrated first ([04](04-persistence-and-lifecycle.md) §4) |
 | `id` | `ProjectId` | UUID v7, stable across saves; the home screen and recovery use it |
 | `name` | `String` | Not empty (`ValidationError::EmptyName`); shown in the window title |
 | `settings` | `ProjectSettings` | Canvas size, frame rate, sample rate — the render/export target, not an edit |
@@ -74,12 +74,14 @@ composite over lower ones; the main track is the one the rest of the timeline fo
 
 ## 3. `Track` and `Clip`
 
-`Track` (`model.rs:110`): `id`, `kind`, `name`, `muted`, `hidden`, `locked`, `volume`, `clips`. Clips
+`Track` (`model.rs:110`): `id`, `kind`, `name`, `muted`, `hidden`, `locked`, `volume`, `audio`, `clips`. Clips
 are **sorted by `start` and never overlap**; `locked` means edits skip the track entirely and its
 clips never follow the main track. `volume` (F2.81, schema v16) is the linear gain of every voice of
 the track, `0..=MAX_TRACK_VOLUME` (4), not animatable; meaningful on tracks that can sound, kept but
 ignored on the others (`ValidationError::TrackVolume`). Like mute it is a mix control, so
-`SetTrackVolume` works on locked tracks.
+`SetTrackVolume` works on locked tracks. `audio: TrackAudio` (F3.16, F3.24, schema v21,
+`audio_fx.rs`) is the rest of the mixer strip: `pan`, `equalizer`, `compressor` and `ducking`
+(`Trigger` by default, `Ignore`, or `Duck` with its settings); neutral values are not written.
 
 `Clip` (`model.rs:138`):
 
@@ -298,7 +300,7 @@ combo) in one undo step. Schema v9 stores the three slots.
 | Type | Fields | Range checked by `check(duration)` |
 |---|---|---|
 | `VisualProps` | `position`, `scale`, `rotation`, `opacity`, `crop`, `flip`, `fit`, `blend` (task 0560, not animated, omitted when normal) | finite position; scale `0.01 <= abs <= 100` per axis (`MIN_SCALE`, `MAX_SCALE`; negative mirrors); opacity `0..=1`; crop insets `>= 0` with `left+right < 1`, `top+bottom < 1` |
-| `AudioProps` | `volume`, `fade_in`, `fade_out`, `preserve_pitch` (time-stretch vs. tape-style resample off 1x, default true), `pan` (F2.83, schema v16: balance -1 left ..= 1 right, not animatable; `pan_gains()` is the capped equal-power law, unity at centre, never above 1), `channels: ChannelMode` (F2.83, schema v17: `stereo` / `left` / `right` / `mono` / `swap`, applied to the voice's stereo PCM before volume, fade and pan; `ChannelMode::map`; not animatable) | volume `0..=MAX_VOLUME` (4, i.e. +12 dB); fades `>= 0`, sum `<= duration`; pan `-1..=1` |
+| `AudioProps` | `volume`, `fade_in`, `fade_out`, `preserve_pitch` (time-stretch vs. tape-style resample off 1x, default true), `pan` (F2.83, schema v16: balance -1 left ..= 1 right, not animatable; `pan_gains()` is the capped equal-power law, unity at centre, never above 1), `channels: ChannelMode` (F2.83, schema v17: `stereo` / `left` / `right` / `mono` / `swap`, applied to the voice's stereo PCM before volume, fade and pan; `ChannelMode::map`; not animatable), `fade_in_curve` / `fade_out_curve: FadeCurve` (F3.22) and `fx: AudioFx` (F3.14-F3.19: noise reduction with its learned profile, pitch, enhancement, equaliser, compressor, voice effect; schema v21, not animatable, design `pro-audio.md` §3) | volume `0..=MAX_VOLUME` (4, i.e. +12 dB); fades `>= 0`, sum `<= duration`; pan `-1..=1` |
 
 Keyframes are sorted, unique in `time` and inside `0..=duration`, with valid easings — the same
 invariant holds after a trim or split retimes them (`timeline::retime_keyframes`, which inserts

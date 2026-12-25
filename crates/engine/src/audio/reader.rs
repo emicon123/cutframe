@@ -30,6 +30,7 @@ use rsmpeg::ffi;
 use rsmpeg::swresample::SwrContext;
 
 use super::curve::{CurveStage, CurveVoice};
+use super::fx::FxRack;
 use super::mix::{MixTimeline, PcmProvider, Voice, VoiceSource, mix_nested};
 use super::stretch::{AudioPace, TimeStage};
 use super::{sample_offset, samples_before};
@@ -526,9 +527,9 @@ struct NestedReader {
 }
 
 impl NestedReader {
-    fn new(sample_rate: u32) -> Self {
+    fn new(sample_rate: u32, dry: bool) -> Self {
         Self {
-            sources: AudioSources::new(),
+            sources: AudioSources::with(dry),
             sample_rate,
             next: Time::ZERO,
             ready: Vec::with_capacity(2 * BLOCK_PRIME_FRAMES),
@@ -1006,8 +1007,12 @@ impl Slot {
 ///
 /// A compound clip is a paced voice at every speed, with [`AudioSources`] of its own for what is
 /// inside; an error in there silences only the clip it happened to.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct AudioSources {
+    /// The effects of what is mixed from here; `None` while a mix has it, and always for
+    /// [`AudioSources::dry`].
+    rack: Option<Box<FxRack>>,
+    dry: bool,
     slots: Vec<Slot>,
     voices: HashMap<ClipId, PacedVoice>,
     block: u64,
@@ -1019,9 +1024,35 @@ pub struct AudioSources {
     last_sweep: Option<Instant>,
 }
 
+impl Default for AudioSources {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl AudioSources {
     pub fn new() -> Self {
-        Self::default()
+        Self::with(false)
+    }
+
+    /// Sources whose sound is mixed without clip effects, track strips and ducking: for listening
+    /// to the recording itself (speech recognition, noise and loudness of the source).
+    pub fn dry() -> Self {
+        Self::with(true)
+    }
+
+    fn with(dry: bool) -> Self {
+        Self {
+            rack: (!dry).then(Box::default),
+            dry,
+            slots: Vec::new(),
+            voices: HashMap::new(),
+            block: 0,
+            failed_open: HashMap::new(),
+            logged: HashSet::new(),
+            dead: HashMap::new(),
+            last_sweep: None,
+        }
     }
 
     /// Open readers (the paced voices' included, also inside compounds).
@@ -1392,7 +1423,7 @@ impl AudioSources {
         owner: Option<ClipId>,
     ) -> Option<PacedVoice> {
         let VoiceSource::Media(asset) = source else {
-            let reader = Box::new(NestedReader::new(sample_rate));
+            let reader = Box::new(NestedReader::new(sample_rate, self.dry));
             return Some(PacedVoice::new(None, VoiceReader::Nested(reader)));
         };
         let stream = stream_of(asset)?;
@@ -1570,6 +1601,14 @@ impl PcmProvider for AudioSources {
     fn begin_block(&mut self) {
         self.block += 1;
         self.sweep();
+    }
+
+    fn take_rack(&mut self) -> Option<Box<FxRack>> {
+        self.rack.take()
+    }
+
+    fn put_rack(&mut self, rack: Box<FxRack>) {
+        self.rack = Some(rack);
     }
 
     fn read(&mut self, voice: &Voice<'_>, out: &mut [f32]) -> bool {

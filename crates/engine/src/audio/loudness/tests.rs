@@ -255,3 +255,68 @@ fn the_whole_timeline_is_measured_through_the_master_stage() {
         Err(Cancelled)
     );
 }
+
+fn seconds(media: app_core::MediaId, start: i64, duration: i64) -> Clip {
+    let duration = Time::from_seconds(duration);
+    audio_clip(media, Time::from_seconds(start), duration, Time::ZERO)
+}
+
+/// A voice-like tone: 1 kHz in bursts with rare peaks four times as loud, so the limiter works.
+pub(in crate::audio) struct Peaky;
+
+impl PcmProvider for Peaky {
+    fn read(&mut self, voice: &Voice<'_>, out: &mut [f32]) -> bool {
+        let start = crate::audio::samples_before(voice.source_time, voice.sample_rate);
+        for (i, frame) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+            let k = start + i as i64;
+            let phase = 2.0 * std::f64::consts::PI * 1_000.0 * k as f64 / f64::from(SR);
+            let amplitude = if k % 24_000 < 480 { 0.4 } else { 0.1 };
+            *frame = [(amplitude * phase.sin()) as f32; 2];
+        }
+        true
+    }
+}
+
+fn normalized(project: &Project, target: f32) -> Option<Normalized> {
+    let cancel = AtomicBool::new(false);
+    let max = MAX_SUGGESTED_MASTER;
+    normalize_with(project, target, max, &mut Peaky, &mut |_, _| {}, &cancel).unwrap()
+}
+
+#[test]
+fn a_timeline_lands_on_every_target_through_the_limiter() {
+    let asset = audio_asset(60);
+    let mut project = Project::new("normalise");
+    project.tracks[1].clips = vec![seconds(asset.id, 0, 10)];
+    project.media = vec![asset];
+    for limiter in [true, false] {
+        project.master_limiter = limiter;
+        for target in [-14.0, -16.0, -23.0] {
+            let found = normalized(&project, target).expect("a loudness");
+            assert_close(Some(found.integrated), target, 0.5, "reported");
+            // What an export of the project with that volume measures.
+            let mut applied = project.clone();
+            applied.master_volume = found.master_volume;
+            let cancel = AtomicBool::new(false);
+            let export = measure_with(&applied, SR, &mut Peaky, &mut |_, _| {}, &cancel).unwrap();
+            assert_close(export.integrated, target, 1.0, "export");
+        }
+    }
+}
+
+#[test]
+fn an_unreachable_target_gives_the_loudest_and_silence_nothing() {
+    let asset = audio_asset(60);
+    let mut project = Project::new("quiet");
+    assert_eq!(normalized(&project, -14.0), None, "empty");
+    let mut clip = seconds(asset.id, 0, 5);
+    clip.audio.as_mut().unwrap().volume.value = 0.01;
+    project.tracks[1].clips = vec![clip];
+    project.media = vec![asset];
+    let found = normalized(&project, -14.0).expect("a loudness");
+    assert_eq!(found.master_volume, MAX_SUGGESTED_MASTER);
+    assert!(found.integrated < -30.0, "{found:?}");
+    // A muted master starts from unity.
+    project.master_volume = 0.0;
+    assert_eq!(normalized(&project, -14.0), Some(found));
+}

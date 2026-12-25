@@ -11,6 +11,9 @@
 //! - **Whole timeline** ([`measure_timeline`]): the timeline through a fresh master bus at the
 //!   project rate, no encoding.
 //!
+//! - **Normalising** ([`normalize_timeline`], pro-audio.md §4.4): measures and corrects the master
+//!   volume until the timeline is on a chosen target.
+//!
 //! `add` does not allocate in histogram mode (`tests/audio_master_alloc.rs`). Silence (`-inf`)
 //! and values below the −70 LUFS absolute gate become `None`.
 
@@ -237,5 +240,92 @@ pub(crate) fn measure_with(
     Ok(meter.measurement())
 }
 
+/// A timeline is normalised when it is this close to the target, LU.
+const NORMALIZED_LU: f32 = 0.3;
+/// The most renders [`normalize_timeline`] makes. Without the limiter two are enough; the limiter
+/// takes back part of every correction, which the next one makes up for.
+const NORMALIZE_PASSES: u32 = 5;
+
+/// What [`normalize_timeline`] found.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Normalized {
+    /// The master volume that comes closest to the target.
+    pub master_volume: f32,
+    /// The timeline's integrated loudness with it, LUFS.
+    pub integrated: f32,
+}
+
+/// Finds the master volume that brings `project`'s timeline, limiter included, to `target` LUFS:
+/// renders and measures it, corrects the volume and repeats until it is within 0.3 LU, the volume
+/// is at the top of its range or the limiter gives nothing more. `None`: the timeline is silent.
+/// `progress(done, total)` in samples of all renders it may take.
+pub fn normalize_timeline(
+    project: &Project,
+    target: f32,
+    progress: &mut dyn FnMut(u64, u64),
+    cancel: &AtomicBool,
+) -> Result<Option<Normalized>, Cancelled> {
+    let sources = &mut AudioSources::new();
+    normalize_with(
+        project,
+        target,
+        MAX_SUGGESTED_MASTER,
+        sources,
+        progress,
+        cancel,
+    )
+}
+
+/// [`normalize_timeline`] over any provider, with a master volume up to `max`.
+pub(super) fn normalize_with(
+    project: &Project,
+    target: f32,
+    max: f32,
+    sources: &mut dyn super::mix::PcmProvider,
+    progress: &mut dyn FnMut(u64, u64),
+    cancel: &AtomicBool,
+) -> Result<Option<Normalized>, Cancelled> {
+    let mut project = project.clone();
+    // A muted master has nothing to scale.
+    if project.master_volume <= 0.0 {
+        project.master_volume = 1.0;
+    }
+    let rate = project.settings.sample_rate;
+    let mut best: Option<Normalized> = None;
+    let mut last: Option<Normalized> = None;
+    for pass in 0..u64::from(NORMALIZE_PASSES) {
+        let mut report = |done: u64, total: u64| {
+            progress(pass * total + done, u64::from(NORMALIZE_PASSES) * total);
+        };
+        let measured = measure_with(&project, rate, sources, &mut report, cancel)?;
+        let Some(integrated) = measured.integrated else {
+            break;
+        };
+        let now = Normalized {
+            master_volume: project.master_volume,
+            integrated,
+        };
+        let miss = target - integrated;
+        if best.is_none_or(|b| miss.abs() < (target - b.integrated).abs()) {
+            best = Some(now);
+        }
+        if miss.abs() <= NORMALIZED_LU {
+            break;
+        }
+        // How much of the last change arrived behind the limiter.
+        let response = last.map_or(1.0, |last| {
+            let change = 20.0 * (now.master_volume / last.master_volume).log10();
+            ((integrated - last.integrated) / change).clamp(0.25, 1.0)
+        });
+        last = Some(now);
+        let volume = now.master_volume * 10f32.powf(miss / response / 20.0);
+        project.master_volume = volume.min(max);
+        if project.master_volume == now.master_volume {
+            break;
+        }
+    }
+    Ok(best)
+}
+
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

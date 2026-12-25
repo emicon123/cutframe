@@ -40,6 +40,7 @@ mod recovery;
 mod relink;
 mod silence;
 mod smoke_test;
+mod sound_jobs;
 mod state;
 mod tts;
 mod updater;
@@ -60,8 +61,8 @@ use crate::ipc::events::{
     JobFinished, JobProgress, JobsChanged, LoudnessReport, McpStatusChanged, MediaJobReport,
     ObjectTrackingReport, OpenFileRequested, PlaybackTick, PreviewLayout, PreviewPointer,
     ProjectChanged, ProxyLayersChanged, ProxyStatesChanged, QuitRequested, RecorderStatus,
-    RenderCacheChanged, SilenceAnalysisReport, TextToSpeechReport, TranscriptionReport,
-    UpdateProgress,
+    RenderCacheChanged, SilenceAnalysisReport, SoundJobReport, TextToSpeechReport,
+    TranscriptionReport, UpdateProgress,
 };
 use crate::jobs::{JobManager, Priority, TauriJobHost};
 use crate::preview::Preview;
@@ -140,6 +141,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::insert_freeze_frame,
             commands::set_track_flag,
             commands::set_track_volume,
+            commands::set_track_audio,
             commands::set_master_volume,
             commands::set_master_limiter,
             commands::move_track,
@@ -181,6 +183,9 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::import_media,
             commands::extract_audio,
             commands::measure_loudness,
+            commands::normalize_loudness,
+            commands::normalize_clips,
+            commands::reduce_noise,
             commands::list_audio_inputs,
             commands::open_recorder,
             commands::close_recorder,
@@ -294,6 +299,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             ExportReport,
             TranscriptionReport,
             LoudnessReport,
+            SoundJobReport,
             SilenceAnalysisReport,
             TextToSpeechReport,
             FaceBlurReport,
@@ -642,6 +648,7 @@ fn on_window_event(window: &Window, event: &WindowEvent) {
             // Quit cancels a transcription without asking (design `captions.md` 4.1).
             state.transcription.cancel(&state.jobs);
             state.silence.cancel(&state.jobs);
+            state.sound_jobs.cancel(&state.jobs);
             // And a face analysis (design `face-tracking.md` §4.1).
             state.face_blur.cancel(&state.jobs);
             // And an object tracking run (design `region-tracking.md` §4.2).

@@ -12,10 +12,10 @@ use app_core::command::{
     RenameTrack, ReplaceClipMedia, ResetClipProperties, SetCanvasBackground, SetClipAnimation,
     SetClipAnimationDuration, SetClipColor, SetClipProperty, SetClipReverse, SetClipSpeed,
     SetKeyframeEasing, SetMagnetic, SetMasterLimiter, SetMasterVolume, SetProjectSettings,
-    SetShapeStyle, SetSpeedCurve, SetText, SetTextSpanStyle, SetTextStyle, SetTrackFlag,
-    SetTrackVolume, SetVolumeKeyframe, ShapeStyleValue, Side, SplitClips, TextStyleValue,
-    ToggleKeyframe, TrackFlag, TrackTarget, TrimClip, TrimToPlayhead, UncombineClip, UngroupClips,
-    UnlinkClips, UpdateMarker,
+    SetShapeStyle, SetSpeedCurve, SetText, SetTextSpanStyle, SetTextStyle, SetTrackAudio,
+    SetTrackFlag, SetTrackVolume, SetVolumeKeyframe, ShapeStyleValue, Side, SplitClips,
+    TextStyleValue, ToggleKeyframe, TrackFlag, TrackTarget, TrimClip, TrimToPlayhead,
+    UncombineClip, UngroupClips, UnlinkClips, UpdateMarker,
 };
 use app_core::command::{CutKind, RemoveTimeRanges, RemoveTrackedRegion, RenameTrackedRegion};
 use app_core::effects::{AnimationSlot, ClipAnimation, EffectId, EffectKind, EffectRef};
@@ -52,6 +52,7 @@ use crate::preferences::{self, CURRENT_PREFERENCES_VERSION, Preferences, Prefere
 use crate::project_file;
 use crate::recent::{self, RecentEntry, RecentStore};
 use crate::relink;
+use crate::sound_jobs::SoundJob;
 use crate::state::{AppState, SaveSnapshot};
 use crate::updater;
 
@@ -1339,6 +1340,29 @@ pub fn set_track_volume(
     Ok(())
 }
 
+/// Sets a track's mixer strip (`setTrackAudio`, F3.24, design `pro-audio.md` §3.4): pan,
+/// equaliser, compressor and its part in ducking, as a whole. A gesture like `setTrackVolume`,
+/// also on locked tracks and the main track. The current settings record nothing.
+///
+/// Errors: `invalidEdit` (unknown track, a value out of range or not finite).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn set_track_audio(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    track: TrackId,
+    audio: app_core::TrackAudio,
+    phase: EditPhase,
+) -> Result<(), IpcError> {
+    let command = SetTrackAudio::new(track, audio);
+    state.edit(&app, |doc| {
+        let changes = command.changes(&doc.committed())?;
+        edit_if_changed(doc, phase, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
 /// Sets the master volume (`setMasterVolume`, F2.81): the linear gain of the whole mix, 0..=4
 /// (1 = unchanged). A gesture like `setTrackVolume`. The current value records nothing.
 ///
@@ -2268,6 +2292,47 @@ pub fn extract_audio(
 #[tracing::instrument(skip_all, err(Debug, level = "warn"))]
 pub fn measure_loudness(state: State<'_, AppState>) -> Result<JobId, IpcError> {
     Ok(state.measure_loudness())
+}
+
+/// Brings the whole timeline to `target` LUFS (−40..=−5) with the master volume (F3.13, design
+/// `pro-audio.md` §5): measures it as the export mixes it, corrects and checks again, then sets
+/// the volume as one history entry. On success `sound-job-report` with the loudness reached comes
+/// just before `job-finished` `Ok`.
+///
+/// Errors: `busy` (one of the three sound jobs runs), `invalidEdit` (a target out of range).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn normalize_loudness(state: State<'_, AppState>, target: f32) -> Result<JobId, IpcError> {
+    state.normalize_loudness(target)
+}
+
+/// Brings each of `clips` on its own to `target` LUFS (−40..=−5) with its volume, keyframes
+/// included (F3.13): measured with its effects, without fades, track and master. Clips without
+/// sound and on locked tracks are left out. One history entry; reports like `normalizeLoudness`.
+///
+/// Errors: `busy`, `invalidEdit` (a target out of range, no clip left).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn normalize_clips(
+    state: State<'_, AppState>,
+    clips: Vec<ClipId>,
+    target: f32,
+) -> Result<JobId, IpcError> {
+    state.start_clip_sound_job(SoundJob::NormalizeClips { clips, target })
+}
+
+/// Learns the background noise of each of `clips` from its quietest passages and turns noise
+/// reduction on (F3.14); an amount already set stays. Clips without a pause are skipped. One
+/// history entry; reports like `normalizeLoudness`.
+///
+/// Errors: `busy`, `invalidEdit` (no clip with sound on an unlocked track).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn reduce_noise(state: State<'_, AppState>, clips: Vec<ClipId>) -> Result<JobId, IpcError> {
+    state.start_clip_sound_job(SoundJob::ReduceNoise { clips })
 }
 
 /// The audio input devices for the Voiceover panel, the system default first (design

@@ -11,6 +11,15 @@ function withoutClips(track: TrackView): HeaderTrack {
   return header;
 }
 
+/** `track` as in `last`, down to its strip: every project from Rust carries new objects. */
+function sameHeader(track: HeaderTrack, last: HeaderTrack | undefined): boolean {
+  return (
+    last !== undefined &&
+    shallow({ ...track, audio: null }, { ...last, audio: null }) &&
+    JSON.stringify(track.audio) === JSON.stringify(last.audio)
+  );
+}
+
 /**
  * A selector of the tracks without their clips that answers with the same array until something
  * in it changes. Rust sends new track objects with every edit, most of which only touch clips.
@@ -19,7 +28,7 @@ export function createHeaderSelector(): (tracks: readonly TrackView[]) => readon
   let last: readonly HeaderTrack[] = [];
   return (tracks) => {
     const next = tracks.map(withoutClips);
-    const same = next.length === last.length && next.every((track, i) => shallow(track, last[i]));
+    const same = next.length === last.length && next.every((track, i) => sameHeader(track, last[i]));
     if (!same) last = next;
     return last;
   };

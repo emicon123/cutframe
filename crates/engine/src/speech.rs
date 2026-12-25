@@ -2,7 +2,7 @@
 //! mix from 0 to its end, mono at [`SPEECH_SAMPLE_RATE`].
 //!
 //! It is the export's mixer ([`mix_block`] over [`AudioSources`], muted tracks silent) without
-//! the master limiter (whisper needs none), clamped, asked for 16 kHz: the readers resample with `swresample` to the rate they are asked for. Block `i` starts
+//! the master limiter (whisper needs none) and without effects, clamped, asked for 16 kHz: the readers resample with `swresample` to the rate they are asked for. Block `i` starts
 //! at timeline time `sample_offset(i x block)`, as in the export. No real-time thread is involved:
 //! it runs on the job thread with its own readers.
 
@@ -35,7 +35,7 @@ pub fn speech_blocks(
     sink: &mut dyn FnMut(&[f32]),
 ) -> Result<(), Cancelled> {
     let total = speech_samples(project);
-    let mut sources = AudioSources::new();
+    let mut sources = AudioSources::dry();
     let mut stereo = vec![0.0f32; 2 * MIX_CHUNK_FRAMES];
     let mut mono = Vec::with_capacity(MIX_CHUNK_FRAMES);
     let mut done = 0u64;

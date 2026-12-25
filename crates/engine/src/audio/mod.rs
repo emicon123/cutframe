@@ -9,6 +9,7 @@
 //! - [`mix`]: [`mix_block`], the mixer shared by playback (device rate) and export (project
 //!   rate), over a [`PcmProvider`]: channel mode, clip gain, pan, track and master volume, block
 //!   peaks ([`MixLevels`]). Callers other than the speech mixdown go through [`MasterBus`].
+//! - [`fx`]: clip effects, track strips and ducking, run inside the mixer (pro-audio.md §4).
 //! - [`master`]: [`MasterBus`], the master stage after the mixer, shared by playback and export
 //!   (audio-polish.md §5.1): reads the mix ahead by the limiter's look-ahead, so it adds no
 //!   delay; then the [`limiter`] (true-peak, −1 dBTP, over the 8x detector in [`oversample`]) and
@@ -18,6 +19,7 @@
 //! - [`levels`]: the level ring from the feeder to the meters, read against the clock.
 //! - [`record`]: voiceover recording: the input callback, the `audio-recorder` thread, take
 //!   placement.
+//! - [`clip`]: measures one clip alone: its loudness and its background noise (pro-audio.md §4.4).
 //! - [`wav`]: WAV files for extracted audio and voiceover takes (`hound`).
 //! - [`curve`]: [`CurveStage`], the sound of a speed curve.
 //! - [`reader`]: [`AudioReader`] (one FFmpeg demuxer, decoder and resampler per voice) and
@@ -27,8 +29,10 @@
 //! flicks after its start, exact for every rate WASAPI uses ([`sample_offset`]).
 
 pub mod callback;
+pub mod clip;
 pub mod curve;
 pub mod feeder;
+pub mod fx;
 pub mod levels;
 pub mod limiter;
 pub mod loudness;
@@ -46,6 +50,7 @@ use app_core::{FLICKS_PER_SECOND, Time};
 pub use callback::{CallbackLoad, OutputCallback, OutputSample};
 pub use curve::{CurveStage, CurveVoice};
 pub use feeder::{AudioEngine, AudioEvent, OutputInfo};
+pub use fx::FxRack;
 pub use levels::LevelFrame;
 pub use loudness::{LiveLoudness, LoudnessMeasurement, LoudnessMeter};
 pub use master::MasterBus;

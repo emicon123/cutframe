@@ -56,13 +56,21 @@ export function clip(id: string, overrides: Partial<ClipView_Serialize> = {}): C
   };
 }
 
+/** A track strip that changes nothing. */
+export const NO_STRIP = {
+  pan: 0,
+  equalizer: { lowCut: 0, low: 0, lowMid: 0, mid: 0, highMid: 0, high: 0 },
+  compressor: null,
+  ducking: "trigger",
+} as const satisfies TrackView_Serialize["audio"];
+
 export function track(
   id: string,
   kind: TrackKind,
   clips: ClipView_Serialize[],
   locked = false,
 ): TrackView_Serialize {
-  return { id, kind, name: id, muted: false, hidden: false, locked, volume: 1, clips };
+  return { id, kind, name: id, muted: false, hidden: false, locked, volume: 1, audio: NO_STRIP, clips };
 }
 
 export function media(

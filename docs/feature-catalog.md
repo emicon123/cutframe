@@ -468,18 +468,18 @@ manual checks on a friend's Mac are occasional.
 
 | ID | Feature | Notes | Status |
 |---|---|---|---|
-| F3.13 | Loudness normalisation to a target (LUFS) | 0611 (design `audio-polish.md`): EBU R128 via `ebur128`; Loudness panel measures the whole timeline (`measureLoudness` job: integrated, LRA, true peak) against -14 LUFS and offers "Set master to -14 LUFS" (one master-volume edit, no automatic normalisation); export result shows the measured loudness. Tests: EBU Tech 3341/3342 cases, Vitest. Not manually tested in `pnpm dev` | partial |
-| F3.14 | Noise reduction | DSP or model | ? |
-| F3.15 | Voice enhancement | | ? |
-| F3.16 | Automatic ducking (music lowers under voice) | | ? |
-| F3.17 | Voice changer / voice effects (pitch, robot, echo, reverb, telephone, chipmunk, monster) | | ? |
-| F3.18 | Equaliser | | ? |
-| F3.19 | Compressor / limiter | 0611: master true-peak limiter (-1 dBTP, 8x oversampled detection, look-ahead read ahead so no A/V offset), shared by preview and export, switch in the master popover (`setMasterLimiter`, on by default). Tests: ceiling at 44.1/48/96 kHz against a 32x reference, transparency below the threshold, allocation test. No clip compressor. Not manually tested in `pnpm dev` | partial |
+| F3.13 | Loudness normalisation to a target (LUFS) | 0611 (`audio-polish.md`): EBU R128 meter, whole-timeline measurement, loudness on the export result. 0730 (`pro-audio.md` §4.4): *Normalise* brings the timeline (master volume, limiter included) or each selected clip (clip volume) to -14, -16 or -23 LUFS as a job and one undo step. Tests: EBU Tech 3341/3342 cases, normalised WAV exports within 1 LU of the target, job tests, Vitest, e2e `23-pro-audio`. Measured in the app on the PC with synthesised speech (0730). Missing: a listening test | partial |
+| F3.14 | Noise reduction | 0730: *Reduce noise* learns the clip's background noise from its quietest passages and turns down what is close to it (spectral, up to 30 dB, strength slider); steady noise only. Synthetic-signal tests, job tests, e2e. Measured in the app on the PC with synthesised speech (0730). Missing: a listening test | partial |
+| F3.15 | Voice enhancement | 0730: one slider: rumble and mud out, presence in, gentle levelling. Engine tests, Vitest. Measured in the app on the PC with synthesised speech (0730). Missing: a listening test | partial |
+| F3.16 | Automatic ducking (music lowers under voice) | 0730: mixer: a track set to *turn down under speech* follows the level in the speech band of the other tracks (amount, threshold, attack, release), live, no keyframes; tracks can be left out. Engine tests, e2e. Measured in the app on the PC with synthesised speech (0730). Missing: a listening test | partial |
+| F3.17 | Voice changer / voice effects (pitch, robot, echo, reverb, telephone, chipmunk, monster) | 0730: chipmunk, monster, robot, telephone, echo and reverb with a strength, plus a ±12 semitone pitch slider at constant speed. Echo and reverb tails end with the clip. Engine tests, Vitest, e2e (robot). Measured in the app on the PC with synthesised speech (0730). Missing: a listening test | partial |
+| F3.18 | Equaliser | 0730: low cut and five bands with presets, per clip and per track. Frequency-response tests, Vitest. Measured in the app on the PC with synthesised speech (0730). Missing: a listening test | partial |
+| F3.19 | Compressor / limiter | 0611: master true-peak limiter (-1 dBTP, 8x oversampled detection, look-ahead read ahead so no A/V offset), shared by preview and export, on by default. 0730: a compressor per clip and per track with presets, one of them a limiter. Tests: ceiling at 44.1/48/96 kHz against a 32x reference, gain curve, allocation tests. Measured in the app on the PC with synthesised speech (0730). Missing: a listening test | partial |
 | F3.20 | Automatic beat detection on music | | ? |
 | F3.21 | Auto-cut to the beat (place cuts on beat markers) | | ? |
-| F3.22 | Audio fade curve shapes | | ? |
+| F3.22 | Audio fade curve shapes | 0730: linear, equal power, smooth, slow and fast for each fade, drawn on the timeline. app-core and mixer tests, Vitest. Measured in the app on the PC with synthesised speech (0730). Missing: a listening test | partial |
 | F3.23 | Vocal / instrumental separation | Out of scope (private hobby use): heavy ML model for little gain. Was: Model | n/a |
-| F3.24 | Audio mixer panel | | ? |
+| F3.24 | Audio mixer panel | 0730: mixer panel under the timeline toolbar: mute, level, volume, pan, equaliser, compressor and ducking per track, master volume, limiter and loudness. No solo button. Vitest, e2e. Measured in the app on the PC with synthesised speech (0730). Missing: a listening test | partial |
 
 ### Pro colour
 
