@@ -162,7 +162,8 @@ seeks again 0.5, 1, 2 and 4 s earlier. The object tracking job uses long side 96
 `n x d` (`d` the exact source frame duration, else 1/30 s; `n` so a timeline second has about 30
 steps), and keeps no cache. `vision::region` is the tracker: zero-mean NCC template matching on a
 grey pyramid with constant-velocity prediction, an anchor template against drift, subpixel peaks
-and a three-scale size estimate; `finish_region_track` merges both directions, fills misses,
+and a predicted five-scale size estimate; levels and templates follow the size of the box, so an
+object may come closer until it outgrows the picture (task 0776). `finish_region_track` merges both directions, fills misses,
 smooths and thins.
 
 ## 6. The cache

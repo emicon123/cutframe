@@ -268,13 +268,9 @@ pub fn region_keyframes(
         return None;
     }
     let padded = |center: Vec2, size: Vec2| -> Values {
-        let (lo, hi) = options.size_range;
-        [
-            center.x,
-            center.y,
-            (size.x * options.pad.x).clamp(lo, hi),
-            (size.y * options.pad.y).clamp(lo, hi),
-        ]
+        let (x, width) = fit_side(center.x, size.x * options.pad.x, options.size_range);
+        let (y, height) = fit_side(center.y, size.y * options.pad.y, options.size_range);
+        [x, y, width, height]
     };
     // A single observation (a photo, a freeze frame): the region is there for the whole clip.
     if track.samples.len() == 1 {
@@ -385,6 +381,21 @@ pub fn region_keyframes(
         height: lane(&|v| v[3]),
         visible,
     })
+}
+
+/// Centre and length of one box side, clamped to `range`. A side longer than the range (an object
+/// right in front of the camera) is first cut to the picture: shortening it about its own centre
+/// would uncover the edge the object still reaches.
+fn fit_side(center: f32, length: f32, (lo, hi): (f32, f32)) -> (f32, f32) {
+    if length <= hi {
+        return (center, length.max(lo));
+    }
+    let start = (center - length / 2.0).max(0.0);
+    let end = (center + length / 2.0).min(1.0);
+    if end <= start {
+        return (center, hi);
+    }
+    ((start + end) / 2.0, (end - start).clamp(lo, hi))
 }
 
 fn constant(v: Values) -> RegionKeyframes {

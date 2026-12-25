@@ -205,6 +205,28 @@ fn tracks_outside_the_clip_give_nothing() {
     assert!(region_keyframes(&colour, &linear(0.0, 2.0), &options()).is_none());
 }
 
+/// Task 0776: a box larger than the picture is cut to the picture, so the blur still reaches the
+/// edges the object reaches.
+#[test]
+fn a_box_larger_than_the_picture_covers_its_visible_part() {
+    let track = RegionTrack {
+        samples: vec![sample(0.0, 0.6, 0.5, 1.4)],
+    };
+    let options = KeyframeOptions::for_object(FPS30);
+    let keys = region_keyframes(&clip(2.0, 0.0, 100, false), &track, &options).unwrap();
+    // 0.6 +- 0.77 holds the whole width, 0.5 +- 0.77 the whole height.
+    assert_eq!(keys.width.value, 1.0);
+    assert!((keys.center.value.x - 0.5).abs() < 1e-6);
+    assert!((keys.center.value.y - 0.5).abs() < 1e-6);
+    let side = RegionTrack {
+        samples: vec![sample(0.0, 0.9, 0.5, 1.2)],
+    };
+    let keys = region_keyframes(&clip(2.0, 0.0, 100, false), &side, &options).unwrap();
+    // 0.9 +- 0.66 is seen from 0.24 to 1.
+    assert!((keys.width.value - 0.76).abs() < 1e-5);
+    assert!((keys.center.value.x - 0.62).abs() < 1e-5);
+}
+
 #[test]
 fn sizes_are_padded_and_clamped() {
     let big = RegionTrack {
