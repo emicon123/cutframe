@@ -38,6 +38,34 @@ pub enum Product {
     /// Raw face detections on the analysis grid (design `face-tracking.md` §5.5); JSON, read and
     /// written by the face blur job, never served by `media://`.
     Faces,
+    /// A small square picture of one face (task 0775).
+    Face(FaceCrop),
+}
+
+/// Which face a [`Product::Face`] shows: where it is in the upright picture at a media time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FaceCrop {
+    /// Media time, flicks.
+    pub time: i64,
+    /// The box's centre and size in 1/10000 of the picture's width and height.
+    pub x: u16,
+    pub y: u16,
+    pub width: u16,
+    pub height: u16,
+}
+
+impl FaceCrop {
+    /// The face of `sample`; a box reaching past the picture is cut to its range.
+    pub fn new(sample: &app_core::tracking::RegionSample) -> Self {
+        let unit = |v: f32| (v.clamp(0.0, 1.0) * 10_000.0).round() as u16;
+        Self {
+            time: sample.time.flicks(),
+            x: unit(sample.center.x),
+            y: unit(sample.center.y),
+            width: unit(sample.size.x).max(1),
+            height: unit(sample.size.y).max(1),
+        }
+    }
 }
 
 impl Product {
@@ -48,13 +76,17 @@ impl Product {
             Self::FilmstripTile(n) => format!("filmstrip-{n:04}.jpg"),
             Self::Waveform => "waveform.bin".to_owned(),
             Self::Faces => "faces-v1.json".to_owned(),
+            Self::Face(f) => format!(
+                "face-{}-{}-{}-{}-{}.jpg",
+                f.time, f.x, f.y, f.width, f.height
+            ),
         }
     }
 
     /// The HTTP media type of the file.
     pub fn content_type(self) -> &'static str {
         match self {
-            Self::Poster | Self::FilmstripTile(_) => "image/jpeg",
+            Self::Poster | Self::FilmstripTile(_) | Self::Face(_) => "image/jpeg",
             Self::Waveform => "application/octet-stream",
             Self::Faces => "application/json",
         }

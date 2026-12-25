@@ -14,6 +14,7 @@ use crate::animation::Interpolate;
 use crate::model::{Clip, ClipId, LutId, Project, Rgba8, id_type};
 use crate::props::{Animated, Vec2};
 use crate::time::Time;
+use crate::tracking::TrackedRegionId;
 
 id_type!(
     /// Identifies an effect instance; unique within the project (its own namespace, design §4.2).
@@ -47,6 +48,10 @@ pub struct EffectInstance {
     /// The imported LUT of an `adjust` instance ([`Project::luts`]); task 0540 §B.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lut: Option<LutId>,
+    /// The tracked region (task 0775) a `privacy-blur` was made from, so the UI can name it. Only
+    /// a label: the keyframes are baked, and the region may have been deleted since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<TrackedRegionId>,
 }
 
 /// Static values for a new instance: user presets, apply-to-all and auto adjust (task 0540 §E).
@@ -132,6 +137,7 @@ impl EffectInstance {
                 .map(|(name, value)| (name.clone(), Animated::constant(value.clone())))
                 .collect(),
             lut: settings.lut,
+            region: None,
         }
     }
 
@@ -382,6 +388,7 @@ mod tests {
                 .map(|(k, v)| ((*k).to_owned(), v.clone()))
                 .collect(),
             lut: None,
+            region: None,
         }
     }
 

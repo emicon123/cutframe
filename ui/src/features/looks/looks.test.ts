@@ -54,6 +54,7 @@ function instance(
     mix: { value: 1 },
     params: {},
     lut: null,
+    region: null,
     missing: false,
     ...overrides,
   };

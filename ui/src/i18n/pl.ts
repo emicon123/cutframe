@@ -750,6 +750,7 @@ export const pl: Translations = {
       clearAnimation: "Wyczyszczenie animacji",
       applySplitLayout: "Zastosowanie układu podziału ekranu",
       blurFaces: "Rozmycie twarzy",
+      findFaces: "Znalezienie twarzy",
       trackObject: "Śledzenie obiektu",
       renameTrackedObject: "Zmiana nazwy obiektu",
       removeTrackedObject: "Usunięcie śledzonego obiektu",
@@ -1382,7 +1383,8 @@ export const pl: Translations = {
     },
     faceBlur: {
       title: "Rozmyj twarze",
-      button: "Rozmyj twarze",
+      button: "Rozmyj wszystkie",
+      find: "Znajdź twarze",
       mode: "Styl rozmycia twarzy",
       modes: { blur: "Rozmycie", mosaic: "Mozaika" },
       strength: "Siła",
@@ -1401,6 +1403,22 @@ export const pl: Translations = {
       noFaces: "Nie znaleziono twarzy w tym klipie",
       skipped: (n: number) =>
         `Pominięto jeszcze ${count(n, "twarz", "twarze", "twarzy")}: rozmywanych jest najwyżej 8 naraz.`,
+      findFailed: "Nie udało się znaleźć twarzy",
+      found: (n: number) => `Znaleziono ${count(n, "twarz", "twarze", "twarzy")}`,
+      meetings:
+        "Niektóre twarze minęły się w kadrze, więc ta sama osoba może być na liście kilka razy: zaznacz każdą pozycję.",
+      leftOut: (n: number) =>
+        `Pominięto ${count(n, "mniejszą twarz", "mniejsze twarze", "mniejszych twarzy")}.`,
+      list: "Twarze znalezione w tym klipie",
+      choose: "Zaznacz twarze do rozmycia",
+      chooseAll: "Wszystkie",
+      chooseNone: "Żadna",
+      chooseFace: (name: string) => `Zaznacz: ${name}`,
+      boxes: "Pokaż ramki w podglądzie",
+      blurChosen: (n: number) => (n === 0 ? "Rozmyj zaznaczone" : `Rozmyj zaznaczone (${n})`),
+      tooMany: (max: number) => `Naraz można rozmyć najwyżej ${max} twarzy.`,
+      returning: "Osoba, która zniknie z kadru, wraca jako nowa twarz. Przed eksportem obejrzyj cały klip.",
+      isBlurred: "rozmyta",
     },
     /** Śledzone obiekty (F3.38, zadanie 0766; projekt `region-tracking.md` §7.2). */
     tracking: {

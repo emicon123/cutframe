@@ -149,6 +149,10 @@ The face blur job uses a 1/15 s grid (`app_core::tracking::ANALYSIS_STEP`) and l
 (`Product::Faces`: `{ detector, grid, longSide, frames: { "<k>": [[cx, cy, w, h, score], ...] } }`,
 ignored when any of the first three differ).
 
+Pictures of found faces (task 0775): `media://face/<region id>?v=<previewVersion>` answers with a
+96 x 96 JPEG of the middle of the region's track, made on demand by `previews::face_image` and cached
+as a product keyed by the crop and time (`Product::Face`).
+
 `analysis_frames_backward(path, asset, range, grid, long_side, chunk, cancel, convert, visit)`
 (object tracking, task 0766) visits the same grid newest first: it cuts grid-aligned chunks of
 `chunk` (2 s) from the end of `range`, decodes each forward with `analysis_frames`, keeps the
@@ -169,6 +173,7 @@ smooths and thins.
 media/v1/<first 2 hex>/<hash>/poster.jpg
                             filmstrip-0000.jpg, filmstrip-0001.jpg, …
                             waveform.bin
+                            face-….jpg (pictures of found faces, task 0775)
                             faces-v1.json (face blur detections, never served by media://)
                             used          (mtime = last use, for LRU)
 ```

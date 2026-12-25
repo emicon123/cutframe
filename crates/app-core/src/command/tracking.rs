@@ -6,13 +6,15 @@ use std::sync::Arc;
 
 use super::{Command, CommandError, HistoryLabel};
 use crate::effects::EffectCatalog;
-use crate::media::{MediaId, MediaKind};
+use crate::media::MediaId;
 use crate::model::{ClipId, Project};
 use crate::props::{Animated, Vec2};
 use crate::time::Time;
+use crate::tracking::faces::{FacePlan, plan_faces};
 use crate::tracking::follow::{FollowOptions, follow_keyframes};
 use crate::tracking::{
-    MAX_REGION_NAME, MAX_TRACKED_REGIONS, TrackedRegion, TrackedRegionId, TrackedRegionKind,
+    MAX_REGION_NAME, MAX_TRACKED_REGIONS, RegionTrack, TrackedRegion, TrackedRegionId,
+    TrackedRegionKind,
 };
 
 /// The number a new region of `media` and `kind` gets: one more than the highest in use.
@@ -29,7 +31,7 @@ pub fn next_region_number(project: &Project, media: MediaId, kind: TrackedRegion
 
 /// Stores a tracked region (history `TrackObject`). Its `number` is assigned in `apply` (the
 /// highest of its media and kind + 1), so the value passed in is ignored. Fails with
-/// `MediaNotFound` for unknown media and `InvalidValue` for media that is not a video, an id
+/// `MediaNotFound` for unknown media and `InvalidValue` for media the kind does not fit, an id
 /// already in the project, samples that break `RegionTrack::check` or a full project.
 #[derive(Debug)]
 pub struct AddTrackedRegion {
@@ -66,7 +68,7 @@ impl Command for AddTrackedRegion {
         let asset = project
             .media_asset(region.media)
             .ok_or(CommandError::MediaNotFound(region.media))?;
-        if asset.kind != MediaKind::Video
+        if !region.kind.fits(asset.kind)
             || project.tracked_region(region.id).is_some()
             || !region.track.check()
             || region
@@ -87,6 +89,125 @@ impl Command for AddTrackedRegion {
 
     fn revert(&mut self, project: &mut Project) {
         project.tracked_regions.retain(|r| r.id != self.region.id);
+    }
+}
+
+/// Stores the faces found in a media file (history `FindFaces`, task 0775) as regions of kind
+/// `face`, numbered in the order given. A face already stored ([`plan_faces`]) is not added again:
+/// it keeps its id, number and name, and its track grows when the new one reaches further. Ids
+/// derive from a seed fixed in [`AddFoundFaces::new`], so redo recreates them. Errors:
+/// `MediaNotFound`, `InvalidValue` (media without a picture, samples that break
+/// `RegionTrack::check`), `NothingToEdit` (every face is stored already, or no room is left).
+#[derive(Debug)]
+pub struct AddFoundFaces {
+    media: MediaId,
+    tracks: Vec<RegionTrack>,
+    seed: TrackedRegionId,
+    /// Tracks replaced by `apply`, and how many regions it appended.
+    replaced: Vec<(TrackedRegionId, RegionTrack)>,
+    added: usize,
+}
+
+/// What [`AddFoundFaces`] does to a project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundFaces {
+    /// The stored region of every face, in the order given (a stored one may repeat).
+    pub regions: Vec<TrackedRegionId>,
+    /// How many of them are new.
+    pub added: usize,
+    /// Faces left out because the project holds [`MAX_TRACKED_REGIONS`].
+    pub skipped: usize,
+}
+
+impl AddFoundFaces {
+    pub fn new(media: MediaId, tracks: Vec<RegionTrack>) -> Self {
+        Self {
+            media,
+            tracks,
+            seed: TrackedRegionId::new(),
+            replaced: Vec::new(),
+            added: 0,
+        }
+    }
+
+    fn new_id(&self, index: usize) -> TrackedRegionId {
+        TrackedRegionId(crate::effects::derive_id(
+            self.seed.0,
+            uuid::Uuid::from_u128(index as u128 + 1),
+        ))
+    }
+
+    fn plan(&self, project: &Project) -> FacePlan {
+        let room = MAX_TRACKED_REGIONS.saturating_sub(project.tracked_regions.len());
+        plan_faces(&project.tracked_regions, self.media, &self.tracks, room)
+    }
+
+    /// What `apply` would do to `project` (for the report).
+    pub fn outcome(&self, project: &Project) -> FoundFaces {
+        let plan = self.plan(project);
+        FoundFaces {
+            added: plan.added.len(),
+            skipped: plan.skipped,
+            regions: plan
+                .of_track
+                .iter()
+                .filter_map(|slot| match *slot {
+                    Some(crate::tracking::faces::Slot::Stored(id)) => Some(id),
+                    Some(crate::tracking::faces::Slot::New(index)) => Some(self.new_id(index)),
+                    None => None,
+                })
+                .collect(),
+        }
+    }
+}
+
+impl Command for AddFoundFaces {
+    fn label(&self) -> HistoryLabel {
+        HistoryLabel::FindFaces
+    }
+
+    fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let asset = project
+            .media_asset(self.media)
+            .ok_or(CommandError::MediaNotFound(self.media))?;
+        if !TrackedRegionKind::Face.fits(asset.kind) || !self.tracks.iter().all(RegionTrack::check)
+        {
+            return Err(CommandError::InvalidValue);
+        }
+        let plan = self.plan(project);
+        if plan.added.is_empty() && plan.grown.is_empty() {
+            return Err(CommandError::NothingToEdit);
+        }
+        self.replaced.clear();
+        for (id, track) in plan.grown {
+            if let Some(region) = project.tracked_regions.iter_mut().find(|r| r.id == id) {
+                self.replaced
+                    .push((id, std::mem::replace(&mut region.track, track)));
+            }
+        }
+        let first = next_region_number(project, self.media, TrackedRegionKind::Face);
+        self.added = plan.added.len();
+        for (index, track) in plan.added.into_iter().enumerate() {
+            project.tracked_regions.push(TrackedRegion {
+                id: self.new_id(index),
+                media: self.media,
+                kind: TrackedRegionKind::Face,
+                number: first.saturating_add(index as u32),
+                name: None,
+                track,
+            });
+        }
+        Ok(())
+    }
+
+    fn revert(&mut self, project: &mut Project) {
+        let keep = project.tracked_regions.len().saturating_sub(self.added);
+        project.tracked_regions.truncate(keep);
+        for (id, track) in self.replaced.drain(..) {
+            if let Some(region) = project.tracked_regions.iter_mut().find(|r| r.id == id) {
+                region.track = track;
+            }
+        }
     }
 }
 

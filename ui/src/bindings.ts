@@ -1531,6 +1531,16 @@ export const commands = {
 	 */
 	startFaceBlur: (request: FaceBlurRequest, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_face_blur", { request }, options),
 	/**
+	 *  Finds the faces in `clip` and stores each as a tracked region of kind `face` (one undoable
+	 *  edit, `findFaces`) for the user to choose from; nothing is blurred. Returns the job id at once.
+	 *  A face stored before is kept as it is (its track may grow). Progress as `startFaceBlur`; then
+	 *  `facesFoundReport` (success only, also when no face was found) and `jobFinished`. Shares the
+	 *  detections and the one-at-a-time slot of `startFaceBlur`.
+	 * 
+	 *  Errors as `startFaceBlur`.
+	 */
+	startFindFaces: (clip: ClipId, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_find_faces", { clip }, options),
+	/**
 	 *  Follows the box drawn on the frame at `request.at` through `request.clip`'s used source range
 	 *  (both directions) and stores the result as one undoable edit (`trackObject`); returns the job
 	 *  id at once. Progress: `jobProgress` with stage `trackingObject`; then `objectTrackingReport`
@@ -1557,13 +1567,16 @@ export const commands = {
 	 */
 	removeTrackedRegion: (region: TrackedRegionId, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_tracked_region", { region }, options),
 	/**
-	 *  Adds one `privacy-blur` following the region to `request.clip` (`blurTrackedObject`; centre,
-	 *  width and height keyframed, held at the ends of the region's span); returns its instance id.
-	 *  Errors: `invalidEdit` (unknown clip or region, a region of another media or never inside the
-	 *  clip, strength outside 0.005..=0.15), `trackLocked`, `unavailable` (`privacy-blur` not
-	 *  installed or without the expected params).
+	 *  Adds one `privacy-blur` per region to `request.clip`, each following its region, as one
+	 *  undoable edit (`blurFaces` when all are faces, else `blurTrackedObject`); returns the instance
+	 *  ids. A face is blurred only while it is there; an object's blur is held at the ends of its
+	 *  span. A region that already has its blur on the clip gets that one rewritten, not a second.
+	 *  Regions never visible inside the clip are skipped.
+	 *  Errors: `invalidEdit` (unknown clip or region, a region of another media or not inside the
+	 *  clip, no region or more than 8, none ever visible, strength outside 0.005..=0.15),
+	 *  `trackLocked`, `unavailable` (`privacy-blur` not installed or without the expected params).
 	 */
-	blurTrackedRegion: (request: RegionBlurRequest, options?: InvokeOptions) => __TAURI_INVOKE<EffectInstanceId>("blur_tracked_region", { request }, options),
+	blurTrackedRegions: (request: RegionBlurRequest, options?: InvokeOptions) => __TAURI_INVOKE<EffectInstanceId[]>("blur_tracked_regions", { request }, options),
 	/**
 	 *  Keys `request.follower`'s position so it moves with the region as `request.source` shows it
 	 *  (`followObject`), keeping the follower's offset from the object at `request.at`; its position
@@ -1623,6 +1636,7 @@ export const events = {
 	exportCapabilitiesChanged: makeEvent<ExportCapabilitiesChanged, ExportCapabilitiesChanged>("export-capabilities-changed"),
 	exportReport: makeEvent<ExportReport_Serialize, ExportReport_Deserialize>("export-report"),
 	faceBlurReport: makeEvent<FaceBlurReport, FaceBlurReport>("face-blur-report"),
+	facesFoundReport: makeEvent<FacesFoundReport, FacesFoundReport>("faces-found-report"),
 	jobFinished: makeEvent<JobFinished, JobFinished>("job-finished"),
 	jobProgress: makeEvent<JobProgress_Serialize, JobProgress_Deserialize>("job-progress"),
 	jobsChanged: makeEvent<JobsChanged_Serialize, JobsChanged_Deserialize>("jobs-changed"),
@@ -2726,6 +2740,8 @@ export type EffectInstanceView_Deserialize = {
 	params: { [key in string]: Animated_Deserialize<ParamValue> },
 	/**  The imported LUT of an `adjust` instance. */
 	lut?: LutId | null,
+	/**  The tracked region a `privacy-blur` was made from (it may have been deleted since). */
+	region?: TrackedRegionId | null,
 	/**
 	 *  The package is not installed, or only an older version is: the instance is skipped when
 	 *  rendering and kept in the project.
@@ -2745,6 +2761,8 @@ export type EffectInstanceView_Serialize = {
 	params: { [key in string]: Animated_Serialize<ParamValue> },
 	/**  The imported LUT of an `adjust` instance. */
 	lut: LutId | null,
+	/**  The tracked region a `privacy-blur` was made from (it may have been deleted since). */
+	region: TrackedRegionId | null,
 	/**
 	 *  The package is not installed, or only an older version is: the instance is skipped when
 	 *  rendering and kept in the project.
@@ -3294,6 +3312,29 @@ export type FaceBlurRequest = {
 	strength: number | null,
 };
 
+/**
+ *  The faces of a clip were found (`startFindFaces`), emitted once just before the job's
+ *  `job-finished` `Ok` (design `region-tracking.md` §14).
+ */
+export type FacesFoundReport = {
+	jobId: JobId,
+	clip: ClipId,
+	/**
+	 *  The stored regions (kind `face`) of the faces found in the clip, new ones and those stored
+	 *  before; empty when no face was found.
+	 */
+	faces: TrackedRegionId[],
+	/**  How many of them are new. */
+	added: number,
+	/**  Faces left out: more than 64 in the clip, or the project is full. */
+	skipped: number,
+	/**
+	 *  Times a face's track was cut because two faces met: the same person then has several
+	 *  entries, and each must be chosen.
+	 */
+	meetings: number,
+};
+
 /**  The shape of a fade between silence and full level (F3.22). A fade-out is the mirror image. */
 export type FadeCurve = 
 /**  Even steps of gain. */
@@ -3669,6 +3710,8 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 "applySplitLayout" | 
 /**  Tracked blurs on every face found in a clip (F3.39): all instances of one run. */
 "blurFaces" | 
+/**  Storing the faces found in a clip, to choose from (task 0775). */
+"findFaces" | 
 /**  Storing an object tracked from a box drawn on the preview (F3.38, task 0766). */
 "trackObject" | 
 /**  Renaming a tracked object. */
@@ -4842,6 +4885,27 @@ export type PreviewCursor =
 /**  The rotation handle (shown as a crosshair: there are no custom cursors). */
 "rotate" | "notAllowed";
 
+/**  A face box on screen (`PreviewLayout.faces`). */
+export type PreviewFace = {
+	region: TrackedRegionId,
+	/**  The box's corners in order around it. */
+	corners: [PreviewPoint, PreviewPoint, PreviewPoint, PreviewPoint],
+};
+
+export type PreviewFaceMark = {
+	region: TrackedRegionId,
+	chosen: boolean,
+};
+
+/**
+ *  The faces to choose from (`setPreviewOverlay.faces`): each one that is in the picture at the
+ *  paused frame gets a box with its number, yellow and filled when chosen, else white.
+ */
+export type PreviewFacesTarget = {
+	clip: ClipId,
+	faces: PreviewFaceMark[],
+};
+
 /**
  *  A snapping guide in canvas (project) pixels, origin at the canvas' top left. `null` (a
  *  non-finite number) drops the guide.
@@ -4935,6 +4999,8 @@ export type PreviewLayout_Deserialize = {
 	 *  the frame (with or without handles); `None` otherwise.
 	 */
 	region?: PreviewRegion | null,
+	/**  The boxes of `setPreviewOverlay.faces` in the picture at the frame, for clicks on them. */
+	faces: PreviewFace[],
 };
 
 /**
@@ -4967,6 +5033,8 @@ export type PreviewLayout_Serialize = {
 	 *  the frame (with or without handles); `None` otherwise.
 	 */
 	region: PreviewRegion | null,
+	/**  The boxes of `setPreviewOverlay.faces` in the picture at the frame, for clicks on them. */
+	faces: PreviewFace[],
 };
 
 /**
@@ -5084,6 +5152,8 @@ export type PreviewOverlay_Deserialize = {
 	mask?: PreviewMaskTarget | null,
 	/**  The tracking box to draw on a clip (task 0766). `null`: none. */
 	region?: PreviewRegionTarget_Deserialize | null,
+	/**  The numbered face boxes to draw on a clip (task 0775). `null`: none. */
+	faces?: PreviewFacesTarget | null,
 };
 
 /**
@@ -5113,6 +5183,8 @@ export type PreviewOverlay_Serialize = {
 	mask: PreviewMaskTarget | null,
 	/**  The tracking box to draw on a clip (task 0766). `null`: none. */
 	region: PreviewRegionTarget_Serialize | null,
+	/**  The numbered face boxes to draw on a clip (task 0775). `null`: none. */
+	faces: PreviewFacesTarget | null,
 };
 
 /**
@@ -5852,10 +5924,11 @@ export type RecoveryEntry_Serialize = {
 	savedAtMs: number,
 };
 
-/**  What `blur_tracked_region` adds. */
+/**  What `blur_tracked_regions` adds. */
 export type RegionBlurRequest = {
 	clip: ClipId,
-	region: TrackedRegionId,
+	/**  The regions to blur, 1 to 8. */
+	regions: TrackedRegionId[],
 	mode: FaceBlurMode,
 	/**  `privacy-blur` `strength`, 0.005..=0.15. */
 	strength: number | null,
@@ -7186,10 +7259,11 @@ export type MockCommandHandlers = {
     listVoices: () => VoiceInfo[] | Promise<VoiceInfo[]>,
     startTextToSpeech: (args: { clips: ClipId[]; voice: string; rate: number | null }) => JobId | Promise<JobId>,
     startFaceBlur: (args: { request: FaceBlurRequest }) => JobId | Promise<JobId>,
+    startFindFaces: (args: { clip: ClipId }) => JobId | Promise<JobId>,
     startObjectTracking: (args: { request: ObjectTrackingRequest }) => JobId | Promise<JobId>,
     renameTrackedRegion: (args: { region: TrackedRegionId; name: string }) => null | Promise<null>,
     removeTrackedRegion: (args: { region: TrackedRegionId }) => null | Promise<null>,
-    blurTrackedRegion: (args: { request: RegionBlurRequest }) => EffectInstanceId | Promise<EffectInstanceId>,
+    blurTrackedRegions: (args: { request: RegionBlurRequest }) => EffectInstanceId[] | Promise<EffectInstanceId[]>,
     followTrackedRegion: (args: { request: FollowRegionRequest }) => null | Promise<null>,
     attachTrackedRegion: (args: { request: AttachRegionRequest }) => null | Promise<null>,
     splitCaption: (args: { clip: ClipId; at: number }) => ClipId | Promise<ClipId>,
@@ -7406,10 +7480,11 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "list_voices": return mockCommandHandler(mockHandlers.listVoices, "list_voices", args);
             case "start_text_to_speech": return mockCommandHandler(mockHandlers.startTextToSpeech, "start_text_to_speech", args);
             case "start_face_blur": return mockCommandHandler(mockHandlers.startFaceBlur, "start_face_blur", args);
+            case "start_find_faces": return mockCommandHandler(mockHandlers.startFindFaces, "start_find_faces", args);
             case "start_object_tracking": return mockCommandHandler(mockHandlers.startObjectTracking, "start_object_tracking", args);
             case "rename_tracked_region": return mockCommandHandler(mockHandlers.renameTrackedRegion, "rename_tracked_region", args);
             case "remove_tracked_region": return mockCommandHandler(mockHandlers.removeTrackedRegion, "remove_tracked_region", args);
-            case "blur_tracked_region": return mockCommandHandler(mockHandlers.blurTrackedRegion, "blur_tracked_region", args);
+            case "blur_tracked_regions": return mockCommandHandler(mockHandlers.blurTrackedRegions, "blur_tracked_regions", args);
             case "follow_tracked_region": return mockCommandHandler(mockHandlers.followTrackedRegion, "follow_tracked_region", args);
             case "attach_tracked_region": return mockCommandHandler(mockHandlers.attachTrackedRegion, "attach_tracked_region", args);
             case "split_caption": return mockCommandHandler(mockHandlers.splitCaption, "split_caption", args);

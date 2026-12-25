@@ -12,15 +12,18 @@ import {
   type FaceBlurJob,
   faceBlurProgress,
   finishFaceBlur,
+  foundToast,
   rememberFaceBlurReport,
+  rememberFacesFound,
   reportToast,
   startFaceBlur,
+  startFindFaces,
   strengthRange,
   useFaceBlurStore,
 } from "./faceBlur";
 
 const tf = t.inspector.faceBlur;
-const JOB: FaceBlurJob = { id: "job-1", clip: "c", progress: null, cancelling: false };
+const JOB: FaceBlurJob = { id: "job-1", action: "blur", clip: "c", progress: null, cancelling: false };
 
 const item = (
   overrides: { locked?: boolean; kind?: "video" | "audio" | "image"; offline?: boolean } = {},
@@ -138,6 +141,22 @@ describe("face blur job", () => {
     finishFaceBlur("job-1", null);
     expect(useFaceBlurStore.getState().job).toBeNull();
     expect(toasts()).toEqual([{ tone: "success", text: tf.blurred(1), detail: undefined }]);
+  });
+
+  it("finds faces to choose from, and warns when somebody can be listed twice (task 0775)", async () => {
+    const calls: unknown[] = [];
+    mockCommands({ startFindFaces: (args) => (calls.push(args), "job-1") });
+    await startFindFaces("c");
+    expect(calls).toEqual([{ clip: "c" }]);
+    expect(useFaceBlurStore.getState().job).toEqual({ ...JOB, action: "find" });
+    const report = { jobId: "job-1", clip: "c", faces: ["f1", "f2"], added: 2, skipped: 0, meetings: 1 };
+    rememberFacesFound(report);
+    finishFaceBlur("job-1", null);
+    expect(toasts()).toEqual([{ tone: "success", text: tf.found(2), detail: tf.meetings }]);
+    expect(foundToast({ ...report, meetings: 0 }).detail).toBeUndefined();
+    expect(foundToast({ ...report, skipped: 3 }).detail).toBe(`${tf.meetings} ${tf.leftOut(3)}`);
+    expect(foundToast({ ...report, faces: [] })).toEqual({ tone: "info", text: tf.noFaces });
+    expect(pl.inspector.faceBlur.found(5)).toBe("Znaleziono 5 twarzy");
   });
 
   it("says nothing after a cancel and shows other failures", () => {

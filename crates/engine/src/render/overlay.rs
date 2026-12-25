@@ -28,7 +28,7 @@ use super::plan::RenderPlan;
 mod extras;
 mod region;
 pub use extras::{CanvasGuides, LayoutMask, MASK_EFFECT, MaskTarget};
-pub use region::{LayoutRegion, RegionBox, RegionTarget};
+pub use region::{FaceMark, FacesTarget, LayoutFace, LayoutRegion, RegionBox, RegionTarget};
 
 const SHADER: &str = include_str!("shaders/overlay.wgsl");
 
@@ -41,6 +41,8 @@ pub const MIN_PIXEL_RATIO: f32 = 0.5;
 pub const MAX_PIXEL_RATIO: f32 = 8.0;
 /// At most this many guides are drawn; more are ignored.
 pub const MAX_GUIDES: usize = 32;
+/// At most this many face boxes are drawn; more are ignored.
+pub const MAX_FACES: usize = 256;
 /// Distance of the rotation handle from the midpoint of the layer's top edge, logical pixels.
 pub const ROTATE_HANDLE_DISTANCE: f32 = 24.0;
 
@@ -98,6 +100,8 @@ pub struct PreviewOverlay {
     pub mask: Option<MaskTarget>,
     /// The tracking box to draw on a clip (task 0766), if any.
     pub region: Option<RegionTarget>,
+    /// The numbered boxes of the faces to choose from (task 0775), if any.
+    pub faces: Option<FacesTarget>,
 }
 
 impl Default for PreviewOverlay {
@@ -110,6 +114,7 @@ impl Default for PreviewOverlay {
             canvas_guides: CanvasGuides::default(),
             mask: None,
             region: None,
+            faces: None,
         }
     }
 }
@@ -120,6 +125,9 @@ impl PreviewOverlay {
     pub fn clamped(mut self) -> Self {
         self.guides.retain(|guide| guide.is_finite());
         self.guides.truncate(MAX_GUIDES);
+        if let Some(faces) = &mut self.faces {
+            faces.marks.truncate(MAX_FACES);
+        }
         self.pixel_ratio = if self.pixel_ratio.is_finite() {
             self.pixel_ratio.clamp(MIN_PIXEL_RATIO, MAX_PIXEL_RATIO)
         } else {
@@ -151,6 +159,8 @@ pub struct PreviewLayout {
     /// The source-UV mapping of [`PreviewOverlay::region`]'s clip and its boxes, when the clip
     /// has an exposed layer at the frame (task 0766), with or without handles.
     pub region: Option<LayoutRegion>,
+    /// The boxes of [`PreviewOverlay::faces`] that are in the picture at the frame.
+    pub faces: Vec<LayoutFace>,
 }
 
 /// One layer of a [`PreviewLayout`].
@@ -272,6 +282,17 @@ pub fn layout(
             .and_then(|(_, layer)| region::layout_region(project, target, layer, to_window)),
         _ => None,
     };
+    let faces = match (plan, &overlay.faces) {
+        (Some(plan), Some(target)) => plan
+            .layers
+            .iter()
+            .enumerate()
+            .find(|(index, layer)| layer.clip == target.clip && exposed(plan, *index, overlay))
+            .map_or_else(Vec::new, |(_, layer)| {
+                region::layout_faces(project, target, layer, to_window)
+            }),
+        _ => Vec::new(),
+    };
     PreviewLayout {
         canvas,
         canvas_rect: rect,
@@ -280,6 +301,7 @@ pub fn layout(
         motion_path,
         mask,
         region,
+        faces,
     }
 }
 
@@ -409,6 +431,7 @@ pub fn tessellate(layout: &PreviewLayout, overlay: &PreviewOverlay) -> Vec<Overl
     if let Some(mask) = &layout.mask {
         extras::draw_mask(&mut mesh, mask, ratio);
     }
+    region::draw_faces(&mut mesh, &layout.faces, ratio);
     if let Some(region) = &layout.region {
         region::draw_region(&mut mesh, region, ratio);
     }

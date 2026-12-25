@@ -8,7 +8,11 @@ use crate::effects::{
 use crate::media::MediaKind;
 use crate::model::{Clip, ClipId, ClipSource, Project};
 use crate::props::{Animated, Keyframe};
-use crate::tracking::{KeyframeOptions, RegionTrack, region_keyframes};
+use crate::time::FrameRate;
+use crate::tracking::{
+    KeyframeOptions, MAX_BLURRED_REGIONS, RegionTrack, TrackedRegion, TrackedRegionId,
+    TrackedRegionKind, region_keyframes,
+};
 
 /// Package id of the region blur the face tracks drive.
 pub const PRIVACY_BLUR: &str = "privacy-blur";
@@ -22,16 +26,28 @@ pub const PRIVACY_BLUR_HEIGHT: &str = "height";
 /// it is at `apply` time. Tracks never visible inside the clip are skipped; if none is left the
 /// command fails with `NothingToEdit` (the job reports 0 faces instead of applying). Instance ids
 /// derive from a seed fixed in [`AddFaceBlurs::new`] and the track index, so redo recreates them.
+///
+/// [`AddFaceBlurs::for_regions`] blurs stored regions instead (task 0775: the chosen faces, or a
+/// tracked object). Such an instance remembers its region, and blurring the same region of the
+/// clip again rewrites that instance instead of stacking a second one.
 #[derive(Debug)]
 pub struct AddFaceBlurs {
     clip: ClipId,
     effect: EffectRef,
     settings: EffectSettings,
-    tracks: Vec<RegionTrack>,
-    options: KeyframeOptions,
+    tracks: Vec<Followed>,
     seed: EffectInstanceId,
     label: HistoryLabel,
     previous: Stacks,
+}
+
+/// One region to blur.
+#[derive(Debug)]
+struct Followed {
+    track: RegionTrack,
+    options: KeyframeOptions,
+    /// The stored region it comes from.
+    region: Option<TrackedRegionId>,
 }
 
 impl AddFaceBlurs {
@@ -46,18 +62,51 @@ impl AddFaceBlurs {
             clip,
             effect,
             settings,
-            tracks,
-            options,
+            tracks: tracks
+                .into_iter()
+                .map(|track| Followed {
+                    track,
+                    options,
+                    region: None,
+                })
+                .collect(),
             seed: EffectInstanceId::new(),
             label: HistoryLabel::BlurFaces,
             previous: Vec::new(),
         }
     }
 
-    /// The same edit under another history label (`BlurTrackedObject` for a stored region).
-    pub fn with_label(mut self, label: HistoryLabel) -> Self {
-        self.label = label;
-        self
+    /// Blurs stored regions of the clip's media, keyed as their kind asks at the project's `rate`.
+    /// History `BlurFaces` when all are faces, else `BlurTrackedObject`. More than
+    /// [`MAX_BLURRED_REGIONS`] fail with `InvalidValue`.
+    pub fn for_regions(
+        clip: ClipId,
+        effect: EffectRef,
+        settings: EffectSettings,
+        regions: &[&TrackedRegion],
+        rate: FrameRate,
+    ) -> Self {
+        let faces = regions.iter().all(|r| r.kind == TrackedRegionKind::Face);
+        Self {
+            clip,
+            effect,
+            settings,
+            tracks: regions
+                .iter()
+                .map(|region| Followed {
+                    track: region.track.clone(),
+                    options: region.kind.keyframe_options(rate),
+                    region: Some(region.id),
+                })
+                .collect(),
+            seed: EffectInstanceId::new(),
+            label: if faces {
+                HistoryLabel::BlurFaces
+            } else {
+                HistoryLabel::BlurTrackedObject
+            },
+            previous: Vec::new(),
+        }
     }
 
     fn instance_id(&self, index: usize) -> EffectInstanceId {
@@ -67,7 +116,7 @@ impl AddFaceBlurs {
         derive_instance_id(self.clip, seed)
     }
 
-    /// Ids of the instances `apply` adds to `project`, in stack order (for the report). Empty
+    /// Ids of the instances `apply` adds (or rewrites), in track order (for the report). Empty
     /// when `apply` would fail.
     pub fn instance_ids(&self, project: &Project) -> Vec<EffectInstanceId> {
         self.instances(project)
@@ -99,8 +148,11 @@ impl AddFaceBlurs {
         let clip = self.target(project)?;
         if self.effect.version == 0
             || self.effect.id.as_str() != PRIVACY_BLUR
-            || self.options.step <= crate::time::Time::ZERO
-            || !self.tracks.iter().all(RegionTrack::check)
+            || self
+                .tracks
+                .iter()
+                .any(|f| f.options.step <= crate::time::Time::ZERO || !f.track.check())
+            || self.tracks.iter().filter(|f| f.region.is_some()).count() > MAX_BLURRED_REGIONS
         {
             return Err(CommandError::InvalidValue);
         }
@@ -109,13 +161,30 @@ impl AddFaceBlurs {
             .tracks
             .iter()
             .enumerate()
-            .filter_map(|(index, track)| {
-                let keys = region_keyframes(clip, track, &self.options)?;
+            .filter_map(|(index, followed)| {
+                let keys = region_keyframes(clip, &followed.track, &followed.options)?;
+                // The clip's blur of the same region is rewritten, not doubled.
+                let existing = clip.effects.iter().find(|e| {
+                    e.effect.id == self.effect.id
+                        && e.region.is_some()
+                        && e.region == followed.region
+                });
                 let mut instance = EffectInstance::new(
                     self.instance_id(index),
                     self.effect.clone(),
                     &self.settings,
                 );
+                if let Some(existing) = existing {
+                    // What the settings do not name (feather, shape) stays as the user left it.
+                    instance.id = existing.id;
+                    for (name, value) in &existing.params {
+                        instance
+                            .params
+                            .entry(name.clone())
+                            .or_insert_with(|| value.clone());
+                    }
+                }
+                instance.region = followed.region;
                 let number = |a: Animated<f32>| map(a, ParamValue::Number);
                 instance.params.insert(
                     PRIVACY_BLUR_CENTER.to_owned(),
@@ -141,7 +210,12 @@ impl AddFaceBlurs {
         let added = self.instances(project)?;
         stacks(project, [self.clip], |clip| {
             let mut effects = clip.effects.clone();
-            effects.extend(added.iter().cloned());
+            for instance in &added {
+                match effects.iter_mut().find(|e| e.id == instance.id) {
+                    Some(existing) => *existing = instance.clone(),
+                    None => effects.push(instance.clone()),
+                }
+            }
             Ok(Some(effects))
         })
     }

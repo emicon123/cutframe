@@ -1,6 +1,6 @@
 # Task 0775: Choose which faces to blur
 
-**Tier:** 3 · **Agents:** `architect` (short design amendment), `backend`, `frontend` · **Depends on:** `0770`
+**Tier:** 3 · **Agents:** `architect` (short design amendment), `backend`, `frontend` · **Depends on:** nothing (planned after `0770`; both threads checked there is no real dependency)
 **Spec:** `docs/design/region-tracking.md` (§11 steps B6 and F5 "Find faces" are the starting point),
 `docs/design/face-tracking.md`, ADR-0013, `docs/feature-catalog.md` (`F3.39`, `F2.42`), `AGENTS.md`
 
@@ -69,3 +69,12 @@ blurs every face it finds, at most the 8 largest. Today's workarounds are poor:
   `docs/feature-catalog.md` are updated
 - `pnpm check` passes; `pnpm bindings` re-run after IPC changes; every new UI string has Polish
 - architecture rules hold (undoable commands, no frames over JSON IPC, i64 flicks, LGPL-only)
+
+## Result (2026-12-25)
+
+Done as designed in `region-tracking.md` §14. No schema bump: schema 22 had not been released, and the
+only new field (`EffectInstance.region`) is optional. Where two faces meet both tracks are cut, so a
+chosen face never turns into another person; the UI says that one person may then have several entries.
+
+**Not manually tested:** real footage with three or more people, and a clip with more than 8 faces
+(covered by job tests with fixed detections and by the e2e spec on a photo of three people).

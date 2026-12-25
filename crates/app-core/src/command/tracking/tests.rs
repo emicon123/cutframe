@@ -2,7 +2,7 @@ use super::*;
 use crate::Document;
 use crate::command::RemoveMedia;
 use crate::command::test_support::*;
-use crate::model::Clip;
+use crate::model::{Clip, ClipSource};
 use crate::tracking::{RegionSample, RegionTrack};
 
 /// A track of the 5 s video's region moving right over media `from..to` seconds.
@@ -274,4 +274,118 @@ fn a_freeze_frame_has_no_regions() {
         source_time: t(1.0),
     };
     assert_eq!(p.regions_of_clip(&freeze).count(), 0);
+}
+
+fn found(p: &Project, tracks: Vec<RegionTrack>) -> AddFoundFaces {
+    AddFoundFaces::new(p.media[0].id, tracks)
+}
+
+/// `track` at another height.
+fn at_y(mut track: RegionTrack, y: f32) -> RegionTrack {
+    for sample in &mut track.samples {
+        sample.center.y = y;
+    }
+    track
+}
+
+#[test]
+fn found_faces_are_stored_once_in_one_step_and_keep_their_names() {
+    let (p, v, _) = project();
+    let faces = vec![at_y(track(0.0, 4.0), 0.3), at_y(track(1.0, 3.0), 0.8)];
+    let mut command = found(&p, faces.clone());
+    let outcome = command.outcome(&p);
+    assert_eq!((outcome.regions.len(), outcome.added), (2, 2));
+    let mut p = assert_reversible(&mut command, &p);
+    assert_eq!(p.validate(), Ok(()));
+    let ids: Vec<_> = p.tracked_regions.iter().map(|r| r.id).collect();
+    assert_eq!(ids, outcome.regions, "the ids of the report");
+    assert_eq!(
+        p.tracked_regions
+            .iter()
+            .map(|r| r.number)
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
+    assert_eq!(p.regions_of_clip(clip(&p, v)).count(), 2);
+
+    // Again: nothing to store, the same regions reported, the name kept.
+    p.tracked_regions[1].name = Some("Ola".into());
+    let again = found(&p, faces);
+    assert_eq!(again.outcome(&p).regions, ids);
+    assert_eq!(
+        try_apply(&p, again).unwrap_err(),
+        CommandError::NothingToEdit
+    );
+
+    // A longer look at the second face and a third one: one grows, one is added.
+    let more = vec![at_y(track(1.0, 3.0), 0.8), at_y(track(0.0, 2.0), 0.55)];
+    let mut longer = more.clone();
+    let mut tail = longer[0].samples.clone();
+    for s in &mut tail {
+        s.time = s.time + t(2.0) + Time(S / 30);
+    }
+    longer[0].samples.extend(tail);
+    let after = assert_reversible(&mut found(&p, longer), &p);
+    assert_eq!(after.validate(), Ok(()));
+    assert_eq!(after.tracked_regions.len(), 3);
+    let ola = &after.tracked_regions[1];
+    assert_eq!((ola.name.as_deref(), ola.number), (Some("Ola"), 2));
+    assert!(ola.track.span().1 > t(4.9));
+    assert_eq!(after.tracked_regions[2].number, 3);
+}
+
+#[test]
+fn found_faces_stop_at_the_project_limit() {
+    let (mut p, _, _) = project();
+    for n in 1..MAX_TRACKED_REGIONS as u32 {
+        p.tracked_regions.push(TrackedRegion {
+            number: n,
+            ..region(&p, 0.0, 1.0)
+        });
+    }
+    let command = found(
+        &p,
+        vec![at_y(track(0.0, 4.0), 0.3), at_y(track(1.0, 3.0), 0.8)],
+    );
+    let outcome = command.outcome(&p);
+    assert_eq!((outcome.added, outcome.skipped), (1, 1));
+    let after = try_apply(&p, command).unwrap();
+    assert_eq!(after.validate(), Ok(()));
+}
+
+#[test]
+fn faces_belong_to_photos_and_freeze_frames_but_one_frame_faces_not_to_videos() {
+    let (mut p, v, _) = project();
+    let one = |time: f64| RegionTrack {
+        samples: vec![RegionSample {
+            time: t(time),
+            center: Vec2 { x: 0.5, y: 0.5 },
+            size: Vec2 { x: 0.1, y: 0.1 },
+        }],
+    };
+    found(&p, vec![at_y(track(0.0, 2.0), 0.3), one(3.0)])
+        .apply(&mut p)
+        .unwrap();
+    let ids: Vec<_> = p.tracked_regions.iter().map(|r| r.id).collect();
+    let of = |p: &Project, c: &Clip| p.regions_of_clip(c).map(|r| r.id).collect::<Vec<_>>();
+    assert_eq!(of(&p, clip(&p, v)), [ids[0]], "not the one-frame face");
+    let mut freeze = clip(&p, v).clone();
+    for (seconds, expected) in [(1.0, vec![ids[0]]), (3.02, vec![ids[1]]), (2.5, vec![])] {
+        freeze.source = ClipSource::Freeze {
+            media: p.media[0].id,
+            source_time: t(seconds),
+        };
+        assert_eq!(of(&p, &freeze), expected, "{seconds}");
+    }
+
+    let photo = crate::media::samples::image(2);
+    let id = photo.id;
+    p.media.push(photo);
+    AddFoundFaces::new(id, vec![one(0.0)])
+        .apply(&mut p)
+        .unwrap();
+    assert_eq!(p.validate(), Ok(()));
+    let mut still = clip(&p, v).clone();
+    still.source = ClipSource::media_at(id, Time::ZERO);
+    assert_eq!(of(&p, &still).len(), 1);
 }
