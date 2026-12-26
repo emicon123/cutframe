@@ -141,6 +141,13 @@ fn fs_search(in: VertexOut) -> @location(0) vec4<f32> {
     return vec4<f32>(search(t0, t1, in.uv), search(t1, t0, in.uv));
 }
 
+// The share of a candidate with `cost` where the best one has `least`: 1 for the best, falling to
+// nothing for those that are worse by more than `floor` and `part` of it. Picking the best alone
+// would let the rounding of a GPU, or a little noise, decide between two that are as good.
+fn close(cost: vec2<f32>, least: vec2<f32>, floor: f32, part: f32) -> vec2<f32> {
+    return exp((least - cost) / (floor + part * max(least, vec2<f32>(0.0))));
+}
+
 // t0, t1: grads. t2: the motion of the next coarser level. The best of its motions around here.
 @fragment
 fn fs_match(in: VertexOut) -> @location(0) vec4<f32> {
@@ -151,29 +158,32 @@ fn fs_match(in: VertexOut) -> @location(0) vec4<f32> {
         vec2<f32>(0.0, -6.0),
         vec2<f32>(0.0, 6.0),
     );
-    var best = tap(t2, in.uv);
-    var least = vec2<f32>(misfit(t0, t1, in.uv, best.xy), misfit(t1, t0, in.uv, best.zw));
-    // Another motion has to fit clearly better.
-    least = least * 0.9 - 1e-5;
-    let opposite = -best.zwxy;
-    for (var i = 1; i <= 6; i = i + 1) {
-        // The motions around, none, and the one found for the way back.
-        var flow = select(vec4<f32>(0.0), opposite, i == 6);
-        if i < 5 {
-            flow = tap(t2, in.uv + offsets[i] * params.grid.xy);
-        }
-        let there = misfit(t0, t1, in.uv, flow.xy);
-        let back = misfit(t1, t0, in.uv, flow.zw);
-        if there < least.x {
-            least.x = there;
-            best = vec4<f32>(flow.xy, best.zw);
-        }
-        if back < least.y {
-            least.y = back;
-            best = vec4<f32>(best.xy, flow.zw);
-        }
+    var flows: array<vec4<f32>, 7>;
+    var costs: array<vec2<f32>, 7>;
+    // The one here, those around, none, and the one found for the way back.
+    flows[0] = tap(t2, in.uv);
+    for (var i = 1; i < 5; i = i + 1) {
+        flows[i] = tap(t2, in.uv + offsets[i] * params.grid.xy);
     }
-    return best;
+    flows[5] = vec4<f32>(0.0);
+    flows[6] = -flows[0].zwxy;
+    var least = vec2<f32>(1e9);
+    for (var i = 0; i < 7; i = i + 1) {
+        costs[i] = vec2<f32>(misfit(t0, t1, in.uv, flows[i].xy), misfit(t1, t0, in.uv, flows[i].zw));
+        if i == 0 {
+            // Another motion has to fit clearly better.
+            costs[i] = costs[i] * 0.9 - 1e-5;
+        }
+        least = min(least, costs[i]);
+    }
+    var best = vec4<f32>(0.0);
+    var shares = vec2<f32>(0.0);
+    for (var i = 0; i < 7; i = i + 1) {
+        let share = close(costs[i], least, 1e-5, 0.3);
+        best = best + flows[i] * share.xxyy;
+        shares = shares + share;
+    }
+    return best / shares.xxyy;
 }
 
 // One step towards the motion that makes the 5x5 window around `uv` fit (Lucas-Kanade). Texels
@@ -197,7 +207,7 @@ fn refine(
             let slope = 0.5 * (here.yz + there.yz);
             let d = here.x - there.x;
             let unlike = (here.x - centre) * 8.0;
-            let w = 1.0 / (1.0 + unlike * unlike) / (1.0 + d * d * 100.0);
+            let w = 1.0 / (1.0 + unlike * unlike) / (1.0 + d * d * 25.0);
             h = h + w * vec3<f32>(slope.x * slope.x, slope.x * slope.y, slope.y * slope.y);
             r = r + w * slope * d;
         }
@@ -216,8 +226,8 @@ fn fs_refine(in: VertexOut) -> @location(0) vec4<f32> {
 }
 
 // t0, t1: grads. t2: the motion. The motion around here that is closest to all the others
-// (a vector median, which drops outliers and keeps edges), averaged with those like it. Motions
-// of places that look like this one count more. a.x: distance of the places in texels.
+// (a soft vector median, which drops outliers and keeps edges), averaged with those like it.
+// Motions of places that look like this one count more. a.x: distance of the places in texels.
 @fragment
 fn fs_smooth(in: VertexOut) -> @location(0) vec4<f32> {
     var flows: array<vec4<f32>, 9>;
@@ -230,24 +240,26 @@ fn fs_smooth(in: VertexOut) -> @location(0) vec4<f32> {
         let unlike = (vec2<f32>(tap(t0, at).x, tap(t1, at).x) - centre) * 12.0;
         weights[i] = 1.0 / (1.0 + unlike * unlike);
     }
-    var least = vec2<f32>(1e9);
-    var best = flows[4];
     let to_texels = vec4<f32>(1.0 / params.grid.xy, 1.0 / params.grid.xy);
+    var sums: array<vec2<f32>, 9>;
+    var least = vec2<f32>(1e9);
     for (var i = 0; i < 9; i = i + 1) {
         var sum = vec2<f32>(0.0);
         for (var k = 0; k < 9; k = k + 1) {
             let d = (flows[i] - flows[k]) * to_texels;
             sum = sum + weights[k] * vec2<f32>(length(d.xy), length(d.zw));
         }
-        if sum.x < least.x {
-            least.x = sum.x;
-            best = vec4<f32>(flows[i].xy, best.zw);
-        }
-        if sum.y < least.y {
-            least.y = sum.y;
-            best = vec4<f32>(best.xy, flows[i].zw);
-        }
+        sums[i] = sum;
+        least = min(least, sum);
     }
+    var best = vec4<f32>(0.0);
+    var shares = vec2<f32>(0.0);
+    for (var i = 0; i < 9; i = i + 1) {
+        let share = close(sums[i], least, 0.05, 0.3);
+        best = best + flows[i] * share.xxyy;
+        shares = shares + share;
+    }
+    best = best / shares.xxyy;
     var mean = vec4<f32>(0.0);
     var total = vec2<f32>(0.0);
     for (var i = 0; i < 9; i = i + 1) {
@@ -304,6 +316,10 @@ fn guess(uv: vec2<f32>, phase: f32, from_a: bool, a: texture_2d<f32>, b: texture
         flow = select(both.zw, both.xy, from_a);
         at = uv - part * flow;
     }
+    // At the edge of a thing the steps can go back and forth between two motions.
+    let settled = tap(motion, at);
+    flow = 0.5 * (flow + select(settled.zw, settled.xy, from_a));
+    at = uv - part * flow;
     let both = tap(motion, at);
     flow = select(both.zw, both.xy, from_a);
     let miss = length((at + part * flow - uv) / params.grid.xy);
@@ -348,8 +364,8 @@ fn fs_between(in: VertexOut) -> @location(0) vec4<f32> {
     let share_b = mix(phase, 1.0, from_b.hidden);
     let colour_a = mix(tap(t0, from_a.a), tap(t1, from_a.b), share_a);
     let colour_b = mix(tap(t0, from_b.a), tap(t1, from_b.b), share_b);
-    let weight_a = exp(-12.0 * from_a.cost) * (1.0 - phase + 0.02);
-    let weight_b = exp(-12.0 * from_b.cost) * (phase + 0.02);
+    let weight_a = exp(-SURE * from_a.cost) * (1.0 - phase + 0.02);
+    let weight_b = exp(-SURE * from_b.cost) * (phase + 0.02);
     // Without a believable motion the two frames are mixed, sooner where much of the picture has
     // none: ghosts are easier on the eye than torn pieces.
     let weight_mix = mix(1e-4, 2e-3, smoothstep(0.03, 0.15, lost));
@@ -359,6 +375,8 @@ fn fs_between(in: VertexOut) -> @location(0) vec4<f32> {
 }
 
 const CUT: f32 = 0.6;
+// How steeply the weight of a guess falls with its cost.
+const SURE: f32 = 8.0;
 
 // t0..t4: pictures. a, b.x: their weights.
 @fragment
@@ -379,42 +397,45 @@ fn fs_velocity(in: VertexOut) -> @location(0) vec4<f32> {
     }
     let from_a = guess(in.uv, params.a.x, true, t0, t1, t2);
     let from_b = guess(in.uv, params.a.x, false, t0, t1, t2);
-    let flow = select(from_b.flow, from_a.flow, from_a.cost <= from_b.cost);
+    let flow = mix(from_b.flow, from_a.flow, 1.0 / (1.0 + exp(SURE * (from_a.cost - from_b.cost))));
     let velocity = flow * params.a.y;
     // Lengths count in widths.
     let distance = length(velocity * vec2<f32>(1.0, params.grid.x / params.grid.y));
     return vec4<f32>(velocity * min(1.0, params.a.z / max(distance, 1e-6)), 0.0, 1.0);
 }
 
-fn longer(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {
-    let scale = vec2<f32>(1.0, params.grid.x / params.grid.y);
-    return select(a, b, dot(b * scale, b * scale) > dot(a * scale, a * scale));
+// xy: `v` times its weight, z: the weight, which grows steeply with the length in texels.
+fn by_length(v: vec2<f32>) -> vec3<f32> {
+    let texels = v / params.grid.xy;
+    let weight = pow(dot(texels, texels) + 1e-4, 4.0);
+    return vec3<f32>(v, 1.0) * weight;
 }
 
-// t0: velocity. The longest in each tile, 8x8 taps.
+// t0: velocity. The longest in each tile, 8x8 taps: a mean in which long ones count far more, so
+// that a stray texel does not decide for the tile.
 @fragment
 fn fs_tile(in: VertexOut) -> @location(0) vec4<f32> {
-    var most = vec2<f32>(0.0);
+    var sum = vec3<f32>(0.0);
     for (var y = 0; y < 8; y = y + 1) {
         for (var x = 0; x < 8; x = x + 1) {
             let offset = (vec2<f32>(f32(x), f32(y)) - 3.5) / 8.0 * params.target_size.zw;
-            most = longer(most, tap(t0, in.uv + offset).xy);
+            sum = sum + by_length(tap(t0, in.uv + offset).xy);
         }
     }
-    return vec4<f32>(most, 0.0, 1.0);
+    return vec4<f32>(sum.xy / sum.z, 0.0, 1.0);
 }
 
 // t0: tiles. The longest in the tiles around.
 @fragment
 fn fs_around(in: VertexOut) -> @location(0) vec4<f32> {
-    var most = vec2<f32>(0.0);
+    var sum = vec3<f32>(0.0);
     for (var y = -1; y <= 1; y = y + 1) {
         for (var x = -1; x <= 1; x = x + 1) {
             let offset = vec2<f32>(f32(x), f32(y)) * params.target_size.zw;
-            most = longer(most, tap(t0, in.uv + offset).xy);
+            sum = sum + by_length(tap(t0, in.uv + offset).xy);
         }
     }
-    return vec4<f32>(most, 0.0, 1.0);
+    return vec4<f32>(sum.xy / sum.z, 0.0, 1.0);
 }
 
 // t0: the picture. t1: velocity. t2: `fs_around`. Gathers along the longest motion near by what
@@ -431,7 +452,8 @@ fn fs_blur(in: VertexOut) -> @location(0) vec4<f32> {
         return own;
     }
     let mine = length(tap(t1, in.uv).xy * size) * 0.5;
-    let taps = i32(clamp(ceil(texels * 0.25), 3.0, 24.0));
+    // A fixed number: one more tap at some length would show as a jump.
+    let taps = 24;
     var sum = own;
     for (var i = -taps; i <= taps; i = i + 1) {
         if i == 0 {

@@ -90,6 +90,8 @@ place of the source.
 3. Each level: the best of the motion above, four places around, none, and the opposite of the way back; median;
    two Lucas-Kanade steps on 5x5 texels that count unlike and badly fitting texels less; two more medians, which
    follow the edges of the picture.
+   Candidates that are nearly as good share the result, here and in the median. Taking the best alone lets the
+   rounding of a GPU decide, which gives other pictures on other cards and flickers with noise.
 4. One texel says how much of the picture found no motion. Above 60 % it is a cut.
 
 **Picture in between** at phase φ (from the frames' own timestamps, so variable frame rates are right): each pixel follows
@@ -100,7 +102,7 @@ fit; the plain mix has a small weight that grows when much of the picture has no
 **Average:** weights are how long each source frame is shown inside the project frame.
 
 **Motion blur:** velocity = motion × shutter / frame gap, at most 12 % of the width. The longest velocity of the tiles
-around gives the direction; up to 49 taps along it count when they, or the pixel itself, move that far (after McGuire et
+around (a mean in which long ones count far more, so no stray texel decides) gives the direction; 49 taps along it count when they, or the pixel itself, move that far (after McGuire et
 al. 2012, without depth). The last source frame uses the motion before it.
 
 **Noise reduction:** 5x5 places of the frame and 3x3 of each neighbour, moved by the motion, weighted by the likeness
