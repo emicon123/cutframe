@@ -9,13 +9,17 @@
 //! reader prepares the next earlier window ("below": it ends where the current one starts), so
 //! playback crosses a GOP boundary without a stall. At most two windows exist, so a reverse
 //! reader holds at most 2 x [`REVERSE_WINDOW_BYTES`].
+//!
+//! **Neighbours** (`retime-image-processing.md` §4). A window can also hold the first frames past
+//! its end (its `tail`), and the frames before its first one are the last ones of the window
+//! below, which is then prepared while paused too.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
 
 use app_core::Time;
 
-use super::queue::{Mode, Select};
+use super::queue::{KeptReach, Mode, Neighbours, Reach, Select};
 use crate::media::frame::DecodedVideoFrame;
 
 /// CPU memory one window of a reverse reader may hold (the forward queue's cap; 1080p NV12 is
@@ -44,6 +48,13 @@ struct Window {
     frames: VecDeque<Arc<DecodedVideoFrame>>,
     /// CPU bytes of `frames`.
     bytes: usize,
+    /// `end` is final: a frame at or past it was decoded, or the stream ended.
+    ended: bool,
+    /// The first frames at or past `end`, as many as the lookups need.
+    tail: Vec<Arc<DecodedVideoFrame>>,
+    /// The stream ended: nothing follows the last frame.
+    eos: bool,
+    /// Ended, and nothing more to decode for it.
     complete: bool,
     /// Nothing in the stream lies before the first frame: it is the frame for any earlier time.
     bottom: bool,
@@ -62,6 +73,9 @@ impl Window {
             end,
             frames: VecDeque::new(),
             bytes: 0,
+            ended: false,
+            tail: Vec::new(),
+            eos: false,
             complete: false,
             bottom: false,
             seek_to: None,
@@ -78,6 +92,17 @@ impl Window {
 
     fn low(&self) -> Option<Time> {
         self.frames.front().map(|f| f.pts)
+    }
+
+    /// Everything from the first frame on, in time order.
+    fn all(&self) -> impl Iterator<Item = &Arc<DecodedVideoFrame>> {
+        self.frames.iter().chain(&self.tail)
+    }
+
+    fn clear(&mut self) {
+        self.frames.clear();
+        self.tail.clear();
+        self.bytes = 0;
     }
 
     /// Whether the window has the frame for `t`, or will have it once decoded (a window whose
@@ -114,6 +139,7 @@ pub(crate) struct WindowQueue {
     /// The reader has to seek for the window being filled and has not started yet. Frames
     /// pushed meanwhile belong to the old position and are dropped.
     seek_pending: bool,
+    reach: KeptReach,
 }
 
 impl WindowQueue {
@@ -125,6 +151,68 @@ impl WindowQueue {
             below: None,
             filling: None,
             seek_pending: false,
+            reach: KeptReach::default(),
+        }
+    }
+
+    /// The neighbours the lookups from now on need. Call before [`Self::retarget`].
+    pub fn set_reach(&mut self, reach: Reach) {
+        self.reach.ask(reach);
+    }
+
+    /// Whether the frames after the one shown at `t` are there, being decoded, or do not exist.
+    fn has_after(&self, t: Time) -> bool {
+        self.current.as_ref().is_none_or(|w| {
+            let later = w.all().filter(|f| f.pts > t).count();
+            !w.complete || w.eos || later >= self.reach.kept.after
+        })
+    }
+
+    /// The window below is needed for the frames before the one shown at `t`.
+    fn needs_below(&self, t: Time) -> bool {
+        self.current.as_ref().is_some_and(|w| {
+            let shown = w.frames.partition_point(|f| f.pts <= t);
+            !w.bottom && shown <= self.reach.kept.before
+        })
+    }
+
+    /// Whether every neighbour of the frame shown at `t` that exists is there.
+    pub fn has_neighbours(&self, t: Time) -> bool {
+        let after = self.reach.kept.after == 0
+            || self.current.as_ref().is_some_and(|w| {
+                w.eos || w.all().filter(|f| f.pts > t).count() >= self.reach.kept.after
+            });
+        after && (!self.needs_below(t) || self.below.as_ref().is_some_and(|w| w.ended))
+    }
+
+    /// The frames next to frame `index` of the current window, in time order.
+    pub fn neighbours(&self, index: usize, reach: Reach) -> Neighbours {
+        let Some(window) = &self.current else {
+            return Neighbours::default();
+        };
+        let mut before: Vec<_> = window
+            .frames
+            .range(index.saturating_sub(reach.before)..index)
+            .cloned()
+            .collect();
+        let missing = reach.before - before.len();
+        if missing > 0
+            && let Some(below) = self.below.as_ref().filter(|w| w.ended)
+            && let Some(low) = window.low()
+        {
+            // A window at the start of the stream repeats the first frame.
+            let earlier: Vec<_> = below.frames.iter().filter(|f| f.pts < low).collect();
+            let last = &earlier[earlier.len().saturating_sub(missing)..];
+            before.splice(0..0, last.iter().map(|f| Arc::clone(f)));
+        }
+        Neighbours {
+            before,
+            after: window
+                .all()
+                .skip(index + 1)
+                .take(reach.after)
+                .cloned()
+                .collect(),
         }
     }
 
@@ -170,13 +258,17 @@ impl WindowQueue {
     /// Sets the consumer's sample time. Returns true when the reader must seek (the caller then
     /// interrupts its current decode).
     pub fn retarget(&mut self, t: Time) -> bool {
-        if self.target == Some(t) {
+        if self.target == Some(t) && (self.seek_pending || self.has_after(t)) {
             return self.seek_pending;
         }
         self.target = Some(t);
         if self.current.as_ref().is_some_and(|w| w.covers(t)) {
             if self.filling == Some(Slot::Current) {
                 self.lower_end(t);
+            }
+            if !self.has_after(t) {
+                self.start(t);
+                return true;
             }
             return self.seek_pending;
         }
@@ -187,9 +279,21 @@ impl WindowQueue {
             .is_some_and(|low| t < low);
         if below_current && self.below.as_ref().is_some_and(|w| w.covers(t)) {
             // Playback went down into the prepared window; the old one is done with.
-            self.current = self.below.take();
+            let above = std::mem::replace(&mut self.current, self.below.take());
             if self.filling == Some(Slot::Below) {
                 self.filling = Some(Slot::Current);
+            }
+            // The old window goes on where this one ended.
+            if let (Some(window), Some(above)) = (self.current.as_mut(), above)
+                && window.complete
+                && !window.bottom
+            {
+                window.tail = above.all().take(self.reach.kept.after).cloned().collect();
+                window.eos = above.eos && window.tail.len() < self.reach.kept.after;
+            }
+            if !self.has_after(t) {
+                self.start(t);
+                return true;
             }
             return self.seek_pending;
         }
@@ -205,21 +309,24 @@ impl WindowQueue {
         let Some(window) = self.current.as_mut() else {
             return;
         };
-        if window.complete || end >= window.end {
+        if window.ended || end >= window.end {
             return;
         }
         window.end = end;
-        let mut after = None;
         while window.frames.len() > 1 && window.frames.back().is_some_and(|f| f.pts >= end) {
             if let Some(frame) = window.frames.pop_back() {
                 window.bytes -= frame.data.cpu_bytes();
-                after = Some(frame.pts);
+                window.end = frame.pts;
+                window.ended = true;
+                window.tail.insert(0, frame);
             }
         }
-        if let Some(after) = after {
-            window.end = after;
-            window.complete = true;
-            self.filling = None;
+        if window.ended {
+            window.tail.truncate(self.reach.kept.after);
+            if window.tail.len() == self.reach.kept.after {
+                window.complete = true;
+                self.filling = None;
+            }
         }
     }
 
@@ -239,11 +346,11 @@ impl WindowQueue {
             self.seek_pending = false;
             let slot = self.filling?;
             let window = self.window(slot)?;
-            window.frames.clear();
-            window.bytes = 0;
+            window.clear();
             return Some(window.seek_point());
         }
-        if self.filling.is_some() || self.below.is_some() || mode != Mode::Playing {
+        let wanted = mode == Mode::Playing || self.target.is_some_and(|t| self.needs_below(t));
+        if self.filling.is_some() || self.below.is_some() || !wanted {
             return None;
         }
         let current = self.current.as_ref()?;
@@ -263,8 +370,7 @@ impl WindowQueue {
     /// The reader read the stream again from its start (a seek that found no frame).
     pub fn restart(&mut self) {
         if let Some(window) = self.filling.and_then(|slot| self.window(slot)) {
-            window.frames.clear();
-            window.bytes = 0;
+            window.clear();
         }
     }
 
@@ -278,11 +384,16 @@ impl WindowQueue {
         let Some(slot) = self.filling else {
             return false;
         };
+        // The window below gets its tail from the current one.
+        let after = match slot {
+            Slot::Current => self.reach.kept.after,
+            Slot::Below => 0,
+        };
         let Some(window) = self.window(slot) else {
             return false;
         };
         let pts = frame.pts;
-        if pts >= window.end {
+        if window.ended || pts >= window.end {
             if window.frames.is_empty() && window.landed != Some(pts) {
                 // The seek landed past the window: try again further back. Landing on the same
                 // frame twice means nothing lies before it.
@@ -300,10 +411,18 @@ impl WindowQueue {
                 window.bottom = true;
                 window.end = pts + Time::from_flicks(1);
             } else {
-                window.end = pts;
+                if !window.ended {
+                    window.end = pts;
+                }
+                if after > 0 {
+                    window.tail.push(frame);
+                }
             }
-            window.complete = true;
-            self.filling = None;
+            window.ended = true;
+            if window.tail.len() >= after {
+                window.complete = true;
+                self.filling = None;
+            }
             return true;
         }
         window.bytes += frame.data.cpu_bytes();
@@ -332,7 +451,11 @@ impl WindowQueue {
         if window.frames.is_empty() {
             return true;
         }
-        window.end = Time::from_flicks(i64::MAX);
+        if !window.ended {
+            window.end = Time::from_flicks(i64::MAX);
+        }
+        window.ended = true;
+        window.eos = true;
         window.complete = true;
         self.filling = None;
         false
@@ -353,9 +476,7 @@ impl WindowQueue {
             None if window.frames.is_empty() => Select::Missing,
             None if window.bottom => Select::Exact(0),
             None => Select::Stale(0),
-            Some(index)
-                if index + 1 < window.frames.len() || (window.complete && t < window.end) =>
-            {
+            Some(index) if index + 1 < window.frames.len() || (window.ended && t < window.end) => {
                 Select::Exact(index)
             }
             Some(index) => Select::Stale(index),

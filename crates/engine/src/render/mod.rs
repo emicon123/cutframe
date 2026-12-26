@@ -17,6 +17,7 @@ mod offscreen;
 pub mod overlay;
 pub mod plan;
 pub(crate) mod present;
+mod retime;
 pub mod sample;
 pub mod segments;
 #[cfg(test)]
@@ -29,7 +30,7 @@ pub use compositor::{
 };
 pub use convert::{AlphaMode, ConvertParams, TransferPath};
 pub use frames::{
-    FetchPolicy, FrameId, FrameLookup, FrameProvider, FrameRef, Pace, PlaceholderKind,
+    FetchPolicy, FrameId, FrameLookup, FrameProvider, FrameRef, FrameSpan, Pace, PlaceholderKind,
 };
 pub use fx::LutStore;
 pub use gpu::{AdapterMode, DeviceKind, FallbackReason, GpuContext, GpuError, GpuInfo};

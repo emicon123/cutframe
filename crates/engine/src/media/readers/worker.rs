@@ -19,14 +19,16 @@ use app_core::media::MediaId;
 use rsmpeg::avutil::AVFrame;
 
 use super::decode_path::{DecodePath, PathMemory};
-use super::queue::{CATCH_UP_LEAD, Discard, FAR_BEHIND, FrameQueue, Mode, Queue, Select};
+use super::queue::{CATCH_UP_LEAD, Discard, FAR_BEHIND, FrameQueue, Mode, Queue, Reach, Select};
 use super::window::WindowQueue;
 use super::{EXACT_TIMEOUT, Notifier, placeholder_for};
 use crate::media::decode::open_decoder_with_threads;
 use crate::media::error::{MediaError, MediaErrorKind};
 use crate::media::frame::{CpuFrameConverter, DecodedVideoFrame, FrameData};
 use crate::media::reader::VideoReader;
-use crate::render::frames::{FetchPolicy, FrameId, FrameLookup, FrameRef, PlaceholderKind};
+use crate::render::frames::{
+    FetchPolicy, FrameId, FrameLookup, FrameRef, FrameSpan, PlaceholderKind,
+};
 
 #[cfg(any(windows, target_os = "macos"))]
 use super::decode_path::HwSlot;
@@ -151,7 +153,9 @@ impl State {
         let Some(wanted) = self.wanted else {
             return false;
         };
-        if matches!(self.queue.select(wanted), Select::Exact(_)) {
+        if matches!(self.queue.select(wanted), Select::Exact(_))
+            && self.queue.has_neighbours(wanted)
+        {
             self.wanted = None;
             return true;
         }
@@ -315,7 +319,8 @@ impl Reader {
                 queue: if config.reverse {
                     Queue::Reverse(WindowQueue::new(config.byte_cap))
                 } else {
-                    Queue::Forward(FrameQueue::new(config.depth, config.byte_cap))
+                    let frame = config.source.frame;
+                    Queue::Forward(FrameQueue::new(config.depth, config.byte_cap, frame))
                 },
                 mode: Mode::Paused,
                 status: Status::Starting,
@@ -370,12 +375,13 @@ impl Reader {
 
     /// The playback scheduler: decode towards `t` now (a clip that starts soon), so the frame
     /// is ready when the clip starts.
-    pub fn prime(&mut self, t: Time, steering: Steering, frame: u64) {
+    pub fn prime(&mut self, t: Time, reach: Reach, steering: Steering, frame: u64) {
         let shared = Arc::clone(&self.shared);
         let mut state = shared.lock();
         state.mode = steering.mode;
         state.discard = base_discard(steering, state.discard);
         state.hold_until = None;
+        state.queue.set_reach(reach);
         if state.queue.retarget(t) {
             interrupt(&state, &shared.abandon);
         }
@@ -439,13 +445,20 @@ impl Reader {
         )
     }
 
-    /// The frame for `t`: retargets the reader and answers by `policy`.
-    pub fn lookup(&mut self, t: Time, steering: Steering, policy: FetchPolicy) -> FrameLookup {
+    /// The frame for `t` and the ones next to it: retargets the reader and answers by `policy`.
+    pub fn lookup(
+        &mut self,
+        t: Time,
+        reach: Reach,
+        steering: Steering,
+        policy: FetchPolicy,
+    ) -> FrameSpan {
         let shared = Arc::clone(&self.shared);
         let mut state = shared.lock();
         self.primed = None;
         state.mode = steering.mode;
         state.discard = base_discard(steering, state.discard);
+        state.queue.set_reach(reach);
         let hold = steering.catch_up
             && policy == FetchPolicy::BestAvailable
             && self.catch_up(&mut state, t);
@@ -457,14 +470,32 @@ impl Reader {
         loop {
             if let Status::Failed(kind, _) = state.status {
                 state.wanted = None;
-                return FrameLookup::Failed(kind);
+                return FrameLookup::Failed(kind).into();
             }
             let select = state.queue.select(t);
             if let Select::Exact(index) = select {
-                state.wanted = None;
-                let frame = self.frame_ref(state.queue.frame(index));
-                self.last_served = Some(frame.clone());
-                return FrameLookup::Exact(frame);
+                let complete = reach == Reach::default() || state.queue.has_neighbours(t);
+                if complete || policy == FetchPolicy::BestAvailable {
+                    if complete {
+                        state.wanted = None;
+                    } else {
+                        shared.notifier.rearm();
+                        state.wanted = Some(t);
+                    }
+                    let frame = self.frame_ref(state.queue.frame(index));
+                    let near = state.queue.neighbours(index, reach);
+                    let refs = |frames: Vec<Arc<DecodedVideoFrame>>| {
+                        frames.iter().map(|frame| self.frame_ref(frame)).collect()
+                    };
+                    let span = FrameSpan {
+                        frame: FrameLookup::Exact(frame.clone()),
+                        before: refs(near.before),
+                        after: refs(near.after),
+                        complete,
+                    };
+                    self.last_served = Some(frame);
+                    return span;
+                }
             }
             if policy == FetchPolicy::BestAvailable {
                 // Re-arm before the wait is visible to the reader (both under the lock), so
@@ -479,12 +510,13 @@ impl Reader {
                 return match stale {
                     Some(frame) => {
                         self.last_served = Some(frame.clone());
-                        FrameLookup::Stale(frame)
+                        FrameLookup::Stale(frame).into()
                     }
                     None => self
                         .last_served
                         .clone()
-                        .map_or(FrameLookup::Missing, FrameLookup::Stale),
+                        .map_or(FrameLookup::Missing, FrameLookup::Stale)
+                        .into(),
                 };
             }
             state.wanted = Some(t);
@@ -492,7 +524,7 @@ impl Reader {
             if left.is_zero() {
                 tracing::warn!(media = %self.source.media, ?t, "timed out waiting for a video frame");
                 state.wanted = None;
-                return FrameLookup::Failed(PlaceholderKind::DecodeError);
+                return FrameLookup::Failed(PlaceholderKind::DecodeError).into();
             }
             state = shared
                 .cond

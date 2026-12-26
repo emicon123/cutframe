@@ -1364,6 +1364,18 @@ export const pl: Translations = {
       params: { intensity: "Intensywność", edge: "Miękkość krawędzi", spill: "Usuwanie przebarwień" },
       reset: "Przywróć kluczowanie",
     },
+    motion: {
+      title: "Ruch i szum",
+      between: "Między klatkami",
+      choices: { off: "Wył.", blend: "Mieszanie", flow: "Płynnie" },
+      hints: {
+        off: "W zwolnionym tempie klatki się powtarzają, a w przyspieszonym są pomijane.",
+        blend: "Sąsiednie klatki przenikają się, gdy klip jest zwolniony albo przyspieszony.",
+        flow: "W zwolnionym tempie powstają nowe klatki, które podążają za ruchem. Najlepiej działa przy połowie prędkości i wolniej; szybki, krzyżujący się ruch może zostawiać ślady.",
+      },
+      blur: "Rozmycie ruchu",
+      denoise: "Redukcja szumu obrazu",
+    },
     framing: {
       title: "Stabilizacja i kadrowanie",
       running: "Trwa analiza innego klipu.",

@@ -40,6 +40,13 @@ RenderPlan {
                         100,
                     ),
                 },
+                frames: FrameWork {
+                    mix: Hold,
+                    exposure: Time(
+                        0,
+                    ),
+                    denoise: 0.0,
+                },
                 convert: ConvertParams {
                     matrix: Some(
                         Bt709,
@@ -139,6 +146,13 @@ RenderPlan {
                     speed: Speed(
                         100,
                     ),
+                },
+                frames: FrameWork {
+                    mix: Hold,
+                    exposure: Time(
+                        0,
+                    ),
+                    denoise: 0.0,
                 },
                 convert: ConvertParams {
                     matrix: Some(

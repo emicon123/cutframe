@@ -559,7 +559,7 @@ fn a_broken_proxy_falls_back_to_the_original() {
     // A missing file is the proxy's problem, not an offline media, also when only primed.
     published.store(Arc::new(sources([file.clone()])));
     pool.refresh_sources();
-    pool.prime(asset.id, ms(200), Pace::NORMAL);
+    pool.prime(asset.id, ms(200), (0, 0), Pace::NORMAL);
     let deadline = Instant::now() + Duration::from_secs(10);
     while events.lock().unwrap().len() < 2 && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(5));

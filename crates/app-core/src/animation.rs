@@ -511,6 +511,9 @@ impl Clip {
             PropertyKey::Flip
             | PropertyKey::Fit
             | PropertyKey::Blend
+            | PropertyKey::FrameInterpolation
+            | PropertyKey::MotionBlur
+            | PropertyKey::VideoDenoise
             | PropertyKey::FadeIn
             | PropertyKey::FadeOut
             | PropertyKey::PreservePitch

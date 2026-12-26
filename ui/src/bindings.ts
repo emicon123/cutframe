@@ -2333,7 +2333,7 @@ export type ClipId = string;
  *  Names a property, e.g. for resetting it (task 0350). Exported to TypeScript as
  *  `ClipPropertyKey`: `PropertyKey` is a built-in TypeScript type.
  */
-export type ClipPropertyKey = "position" | "scale" | "rotation" | "opacity" | "crop" | "flip" | "fit" | "blend" | "volume" | "fadeIn" | "fadeOut" | "preservePitch" | "pan" | "channels" | "fadeInCurve" | "fadeOutCurve" | "denoise" | "pitch" | "enhance" | "equalizer" | "compressor" | "voiceEffect";
+export type ClipPropertyKey = "position" | "scale" | "rotation" | "opacity" | "crop" | "flip" | "fit" | "blend" | "frameInterpolation" | "motionBlur" | "videoDenoise" | "volume" | "fadeIn" | "fadeOut" | "preservePitch" | "pan" | "channels" | "fadeInCurve" | "fadeOutCurve" | "denoise" | "pitch" | "enhance" | "equalizer" | "compressor" | "voiceEffect";
 
 /**
  *  What a clip shows or plays: [`ClipSource`] for the UI, without the raw speed curve (the UI
@@ -3593,6 +3593,54 @@ export type FontStyleInfo = {
 	weight: number,
 	italic: boolean,
 };
+
+/**
+ *  The frame effects of a clip ([`crate::props::VisualProps::frame_fx`]). They only show on
+ *  clips of video files; elsewhere they are kept and ignored. Not animatable.
+ */
+export type FrameFx = FrameFx_Serialize | FrameFx_Deserialize;
+
+/**
+ *  The frame effects of a clip ([`crate::props::VisualProps::frame_fx`]). They only show on
+ *  clips of video files; elsewhere they are kept and ignored. Not animatable.
+ */
+export type FrameFx_Deserialize = {
+	interpolation?: FrameInterpolation,
+	/**
+	 *  Motion blur, 0 (off) ..= 1: the shutter is open for [`MAX_SHUTTER_FRAMES`] project frames
+	 *  at 1, so 0.25 is the usual 180 degree shutter.
+	 */
+	motionBlur?: number | null,
+	/**  Noise reduction of the picture, 0 (off) ..= 1. */
+	denoise?: number | null,
+};
+
+/**
+ *  The frame effects of a clip ([`crate::props::VisualProps::frame_fx`]). They only show on
+ *  clips of video files; elsewhere they are kept and ignored. Not animatable.
+ */
+export type FrameFx_Serialize = {
+	interpolation: FrameInterpolation,
+	/**
+	 *  Motion blur, 0 (off) ..= 1: the shutter is open for [`MAX_SHUTTER_FRAMES`] project frames
+	 *  at 1, so 0.25 is the usual 180 degree shutter.
+	 */
+	motionBlur: number | null,
+	/**  Noise reduction of the picture, 0 (off) ..= 1. */
+	denoise: number | null,
+};
+
+/**  What fills the time between two source frames (F3.35, F3.36). */
+export type FrameInterpolation = 
+/**  The last source frame is held. */
+"off" | 
+/**
+ *  Neighbouring frames are mixed: two in slow motion, all that a project frame covers when
+ *  the clip is sped up.
+ */
+"blend" | 
+/**  In slow motion new frames are made by following the motion between two source frames. */
+"flow";
 
 /**  A frame rate as a rational number of frames per second, e.g. `30000/1001` for 29.97 fps. */
 export type FrameRate = FrameRateRepr;
@@ -5758,6 +5806,15 @@ export type PropertyValue_Deserialize =
 { property: "flipVertical"; value: boolean } | { property: "fit"; value: FitMode } | 
 /**  How the clip combines with the layers below (F2.63). Not animatable. */
 { property: "blend"; value: BlendMode } | 
+/**
+ *  What fills the time between two source frames (F3.35, F3.36). Like the two below shown
+ *  only by clips of video files, and not animatable: `at` is ignored.
+ */
+{ property: "frameInterpolation"; value: FrameInterpolation } | 
+/**  Motion blur, 0..=1 (F3.37). */
+{ property: "motionBlur"; value: number | null } | 
+/**  Noise reduction of the picture, 0..=1 (F3.42). */
+{ property: "videoDenoise"; value: number | null } | 
 /**  Linear gain, 0..=4. */
 { property: "volume"; value: number | null } | 
 /**  Fade-in length, >= 0; clamped per clip to its duration minus its fade-out. */
@@ -5855,6 +5912,15 @@ export type PropertyValue_Serialize =
 { property: "flipVertical"; value: boolean } | { property: "fit"; value: FitMode } | 
 /**  How the clip combines with the layers below (F2.63). Not animatable. */
 { property: "blend"; value: BlendMode } | 
+/**
+ *  What fills the time between two source frames (F3.35, F3.36). Like the two below shown
+ *  only by clips of video files, and not animatable: `at` is ignored.
+ */
+{ property: "frameInterpolation"; value: FrameInterpolation } | 
+/**  Motion blur, 0..=1 (F3.37). */
+{ property: "motionBlur"; value: number | null } | 
+/**  Noise reduction of the picture, 0..=1 (F3.42). */
+{ property: "videoDenoise"; value: number | null } | 
 /**  Linear gain, 0..=4. */
 { property: "volume"; value: number | null } | 
 /**  Fade-in length, >= 0; clamped per clip to its duration minus its fade-out. */
@@ -7198,6 +7264,12 @@ export type VisualProps_Deserialize = {
 	 *  Video media and freeze frames only. Omitted from JSON when off.
 	 */
 	stabilize?: Stabilize | null,
+	/**
+	 *  Interpolated frames, motion blur and noise reduction (F3.35-F3.37, F3.42, schema v24,
+	 *  design `retime-image-processing.md`). Not animatable. Omitted from JSON when nothing is
+	 *  set.
+	 */
+	frameFx?: FrameFx_Deserialize,
 };
 
 /**  Visual properties of a clip that draws (everything on video and text tracks). */
@@ -7227,6 +7299,12 @@ export type VisualProps_Serialize = {
 	 *  Video media and freeze frames only. Omitted from JSON when off.
 	 */
 	stabilize?: Stabilize,
+	/**
+	 *  Interpolated frames, motion blur and noise reduction (F3.35-F3.37, F3.42, schema v24,
+	 *  design `retime-image-processing.md`). Not animatable. Omitted from JSON when nothing is
+	 *  set.
+	 */
+	frameFx?: FrameFx_Serialize,
 };
 
 /**

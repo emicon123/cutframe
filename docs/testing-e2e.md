@@ -154,6 +154,7 @@ for the user (PowerShell): `[Environment]::SetEnvironmentVariable('CUTFRAME_TEST
 | `28-scene-cuts` | task 0770 (F3.41) | the committed three-scene clip split at 1 s and 2 s by the background job, joined again by one undo |
 | `29-stabilization` | task 0770 (F3.34) | the committed shaky pattern: *Strong* makes the pictures at 1 s, 1.5 s and 2 s clearly more alike, *Light* and *Off* are plain edits, *Off* gives the pictures from before |
 | `30-auto-reframe` | task 0770 (F3.40) | the panned face clip in a 9:16 canvas: fills it, position keys keep the head in view, one undo step |
+| `31-frame-effects` | task 0780 (F3.35-F3.37, F3.42) | the moving disc at half speed: *Blend* and *Smooth* each change the picture between two source frames, so do motion blur and noise reduction, and everything off gives the picture from before |
 
 ## 3. Interactive testing with Playwright MCP: `pnpm e2e:app`
 

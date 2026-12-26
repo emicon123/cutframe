@@ -18,6 +18,7 @@ import { FilterSection } from "./FilterSection";
 import { FramingSection } from "./FramingSection";
 import { KeyframesSection } from "./KeyframesSection";
 import { MaskSection } from "./MaskSection";
+import { hasMotionEffects, MotionSection } from "./MotionSection";
 import {
   hasAudio,
   hasLooks,
@@ -106,6 +107,8 @@ export const SECTIONS: readonly InspectorSection[] = [
     Component: KeyframesSection,
   },
   { id: "speed", title: t.inspector.speed.title, applies: isRetimableItem, Component: SpeedSection },
+  // Slow motion with new frames, motion blur, noise reduction (F3.35-F3.37, F3.42, task 0780).
+  { id: "motion", title: t.inspector.motion.title, applies: hasMotionEffects, Component: MotionSection },
   {
     id: "duration",
     title: t.inspector.still.title,

@@ -305,6 +305,17 @@ impl Correction {
         }
     }
 
+    /// `part` of the way from this correction to `other`.
+    fn towards(self, other: Self, part: f64) -> Self {
+        let mix = |a: f64, b: f64| a + (b - a) * part;
+        Self {
+            dx: mix(self.dx, other.dx),
+            dy: mix(self.dy, other.dy),
+            angle: mix(self.angle, other.angle),
+            ln_scale: mix(self.ln_scale, other.ln_scale),
+        }
+    }
+
     /// The matrix `e^-ln_scale R(-angle)`, row by row.
     fn back(self) -> [[f64; 2]; 2] {
         let (sin, cos) = self.angle.sin_cos();
@@ -414,15 +425,22 @@ fn correction(samples: &[MotionSample], index: usize, level: StabilizeLevel) -> 
     }
 }
 
-/// The correction at media time `t`, fading out past the ends of the path.
-fn correction_at(path: &MotionPath, t: Time, level: StabilizeLevel) -> Correction {
+/// The correction at media time `t`, fading out past the ends of the path: that of the frame shown
+/// then, or with `between` one between it and the next.
+fn correction_at(path: &MotionPath, t: Time, level: StabilizeLevel, between: bool) -> Correction {
     let outside = (path.start - t).max(t - path.end).max(Time::ZERO);
     if outside >= FADE {
         return Correction::default();
     }
     let index = path.samples.shown_at(t);
-    correction(path.samples.as_slice(), index, level)
-        .scaled(1.0 - outside.flicks() as f64 / FADE.flicks() as f64)
+    let samples = path.samples.as_slice();
+    let mut own = correction(samples, index, level);
+    if between && let Some(next) = samples.get(index + 1) {
+        let gap = (next.time - samples[index].time).flicks() as f64;
+        let part = (t - samples[index].time).flicks() as f64 / gap;
+        own = own.towards(correction(samples, index + 1, level), part.clamp(0.0, 1.0));
+    }
+    own.scaled(1.0 - outside.flicks() as f64 / FADE.flicks() as f64)
 }
 
 /// Fewer frames than this are not worth a thread (about 5 ms).
@@ -500,13 +518,23 @@ impl Project {
 /// How `clip` shows its source at media time `t`; `None` when it is not stabilised. Without a stored
 /// path the picture is only enlarged.
 pub fn stabilize_map(project: &Project, clip: &Clip, t: Time) -> Option<StabilizeMap> {
+    map_at(project, clip, t, false)
+}
+
+/// [`stabilize_map`] for a picture made of the two source frames around `t`
+/// ([`crate::frame_fx::FrameWork::interpolates`]): its correction lies between theirs.
+pub fn stabilize_map_between(project: &Project, clip: &Clip, t: Time) -> Option<StabilizeMap> {
+    map_at(project, clip, t, true)
+}
+
+fn map_at(project: &Project, clip: &Clip, t: Time, between: bool) -> Option<StabilizeMap> {
     let Stabilize { level, zoom } = clip.visual.as_ref()?.stabilize?;
     let (width, height) = source_size(project, clip)?;
     let aspect = f64::from(width.max(1)) / f64::from(height.max(1));
     let steady = f64::from(zoom);
     let correction = project
         .motion_path(clip)
-        .map(|path| correction_at(path, t, level).within(steady, aspect))
+        .map(|path| correction_at(path, t, level, between).within(steady, aspect))
         .unwrap_or_default();
     Some(StabilizeMap {
         to_source: correction.to_source(steady, aspect),

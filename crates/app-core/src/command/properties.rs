@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::{Command, CommandError, HistoryLabel};
 use crate::animation::Interpolate;
 use crate::audio_fx::{Compressor, Equalizer, FadeCurve, VoiceEffect};
+use crate::frame_fx::FrameInterpolation;
 use crate::model::{Clip, ClipId, Project};
 use crate::props::{
     Animated, AudioProps, BlendMode, ChannelMode, CropInsets, FitMode, Flip, MAX_SCALE,
@@ -71,6 +72,13 @@ pub enum PropertyValue {
     Fit(FitMode),
     /// How the clip combines with the layers below (F2.63). Not animatable.
     Blend(BlendMode),
+    /// What fills the time between two source frames (F3.35, F3.36). Like the two below shown
+    /// only by clips of video files, and not animatable: `at` is ignored.
+    FrameInterpolation(FrameInterpolation),
+    /// Motion blur, 0..=1 (F3.37).
+    MotionBlur(f32),
+    /// Noise reduction of the picture, 0..=1 (F3.42).
+    VideoDenoise(f32),
     /// Linear gain, 0..=4.
     Volume(f32),
     /// Fade-in length, >= 0; clamped per clip to its duration minus its fade-out.
@@ -119,6 +127,9 @@ pub enum PropertyKey {
     Flip,
     Fit,
     Blend,
+    FrameInterpolation,
+    MotionBlur,
+    VideoDenoise,
     Volume,
     FadeIn,
     FadeOut,
@@ -158,6 +169,9 @@ impl PropertyValue {
             | PropertyValue::FlipVertical(_) => PropertyKey::Flip,
             PropertyValue::Fit(_) => PropertyKey::Fit,
             PropertyValue::Blend(_) => PropertyKey::Blend,
+            PropertyValue::FrameInterpolation(_) => PropertyKey::FrameInterpolation,
+            PropertyValue::MotionBlur(_) => PropertyKey::MotionBlur,
+            PropertyValue::VideoDenoise(_) => PropertyKey::VideoDenoise,
             PropertyValue::Volume(_) => PropertyKey::Volume,
             PropertyValue::FadeIn(_) => PropertyKey::FadeIn,
             PropertyValue::FadeOut(_) => PropertyKey::FadeOut,
@@ -226,6 +240,9 @@ impl PropertyValue {
             PropertyValue::FlipVertical(f) => v.flip.vertical = f,
             PropertyValue::Fit(f) => v.fit = f,
             PropertyValue::Blend(b) => v.blend = b,
+            PropertyValue::FrameInterpolation(i) => v.frame_fx.interpolation = i,
+            PropertyValue::MotionBlur(b) => v.frame_fx.motion_blur = b,
+            PropertyValue::VideoDenoise(d) => v.frame_fx.denoise = d,
             PropertyValue::Volume(_)
             | PropertyValue::FadeIn(_)
             | PropertyValue::FadeOut(_)
@@ -285,12 +302,14 @@ impl PropertyValue {
             fit: visual.fit,
             blend: visual.blend,
             stabilize: visual.stabilize,
+            frame_fx: visual.frame_fx,
         };
         let changed = self.set_visual_value(&evaluated)?;
         let mut v = visual.clone();
         v.flip = changed.flip;
         v.fit = changed.fit;
         v.blend = changed.blend;
+        v.frame_fx = changed.frame_fx;
         let written = local
             .write(&mut v.position, &evaluated.position, changed.position)
             .and_then(|()| local.write(&mut v.scale, &evaluated.scale, changed.scale))
@@ -555,7 +574,7 @@ pub struct ResetClipProperties {
 }
 
 /// Every property key, for "reset all".
-const ALL_KEYS: [PropertyKey; 22] = [
+const ALL_KEYS: [PropertyKey; 25] = [
     PropertyKey::Position,
     PropertyKey::Scale,
     PropertyKey::Rotation,
@@ -564,6 +583,9 @@ const ALL_KEYS: [PropertyKey; 22] = [
     PropertyKey::Flip,
     PropertyKey::Fit,
     PropertyKey::Blend,
+    PropertyKey::FrameInterpolation,
+    PropertyKey::MotionBlur,
+    PropertyKey::VideoDenoise,
     PropertyKey::Volume,
     PropertyKey::FadeIn,
     PropertyKey::FadeOut,
@@ -654,6 +676,11 @@ fn reset_visual(visual: &mut VisualProps, key: PropertyKey) -> bool {
         PropertyKey::Flip => visual.flip = default.flip,
         PropertyKey::Fit => visual.fit = default.fit,
         PropertyKey::Blend => visual.blend = default.blend,
+        PropertyKey::FrameInterpolation => {
+            visual.frame_fx.interpolation = default.frame_fx.interpolation;
+        }
+        PropertyKey::MotionBlur => visual.frame_fx.motion_blur = default.frame_fx.motion_blur,
+        PropertyKey::VideoDenoise => visual.frame_fx.denoise = default.frame_fx.denoise,
         PropertyKey::Volume
         | PropertyKey::FadeIn
         | PropertyKey::FadeOut
@@ -700,7 +727,10 @@ fn reset_audio(audio: &mut AudioProps, key: PropertyKey) -> bool {
         | PropertyKey::Crop
         | PropertyKey::Flip
         | PropertyKey::Fit
-        | PropertyKey::Blend => return false,
+        | PropertyKey::Blend
+        | PropertyKey::FrameInterpolation
+        | PropertyKey::MotionBlur
+        | PropertyKey::VideoDenoise => return false,
     }
     true
 }

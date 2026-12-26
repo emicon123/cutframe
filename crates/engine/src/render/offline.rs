@@ -14,7 +14,7 @@ use app_core::{CanvasBackground, MediaAsset, Project, Time};
 
 use super::GpuContext;
 use super::compositor::{Compositor, CompositorConfig, create_canvas};
-use super::frames::{FetchPolicy, FrameLookup, FrameProvider, Pace, PlaceholderKind};
+use super::frames::{FetchPolicy, FrameLookup, FrameProvider, FrameSpan, Pace, PlaceholderKind};
 use super::offscreen::{OUTPUT_FORMAT, Readback};
 use super::plan::{BackgroundPlan, LayerContent, RenderPlan, build_plan_with};
 use super::present::PresentPass;
@@ -351,6 +351,21 @@ impl FrameProvider for Recording<'_> {
     ) -> FrameLookup {
         let lookup = self.inner.video(media, sample_time, pace, policy);
         self.record(media, lookup)
+    }
+
+    fn video_span(
+        &mut self,
+        media: MediaId,
+        sample_time: Time,
+        neighbours: (u8, u8),
+        pace: Pace,
+        policy: FetchPolicy,
+    ) -> FrameSpan {
+        let mut span = self
+            .inner
+            .video_span(media, sample_time, neighbours, pace, policy);
+        span.frame = self.record(media, span.frame);
+        span
     }
 
     fn image(&mut self, media: MediaId, policy: FetchPolicy) -> FrameLookup {

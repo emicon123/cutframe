@@ -604,6 +604,9 @@ selections and is hidden when every selected clip's media has a one-channel audi
   (one clip). `features/framing/framingStore.ts` holds at most one running job of each kind, its progress and
   the toasts; `startFramingSync` (from `App`) feeds the events. The clip menu starts the reframe and the
   scene cuts directly.
+- **Motion and noise** (F3.35-F3.37, F3.42, task 0780, design `retime-image-processing.md` §2,
+  `MotionSection.tsx`, after Speed, for clips of a video file and freeze frames of one): *Between frames* (Off /
+  Blend / Smooth), motion blur and noise reduction; plain `setClipProperty` edits. Freeze frames only have the last.
 - **Canvas** (F1.76, `CanvasSection.tsx`): kind buttons Colour / Blur / Image (one
   `setCanvasBackground` commit each; switching starts from black, blur 50 % or the first image;
   Image is disabled without image media). Colour: a native `<input type="color">` driven by
