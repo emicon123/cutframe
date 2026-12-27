@@ -457,7 +457,7 @@ manual checks on a friend's Mac are occasional.
 | F3.04 | Word-level highlight (karaoke-style) captions | Needs word timestamps. 0710: `CaptionWord` times on caption clips (from transcription or ASS `\k`), `TextStyle.highlight` (word colour, optional box); the plan passes the active word as a fill span, no reflow; inspector Highlight section. Plan tests, raster test, golden `text_karaoke.png`, Vitest. Not manually tested in `pnpm dev` | done |
 | F3.05 | Import subtitles (SRT, ASS, LRC) | 0710: pure parsers in `app_core::subtitles` (UTF-8/UTF-16/Windows-1250 decode, ASS karaoke and style subset, LRC offset), File → Import subtitles… as one `importSubtitles` undo step with a skipped-lines toast. Parser tests with Polish fixtures, Vitest. Not manually tested in `pnpm dev` | done |
 | F3.06 | Export subtitles (SRT, TXT) and burn-in on export | 0710: SRT/TXT writers (round-trip proptest), export from the Captions panel, the caption track menu and File → Export subtitles… (SRT); burn-in is the normal render of visible caption tracks (hidden tracks are not burned in), shown as a line in the export dialog. app-core and plan tests, Vitest. Not manually tested in `pnpm dev` | done |
-| F3.07 | Bilingual captions / translation | Out of scope (private hobby use): niche, needs a model or online service. Was: Model or online service | n/a |
+| F3.07 | Bilingual captions / translation | Via MCP with the user's own AI client/subscription (no model in the app; decision 2026-12-17, task 1010). Was: out of scope, needs a model or online service | ? |
 | F3.08 | Lyrics recognition on music | Out of scope (private hobby use): niche, needs a model. Was: Model | n/a |
 | F3.09 | Text-to-speech from a text clip | 0720 (`speech-tools.md` §6.2): inspector *Read aloud* (also in the clip menu) for titles and captions; only the voices installed in the operating system, offline (WinRT on Windows, `say` on macOS), rate 0.5-2x; one WAV per distinct text next to the project, clips on new `Speech N` tracks, one undo step. Rust job tests with a fake voice, an ignored test with five real Windows voices run by hand, Vitest, e2e `22-speech-tools` (fake voice). Real voices not tried in the UI; macOS checked in CI only. No online or AI voices | done |
 | F3.10 | Transcript-based editing: delete words in the transcript to cut the video | 0720: Captions → Transcript: click, drag or Shift-select words, Delete cuts them out of the speech track, its linked tracks and (by choice) the picture, and out of the captions, as one undo step (`RemoveTimeRanges`). Needs captions with word times; cuts are as exact as those times. app-core tests and proptests, Vitest, e2e `22-speech-tools` with an imported karaoke file. Not checked on real speech | done |
@@ -580,16 +580,17 @@ Every row here needs a model ADR (licence, size, download vs bundle, CPU/GPU cos
 | F4.09 | Body effects that follow a person (outline, glow, trail) | Model (segmentation) | ? |
 | F4.10 | Style transfer / cartoon / anime effects | Model | ? |
 | F4.11 | Eye-contact correction | Model | ? |
-| F4.12 | Auto highlights: turn a long video into short clips | Model | ? |
-| F4.13 | Smart auto-edit: build a cut from selected media and music | Model | ? |
+| F4.12 | Auto highlights: turn a long video into short clips | Local heuristics (task 0970) or an MCP host LLM on the user's own subscription (task 1000) | ? |
+| F4.13 | Smart auto-edit: build a cut from selected media and music | Local heuristics (task 0970) or an MCP host LLM on the user's own subscription (task 1000) | ? |
 | F4.14 | Script-to-video (generate a video draft from text) | Model + content | ? |
 | F4.15 | AI image / sticker generation | Model, likely online | ? |
 | F4.16 | AI music generation | Model, likely online | ? |
 | F4.17 | Voice cloning for TTS | Model; consent/legal review | ? |
 | F4.18 | AI dubbing / translation with lip-sync | Model | ? |
 | F4.19 | AI avatars / talking presenters | Model + content | ? |
-| F4.20 | AI-written titles, descriptions, hashtags | LLM | ? |
+| F4.20 | AI-written titles, descriptions, hashtags | LLM via MCP with the user's own AI client/subscription (task 0990); no model or key in the app | ? |
 | F4.21 | Smart cover/thumbnail suggestion | Model | ? |
+| F4.22 | Search media by content (natural-language query / visual similarity) | Model (local embeddings) | ? |
 
 ---
 
