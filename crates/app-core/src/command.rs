@@ -26,6 +26,7 @@ mod sequence_tests;
 mod shape;
 mod speech;
 mod speed;
+mod sync;
 #[cfg(test)]
 pub(crate) mod test_support;
 mod text;
@@ -73,6 +74,7 @@ pub use restore::RestoreVersion;
 pub use shape::{SetShapeStyle, ShapeStyleValue};
 pub use speech::{AddSpeech, SpeechClip};
 pub use speed::{SetClipReverse, SetClipSpeed, SetSpeedCurve};
+pub use sync::{SyncClips, SyncPlan, SyncTo, sync_plan};
 pub use text::{SetText, SetTextSpanStyle, SetTextStyle, TextStyleValue};
 pub use tracking::{
     AddFoundFaces, AddTrackedRegion, FollowTrackedRegion, RemoveTrackedRegion, RenameTrackedRegion,
@@ -305,6 +307,8 @@ pub enum HistoryLabel {
     RemoveStabilization,
     /// Filling the canvas with clips and following their subject (F3.40).
     AutoReframe,
+    /// Moving clips to where their sound matches another clip's (F3.58).
+    SyncByAudio,
     /// Going back to a saved version of the project (F3.59).
     RestoreVersion,
 }
@@ -1069,6 +1073,7 @@ mod tests {
             (HistoryLabel::StabilizeClip, "stabilizeClip"),
             (HistoryLabel::RemoveStabilization, "removeStabilization"),
             (HistoryLabel::AutoReframe, "autoReframe"),
+            (HistoryLabel::SyncByAudio, "syncByAudio"),
             (HistoryLabel::RestoreVersion, "restoreVersion"),
             (HistoryLabel::CombineClips, "combineClips"),
             (HistoryLabel::UncombineClip, "uncombineClip"),

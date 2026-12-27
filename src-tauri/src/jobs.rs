@@ -32,10 +32,11 @@ use tauri_specta::Event;
 
 use crate::ipc::IpcError;
 use crate::ipc::events::{
-    ArchiveReport, AutoReframeReport, BeatDetectionReport, ExportCapabilitiesChanged, ExportReport,
-    FaceBlurReport, FacesFoundReport, JobFinished, JobProgress, JobsChanged, LoudnessReport,
-    MediaJobReport, ObjectTrackingReport, SceneDetectionReport, SilenceAnalysisReport,
-    SoundJobReport, StabilizationReport, TextToSpeechReport, TranscriptionReport,
+    ArchiveReport, AudioSyncReport, AutoReframeReport, BeatDetectionReport,
+    ExportCapabilitiesChanged, ExportReport, FaceBlurReport, FacesFoundReport, JobFinished,
+    JobProgress, JobsChanged, LoudnessReport, MediaJobReport, ObjectTrackingReport,
+    SceneDetectionReport, SilenceAnalysisReport, SoundJobReport, StabilizationReport,
+    TextToSpeechReport, TranscriptionReport,
 };
 use crate::ipc::types::{JobId, JobKind, JobList, JobStage, JobState, JobSummary};
 use crate::media_status::StatusUpdate;
@@ -71,6 +72,8 @@ pub trait JobHost: Send + Sync + 'static {
     fn silence_analysis_report(&self, event: SilenceAnalysisReport);
     /// A beat detection finished (success only), just before its `job-finished`.
     fn beat_detection_report(&self, event: BeatDetectionReport);
+    /// Clips were compared by their sound (success only), just before the `job-finished`.
+    fn audio_sync_report(&self, event: AudioSyncReport);
     /// A project was collected into a folder (success only), just before its `job-finished`.
     fn archive_report(&self, event: ArchiveReport);
     /// How reading texts aloud ended (success only), just before its `job-finished`.
@@ -254,6 +257,7 @@ impl JobKind {
             Self::Transcription => own("transcribe", BelowNormal, true),
             Self::SilenceAnalysis => own("silence-analysis", BelowNormal, true),
             Self::BeatDetection => own("beat-detection", BelowNormal, true),
+            Self::AudioSync => own("audio-sync", BelowNormal, true),
             Self::TextToSpeech => own("text-to-speech", BelowNormal, true),
             Self::FaceBlur => own("face-blur", BelowNormal, true),
             Self::ObjectTracking => own("object-tracking", BelowNormal, true),
@@ -1471,6 +1475,12 @@ impl JobHost for TauriJobHost {
         }
     }
 
+    fn audio_sync_report(&self, event: AudioSyncReport) {
+        if let Err(err) = event.emit(&self.app) {
+            tracing::warn!(%err, "failed to emit audio-sync-report");
+        }
+    }
+
     fn archive_report(&self, event: ArchiveReport) {
         if let Err(err) = event.emit(&self.app) {
             tracing::warn!(%err, "failed to emit archive-report");
@@ -1584,6 +1594,7 @@ pub(crate) mod tests {
         SoundJob(SoundJobReport),
         SilenceAnalysis(SilenceAnalysisReport),
         BeatDetection(BeatDetectionReport),
+        AudioSync(AudioSyncReport),
         Archive(ArchiveReport),
         TextToSpeech(TextToSpeechReport),
         FaceBlur(FaceBlurReport),
@@ -1678,6 +1689,9 @@ pub(crate) mod tests {
 
         fn beat_detection_report(&self, event: BeatDetectionReport) {
             lock(&self.events).push(Recorded::BeatDetection(event));
+        }
+        fn audio_sync_report(&self, event: AudioSyncReport) {
+            lock(&self.events).push(Recorded::AudioSync(event));
         }
 
         fn archive_report(&self, event: ArchiveReport) {

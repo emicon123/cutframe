@@ -21,6 +21,7 @@ describe("contextMenuItems", () => {
       "open-compound",
       "link-toggle",
       "detach-audio",
+      "sync-by-audio",
       "freeze-frame",
       "reverse",
     ])

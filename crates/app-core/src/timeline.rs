@@ -494,6 +494,21 @@ pub fn follow_main(
         }
         track.clips = kept;
     }
+    place_or_bump(after, moving, follow.track_ids);
+    if deleted {
+        normalize_links(after);
+    }
+    Ok(())
+}
+
+/// Puts `moving` (track, old start, clip at its new start) back on their tracks, in order of new
+/// start (ties: old start, then id). A clip that collides is bumped to the nearest free track of
+/// the same kind in its section, or to a new track next to its own.
+pub(crate) fn place_or_bump(
+    after: &mut Project,
+    mut moving: Vec<(TrackId, Time, Clip)>,
+    track_ids: &mut IdPool<TrackId>,
+) {
     let key = |(_, old_start, clip): &(TrackId, Time, Clip)| (clip.start, *old_start, clip.id);
     moving.sort_by_key(key);
 
@@ -512,7 +527,7 @@ pub fn follow_main(
             let index = after.track_index(track_id).expect("track exists");
             let kind = after.tracks[index].kind;
             let mut track = Track::new(kind, after.next_track_name(kind));
-            track.id = follow.track_ids.take();
+            track.id = track_ids.take();
             let id = track.id;
             let at = if kind == TrackKind::Audio {
                 index + 1
@@ -524,10 +539,6 @@ pub fn follow_main(
         });
         place_clip(track_mut(after, target), clip).expect("bump target is free");
     }
-    if deleted {
-        normalize_links(after);
-    }
-    Ok(())
 }
 
 fn track_mut(project: &mut Project, id: TrackId) -> &mut Track {

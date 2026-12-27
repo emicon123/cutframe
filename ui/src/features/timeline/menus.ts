@@ -47,6 +47,7 @@ const CLIP_MENU: readonly MenuEntry[] = [
   "-",
   "link-toggle",
   "detach-audio",
+  "sync-by-audio",
   "-",
   "delete",
   "ripple-delete",

@@ -249,6 +249,19 @@ export const pl: Translations = {
     beats: "Rytm…",
     autoReframe: "Automatyczne kadrowanie",
     sceneCuts: "Podziel na sceny",
+    syncByAudio: "Synchronizuj po dźwięku",
+    audioSync: {
+      synced: (clips: number) => `Zsynchronizowano ${count(clips, "klip", "klipy", "klipów")}`,
+      trimmed: "Fragment nagrany przed początkiem osi czasu został ucięty.",
+      unmatched: (clips: number) =>
+        `Bez wspólnego dźwięku z pozostałymi, więc na swoim miejscu: ${count(clips, "klip", "klipy", "klipów")}.`,
+      drift: (ms: number) =>
+        `Urządzenia nagrywały w minimalnie różnym tempie: na końcach dźwięk rozjeżdża się do ${ms} ms. Aby to poprawić, podziel klip i zsynchronizuj części.`,
+      none: "Nie znaleziono wspólnego dźwięku",
+      noneHint: "Klipy muszą mieć co najmniej 3 sekundy tego samego dźwięku.",
+      failed: "Nie udało się zsynchronizować klipów",
+      clipChanged: "Klip zmienił się w międzyczasie. Spróbuj ponownie.",
+    },
     splitScreen: {
       hint: "Podzielony ekran: zaznacz od 2 do 4 klipów z obrazem",
       layout: (name: string) => `Podzielony ekran: ${name}`,
@@ -809,6 +822,7 @@ export const pl: Translations = {
       stabilizeClip: "Stabilizacja klipu",
       removeStabilization: "Wyłączenie stabilizacji",
       autoReframe: "Automatyczne kadrowanie",
+      syncByAudio: "Synchronizacja po dźwięku",
       restoreVersion: "Przywrócenie wersji",
     },
     unknown: "Ostatnia czynność",
@@ -989,6 +1003,7 @@ export const pl: Translations = {
         analysingNoise: "Rozpoznawanie szumu",
         analysingSpeech: "Szukanie pauz",
         detectingBeats: "Wykrywanie rytmu",
+        comparingSounds: "Porównywanie dźwięku",
         copyingFiles: "Zbieranie plików projektu",
         synthesisingSpeech: "Czytanie na głos",
         aligningTake: "Wyrównywanie nagrania lektora",

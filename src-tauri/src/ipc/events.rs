@@ -106,6 +106,23 @@ pub struct BeatDetectionReport {
     pub bpm: Option<f32>,
 }
 
+/// Clips were compared by their sound, emitted once just before the job's `job-finished` `Ok`
+/// (design `audio-sync.md` §5). Nothing changed when all that matched were in sync already.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioSyncReport {
+    pub job_id: JobId,
+    /// Clips whose sound was found in one that stayed; they are in sync now.
+    pub synced: Vec<app_core::ClipId>,
+    /// Clips without a match; they stay where they were.
+    pub unmatched: Vec<app_core::ClipId>,
+    /// How many of `synced` lost their beginning, which would lie before the timeline's start.
+    pub trimmed: u32,
+    /// The most any of `synced` is off at the ends of what it shares, because the clocks of the
+    /// two devices differ.
+    pub drift: app_core::Time,
+}
+
 /// Titles or captions were read aloud, emitted once just before the job's `job-finished` `Ok`
 /// (design `speech-tools.md` §5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type, Event)]

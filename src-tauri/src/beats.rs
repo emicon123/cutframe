@@ -61,7 +61,7 @@ pub fn start(
 }
 
 /// `project` with nothing but `clip` at 0, its sound untouched but for its speed and channels.
-fn only(project: &Project, clip: &Clip) -> Project {
+pub(crate) fn only(project: &Project, clip: &Clip) -> Project {
     let mut clip = clip.clone();
     clip.start = Time::ZERO;
     clip.audio = clip.audio.as_ref().map(|audio| AudioProps {
@@ -85,7 +85,7 @@ fn only(project: &Project, clip: &Clip) -> Project {
 }
 
 /// Whether `now` sounds at the same times as `heard`, wherever it is on the timeline.
-fn same_timing(now: &Clip, heard: &Clip) -> bool {
+pub(crate) fn same_timing(now: &Clip, heard: &Clip) -> bool {
     now.duration == heard.duration && now.source == heard.source
 }
 

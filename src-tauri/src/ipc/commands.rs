@@ -3710,6 +3710,30 @@ pub fn start_beat_detection(state: State<'_, AppState>, clip: ClipId) -> Result<
     crate::beats::start(&state.jobs, &state.beats, state.open_timeline(), clip)
 }
 
+/// Moves those of `clips` that can move to where their sound matches one that stays, as one undoable
+/// edit (`syncByAudio`); returns the job id at once. Clips on the main track and on locked tracks
+/// stay, or without any the longest one; linked clips move along. A clip that would begin before the
+/// timeline loses that beginning, and one without room on its track goes to another track.
+/// Progress: `jobProgress` with stage `comparingSounds` (samples done / samples); then
+/// `audioSyncReport` (success only, also when nothing matched) and `jobFinished`. Cancel with
+/// `cancelJob`; quitting cancels it too.
+///
+/// Errors (immediate): `busy` (one runs), `invalidEdit` (unknown clip; fewer than two clips with
+/// sound that are not linked to each other; none that may move; a clip longer than 3 h). Job
+/// results: `cancelled`, `stale` (a clip was trimmed, retimed or deleted meanwhile),
+/// `trackLocked`, `internal`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn start_audio_sync(state: State<'_, AppState>, clips: Vec<ClipId>) -> Result<JobId, IpcError> {
+    crate::audio_sync::start(
+        &state.jobs,
+        &state.audio_sync,
+        state.open_timeline(),
+        &clips,
+    )
+}
+
 /// Removes the beat markers of `clip`, detected or tapped, as one undoable edit (`clearBeats`).
 /// Errors: `trackLocked`, `invalidEdit` (unknown clip, no beat markers).
 #[tauri::command]
