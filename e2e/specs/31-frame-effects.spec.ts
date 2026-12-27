@@ -52,7 +52,9 @@ test("slow motion gets new frames, blur and noise reduction change the picture",
   const clip = mainTrack(added).clips[0]!.id;
 
   await clickClip(page, clip);
-  await page.getByRole("button", { name: /^(Set speed to|Ustaw prędkość) 0[.,]5×$/ }).click();
+  await page
+    .getByRole("button", { name: /^(Set speed to|Ustaw prędkość) 0[.,]5×$/ })
+    .click();
   await waitForSnapshot(
     page,
     (s) => mainTrack(s).clips[0]!.duration > FLICKS_PER_SECOND,
