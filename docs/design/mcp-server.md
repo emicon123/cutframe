@@ -1,6 +1,6 @@
 # MCP Server & Local AI Connector
 
-- **Status:** Implemented (2026-12-11), tasks `0900` and `0910`; deviations from the proposal are marked **Implemented** below.
+- **Status:** Implemented (2026-12-11), tasks `0900` and `0910`; extended to a whole edit (2026-12-27), task `0920`. Deviations from the proposal are marked **Implemented** below.
 - **Scope:** Local Model Context Protocol (MCP) server and authenticated app bridge enabling any MCP-compatible host (**Claude Desktop** on Claude Pro, **Claude Code**, **OpenAI Codex**, **Antigravity**, etc.) to inspect and edit the open Cutframe project live with full undo/redo.
 
 ---
@@ -162,6 +162,73 @@ All timestamps and durations in MCP schemas are `f64` **seconds** (`startSec`, `
 | `set_project_format` | Sets canvas aspect/resolution preset (e.g. `16:9`, `9:16`, `1:1`). | Yes |
 | `export_video` | Starts export with preset (`youtube_1080p`, `shorts_1080x1920`, etc.) and `outputPath` (rejects overwriting existing files unless `overwrite: true`). | No |
 
+#### Task `0920` — A Whole Edit
+
+Every tool below is argument mapping over a command that the UI already uses; none adds model behaviour, an IPC command or a binding. `F…` are rows of `docs/feature-catalog.md`. All of them are one undo step per call, except where "Undoable" says otherwise.
+
+**A. Transform, keyframes, clip animations**
+
+| Tool | Model command / shared IPC helper | Features |
+|---|---|---|
+| `set_clip_property` | `SetClipProperty` (with `at`: `ToggleKeyframe` where a key is missing, then `SetKeyframeEasing`, in one `Batch`) | F2.53, F2.54, F2.56 |
+| `toggle_keyframe` / `remove_keyframes` / `clear_animation` | `ToggleKeyframe` / `RemoveKeyframes` / `ClearAnimation` | F2.57 |
+| `set_keyframe_easing` | `SetKeyframeEasing` | F2.59 |
+| `list_animations` (read only) | `EffectCatalog` | F2.48–F2.50 |
+| `set_clip_animation` / `set_clip_animation_duration` | `clip_animation_command` (`set_clip_animation`) / `SetClipAnimationDuration` | F2.48–F2.52 |
+
+**B. Transitions**
+
+| Tool | Model command / shared IPC helper | Features |
+|---|---|---|
+| `list_transitions` (read only) | `EffectCatalog` | F2.21–F2.23a |
+| `set_transition` | `transition_command` (`set_transition`) | F2.21–F2.24 |
+| `set_transition_duration` / `set_transition_param` | `SetTransitionDuration` / `transition_param_command` | F2.24, F2.27 |
+| `apply_transition_to_all_cuts` | `transition_command` over every cut of the track | F2.25 |
+
+**C. Tracks, shapes, colour cards, adjustment layers, media bin**
+
+| Tool | Model command / shared IPC helper | Features |
+|---|---|---|
+| `add_track` / `remove_track` / `move_track` / `set_track_flag` | `AddTrack` / `RemoveTrack` / `MoveTrack` / `SetTrackFlag` | F1.26, F1.27, F1.52, F1.53 |
+| `add_shape` / `update_shape_style` | `AddClips` with a shape source / `SetShapeStyle` | F2.75 |
+| `add_color_clip` | `AddClips` with a colour source | F1.25 |
+| `add_adjustment_layer` | `adjustment_command` (`add_adjustment_clip`) | F2.34, F2.40 |
+| `remove_media` | `RemoveMedia` | F1.21 |
+
+**D. Project files and subtitles**
+
+| Tool | Shared IPC helper | Undoable | Features |
+|---|---|---|---|
+| `save_project` / `save_project_as` | the bodies of the commands with the same names | No | F0.19 |
+| `open_project` / `new_project` | `open_project_file` / `start_project` | No (clears the history) | F0.17, F0.20 |
+| `import_subtitles` | `import_subtitles_file` (shared with the dialog) | Yes | F3.05 |
+| `export_subtitles` | `subtitle_text` (shared with the dialog) | No | F3.06 |
+
+**Rules that hold for all of them**
+
+- **Times.** A time from the client is snapped to a clip edge within 1 ms of it, else to the nearest project frame (`timeline_time`). The answers print seconds, so an edge that is not on a frame (audio, a 29.97 fps source) would otherwise be missed by its own printed value.
+- **Units.** Position is a fraction of the canvas from its centre and scale a factor, as in the inspector's model; `add_text` keeps its 0..1 position from `0910`.
+- **Animated properties.** `set_clip_property` without `atSec` on a property that has keyframes is an error asking for `atSec`: overwriting a whole animation has to be asked for with `clear_animation`.
+- **Transitions.** Which clips have a cut after them is worked out before the edit. The answer lists `applied` and `skipped`; no cut at all is an answer, not an error. Durations are shortened to what the clips allow.
+- **No-op edits** add nothing to the undo history.
+- **Unsaved work.** `open_project` and `new_project` refuse while the project is dirty unless the call says `discardUnsaved: true`, checked again right before the project is replaced. `save_project_as` and `export_subtitles` refuse an existing file without `overwrite: true`.
+- **The editor follows.** A project that a client opens or edits while the home screen shows brings the editor up (`leaveHome` in `ui/src/ipc/projectSync.ts`).
+- **Nothing is write-only.** `get_project_summary` reports transform, crop, opacity, volume, keyframes per property with easing, in/out/combo animations, the transition after a clip with its parameters, shape style, card colour, and effects with their settings. Fields at their default are left out to keep the summary short.
+
+**Not covered** (add one only when a real client needs it):
+
+- Keyframes on effect, filter and adjustment parameters (F2.55); moving keyframes in time (F2.58): remove and set again.
+- Flip, fit mode, blend mode, masks, chroma key, blur regions and tracking.
+- Saved styles, looks, text templates and presets (F2.16, F2.17, F2.19, F2.28 tiles, F2.35): pass the explicit style and parameters.
+- Clipboard (F1.46), replace media (F1.51), detach audio (F1.50), markers, groups, compound clips, multicam, audio sync, beats.
+- Audio processing beyond volume and speed: EQ, compressor, denoise, ducking, voiceover, text to speech.
+- Stabilisation, auto reframe, scene cuts, frame blending, colour management, LUT import.
+- Playback, timeline zoom, selection and pointer gestures: they are the user's view, not the edit.
+- Relinking missing media, project versions and collecting files. After a client opens a collected project, the font list of an already open text inspector is refreshed only when it is loaded again.
+- Anything remote or over LAN (§2).
+
+A test in `src-tauri/src/mcp/handlers.rs` fails when a tool is in the catalog (`crates/mcp/src/tools.rs`) but not in `dispatch`, or the other way round.
+
 ---
 
 ## 7. Engine, Threading & Security Rules
@@ -183,6 +250,7 @@ All timestamps and durations in MCP schemas are `f64` **seconds** (`startSec`, `
   - `src-tauri` unit tests: seconds↔flicks round-trips (including `MAX_IPC_FLICKS` rejection), bad-token bridge rejection, `mcp.json` round trip and token uniqueness, client snippets.
   - `crates/mcp` tests: the stdio server against a fake bridge, verifying `initialize`, `tools/list`, `tools/call` and error framing.
   - `ui` Vitest: Preferences tabs and EN + PL key parity (`Translations` makes a missing key a type error; the parity test checks the tables line up).
+  - `e2e/specs/33-mcp-edit.spec.ts`: a real `cutframe --mcp` process makes a whole video in the running app (import, cut, dissolve, keyframes, animations, mute, shape, title, adjustment layer, subtitles, save, export, reopen), with undo and redo checked in the editor after each edit. Uses real footage when `CUTFRAME_TEST_MEDIA` is set.
   - `devops`: `cargo deny --all-features check`; the CLI ships inside the existing `cutframe` binary, so NSIS and the macOS `.app` need no extra asset.
 
 ---
@@ -193,3 +261,4 @@ All timestamps and durations in MCP schemas are `f64` **seconds** (`startSec`, `
    - `preferences.rs` v4 (`mcp_enabled`), local pipe/socket bridge + session token, `cutframe-mcp` stdio server, core read & timeline tools, packaging.
 2. **[0910-t3-mcp-editing-and-ui.task.md](file:///d:/cutframe/.claude/tasks/0910-t3-mcp-editing-and-ui.task.md)** (`backend` → `frontend`):
    - `capture_frame_at`, `get_transcript`, `generate_captions`, text/audio/speed/effect/format/export tools, Tauri IPC status/config commands + `pnpm bindings`, Preferences UI (EN + `ui/src/i18n/pl.ts`), update `docs/architecture/`.
+3. **`0920-t3-mcp-e2e-completion.task.md`** (`architect` → `backend`): the tools of §6.2 "A Whole Edit", the fuller summary, the catalog/dispatch parity test and the end-to-end scenario.

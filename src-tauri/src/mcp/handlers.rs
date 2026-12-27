@@ -5,6 +5,13 @@
 //! Timestamps arrive as `f64` seconds and are converted to `i64` flicks here, never in the MCP
 //! client (design §6.2).
 
+mod animate;
+mod project_files;
+mod structure;
+#[cfg(test)]
+mod testing;
+mod transitions;
+
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,7 +22,9 @@ use app_core::command::{
     SetProjectSettings, SetSpeedCurve, SetText, SetTextStyle, SplitClips, TextStyleValue,
     TrackTarget, TrimClip,
 };
-use app_core::effects::{EffectSettings, ParamType, ParamValue};
+use app_core::effects::{
+    EffectCatalog, EffectId, EffectSettings, ParamSpec, ParamType, ParamValue,
+};
 use app_core::{
     ClipId, Document, FrameRate, MAX_IPC_FLICKS, MediaId, Project, ProjectSettings, Speed,
     SpeedCurveChoice, SpeedCurvePreset, Time, TrackKind,
@@ -30,8 +39,8 @@ use uuid::Uuid;
 
 use crate::ipc::IpcError;
 use crate::ipc::types::{
-    ClipSourceView, ClipView, ExportQuality, ExportResolution, ExportSettings, ExportTarget, JobId,
-    VideoCodec, VideoExportSettings,
+    ClipSourceView, ClipView, EffectInstanceView, ExportQuality, ExportResolution, ExportSettings,
+    ExportTarget, JobId, VideoCodec, VideoExportSettings,
 };
 use crate::jobs::JobSnapshot;
 use crate::state::AppState;
@@ -68,6 +77,36 @@ pub(super) async fn dispatch(app: &AppHandle, tool: &str, arguments: Value) -> T
         "apply_effect" => apply_effect(app, &arguments),
         "set_project_format" => set_project_format(app, &arguments),
         "export_video" => export_video(app, &arguments).await,
+        "set_clip_property" => animate::set_clip_property(app, &arguments),
+        "toggle_keyframe" => animate::toggle_keyframe(app, &arguments),
+        "remove_keyframes" => animate::remove_keyframes(app, &arguments),
+        "clear_animation" => animate::clear_animation(app, &arguments),
+        "set_keyframe_easing" => animate::set_keyframe_easing(app, &arguments),
+        "list_animations" => Ok(animate::list_animations(app)),
+        "set_clip_animation" => animate::set_clip_animation(app, &arguments),
+        "set_clip_animation_duration" => animate::set_clip_animation_duration(app, &arguments),
+        "list_transitions" => Ok(transitions::list_transitions(app)),
+        "set_transition" => transitions::set_transition(app, &arguments),
+        "set_transition_duration" => transitions::set_transition_duration(app, &arguments),
+        "set_transition_param" => transitions::set_transition_param(app, &arguments),
+        "apply_transition_to_all_cuts" => {
+            transitions::apply_transition_to_all_cuts(app, &arguments)
+        }
+        "add_track" => structure::add_track(app, &arguments),
+        "remove_track" => structure::remove_track(app, &arguments),
+        "move_track" => structure::move_track(app, &arguments),
+        "set_track_flag" => structure::set_track_flag(app, &arguments),
+        "add_shape" => structure::add_shape(app, &arguments),
+        "update_shape_style" => structure::update_shape_style(app, &arguments),
+        "add_color_clip" => structure::add_color_clip(app, &arguments),
+        "add_adjustment_layer" => structure::add_adjustment_layer(app, &arguments),
+        "remove_media" => structure::remove_media(app, &arguments),
+        "save_project" => project_files::save_project(app).await,
+        "save_project_as" => project_files::save_project_as(app, &arguments).await,
+        "open_project" => project_files::open_project(app, &arguments).await,
+        "new_project" => project_files::new_project(app, &arguments),
+        "import_subtitles" => project_files::import_subtitles(app, &arguments).await,
+        "export_subtitles" => project_files::export_subtitles(app, &arguments).await,
         other => Err(format!(
             "unknown tool '{other}'; call tools/list for the available tools"
         )),
@@ -186,7 +225,7 @@ fn clip_json(clip: &ClipView) -> Value {
             None,
         ),
     };
-    json!({
+    let mut json = json!({
         "clipId": clip.id,
         "name": clip.name,
         "kind": kind,
@@ -200,12 +239,52 @@ fn clip_json(clip: &ClipView) -> Value {
         "speedCurve": clip.speed_curve.as_ref().map(|curve| &curve.points),
         "reversed": reversed,
         "text": text,
-        "effects": clip.effects.iter().map(|e| e.effect.id.to_string()).collect::<Vec<_>>(),
-        "transition": clip.transition.as_ref().map(|t| t.effect.id.to_string()),
+        "effects": clip.effects.iter().map(effect_json).collect::<Vec<_>>(),
+        "transition": clip.transition.as_ref()
+            .map(|t| transitions::transition_fields(&t.effect.id, t.duration, &t.params)),
         "hasAudio": clip.audio.is_some(),
         "linkId": clip.link,
         "groupId": clip.group,
-    })
+    });
+    if let Some(map) = json.as_object_mut() {
+        animate::add_look(
+            map,
+            clip.start,
+            clip.visual.as_ref(),
+            clip.audio.as_ref(),
+            &clip.animations,
+        );
+        match &clip.source {
+            ClipSourceView::Shape { style } => {
+                map.insert("shape".into(), structure::shape_json(style));
+            }
+            ClipSourceView::Color { color } => {
+                map.insert("color".into(), json!(color.to_string()));
+            }
+            _ => {}
+        }
+    }
+    json
+}
+
+/// One filter, adjustment or effect of a clip: what differs from the package's defaults.
+fn effect_json(effect: &EffectInstanceView) -> Value {
+    let mut json = json!({ "effectId": effect.effect.id });
+    if !effect.enabled {
+        json["enabled"] = json!(false);
+    }
+    if effect.mix.is_animated() || effect.mix.value != 1.0 {
+        json["mix"] = json!(number(effect.mix.value));
+    }
+    if !effect.params.is_empty() {
+        json["params"] = effect
+            .params
+            .iter()
+            .map(|(name, param)| (name.clone(), param_json(&param.value)))
+            .collect::<serde_json::Map<_, _>>()
+            .into();
+    }
+    json
 }
 
 fn list_media(app: &AppHandle) -> ToolOutcome {
@@ -343,31 +422,8 @@ async fn import_media(app: &AppHandle, args: &Value) -> Result<ToolOutcome, Stri
 
 fn add_clip(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
     let media = MediaId(required_uuid(args, "mediaId")?);
-    let placement = match opt_str(args, "placement")?.unwrap_or("append") {
-        "append" => Placement::Append,
-        "insert" => Placement::Insert {
-            at: required_time(args, "atSec")?,
-        },
-        "overlay" => Placement::Overlay {
-            at: required_time(args, "atSec")?,
-        },
-        "drop" => {
-            let start = required_time(args, "atSec")?;
-            let track = match opt_str(args, "trackId")? {
-                Some(id) => TrackTarget::Existing {
-                    track: app_core::TrackId(parse_uuid(id, "trackId")?),
-                },
-                None => TrackTarget::New { index: 0 },
-            };
-            Placement::Drop { track, start }
-        }
-        other => {
-            return Err(format!(
-                "placement must be append, insert, overlay or drop, not '{other}'"
-            ));
-        }
-    };
     let state = app.state::<AppState>();
+    let placement = placement(&state.snapshot(), args)?;
     let image_duration = still_duration(
         state.preferences().get().default_image_duration,
         state.snapshot().settings.frame_rate,
@@ -382,8 +438,34 @@ fn add_clip(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
     })))
 }
 
+/// `placement` (default `append`) with the `atSec` and `trackId` it needs.
+fn placement(project: &Project, args: &Value) -> Result<Placement, String> {
+    let at = || Ok::<_, String>(timeline_time(project, required_time(args, "atSec")?));
+    Ok(match opt_str(args, "placement")?.unwrap_or("append") {
+        "append" => Placement::Append,
+        "insert" => Placement::Insert { at: at()? },
+        "overlay" => Placement::Overlay { at: at()? },
+        "drop" => {
+            let start = at()?;
+            let track = opt_track_id(args, "trackId")?
+                .map_or(TrackTarget::New { index: 0 }, |track| {
+                    TrackTarget::Existing { track }
+                });
+            Placement::Drop { track, start }
+        }
+        other => {
+            return Err(format!(
+                "placement must be append, insert, overlay or drop, not '{other}'"
+            ));
+        }
+    })
+}
+
 fn split_clip(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
-    let at = required_time(args, "atSec")?;
+    let at = timeline_time(
+        &app.state::<AppState>().snapshot(),
+        required_time(args, "atSec")?,
+    );
     let clips = opt_clip_ids(args, "clipIds")?.unwrap_or_default();
     let command = SplitClips::new(clips, at);
     let added = state_edit(app, |doc| {
@@ -413,7 +495,10 @@ fn trim_clip(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
         "end" => Edge::End,
         other => return Err(format!("edge must be start or end, not '{other}'")),
     };
-    let time = required_time(args, "toSec")?;
+    let time = timeline_time(
+        &app.state::<AppState>().snapshot(),
+        required_time(args, "toSec")?,
+    );
     let ripple = opt_bool(args, "ripple")?.unwrap_or(false);
     let command = TrimClip::new(clip, edge, time, true).with_ripple(ripple);
     state_edit(app, |doc| doc.execute(Box::new(command)).map(|_| Some(())))?;
@@ -434,7 +519,10 @@ fn move_clip(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
         .map(|id| parse_uuid(id, "anchorClipId").map(ClipId))
         .transpose()?
         .unwrap_or(clips[0]);
-    let start = required_time(args, "startSec")?;
+    let start = timeline_time(
+        &app.state::<AppState>().snapshot(),
+        required_time(args, "startSec")?,
+    );
     let track = match (opt_str(args, "trackId")?, opt_u32(args, "newTrackIndex")?) {
         (Some(id), _) => TrackTarget::Existing {
             track: app_core::TrackId(parse_uuid(id, "trackId")?),
@@ -650,8 +738,7 @@ async fn generate_captions(app: &AppHandle, args: &Value) -> Result<ToolOutcome,
         model,
         language,
         style: app_core::TextStyle::default(),
-        // The tool speaks 0 = top .. 1 = bottom; the model uses canvas heights from the centre.
-        position_y: opt_f64(args, "positionY")?.unwrap_or(0.85).clamp(0.0, 1.0) as f32 - 0.5,
+        position_y: caption_position(args)?,
         max_chars: opt_u32(args, "maxChars")?.unwrap_or(32).clamp(10, 80),
         allow_download: opt_bool(args, "allowDownload")?.unwrap_or(true),
         keep_fillers: false,
@@ -722,20 +809,11 @@ async fn generate_captions(app: &AppHandle, args: &Value) -> Result<ToolOutcome,
 
 fn add_text(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
     let content = required_str(args, "content")?.to_owned();
-    let start = required_time(args, "startSec")?;
-    let duration = opt_time(args, "durationSec")?.unwrap_or(Time::from_seconds(3));
-    if duration <= Time::ZERO {
-        return Err("durationSec must be positive".into());
-    }
-    let state = app.state::<AppState>();
-    let canvas_height = f32::from(u16::try_from(state.snapshot().settings.height).unwrap_or(1080));
-    let mut style = app_core::text::TextStyle::default();
-    if let Some(size) = opt_f64(args, "fontSize")? {
-        style.size = (size as f32 / canvas_height).clamp(0.01, 1.0);
-    }
-    if let Some(color) = opt_str(args, "color")? {
-        style.fill.color = parse_color(color)?;
-    }
+    let duration =
+        opt_duration(args, "durationSec")?.unwrap_or(app_core::model::DEFAULT_TEXT_DURATION);
+    let project = app.state::<AppState>().snapshot();
+    let start = timeline_time(&project, required_time(args, "startSec")?);
+    let style = text_style(args, project.settings.height)?;
     let position_y = opt_f64(args, "positionY")?.unwrap_or(0.0).clamp(-0.5, 0.5) as f32;
     let add = AddClips::new(
         vec![NewClipSource::Text {
@@ -744,16 +822,9 @@ fn add_text(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
         }],
         Placement::Overlay { at: start },
     )
-    .with_image_duration(state.preferences().get().default_image_duration);
+    .with_still_duration(duration);
     let ids = add.clip_ids().to_vec();
-    let trim = ids.first().map(|&clip| {
-        TrimClip::new(clip, Edge::End, start + duration, true)
-            .with_label(HistoryLabel::SetClipDuration)
-    });
     let mut commands: Vec<Box<dyn app_core::command::Command>> = vec![Box::new(add)];
-    if let Some(trim) = trim.filter(|_| duration != app_core::model::DEFAULT_TEXT_DURATION) {
-        commands.push(Box::new(trim));
-    }
     if position_y != 0.0 {
         commands.push(Box::new(SetClipProperty::new(
             ids.clone(),
@@ -895,11 +966,7 @@ fn list_effects(app: &AppHandle) -> ToolOutcome {
                 "kind": manifest.kind,
                 "category": manifest.category,
                 "name": manifest.name.get("en"),
-                "params": manifest.params.iter().map(|param| json!({
-                    "id": param.id,
-                    "type": param.kind.keyword(),
-                    "name": param.name.get("en"),
-                })).collect::<Vec<_>>(),
+                "params": manifest.params.iter().map(param_spec_json).collect::<Vec<_>>(),
             })
         })
         .collect::<Vec<_>>();
@@ -908,28 +975,13 @@ fn list_effects(app: &AppHandle) -> ToolOutcome {
 
 fn apply_effect(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
     use app_core::command::AddEffect;
-    use app_core::effects::{EffectId, EffectRef};
+    use app_core::effects::EffectRef;
 
     let clips = required_clip_ids(args, "clipIds")?;
-    let effect: EffectId = required_str(args, "effectId")?
-        .parse()
-        .map_err(|_| "effectId must be a kebab-case effect id from list_effects".to_string())?;
     let state = app.state::<AppState>();
+    let (effect, settings) = effect_settings(&state.effects, args)?;
     let manifest = crate::ipc::commands::clip_effect(&state.effects, &effect)
         .map_err(|err| err.to_string())?;
-    let mut settings = EffectSettings::default();
-    if let Some(params) = args.get("params").and_then(Value::as_object) {
-        for (name, value) in params {
-            let param = param_value(manifest, name, value)?;
-            crate::ipc::commands::check_param(manifest, name, &param)
-                .map_err(|err| err.to_string())?;
-            settings.params.insert(name.clone(), param);
-        }
-    }
-    if let Some(mix) = opt_f64(args, "mix")? {
-        settings.mix = Some((mix as f32).clamp(0.0, 1.0));
-    }
-    crate::ipc::commands::check_settings(manifest, &settings).map_err(|err| err.to_string())?;
     let command = AddEffect::new(
         clips.clone(),
         EffectRef {
@@ -946,9 +998,49 @@ fn apply_effect(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
     })))
 }
 
+/// `effectId` with its `params` and `mix`, checked against the installed package.
+fn effect_settings(
+    catalog: &EffectCatalog,
+    args: &Value,
+) -> Result<(EffectId, EffectSettings), String> {
+    let effect = parse_effect(required_str(args, "effectId")?, "effectId")?;
+    let manifest =
+        crate::ipc::commands::clip_effect(catalog, &effect).map_err(|err| err.to_string())?;
+    let mut settings = EffectSettings::default();
+    if let Some(params) = args.get("params").and_then(Value::as_object) {
+        for (name, value) in params {
+            let param = param_value(manifest, name, value)?;
+            crate::ipc::commands::check_param(manifest, name, &param)
+                .map_err(|err| err.to_string())?;
+            settings.params.insert(name.clone(), param);
+        }
+    }
+    if let Some(mix) = opt_f64(args, "mix")? {
+        settings.mix = Some((mix as f32).clamp(0.0, 1.0));
+    }
+    crate::ipc::commands::check_settings(manifest, &settings).map_err(|err| err.to_string())?;
+    Ok((effect, settings))
+}
+
 fn set_project_format(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
     let state = app.state::<AppState>();
     let current = state.snapshot().settings;
+    let settings = format_settings(args, current)?;
+    if settings != current {
+        let command = SetProjectSettings::new(settings);
+        state_edit(app, |doc| doc.execute(Box::new(command)).map(|_| Some(())))?;
+    }
+    let (width, height, rate) = (settings.width, settings.height, settings.frame_rate);
+    Ok(ToolOutcome::json(&json!({
+        "width": width,
+        "height": height,
+        "aspect": aspect(width, height),
+        "frameRate": rate.num() as f64 / rate.den() as f64,
+    })))
+}
+
+/// `current` with the given `preset`, `width`, `height` and `fps`.
+fn format_settings(args: &Value, current: ProjectSettings) -> Result<ProjectSettings, String> {
     let (mut width, mut height) = match opt_str(args, "preset")? {
         Some("16:9") => (1920, 1080),
         Some("9:16") => (1080, 1920),
@@ -975,28 +1067,12 @@ fn set_project_format(app: &AppHandle, args: &Value) -> Result<ToolOutcome, Stri
         Some(other) => return Err(format!("fps must be 24, 25, 30 or 60, not {other}")),
         None => current.frame_rate,
     };
-    let settings = ProjectSettings {
+    Ok(ProjectSettings {
         width,
         height,
         frame_rate,
         sample_rate: current.sample_rate,
-    };
-    if settings == current {
-        return Ok(ToolOutcome::json(&json!({
-            "width": width,
-            "height": height,
-            "aspect": aspect(width, height),
-            "frameRate": frame_rate.num() as f64 / frame_rate.den() as f64,
-        })));
-    }
-    let command = SetProjectSettings::new(settings);
-    state_edit(app, |doc| doc.execute(Box::new(command)).map(|_| Some(())))?;
-    Ok(ToolOutcome::json(&json!({
-        "width": width,
-        "height": height,
-        "aspect": aspect(width, height),
-        "frameRate": frame_rate.num() as f64 / frame_rate.den() as f64,
-    })))
+    })
 }
 
 async fn export_video(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
@@ -1077,6 +1153,48 @@ fn state_edit<T>(
         .map_err(|err: IpcError| err.to_string())
 }
 
+/// Builds one edit from the project as it is now, runs it as one undo step and returns the project
+/// after it. An edit that would change nothing (or `None`) records nothing.
+fn run_edit(
+    app: &AppHandle,
+    build: impl FnOnce(&Project) -> Result<Option<Box<dyn Command>>, String>,
+) -> Result<Arc<Project>, String> {
+    let mut outcome = Err("the edit did not run".to_owned());
+    state_edit(app, |doc| {
+        let result = edit_document(doc, build);
+        let changed = matches!(result, Ok(true));
+        outcome = result.map(|_| doc.snapshot());
+        Ok(changed.then_some(()))
+    })?;
+    outcome
+}
+
+/// [`run_edit`] on a document. Returns whether it changed.
+fn edit_document(
+    doc: &mut Document,
+    build: impl FnOnce(&Project) -> Result<Option<Box<dyn Command>>, String>,
+) -> Result<bool, String> {
+    let before = doc.snapshot();
+    let Some(mut command) = build(&before)? else {
+        return Ok(false);
+    };
+    let mut trial = (*before).clone();
+    command.apply(&mut trial).map_err(|err| err.to_string())?;
+    let changed = trial != *before;
+    command.revert(&mut trial);
+    if changed {
+        doc.execute(command).map_err(|err| err.to_string())?;
+    }
+    Ok(changed)
+}
+
+fn find_clip(project: &Project, id: ClipId) -> Result<&app_core::Clip, String> {
+    project
+        .clip(id)
+        .map(|(_, clip)| clip)
+        .ok_or_else(|| format!("clip {id:?} is not in the project"))
+}
+
 async fn wait_for_job(
     app: &AppHandle,
     id: JobId,
@@ -1145,6 +1263,29 @@ fn gcd(a: u32, b: u32) -> u32 {
     if b == 0 { a } else { gcd(b, a % b) }
 }
 
+/// The exact timeline time a client means by `time`: a clip edge at most a millisecond away, else
+/// the nearest project frame. The tools print times in whole milliseconds, so an `endSec` that
+/// comes back as a start would otherwise overlap the clip before it or leave a gap too small to see
+/// (and then the two clips have no cut for a transition).
+fn timeline_time(project: &Project, time: Time) -> Time {
+    let distance = |edge: &Time| (*edge - time).flicks().unsigned_abs();
+    let edge = project
+        .clips()
+        .flat_map(|clip| [clip.start, clip.end()])
+        .min_by_key(distance)
+        .filter(|edge| distance(edge) <= app_core::FLICKS_PER_SECOND.unsigned_abs() / 1000);
+    edge.unwrap_or_else(|| {
+        let rate = project.settings.frame_rate;
+        let frame = rate.frame_duration().flicks();
+        Time::from_frames((time.flicks() + frame / 2).div_euclid(frame), rate)
+    })
+}
+
+/// A model value without the noise of `f32` to `f64` (0.1, not 0.10000000149).
+fn number(value: f32) -> f64 {
+    (f64::from(value) * 10_000.0).round() / 10_000.0
+}
+
 /// Seconds with millisecond precision: enough for an LLM, short in the context window.
 fn seconds(time: Time) -> f64 {
     (time.as_seconds_f64() * 1000.0).round() / 1000.0
@@ -1170,6 +1311,24 @@ fn parse_color(value: &str) -> Result<app_core::Rgba8, String> {
     normalized
         .parse()
         .map_err(|_| format!("'{value}' is not a colour like #RRGGBB or #RRGGBBAA"))
+}
+
+/// The default title style with the given `fontSize` (pixels of the canvas) and `color`.
+fn text_style(args: &Value, canvas_height: u32) -> Result<app_core::TextStyle, String> {
+    let mut style = app_core::TextStyle::default();
+    if let Some(size) = opt_f64(args, "fontSize")? {
+        style.size = (size / f64::from(canvas_height.max(1))).clamp(0.01, 1.0) as f32;
+    }
+    if let Some(color) = opt_str(args, "color")? {
+        style.fill.color = parse_color(color)?;
+    }
+    Ok(style)
+}
+
+/// `positionY` of captions: the tools speak 0 = top .. 1 = bottom, the model uses canvas heights
+/// from the centre.
+fn caption_position(args: &Value) -> Result<f32, String> {
+    Ok(opt_f64(args, "positionY")?.unwrap_or(0.85).clamp(0.0, 1.0) as f32 - 0.5)
 }
 
 // ---- Argument parsing -------------------------------------------------------------------------
@@ -1218,6 +1377,22 @@ fn opt_f64(args: &Value, key: &str) -> Result<Option<f64>, String> {
     }
 }
 
+/// A number within `range`, or an error that names the key and the range.
+fn ranged(
+    args: &Value,
+    key: &str,
+    range: std::ops::RangeInclusive<f64>,
+) -> Result<Option<f32>, String> {
+    match opt_f64(args, key)? {
+        Some(value) if !range.contains(&value) => Err(format!(
+            "{key} must be within {}..={}, not {value}",
+            range.start(),
+            range.end()
+        )),
+        value => Ok(value.map(|value| value as f32)),
+    }
+}
+
 fn opt_u32(args: &Value, key: &str) -> Result<Option<u32>, String> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(None),
@@ -1247,6 +1422,13 @@ fn opt_time(args: &Value, key: &str) -> Result<Option<Time>, String> {
     opt_f64(args, key)?.map(time_from_seconds).transpose()
 }
 
+fn opt_duration(args: &Value, key: &str) -> Result<Option<Time>, String> {
+    match opt_time(args, key)? {
+        Some(time) if time <= Time::ZERO => Err(format!("{key} must be positive")),
+        time => Ok(time),
+    }
+}
+
 /// `f64` seconds to flicks, rounded to the nearest flick, within what IPC carries exactly.
 fn time_from_seconds(value: f64) -> Result<Time, String> {
     if !value.is_finite() {
@@ -1261,6 +1443,40 @@ fn time_from_seconds(value: f64) -> Result<Time, String> {
 
 fn parse_uuid(value: &str, key: &str) -> Result<Uuid, String> {
     Uuid::parse_str(value).map_err(|_| format!("{key} '{value}' is not a UUID"))
+}
+
+fn opt_track_id(args: &Value, key: &str) -> Result<Option<app_core::TrackId>, String> {
+    opt_str(args, key)?
+        .map(|id| parse_uuid(id, key).map(app_core::TrackId))
+        .transpose()
+}
+
+fn parse_effect(value: &str, key: &str) -> Result<EffectId, String> {
+    value
+        .parse()
+        .map_err(|_| format!("{key} '{value}' is not a kebab-case package id"))
+}
+
+/// A package id, or `null` for none. Leaving the key out is an error, so nothing is removed by
+/// accident.
+fn nullable_effect(args: &Value, key: &str) -> Result<Option<EffectId>, String> {
+    if args.get(key).is_none() {
+        return Err(format!("{key} is required (null removes)"));
+    }
+    opt_str(args, key)?
+        .map(|id| parse_effect(id, key))
+        .transpose()
+}
+
+/// `None` when the key is left out, `Some(None)` for `null` (no paint).
+fn nullable_color(args: &Value, key: &str) -> Result<Option<Option<app_core::Rgba8>>, String> {
+    if args.get(key).is_none() {
+        return Ok(None);
+    }
+    opt_str(args, key)?
+        .map(|color| parse_color(color).map_err(|err| format!("{key}: {err}")))
+        .transpose()
+        .map(Some)
 }
 
 fn required_uuid(args: &Value, key: &str) -> Result<Uuid, String> {
@@ -1328,6 +1544,44 @@ fn param_value(
     }
 }
 
+/// A parameter value in the form [`param_value`] reads.
+fn param_json(value: &ParamValue) -> Value {
+    let point = |p: &app_core::Vec2| json!({ "x": number(p.x), "y": number(p.y) });
+    match value {
+        ParamValue::Number(value) => json!(number(*value)),
+        ParamValue::Bool(value) => json!(value),
+        ParamValue::Choice(value) => json!(value),
+        ParamValue::Color(color) => json!(color.to_string()),
+        ParamValue::Point(value) => point(value),
+        ParamValue::Curve(points) => points.iter().map(point).collect(),
+    }
+}
+
+/// What a package says about one of its parameters.
+fn param_spec_json(param: &ParamSpec) -> Value {
+    let mut json = json!({
+        "id": param.id,
+        "type": param.kind.keyword(),
+        "name": param.name.get("en"),
+        "default": param_json(&param.kind.default_value()),
+    });
+    match &param.kind {
+        ParamType::Float { min, max, .. } => {
+            json["min"] = json!(number(*min));
+            json["max"] = json!(number(*max));
+        }
+        ParamType::Int { min, max, .. } => {
+            json["min"] = json!(min);
+            json["max"] = json!(max);
+        }
+        ParamType::Choice { options, .. } => {
+            json["options"] = options.iter().map(|option| json!(option.id)).collect();
+        }
+        _ => {}
+    }
+    json
+}
+
 /// A `{ "x", "y" }` object.
 fn point_value(value: &Value) -> Option<app_core::Vec2> {
     let axis = |key| value.get(key).and_then(Value::as_f64).map(|v| v as f32);
@@ -1340,6 +1594,103 @@ fn point_value(value: &Value) -> Option<app_core::Vec2> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The catalog and `dispatch` are two lists of the same names, in two crates.
+    #[test]
+    fn the_catalog_and_the_dispatch_match() {
+        let source = include_str!("handlers.rs");
+        let arms = source
+            .split_once("match tool {")
+            .and_then(|(_, rest)| rest.split_once("other => Err("))
+            .map(|(arms, _)| arms)
+            .expect("the dispatch match");
+        let mut handled: Vec<&str> = arms
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix('"')?.split_once("\" =>"))
+            .map(|(name, _)| name)
+            .collect();
+        let mut listed: Vec<&str> = mcp::tools::all_tools().iter().map(|t| t.name).collect();
+        handled.sort_unstable();
+        listed.sort_unstable();
+        assert_eq!(handled, listed);
+    }
+
+    #[test]
+    fn printed_times_come_back_as_the_times_they_were() {
+        let (doc, _, second) = testing::document();
+        let mut project = doc.project().clone();
+        let rate = project.settings.frame_rate;
+        let near = |seconds: f64| time_from_seconds(seconds).unwrap();
+        assert_eq!(
+            timeline_time(&project, near(1.033)),
+            Time::from_frames(31, rate)
+        );
+        // A clip whose end is off the frame grid, like most recordings.
+        let main = project.main_index().unwrap();
+        let end = Time::from_seconds(10) + Time::from_flicks(7_654_321);
+        let clip = project.tracks[main]
+            .clips
+            .iter_mut()
+            .find(|c| c.id == second)
+            .unwrap();
+        clip.duration = end - clip.start;
+        assert_eq!(timeline_time(&project, near(seconds(end))), end);
+    }
+
+    #[test]
+    fn the_summary_reports_what_the_tools_set() {
+        let (mut doc, a, _) = testing::document();
+        let catalog = testing::catalog();
+        let effect = app_core::command::AddEffect::new(
+            vec![a],
+            app_core::effects::EffectRef {
+                id: "adjust".parse().unwrap(),
+                version: catalog.get(&"adjust".parse().unwrap()).unwrap().version,
+            },
+            effect_settings(
+                &catalog,
+                &json!({ "effectId": "adjust", "params": { "exposure": 0.5 } }),
+            )
+            .unwrap()
+            .1,
+        );
+        doc.execute(Box::new(effect)).unwrap();
+        doc.execute(Box::new(SetClipProperty::new(
+            vec![a],
+            PropertyValue::Opacity(0.5),
+        )))
+        .unwrap();
+        let project = doc.project();
+        let (track, clip) = project.clip(a).unwrap();
+        let view = ClipView::new(clip, project.tracks[track].kind, project, &catalog);
+        let json = clip_json(&view);
+        assert_eq!(json["transform"], json!({ "opacity": 0.5 }));
+        assert_eq!(json["color"], "#c81e1eff");
+        assert_eq!(
+            json["effects"],
+            json!([{ "effectId": "adjust", "params": { "exposure": 0.5 } }])
+        );
+        assert!(json.get("keyframes").is_none());
+        assert!(json["transition"].is_null());
+    }
+
+    #[test]
+    fn package_parameters_list_their_range() {
+        let catalog = testing::catalog();
+        let manifest = catalog.get(&"glitch".parse().unwrap()).unwrap();
+        let spec = param_spec_json(manifest.param("strength").unwrap());
+        for key in ["default", "min", "max"] {
+            assert!(spec[key].is_number(), "{key} in {spec}");
+        }
+        let manifest = catalog.get(&"slide".parse().unwrap()).unwrap();
+        let spec = param_spec_json(manifest.param("direction").unwrap());
+        assert!(
+            spec["options"]
+                .as_array()
+                .unwrap()
+                .contains(&spec["default"])
+        );
+    }
 
     #[test]
     fn seconds_and_flicks_round_trip() {

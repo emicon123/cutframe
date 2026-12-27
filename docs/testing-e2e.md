@@ -107,6 +107,7 @@ build on the dev PC.
 | `fixtures.ts` | `test`/`expect`; `page` is the app's page; `app.restart(quitApp)` quits (File → Exit) and starts the app again with the same data folder; `workDir()` is the run's scratch folder (projects, exports, copied fixtures) |
 | `ui.ts` | `newProject`, `goHome`, `menu(page, "file", "save")`, `queueDialogs`, `importMedia`, `appendToTimeline`, `clickClip`, `drag`, `clickRuler`, `snapshot`, `waitForSnapshot`, `playhead`, `copyFixture`, `quitApp` |
 | `preview.ts` | `readPreview(page, w, h)` fetches `http://media.localhost/preview/frame?w=&h=` from the page (retries while `503`; the first answer may come before the decoder has delivered a new clip's frame and be black), `readDrawnPreview(page, drawn?)` reads until `drawn` holds (default: anything lit), for the first read after adding a clip, `settledPreview` waits until two reads show the same picture (after a seek or a source change), `savePreview` writes a PNG and attaches it, `compareFrames`/`expectFramesMatch` use the tolerance of `crates/engine/tests/golden.rs` (max channel difference 2, at most 0.1 % of pixels off by more than 1), `psnr` and `worstBlockDifference` compare lossy copies, `litShare`, `meanColor`, `meanLitColor` |
+| `mcp.ts` | `McpClient` (an AI client over `cutframe --mcp`: `call`, `refusal`, `frame`) and `editThroughMcp`, the scripted edit |
 | `ffprobe.ts` | `ffprobe(file)` with `.ffmpeg/bin/ffprobe.exe` (JSON streams and format) |
 | `paths.ts` | `fixture(name)`: `crates/engine/tests/fixtures/media/` (generated, licence-clean media) |
 
@@ -156,6 +157,7 @@ for the user (PowerShell): `[Environment]::SetEnvironmentVariable('CUTFRAME_TEST
 | `30-auto-reframe` | task 0770 (F3.40) | the panned face clip in a 9:16 canvas: fills it, position keys keep the head in view, one undo step |
 | `31-frame-effects` | task 0780 (F3.35-F3.37, F3.42) | the moving disc at half speed: *Blend* and *Smooth* each change the picture between two source frames, so do motion blur and noise reduction, and everything off gives the picture from before |
 | `32-audio-sync` | task 0810 (F3.58) | a made-up recorder that ran 4 s before a film with the same, quieter sound: *Sync by audio* from the Edit menu cuts those 4 s within one frame, the film stays, one undo |
+| `33-mcp-edit` | task 0920 | `cutframe --mcp` (`e2e/src/mcp.ts`) makes a whole video over stdio from the home screen: two films, cut, dissolve, keyframed zoom, in/out animations, mute, shape, title, adjustment layer, SRT in and out, save, 720p export (ffprobe), reopen; every edit shows in the editor and is one undo step; refusals for used media, existing files and unsaved work; real footage with `CUTFRAME_TEST_MEDIA`, else fixtures |
 
 ## 3. Interactive testing with Playwright MCP: `pnpm e2e:app`
 

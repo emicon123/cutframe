@@ -25,7 +25,7 @@ pub fn all_tools() -> Vec<ToolDefinition> {
     vec![
         ToolDefinition {
             name: "get_project_summary",
-            description: "Read the open Cutframe project summary: resolution, fps, duration in seconds, playhead position, tracks, clips (IDs, names, start/end in seconds, speed or speed curve points (x 0..=10000 over the clip, speed in percent), text, effects), media count, and undo/redo availability.",
+            description: "Read the open Cutframe project summary: resolution, fps, duration in seconds, playhead position, file path and unsaved changes, tracks (top to bottom, with muted/hidden/locked), clips (IDs, names, start/end in seconds, speed or speed curve points (x 0..=10000 over the clip, speed in percent), text, effects, transition into the next clip, shape style, colour), media count, and undo/redo availability. A clip's transform, volume, keyframes (atSec on the timeline) and in/out/combo animations are listed only when set: a value that is missing is the default (centred, scale 1, opacity 1, no crop, volume 1).",
             input_schema: empty_object_schema(),
         },
         ToolDefinition {
@@ -364,5 +364,495 @@ pub fn all_tools() -> Vec<ToolDefinition> {
                 "additionalProperties": false
             }),
         },
+        // ---- Transform, keyframes and clip animations ----
+        ToolDefinition {
+            name: "set_clip_property",
+            description: "Set the transform, opacity, crop or volume of one or more clips (one undo step). Without atSec the value holds for the whole clip. With atSec it becomes a keyframe at that timeline time, created when missing, so two calls with different atSec make a move, zoom or fade. Returns the clips' transform and keyframes.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "clipIds": clip_ids_schema(),
+                    "positionX": { "type": "number", "minimum": -100.0, "maximum": 100.0, "description": "Offset of the clip's centre from the canvas centre in canvas widths (0 = centred, 0.5 = centre on the right edge)." },
+                    "positionY": { "type": "number", "minimum": -100.0, "maximum": 100.0, "description": "Offset of the clip's centre from the canvas centre in canvas heights (0 = centred, 0.5 = centre on the bottom edge)." },
+                    "scale": { "type": "number", "minimum": 0.01, "maximum": 100.0, "description": "Uniform size factor (1 = as fitted to the canvas, 1.2 = 20% larger). Excludes scaleX and scaleY." },
+                    "scaleX": { "type": "number", "minimum": 0.01, "maximum": 100.0 },
+                    "scaleY": { "type": "number", "minimum": 0.01, "maximum": 100.0 },
+                    "rotation": { "type": "number", "minimum": -36000.0, "maximum": 36000.0, "description": "Degrees, clockwise." },
+                    "opacity": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                    "cropLeft": { "type": "number", "minimum": 0.0, "maximum": 0.99, "description": "Part of the picture's width cut off on the left (0.1 = 10%). The other crop values work the same way." },
+                    "cropTop": { "type": "number", "minimum": 0.0, "maximum": 0.99 },
+                    "cropRight": { "type": "number", "minimum": 0.0, "maximum": 0.99 },
+                    "cropBottom": { "type": "number", "minimum": 0.0, "maximum": 0.99 },
+                    "volume": { "type": "number", "minimum": 0.0, "maximum": 4.0, "description": "Linear gain (1 = unchanged); use it with atSec for volume keyframes." },
+                    "atSec": { "type": "number", "minimum": 0.0, "description": "Timeline time of the keyframe, inside every listed clip; rounded to a project frame. Required when the property already has keyframes." },
+                    "easing": easing_schema("Curve from this keyframe to the next one (default: linear). Needs atSec.")
+                },
+                "required": ["clipIds"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "toggle_keyframe",
+            description: "The keyframe diamond: for each clip and property, add a keyframe at atSec holding the value shown there, or remove the one that is there. Use it to pin a value before or after a move.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "clipIds": clip_ids_schema(),
+                    "properties": properties_schema(),
+                    "atSec": { "type": "number", "minimum": 0.0, "description": "Timeline time, inside every listed clip." }
+                },
+                "required": ["clipIds", "properties", "atSec"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "remove_keyframes",
+            description: "Delete the keyframes of the given properties at atSec. A property that loses its last keyframe keeps that value for the whole clip.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "clipIds": clip_ids_schema(),
+                    "properties": properties_schema(),
+                    "atSec": { "type": "number", "minimum": 0.0, "description": "Timeline time of the keyframes, as listed in get_project_summary." }
+                },
+                "required": ["clipIds", "properties", "atSec"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "clear_animation",
+            description: "Drop every keyframe of the given properties (default: all of them); each keeps the value it has at atSec for the whole clip. Does not touch in/out/combo animations.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "clipIds": clip_ids_schema(),
+                    "properties": properties_schema(),
+                    "atSec": { "type": "number", "minimum": 0.0, "description": "Timeline time whose value stays (default: current playhead)." }
+                },
+                "required": ["clipIds"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "set_keyframe_easing",
+            description: "Set the curve from a keyframe to the next one, for the keyframes at atSec or for all keyframes of the given properties.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "clipIds": clip_ids_schema(),
+                    "properties": properties_schema(),
+                    "atSec": { "type": "number", "minimum": 0.0, "description": "Timeline time of the keyframes (default: every keyframe)." },
+                    "easing": easing_schema("The curve.")
+                },
+                "required": ["clipIds", "properties", "easing"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "list_animations",
+            description: "List the installed clip animations (fade, slide, zoom, text reveals...) with their effectId, the slots they fill (in, out, combo) and default durations.",
+            input_schema: empty_object_schema(),
+        },
+        ToolDefinition {
+            name: "set_clip_animation",
+            description: "Set or clear the in, out or combo animation of one or more visual clips. A combo replaces in and out, and the other way round.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "clipIds": clip_ids_schema(),
+                    "slot": slot_schema(),
+                    "effectId": { "type": ["string", "null"], "description": "Animation id from list_animations that fills this slot; null clears the slot." },
+                    "durationSec": { "type": "number", "exclusiveMinimum": 0.0, "description": "Length of the animation (default: the package's default)." }
+                },
+                "required": ["clipIds", "slot", "effectId"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "set_clip_animation_duration",
+            description: "Change the length of an in, out or combo animation that is already set.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "clipIds": clip_ids_schema(),
+                    "slot": slot_schema(),
+                    "durationSec": { "type": "number", "exclusiveMinimum": 0.0 }
+                },
+                "required": ["clipIds", "slot", "durationSec"],
+                "additionalProperties": false
+            }),
+        },
+        // ---- Transitions ----
+        ToolDefinition {
+            name: "list_transitions",
+            description: "List the installed transitions with their effectId, default duration and parameters (type, default, range or options).",
+            input_schema: empty_object_schema(),
+        },
+        ToolDefinition {
+            name: "set_transition",
+            description: "Put a transition on the cut after each listed clip, replace it, or remove it. Clips without another clip starting exactly at their end are skipped; the answer lists applied and skipped clips. The duration is shortened when the clips are too short for it.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "clipIds": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "The clips before the cuts." },
+                    "effectId": { "type": ["string", "null"], "description": "Transition id from list_transitions; null removes the transitions." },
+                    "durationSec": { "type": "number", "exclusiveMinimum": 0.0, "description": "Whole length, centred on the cut (default: the replaced transition's, else the package's default)." },
+                    "params": { "type": "object", "description": "Optional map of parameter id -> value (see list_transitions); replaces the current parameters." }
+                },
+                "required": ["clipIds", "effectId"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "set_transition_duration",
+            description: "Change the length of the transition after a clip (shortened when the clips are too short for it).",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "clipId": { "type": "string", "description": "The clip before the cut." },
+                    "durationSec": { "type": "number", "exclusiveMinimum": 0.0 }
+                },
+                "required": ["clipId", "durationSec"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "set_transition_param",
+            description: "Set one parameter of the transition after a clip.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "clipId": { "type": "string", "description": "The clip before the cut." },
+                    "param": { "type": "string", "description": "Parameter id from list_transitions." },
+                    "value": {
+                        "type": ["number", "boolean", "string", "object"],
+                        "description": "A number, a boolean, a colour like #RRGGBB, an option id or a point {x, y}, as the parameter's type says."
+                    }
+                },
+                "required": ["clipId", "param", "value"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "apply_transition_to_all_cuts",
+            description: "Put the same transition on every cut of a track in one undo step, or remove all of them.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "trackId": { "type": "string", "description": "A video track (default: the main track)." },
+                    "effectId": { "type": ["string", "null"], "description": "Transition id from list_transitions; null removes the transitions." },
+                    "durationSec": { "type": "number", "exclusiveMinimum": 0.0, "description": "Whole length, centred on each cut." },
+                    "params": { "type": "object", "description": "Optional map of parameter id -> value (see list_transitions)." }
+                },
+                "required": ["effectId"],
+                "additionalProperties": false
+            }),
+        },
+        // ---- Tracks, shapes, colour cards, adjustment layers, media bin ----
+        ToolDefinition {
+            name: "add_track",
+            description: "Add an empty track. Tracks are listed top to bottom: video, text and adjustment tracks go above the main track, audio tracks below it. Caption tracks come from generate_captions and import_subtitles.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "kind": { "type": "string", "enum": ["video", "audio", "text", "adjustment"] },
+                    "index": { "type": "integer", "minimum": 0, "description": "Position from the top (0), moved into the section that fits the kind (default: the bottom of that section)." }
+                },
+                "required": ["kind"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "remove_track",
+            description: "Remove a track together with every clip on it (undoable). The main track cannot be removed.",
+            input_schema: json!({
+                "type": "object",
+                "properties": { "trackId": { "type": "string" } },
+                "required": ["trackId"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "move_track",
+            description: "Move a track to another position from the top, inside its section (overlays above the main track, audio below it). Higher tracks draw over lower ones.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "trackId": { "type": "string" },
+                    "index": { "type": "integer", "minimum": 0, "description": "The position it has afterwards (top = 0)." }
+                },
+                "required": ["trackId", "index"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "set_track_flag",
+            description: "Mute (no sound), hide (no picture) or lock (no edits) a track, or turn that off again.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "trackId": { "type": "string" },
+                    "flag": { "type": "string", "enum": ["muted", "hidden", "locked"] },
+                    "value": { "type": "boolean" }
+                },
+                "required": ["trackId", "flag", "value"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "add_shape",
+            description: "Add a vector shape clip (white fill by default) over the video. Without trackId it goes on the topmost overlay track that is free there, or on a new one.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "shape": { "type": "string", "enum": ["rectangle", "ellipse", "arrow", "line"], "description": "An ellipse with equal width and height (the default) is a circle; an arrow points right (rotate it with set_clip_property)." },
+                    "startSec": { "type": "number", "minimum": 0.0 },
+                    "durationSec": { "type": "number", "exclusiveMinimum": 0.0, "description": "Default: 5." },
+                    "trackId": { "type": "string", "description": "A video track to put it on." },
+                    "positionX": { "type": "number", "minimum": -100.0, "maximum": 100.0, "description": "Offset from the canvas centre in canvas widths (-0.5 left edge .. 0.5 right edge)." },
+                    "positionY": { "type": "number", "minimum": -100.0, "maximum": 100.0, "description": "Offset from the canvas centre in canvas heights (-0.5 top edge .. 0.5 bottom edge)." },
+                    "width": { "type": "number", "minimum": 0.001, "maximum": 4.0, "description": "In canvas widths." },
+                    "height": { "type": "number", "minimum": 0.001, "maximum": 4.0, "description": "Also in canvas widths, so equal width and height make a square." },
+                    "cornerRadius": { "type": "number", "minimum": 0.0, "maximum": 0.5, "description": "Rectangles: fraction of the shorter side." },
+                    "fill": { "type": ["string", "null"], "description": "Hex colour like #FFCC00 or #RRGGBBAA; null for no fill (then give strokeColor)." },
+                    "strokeColor": { "type": ["string", "null"], "description": "Outline colour; null for no outline (default)." },
+                    "strokeWidth": { "type": "number", "minimum": 0.0005, "maximum": 0.25, "description": "Outline width in canvas widths (default: 0.005)." }
+                },
+                "required": ["shape", "startSec"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "update_shape_style",
+            description: "Change the size, corners, fill or outline of shape clips; fields left out stay as they are.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "clipIds": clip_ids_schema(),
+                    "width": { "type": "number", "minimum": 0.001, "maximum": 4.0, "description": "In canvas widths." },
+                    "height": { "type": "number", "minimum": 0.001, "maximum": 4.0, "description": "In canvas widths." },
+                    "cornerRadius": { "type": "number", "minimum": 0.0, "maximum": 0.5 },
+                    "fill": { "type": ["string", "null"], "description": "Hex colour; null for no fill." },
+                    "strokeColor": { "type": ["string", "null"], "description": "Outline colour; null for no outline." },
+                    "strokeWidth": { "type": "number", "minimum": 0.0005, "maximum": 0.25, "description": "In canvas widths." }
+                },
+                "required": ["clipIds"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "add_color_clip",
+            description: "Add a colour card: a clip that fills the canvas with one colour, e.g. behind a title or as an intro.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "color": { "type": "string", "description": "Hex colour like #101010." },
+                    "durationSec": { "type": "number", "exclusiveMinimum": 0.0, "description": "Default: 5." },
+                    "placement": {
+                        "type": "string",
+                        "enum": ["append", "insert", "overlay", "drop"],
+                        "description": "append: end of the main track (default); insert: into the main track at the cut nearest atSec, later clips move; overlay: a free track above the video; drop: on trackId."
+                    },
+                    "atSec": { "type": "number", "minimum": 0.0, "description": "Timeline start in seconds (required for insert, overlay, drop)." },
+                    "trackId": { "type": "string", "description": "Target video track for drop placement." }
+                },
+                "required": ["color"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "add_adjustment_layer",
+            description: "Add an adjustment layer: one filter, adjustment or effect over everything below it for its time range. Add more effects to it with apply_effect.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "effectId": { "type": "string", "description": "Effect id from list_effects." },
+                    "startSec": { "type": "number", "minimum": 0.0 },
+                    "durationSec": { "type": "number", "exclusiveMinimum": 0.0, "description": "Default: 5." },
+                    "trackId": { "type": "string", "description": "An adjustment track (default: a new one on top)." },
+                    "mix": { "type": "number", "minimum": 0.0, "maximum": 1.0, "description": "Intensity, for packages that have one." },
+                    "params": { "type": "object", "description": "Optional map of parameter id -> value, as in apply_effect." }
+                },
+                "required": ["effectId", "startSec"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "remove_media",
+            description: "Remove media items from the project's media bin, e.g. a wrong import (the files on disk stay). Refused while clips use them.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "mediaIds": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Ids from list_media." }
+                },
+                "required": ["mediaIds"],
+                "additionalProperties": false
+            }),
+        },
+        // ---- Project files and subtitles ----
+        ToolDefinition {
+            name: "save_project",
+            description: "Save the project to its file. Fails when it has none yet: use save_project_as.",
+            input_schema: empty_object_schema(),
+        },
+        ToolDefinition {
+            name: "save_project_as",
+            description: "Save the project to a new .cutframe file, which becomes the project's file.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Absolute path; .cutframe is added when it has no extension." },
+                    "overwrite": { "type": "boolean", "description": "Replace another existing file (default: false)." }
+                },
+                "required": ["path"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "open_project",
+            description: "Open a .cutframe project file in place of the open project; this clears the undo history. Refused while the open project has unsaved changes.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Absolute path of the project file." },
+                    "discardUnsaved": { "type": "boolean", "description": "Lose the open project's unsaved changes (default: false). Only when the user agreed." }
+                },
+                "required": ["path"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "new_project",
+            description: "Start an empty project in place of the open one; this clears the undo history. Refused while the open project has unsaved changes.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "description": "Project name." },
+                    "preset": { "type": "string", "enum": ["16:9", "9:16", "1:1", "4:5"], "description": "Canvas preset (default: 16:9 at 1920x1080)." },
+                    "width": { "type": "integer", "minimum": 16, "maximum": 7680 },
+                    "height": { "type": "integer", "minimum": 16, "maximum": 4320 },
+                    "fps": { "type": "integer", "enum": [24, 25, 30, 60], "description": "Default: 30." },
+                    "discardUnsaved": { "type": "boolean", "description": "Lose the open project's unsaved changes (default: false). Only when the user agreed." }
+                },
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "import_subtitles",
+            description: "Import a subtitle file (.srt, .ass, .ssa or .lrc) as a new caption track.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Absolute path of the subtitle file." },
+                    "fontSize": { "type": "number", "minimum": 8.0, "maximum": 400.0, "description": "In canvas pixels. An .ass file's own style wins." },
+                    "color": { "type": "string", "description": "Hex colour like #FFFFFF." },
+                    "positionY": { "type": "number", "minimum": 0.0, "maximum": 1.0, "description": "Vertical position 0=top..1=bottom (default: 0.85)." }
+                },
+                "required": ["path"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "export_subtitles",
+            description: "Write a caption track to a .srt file (with times) or a .txt file (text only).",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Absolute path of the file to write." },
+                    "trackId": { "type": "string", "description": "The caption track (required when there are several)." },
+                    "format": { "type": "string", "enum": ["srt", "txt"], "description": "Default: the path's extension." },
+                    "overwrite": { "type": "boolean", "description": "Replace an existing file (default: false)." }
+                },
+                "required": ["path"],
+                "additionalProperties": false
+            }),
+        },
     ]
+}
+
+/// `clipIds` of the tools that edit several clips at once.
+fn clip_ids_schema() -> Value {
+    json!({ "type": "array", "items": { "type": "string" }, "minItems": 1 })
+}
+
+/// The animatable clip properties.
+fn properties_schema() -> Value {
+    json!({
+        "type": "array",
+        "items": {
+            "type": "string",
+            "enum": ["position", "scale", "rotation", "opacity", "crop", "volume"]
+        },
+        "minItems": 1,
+        "description": "Clips without a property (e.g. volume on a silent clip) are skipped for it."
+    })
+}
+
+fn slot_schema() -> Value {
+    json!({
+        "type": "string",
+        "enum": ["in", "out", "combo"],
+        "description": "in: at the clip's start; out: at its end; combo: over the whole clip."
+    })
+}
+
+fn easing_schema(purpose: &str) -> Value {
+    json!({
+        "description": format!("{purpose} A name, or a custom curve like CSS cubic-bezier: {{\"bezier\": {{\"x1\", \"y1\", \"x2\", \"y2\"}}}} with x in 0..=1 and y in -1..=2."),
+        "anyOf": [
+            { "type": "string", "enum": ["linear", "easeIn", "easeOut", "easeInOut", "hold"] },
+            {
+                "type": "object",
+                "properties": {
+                    "bezier": {
+                        "type": "object",
+                        "properties": {
+                            "x1": { "type": "number" },
+                            "y1": { "type": "number" },
+                            "x2": { "type": "number" },
+                            "y2": { "type": "number" }
+                        },
+                        "required": ["x1", "y1", "x2", "y2"],
+                        "additionalProperties": false
+                    }
+                },
+                "required": ["bezier"],
+                "additionalProperties": false
+            }
+        ]
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    #[test]
+    fn every_schema_is_a_closed_object_whose_required_keys_exist() {
+        let mut names = HashSet::new();
+        for tool in all_tools() {
+            assert!(names.insert(tool.name), "{} is listed twice", tool.name);
+            assert!(!tool.description.is_empty(), "{}", tool.name);
+            let schema = &tool.input_schema;
+            assert_eq!(schema["type"], "object", "{}", tool.name);
+            assert_eq!(schema["additionalProperties"], false, "{}", tool.name);
+            let properties = schema["properties"].as_object().unwrap();
+            for (key, property) in properties {
+                assert!(
+                    property.get("type").is_some() || property.get("anyOf").is_some(),
+                    "{}: {key} has no type",
+                    tool.name
+                );
+            }
+            for key in schema["required"].as_array().into_iter().flatten() {
+                assert!(
+                    properties.contains_key(key.as_str().unwrap()),
+                    "{}: {key} is required but not described",
+                    tool.name
+                );
+            }
+        }
+    }
 }

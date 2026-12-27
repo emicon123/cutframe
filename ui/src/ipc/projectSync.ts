@@ -9,6 +9,16 @@ import { useProjectStore } from "@/stores/projectStore";
 import { useUiStore } from "@/stores/uiStore";
 
 /**
+ * On the home screen the model holds a fresh untitled project. A project with a file or with edits
+ * there was opened or changed by an AI client (`mcp-server.md`), so the editor has to show it.
+ */
+function leaveHome(): void {
+  const { view, setView } = useUiStore.getState();
+  const state = useProjectStore.getState().state;
+  if (view === "home" && state && (state.filePath !== null || state.dirty)) setView("editor");
+}
+
+/**
  * Keeps the project store in sync with Rust: subscribes to `projectChanged` (and `quitRequested`,
  * answered with the unsaved-changes prompt; `openFileRequested`, a project double-clicked while
  * the app runs; `appInfoChanged`, a GPU change at runtime) first, cancels any stale gesture, then
@@ -27,7 +37,10 @@ export function startProjectSync(): () => void {
   const { setInfo, reportError } = useAppStore.getState();
 
   void Promise.all([
-    events.projectChanged.listen((event) => apply(event.payload)),
+    events.projectChanged.listen((event) => {
+      apply(event.payload);
+      leaveHome();
+    }),
     events.quitRequested.listen((event) => void fileActions.requestClose(event.payload.exporting)),
     events.openFileRequested.listen((event) => void fileActions.openPath(event.payload.path)),
     events.appInfoChanged.listen((event) => applyAppInfoChange(event.payload)),

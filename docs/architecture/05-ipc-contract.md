@@ -490,11 +490,12 @@ last generation `seek`, `stepFrames` or `setPlaybackTarget` returned; `playheadS
 `scrub` at most once per animation frame while the ruler is dragged and `exact` on press, release
 and jumps. The tick's `time` is media time while `target` is a media item, and never the skim time.
 
-### 4.9 AI connector (MCP, tasks 0900/0910)
+### 4.9 AI connector (MCP, tasks 0900/0910/0920)
 
 The local MCP bridge is described in [01](01-system-context.md) §1.1 and `docs/design/mcp-server.md`.
 The UI only reads its state and asks for client snippets; the AI client's own calls do not go
-through these commands.
+through these commands. Its edits do arrive as `project-changed`, and one that opens or changes a
+project while the home screen shows brings the editor up.
 
 | Command | Arguments | Returns | Notes |
 |---|---|---|---|
