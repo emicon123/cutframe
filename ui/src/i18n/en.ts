@@ -331,6 +331,22 @@ export const en = {
     beats: "Beats…",
     autoReframe: "Auto reframe",
     sceneCuts: "Split at scene cuts",
+    /** F3.58: moves the selected clips to where they hear the same. */
+    syncByAudio: "Sync by audio",
+    audioSync: {
+      synced: (clips: number) => (clips === 1 ? "1 clip synced" : `${clips} clips synced`),
+      trimmed: "What was recorded before the start of the timeline was cut off.",
+      unmatched: (clips: number) =>
+        clips === 1
+          ? "1 clip has no sound in common with the others and stayed in place."
+          : `${clips} clips have no sound in common with the others and stayed in place.`,
+      drift: (ms: number) =>
+        `The devices ran at slightly different speeds: the sound is up to ${ms} ms off at the ends. Split the clip and sync the parts to fix it.`,
+      none: "No common sound found",
+      noneHint: "The clips have to share at least 3 seconds of the same sound.",
+      failed: "The clips could not be synced",
+      clipChanged: "A clip was changed in the meantime. Try again.",
+    },
     /** F2.69 (task 0560): places 2-4 selected clips side by side, in rows or a grid. */
     splitScreen: {
       hint: "Split screen: select 2 to 4 clips that draw",
@@ -936,6 +952,7 @@ export const en = {
       stabilizeClip: "Stabilise Clip",
       removeStabilization: "Turn Off Stabilisation",
       autoReframe: "Auto Reframe",
+      syncByAudio: "Sync by Audio",
       restoreVersion: "Restore Version",
     } satisfies Record<HistoryLabel, string>,
     /** Shown for a key this UI build does not know. */
@@ -1133,6 +1150,7 @@ export const en = {
         analysingNoise: "Learning the noise",
         analysingSpeech: "Listening for pauses",
         detectingBeats: "Detecting beats",
+        comparingSounds: "Comparing the sound",
         copyingFiles: "Collecting project files",
         synthesisingSpeech: "Reading aloud",
         aligningTake: "Aligning the voiceover",

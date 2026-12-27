@@ -168,6 +168,10 @@ audio thread.
 same blocks of a single clip through a short FFT and keeps one value per 10 ms, the spectral flux, for the
 beat tracker in `app_core::beats`.
 
+**Sync by audio** (`crates/engine/src/audio_sync.rs`, task 0810, design `audio-sync.md` §3): `SyncSound`
+keeps the same blocks of a single clip at 8 kHz with the changes of its level in 12 bands; `find_offset`
+says where one lies in another, by cross-correlation of the levels and then GCC-PHAT on the waves.
+
 ### 6.2 Master stage and limiter (0611 B2, `design/audio-polish.md` §5.1)
 
 `MasterBus` (one per output on the feeder, per export, per loudness measurement; never shared)

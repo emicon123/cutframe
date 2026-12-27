@@ -7,6 +7,7 @@
 //! source-convert shader is tested against. The render graph, readers and audio come next.
 
 pub mod audio;
+pub mod audio_sync;
 pub mod beats;
 pub mod budget;
 pub mod color;

@@ -84,6 +84,8 @@ pub struct AppState {
     pub silence: crate::silence::SilenceState,
     /// The running beat detection (design `beats.md` §6).
     pub beats: Arc<crate::beats::BeatSlot>,
+    /// The running sync by audio (design `audio-sync.md` §5).
+    pub audio_sync: Arc<crate::audio_sync::SyncSlot>,
     /// The running face blur (one at a time, design `face-tracking.md` §5.6).
     pub face_blur: Arc<crate::face_blur::FaceBlurSlot>,
     /// The running object tracking (one at a time, design `region-tracking.md` §4.2).
@@ -254,6 +256,7 @@ impl AppState {
             transcription: Arc::default(),
             silence: crate::silence::SilenceState::default(),
             beats: Arc::default(),
+            audio_sync: Arc::default(),
             face_blur: Arc::default(),
             object_tracking: Arc::default(),
             motion: crate::motion_analysis::MotionSlots::default(),

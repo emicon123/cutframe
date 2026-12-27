@@ -789,6 +789,10 @@ detection and how to cut (mode, every n-th beat, first beat; for the session) an
 `beatSync.ts` feeds it `jobProgress` and `beatDetectionReport` (started in `App`); `inspector/BeatsSection.tsx`
 is the section for one clip with sound, revealed by *Beats…* in the clip menu.
 
+**Sync by audio** (task 0810, design `audio-sync.md`; F3.58): `features/audio-sync/audioSync.ts` decides when
+the action `sync-by-audio` (clip menu, Edit menu) is enabled, starts the job, keeps its `audioSyncReport`
+(listened to from `App`) and shows the toast. Progress and cancel are in the job list.
+
 **Versions and archive** (task 0800, design `versions-archive.md`; F3.59, F3.60):
 `features/project/VersionsDialog.tsx` (File menu, mounted in `App`) lists, keeps, restores and deletes
 versions through `versions.ts`; `archive.ts` picks the folder, starts the job and shows its toast

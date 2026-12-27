@@ -1528,6 +1528,21 @@ export const commands = {
 	 */
 	cutToBeats: (choice: BeatChoice, mode: BeatCutMode, options?: InvokeOptions) => __TAURI_INVOKE<BeatCutReport>("cut_to_beats", { choice, mode }, options),
 	/**
+	 *  Moves those of `clips` that can move to where their sound matches one that stays, as one undoable
+	 *  edit (`syncByAudio`); returns the job id at once. Clips on the main track and on locked tracks
+	 *  stay, or without any the longest one; linked clips move along. A clip that would begin before the
+	 *  timeline loses that beginning, and one without room on its track goes to another track.
+	 *  Progress: `jobProgress` with stage `comparingSounds` (samples done / samples); then
+	 *  `audioSyncReport` (success only, also when nothing matched) and `jobFinished`. Cancel with
+	 *  `cancelJob`; quitting cancels it too.
+	 * 
+	 *  Errors (immediate): `busy` (one runs), `invalidEdit` (unknown clip; fewer than two clips with
+	 *  sound that are not linked to each other; none that may move; a clip longer than 3 h). Job
+	 *  results: `cancelled`, `stale` (a clip was trimmed, retimed or deleted meanwhile),
+	 *  `trackLocked`, `internal`.
+	 */
+	startAudioSync: (clips: ClipId[], options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_audio_sync", { clips }, options),
+	/**
 	 *  The installed voices that can read texts aloud; empty when there is none, also on a system
 	 *  without speech synthesis.
 	 */
@@ -1715,6 +1730,7 @@ export const events = {
 	appInfoChanged: makeEvent<AppInfoChanged_Serialize, AppInfoChanged_Deserialize>("app-info-changed"),
 	archiveReport: makeEvent<ArchiveReport, ArchiveReport>("archive-report"),
 	audioLevels: makeEvent<AudioLevels_Serialize, AudioLevels_Deserialize>("audio-levels"),
+	audioSyncReport: makeEvent<AudioSyncReport, AudioSyncReport>("audio-sync-report"),
 	autoReframeReport: makeEvent<AutoReframeReport, AutoReframeReport>("auto-reframe-report"),
 	beatDetectionReport: makeEvent<BeatDetectionReport_Serialize, BeatDetectionReport_Deserialize>("beat-detection-report"),
 	exportCapabilitiesChanged: makeEvent<ExportCapabilitiesChanged, ExportCapabilitiesChanged>("export-capabilities-changed"),
@@ -2133,6 +2149,25 @@ export type AudioSummary = {
 	channels: number,
 	/**  Number of audio streams in the file (OBS-style recordings have several). */
 	streamCount: number,
+};
+
+/**
+ *  Clips were compared by their sound, emitted once just before the job's `job-finished` `Ok`
+ *  (design `audio-sync.md` §5). Nothing changed when all that matched were in sync already.
+ */
+export type AudioSyncReport = {
+	jobId: JobId,
+	/**  Clips whose sound was found in one that stayed; they are in sync now. */
+	synced: ClipId[],
+	/**  Clips without a match; they stay where they were. */
+	unmatched: ClipId[],
+	/**  How many of `synced` lost their beginning, which would lie before the timeline's start. */
+	trimmed: number,
+	/**
+	 *  The most any of `synced` is off at the ends of what it shares, because the clocks of the
+	 *  two devices differ.
+	 */
+	drift: Time,
 };
 
 /**
@@ -3950,6 +3985,8 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 "removeStabilization" | 
 /**  Filling the canvas with clips and following their subject (F3.40). */
 "autoReframe" | 
+/**  Moving clips to where their sound matches another clip's (F3.58). */
+"syncByAudio" | 
 /**  Going back to a saved version of the project (F3.59). */
 "restoreVersion";
 
@@ -4085,7 +4122,7 @@ export type IpcError =
 { kind: "cacheFull"; message: string } | 
 /**
  *  The silence analysis is missing, or the sound it heard was edited since (also: a clip was
- *  changed while its beats were being detected). Nothing changed; analyse again (or undo the
+ *  changed while its beats were being detected or its sound compared). Nothing changed; analyse again (or undo the
  *  edit).
  */
 { kind: "stale"; message: string };
@@ -4112,6 +4149,8 @@ export type JobKind = "import" | "mediaCheck" | "previews" | "relink" | "extract
 "silenceAnalysis" | 
 /**  Finding the beats of a clip's music. */
 "beatDetection" | 
+/**  Finding where clips lie in time from their sound. */
+"audioSync" | 
 /**  Reading titles or captions aloud. */
 "textToSpeech" | "faceBlur" | "objectTracking" | 
 /**  Splitting a clip where its video cuts to another scene. */
@@ -4238,6 +4277,8 @@ export type JobStage =
 "analysingSpeech" | 
 /**  Finding the beats of a clip (`startBeatDetection`): samples done / samples. */
 "detectingBeats" | 
+/**  Listening to clips and comparing them (`startAudioSync`): samples done / samples. */
+"comparingSounds" | 
 /**  Reading titles or captions aloud (`startTextToSpeech`): distinct texts done / texts. */
 "synthesisingSpeech" | 
 /**
@@ -7573,6 +7614,7 @@ export type MockCommandHandlers = {
     startBeatDetection: (args: { clip: ClipId }) => JobId | Promise<JobId>,
     clearBeats: (args: { clip: ClipId }) => null | Promise<null>,
     cutToBeats: (args: { choice: BeatChoice; mode: BeatCutMode }) => BeatCutReport | Promise<BeatCutReport>,
+    startAudioSync: (args: { clips: ClipId[] }) => JobId | Promise<JobId>,
     listVoices: () => VoiceInfo[] | Promise<VoiceInfo[]>,
     startTextToSpeech: (args: { clips: ClipId[]; voice: string; rate: number | null }) => JobId | Promise<JobId>,
     startFaceBlur: (args: { request: FaceBlurRequest }) => JobId | Promise<JobId>,
@@ -7803,6 +7845,7 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "start_beat_detection": return mockCommandHandler(mockHandlers.startBeatDetection, "start_beat_detection", args);
             case "clear_beats": return mockCommandHandler(mockHandlers.clearBeats, "clear_beats", args);
             case "cut_to_beats": return mockCommandHandler(mockHandlers.cutToBeats, "cut_to_beats", args);
+            case "start_audio_sync": return mockCommandHandler(mockHandlers.startAudioSync, "start_audio_sync", args);
             case "list_voices": return mockCommandHandler(mockHandlers.listVoices, "list_voices", args);
             case "start_text_to_speech": return mockCommandHandler(mockHandlers.startTextToSpeech, "start_text_to_speech", args);
             case "start_face_blur": return mockCommandHandler(mockHandlers.startFaceBlur, "start_face_blur", args);

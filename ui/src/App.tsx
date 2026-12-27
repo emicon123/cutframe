@@ -5,6 +5,7 @@ import { AboutDialog } from "@/features/about/AboutDialog";
 import { startLoudnessSync } from "@/features/audio/loudness";
 import { startSoundJobSync } from "@/features/audio/soundJobs";
 import { startMeterSync } from "@/features/audio/meters";
+import { listenToAudioSync } from "@/features/audio-sync/audioSync";
 import { startBeatSync } from "@/features/beats/beatSync";
 import { startFramingSync } from "@/features/framing/framingSync";
 import { startCaptionSync } from "@/features/captions/captionSync";
@@ -47,6 +48,7 @@ export function App() {
   useEffect(() => startExportSync(), []);
   useEffect(() => startCaptionSync(), []);
   useEffect(() => startBeatSync(), []);
+  useEffect(() => listenToAudioSync(), []);
   useEffect(() => startFramingSync(), []);
   useEffect(() => startArchiveSync(), []);
   useEffect(() => startFaceBlurSync(), []);

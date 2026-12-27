@@ -2,6 +2,7 @@ import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 
 import { type ClipId, commands, type PreviewQuality, type ShapeKind } from "@/bindings";
+import { canSyncAudio, syncByAudio } from "@/features/audio-sync/audioSync";
 import {
   exportSubtitles,
   importSubtitles,
@@ -168,6 +169,8 @@ export type ActionContext = {
   insideCompound: boolean;
   /** A selected clip still plays its own sound, so detach audio applies (F1.50). */
   canDetach: boolean;
+  /** The selection has clips that can be synced by their sound (F3.58). */
+  canSyncAudio: boolean;
   /** The first selected clip is media on a video or audio track, so replace media applies (F1.51). */
   canReplace: boolean;
   /** A selected clip is a video or audio media clip, so reverse applies (F1.81). */
@@ -221,6 +224,7 @@ export type ClipFlags = Pick<
   | "canCombine"
   | "compoundSelected"
   | "canDetach"
+  | "canSyncAudio"
   | "canReplace"
   | "canReverse"
   | "reversed"
@@ -305,6 +309,7 @@ export type ActionId =
   | "open-compound"
   | "link-toggle"
   | "detach-audio"
+  | "sync-by-audio"
   | "replace-media"
   | "freeze-frame"
   | "reverse"
@@ -875,6 +880,14 @@ export const ACTIONS: readonly Action[] = [
     enabled: (ctx) => editing(ctx) && ctx.canDetach,
     run: () => void detachSelectedAudio(),
   },
+  {
+    // F3.58 (design `audio-sync.md` §2).
+    id: "sync-by-audio",
+    label: t.edit.syncByAudio,
+    scope: "timeline",
+    enabled: (ctx) => editing(ctx) && ctx.canSyncAudio,
+    run: () => void syncByAudio(selectionStore.getState().clips),
+  },
   // F1.51/F3.75: the context menu's replace action, also reachable from the Edit menu.
   {
     id: "replace-media",
@@ -1293,6 +1306,7 @@ export const MENUS: readonly Menu[] = [
       "open-compound",
       SEPARATOR,
       "detach-audio",
+      "sync-by-audio",
       "replace-media",
       SEPARATOR,
       "freeze-frame",
@@ -1388,6 +1402,7 @@ const NO_SELECTION: SelectionFlags = { clipsSelected: false, gapSelected: false,
 const NO_CLIP_FLAGS: ClipFlags = {
   linkToggle: null,
   canDetach: false,
+  canSyncAudio: false,
   canReplace: false,
   canReverse: false,
   reversed: false,
@@ -1488,6 +1503,7 @@ export function clipFlags(state: ProjectState | null, selected: readonly ClipId[
     canCombine: combineState(tracks, state?.project.mainTrack, selected) !== null,
     compoundSelected: selectedCompound(tracks, selected) !== null,
     canDetach: canDetachAudio(tracks, selected),
+    canSyncAudio: state !== null && canSyncAudio(state.project, selected),
     canReplace: first !== null && canReplaceMedia(first.track.kind, first.clip),
     canReverse: reverse !== null,
     reversed: reverse?.reversed ?? false,
