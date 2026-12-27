@@ -133,7 +133,7 @@ fn play_switching(
             &mut needs,
         );
         for need in &needs {
-            pool.prime(need.media, need.sample_time, need.pace);
+            pool.prime(need.media, need.sample_time, need.neighbours, need.pace);
         }
         if frame == 0 {
             first = Some((pool.seek_count(media), pool.reader_count()));

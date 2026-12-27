@@ -547,7 +547,7 @@ fn playback_drops_no_frames() {
             );
             let priming = Instant::now();
             for need in &needs {
-                pool.prime(need.media, need.sample_time, need.pace);
+                pool.prime(need.media, need.sample_time, need.neighbours, need.pace);
             }
             primed = priming.elapsed();
         }

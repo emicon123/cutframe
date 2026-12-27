@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::audio_fx::{AudioFx, FadeCurve};
+use crate::frame_fx::FrameFx;
 use crate::time::Time;
 
 /// Highest linear audio gain (+12 dB).
@@ -195,6 +196,11 @@ pub struct VisualProps {
     /// Video media and freeze frames only. Omitted from JSON when off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stabilize: Option<crate::motion::Stabilize>,
+    /// Interpolated frames, motion blur and noise reduction (F3.35-F3.37, F3.42, schema v24,
+    /// design `retime-image-processing.md`). Not animatable. Omitted from JSON when nothing is
+    /// set.
+    #[serde(default, skip_serializing_if = "FrameFx::is_default")]
+    pub frame_fx: FrameFx,
 }
 
 impl Default for VisualProps {
@@ -209,6 +215,7 @@ impl Default for VisualProps {
             fit: FitMode::Fit,
             blend: BlendMode::Normal,
             stabilize: None,
+            frame_fx: FrameFx::default(),
         }
     }
 }
@@ -350,7 +357,7 @@ impl VisualProps {
         if self.stabilize.is_some_and(|s| !s.check()) {
             return Err("stabilize");
         }
-        Ok(())
+        self.frame_fx.check()
     }
 }
 

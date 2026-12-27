@@ -63,16 +63,17 @@ use std::ops::Range;
 use app_core::captions::{CaptionWord, active_word};
 use app_core::effects::{EffectCatalog, EffectInstanceId, EffectKind, EffectRef, RevealValue};
 use app_core::media::MediaKind;
-use app_core::motion::{StabilizeMap, stabilize_map};
+use app_core::motion::StabilizeMap;
 use app_core::placement::{
-    SourcePlacement, media_length, place, place_box, place_source, visible_size, visual_values,
+    SourcePlacement, place, place_box, place_source, stabilize_map_of, video_sampling,
+    visible_size, visual_values,
 };
 use app_core::props::{BlendMode, CropInsets, Flip, Vec2, VisualProps};
 use app_core::text::{TextSpan, reveal_units};
 use app_core::transition::{ActiveTransition, active_transition};
 use app_core::{
-    CanvasBackground, Clip, ClipId, ClipSource, FitMode, LutId, MediaId, Project, Rgba8, TextFill,
-    TextGradient, TextStyle, Time, TimelineRef, Track, TrackKind,
+    CanvasBackground, Clip, ClipId, ClipSource, FitMode, FrameWork, LutId, MediaId, Project, Rgba8,
+    TextFill, TextGradient, TextStyle, Time, TimelineRef, Track, TrackKind,
 };
 
 use super::convert::ConvertParams;
@@ -245,10 +246,13 @@ pub enum LayerContent {
     Video {
         media: MediaId,
         /// Media time at the centre of the project frame (§4.1 "Time and sampling"), with the
-        /// clip's speed and direction: [`Clip::frame_sample_time`].
+        /// clip's speed and direction: [`Clip::frame_sample_time`]. With interpolated frames the
+        /// time at its start ([`app_core::frame_sampling`]).
         sample_time: Time,
         /// How the source moves from frame to frame; steers the reader.
         pace: Pace,
+        /// The frame effects: what is made of the source frames around `sample_time`.
+        frames: FrameWork,
         convert: ConvertParams,
     },
     /// A still image.
@@ -606,6 +610,25 @@ impl Scene<'_> {
             ..
         } = *self;
         let frame_duration = self.rate.frame_duration();
+        let mut sampling = None;
+        let mut video = |media, asset, info| {
+            let pace = Pace::of(clip, t).within(outer);
+            let taken = video_sampling(asset, clip, t, frame_duration, pace.speed())?;
+            sampling = Some(taken);
+            Some(LayerContent::Video {
+                media,
+                sample_time: taken.time,
+                pace,
+                frames: taken.work,
+                // An animated still arrives as packed RGBA (design `stickers-shapes.md` §5.3):
+                // straight alpha, no colour matrix.
+                convert: if asset.info.animated {
+                    ConvertParams::for_image(info)
+                } else {
+                    ConvertParams::for_video(info)
+                },
+            })
+        };
         let (content, source_size) = match &clip.source {
             ClipSource::Adjustment {} => return None,
             // Canvas-sized, placed and cropped like media of that size.
@@ -655,13 +678,7 @@ impl Scene<'_> {
                 None => (LayerContent::Placeholder(PlaceholderKind::Offline), None),
                 Some(asset) => {
                     let info = asset.info.video.as_ref()?;
-                    let content = LayerContent::Video {
-                        media: *media,
-                        sample_time: clip.handle_sample_time(t, frame_duration, None)?,
-                        pace: Pace::Still,
-                        convert: ConvertParams::for_video(info),
-                    };
-                    (content, Some(info.display_size()))
+                    (video(*media, asset, info)?, Some(info.display_size()))
                 }
             },
             ClipSource::Media { media, .. } => match project.media_asset(*media) {
@@ -669,22 +686,7 @@ impl Scene<'_> {
                 Some(asset) => {
                     let info = asset.info.video.as_ref()?;
                     let content = match asset.kind {
-                        MediaKind::Video => LayerContent::Video {
-                            media: *media,
-                            sample_time: clip.handle_sample_time(
-                                t,
-                                frame_duration,
-                                media_length(asset, clip),
-                            )?,
-                            pace: Pace::of(clip, t).within(outer),
-                            // An animated still arrives as packed RGBA (design `stickers-shapes.md`
-                            // §5.3): straight alpha, no colour matrix.
-                            convert: if asset.info.animated {
-                                ConvertParams::for_image(info)
-                            } else {
-                                ConvertParams::for_video(info)
-                            },
-                        },
+                        MediaKind::Video => video(*media, asset, info)?,
                         MediaKind::Image => LayerContent::Image {
                             media: *media,
                             convert: ConvertParams::for_image(info),
@@ -714,10 +716,7 @@ impl Scene<'_> {
         let SourcePlacement {
             transform, crop, ..
         } = place_source(clip, &values, size, canvas);
-        let stabilize = match content {
-            LayerContent::Video { sample_time, .. } => stabilize_map(project, clip, sample_time),
-            _ => None,
-        };
+        let stabilize = sampling.and_then(|taken| stabilize_map_of(project, clip, taken));
         let plan = LayerPlan {
             clip: clip.id,
             content,

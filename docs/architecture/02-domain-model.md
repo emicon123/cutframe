@@ -300,7 +300,7 @@ combo) in one undo step. Schema v9 stores the three slots.
 
 | Type | Fields | Range checked by `check(duration)` |
 |---|---|---|
-| `VisualProps` | `position`, `scale`, `rotation`, `opacity`, `crop`, `flip`, `fit`, `blend` (task 0560, not animated, omitted when normal), `stabilize` (task 0770, `{ level, zoom }`, omitted when off, §6.5) | finite position; scale `0.01 <= abs <= 100` per axis (`MIN_SCALE`, `MAX_SCALE`; negative mirrors); opacity `0..=1`; crop insets `>= 0` with `left+right < 1`, `top+bottom < 1` |
+| `VisualProps` | `position`, `scale`, `rotation`, `opacity`, `crop`, `flip`, `fit`, `blend` (task 0560, not animated, omitted when normal), `stabilize` (task 0770, `{ level, zoom }`, omitted when off, §6.5), `frame_fx` (task 0780, `{ interpolation, motionBlur, denoise }`, not animated, omitted when nothing is set, §6.6) | finite position; scale `0.01 <= abs <= 100` per axis (`MIN_SCALE`, `MAX_SCALE`; negative mirrors); opacity `0..=1`; crop insets `>= 0` with `left+right < 1`, `top+bottom < 1` |
 | `AudioProps` | `volume`, `fade_in`, `fade_out`, `preserve_pitch` (time-stretch vs. tape-style resample off 1x, default true), `pan` (F2.83, schema v16: balance -1 left ..= 1 right, not animatable; `pan_gains()` is the capped equal-power law, unity at centre, never above 1), `channels: ChannelMode` (F2.83, schema v17: `stereo` / `left` / `right` / `mono` / `swap`, applied to the voice's stereo PCM before volume, fade and pan; `ChannelMode::map`; not animatable), `fade_in_curve` / `fade_out_curve: FadeCurve` (F3.22) and `fx: AudioFx` (F3.14-F3.19: noise reduction with its learned profile, pitch, enhancement, equaliser, compressor, voice effect; schema v21, not animatable, design `pro-audio.md` §3) | volume `0..=MAX_VOLUME` (4, i.e. +12 dB); fades `>= 0`, sum `<= duration`; pan `-1..=1` |
 
 Keyframes are sorted, unique in `time` and inside `0..=duration`, with valid easings — the same
@@ -454,6 +454,13 @@ the steady picture. `Project::motion_covered(clip)` says whether a path covers w
 `tracking::reframe::reframe(project, clip, scenes)` is pure: it makes a clip `fill` the canvas and bakes
 `position` keys that keep the subject of each scene in view (dead zone, smoothing, clamped so the canvas stays
 covered, a `Hold` key at every cut).
+
+### 6.6 Frame effects (task 0780, design `retime-image-processing.md`)
+
+`frame_fx.rs`: `VisualProps.frame_fx: FrameFx { interpolation: Off | Blend | Flow, motion_blur, denoise }`
+(schema v24; the numbers are `0..=1`), for clips of video files; others keep and ignore it.
+`placement::video_sampling` turns it into the media time and the `FrameWork` of one project frame (which source
+frames, mixed how, shutter time). Plan, playback scheduler and the placement of stabilised clips share it.
 
 ## 7. Media assets
 

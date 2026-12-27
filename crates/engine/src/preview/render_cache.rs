@@ -2,7 +2,7 @@
 //! rendered segment, and the readers that have to be ready when playback enters or leaves one.
 
 use app_core::media::MediaId;
-use app_core::{ClipId, Project, Rgba8, Time};
+use app_core::{ClipId, FrameWork, Project, Rgba8, Time};
 
 use super::*;
 use crate::media::readers::segment_stream;
@@ -38,6 +38,7 @@ impl Scene {
                 media: MediaId::NIL,
                 sample_time: plan.time,
                 pace: Pace::NORMAL,
+                frames: FrameWork::NONE,
                 convert: ConvertParams::for_video(&stream),
             },
             transform: Affine2::rect(0.0, 0.0, width as f32, height as f32),
@@ -140,7 +141,8 @@ impl Scene {
                 .iter()
                 .any(|&(start, end)| (start..end).contains(&starts));
             if !covered {
-                self.readers.prime(need.media, need.sample_time, need.pace);
+                self.readers
+                    .prime(need.media, need.sample_time, need.neighbours, need.pace);
             }
         }
     }
@@ -158,7 +160,8 @@ impl Scene {
         }
         if let Some((_, needs)) = &self.exit {
             for need in needs {
-                self.readers.prime(need.media, need.sample_time, need.pace);
+                self.readers
+                    .prime(need.media, need.sample_time, need.neighbours, need.pace);
             }
         }
     }
@@ -172,10 +175,12 @@ fn video_needs(plan: &RenderPlan, starts: Time, needs: &mut Vec<Need>) {
                 media,
                 sample_time,
                 pace,
+                frames,
                 ..
             } => needs.push(Need {
                 media: *media,
                 sample_time: *sample_time,
+                neighbours: frames.neighbours(),
                 pace: *pace,
                 starts,
             }),

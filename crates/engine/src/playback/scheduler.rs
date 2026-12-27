@@ -20,6 +20,7 @@
 //! part of its timeline that the lookahead covers.
 
 use app_core::media::MediaKind;
+use app_core::placement::video_sampling;
 use app_core::transition::active_transition;
 use app_core::{
     Clip, ClipSource, FrameRate, MediaAsset, MediaId, Project, Time, TimelineRef, Track, TrackKind,
@@ -37,6 +38,8 @@ pub struct Need {
     pub media: MediaId,
     /// The sample time of the clip's first frame (as `build_plan` will ask for it).
     pub sample_time: Time,
+    /// How many source frames next to it are needed too ([`app_core::FrameWork::neighbours`]).
+    pub neighbours: (u8, u8),
     /// How the clip's source moves (which reader direction serves it).
     pub pace: Pace,
     /// Timeline time at which the clip starts (after a loop wrap: in the next loop).
@@ -199,11 +202,11 @@ impl<'a> Level<'a> {
         let Some(asset) = video_asset(self.project, media) else {
             return;
         };
-        let length = asset.info.duration.or_else(|| clip.source_end());
-        if let Some(sample_time) = clip.handle_sample_time(t, frame, length) {
+        if let Some(sampling) = video_sampling(asset, clip, t, frame, pace.speed()) {
             needs.push(Need {
                 media,
-                sample_time,
+                sample_time: sampling.time,
+                neighbours: sampling.work.neighbours(),
                 pace,
                 starts,
             });
@@ -288,6 +291,7 @@ mod tests {
         Need {
             media,
             sample_time,
+            neighbours: (0, 0),
             pace: Pace::NORMAL,
             starts,
         }
@@ -529,6 +533,7 @@ mod tests {
             [Need {
                 media,
                 sample_time: s(7.0),
+                neighbours: (0, 0),
                 pace: Pace::Still,
                 starts: s(2.0)
             }]

@@ -23,6 +23,41 @@ pub(crate) const PAUSED_AHEAD: usize = 2;
 /// sample time seeks ahead of it.
 pub(crate) const FAR_BEHIND: Time = Time(app_core::FLICKS_PER_SECOND / 2);
 
+/// How many source frames next to the one at the sample time a lookup asks for, before and after it
+/// (interpolated frames, motion blur, noise reduction: `retime-image-processing.md` §4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Reach {
+    pub before: usize,
+    pub after: usize,
+}
+
+/// The [`Reach`] a queue keeps. Two layers can share a reader and ask for different ones in turn,
+/// so a smaller one counts only after a few lookups in a row.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct KeptReach {
+    pub kept: Reach,
+    smaller: u8,
+}
+
+impl KeptReach {
+    pub fn ask(&mut self, reach: Reach) {
+        let kept = self.kept;
+        if reach.before >= kept.before && reach.after >= kept.after {
+            self.kept = reach;
+            self.smaller = 0;
+        } else if self.smaller < 8 {
+            self.kept = Reach {
+                before: kept.before.max(reach.before),
+                after: kept.after.max(reach.after),
+            };
+            self.smaller += 1;
+        } else {
+            self.kept = reach;
+            self.smaller = 0;
+        }
+    }
+}
+
 /// How far past the sample time a catch-up seek lands.
 pub(crate) const CATCH_UP_LEAD: Time = Time(app_core::FLICKS_PER_SECOND / 4);
 
@@ -92,10 +127,13 @@ pub(crate) struct FrameQueue {
     /// The target of the last seek (or catch-up jump) until a frame at or past it arrives:
     /// the reader is still decoding forward to it, so it is not behind playback.
     approaching: Option<Time>,
+    reach: KeptReach,
+    /// About how long a source frame is shown.
+    source_frame: Time,
 }
 
 impl FrameQueue {
-    pub fn new(depth: usize, byte_cap: usize) -> Self {
+    pub fn new(depth: usize, byte_cap: usize, source_frame: Time) -> Self {
         Self {
             frames: VecDeque::with_capacity(depth),
             bytes: 0,
@@ -110,6 +148,53 @@ impl FrameQueue {
             last_pts: None,
             eos: false,
             approaching: None,
+            reach: KeptReach::default(),
+            source_frame,
+        }
+    }
+
+    /// The neighbours the lookups from now on need. Call before [`Self::retarget`].
+    pub fn set_reach(&mut self, reach: Reach) {
+        self.reach.ask(reach);
+    }
+
+    /// Where the frames for `t` begin: far enough before it to hold the frames before the one
+    /// shown at `t`.
+    fn from(&self, t: Time) -> Time {
+        let before = i64::try_from(self.reach.kept.before).unwrap_or(0);
+        Time(
+            t.flicks()
+                .saturating_sub(self.source_frame.flicks() * 3 / 2 * before),
+        )
+    }
+
+    /// Whether the frames before the one shown at `t` are in the queue, are being decoded, or do
+    /// not exist.
+    fn has_history(&self, t: Time) -> bool {
+        let Some(front) = self.frames.front().map(|f| f.pts) else {
+            return true;
+        };
+        let shown = self.frames.partition_point(|f| f.pts <= t);
+        shown > self.reach.kept.before || front <= self.from(t) || self.stream_start == Some(front)
+    }
+
+    /// Whether every neighbour of the frame shown at `t` that exists is in the queue.
+    pub fn has_neighbours(&self, t: Time) -> bool {
+        let shown = self.frames.partition_point(|f| f.pts <= t).max(1);
+        let after = self.frames.len().saturating_sub(shown);
+        self.has_history(t) && (self.eos || after >= self.reach.kept.after)
+    }
+
+    /// The frames next to the one at `index`, in time order.
+    pub fn neighbours(&self, index: usize, reach: Reach) -> Neighbours {
+        let end = (index + 1 + reach.after).min(self.frames.len());
+        Neighbours {
+            before: self
+                .frames
+                .range(index.saturating_sub(reach.before)..index)
+                .cloned()
+                .collect(),
+            after: self.frames.range(index + 1..end).cloned().collect(),
         }
     }
 
@@ -175,11 +260,11 @@ impl FrameQueue {
     /// interrupts the reader's current decode). A newer target replaces a pending one
     /// (coalescing); frames before `t` are dropped except the last one (sample and hold).
     pub fn retarget(&mut self, t: Time) -> bool {
-        if self.target == Some(t) {
+        if self.target == Some(t) && (self.seek_pending || self.has_history(t)) {
             return self.seek_pending;
         }
         self.target = Some(t);
-        if !self.seek_pending && self.reachable(t) {
+        if !self.seek_pending && self.reachable(t) && self.has_history(t) {
             self.drop_before(t);
             return false;
         }
@@ -205,7 +290,7 @@ impl FrameQueue {
         }
         self.seek_pending = false;
         self.clear();
-        let to = self.retry_to.take().or(self.target);
+        let to = self.retry_to.take().or(self.target.map(|t| self.from(t)));
         self.seeking = to;
         self.approaching = self.target;
         to
@@ -228,7 +313,8 @@ impl FrameQueue {
     }
 
     fn drop_before(&mut self, t: Time) {
-        while self.frames.len() >= 2 && self.frames[1].pts <= t {
+        let before = self.reach.kept.before;
+        while self.frames.get(before + 1).is_some_and(|f| f.pts <= t) {
             if let Some(old) = self.frames.pop_front() {
                 self.bytes -= old.data.cpu_bytes();
             }
@@ -236,7 +322,8 @@ impl FrameQueue {
     }
 
     /// Adds a decoded frame (pts strictly increasing since the last seek). Frames up to the
-    /// target replace each other: only the last one is kept. Returns false when the frame was
+    /// target replace each other: only the last one is kept, and those before it that
+    /// [`Self::set_reach`] asked for. Returns false when the frame was
     /// dropped because a seek is pending.
     pub fn push(&mut self, frame: Arc<DecodedVideoFrame>) -> bool {
         if self.seek_pending {
@@ -245,7 +332,8 @@ impl FrameQueue {
         let pts = frame.pts;
         if let Some(seek) = self.seeking.take() {
             let from_start = seek == Time::from_flicks(i64::MIN);
-            let late = pts > self.target.unwrap_or(seek).max(seek);
+            let wanted = self.target.map_or(seek, |t| self.from(t));
+            let late = pts > wanted.max(seek);
             if from_start || late {
                 if !from_start && self.landed != Some(pts) {
                     // Maybe the index found the keyframe after the target: look further back.
@@ -264,8 +352,11 @@ impl FrameQueue {
             self.approaching = None;
         }
         if self.target.is_some_and(|t| pts <= t) {
-            self.frames.clear();
-            self.bytes = 0;
+            while self.frames.len() > self.reach.kept.before {
+                if let Some(old) = self.frames.pop_front() {
+                    self.bytes -= old.data.cpu_bytes();
+                }
+            }
         }
         self.bytes += frame.data.cpu_bytes();
         self.frames.push_back(frame);
@@ -309,8 +400,10 @@ impl FrameQueue {
             return false;
         }
         let len = self.frames.len();
-        // The frame at the target and one after it (which makes it exact) always fit.
-        if len < 2 {
+        // The frame at the target, one after it (which makes it exact) and the neighbours asked
+        // for always fit.
+        let after = self.reach.kept.after;
+        if len < 2 || self.ahead() < after.max(1) {
             return true;
         }
         if len >= self.depth || self.bytes >= self.byte_cap {
@@ -318,7 +411,7 @@ impl FrameQueue {
         }
         match mode {
             Mode::Playing => true,
-            Mode::Paused => self.ahead() < PAUSED_AHEAD,
+            Mode::Paused => self.ahead() < PAUSED_AHEAD.max(after),
         }
     }
 
@@ -346,6 +439,13 @@ impl FrameQueue {
     }
 }
 
+/// The frames right before and after a frame, each in time order.
+#[derive(Debug, Default)]
+pub(crate) struct Neighbours {
+    pub before: Vec<Arc<DecodedVideoFrame>>,
+    pub after: Vec<Arc<DecodedVideoFrame>>,
+}
+
 /// A reader's queue: forward decode-ahead, or the windows of GOP-reverse mode
 /// (`clip-speed-audio.md` §5.2). A reader is in one mode for its whole life; the pool binds
 /// readers per media and direction.
@@ -367,6 +467,29 @@ impl Queue {
         match self {
             Self::Forward(q) => q.frame(index),
             Self::Reverse(q) => q.frame(index),
+        }
+    }
+
+    /// The neighbours the lookups from now on need.
+    pub fn set_reach(&mut self, reach: Reach) {
+        match self {
+            Self::Forward(q) => q.set_reach(reach),
+            Self::Reverse(q) => q.set_reach(reach),
+        }
+    }
+
+    /// Whether every neighbour of the frame shown at `t` that exists is there.
+    pub fn has_neighbours(&self, t: Time) -> bool {
+        match self {
+            Self::Forward(q) => q.has_neighbours(t),
+            Self::Reverse(q) => q.has_neighbours(t),
+        }
+    }
+
+    pub fn neighbours(&self, index: usize, reach: Reach) -> Neighbours {
+        match self {
+            Self::Forward(q) => q.neighbours(index, reach),
+            Self::Reverse(q) => q.neighbours(index, reach),
         }
     }
 
@@ -482,7 +605,7 @@ mod tests {
 
     /// A queue that has sought to `target` and decoded frames at `pts`.
     fn decoded(target: i64, pts: &[i64]) -> FrameQueue {
-        let mut q = FrameQueue::new(6, CPU_QUEUE_BYTES);
+        let mut q = FrameQueue::new(6, CPU_QUEUE_BYTES, t(F));
         assert!(q.retarget(t(target)), "a new reader seeks");
         assert_eq!(q.take_seek(), Some(t(target)));
         for &p in pts {
@@ -694,7 +817,7 @@ mod tests {
 
     #[test]
     fn cpu_frames_are_capped_by_bytes_but_two_always_fit() {
-        let mut q = FrameQueue::new(6, 100);
+        let mut q = FrameQueue::new(6, 100, t(F));
         q.retarget(t(0));
         q.take_seek();
         q.push(frame(0, 80));
@@ -713,7 +836,7 @@ mod tests {
 
     #[test]
     fn nothing_decodes_without_a_target_or_with_a_pending_seek() {
-        let mut q = FrameQueue::new(6, CPU_QUEUE_BYTES);
+        let mut q = FrameQueue::new(6, CPU_QUEUE_BYTES, t(F));
         assert!(!q.has_room(Mode::Playing));
         assert!(q.retarget(t(0)));
         assert!(!q.has_room(Mode::Playing), "seek first");

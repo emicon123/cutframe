@@ -48,6 +48,8 @@ HEIF tile-grid container, and the broken files.
 | `face-pan-2s.mkv` | 2 s 320x180 30 fps MPEG-4 Part 2: a 90x90 head crop of the public-domain NASA photo `crates/vision/tests/fixtures/faces-pd.jpg` moving from x 10 to x 220 on a flat background (the only fixture not made from test sources) | face analysis end to end: one track following the pan (`src-tauri` face blur test, `tests/analysis.rs`) |
 | `scene-cuts.mp4` | 3 s 160x90 30 fps MPEG-4 Part 2 with a 440 Hz tone: `testsrc2`, `mandelbrot` and `smptebars`, 1 s each, with hard cuts at 1 s and 2 s | scene detection end to end (`src-tauri` motion analysis test, `e2e/tests/28-scene-cuts.spec.ts`) |
 | `shaky.mkv` | 3 s 320x180 30 fps MPEG-4 Part 2: a still pattern (`geq`) whose crop jumps by up to 16 pixels from frame to frame | stabilisation end to end (`src-tauri` motion analysis test, `e2e/tests/29-stabilization.spec.ts`) |
+| `moving-disc.mkv` | 17 frames 320x180 30 fps MPEG-4 Part 2: a pattern that drifts 2 pixels a frame to the left behind a bright disc that moves 8 pixels a frame to the right (`geq`) | interpolated slow motion, frame blending, motion blur (golden tests, `e2e/specs/31-frame-effects.spec.ts`) |
+| `moving-disc-noisy.mkv` | the left middle (160x90) of its first 6 frames with noise | noise reduction (golden test) |
 | `truncated.mp4` | the first 40 % of `h264-aac.mp4` | `damaged` |
 | `crashed-recording.mkv` | 2 s H.264 + AAC Matroska written to a pipe (no duration, no cues, 0.5 s clusters), cut to its first 60 % mid-cluster | imports as video, duration ≈ 1.1 s from the last good packet (FFmpeg 7.1 stops cleanly at the cut; tail read errors are unit-tested) |
 | `random-bytes.mp4` | 4096 pseudo-random bytes (seed 20261122) | `unsupportedFormat` |

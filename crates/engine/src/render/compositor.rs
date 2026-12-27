@@ -37,6 +37,12 @@
 //! passes run over that copy and the last one writes the canvas, then the layer pass continues
 //! with the canvas loaded. Effect textures are pooled; nothing is cached across frames.
 //!
+//! **Frame effects** (task 0780, design `retime-image-processing.md` §5). A video layer with
+//! [`app_core::FrameWork`] also looks up the source frames next to its own. They are converted like
+//! any source, and before the layer pass the [`Retimer`] makes one picture of them (interpolated,
+//! averaged, blurred along the motion, with less noise), which is then drawn in place of the
+//! source. A layer whose neighbours are not decoded yet shows its own frame and counts as stale.
+//!
 //! **Transitions** (task 0550, design `effects.md` §5.2): the two sides of each
 //! [`super::plan::TransitionPlan`] are not drawn into the canvas. Before the layer pass each side's
 //! quad (after its effects, with its own transform and opacity) is drawn into its own transparent
@@ -74,7 +80,7 @@ use std::time::{Duration, Instant};
 
 use app_core::motion::StabilizeMap;
 use app_core::props::{BlendMode, CropInsets};
-use app_core::{ClipId, MediaId};
+use app_core::{ClipId, FrameWork, MediaId, Time};
 use bytemuck::{Pod, Zeroable};
 
 use super::GpuContext;
@@ -82,6 +88,7 @@ use super::convert::{CONVERT_FORMAT, ConvertParams, ConvertPass, SourceTextures,
 use super::frames::{FetchPolicy, FrameId, FrameLookup, FrameProvider, FrameRef, PlaceholderKind};
 use super::fx::{FxRunner, LutStore};
 use super::plan::{Affine2, BackgroundPlan, LayerContent, LayerPlan, RenderPlan, TextMeasure};
+use super::retime::{Picture, Retimer};
 use crate::media::FrameData;
 use crate::shape;
 use crate::text::{FontLibraryHandle, TextEngine, layer_key};
@@ -248,6 +255,8 @@ enum LayerKey {
     /// Drawn from the plan alone (colour, placeholder in the plan).
     Plan,
     Frame(FrameId),
+    /// A source frame next to the layer's own.
+    Neighbour(FrameId),
     Missing,
     Failed(PlaceholderKind),
     /// A compound: the number of the draw its texture holds ([`NestedSlot::draw`]).
@@ -259,6 +268,8 @@ enum LayerKey {
 enum Resolved {
     /// Draw `targets[index]`'s converted texture.
     Source(usize),
+    /// Draw the picture made of the frames of `retimes[index]`.
+    Retimed(usize),
     /// Draw the cached text raster (made in step 3 if missing).
     Raster(RasterKey),
     /// Draw the texture of compound `nested[index]`.
@@ -278,6 +289,20 @@ struct Target {
     size: (u32, u32),
     /// The cache entry after the convert; `None` if the frame could not be converted.
     key: Option<CacheKey>,
+}
+
+/// The picture of a layer with frame effects.
+#[derive(Debug)]
+struct Retime {
+    /// Its source frames in time order (index into `targets`), and which is the layer's own.
+    frames: Vec<usize>,
+    main: usize,
+    time: Time,
+    work: FrameWork,
+    /// Its texture and size in the current composite. `None`: the own frame shows as it is.
+    out: Option<(wgpu::TextureView, (u32, u32))>,
+    /// Layer bind group of `out`.
+    bind_group: Option<wgpu::BindGroup>,
 }
 
 /// What a cached raster is: a title or a shape (both raster to premultiplied RGBA8).
@@ -374,11 +399,12 @@ fn raster_scale(layer: &LayerPlan, base: (f32, f32), render_scale: (f32, f32)) -
     bucket.min(most).max(MIN_RASTER_SCALE)
 }
 
+/// A converted source frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct CacheKey {
-    frame: FrameId,
-    size: (u32, u32),
-    params: ConvertParams,
+pub(super) struct CacheKey {
+    pub frame: FrameId,
+    pub size: (u32, u32),
+    pub params: ConvertParams,
 }
 
 #[derive(Debug)]
@@ -756,6 +782,8 @@ enum Bind {
     Source(CacheKey),
     /// A text raster in the text cache.
     Raster(RasterKey),
+    /// The picture of `retimes[n]`.
+    Retimed(usize),
     /// The texture of compound `n` (`nested`).
     Nested(usize),
     /// The blurred background.
@@ -1181,6 +1209,9 @@ pub struct Compositor {
     background: Option<Resolved>,
     keys: Vec<LayerKey>,
     targets: Vec<Target>,
+    /// The layers with frame effects of the current composite.
+    retimes: Vec<Retime>,
+    retimer: Retimer,
     /// (uniform offset, texture) of each draw of the canvas pass, bottom to top.
     draws: Vec<(u32, Bind)>,
     /// The draws (index into `draws`) with a blend mode other than normal, in order.
@@ -1217,6 +1248,7 @@ impl Compositor {
             BlurPass::new(device),
             FxRunner::new(device, &gpu.queue),
             BlendPass::new(device),
+            Retimer::default(),
         )
     }
 
@@ -1233,6 +1265,7 @@ impl Compositor {
             self.blur.share(device),
             self.fx.share(device),
             self.blend.clone(),
+            self.retimer.share(),
         )
     }
 
@@ -1243,6 +1276,7 @@ impl Compositor {
         blur: BlurPass,
         fx: FxRunner,
         blend: BlendPass,
+        retimer: Retimer,
     ) -> Self {
         Self {
             config,
@@ -1264,6 +1298,8 @@ impl Compositor {
             resolved: Vec::new(),
             keys: Vec::new(),
             targets: Vec::new(),
+            retimes: Vec::new(),
+            retimer,
             draws: Vec::new(),
             blended: Vec::new(),
             blend,
@@ -1294,6 +1330,7 @@ impl Compositor {
         // Evicted textures wait here for reuse: that is memory too.
         self.cache.spare.clear();
         self.spare_uploads.clear();
+        self.retimer.trim();
         if let Some(child) = &mut self.child {
             child.set_budget(budget.child());
         }
@@ -1424,6 +1461,7 @@ impl Compositor {
         if keep || unchanged {
             self.resolved.clear();
             self.targets.clear();
+            self.retimes.clear();
             self.raster_misses.clear();
             return outcome;
         }
@@ -1451,6 +1489,7 @@ impl Compositor {
         let converted = Instant::now();
         {
             let _span = tracing::trace_span!("composite").entered();
+            self.retime(gpu, encoder);
             self.raster_pending(gpu, plan);
             self.draw_layers(gpu, encoder, plan, canvas);
         }
@@ -1465,6 +1504,7 @@ impl Compositor {
         }
         self.resolved.clear();
         self.targets.clear();
+        self.retimes.clear();
         let keys = std::mem::take(&mut self.keys);
         match &mut self.last {
             Some(last) => {
@@ -1537,6 +1577,7 @@ impl Compositor {
         self.background = None;
         self.keys.clear();
         self.targets.clear();
+        self.retimes.clear();
         let mut outcome = RenderOutcome::default();
         self.raster_misses.clear();
         let scale = render_scale(plan.render_size, plan.canvas);
@@ -1590,14 +1631,19 @@ impl Compositor {
             } => {
                 // The fill into the quarter-size texture may need more source pixels than the
                 // layer itself (a small or scaled-down main clip).
-                if let (Some(Resolved::Source(index)), Some(layer)) =
-                    (self.resolved.get(main.layer), plan.layers.get(main.layer))
-                {
+                let used: &[usize] = match self.resolved.get(main.layer) {
+                    Some(Resolved::Source(index)) => std::slice::from_ref(index),
+                    Some(Resolved::Retimed(index)) => &self.retimes[*index].frames,
+                    _ => &[],
+                };
+                if let Some(layer) = plan.layers.get(main.layer) {
                     let blur_scale = render_scale(blur_size(plan.render_size), plan.canvas);
                     let size =
                         on_canvas_size(main.transform, layer.crop, zoom_of(layer), blur_scale);
-                    let target = &mut self.targets[*index];
-                    target.size = (target.size.0.max(size.0), target.size.1.max(size.1));
+                    for &index in used {
+                        let target = &mut self.targets[index];
+                        target.size = (target.size.0.max(size.0), target.size.1.max(size.1));
+                    }
                 }
             }
             BackgroundPlan::Blur { main: None, .. } => {}
@@ -1687,12 +1733,30 @@ impl Compositor {
         outcome: &mut RenderOutcome,
     ) -> Resolved {
         let policy = self.config.policy;
+        let mut retimed = None;
         let (lookup, params) = match content {
             LayerContent::Video {
                 media,
                 sample_time,
                 pace,
+                frames: work,
                 convert,
+            } if !work.is_none() => {
+                let reach = work.neighbours();
+                let span = frames.video_span(*media, *sample_time, reach, *pace, policy);
+                if span.complete {
+                    retimed = Some((span.before, span.after, *sample_time, *work));
+                } else {
+                    outcome.stale_layers += 1;
+                }
+                (span.frame, *convert)
+            }
+            LayerContent::Video {
+                media,
+                sample_time,
+                pace,
+                convert,
+                ..
             } => (frames.video(*media, *sample_time, *pace, policy), *convert),
             LayerContent::Image { media, convert } => (frames.image(*media, policy), *convert),
             LayerContent::Color(color) => {
@@ -1717,6 +1781,8 @@ impl Compositor {
             FrameLookup::Exact(frame) => frame,
             FrameLookup::Stale(frame) => {
                 outcome.stale_layers += 1;
+                // Another frame than the one asked for: nothing to mix it with.
+                retimed = None;
                 frame
             }
             FrameLookup::Missing => {
@@ -1730,7 +1796,33 @@ impl Compositor {
             }
         };
         self.keys.push(LayerKey::Frame(frame.id()));
-        let index = match self
+        let Some((before, after, time, work)) = retimed else {
+            return Resolved::Source(self.target(frame, params, size));
+        };
+        let main = before.len();
+        for near in before.iter().chain(&after) {
+            self.keys.push(LayerKey::Neighbour(near.id()));
+        }
+        let frames = before
+            .into_iter()
+            .chain([frame])
+            .chain(after)
+            .map(|frame| self.target(frame, params, size))
+            .collect();
+        self.retimes.push(Retime {
+            frames,
+            main,
+            time,
+            work,
+            out: None,
+            bind_group: None,
+        });
+        Resolved::Retimed(self.retimes.len() - 1)
+    }
+
+    /// The index in `targets` of `frame`, drawn at `size` render pixels.
+    fn target(&mut self, frame: FrameRef, params: ConvertParams, size: (u32, u32)) -> usize {
+        match self
             .targets
             .iter()
             .position(|t| t.frame.id() == frame.id() && t.params == params)
@@ -1749,8 +1841,32 @@ impl Compositor {
                 });
                 self.targets.len() - 1
             }
-        };
-        Resolved::Source(index)
+        }
+    }
+
+    /// Makes the pictures of the layers with frame effects.
+    fn retime(&mut self, gpu: &GpuContext, encoder: &mut wgpu::CommandEncoder) {
+        self.retimer.begin(self.count);
+        for job in &mut self.retimes {
+            if self.targets[job.frames[job.main]].key.is_none() {
+                continue;
+            }
+            let mut main = 0;
+            let mut pictures = Vec::with_capacity(job.frames.len());
+            for (at, &index) in job.frames.iter().enumerate() {
+                // A neighbour that could not be converted is left out.
+                if let Some(key) = self.targets[index].key
+                    && let Some(entry) = self.cache.entries.get(&key)
+                {
+                    main += usize::from(at < job.main);
+                    let view = entry.view.clone();
+                    pictures.push(Picture { key, view });
+                }
+            }
+            job.out = self
+                .retimer
+                .run(&gpu.device, encoder, &pictures, main, job.time, &job.work);
+        }
     }
 
     /// Step 3: converts every target that is not cached.
@@ -1921,7 +2037,7 @@ impl Compositor {
                 if let Some(resolved) = &self.background
                     && let Some((uniforms, bind)) = layer_uniforms(
                         resolved,
-                        &self.targets,
+                        (&self.targets, &self.retimes),
                         *transform,
                         CropInsets::default(),
                         None,
@@ -1945,7 +2061,7 @@ impl Compositor {
                         main.layer,
                         layer_uniforms(
                             resolved,
-                            &self.targets,
+                            (&self.targets, &self.retimes),
                             main.transform,
                             layer.crop,
                             layer.stabilize,
@@ -1984,7 +2100,7 @@ impl Compositor {
                     index,
                     layer_uniforms(
                         resolved,
-                        &self.targets,
+                        (&self.targets, &self.retimes),
                         layer.transform,
                         layer.crop,
                         layer.stabilize,
@@ -2013,7 +2129,7 @@ impl Compositor {
                 index,
                 layer_uniforms(
                     resolved,
-                    &self.targets,
+                    (&self.targets, &self.retimes),
                     layer.transform,
                     layer.crop,
                     layer.stabilize,
@@ -2039,6 +2155,13 @@ impl Compositor {
                 && entry.bind_group.is_none()
             {
                 entry.bind_group = Some(self.layers.bind_group(device, &entry.view));
+            }
+            if let Bind::Retimed(index) = bind
+                && let Some(job) = self.retimes.get_mut(*index)
+                && job.bind_group.is_none()
+                && let Some((view, _)) = &job.out
+            {
+                job.bind_group = Some(self.layers.bind_group(device, view));
             }
             if let Bind::Nested(index) = bind
                 && let Some(slot) = self.nested.get_mut(*index)
@@ -2080,6 +2203,11 @@ impl Compositor {
                     .nested
                     .get(index)
                     .and_then(|slot| slot.bind_group.as_ref())
+                    .unwrap_or(&self.layers.solid),
+                Bind::Retimed(index) => self
+                    .retimes
+                    .get(index)
+                    .and_then(|job| job.bind_group.as_ref())
                     .unwrap_or(&self.layers.solid),
                 other => bind_group_of(&self.cache, &self.layers, other),
             };
@@ -2214,6 +2342,11 @@ impl Compositor {
                 .get(index)
                 .and_then(Option::as_ref)
                 .unwrap_or(&self.layers.solid),
+            Bind::Retimed(index) => self
+                .retimes
+                .get(index)
+                .and_then(|job| job.bind_group.as_ref())
+                .unwrap_or(&self.layers.solid),
             Bind::Transition(index) => self
                 .transition_out
                 .get(index)
@@ -2250,13 +2383,17 @@ impl Compositor {
             if layer.effects.is_empty() || matches!(layer.content, LayerContent::Adjustment) {
                 continue;
             }
+            let source = |target: usize| {
+                let key = self.targets[target].key?;
+                let entry = self.cache.entries.get(&key)?;
+                Some((entry.view.clone(), key.size))
+            };
             let input = match resolved {
-                Resolved::Source(target) => self.targets[*target].key.and_then(|key| {
-                    self.cache
-                        .entries
-                        .get(&key)
-                        .map(|entry| (entry.view.clone(), key.size))
-                }),
+                Resolved::Source(target) => source(*target),
+                Resolved::Retimed(index) => {
+                    let job = &self.retimes[*index];
+                    job.out.clone().or_else(|| source(job.frames[job.main]))
+                }
                 Resolved::Raster(key) => self
                     .rasters
                     .entries
@@ -2408,6 +2545,7 @@ fn bind_group_of<'a>(
         Bind::Solid
         | Bind::Blurred
         | Bind::Raster(_)
+        | Bind::Retimed(_)
         | Bind::Nested(_)
         | Bind::Fx(_)
         | Bind::Adjust(_)
@@ -2428,7 +2566,7 @@ fn render_scale(size: (u32, u32), canvas: (u32, u32)) -> (f32, f32) {
 #[allow(clippy::too_many_arguments)]
 fn layer_uniforms(
     resolved: &Resolved,
-    targets: &[Target],
+    (targets, retimes): (&[Target], &[Retime]),
     transform: Affine2,
     crop: CropInsets,
     stabilize: Option<StabilizeMap>,
@@ -2437,6 +2575,13 @@ fn layer_uniforms(
     canvas: (u32, u32),
     period: f32,
 ) -> Option<(LayerUniforms, Bind)> {
+    let source = |index: usize| match targets[index].key {
+        Some(key) => (MODE_TEXTURE, [0.0; 4], [0.0; 4], Bind::Source(key)),
+        None => {
+            let [a, b] = stripes(PlaceholderKind::DecodeError);
+            (MODE_STRIPES, a, b, Bind::Solid)
+        }
+    };
     let (mode, color, color2, bind) = match resolved {
         Resolved::Skip => return None,
         Resolved::Raster(key) => (MODE_TEXTURE, [0.0; 4], [0.0; 4], Bind::Raster(*key)),
@@ -2446,12 +2591,12 @@ fn layer_uniforms(
             let [a, b] = stripes(*kind);
             (MODE_STRIPES, a, b, Bind::Solid)
         }
-        Resolved::Source(index) => match targets[*index].key {
-            Some(key) => (MODE_TEXTURE, [0.0; 4], [0.0; 4], Bind::Source(key)),
-            None => {
-                let [a, b] = stripes(PlaceholderKind::DecodeError);
-                (MODE_STRIPES, a, b, Bind::Solid)
+        Resolved::Source(index) => source(*index),
+        Resolved::Retimed(index) => match &retimes[*index] {
+            Retime { out: Some(_), .. } => {
+                (MODE_TEXTURE, [0.0; 4], [0.0; 4], Bind::Retimed(*index))
             }
+            job => source(job.frames[job.main]),
         },
     };
     let mut uniforms = texture_uniforms(transform, target, canvas);

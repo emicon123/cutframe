@@ -14,11 +14,12 @@
 
 use crate::animation::VisualValues;
 use crate::effects::EffectCatalog;
+use crate::frame_fx::{FrameFx, FrameSampling, frame_sampling, source_frame};
 use crate::media::{MediaAsset, MediaKind};
 use crate::model::{Clip, ClipSource, Project};
-use crate::motion::{StabilizeMap, stabilize_map};
+use crate::motion::{StabilizeMap, stabilize_map, stabilize_map_between};
 use crate::props::{CropInsets, FitMode, Flip, Vec2, VisualProps};
-use crate::time::Time;
+use crate::time::{Speed, Time};
 
 /// A 2x3 affine matrix from the unit quad (`u`, `v` in `0..=1`, `(0, 0)` top left, `v` down) to
 /// canvas pixels: `x = rows[0][0] u + rows[0][1] v + rows[0][2]`, and `y` likewise from `rows[1]`.
@@ -114,8 +115,55 @@ pub fn stabilize_at(project: &Project, clip: &Clip, t: Time) -> Option<Stabilize
     clip.visual.as_ref()?.stabilize?;
     let asset = project.media_asset(clip.source.media()?)?;
     let frame = project.settings.frame_rate.frame_duration();
-    let sample = clip.handle_sample_time(t, frame, media_length(asset, clip))?;
-    stabilize_map(project, clip, sample)
+    let sampling = video_sampling(asset, clip, t, frame, clip.speed_at(t))?;
+    stabilize_map_of(project, clip, sampling)
+}
+
+/// [`stabilize_map`] of the picture `sampling` makes.
+pub fn stabilize_map_of(
+    project: &Project,
+    clip: &Clip,
+    sampling: FrameSampling,
+) -> Option<StabilizeMap> {
+    if sampling.work.interpolates() {
+        stabilize_map_between(project, clip, sampling.time)
+    } else {
+        stabilize_map(project, clip, sampling.time)
+    }
+}
+
+/// What the project frame starting at `t` and lasting `frame` takes from the video `asset` of
+/// `clip` (media or freeze frame): the media time and the frame effects. `speed` is how fast the
+/// source moves, which inside a compound is not only the clip's own. `None` when the clip shows no
+/// media.
+pub fn video_sampling(
+    asset: &MediaAsset,
+    clip: &Clip,
+    t: Time,
+    frame: Time,
+    speed: Speed,
+) -> Option<FrameSampling> {
+    let video = asset.info.video.as_ref();
+    let still = matches!(clip.source, ClipSource::Freeze { .. });
+    let length = if still {
+        None
+    } else {
+        media_length(asset, clip)
+    };
+    let centre = clip.handle_sample_time(t, frame, length)?;
+    let mut fx = clip.visual.as_ref().map(|v| v.frame_fx).unwrap_or_default();
+    if still {
+        // Nothing moves, but its noise can go.
+        fx = FrameFx {
+            denoise: fx.denoise,
+            ..FrameFx::default()
+        };
+    }
+    let video = video.filter(|_| asset.kind == MediaKind::Video && !asset.info.animated);
+    Some(match video {
+        Some(video) => frame_sampling(&fx, centre, speed, frame, source_frame(video)),
+        None => FrameSampling::plain(centre),
+    })
 }
 
 /// The length [`Clip::handle_sample_time`] clamps a video clip's handle to: the media's duration,

@@ -148,6 +148,7 @@ loads a file written by the previous version (`crates/app-core/tests/fixtures/pr
 | v20 → v21 | pro audio (design `pro-audio.md` §3.5, task 0730) | effects, fade shapes and mixer strips are optional on read and omitted when neutral, so only the version is bumped (`pro_audio_step`); fixture `project-v21.json` has a clip with every effect, shaped fades and a ducked track |
 | v21 → v22 | curves and HSL (design `curves-hsl.md` §4, task 0760) | new `adjust` parameters, stored only when set, so only the version is bumped (`grading_step`): an older app cannot read a curve value; fixture `project-v22.json` has two curves and a keyframed HSL slider |
 | v22 → v23 | camera motion and stabilisation (design `motion-analysis.md` §4, task 0770) | `Project.motionPaths` and `VisualProps.stabilize` are optional on read and omitted when absent, so only the version is bumped (`motion_step`); fixture `project-v23.json` has a motion path and a stabilised clip |
+| v23 → v24 | frame effects (design `retime-image-processing.md` §3, task 0780) | `VisualProps.frameFx` is optional on read and omitted when nothing is set, so only the version is bumped (`frame_fx_step`); fixture `project-v24.json` has a slowed clip with all three |
 
 Steps that write a source shape write it as a **literal** of their own version (v2 → v3 writes
 `{ "kind": "text", "content" }`), never by serializing today's model types, so later model changes

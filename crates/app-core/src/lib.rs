@@ -12,6 +12,7 @@ pub mod command;
 pub mod document;
 pub mod effects;
 pub mod fillers;
+pub mod frame_fx;
 pub mod lut;
 pub mod media;
 pub mod model;
@@ -42,6 +43,9 @@ pub use beats::BeatChoice;
 pub use captions::CaptionWord;
 pub use document::{Document, EditPhase, HistoryPosition};
 pub use fillers::{FillerLanguage, FillerMatch, FillerTier};
+pub use frame_fx::{
+    FrameFx, FrameInterpolation, FrameMix, FrameSampling, FrameWork, frame_sampling,
+};
 pub use media::{MediaAsset, MediaId, MediaKind, cover_hash};
 pub use model::{
     CanvasBackground, Clip, ClipFields, ClipId, ClipSource, GroupId, LinkId, LutId, LutItem,

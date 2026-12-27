@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use app_core::effects::EffectCatalog;
 use app_core::props::BlendMode;
-use app_core::{LutId, MediaAsset, MediaId, Project, Time};
+use app_core::{FrameMix, FrameWork, LutId, MediaAsset, MediaId, Project, Time};
 
 use super::fx::LutStore;
 use super::plan::{
@@ -51,6 +51,13 @@ mod weight {
     /// An adjustment layer, plus its passes.
     pub const ADJUSTMENT: u32 = 2;
     pub const BLEND: u32 = 2;
+    /// Frame effects (`retime-image-processing.md` §7): averaging or mixing frames.
+    pub const FRAME_MIX: u32 = 1;
+    /// Finding the motion between two frames.
+    pub const MOTION: u32 = 8;
+    /// Drawing what depends on it: frames in between, motion blur.
+    pub const MOTION_PASS: u32 = 2;
+    pub const DENOISE: u32 = 6;
     pub const BLURRED_BACKGROUND: u32 = 3;
     pub const TRANSITION: u32 = 3;
     /// A compound, plus the cost of its own plan.
@@ -108,6 +115,20 @@ pub fn large_media(project: &Project, proxies: &HashMap<String, DerivedFile>) ->
     project.media.iter().filter(large).map(|a| a.id).collect()
 }
 
+fn frame_work_cost(work: &FrameWork) -> u32 {
+    let mix = match work.mix {
+        FrameMix::Hold => 0,
+        FrameMix::Blend | FrameMix::Average { .. } => weight::FRAME_MIX,
+        FrameMix::Flow => weight::MOTION_PASS,
+    };
+    let blurred = work.exposure > Time::ZERO;
+    let clean = work.denoise > 0.0;
+    let motion = work.mix == FrameMix::Flow || blurred || clean;
+    mix + u32::from(motion) * weight::MOTION
+        + u32::from(blurred) * weight::MOTION_PASS
+        + u32::from(clean) * weight::DENOISE
+}
+
 /// How expensive the frame is to composite, in the units of the adapter's heavy threshold
 /// (`budget::Budgets::heavy_threshold`).
 pub fn frame_cost(
@@ -124,8 +145,14 @@ pub fn frame_cost(
     };
     let layer = |layer: &LayerPlan| {
         let content = match &layer.content {
-            LayerContent::Video { media, .. } if large_media.contains(media) => weight::LARGE_VIDEO,
-            LayerContent::Video { .. } => weight::VIDEO,
+            LayerContent::Video { media, frames, .. } => {
+                let video = if large_media.contains(media) {
+                    weight::LARGE_VIDEO
+                } else {
+                    weight::VIDEO
+                };
+                video + frame_work_cost(frames)
+            }
             LayerContent::Image { .. }
             | LayerContent::Color(_)
             | LayerContent::Placeholder(_)

@@ -74,6 +74,14 @@ impl Pace {
         }
     }
 
+    /// How fast the source moves; normal speed for a still, whose frames do not depend on it.
+    pub fn speed(self) -> Speed {
+        match self {
+            Pace::Forward { speed } | Pace::Reverse { speed } => speed,
+            Pace::Still => Speed::NORMAL,
+        }
+    }
+
     /// The pace of `clip`'s video at timeline time `t`: `Still` for a freeze frame, else the
     /// direction of its source and its speed at that moment (a speed curve changes it).
     pub fn of(clip: &Clip, t: Time) -> Pace {
@@ -193,6 +201,31 @@ impl FrameLookup {
     }
 }
 
+/// The answer to a lookup of a frame and the ones next to it ([`FrameProvider::video_span`]).
+#[derive(Debug, Clone)]
+pub struct FrameSpan {
+    /// The frame for the requested time.
+    pub frame: FrameLookup,
+    /// The source frames right before and after it, in time order: fewer than asked for at the
+    /// ends of the stream and while `complete` is false.
+    pub before: Vec<FrameRef>,
+    pub after: Vec<FrameRef>,
+    /// `false`: some are not decoded yet (only with [`FetchPolicy::BestAvailable`]).
+    pub complete: bool,
+}
+
+impl From<FrameLookup> for FrameSpan {
+    /// Only the frame.
+    fn from(frame: FrameLookup) -> Self {
+        Self {
+            frame,
+            before: Vec::new(),
+            after: Vec::new(),
+            complete: true,
+        }
+    }
+}
+
 /// Where the compositor gets decoded frames (render-graph.md §4.1). Implemented by
 /// `engine::media::readers::ReaderPool`; tests can implement it with fixed frames.
 pub trait FrameProvider {
@@ -212,6 +245,21 @@ pub trait FrameProvider {
         pace: Pace,
         policy: FetchPolicy,
     ) -> FrameLookup;
+
+    /// [`Self::video`] with up to `(before, after)` source frames next to the frame, for layers
+    /// that mix or compare frames ([`app_core::FrameWork::neighbours`]). A provider that wraps
+    /// another one must pass this on. The default has no neighbours, so the frame shows as it is.
+    fn video_span(
+        &mut self,
+        media: MediaId,
+        sample_time: Time,
+        neighbours: (u8, u8),
+        pace: Pace,
+        policy: FetchPolicy,
+    ) -> FrameSpan {
+        let _ = neighbours;
+        self.video(media, sample_time, pace, policy).into()
+    }
 
     /// The decoded picture of an image layer (decoded once, CPU, packed RGBA with straight
     /// alpha, in stored orientation).

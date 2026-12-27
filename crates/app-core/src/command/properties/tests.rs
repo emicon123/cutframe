@@ -644,6 +644,45 @@ fn blend_mode_is_set_and_reset_like_fit() {
 }
 
 #[test]
+fn frame_effects_are_set_checked_and_reset() {
+    use crate::frame_fx::FrameInterpolation;
+    let (p, v, c, s) = sample();
+    let mut now = p.clone();
+    for value in [
+        PropertyValue::FrameInterpolation(FrameInterpolation::Flow),
+        PropertyValue::MotionBlur(0.5),
+        PropertyValue::VideoDenoise(0.25),
+    ] {
+        // Not animatable: a time is ignored.
+        now = assert_reversible(&mut set(vec![v, s], value).at(Some(t(1.0))), &now);
+        assert_eq!(set(vec![v], value).changes(&now), Ok(false));
+    }
+    let fx = visual(&now, v).frame_fx;
+    assert_eq!(fx.interpolation, FrameInterpolation::Flow);
+    assert_eq!((fx.motion_blur, fx.denoise), (0.5, 0.25));
+    assert_eq!(clip(&now, c), clip(&p, c));
+    for bad in [-0.01, 1.01, f32::NAN] {
+        for value in [
+            PropertyValue::MotionBlur(bad),
+            PropertyValue::VideoDenoise(bad),
+        ] {
+            assert_eq!(
+                set(vec![v], value).changes(&now),
+                Err(CommandError::InvalidValue)
+            );
+        }
+    }
+    let one = assert_reversible(
+        &mut ResetClipProperties::new(vec![v], Some(vec![PropertyKey::MotionBlur])),
+        &now,
+    );
+    assert_eq!(visual(&one, v).frame_fx.motion_blur, 0.0);
+    assert_eq!(visual(&one, v).frame_fx.denoise, 0.25);
+    let all = assert_reversible(&mut ResetClipProperties::new(vec![v], None), &now);
+    assert!(visual(&all, v).frame_fx.is_default());
+}
+
+#[test]
 fn pan_goes_to_clips_that_sound_and_is_range_checked_not_clamped() {
     let (p, v, c, s) = sample();
     let mut command = set(vec![v, c, s], PropertyValue::Pan(-0.75)).at(Some(t(1.0)));

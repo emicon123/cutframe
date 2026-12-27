@@ -152,7 +152,7 @@ fn lower_limits_close_idle_readers_only() {
     pool.begin_frame();
     exact(&mut pool, b, ms(33));
     exact(&mut pool, c, ms(0));
-    pool.prime(d, ms(0), Pace::NORMAL);
+    pool.prime(d, ms(0), (0, 0), Pace::NORMAL);
     let open = |pool: &ReaderPool| [a, b, c, d].map(|id| pool.decode_path(id).is_some());
     assert_eq!(open(&pool), [true; 4]);
     pool.set_limits(1, 1, 0);
@@ -340,7 +340,7 @@ fn play_with(
             &mut needs,
         );
         for need in &needs {
-            pool.prime(need.media, need.sample_time, need.pace);
+            pool.prime(need.media, need.sample_time, need.neighbours, need.pace);
         }
         std::thread::sleep(pace);
     }
@@ -730,4 +730,85 @@ fn the_effective_rate_switches_to_keyframes_only_above_4x() {
         Mode::Paused,
         "J over a forward clip stays a timed scrub"
     );
+}
+
+/// The source frames next to the one shown (`retime-image-processing.md` §4): the right ones after
+/// seeks, forwards, backwards and at both ends of the stream, in both kinds of reader.
+#[test]
+fn a_span_has_the_frames_next_to_the_one_shown() {
+    let clip = asset("numbered-gop.mp4");
+    let frame = Time(app_core::FLICKS_PER_SECOND / 30);
+    let at = |n: i64| Time(frame.flicks() * n + frame.flicks() / 2);
+    let number = |found: &crate::render::frames::FrameRef| {
+        let pts = found.pts().expect("a video frame");
+        (pts.flicks() + frame.flicks() / 2) / frame.flicks()
+    };
+    let last = 59;
+    let forward: Vec<i64> = (0..=last).collect();
+    let backward: Vec<i64> = (0..=last).rev().collect();
+    // Across keyframes (0, 12, 21, 30, 39, 48, 57), with repeats and small steps both ways.
+    let jumps = vec![
+        30, 30, 29, 12, 11, 59, 0, 1, 47, 48, 49, 48, 21, 58, 20, 0, 59,
+    ];
+    let reversed = Pace::Reverse {
+        speed: app_core::Speed::NORMAL,
+    };
+    for pace in [Pace::NORMAL, reversed, Pace::Still] {
+        for (before, after) in [(0, 1), (1, 1), (1, 2), (2, 2)] {
+            for order in [&forward, &backward, &jumps] {
+                let (mut pool, _) =
+                    pool_with(std::slice::from_ref(&clip), ReaderOptions::default());
+                for &n in order {
+                    pool.begin_frame();
+                    let span =
+                        pool.video_span(clip.id, at(n), (before, after), pace, FetchPolicy::Exact);
+                    let case = format!("frame {n} of {pace:?} with {before} + {after}");
+                    let FrameLookup::Exact(shown) = &span.frame else {
+                        panic!("{case}: {:?}", span.frame);
+                    };
+                    assert_eq!(number(shown), n, "{case}");
+                    assert!(span.complete, "{case}");
+                    let first = (n - i64::from(before)).max(0);
+                    let end = (n + i64::from(after)).min(last);
+                    let numbers = |refs: &[crate::render::frames::FrameRef]| -> Vec<i64> {
+                        refs.iter().map(number).collect()
+                    };
+                    let want: Vec<i64> = (first..n).collect();
+                    assert_eq!(numbers(&span.before), want, "before {case}");
+                    let want: Vec<i64> = (n + 1..=end).collect();
+                    assert_eq!(numbers(&span.after), want, "after {case}");
+                }
+            }
+        }
+    }
+}
+
+/// The preview gets the frame at once and is told when its neighbours are there too.
+#[test]
+fn a_span_completes_later_when_nobody_waits() {
+    let clip = asset("numbered-gop.mp4");
+    let reversed = Pace::Reverse {
+        speed: app_core::Speed::NORMAL,
+    };
+    for pace in [Pace::NORMAL, reversed, Pace::Still] {
+        for time in [0, 400, 401, 1000, 1990] {
+            let (mut pool, _) = pool_with(std::slice::from_ref(&clip), ReaderOptions::default());
+            let start = Instant::now();
+            loop {
+                pool.begin_frame();
+                let policy = FetchPolicy::BestAvailable;
+                let span = pool.video_span(clip.id, ms(time), (1, 2), pace, policy);
+                if matches!(span.frame, FrameLookup::Exact(_)) && span.complete {
+                    assert_eq!(span.before.len(), usize::from(time > 0));
+                    assert_eq!(span.after.len(), if time > 1900 { 0 } else { 2 });
+                    break;
+                }
+                assert!(
+                    start.elapsed() < Duration::from_secs(10),
+                    "{pace:?} at {time} ms: {span:?}"
+                );
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+    }
 }

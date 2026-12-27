@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::model::Project;
 use crate::validate::ValidationError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 23;
+pub const CURRENT_SCHEMA_VERSION: u32 = 24;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
@@ -159,6 +159,9 @@ fn migrate(mut value: Value, version: u32) -> Result<Value, LoadError> {
     if version < 23 {
         value = motion_step(value, 23);
     }
+    if version < 24 {
+        value = frame_fx_step(value, 24);
+    }
     Ok(value)
 }
 
@@ -299,6 +302,16 @@ fn tracked_regions_step(mut value: Value, to: u32) -> Value {
 /// `VisualProps.stabilize` are optional on read, so this step only sets `schemaVersion` to `to`.
 /// The bump makes an older app refuse the file instead of dropping them on save.
 fn motion_step(mut value: Value, to: u32) -> Value {
+    if let Some(project) = value.as_object_mut() {
+        project.insert("schemaVersion".to_owned(), Value::from(to));
+    }
+    value
+}
+
+/// Frame effects (design `retime-image-processing.md` §3, task 0780): `VisualProps.frameFx` is
+/// optional on read, so this step only sets `schemaVersion` to `to`. The bump makes an older app
+/// refuse the file instead of dropping them on save.
+fn frame_fx_step(mut value: Value, to: u32) -> Value {
     if let Some(project) = value.as_object_mut() {
         project.insert("schemaVersion".to_owned(), Value::from(to));
     }
@@ -1790,10 +1803,44 @@ mod tests {
         ));
     }
 
-    /// The v23 fixture is exactly what this version writes: load → save gives the same JSON. Its
+    /// The v24 fixture is exactly what this version writes: load → save gives the same JSON. Its
+    /// video clip plays at 0.25x with every frame effect.
+    #[test]
+    fn loads_v24_fixture_and_writes_it_back_unchanged() {
+        use crate::frame_fx::{FrameFx, FrameInterpolation};
+
+        let text = include_str!("../tests/fixtures/project-v24.json");
+        let loaded = load(text).unwrap();
+        assert_eq!(loaded.source_version, 24);
+        let project = loaded.project;
+        let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
+        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        let visual = project.tracks[0].clips[0].visual.as_ref().unwrap();
+        assert_eq!(
+            visual.frame_fx,
+            FrameFx {
+                interpolation: FrameInterpolation::Flow,
+                motion_blur: 0.25,
+                denoise: 0.5,
+            }
+        );
+
+        let bad = text.replace("\"motionBlur\": 0.25", "\"motionBlur\": 1.5");
+        assert!(matches!(
+            load(&bad).unwrap_err(),
+            LoadError::Invalid(ValidationError::PropertyRange {
+                property: "motionBlur",
+                ..
+            })
+        ));
+        let unknown = text.replace("\"flow\"", "\"magic\"");
+        assert!(matches!(load(&unknown).unwrap_err(), LoadError::Json(_)));
+    }
+
+    /// The v23 fixture migrates with only `schemaVersion` changed (the frame effects step). Its
     /// video clip is stabilised, with one stored motion path.
     #[test]
-    fn loads_v23_fixture_and_writes_it_back_unchanged() {
+    fn loads_v23_fixture_and_migrates_it_to_current() {
         use crate::motion::{StabilizeLevel, stabilize_map};
 
         let text = include_str!("../tests/fixtures/project-v23.json");
@@ -1801,7 +1848,10 @@ mod tests {
         assert_eq!(loaded.source_version, 23);
         let project = loaded.project;
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
-        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(
+            written,
+            frame_fx_step(serde_json::from_str(text).unwrap(), CURRENT_SCHEMA_VERSION)
+        );
 
         let clip = &project.tracks[0].clips[0];
         let stabilize = clip.visual.as_ref().unwrap().stabilize.unwrap();

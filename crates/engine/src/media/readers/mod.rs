@@ -56,7 +56,7 @@ use self::decode_path::{
     HwSlots, PathInputs, PathMemory, hw_decode_allowed_by_env, initial_path, software_threads_here,
 };
 use self::image::{ImageCache, ImageJob};
-use self::queue::{CPU_QUEUE_BYTES, Mode};
+use self::queue::{CPU_QUEUE_BYTES, Mode, Reach};
 use self::sources::{BindingFile, segment_media};
 use self::window::REVERSE_WINDOW_BYTES;
 use self::worker::{Reader, ReaderConfig, ReaderSource, Steering};
@@ -64,7 +64,7 @@ use super::derived::DerivedFile;
 use super::error::{MediaError, MediaErrorKind};
 use crate::render::GpuContext;
 use crate::render::frames::{
-    FetchPolicy, FrameLookup, FrameProvider, FrameRef, Pace, PlaceholderKind,
+    FetchPolicy, FrameLookup, FrameProvider, FrameRef, FrameSpan, Pace, PlaceholderKind,
 };
 use crate::render::segments::Segment;
 
@@ -620,7 +620,11 @@ impl ReaderPool {
         let reader = &mut self.readers[index];
         reader.last_used = Instant::now();
         reader.used_in_frame = self.frame;
-        match reader.lookup(sample_time, steering, FetchPolicy::BestAvailable) {
+        let reach = Reach::default();
+        match reader
+            .lookup(sample_time, reach, steering, FetchPolicy::BestAvailable)
+            .frame
+        {
             FrameLookup::Exact(frame) => Some(frame),
             FrameLookup::Failed(_) => {
                 self.derived_failed(&binding.hash);
@@ -633,7 +637,7 @@ impl ReaderPool {
     /// Playback gets to `frame` soon, the first one of a segment: [`Self::prime`] for its file.
     pub(crate) fn prime_segment(&mut self, project: &Arc<Project>, frame: i64) {
         if let Some((media, binding, sample_time)) = self.segment_source(project, frame) {
-            self.prime_binding(media, &binding, sample_time, Pace::NORMAL);
+            self.prime_binding(media, &binding, sample_time, Reach::default(), Pace::NORMAL);
         }
     }
 
@@ -763,7 +767,9 @@ impl ReaderPool {
     /// a seek when it gets there by decoding forward), else a new reader opens within the
     /// limits, else the least recently used idle reader is reassigned. Readers that serve the
     /// current frame are never taken.
-    pub fn prime(&mut self, media: MediaId, sample_time: Time, pace: Pace) {
+    ///
+    /// `neighbours` is what the clip's lookups will ask for ([`FrameProvider::video_span`]).
+    pub fn prime(&mut self, media: MediaId, sample_time: Time, neighbours: (u8, u8), pace: Pace) {
         let Some(binding) = self.bindings.get(&media).cloned() else {
             return;
         };
@@ -773,10 +779,17 @@ impl ReaderPool {
         if binding.webp_animation {
             return;
         }
-        self.prime_binding(media, &binding, sample_time, pace);
+        self.prime_binding(media, &binding, sample_time, reach_of(neighbours), pace);
     }
 
-    fn prime_binding(&mut self, media: MediaId, binding: &Binding, sample_time: Time, pace: Pace) {
+    fn prime_binding(
+        &mut self,
+        media: MediaId,
+        binding: &Binding,
+        sample_time: Time,
+        reach: Reach,
+        pace: Pace,
+    ) {
         let source = binding.source;
         let frame = self.frame;
         let (reverse, steering) = self.steering(FetchPolicy::BestAvailable, pace);
@@ -818,7 +831,7 @@ impl ReaderPool {
             });
         if let Some(index) = index {
             tracing::trace!(%media, ?sample_time, "priming a video reader");
-            self.readers[index].prime(sample_time, steering, frame);
+            self.readers[index].prime(sample_time, reach, steering, frame);
         }
     }
 
@@ -1054,6 +1067,13 @@ impl ReaderPool {
     }
 }
 
+fn reach_of((before, after): (u8, u8)) -> Reach {
+    Reach {
+        before: before.into(),
+        after: after.into(),
+    }
+}
+
 /// The least recently used reader that passes `filter`, preferring readers the scheduler has
 /// not primed for an upcoming clip.
 fn lru(readers: &[Reader], filter: &dyn Fn(&Reader) -> bool) -> Option<usize> {
@@ -1160,30 +1180,48 @@ impl FrameProvider for ReaderPool {
         pace: Pace,
         policy: FetchPolicy,
     ) -> FrameLookup {
+        self.video_span(media, sample_time, (0, 0), pace, policy)
+            .frame
+    }
+
+    fn video_span(
+        &mut self,
+        media: MediaId,
+        sample_time: Time,
+        neighbours: (u8, u8),
+        pace: Pace,
+        policy: FetchPolicy,
+    ) -> FrameSpan {
         let Some(mut binding) = self.bindings.get(&media).cloned() else {
             tracing::debug!(%media, "video lookup of a media that is not in the project");
-            return FrameLookup::Failed(PlaceholderKind::Offline);
+            return FrameLookup::Failed(PlaceholderKind::Offline).into();
         };
         if binding.video.is_none() {
-            return FrameLookup::Failed(PlaceholderKind::DecodeError);
+            return FrameLookup::Failed(PlaceholderKind::DecodeError).into();
         }
         if binding.webp_animation {
-            return self.webp_frame(media, &binding, sample_time);
+            return self.webp_frame(media, &binding, sample_time).into();
         }
         let (reverse, steering) = self.steering(policy, pace);
+        // Keyframes are too far apart to mix.
+        let reach = if steering.keyframes_only {
+            Reach::default()
+        } else {
+            reach_of(neighbours)
+        };
         loop {
             let Some(index) = self.pick(media, &binding, sample_time, reverse) else {
-                return FrameLookup::Missing;
+                return FrameLookup::Missing.into();
             };
             let frame = self.frame;
             let reader = &mut self.readers[index];
             reader.last_used = Instant::now();
             reader.used_in_frame = frame;
-            let answer = reader.lookup(sample_time, steering, policy);
+            let answer = reader.lookup(sample_time, reach, steering, policy);
             let Some(hash) = &binding.file.derived else {
                 return answer;
             };
-            if !matches!(answer, FrameLookup::Failed(_)) {
+            if !matches!(answer.frame, FrameLookup::Failed(_)) {
                 if let Some(derived) = &mut self.derived {
                     derived.proxy_layers += 1;
                 }

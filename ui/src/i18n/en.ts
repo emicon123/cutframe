@@ -9,6 +9,7 @@ import {
   type FaceBlurMode,
   type FillerLanguage,
   type FillerTier,
+  type FrameInterpolation,
   type EncoderKind,
   type ExportErrorKind,
   type ExportIssue,
@@ -1530,6 +1531,18 @@ export const en = {
     },
     /** F3.20, F3.21: beat detection and cutting to the beat. */
     /** Stabilise, auto reframe and scene cuts (F3.34, F3.40, F3.41, task 0770). */
+    motion: {
+      title: "Motion and noise",
+      between: "Between frames",
+      choices: { off: "Off", blend: "Blend", flow: "Smooth" } satisfies Record<FrameInterpolation, string>,
+      hints: {
+        off: "Slow motion repeats frames; fast motion skips them.",
+        blend: "Neighbouring frames fade into each other when the clip is slowed down or sped up.",
+        flow: "Slow motion gets new frames that follow the movement. Best at half speed or slower; fast, crossing movement can leave traces.",
+      } satisfies Record<FrameInterpolation, string>,
+      blur: "Motion blur",
+      denoise: "Video noise reduction",
+    },
     framing: {
       title: "Framing",
       running: "Another clip is being analysed.",

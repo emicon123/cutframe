@@ -33,8 +33,9 @@ use app_core::motion::{MotionPath, MotionStep, StabilizeLevel};
 use app_core::props::{Animated, CropInsets, FitMode, Flip, Vec2, VisualProps};
 use app_core::text::{SpanStyle, TextAlign, TextSpan};
 use app_core::{
-    CanvasBackground, Clip, ClipFields, ClipSource, FrameRate, MediaAsset, MediaId, Project, Rgba8,
-    ShapeKind, ShapeStroke, ShapeStyle, Speed, TextStyle, Time, Track, TrackKind,
+    CanvasBackground, Clip, ClipFields, ClipSource, FrameFx, FrameInterpolation, FrameRate,
+    MediaAsset, MediaId, Project, Rgba8, ShapeKind, ShapeStroke, ShapeStyle, Speed, TextStyle,
+    Time, Track, TrackKind,
 };
 use engine::media::{fingerprint, probe};
 use engine::render::{
@@ -258,6 +259,23 @@ impl Picture {
         ]
     }
 
+    /// Half the size, each pixel the mean of 2 x 2.
+    fn halved(&self) -> Self {
+        let size = (self.size.0 / 2, self.size.1 / 2);
+        let mut rgba = Vec::with_capacity(size.0 as usize * size.1 as usize * 4);
+        for y in 0..size.1 {
+            for x in 0..size.0 {
+                let four = [(0, 0), (1, 0), (0, 1), (1, 1)]
+                    .map(|(dx, dy)| self.pixel(2 * x + dx, 2 * y + dy));
+                rgba.extend((0..4).map(|channel| {
+                    let sum: u16 = four.iter().map(|pixel| u16::from(pixel[channel])).sum();
+                    ((sum + 2) / 4) as u8
+                }));
+            }
+        }
+        Self::new(size, rgba)
+    }
+
     fn pixels_in(
         &self,
         (x0, y0, x1, y1): (u32, u32, u32, u32),
@@ -398,6 +416,16 @@ fn golden(name: &str, project: &Project, n: i64) -> Picture {
     let size = (project.settings.width, project.settings.height);
     let picture = Picture::new(size, render(project, n));
     check(name, &picture);
+    picture
+}
+
+/// Like [`golden`] for pictures that follow a motion found in the video, compared at half size. Where
+/// a sharp thing uncovers what is behind it, single pixels can belong to either, and the rounding
+/// of the adapter moves them by a few steps. Returns the picture at full size.
+fn golden_in_motion(name: &str, project: &Project, n: i64) -> Picture {
+    let size = (project.settings.width, project.settings.height);
+    let picture = Picture::new(size, render(project, n));
+    check(name, &picture.halved());
     picture
 }
 
@@ -2258,4 +2286,236 @@ fn text_letters_fade_mid() {
         .filter(|p| p[0] > 100 && p[0] < 200 && p[0].abs_diff(p[1]) < 30)
         .count();
     assert!(partial > 50, "{partial} faded pixels");
+}
+
+/// A project showing `asset` at its own size at `percent` speed with the frame effects `fx`.
+fn retimed(asset: &MediaAsset, percent: u16, length: Time, fx: FrameFx) -> Project {
+    let info = asset.info.video.as_ref().expect("a video");
+    let size = info.display_size();
+    let clip = paced_clip(asset, Time::ZERO, length, Time::ZERO, percent, false);
+    let clip = with_visual(clip, |v| v.frame_fx = fx);
+    project(size, vec![asset.clone()], vec![clip], Vec::new())
+}
+
+/// The x of the middle of the bright disc of `moving-disc.mkv` and how many pixels it has. In
+/// source frame n it is at 60 + 8n.
+fn disc(picture: &Picture) -> (f64, usize) {
+    let (width, _) = picture.size;
+    let bright: Vec<f64> = picture
+        .pixels()
+        .enumerate()
+        .filter(|(_, p)| luma(**p) > 0.68)
+        .map(|(index, _)| f64::from(index as u32 % width))
+        .collect();
+    let mean = bright.iter().sum::<f64>() / bright.len().max(1) as f64;
+    (mean, bright.len())
+}
+
+/// Mean squared difference of two pictures in 8-bit steps, inside `area` (x, y, width, height).
+fn difference(a: &Picture, b: &Picture, area: (u32, u32, u32, u32)) -> f64 {
+    let (x0, y0, w, h) = area;
+    let mut sum = 0.0;
+    for y in y0..y0 + h {
+        for x in x0..x0 + w {
+            for (p, q) in a.pixel(x, y).iter().zip(b.pixel(x, y)) {
+                sum += (f64::from(*p) - f64::from(q)).powi(2);
+            }
+        }
+    }
+    sum / f64::from(w * h * 4)
+}
+
+/// Quarter speed with optical flow (F3.35): the disc and the background move on between the
+/// source frames, both at their own speed, without a second copy of anything.
+#[test]
+fn retime_flow_makes_the_frames_in_between() {
+    let _serial = serial();
+    let video = asset("moving-disc.mkv");
+    let fx = |interpolation| FrameFx {
+        interpolation,
+        ..FrameFx::default()
+    };
+    let flow = retimed(&video, 25, ms(1800), fx(FrameInterpolation::Flow));
+    // Project frame 22 is source time 5.5.
+    let middle = golden_in_motion("retime_flow", &flow, 22);
+    let mut offline = renderer(scene_gpu(), FailedMedia::Error);
+    let size = middle.size;
+    let mut show =
+        |project: &Project, n| Picture::new(size, render_with(&mut offline, project, n, size));
+    let whole = disc(&show(&flow, 20)).1 as f64;
+    for n in 20..=32 {
+        let (x, pixels) = disc(&show(&flow, n));
+        let expected = 60.0 + 2.0 * n as f64;
+        assert!(
+            (x - expected).abs() < 0.75,
+            "frame {n}: disc at {x}, not {expected}"
+        );
+        assert!(
+            (pixels as f64 / whole - 1.0).abs() < 0.05,
+            "frame {n}: {pixels} of {whole}"
+        );
+    }
+    // Where project and source frames coincide the source frame itself shows.
+    let plain = retimed(&video, 25, ms(1800), FrameFx::default());
+    assert_eq!(show(&flow, 20), show(&plain, 20));
+
+    // Blending shows both frames at half strength instead.
+    let blend = retimed(&video, 25, ms(1800), fx(FrameInterpolation::Blend));
+    let mixed = golden("retime_blend", &blend, 22);
+    let (a, b) = (show(&plain, 20), show(&plain, 24));
+    for (x, y) in [(20, 30), (90, 90), (200, 150), (104, 100)] {
+        let [p, q, m] = [&a, &b, &mixed].map(|picture| f64::from(picture.pixel(x, y)[1]));
+        assert!(
+            (m - (p + q) / 2.0).abs() <= 1.5,
+            "({x}, {y}): {m} of {p} and {q}"
+        );
+    }
+    assert!(disc(&mixed).1 < disc(&middle).1, "two pale discs, not one");
+
+    // The same source time at another speed is the same picture.
+    let double = retimed(&video, 50, ms(900), fx(FrameInterpolation::Flow));
+    let again = show(&double, 11);
+    assert!(difference(&again, &middle, (0, 0, size.0, size.1)) < 0.5);
+}
+
+/// Four times as fast with frame blending (F3.36): every frame that passed is in the picture.
+#[test]
+fn retime_average_mixes_the_frames_that_passed() {
+    let _serial = serial();
+    let video = asset("moving-disc.mkv");
+    let fx = FrameFx {
+        interpolation: FrameInterpolation::Blend,
+        ..FrameFx::default()
+    };
+    let fast = retimed(&video, 400, ms(100), fx);
+    let mixed = golden("retime_average", &fast, 1);
+    // Source frames 4 to 7.
+    let plain = retimed(&video, 100, ms(500), FrameFx::default());
+    let mut offline = renderer(scene_gpu(), FailedMedia::Error);
+    let frames = [4, 5, 6, 7]
+        .map(|n| Picture::new(mixed.size, render_with(&mut offline, &plain, n, mixed.size)));
+    for (x, y) in [
+        (20, 30),
+        (70, 90),
+        (84, 90),
+        (120, 90),
+        (140, 90),
+        (300, 10),
+    ] {
+        let mean = frames
+            .iter()
+            .map(|f| f64::from(f.pixel(x, y)[0]))
+            .sum::<f64>()
+            / 4.0;
+        let got = f64::from(mixed.pixel(x, y)[0]);
+        assert!((got - mean).abs() <= 1.5, "({x}, {y}): {got}, not {mean}");
+    }
+}
+
+/// Motion blur (F3.37): the edges of the disc are drawn out along its way, not across it.
+#[test]
+fn motion_blur_follows_the_motion() {
+    let _serial = serial();
+    let video = asset("moving-disc.mkv");
+    let blur = |motion_blur| {
+        let fx = FrameFx {
+            motion_blur,
+            ..FrameFx::default()
+        };
+        retimed(&video, 100, ms(566), fx)
+    };
+    let picture = golden_in_motion("motion_blur", &blur(1.0), 5);
+    let sharp = Picture::new(picture.size, render(&blur(0.0), 5));
+    // How many pixels of a line lie between the brightness of the background and of the disc.
+    let soft = |picture: &Picture, across: bool| {
+        let line: Vec<f64> = (0..180)
+            .map(|i| {
+                let (x, y) = if across { (100, i) } else { (10 + i, 90) };
+                luma(picture.pixel(x, y))
+            })
+            .collect();
+        line.iter().filter(|&&l| (0.58..0.68).contains(&l)).count()
+    };
+    assert!(soft(&picture, false) >= soft(&sharp, false) + 4, "along");
+    assert!(soft(&picture, true) <= soft(&sharp, true) + 3, "across");
+    // Both edges move by the same amount: the disc stays where it is.
+    assert!((disc(&picture).0 - 100.0).abs() < 1.5);
+    // The last source frame has no next one and is blurred along the motion before it.
+    let size = picture.size;
+    let last = Picture::new(size, render(&blur(1.0), 16));
+    let sharp = Picture::new(size, render(&blur(0.0), 16));
+    assert!(difference(&last, &sharp, (150, 60, 70, 60)) > 20.0);
+}
+
+/// Noise reduction (F3.42): closer to the clean picture, with its edges kept.
+#[test]
+fn denoise_removes_noise_and_keeps_edges() {
+    let _serial = serial();
+    let noisy = asset("moving-disc-noisy.mkv");
+    let clean = asset("moving-disc.mkv");
+    let fx = |denoise| FrameFx {
+        denoise,
+        ..FrameFx::default()
+    };
+    let shown = golden_in_motion("denoise", &retimed(&noisy, 100, ms(200), fx(1.0)), 3);
+    let before = Picture::new(
+        shown.size,
+        render(&retimed(&noisy, 100, ms(200), fx(0.0)), 3),
+    );
+    let whole = Picture::new(
+        (320, 180),
+        render(&retimed(&clean, 100, ms(500), fx(0.0)), 3),
+    );
+    let mut wanted = shown.clone();
+    for y in 0..90 {
+        for x in 0..160 {
+            let at = (y * 160 + x) as usize * 4;
+            wanted.rgba[at..at + 4].copy_from_slice(&whole.pixel(x, y + 45));
+        }
+    }
+    let area = (4, 4, 152, 82);
+    let (was, is) = (
+        difference(&before, &wanted, area),
+        difference(&shown, &wanted, area),
+    );
+    assert!(is < was / 2.5, "noise {was} became {is}");
+}
+
+/// Frame effects work inside a compound and with a blurred background: the compound shows what the
+/// clip shows.
+#[test]
+fn frame_effects_inside_a_compound() {
+    let _serial = serial();
+    let video = asset("moving-disc.mkv");
+    let fx = FrameFx {
+        interpolation: FrameInterpolation::Flow,
+        motion_blur: 0.5,
+        denoise: 0.5,
+    };
+    let mut single = retimed(&video, 25, ms(1800), fx);
+    single.background = CanvasBackground::Blur { amount: 0.5 };
+    let mut nested = single.clone();
+    let clip = nested.tracks[0].clips[0].clone();
+    let mut track = Track::new(TrackKind::Video, "Inside");
+    track.clips = vec![clip];
+    let inside = app_core::Timeline {
+        main_track: track.id,
+        tracks: vec![track],
+        magnetic: false,
+        markers: Vec::new(),
+    };
+    nested.tracks[0].clips = vec![Clip::from(ClipFields {
+        source: ClipSource::Compound {
+            timeline: Box::new(inside),
+            source_in: Time::ZERO,
+            speed: Speed::NORMAL,
+            reverse: false,
+            curve: None,
+        },
+        ..Clip::color("Compound", Time::ZERO, ms(1800), Rgba8::BLACK).into()
+    })];
+    let size = (320, 180);
+    let a = Picture::new(size, render(&single, 22));
+    let b = Picture::new(size, render(&nested, 22));
+    assert!(difference(&a, &b, (0, 0, 320, 180)) < 0.5);
 }

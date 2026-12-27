@@ -165,6 +165,7 @@ describe("visibleSections", () => {
       ["beats", ["video"]],
       ["keyframes", ["video"]],
       ["speed", ["video"]],
+      ["motion", ["video"]],
       ["clip", ["video"]],
     ]);
     expect(shown(["video", "color"])).toEqual([

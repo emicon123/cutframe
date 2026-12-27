@@ -401,6 +401,12 @@ record where 0320 differs. The parts that constrain every other document:
   picture inside the layer: the quad, clip effects and masks stay where they are. Without it the rows are the identity.
   Layers are sized for the clip's constant zoom, never for the map of one frame. Goldens `stabilize`,
   `stabilize_crop_flip`, `stabilize_blur_background`.
+- **Frame effects** (task 0780, design `retime-image-processing.md`). `LayerContent::Video.frames`
+  (`app_core::FrameWork`) says what is made of the source frames around the sample time. The compositor then
+  looks the layer up with `FrameProvider::video_span`, and `render/retime.rs` makes one picture of the converted
+  frames (noise reduction, optical flow or average, motion blur) that takes the place of the source, before
+  stabilisation, crop and clip effects. `FrameWork::NONE` costs nothing. A layer whose neighbours are not decoded yet
+  shows its own frame and counts as stale. Goldens `retime_*`, `motion_blur`, `denoise`.
 - **Canvas background.** `Color` is the clear colour. `Blur { amount }`: the main-track layer
   (`BackgroundPlan::Blur.main`: its index and its cropped, flipped picture placed with fill) is
   drawn into a quarter-render-size texture over black and blurred by a separable Gaussian
@@ -506,6 +512,9 @@ record where 0320 differs. The parts that constrain every other document:
   goes to a **GOP-reverse reader**; J over a forward clip stays the timed scrub on a forward reader,
   J over a reversed clip runs forward. `FetchPolicy::Exact` (export, golden tests) never skips a
   frame.
+- **Neighbours** (task 0780): `video_span` also returns the source frames right before and after the one shown.
+  `FrameQueue` keeps and counts them; a reverse window has a `tail` past its end and takes the frames before its
+  first one from the window below.
 - **GOP-reverse mode** (`media/readers/window.rs`, `WindowQueue`): for a sample time no window
   covers, the reader seeks to the keyframe at or before it (`VideoReader::seek_floor`) and decodes
   forward into a CPU ring of at most 160 MB (`REVERSE_WINDOW_BYTES`, newest frames kept) until a

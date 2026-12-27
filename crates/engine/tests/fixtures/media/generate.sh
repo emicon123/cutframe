@@ -160,6 +160,17 @@ ff -f lavfi -i "testsrc2=size=160x90:rate=30:duration=1" -f lavfi -i "mandelbrot
 ff -f lavfi -i "color=c=gray:s=384x216:r=30:d=3,format=yuv420p,geq=lum='128+40*sin(X/9+3*sin(Y/31))+40*sin(Y/7+2*sin(X/23))+25*sin((X+Y)/17)':cb='128+30*sin(X/40)':cr='128+30*sin(Y/30)',crop=320:180:x='32+round(10*sin(n*0.9)+6*sin(n*2.3))':y='18+round(7*sin(n*1.3+1)+4*sin(n*2.9))'" \
   -c:v mpeg4 -q:v 5 -g 30 "${EXACT[@]}" shaky.mkv
 
+# Motion for the frame effects, 17 frames of 320x180: a pattern that drifts 2 pixels a frame to the
+# left, and in front of it a bright disc of radius 28 that moves 8 pixels a frame to the right (its
+# centre is at 60 + 8n, 90 in frame n).
+DISC="lt(hypot(X-60-8*N,Y-90),28)"
+DISC_C="lt(hypot(2*X-60-8*N,2*Y-90),28)"
+ff -f lavfi -i "color=c=gray:s=320x180:r=30:d=0.534,format=yuv420p,geq=lum='if($DISC,205+20*sin((X-8*N)/3)*sin(Y/4),95+30*sin((X+2*N)/9+3*sin(Y/31))+25*sin(Y/7+2*sin((X+2*N)/23)))':cb='if($DISC_C,90,128+20*sin(X/40))':cr='if($DISC_C,160,128+20*sin(Y/30))'" \
+  -c:v mpeg4 -q:v 2 -g 8 "${EXACT[@]}" moving-disc.mkv
+# The first 6 frames of it with noise in them.
+ff -i moving-disc.mkv -frames:v 6 -vf "noise=all_seed=7:alls=24:allf=t,crop=160:90:0:45" \
+  -c:v mpeg4 -q:v 2 -g 1 "${EXACT[@]}" moving-disc-noisy.mkv
+
 # --- Bit depth (ADR-0014) -------------------------------------------------------------------------
 # The same slow grey ramp, lossless: 10-bit codes 400 to 463 (one step every 8 pixels), and
 # rounded to 8 bits (100 to 116, one step every 32 pixels).
