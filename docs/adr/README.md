@@ -24,3 +24,4 @@ Sections: Status, Date, Context, Decision, Rationale (incl. rejected options), C
 | [0013](0013-face-detection-and-tracking.md) | On-device face detection (YuNet ONNX via `tract-onnx`) and classical tracking | Accepted (amended 2026-12-16) |
 | [0014](0014-colour-pipeline-precision.md) | Colour pipeline: working space, precision and output dither | Accepted |
 | [0015](0015-ffmpeg-8-1.md) | FFmpeg 8.1 with `rsmpeg` 0.18 | Accepted |
+| [0016](0016-local-segmentation-and-mattes.md) | Local segmentation (MODNet and SlimSAM via `tract-onnx`) and derived mattes | Proposed |
