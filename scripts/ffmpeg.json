@@ -1,61 +1,61 @@
 {
   "$comment": [
     "Pinned FFmpeg builds for Cutframe (LGPL, shared), one entry per platform, keyed <os>-<arch> (windows-x64, macos-arm64; another macOS arch would be one more entry). Single source of truth: read by scripts/fetch-ffmpeg.ps1 (Windows: local development and .github/workflows/ci.yml, release.yml), scripts/setup-ffmpeg.mjs (pnpm setup:ffmpeg, macOS), scripts/check-ffmpeg-license.{ps1,mjs}, scripts/gen-licenses.mjs and .github/workflows/ffmpeg-macos.yml (which builds the macOS archives from the windows-x64 source commit).",
-    "Every platform uses the same FFmpeg release branch and source commit, so the FFI (rsmpeg, FFmpeg 7.1) and the behaviour match. Only LGPL builds are allowed, never 'gpl' or 'nonfree' (CLAUDE.md rule 7). Never change a 'sha256' without re-verifying the archive and the licence check."
+    "Every platform uses the same FFmpeg release branch and source commit, so the FFI (rsmpeg 0.18, FFmpeg 8.1) and the behaviour match. Only LGPL builds are allowed, never 'gpl' or 'nonfree' (CLAUDE.md rule 7). Never change a 'sha256' without re-verifying the archive and the licence check."
   ],
   "windows-x64": {
     "$comment": [
       "Pinned FFmpeg build for Cutframe (Windows x64, LGPL, shared). Read by scripts/fetch-ffmpeg.ps1, which both local development and CI (.github/workflows/ci.yml, release.yml) run.",
-      "Source: BtbN/FFmpeg-Builds, a dated monthly autobuild (never the floating 'latest' tag). Retention policy of that repo: the last build of each month is kept for two years, the last 14 daily builds are kept, older ones are pruned. This tag is a month-end build, so it should stay available until about 2028-07.",
+      "Source: BtbN/FFmpeg-Builds, a dated monthly autobuild (never the floating 'latest' tag). Retention policy of that repo: the last build of each month is kept for two years, the last 14 daily builds are kept, older ones are pruned. This tag is a month-end build, so it should stay available until about 2028-11.",
       "Fallback if the pin disappears: upload the same zip (same sha256) as an asset of a release in this repository and point 'url' at it. Never change 'sha256' without re-verifying the archive and the licence check.",
-      "Held at the last available 7.1 build: BtbN's month-end releases stopped including the 7.1 branch after 2026-07-31, so this tag is the newest win64-lgpl-shared-7.1.zip (verified 2026-12-02 by scanning the releases). FFmpeg 7.1.6 (2026-12-01) and the newer 8.0/8.1/9.1 lines need the FFmpeg 8 FFI migration (rsmpeg 0.18, task 0860). Do not move windows-x64 alone: both platforms must stay on one branch and commit.",
-      "To update: pick a newer month-end tag (git ls-remote --tags https://github.com/BtbN/FFmpeg-Builds), take the *-win64-lgpl-shared-7.1.zip line from <tag>/checksums.sha256, update url/archive/sha256/version/dlls, run pnpm setup:ffmpeg and pnpm check. Only the 'lgpl-shared' variant is allowed, never 'gpl' or 'nonfree'. Then rebuild the macOS archives from the new commit (.github/workflows/ffmpeg-macos.yml) and update the macos-* entries, so all platforms stay on one commit."
+      "BtbN drops a release branch some months after the next one: 7.1 ended on 2026-07-31, 8.0 was never in the 2026-10/11 month-end builds. Before 8.1 ends, move to 9.x once rsmpeg supports it (ADR-0015). Do not move windows-x64 alone: both platforms must stay on one branch and commit.",
+      "To update: pick a newer month-end tag (git ls-remote --tags https://github.com/BtbN/FFmpeg-Builds), take the *-win64-lgpl-shared-8.1.zip line from <tag>/checksums.sha256, update url/archive/sha256/version/dlls, run pnpm setup:ffmpeg and pnpm check. Only the 'lgpl-shared' variant is allowed, never 'gpl' or 'nonfree'. Then rebuild the macOS archives from the new commit (.github/workflows/ffmpeg-macos.yml) and update the macos-* entries, so all platforms stay on one commit."
     ],
-    "version": "7.1.5-12-g1fdbca85aa",
-    "branch": "7.1",
+    "version": "8.1.3-1018-g945159fc5b",
+    "branch": "8.1",
     "variant": "win64-lgpl-shared",
-    "buildTag": "autobuild-2026-07-31-14-10",
-    "archive": "ffmpeg-n7.1.5-12-g1fdbca85aa-win64-lgpl-shared-7.1.zip",
-    "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-07-31-14-10/ffmpeg-n7.1.5-12-g1fdbca85aa-win64-lgpl-shared-7.1.zip",
-    "sha256": "0f376f96fb38554ccefb1b2ae9c7c6a7b351f0e60a372b38262c320e8392c5d0",
+    "buildTag": "autobuild-2026-11-30-12-45",
+    "archive": "ffmpeg-n8.1.3-1018-g945159fc5b-win64-lgpl-shared-8.1.zip",
+    "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n8.1.3-1018-g945159fc5b-win64-lgpl-shared-8.1.zip",
+    "sha256": "ee25bbe9f737686b2184ff119cada3f3db3371e73d9a5839c63feaee84537d4e",
     "license": "LGPL-3.0-or-later",
-    "sourceCode": "https://github.com/FFmpeg/FFmpeg/tree/1fdbca85aa",
-    "buildScripts": "https://github.com/BtbN/FFmpeg-Builds/tree/autobuild-2026-07-31-14-10",
+    "sourceCode": "https://github.com/FFmpeg/FFmpeg/tree/945159fc5b",
+    "buildScripts": "https://github.com/BtbN/FFmpeg-Builds/tree/autobuild-2026-11-30-12-45",
     "dlls": [
-      "avcodec-61.dll",
-      "avdevice-61.dll",
-      "avfilter-10.dll",
-      "avformat-61.dll",
-      "avutil-59.dll",
-      "swresample-5.dll",
-      "swscale-8.dll"
+      "avcodec-62.dll",
+      "avdevice-62.dll",
+      "avfilter-11.dll",
+      "avformat-62.dll",
+      "avutil-60.dll",
+      "swresample-6.dll",
+      "swscale-9.dll"
     ]
   },
   "macos-arm64": {
     "$comment": [
-      "Pinned FFmpeg build for Cutframe (macOS Apple Silicon, aarch64-apple-darwin, macOS 13.0+, LGPL, shared; ADR-0010). There is no prebuilt LGPL macOS build, so this repository builds it: .github/workflows/ffmpeg-macos.yml (manual) builds the windows-x64 source commit with VideoToolbox/AudioToolbox and dav1d, LAME and OpenH264 linked statically into libavcodec, and uploads the archive to a prerelease of this repository (tag ffmpeg-macos-7.1-<yyyymmdd>, never 'latest', so the app updater never sees it). Read by scripts/setup-ffmpeg.mjs (pnpm setup:ffmpeg).",
+      "Pinned FFmpeg build for Cutframe (macOS Apple Silicon, aarch64-apple-darwin, macOS 13.0+, LGPL, shared; ADR-0010). There is no prebuilt LGPL macOS build, so this repository builds it: .github/workflows/ffmpeg-macos.yml (manual) builds the windows-x64 source commit with VideoToolbox/AudioToolbox and dav1d, LAME and OpenH264 linked statically into libavcodec, and uploads the archive to a prerelease of this repository (tag ffmpeg-macos-8.1-<yyyymmdd>, never 'latest', so the app updater never sees it). Read by scripts/setup-ffmpeg.mjs (pnpm setup:ffmpeg).",
       "Built by ffmpeg-macos.yml run 46399583983 (2026-11-30). 'libs' are the dylibs (named by their @rpath install names) that src-tauri/tauri.macos.conf.json copies into Cutframe.app/Contents/Frameworks; keep both lists in step.",
       "To update: run the workflow (gh workflow run ffmpeg-macos.yml), copy archive/url/sha256 from its job summary, run pnpm setup:ffmpeg and the checks on a Mac."
     ],
-    "version": "7.1.5-12-g1fdbca85aa",
-    "branch": "7.1",
+    "version": "8.1.3-1018-g945159fc5b",
+    "branch": "8.1",
     "variant": "macos-arm64-lgpl-shared",
     "minimumSystemVersion": "13.0",
-    "buildTag": "ffmpeg-macos-7.1-20261130",
-    "archive": "ffmpeg-n7.1.5-12-g1fdbca85aa-macos-arm64-lgpl-shared-7.1.tar.xz",
-    "url": "https://github.com/emicon123/cutframe/releases/download/ffmpeg-macos-7.1-20261130/ffmpeg-n7.1.5-12-g1fdbca85aa-macos-arm64-lgpl-shared-7.1.tar.xz",
+    "buildTag": "ffmpeg-macos-8.1-20261227",
+    "archive": "ffmpeg-n8.1.3-1018-g945159fc5b-macos-arm64-lgpl-shared-8.1.tar.xz",
+    "url": "https://github.com/emicon123/cutframe/releases/download/ffmpeg-macos-8.1-20261227/ffmpeg-n8.1.3-1018-g945159fc5b-macos-arm64-lgpl-shared-8.1.tar.xz",
     "sha256": "a13d3ab8aced2c7a822cc898b81691dda656358e1004675ecf925f81852f60cf",
     "license": "LGPL-3.0-or-later",
-    "sourceCode": "https://github.com/FFmpeg/FFmpeg/tree/1fdbca85aaea513c9cc6c14d347f76543346d3da",
+    "sourceCode": "https://github.com/FFmpeg/FFmpeg/tree/945159fc5ba05803b630b64bfe62ace6d50b85ad",
     "buildScripts": "https://github.com/emicon123/cutframe/blob/main/.github/workflows/ffmpeg-macos.yml",
     "libs": [
-      "libavcodec.61.dylib",
-      "libavdevice.61.dylib",
-      "libavfilter.10.dylib",
-      "libavformat.61.dylib",
-      "libavutil.59.dylib",
-      "libswresample.5.dylib",
-      "libswscale.8.dylib"
+      "libavcodec.62.dylib",
+      "libavdevice.62.dylib",
+      "libavfilter.11.dylib",
+      "libavformat.62.dylib",
+      "libavutil.60.dylib",
+      "libswresample.6.dylib",
+      "libswscale.9.dylib"
     ]
   }
 }

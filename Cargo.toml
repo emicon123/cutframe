@@ -56,12 +56,12 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 # Wait-free SPSC ring between the audio feeder and the audio callback (MIT OR Apache-2.0).
 rtrb = "0.4"
-# FFmpeg 7.1 bindings (LGPL shared build, dynamically linked; pin in scripts/ffmpeg.json). 0.18 targets
-# FFmpeg 8. rsmpeg asks for rusty_ffmpeg ^0.16.1, a range that also holds the FFmpeg 8 releases
-# (0.16.6+ffmpeg.8, 0.16.7+ffmpeg.8), so rusty_ffmpeg is pinned to the last FFmpeg 7.1 release that is
-# not yanked. Update both together with the FFmpeg pin.
-rsmpeg = { version = "=0.17.0", default-features = false, features = ["ffmpeg7_1"] }
-rusty_ffmpeg = { version = "=0.16.4" }
+# FFmpeg 8.1 bindings (LGPL shared build, dynamically linked; pin in scripts/ffmpeg.json). rsmpeg 0.18
+# targets FFmpeg 8.0; rusty_ffmpeg 0.16.7 generates the FFI from the headers it is given, so the 8.1
+# API (same major versions) works. rusty_ffmpeg 0.17 (8.1) is outside the range rsmpeg asks for. Update
+# both together with the FFmpeg pin (ADR-0015).
+rsmpeg = { version = "=0.18.0", default-features = false, features = ["ffmpeg8"] }
+rusty_ffmpeg = { version = "=0.16.7" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 # Char-level Myers diff that remaps rich-text spans on text edits (design `text-advanced.md`

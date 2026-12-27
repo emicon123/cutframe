@@ -17,7 +17,7 @@
   PowerShell 5.1 and PowerShell 7. Needs no admin rights.
 
   Layout after a successful run (the folder is gitignored):
-      .ffmpeg\bin\       avcodec-61.dll ... swscale-8.dll (+ ffmpeg.exe, ffprobe.exe for tests/tools)
+      .ffmpeg\bin\       avcodec-62.dll ... swscale-9.dll (+ ffmpeg.exe, ffprobe.exe for tests/tools)
       .ffmpeg\lib\       MSVC import libraries avcodec.lib ... swscale.lib (+ .def, .dll.a, pkgconfig)
       .ffmpeg\include\   libavcodec\ ... libswscale\ headers
       .ffmpeg\LICENSE.txt  FFmpeg's LGPL text      .ffmpeg\NOTICE.txt  version, source and configure line
@@ -137,7 +137,7 @@ function Install-Pinned {
 
   # Notice shipped next to the LGPL text in the installer (LGPL obligations: say which library,
   # under which licence, where its exact source is, and that the user may replace the DLLs).
-  $configure = Get-ConfigureLine (Join-Path $bin 'avutil-59.dll')
+  $configure = Get-ConfigureLine (Join-Path $bin ($pin.dlls | Where-Object { $_ -like 'avutil-*' }))
   $notice = @"
 FFmpeg libraries used by Cutframe
 =================================
@@ -192,7 +192,7 @@ if (-not $env:LIBCLANG_PATH) {
   if (Test-Path -LiteralPath (Join-Path $llvm 'libclang.dll')) { $vars['LIBCLANG_PATH'] = $llvm }
   else { Write-Warning 'LIBCLANG_PATH is not set and LLVM was not found in Program Files; bindgen (rsmpeg) needs libclang. Install it with: winget install -e --id LLVM.LLVM --version 20.1.8' }
 }
-# bindgen 0.71 (pulled in by rusty_ffmpeg 0.16 / FFmpeg 7.1) emits forward-declared structs such as
+# bindgen 0.71 (pulled in by rusty_ffmpeg 0.16) emits forward-declared structs such as
 # AVFormatContext as opaque types with libclang 21 or newer, and rsmpeg then fails to compile.
 $libclangDir = if ($vars.Contains('LIBCLANG_PATH')) { $vars['LIBCLANG_PATH'] } else { $env:LIBCLANG_PATH }
 if ($libclangDir) {

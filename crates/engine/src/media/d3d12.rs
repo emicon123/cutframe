@@ -19,7 +19,7 @@
 //!    to FFmpeg's pool.
 //!
 //! The structs of `libavutil/hwcontext_d3d12va.h` are not in the rsmpeg bindings; they are
-//! mirrored below for FFmpeg 7.1 and checked by a layout test and by runtime checks after
+//! mirrored below for FFmpeg 8.1 and checked by a layout test and by runtime checks after
 //! `av_hwdevice_ctx_init`.
 
 use std::ffi::{CStr, c_void};
@@ -30,7 +30,7 @@ use rsmpeg::avutil::AVFrame;
 use rsmpeg::ffi;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Graphics::Direct3D12::{
-    D3D12_MESSAGE, D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE,
+    D3D12_HEAP_FLAGS, D3D12_MESSAGE, D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE,
     D3D12_RESOURCE_FLAGS, ID3D12Device, ID3D12Fence, ID3D12InfoQueue, ID3D12Resource,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_FORMAT_NV12, DXGI_FORMAT_P010};
@@ -59,7 +59,7 @@ pub(crate) const MIN_HW_EXTENT: i32 = 256;
 /// How long the decode thread waits for one frame's decode fence before giving up on the frame.
 const FENCE_TIMEOUT_MS: u32 = 2_000;
 
-// ---- FFmpeg 7.1 `libavutil/hwcontext_d3d12va.h` ----------------------------------------------
+// ---- FFmpeg 8.1 `libavutil/hwcontext_d3d12va.h` ----------------------------------------------
 
 /// `AVD3D12VADeviceContext`: `AVHWDeviceContext.hwctx` for `AV_HWDEVICE_TYPE_D3D12VA`.
 #[repr(C)]
@@ -71,6 +71,9 @@ struct AVD3D12VADeviceContext {
     lock: Option<unsafe extern "C" fn(*mut c_void)>,
     unlock: Option<unsafe extern "C" fn(*mut c_void)>,
     lock_ctx: *mut c_void,
+    /// Added to the flags of every surface allocated from this device; left at none.
+    resource_flags: D3D12_RESOURCE_FLAGS,
+    heap_flags: D3D12_HEAP_FLAGS,
 }
 
 /// `AVD3D12VASyncContext`: the fence FFmpeg signals when a frame's decode has finished.
@@ -88,15 +91,28 @@ struct AVD3D12VASyncContext {
 struct AVD3D12VAFrame {
     /// `ID3D12Resource *`, owned by the frame's buffer reference.
     texture: *mut c_void,
+    /// The array slice inside `texture`; 0 unless [`FRAME_FLAG_TEXTURE_ARRAY`] is set.
+    subresource_index: i32,
     sync_ctx: AVD3D12VASyncContext,
+    /// `AVD3D12VAFrameFlags`.
+    flags: i32,
 }
 
 /// `AVD3D12VAFramesContext`: `AVHWFramesContext.hwctx` for `AV_PIX_FMT_D3D12` frames.
 #[repr(C)]
 struct AVD3D12VAFramesContext {
     format: DXGI_FORMAT,
-    flags: D3D12_RESOURCE_FLAGS,
+    resource_flags: D3D12_RESOURCE_FLAGS,
+    heap_flags: D3D12_HEAP_FLAGS,
+    /// `ID3D12Resource *`, set only in texture-array mode.
+    texture_array: *mut c_void,
+    /// `AVD3D12VAFrameFlags`.
+    flags: i32,
 }
+
+/// `AV_D3D12VA_FRAME_FLAG_TEXTURE_ARRAY`: all surfaces are slices of one texture array. The
+/// zero-copy wrap expects one texture per surface, so [`init_frames`] keeps this mode off.
+const FRAME_FLAG_TEXTURE_ARRAY: i32 = 1 << 1;
 
 // ---- Errors ---------------------------------------------------------------------------------
 
@@ -434,7 +450,7 @@ pub(crate) fn hw_active(decoder: &AVCodecContext) -> bool {
 /// (128 for HEVC and AV1, as the HEVC DXVA spec asks, 32 for MPEG-2, else 16), and at least the
 /// size FFmpeg proposed.
 ///
-/// FFmpeg 7.1's D3D12VA `frame_params` uses the *display* size. A 4K HEVC stream with a
+/// FFmpeg's D3D12VA `frame_params` (still in 8.1) uses the *display* size. A 4K HEVC stream with a
 /// conformance window (3840 x 2160 shown, 3840 x 2176 coded, as NVENC and many cameras write
 /// it) then gets surfaces 16 lines too short, and the NVIDIA driver fails the decode with
 /// `DXGI_ERROR_DRIVER_INTERNAL_ERROR` (device removed). Found by the 0320 spike.
@@ -486,15 +502,17 @@ unsafe fn init_frames(ctx: *mut ffi::AVCodecContext) -> Result<(), HwError> {
             (*fc).initial_pool_size += EXTRA_HW_FRAMES;
         }
         let hw = (*fc).hwctx.cast::<AVD3D12VAFramesContext>();
-        (*hw).flags =
-            D3D12_RESOURCE_FLAGS((*hw).flags.0 & !D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE.0);
+        (*hw).resource_flags = D3D12_RESOURCE_FLAGS(
+            (*hw).resource_flags.0 & !D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE.0,
+        );
+        (*hw).flags &= !FRAME_FLAG_TEXTURE_ARRAY;
         tracing::debug!(
             width = (*fc).width,
             height = (*fc).height,
             sw_format = (*fc).sw_format,
             pool = (*fc).initial_pool_size,
             dxgi_format = (*hw).format.0,
-            flags = (*hw).flags.0,
+            flags = (*hw).resource_flags.0,
             "D3D12VA frames context"
         );
     }
@@ -525,7 +543,11 @@ fn hw_parts(frame: &AVFrame) -> Result<&AVD3D12VAFrame, HwError> {
     }
     // SAFETY: for `AV_PIX_FMT_D3D12`, `data[0]` points to an `AVD3D12VAFrame` that lives as long
     // as the frame's buffer reference, i.e. at least as long as `frame`.
-    Ok(unsafe { &*frame.data[0].cast::<AVD3D12VAFrame>() })
+    let hw = unsafe { &*frame.data[0].cast::<AVD3D12VAFrame>() };
+    if hw.flags & FRAME_FLAG_TEXTURE_ARRAY != 0 || hw.subresource_index != 0 {
+        return Err(HwError::Frame("a slice of a texture array".into()));
+    }
+    Ok(hw)
 }
 
 /// A stable identity of the decoder surface behind `frame` (diagnostics: counting pool
@@ -786,18 +808,25 @@ mod tests {
 
     use super::*;
 
-    /// The mirrored structs match the x64 layout of FFmpeg 7.1's `hwcontext_d3d12va.h`.
+    /// The mirrored structs match the x64 layout of FFmpeg 8.1's `hwcontext_d3d12va.h`.
     #[test]
     fn hwcontext_structs_have_the_c_layout() {
-        assert_eq!(size_of::<AVD3D12VADeviceContext>(), 40);
+        assert_eq!(size_of::<AVD3D12VADeviceContext>(), 48);
         assert_eq!(offset_of!(AVD3D12VADeviceContext, video_device), 8);
         assert_eq!(offset_of!(AVD3D12VADeviceContext, lock_ctx), 32);
+        assert_eq!(offset_of!(AVD3D12VADeviceContext, resource_flags), 40);
+        assert_eq!(offset_of!(AVD3D12VADeviceContext, heap_flags), 44);
         assert_eq!(size_of::<AVD3D12VASyncContext>(), 24);
         assert_eq!(offset_of!(AVD3D12VASyncContext, fence_value), 16);
-        assert_eq!(size_of::<AVD3D12VAFrame>(), 32);
-        assert_eq!(offset_of!(AVD3D12VAFrame, sync_ctx), 8);
-        assert_eq!(size_of::<AVD3D12VAFramesContext>(), 8);
-        assert_eq!(offset_of!(AVD3D12VAFramesContext, flags), 4);
+        assert_eq!(size_of::<AVD3D12VAFrame>(), 48);
+        assert_eq!(offset_of!(AVD3D12VAFrame, subresource_index), 8);
+        assert_eq!(offset_of!(AVD3D12VAFrame, sync_ctx), 16);
+        assert_eq!(offset_of!(AVD3D12VAFrame, flags), 40);
+        assert_eq!(size_of::<AVD3D12VAFramesContext>(), 32);
+        assert_eq!(offset_of!(AVD3D12VAFramesContext, resource_flags), 4);
+        assert_eq!(offset_of!(AVD3D12VAFramesContext, heap_flags), 8);
+        assert_eq!(offset_of!(AVD3D12VAFramesContext, texture_array), 16);
+        assert_eq!(offset_of!(AVD3D12VAFramesContext, flags), 24);
     }
 
     #[test]
@@ -810,7 +839,7 @@ mod tests {
 
     #[test]
     fn surfaces_cover_the_coded_size() {
-        // 4K HEVC with a conformance window: FFmpeg 7.1 proposes the display size.
+        // 4K HEVC with a conformance window: FFmpeg proposes the display size.
         assert_eq!(
             surface_size(ffi::AV_CODEC_ID_HEVC, (3840, 2176), (3840, 2160)),
             (3840, 2176)
