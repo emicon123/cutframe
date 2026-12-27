@@ -64,9 +64,11 @@ Check available MCPs - if useful for research (searching docs, finding similar s
 Based on the user interview, fill in these components:
 
 - **name**: Skill identifier
-- **description**: When to trigger, what it does. This is the primary triggering mechanism - include both what the skill does AND specific contexts for when to use it. All "when to use" info goes here, not in the body. Note: currently Claude has a tendency to "undertrigger" skills -- to not use them when they'd be useful. To combat this, please make the skill descriptions a little bit "pushy". So for instance, instead of "How to build a simple fast dashboard to display internal Anthropic data.", you might write "How to build a simple fast dashboard to display internal Anthropic data. Make sure to use this skill whenever the user mentions dashboards, data visualization, internal metrics, or wants to display any kind of company data, even if they don't explicitly ask for a 'dashboard.'"
+- **description**: When to trigger, what it does. This is the primary triggering mechanism - include both what the skill does AND specific contexts for when to use it. All "when to use" info goes here, not in the body. Note: currently Claude has a tendency to "undertrigger" skills -- to not use them when they'd be useful. To combat this, please make the skill descriptions a little bit "pushy". So for instance, instead of "How to build a simple fast dashboard to display internal Anthropic data.", you might write "How to build a simple fast dashboard to display internal Anthropic data. Make sure to use this skill whenever the user mentions dashboards, data visualization, internal metrics, or wants to display any kind of company data, even if they don't explicitly ask for a 'dashboard.'" Keep it to the capability and the triggers: don't summarise the steps (a model can follow the summary instead of reading the skill body). When another skill or tool is a likely near-miss, add one short "Don't use for …" clause, and write it in the third person.
 - **compatibility**: Required tools, dependencies (optional, rarely needed)
 - **the rest of the skill :)**
+
+Check the frontmatter with `python scripts/quick_validate.py <path-to-skill-folder>` (run from the skill-creator directory) before going further: kebab-case `name` up to 64 characters, `description` up to 1024 characters without `<` or `>`.
 
 ### Skill Writing Guide
 
@@ -137,6 +139,8 @@ Output: feat(auth): implement JWT-based authentication
 ### Writing Style
 
 Try to explain to the model why things are important in lieu of heavy-handed musty MUSTs. Use theory of mind and try to make the skill general and not super-narrow to specific examples. Start by writing a draft and then look at it with fresh eyes and improve it.
+
+For choosing the form of the guidance — a positive recipe instead of a prohibition when the output shape is wrong, why nuance clauses reopen negotiation, micro-testing one line with a no-guidance control before a full eval run, pressure scenarios for rules, and pruning no-ops — read `references/writing-craft.md` before writing or editing instructions.
 
 ### Test Cases
 
@@ -264,6 +268,8 @@ Put each with_skill version before its baseline counterpart.
    VIEWER_PID=$!
    ```
    For iteration 2+, also pass `--previous-workspace <workspace>/iteration-<N-1>`.
+
+   **On Windows (PowerShell)** `nohup`, `&`, `$!` and `python3` don't exist; use `Start-Process -PassThru`, `Stop-Process -Id`, `python`, `$env:TEMP` and `Copy-Item -Recurse` — the equivalents are in `references/windows-powershell.md`.
 
    **Cowork / headless environments:** If `webbrowser.open()` is not available or the environment has no display, use `--static <output_path>` to write a standalone HTML file instead of starting a server. Feedback will be downloaded as a `feedback.json` file when the user clicks "Submit All Reviews". After download, copy `feedback.json` into the workspace directory for the next iteration to pick up.
 
@@ -487,6 +493,8 @@ The agents/ directory contains instructions for specialized subagents. Read them
 
 The references/ directory has additional documentation:
 - `references/schemas.md` — File formats: test case folders, the older evals.json, grading.json, etc.
+- `references/writing-craft.md` — Choosing the form of guidance (recipe vs prohibition, conditions, no nuance clauses), micro-testing wording, pressure scenarios, pruning (project addition)
+- `references/windows-powershell.md` — Running the viewer, scripts and workspaces on Windows (project addition)
 
 ---
 
