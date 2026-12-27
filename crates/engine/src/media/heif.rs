@@ -1,6 +1,6 @@
 //! The rotation of a HEIF/HEIC primary image (`irot`, `imir` properties).
 //!
-//! FFmpeg 7.1 exposes HEIF tile grids as a stream group but does not read `irot`, so the probe
+//! FFmpeg exposes HEIF tile grids as a stream group; before 8.1 it did not read `irot`, so the probe
 //! reads it here from the `meta` box at the start of the file. Phone cameras store portrait
 //! photos as a landscape grid plus `irot`.
 

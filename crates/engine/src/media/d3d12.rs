@@ -30,8 +30,9 @@ use rsmpeg::avutil::AVFrame;
 use rsmpeg::ffi;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Graphics::Direct3D12::{
-    D3D12_HEAP_FLAGS, D3D12_MESSAGE, D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE,
-    D3D12_RESOURCE_FLAGS, ID3D12Device, ID3D12Fence, ID3D12InfoQueue, ID3D12Resource,
+    D3D12_HEAP_FLAGS, D3D12_MESSAGE, D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+    D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE, D3D12_RESOURCE_FLAGS, ID3D12Device, ID3D12Fence,
+    ID3D12InfoQueue, ID3D12Resource,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_FORMAT_NV12, DXGI_FORMAT_P010};
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
