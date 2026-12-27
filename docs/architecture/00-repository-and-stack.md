@@ -89,7 +89,7 @@ coupled (`rsmpeg`, `rusty_ffmpeg`).
 |---|---|---|
 | Toolchain | Rust | `1.100`, edition 2024, `rust-version = 1.100` |
 | GPU | `wgpu` | 30; Windows uses D3D12 only, WARP as the software fallback |
-| Media | `rsmpeg` / `rusty_ffmpeg` | `rsmpeg =0.17.0` with the `ffmpeg7_1` feature, `rusty_ffmpeg =0.16.4` (FFmpeg 7.1) |
+| Media | `rsmpeg` / `rusty_ffmpeg` | `rsmpeg =0.18.0` with the `ffmpeg8` feature, `rusty_ffmpeg =0.16.7`; FFI generated from the pinned FFmpeg 8.1 headers (ADR-0015) |
 | Shell | `tauri` | 2.13, `tauri-build` 2.8 |
 | IPC | `tauri-specta` / `specta` | `=2.0.0-rc.29` / `=2.0.0-rc.28`, `specta-typescript =0.0.15` |
 | UI | React / Vite / TypeScript | React 19.3, Vite 8, TypeScript 6 (with a TypeScript 7 alias for checks) |
@@ -121,7 +121,7 @@ Workspace lint levels:
 
 FFmpeg is LGPL, shared (DLLs) and never vendored as source. The pin is a single file:
 
-- `scripts/ffmpeg.json` holds the version (`7.1.5`, branch `7.1`), the archive name, URL, SHA-256,
+- `scripts/ffmpeg.json` holds the version (`8.1.3-1018-g945159fc5b`, branch `8.1`), the archive name, URL, SHA-256,
   licence (`LGPL-3.0-or-later`), source and build-script links, and the list of DLLs. The build is
   `win64-lgpl-shared` from BtbN's dated autobuild; a `gpl` or `nonfree` variant is never allowed.
 - `pnpm setup:ffmpeg` runs `scripts/setup-ffmpeg.mjs`, which on Windows runs `scripts/fetch-ffmpeg.ps1`; that downloads the archive, refuses it on a
@@ -133,7 +133,7 @@ FFmpeg is LGPL, shared (DLLs) and never vendored as source. The pin is a single 
   `--enable-version3`, `--disable-autodetect` plus VideoToolbox, AudioToolbox, system zlib/bzip2/
   iconv; dav1d, LAME and OpenH264 linked statically into libavcodec), checks that every dylib
   depends only on `@rpath` FFmpeg dylibs and system libraries with a minimum macOS of 13.0, and
-  uploads a `.tar.xz` to a prerelease `ffmpeg-macos-7.1-<date>` of this repository (never
+  uploads a `.tar.xz` to a prerelease `ffmpeg-macos-8.1-<date>` of this repository (never
   "latest", so the updater feed is untouched). On a Mac `pnpm setup:ffmpeg` runs
   `scripts/setup-ffmpeg.mjs`, which unpacks it into `.ffmpeg/` (`bin/`, `lib/*.dylib`, `include/`,
   `LICENSE.txt`, `NOTICE.txt`), runs `scripts/check-ffmpeg-license.mjs` (the port of the PowerShell

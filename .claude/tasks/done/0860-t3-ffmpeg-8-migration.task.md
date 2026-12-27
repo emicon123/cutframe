@@ -31,3 +31,8 @@ FFmpeg 8.0 (`avcodec-62`), and `rusty_ffmpeg` 0.17 exists for 8.1, but `rsmpeg` 
 - `pnpm check` passes; export smoke test produces a playable file; the installer smoke test passes.
 - `docs/adr/0001-tech-stack.md` and `docs/architecture/00-repository-and-stack.md` name the new
   FFmpeg/rsmpeg versions.
+
+**Closed 2026-12-27.** FFmpeg 8.1.3 (`945159fc5b`) on both platforms with `rsmpeg` 0.18 and
+`rusty_ffmpeg` 0.16.7: BtbN no longer builds 8.0, `rsmpeg` has no 9.x. Decision, behaviour changes
+(D3D12VA structs, EXIF orientation) and the new NVIDIA driver minimum: ADR-0015. Not manually
+tested: AMD encoders and a real Mac.

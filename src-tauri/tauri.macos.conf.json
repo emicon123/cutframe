@@ -10,13 +10,13 @@
       "signingIdentity": "-",
       "hardenedRuntime": false,
       "frameworks": [
-        "../.ffmpeg/lib/libavcodec.61.dylib",
-        "../.ffmpeg/lib/libavdevice.61.dylib",
-        "../.ffmpeg/lib/libavfilter.10.dylib",
-        "../.ffmpeg/lib/libavformat.61.dylib",
-        "../.ffmpeg/lib/libavutil.59.dylib",
-        "../.ffmpeg/lib/libswresample.5.dylib",
-        "../.ffmpeg/lib/libswscale.8.dylib"
+        "../.ffmpeg/lib/libavcodec.62.dylib",
+        "../.ffmpeg/lib/libavdevice.62.dylib",
+        "../.ffmpeg/lib/libavfilter.11.dylib",
+        "../.ffmpeg/lib/libavformat.62.dylib",
+        "../.ffmpeg/lib/libavutil.60.dylib",
+        "../.ffmpeg/lib/libswresample.6.dylib",
+        "../.ffmpeg/lib/libswscale.9.dylib"
       ]
     }
   }

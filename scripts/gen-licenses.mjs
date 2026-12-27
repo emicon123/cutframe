@@ -39,7 +39,7 @@
 //     schemaVersion: 1,
 //     ffmpeg: { name, version, branch, variant, buildTag, license, sourceCode, buildScripts,
 //               binaryUrl, sha256, dlls: string[], notice, sourceOffer, licenseTextIds: string[] },
-//             (on macOS `dlls` lists the bundled dylibs, e.g. libavcodec.61.dylib)
+//             (on macOS `dlls` lists the bundled dylibs, e.g. libavcodec.62.dylib)
 //     packages: [{ ecosystem: "cargo" | "npm" | "rust" | "font" | "native" | "model", name, version, license (SPDX expression),
 //                  repository: string | null, homepage: string | null, authors: string[],
 //                  licenseTextIds: string[] }],      // sorted by ecosystem, name, version

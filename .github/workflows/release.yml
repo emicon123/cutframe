@@ -138,7 +138,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
 
-      # bindgen 0.71 (rusty_ffmpeg 0.16, FFmpeg 7.1) turns AVFormatContext & co. into opaque types
+      # bindgen 0.71 (rusty_ffmpeg 0.16) turns AVFormatContext & co. into opaque types
       # with libclang 21+, so rsmpeg needs LLVM 20 (README). The runner image may ship a newer LLVM,
       # so install the pinned 20.1.8 into the cache dir and point LIBCLANG_PATH at it before the
       # FFmpeg step (fetch-ffmpeg.ps1 keeps an existing LIBCLANG_PATH).

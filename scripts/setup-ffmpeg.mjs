@@ -12,7 +12,7 @@
 //
 // macOS layout after a successful run (the folder is gitignored):
 //     .ffmpeg/bin/       ffmpeg, ffprobe (tools/tests; rpath @executable_path/../lib)
-//     .ffmpeg/lib/       libavcodec.61.dylib ... libswscale.8.dylib (install names @rpath/<file>),
+//     .ffmpeg/lib/       libavcodec.62.dylib ... libswscale.9.dylib (install names @rpath/<file>),
 //                        the libavcodec.dylib ... dev symlinks the linker resolves, pkgconfig/
 //     .ffmpeg/include/   libavcodec/ ... libswscale/ headers
 //     .ffmpeg/LICENSE.txt  FFmpeg's LGPL text (+ GPLv3, which LGPLv3 supplements)

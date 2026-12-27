@@ -89,7 +89,7 @@ checksum = "fb5dfbc6d8d2675589ccbe4d0fd61df2419075625f8c1a62325e718e2b0049f9"
 
 [[package]]
 name = "app-core"
-version = "0.11.2"
+version = "0.11.3"
 dependencies = [
  "base64 0.23.1",
  "proptest",
@@ -1062,7 +1062,7 @@ dependencies = [
 
 [[package]]
 name = "cutframe"
-version = "0.11.2"
+version = "0.11.3"
 dependencies = [
  "app-core",
  "arc-swap",
@@ -1428,7 +1428,7 @@ checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
 
 [[package]]
 name = "engine"
-version = "0.11.2"
+version = "0.11.3"
 dependencies = [
  "app-core",
  "arc-swap",
@@ -2957,7 +2957,7 @@ dependencies = [
 
 [[package]]
 name = "mcp"
-version = "0.11.2"
+version = "0.11.3"
 dependencies = [
  "dirs",
  "serde",
@@ -4292,9 +4292,9 @@ dependencies = [
 
 [[package]]
 name = "rsmpeg"
-version = "0.17.0+ffmpeg.7.1"
+version = "0.18.0+ffmpeg.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "db6a2ce4f192117d088f38ac5c03b9e144ce93c2c031a863b51449c1d838a09e"
+checksum = "523351495c9ff0bf4b99ed1f42f1415fc709526ddb63526cff85022b387c5811"
 dependencies = [
  "bon",
  "paste",
@@ -4449,9 +4449,9 @@ dependencies = [
 
 [[package]]
 name = "rusty_ffmpeg"
-version = "0.16.4+ffmpeg.7.1"
+version = "0.16.7+ffmpeg.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fcc0351ae2ad9dc66f930351ff83b0dbad5f0afb2a34dbfe80c6d4e3269b0e19"
+checksum = "f25d40a46450059278c9f9f2616018910b647877a66a2093a83f115f59763967"
 dependencies = [
  "bindgen 0.71.1",
  "camino",
@@ -4986,7 +4986,7 @@ dependencies = [
 
 [[package]]
 name = "speech"
-version = "0.11.2"
+version = "0.11.3"
 dependencies = [
  "app-core",
  "engine",
@@ -6401,7 +6401,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vision"
-version = "0.11.2"
+version = "0.11.3"
 dependencies = [
  "app-core",
  "engine",

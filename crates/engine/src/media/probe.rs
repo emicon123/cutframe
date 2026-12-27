@@ -162,7 +162,7 @@ fn heif_rotation(path: &Path) -> Option<Rotation> {
     super::heif::primary_item_rotation(&head)
 }
 
-/// A HEIF tile grid (FFmpeg 7.1 stream group): its output size and its first tile stream.
+/// A HEIF tile grid (an FFmpeg stream group): its output size and its first tile stream.
 #[derive(Debug, Clone, Copy)]
 struct Grid {
     first_tile: usize,
@@ -674,44 +674,39 @@ fn pixel_format_info(format: i32) -> (String, u8) {
     (name, depth)
 }
 
-/// Rotation from the display matrix; mirroring is ignored and logged.
+/// Rotation from the container's display matrix.
 fn display_rotation(par: &ffi::AVCodecParameters) -> Option<Rotation> {
-    let bytes = side_data(
+    side_data(
         par.coded_side_data,
         par.nb_coded_side_data,
         ffi::AV_PKT_DATA_DISPLAYMATRIX,
-    )?;
-    let matrix: [i32; 9] = read_struct(bytes)?;
-    // SAFETY: `matrix` is a 3x3 display matrix as FFmpeg defines it.
-    let ccw = unsafe { ffi::av_display_rotation_get(matrix.as_ptr()) };
+    )
+    .and_then(read_struct)
+    .map(|matrix| matrix_rotation(&matrix))
+}
+
+/// Rotation from the decoded frame's display matrix: FFmpeg 8 turns the EXIF orientation of a
+/// picture into one (and drops the `Orientation` metadata entry FFmpeg 7 had).
+fn frame_rotation(frame: &AVFrame) -> Option<Rotation> {
+    frame_side_data(frame, ffi::AV_FRAME_DATA_DISPLAYMATRIX)
+        .and_then(read_struct)
+        .map(|matrix| matrix_rotation(&matrix))
+}
+
+/// The rotation of a display matrix; mirroring is ignored and logged. A mirrored matrix is read as
+/// "mirror left to right, then rotate", and only the rotation is kept.
+fn matrix_rotation(matrix: &[i32; 9]) -> Rotation {
+    let mut matrix = *matrix;
     let determinant =
         i64::from(matrix[0]) * i64::from(matrix[4]) - i64::from(matrix[1]) * i64::from(matrix[3]);
     if determinant < 0 {
         tracing::info!("display matrix mirrors the picture; mirroring is ignored");
+        matrix[0] = matrix[0].saturating_neg();
+        matrix[1] = matrix[1].saturating_neg();
     }
-    Some(Rotation::from_degrees_cw(-ccw))
-}
-
-/// EXIF orientation, as the JPEG decoder exports it in the frame metadata (FFmpeg 7.1).
-fn exif_rotation(frame: &AVFrame) -> Option<Rotation> {
-    // SAFETY: the frame's metadata dictionary, may be NULL; the key is NUL-terminated.
-    let entry =
-        unsafe { ffi::av_dict_get(frame.metadata, c"Orientation".as_ptr(), ptr::null(), 0) };
-    if entry.is_null() {
-        return None;
-    }
-    // SAFETY: a found entry has a NUL-terminated value.
-    let value = unsafe { CStr::from_ptr((*entry).value) }.to_string_lossy();
-    let rotation = match value.trim() {
-        "3" | "4" => Rotation::Cw180,
-        "6" | "7" => Rotation::Cw90,
-        "8" | "5" => Rotation::Cw270,
-        _ => Rotation::None,
-    };
-    if matches!(value.trim(), "2" | "4" | "5" | "7") {
-        tracing::info!(orientation = %value, "EXIF orientation mirrors the picture; mirroring is ignored");
-    }
-    Some(rotation)
+    // SAFETY: `matrix` is a 3x3 display matrix as FFmpeg defines it.
+    let ccw = unsafe { ffi::av_display_rotation_get(matrix.as_ptr()) };
+    Rotation::from_degrees_cw(-ccw)
 }
 
 fn hdr_info(
@@ -767,7 +762,7 @@ fn video_info(input: &Input<'_>, index: usize, frame: Option<&AVFrame>) -> Video
         .or_else(|| frame.and_then(|f| rational(f.sample_aspect_ratio)))
         .unwrap_or(Rational::ONE);
     let rotation = display_rotation(par)
-        .or_else(|| frame.and_then(exif_rotation))
+        .or_else(|| frame.and_then(frame_rotation))
         .unwrap_or_default();
     let frame_rate = rational(stream.avg_frame_rate)
         .or_else(|| rational(stream.r_frame_rate))
@@ -811,7 +806,7 @@ fn audio_info(stream: &ffi::AVStream, index: usize) -> Option<AudioStreamInfo> {
 
 /// Stills come from FFmpeg's image demuxers (`image2`, `png_pipe`, `webp_pipe`, ...) or are a
 /// one-frame video stream. Animated GIF (`gif` demuxer) and APNG are video; animated WebP decodes
-/// only its first frame in FFmpeg 7.1 and is a still.
+/// only its first frame in FFmpeg 8.1 and is a still.
 fn is_still_image(container: &str, streams: &[&ffi::AVStream], video: Option<usize>) -> bool {
     if container == "image2" || container.ends_with("_pipe") {
         return true;
@@ -822,6 +817,37 @@ fn is_still_image(container: &str, streams: &[&ffi::AVStream], video: Option<usi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The matrices FFmpeg 8 makes from the eight EXIF orientations (`av_exif_orientation_to_matrix`).
+    #[test]
+    fn exif_orientations_keep_their_rotation() {
+        let cases = [
+            (0.0, false, Rotation::None),
+            (0.0, true, Rotation::None),
+            (180.0, false, Rotation::Cw180),
+            (180.0, true, Rotation::Cw180),
+            (90.0, true, Rotation::Cw270),
+            (90.0, false, Rotation::Cw90),
+            (-90.0, true, Rotation::Cw90),
+            (-90.0, false, Rotation::Cw270),
+        ];
+        for (index, (degrees, mirrored, expected)) in cases.into_iter().enumerate() {
+            let mut matrix = [0i32; 9];
+            // SAFETY: a writable 3x3 matrix.
+            unsafe {
+                ffi::av_display_rotation_set(matrix.as_mut_ptr(), degrees);
+                if mirrored {
+                    ffi::av_display_matrix_flip(matrix.as_mut_ptr(), 1, 0);
+                }
+            }
+            assert_eq!(
+                matrix_rotation(&matrix),
+                expected,
+                "EXIF orientation {}",
+                index + 1
+            );
+        }
+    }
 
     #[test]
     fn converts_ffmpeg_timestamps_and_skips_missing_ones() {

@@ -60,7 +60,7 @@ prompts, commit messages, source UI strings) is in **English**. The UI also ship
 
 ## Stack (details and rationale: `docs/adr/0001-tech-stack.md`)
 
-- **Engine + backend:** Rust (edition 2024), `wgpu` (WGSL shaders), FFmpeg 7.x via `rsmpeg`, `cpal`.
+- **Engine + backend:** Rust (edition 2024), `wgpu` (WGSL shaders), FFmpeg 8.1 via `rsmpeg`, `cpal`.
 - **Shell:** Tauri 2. **UI:** React 19 + TypeScript + Vite + Tailwind v4 + shadcn/ui + Zustand, pnpm.
 - **IPC:** typed via `tauri-specta`. Never hand-write TS types for Rust commands.
 - **Packaging:** NSIS (`currentUser`), `tauri-plugin-updater`, release builds in GitHub Actions on `windows-latest`;

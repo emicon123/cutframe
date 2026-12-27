@@ -33,7 +33,7 @@ serde.workspace = true
 serde_json.workspace = true
 swash.workspace = true
 tiny-skia.workspace = true
-# Not used directly: pins the FFmpeg 7.1 release of rsmpeg's FFI crate (see the workspace Cargo.toml).
+# Not used directly: pins the release of rsmpeg's FFI crate (see the workspace Cargo.toml).
 rusty_ffmpeg.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
