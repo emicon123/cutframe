@@ -1,4 +1,4 @@
-//! Animated WebP (ADR-0012): FFmpeg 7.1's `webp_pipe` skips the `ANIM`/`ANMF` chunks, so
+//! Animated WebP (ADR-0012): FFmpeg 8.1's `webp_pipe` skips the `ANIM`/`ANMF` chunks, so
 //! animations are decoded with `image-webp` instead. Still WebP files stay on the FFmpeg path.
 //!
 //! `image-webp` composites each frame itself (disposal, alpha blending, background colour) and

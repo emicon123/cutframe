@@ -1,6 +1,6 @@
 //! Still pictures as one upright RGB image, including HEIF/HEIC tile grids.
 //!
-//! Phone HEIC photos are grids of HEVC tiles (often 512x512), which FFmpeg 7.1 exposes as a
+//! Phone HEIC photos are grids of HEVC tiles (often 512x512), which FFmpeg exposes as a
 //! tile-grid stream group but does not compose. [`decode_tile_grid`] decodes every tile and
 //! stitches them onto the canvas, then crops to the presentation size. The probe only decodes the
 //! first tile; posters (0230) and image clips (0320) use this.

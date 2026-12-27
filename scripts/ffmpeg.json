@@ -34,7 +34,7 @@
   "macos-arm64": {
     "$comment": [
       "Pinned FFmpeg build for Cutframe (macOS Apple Silicon, aarch64-apple-darwin, macOS 13.0+, LGPL, shared; ADR-0010). There is no prebuilt LGPL macOS build, so this repository builds it: .github/workflows/ffmpeg-macos.yml (manual) builds the windows-x64 source commit with VideoToolbox/AudioToolbox and dav1d, LAME and OpenH264 linked statically into libavcodec, and uploads the archive to a prerelease of this repository (tag ffmpeg-macos-8.1-<yyyymmdd>, never 'latest', so the app updater never sees it). Read by scripts/setup-ffmpeg.mjs (pnpm setup:ffmpeg).",
-      "Built by ffmpeg-macos.yml run 46399583983 (2026-11-30). 'libs' are the dylibs (named by their @rpath install names) that src-tauri/tauri.macos.conf.json copies into Cutframe.app/Contents/Frameworks; keep both lists in step.",
+      "Built by ffmpeg-macos.yml run 52084083740 (2026-12-27). 'libs' are the dylibs (named by their @rpath install names) that src-tauri/tauri.macos.conf.json copies into Cutframe.app/Contents/Frameworks; keep both lists in step.",
       "To update: run the workflow (gh workflow run ffmpeg-macos.yml), copy archive/url/sha256 from its job summary, run pnpm setup:ffmpeg and the checks on a Mac."
     ],
     "version": "8.1.3-1018-g945159fc5b",
@@ -44,7 +44,7 @@
     "buildTag": "ffmpeg-macos-8.1-20261227",
     "archive": "ffmpeg-n8.1.3-1018-g945159fc5b-macos-arm64-lgpl-shared-8.1.tar.xz",
     "url": "https://github.com/emicon123/cutframe/releases/download/ffmpeg-macos-8.1-20261227/ffmpeg-n8.1.3-1018-g945159fc5b-macos-arm64-lgpl-shared-8.1.tar.xz",
-    "sha256": "a13d3ab8aced2c7a822cc898b81691dda656358e1004675ecf925f81852f60cf",
+    "sha256": "6ec94a78212f6f35b8b6770c8557e0e020e3664091b740e3b85b85035fb31dbc",
     "license": "LGPL-3.0-or-later",
     "sourceCode": "https://github.com/FFmpeg/FFmpeg/tree/945159fc5ba05803b630b64bfe62ace6d50b85ad",
     "buildScripts": "https://github.com/emicon123/cutframe/blob/main/.github/workflows/ffmpeg-macos.yml",

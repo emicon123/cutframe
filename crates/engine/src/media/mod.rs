@@ -1,4 +1,4 @@
-//! Media through FFmpeg (rsmpeg, FFmpeg 7.1, LGPL shared build, dynamically linked).
+//! Media through FFmpeg (rsmpeg, FFmpeg 8.1, LGPL shared build, dynamically linked).
 //!
 //! - [`ffmpeg`]: versions, licence and configure flags of the linked FFmpeg, and the LGPL-only check
 //!   the app runs at startup (CLAUDE.md rule 7, review F26).

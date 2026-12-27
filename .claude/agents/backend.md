@@ -64,7 +64,7 @@ UI are the generated `ui/src/bindings.ts` and the `media://` protocol.
 | Shell | Tauri 2 + official plugins (`dialog`, `fs`, `updater`, `log`) |
 | IPC | `tauri-specta` + `specta`: every IPC type derives `Serialize, Deserialize, specta::Type` |
 | GPU | `wgpu` (D3D12, WARP as the software fallback), WGSL shaders, validated with `naga` |
-| Media | FFmpeg 7.x via `rsmpeg` (LGPL, dynamically linked). HW: D3D11VA/D3D12VA, NVENC/QSV/AMF |
+| Media | FFmpeg 8.1 via `rsmpeg` (LGPL, dynamically linked). HW: D3D11VA/D3D12VA, NVENC/QSV/AMF |
 | Audio | `cpal` (WASAPI), `rtrb` ring buffer into the audio thread |
 | Text / 2D | `cosmic-text`, `glyphon`, `vello` (+ `velato` for Lottie) |
 | Concurrency | dedicated threads (render, audio, decoders) + `crossbeam-channel`; `rayon` for background jobs; tokio only in the Tauri layer |

@@ -38,7 +38,7 @@ Windows 10/11 x64 is the only supported development platform. Prerequisites:
 - **Node.js 26** and **pnpm 12** (Node 26 no longer ships corepack: `npm install -g pnpm@12.25.1`, the version in `package.json`; make sure `%APPDATA%\npm` comes before `C:\Program Files\nodejs` in PATH so an old corepack shim does not shadow it)
 - **WebView2 Runtime** (preinstalled on Windows 11 and current Windows 10)
 - **LLVM 20** (`winget install -e --id LLVM.LLVM --version 20.1.8`): `libclang` for the FFmpeg
-  bindings. Not 21 or newer: the bindgen 0.71 that `rusty_ffmpeg` 0.16 (FFmpeg 7.1) uses turns
+  bindings. Not 21 or newer: the bindgen 0.71 that `rusty_ffmpeg` 0.16 uses turns
   forward-declared structs such as `AVFormatContext` into opaque types with libclang 21+, and
   `rsmpeg` then fails to compile
 - **CMake** for whisper.cpp (crate `speech`, built from source on every Rust build):
@@ -52,7 +52,7 @@ Windows 10/11 x64 is the only supported development platform. Prerequisites:
 
 ```bash
 pnpm install
-pnpm setup:ffmpeg # pinned LGPL FFmpeg 7.1 into .ffmpeg/ (SHA-256 + licence checked), sets FFMPEG_* env
+pnpm setup:ffmpeg # pinned LGPL FFmpeg 8.1 into .ffmpeg/ (SHA-256 + licence checked), sets FFMPEG_* env
 pnpm dev          # = tauri dev: Vite + the Rust app with hot reload
 ```
 

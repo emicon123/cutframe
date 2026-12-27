@@ -128,7 +128,7 @@ stops soon after the job's cancel flag is set.
   generators use it directly and the render graph's reader threads (`engine::media::readers`,
   [07](07-preview-and-render.md) §9) build on it.
 - `engine::media::still` decodes HEIF tile grids and `engine::media::heif` reads the `irot`/`imir`
-  rotation that FFmpeg 7.1 does not expose, so a portrait phone photo comes out upright.
+  rotation of the grid, so a portrait phone photo comes out upright.
 - `engine::media::tonemap` maps HDR thumbnails to SDR on the CPU with the render graph's operator
   from `engine::color` (BT.2390 EETF to 203-nit SDR white, BT.2020 → BT.709, BT.1886 encode), so
   posters and the preview agree.
@@ -395,7 +395,7 @@ WAV, MP3 and M4A for audio only), `run` (the loop, below, and the audio-only loo
   encoder with `require_sw=1`: Apple's software encoder, the fallback where there is no media
   engine, e.g. CI VMs), OpenH264; HEVC `VideoToolbox` only (`hevc_videotoolbox`, Main 8-bit,
   `hvc1` from the muxer). VideoToolbox takes bitrate (`AverageBitRate`) and `maxrate`
-  (`DataRateLimits`) from the generic fields, no B-frames (with reordering FFmpeg 7.1 VideoToolbox packets fail the MP4 muxer's pts >= dts check). OpenH264 is
+  (`DataRateLimits`) from the generic fields, no B-frames (with reordering FFmpeg 7.1's VideoToolbox packets failed the MP4 muxer's pts >= dts check). OpenH264 is
   opt-in (`EncoderKind::is_opt_in`): `EncoderFilter::from_env` leaves it out unless
   `CUTFRAME_ENCODERS` names it (export.md F28), so the app never picks it on its own. Each has a `Full`
   and, where it differs, a `Safe` option set (no B-frames, no multipass, faster preset). Private
@@ -469,7 +469,7 @@ thread (`src-tauri/src/export/mod.rs` starts it and implements the observer over
   1920; any failure is `coverFailed`). Both become a JPEG with the still settings and a home copy
   at `POSTER_LONG_SIDE` (`ExportSummary.home_cover`). `Muxer::create_with(.., cover)` adds a third
   stream after video and audio (MJPEG, `AV_DISPOSITION_ATTACHED_PIC`), writes its one packet right
-  after the header and sets `max_interleave_delta` to 1 s; FFmpeg 7.1's `mp4` muxer stores it as
+  after the header and sets `max_interleave_delta` to 1 s; FFmpeg's `mp4` muxer stores it as
   the iTunes `covr` atom (`moov/udta/meta/ilst`), `+faststart` keeps `moov` first, and the
   import probe skips the attached picture when it picks the video stream.
 - **Timing log:** one `info` line per export (`export finished`: frames, elapsed, fps, encoder,

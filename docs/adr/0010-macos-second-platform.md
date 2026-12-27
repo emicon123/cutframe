@@ -93,7 +93,7 @@ on Windows. Cutframe is a hobby project (`CLAUDE.md` "Purpose"), so the port mus
    (ADR-0001 amendment "encoder chain", export.md F28). Audio stays FFmpeg's native `aac` encoder
    on both platforms so the export is the same. The Windows chain is unchanged.
 7. **FFmpeg: our own LGPL shared build** (task 0420). A `workflow_dispatch` job on a GitHub
-   `macos-latest` arm64 runner builds FFmpeg 7.1 from source at the same release as the Windows
+   `macos-latest` arm64 runner builds FFmpeg (8.1 since ADR-0015) from source at the same release as the Windows
    pin: shared, no `--enable-gpl`, no `--enable-nonfree`, with `--enable-videotoolbox
    --enable-audiotoolbox`, install names `@rpath/lib*.dylib`. The archive, the exact configure line
    and the source commit are published as a release asset of this repository (tag

@@ -43,7 +43,7 @@ export const FORBIDDEN_FLAGS = [
 /** File names of GPL-only or nonfree libraries that must never be present. */
 const FORBIDDEN_FILES = [/^libpostproc[.-]/, /x264/, /x265/, /xvid/, /fdk[-_]aac/];
 
-/** An FFmpeg library file: libavcodec.61.dylib, libavcodec.61.19.100.dylib, libpostproc.58.dylib ... */
+/** An FFmpeg library file: libavcodec.62.dylib, libavcodec.62.28.104.dylib, libpostproc.58.dylib ... */
 const LIBRARY = /^lib(av|sw|postproc)[a-z]*(\.\d+)+\.dylib$/;
 
 /** Problems with one configure line (empty when it is LGPL-clean). */
@@ -83,7 +83,7 @@ export function checkDirectory(dir, pinnedLibs = []) {
   }
 
   // 3. Every FFmpeg library file reports an LGPL licence and an LGPL configure line. Symlinks
-  // (libavcodec.dylib -> libavcodec.61.dylib) are skipped so each library is read once.
+  // (libavcodec.dylib -> libavcodec.62.dylib) are skipped so each library is read once.
   const files = names.filter((name) => LIBRARY.test(name) && !lstatSync(join(dir, name)).isSymbolicLink());
   if (files.length === 0) problems.push(`no FFmpeg libraries found in ${dir}`);
   for (const name of files) {

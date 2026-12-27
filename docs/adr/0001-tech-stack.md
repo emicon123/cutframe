@@ -1,7 +1,7 @@
 # ADR-0001: Tech stack — Rust + Tauri 2 + React 19 + wgpu
 
 - **Status:** Accepted, amended 2026-11-22 (Windows is the only platform; private use, no code
-  signing) and 2026-11-30 (macOS as a second platform, ADR-0010); see the amendments at the end
+  signing), 2026-11-30 (macOS as a second platform, ADR-0010) and 2026-12-27 (FFmpeg 8.1, ADR-0015); see the amendments at the end
 - **Date:** 2026-11-21
 
 ## Context
@@ -34,7 +34,7 @@ FFmpeg (media I/O).**
 | Engine language | Rust (edition 2024, latest stable) |
 | GPU rendering | `wgpu` (D3D12, WARP as the software fallback), WGSL shaders |
 | Text / 2D graphics | `cosmic-text` + `glyphon`, `vello` (vectors, stickers, Lottie via `velato`) |
-| Decode / encode | FFmpeg 7.x (LGPL, shared) via `rsmpeg`; HW: D3D11VA/D3D12VA, NVENC/QSV/AMF |
+| Decode / encode | FFmpeg 8.1 (LGPL, shared) via `rsmpeg` 0.18 (ADR-0015); HW: D3D11VA/D3D12VA, NVENC/QSV/AMF |
 | Audio | `cpal` (WASAPI), resampling via FFmpeg `swresample` |
 | AI | `whisper-rs` (auto-captions), `ort` (ONNX Runtime + DirectML: background removal) |
 | Media index / cache | SQLite (`rusqlite`) |
@@ -184,3 +184,9 @@ Decided by the user on 2026-11-29/30 (task 0410). Details and rejected options: 
   manual tests on a real Mac are occasional (ADR-0010 decision 10).
 - **Unchanged:** the stack, the architecture principles, the LGPL-only FFmpeg rule and the
   branding rules.
+
+## Amendment 2026-12-27: FFmpeg 8.1 (ADR-0015)
+
+- FFmpeg moves from 7.1 to **8.1** and `rsmpeg` from 0.17 to **0.18** (`rusty_ffmpeg` 0.16.7), on
+  both platforms from the same source commit. The LGPL-only, dynamically linked rule is unchanged.
+- NVENC now needs NVIDIA driver 570.0 or newer; older drivers fall back along the encoder chain.

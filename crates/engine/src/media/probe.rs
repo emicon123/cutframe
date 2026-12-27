@@ -806,7 +806,7 @@ fn audio_info(stream: &ffi::AVStream, index: usize) -> Option<AudioStreamInfo> {
 
 /// Stills come from FFmpeg's image demuxers (`image2`, `png_pipe`, `webp_pipe`, ...) or are a
 /// one-frame video stream. Animated GIF (`gif` demuxer) and APNG are video; animated WebP decodes
-/// only its first frame in FFmpeg 7.1 and is a still.
+/// only its first frame in FFmpeg 8.1 and is a still.
 fn is_still_image(container: &str, streams: &[&ffi::AVStream], video: Option<usize>) -> bool {
     if container == "image2" || container.ends_with("_pipe") {
         return true;
