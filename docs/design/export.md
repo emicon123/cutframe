@@ -323,6 +323,8 @@ impl Nv12Converter {
 the `mp4`, `ipod`, `mp3` and `wav` muxers and the `faststart` flag. `avcodec-61.dll` loads
 `mfplat.dll`, `nvEncodeAPI64.dll` and the AMF runtime at run time, not as imports, so it loads on
 machines without them. **No build change is needed.**
+Since task 0860 the pin is FFmpeg 8.1 (`avcodec-62.dll`, ADR-0015); it has the same encoders, and NVENC
+needs NVIDIA driver 570.0 or newer.
 
 ```rust
 // crates/engine/src/export/encoders.rs
