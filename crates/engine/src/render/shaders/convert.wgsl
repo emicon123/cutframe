@@ -271,7 +271,7 @@ fn fetch(uv: vec2<f32>) -> vec4<f32> {
 
 @fragment
 fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
-    let p = position.xy * params.out_texel.xy;
+    let p = (position.xy - params.out_texel.zw) * params.out_texel.xy;
     let k = vec2<f32>(f32(params.taps.x), f32(params.taps.y));
     let straight = params.modes.w == 1u;
     var sum = vec4<f32>(0.0);

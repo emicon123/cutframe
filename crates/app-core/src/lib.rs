@@ -19,6 +19,7 @@ pub mod model;
 pub mod motion;
 pub mod placement;
 pub mod props;
+pub mod removal;
 pub mod serialization;
 pub mod shape;
 pub mod silence;
@@ -56,6 +57,7 @@ pub use props::{
     Animated, AudioProps, BlendMode, ChannelMode, CropInsets, Easing, FitMode, Flip, Keyframe,
     Vec2, VisualProps,
 };
+pub use removal::{ObjectRemoval, ObjectRemovalId, TilePath, TileStep};
 pub use shape::{DEFAULT_SHAPE_DURATION, ShapeKind, ShapeStroke, ShapeStyle};
 pub use silence::{SilenceSettings, SpeechTrack};
 pub use speed_curve::{CurvePoint, SpeedCurve, SpeedCurveChoice, SpeedCurvePreset, SpeedPoint};

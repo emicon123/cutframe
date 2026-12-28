@@ -88,7 +88,7 @@ export function findClip<T extends LinkTrack>(
   return null;
 }
 
-type ReplaceMedia = Pick<MediaView_Serialize, "id" | "kind" | "duration" | "audio">;
+type ReplaceMedia = Pick<MediaView_Serialize, "id" | "kind" | "duration" | "audio" | "patch">;
 
 /**
  * Whether `media` can replace the source of `clip` on a `kind` track (the rules of
@@ -116,5 +116,5 @@ export function replacementMedia<M extends ReplaceMedia>(
   clip: LinkClip,
   media: readonly M[],
 ): M[] {
-  return media.filter((item) => canReplaceWith(kind, clip, item));
+  return media.filter((item) => !item.patch && canReplaceWith(kind, clip, item));
 }

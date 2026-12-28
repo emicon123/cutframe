@@ -156,6 +156,7 @@ for the user (PowerShell): `[Environment]::SetEnvironmentVariable('CUTFRAME_TEST
 | `30-auto-reframe` | task 0770 (F3.40) | the panned face clip in a 9:16 canvas: fills it, position keys keep the head in view, one undo step |
 | `31-frame-effects` | task 0780 (F3.35-F3.37, F3.42) | the moving disc at half speed: *Blend* and *Smooth* each change the picture between two source frames, so do motion blur and noise reduction, and everything off gives the picture from before |
 | `32-audio-sync` | task 0810 (F3.58) | a made-up recorder that ran 4 s before a film with the same, quieter sound: *Sync by audio* from the Edit menu cuts those 4 s within one frame, the film stays, one undo |
+| `33-object-removal` | task 0940 (F4.03) | the panned portrait on a plain background: tracked, removed (its place looks like the background, its pixels are not in the media panel), shown again, two undo steps give the pictures from before |
 
 ## 3. Interactive testing with Playwright MCP: `pnpm e2e:app`
 

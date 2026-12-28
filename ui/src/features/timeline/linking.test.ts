@@ -128,6 +128,7 @@ describe("replace media compatibility", () => {
     kind,
     duration,
     audio: sound ? { codec: "aac", channels: 2, sampleRate: 48_000, streamCount: 1 } : null,
+    patch: false,
   });
   const library = [
     item("m1", "video", 500, true), // the clip's own media
@@ -137,6 +138,7 @@ describe("replace media compatibility", () => {
     item("pic", "image", null, false),
     item("song", "audio", 500, true),
     item("blip", "audio", 10, true),
+    { ...item("pixels of a removed object", "video", 500, false), patch: true },
   ];
   const ids = (list: { id: string }[]) => list.map((m) => m.id);
 

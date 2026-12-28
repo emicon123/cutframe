@@ -803,13 +803,14 @@ impl ProbeReport {
 
 /// Encoders and muxers export and its follow-ups (task 0400) need from the linked FFmpeg: the
 /// platform's hardware video encoders ([`PLATFORM_ENCODERS`]) and the shared ones.
-pub const REQUIRED_ENCODERS: [&CStr; 6] = [
+pub const REQUIRED_ENCODERS: [&CStr; 7] = [
     c"libopenh264",
     c"aac",
     c"libmp3lame",
     c"pcm_s16le",
     c"png",
     c"mjpeg",
+    c"ffv1",
 ];
 /// The video encoders of the Windows chain (NVENC, QSV, AMF, Media Foundation; BtbN build).
 #[cfg(windows)]
@@ -830,7 +831,7 @@ pub const PLATFORM_ENCODERS: &[&CStr] = &[c"h264_videotoolbox", c"hevc_videotool
 /// None on the unmaintained Linux build.
 #[cfg(not(any(windows, target_os = "macos")))]
 pub const PLATFORM_ENCODERS: &[&CStr] = &[];
-pub const REQUIRED_MUXERS: [&CStr; 4] = [c"mp4", c"ipod", c"mp3", c"wav"];
+pub const REQUIRED_MUXERS: [&CStr; 5] = [c"mp4", c"mov", c"ipod", c"mp3", c"wav"];
 
 /// Checks the linked FFmpeg for every encoder and muxer in [`PLATFORM_ENCODERS`],
 /// [`REQUIRED_ENCODERS`] and [`REQUIRED_MUXERS`] (a guard for FFmpeg pin updates; logged at

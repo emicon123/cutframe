@@ -35,6 +35,7 @@ const video: MediaView_Serialize = {
   hdr: null,
   audio: null,
   animated: false,
+  patch: false,
   status: "online",
   usedBy: 0,
   previewVersion: "0123456789abcdef",
@@ -206,6 +207,14 @@ describe("proxies in the media panel", () => {
 });
 
 describe("MediaBin", () => {
+  it("does not list the pixels of removed objects, but says when they are missing", () => {
+    const pixels: MediaView_Serialize = { ...video, id: "x", fileName: "Bin.mov", patch: true };
+    useProjectStore.setState({ state: withMedia([video, { ...pixels, status: "offline" }]) });
+    render(<MediaBin />);
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    expect(screen.getByTestId("media-missing-notice")).toBeInTheDocument();
+  });
+
   it("opens the import dialog with the translated filter label and tracks the job", async () => {
     render(<MediaBin />);
     fireEvent.click(screen.getByRole("button", { name: t.mediaBin.import }));

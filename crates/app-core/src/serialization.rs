@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::model::Project;
 use crate::validate::ValidationError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 24;
+pub const CURRENT_SCHEMA_VERSION: u32 = 25;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
@@ -162,6 +162,9 @@ fn migrate(mut value: Value, version: u32) -> Result<Value, LoadError> {
     if version < 24 {
         value = frame_fx_step(value, 24);
     }
+    if version < 25 {
+        value = object_removal_step(value, 25);
+    }
     Ok(value)
 }
 
@@ -312,6 +315,16 @@ fn motion_step(mut value: Value, to: u32) -> Value {
 /// optional on read, so this step only sets `schemaVersion` to `to`. The bump makes an older app
 /// refuse the file instead of dropping them on save.
 fn frame_fx_step(mut value: Value, to: u32) -> Value {
+    if let Some(project) = value.as_object_mut() {
+        project.insert("schemaVersion".to_owned(), Value::from(to));
+    }
+    value
+}
+
+/// Objects taken out of videos (design `object-removal.md` §5, task 0940): `Project.objectRemovals`
+/// and `VisualProps.removals` are optional on read, so this step only sets `schemaVersion` to `to`.
+/// The bump makes an older app refuse the file instead of dropping them on save.
+fn object_removal_step(mut value: Value, to: u32) -> Value {
     if let Some(project) = value.as_object_mut() {
         project.insert("schemaVersion".to_owned(), Value::from(to));
     }
@@ -1803,10 +1816,33 @@ mod tests {
         ));
     }
 
-    /// The v24 fixture is exactly what this version writes: load → save gives the same JSON. Its
-    /// video clip plays at 0.25x with every frame effect.
+    /// The v25 fixture is exactly what this version writes: load → save gives the same JSON. An object
+    /// was taken out of its video clip.
     #[test]
-    fn loads_v24_fixture_and_writes_it_back_unchanged() {
+    fn loads_v25_fixture_and_writes_it_back_unchanged() {
+        let text = include_str!("../tests/fixtures/project-v25.json");
+        let loaded = load(text).unwrap();
+        assert_eq!(loaded.source_version, 25);
+        let project = loaded.project;
+        let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
+        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        let clip = &project.tracks[0].clips[0];
+        let shown: Vec<_> = project.removals_of(clip).collect();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].path.at(shown[0].end), (176, 64));
+
+        // A tile that leaves the picture.
+        let bad = text.replace("\"x\": 176", "\"x\": 1800");
+        assert!(matches!(
+            load(&bad).unwrap_err(),
+            LoadError::Invalid(ValidationError::ObjectRemoval(_))
+        ));
+    }
+
+    /// The v24 fixture loads and saves as v25: only the version changes. Its video clip plays at
+    /// 0.25x with every frame effect.
+    #[test]
+    fn loads_v24_fixture_and_only_changes_the_version() {
         use crate::frame_fx::{FrameFx, FrameInterpolation};
 
         let text = include_str!("../tests/fixtures/project-v24.json");
@@ -1814,7 +1850,9 @@ mod tests {
         assert_eq!(loaded.source_version, 24);
         let project = loaded.project;
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
-        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        let mut expected = serde_json::from_str::<Value>(text).unwrap();
+        expected["schemaVersion"] = Value::from(CURRENT_SCHEMA_VERSION);
+        assert_eq!(written, expected);
         let visual = project.tracks[0].clips[0].visual.as_ref().unwrap();
         assert_eq!(
             visual.frame_fx,

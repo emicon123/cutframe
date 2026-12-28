@@ -322,7 +322,13 @@ struct Uniforms {
 }
 
 impl Uniforms {
-    fn new(params: &ConvertParams, source: &SourceTextures, out: (u32, u32)) -> Self {
+    /// For a picture that covers the whole target of size `out`, or a patch at its rectangle.
+    fn new(
+        params: &ConvertParams,
+        source: &SourceTextures,
+        out: (u32, u32),
+        patch: Option<&PatchRect>,
+    ) -> Self {
         let (vw, vh) = (source.visible.0 as f32, source.visible.1 as f32);
         let (lw, lh) = source.plane_size(0);
         let (sx, sy) = source.layout.subsampling(source.visible);
@@ -371,7 +377,21 @@ impl Uniforms {
         } else {
             source.visible
         };
-        let (ow, oh) = (out.0.max(1), out.1.max(1));
+        let (ow, oh) = (out.0.max(1) as f32, out.1.max(1) as f32);
+        // Where the source lies in the target, and how much the whole picture is scaled down.
+        let ([x0, y0, x1, y1], whole) = match patch {
+            None => ([0.0, 0.0, ow, oh], (along_x, along_y)),
+            Some(patch) => {
+                let [x0, y0, x1, y1] = patch.upright(params.rotation);
+                let (w, h) = patch.picture;
+                let whole = if params.rotation.swaps_axes() {
+                    (h, w)
+                } else {
+                    (w, h)
+                };
+                ([x0 * ow, y0 * oh, x1 * ow, y1 * oh], whole)
+            }
+        };
         Self {
             plane_scale: [
                 vw / lw as f32,
@@ -385,7 +405,7 @@ impl Uniforms {
                 last_centre(valid_cw, cw),
                 last_centre(valid_ch, ch),
             ],
-            out_texel: [1.0 / ow as f32, 1.0 / oh as f32, 0.0, 0.0],
+            out_texel: [1.0 / (x1 - x0), 1.0 / (y1 - y0), x0, y0],
             code: [
                 source.depth.code_scale(),
                 range.y_offset,
@@ -403,8 +423,65 @@ impl Uniforms {
                 rotation,
                 u32::from(params.alpha == AlphaMode::Straight),
             ],
-            taps: [taps(along_x, ow), taps(along_y, oh), 0, 0],
+            taps: [taps(whole.0, out.0), taps(whole.1, out.1), 0, 0],
         }
+    }
+}
+
+/// Where a patch lies in the picture it belongs to, in stored pixels (design `object-removal.md` §6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct PatchRect {
+    pub x: u32,
+    pub y: u32,
+    pub tile: (u32, u32),
+    pub picture: (u32, u32),
+}
+
+impl PatchRect {
+    /// The rectangle in the upright picture, as fractions: left, top, right, bottom. The inverse of
+    /// `source_uv` in the shader.
+    fn upright(&self, rotation: Rotation) -> [f32; 4] {
+        let (w, h) = (self.picture.0.max(1) as f32, self.picture.1.max(1) as f32);
+        let (u0, v0) = (self.x as f32 / w, self.y as f32 / h);
+        let (u1, v1) = (
+            (self.x + self.tile.0) as f32 / w,
+            (self.y + self.tile.1) as f32 / h,
+        );
+        match rotation {
+            Rotation::None => [u0, v0, u1, v1],
+            Rotation::Cw90 => [1.0 - v1, u0, 1.0 - v0, u1],
+            Rotation::Cw180 => [1.0 - u1, 1.0 - v1, 1.0 - u0, 1.0 - v0],
+            Rotation::Cw270 => [v0, 1.0 - u1, v1, 1.0 - u0],
+        }
+    }
+
+    /// The target pixels to draw (`x, y, width, height`): those whose samples all lie inside the tile,
+    /// or beyond the picture's own edge. `None` when none is left.
+    fn scissor(&self, rotation: Rotation, target: (u32, u32)) -> Option<[u32; 4]> {
+        let rect = self.upright(rotation);
+        let (w, h) = if rotation.swaps_axes() {
+            (self.picture.1, self.picture.0)
+        } else {
+            self.picture
+        };
+        let side = |from: f32, to: f32, target: u32, source: u32| {
+            let size = target as f32;
+            // Half a target pixel for the taps, and one sample of 4:2:0 colour for the filter.
+            let reach = 0.5 + 2.0 * size / source.max(1) as f32;
+            let first = if from <= 0.0 {
+                0.0
+            } else {
+                from * size + reach
+            };
+            let last = if to >= 1.0 { size } else { to * size - reach };
+            // Pixel `i` has its centre at `i + 0.5`.
+            let first = (first - 0.5).ceil().max(0.0) as u32;
+            let last = ((last - 0.5).floor() + 1.0).clamp(0.0, size) as u32;
+            (last > first).then(|| (first, last - first))
+        };
+        let (x, width) = side(rect[0], rect[2], target.0, w)?;
+        let (y, height) = side(rect[1], rect[3], target.1, h)?;
+        Some([x, y, width, height])
     }
 }
 
@@ -530,7 +607,50 @@ impl ConvertPass {
         target: &wgpu::TextureView,
         target_size: (u32, u32),
     ) {
-        let uniforms = Uniforms::new(params, source, target_size);
+        self.draw(device, encoder, source, params, target, target_size, None);
+    }
+
+    /// Draws a patch over its place in `target`, which holds the converted picture ([`Self::encode`]
+    /// with the same `params` and size).
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_patch(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        source: &SourceTextures,
+        params: &ConvertParams,
+        target: &wgpu::TextureView,
+        target_size: (u32, u32),
+        rect: &PatchRect,
+    ) {
+        self.draw(
+            device,
+            encoder,
+            source,
+            params,
+            target,
+            target_size,
+            Some(rect),
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        source: &SourceTextures,
+        params: &ConvertParams,
+        target: &wgpu::TextureView,
+        target_size: (u32, u32),
+        patch: Option<&PatchRect>,
+    ) {
+        let scissor = match patch.map(|rect| rect.scissor(params.rotation, target_size)) {
+            Some(None) => return,
+            Some(Some(scissor)) => Some(scissor),
+            None => None,
+        };
+        let uniforms = Uniforms::new(params, source, target_size, patch);
         // One small buffer per draw: several sources are converted in one submission, so a
         // shared buffer written with `Queue::write_buffer` would hold only the last one.
         let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -576,7 +696,10 @@ impl ConvertPass {
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    load: match patch {
+                        None => wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        Some(_) => wgpu::LoadOp::Load,
+                    },
                     store: wgpu::StoreOp::Store,
                 },
             })],
@@ -584,6 +707,9 @@ impl ConvertPass {
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &bind_group, &[]);
+        if let Some([x, y, width, height]) = scissor {
+            pass.set_scissor_rect(x, y, width, height);
+        }
         pass.draw(0..3, 0..1);
     }
 }
@@ -671,6 +797,24 @@ mod tests {
             (None, ColorRange::Full),
             "images arrive as RGBA"
         );
+    }
+
+    #[test]
+    fn a_patch_lies_where_the_rotation_puts_it() {
+        let rect = PatchRect {
+            x: 400,
+            y: 0,
+            tile: (100, 200),
+            picture: (1000, 500),
+        };
+        assert_eq!(rect.upright(Rotation::None), [0.4, 0.0, 0.5, 0.4]);
+        assert_eq!(rect.upright(Rotation::Cw90), [0.6, 0.4, 1.0, 0.5]);
+        assert_eq!(rect.upright(Rotation::Cw180), [0.5, 0.6, 0.6, 1.0]);
+        assert_eq!(rect.upright(Rotation::Cw270), [0.0, 0.5, 0.4, 0.6]);
+        // Two and a half pixels in from the tile's edges, none at the picture's.
+        let drawn = rect.scissor(Rotation::None, (1000, 500));
+        assert_eq!(drawn, Some([402, 0, 96, 198]));
+        assert_eq!(rect.scissor(Rotation::None, (10, 6)), None, "too small");
     }
 
     #[test]

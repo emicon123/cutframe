@@ -128,7 +128,7 @@ fn encoder_rate(video: &VideoStreamInfo) -> FrameRate {
 /// The source's colour tags. Values that not every encoder can write are left out; nothing reads
 /// them back (the preview uses the original's stream info), they only keep the file playable
 /// with the right colours in other programs.
-fn color_tags(video: &VideoStreamInfo) -> ColorTags {
+pub(super) fn color_tags(video: &VideoStreamInfo) -> ColorTags {
     /// An FFmpeg value by its name; 2 (`UNSPECIFIED` in all three tables) if there is none.
     fn named(
         name: Option<&str>,
@@ -477,10 +477,10 @@ fn scale_threads() -> c_int {
     (cores / 4).clamp(1, 4) as c_int
 }
 
-/// swscale from one source format and size to the proxy's: the same matrix and range on both
+/// swscale from one source format and size to a proxy's (or a patch's, [`super::patch`]): the same matrix and range on both
 /// sides, an area filter, ordered dither from more than 8 bits (swscale's default), slices on
 /// several threads.
-struct FrameScaler {
+pub(super) struct FrameScaler {
     ctx: ptr::NonNull<ffi::SwsContext>,
     source: SourceKey,
 }
@@ -511,7 +511,7 @@ impl Drop for FrameScaler {
 }
 
 impl FrameScaler {
-    fn new(
+    pub(super) fn new(
         frame: &AVFrame,
         (width, height): (u32, u32),
         format: ffi::AVPixelFormat,
@@ -570,11 +570,15 @@ impl FrameScaler {
         Ok(scaler)
     }
 
-    fn fits(&self, frame: &AVFrame) -> bool {
+    pub(super) fn fits(&self, frame: &AVFrame) -> bool {
         self.source == source_key(frame)
     }
 
-    fn scale(&mut self, frame: &AVFrame, picture: &mut AVFrame) -> Result<(), MediaError> {
+    pub(super) fn scale(
+        &mut self,
+        frame: &AVFrame,
+        picture: &mut AVFrame,
+    ) -> Result<(), MediaError> {
         // SAFETY: both frames are allocated, of the sizes and formats the context was made for;
         // `picture` is writable.
         let ret = unsafe {

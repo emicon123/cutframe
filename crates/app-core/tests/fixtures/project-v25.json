@@ -1,0 +1,224 @@
+{
+  "schemaVersion": 25,
+  "id": "019a9a40-0000-7000-8000-0000000000b0",
+  "name": "Fixture v25",
+  "settings": {
+    "width": 1920,
+    "height": 1080,
+    "frameRate": {
+      "num": 30,
+      "den": 1
+    },
+    "sampleRate": 48000
+  },
+  "background": {
+    "kind": "color",
+    "color": "#000000ff"
+  },
+  "mainTrack": "019a9a40-0000-7000-8000-000000000013",
+  "magnetic": true,
+  "tracks": [
+    {
+      "id": "019a9a40-0000-7000-8000-000000000013",
+      "kind": "video",
+      "name": "Video 1",
+      "muted": false,
+      "hidden": false,
+      "locked": false,
+      "volume": 1.0,
+      "clips": [
+        {
+          "id": "019a9a40-0000-7000-8000-000000000040",
+          "name": "clip-1.mp4",
+          "start": 0,
+          "duration": 2822400000,
+          "source": {
+            "kind": "media",
+            "media": "019a9a40-0000-7000-8000-000000000020",
+            "sourceIn": 0,
+            "speed": 100,
+            "reverse": false
+          },
+          "link": null,
+          "visual": {
+            "position": {
+              "value": {
+                "x": 0.0,
+                "y": 0.0
+              }
+            },
+            "scale": {
+              "value": {
+                "x": 1.0,
+                "y": 1.0
+              }
+            },
+            "rotation": {
+              "value": 0.0
+            },
+            "opacity": {
+              "value": 1.0
+            },
+            "crop": {
+              "value": {
+                "left": 0.0,
+                "top": 0.0,
+                "right": 0.0,
+                "bottom": 0.0
+              }
+            },
+            "flip": {
+              "horizontal": false,
+              "vertical": false
+            },
+            "fit": "fit",
+            "removals": [
+              "019a9a40-0000-7000-8000-0000000000c1"
+            ]
+          },
+          "audio": null
+        }
+      ]
+    },
+    {
+      "id": "019a9a40-0000-7000-8000-000000000015",
+      "kind": "audio",
+      "name": "Audio 1",
+      "muted": false,
+      "hidden": false,
+      "locked": false,
+      "volume": 1.0,
+      "clips": []
+    }
+  ],
+  "media": [
+    {
+      "id": "019a9a40-0000-7000-8000-000000000020",
+      "kind": "video",
+      "path": {
+        "absolute": "C:\\Media\\clip-1.mp4",
+        "relative": null
+      },
+      "fingerprint": {
+        "size": 1001,
+        "modified": 1763800000000,
+        "hash": "01010101010101010101010101010101"
+      },
+      "info": {
+        "container": "mov",
+        "origin": 0,
+        "duration": 3528000000,
+        "video": {
+          "streamIndex": 0,
+          "codec": "h264",
+          "width": 1920,
+          "height": 1080,
+          "sampleAspect": {
+            "num": 1,
+            "den": 1
+          },
+          "rotation": "none",
+          "frameRate": {
+            "num": 30,
+            "den": 1
+          },
+          "pixelFormat": "yuv420p",
+          "bitDepth": 8,
+          "color": {
+            "primaries": null,
+            "transfer": null,
+            "matrix": null,
+            "range": null
+          },
+          "hdr": null
+        },
+        "audio": [
+          {
+            "streamIndex": 1,
+            "codec": "aac",
+            "sampleRate": 48000,
+            "channels": 2
+          }
+        ]
+      }
+    },
+    {
+      "id": "019a9a40-0000-7000-8000-000000000021",
+      "kind": "video",
+      "path": {
+        "absolute": "C:\\Media\\patch.mov",
+        "relative": null
+      },
+      "fingerprint": {
+        "size": 1001,
+        "modified": 1763800000000,
+        "hash": "02020202020202020202020202020202"
+      },
+      "info": {
+        "container": "mov",
+        "origin": 0,
+        "duration": 1411200000,
+        "video": {
+          "streamIndex": 0,
+          "codec": "ffv1",
+          "width": 320,
+          "height": 256,
+          "sampleAspect": {
+            "num": 1,
+            "den": 1
+          },
+          "rotation": "none",
+          "frameRate": {
+            "num": 30,
+            "den": 1
+          },
+          "pixelFormat": "yuv420p",
+          "bitDepth": 8,
+          "color": {
+            "primaries": null,
+            "transfer": null,
+            "matrix": null,
+            "range": null
+          },
+          "hdr": null
+        },
+        "audio": []
+      }
+    }
+  ],
+  "masterVolume": 1.0,
+  "masterLimiter": true,
+  "objectRemovals": [
+    {
+      "id": "019a9a40-0000-7000-8000-0000000000c1",
+      "media": "019a9a40-0000-7000-8000-000000000020",
+      "sourceHash": "01010101010101010101010101010101",
+      "region": "019a9a40-0000-7000-8000-0000000000d1",
+      "name": "Kosz",
+      "number": 2,
+      "patch": "019a9a40-0000-7000-8000-000000000021",
+      "start": 0,
+      "end": 1411200000,
+      "picture": [
+        1920,
+        1080
+      ],
+      "tile": [
+        320,
+        256
+      ],
+      "path": [
+        {
+          "time": 0,
+          "x": 160,
+          "y": 64
+        },
+        {
+          "time": 705600000,
+          "x": 176,
+          "y": 64
+        }
+      ]
+    }
+  ]
+}

@@ -326,9 +326,9 @@ fn play_with(
                 sample_time,
                 pace,
                 ..
-            } = layer.content
+            } = &layer.content
             {
-                lookups.push(pool.video(media, sample_time, pace, policy));
+                lookups.push(pool.video(*media, *sample_time, *pace, policy));
             }
         }
         scheduler::lookahead(

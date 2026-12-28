@@ -8,10 +8,12 @@
 //!   [`app_core::tracking::RegionTrack`]s.
 //! - [`SceneDetector`] and [`MotionEstimator`]: hard cuts and the camera's motion (design
 //!   `motion-analysis.md` §5), classical too.
+//! - [`inpaint`]: a video without one of its objects (design `object-removal.md` §4), classical too.
 //!
 //! Frames arrive as plain RGB buffers: this crate does not depend on `engine`.
 
 mod detect;
+pub mod inpaint;
 mod motion;
 mod region;
 mod scenes;
