@@ -10,7 +10,7 @@ Sections: Status, Date, Context, Decision, Rationale (incl. rejected options), C
 | ADR | Title | Status |
 |---|---|---|
 | [0001](0001-tech-stack.md) | Tech stack: Rust + Tauri 2 + React 19 + wgpu | Accepted (amended 2026-11-22, 2026-11-30, 2026-12-27) |
-| [0002](0002-project-file-format.md) | Project file format and schema migrations | Accepted (amended 2026-11-22, 2026-12-25) |
+| [0002](0002-project-file-format.md) | Project file format and schema migrations | Accepted (amended 2026-11-22, 2026-12-25, 2026-12-28) |
 | [0003](0003-ipc-conventions.md) | IPC conventions | Proposed |
 | [0004](0004-threading-and-model-ownership.md) | Threading and model ownership | Accepted (amended 2026-11-22) |
 | [0005](0005-preview-presentation-per-platform.md) | Preview presentation per platform | Accepted (amended 2026-11-22, 2026-11-29, 2026-11-30) |
@@ -24,3 +24,4 @@ Sections: Status, Date, Context, Decision, Rationale (incl. rejected options), C
 | [0013](0013-face-detection-and-tracking.md) | On-device face detection (YuNet ONNX via `tract-onnx`) and classical tracking | Accepted (amended 2026-12-16) |
 | [0014](0014-colour-pipeline-precision.md) | Colour pipeline: working space, precision and output dither | Accepted |
 | [0015](0015-ffmpeg-8-1.md) | FFmpeg 8.1 with `rsmpeg` 0.18 | Accepted |
+| [0016](0016-object-removal-without-a-model.md) | Object removal without an AI model | Accepted |

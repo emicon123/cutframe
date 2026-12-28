@@ -187,6 +187,19 @@ pub struct ObjectTrackingReport {
     pub failure: Option<super::types::TrackingFailure>,
 }
 
+/// An object was taken out of a clip's video, emitted once just before the job's `job-finished` `Ok`
+/// (design `object-removal.md` §7).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct ObjectRemovalReport {
+    pub job_id: JobId,
+    pub clip: app_core::ClipId,
+    /// The stored removal, which the clip shows now.
+    pub removal: app_core::ObjectRemovalId,
+    /// The part of the new picture that no frame of the video shows and that was made up, 0..=1.
+    pub made_up: f32,
+}
+
 /// A clip was looked through for scene cuts, emitted once just before the job's `job-finished` `Ok`
 /// (design `motion-analysis.md` §8).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type, Event)]

@@ -201,6 +201,10 @@ pub struct VisualProps {
     /// set.
     #[serde(default, skip_serializing_if = "FrameFx::is_default")]
     pub frame_fx: FrameFx,
+    /// The objects taken out of the video, ids of [`crate::model::Project::object_removals`] (F4.03,
+    /// schema v25, design `object-removal.md` §5). An id may name nothing. Omitted from JSON when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removals: Vec<crate::removal::ObjectRemovalId>,
 }
 
 impl Default for VisualProps {
@@ -216,6 +220,7 @@ impl Default for VisualProps {
             blend: BlendMode::Normal,
             stabilize: None,
             frame_fx: FrameFx::default(),
+            removals: Vec::new(),
         }
     }
 }

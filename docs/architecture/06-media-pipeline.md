@@ -166,6 +166,7 @@ and a predicted five-scale size estimate; levels and templates follow the size o
 object may come closer until it outgrows the picture (task 0776). `finish_region_track` merges both directions, fills misses,
 smooths and thins.
 
+`media::patch::stored_frames` (object removal, task 0940) hands out the same frames in full size, as they are stored.
 `source_frames(path, asset, range, long_side, cancel, visit)` (scene cuts, stabilisation, reframe, task 0770)
 visits every frame shown inside `range` once, with its real time span (`SourceFrame { time, until,
 picture }`): variable frame rates come out right, nothing is repeated or skipped. `vision::SceneDetector`

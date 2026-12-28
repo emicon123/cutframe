@@ -46,6 +46,18 @@ pub struct GreyImage {
 }
 
 impl GreyImage {
+    /// A picture that is grey already, rows without gaps.
+    pub fn new(width: u32, height: u32, data: Vec<u8>) -> Result<Self, VisionError> {
+        if data.len() != width as usize * height as usize || data.is_empty() {
+            return Err(VisionError::InvalidImage);
+        }
+        Ok(Self {
+            width,
+            height,
+            data,
+        })
+    }
+
     /// BT.601 luma of a packed RGB picture.
     pub fn from_rgb(rgb: &[u8], width: u32, height: u32) -> Result<Self, VisionError> {
         let n = width as usize * height as usize;

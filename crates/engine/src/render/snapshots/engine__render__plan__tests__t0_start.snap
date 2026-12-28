@@ -60,6 +60,7 @@ RenderPlan {
                         1080,
                     ),
                 },
+                patches: [],
             },
             transform: Affine2 {
                 rows: [

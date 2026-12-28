@@ -375,6 +375,20 @@ stabilisation is only stale when it was deleted), `unavailable` / `io` (decode),
 `src-tauri/src/motion_analysis.rs` (`MotionSlots`, the three jobs), `engine::media::analysis::source_frames`,
 `vision::{SceneDetector, MotionEstimator}`, `app_core::{motion, tracking::reframe}`.
 
+### 4.6d-3 Object removal (task 0940, design `object-removal.md` §7)
+
+| Command | Returns | Notes |
+|---|---|---|
+| `startObjectRemoval(request)` | `JobId` | `ObjectRemovalRequest { clip, region, margin }`: a tracked object of the clip, and how much larger than its box the replaced area is on every side (0..1 of the box). Stage `removingObject`, then `object-removal-report { jobId, clip, removal, madeUp }` (`madeUp`: the part of the new picture that no frame shows) and `job-finished`. One undo step `removeObject` |
+| `showObjectRemoval(clip, removal, shown)` | — | No job: the clip without the object of a stored removal (`removeObject`), or with it again (`restoreObject`). `invalidEdit`, `trackLocked` |
+
+Immediate errors: `busy`, `invalidEdit` (not a video media clip, an object not inside the clip, a margin outside
+0..1), `trackLocked`, `unavailable` (offline, more than 10 minutes of video, transparency). Job results: `cancelled`,
+`stale` (the clip was deleted or shows another file), `unavailable` / `io`, `trackLocked`, `invalidEdit`, `internal`.
+`ClipView.removals` lists `ClipRemovalView { id, region, number, name?, shown, complete }`, the newest of each tracked
+object. `MediaView.patch` marks the generated pixels: the media panel hides them, the relink dialog does not. No
+pixels cross IPC. Backend: `src-tauri/src/object_removal.rs`, `engine::media::patch`, `vision::inpaint`.
+
 ### 4.6e Speech tools (task 0720, design `speech-tools.md` §5)
 
 | Command | Returns | Notes |

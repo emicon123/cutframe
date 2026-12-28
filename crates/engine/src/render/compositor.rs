@@ -74,20 +74,28 @@
 //! [`OfflineRenderer`]: super::offline::OfflineRenderer
 
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use app_core::motion::StabilizeMap;
 use app_core::props::{BlendMode, CropInsets};
+use app_core::removal::MAX_CLIP_REMOVALS;
 use app_core::{ClipId, FrameWork, MediaId, Time};
 use bytemuck::{Pod, Zeroable};
 
 use super::GpuContext;
-use super::convert::{CONVERT_FORMAT, ConvertParams, ConvertPass, SourceTextures, convert_size};
-use super::frames::{FetchPolicy, FrameId, FrameLookup, FrameProvider, FrameRef, PlaceholderKind};
+use super::convert::{
+    CONVERT_FORMAT, ConvertParams, ConvertPass, PatchRect, SourceTextures, convert_size,
+};
+use super::frames::{
+    FetchPolicy, FrameId, FrameLookup, FrameProvider, FrameRef, Pace, PlaceholderKind,
+};
 use super::fx::{FxRunner, LutStore};
-use super::plan::{Affine2, BackgroundPlan, LayerContent, LayerPlan, RenderPlan, TextMeasure};
+use super::plan::{
+    Affine2, BackgroundPlan, LayerContent, LayerPlan, PatchPlan, RenderPlan, TextMeasure,
+};
 use super::retime::{Picture, Retimer};
 use crate::media::FrameData;
 use crate::shape;
@@ -257,6 +265,8 @@ enum LayerKey {
     Frame(FrameId),
     /// A source frame next to the layer's own.
     Neighbour(FrameId),
+    /// The new pixels of a place where an object was taken out.
+    Patch(FrameId),
     Missing,
     Failed(PlaceholderKind),
     /// A compound: the number of the draw its texture holds ([`NestedSlot::draw`]).
@@ -285,10 +295,106 @@ enum Resolved {
 struct Target {
     frame: FrameRef,
     params: ConvertParams,
+    patches: Vec<Patch>,
     /// Largest on-canvas size of the layers that use it, then the convert size.
     size: (u32, u32),
     /// The cache entry after the convert; `None` if the frame could not be converted.
     key: Option<CacheKey>,
+}
+
+/// The new pixels for one source frame, drawn over it when it is converted.
+#[derive(Debug, Clone)]
+struct Patch {
+    frame: FrameRef,
+    rect: PatchRect,
+}
+
+/// What [`CacheKey`] knows of the patches of a frame: a hash of which they are and where they lie, 0
+/// without any.
+fn patch_key(patches: &[Patch]) -> u64 {
+    if patches.is_empty() {
+        return 0;
+    }
+    let mut hasher = DefaultHasher::new();
+    for patch in patches {
+        (patch.frame.id(), patch.rect).hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+/// How far the timestamp of a patch may be from that of its frame (a proxy's are rounded).
+const PATCH_SLACK: Time = Time::from_flicks(app_core::FLICKS_PER_SECOND / 1000);
+
+/// Answer of [`patches_for`].
+enum Patched {
+    /// For each frame, in order.
+    Ready(Vec<Vec<Patch>>),
+    Missing,
+}
+
+/// The patches of the source frames of a layer (`main` is the layer's own). Patches of the other frames
+/// may be missing while they are decoded; `complete` then turns false.
+fn patches_for(
+    plans: &[PatchPlan],
+    shown: &[&FrameRef],
+    main: usize,
+    pace: Pace,
+    policy: FetchPolicy,
+    provider: &mut dyn FrameProvider,
+    complete: &mut bool,
+) -> Patched {
+    let mut all = vec![Vec::new(); shown.len()];
+    for plan in plans.iter().take(MAX_CLIP_REMOVALS) {
+        // The patch's times.
+        let wanted: Vec<Option<Time>> = shown
+            .iter()
+            .map(|frame| {
+                let pts = frame.pts()?;
+                (plan.covers(pts + PATCH_SLACK)).then(|| pts - plan.start)
+            })
+            .collect();
+        if wanted.iter().all(Option::is_none) {
+            continue;
+        }
+        let length = plan.end - plan.start;
+        let at = shown[main].pts().map_or(Time::ZERO, |pts| pts - plan.start);
+        let at = (at + PATCH_SLACK).clamp(Time::ZERO, length - Time::from_flicks(1));
+        let reach = |n: usize| u8::try_from(n).unwrap_or(u8::MAX);
+        let neighbours = (reach(main), reach(shown.len() - 1 - main));
+        let span = provider.video_span(plan.media, at, neighbours, pace, policy);
+        let own = match span.frame {
+            FrameLookup::Exact(frame) => frame,
+            FrameLookup::Stale(_) | FrameLookup::Missing => return Patched::Missing,
+            // Nothing to show: the picture as it was filmed.
+            FrameLookup::Failed(_) => continue,
+        };
+        *complete &= span.complete || shown.len() == 1;
+        let found: Vec<FrameRef> = span
+            .before
+            .into_iter()
+            .chain([own])
+            .chain(span.after)
+            .collect();
+        for (time, patches) in wanted.iter().zip(&mut all) {
+            let Some(time) = *time else { continue };
+            let fits = |frame: &&FrameRef| frame.pts().is_some_and(|t| t <= time + PATCH_SLACK);
+            let Some(frame) = found.iter().rev().find(fits) else {
+                *complete = false;
+                continue;
+            };
+            let (x, y) = plan.path.at(time + PATCH_SLACK);
+            patches.push(Patch {
+                frame: frame.clone(),
+                rect: PatchRect {
+                    x,
+                    y,
+                    tile: plan.tile,
+                    picture: plan.picture,
+                },
+            });
+        }
+    }
+    Patched::Ready(all)
 }
 
 /// The picture of a layer with frame effects.
@@ -405,6 +511,7 @@ pub(super) struct CacheKey {
     pub frame: FrameId,
     pub size: (u32, u32),
     pub params: ConvertParams,
+    pub patches: u64,
 }
 
 #[derive(Debug)]
@@ -1734,6 +1841,10 @@ impl Compositor {
     ) -> Resolved {
         let policy = self.config.policy;
         let mut retimed = None;
+        let (plans, layer_pace): (&[PatchPlan], Pace) = match content {
+            LayerContent::Video { patches, pace, .. } => (patches, *pace),
+            _ => (&[], Pace::NORMAL),
+        };
         let (lookup, params) = match content {
             LayerContent::Video {
                 media,
@@ -1741,6 +1852,7 @@ impl Compositor {
                 pace,
                 frames: work,
                 convert,
+                ..
             } if !work.is_none() => {
                 let reach = work.neighbours();
                 let span = frames.video_span(*media, *sample_time, reach, *pace, policy);
@@ -1795,11 +1907,46 @@ impl Compositor {
                 return Resolved::Stripes(kind);
             }
         };
-        self.keys.push(LayerKey::Frame(frame.id()));
-        let Some((before, after, time, work)) = retimed else {
-            return Resolved::Source(self.target(frame, params, size));
+        // The new pixels of every frame that is shown or mixed.
+        let around: (&[FrameRef], &[FrameRef]) = match &retimed {
+            Some((before, after, ..)) => (before, after),
+            None => (&[], &[]),
         };
-        let main = before.len();
+        let shown: Vec<&FrameRef> = around.0.iter().chain([&frame]).chain(around.1).collect();
+        let main = around.0.len();
+        let mut patches = vec![Vec::new(); shown.len()];
+        if !plans.is_empty() {
+            let mut complete = true;
+            match patches_for(
+                plans,
+                &shown,
+                main,
+                layer_pace,
+                policy,
+                frames,
+                &mut complete,
+            ) {
+                Patched::Ready(found) => patches = found,
+                Patched::Missing => {
+                    // Never the object for a moment.
+                    outcome.missing_layers += 1;
+                    self.keys.push(LayerKey::Missing);
+                    return Resolved::Skip;
+                }
+            }
+            if !complete && retimed.take().is_some() {
+                outcome.stale_layers += 1;
+                patches = vec![std::mem::take(&mut patches[main])];
+            }
+        }
+        self.keys.push(LayerKey::Frame(frame.id()));
+        for patch in patches.iter().flatten() {
+            self.keys.push(LayerKey::Patch(patch.frame.id()));
+        }
+        let Some((before, after, time, work)) = retimed else {
+            let patches = patches.pop().unwrap_or_default();
+            return Resolved::Source(self.target(frame, patches, params, size));
+        };
         for near in before.iter().chain(&after) {
             self.keys.push(LayerKey::Neighbour(near.id()));
         }
@@ -1807,7 +1954,8 @@ impl Compositor {
             .into_iter()
             .chain([frame])
             .chain(after)
-            .map(|frame| self.target(frame, params, size))
+            .zip(patches)
+            .map(|(frame, patches)| self.target(frame, patches, params, size))
             .collect();
         self.retimes.push(Retime {
             frames,
@@ -1820,13 +1968,19 @@ impl Compositor {
         Resolved::Retimed(self.retimes.len() - 1)
     }
 
-    /// The index in `targets` of `frame`, drawn at `size` render pixels.
-    fn target(&mut self, frame: FrameRef, params: ConvertParams, size: (u32, u32)) -> usize {
-        match self
-            .targets
-            .iter()
-            .position(|t| t.frame.id() == frame.id() && t.params == params)
-        {
+    /// The index in `targets` of `frame` with `patches`, drawn at `size` render pixels.
+    fn target(
+        &mut self,
+        frame: FrameRef,
+        patches: Vec<Patch>,
+        params: ConvertParams,
+        size: (u32, u32),
+    ) -> usize {
+        let key = patch_key(&patches);
+        let same = |t: &Target| {
+            t.frame.id() == frame.id() && t.params == params && patch_key(&t.patches) == key
+        };
+        match self.targets.iter().position(same) {
             Some(index) => {
                 let target = &mut self.targets[index];
                 target.size = (target.size.0.max(size.0), target.size.1.max(size.1));
@@ -1836,6 +1990,7 @@ impl Compositor {
                 self.targets.push(Target {
                     frame,
                     params,
+                    patches,
                     size,
                     key: None,
                 });
@@ -1879,45 +2034,69 @@ impl Compositor {
                 frame: target.frame.id(),
                 size,
                 params: target.params,
+                patches: patch_key(&target.patches),
             };
             if self.cache.touch(&key, now) {
                 self.targets[index].key = Some(key);
                 continue;
             }
-            let source = match target.frame.data() {
+            let mut upload = |frame: &FrameRef| match frame.data() {
                 FrameData::Cpu(cpu) => {
-                    let reuse = self
-                        .spare_uploads
-                        .iter()
-                        .position(|spare| spare.fits(cpu))
-                        .map(|i| self.spare_uploads.swap_remove(i));
+                    let spares = &mut self.spare_uploads;
+                    let reuse = spares.iter().position(|spare| spare.fits(cpu));
+                    let reuse = reuse.map(|i| spares.swap_remove(i));
                     match SourceTextures::upload(&gpu.device, &gpu.queue, cpu, reuse) {
-                        Ok(source) => source,
+                        Ok(source) => Some(source),
                         Err(err) => {
                             tracing::warn!(
-                                media = %key.frame.media, %err,
-                                "cannot upload a decoded frame; showing the placeholder"
+                                media = %frame.id().media, %err,
+                                "cannot upload a decoded frame"
                             );
-                            continue;
+                            None
                         }
                     }
                 }
                 #[cfg(windows)]
-                FrameData::Gpu(surface) => gpu_source(surface),
+                FrameData::Gpu(surface) => Some(gpu_source(surface)),
             };
+            // Without it the layer shows the placeholder.
+            let Some(source) = upload(&target.frame) else {
+                continue;
+            };
+            let patches: Vec<(SourceTextures, &Patch)> = target
+                .patches
+                .iter()
+                .filter_map(|patch| Some((upload(&patch.frame)?, patch)))
+                .collect();
             let texture = self.cache.texture(&gpu.device, size);
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
             self.convert
                 .encode(&gpu.device, encoder, &source, &target.params, &view, size);
+            for (patch, Patch { rect, .. }) in &patches {
+                self.convert.encode_patch(
+                    &gpu.device,
+                    encoder,
+                    patch,
+                    &target.params,
+                    &view,
+                    size,
+                    rect,
+                );
+            }
             #[cfg(windows)]
-            if let FrameData::Gpu(surface) = target.frame.data() {
-                // The convert was the surface's last use in this encoder (§5.4 release state).
-                surface.record_release(encoder);
-                self.unsubmitted.push(target.frame.clone());
+            for frame in [&target.frame]
+                .into_iter()
+                .chain(target.patches.iter().map(|p| &p.frame))
+            {
+                if let FrameData::Gpu(surface) = frame.data() {
+                    // The convert was the surface's last use in this encoder (§5.4 release state).
+                    surface.record_release(encoder);
+                    self.unsubmitted.push(frame.clone());
+                }
             }
-            if source.is_owned() {
-                self.used_uploads.push(source);
-            }
+            let sources = patches.into_iter().map(|(patch, _)| patch).chain([source]);
+            self.used_uploads
+                .extend(sources.filter(SourceTextures::is_owned));
             self.cache.insert(key, texture, now);
             self.targets[index].key = Some(key);
         }
@@ -2912,6 +3091,7 @@ mod tests {
                     pts: None,
                 },
                 size: (4, 4),
+                patches: 0,
                 params: crate::render::ConvertParams {
                     matrix: None,
                     range: crate::color::ColorRange::Full,
@@ -2969,6 +3149,7 @@ mod tests {
                 pts: Some(app_core::Time(pts)),
             },
             size: (4, 4),
+            patches: 0,
             params: crate::render::ConvertParams {
                 matrix: None,
                 range: crate::color::ColorRange::Full,

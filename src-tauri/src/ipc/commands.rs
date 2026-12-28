@@ -40,10 +40,11 @@ use super::types::{
     AboutInfo, AppInfo, AttachRegionRequest, AutoReframeRequest, BuildProfile, CacheInfo,
     ClipValues, EffectInfo, ExportCapabilities, ExportCheck, ExportSettings, FaceBlurRequest,
     FollowRegionRequest, FontFamilyInfo, FontImport, JobId, JobList, McpClientConfigs, McpStatus,
-    ObjectTrackingRequest, PlaybackTarget, PreviewCursor, PreviewMode, PreviewOverlay,
-    PreviewQuality, PreviewRect, PreviewView, ProjectState, ProxyStates, RecentProject,
-    RecoveryEntry, RegionBlurRequest, RenderCacheView, SeekMode, ShuttleKey, SpeechModel,
-    SpeechModelInfo, SubtitleImport, TextTemplate, TranscriptionSettings, UpdateInfo, VoiceInfo,
+    ObjectRemovalRequest, ObjectTrackingRequest, PlaybackTarget, PreviewCursor, PreviewMode,
+    PreviewOverlay, PreviewQuality, PreviewRect, PreviewView, ProjectState, ProxyStates,
+    RecentProject, RecoveryEntry, RegionBlurRequest, RenderCacheView, SeekMode, ShuttleKey,
+    SpeechModel, SpeechModelInfo, SubtitleImport, TextTemplate, TranscriptionSettings, UpdateInfo,
+    VoiceInfo,
 };
 use super::types::{AudioInput, InputChannel, RecorderInfo};
 use crate::archive;
@@ -3914,6 +3915,60 @@ pub async fn start_object_tracking(
         state.open_timeline(),
         request,
     )
+}
+
+/// Takes a tracked object out of what `request.clip` shows and fills its place with the background, as
+/// one undoable edit (`removeObject`); returns the job id at once. The new pixels are written to a file
+/// next to the project's other generated media. Progress: `jobProgress` with stage `removingObject`;
+/// then `objectRemovalReport` (success only), then `jobFinished`. Cancel with `cancelJob`; quitting
+/// cancels it too. A second run for the same object replaces the first on the clip.
+///
+/// Errors (immediate): `busy` (a removal runs), `invalidEdit` (unknown clip; not a video media clip; an
+/// object not inside the clip; margin outside 0..=1), `trackLocked`, `unavailable` (media offline; used
+/// range longer than 10 minutes; video with transparency). Job results: `cancelled` (also when the
+/// project was closed or replaced meanwhile), `stale` (the clip was deleted or shows another file),
+/// `unavailable` / `io` (reading the video or writing the file failed), `internal`, `trackLocked`,
+/// `invalidEdit` (too many removals).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn start_object_removal(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: ObjectRemovalRequest,
+) -> Result<JobId, IpcError> {
+    let request = crate::object_removal::Request {
+        clip: request.clip,
+        region: request.region,
+        margin: request.margin,
+    };
+    crate::object_removal::start(
+        &state.jobs,
+        std::sync::Arc::clone(&state.object_removal),
+        state.open_timeline(),
+        crate::generated_media::Locations::of(&app)?,
+        request,
+    )
+}
+
+/// Shows `clip` without the object of a stored removal (`removeObject`), or with it again
+/// (`restoreObject`). Errors: `invalidEdit` (unknown clip or removal, one of another media, as it is
+/// already, more than 4 on the clip), `trackLocked`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn show_object_removal(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clip: ClipId,
+    removal: app_core::ObjectRemovalId,
+    shown: bool,
+) -> Result<(), IpcError> {
+    state.edit(&app, |doc| {
+        let command = app_core::command::ShowObjectRemoval::new(clip, removal, shown);
+        doc.execute(Box::new(command)).map(Some)
+    })?;
+    Ok(())
 }
 
 /// Splits `clip` wherever its video cuts to another scene, as one undoable edit

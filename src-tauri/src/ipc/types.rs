@@ -137,6 +137,54 @@ impl TrackedRegionView {
     }
 }
 
+/// An object taken out of a clip's video (design `object-removal.md` §7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipRemovalView {
+    pub id: app_core::ObjectRemovalId,
+    /// The tracked object it was made from; it may be gone.
+    pub region: TrackedRegionId,
+    pub number: u32,
+    /// `None`: the UI shows its own "Object {number}".
+    pub name: Option<String>,
+    /// The clip shows the video without the object (`showObjectRemoval`).
+    pub shown: bool,
+    /// It reaches everything the clip shows. After a longer trim it does not: remove again.
+    pub complete: bool,
+}
+
+impl ClipRemovalView {
+    fn all(project: &Project, clip: &Clip) -> Vec<Self> {
+        let used = clip.source_in()..clip.source_end().unwrap_or(clip.source_in());
+        let found = project.removals_for(clip);
+        found
+            .into_iter()
+            .map(|(removal, shown)| {
+                // Outside the time in which the object was tracked there is nothing to take out.
+                let region = project
+                    .tracked_regions
+                    .iter()
+                    .find(|r| r.id == removal.region);
+                let (first, last) = match region {
+                    Some(region) => {
+                        let (first, last) = region.track.span();
+                        (first.max(used.start), last.min(used.end))
+                    }
+                    None => (used.start, used.end),
+                };
+                Self {
+                    id: removal.id,
+                    region: removal.region,
+                    number: removal.number,
+                    name: removal.name.clone(),
+                    shown,
+                    complete: removal.start <= first && removal.end >= last,
+                }
+            })
+            .collect()
+    }
+}
+
 /// An imported `.cube` LUT of the project.
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -473,6 +521,9 @@ pub struct ClipView {
     /// Tracked regions of the clip's media inside its used source range (task 0766), in
     /// creation order; empty for every clip that is not a video media clip.
     pub tracked_regions: Vec<TrackedRegionId>,
+    /// The objects that were taken out of what the clip shows (F4.03), or can be again without a new
+    /// run; one per tracked object.
+    pub removals: Vec<ClipRemovalView>,
     /// The camera's motion is known for everything the clip shows, so `setStabilization` can turn
     /// stabilisation on without an analysis.
     pub motion_covered: bool,
@@ -595,6 +646,7 @@ impl ClipView {
             },
             source_end: clip.source_end(),
             tracked_regions: project.regions_of_clip(clip).map(|r| r.id).collect(),
+            removals: ClipRemovalView::all(project, clip),
             motion_covered: project.motion_covered(clip),
             speed_curve: SpeedCurveView::of(clip),
         }
@@ -671,6 +723,7 @@ impl ProjectState {
                                 m,
                                 statuses.get(m),
                                 used_by.get(&m.id).copied().unwrap_or(0),
+                                project.is_patch(m.id),
                             )
                         })
                         .collect()
@@ -792,6 +845,9 @@ pub struct MediaView {
     pub filmstrip: Option<FilmstripLayout>,
     /// An animated still (GIF, APNG, animated WebP): its clips loop (F2.73/F2.74).
     pub animated: bool,
+    /// The new pixels of a removed object, made by the app: not for the media panel. Its file can go
+    /// offline like any other.
+    pub patch: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
@@ -818,7 +874,7 @@ pub enum MediaStatus {
 
 impl MediaView {
     /// The view of `asset`, used by `used_by` clips.
-    pub fn new(asset: &MediaAsset, status: MediaStatus, used_by: u32) -> Self {
+    pub fn new(asset: &MediaAsset, status: MediaStatus, used_by: u32, patch: bool) -> Self {
         let video = asset.info.video.as_ref();
         let display = video.map(|v| v.display_size());
         Self {
@@ -843,6 +899,7 @@ impl MediaView {
             preview_version: crate::previews::preview_version(asset),
             filmstrip: FilmstripLayout::of(asset),
             animated: asset.info.animated,
+            patch,
         }
     }
 }
@@ -885,6 +942,8 @@ pub enum JobKind {
     TextToSpeech,
     FaceBlur,
     ObjectTracking,
+    /// Taking a tracked object out of a clip's video.
+    ObjectRemoval,
     /// Splitting a clip where its video cuts to another scene.
     SceneDetection,
     /// Measuring the camera's motion in a clip to steady it.
@@ -1039,6 +1098,8 @@ pub enum JobStage {
     /// Object tracking: frames followed / frames of the clip's used range (both directions; a
     /// direction that lost the object counts its remaining frames as done).
     TrackingObject,
+    /// Object removal (`startObjectRemoval`): frames of its three passes done / all.
+    RemovingObject,
     /// Scene cuts of a clip (`startSceneDetection`): media time looked at / the clip's.
     DetectingScenes,
     /// The camera's motion in a clip (`startStabilization`): media time measured / to measure.
@@ -2974,6 +3035,18 @@ pub struct ObjectTrackingRequest {
     /// The box in the clip's upright source picture: centre and size in 0..1 (x right, y down).
     pub center: app_core::Vec2,
     pub size: app_core::Vec2,
+}
+
+/// What `start_object_removal` takes out (design `object-removal.md` §7).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ObjectRemovalRequest {
+    pub clip: ClipId,
+    /// A tracked object (or face) of the clip.
+    pub region: TrackedRegionId,
+    /// How much larger than the tracked box the replaced area is on every side, as a fraction of the
+    /// box, 0..=1.
+    pub margin: f32,
 }
 
 /// What `start_auto_reframe` works on (design `motion-analysis.md` §8).

@@ -597,6 +597,12 @@ selections and is hidden when every selected clip's media has a one-channel audi
   tracked object" select (`attachTrackedRegion`); the Transform section of a single clip gets a
   Follow row (`FollowRow.tsx`, `followCandidates.ts`: the regions of video clips on other video
   tracks overlapping it in time) that calls `followTrackedRegion` with the playhead as the anchor.
+- **Remove object** (F4.03, task 0940, design `object-removal.md` §7, `RemovalSection.tsx`, in Effects below the tracked
+  objects): the tracked object, the size of the replaced area and the button, or a hint to track one first;
+  progress and Cancel while it runs. Below, `ClipView.removals` with an eye that shows the object again or hides
+  it (`showObjectRemoval`). `features/removal/objectRemoval.ts` holds the one running job, the chosen area and the
+  toasts; `startRemovalSync` (from `App`) feeds the events. "Remove object…" in the clip menu brings the section into
+  view (`uiStore.removalRequested`).
 - **Framing** (F3.34, F3.40, F3.41, task 0770, design `motion-analysis.md` §9, `FramingSection.tsx`, after
   Transform, for clips of a video file): *Stabilise* (Off / Light / Medium / Strong; a plain edit when
   `ClipView.motionCovered`, else a job; "Measure the whole clip" when the clip was made longer), *Auto

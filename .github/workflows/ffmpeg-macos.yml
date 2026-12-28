@@ -330,9 +330,9 @@ jobs:
           has() { # kind name
             "$ff" -hide_banner "-$1" 2>/dev/null | grep -E "^ *[A-Z.]+ +$2( |$)" >/dev/null || { echo "::error::$2 ($1) missing"; fail=1; }
           }
-          for e in aac libmp3lame pcm_s16le png mjpeg libopenh264 h264_videotoolbox hevc_videotoolbox; do has encoders "$e"; done
+          for e in aac libmp3lame pcm_s16le png mjpeg ffv1 libopenh264 h264_videotoolbox hevc_videotoolbox; do has encoders "$e"; done
           for d in h264 hevc libdav1d vp9 opus aac mp3 png mjpeg; do has decoders "$d"; done
-          for m in mp4 ipod mp3 wav; do has muxers "$m"; done
+          for m in mp4 mov ipod mp3 wav; do has muxers "$m"; done
           "$ff" -hide_banner -hwaccels | grep -x videotoolbox >/dev/null || { echo "::error::videotoolbox hwaccel missing"; fail=1; }
           "$ff" -hide_banner -buildconf | grep -e '--enable-version3' >/dev/null || { echo "::error::not an LGPL v3 build"; fail=1; }
           # Smoke test: one second through the statically linked LAME and OpenH264 encoders.

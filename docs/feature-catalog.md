@@ -571,7 +571,7 @@ Every row here needs a model ADR (licence, size, download vs bundle, CPU/GPU cos
 |---|---|---|---|
 | F4.01 | Background removal for people (auto cutout) | Model | ? |
 | F4.02 | Custom cutout: click/brush to select an object, track it through the clip | Model (segmentation) | ? |
-| F4.03 | Object removal from video (inpainting) | Model | ? |
+| F4.03 | Object removal from video (inpainting) | 0940 (ADR-0016, design `docs/design/object-removal.md`): no model. Inspector *Effects → Remove object* on a tracked object (F3.38), also from the clip menu. A background job (progress, cancel) lays the frames over each other (`vision::inpaint`), takes the background from frames that show it and makes up the rest from its surroundings; the new pixels are a lossless patch video beside the project (schema v25) that the convert pass draws, so preview and export are the same. Show again / hide without a new run. **Measured:** 10 s of 1080p30 H.264, 108 px object: 12 s (still camera) and 18 s (panning), 324 px: 28 s, on 4 cloud CPU cores without a GPU; not yet on the owner's PC. Tests: app-core commands and v25 fixture, vision synthetic scenes, golden `a_patch_covers_its_own_pixels_only`, job tests (mean error under 1/255 on a moving pattern, cancel, retry, stale), Vitest, e2e `33-object-removal`. Limits: large objects, crowds and strongly moving backgrounds (water, foliage) smear; background never seen is only plausible. Not manually tested on phone footage | done |
 | F4.04 | Auto colour correction / auto enhance | Model or heuristics | ? |
 | F4.05 | Video upscaling / quality enhancement | Model | ? |
 | F4.06 | AI relighting | Model | ? |
