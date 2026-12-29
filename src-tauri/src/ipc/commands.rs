@@ -4664,9 +4664,7 @@ pub(crate) fn clip_animation_command(
     Ok(SetClipAnimation::new(clips, slot, animation))
 }
 
-/// The animation `id` in `slot`: the package must exist, be an `animation` and fill `slot`;
-/// `duration` (or the package's default) is snapped to whole frames of `rate`, at least one.
-/// Shared by `clip_animation_command` and `add_text_template`.
+/// The slot as the UI and the MCP tools spell it.
 fn slot_name(slot: AnimationSlot) -> &'static str {
     match slot {
         AnimationSlot::In => "in",
@@ -4675,6 +4673,9 @@ fn slot_name(slot: AnimationSlot) -> &'static str {
     }
 }
 
+/// The animation `id` in `slot`: the package must exist, be an `animation` and fill `slot`;
+/// `duration` (or the package's default) is snapped to whole frames of `rate`, at least one.
+/// Shared by `clip_animation_command` and `add_text_template`.
 fn resolve_animation(
     catalog: &app_core::effects::EffectCatalog,
     rate: FrameRate,

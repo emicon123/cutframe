@@ -1722,8 +1722,6 @@ mod tests {
         assert!(json["transition"].is_null());
     }
 
-    /// An object taken out of a video (F4.03) is named on its clip; the file made for it is no media
-    /// of the user's.
     #[test]
     fn errors_say_what_to_do_instead() {
         use app_core::media::samples;
@@ -1756,6 +1754,8 @@ mod tests {
         );
     }
 
+    /// An object taken out of a video (F4.03) is named on its clip; the file made for it is no media
+    /// of the user's.
     #[test]
     fn removed_objects_are_named_and_their_files_hidden() {
         use app_core::media::samples;
