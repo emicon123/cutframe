@@ -121,7 +121,7 @@ impl BridgeResponse {
 #[derive(Debug, thiserror::Error)]
 pub enum BridgeError {
     #[error(
-        "Cutframe MCP bridge is not running ({0}). Open Cutframe and enable MCP in Preferences -> Integrations."
+        "Cutframe is not reachable ({0}). Open Cutframe and turn on Preferences -> AI connector."
     )]
     NotRunning(String),
     #[error("failed to read MCP session file: {0}")]

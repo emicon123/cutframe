@@ -4808,6 +4808,15 @@ pub(crate) fn clip_animation_command(
     Ok(SetClipAnimation::new(clips, slot, animation))
 }
 
+/// The slot as the UI and the MCP tools spell it.
+fn slot_name(slot: AnimationSlot) -> &'static str {
+    match slot {
+        AnimationSlot::In => "in",
+        AnimationSlot::Out => "out",
+        AnimationSlot::Combo => "combo",
+    }
+}
+
 /// The animation `id` in `slot`: the package must exist, be an `animation` and fill `slot`;
 /// `duration` (or the package's default) is snapped to whole frames of `rate`, at least one.
 /// Shared by `clip_animation_command` and `add_text_template`.
@@ -4827,9 +4836,15 @@ fn resolve_animation(
     }
     if !manifest.slots().contains(&slot) {
         return Err(IpcError::InvalidEdit(format!(
-            "{} does not fill the {:?} slot",
+            "{} does not go in the {} slot, only in: {}",
             id.as_str(),
-            slot
+            slot_name(slot),
+            manifest
+                .slots()
+                .iter()
+                .map(|slot| slot_name(*slot))
+                .collect::<Vec<_>>()
+                .join(", ")
         )));
     }
     let duration = match duration {
