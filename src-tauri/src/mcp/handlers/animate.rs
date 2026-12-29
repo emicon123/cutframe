@@ -152,7 +152,7 @@ fn set_property_edit(project: &Project, args: &Value) -> Result<Box<dyn Command>
             let Some(at) = at else {
                 if !times.is_empty() {
                     return Err(format!(
-                        "{} of clip {id:?} has keyframes, so a value needs atSec (or call \
+                        "{} of clip {id} has keyframes, so a value needs atSec (or call \
                          clear_animation first)",
                         name_of(property)
                     ));
@@ -161,7 +161,7 @@ fn set_property_edit(project: &Project, args: &Value) -> Result<Box<dyn Command>
             };
             let time = keyframe_time(clip, at, rate).ok_or_else(|| {
                 format!(
-                    "atSec {} is outside clip {id:?} ({}..{} s)",
+                    "atSec {} is outside clip {id} ({}..{} s)",
                     seconds(at),
                     seconds(clip.start),
                     seconds(clip.end())

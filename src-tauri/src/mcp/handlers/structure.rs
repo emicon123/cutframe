@@ -82,7 +82,7 @@ fn required_track_id(args: &Value) -> Result<TrackId, String> {
 fn find_track(project: &Project, id: TrackId) -> Result<&app_core::Track, String> {
     project
         .track(id)
-        .ok_or_else(|| format!("track {id:?} is not in the project"))
+        .ok_or_else(|| format!("track {id} is not in the project"))
 }
 
 fn track_answer(project: &Project, id: TrackId) -> Result<ToolOutcome, String> {
@@ -260,7 +260,7 @@ fn shape_style_edit(project: &Project, args: &Value) -> Result<Box<dyn Command>,
 fn shape_of(project: &Project, id: ClipId) -> Result<ShapeStyle, String> {
     match &find_clip(project, id)?.source {
         ClipSource::Shape { style } => Ok(*style),
-        _ => Err(format!("clip {id:?} is not a shape")),
+        _ => Err(format!("clip {id} is not a shape")),
     }
 }
 
@@ -318,7 +318,7 @@ fn adjustment_edit(
 fn placed_answer(project: &Project, id: ClipId) -> Result<ToolOutcome, String> {
     let (track, clip) = project
         .clip(id)
-        .ok_or_else(|| format!("clip {id:?} is not in the project"))?;
+        .ok_or_else(|| format!("clip {id} is not in the project"))?;
     Ok(ToolOutcome::json(&json!({
         "clipId": id,
         "trackId": project.tracks[track].id,

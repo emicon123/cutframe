@@ -425,7 +425,8 @@ async fn import_media(app: &AppHandle, args: &Value) -> Result<ToolOutcome, Stri
     let status = job_status(finished.as_ref());
     if status == "failed" {
         return Err(format!(
-            "the import job failed; no media was added (call get_job_status with jobId {job:?})"
+            "the import job failed; no media was added (call get_job_status with jobId {})",
+            job.0
         ));
     }
     Ok(ToolOutcome::json(&json!({
@@ -438,7 +439,9 @@ async fn import_media(app: &AppHandle, args: &Value) -> Result<ToolOutcome, Stri
 fn add_clip(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
     let media = MediaId(required_uuid(args, "mediaId")?);
     let state = app.state::<AppState>();
-    let placement = placement(&state.snapshot(), args)?;
+    let project = state.snapshot();
+    let placement = placement(&project, args)?;
+    check_placement(&project, media, &placement)?;
     let image_duration = still_duration(
         state.preferences().get().default_image_duration,
         state.snapshot().settings.frame_rate,
@@ -474,6 +477,27 @@ fn placement(project: &Project, args: &Value) -> Result<Placement, String> {
             ));
         }
     })
+}
+
+/// Sound has no picture to insert or lay over: says which placements work instead.
+fn check_placement(project: &Project, media: MediaId, placement: &Placement) -> Result<(), String> {
+    let audio = project
+        .media
+        .iter()
+        .any(|asset| asset.id == media && asset.kind == app_core::MediaKind::Audio);
+    if audio
+        && matches!(
+            placement,
+            Placement::Insert { .. } | Placement::Overlay { .. }
+        )
+    {
+        return Err(
+            "audio cannot be inserted or overlaid; use placement append, or drop with atSec and \
+             the trackId of an audio track"
+                .into(),
+        );
+    }
+    Ok(())
 }
 
 fn split_clip(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
@@ -555,7 +579,7 @@ fn move_clip(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
                         .any(|clip| clip.id == anchor)
                         .then_some(track.id)
                 })
-                .ok_or_else(|| format!("clip {anchor:?} is not in the project"))?;
+                .ok_or_else(|| format!("clip {anchor} is not in the project"))?;
             TrackTarget::Existing { track: track_id }
         }
     };
@@ -590,7 +614,7 @@ fn get_job_status(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> 
     let status = state
         .jobs
         .status(id)
-        .ok_or_else(|| format!("job {id:?} is unknown or already forgotten"))?;
+        .ok_or_else(|| format!("job {} is unknown or already forgotten", id.0))?;
     Ok(ToolOutcome::json(&match status {
         JobSnapshot::Running { stage, progress } => json!({
             "jobId": id,
@@ -1090,10 +1114,19 @@ fn format_settings(args: &Value, current: ProjectSettings) -> Result<ProjectSett
     })
 }
 
+fn is_mp4(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("mp4"))
+}
+
 async fn export_video(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
     let path = required_str(args, "outputPath")?.to_owned();
     if !Path::new(&path).is_absolute() {
         return Err("outputPath must be an absolute path".into());
+    }
+    if !is_mp4(&path) {
+        return Err("outputPath must end in .mp4".into());
     }
     let overwrite = opt_bool(args, "overwrite")?.unwrap_or(false);
     if !overwrite && Path::new(&path).exists() {
@@ -1207,7 +1240,7 @@ fn find_clip(project: &Project, id: ClipId) -> Result<&app_core::Clip, String> {
     project
         .clip(id)
         .map(|(_, clip)| clip)
-        .ok_or_else(|| format!("clip {id:?} is not in the project"))
+        .ok_or_else(|| format!("clip {id} is not in the project"))
 }
 
 async fn wait_for_job(
@@ -1250,7 +1283,7 @@ fn snapshot_clip(app: &AppHandle, id: ClipId) -> Result<ClipView, String> {
         .flat_map(|track| &track.clips)
         .find(|clip| clip.id == id)
         .cloned()
-        .ok_or_else(|| format!("clip {id:?} is not in the project"))
+        .ok_or_else(|| format!("clip {id} is not in the project"))
 }
 
 fn still_duration(preference: Time, rate: FrameRate) -> Time {
@@ -1691,6 +1724,38 @@ mod tests {
 
     /// An object taken out of a video (F4.03) is named on its clip; the file made for it is no media
     /// of the user's.
+    #[test]
+    fn errors_say_what_to_do_instead() {
+        use app_core::media::samples;
+        let (mut doc, a, _) = testing::document();
+        let (video, audio) = (samples::video(1), samples::audio(2));
+        let (picture, sound) = (video.id, audio.id);
+        doc.execute(Box::new(app_core::command::AddMedia::new(vec![
+            video, audio,
+        ])))
+        .unwrap();
+        let place = |media, placement: &str| {
+            let args = json!({ "placement": placement, "atSec": 1 });
+            let project = doc.project();
+            check_placement(project, media, &super::placement(project, &args).unwrap())
+        };
+        for placement in ["insert", "overlay"] {
+            testing::assert_names(place(sound, placement), "drop");
+            place(picture, placement).unwrap();
+        }
+        place(sound, "drop").unwrap();
+        place(sound, "append").unwrap();
+
+        assert!(is_mp4("C:/film.MP4"));
+        assert!(!is_mp4("C:/film.avi"));
+
+        // Ids are printed as the client got them, so it can find them again.
+        assert_eq!(
+            CommandError::ClipNotFound(a).to_string(),
+            format!("clip {} does not exist", a.0)
+        );
+    }
+
     #[test]
     fn removed_objects_are_named_and_their_files_hidden() {
         use app_core::media::samples;

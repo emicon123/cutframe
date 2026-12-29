@@ -36,7 +36,7 @@ Evaluated before diagramming, with YAGNI/KISS as the tie-breaker:
 
 ## 3. User Flow
 
-1. User opens **Preferences → Integrations (AI / MCP)** in Cutframe and toggles **Enable local MCP bridge** (off by default).
+1. User opens **Preferences → AI connector** in Cutframe and turns the connector on (off by default).
 2. Cutframe starts the local authenticated bridge and shows status **Listening**.
 3. User clicks **Copy config** for their client (**Claude Desktop**, **Claude Code**, **Codex**, or **Antigravity**) and pastes it once into that client's MCP configuration.
 4. User chats in Claude Desktop (logged into Claude Pro) or Antigravity/Codex:
