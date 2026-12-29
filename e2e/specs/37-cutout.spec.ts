@@ -5,6 +5,9 @@
  * the picture, an object fills its box with one. They are always "downloaded", so the question before a
  * download does not come up here; `cutoutActions.test.tsx` covers it.
  */
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+
 import type { Page } from "@playwright/test";
 
 import { FLICKS_PER_SECOND } from "../src/api.ts";
@@ -16,12 +19,16 @@ import {
   clickClip,
   clickRuler,
   drag,
+  exportDone,
   importMedia,
   mainTrack,
   newProject,
   sourceMapping,
   waitForSnapshot,
 } from "../src/ui.ts";
+
+/** The folder with the real models; the app then has no made-up ones. */
+const REAL_MODELS = process.env.CUTFRAME_E2E_CUTOUT_MODELS;
 
 type Snapshot = Awaited<ReturnType<typeof newProject>>;
 type Subject = { kind: string; region?: string; marks?: { keep: boolean }[] };
@@ -54,6 +61,7 @@ const background = (frame: Frame) => {
 test("the background goes away, comes back with undo, and an outline uses the same cutout", async ({
   page,
 }, testInfo) => {
+  test.skip(REAL_MODELS !== undefined, "needs the made-up models");
   test.setTimeout(180_000);
   await portrait(page);
   const whole = await settledPreview(page);
@@ -86,6 +94,7 @@ test("the background goes away, comes back with undo, and an outline uses the sa
 test("a tracked object is cut out, corrected with the brush, and the export waits for it", async ({
   page,
 }, testInfo) => {
+  test.skip(REAL_MODELS !== undefined, "needs the made-up models");
   test.setTimeout(240_000);
   const clip = await portrait(page);
   // At 1.0 s the portrait spans x 115..205, y 45..135 of 320 x 180.
@@ -127,7 +136,9 @@ test("a tracked object is cut out, corrected with the brush, and the export wait
   await expect(page.getByTestId("export-prepare-cutouts")).toBeVisible();
   await expect(page.getByTestId("export-start")).toBeDisabled();
   await page.getByTestId("export-prepare-cutouts").click();
-  await expect(page.getByTestId("export-start")).toBeEnabled({ timeout: 60_000 });
+  await expect(page.getByTestId("export-start")).toBeEnabled({
+    timeout: 60_000,
+  });
   await expect(page.getByTestId("export-prepare-cutouts")).toHaveCount(0);
   await page.getByTestId("export-cancel").click();
 
@@ -135,4 +146,47 @@ test("a tracked object is cut out, corrected with the brush, and the export wait
   await page.getByTestId("action-undo").click();
   await waitForSnapshot(page, (s) => (subject(s)?.marks?.length ?? 0) === 0, "stroke undone");
   await expect(page.getByTestId("cutout-state")).toHaveAttribute("data-state", /ready|gaps/);
+});
+
+test("a real person is cut out of ten seconds of film and exported", async ({ page }, testInfo) => {
+  const film = join(process.env.CUTFRAME_TEST_MEDIA ?? "", "people", "talking-1080p-ccbysa.webm");
+  test.skip(!REAL_MODELS, "CUTFRAME_E2E_CUTOUT_MODELS is not set to a folder with the models");
+  test.skip(!existsSync(film), "CUTFRAME_TEST_MEDIA has no people/talking-1080p-ccbysa.webm");
+  test.setTimeout(600_000);
+  await newProject(page);
+  await importMedia(page, [film]);
+  const clip = mainTrack(await appendToTimeline(page, film)).clips[0]!.id;
+  // Its first ten seconds.
+  await clickClip(page, clip);
+  await clickRuler(page, 10 * FLICKS_PER_SECOND);
+  await page.getByTestId("action-split").click();
+  const split = await waitForSnapshot(page, (s) => mainTrack(s).clips.length === 2, "the film split");
+  await page.keyboard.press("Escape");
+  await clickClip(page, mainTrack(split).clips[1]!.id);
+  await page.getByTestId("action-delete").click();
+  await waitForSnapshot(page, (s) => mainTrack(s).clips.length === 1, "the rest deleted");
+  await clickClip(page, clip);
+  await page.getByTestId("cutout-enable").click();
+  await expect(page.getByTestId("cutout-state")).toHaveAttribute("data-state", "ready", { timeout: 300_000 });
+  await page.getByTestId("left-panel-library").filter({ visible: true }).click();
+  await page.getByTestId("library-kind-effect").click();
+  await page.getByTestId("library-tile-person-outline").click();
+  for (const second of [1, 4, 8]) {
+    await clickRuler(page, second * FLICKS_PER_SECOND);
+    const frame = await settledPreview(page);
+    await savePreview(testInfo, `real-${second}s`, frame);
+    // The wall beside the person is gone, the shirt is not.
+    expect(Math.max(...Object.values(meanColor(frame, 0.8, 0.98, 0.1, 0.5)))).toBeLessThan(6);
+    expect(Math.max(...Object.values(meanColor(frame, 0.4, 0.5, 0.75, 0.9)))).toBeGreaterThan(40);
+  }
+  await page.getByTestId("action-export").click();
+  await page.getByTestId("export-target-video").click();
+  await page.getByTestId("export-file-name").fill("e2e-real-cutout");
+  await page.getByTestId("export-folder").fill(workDir());
+  await page.getByTestId("export-start").click();
+  await expect(exportDone(page, "e2e-real-cutout")).toBeVisible({
+    timeout: 120_000,
+  });
+  const path = await exportDone(page, "e2e-real-cutout").getAttribute("data-path");
+  await testInfo.attach("film", { path: path! });
 });

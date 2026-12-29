@@ -14,9 +14,9 @@ subscription.
 These rows have not been audited yet (`?`). First check the code, set each row's status in the
 catalog, and drop anything already `done` from the scope.
 
-- [ ] `F4.01` Background removal for people (auto cutout) — *?*
-- [ ] `F4.02` Custom cutout: click/brush to select an object, track it through the clip — *?*
-- [ ] `F4.09` Body effects that follow a person (outline, glow, trail) — *?*
+- [x] `F4.01` Background removal for people (auto cutout) — *?*
+- [x] `F4.02` Custom cutout: click/brush to select an object, track it through the clip — *?*
+- [x] `F4.09` Body effects that follow a person (outline, glow, trail) — *?*
 
 ## Scope
 
@@ -46,3 +46,11 @@ catalog, and drop anything already `done` from the scope.
 - each row above is updated in `docs/feature-catalog.md` (status + short evidence note); partial rows say what is missing
 - `pnpm check` passes; after any IPC change `pnpm bindings` is re-run and `ui/src/bindings.ts` committed
 - architecture rules in `CLAUDE.md` hold (model changes are undoable commands, no frames over JSON IPC, integer flicks, LGPL-only FFmpeg, no reference-product names or assets); no network call at edit time — everything runs offline after the model download
+
+## Result (2026-12-29)
+
+Done with MODNet (people) and SlimSAM-77 (tracked objects) on the CPU, ADR-0018, design
+`docs/design/local-cutout.md`. Built, measured and run end to end on the owner's PC, also with the real people model on
+10 s of real footage from the switch in the inspector to the exported file. Known limits: object cutouts are slow
+(about 10 times the clip's length) and let pieces of a similar background through; the brushes were tested with the
+made-up model only; not manually tested on phone footage.

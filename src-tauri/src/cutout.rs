@@ -1162,11 +1162,15 @@ fn picture(image: &RgbImage) -> Result<RgbPicture, IpcError> {
     RgbPicture::new(image.width, image.height, image.data.clone()).map_err(vision_error)
 }
 
-/// The models in `dir`; the e2e build has its own, which need no download.
+/// The models in `dir`; the e2e build has its own, which need no download, unless
+/// [`crate::e2e::CUTOUT_MODELS_ENV`] names a folder with the real ones.
 pub fn models(dir: &Path) -> Box<dyn CutoutModels> {
     #[cfg(feature = "e2e")]
     if crate::e2e::ENABLED {
-        return Box::new(fake::FakeModels::default());
+        return match std::env::var_os(crate::e2e::CUTOUT_MODELS_ENV) {
+            Some(real) => Box::new(ModelStore::new(real.into())),
+            None => Box::new(fake::FakeModels::default()),
+        };
     }
     Box::new(ModelStore::new(dir.to_owned()))
 }

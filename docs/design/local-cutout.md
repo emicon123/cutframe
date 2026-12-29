@@ -1,6 +1,7 @@
 # Design: local cutout (background removal, object cutout, effects that follow a person)
 
-- **Status:** Proposed (task 0930). After implementation this file is a record, not a spec.
+- **Status:** Implemented (task 0930, 2026-12-29). This file is a record, not a spec; the measured numbers are in
+  ADR-0018.
 - **Date:** 2026-12-27
 - **Decision record:** ADR-0018 (models, runtime, spike, derived mattes).
 - **Features:** F4.01, F4.02, F4.09. No matte or cutout code exists today, so all three start from zero.

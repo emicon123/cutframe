@@ -65,6 +65,10 @@ never embedded into a normal binary, and the e2e binary is never `target/debug/c
 - `CUTFRAME_E2E_SUBTITLES=<data folder>/import-subtitles.ass`: while that file exists, *Import
   subtitles* reads it instead of opening its native dialog (`src-tauri/src/e2e.rs`). A spec writes it
   just before the import and deletes it after (`subtitlesFile` in `app.ts`).
+- `CUTFRAME_E2E_CUTOUT_MODELS=<folder>` (set by hand): cutouts use the real `modnet.onnx` and
+  `slimsam-*.onnx` from that folder instead of made-up models. Then only the test with real footage in
+  `37-cutout` runs: `$env:CUTFRAME_E2E_CUTOUT_MODELS="D:\cutframe-testmedia\models-0930"; pnpm e2e 37-cutout`.
+  It needs `people\talking-1080p-ccbysa.webm` in `CUTFRAME_TEST_MEDIA` and takes two minutes.
 
 It is stopped by pid with `taskkill /PID <pid> /T /F` (the app and its WebView2 processes), never by
 image name, so another Cutframe the user has open is not touched.

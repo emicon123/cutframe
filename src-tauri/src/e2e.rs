@@ -63,6 +63,11 @@ fn subtitles_if(enabled: bool, env: Option<&OsStr>) -> Option<PathBuf> {
         .filter(|path| path.is_file())
 }
 
+/// In the e2e build, the folder with the downloaded cutout models, for a run with real footage. Unset:
+/// made-up models that need no files.
+#[cfg(feature = "e2e")]
+pub const CUTOUT_MODELS_ENV: &str = "CUTFRAME_E2E_CUTOUT_MODELS";
+
 #[cfg(test)]
 mod tests {
     use super::*;
