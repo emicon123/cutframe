@@ -104,8 +104,10 @@ test("a tracked object is cut out, corrected with the brush, and the export wait
   await expect(page.getByTestId("cutout-state")).toHaveAttribute("data-state", /ready|gaps/, {
     timeout: 60_000,
   });
-  await expect.poll(async () => background(await settledPreview(page))).toBeLessThan(6);
-  await savePreview(testInfo, "object", await settledPreview(page));
+  // Only the ellipse in the object's box is left, less of the picture than `settledPreview` expects.
+  const object = () => settledPreview(page, 0.03);
+  await expect.poll(async () => background(await object())).toBeLessThan(6);
+  await savePreview(testInfo, "object", await object());
 
   await page.getByTestId("cutout-keep").click();
   const at = await sourceMapping(page, clip);
