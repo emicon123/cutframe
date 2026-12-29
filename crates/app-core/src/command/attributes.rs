@@ -12,7 +12,8 @@ use crate::model::{Clip, ClipId, Project};
 use crate::props::{Animated, AudioProps, VisualProps};
 use crate::time::Time;
 
-/// The props one clip can give to another: everything except its place, source and markers.
+/// The props one clip can give to another: everything except its place, source and markers. What
+/// belongs to the footage (stabilisation, cutout subject) stays the target's own.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
@@ -52,6 +53,8 @@ impl ClipAttributes {
                 fit(&mut visual.crop, duration);
                 // Belongs to the footage, like the noise profile: the target keeps its own.
                 visual.stabilize = clip.visual.as_ref().and_then(|own| own.stabilize);
+                // Likewise: an object cutout names a region of the footage.
+                visual.cutout = clip.cutout().cloned().unwrap_or_default();
                 visual
             });
         let audio = self

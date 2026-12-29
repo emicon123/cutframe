@@ -112,7 +112,8 @@ and the 0540 addendum).** An `EffectInstance` is `{ id: EffectInstanceId, effect
 enabled, mix: Animated<f32>, params: BTreeMap<String, Animated<ParamValue>>, lut: Option<LutId> }`.
 `params` is sparse: only values that differ from the manifest default are stored. `mix` (0..=1) is
 the filter intensity; packages with `"mix": false` (`adjust`) ignore it. `lut` names a
-`Project.luts` entry and is allowed only on packages with `"lut": true`. Copies of a clip (split,
+`Project.luts` entry and is allowed only on packages with `"lut": true`. A package with a `matte`
+block reads the clip's matte (§6.7). Copies of a clip (split,
 paste, duplicate, freeze) get instance ids derived from the clip and the original id
 (`derive_instance_id`), so redo recreates the same ids. `ClipSource::Adjustment {}` is an
 **adjustment clip**: it lives on a `TrackKind::Adjustment` track, has neither `visual` nor `audio`,
@@ -300,7 +301,7 @@ combo) in one undo step. Schema v9 stores the three slots.
 
 | Type | Fields | Range checked by `check(duration)` |
 |---|---|---|
-| `VisualProps` | `position`, `scale`, `rotation`, `opacity`, `crop`, `flip`, `fit`, `blend` (task 0560, not animated, omitted when normal), `stabilize` (task 0770, `{ level, zoom }`, omitted when off, §6.5), `frame_fx` (task 0780, `{ interpolation, motionBlur, denoise }`, not animated, omitted when nothing is set, §6.6) | finite position; scale `0.01 <= abs <= 100` per axis (`MIN_SCALE`, `MAX_SCALE`; negative mirrors); opacity `0..=1`; crop insets `>= 0` with `left+right < 1`, `top+bottom < 1` |
+| `VisualProps` | `position`, `scale`, `rotation`, `opacity`, `crop`, `flip`, `fit`, `blend` (task 0560, not animated, omitted when normal), `stabilize` (task 0770, `{ level, zoom }`, omitted when off, §6.5), `frame_fx` (task 0780, `{ interpolation, motionBlur, denoise }`, not animated, omitted when nothing is set, §6.6), `cutout` (task 0930, `CutoutSubject`, not animated, omitted for people, §6.7) | finite position; scale `0.01 <= abs <= 100` per axis (`MIN_SCALE`, `MAX_SCALE`; negative mirrors); opacity `0..=1`; crop insets `>= 0` with `left+right < 1`, `top+bottom < 1` |
 | `AudioProps` | `volume`, `fade_in`, `fade_out`, `preserve_pitch` (time-stretch vs. tape-style resample off 1x, default true), `pan` (F2.83, schema v16: balance -1 left ..= 1 right, not animatable; `pan_gains()` is the capped equal-power law, unity at centre, never above 1), `channels: ChannelMode` (F2.83, schema v17: `stereo` / `left` / `right` / `mono` / `swap`, applied to the voice's stereo PCM before volume, fade and pan; `ChannelMode::map`; not animatable), `fade_in_curve` / `fade_out_curve: FadeCurve` (F3.22) and `fx: AudioFx` (F3.14-F3.19: noise reduction with its learned profile, pitch, enhancement, equaliser, compressor, voice effect; schema v21, not animatable, design `pro-audio.md` §3) | volume `0..=MAX_VOLUME` (4, i.e. +12 dB); fades `>= 0`, sum `<= duration`; pan `-1..=1` |
 
 Keyframes are sorted, unique in `time` and inside `0..=duration`, with valid easings — the same
@@ -405,7 +406,8 @@ it valid; `Project::regions_of_clip(clip)` lists the regions of a forward or rev
 (`RegionTrack::thinned`: time-based RDP, 0.0005 centre / 0.002 size, never a gap over
 `MAX_SAMPLE_GAP`). `Project::validate` checks unique ids, video media, `number >= 1` unique per
 (media, kind), names of at most 100 characters, `track.check()` and the cap of 256 regions.
-`RemoveMedia` also removes the media's regions (and its revert restores them).
+`RemoveMedia` also removes the media's regions (and its revert restores them). A region that the
+cutout of a clip refers to (§6.7) cannot be removed (`CommandError::RegionInUse`).
 
 Commands (`command/tracking.rs`, `command/effects/tracked.rs`): `AddTrackedRegion` (`trackObject`,
 assigns the next number per media and kind), `RenameTrackedRegion` (`renameTrackedObject`, blank =
@@ -461,6 +463,29 @@ covered, a `Hold` key at every cut).
 (schema v24; the numbers are `0..=1`), for clips of video files; others keep and ignore it.
 `placement::video_sampling` turns it into the media time and the `FrameWork` of one project frame (which source
 frames, mixed how, shutter time). Plan, playback scheduler and the placement of stabilised clips share it.
+
+### 6.7 Cutout subject (task 0930, design `local-cutout.md` §3)
+
+`cutout.rs`: `VisualProps.cutout: CutoutSubject` (schema v25) says what the **matte** of a clip shows, the
+opacity picture per source frame that its effects read: `People` (the default) or
+`Object { region, marks }`, a stored `TrackedRegion` of kind `object` and up to 32 brush marks
+(`CutoutMark { at, keep }`, `at` in the region's box, `-1..=2` per axis), so they move with the object.
+The mattes themselves are derived files and never in the project (ADR-0016).
+
+- `Project::cutout_fits` is the invariant (`ValidationError::Cutout`): an object only on a clip of a video
+  asset without a loop or on a freeze frame, with a region of the same media.
+- Copies of a clip share the subject. Pasting attributes keeps the target's own. Where the region is gone
+  (a paste after it was removed) or belongs to other media (`ReplaceClipMedia`) the subject becomes
+  `People`.
+- Background removal is not part of it: that is an instance of the effect package `cutout`
+  (`effects::CUTOUT`). A package reads the matte when its `effect.json` has `"matte": { "history": 0..=6 }`
+  (`EffectManifest.matte: Option<MatteSpec>`, `effect` packages only; `history` = earlier mattes, default 0).
+- Such packages belong at the front of the stack, before anything distorts the picture:
+  `EffectCatalog::leading_before(id)` names the packages a new instance goes behind and
+  `AddEffect::after_leading` applies it when no index is given. `cutout` itself goes first.
+
+No bundled package has a `matte` block yet; the analysis, the rendering and the IPC follow in later steps
+of task 0930.
 
 ## 7. Media assets
 

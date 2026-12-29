@@ -187,9 +187,9 @@ fn check_settings(project: &Project, settings: &EffectSettings) -> Result<(), Co
 /// A clip that already has an instance of one of the [`AddEffect::replacing`] packages (the
 /// handler passes every installed package of the same kind for `filter` and `adjust`, one per
 /// clip, addendum §A, and the package itself for `single` ones) gets the new instance in its
-/// place; otherwise it is inserted at `index`. Stackable effects replace nothing, so the same
-/// effect may sit on a clip twice (F2.41)
-/// (clamped; `None` appends). Instance ids are derived from a seed fixed in [`AddEffect::new`],
+/// place; otherwise it is inserted at `index` (clamped; `None` appends, or goes behind the
+/// [`AddEffect::after_leading`] packages). Stackable effects replace nothing, so the same effect may
+/// sit on a clip twice (F2.41). Instance ids are derived from a seed fixed in [`AddEffect::new`],
 /// so redo recreates them and [`AddEffect::instance_id`] names them before `apply`.
 #[derive(Debug)]
 pub struct AddEffect {
@@ -197,6 +197,7 @@ pub struct AddEffect {
     effect: EffectRef,
     settings: EffectSettings,
     index: Option<usize>,
+    leading: Option<Vec<EffectId>>,
     replacing: Vec<EffectId>,
     seed: EffectInstanceId,
     label: HistoryLabel,
@@ -210,6 +211,7 @@ impl AddEffect {
             effect,
             settings,
             index: None,
+            leading: None,
             replacing: Vec::new(),
             seed: EffectInstanceId::new(),
             label: HistoryLabel::AddEffect,
@@ -220,6 +222,14 @@ impl AddEffect {
     /// Inserts at `index` of the stack instead of appending.
     pub fn at_index(mut self, index: Option<usize>) -> Self {
         self.index = index;
+        self
+    }
+
+    /// Without an index: inserts behind the instances of these packages that open the stack, instead
+    /// of appending (design `local-cutout.md` §6.3). The handler passes
+    /// [`crate::effects::EffectCatalog::leading_before`]; `None` appends.
+    pub fn after_leading(mut self, ids: Option<Vec<EffectId>>) -> Self {
+        self.leading = ids;
         self
     }
 
@@ -263,7 +273,14 @@ impl AddEffect {
             match replaced {
                 Some(at) => effects[at] = instance,
                 None => {
-                    let at = self.index.unwrap_or(effects.len()).min(effects.len());
+                    let at = match (self.index, &self.leading) {
+                        (Some(index), _) => index.min(effects.len()),
+                        (None, None) => effects.len(),
+                        (None, Some(ids)) => effects
+                            .iter()
+                            .take_while(|e| ids.contains(&e.effect.id))
+                            .count(),
+                    };
                     effects.insert(at, instance);
                 }
             }

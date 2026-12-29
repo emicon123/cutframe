@@ -8,10 +8,12 @@
 //!   [`app_core::tracking::RegionTrack`]s.
 //! - [`SceneDetector`] and [`MotionEstimator`]: hard cuts and the camera's motion (design
 //!   `motion-analysis.md` §5), classical too.
+//! - [`MatteFilter`]: fills and steadies the mattes of a cutout (design `local-cutout.md` §4.3).
 //!
 //! Frames arrive as plain RGB buffers: this crate does not depend on `engine`.
 
 mod detect;
+mod matte;
 mod motion;
 mod region;
 mod scenes;
@@ -20,6 +22,9 @@ mod track;
 pub use detect::{
     DETECTOR_ID, DETECTOR_THREADS, Face, FaceDetector, MIN_REPORTED_SCORE, MODEL, MODEL_SHA256,
     NMS_IOU, iou,
+};
+pub use matte::{
+    Flicker, FramePair, MAX_MATTE_GAP, MatteFilter, MatteInput, StableMatte, flicker, matte_margin,
 };
 pub use motion::MotionEstimator;
 pub use region::{
@@ -39,4 +44,7 @@ pub enum VisionError {
     /// The picture buffer does not match its size.
     #[error("invalid picture")]
     InvalidImage,
+    /// Too many frames in a row came without a matte ([`MAX_MATTE_GAP`]).
+    #[error("too many frames without a matte")]
+    MatteGap,
 }

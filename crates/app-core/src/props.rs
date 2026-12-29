@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::audio_fx::{AudioFx, FadeCurve};
+use crate::cutout::CutoutSubject;
 use crate::frame_fx::FrameFx;
 use crate::time::Time;
 
@@ -201,6 +202,10 @@ pub struct VisualProps {
     /// set.
     #[serde(default, skip_serializing_if = "FrameFx::is_default")]
     pub frame_fx: FrameFx,
+    /// What the clip's matte shows, for the effects that read one (F4.01, F4.02, schema v25, design
+    /// `local-cutout.md`). Not animatable. Omitted from JSON for people.
+    #[serde(default, skip_serializing_if = "CutoutSubject::is_people")]
+    pub cutout: CutoutSubject,
 }
 
 impl Default for VisualProps {
@@ -216,6 +221,7 @@ impl Default for VisualProps {
             blend: BlendMode::Normal,
             stabilize: None,
             frame_fx: FrameFx::default(),
+            cutout: CutoutSubject::default(),
         }
     }
 }

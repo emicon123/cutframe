@@ -303,6 +303,7 @@ impl PropertyValue {
             blend: visual.blend,
             stabilize: visual.stabilize,
             frame_fx: visual.frame_fx,
+            cutout: visual.cutout.clone(),
         };
         let changed = self.set_visual_value(&evaluated)?;
         let mut v = visual.clone();

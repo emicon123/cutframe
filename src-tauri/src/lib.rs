@@ -30,6 +30,7 @@ mod macos_menu;
 mod mcp;
 mod media_paths;
 mod media_status;
+mod models;
 mod motion_analysis;
 mod object_tracking;
 mod preferences;

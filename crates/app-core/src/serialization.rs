@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::model::Project;
 use crate::validate::ValidationError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 24;
+pub const CURRENT_SCHEMA_VERSION: u32 = 25;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
@@ -162,6 +162,9 @@ fn migrate(mut value: Value, version: u32) -> Result<Value, LoadError> {
     if version < 24 {
         value = frame_fx_step(value, 24);
     }
+    if version < 25 {
+        value = cutout_step(value, 25);
+    }
     Ok(value)
 }
 
@@ -312,6 +315,17 @@ fn motion_step(mut value: Value, to: u32) -> Value {
 /// optional on read, so this step only sets `schemaVersion` to `to`. The bump makes an older app
 /// refuse the file instead of dropping them on save.
 fn frame_fx_step(mut value: Value, to: u32) -> Value {
+    if let Some(project) = value.as_object_mut() {
+        project.insert("schemaVersion".to_owned(), Value::from(to));
+    }
+    value
+}
+
+/// Cutout subjects (design `local-cutout.md` §3, task 0930): `VisualProps.cutout` is optional on
+/// read, so this step only sets `schemaVersion` to `to`. The bump makes an older app refuse the
+/// file instead of dropping them on save. Self-contained, so a parallel schema change only
+/// renumbers it.
+fn cutout_step(mut value: Value, to: u32) -> Value {
     if let Some(project) = value.as_object_mut() {
         project.insert("schemaVersion".to_owned(), Value::from(to));
     }
@@ -1803,10 +1817,59 @@ mod tests {
         ));
     }
 
-    /// The v24 fixture is exactly what this version writes: load → save gives the same JSON. Its
-    /// video clip plays at 0.25x with every frame effect.
+    /// The v25 fixture is exactly what this version writes: load → save gives the same JSON. Its
+    /// video clip cuts out a tracked object with a keep and a remove mark.
     #[test]
-    fn loads_v24_fixture_and_writes_it_back_unchanged() {
+    fn loads_v25_fixture_and_writes_it_back_unchanged() {
+        use crate::cutout::{CutoutMark, CutoutSubject};
+        use crate::props::Vec2;
+
+        let text = include_str!("../tests/fixtures/project-v25.json");
+        let loaded = load(text).unwrap();
+        assert_eq!(loaded.source_version, 25);
+        let project = loaded.project;
+        let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
+        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+
+        let clip = &project.tracks[0].clips[0];
+        let region = project.tracked_regions[0].id;
+        assert!(project.region_in_use(region));
+        let mark = |x, y, keep| CutoutMark {
+            at: Vec2 { x, y },
+            keep,
+        };
+        assert_eq!(
+            clip.cutout(),
+            Some(&CutoutSubject::Object {
+                region,
+                marks: vec![mark(0.5, 0.25, true), mark(-0.5, 1.5, false)],
+            })
+        );
+        assert_eq!(clip.effects[0].effect.id.as_str(), crate::effects::CUTOUT);
+
+        let is_cutout_error = |text: &str| {
+            matches!(
+                load(text).unwrap_err(),
+                LoadError::Invalid(ValidationError::Cutout(id)) if id == clip.id
+            )
+        };
+        let far = text.replace("\"y\": 1.5", "\"y\": 2.5");
+        assert_ne!(far, text);
+        assert!(is_cutout_error(&far));
+        // The cutout names a region that is not there.
+        let id = region.0.to_string();
+        let gone = text.replacen(&id, "019a9a40-0000-7000-8000-0000000000ff", 1);
+        assert!(text.find("\"cutout\"") < text.find(&id));
+        assert!(is_cutout_error(&gone));
+        let unknown = text.replacen("\"object\"", "\"cat\"", 1);
+        assert_ne!(unknown, text);
+        assert!(matches!(load(&unknown).unwrap_err(), LoadError::Json(_)));
+    }
+
+    /// The v24 fixture migrates with only `schemaVersion` changed (the cutout step). Its video clip
+    /// plays at 0.25x with every frame effect.
+    #[test]
+    fn loads_v24_fixture_and_migrates_it_to_current() {
         use crate::frame_fx::{FrameFx, FrameInterpolation};
 
         let text = include_str!("../tests/fixtures/project-v24.json");
@@ -1814,7 +1877,11 @@ mod tests {
         assert_eq!(loaded.source_version, 24);
         let project = loaded.project;
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
-        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(
+            written,
+            cutout_step(serde_json::from_str(text).unwrap(), CURRENT_SCHEMA_VERSION)
+        );
+        assert!(project.all_clips().all(|c| c.cutout_region().is_none()));
         let visual = project.tracks[0].clips[0].visual.as_ref().unwrap();
         assert_eq!(
             visual.frame_fx,

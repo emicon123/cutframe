@@ -956,6 +956,17 @@ impl Clip {
         })
     }
 
+    /// Runs `edit` on this clip and, for a compound, on every clip inside it at any depth.
+    pub(crate) fn for_each_nested_mut(&mut self, edit: &mut impl FnMut(&mut Clip)) {
+        edit(self);
+        let Some(timeline) = self.source.timeline_mut() else {
+            return;
+        };
+        for clip in timeline.tracks.iter_mut().flat_map(|t| &mut t.clips) {
+            clip.for_each_nested_mut(edit);
+        }
+    }
+
     /// Gives everything inside a compound new ids, derived from the clip's id: call after a copy
     /// got its new clip id ([`Clip::renew_effect_ids`] does).
     pub(crate) fn renew_nested_ids(&mut self) {

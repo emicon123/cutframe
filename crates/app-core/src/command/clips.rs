@@ -724,12 +724,14 @@ impl Command for ReplaceClipMedia {
             .rsplit_once('.')
             .map_or(name, |(stem, _)| stem)
             .to_owned();
-        let clip = Clip::from(ClipFields {
+        let mut clip = Clip::from(ClipFields {
             name,
             source,
             audio,
             ..old.clone().into()
         });
+        // A tracked object belongs to the media it was tracked in.
+        project.drop_unfit_cutouts(&mut clip);
         let mut next = project.clone();
         let (track, _) = next.clip(self.clip).expect("clip exists");
         let slot = next.tracks[track]

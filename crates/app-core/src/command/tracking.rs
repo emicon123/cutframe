@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use super::{Command, CommandError, HistoryLabel};
+use super::{Command, CommandError, CommandScope, HistoryLabel};
 use crate::effects::EffectCatalog;
 use crate::media::MediaId;
 use crate::model::{ClipId, Project};
@@ -264,7 +264,7 @@ impl Command for RenameTrackedRegion {
 }
 
 /// Deletes a tracked region (history `RemoveTrackedObject`); followers keep their baked keys.
-/// `InvalidValue` for an unknown id.
+/// `InvalidValue` for an unknown id, `RegionInUse` while the cutout of a clip refers to it.
 #[derive(Debug)]
 pub struct RemoveTrackedRegion {
     id: TrackedRegionId,
@@ -282,12 +282,20 @@ impl Command for RemoveTrackedRegion {
         HistoryLabel::RemoveTrackedObject
     }
 
+    /// Clips anywhere may use the region, and none is changed.
+    fn scope(&self) -> CommandScope {
+        CommandScope::Project
+    }
+
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
         let index = project
             .tracked_regions
             .iter()
             .position(|r| r.id == self.id)
             .ok_or(CommandError::InvalidValue)?;
+        if project.region_in_use(self.id) {
+            return Err(CommandError::RegionInUse(self.id));
+        }
         self.removed = Some((index, project.tracked_regions.remove(index)));
         Ok(())
     }

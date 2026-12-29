@@ -326,8 +326,8 @@ Caption tracks (`TrackKind` `"caption"`), word timings (`words` on text sources)
 and `TextStyleValue` `{ key: "highlight" }` reach the UI through the project state and
 `setTextStyle`. Batch styling is one `setTextStyle` with every clip of the track; timing edits are
 `trimClip` / `moveClips`; text edits are `setText`. Burn-in is the normal render of visible caption
-tracks. Backend: `src-tauri/src/captions.rs` (`TranscriptionSlot`, `ModelStore` with the resumable
-download, the job), `app_core::{captions, subtitles}`, `engine::speech`, `crates/speech`.
+tracks. Backend: `src-tauri/src/captions.rs` (`TranscriptionSlot`, the job), `src-tauri/src/models.rs`
+(`ModelStore` with the resumable download, shared with the cutout models), `app_core::{captions, subtitles}`, `engine::speech`, `crates/speech`.
 
 ### 4.6c Face blur (task 0765, design `face-tracking.md` §4, ADR-0013)
 

@@ -635,8 +635,9 @@ fn get_transcript(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> 
 }
 
 async fn generate_captions(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
-    use crate::captions::{MODELS_DIR, ModelStore, Request, TranscriptionEnv};
+    use crate::captions::{MODELS_DIR, Request, TranscriptionEnv};
     use crate::ipc::types::{SpeechModel, TranscriptionSettings};
+    use crate::models::ModelStore;
 
     let model = match opt_str(args, "model")?.unwrap_or("fast") {
         "fast" => SpeechModel::Fast,

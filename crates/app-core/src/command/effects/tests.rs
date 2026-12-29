@@ -114,6 +114,37 @@ fn add_effect_replaces_the_instance_of_the_same_kind_in_place() {
 }
 
 #[test]
+fn add_effect_goes_behind_the_leading_packages_unless_a_place_is_given() {
+    let (p, [a, b, ..]) = project();
+    let mut p = p;
+    for id in ["cutout", "chroma-key", "gaussian-blur", "person-glow"] {
+        p = with_filter(&p, a, id).0;
+    }
+    let leading = || {
+        let ids = ["cutout", "chroma-key", "person-glow", "person-outline"];
+        Some(ids.map(|id| id.parse().unwrap()).to_vec())
+    };
+    let add = || {
+        AddEffect::new(
+            vec![a, b],
+            filter("person-outline"),
+            EffectSettings::default(),
+        )
+    };
+    let place = |mut command: AddEffect| {
+        let after = assert_reversible(&mut command, &p);
+        assert_eq!(clip(&after, b).effects.len(), 1, "an empty stack");
+        let own = |e: &EffectInstance| e.effect.id.as_str() == "person-outline";
+        clip(&after, a).effects.iter().position(own).unwrap()
+    };
+    // Behind the opening run only: the glow after the blur does not count.
+    assert_eq!(place(add().after_leading(leading())), 2);
+    assert_eq!(place(add().after_leading(Some(vec![]))), 0);
+    assert_eq!(place(add().after_leading(None)), 4);
+    assert_eq!(place(add().after_leading(leading()).at_index(Some(3))), 3);
+}
+
+#[test]
 fn add_effect_checks_settings_and_locks() {
     let (mut p, [a, ..]) = project();
     let lut = EffectSettings {

@@ -161,6 +161,11 @@ pub enum ValidationError {
     /// Only videos and freeze frames can be stabilised.
     #[error("clip {0:?} cannot be stabilised")]
     Stabilize(ClipId),
+    /// An object cutout breaks its rules (design `local-cutout.md` §3): not on a video clip without a
+    /// loop or a freeze frame, a region that is missing, of another media or not of kind `object`,
+    /// more than [`crate::cutout::MAX_CUTOUT_MARKS`] marks, or a mark out of range.
+    #[error("clip {0:?} has an invalid cutout")]
+    Cutout(ClipId),
     /// A track volume that is not finite or outside `0..=MAX_TRACK_VOLUME` (F2.81).
     #[error("track {0:?} has a volume out of range")]
     TrackVolume(TrackId),
@@ -259,6 +264,10 @@ impl Project {
             return Err(ValidationError::Background);
         }
         validate_tracked_regions(&self.tracked_regions, &media)?;
+        let bad_cutout = |c: &&Clip| c.cutout().is_some_and(|s| !self.cutout_fits(c, s));
+        if let Some(clip) = self.all_clips().find(bad_cutout) {
+            return Err(ValidationError::Cutout(clip.id));
+        }
         let bad_path = self.motion_paths.iter().enumerate().find(|(index, path)| {
             *index >= crate::motion::MAX_MOTION_PATHS
                 || !path.check()

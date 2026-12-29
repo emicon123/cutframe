@@ -84,7 +84,8 @@ impl ClipboardContent {
 ///   when they fit. A locked track is never a paste target.
 ///
 /// Every pasted clip gets a new id ([`PasteClips::clip_ids`], fixed at construction so redo
-/// recreates them), each copied link group one new link and each copied group one new group.
+/// recreates them), each copied link group one new link and each copied group one new group. An
+/// object cutout whose tracked region was removed from the project since becomes a people cutout.
 /// Fails with
 /// [`CommandError::NothingToEdit`] for empty content and [`CommandError::MediaNotFound`] when
 /// copied media was removed from the project since.
@@ -163,6 +164,7 @@ impl PasteClips {
             let mut clip = item.clip.clone();
             clip.id = id;
             clip.renew_effect_ids();
+            project.drop_unfit_cutouts(&mut clip);
             clip.link = clip.link.map(|l| self.links[&l]);
             clip.group = clip.group.map(|g| self.groups[&g]);
             clips.push((item, clip));

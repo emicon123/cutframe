@@ -9,6 +9,7 @@ pub mod audio_fx;
 pub mod beats;
 pub mod captions;
 pub mod command;
+pub mod cutout;
 pub mod document;
 pub mod effects;
 pub mod fillers;
@@ -41,6 +42,7 @@ pub use audio_fx::{
 };
 pub use beats::BeatChoice;
 pub use captions::CaptionWord;
+pub use cutout::{CutoutMark, CutoutSubject};
 pub use document::{Document, EditPhase, HistoryPosition};
 pub use fillers::{FillerLanguage, FillerMatch, FillerTier};
 pub use frame_fx::{

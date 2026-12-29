@@ -11,6 +11,7 @@ mod clipboard;
 mod clips;
 mod compound;
 mod cut;
+mod cutout;
 mod effects;
 mod freeze;
 mod keyframes;
@@ -51,6 +52,7 @@ pub use clips::{
 pub(crate) use compound::InTimeline;
 pub use compound::{CombineClips, UncombineClip};
 pub use cut::{DeleteClips, DeleteGap, SetMagnetic, Side, SplitClips, TrimToPlayhead};
+pub use cutout::{AddCutoutMarks, ClearCutoutMarks, SetCutoutSubject};
 pub use effects::{
     AddAdjustmentClip, AddEffect, AddFaceBlurs, AddLut, ApplyEffectToAll, AttachParams,
     AttachTrackedRegion, EffectInstanceRef, MASK, MoveEffect, PRIVACY_BLUR, PRIVACY_BLUR_CENTER,
@@ -311,6 +313,10 @@ pub enum HistoryLabel {
     SyncByAudio,
     /// Going back to a saved version of the project (F3.59).
     RestoreVersion,
+    /// Choosing what a clip's cutout shows, people or a tracked object (F4.01, F4.02).
+    SetCutout,
+    /// One stroke of the cutout brush, or clearing its marks (F4.02).
+    CutoutMarks,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -327,6 +333,9 @@ pub enum CommandError {
     /// does that in the same history entry).
     #[error("media {0} is used by clips")]
     MediaInUse(MediaId),
+    /// The cutout of a clip still refers to the tracked region.
+    #[error("tracked region {0:?} is used by a cutout")]
+    RegionInUse(crate::tracking::TrackedRegionId),
     /// A relink to a file of another kind (e.g. a video asset to an audio file).
     #[error("media {id} is {expected:?}, the new file is {got:?}")]
     MediaKindMismatch {

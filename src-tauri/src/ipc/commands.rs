@@ -47,11 +47,12 @@ use super::types::{
 };
 use super::types::{AudioInput, InputChannel, RecorderInfo};
 use crate::archive;
-use crate::captions::{self, ModelStore, TranscriptionEnv};
+use crate::captions::{self, TranscriptionEnv};
 use crate::export;
 use crate::import;
 use crate::logging::LogDir;
 use crate::media_paths;
+use crate::models::ModelStore;
 use crate::preferences::{self, CURRENT_PREFERENCES_VERSION, Preferences, PreferencesError};
 use crate::project_file;
 use crate::recent::{self, RecentEntry, RecentStore};
@@ -3489,7 +3490,7 @@ pub async fn list_speech_models(app: AppHandle) -> Result<Vec<SpeechModelInfo>, 
             .into_iter()
             .map(|model| {
                 let kind = speech::ModelKind::from(model);
-                let on_disk = store.state(kind);
+                let on_disk = store.state(&kind);
                 SpeechModelInfo {
                     model,
                     bytes: kind.file().bytes.to_string(),
@@ -3518,7 +3519,7 @@ pub async fn delete_speech_model(
         return Err(IpcError::Busy("a transcription is running".into()));
     }
     let store = speech_models(&app)?;
-    tauri::async_runtime::spawn_blocking(move || store.delete(model.into()))
+    tauri::async_runtime::spawn_blocking(move || store.delete(&speech::ModelKind::from(model)))
         .await
         .map_err(|err| IpcError::Internal(err.to_string()))?
         .map_err(|err| IpcError::io(&err))

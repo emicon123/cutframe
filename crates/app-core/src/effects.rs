@@ -46,6 +46,12 @@ pub const MAX_CHOICE_OPTIONS: usize = 32;
 /// Largest `pad`: how far past the input an effect may draw, as a fraction of the input height on
 /// each side.
 pub const MAX_PAD: f32 = 0.5;
+/// Most earlier mattes a package may ask for (design `local-cutout.md` §6.2).
+pub const MAX_MATTE_HISTORY: u32 = 6;
+/// The package that removes the background of a clip (`effects/cutout`).
+pub const CUTOUT: &str = "cutout";
+/// The green-screen package (`effects/chroma-key`).
+pub const CHROMA_KEY: &str = "chroma-key";
 /// Frames of a package's `preview.png` strip, side by side at 160 x 90 each (design §9.2).
 pub const PREVIEW_FRAMES: u32 = 8;
 
@@ -821,6 +827,14 @@ pub struct TransitionSpec {
     pub default_duration_ms: u32,
 }
 
+/// The `matte` block of an effect package (design `local-cutout.md` §6.2): the package reads the
+/// matte of its clip ([`crate::cutout`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MatteSpec {
+    /// How many earlier mattes it reads as well, `0..=`[`MAX_MATTE_HISTORY`].
+    pub history: u32,
+}
+
 /// A parsed `effect.json`. Every rule of design §3.2 holds when this exists.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EffectManifest {
@@ -847,6 +861,8 @@ pub struct EffectManifest {
     /// The instance may name an imported LUT (`EffectInstance.lut`); `adjust` packages only
     /// (task 0540 §A). The engine binds the LUT texture for every package anyway.
     pub lut: bool,
+    /// The package needs the clip's matte; `effect` packages only.
+    pub matte: Option<MatteSpec>,
     /// One to [`MAX_PASSES`] passes; at least one of them is `fx_main`.
     pub passes: Vec<PassSpec>,
     pub params: Vec<ParamSpec>,
@@ -878,6 +894,7 @@ impl EffectManifest {
                 "pad",
                 "mix",
                 "lut",
+                "matte",
                 "passes",
                 "params",
                 "migrations",
@@ -957,6 +974,7 @@ impl EffectManifest {
                 "only an adjust package may take a LUT",
             ));
         }
+        let matte = parse_matte(object.get("matte"), kind)?;
         let passes = match object.get("passes") {
             None => vec![PassSpec {
                 entry: "fx_main".to_owned(),
@@ -988,6 +1006,7 @@ impl EffectManifest {
             pad,
             mix,
             lut,
+            matte,
             passes,
             params,
             migrations,
@@ -1196,6 +1215,21 @@ impl EffectCatalog {
     /// Every package, sorted by id.
     pub fn packages(&self) -> impl Iterator<Item = &Package> {
         self.packages.values()
+    }
+
+    /// The packages at the front of an effect stack that a new instance of `id` goes behind when the
+    /// user names no place ([`crate::command::AddEffect::after_leading`], design `local-cutout.md`
+    /// §6.3): for a package that reads the matte, `chroma-key` and every package that reads the
+    /// matte; nothing for [`CUTOUT`], which goes first, since it would cut off what the others draw
+    /// behind the person. `None` for the other packages: they go to the end.
+    pub fn leading_before(&self, id: &EffectId) -> Option<Vec<EffectId>> {
+        self.get(id)?.matte?;
+        if id.as_str() == CUTOUT {
+            return Some(Vec::new());
+        }
+        let leads = |m: &&EffectManifest| m.matte.is_some() || m.id.as_str() == CHROMA_KEY;
+        let manifests = self.packages.values().map(|p| &p.manifest);
+        Some(manifests.filter(leads).map(|m| m.id.clone()).collect())
     }
 
     pub fn len(&self) -> usize {
@@ -1873,6 +1907,32 @@ fn parse_migrations(value: &Value, version: u32) -> Result<Vec<MigrationStep>, P
     Ok(steps)
 }
 
+/// The `matte` block (design `local-cutout.md` §6.2); `history` defaults to 0.
+fn parse_matte(value: Option<&Value>, kind: EffectKind) -> Result<Option<MatteSpec>, PackageError> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    if kind != EffectKind::Effect {
+        return Err(PackageError::manifest(
+            "matte",
+            format!("is only for effect packages, not {}", kind.keyword()),
+        ));
+    }
+    let object = object_of(value, "matte")?;
+    no_unknown_keys(object, "matte", &["history"])?;
+    let history = match object.get("history") {
+        None => 0,
+        Some(value) => u32_of(value, "matte.history")?,
+    };
+    if history > MAX_MATTE_HISTORY {
+        return Err(PackageError::manifest(
+            "matte.history",
+            format!("must be between 0 and {MAX_MATTE_HISTORY}, got {history}"),
+        ));
+    }
+    Ok(Some(MatteSpec { history }))
+}
+
 fn parse_transition(
     value: Option<&Value>,
     kind: EffectKind,
@@ -2294,6 +2354,60 @@ mod tests {
         assert_eq!(err.field, "params[0].min");
         let err = error(&WARM.replace("\"step\": 0.01", "\"step\": 0.0"));
         assert_eq!(err.field, "params[0].step");
+    }
+
+    /// An `effect` manifest `id` with `extra` keys.
+    fn effect_text(id: &str, extra: &str) -> String {
+        format!(
+            r#"{{ "id": "{id}", "kind": "effect", "category": "basic",
+                  "name": {{ "en": "Effect" }}{extra} }}"#
+        )
+    }
+
+    #[test]
+    fn the_matte_block_is_optional_and_checked() {
+        let matte = |json: &str| effect_text("person", &format!(", \"matte\": {json}"));
+        assert_eq!(manifest(&effect_text("plain", "")).matte, None);
+        for (json, history) in [
+            ("{}", 0),
+            (r#"{ "history": 0 }"#, 0),
+            (r#"{ "history": 6 }"#, 6),
+        ] {
+            assert_eq!(manifest(&matte(json)).matte, Some(MatteSpec { history }));
+        }
+        for (json, field) in [
+            (r#"{ "history": 7 }"#, "matte.history"),
+            (r#"{ "history": -1 }"#, "matte.history"),
+            (r#"{ "history": 1.5 }"#, "matte.history"),
+            (r#"{ "past": 1 }"#, "matte.past"),
+            ("true", "matte"),
+        ] {
+            assert_eq!(error(&matte(json)).field, field, "{json}");
+        }
+        let filter = WARM.replace("\"version\": 1,", "\"version\": 1, \"matte\": {},");
+        assert_eq!(error(&filter).field, "matte");
+    }
+
+    #[test]
+    fn packages_that_read_the_matte_go_behind_the_ones_that_make_the_picture_transparent() {
+        let package = |id: &str, extra: &str| source(id, &effect_text(id, extra));
+        let (catalog, errors) = EffectCatalog::from_packages(vec![
+            package("cutout", ", \"matte\": {}, \"single\": true"),
+            package("person-trail", ", \"matte\": { \"history\": 6 }"),
+            package("chroma-key", ""),
+            package("shake", ""),
+        ]);
+        assert_eq!(errors, []);
+        let leading = |id: &str| {
+            let ids = catalog.leading_before(&id.parse().unwrap())?;
+            Some(ids.iter().map(EffectId::to_string).collect::<Vec<_>>())
+        };
+        let front = ["chroma-key", "cutout", "person-trail"].map(String::from);
+        assert_eq!(leading("person-trail"), Some(front.to_vec()));
+        assert_eq!(leading("cutout"), Some(vec![]), "first");
+        for other in ["shake", "chroma-key", "not-installed"] {
+            assert_eq!(leading(other), None, "{other}");
+        }
     }
 
     #[test]

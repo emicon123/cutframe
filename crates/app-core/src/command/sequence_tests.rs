@@ -263,11 +263,44 @@ fn sample(magnetic: bool, lengths: &[u8]) -> Project {
             at += len;
         }
     }
+    // The first video clips cut out a tracked object, so every edit meets cutouts.
+    let region = cutout_region(&p);
+    let marks = vec![crate::CutoutMark {
+        at: crate::Vec2 { x: 0.5, y: 0.5 },
+        keep: true,
+    }];
+    let subject = crate::CutoutSubject::Object {
+        region: region.id,
+        marks,
+    };
+    p.tracked_regions.push(region);
+    for clip in p.tracks[MAIN].clips.iter_mut().step_by(4) {
+        clip.visual.as_mut().expect("draws").cutout = subject.clone();
+    }
     // A 0.5 s dissolve on every cut of the main track, so every edit meets transitions.
     let main: Vec<ClipId> = p.tracks[MAIN].clips.iter().map(|c| c.id).collect();
     let _ = SetTransition::new(main, Some(dissolve()), None).apply(&mut p);
     assert_eq!(p.validate(), Ok(()));
     p
+}
+
+/// An object standing still in the first 4 s of the 5 s video.
+fn cutout_region(project: &Project) -> crate::tracking::TrackedRegion {
+    let sample = |k| crate::tracking::RegionSample {
+        time: Time(k * S),
+        center: crate::Vec2 { x: 0.5, y: 0.5 },
+        size: crate::Vec2 { x: 0.2, y: 0.4 },
+    };
+    crate::tracking::TrackedRegion {
+        id: crate::tracking::TrackedRegionId::new(),
+        media: project.media[0].id,
+        kind: crate::tracking::TrackedRegionKind::Object,
+        number: 1,
+        name: None,
+        track: crate::tracking::RegionTrack {
+            samples: (0..5).map(sample).collect(),
+        },
+    }
 }
 
 fn dissolve() -> TransitionChoice {
@@ -482,6 +515,7 @@ fn compounds(project: &Project) -> Vec<ClipId> {
 fn wrapped(inner: Project, magnetic: bool, on_main: bool) -> (Project, ClipId) {
     let mut p = empty();
     p.media = inner.media;
+    p.tracked_regions = inner.tracked_regions;
     p.magnetic = magnetic;
     let timeline = Timeline {
         tracks: inner.tracks,
