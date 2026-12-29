@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { type MetadataPatch_Deserialize as MetadataPatch, type MetadataView, mockCommands } from "@/bindings";
 import { S } from "@/features/inspector/testProject";
@@ -30,11 +30,19 @@ const type = (label: string, value: string) => fireEvent.change(field(label), { 
 
 let patches: MetadataPatch[];
 const writeText = vi.fn<(text: string) => Promise<void>>();
+const write = vi.fn<(items: { data: Record<string, Promise<Blob>> }[]) => Promise<void>>();
 
 beforeEach(() => {
   patches = [];
   writeText.mockReset().mockResolvedValue();
-  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  write.mockReset().mockResolvedValue();
+  Object.defineProperty(navigator, "clipboard", { value: { writeText, write }, configurable: true });
+  vi.stubGlobal(
+    "ClipboardItem",
+    class {
+      constructor(readonly data: Record<string, Promise<Blob>>) {}
+    },
+  );
   mockCommands({
     setProjectMetadata: ({ patch }) => {
       patches.push(patch);
@@ -42,6 +50,8 @@ beforeEach(() => {
     },
   });
 });
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe("VideoDetails", () => {
   it("is folded while empty and opens when an AI client writes the texts", () => {
@@ -114,7 +124,10 @@ describe("VideoDetails", () => {
     expect(writeText).toHaveBeenLastCalledWith(written.uploadText);
     type(td.description, "Nowy opis");
     fireEvent.blur(field(td.description));
-    await copy(td.copyDescription);
-    expect(writeText).toHaveBeenLastCalledWith("saved text");
+    // In the click itself, before the save has answered.
+    fireEvent.click(screen.getByRole("button", { name: td.copyDescription }));
+    expect(write).toHaveBeenCalledOnce();
+    const blob = await write.mock.calls[0]?.[0][0]?.data["text/plain"];
+    expect(blob?.size).toBe("saved text".length);
   });
 });

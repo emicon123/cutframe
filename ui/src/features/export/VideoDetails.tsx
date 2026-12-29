@@ -32,17 +32,25 @@ export function VideoDetails({ details, partOnly }: { details: MetadataView; par
   // Until the user folds it: open once there is something to see, also when an AI client writes it.
   const [toggled, setToggled] = useState<boolean | null>(null);
   const open = toggled ?? !empty;
-  // The last save: a copy waits for it, since leaving a field for the button saves the field.
-  const saving = useRef<Promise<MetadataView | undefined>>(Promise.resolve(undefined));
+  // The save still running, if any: leaving a field for a copy button starts one.
+  const saving = useRef<Promise<MetadataView | undefined> | null>(null);
   const td = t.export.details;
 
   const save = (patch: MetadataPatch) => {
-    saving.current = run(commands.setProjectMetadata(patch));
-    return saving.current;
+    const save = run(commands.setProjectMetadata(patch)).finally(() => {
+      if (saving.current === save) saving.current = null;
+    });
+    saving.current = save;
+    return save;
   };
   const copy = async (text: (details: MetadataView) => string) => {
     try {
-      await navigator.clipboard.writeText(text((await saving.current) ?? details));
+      if (saving.current === null) await navigator.clipboard.writeText(text(details));
+      else {
+        // WebKit (macOS) allows a copy only right in the click, so the clipboard gets a promise.
+        const saved = saving.current.then((d) => new Blob([text(d ?? details)], { type: "text/plain" }));
+        await navigator.clipboard.write([new ClipboardItem({ "text/plain": saved })]);
+      }
       showToast({ tone: "success", text: td.copied });
     } catch (error) {
       logError(error);
@@ -93,7 +101,7 @@ export function VideoDetails({ details, partOnly }: { details: MetadataView; par
             save={save}
             testId="export-details-chapters"
             placeholder={td.chaptersPlaceholder}
-            rows={4}
+            rows={6}
           />
           {partOnly && details.chapters.length > 0 && (
             <p className="text-xs text-muted-foreground">{td.chaptersRange}</p>
