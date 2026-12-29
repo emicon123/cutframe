@@ -47,7 +47,10 @@ fn tract_err(context: &str, error: impl std::fmt::Debug) -> VisionError {
 /// Loads a half-precision ONNX model for one input shape. CPUs without half-precision arithmetic
 /// run it five times slower, so it computes in single precision.
 fn load(path: &Path, input: TypedFact, thread_name: &str) -> Result<Plan, VisionError> {
+    // The files name their free dimensions; the one input shape says more.
     let model = tract_onnx::onnx()
+        .with_ignore_value_info(true)
+        .with_ignore_output_shapes(true)
         .model_for_path(path)
         .and_then(|m| m.with_outputs_by_name(["pooler_output"]))
         .and_then(|m| m.with_input_fact(0, input.into()))

@@ -70,15 +70,15 @@ impl ModelFiles {
 const FILES: ModelFiles = ModelFiles {
     pictures: RemoteFile {
         file: "vision_model_fp16.onnx",
-        url: "PIN",
-        bytes: 0,
-        sha256: "PIN",
+        url: "https://huggingface.co/onnx-community/siglip2-base-patch32-256-ONNX/resolve/7efccb86b5b6601bfe9e14326e1c11b40b68d44c/onnx/vision_model_fp16.onnx",
+        bytes: 189_374_263,
+        sha256: "44fcd984cf4ac4baba5b4776192c0b141a120c6981df49732c681d4fe8ddc718",
     },
     texts: RemoteFile {
         file: "text_model_fp16.onnx",
-        url: "PIN",
-        bytes: 0,
-        sha256: "PIN",
+        url: "https://huggingface.co/onnx-community/siglip2-base-patch32-256-ONNX/resolve/7efccb86b5b6601bfe9e14326e1c11b40b68d44c/onnx/text_model_fp16.onnx",
+        bytes: 564_862_230,
+        sha256: "3f8149272095410332433ca84f2c99611ed4679429eff43fbf3983ea15664ef3",
     },
     // Google's own copy.
     tokenizer: RemoteFile {

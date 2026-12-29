@@ -20,6 +20,14 @@ the index lives.
    (ADR-0013): no new native library. The table of word pieces stays at half precision in memory.
 3. **Downloaded once after consent, never bundled** (about 760 MB): ADR-0011 §4 applies unchanged (pinned URL, resume,
    size and SHA-256 check, deletable). The code is now shared: `src-tauri/src/model_files.rs`.
+   | File | From | Bytes |
+   |---|---|---|
+   | `vision_model_fp16.onnx` | `huggingface.co/onnx-community/siglip2-base-patch32-256-ONNX`, commit `7efccb8` | 189 374 263 |
+   | `text_model_fp16.onnx` | the same | 564 862 230 |
+   | `tokenizer.model` | `storage.googleapis.com/big_vision` (Google) | 4 241 111 |
+
+   The hashes are in `src-tauri/src/content_search.rs`. The conversion gives the same scores as our own export of
+   Google's weights.
 4. **The tokenizer is our own code** (`vision::semantic::tokenizer`): the merge rules of the Gemma vocabulary file, no
    new dependency.
 5. **The index is derived data in the preview cache**, one small file per media content. Nothing goes into the project:
