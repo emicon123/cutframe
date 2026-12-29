@@ -952,6 +952,8 @@ pub enum JobKind {
     AutoReframe,
     /// Looking for frames that make a good cover.
     CoverSuggestion,
+    /// Cutting people or an object out of clips.
+    Cutout,
     Export,
     EncoderProbe,
     /// Making a smaller copy of heavy media for the preview.
@@ -1087,7 +1089,7 @@ pub enum JobStage {
     ExportEncoding,
     /// Export: flushing the encoders, finishing the MP4 and renaming it. No progress value.
     ExportFinalizing,
-    /// Transcription: downloading the speech model; progress is bytes done / model size.
+    /// Transcription and cutouts: downloading the models; progress is bytes done / size of all.
     DownloadingModel,
     /// Writing a media item's or the timeline's sound: extract audio (frames written / frames of
     /// all items) or the transcription mixdown to 16 kHz mono (samples done / samples).
@@ -1110,6 +1112,8 @@ pub enum JobStage {
     FindingSubject,
     /// Cover suggestions (`suggestCovers`): frames looked at / all.
     ChoosingCover,
+    /// Cutouts (`startCutout`): frames cut out / all that were missing.
+    CuttingOut,
     /// Measuring loudness: of the whole timeline (`measureLoudness`, samples done / samples), or
     /// before normalising (`normalizeLoudness`, `normalizeClips`; may jump to its end).
     MeasuringLoudness,
@@ -1490,6 +1494,9 @@ pub enum ExportIssue {
     /// Blocking: the cover image does not exist, is a folder, is not an absolute path, or has
     /// another extension than `.jpg`, `.jpeg`, `.png`, `.webp`, `.bmp`.
     CoverMissing,
+    /// Blocking, one per clip: an effect of a visible clip in the exported part needs a cutout that is
+    /// not (completely) prepared: offer `startCutout`. The clip may lie inside a compound clip.
+    CutoutNotReady { clip: ClipId },
 }
 
 impl ExportIssue {
@@ -1563,6 +1570,8 @@ pub enum ExportErrorKind {
     Gpu,
     /// The cover image could not be read or decoded.
     CoverFailed,
+    /// A prepared cutout disappeared or broke during the export: prepare it again.
+    CutoutMissing,
     /// A bug; details are in the log.
     Internal,
 }
@@ -1579,8 +1588,8 @@ impl From<engine::export::run::ExportErrorKind> for ExportErrorKind {
             Engine::WriteFailed => Self::WriteFailed,
             Engine::Gpu => Self::Gpu,
             Engine::CoverFailed => Self::CoverFailed,
-            // Task 0930, step 7 gives it a kind of its own in the contract.
-            Engine::CutoutMissing | Engine::Internal => Self::Internal,
+            Engine::CutoutMissing => Self::CutoutMissing,
+            Engine::Internal => Self::Internal,
         }
     }
 }
@@ -1939,6 +1948,22 @@ pub struct PreviewOverlay {
     /// The numbered face boxes to draw on a clip (task 0775). `null`: none.
     #[serde(default)]
     pub faces: Option<PreviewFacesTarget>,
+    /// The brush of an object cutout to draw on a clip (task 0930). `null`: none.
+    #[serde(default)]
+    pub cutout: Option<PreviewCutoutTarget>,
+}
+
+/// The brush of `setPreviewOverlay` (design `local-cutout.md` §7): the stored marks of `clip` where the
+/// object is at the paused frame, and the stroke being drawn; green keeps, red removes. Without a
+/// `region` target `PreviewLayout.region` maps this clip.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewCutoutTarget {
+    pub clip: ClipId,
+    /// The stroke so far, in source UV; empty when nothing is drawn. At most 1024 points are shown.
+    pub draft: Vec<app_core::Vec2>,
+    /// Whether the stroke keeps or removes.
+    pub keep: bool,
 }
 
 /// The faces to choose from (`setPreviewOverlay.faces`): each one that is in the picture at the
@@ -2005,7 +2030,8 @@ impl RegionBox {
     }
 }
 
-/// The source-UV mapping of `setPreviewOverlay.region.clip` (`PreviewLayout.region`): the source
+/// The source-UV mapping of `setPreviewOverlay.region.clip`, or without one of
+/// `setPreviewOverlay.cutout.clip` (`PreviewLayout.region`): the source
 /// UV `(u, v)` (0..1 over the whole upright source, before crop) is at
 /// `origin + u * uAxis + v * vAxis` in preview-window pixels, as in `PreviewMask`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
@@ -2156,6 +2182,11 @@ impl From<PreviewOverlay> for engine::render::PreviewOverlay {
                         chosen: m.chosen,
                     })
                     .collect(),
+            }),
+            cutout: overlay.cutout.map(|c| engine::render::CutoutTarget {
+                clip: c.clip,
+                draft: c.draft,
+                keep: c.keep,
             }),
         }
     }
@@ -2506,6 +2537,7 @@ mod tests {
             mask: None,
             region: None,
             faces: Vec::new(),
+            cutout: None,
         };
         let json = serde_json::to_value(crate::ipc::events::PreviewLayout::from(&layout)).unwrap();
         let point = |x: f32, y: f32| serde_json::json!({ "x": x, "y": y });
@@ -3012,6 +3044,66 @@ pub struct SpeechModelInfo {
     pub partial_bytes: Option<String>,
 }
 
+/// A model that makes cutouts (ADR-0017 §4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum CutoutModel {
+    /// MODNet: everybody in the picture.
+    People,
+    /// SlimSAM-77-uniform: one tracked object.
+    Object,
+}
+
+/// A cutout model and whether it is on this computer (`listCutoutModels`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CutoutModelInfo {
+    pub model: CutoutModel,
+    /// Download size in bytes, a decimal string (ADR-0003 §3).
+    pub bytes: String,
+    pub downloaded: bool,
+    /// Bytes of an interrupted download already on disk (decimal string), if any.
+    pub partial_bytes: Option<String>,
+}
+
+/// Whether the cutout of a clip is prepared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum CutoutState {
+    /// Everything the clip shows is prepared.
+    Ready {
+        /// The object is not tracked over all of what the clip shows; nothing is kept there.
+        gaps: bool,
+    },
+    /// `startCutout` has something to do.
+    Missing {
+        /// It was prepared before the clip was changed (e.g. trimmed longer, or a brush stroke).
+        outdated: bool,
+    },
+    /// The running job prepares what is missing.
+    Preparing,
+    /// Cannot be prepared: the media file is offline or changed.
+    Unavailable,
+}
+
+/// One clip of [`CutoutStates`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipCutout {
+    pub clip: ClipId,
+    pub state: CutoutState,
+}
+
+/// The cutouts of the open project (`getCutoutStates`, `cutoutStatesChanged`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CutoutStates {
+    /// Grows with every change. Ignore states older than the ones you have.
+    pub revision: u32,
+    /// Every clip with an enabled effect that reads its cutout, those inside compound clips too.
+    pub clips: Vec<ClipCutout>,
+}
+
 /// Blur or mosaic for the faces: the `privacy-blur` `mode` choice ids.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -3189,6 +3281,9 @@ pub struct EffectInfo {
     /// An animation that reveals text per char or word (F2.20, an `animation.reveal` block):
     /// offered for titles and captions only; `setClipAnimation` skips other clips.
     pub text_only: bool,
+    /// It reads the clip's cutout: with it enabled the clip is in `CutoutStates`, and it does nothing
+    /// where the cutout is not prepared.
+    pub matte: bool,
 }
 
 /// What a text template adds (F2.19, design `text-advanced.md` §4): the data comes from the UI's
@@ -3296,6 +3391,7 @@ impl EffectInfo {
             looping: manifest.looping(),
             hidden: manifest.hidden,
             text_only: manifest.text_only(),
+            matte: manifest.matte.is_some(),
         }
     }
 }

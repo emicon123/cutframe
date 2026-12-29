@@ -139,7 +139,8 @@ impl MatteStore {
     }
 
     /// Looks again which files exist, after files were deleted (evicted, or the cache cleared). Chunks in
-    /// memory whose file is gone are dropped too. Reads a folder: call it on a worker.
+    /// memory whose file is gone are dropped too. The generation is raised only if something changed.
+    /// Reads a folder: call it on a worker.
     pub fn refresh(&self) {
         let (index, mut state) = loop {
             let before = self.generation();
@@ -160,9 +161,13 @@ impl MatteStore {
                 break (index, state);
             }
         };
+        let chunks = state.chunks.len();
         state
             .chunks
             .retain(|id, cached| cached.resident || index.contains(id));
+        if state.chunks.len() == chunks && state.index == index {
+            return;
+        }
         let State {
             decoded, chunks, ..
         } = &mut *state;
@@ -180,7 +185,10 @@ impl MatteStore {
         let files = files.ok_or_else(|| {
             StoreError::Io(std::io::Error::other("the matte store has no cache folder"))
         })?;
-        files.make_room(chunk.as_bytes().len() as u64)?;
+        if files.make_room(chunk.as_bytes().len() as u64)? > 0 {
+            // What was deleted may have been mattes.
+            self.refresh();
+        }
         let disk = lock(&self.inner.disk);
         let out = files.begin(DerivedKind::Matte, &hex(&id))?;
         std::fs::write(out.path(), chunk.as_bytes())?;
@@ -192,6 +200,15 @@ impl MatteStore {
         drop(disk);
         self.inner.changed(state);
         Ok(())
+    }
+
+    /// Replaces the files that eviction must not delete by `files` ([`Need::files`] of all clips of
+    /// the open project). They belong to the attached store: call it again after [`Self::attach`].
+    pub fn pin(&self, files: impl IntoIterator<Item = String>) {
+        let store = self.inner.lock().files.clone();
+        if let Some(store) = store {
+            store.set_pinned(DerivedKind::Matte, files);
+        }
     }
 
     /// Serves `chunk` without a file, for as long as the store lives: tests and previews of effects.

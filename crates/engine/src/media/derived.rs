@@ -433,7 +433,8 @@ impl DerivedStore {
 
     /// Makes room for a file of about `incoming` bytes: evicts, then checks the limit and the
     /// free space of the volume ([`FREE_SPACE_MARGIN`] must remain). Call before starting a job.
-    pub fn make_room(&self, incoming: u64) -> Result<(), StoreError> {
+    /// Returns the bytes freed: when there are any, [`super::mattes::MatteStore::refresh`].
+    pub fn make_room(&self, incoming: u64) -> Result<u64, StoreError> {
         self.make_room_with(incoming, &crate::export::output::free_space)
     }
 
@@ -441,9 +442,9 @@ impl DerivedStore {
         &self,
         incoming: u64,
         free_space: &dyn Fn(&Path) -> Option<u64>,
-    ) -> Result<(), StoreError> {
+    ) -> Result<u64, StoreError> {
         let state = self.inner.lock();
-        let (_, left) = self.evict_locked(&state, incoming)?;
+        let (freed, left) = self.evict_locked(&state, incoming)?;
         if left.saturating_add(incoming) > state.limit {
             return Err(StoreError::CacheFull);
         }
@@ -452,7 +453,7 @@ impl DerivedStore {
             Some(free) if free < incoming.saturating_add(FREE_SPACE_MARGIN) => {
                 Err(StoreError::DiskFull)
             }
-            _ => Ok(()),
+            _ => Ok(freed),
         }
     }
 }

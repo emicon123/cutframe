@@ -7,10 +7,10 @@ use engine::transport::PlayState;
 
 use super::IpcError;
 use super::types::{
-    AppInfo, CoverSuggestion, ExportCapabilities, ExportOutcome, JobId, JobList, JobStage,
-    LiveLoudness, LoudnessMeasurement, MediaFileResult, PlaybackTarget, PreviewBox, PreviewHandles,
-    PreviewLayer, PreviewMask, PreviewPointerKind, ProjectState, ProxyStates, RecorderProblem,
-    RecorderState, RenderCacheView, StereoLevel, TrackLevel, TransportStateView,
+    AppInfo, CoverSuggestion, CutoutStates, ExportCapabilities, ExportOutcome, JobId, JobList,
+    JobStage, LiveLoudness, LoudnessMeasurement, MediaFileResult, PlaybackTarget, PreviewBox,
+    PreviewHandles, PreviewLayer, PreviewMask, PreviewPointerKind, ProjectState, ProxyStates,
+    RecorderProblem, RecorderState, RenderCacheView, StereoLevel, TrackLevel, TransportStateView,
 };
 
 /// The session's encoder probe finished (once per session, after the first
@@ -285,6 +285,11 @@ pub struct JobsChanged(pub JobList);
 /// project. Drop one whose `revision` is older than the one shown.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type, Event)]
 pub struct ProxyStatesChanged(pub ProxyStates);
+
+/// The cutout state of a clip changed. Carries all clips that need one. Drop one whose `revision` is
+/// older than the one shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type, Event)]
+pub struct CutoutStatesChanged(pub CutoutStates);
 
 /// The heavy parts of the open timeline, or which of them are rendered, changed. Carries the whole
 /// view and replaces the last one.

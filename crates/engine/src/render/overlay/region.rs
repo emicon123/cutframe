@@ -83,7 +83,7 @@ pub struct LayoutFace {
 }
 
 /// Where the source picture of `layer` is on the canvas.
-fn placement_of(layer: &LayerPlan) -> SourcePlacement {
+pub(super) fn placement_of(layer: &LayerPlan) -> SourcePlacement {
     SourcePlacement {
         transform: layer.transform,
         crop: layer.crop,

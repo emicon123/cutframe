@@ -67,6 +67,7 @@ impl Preview {
         fonts: engine::text::FontLibraryHandle,
         catalog: Arc<app_core::effects::EffectCatalog>,
         luts: engine::render::LutStore,
+        mattes: engine::media::mattes::MatteStore,
     ) -> Option<Self> {
         let visibility = Mutex::new(Visibility::INITIAL);
         let native = Arc::new(AtomicBool::new(cfg!(windows)));
@@ -82,6 +83,7 @@ impl Preview {
             fonts,
             catalog,
             luts,
+            mattes,
             ..PreviewSetup::with_sound(snapshot)
         };
 

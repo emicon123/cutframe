@@ -36,7 +36,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use app_core::{MediaId, Project, ProjectId, Time};
+use app_core::effects::EffectCatalog;
+use app_core::{ClipId, MediaId, Project, ProjectId, Time};
 use engine::export::cover::{CoverSource, cover_frame};
 use engine::export::encoders::ProbeReport;
 pub use engine::export::output::free_space;
@@ -54,6 +55,7 @@ use engine::export::run::{
     ExportSummary, run_audio_export, run_export,
 };
 use engine::export::still::{StillExportRequest, run_still_export};
+use engine::media::mattes::{MatteStore, needed};
 use engine::render::GpuContext;
 use engine::transport::TransportShared;
 
@@ -128,6 +130,7 @@ pub fn check(
     project: &Project,
     settings: &ExportSettings,
     report: Option<&ProbeReport>,
+    cutouts: Cutouts<'_>,
     free_space: &FreeSpace,
 ) -> Result<Checked, IpcError> {
     match &settings.target {
@@ -145,7 +148,7 @@ pub fn check(
                 range: range.map(Into::into),
                 cover: cover.as_ref(),
             };
-            check_video(project, settings, video, report, free_space)
+            check_video(project, settings, video, report, cutouts, free_space)
         }
         ExportTarget::Audio { format, range } => {
             check_ipc_range(*range)?;
@@ -154,7 +157,8 @@ pub fn check(
         }
         ExportTarget::Still { format, time } => {
             check_ipc_time(*time, "time")?;
-            check_still(project, settings, (*format).into(), *time, free_space)
+            let format = (*format).into();
+            check_still(project, settings, format, *time, cutouts, free_space)
         }
     }
 }
@@ -211,6 +215,7 @@ fn check_video(
     settings: &ExportSettings,
     target: VideoTarget<'_>,
     report: Option<&ProbeReport>,
+    cutouts: Cutouts<'_>,
     free_space: &FreeSpace,
 ) -> Result<Checked, IpcError> {
     let video = target.settings;
@@ -233,6 +238,7 @@ fn check_video(
         Window::Span(p.start(), p.start() + p.duration())
     });
     let mut offline = offline_media(project, window);
+    let mut unprepared = cutouts.unprepared(project, window);
     if let Some(CoverSource::Frame { time }) = &cover
         && project.duration() > Time::ZERO
     {
@@ -242,11 +248,21 @@ fn check_video(
                 offline.push(media);
             }
         }
+        for clip in cutouts.unprepared(project, Window::At(at)) {
+            if !unprepared.contains(&clip) {
+                unprepared.push(clip);
+            }
+        }
     }
     issues.extend(
         offline
             .into_iter()
             .map(|media| ExportIssue::MediaOffline { media }),
+    );
+    issues.extend(
+        unprepared
+            .into_iter()
+            .map(|clip| ExportIssue::CutoutNotReady { clip }),
     );
 
     let encoder = report.and_then(|report| {
@@ -351,6 +367,7 @@ fn check_still(
     settings: &ExportSettings,
     format: StillFormat,
     time: app_core::Time,
+    cutouts: Cutouts<'_>,
     free_space: &FreeSpace,
 ) -> Result<Checked, IpcError> {
     let mut issues = Vec::new();
@@ -367,6 +384,12 @@ fn check_still(
             offline_media(project, Window::At(plan.time))
                 .into_iter()
                 .map(|media| ExportIssue::MediaOffline { media }),
+        );
+        issues.extend(
+            cutouts
+                .unprepared(project, Window::At(plan.time))
+                .into_iter()
+                .map(|clip| ExportIssue::CutoutNotReady { clip }),
         );
     }
     low_disk_space(plan.map(|p| p.estimated_bytes), free_bytes, &mut issues);
@@ -448,7 +471,29 @@ fn low_disk_space(estimate: Option<u64>, free: Option<u64>, issues: &mut Vec<Exp
     }
 }
 
-/// The part of the timeline [`offline_media`] looks at.
+/// What tells whether the cutouts of a project are prepared.
+#[derive(Debug, Clone, Copy)]
+pub struct Cutouts<'a> {
+    pub catalog: &'a EffectCatalog,
+    pub mattes: &'a MatteStore,
+}
+
+impl Cutouts<'_> {
+    /// The clips seen in `window` that lack a matte. All mattes of such a clip count, also those of
+    /// the part outside of the window: the UI prepares whole clips.
+    fn unprepared(self, project: &Project, window: Window) -> Vec<ClipId> {
+        let (from, to) = window.bounds(project);
+        let clips = project.visible_clips_in(from, to).into_iter();
+        clips
+            .filter(|clip| {
+                needed(project, clip, self.catalog).is_some_and(|need| !self.mattes.contains(&need))
+            })
+            .map(|clip| clip.id)
+            .collect()
+    }
+}
+
+/// The part of the timeline [`offline_media`] and [`Cutouts::unprepared`] look at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Window {
     Whole,
@@ -458,14 +503,21 @@ enum Window {
     At(Time),
 }
 
+impl Window {
+    /// Start and end on the timeline.
+    fn bounds(self, project: &Project) -> (Time, Time) {
+        match self {
+            Self::Whole => (Time::ZERO, project.duration()),
+            Self::Span(start, end) => (start, end),
+            Self::At(t) => (t, t + Time(1)),
+        }
+    }
+}
+
 /// The media files `window` shows or plays ([`Project::media_in`]) that are missing, in timeline
 /// order, each once.
 fn offline_media(project: &Project, window: Window) -> Vec<MediaId> {
-    let (from, to) = match window {
-        Window::Whole => (Time::ZERO, project.duration()),
-        Window::Span(start, end) => (start, end),
-        Window::At(t) => (t, t + Time(1)),
-    };
+    let (from, to) = window.bounds(project);
     let mut media = project.media_in(from, to);
     media.retain(|&id| {
         project
@@ -511,9 +563,10 @@ pub fn prepare(
     settings: &ExportSettings,
     overwrite: bool,
     report: Option<&ProbeReport>,
+    cutouts: Cutouts<'_>,
     free_space: &FreeSpace,
 ) -> Result<Prepared, IpcError> {
-    let checked = check(&project, settings, report, free_space)?;
+    let checked = check(&project, settings, report, cutouts, free_space)?;
     let issues = &checked.check.issues;
     if !checked.check.can_start {
         let blocking: Vec<_> = issues.iter().filter(|i| i.is_blocking()).collect();
@@ -568,6 +621,8 @@ pub struct ExportEnv {
     pub catalog: Arc<app_core::effects::EffectCatalog>,
     /// The project's parsed LUTs (task 0540 §B).
     pub luts: engine::render::LutStore,
+    /// The mattes of the cutouts (ADR-0017): a frame that lacks one fails the export.
+    pub mattes: MatteStore,
 }
 
 impl std::fmt::Debug for ExportEnv {
@@ -590,8 +645,14 @@ pub async fn check_session(
 ) -> Result<ExportCheck, IpcError> {
     let project = state.root_snapshot();
     let report = probe_report(state, &settings);
+    let (catalog, mattes) = (Arc::clone(&state.effects), state.mattes.clone());
     tauri::async_runtime::spawn_blocking(move || {
-        check(&project, &settings, report.as_deref(), &free_space).map(|checked| checked.check)
+        let cutouts = Cutouts {
+            catalog: &catalog,
+            mattes: &mattes,
+        };
+        check(&project, &settings, report.as_deref(), cutouts, &free_space)
+            .map(|checked| checked.check)
     })
     .await?
 }
@@ -620,17 +681,24 @@ pub async fn start_session(
         fonts: state.fonts.handle.clone(),
         catalog: Arc::clone(&state.effects),
         luts: state.luts.clone(),
+        mattes: state.mattes.clone(),
     };
     let (project, revision) = state.root_at_revision();
     let project_file = state.open_file();
     let report = probe_report(state, &settings);
+    let (catalog, mattes) = (Arc::clone(&state.effects), state.mattes.clone());
     let prepared = tauri::async_runtime::spawn_blocking(move || {
+        let cutouts = Cutouts {
+            catalog: &catalog,
+            mattes: &mattes,
+        };
         prepare(
             project,
             project_file,
             &settings,
             overwrite,
             report.as_deref(),
+            cutouts,
             &free_space,
         )
         .map(|prepared| prepared.at_revision(revision))
@@ -711,8 +779,7 @@ fn run_target(
                 fonts: env.fonts.clone(),
                 catalog: Arc::clone(&env.catalog),
                 luts: env.luts.clone(),
-                // Task 0930, step 7: the app's matte store.
-                mattes: Default::default(),
+                mattes: env.mattes.clone(),
             };
             tracing::info!(
                 path = %request.output.display(),
@@ -747,8 +814,7 @@ fn run_target(
                     fonts: env.fonts.clone(),
                     catalog: Arc::clone(&env.catalog),
                     luts: env.luts.clone(),
-                    // Task 0930, step 7: the app's matte store.
-                    mattes: Default::default(),
+                    mattes: env.mattes.clone(),
                     output,
                     overwrite,
                 },

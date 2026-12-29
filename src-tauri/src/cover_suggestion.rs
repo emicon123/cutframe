@@ -14,6 +14,7 @@ use std::time::Instant;
 use app_core::effects::EffectCatalog;
 use app_core::transition::active_transition;
 use app_core::{Project, Time};
+use engine::media::mattes::MatteStore;
 use engine::media::picture::{RgbImage, encode_jpeg, fit_long_side};
 use engine::render::{
     FailedMedia, GpuContext, LutStore, OfflineOptions, OfflineRenderer, OutputFormat, RenderError,
@@ -46,6 +47,7 @@ pub struct Env {
     pub fonts: FontLibraryHandle,
     pub catalog: Arc<EffectCatalog>,
     pub luts: LutStore,
+    pub mattes: MatteStore,
     pub load: Arc<LoadDetector>,
 }
 
@@ -187,6 +189,7 @@ fn run(
     renderer.set_fonts(env.fonts.clone());
     renderer.set_catalog(Arc::clone(&env.catalog));
     renderer.set_luts(env.luts.clone());
+    renderer.set_mattes(env.mattes.clone());
     let size = (project.settings.width, project.settings.height);
     let (w, h) = if size.0.max(size.1) > LONG_SIDE {
         fit_long_side(size.0, size.1, LONG_SIDE)

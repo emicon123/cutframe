@@ -142,6 +142,7 @@ impl Fixture {
             Arc::new(EncoderProbe::with_runner(open_h264)),
             &preferences,
             dir.path().join("cache"),
+            host.mattes.clone(),
             (Box::new(|_, _, _, _| unreachable!("no proxies")), maker),
         );
         Self {

@@ -38,17 +38,18 @@ use super::IpcError;
 use super::events::{PlaybackTick, PreviewLayout};
 use super::types::{
     AboutInfo, AppInfo, AttachRegionRequest, AutoReframeRequest, BuildProfile, CacheInfo,
-    ClipValues, EffectInfo, ExportCapabilities, ExportCheck, ExportRange, ExportSettings,
-    FaceBlurRequest, FollowRegionRequest, FontFamilyInfo, FontImport, JobId, JobList,
-    McpClientConfigs, McpStatus, ObjectRemovalRequest, ObjectTrackingRequest, PlaybackTarget,
-    PreviewCursor, PreviewMode, PreviewOverlay, PreviewQuality, PreviewRect, PreviewView,
-    ProjectState, ProxyStates, RecentProject, RecoveryEntry, RegionBlurRequest, RenderCacheView,
-    SeekMode, ShuttleKey, SpeechModel, SpeechModelInfo, SubtitleImport, TextTemplate,
-    TranscriptionSettings, UpdateInfo, VoiceInfo,
+    ClipValues, CutoutModelInfo, CutoutStates, EffectInfo, ExportCapabilities, ExportCheck,
+    ExportRange, ExportSettings, FaceBlurRequest, FollowRegionRequest, FontFamilyInfo, FontImport,
+    JobId, JobList, McpClientConfigs, McpStatus, ObjectRemovalRequest, ObjectTrackingRequest,
+    PlaybackTarget, PreviewCursor, PreviewMode, PreviewOverlay, PreviewQuality, PreviewRect,
+    PreviewView, ProjectState, ProxyStates, RecentProject, RecoveryEntry, RegionBlurRequest,
+    RenderCacheView, SeekMode, ShuttleKey, SpeechModel, SpeechModelInfo, SubtitleImport,
+    TextTemplate, TranscriptionSettings, UpdateInfo, VoiceInfo,
 };
 use super::types::{AudioInput, InputChannel, RecorderInfo};
 use crate::archive;
 use crate::captions::{self, TranscriptionEnv};
+use crate::cutout::Cutouts;
 use crate::export;
 use crate::import;
 use crate::logging::LogDir;
@@ -2701,6 +2702,143 @@ pub fn get_proxy_states(state: State<'_, AppState>) -> ProxyStates {
         .map_or_else(ProxyStates::default, |derived| derived.states())
 }
 
+fn cutouts(state: &AppState) -> Result<std::sync::Arc<Cutouts>, IpcError> {
+    let cutouts = state.cutouts.clone();
+    cutouts.ok_or_else(|| IpcError::Unavailable("no preview engine, no cutouts".into()))
+}
+
+/// The models that make cutouts and whether each is downloaded (and how much of an interrupted
+/// download is on disk). Fails with `unavailable` without a preview engine.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn list_cutout_models(
+    state: State<'_, AppState>,
+) -> Result<Vec<CutoutModelInfo>, IpcError> {
+    let cutouts = cutouts(&state)?;
+    Ok(tauri::async_runtime::spawn_blocking(move || cutouts.models()).await?)
+}
+
+/// Whether the cutouts of the project's clips are prepared, for every clip with an enabled effect
+/// that reads one (`EffectInfo.matte`); later changes come as `cutoutStatesChanged`. Empty without a
+/// preview engine.
+#[tauri::command]
+#[specta::specta]
+pub fn get_cutout_states(state: State<'_, AppState>) -> CutoutStates {
+    let cutouts = state.cutouts.as_ref();
+    cutouts.map_or_else(CutoutStates::default, |cutouts| cutouts.states())
+}
+
+/// Prepares the missing cutouts of `clips` (empty: of every clip of the whole project that needs one,
+/// without those whose media is offline); returns the job id at once (kind `cutout`). The project does
+/// not change, so there is nothing to undo; what is finished stays when the job is cancelled, and the
+/// next one goes on from there. The job waits while something is played, recorded or exported.
+/// Progress: stage `downloadingModel` (only with a model missing), then `cuttingOut`. A clip that is
+/// already prepared is fine.
+///
+/// Errors (immediate): `busy` (a cutout job runs), `invalidEdit` (an unknown clip or one that needs no
+/// cutout, or no clip needs one), `unavailable` (media offline or changed; a model is not downloaded
+/// and `allowDownload` is false; more than 60 minutes are missing; no preview engine). Job results:
+/// `cancelled` (also when the project was closed or replaced, or the cache cleared), `network`,
+/// `modelRejected`, `diskFull`, `cacheFull`, `io`, `unavailable` (the media file went offline or
+/// changed meanwhile), `internal` (a model could not run).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn start_cutout(
+    state: State<'_, AppState>,
+    clips: Vec<ClipId>,
+    allow_download: bool,
+) -> Result<JobId, IpcError> {
+    let cutouts = cutouts(&state)?;
+    tauri::async_runtime::spawn_blocking(move || cutouts.start(&clips, allow_download)).await?
+}
+
+/// Sets what the cutout of a clip shows (`setCutout`); with `removeBackground` it also adds the
+/// background removal, first of the clip's effects, unless it has one: one undo step. Switch the
+/// removal off and on with the effect commands. Then call `startCutout`.
+///
+/// Errors: `trackLocked`, `invalidEdit` (an unknown clip or one that does not draw; an object that is
+/// not a tracked object of the clip's media; a looped clip or a photo with an object; invalid marks;
+/// nothing would change), `unavailable` (the background removal package is missing).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn set_cutout_subject(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clip: ClipId,
+    subject: app_core::cutout::CutoutSubject,
+    remove_background: bool,
+) -> Result<(), IpcError> {
+    let effect = remove_background
+        .then(|| background_removal(&state.effects))
+        .transpose()?;
+    state.edit(&app, |doc| {
+        let command = app_core::command::SetCutoutSubject::new(clip, subject, effect);
+        doc.execute(Box::new(command)).map(Some)
+    })?;
+    Ok(())
+}
+
+fn background_removal(catalog: &app_core::effects::EffectCatalog) -> Result<EffectRef, IpcError> {
+    let missing = || IpcError::Unavailable("the background removal package is missing".into());
+    let id: EffectId = app_core::effects::CUTOUT.parse().map_err(|_| missing())?;
+    let version = catalog.get(&id).ok_or_else(missing)?.version;
+    Ok(EffectRef { id, version })
+}
+
+/// Adds one brush stroke to an object cutout (`cutoutMarks`): `points` (1..=8) in the upright source
+/// picture (0..1, y down), as the clip shows it at timeline time `at`. They move with the object and
+/// hold for the whole clip. Everything has to be prepared again, so call `startCutout` afterwards.
+///
+/// Errors: `trackLocked`, `invalidEdit` (an unknown clip; not an object cutout; no or more than 8
+/// points; `at` outside the clip or the time the object was tracked; a point further than one box
+/// length from the object; more than 32 marks together).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn add_cutout_marks(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clip: ClipId,
+    at: Time,
+    points: Vec<app_core::Vec2>,
+    keep: bool,
+) -> Result<(), IpcError> {
+    let at = ipc_position(at)?;
+    if points.len() > MAX_STROKE_MARKS {
+        return Err(IpcError::InvalidEdit(format!(
+            "more than {MAX_STROKE_MARKS} points"
+        )));
+    }
+    state.edit(&app, |doc| {
+        let command = app_core::command::AddCutoutMarks::new(clip, at, points, keep);
+        doc.execute(Box::new(command)).map(Some)
+    })?;
+    Ok(())
+}
+
+/// The most marks one brush stroke gives.
+const MAX_STROKE_MARKS: usize = 8;
+
+/// Removes all brush marks of an object cutout (`cutoutMarks`). Errors: `trackLocked`, `invalidEdit`
+/// (an unknown clip, or no marks).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn clear_cutout_marks(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clip: ClipId,
+) -> Result<(), IpcError> {
+    state.edit(&app, |doc| {
+        let command = app_core::command::ClearCutoutMarks::new(clip);
+        doc.execute(Box::new(command)).map(Some)
+    })?;
+    Ok(())
+}
+
 /// Renders the heavy parts of the open timeline for the preview now, ahead of automatic work and
 /// also when `autoRenderCache` is off. Returns the job at once (kind `renderCache`, stage
 /// `renderingPreview`): the one already at it, or a new one, which ends quickly when nothing is
@@ -2980,6 +3118,10 @@ pub async fn clear_cache(state: State<'_, AppState>) -> Result<CacheInfo, IpcErr
     let stats = tauri::async_runtime::spawn_blocking({
         let root = root.clone();
         let derived = state.derived.clone();
+        // It would go on writing into the folder that is being emptied.
+        if let Some(cutouts) = &state.cutouts {
+            cutouts.cancel();
+        }
         move || {
             let delete = || {
                 preferences::clear_cache(&root)?;
@@ -3465,6 +3607,7 @@ pub async fn suggest_covers(
         fonts: state.fonts.handle.clone(),
         catalog: std::sync::Arc::clone(&state.effects),
         luts: state.luts.clone(),
+        mattes: state.mattes.clone(),
         load: std::sync::Arc::new(crate::face_blur::load_yunet),
     };
     let (project, _) = state.root_at_revision();

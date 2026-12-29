@@ -40,6 +40,7 @@ const SPOTLIGHT = {
   slots: [],
   looping: false,
   textOnly: false,
+  matte: false,
   hidden: false,
 } satisfies EffectInfo_Serialize;
 

@@ -981,6 +981,58 @@ export const commands = {
 	 */
 	getProxyStates: (options?: InvokeOptions) => __TAURI_INVOKE<ProxyStates>("get_proxy_states", undefined, options),
 	/**
+	 *  The models that make cutouts and whether each is downloaded (and how much of an interrupted
+	 *  download is on disk). Fails with `unavailable` without a preview engine.
+	 */
+	listCutoutModels: (options?: InvokeOptions) => __TAURI_INVOKE<CutoutModelInfo_Serialize[]>("list_cutout_models", undefined, options),
+	/**
+	 *  Whether the cutouts of the project's clips are prepared, for every clip with an enabled effect
+	 *  that reads one (`EffectInfo.matte`); later changes come as `cutoutStatesChanged`. Empty without a
+	 *  preview engine.
+	 */
+	getCutoutStates: (options?: InvokeOptions) => __TAURI_INVOKE<CutoutStates>("get_cutout_states", undefined, options),
+	/**
+	 *  Prepares the missing cutouts of `clips` (empty: of every clip of the whole project that needs one,
+	 *  without those whose media is offline); returns the job id at once (kind `cutout`). The project does
+	 *  not change, so there is nothing to undo; what is finished stays when the job is cancelled, and the
+	 *  next one goes on from there. The job waits while something is played, recorded or exported.
+	 *  Progress: stage `downloadingModel` (only with a model missing), then `cuttingOut`. A clip that is
+	 *  already prepared is fine.
+	 * 
+	 *  Errors (immediate): `busy` (a cutout job runs), `invalidEdit` (an unknown clip or one that needs no
+	 *  cutout, or no clip needs one), `unavailable` (media offline or changed; a model is not downloaded
+	 *  and `allowDownload` is false; more than 60 minutes are missing; no preview engine). Job results:
+	 *  `cancelled` (also when the project was closed or replaced, or the cache cleared), `network`,
+	 *  `modelRejected`, `diskFull`, `cacheFull`, `io`, `unavailable` (the media file went offline or
+	 *  changed meanwhile), `internal` (a model could not run).
+	 */
+	startCutout: (clips: ClipId[], allowDownload: boolean, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_cutout", { clips, allowDownload }, options),
+	/**
+	 *  Sets what the cutout of a clip shows (`setCutout`); with `removeBackground` it also adds the
+	 *  background removal, first of the clip's effects, unless it has one: one undo step. Switch the
+	 *  removal off and on with the effect commands. Then call `startCutout`.
+	 * 
+	 *  Errors: `trackLocked`, `invalidEdit` (an unknown clip or one that does not draw; an object that is
+	 *  not a tracked object of the clip's media; a looped clip or a photo with an object; invalid marks;
+	 *  nothing would change), `unavailable` (the background removal package is missing).
+	 */
+	setCutoutSubject: (clip: ClipId, subject: CutoutSubject_Deserialize, removeBackground: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_cutout_subject", { clip, subject, removeBackground }, options),
+	/**
+	 *  Adds one brush stroke to an object cutout (`cutoutMarks`): `points` (1..=8) in the upright source
+	 *  picture (0..1, y down), as the clip shows it at timeline time `at`. They move with the object and
+	 *  hold for the whole clip. Everything has to be prepared again, so call `startCutout` afterwards.
+	 * 
+	 *  Errors: `trackLocked`, `invalidEdit` (an unknown clip; not an object cutout; no or more than 8
+	 *  points; `at` outside the clip or the time the object was tracked; a point further than one box
+	 *  length from the object; more than 32 marks together).
+	 */
+	addCutoutMarks: (clip: ClipId, at: Time, points: Vec2[], keep: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("add_cutout_marks", { clip, at, points, keep }, options),
+	/**
+	 *  Removes all brush marks of an object cutout (`cutoutMarks`). Errors: `trackLocked`, `invalidEdit`
+	 *  (an unknown clip, or no marks).
+	 */
+	clearCutoutMarks: (clip: ClipId, options?: InvokeOptions) => __TAURI_INVOKE<null>("clear_cutout_marks", { clip }, options),
+	/**
 	 *  Renders the heavy parts of the open timeline for the preview now, ahead of automatic work and
 	 *  also when `autoRenderCache` is off. Returns the job at once (kind `renderCache`, stage
 	 *  `renderingPreview`): the one already at it, or a new one, which ends quickly when nothing is
@@ -1769,6 +1821,7 @@ export const events = {
 	autoReframeReport: makeEvent<AutoReframeReport, AutoReframeReport>("auto-reframe-report"),
 	beatDetectionReport: makeEvent<BeatDetectionReport_Serialize, BeatDetectionReport_Deserialize>("beat-detection-report"),
 	coverSuggestionReport: makeEvent<CoverSuggestionReport, CoverSuggestionReport>("cover-suggestion-report"),
+	cutoutStatesChanged: makeEvent<CutoutStatesChanged, CutoutStatesChanged>("cutout-states-changed"),
 	exportCapabilitiesChanged: makeEvent<ExportCapabilitiesChanged, ExportCapabilitiesChanged>("export-capabilities-changed"),
 	exportReport: makeEvent<ExportReport_Serialize, ExportReport_Deserialize>("export-report"),
 	faceBlurReport: makeEvent<FaceBlurReport, FaceBlurReport>("face-blur-report"),
@@ -2398,6 +2451,12 @@ export type ClipAnimations_Serialize = {
 	combo?: ClipAnimation,
 };
 
+/**  One clip of [`CutoutStates`]. */
+export type ClipCutout = {
+	clip: ClipId,
+	state: CutoutState,
+};
+
 /**  Identifies a clip within a project. */
 export type ClipId = string;
 
@@ -2821,6 +2880,104 @@ export type CurvePoint = {
 	speed: Speed,
 };
 
+/**
+ *  One point of a brush stroke that corrects an object cutout. It moves with the object and holds
+ *  for the whole clip.
+ */
+export type CutoutMark = {
+	/**
+	 *  In the region's box: (0, 0) its top left, (1, 1) its bottom right; [`CUTOUT_MARK_RANGE`]
+	 *  per axis.
+	 */
+	at: Vec2,
+	/**  `true`: this belongs to the object; `false`: it does not. */
+	keep: boolean,
+};
+
+/**  A model that makes cutouts (ADR-0017 §4). */
+export type CutoutModel = 
+/**  MODNet: everybody in the picture. */
+"people" | 
+/**  SlimSAM-77-uniform: one tracked object. */
+"object";
+
+/**  A cutout model and whether it is on this computer (`listCutoutModels`). */
+export type CutoutModelInfo = CutoutModelInfo_Serialize | CutoutModelInfo_Deserialize;
+
+/**  A cutout model and whether it is on this computer (`listCutoutModels`). */
+export type CutoutModelInfo_Deserialize = {
+	model: CutoutModel,
+	/**  Download size in bytes, a decimal string (ADR-0003 §3). */
+	bytes: string,
+	downloaded: boolean,
+	/**  Bytes of an interrupted download already on disk (decimal string), if any. */
+	partialBytes?: string | null,
+};
+
+/**  A cutout model and whether it is on this computer (`listCutoutModels`). */
+export type CutoutModelInfo_Serialize = {
+	model: CutoutModel,
+	/**  Download size in bytes, a decimal string (ADR-0003 §3). */
+	bytes: string,
+	downloaded: boolean,
+	/**  Bytes of an interrupted download already on disk (decimal string), if any. */
+	partialBytes: string | null,
+};
+
+/**  Whether the cutout of a clip is prepared. */
+export type CutoutState = 
+/**  Everything the clip shows is prepared. */
+{ kind: "ready"; 
+/**  The object is not tracked over all of what the clip shows; nothing is kept there. */
+gaps: boolean } | 
+/**  `startCutout` has something to do. */
+{ kind: "missing"; 
+/**  It was prepared before the clip was changed (e.g. trimmed longer, or a brush stroke). */
+outdated: boolean } | 
+/**  The running job prepares what is missing. */
+{ kind: "preparing" } | 
+/**  Cannot be prepared: the media file is offline or changed. */
+{ kind: "unavailable" };
+
+/**  The cutouts of the open project (`getCutoutStates`, `cutoutStatesChanged`). */
+export type CutoutStates = {
+	/**  Grows with every change. Ignore states older than the ones you have. */
+	revision: number,
+	/**  Every clip with an enabled effect that reads its cutout, those inside compound clips too. */
+	clips: ClipCutout[],
+};
+
+/**
+ *  The cutout state of a clip changed. Carries all clips that need one. Drop one whose `revision` is
+ *  older than the one shown.
+ */
+export type CutoutStatesChanged = CutoutStates;
+
+/**  What the matte of a clip shows (F4.01, F4.02). Not animatable. */
+export type CutoutSubject = CutoutSubject_Serialize | CutoutSubject_Deserialize;
+
+/**  What the matte of a clip shows (F4.01, F4.02). Not animatable. */
+export type CutoutSubject_Deserialize = 
+/**  Everybody in the picture. */
+{ kind: "people" } | 
+/**  One tracked object. */
+{ kind: "object"; 
+/**  A `TrackedRegion` of kind `Object` of the clip's media. */
+region: TrackedRegionId; 
+/**  Brush marks, in the order they were made; at most [`MAX_CUTOUT_MARKS`]. */
+marks?: CutoutMark[] };
+
+/**  What the matte of a clip shows (F4.01, F4.02). Not animatable. */
+export type CutoutSubject_Serialize = 
+/**  Everybody in the picture. */
+{ kind: "people" } | 
+/**  One tracked object. */
+{ kind: "object"; 
+/**  A `TrackedRegion` of kind `Object` of the clip's media. */
+region: TrackedRegionId; 
+/**  Brush marks, in the order they were made; at most [`MAX_CUTOUT_MARKS`]. */
+marks?: CutoutMark[] };
+
 /**  How far and how fast a track is turned down while others speak (F3.16). */
 export type DuckSettings = DuckSettings_Serialize | DuckSettings_Deserialize;
 
@@ -2949,6 +3106,11 @@ export type EffectInfo_Deserialize = {
 	 *  offered for titles and captions only; `setClipAnimation` skips other clips.
 	 */
 	textOnly: boolean,
+	/**
+	 *  It reads the clip's cutout: with it enabled the clip is in `CutoutStates`, and it does nothing
+	 *  where the cutout is not prepared.
+	 */
+	matte: boolean,
 };
 
 /**
@@ -2984,6 +3146,11 @@ export type EffectInfo_Serialize = {
 	 *  offered for titles and captions only; `setClipAnimation` skips other clips.
 	 */
 	textOnly: boolean,
+	/**
+	 *  It reads the clip's cutout: with it enabled the clip is in `CutoutStates`, and it does nothing
+	 *  where the cutout is not prepared.
+	 */
+	matte: boolean,
 };
 
 /**  Identifies an effect instance; unique within the project (its own namespace, design §4.2). */
@@ -3349,6 +3516,8 @@ export type ExportErrorKind =
 "gpu" | 
 /**  The cover image could not be read or decoded. */
 "coverFailed" | 
+/**  A prepared cutout disappeared or broke during the export: prepare it again. */
+"cutoutMissing" | 
 /**  A bug; details are in the log. */
 "internal";
 
@@ -3390,7 +3559,12 @@ export type ExportIssue =
  *  Blocking: the cover image does not exist, is a folder, is not an absolute path, or has
  *  another extension than `.jpg`, `.jpeg`, `.png`, `.webp`, `.bmp`.
  */
-{ kind: "coverMissing" };
+{ kind: "coverMissing" } | 
+/**
+ *  Blocking, one per clip: an effect of a visible clip in the exported part needs a cutout that is
+ *  not (completely) prepared: offer `startCutout`. The clip may lie inside a compound clip.
+ */
+{ kind: "cutoutNotReady"; clip: ClipId };
 
 /**  How an export ended (`exportReport`); a cancelled export has no report. */
 export type ExportOutcome = ExportOutcome_Serialize | ExportOutcome_Deserialize;
@@ -4089,7 +4263,11 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 /**  Moving clips to where their sound matches another clip's (F3.58). */
 "syncByAudio" | 
 /**  Going back to a saved version of the project (F3.59). */
-"restoreVersion";
+"restoreVersion" | 
+/**  Choosing what a clip's cutout shows, people or a tracked object (F4.01, F4.02). */
+"setCutout" | 
+/**  One stroke of the cutout brush, or clearing its marks (F4.02). */
+"cutoutMarks";
 
 export type HistoryState = HistoryState_Serialize | HistoryState_Deserialize;
 
@@ -4197,7 +4375,7 @@ export type IpcError =
 { kind: "busy"; message: string } | 
 /**  A download failed (no connection, server error). Starting again resumes it. */
 { kind: "network"; message: string } | 
-/**  A downloaded speech model failed its size or SHA-256 check; the file was deleted. */
+/**  A downloaded model failed its size or SHA-256 check; the file was deleted. */
 { kind: "modelRejected"; message: string } | 
 /**  A subtitle file had nothing usable (not SRT/ASS/LRC, or no caption with valid times). */
 { kind: "invalidSubtitles"; message: string } | 
@@ -4263,7 +4441,9 @@ export type JobKind = "import" | "mediaCheck" | "previews" | "relink" | "extract
 /**  Moving clips inside a canvas of another ratio so that their subject stays in view. */
 "autoReframe" | 
 /**  Looking for frames that make a good cover. */
-"coverSuggestion" | "export" | "encoderProbe" | 
+"coverSuggestion" | 
+/**  Cutting people or an object out of clips. */
+"cutout" | "export" | "encoderProbe" | 
 /**  Making a smaller copy of heavy media for the preview. */
 "proxy" | 
 /**  Rendering heavy timeline parts ahead for the preview. */
@@ -4346,7 +4526,7 @@ export type JobStage =
 "exportEncoding" | 
 /**  Export: flushing the encoders, finishing the MP4 and renaming it. No progress value. */
 "exportFinalizing" | 
-/**  Transcription: downloading the speech model; progress is bytes done / model size. */
+/**  Transcription and cutouts: downloading the models; progress is bytes done / size of all. */
 "downloadingModel" | 
 /**
  *  Writing a media item's or the timeline's sound: extract audio (frames written / frames of
@@ -4375,6 +4555,8 @@ export type JobStage =
 "findingSubject" | 
 /**  Cover suggestions (`suggestCovers`): frames looked at / all. */
 "choosingCover" | 
+/**  Cutouts (`startCutout`): frames cut out / all that were missing. */
+"cuttingOut" | 
 /**
  *  Measuring loudness: of the whole timeline (`measureLoudness`, samples done / samples), or
  *  before normalising (`normalizeLoudness`, `normalizeClips`; may jump to its end).
@@ -5285,6 +5467,19 @@ export type PreviewCursor =
 /**  The rotation handle (shown as a crosshair: there are no custom cursors). */
 "rotate" | "notAllowed";
 
+/**
+ *  The brush of `setPreviewOverlay` (design `local-cutout.md` §7): the stored marks of `clip` where the
+ *  object is at the paused frame, and the stroke being drawn; green keeps, red removes. Without a
+ *  `region` target `PreviewLayout.region` maps this clip.
+ */
+export type PreviewCutoutTarget = {
+	clip: ClipId,
+	/**  The stroke so far, in source UV; empty when nothing is drawn. At most 1024 points are shown. */
+	draft: Vec2[],
+	/**  Whether the stroke keeps or removes. */
+	keep: boolean,
+};
+
 /**  A face box on screen (`PreviewLayout.faces`). */
 export type PreviewFace = {
 	region: TrackedRegionId,
@@ -5554,6 +5749,8 @@ export type PreviewOverlay_Deserialize = {
 	region?: PreviewRegionTarget_Deserialize | null,
 	/**  The numbered face boxes to draw on a clip (task 0775). `null`: none. */
 	faces?: PreviewFacesTarget | null,
+	/**  The brush of an object cutout to draw on a clip (task 0930). `null`: none. */
+	cutout?: PreviewCutoutTarget | null,
 };
 
 /**
@@ -5585,6 +5782,8 @@ export type PreviewOverlay_Serialize = {
 	region: PreviewRegionTarget_Serialize | null,
 	/**  The numbered face boxes to draw on a clip (task 0775). `null`: none. */
 	faces: PreviewFacesTarget | null,
+	/**  The brush of an object cutout to draw on a clip (task 0930). `null`: none. */
+	cutout: PreviewCutoutTarget | null,
 };
 
 /**
@@ -5663,7 +5862,8 @@ export type PreviewRect = {
 };
 
 /**
- *  The source-UV mapping of `setPreviewOverlay.region.clip` (`PreviewLayout.region`): the source
+ *  The source-UV mapping of `setPreviewOverlay.region.clip`, or without one of
+ *  `setPreviewOverlay.cutout.clip` (`PreviewLayout.region`): the source
  *  UV `(u, v)` (0..1 over the whole upright source, before crop) is at
  *  `origin + u * uAxis + v * vAxis` in preview-window pixels, as in `PreviewMask`.
  */
@@ -7463,6 +7663,11 @@ export type VisualProps_Deserialize = {
 	 *  schema v25, design `object-removal.md` §5). An id may name nothing. Omitted from JSON when empty.
 	 */
 	removals?: ObjectRemovalId[],
+	/**
+	 *  What the clip's matte shows, for the effects that read one (F4.01, F4.02, schema v26, design
+	 *  `local-cutout.md`). Not animatable. Omitted from JSON for people.
+	 */
+	cutout?: CutoutSubject_Deserialize,
 };
 
 /**  Visual properties of a clip that draws (everything on video and text tracks). */
@@ -7503,6 +7708,11 @@ export type VisualProps_Serialize = {
 	 *  schema v25, design `object-removal.md` §5). An id may name nothing. Omitted from JSON when empty.
 	 */
 	removals?: ObjectRemovalId[],
+	/**
+	 *  What the clip's matte shows, for the effects that read one (F4.01, F4.02, schema v26, design
+	 *  `local-cutout.md`). Not animatable. Omitted from JSON for people.
+	 */
+	cutout?: CutoutSubject_Serialize,
 };
 
 /**
@@ -7701,6 +7911,12 @@ export type MockCommandHandlers = {
     generateProxies: (args: { media: MediaId[] }) => JobId[] | Promise<JobId[]>,
     removeProxies: (args: { media: MediaId[] }) => null | Promise<null>,
     getProxyStates: () => ProxyStates | Promise<ProxyStates>,
+    listCutoutModels: () => CutoutModelInfo_Serialize[] | Promise<CutoutModelInfo_Serialize[]>,
+    getCutoutStates: () => CutoutStates | Promise<CutoutStates>,
+    startCutout: (args: { clips: ClipId[]; allowDownload: boolean }) => JobId | Promise<JobId>,
+    setCutoutSubject: (args: { clip: ClipId; subject: CutoutSubject_Deserialize; removeBackground: boolean }) => null | Promise<null>,
+    addCutoutMarks: (args: { clip: ClipId; at: Time; points: Vec2[]; keep: boolean }) => null | Promise<null>,
+    clearCutoutMarks: (args: { clip: ClipId }) => null | Promise<null>,
     renderPreviewCache: () => JobId | Promise<JobId>,
     clearPreviewCache: () => null | Promise<null>,
     getRenderCache: () => RenderCacheView | Promise<RenderCacheView>,
@@ -7935,6 +8151,12 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "generate_proxies": return mockCommandHandler(mockHandlers.generateProxies, "generate_proxies", args);
             case "remove_proxies": return mockCommandHandler(mockHandlers.removeProxies, "remove_proxies", args);
             case "get_proxy_states": return mockCommandHandler(mockHandlers.getProxyStates, "get_proxy_states", args);
+            case "list_cutout_models": return mockCommandHandler(mockHandlers.listCutoutModels, "list_cutout_models", args);
+            case "get_cutout_states": return mockCommandHandler(mockHandlers.getCutoutStates, "get_cutout_states", args);
+            case "start_cutout": return mockCommandHandler(mockHandlers.startCutout, "start_cutout", args);
+            case "set_cutout_subject": return mockCommandHandler(mockHandlers.setCutoutSubject, "set_cutout_subject", args);
+            case "add_cutout_marks": return mockCommandHandler(mockHandlers.addCutoutMarks, "add_cutout_marks", args);
+            case "clear_cutout_marks": return mockCommandHandler(mockHandlers.clearCutoutMarks, "clear_cutout_marks", args);
             case "render_preview_cache": return mockCommandHandler(mockHandlers.renderPreviewCache, "render_preview_cache", args);
             case "clear_preview_cache": return mockCommandHandler(mockHandlers.clearPreviewCache, "clear_preview_cache", args);
             case "get_render_cache": return mockCommandHandler(mockHandlers.getRenderCache, "get_render_cache", args);

@@ -565,6 +565,7 @@ fn render_frame(
     renderer.set_catalog(Arc::clone(&state.effects));
     renderer.set_fonts(state.fonts.handle.clone());
     renderer.set_luts(state.luts.clone());
+    renderer.set_mattes(state.mattes.clone());
     let rendered = renderer
         .render_frame(&project, frame, (width, height), OutputFormat::Rgba8)
         .map_err(|err| format!("cannot render the frame: {err}"))?;

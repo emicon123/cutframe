@@ -580,6 +580,33 @@ fn only_media_that_is_shown_counts_as_used_in_a_range() {
     assert_eq!(used(&dissolve, 0, 26), [1, 3], "the next clip's handle");
 }
 
+#[test]
+fn hidden_tracks_and_what_a_compound_does_not_show_are_not_visible() {
+    let named = |name: &str, start, duration| {
+        Clip::color(name, frame(start), frame(duration), Rgba8::BLACK)
+    };
+    let mut inner = sixty_frames();
+    inner.tracks[0].clips = vec![named("early", 0, 20), named("late", 40, 20)];
+    let mut covered = Track::new(TrackKind::Video, "Video 2");
+    covered.clips.push(named("covered", 0, 60));
+    covered.hidden = true;
+    inner.tracks.push(covered);
+    let mut compound = compound_clip(20, 40, 100, false);
+    *compound.source.timeline_mut().unwrap() = inner;
+    // On screen: frames 10..50, of which 30..50 show "late".
+    let (mut project, _) = project_with(compound);
+    project.tracks[0].clips.push(named("after", 50, 10));
+    let mut names = |from, to, hidden| -> Vec<String> {
+        project.tracks[0].hidden = hidden;
+        let clips = project.visible_clips_in(frame(from), frame(to));
+        clips.into_iter().map(|c| c.name.clone()).collect()
+    };
+    assert_eq!(names(0, 100, false), ["late", "after"]);
+    assert_eq!(names(0, 30, false), [] as [&str; 0]);
+    assert_eq!(names(35, 36, false), ["late"]);
+    assert_eq!(names(0, 100, true), [] as [&str; 0]);
+}
+
 fn whole_range(source: &ClipSource) -> ClipSource {
     let mut source = source.clone();
     if let ClipSource::Compound { source_in, .. } = &mut source {

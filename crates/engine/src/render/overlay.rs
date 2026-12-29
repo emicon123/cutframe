@@ -25,8 +25,10 @@ use bytemuck::{Pod, Zeroable};
 
 use super::plan::RenderPlan;
 
+mod cutout;
 mod extras;
 mod region;
+pub use cutout::{CutoutTarget, LayoutCutout};
 pub use extras::{CanvasGuides, LayoutMask, MASK_EFFECT, MaskTarget};
 pub use region::{FaceMark, FacesTarget, LayoutFace, LayoutRegion, RegionBox, RegionTarget};
 
@@ -43,6 +45,8 @@ pub const MAX_PIXEL_RATIO: f32 = 8.0;
 pub const MAX_GUIDES: usize = 32;
 /// At most this many face boxes are drawn; more are ignored.
 pub const MAX_FACES: usize = 256;
+/// At most this many points of a brush stroke are drawn; more are ignored.
+pub const MAX_STROKE_POINTS: usize = 1024;
 /// Distance of the rotation handle from the midpoint of the layer's top edge, logical pixels.
 pub const ROTATE_HANDLE_DISTANCE: f32 = 24.0;
 
@@ -102,6 +106,8 @@ pub struct PreviewOverlay {
     pub region: Option<RegionTarget>,
     /// The numbered boxes of the faces to choose from (task 0775), if any.
     pub faces: Option<FacesTarget>,
+    /// The brush marks of an object cutout and the stroke being drawn (task 0930), if any.
+    pub cutout: Option<CutoutTarget>,
 }
 
 impl Default for PreviewOverlay {
@@ -115,6 +121,7 @@ impl Default for PreviewOverlay {
             mask: None,
             region: None,
             faces: None,
+            cutout: None,
         }
     }
 }
@@ -127,6 +134,10 @@ impl PreviewOverlay {
         self.guides.truncate(MAX_GUIDES);
         if let Some(faces) = &mut self.faces {
             faces.marks.truncate(MAX_FACES);
+        }
+        if let Some(cutout) = &mut self.cutout {
+            cutout.draft.retain(|p| p.x.is_finite() && p.y.is_finite());
+            cutout.draft.truncate(MAX_STROKE_POINTS);
         }
         self.pixel_ratio = if self.pixel_ratio.is_finite() {
             self.pixel_ratio.clamp(MIN_PIXEL_RATIO, MAX_PIXEL_RATIO)
@@ -157,10 +168,13 @@ pub struct PreviewLayout {
     /// The handles of [`PreviewOverlay::mask`] when its clip is the handle clip (task 0560).
     pub mask: Option<LayoutMask>,
     /// The source-UV mapping of [`PreviewOverlay::region`]'s clip and its boxes, when the clip
-    /// has an exposed layer at the frame (task 0766), with or without handles.
+    /// has an exposed layer at the frame (task 0766), with or without handles. Without a region
+    /// target it is the mapping of [`PreviewOverlay::cutout`]'s clip.
     pub region: Option<LayoutRegion>,
     /// The boxes of [`PreviewOverlay::faces`] that are in the picture at the frame.
     pub faces: Vec<LayoutFace>,
+    /// The marks and the stroke of [`PreviewOverlay::cutout`], when its clip has an exposed layer.
+    pub cutout: Option<LayoutCutout>,
 }
 
 /// One layer of a [`PreviewLayout`].
@@ -273,7 +287,15 @@ pub fn layout(
             }),
         _ => None,
     };
-    let region = match (plan, overlay.region) {
+    let mapped = overlay.region.or_else(|| {
+        let clip = overlay.cutout.as_ref()?.clip;
+        Some(RegionTarget {
+            clip,
+            draft: None,
+            tracked: None,
+        })
+    });
+    let region = match (plan, mapped) {
         (Some(plan), Some(target)) => plan
             .layers
             .iter()
@@ -293,6 +315,15 @@ pub fn layout(
             }),
         _ => Vec::new(),
     };
+    let cutout = plan
+        .zip(overlay.cutout.as_ref())
+        .and_then(|(plan, target)| {
+            let mut layers = plan.layers.iter().enumerate();
+            let (_, layer) = layers.find(|(index, layer)| {
+                layer.clip == target.clip && exposed(plan, *index, overlay)
+            })?;
+            Some(cutout::layout_cutout(project, target, layer, to_window))
+        });
     PreviewLayout {
         canvas,
         canvas_rect: rect,
@@ -302,6 +333,7 @@ pub fn layout(
         mask,
         region,
         faces,
+        cutout,
     }
 }
 
@@ -434,6 +466,9 @@ pub fn tessellate(layout: &PreviewLayout, overlay: &PreviewOverlay) -> Vec<Overl
     region::draw_faces(&mut mesh, &layout.faces, ratio);
     if let Some(region) = &layout.region {
         region::draw_region(&mut mesh, region, ratio);
+    }
+    if let Some(cutout) = &layout.cutout {
+        cutout::draw_cutout(&mut mesh, cutout, ratio);
     }
     mesh.0
 }

@@ -17,7 +17,7 @@ use app_core::tracking::{
 use app_core::{ClipFields, FrameRate, Rational, Rgba8, Speed, Transition};
 
 use super::*;
-use crate::media::derived::{DerivedKind, DerivedStore};
+use crate::media::derived::{DerivedKind, DerivedStore, StoreError};
 use crate::render::{FetchPolicy, MattePlan};
 
 // ---- what a clip needs -------------------------------------------------------------------------
@@ -754,6 +754,36 @@ fn clearing_the_cache_is_noticed_on_refresh() {
         ..plan()
     };
     assert!(store.has(&made), "without a file");
+}
+
+#[test]
+fn looking_again_without_a_change_wakes_nobody() {
+    let root = TempRoot::new("refresh");
+    let store = MatteStore::default();
+    store.attach(root.files());
+    store.commit(KEY, ms(100), chunk(0, &[])).unwrap();
+    let before = store.generation();
+    store.refresh();
+    store.attach(root.files());
+    assert_eq!(store.generation(), before);
+}
+
+#[test]
+fn a_new_chunk_evicts_the_oldest_ones_that_are_not_pinned() {
+    let root = TempRoot::new("evict");
+    let files = root.files();
+    let store = MatteStore::default();
+    store.attach(files.clone());
+    store.commit(KEY, ms(100), chunk(0, &[])).unwrap();
+    store.commit(KEY, ms(100), chunk(1, &[])).unwrap();
+    store.pin(wanted(1..3).files());
+    files.set_limit(files.used_bytes().unwrap());
+    store.commit(KEY, ms(100), chunk(2, &[])).unwrap();
+    assert_eq!(store.missing(&wanted(0..3)), [0], "noticed at once");
+    store.pin(wanted(1..4).files());
+    let full = store.commit(KEY, ms(100), chunk(3, &[]));
+    assert!(matches!(full, Err(StoreError::CacheFull)), "{full:?}");
+    assert_eq!(store.missing(&wanted(0..4)), [0, 3]);
 }
 
 #[test]

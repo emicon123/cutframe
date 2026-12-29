@@ -69,7 +69,7 @@ pub enum IpcError {
     /// A download failed (no connection, server error). Starting again resumes it.
     #[error("{0}")]
     Network(String),
-    /// A downloaded speech model failed its size or SHA-256 check; the file was deleted.
+    /// A downloaded model failed its size or SHA-256 check; the file was deleted.
     #[error("{0}")]
     ModelRejected(String),
     /// A subtitle file had nothing usable (not SRT/ASS/LRC, or no caption with valid times).

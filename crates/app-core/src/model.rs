@@ -1491,6 +1491,19 @@ impl Project {
         found
     }
 
+    /// The clips whose picture is drawn in `from..to` of the timeline, in timeline order, those inside
+    /// a compound included when its own range shows them. As [`Self::media_in`], but without hidden
+    /// tracks.
+    pub fn visible_clips_in(&self, from: Time, to: Time) -> Vec<&Clip> {
+        let mut found = Vec::new();
+        self.timeline().clips_in(from, to, false, &mut |clip| {
+            if clip.visual.is_some() && clip.source.timeline().is_none() {
+                found.push(clip);
+            }
+        });
+        found
+    }
+
     /// Every clip of the project, each compound followed by the clips inside it.
     pub fn all_clips(&self) -> impl Iterator<Item = &Clip> {
         self.clips().flat_map(Clip::with_nested)
@@ -1590,10 +1603,22 @@ impl Project {
     }
 }
 
-impl TimelineRef<'_> {
+impl<'a> TimelineRef<'a> {
     /// [`Project::media_in`], adding to `found`.
     fn media_in(self, from: Time, to: Time, found: &mut Vec<MediaId>) {
-        for track in self.tracks {
+        self.clips_in(from, to, true, &mut |clip| {
+            if let Some(media) = clip.source.media()
+                && !found.contains(&media)
+            {
+                found.push(media);
+            }
+        });
+    }
+
+    /// Hands `visit` every clip that is used in `from..to`, transition handles included, each compound
+    /// before the clips its own range shows. `hidden`: also those of hidden tracks.
+    fn clips_in(self, from: Time, to: Time, hidden: bool, visit: &mut dyn FnMut(&'a Clip)) {
+        for track in self.tracks.iter().filter(|track| hidden || !track.hidden) {
             // How far the transition of the clip before reaches into the one after it.
             let mut lead = Time::ZERO;
             for clip in &track.clips {
@@ -1610,11 +1635,8 @@ impl TimelineRef<'_> {
                 if first > last {
                     continue;
                 }
-                if let Some(media) = clip.source.media() {
-                    if !found.contains(&media) {
-                        found.push(media);
-                    }
-                } else if let Some(timeline) = clip.source.timeline()
+                visit(clip);
+                if let Some(timeline) = clip.source.timeline()
                     && let (Some(a), Some(b)) = (
                         clip.nested_frame_time(first, Time(1)),
                         clip.nested_frame_time(last, Time(1)),
@@ -1622,7 +1644,7 @@ impl TimelineRef<'_> {
                 {
                     timeline
                         .view()
-                        .media_in(a.min(b), a.max(b) + Time(1), found);
+                        .clips_in(a.min(b), a.max(b) + Time(1), hidden, visit);
                 }
             }
         }

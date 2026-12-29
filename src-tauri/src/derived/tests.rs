@@ -8,6 +8,7 @@ use app_core::command::{AddMedia, RemoveMedia};
 use app_core::media::{MediaPath, samples};
 use app_core::{Clip, Document, Timeline};
 use engine::export::encoders::{EncoderFilter, EncoderKind, OptionSet, ProbeReport};
+use engine::media::mattes::{ChunkBuilder, MatteKey, Need, chunk_start};
 
 use super::*;
 use crate::ipc::events::JobFinished;
@@ -40,6 +41,9 @@ pub(super) struct Host {
     pub revision: Arc<AtomicU64>,
     pub playhead: Arc<Mutex<Time>>,
     pub luts: engine::render::LutStore,
+    pub mattes: MatteStore,
+    /// How often it heard that matte files changed.
+    pub matte_changes: Arc<AtomicU64>,
     pub views: Arc<Mutex<Vec<RenderCacheView>>>,
 }
 
@@ -53,6 +57,8 @@ impl Host {
             revision: Arc::new(AtomicU64::new(1)),
             playhead: Arc::default(),
             luts: Default::default(),
+            mattes: Default::default(),
+            matte_changes: Arc::default(),
             views: Arc::default(),
         }
     }
@@ -83,6 +89,7 @@ impl DerivedHost for Host {
             project: lock(&self.app.document).snapshot(),
             revision: self.revision.load(Ordering::Relaxed),
             luts: self.luts.clone(),
+            mattes: self.mattes.clone(),
             fonts: engine::text::FontLibraryHandle::empty(),
             catalog: Arc::default(),
             gpu: self.gpu.clone(),
@@ -95,6 +102,10 @@ impl DerivedHost for Host {
 
     fn render_cache_changed(&self, event: RenderCacheChanged) {
         lock(&self.views).push(event.0);
+    }
+
+    fn matte_files_changed(&self) {
+        self.matte_changes.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -152,6 +163,7 @@ impl Fixture {
             Arc::new(EncoderProbe::with_runner(open_h264)),
             &preferences,
             dir.path().join("cache"),
+            host.mattes.clone(),
             (
                 fake_maker(Arc::clone(&script)),
                 Box::new(|_, _, _| unreachable!("no GPU, no segments")),
@@ -660,6 +672,76 @@ fn clearing_takes_the_files_from_the_preview_before_deleting() {
     f.wait_state(&b, ProxyState::Ready);
 }
 
+/// One matte that no project needs, and what asks for it.
+fn matte(f: &Fixture, number: i64) -> Need {
+    let (key, step) = (MatteKey::synthetic(1), Time::from_seconds(4));
+    let mut chunk = ChunkBuilder::new(number, (16, 16)).unwrap();
+    let start = chunk_start(number);
+    chunk.push(start, false, &[255; 256]).unwrap();
+    let chunk = chunk.finish().unwrap();
+    f.host.mattes.commit(key, step, chunk).unwrap();
+    Need {
+        key,
+        step,
+        chunks: number..number + 1,
+        range: start..start + Time(1),
+    }
+}
+
+#[test]
+fn the_mattes_follow_the_cache_folder() {
+    let f = Fixture::new();
+    f.derived.sync();
+    let told = || f.host.matte_changes.load(Ordering::Relaxed);
+    assert_eq!(told(), 1, "attached at the start");
+    let need = matte(&f, 0);
+    let there = || f.host.mattes.contains(&need);
+    f.derived
+        .apply(&f.preferences, &f.dir.path().join("elsewhere"));
+    assert!(!there());
+    f.derived.apply(&f.preferences, &f.root());
+    assert!(there(), "found again");
+    assert_eq!(told(), 3);
+
+    let root = f.root();
+    let delete = move || std::fs::remove_dir_all(root);
+    f.derived.clear(delete).unwrap();
+    assert!(!there());
+    assert_eq!(told(), 4);
+    let again = matte(&f, 1);
+    assert!(f.host.mattes.contains(&again), "the new folder is in use");
+}
+
+#[test]
+fn mattes_that_make_room_for_others_are_noticed() {
+    let f = Fixture::new();
+    f.derived.sync();
+    let need = matte(&f, 0);
+    // A lower limit.
+    let settings = Settings {
+        limit: 1,
+        ..Settings::from(&f.preferences)
+    };
+    f.derived.apply_settings(settings, &f.root());
+    assert!(!f.host.mattes.contains(&need));
+    assert_eq!(f.host.matte_changes.load(Ordering::Relaxed), 2);
+
+    // A proxy.
+    let a = f.video("a.mp4", true);
+    let settings = Settings {
+        limit: estimated_bytes(&a.info) + 100,
+        ..settings
+    };
+    f.derived.apply_settings(settings, &f.root());
+    let need = matte(&f, 0);
+    f.add(std::slice::from_ref(&a));
+    f.derived.generate(&[a.id]).unwrap();
+    f.wait_state(&a, ProxyState::Ready);
+    f.wait_jobs_end();
+    assert!(!f.host.mattes.contains(&need));
+    until("told", || f.host.matte_changes.load(Ordering::Relaxed) == 3);
+}
+
 #[test]
 fn another_cache_folder_starts_empty_and_keeps_the_old_one() {
     let f = Fixture::new();
@@ -728,6 +810,8 @@ impl DerivedHost for StateHost {
     }
 
     fn render_cache_changed(&self, _: RenderCacheChanged) {}
+
+    fn matte_files_changed(&self) {}
 }
 
 #[test]
@@ -741,6 +825,7 @@ fn the_app_state_reports_every_change_of_the_media() {
         Arc::new(EncoderProbe::with_runner(open_h264)),
         &Preferences::default(),
         dir.path().to_owned(),
+        Default::default(),
     );
     let state = Arc::new(state.with_derived(Some(Arc::clone(&derived))));
     cell.set(Arc::clone(&state)).unwrap();
@@ -797,6 +882,7 @@ fn a_real_proxy_goes_through_the_job_lane_to_the_preview() {
         Arc::new(EncoderProbe::with_runner(open_h264)),
         &Preferences::default(),
         dir.path().to_owned(),
+        Default::default(),
     );
     lock(&host.app.document)
         .execute(Box::new(AddMedia::new(vec![asset.clone()])))

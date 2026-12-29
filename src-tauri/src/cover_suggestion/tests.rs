@@ -59,6 +59,7 @@ fn env() -> Env {
         fonts: FontLibraryHandle::default(),
         catalog: Arc::default(),
         luts: LutStore::default(),
+        mattes: Default::default(),
         load: Arc::new(load_yunet),
     }
 }

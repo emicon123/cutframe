@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use sha2::{Digest, Sha256};
 
 use crate::ipc::IpcError;
+use crate::ipc::types::CutoutModel;
 
 /// A downloadable file with its pinned content.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,24 +31,7 @@ pub trait Model {
 }
 
 /// Where the cutout models live, under the app data folder.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "for the cutout job, task 0930 step 7")
-)]
 pub const CUTOUT_DIR: &str = "models/cutout";
-
-/// The cutout models (ADR-0017 §4).
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "for the cutout job, task 0930 step 7")
-)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CutoutModel {
-    /// MODNet.
-    People,
-    /// SlimSAM-77-uniform: the encoder, then the decoder.
-    Object,
-}
 
 impl Model for CutoutModel {
     fn files(&self) -> Vec<ModelFile> {

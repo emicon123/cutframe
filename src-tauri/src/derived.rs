@@ -2,6 +2,8 @@
 //! derived video files, the rule that makes proxies without being asked, and the one place that
 //! tells the preview which files to read. The render cache is in [`render`].
 //!
+//! - The mattes of cutouts live in the same store: [`Slot`] attaches the app's [`MatteStore`] to it and
+//!   tells it when files were deleted. Which mattes there have to be is up to [`crate::cutout`].
 //! - Everything follows from [`Derived::sync`]: it compares the open project, the media statuses,
 //!   the preferences and the files in the store, publishes [`PreviewSources`], stops jobs nobody
 //!   needs any more and starts automatic ones. It runs on a worker whenever one of these changed,
@@ -34,6 +36,7 @@ use engine::export::plan::VideoCodec;
 use engine::export::run::run_export;
 use engine::media::MediaErrorKind;
 use engine::media::derived::{DerivedFile, DerivedKind, DerivedStore, PartialFile, StoreError};
+use engine::media::mattes::MatteStore;
 use engine::media::proxy::{
     Eligibility, ProxyError, ProxyObserver, eligibility, estimated_bytes, make_proxy,
 };
@@ -82,6 +85,8 @@ pub trait DerivedHost: Send + Sync + 'static {
     /// Where the timeline's playhead is.
     fn playhead(&self) -> Time;
     fn render_cache_changed(&self, event: RenderCacheChanged);
+    /// Matte files may have come or gone, or have another store. Must not block.
+    fn matte_files_changed(&self);
 }
 
 /// The app: [`AppState`], its preview and Tauri events.
@@ -128,6 +133,14 @@ impl DerivedHost for TauriDerivedHost {
     fn render_cache_changed(&self, event: RenderCacheChanged) {
         if let Err(err) = event.emit(&self.app) {
             tracing::warn!(%err, "failed to emit render-cache-changed");
+        }
+    }
+
+    fn matte_files_changed(&self) {
+        if let Some(state) = self.app.try_state::<AppState>()
+            && let Some(cutouts) = &state.cutouts
+        {
+            cutouts.queue_update();
         }
     }
 }
@@ -355,6 +368,10 @@ impl State {
 struct Slot {
     root: PathBuf,
     store: Option<DerivedStore>,
+    /// Follows `store`: it reads and writes the mattes there.
+    mattes: MatteStore,
+    /// The mattes got another store, or some were deleted, since the host was told last.
+    mattes_changed: bool,
 }
 
 impl Slot {
@@ -364,9 +381,31 @@ impl Slot {
                 .inspect_err(|err| tracing::error!(%err, root = %self.root.display(), "cannot open the video cache"))?;
             store.clean_up();
             tracing::info!(dir = %store.dir().display(), "video cache");
+            self.mattes.attach(store.clone());
+            self.mattes_changed = true;
             self.store = Some(store);
         }
         Ok(self.store.as_ref().expect("opened above"))
+    }
+
+    /// [`DerivedStore::make_room`] of the open store.
+    fn make_room(&mut self, incoming: u64) -> Result<(), StoreError> {
+        let Some(store) = &self.store else {
+            return Ok(());
+        };
+        let freed = store.make_room(incoming);
+        // Also when it was not enough: something may be gone.
+        if !matches!(freed, Ok(0)) {
+            self.mattes_deleted();
+        }
+        freed.map(drop)
+    }
+
+    /// Files were deleted, maybe mattes too.
+    fn mattes_deleted(&mut self) {
+        let before = self.mattes.generation();
+        self.mattes.refresh();
+        self.mattes_changed |= self.mattes.generation() != before;
     }
 }
 
@@ -530,6 +569,7 @@ impl Derived {
         probe: Arc<EncoderProbe>,
         preferences: &Preferences,
         cache_root: PathBuf,
+        mattes: MatteStore,
     ) -> Arc<Self> {
         Self::with_maker(
             host,
@@ -537,6 +577,7 @@ impl Derived {
             probe,
             preferences,
             cache_root,
+            mattes,
             (Box::new(make_proxy), Box::new(run_export)),
         )
     }
@@ -547,6 +588,7 @@ impl Derived {
         probe: Arc<EncoderProbe>,
         preferences: &Preferences,
         cache_root: PathBuf,
+        mattes: MatteStore,
         (maker, segment_maker): (Box<Maker>, Box<SegmentMaker>),
     ) -> Arc<Self> {
         Arc::new(Self {
@@ -558,6 +600,8 @@ impl Derived {
             slot: Mutex::new(Slot {
                 root: cache_root,
                 store: None,
+                mattes,
+                mattes_changed: false,
             }),
             reporting: Mutex::default(),
             state: Mutex::new(State {
@@ -641,7 +685,11 @@ impl Derived {
             }
             (state.settings, wanted, segments)
         };
-        let store = slot.open(settings.limit).ok();
+        let _ = slot.open(settings.limit);
+        if std::mem::take(&mut slot.mattes_changed) {
+            self.host.matte_files_changed();
+        }
+        let store = slot.store.as_ref();
         let look_up = |kind, hashes: Vec<String>| -> HashMap<String, DerivedFile> {
             hashes
                 .into_iter()
@@ -816,7 +864,7 @@ impl Derived {
             if store.get(DerivedKind::Proxy, hash).is_some() {
                 return Ok(());
             }
-            store.make_room(estimated_bytes(&asset.info))?;
+            slot.make_room(estimated_bytes(&asset.info))?;
             let out = store
                 .begin(DerivedKind::Proxy, hash)
                 .map_err(StoreError::from)?;
@@ -1023,6 +1071,7 @@ impl Derived {
                 Ok(0) => {}
                 Ok(bytes) => {
                     tracing::info!(bytes, "video cache trimmed to the new limit");
+                    slot.mattes_deleted();
                     self.sync_without(&mut slot, &HashSet::new());
                 }
                 Err(err) => tracing::warn!(%err, "cannot trim the video cache"),
@@ -1058,6 +1107,7 @@ impl Derived {
             }
         }
         let result = delete();
+        slot.mattes_deleted();
         lock(&self.state).clearing = false;
         // Opens the store again: `delete` removed its folders.
         self.sync_without(&mut slot, &HashSet::new());

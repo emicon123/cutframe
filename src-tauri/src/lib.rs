@@ -10,6 +10,7 @@ mod captions;
 #[cfg(test)]
 mod compound_tests;
 mod cover_suggestion;
+mod cutout;
 mod derived;
 mod e2e;
 mod effects;
@@ -66,13 +67,13 @@ use crate::derived::{Derived, TauriDerivedHost};
 use crate::ipc::commands;
 use crate::ipc::events::{
     AppInfoChanged, ArchiveReport, AudioLevels, AudioSyncReport, AutoReframeReport,
-    BeatDetectionReport, CoverSuggestionReport, ExportCapabilitiesChanged, ExportReport,
-    FaceBlurReport, FacesFoundReport, JobFinished, JobProgress, JobsChanged, LoudnessReport,
-    McpStatusChanged, MediaJobReport, ObjectRemovalReport, ObjectTrackingReport, OpenFileRequested,
-    PlaybackTick, PreviewLayout, PreviewPointer, ProjectChanged, ProxyLayersChanged,
-    ProxyStatesChanged, QuitRequested, RecorderStatus, RenderCacheChanged, SceneDetectionReport,
-    SilenceAnalysisReport, SoundJobReport, StabilizationReport, TextToSpeechReport,
-    TranscriptionReport, UpdateProgress,
+    BeatDetectionReport, CoverSuggestionReport, CutoutStatesChanged, ExportCapabilitiesChanged,
+    ExportReport, FaceBlurReport, FacesFoundReport, JobFinished, JobProgress, JobsChanged,
+    LoudnessReport, McpStatusChanged, MediaJobReport, ObjectRemovalReport, ObjectTrackingReport,
+    OpenFileRequested, PlaybackTick, PreviewLayout, PreviewPointer, ProjectChanged,
+    ProxyLayersChanged, ProxyStatesChanged, QuitRequested, RecorderStatus, RenderCacheChanged,
+    SceneDetectionReport, SilenceAnalysisReport, SoundJobReport, StabilizationReport,
+    TextToSpeechReport, TranscriptionReport, UpdateProgress,
 };
 use crate::jobs::{JobManager, Priority, TauriJobHost};
 use crate::preview::Preview;
@@ -213,6 +214,12 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::generate_proxies,
             commands::remove_proxies,
             commands::get_proxy_states,
+            commands::list_cutout_models,
+            commands::get_cutout_states,
+            commands::start_cutout,
+            commands::set_cutout_subject,
+            commands::add_cutout_marks,
+            commands::clear_cutout_marks,
             commands::render_preview_cache,
             commands::clear_preview_cache,
             commands::get_render_cache,
@@ -314,6 +321,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             JobsChanged,
             MediaJobReport,
             ProxyStatesChanged,
+            CutoutStatesChanged,
             RenderCacheChanged,
             ProxyLayersChanged,
             OpenFileRequested,
@@ -529,6 +537,7 @@ pub fn run() {
                 fonts.handle.clone(),
                 Arc::clone(&effects),
                 state.luts.clone(),
+                state.mattes.clone(),
             );
             // Only the preview reads proxies.
             let derived = preview.is_some().then(|| {
@@ -538,11 +547,23 @@ pub fn run() {
                     Arc::clone(&state.encoder_probe),
                     &preferences.get(),
                     preferences.cache_root(),
+                    state.mattes.clone(),
                 )
+            });
+            // The mattes lie in the same cache.
+            let cutouts = derived.is_some().then(|| {
+                Arc::new(cutout::Cutouts::new(
+                    cutout::TauriCutoutHost(app.handle().clone()),
+                    Arc::clone(&state.jobs),
+                    state.mattes.clone(),
+                    Arc::clone(&effects),
+                    cutout::models(&app_data_dir.join(models::CUTOUT_DIR)),
+                ))
             });
             app.manage(
                 state
                     .with_derived(derived.clone())
+                    .with_cutouts(cutouts)
                     .with_fonts(fonts)
                     .with_effects(effects)
                     .with_presets(presets_path(app.handle()))
@@ -696,6 +717,10 @@ fn on_window_event(window: &Window, event: &WindowEvent) {
             // And the motion analyses (design `motion-analysis.md` §8).
             state.motion.cancel(&state.jobs);
             state.cover_suggestions.cancel(&state.jobs);
+            // And a cutout, whose finished parts stay.
+            if let Some(cutouts) = &state.cutouts {
+                cutouts.cancel();
+            }
             // Nothing queued starts any more, and a paused job wakes up and ends.
             state.jobs.shutdown();
         }

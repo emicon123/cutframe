@@ -495,7 +495,7 @@ The mattes themselves are derived files and never in the project (ADR-0017).
   `AddEffect::after_leading` applies it when no index is given. `cutout` itself goes first.
 
 Packages with a `matte` block: `cutout`, `person-outline`, `person-glow` and `person-trail`
-([07](07-preview-and-render.md) §9.6). The analysis and the IPC follow in later steps of task 0930.
+([07](07-preview-and-render.md) §9.6). The analysis job is in [06](06-media-pipeline.md) §6.4.
 
 ## 7. Media assets
 

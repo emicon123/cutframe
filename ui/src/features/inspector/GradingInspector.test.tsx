@@ -54,6 +54,7 @@ const ADJUST: EffectInfo_Serialize = {
   defaultDuration: null,
   looping: false,
   textOnly: false,
+  matte: false,
   slots: [],
   hidden: false,
 };

@@ -251,7 +251,8 @@ never on the main thread. Jobs, files and states are keyed by the content hash.
 ### 6.3 Mattes (task 0930, design `local-cutout.md` §4)
 
 `engine::media::mattes`. A matte is one byte per pixel: how much it belongs to the person or the
-object. They are made in chunks of 4 s of media time, one file each. The analysis job is not wired yet.
+object. They are made in chunks of 4 s of media time, one file each. §6.4 is the job that
+makes them.
 
 - **Names.** `MatteKey` = BLAKE3 of the format version, the media's content hash, the model and, for an object,
   its track and marks. `file_hash(key, step, chunk)` names a file. So undo, a copy of the clip and a moved
@@ -268,6 +269,31 @@ object. They are made in chunks of 4 s of media time, one file each. The analysi
   file in the call; `BestAvailable` answers `Loading`, asks the `matte-loader` thread and wakes the preview when it
   is there. The neighbour chunk is loaded early. A file that is gone or damaged is forgotten, deleted and
   `Missing`; what is in memory stays usable when its file is evicted.
+- **The shell** has one `MatteStore` (`AppState.mattes`). `Derived` attaches the open cache folder to it, at the
+  start, after Clear cache and when the folder moves, and calls `refresh` after anything else evicted files.
+
+### 6.4 The cutout job (`src-tauri/src/cutout.rs`, ADR-0017)
+
+`Cutouts` compares `needed` of every clip of the whole project with the store, on a worker, after every edit, media
+status change, eviction and at most once a second during a job. It pins the files of all needed mattes and sends
+`cutout-states-changed` if a state changed. The render cache starts over when mattes came or went, but only once
+at the end of a job.
+
+- **The job** has its own lane, one at a time (`busy`), and waits at every frame while something plays, is recorded
+  or exported, and shortly after edits. It takes the clip nearest to the playhead, there the missing chunk nearest
+  to the frame shown, and makes up to 4 neighbours in one run; then it looks again.
+- **One run**: the scene cuts from small pictures, then the frames with a margin on both sides, so that a chunk comes
+  out the same wherever a run began. People: every second frame goes through MODNet on up to 6 threads and
+  `MatteFilter` fills and steadies the rest. Objects: `ObjectMattes` with SlimSAM, 2 keyframes per second. A photo
+  has one matte. Only one of the models is loaded at a time, and none after the job.
+- **A finished chunk is stored at once** and stays when the job is cancelled or fails. Before each one the file is
+  checked (`media_status::check`): if it changed or is gone the job ends `unavailable` and stores nothing more. A
+  chunk that was evicted meanwhile is made once more.
+- Another project, Clear cache and quitting cancel the job.
+- **Exports** are refused (`cutoutNotReady`) while a visible clip in the exported part lacks a matte; one that
+  disappears later fails the export (`cutoutMissing`).
+- **Models** come from `ModelStore` in `<app data>/models/cutout`, after consent. Tests and the e2e build use
+  `cutout::fake` and need no download. `a_real_film_loses_its_background` (ignored) runs the real ones on a film.
 
 ## 7. `media://`
 

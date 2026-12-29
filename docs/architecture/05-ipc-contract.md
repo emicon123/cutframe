@@ -293,7 +293,8 @@ never the Windows ones).
   `emptyTimeline`, `invalidPath`, `folderMissing`, `outputIsSource { media }`, `mediaOffline {
   media }` (one per media; with a range only the clips that overlap it, for a still only the
   clips at its time, plus the clips at a `frame` cover's time), `codecUnavailable` (video only),
-  `fileLocked`, `invalidRange`, `coverMissing`; non-blocking `fileExists` (start with `overwrite`) and `lowDiskSpace` (free
+  `fileLocked`, `invalidRange`, `coverMissing`, `cutoutNotReady` (one per `clip` that is seen in the
+  exported part or its cover frame and lacks a matte anywhere in what it shows); non-blocking `fileExists` (start with `overwrite`) and `lowDiskSpace` (free
   < 1.2 x estimate).
 - **The export job** reports `job-progress` with the stages `exportPreparing` (probe wait,
   encoder, muxer; `progress: null`), `exportEncoding` (`progress` = frames handed to the encoder /
@@ -390,6 +391,24 @@ Immediate errors: `busy`, `invalidEdit` (not a video media clip, an object not i
 object. `MediaView.patch` marks the generated pixels: the media panel hides them, the relink dialog does not. No
 pixels cross IPC. Backend: `src-tauri/src/object_removal.rs`, `engine::media::patch`, `vision::inpaint`.
 
+### 4.6d-4 Cutouts (task 0930, design `local-cutout.md` §7, ADR-0017)
+
+| Command | Returns | Notes |
+|---|---|---|
+| `listCutoutModels()` | `CutoutModelInfo[]` | `{ model: "people" \| "object", bytes, downloaded, partialBytes }`; bytes are decimal strings. `unavailable` without a preview engine |
+| `setCutoutSubject(clip, subject, removeBackground)` | — | What the clip's matte shows: `{ kind: "people" }` or `{ kind: "object", region, marks? }`. With `removeBackground` also adds the `cutout` effect, first, unless the clip has one. One undo step `setCutout`. `invalidEdit` (also when nothing would change), `trackLocked`, `unavailable` (package missing) |
+| `addCutoutMarks(clip, at, points, keep)` | — | One brush stroke, 1 to 8 points in source UV as shown at timeline time `at`; undo step `cutoutMarks`. `invalidEdit` (people subject, `at` outside the clip or the track, a point too far from the object, over 32 marks), `trackLocked` |
+| `clearCutoutMarks(clip)` | — | `cutoutMarks`; `invalidEdit` without marks |
+| `getCutoutStates()` | `CutoutStates` | `{ revision, clips: { clip, state }[] }` for every clip with an enabled effect that reads the matte (`EffectInfo.matte`), inside compounds too; later changes come as `cutout-states-changed`. `state`: `ready { gaps }`, `missing { outdated }`, `preparing`, `unavailable` (media offline or changed) |
+| `startCutout(clips, allowDownload)` | `JobId` | Makes what is missing for `clips` (empty: for the whole project, without offline clips). Job kind `cutout`, stages `downloadingModel` (KiB) and `cuttingOut` (frames). Not an undo step |
+
+`startCutout` fails at once with `busy`, `invalidEdit` (an unknown clip, or nothing needs a cutout) or
+`unavailable` (media offline, model missing without `allowDownload`, more than 60 minutes missing, no preview
+engine). Job results: `cancelled`, `network`, `modelRejected`, `diskFull`, `cacheFull`, `io`, `unavailable` (the
+file changed or went offline meanwhile), `internal`. What is finished stays, and the next start goes on from there.
+Nothing starts by itself: after an edit that makes a cutout `missing` the UI calls `startCutout` again. Backend:
+`src-tauri/src/cutout.rs` ([06](06-media-pipeline.md) §6.4).
+
 ### 4.6e Speech tools (task 0720, design `speech-tools.md` §5)
 
 | Command | Returns | Notes |
@@ -462,7 +481,7 @@ Backend: `src-tauri/src/versions.rs`, `src-tauri/src/archive.rs`.
 | `setPreviewQuality` | `quality: PreviewQuality` (`full` / `half` / `quarter`) | — | Render size divided by 1, 2, 4 (render-graph §8); a UI preference, next frame, also while playing |
 | `setPreviewCompare` | `enabled: bool` | — | Task 0540; the before/after split (left without filters, `adjust`, effects and adjustment clips, right with them, a white divider); preview and `renderFrame` only, never saved or exported; reset to off on project close |
 | `setPreviewView` | `view: PreviewView { zoom: { kind: "fit" } \| { kind: "percent", percent }, panX, panY }` | — | `percent` clamped to `PREVIEW_ZOOM_MIN_PERCENT..=PREVIEW_ZOOM_MAX_PERCENT` (25–400), pan in canvas fractions from the centre clamped to ±0.5 (`null` = 0), ignored at `fit`; black outside the canvas |
-| `setPreviewOverlay` | `overlay: PreviewOverlay { selected: ClipId[], guides: ({ axis: "vertical", x } \| { axis: "horizontal", y })[], pixelRatio }` | — | Task 0360. What the engine draws over the paused picture: outlines on the selected clips' layers, handles on the handle clip, guides in canvas pixels. `pixelRatio` (`devicePixelRatio`) clamped to 0.5–8, `null` = 1; a `null` guide coordinate drops the guide; at most 32 guides. Optional `mask` (task 0560) and `region: { clip, draft?: RegionBox, tracked?: TrackedRegionId }` (task 0766: the box being drawn in source UV, white; a stored region's box at the frame, yellow); `PreviewLayout.region { clip, origin, uAxis, vAxis }` maps source UV to window pixels for the drag. Optional `faces: { clip, faces: { region, chosen }[] }` (task 0775): numbered boxes of the faces to choose from; `PreviewLayout.faces { region, corners }[]` are those at the frame, for clicks. Send on selection change, guide change (≤ once per animation frame), DPR change and start-up |
+| `setPreviewOverlay` | `overlay: PreviewOverlay { selected: ClipId[], guides: ({ axis: "vertical", x } \| { axis: "horizontal", y })[], pixelRatio }` | — | Task 0360. What the engine draws over the paused picture: outlines on the selected clips' layers, handles on the handle clip, guides in canvas pixels. `pixelRatio` (`devicePixelRatio`) clamped to 0.5–8, `null` = 1; a `null` guide coordinate drops the guide; at most 32 guides. Optional `mask` (task 0560) and `cutout: { clip, draft: Vec2[], keep }` (task 0930: the stored brush marks where the object is and the stroke being drawn in source UV, green keeps and red removes; without `region` it also gives `PreviewLayout.region`), `region: { clip, draft?: RegionBox, tracked?: TrackedRegionId }` (task 0766: the box being drawn in source UV, white; a stored region's box at the frame, yellow); `PreviewLayout.region { clip, origin, uAxis, vAxis }` maps source UV to window pixels for the drag. Optional `faces: { clip, faces: { region, chosen }[] }` (task 0775): numbered boxes of the faces to choose from; `PreviewLayout.faces { region, corners }[]` are those at the frame, for clicks. Send on selection change, guide change (≤ once per animation frame), DPR change and start-up |
 | `getPreviewLayout` | — | `PreviewLayout` | Task 0360. The last `preview-layout` (start-up, webview reload); empty without an engine or before the first paused frame |
 
 `setPreviewRect` and `setPreviewVisible` are called by a `ResizeObserver` in `PreviewArea`, not by a
@@ -540,7 +559,7 @@ Every fallible command rejects with `IpcError`, serialized as `{ kind, message }
 | `busy` | Export, transcription, silence analysis, beat detection, sync by audio, face blur, object tracking, scene detection, stabilisation or reframe: one is already running | The start button stays disabled while one runs |
 | `stale` | `detectSilences` / `removeSilences`: no analysis matches the open timeline (task 0720); result of a beat detection or a sync by audio whose clip changed (tasks 0740, 0810) | "Analyse again" |
 | `network` | A speech-model download failed | "Check the connection"; starting again resumes the download |
-| `modelRejected` | A downloaded speech model failed its size or SHA-256 check (deleted) | "Download failed verification"; start again to re-download |
+| `modelRejected` | A downloaded model (speech, cutouts) failed its size or SHA-256 check (deleted) | "Download failed verification"; start again to re-download |
 | `invalidSubtitles` | A subtitle file had nothing usable | "Not a subtitle file / no captions" |
 | `invalidLut` | `importLut` / `relinkLut`: the `.cube` file is not a usable 3D LUT (the message names the line) | "Not a usable LUT" |
 | `microphoneBlocked` | `openRecorder`: the operating system denied microphone access (Windows privacy setting) | Say where to turn it on |
@@ -570,6 +589,7 @@ jobs are logged in `JobHandle::finish` (`warn`; `cancelled` at `info`). Log file
 | `open-file-requested` | `{ path }` | A second launch passed a `.cutframe` path, or macOS opened one in the running app (`RunEvent::Opened`) after the UI took the launch path |
 | `quit-requested` | `{ unsaved, exporting }` | Close was stopped because the project is dirty or an export runs |
 | `proxy-states-changed` | `ProxyStates` | A media item's proxy state or the project's media changed; always all items. Drop one with an older `revision` |
+| `cutout-states-changed` | `CutoutStates` | The cutout state of a clip changed, or which clips need one; always all of them. During a job at most once a second. Drop one with an older `revision` |
 | `proxy-layers-changed` | `u32` | The number of visible preview layers drawn from proxies changed (0 until the first event): the "Proxy" badge shows while it is not 0 |
 | `render-cache-changed` | `RenderCacheView` | The timeline was analysed again (about 1 s after the last edit), a part began or finished rendering, or media went missing or came back; always the whole view. No event for an edit itself: compare `projectRevision` |
 | `app-info-changed` | `AppInfo` | The GPU was lost/restarted or the preview gave up |
@@ -603,7 +623,7 @@ then calls `confirmClose`, which also cancels a still running export
 `ExportErrorKind` keys (export.md §5.3): `mediaOffline` and `decodeFailed` (with `media`),
 `noEncoder`, `encoderFailed` (after the first packet, or the explicitly chosen encoder),
 `diskFull` (`ENOSPC` or free space below 64 MiB), `writeFailed` (with `keptPath` when the finished
-file could not be renamed), `gpu`, `coverFailed` (the cover image could not be read or decoded;
+file could not be renamed), `gpu`, `cutoutMissing` (a prepared cutout was deleted or damaged meanwhile), `coverFailed` (the cover image could not be read or decoded;
 in `exportPreparing`), `internal`. A failed export's `job-finished` is `Err` with
 `io` for `diskFull` and `writeFailed`, `internal` otherwise; the UI words the error from the
 report. A `mediaOffline` failure also marks the media offline (`project-changed`).
@@ -638,16 +658,16 @@ Long work is a job, not a blocking command: `importMedia`, `relinkMedia`, `relin
   `JobManager::start_long` in the lane of their `JobKind`, registered in the same map, so progress,
   `cancel_job` and `job-finished` are the same:
   - *own* lane (video and audio export, the encoder probe, transcription, silence analysis, beat
-    detection, sync by audio, text to speech, face blur, object tracking, scene detection, stabilisation, reframe): a named thread, one job per kind at a time, the next one queued;
+    detection, sync by audio, text to speech, face blur, object tracking, scene detection, stabilisation, reframe, cutouts): a named thread, one job per kind at a time, the next one queued;
   - *derived* lane (`proxy`, [06](06-media-pipeline.md) §6.2; `renderCache`, [07](07-preview-and-render.md) §4.4): one below-normal thread for
     both, what the user asked for first, then proxies before rendered previews.
 - **Holds** (`JobManager::hold`): playback, a video export, a voiceover take, GPU memory pressure
-  ([07](07-preview-and-render.md) §4.3) and 1 s after every edit, seek, skim or gesture step keep the derived lane from starting a job, and stop a running one at
+  ([07](07-preview-and-render.md) §4.3) and 1 s after every edit, seek, skim or gesture step keep the derived lane from starting a job, and stop a running one (a `cutout` job too) at
   its next `JobContext::checkpoint` (state `paused`). It goes on when no reason is left; cancel and
   shutdown wake it. Playback alone also holds the pool's background queue.
 - A `JobRequest` may carry a key: an unfinished, not cancelled job of the same kind and key is
   returned instead of a second one.
-- Kinds that answer `busy` (captions, silence analysis, beat detection, sync by audio, sound jobs, face blur, tracking, scene detection, stabilisation, reframe, export) keep the running id in a `JobSlot`;
+- Kinds that answer `busy` (captions, silence analysis, beat detection, sync by audio, sound jobs, face blur, tracking, scene detection, stabilisation, reframe, cutouts, export) keep the running id in a `JobSlot`;
   the job body owns its `SlotToken`, so the slot is free however the job ends.
 - `JobKind` says what a job is for and never changes; `JobState` is `queued`, `running` or `paused`.
   `mediaCheck` and `encoderProbe` are not listed. A `JobRequest::quiet` job is listed only once it
@@ -656,7 +676,7 @@ Long work is a job, not a blocking command: `importMedia`, `relinkMedia`, `relin
   `probingEncoders`, `exportPreparing`, `exportEncoding`, `exportFinalizing`, `downloadingModel`,
   `extractingAudio`, `transcribing`, `detectingFaces`, `trackingObject`, `measuringLoudness`,
   `aligningTake`, `makingProxy`, `renderingPreview`, `analysingSpeech`, `synthesisingSpeech`,
-  `analysingNoise`, `detectingScenes`, `analyzingMotion`, `findingSubject`. A job may change its
+  `analysingNoise`, `detectingScenes`, `analyzingMotion`, `findingSubject`, `cuttingOut`. A job may change its
   stage while it runs (`JobContext::set_stage`); the next `job-progress` carries the new stage even
   if the progress did not move.
 - `progress` is `null` until the total is known (folder walking) and `0..=1` afterwards.

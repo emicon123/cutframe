@@ -273,7 +273,7 @@ enum Message {
     SetVisible(bool),
     SetQuality(PreviewQuality),
     SetView(PreviewView),
-    SetOverlay(PreviewOverlay),
+    SetOverlay(Box<PreviewOverlay>),
     SetCompare(bool),
     /// The shell published a new project snapshot.
     SnapshotChanged,
@@ -558,7 +558,7 @@ impl PreviewHandle {
     /// ([`PreviewOverlay::clamped`]). Presents again while paused; never drawn during playback.
     /// Never blocks.
     pub fn set_overlay(&self, overlay: PreviewOverlay) {
-        self.send(Message::SetOverlay(overlay.clamped()));
+        self.send(Message::SetOverlay(Box::new(overlay.clamped())));
     }
 
     /// The last layout of the paused frame on screen (see the module docs); the default before
@@ -668,7 +668,7 @@ pub enum Wake {
     SetVisible(bool),
     SetQuality(PreviewQuality),
     SetView(PreviewView),
-    SetOverlay(PreviewOverlay),
+    SetOverlay(Box<PreviewOverlay>),
     SetCompare(bool),
     SnapshotChanged,
     SourcesChanged,
@@ -2111,10 +2111,10 @@ impl RenderLoop {
                 Handled::Redraw
             }
             Message::SetOverlay(overlay) => {
-                if overlay == self.overlay {
+                if *overlay == self.overlay {
                     return Handled::Done;
                 }
-                self.overlay = overlay;
+                self.overlay = *overlay;
                 // Paused: the last canvas is presented again with the new overlay.
                 self.force_present = true;
                 Handled::Redraw
@@ -2662,12 +2662,12 @@ mod tests {
         });
         assert_eq!(
             probe.next(SHORT),
-            Some(Wake::SetOverlay(PreviewOverlay {
+            Some(Wake::SetOverlay(Box::new(PreviewOverlay {
                 selected: vec![clip],
                 guides: vec![Guide::Horizontal(540.0)],
                 pixel_ratio: crate::render::overlay::MAX_PIXEL_RATIO,
                 ..PreviewOverlay::default()
-            })),
+            }))),
             "clamped"
         );
     }

@@ -270,6 +270,10 @@ impl JobKind {
             Self::Stabilization => own("stabilization", BelowNormal, true),
             Self::AutoReframe => own("auto-reframe", BelowNormal, true),
             Self::CoverSuggestion => own("cover-suggestion", BelowNormal, true),
+            Self::Cutout => KindPolicy {
+                yields: true,
+                ..own("cutout", BelowNormal, true)
+            },
             Self::Archive => own("archive", BelowNormal, true),
             Self::Export => own("export", BelowNormal, true),
             Self::EncoderProbe => own("encoder-probe", Normal, false),

@@ -35,6 +35,7 @@ function effect(
     defaultDuration: 500,
     looping,
     textOnly: false,
+    matte: false,
     slots,
     hidden: false,
   };

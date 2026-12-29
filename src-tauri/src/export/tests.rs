@@ -5,7 +5,7 @@ use app_core::media::{MediaPath, samples};
 use app_core::{Clip, ClipFields, ClipSource, FLICKS_PER_SECOND, FrameRate, Rgba8, Time};
 use engine::export::encoders::{EncoderError, EncoderFilter, EncoderKind, OptionSet};
 
-use super::*;
+use super::{check as check_with, prepare as prepare_with, *};
 use crate::ipc::events::JobFinished;
 use crate::ipc::types::{
     AudioExportFormat, EncoderKind as EncoderView, ExportQuality, ExportResolution, StillFormat,
@@ -54,6 +54,41 @@ fn settings(path: &Path) -> ExportSettings {
             cover: None,
         },
     }
+}
+
+/// [`check_with`] for projects without cutouts.
+fn check(
+    project: &Project,
+    settings: &ExportSettings,
+    report: Option<&ProbeReport>,
+    free_space: &FreeSpace,
+) -> Result<Checked, IpcError> {
+    let (catalog, mattes) = Default::default();
+    let cutouts = Cutouts {
+        catalog: &catalog,
+        mattes: &mattes,
+    };
+    check_with(project, settings, report, cutouts, free_space)
+}
+
+/// [`prepare_with`] for projects without cutouts.
+fn prepare(
+    project: Arc<Project>,
+    project_file: Option<PathBuf>,
+    settings: &ExportSettings,
+    overwrite: bool,
+    report: Option<&ProbeReport>,
+    free_space: &FreeSpace,
+) -> Result<Prepared, IpcError> {
+    let (catalog, mattes) = Default::default();
+    let cutouts = Cutouts {
+        catalog: &catalog,
+        mattes: &mattes,
+    };
+    let file = project_file;
+    prepare_with(
+        project, file, settings, overwrite, report, cutouts, free_space,
+    )
 }
 
 fn plenty(_: &Path) -> Option<u64> {
@@ -292,6 +327,7 @@ fn env(jobs: &JobManager) -> ExportEnv {
         fonts: Default::default(),
         catalog: Arc::default(),
         luts: Default::default(),
+        mattes: Default::default(),
     }
 }
 
@@ -429,6 +465,121 @@ fn a_failed_export_reports_the_error_and_finishes_with_io_or_internal() {
         MediaStatus::Offline,
         "the media panel shows it offline"
     );
+}
+
+/// The clip of 1..2 s cuts out the people of a video that is there; one on a hidden track too.
+fn with_cutouts(dir: &Path) -> (Project, [ClipId; 2]) {
+    let file = dir.join("film.mp4");
+    std::fs::write(&file, b"video").unwrap();
+    let mut asset = samples::video(3);
+    asset.path = MediaPath::absolute(file.to_string_lossy());
+    let effect = app_core::effects::EffectRef {
+        id: app_core::effects::CUTOUT.parse().unwrap(),
+        version: 1,
+    };
+    let clip = || {
+        Clip::from(ClipFields {
+            source: ClipSource::media_at(asset.id, Time::ZERO),
+            effects: vec![app_core::effects::EffectInstance::new(
+                app_core::effects::EffectInstanceId::new(),
+                effect.clone(),
+                &Default::default(),
+            )],
+            ..Clip::color("Film", seconds(1), seconds(1), Rgba8::BLACK).into()
+        })
+    };
+    let (seen, hidden) = (clip(), clip());
+    let ids = [seen.id, hidden.id];
+    let mut project = project(1);
+    project.tracks[0].clips.push(seen);
+    let mut track = app_core::Track::new(app_core::TrackKind::Video, "Hidden");
+    track.hidden = true;
+    track.clips.push(hidden);
+    project.tracks.insert(0, track);
+    project.media = vec![asset];
+    project.validate().unwrap();
+    (project, ids)
+}
+
+#[test]
+fn an_export_that_shows_an_unprepared_cutout_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let (project, [seen, hidden]) = with_cutouts(dir.path());
+    let catalog = crate::effects::load(Some(&crate::effects::repository_dir()));
+    let mattes = MatteStore::default();
+    let cutouts = Cutouts {
+        catalog: &catalog,
+        mattes: &mattes,
+    };
+    let issues = |project: &Project, settings: &ExportSettings| {
+        let checked = check_with(project, settings, None, cutouts, &plenty).unwrap();
+        (checked.check.issues, checked.check.can_start)
+    };
+    let mp4 = settings(&dir.path().join("out.mp4"));
+    let part = |start, end, at: Option<i64>| {
+        let mut settings = mp4.clone();
+        if let ExportTarget::Video { range, cover, .. } = &mut settings.target {
+            *range = Some(crate::ipc::types::ExportRange {
+                start: seconds(start),
+                end: seconds(end),
+            });
+            *cover = at
+                .map(seconds)
+                .map(|time| crate::ipc::types::ExportCover::Frame { time });
+        }
+        settings
+    };
+    let png = |at| still_settings(&dir.path().join("out.png"), StillFormat::Png, seconds(at));
+    let refused = (vec![ExportIssue::CutoutNotReady { clip: seen }], false);
+    let fine = (vec![], true);
+    assert_eq!(issues(&project, &mp4), refused, "not the hidden one");
+    assert_eq!(issues(&project, &part(1, 2, None)), refused);
+    assert_eq!(issues(&project, &part(0, 1, None)), fine);
+    assert_eq!(issues(&project, &part(0, 1, Some(1))), refused, "the cover");
+    assert_eq!(issues(&project, &png(1)), refused);
+    assert_eq!(issues(&project, &png(0)), fine);
+    let wav = ExportSettings {
+        path: dir.path().join("out.wav").to_string_lossy().into_owned(),
+        target: ExportTarget::Audio {
+            format: AudioExportFormat::Wav,
+            range: None,
+        },
+    };
+    assert_eq!(issues(&project, &wav), fine, "sound needs no picture");
+    let start = prepare_with(
+        Arc::new(project.clone()),
+        None,
+        &mp4,
+        true,
+        None,
+        cutouts,
+        &plenty,
+    );
+    assert!(matches!(start, Err(IpcError::InvalidEdit(_))));
+
+    let mut shown = project.clone();
+    shown.tracks[0].hidden = false;
+    let both = [hidden, seen].map(|clip| ExportIssue::CutoutNotReady { clip });
+    assert_eq!(issues(&shown, &mp4), (both.to_vec(), false));
+
+    let store = |clip: ClipId| {
+        let need = needed(&project, project.clip(clip).unwrap().1, &catalog).unwrap();
+        for chunk in need.chunks.clone() {
+            let mut data = engine::media::mattes::ChunkBuilder::new(chunk, (16, 16)).unwrap();
+            let start = engine::media::mattes::chunk_start(chunk);
+            data.push(start, false, &[9; 256]).unwrap();
+            mattes.insert(need.key, need.step, Arc::new(data.finish().unwrap()));
+        }
+    };
+    store(seen);
+    assert_eq!(issues(&project, &mp4), fine);
+}
+
+#[test]
+fn a_matte_that_is_gone_during_the_export_has_an_error_of_its_own() {
+    let kind = engine::export::run::ExportErrorKind::CutoutMissing;
+    let view = crate::ipc::types::ExportErrorKind::from(kind);
+    assert_eq!(view, crate::ipc::types::ExportErrorKind::CutoutMissing);
 }
 
 #[test]
@@ -646,6 +797,7 @@ fn an_audio_export_needs_no_gpu_or_probe_takes_the_slot_and_registers_its_file()
         fonts: Default::default(),
         catalog: Arc::default(),
         luts: Default::default(),
+        mattes: Default::default(),
     };
     let target = dir.path().join("mix.wav");
     let prepared = prepare(

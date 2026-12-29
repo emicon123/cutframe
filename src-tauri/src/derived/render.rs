@@ -28,6 +28,7 @@ use engine::export::run::{
     OutputKind,
 };
 use engine::media::derived::{DerivedFile, DerivedKind, DerivedStore, StoreError};
+use engine::media::mattes::MatteStore;
 use engine::media::readers::SegmentMap;
 use engine::render::segments::{Segment, SegmentContext, large_media, segments};
 use engine::render::{GpuContext, LutStore};
@@ -55,6 +56,7 @@ pub struct ShownTimeline {
     /// Its `ProjectState::revision`.
     pub revision: u64,
     pub luts: LutStore,
+    pub mattes: MatteStore,
     pub fonts: FontLibraryHandle,
     pub catalog: Arc<EffectCatalog>,
     /// `None` once the preview gave up.
@@ -79,6 +81,8 @@ struct Inputs {
     project: Arc<Project>,
     luts: u64,
     fonts: u64,
+    /// A frame is rendered ahead only with all its mattes, so new ones make more segments possible.
+    mattes: u64,
     /// Changes when a proxy is made or deleted.
     large_media: HashSet<MediaId>,
 }
@@ -88,6 +92,7 @@ impl Inputs {
         Self {
             luts: shown.luts.generation(),
             fonts: shown.fonts.generation(),
+            mattes: shown.mattes.generation(),
             large_media: large_media(&shown.project, proxies),
             project: Arc::clone(&shown.project),
         }
@@ -95,7 +100,7 @@ impl Inputs {
 
     fn same(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.project, &other.project)
-            && (self.luts, self.fonts) == (other.luts, other.fonts)
+            && (self.luts, self.fonts, self.mattes) == (other.luts, other.fonts, other.mattes)
             && self.large_media == other.large_media
     }
 }
@@ -673,8 +678,7 @@ impl Derived {
             catalog: &shown.catalog,
             luts: &shown.luts,
             fonts: &shown.fonts.library(),
-            // Task 0930, step 7: the app's matte store.
-            mattes: &Default::default(),
+            mattes: &shown.mattes,
             large_media: &inputs.large_media,
             app_version: env!("CARGO_PKG_VERSION"),
         };
@@ -741,7 +745,7 @@ impl Derived {
                 self.add_segment(&store, file);
                 return Ok(());
             }
-            store.make_room(segment_bytes(&shown.project, segment))?;
+            slot.make_room(segment_bytes(&shown.project, segment))?;
             let out = store
                 .begin(DerivedKind::Render, &segment.hash)
                 .map_err(StoreError::from)?;
@@ -761,7 +765,7 @@ impl Derived {
             fonts: shown.fonts.clone(),
             catalog: Arc::clone(&shown.catalog),
             luts: shown.luts.clone(),
-            mattes: Default::default(),
+            mattes: shown.mattes.clone(),
         };
         let made = (self.segment_maker)(Arc::clone(gpu), request, &Observer(ctx));
         // LUTs and fonts are shared with the app: replaced during the run, it drew with others.

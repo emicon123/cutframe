@@ -12,12 +12,14 @@ use app_core::serialization::CURRENT_SCHEMA_VERSION;
 use app_core::{ClipId, Document, HistoryPosition, MAX_IPC_FLICKS, Project, ProjectId, Time};
 use arc_swap::ArcSwap;
 use engine::budget::{BudgetInputs, budgets};
+use engine::media::mattes::MatteStore;
 use engine::playback::{Playback, ShuttleKey};
 use engine::transport::SeekMode;
 use tauri::AppHandle;
 use tauri_specta::Event;
 
 use crate::autosave::{AutosaveHandle, Msg};
+use crate::cutout::Cutouts;
 use crate::derived::{self, Derived, OpenMedia, RenderGpu, ShownTimeline};
 use crate::export::{EncoderProbe, ExportSlot, ExportedCover, ExportedFiles};
 use crate::fonts::Fonts;
@@ -76,6 +78,11 @@ pub struct AppState {
     /// The open project's parsed LUTs (task 0540 §B), shared with the preview and exports.
     /// Filled when a project opens and on `import_lut` / `relink_lut`.
     pub luts: engine::render::LutStore,
+    /// The mattes of the cutouts (ADR-0017), shared with the preview, exports and the render cache.
+    /// [`Derived`] attaches its files.
+    pub mattes: MatteStore,
+    /// The cutout job and what the UI knows about the cutouts; `None` without a video cache.
+    pub cutouts: Option<Arc<Cutouts>>,
     /// The user's `adjust` presets (`presets.json`, task 0540 §F).
     pub presets: crate::presets::PresetStore,
     /// The running transcription (one at a time, design `captions.md` §4.1).
@@ -256,6 +263,8 @@ impl AppState {
             fonts: Fonts::default(),
             effects: Arc::new(app_core::effects::EffectCatalog::default()),
             luts,
+            mattes: MatteStore::default(),
+            cutouts: None,
             presets: crate::presets::PresetStore::new(PathBuf::new()),
             transcription: Arc::default(),
             silence: crate::silence::SilenceState::default(),
@@ -324,6 +333,11 @@ impl AppState {
 
     pub fn with_derived(mut self, derived: Option<Arc<Derived>>) -> Self {
         self.derived = derived;
+        self
+    }
+
+    pub fn with_cutouts(mut self, cutouts: Option<Arc<Cutouts>>) -> Self {
+        self.cutouts = cutouts;
         self
     }
 
@@ -471,6 +485,9 @@ impl AppState {
         if let Some(derived) = &self.derived {
             derived.queue_sync();
         }
+        if let Some(cutouts) = &self.cutouts {
+            cutouts.queue_update();
+        }
         ProjectChanged(state).emit(app)?;
         Ok(())
     }
@@ -590,6 +607,7 @@ impl AppState {
             project,
             revision,
             luts: self.luts.clone(),
+            mattes: self.mattes.clone(),
             fonts: self.fonts.handle.clone(),
             catalog: Arc::clone(&self.effects),
             gpu,
@@ -812,6 +830,9 @@ impl AppState {
         };
         self.silence.clear(&self.jobs);
         self.sound_jobs.cancel(&self.jobs);
+        if let Some(cutouts) = &self.cutouts {
+            cutouts.cancel();
+        }
         self.reset_transport();
         state
     }
@@ -856,6 +877,9 @@ impl AppState {
                 derived.queue_sync();
             }
             derived.timeline_changed();
+        }
+        if let Some(cutouts) = &self.cutouts {
+            cutouts.queue_update();
         }
     }
 
