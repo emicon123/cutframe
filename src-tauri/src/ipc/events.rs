@@ -7,10 +7,10 @@ use engine::transport::PlayState;
 
 use super::IpcError;
 use super::types::{
-    AppInfo, ExportCapabilities, ExportOutcome, JobId, JobList, JobStage, LiveLoudness,
-    LoudnessMeasurement, MediaFileResult, PlaybackTarget, PreviewBox, PreviewHandles, PreviewLayer,
-    PreviewMask, PreviewPointerKind, ProjectState, ProxyStates, RecorderProblem, RecorderState,
-    RenderCacheView, StereoLevel, TrackLevel, TransportStateView,
+    AppInfo, CoverSuggestion, ExportCapabilities, ExportOutcome, JobId, JobList, JobStage,
+    LiveLoudness, LoudnessMeasurement, MediaFileResult, PlaybackTarget, PreviewBox, PreviewHandles,
+    PreviewLayer, PreviewMask, PreviewPointerKind, ProjectState, ProxyStates, RecorderProblem,
+    RecorderState, RenderCacheView, StereoLevel, TrackLevel, TransportStateView,
 };
 
 /// The session's encoder probe finished (once per session, after the first
@@ -187,6 +187,19 @@ pub struct ObjectTrackingReport {
     pub failure: Option<super::types::TrackingFailure>,
 }
 
+/// An object was taken out of a clip's video, emitted once just before the job's `job-finished` `Ok`
+/// (design `object-removal.md` §7).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct ObjectRemovalReport {
+    pub job_id: JobId,
+    pub clip: app_core::ClipId,
+    /// The stored removal, which the clip shows now.
+    pub removal: app_core::ObjectRemovalId,
+    /// The part of the new picture that no frame of the video shows and that was made up, 0..=1.
+    pub made_up: f32,
+}
+
 /// A clip was looked through for scene cuts, emitted once just before the job's `job-finished` `Ok`
 /// (design `motion-analysis.md` §8).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type, Event)]
@@ -207,6 +220,17 @@ pub struct StabilizationReport {
     pub clip: app_core::ClipId,
     /// How much the picture is enlarged to hide its moving borders; 1 when it was steady already.
     pub zoom: f32,
+}
+
+/// Frames that make a good cover were looked for (`suggestCovers`), emitted once just before the
+/// job's `job-finished` `Ok` (design `auto-enhance-cover.md` §3). The picture of `covers[i]` is
+/// `media://cover-suggestion/<jobId>/<i>` until the next search finishes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct CoverSuggestionReport {
+    pub job_id: JobId,
+    /// Best first, at most three; empty when every frame is black, empty or blurred.
+    pub covers: Vec<CoverSuggestion>,
 }
 
 /// Clips were reframed for the canvas, emitted once just before the job's `job-finished` `Ok`

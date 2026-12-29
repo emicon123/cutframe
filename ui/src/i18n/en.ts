@@ -53,6 +53,7 @@ import type {
 } from "@/features/audio/audioFx";
 import type { CaptionMode } from "@/features/captions/captionStore";
 import type { PresetLabel } from "@/features/export/presets";
+import type { RemovalArea } from "@/features/removal/objectRemoval";
 import type { TextPresetId, TextTemplateId } from "@/features/text/presets";
 
 /** The AI clients the connector tab offers a ready-to-paste MCP config for. */
@@ -331,6 +332,7 @@ export const en = {
     beats: "Beats…",
     autoReframe: "Auto reframe",
     sceneCuts: "Split at scene cuts",
+    removeObject: "Remove object…",
     /** F3.58: moves the selected clips to where they hear the same. */
     syncByAudio: "Sync by audio",
     audioSync: {
@@ -694,6 +696,17 @@ export const en = {
     noCoverImage: "No image chosen",
     coverHint:
       "Shown in Explorer, players and on the home screen. YouTube ignores it: for a YouTube thumbnail, export the current frame as an image and upload it.",
+    /** F4.21 (design `auto-enhance-cover.md` §3): good frames for the cover. */
+    coverSuggestions: {
+      suggest: "Suggest frames",
+      hint: "Find three sharp, well-lit frames in the exported range, with a face if there is one",
+      searching: (percent: number) => `Looking for good frames… ${percent}%`,
+      none: "No good frame found: they are all black, empty or blurred.",
+      failed: (reason: string) => `Could not look for frames: ${reason}`,
+      use: "Use",
+      used: "In use",
+      useFrame: (time: string) => `Use the frame at ${time} as the cover`,
+    },
     fileName: "File name",
     folder: "Folder",
     browse: "Browse…",
@@ -952,6 +965,8 @@ export const en = {
       stabilizeClip: "Stabilise Clip",
       removeStabilization: "Turn Off Stabilisation",
       autoReframe: "Auto Reframe",
+      removeObject: "Remove Object",
+      restoreObject: "Restore Object",
       syncByAudio: "Sync by Audio",
       restoreVersion: "Restore Version",
     } satisfies Record<HistoryLabel, string>,
@@ -1143,9 +1158,11 @@ export const en = {
         transcribing: "Transcribing",
         detectingFaces: "Finding faces",
         trackingObject: "Tracking the object",
+        removingObject: "Removing the object",
         detectingScenes: "Finding scene cuts",
         analyzingMotion: "Measuring the camera motion",
         findingSubject: "Finding the subject",
+        choosingCover: "Looking for a cover",
         measuringLoudness: "Measuring loudness",
         analysingNoise: "Learning the noise",
         analysingSpeech: "Listening for pauses",
@@ -1561,6 +1578,34 @@ export const en = {
       blur: "Motion blur",
       denoise: "Video noise reduction",
     },
+    removal: {
+      title: "Remove object",
+      trackFirst: "Track the object first, with the button above. Then it can be taken out of the video.",
+      object: "Object",
+      area: "Area",
+      areas: {
+        tight: "As tracked",
+        normal: "A little larger",
+        wide: "Larger, for shadows",
+        widest: "Much larger",
+      } satisfies Record<RemovalArea, string>,
+      button: "Remove from the video",
+      hint: "Fills its place with the background from other frames. Works best on small objects and a calm background.",
+      running: "Removing the object…",
+      busy: "Another object is being removed.",
+      done: "Object removed",
+      madeUp: (percent: number) =>
+        `${percent}% of the background is never seen in the video and was made up from its surroundings.`,
+      failed: "The object could not be removed",
+      unavailable:
+        "Its media file is missing, has transparency, or the clip uses more than 10 minutes of it.",
+      list: "Objects removed from this clip",
+      removed: "Removed",
+      visible: "Visible",
+      restore: (name: string) => `Show ${name} again`,
+      hide: (name: string) => `Remove ${name} again`,
+      incomplete: "The clip is longer now and shows parts where the object is still there. Remove it again.",
+    },
     framing: {
       title: "Framing",
       running: "Another clip is being analysed.",
@@ -1875,8 +1920,10 @@ export const en = {
         point: (n: number, count: number) => `Point ${n} of ${count}`,
         pointValue: (x: string, y: number) => `${x} → ${y}`,
       },
-      auto: "Auto",
-      autoHint: "Correct white balance, exposure and levels from the frame at the playhead",
+      auto: "Auto enhance",
+      autoRunning: "Measuring…",
+      autoHint:
+        "Measure the whole clip and correct its white balance, exposure, contrast and colour. Undo takes it back in one step.",
       autoUnavailable: "Auto adjust needs a video, image or freeze frame clip",
       reset: "Reset",
       resetHint: "Put every adjustment back to neutral. The LUT stays.",

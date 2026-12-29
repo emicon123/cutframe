@@ -124,7 +124,8 @@ flowchart LR
   `TimecodeField` parses with `parseTimecode` in `lib/time.ts` on the project rate and sends
   `range`, which Rust validates as `invalidRange` and clamps), a *Cover* row for video (*None* /
   *Frame* at a timecode / *Image* from the dialog plugin's file picker; sent as `cover`, Rust
-  reports `coverMissing` and `coverFailed`; a hint points to the frame export for YouTube
+  reports `coverMissing` and `coverFailed`; with *Frame*, *Suggest frames* (task 0950,
+  `CoverSuggestions.tsx`, `coverSearch.ts`) offers three pictures of the range; a hint points to the frame export for YouTube
   thumbnails). The preset select lists the built-in presets (YouTube 1080p, 4K, Shorts, Square;
   Square is the default for a 1:1 canvas), then the user's saved presets (`userPresets.ts`:
   `{ id, name, choice, customMbps }` records in `localStorage` `export.userPresets.v1`, parsed
@@ -537,7 +538,7 @@ selections and is hidden when every selected clip's media has a one-channel audi
   strip, `addEffect`, which replaces the clip's filter), the intensity slider (`setEffectParam`
   `"mix"`, a gesture with the playhead as `at`) with its diamond, the eye toggle
   (`setEffectEnabled`) and Apply to all (`applyEffectToAll`, one clip that draws). *Adjust*
-  (`AdjustSection.tsx`): Auto (`autoAdjust`, media and freeze clips only), Reset (`resetEffect`,
+  (`AdjustSection.tsx`): Auto enhance (`autoAdjust`, media and freeze clips only, disabled while it measures), Reset (`resetEffect`,
   the LUT stays), Apply to all, the eye toggle, collapsible groups of sliders with diamonds (HSL and
   Curves, task 0760, start closed; `CurvesGroup.tsx` has no diamonds, curves are not keyframed), the
   LUT picker (project LUTs, `setEffectLut`; "Import .cube…" through `openDialog` → `importLut`;
@@ -597,6 +598,12 @@ selections and is hidden when every selected clip's media has a one-channel audi
   tracked object" select (`attachTrackedRegion`); the Transform section of a single clip gets a
   Follow row (`FollowRow.tsx`, `followCandidates.ts`: the regions of video clips on other video
   tracks overlapping it in time) that calls `followTrackedRegion` with the playhead as the anchor.
+- **Remove object** (F4.03, task 0940, design `object-removal.md` §7, `RemovalSection.tsx`, in Effects below the tracked
+  objects): the tracked object, the size of the replaced area and the button, or a hint to track one first;
+  progress and Cancel while it runs. Below, `ClipView.removals` with an eye that shows the object again or hides
+  it (`showObjectRemoval`). `features/removal/objectRemoval.ts` holds the one running job, the chosen area and the
+  toasts; `startRemovalSync` (from `App`) feeds the events. "Remove object…" in the clip menu brings the section into
+  view (`uiStore.removalRequested`).
 - **Framing** (F3.34, F3.40, F3.41, task 0770, design `motion-analysis.md` §9, `FramingSection.tsx`, after
   Transform, for clips of a video file): *Stabilise* (Off / Light / Medium / Strong; a plain edit when
   `ClipView.motionCovered`, else a job; "Measure the whole clip" when the clip was made longer), *Auto

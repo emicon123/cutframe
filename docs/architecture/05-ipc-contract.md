@@ -148,7 +148,7 @@ released, and `edit` only publishes when the closure reports a change (`state.rs
 | `setEffectParam` | `refs`, `param`, `value: ParamValue`, `at`, `phase` | — | Task 0540; gesture; `param` `"mix"` is the intensity; keyframed params get the keyframe at `at`; checked against the manifest |
 | `resetEffect` | `refs` | — | Task 0540; defaults, intensity 1, no keyframes; keeps the LUT |
 | `addAdjustmentClip` | `track: TrackId \| null`, `start`, `duration \| null`, `effect`, `settings \| null` | `ClipId` | Task 0540; `null` track = new adjustment track at the top of the overlays; `overlap` on an occupied span |
-| `autoAdjust` | `clips`, `at` | — | Task 0540, async; renders each media clip alone at 256 px, sets `temperature`, `tint`, `exposure`, `blacks`, `whites` of its `adjust` (added if absent); one `autoAdjust` entry; `invalidEdit` without a media clip, `io` without a frame, `unavailable` without a GPU |
+| `autoAdjust` | `clips`, `at` | — | Tasks 0540 and 0950, async; renders up to 5 frames spread over each media clip alone at 256 px, sets `temperature`, `tint`, `exposure`, `blacks`, `whites`, `contrast`, `brightness`, `vibrance` of its `adjust` (added if absent; a keyframed one gets a keyframe at `at`); one `autoAdjust` entry; `invalidEdit` without a media clip, `io` without a frame, `unavailable` without a GPU |
 | `applyEffectToAll` | `source: EffectInstanceRef`, `at` | — | Task 0540; a filter or `adjust`'s static values at `at` onto every other clip of the unlocked video tracks |
 | `importLut` | `clips`, `path` | `LutId` | Task 0540, async; parses the `.cube` off the main thread (`invalidLut`, `fileNotFound`, `io`), reuses a LUT with the same file, sets it on each clip's `adjust` (added if absent); one `importLut` entry |
 | `setEffectLut` | `clips`, `lut: LutId \| null` | — | Task 0540; set or clear the `adjust` LUT |
@@ -249,6 +249,7 @@ JS API has no capability; the endpoint and key are `plugins.updater` in `tauri.c
 | `getExportCapabilities` | — | `ExportCapabilities { probed, encoders: EncoderStatus[] }` | Never blocks. The first call of a session (or the first proxy job) starts the encoder probe (a job with stage `probingEncoders`, about 1-3 s of test encodes) and returns `probed: false` with no encoders; `export-capabilities-changed` brings the result once; later calls return the cache |
 | `checkExport` | `settings: ExportSettings` | `ExportCheck` | Async, file-system queries on a blocking worker; never touches the `Document`. For a video it starts the probe if needed; before it finished `encoder` is `null` and `codecUnavailable` is not reported (audio and stills need no probe). `invalidEdit` for a frame rate or custom bitrate outside the allowed values, or a still `time`, a range end or a `frame` cover `time` outside ±2^53 flicks |
 | `startExport` | `settings: ExportSettings`, `overwrite: bool` | `JobId` | Async. Re-runs the check on the current snapshot and starts the export job at once. `busy` while a video or audio export runs (never for a still), `fileExists` when the target exists without `overwrite`, `invalidEdit` for bad settings or a blocking issue, `unavailable` without a GPU (video and stills; audio needs none) |
+| `suggestCovers` | `range: ExportRange \| null` | `JobId` | Task 0950 (`auto-enhance-cover.md` §3). Stage `choosingCover` (frames looked at / all), then `cover-suggestion-report { jobId, covers: { time, hasFace }[] }` (best first, at most 3, empty without a usable frame) and `job-finished`; pictures at `media://cover-suggestion/<jobId>/<index>` until the next search finishes. Cancels a search still running. `unavailable` without a GPU (as the job's result: media offline in every frame), `invalidEdit` for an empty timeline or range |
 | `revealExportedFile` | `path: string` | — | Async. Explorer at the file, selected (the same helper as `revealMedia`). Only for a path a finished export of this session produced (`exportReport`'s `done.path`; compared case-insensitively after `std::path::absolute`, or after `canonicalize`): otherwise `invalidEdit`; `fileNotFound` when it is gone, `unavailable` when the shell fails |
 | `openExportedFile` | `path: string` | — | Async. Opens the file with the default app for its type (player, image viewer) through the opener plugin's Rust API (the plugin is not registered for the webview). Same rule and errors as `revealExportedFile` |
 
@@ -374,6 +375,20 @@ stabilisation is only stale when it was deleted), `unavailable` / `io` (decode),
 `ClipView.motionCovered`: the motion of all the clip shows is stored. No samples cross IPC. Backend:
 `src-tauri/src/motion_analysis.rs` (`MotionSlots`, the three jobs), `engine::media::analysis::source_frames`,
 `vision::{SceneDetector, MotionEstimator}`, `app_core::{motion, tracking::reframe}`.
+
+### 4.6d-3 Object removal (task 0940, design `object-removal.md` §7)
+
+| Command | Returns | Notes |
+|---|---|---|
+| `startObjectRemoval(request)` | `JobId` | `ObjectRemovalRequest { clip, region, margin }`: a tracked object of the clip, and how much larger than its box the replaced area is on every side (0..1 of the box). Stage `removingObject`, then `object-removal-report { jobId, clip, removal, madeUp }` (`madeUp`: the part of the new picture that no frame shows) and `job-finished`. One undo step `removeObject` |
+| `showObjectRemoval(clip, removal, shown)` | — | No job: the clip without the object of a stored removal (`removeObject`), or with it again (`restoreObject`). `invalidEdit`, `trackLocked` |
+
+Immediate errors: `busy`, `invalidEdit` (not a video media clip, an object not inside the clip, a margin outside
+0..1), `trackLocked`, `unavailable` (offline, more than 10 minutes of video, transparency). Job results: `cancelled`,
+`stale` (the clip was deleted or shows another file), `unavailable` / `io`, `trackLocked`, `invalidEdit`, `internal`.
+`ClipView.removals` lists `ClipRemovalView { id, region, number, name?, shown, complete }`, the newest of each tracked
+object. `MediaView.patch` marks the generated pixels: the media panel hides them, the relink dialog does not. No
+pixels cross IPC. Backend: `src-tauri/src/object_removal.rs`, `engine::media::patch`, `vision::inpaint`.
 
 ### 4.6e Speech tools (task 0720, design `speech-tools.md` §5)
 

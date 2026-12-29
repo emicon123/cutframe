@@ -1,5 +1,5 @@
 //! Model files on disk and their resumable download, shared by auto captions (ADR-0011 §4) and the
-//! cutouts (ADR-0016 §4).
+//! cutouts (ADR-0017 §4).
 //!
 //! A model is one or several files in one folder of the app data. A download writes `<file>.part`,
 //! resumes it with an HTTP `Range` request, checks size and SHA-256 when complete and only then
@@ -36,7 +36,7 @@ pub trait Model {
 )]
 pub const CUTOUT_DIR: &str = "models/cutout";
 
-/// The cutout models (ADR-0016 §4).
+/// The cutout models (ADR-0017 §4).
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "for the cutout job, task 0930 step 7")

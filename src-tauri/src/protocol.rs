@@ -17,6 +17,8 @@
 //! - `/cover/<hash>`: JPEG cover of a recent project (home screen), by content hash (no `v`: the
 //!   hash is the content key). From the covers folder, else copied there from the preview cache's
 //!   poster; `400` unless 32 lowercase hex characters, `404` when neither has it.
+//! - `/cover-suggestion/<jobId>/<index>`: JPEG of a suggested cover (task 0950), kept in memory until
+//!   the next search finishes; then `404`.
 //! - `/effect/<id>/preview?v=<version>`: PNG preview strip of an installed effect package (task
 //!   0530), served from the immutable catalogue; `404` for an unknown id, a stale `v` or a package
 //!   with no strip.
@@ -40,6 +42,7 @@ use engine::media::cache::{FaceCrop, Product, valid_hash};
 use tauri::http::{Response, StatusCode};
 use tauri::{Manager, Runtime};
 
+use crate::ipc::types::JobId;
 use crate::jobs::JobSpawner;
 use crate::previews::{Key, Outcome, Previews, has_product, preview_version};
 use crate::recent;
@@ -66,6 +69,11 @@ pub enum Route {
     /// A recent project's cover by content hash (checked: 32 lowercase hex characters).
     Cover {
         hash: String,
+    },
+    /// A suggested cover, by its search and its place in the report (task 0950).
+    CoverSuggestion {
+        job: JobId,
+        index: usize,
     },
     /// An effect package's preview strip, by package id and version (task 0530).
     EffectPreview {
@@ -98,6 +106,14 @@ pub fn parse(path: &str, query: &str) -> Result<Route, StatusCode> {
             });
         }
         ["cover", _] => return Err(StatusCode::BAD_REQUEST),
+        ["cover-suggestion", job, index] => {
+            let job = job.parse::<uuid::Uuid>().map(JobId);
+            let index = index.parse::<usize>();
+            let (Ok(job), Ok(index)) = (job, index) else {
+                return Err(StatusCode::BAD_REQUEST);
+            };
+            return Ok(Route::CoverSuggestion { job, index });
+        }
         ["effect", id, "preview"] => {
             let id = EffectId::from_str(id).map_err(|_| StatusCode::BAD_REQUEST)?;
             let version = param("v")
@@ -146,6 +162,9 @@ pub fn parse(path: &str, query: &str) -> Result<Route, StatusCode> {
 /// Serves the legacy `/preview/frame` route from its query string.
 pub type FrameServer = dyn Fn(&str) -> Response<Vec<u8>> + Send + Sync;
 
+/// The JPEG of a cover suggestion, while it is kept.
+pub type SuggestionServer = dyn Fn(JobId, usize) -> Option<Vec<u8>> + Send + Sync;
+
 /// What the handlers need, without Tauri (tests build their own).
 pub struct ServerContext {
     pub snapshot: Box<dyn Fn() -> Arc<Project> + Send + Sync>,
@@ -155,6 +174,8 @@ pub struct ServerContext {
     pub spawner: JobSpawner,
     /// Serves `/preview/frame` (legacy `frames` mode); its query string is passed in.
     pub preview_frame: Box<FrameServer>,
+    /// The pictures of the last cover search (`/cover-suggestion/<jobId>/<index>`).
+    pub suggestion: Box<SuggestionServer>,
     /// The recent projects' covers folder (`/cover/<hash>`).
     pub covers: PathBuf,
 }
@@ -257,6 +278,12 @@ fn serve(context: &ServerContext, pending: Pending) {
     let (id, product, version) = match route {
         Route::PreviewFrame => return respond((context.preview_frame)(&query)),
         Route::Cover { hash } => return respond(cover(context, &hash)),
+        Route::CoverSuggestion { job, index } => {
+            return respond(match (context.suggestion)(job, index) {
+                Some(jpeg) => ok(Product::Poster, jpeg),
+                None => error(StatusCode::NOT_FOUND, "no such suggestion"),
+            });
+        }
         Route::EffectPreview { id, version } => {
             return respond(effect_preview(context, &id, version));
         }
@@ -358,12 +385,17 @@ pub fn context(
 ) -> ServerContext {
     let snapshot_app = app.clone();
     let frame_app = app.clone();
+    let suggestion_app = app.clone();
     ServerContext {
         snapshot: Box::new(move || snapshot_app.state::<AppState>().snapshot()),
         previews,
         effects,
         spawner,
         preview_frame: Box::new(move |query| preview_frame(&frame_app, query)),
+        suggestion: Box::new(move |job, index| {
+            let state = suggestion_app.state::<AppState>();
+            state.cover_suggestions.picture(job, index)
+        }),
         covers,
     }
 }
@@ -602,6 +634,7 @@ mod tests {
                 effects,
                 spawner: jobs.spawner(),
                 preview_frame: Box::new(|_| error(StatusCode::SERVICE_UNAVAILABLE, "no preview")),
+                suggestion: Box::new(|_, index| (index < 3).then(|| vec![index as u8])),
                 covers: root.join("covers"),
             },
             2,
@@ -768,6 +801,28 @@ mod tests {
     }
 
     #[test]
+    fn suggested_covers_are_served_while_they_are_kept() {
+        let f = fixture("suggestions", Vec::new(), Duration::ZERO);
+        let job = JobId::new().0;
+        let answer = |path: String| status(&get(&f.server, &path));
+        assert_eq!(
+            answer(format!("/cover-suggestion/{job}/2")),
+            (StatusCode::OK, vec![2])
+        );
+        assert_eq!(
+            answer(format!("/cover-suggestion/{job}/3")).0,
+            StatusCode::NOT_FOUND
+        );
+        for bad in [format!("{job}/x"), "x/0".to_owned()] {
+            assert_eq!(
+                answer(format!("/cover-suggestion/{bad}")).0,
+                StatusCode::BAD_REQUEST
+            );
+        }
+        std::fs::remove_dir_all(&f.root).ok();
+    }
+
+    #[test]
     fn a_full_queue_answers_service_unavailable() {
         let video = samples::video(1);
         let (root, cache) = temp_cache("full");
@@ -793,6 +848,7 @@ mod tests {
                 effects: Arc::default(),
                 spawner: jobs.spawner(),
                 preview_frame: Box::new(|_| error(StatusCode::SERVICE_UNAVAILABLE, "no preview")),
+                suggestion: Box::new(|_, index| (index < 3).then(|| vec![index as u8])),
                 covers: root.join("covers"),
             },
             1,

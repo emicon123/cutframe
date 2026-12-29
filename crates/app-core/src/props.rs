@@ -202,7 +202,11 @@ pub struct VisualProps {
     /// set.
     #[serde(default, skip_serializing_if = "FrameFx::is_default")]
     pub frame_fx: FrameFx,
-    /// What the clip's matte shows, for the effects that read one (F4.01, F4.02, schema v25, design
+    /// The objects taken out of the video, ids of [`crate::model::Project::object_removals`] (F4.03,
+    /// schema v25, design `object-removal.md` §5). An id may name nothing. Omitted from JSON when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removals: Vec<crate::removal::ObjectRemovalId>,
+    /// What the clip's matte shows, for the effects that read one (F4.01, F4.02, schema v26, design
     /// `local-cutout.md`). Not animatable. Omitted from JSON for people.
     #[serde(default, skip_serializing_if = "CutoutSubject::is_people")]
     pub cutout: CutoutSubject,
@@ -221,6 +225,7 @@ impl Default for VisualProps {
             blend: BlendMode::Normal,
             stabilize: None,
             frame_fx: FrameFx::default(),
+            removals: Vec::new(),
             cutout: CutoutSubject::default(),
         }
     }

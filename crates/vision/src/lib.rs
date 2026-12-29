@@ -8,11 +8,15 @@
 //!   [`app_core::tracking::RegionTrack`]s.
 //! - [`SceneDetector`] and [`MotionEstimator`]: hard cuts and the camera's motion (design
 //!   `motion-analysis.md` §5), classical too.
+//! - [`cover`]: which frames make a good cover (design `auto-enhance-cover.md` §3), classical too.
+//! - [`inpaint`]: a video without one of its objects (design `object-removal.md` §4), classical too.
 //! - [`MatteFilter`]: fills and steadies the mattes of a cutout (design `local-cutout.md` §4.3).
 //!
 //! Frames arrive as plain RGB buffers: this crate does not depend on `engine`.
 
+pub mod cover;
 mod detect;
+pub mod inpaint;
 mod matte;
 mod motion;
 mod region;

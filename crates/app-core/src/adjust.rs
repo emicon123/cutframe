@@ -14,7 +14,10 @@
 //! - **HSL and hue curves** (display, task 0760, design `curves-hsl.md` §5): [`hue`], [`hsl_at`]
 //!   and [`shift_colour`].
 //!
-//! [`auto`] analyses one small frame of a clip (task 0540 §C).
+//! - **Contrast** (S-curve), **brightness** (mid-tone gamma) and **vibrance** (display, in this
+//!   order after levels): [`grade`].
+//!
+//! [`auto`] analyses a few small frames of a clip (design `auto-enhance-cover.md` §2, task 0950).
 
 use std::collections::BTreeMap;
 
@@ -30,13 +33,58 @@ pub const GAMMA: f32 = 2.2;
 /// The median display luma auto adjust aims for.
 pub const AUTO_MEDIAN_LUMA: f32 = 0.42;
 /// Largest |temperature| and |tint| auto adjust sets.
-pub const AUTO_WHITE_BALANCE_LIMIT: f32 = 0.6;
-/// Largest |exposure| auto adjust sets (one stop).
+pub const AUTO_WHITE_BALANCE_LIMIT: f32 = 0.3;
+/// Largest exposure auto adjust adds (one stop).
 pub const AUTO_EXPOSURE_LIMIT: f32 = 0.5;
+/// Largest exposure auto adjust takes away (half a stop): snow and white rooms are meant to be
+/// bright.
+pub const AUTO_DARKEN_LIMIT: f32 = 0.25;
 /// Largest |blacks| and |whites| auto adjust sets.
-pub const AUTO_LEVELS_LIMIT: f32 = 0.6;
+pub const AUTO_LEVELS_LIMIT: f32 = 0.8;
 /// The share of pixels clipped at each end by auto levels.
 pub const AUTO_LEVELS_PERCENTILE: f32 = 0.005;
+/// Largest contrast auto adjust sets.
+pub const AUTO_CONTRAST_LIMIT: f32 = 0.25;
+/// Largest brightness (mid-tone lift) auto adjust sets.
+pub const AUTO_BRIGHTNESS_LIMIT: f32 = 0.4;
+/// Largest vibrance auto adjust sets.
+pub const AUTO_VIBRANCE_LIMIT: f32 = 0.25;
+/// Largest vibrance on a clip with faces: skin gets colourful quickly.
+pub const AUTO_VIBRANCE_LIMIT_FACES: f32 = 0.12;
+/// The parameters [`auto`] sets.
+pub const AUTO_PARAMS: [&str; 8] = [
+    "temperature",
+    "tint",
+    "exposure",
+    "blacks",
+    "whites",
+    "contrast",
+    "brightness",
+    "vibrance",
+];
+
+/// How much of a measured colour cast is taken out: some of it is the light of the scene.
+const AUTO_WHITE_BALANCE_STRENGTH: f32 = 0.85;
+/// How far a dark clip is lifted in all, in units of `exposure`: what exposure may not do is left
+/// to brightness.
+const AUTO_LIFT_LIMIT: f32 = 0.7;
+/// How much of the way to [`AUTO_MEDIAN_LUMA`] a dark or a bright clip goes, so an evening stays
+/// an evening.
+const AUTO_BRIGHTEN_STRENGTH: f32 = 0.75;
+const AUTO_DARKEN_STRENGTH: f32 = 0.5;
+/// Pixels more saturated than this say nothing about the colour of the light.
+const NEUTRAL_SATURATION: f32 = 0.5;
+/// The mean neutral weight from which the measured cast is trusted fully.
+const NEUTRAL_TRUST: f32 = 0.15;
+/// More exposure keeps the 99th percentile of the brightest channel below this.
+const HIGHLIGHT_CEILING: f32 = 0.97;
+/// The luma range between the 10th and 90th percentile below which contrast is added.
+const FULL_SPREAD: f32 = 0.5;
+/// The mean chroma below which vibrance is added.
+const FULL_CHROMA: f32 = 0.22;
+/// A frame whose 95th luma percentile is below this is a fade or a covered lens: not measured
+/// unless every frame is like that.
+const DARK_FRAME: f32 = 0.06;
 
 /// Display value to linear light.
 pub fn to_linear(c: f32) -> f32 {
@@ -81,6 +129,51 @@ pub fn basic(
         out[i] = ((display - black) / (white - black)).clamp(0.0, 1.0);
     }
     out
+}
+
+/// [`basic`], then contrast, brightness and vibrance of one display colour, in the shader's order,
+/// with the values `values` holds (0 when absent). Other parameters are not evaluated.
+pub fn grade(rgb: [f32; 3], values: &BTreeMap<String, f32>) -> [f32; 3] {
+    let get = |key: &str| values.get(key).copied().unwrap_or(0.0);
+    let rgb = basic(
+        rgb,
+        get("temperature"),
+        get("tint"),
+        get("exposure"),
+        get("whites"),
+        get("blacks"),
+    )
+    .map(|c| with_brightness(with_contrast(c, get("contrast")), get("brightness")));
+    with_vibrance(rgb, get("vibrance"))
+}
+
+/// An S-curve around 0.5 (+) or towards flat grey (-).
+fn with_contrast(c: f32, contrast: f32) -> f32 {
+    let target = if contrast > 0.0 {
+        c * c * (3.0 - 2.0 * c)
+    } else {
+        0.5
+    };
+    c + (target - c) * contrast.abs()
+}
+
+/// A mid-tone gamma; 0 and 1 stay where they are.
+fn with_brightness(c: f32, brightness: f32) -> f32 {
+    if brightness == 0.0 {
+        return c;
+    }
+    c.max(1e-6).powf(2f32.powf(-brightness))
+}
+
+/// Saturation weighted towards dull pixels.
+fn with_vibrance(rgb: [f32; 3], vibrance: f32) -> [f32; 3] {
+    let l = luma(rgb);
+    let amount = 1.0 + vibrance * (1.0 - chroma(rgb).clamp(0.0, 1.0));
+    rgb.map(|c| (l + (c - l) * amount).clamp(0.0, 1.0))
+}
+
+fn chroma([r, g, b]: [f32; 3]) -> f32 {
+    r.max(g).max(b) - r.min(g).min(b)
 }
 
 /// The hue bands of the HSL sliders, in the order of the hue circle: the name in a parameter id
@@ -156,130 +249,254 @@ pub fn shift_colour(rgb: [f32; 3], turn: f32, saturation: f32, lightness: f32) -
     turned.map(|c| (target + (c - own) * saturation + lift).clamp(0.0, 1.0))
 }
 
-/// Auto adjust (task 0540 §C) of one RGBA8 frame (`width` x `height`, straight alpha, rows top
-/// to bottom): the `temperature`, `tint`, `exposure`, `blacks` and `whites` that
-///
-/// 1. balance the grey world of the mid-tone pixels (linear luminance 0.15..=0.85): red and blue
-///    meet, green meets them (each clamped to ±[`AUTO_WHITE_BALANCE_LIMIT`]);
-/// 2. put the median display luma at [`AUTO_MEDIAN_LUMA`] (±[`AUTO_EXPOSURE_LIMIT`]);
-/// 3. map the 0.5 % / 99.5 % display luma percentiles of the corrected picture to 0 / 1
-///    (`blacks` -0.6..=0, `whites` 0..=0.6).
-///
-/// Transparent pixels are ignored; an empty frame gives zeros.
-pub fn auto(rgba: &[u8], width: u32, height: u32) -> BTreeMap<String, f32> {
-    let count = (width as usize * height as usize).min(rgba.len() / 4);
-    let pixels: Vec<[f32; 3]> = rgba[..count * 4]
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .filter(|p| p[3] > 0)
-        .map(|p| [p[0], p[1], p[2]].map(|c| f32::from(c) / 255.0))
-        .collect();
-    let mut values = BTreeMap::new();
-    for key in ["temperature", "tint", "exposure", "blacks", "whites"] {
-        values.insert(key.to_owned(), 0.0);
+/// One frame [`auto`] measures: RGBA8, `width` x `height`, straight alpha, rows top to bottom.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AutoFrame {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+    /// Faces as left, top, right, bottom in fractions of the frame. Their skin is not taken for a
+    /// colour cast.
+    pub faces: Vec<[f32; 4]>,
+}
+
+/// A pixel [`auto`] measures: display colour, and whether it belongs to a face.
+#[derive(Clone, Copy)]
+struct Sample {
+    rgb: [f32; 3],
+    face: bool,
+}
+
+impl AutoFrame {
+    fn samples(&self) -> Vec<Sample> {
+        let width = self.width.max(1) as usize;
+        let count = (width * self.height as usize).min(self.rgba.len() / 4);
+        self.rgba[..count * 4]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p[3] > 0)
+            .map(|(i, p)| {
+                let x = ((i % width) as f32 + 0.5) / width as f32;
+                let y = ((i / width) as f32 + 0.5) / self.height as f32;
+                Sample {
+                    rgb: [p[0], p[1], p[2]].map(|c| f32::from(c) / 255.0),
+                    face: self
+                        .faces
+                        .iter()
+                        .any(|&[l, t, r, b]| (l..r).contains(&x) && (t..b).contains(&y)),
+                }
+            })
+            .collect()
     }
-    if pixels.is_empty() {
+}
+
+/// Auto adjust (design `auto-enhance-cover.md` §2) of frames spread over one clip, measured
+/// together so the result suits the whole clip: the [`AUTO_PARAMS`] that
+///
+/// 1. take most of the colour cast out of the near-neutral mid-tones outside faces
+///    (±[`AUTO_WHITE_BALANCE_LIMIT`]; little when hardly anything is near-neutral);
+/// 2. move the median display luma towards [`AUTO_MEDIAN_LUMA`]
+///    (-[`AUTO_DARKEN_LIMIT`]..=[`AUTO_EXPOSURE_LIMIT`]) without pushing highlights to white;
+/// 3. stretch the levels to black and white (±[`AUTO_LEVELS_LIMIT`]);
+/// 4. add contrast to a flat picture;
+/// 5. lift the mid-tones, ends fixed, where exposure could not do enough;
+/// 6. add vibrance to a dull picture (never to a black-and-white one).
+///
+/// Transparent pixels are ignored; without a pixel every value is 0.
+pub fn auto(frames: &[AutoFrame]) -> BTreeMap<String, f32> {
+    let mut values: BTreeMap<String, f32> =
+        AUTO_PARAMS.iter().map(|k| ((*k).to_owned(), 0.0)).collect();
+    let (dark, lit): (Vec<_>, Vec<_>) = frames
+        .iter()
+        .map(AutoFrame::samples)
+        .filter(|samples| !samples.is_empty())
+        .partition(|samples| {
+            percentile(samples.iter().map(|s| luma(s.rgb)).collect(), 0.95) < DARK_FRAME
+        });
+    let samples = if lit.is_empty() { dark } else { lit }.concat();
+    if samples.is_empty() {
         return values;
     }
-
-    // 1. Grey world over the mid-tones, in linear light.
-    let mut sum = [0.0f64; 3];
-    let mut n = 0usize;
-    for p in &pixels {
-        let linear = p.map(to_linear);
-        let y = luma(linear);
-        if (0.15..=0.85).contains(&y) {
-            for i in 0..3 {
-                sum[i] += f64::from(linear[i]);
-            }
-            n += 1;
-        }
-    }
-    let (mut temperature, mut tint) = (0.0f32, 0.0f32);
-    if n > 0 {
-        let [r, g, b] = sum.map(|s| (s / n as f64) as f32);
-        if r + b > 1e-6 {
-            temperature = ((b - r) / (WHITE_BALANCE_GAIN * (r + b)))
-                .clamp(-AUTO_WHITE_BALANCE_LIMIT, AUTO_WHITE_BALANCE_LIMIT);
-        }
-        let target = r * (1.0 + WHITE_BALANCE_GAIN * temperature);
-        if g > 1e-6 {
-            tint = ((1.0 - target / g) / WHITE_BALANCE_GAIN)
-                .clamp(-AUTO_WHITE_BALANCE_LIMIT, AUTO_WHITE_BALANCE_LIMIT);
-        }
-    }
-
-    // 2. Exposure from the median display luma after white balance.
-    let balanced: Vec<f32> = pixels
-        .iter()
-        .map(|&p| luma(basic(p, temperature, tint, 0.0, 0.0, 0.0)))
-        .collect();
-    let median = percentile(&balanced, 0.5);
-    let exposure = if median > 1e-4 {
-        // display x 2^(2 e / 2.2) = target  =>  e = 2.2 / 2 x log2(target / median)
-        (GAMMA / EXPOSURE_STOPS * (AUTO_MEDIAN_LUMA / median).log2())
-            .clamp(-AUTO_EXPOSURE_LIMIT, AUTO_EXPOSURE_LIMIT)
-    } else {
-        AUTO_EXPOSURE_LIMIT
+    let mut set = |key: &str, value: f32| {
+        // `+ 0.0` turns -0 into 0.
+        let value = (value * 1000.0).round() / 1000.0 + 0.0;
+        values.insert(key.to_owned(), value);
+        value
     };
 
-    // 3. Levels from the corrected picture's luma percentiles.
-    let corrected: Vec<f32> = pixels
+    // 1. White balance.
+    let (temperature, tint) = cast(&samples);
+    let temperature = set("temperature", temperature);
+    let tint = set("tint", tint);
+    let balanced: Vec<[f32; 3]> = samples
         .iter()
-        .map(|&p| luma(basic(p, temperature, tint, exposure, 0.0, 0.0)))
+        .map(|s| basic(s.rgb, temperature, tint, 0.0, 0.0, 0.0))
         .collect();
-    let low = percentile(&corrected, AUTO_LEVELS_PERCENTILE);
-    let high = percentile(&corrected, 1.0 - AUTO_LEVELS_PERCENTILE);
-    let blacks = (-low / LEVELS_RANGE).clamp(-AUTO_LEVELS_LIMIT, 0.0);
-    let whites = ((1.0 - high) / LEVELS_RANGE).clamp(0.0, AUTO_LEVELS_LIMIT);
+    let lumas = |pixels: &[[f32; 3]]| pixels.iter().map(|&p| luma(p)).collect::<Vec<_>>();
+    let brightest = |pixels: &[[f32; 3]]| pixels.iter().map(|p| p[0].max(p[1]).max(p[2])).collect();
 
-    let round = |v: f32| (v * 1000.0).round() / 1000.0 + 0.0;
-    values.insert("temperature".to_owned(), round(temperature));
-    values.insert("tint".to_owned(), round(tint));
-    values.insert("exposure".to_owned(), round(exposure));
-    values.insert("blacks".to_owned(), round(blacks));
-    values.insert("whites".to_owned(), round(whites));
+    // 2. Exposure. Display x 2^(2 e / 2.2) = target  =>  e = 2.2 / 2 x log2(target / median).
+    let exposure_to = |from: f32, to: f32| GAMMA / EXPOSURE_STOPS * (to / from.max(1e-4)).log2();
+    let median = percentile(lumas(&balanced), 0.5);
+    let missing = exposure_to(median, AUTO_MEDIAN_LUMA);
+    let wanted = if missing > 0.0 {
+        (AUTO_BRIGHTEN_STRENGTH * missing).min(AUTO_LIFT_LIMIT)
+    } else {
+        (AUTO_DARKEN_STRENGTH * missing).max(-AUTO_DARKEN_LIMIT)
+    };
+    let room = exposure_to(percentile(brightest(&balanced), 0.99), HIGHLIGHT_CEILING).max(0.0);
+    let exposure = set("exposure", wanted.min(room).min(AUTO_EXPOSURE_LIMIT));
+    let goal = median * 2f32.powf(EXPOSURE_STOPS * wanted / GAMMA);
+
+    // 3. Levels: black by luma, white by the brightest channel, so no channel clips.
+    let exposed: Vec<[f32; 3]> = samples
+        .iter()
+        .map(|s| basic(s.rgb, temperature, tint, exposure, 0.0, 0.0))
+        .collect();
+    let low = percentile(lumas(&exposed), AUTO_LEVELS_PERCENTILE);
+    let high = percentile(brightest(&exposed), 1.0 - AUTO_LEVELS_PERCENTILE);
+    // A single colour has no range to stretch.
+    let flat = high - low < 0.02;
+    if flat {
+        return values;
+    }
+    let blacks = set(
+        "blacks",
+        (-low / LEVELS_RANGE).clamp(-AUTO_LEVELS_LIMIT, 0.0),
+    );
+    let whites = set(
+        "whites",
+        ((1.0 - high) / LEVELS_RANGE).clamp(0.0, AUTO_LEVELS_LIMIT),
+    );
+
+    // 4. Contrast.
+    let mut graded: Vec<[f32; 3]> = samples
+        .iter()
+        .map(|s| basic(s.rgb, temperature, tint, exposure, whites, blacks))
+        .collect();
+    let levelled = lumas(&graded);
+    let spread = percentile(levelled.clone(), 0.9) - percentile(levelled, 0.1);
+    let contrast = set(
+        "contrast",
+        (0.8 * (FULL_SPREAD - spread)).clamp(0.0, AUTO_CONTRAST_LIMIT),
+    );
+    for p in &mut graded {
+        *p = p.map(|c| with_contrast(c, contrast));
+    }
+
+    // 5. Brightness: median^(2^-b) = goal  =>  b = -log2(ln goal / ln median).
+    let median = percentile(lumas(&graded), 0.5);
+    let brightness = if median > 1e-3 && goal < 1.0 && goal > median {
+        -(goal.ln() / median.ln()).log2()
+    } else {
+        0.0
+    };
+    let brightness = set("brightness", brightness.clamp(0.0, AUTO_BRIGHTNESS_LIMIT));
+
+    // 6. Vibrance, from the mid-tones: noise in the dark is not colour.
+    let chromas: Vec<f32> = graded
+        .iter()
+        .map(|p| p.map(|c| with_brightness(c, brightness)))
+        .filter(|&p| (0.1..=0.95).contains(&luma(p)))
+        .map(chroma)
+        .collect();
+    let mean = chromas.iter().sum::<f32>() / chromas.len().max(1) as f32;
+    let limit = if samples.iter().any(|s| s.face) {
+        AUTO_VIBRANCE_LIMIT_FACES
+    } else {
+        AUTO_VIBRANCE_LIMIT
+    };
+    // A black-and-white picture stays one.
+    if mean > 0.015 {
+        set("vibrance", (1.5 * (FULL_CHROMA - mean)).clamp(0.0, limit));
+    }
     values
 }
 
-/// The `q` quantile (nearest rank) of `values`.
-fn percentile(values: &[f32], q: f32) -> f32 {
-    if values.is_empty() {
-        return 0.0;
+/// The `temperature` and `tint` that take the colour cast out of `samples`: a grey world over the
+/// mid-tones outside faces, each pixel weighted by how neutral it is once corrected (three
+/// rounds, so a cast does not hide the greys).
+fn cast(samples: &[Sample]) -> (f32, f32) {
+    let linear: Vec<[f32; 3]> = samples
+        .iter()
+        .filter(|s| !s.face)
+        .map(|s| s.rgb)
+        .filter(|&p| (0.12..=0.92).contains(&luma(p)) && p.iter().all(|&c| c < 0.98))
+        .map(|p| p.map(to_linear))
+        .collect();
+    let (mut temperature, mut tint, mut trust) = (0.0f32, 0.0f32, 0.0f32);
+    for _ in 0..3 {
+        let gains = white_balance_gains(temperature, tint);
+        let mut sum = [0.0f64; 3];
+        let mut weights = 0.0f64;
+        for p in &linear {
+            let shown: [f32; 3] = std::array::from_fn(|i| to_display(p[i] * gains[i]));
+            let max = shown[0].max(shown[1]).max(shown[2]);
+            let saturation = chroma(shown) / max.max(1e-6);
+            let weight = f64::from((1.0 - saturation / NEUTRAL_SATURATION).max(0.0).powi(2));
+            for i in 0..3 {
+                sum[i] += weight * f64::from(p[i]);
+            }
+            weights += weight;
+        }
+        if weights <= 0.0 {
+            return (0.0, 0.0);
+        }
+        // Few such pixels, or few mid-tones at all: a weak hint.
+        trust = (weights as f32 / samples.len() as f32 / NEUTRAL_TRUST).min(1.0);
+        let [r, g, b] = sum.map(|s| (s / weights) as f32);
+        temperature = ((b - r) / (WHITE_BALANCE_GAIN * (r + b))).clamp(-1.0, 1.0);
+        let target = r * (1.0 + WHITE_BALANCE_GAIN * temperature);
+        tint = ((1.0 - target / g) / WHITE_BALANCE_GAIN).clamp(-1.0, 1.0);
     }
-    let mut sorted = values.to_vec();
-    sorted.sort_by(f32::total_cmp);
-    let rank = ((q.clamp(0.0, 1.0) * (sorted.len() - 1) as f32).round()) as usize;
-    sorted[rank.min(sorted.len() - 1)]
+    [temperature, tint]
+        .map(|v| {
+            (AUTO_WHITE_BALANCE_STRENGTH * trust * v)
+                .clamp(-AUTO_WHITE_BALANCE_LIMIT, AUTO_WHITE_BALANCE_LIMIT)
+        })
+        .into()
+}
+
+/// The `q` quantile (nearest rank) of `values`.
+fn percentile(mut values: Vec<f32>, q: f32) -> f32 {
+    let Some(last) = values.len().checked_sub(1) else {
+        return 0.0;
+    };
+    let rank = ((q.clamp(0.0, 1.0) * last as f32).round() as usize).min(last);
+    *values.select_nth_unstable_by(rank, f32::total_cmp).1
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A `w` x `h` frame whose pixel `i` (row-major) is `color(i)`.
-    fn frame(w: u32, h: u32, color: impl Fn(usize) -> [u8; 3]) -> Vec<u8> {
-        (0..(w * h) as usize)
-            .flat_map(|i| {
-                let [r, g, b] = color(i);
-                [r, g, b, 255]
-            })
-            .collect()
+    /// A `w` x `h` frame whose pixel `i` (row-major) is `color(i)`, display values.
+    fn frame(w: u32, h: u32, color: impl Fn(usize) -> [f32; 3]) -> AutoFrame {
+        AutoFrame {
+            width: w,
+            height: h,
+            rgba: (0..(w * h) as usize)
+                .flat_map(|i| {
+                    let [r, g, b] = color(i).map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
+                    [r, g, b, 255]
+                })
+                .collect(),
+            faces: Vec::new(),
+        }
     }
 
-    /// A neutral frame: a ramp over every grey whose median display luma is about `median`.
-    fn neutral_ramp(median: f32) -> Vec<u8> {
-        // Piecewise linear ramp: 0..0.5 of the pixels go 0..median, the rest median..1.
+    /// A neutral frame from `low` to `high` whose median display luma is about `median`.
+    fn neutral_ramp(low: f32, median: f32, high: f32) -> AutoFrame {
         frame(256, 64, |i| {
             let s = i as f32 / (256.0 * 64.0 - 1.0);
             let v = if s < 0.5 {
-                s * 2.0 * median
+                low + s * 2.0 * (median - low)
             } else {
-                median + (s - 0.5) * 2.0 * (1.0 - median)
+                median + (s - 0.5) * 2.0 * (high - median)
             };
-            let c = (v * 255.0).round() as u8;
-            [c, c, c]
+            [v; 3]
         })
     }
 
@@ -287,21 +504,61 @@ mod tests {
         values[key]
     }
 
-    #[test]
-    fn a_well_exposed_neutral_frame_needs_nothing() {
-        let values = auto(&neutral_ramp(AUTO_MEDIAN_LUMA), 256, 64);
-        for (key, value) in &values {
-            assert!(value.abs() < 0.05, "{key} = {value}");
-        }
-        assert_eq!(values.len(), 5);
+    /// `frame` graded with `values`: its luma percentiles at `q`.
+    fn graded_luma(frame: &AutoFrame, values: &BTreeMap<String, f32>, q: f32) -> f32 {
+        percentile(
+            frame
+                .samples()
+                .iter()
+                .map(|s| luma(grade(s.rgb, values)))
+                .collect(),
+            q,
+        )
     }
 
     #[test]
-    fn a_dark_frame_gets_more_exposure() {
-        let values = auto(&neutral_ramp(0.2), 256, 64);
+    fn a_well_exposed_neutral_frame_needs_nothing() {
+        let values = auto(&[neutral_ramp(0.0, AUTO_MEDIAN_LUMA, 1.0)]);
+        for (key, value) in &values {
+            assert!(value.abs() < 0.05, "{key} = {value}");
+        }
+        assert_eq!(values.len(), AUTO_PARAMS.len());
+    }
+
+    #[test]
+    fn a_dark_clip_gets_brighter_without_clipping() {
+        let dark = neutral_ramp(0.02, 0.15, 0.6);
+        let values = auto(std::slice::from_ref(&dark));
         assert!(get(&values, "exposure") > 0.2, "{values:?}");
-        let values = auto(&neutral_ramp(0.7), 256, 64);
-        assert!(get(&values, "exposure") < -0.2, "{values:?}");
+        assert!(graded_luma(&dark, &values, 0.5) > 0.22, "{values:?}");
+        assert!(graded_luma(&dark, &values, 0.98) < 0.995, "{values:?}");
+    }
+
+    #[test]
+    fn highlights_that_are_white_already_stay_and_the_mid_tones_are_lifted_instead() {
+        let backlit = neutral_ramp(0.0, 0.2, 1.0);
+        let values = auto(std::slice::from_ref(&backlit));
+        assert_eq!(get(&values, "exposure"), 0.0, "{values:?}");
+        assert!(get(&values, "brightness") > 0.2, "{values:?}");
+        assert!(graded_luma(&backlit, &values, 0.5) > 0.27);
+        assert!(graded_luma(&backlit, &values, 0.95) < 0.98);
+    }
+
+    #[test]
+    fn a_flat_clip_gets_its_range_back() {
+        let flat = neutral_ramp(0.3, 0.45, 0.62);
+        let values = auto(std::slice::from_ref(&flat));
+        assert!(get(&values, "contrast") > 0.05, "{values:?}");
+        let range = |values| graded_luma(&flat, values, 0.95) - graded_luma(&flat, values, 0.05);
+        assert!(range(&values) > 1.4 * range(&BTreeMap::new()), "{values:?}");
+    }
+
+    #[test]
+    fn a_bright_scene_stays_bright() {
+        let snow = neutral_ramp(0.2, 0.85, 1.0);
+        let values = auto(std::slice::from_ref(&snow));
+        assert!(get(&values, "exposure") >= -AUTO_DARKEN_LIMIT);
+        assert!(graded_luma(&snow, &values, 0.5) > 0.6, "{values:?}");
     }
 
     #[test]
@@ -309,32 +566,108 @@ mod tests {
         let ramp = |tint: [f32; 3]| {
             frame(128, 32, move |i| {
                 let v = 0.3 + 0.5 * (i % 128) as f32 / 127.0;
-                [0, 1, 2].map(|c| ((v * tint[c]).min(1.0) * 255.0).round() as u8)
+                tint.map(|c| v * c)
             })
         };
-        let blue = auto(&ramp([0.85, 0.95, 1.1]), 128, 32);
+        let blue = auto(&[ramp([0.85, 0.95, 1.1])]);
         assert!(get(&blue, "temperature") > 0.05, "{blue:?}");
-        let green = auto(&ramp([0.95, 1.12, 0.95]), 128, 32);
+        let green = auto(&[ramp([0.95, 1.12, 0.95])]);
         assert!(get(&green, "tint") > 0.05, "{green:?}");
         assert!(get(&green, "temperature").abs() < 0.05, "{green:?}");
+    }
+
+    /// A grey room with a face in its middle; `skin` fills the face.
+    fn portrait(skin: [f32; 3], light: f32) -> AutoFrame {
+        let mut portrait = frame(100, 100, |i| {
+            let (x, y) = (i % 100, i / 100);
+            if (30..70).contains(&x) && (20..80).contains(&y) {
+                skin.map(|c| c * light)
+            } else {
+                [(0.1 + 0.8 * x as f32 / 99.0) * light; 3]
+            }
+        });
+        portrait.faces = vec![[0.3, 0.2, 0.7, 0.8]];
+        portrait
+    }
+
+    #[test]
+    fn skin_keeps_its_hue_and_is_not_taken_for_a_cast() {
+        for skin in [[0.85, 0.65, 0.55], [0.6, 0.42, 0.33], [0.36, 0.24, 0.18]] {
+            for light in [1.0, 0.45] {
+                let picture = portrait(skin, light);
+                let values = auto(std::slice::from_ref(&picture));
+                assert!(get(&values, "temperature").abs() < 0.02, "{values:?}");
+                assert!(get(&values, "tint").abs() < 0.02, "{values:?}");
+                let before = skin.map(|c| c * light);
+                let after = grade(before, &values);
+                let turn = (hue(after) - hue(before)).abs() * 360.0;
+                assert!(turn < 6.0, "{skin:?} x {light}: {turn} degrees, {values:?}");
+                let saturation = |p: [f32; 3]| chroma(p) / p[0].max(p[1]).max(p[2]);
+                assert!(
+                    saturation(after) < 1.45 * saturation(before),
+                    "{skin:?} x {light}: {after:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_picture_with_hardly_a_grey_keeps_its_colours() {
+        let meadow = frame(64, 64, |i| {
+            let v = 0.3 + 0.5 * (i % 64) as f32 / 63.0;
+            [0.45 * v, v, 0.25 * v]
+        });
+        let values = auto(&[meadow]);
+        assert!(get(&values, "temperature").abs() < 0.05, "{values:?}");
+        assert!(get(&values, "tint").abs() < 0.05, "{values:?}");
+    }
+
+    #[test]
+    fn dull_colours_get_vibrance_and_black_and_white_does_not() {
+        let dull = frame(64, 64, |i| {
+            let v = i as f32 / 4095.0;
+            if (i / 8) % 2 == 0 {
+                [v + 0.04, v, v - 0.04]
+            } else {
+                [v - 0.04, v, v + 0.04]
+            }
+        });
+        assert!(get(&auto(&[dull]), "vibrance") > 0.05);
+        assert_eq!(get(&auto(&[neutral_ramp(0.0, 0.4, 1.0)]), "vibrance"), 0.0);
+    }
+
+    #[test]
+    fn a_fade_to_black_does_not_count() {
+        let normal = neutral_ramp(0.0, 0.3, 0.9);
+        let black = frame(256, 64, |_| [0.0; 3]);
+        assert_eq!(
+            auto(&[black.clone(), normal.clone(), black]),
+            auto(&[normal])
+        );
     }
 
     #[test]
     fn the_clamps_hold() {
         // Pitch black: exposure at its limit, nothing else to measure.
-        let black = auto(&frame(16, 16, |_| [0, 0, 0]), 16, 16);
+        let black = auto(&[frame(16, 16, |_| [0.0; 3])]);
         assert_eq!(get(&black, "exposure"), AUTO_EXPOSURE_LIMIT);
-        // An extreme cast and a flat grey: every value within its range.
-        let red = auto(&frame(16, 16, |_| [250, 80, 10]), 16, 16);
-        let flat = auto(&frame(16, 16, |_| [128, 128, 128]), 16, 16);
-        for values in [red, flat] {
+        assert!(black.iter().all(|(k, v)| k == "exposure" || *v == 0.0));
+        // An extreme cast, a flat grey and two hard halves: every value within its range.
+        let red = frame(16, 16, |_| [0.98, 0.3, 0.04]);
+        let grey = frame(16, 16, |_| [0.5; 3]);
+        let halves = frame(16, 16, |i| [(i % 2) as f32; 3]);
+        for values in [red, grey, halves].map(|f| auto(&[f])) {
             assert!(get(&values, "temperature").abs() <= AUTO_WHITE_BALANCE_LIMIT);
             assert!(get(&values, "tint").abs() <= AUTO_WHITE_BALANCE_LIMIT);
-            assert!(get(&values, "exposure").abs() <= AUTO_EXPOSURE_LIMIT);
+            assert!((-AUTO_DARKEN_LIMIT..=AUTO_EXPOSURE_LIMIT).contains(&get(&values, "exposure")));
             assert!((-AUTO_LEVELS_LIMIT..=0.0).contains(&get(&values, "blacks")));
             assert!((0.0..=AUTO_LEVELS_LIMIT).contains(&get(&values, "whites")));
+            assert!((0.0..=AUTO_CONTRAST_LIMIT).contains(&get(&values, "contrast")));
+            assert!((0.0..=AUTO_BRIGHTNESS_LIMIT).contains(&get(&values, "brightness")));
+            assert!((0.0..=AUTO_VIBRANCE_LIMIT).contains(&get(&values, "vibrance")));
         }
-        assert!(auto(&[], 0, 0).values().all(|v| *v == 0.0));
+        assert!(auto(&[]).values().all(|v| *v == 0.0));
+        assert!(auto(&[AutoFrame::default()]).values().all(|v| *v == 0.0));
     }
 
     #[test]

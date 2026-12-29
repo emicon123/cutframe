@@ -407,6 +407,12 @@ record where 0320 differs. The parts that constrain every other document:
   frames (noise reduction, optical flow or average, motion blur) that takes the place of the source, before
   stabilisation, crop and clip effects. `FrameWork::NONE` costs nothing. A layer whose neighbours are not decoded yet
   shows its own frame and counts as stale. Goldens `retime_*`, `motion_blur`, `denoise`.
+- **Removed objects** (task 0940, design `object-removal.md` §6). `LayerContent::Video.patches` lists the patch
+  video of every removal the clip shows, with its place at the sampled media time. The convert pass draws each
+  patch over the converted source (scissored to its tile, same matrix, range and rotation), so everything after it
+  (retiming, effects, masks) sees a video without the object. A patch that is not decoded yet counts as stale in the
+  preview and is waited for in exports. "Compare" (`bypass_looks`) shows the original. Golden test
+  `a_patch_covers_its_own_pixels_only`.
 - **Canvas background.** `Color` is the clear colour. `Blur { amount }`: the main-track layer
   (`BackgroundPlan::Blur.main`: its index and its cropped, flipped picture placed with fill) is
   drawn into a quarter-render-size texture over black and blurred by a separable Gaussian

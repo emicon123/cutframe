@@ -44,6 +44,8 @@ export function MediaBin({ tabs }: { tabs?: ReactNode }) {
   const panel = useRef<HTMLElement>(null);
   const hovering = useFileDrop(panel, (paths) => void importPaths(paths));
   const media = useProjectStore((s) => s.state?.project.media);
+  // Files the app made for removed objects are only listed when they are missing (the notice).
+  const listed = media?.filter((item) => !item.patch);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   usePreviewOccluder(addMenuOpen);
 
@@ -104,7 +106,7 @@ export function MediaBin({ tabs }: { tabs?: ReactNode }) {
       </header>
       <ImportJobs />
       {media && <MissingNotice media={media} />}
-      {media && media.length > 0 ? <MediaContent media={media} /> : <EmptyState />}
+      {listed && listed.length > 0 ? <MediaContent media={listed} /> : <EmptyState />}
       <ImportResult />
       <BackgroundJobs />
       <RelinkDialog />

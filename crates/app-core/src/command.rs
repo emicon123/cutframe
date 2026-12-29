@@ -20,6 +20,7 @@ mod linking;
 mod markers;
 mod motion;
 mod properties;
+mod removal;
 mod remove_ranges;
 mod restore;
 #[cfg(test)]
@@ -71,6 +72,7 @@ pub use motion::{AutoReframe, RemoveStabilization, StabilizeClip, split_at_scene
 pub use properties::{
     PropertyKey, PropertyValue, ResetClipProperties, SetClipProperty, keyframe_time,
 };
+pub use removal::{RemoveObject, ShowObjectRemoval};
 pub use remove_ranges::{CutKind, RemoveTimeRanges, cut_scope};
 pub use restore::RestoreVersion;
 pub use shape::{SetShapeStyle, ShapeStyleValue};
@@ -309,6 +311,10 @@ pub enum HistoryLabel {
     RemoveStabilization,
     /// Filling the canvas with clips and following their subject (F3.40).
     AutoReframe,
+    /// Taking a tracked object out of a video (F4.03), or doing so again.
+    RemoveObject,
+    /// Showing an object that was taken out.
+    RestoreObject,
     /// Moving clips to where their sound matches another clip's (F3.58).
     SyncByAudio,
     /// Going back to a saved version of the project (F3.59).
@@ -781,6 +787,8 @@ pub struct RemoveMedia {
     regions: Vec<(usize, crate::tracking::TrackedRegion)>,
     /// Their motion paths, likewise.
     paths: Vec<(usize, crate::motion::MotionPath)>,
+    /// The removals of their objects, likewise; the patches are among `removed`.
+    removals: Vec<(usize, crate::removal::ObjectRemoval)>,
 }
 
 impl RemoveMedia {
@@ -797,6 +805,7 @@ impl RemoveMedia {
             removed: Vec::new(),
             regions: Vec::new(),
             paths: Vec::new(),
+            removals: Vec::new(),
         }
     }
 }
@@ -838,7 +847,18 @@ impl Command for RemoveMedia {
             if background || media_users(project, id) > 0 {
                 return Err(CommandError::MediaInUse(id));
             }
+            // A patch goes with its video.
+            let patched =
+                |r: &crate::removal::ObjectRemoval| r.patch == id && !self.ids.contains(&r.media);
+            if project.object_removals.iter().any(patched) {
+                return Err(CommandError::MediaInUse(id));
+            }
             indices.push(index);
+        }
+        let gone = |r: &crate::removal::ObjectRemoval| self.ids.contains(&r.media);
+        for removal in project.object_removals.iter().filter(|r| gone(r)) {
+            let patch = project.media.iter().position(|m| m.id == removal.patch);
+            indices.extend(patch.filter(|index| !indices.contains(index)));
         }
         indices.sort_unstable();
         self.removed = indices
@@ -855,10 +875,16 @@ impl Command for RemoveMedia {
         self.paths = take(&mut project.motion_paths, |path| {
             self.ids.contains(&path.media)
         });
+        self.removals = take(&mut project.object_removals, |removal| {
+            self.ids.contains(&removal.media)
+        });
         Ok(())
     }
 
     fn revert(&mut self, project: &mut Project) {
+        for (index, removal) in std::mem::take(&mut self.removals) {
+            project.object_removals.insert(index, removal);
+        }
         for (index, region) in std::mem::take(&mut self.regions) {
             project.tracked_regions.insert(index, region);
         }
@@ -1082,6 +1108,8 @@ mod tests {
             (HistoryLabel::StabilizeClip, "stabilizeClip"),
             (HistoryLabel::RemoveStabilization, "removeStabilization"),
             (HistoryLabel::AutoReframe, "autoReframe"),
+            (HistoryLabel::RemoveObject, "removeObject"),
+            (HistoryLabel::RestoreObject, "restoreObject"),
             (HistoryLabel::SyncByAudio, "syncByAudio"),
             (HistoryLabel::RestoreVersion, "restoreVersion"),
             (HistoryLabel::CombineClips, "combineClips"),

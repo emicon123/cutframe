@@ -434,7 +434,12 @@ fn timeline_first(project: &Project) -> Vec<&MediaAsset> {
         .all_clips()
         .filter_map(|clip| clip.source.media())
         .collect();
-    let mut media: Vec<_> = project.media.iter().collect();
+    // A patch is small, and only right pixel by pixel.
+    let mut media: Vec<_> = project
+        .media
+        .iter()
+        .filter(|asset| !project.is_patch(asset.id))
+        .collect();
     media.sort_by_key(|asset| !used.contains(&asset.id));
     media
 }
@@ -1072,4 +1077,4 @@ impl Derived {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

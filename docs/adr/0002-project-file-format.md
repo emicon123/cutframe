@@ -1,6 +1,6 @@
 # ADR-0002: Project file format and schema migrations
 
-- **Status:** Accepted (2026-11-22, with the amendment below; amended 2026-12-25)
+- **Status:** Accepted (2026-11-22, with the amendment below; amended 2026-12-25 and 2026-12-28)
 - **Date:** 2026-11-21
 
 ## Context
@@ -128,3 +128,11 @@ v23) is stored in it, compactly (16 characters per source frame, about 29 KB per
   project looks the same.
 - **Cost:** a file can pass the 1 MB mentioned above with more than about half an hour of stabilised
   footage. One path is limited to 54 000 frames (864 KB). The samples never cross IPC.
+
+## Amendment 2026-12-28: patches of removed objects
+
+For task 0940 (`docs/design/object-removal.md`). The same exception for the new pixels of removed objects: the
+picture depends on them, and making them again takes longer than playing the video. They are too large for the
+project file, so they are ordinary project media (`Project.media`, a file in `<project name> patches` beside the
+project) that collect, relink and offline handling treat like footage. The project file holds only where they go
+(`Project.objectRemovals`, schema v25).

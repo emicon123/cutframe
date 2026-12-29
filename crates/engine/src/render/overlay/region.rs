@@ -99,11 +99,11 @@ pub(super) fn layout_faces(
     layer: &LayerPlan,
     to_window: impl Fn(Point) -> Point,
 ) -> Vec<LayoutFace> {
-    let (media, sample_time) = match layer.content {
+    let (media, sample_time) = match &layer.content {
         LayerContent::Video {
             media, sample_time, ..
-        } => (media, Some(sample_time)),
-        LayerContent::Image { media, .. } => (media, None),
+        } => (*media, Some(*sample_time)),
+        LayerContent::Image { media, .. } => (*media, None),
         _ => return Vec::new(),
     };
     let placement = placement_of(layer);
@@ -217,11 +217,11 @@ pub(super) fn layout_region(
     layer: &LayerPlan,
     to_window: impl Fn(Point) -> Point,
 ) -> Option<LayoutRegion> {
-    let (media, sample_time) = match layer.content {
+    let (media, sample_time) = match &layer.content {
         LayerContent::Video {
             media, sample_time, ..
-        } => (Some(media), Some(sample_time)),
-        LayerContent::Image { media, .. } => (Some(media), None),
+        } => (Some(*media), Some(*sample_time)),
+        LayerContent::Image { media, .. } => (Some(*media), None),
         _ => return None,
     };
     let placement = placement_of(layer);

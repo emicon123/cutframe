@@ -24,19 +24,24 @@
 
 use std::fs::File;
 use std::io::{BufReader, BufWriter};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use app_core::command::{Command, StabilizeClip};
 use app_core::media::MediaPath;
 use app_core::motion::{MotionPath, MotionStep, StabilizeLevel};
 use app_core::props::{Animated, CropInsets, FitMode, Flip, Vec2, VisualProps};
+use app_core::removal::{ObjectRemoval, ObjectRemovalId, TilePath, TileStep};
 use app_core::text::{SpanStyle, TextAlign, TextSpan};
+use app_core::tracking::TrackedRegionId;
 use app_core::{
     CanvasBackground, Clip, ClipFields, ClipSource, FrameFx, FrameInterpolation, FrameRate,
     MediaAsset, MediaId, Project, Rgba8, ShapeKind, ShapeStroke, ShapeStyle, Speed, TextStyle,
     Time, Track, TrackKind,
 };
+use engine::media::patch::{PatchWriter, stored_frames};
 use engine::media::{fingerprint, probe};
 use engine::render::{
     FailedMedia, GpuContext, OfflineOptions, OfflineRenderer, OutputFormat, RenderError,
@@ -537,6 +542,145 @@ fn portrait_hevc_is_upright() {
     let main = vec![media_clip(&video, Time::ZERO, ms(2000), Time::ZERO)];
     let project = project(WIDE, vec![video], main, Vec::new());
     golden("portrait_hevc_cw90", &project, 15);
+}
+
+/// Takes "an object" out of `project`'s first clip, which shows `media[0]`: a tile of 32 x 24 pixels
+/// that moves by two pixels per frame, from `start` of the video on. `change` gives its new brightness.
+fn patched(
+    project: &Project,
+    dir: &Path,
+    (start, end): (Time, Time),
+    change: fn(u16) -> u16,
+) -> Project {
+    const TILE: (usize, usize) = (32, 24);
+    let mut project = project.clone();
+    let video = project.media[0].clone();
+    let info = video.info.video.clone().expect("a video");
+    let file = dir.join(format!("{}.mov", MediaId::new()));
+    let mut writer: Option<PatchWriter> = None;
+    let mut steps: Vec<TileStep> = Vec::new();
+    let from = Path::new(&video.path.absolute);
+    stored_frames(
+        from,
+        &video,
+        start..end,
+        &AtomicBool::new(false),
+        &mut |frame| {
+            let time = (frame.time - start).max(Time::ZERO);
+            let (x, y) = (16 + 2 * (steps.len() % 8), 8);
+            steps.push(TileStep {
+                time,
+                x: x as u32,
+                y: y as u32,
+            });
+            let step = |n: usize| if n == 0 { 1 } else { 2 };
+            let planes = [0, 1, 2].map(|n| {
+                let (s, row) = (step(n), frame.size.0.div_ceil(step(n)));
+                let samples = (y / s..(y + TILE.1) / s)
+                    .flat_map(|v| &frame.planes[n][v * row + x / s..v * row + (x + TILE.0) / s]);
+                samples
+                    .map(|v| if n == 0 { change(*v) } else { *v })
+                    .collect::<Vec<u16>>()
+            });
+            let writer = writer.get_or_insert_with(|| {
+                PatchWriter::create(&file, &info, TILE, frame.time_base).expect("create the patch")
+            });
+            writer
+                .write(time, frame.until - frame.time, &planes)
+                .expect("write the patch");
+            ControlFlow::Continue(())
+        },
+    )
+    .expect("read the video");
+    writer.expect("frames").finish().expect("finish the patch");
+    let probed = probe(&file).expect("probe the patch");
+    let patch = MediaAsset {
+        id: MediaId::new(),
+        kind: probed.kind,
+        path: MediaPath::absolute(file.to_string_lossy()),
+        fingerprint: fingerprint(&file).expect("fingerprint"),
+        info: probed.info,
+    };
+    let removal = ObjectRemoval {
+        id: ObjectRemovalId::new(),
+        media: video.id,
+        source_hash: video.fingerprint.hash.clone(),
+        region: TrackedRegionId::new(),
+        name: None,
+        number: 1,
+        patch: patch.id,
+        start,
+        end,
+        picture: (info.width, info.height),
+        tile: (TILE.0 as u32, TILE.1 as u32),
+        path: Arc::new(TilePath(steps)),
+    };
+    let main = project.main_index().expect("the main track");
+    let visual = project.tracks[main].clips[0].visual.get_or_insert_default();
+    visual.removals = vec![removal.id];
+    project.media.push(patch);
+    project.object_removals.push(removal);
+    project.validate().expect("a valid project");
+    project
+}
+
+/// F4.03: the new pixels of a removed object land exactly on the old ones, frame by frame, also for a
+/// rotated, trimmed and sped up video, and nothing around them changes.
+#[test]
+fn a_patch_covers_its_own_pixels_only() {
+    let _serial = serial();
+    let dir = std::env::temp_dir().join(format!("cutframe-golden-{}", MediaId::new()));
+    std::fs::create_dir_all(&dir).expect("a folder for the patches");
+    for (name, percent, source_in, frames) in [
+        ("h264-aac.mp4", 100, 200, [0, 4, 7]),
+        ("numbered-gop.mp4", 200, 200, [0, 4, 7]),
+        ("hevc-portrait-cw90-vfr.mov", 100, 200, [0, 4, 7]),
+        ("grey-ramp-10bit.mkv", 100, 0, [0, 1, 2]),
+    ] {
+        let video = asset(name);
+        let info = video.info.video.clone().expect("a video");
+        let turned = info.rotation.swaps_axes();
+        let stored = (info.width, info.height);
+        let canvas = if turned { (stored.1, stored.0) } else { stored };
+        let mut clip = media_clip(&video, Time::ZERO, ms(300), ms(source_in));
+        if let ClipSource::Media { speed, .. } = &mut clip.source {
+            *speed = Speed::new(percent).expect("speed");
+        }
+        let plain = project(canvas, vec![video], vec![clip], Vec::new());
+        let range = (ms(source_in / 2), ms(1000));
+        let same = patched(&plain, &dir, range, |v| v);
+        let other = patched(
+            &plain,
+            &dir,
+            range,
+            |v| if v < 128 { v + 60 } else { v - 60 },
+        );
+        for n in frames {
+            let before = Picture::new(canvas, render(&plain, n));
+            let diff = Diff::of(&before, &Picture::new(canvas, render(&same, n)));
+            assert!(diff.passes(), "{name} frame {n}: {diff:?}");
+
+            let after = Picture::new(canvas, render(&other, n));
+            let changed: Vec<(u32, u32)> = (0..canvas.1)
+                .flat_map(|y| (0..canvas.0).map(move |x| (x, y)))
+                .filter(|&(x, y)| {
+                    let (a, b) = (before.pixel(x, y), after.pixel(x, y));
+                    (0..3).any(|c| a[c].abs_diff(b[c]) > MAX_DIFF)
+                })
+                .collect();
+            let wide = changed.iter().map(|p| p.0).max().unwrap_or(0) + 1
+                - changed.iter().map(|p| p.0).min().unwrap_or(0);
+            let high = changed.iter().map(|p| p.1).max().unwrap_or(0) + 1
+                - changed.iter().map(|p| p.1).min().unwrap_or(0);
+            let tile = if turned { (24, 32) } else { (32, 24) };
+            assert!(
+                (tile.0 - 4..=tile.0 + 2).contains(&wide)
+                    && (tile.1 - 4..=tile.1 + 2).contains(&high),
+                "{name} frame {n}: {wide} x {high} pixels changed"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]

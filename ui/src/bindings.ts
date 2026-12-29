@@ -1309,11 +1309,13 @@ export const commands = {
 	 */
 	addAdjustmentClip: (track: TrackId | null, start: Time, duration: Time | null, effect: EffectId, settings: EffectSettings_Deserialize | null, options?: InvokeOptions) => __TAURI_INVOKE<ClipId>("add_adjustment_clip", { track, start, duration, effect, settings }, options),
 	/**
-	 *  Auto adjust (F2.32, addendum §C): for each listed media or freeze clip, renders the clip alone
-	 *  at `at` (clamped into the clip; its own looks left out) at 256 px, analyses it and sets
-	 *  `temperature`, `tint`, `exposure`, `blacks` and `whites` of its `adjust` instance (added when
-	 *  the clip has none; keyframed parameters get a keyframe at `at`). The user's other adjust
-	 *  values stay. One undo step for every clip. Colour, text and adjustment clips are skipped.
+	 *  Auto adjust (F2.32, F4.04, design `auto-enhance-cover.md` §2): for each listed media or freeze
+	 *  clip, renders up to five frames spread over the clip (alone, its own looks left out) at
+	 *  256 px, finds the faces in them, measures them together and sets `temperature`, `tint`,
+	 *  `exposure`, `blacks`, `whites`, `contrast`, `brightness` and `vibrance` of its `adjust`
+	 *  instance (added when the clip has none; keyframed parameters get a keyframe at `at`). The
+	 *  user's other adjust values stay. One undo step for every clip. Colour, text and adjustment
+	 *  clips are skipped.
 	 * 
 	 *  Errors: `invalidEdit` (no listed clip shows media), `unavailable` (no GPU, or `adjust` is not
 	 *  installed), `io` (no frame could be rendered, e.g. the media is offline), `trackLocked`.
@@ -1605,6 +1607,27 @@ export const commands = {
 	 */
 	startObjectTracking: (request: ObjectTrackingRequest, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_object_tracking", { request }, options),
 	/**
+	 *  Takes a tracked object out of what `request.clip` shows and fills its place with the background, as
+	 *  one undoable edit (`removeObject`); returns the job id at once. The new pixels are written to a file
+	 *  next to the project's other generated media. Progress: `jobProgress` with stage `removingObject`;
+	 *  then `objectRemovalReport` (success only), then `jobFinished`. Cancel with `cancelJob`; quitting
+	 *  cancels it too. A second run for the same object replaces the first on the clip.
+	 * 
+	 *  Errors (immediate): `busy` (a removal runs), `invalidEdit` (unknown clip; not a video media clip; an
+	 *  object not inside the clip; margin outside 0..=1), `trackLocked`, `unavailable` (media offline; used
+	 *  range longer than 10 minutes; video with transparency). Job results: `cancelled` (also when the
+	 *  project was closed or replaced meanwhile), `stale` (the clip was deleted or shows another file),
+	 *  `unavailable` / `io` (reading the video or writing the file failed), `internal`, `trackLocked`,
+	 *  `invalidEdit` (too many removals).
+	 */
+	startObjectRemoval: (request: ObjectRemovalRequest, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_object_removal", { request }, options),
+	/**
+	 *  Shows `clip` without the object of a stored removal (`removeObject`), or with it again
+	 *  (`restoreObject`). Errors: `invalidEdit` (unknown clip or removal, one of another media, as it is
+	 *  already, more than 4 on the clip), `trackLocked`.
+	 */
+	showObjectRemoval: (clip: ClipId, removal: ObjectRemovalId, shown: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("show_object_removal", { clip, removal, shown }, options),
+	/**
 	 *  Splits `clip` wherever its video cuts to another scene, as one undoable edit
 	 *  (`splitAtSceneCuts`); returns the job id at once. Progress: `jobProgress` with stage
 	 *  `detectingScenes`; then `sceneDetectionReport` (success only, also with no cut found: nothing
@@ -1617,6 +1640,18 @@ export const commands = {
 	 *  `trackLocked`.
 	 */
 	startSceneDetection: (clip: ClipId, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_scene_detection", { clip }, options),
+	/**
+	 *  Looks for the frames that make the best cover (F4.21, design `auto-enhance-cover.md` §3) in the
+	 *  whole project or in `range` of it (clamped to the timeline): sharp ones, with a face if there
+	 *  is one, well lit and colourful, never a black or blurred one. A search still running is
+	 *  cancelled. Stage `choosingCover`; then `coverSuggestionReport` (success only) and
+	 *  `job-finished`. The project does not change: a suggestion's `time` goes into the export's
+	 *  `cover`.
+	 * 
+	 *  Errors (immediate): `unavailable` (no GPU), `invalidEdit` (an empty timeline or range).
+	 *  `job-finished` can carry `unavailable` (media offline in every frame).
+	 */
+	suggestCovers: (range: ExportRange | null, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("suggest_covers", { range }, options),
 	/**
 	 *  Measures the camera's motion in `clip` and steadies the picture (`stabilizeClip`, one undoable
 	 *  edit); returns the job id at once. The motion is stored in the project, so other levels and small
@@ -1733,6 +1768,7 @@ export const events = {
 	audioSyncReport: makeEvent<AudioSyncReport, AudioSyncReport>("audio-sync-report"),
 	autoReframeReport: makeEvent<AutoReframeReport, AutoReframeReport>("auto-reframe-report"),
 	beatDetectionReport: makeEvent<BeatDetectionReport_Serialize, BeatDetectionReport_Deserialize>("beat-detection-report"),
+	coverSuggestionReport: makeEvent<CoverSuggestionReport, CoverSuggestionReport>("cover-suggestion-report"),
 	exportCapabilitiesChanged: makeEvent<ExportCapabilitiesChanged, ExportCapabilitiesChanged>("export-capabilities-changed"),
 	exportReport: makeEvent<ExportReport_Serialize, ExportReport_Deserialize>("export-report"),
 	faceBlurReport: makeEvent<FaceBlurReport, FaceBlurReport>("face-blur-report"),
@@ -1743,6 +1779,7 @@ export const events = {
 	loudnessReport: makeEvent<LoudnessReport_Serialize, LoudnessReport_Deserialize>("loudness-report"),
 	mcpStatusChanged: makeEvent<McpStatusChanged_Serialize, McpStatusChanged_Deserialize>("mcp-status-changed"),
 	mediaJobReport: makeEvent<MediaJobReport, MediaJobReport>("media-job-report"),
+	objectRemovalReport: makeEvent<ObjectRemovalReport, ObjectRemovalReport>("object-removal-report"),
 	objectTrackingReport: makeEvent<ObjectTrackingReport_Serialize, ObjectTrackingReport_Deserialize>("object-tracking-report"),
 	openFileRequested: makeEvent<OpenFileRequested, OpenFileRequested>("open-file-requested"),
 	playbackTick: makeEvent<PlaybackTick, PlaybackTick>("playback-tick"),
@@ -2370,6 +2407,37 @@ export type ClipId = string;
  */
 export type ClipPropertyKey = "position" | "scale" | "rotation" | "opacity" | "crop" | "flip" | "fit" | "blend" | "frameInterpolation" | "motionBlur" | "videoDenoise" | "volume" | "fadeIn" | "fadeOut" | "preservePitch" | "pan" | "channels" | "fadeInCurve" | "fadeOutCurve" | "denoise" | "pitch" | "enhance" | "equalizer" | "compressor" | "voiceEffect";
 
+/**  An object taken out of a clip's video (design `object-removal.md` §7). */
+export type ClipRemovalView = ClipRemovalView_Serialize | ClipRemovalView_Deserialize;
+
+/**  An object taken out of a clip's video (design `object-removal.md` §7). */
+export type ClipRemovalView_Deserialize = {
+	id: ObjectRemovalId,
+	/**  The tracked object it was made from; it may be gone. */
+	region: TrackedRegionId,
+	number: number,
+	/**  `None`: the UI shows its own "Object {number}". */
+	name?: string | null,
+	/**  The clip shows the video without the object (`showObjectRemoval`). */
+	shown: boolean,
+	/**  It reaches everything the clip shows. After a longer trim it does not: remove again. */
+	complete: boolean,
+};
+
+/**  An object taken out of a clip's video (design `object-removal.md` §7). */
+export type ClipRemovalView_Serialize = {
+	id: ObjectRemovalId,
+	/**  The tracked object it was made from; it may be gone. */
+	region: TrackedRegionId,
+	number: number,
+	/**  `None`: the UI shows its own "Object {number}". */
+	name: string | null,
+	/**  The clip shows the video without the object (`showObjectRemoval`). */
+	shown: boolean,
+	/**  It reaches everything the clip shows. After a longer trim it does not: remove again. */
+	complete: boolean,
+};
+
 /**
  *  What a clip shows or plays: [`ClipSource`] for the UI, without the raw speed curve (the UI
  *  gets that ready to draw). Exported to TypeScript as `ClipSource`.
@@ -2581,6 +2649,11 @@ export type ClipView_Deserialize = {
 	 */
 	trackedRegions: TrackedRegionId[],
 	/**
+	 *  The objects that were taken out of what the clip shows (F4.03), or can be again without a new
+	 *  run; one per tracked object.
+	 */
+	removals: ClipRemovalView_Deserialize[],
+	/**
 	 *  The camera's motion is known for everything the clip shows, so `setStabilization` can turn
 	 *  stabilisation on without an analysis.
 	 */
@@ -2646,6 +2719,11 @@ export type ClipView_Serialize = {
 	 */
 	trackedRegions: TrackedRegionId[],
 	/**
+	 *  The objects that were taken out of what the clip shows (F4.03), or can be again without a new
+	 *  run; one per tracked object.
+	 */
+	removals: ClipRemovalView_Serialize[],
+	/**
 	 *  The camera's motion is known for everything the clip shows, so `setStabilization` can turn
 	 *  stabilisation on without an analysis.
 	 */
@@ -2689,6 +2767,25 @@ export type Compressor_Serialize = {
 	release: number | null,
 	/**  Gain after the reduction, dB, `0..=24`. */
 	makeup: number | null,
+};
+
+/**  A frame that would make a good cover (`suggestCovers`). */
+export type CoverSuggestion = {
+	/**  The frame's start: the `time` of an `ExportCover` `frame`. */
+	time: Time,
+	/**  Somebody's face is in the picture. */
+	hasFace: boolean,
+};
+
+/**
+ *  Frames that make a good cover were looked for (`suggestCovers`), emitted once just before the
+ *  job's `job-finished` `Ok` (design `auto-enhance-cover.md` §3). The picture of `covers[i]` is
+ *  `media://cover-suggestion/<jobId>/<i>` until the next search finishes.
+ */
+export type CoverSuggestionReport = {
+	jobId: JobId,
+	/**  Best first, at most three; empty when every frame is black, empty or blurred. */
+	covers: CoverSuggestion[],
 };
 
 /**  Insets as fractions of the display-oriented source. */
@@ -3985,6 +4082,10 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 "removeStabilization" | 
 /**  Filling the canvas with clips and following their subject (F3.40). */
 "autoReframe" | 
+/**  Taking a tracked object out of a video (F4.03), or doing so again. */
+"removeObject" | 
+/**  Showing an object that was taken out. */
+"restoreObject" | 
 /**  Moving clips to where their sound matches another clip's (F3.58). */
 "syncByAudio" | 
 /**  Going back to a saved version of the project (F3.59). */
@@ -4153,12 +4254,16 @@ export type JobKind = "import" | "mediaCheck" | "previews" | "relink" | "extract
 "audioSync" | 
 /**  Reading titles or captions aloud. */
 "textToSpeech" | "faceBlur" | "objectTracking" | 
+/**  Taking a tracked object out of a clip's video. */
+"objectRemoval" | 
 /**  Splitting a clip where its video cuts to another scene. */
 "sceneDetection" | 
 /**  Measuring the camera's motion in a clip to steady it. */
 "stabilization" | 
 /**  Moving clips inside a canvas of another ratio so that their subject stays in view. */
-"autoReframe" | "export" | "encoderProbe" | 
+"autoReframe" | 
+/**  Looking for frames that make a good cover. */
+"coverSuggestion" | "export" | "encoderProbe" | 
 /**  Making a smaller copy of heavy media for the preview. */
 "proxy" | 
 /**  Rendering heavy timeline parts ahead for the preview. */
@@ -4260,12 +4365,16 @@ export type JobStage =
  *  direction that lost the object counts its remaining frames as done).
  */
 "trackingObject" | 
+/**  Object removal (`startObjectRemoval`): frames of its three passes done / all. */
+"removingObject" | 
 /**  Scene cuts of a clip (`startSceneDetection`): media time looked at / the clip's. */
 "detectingScenes" | 
 /**  The camera's motion in a clip (`startStabilization`): media time measured / to measure. */
 "analyzingMotion" | 
 /**  Faces and scenes for `startAutoReframe`: media time looked at / that of all clips. */
 "findingSubject" | 
+/**  Cover suggestions (`suggestCovers`): frames looked at / all. */
+"choosingCover" | 
 /**
  *  Measuring loudness: of the whole timeline (`measureLoudness`, samples done / samples), or
  *  before normalising (`normalizeLoudness`, `normalizeClips`; may jump to its end).
@@ -4722,6 +4831,11 @@ export type MediaView_Deserialize = {
 	filmstrip?: FilmstripLayout | null,
 	/**  An animated still (GIF, APNG, animated WebP): its clips loop (F2.73/F2.74). */
 	animated: boolean,
+	/**
+	 *  The new pixels of a removed object, made by the app: not for the media panel. Its file can go
+	 *  offline like any other.
+	 */
+	patch: boolean,
 };
 
 /**
@@ -4770,6 +4884,11 @@ export type MediaView_Serialize = {
 	filmstrip: FilmstripLayout | null,
 	/**  An animated still (GIF, APNG, animated WebP): its clips loop (F2.73/F2.74). */
 	animated: boolean,
+	/**
+	 *  The new pixels of a removed object, made by the app: not for the media panel. Its file can go
+	 *  offline like any other.
+	 */
+	patch: boolean,
 };
 
 /**  What a new clip shows. */
@@ -4814,6 +4933,34 @@ export type NewClipSource_Serialize =
  *  video track.
  */
 { kind: "shape"; style: ShapeStyle_Serialize };
+
+/**  Id of a stored removal (UUID v7, like every id). */
+export type ObjectRemovalId = string;
+
+/**
+ *  An object was taken out of a clip's video, emitted once just before the job's `job-finished` `Ok`
+ *  (design `object-removal.md` §7).
+ */
+export type ObjectRemovalReport = {
+	jobId: JobId,
+	clip: ClipId,
+	/**  The stored removal, which the clip shows now. */
+	removal: ObjectRemovalId,
+	/**  The part of the new picture that no frame of the video shows and that was made up, 0..=1. */
+	madeUp: number | null,
+};
+
+/**  What `start_object_removal` takes out (design `object-removal.md` §7). */
+export type ObjectRemovalRequest = {
+	clip: ClipId,
+	/**  A tracked object (or face) of the clip. */
+	region: TrackedRegionId,
+	/**
+	 *  How much larger than the tracked box the replaced area is on every side, as a fraction of the
+	 *  box, 0..=1.
+	 */
+	margin: number | null,
+};
 
 /**
  *  An object tracking run ended successfully (also with nothing stored), emitted once just before
@@ -7311,6 +7458,11 @@ export type VisualProps_Deserialize = {
 	 *  set.
 	 */
 	frameFx?: FrameFx_Deserialize,
+	/**
+	 *  The objects taken out of the video, ids of [`crate::model::Project::object_removals`] (F4.03,
+	 *  schema v25, design `object-removal.md` §5). An id may name nothing. Omitted from JSON when empty.
+	 */
+	removals?: ObjectRemovalId[],
 };
 
 /**  Visual properties of a clip that draws (everything on video and text tracks). */
@@ -7346,6 +7498,11 @@ export type VisualProps_Serialize = {
 	 *  set.
 	 */
 	frameFx?: FrameFx_Serialize,
+	/**
+	 *  The objects taken out of the video, ids of [`crate::model::Project::object_removals`] (F4.03,
+	 *  schema v25, design `object-removal.md` §5). An id may name nothing. Omitted from JSON when empty.
+	 */
+	removals?: ObjectRemovalId[],
 };
 
 /**
@@ -7620,7 +7777,10 @@ export type MockCommandHandlers = {
     startFaceBlur: (args: { request: FaceBlurRequest }) => JobId | Promise<JobId>,
     startFindFaces: (args: { clip: ClipId }) => JobId | Promise<JobId>,
     startObjectTracking: (args: { request: ObjectTrackingRequest }) => JobId | Promise<JobId>,
+    startObjectRemoval: (args: { request: ObjectRemovalRequest }) => JobId | Promise<JobId>,
+    showObjectRemoval: (args: { clip: ClipId; removal: ObjectRemovalId; shown: boolean }) => null | Promise<null>,
     startSceneDetection: (args: { clip: ClipId }) => JobId | Promise<JobId>,
+    suggestCovers: (args: { range: ExportRange | null }) => JobId | Promise<JobId>,
     startStabilization: (args: { clip: ClipId; level: StabilizeLevel }) => JobId | Promise<JobId>,
     setStabilization: (args: { clip: ClipId; level: StabilizeLevel | null }) => null | Promise<null>,
     startAutoReframe: (args: { request: AutoReframeRequest_Deserialize }) => JobId | Promise<JobId>,
@@ -7851,7 +8011,10 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "start_face_blur": return mockCommandHandler(mockHandlers.startFaceBlur, "start_face_blur", args);
             case "start_find_faces": return mockCommandHandler(mockHandlers.startFindFaces, "start_find_faces", args);
             case "start_object_tracking": return mockCommandHandler(mockHandlers.startObjectTracking, "start_object_tracking", args);
+            case "start_object_removal": return mockCommandHandler(mockHandlers.startObjectRemoval, "start_object_removal", args);
+            case "show_object_removal": return mockCommandHandler(mockHandlers.showObjectRemoval, "show_object_removal", args);
             case "start_scene_detection": return mockCommandHandler(mockHandlers.startSceneDetection, "start_scene_detection", args);
+            case "suggest_covers": return mockCommandHandler(mockHandlers.suggestCovers, "suggest_covers", args);
             case "start_stabilization": return mockCommandHandler(mockHandlers.startStabilization, "start_stabilization", args);
             case "set_stabilization": return mockCommandHandler(mockHandlers.setStabilization, "set_stabilization", args);
             case "start_auto_reframe": return mockCommandHandler(mockHandlers.startAutoReframe, "start_auto_reframe", args);

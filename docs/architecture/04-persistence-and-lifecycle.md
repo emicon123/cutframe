@@ -9,7 +9,7 @@
 
 | File | Folder | Schema | Written by |
 |---|---|---|---|
-| `<name>.cutframe` | wherever the user saves | project, `schemaVersion` 25 | Save / Save As |
+| `<name>.cutframe` | wherever the user saves | project, `schemaVersion` 26 | Save / Save As |
 | `<name>.cutframe.v<n>.bak` | next to the project | the untouched older file | first save over a file loaded from version `n` |
 | `preferences.json` | app **config** dir (roaming) | preferences, version 6 | Preferences → Save |
 | `presets.json` | app **config** dir | user presets, version 1: `adjust` look presets (task 0540) and `textPresets` `{ id, name, style }` (task 0590, at most 200; an invalid style is dropped with a warning on read) | `savePreset` / `deletePreset`, `saveTextPreset` / `deleteTextPreset` |
@@ -41,7 +41,7 @@ The project is pretty-printed JSON of the model in camelCase, tagged unions for 
 
 ```jsonc
 {
-  "schemaVersion": 25,
+  "schemaVersion": 26,
   "id": "0193…",                     // UUID v7
   "name": "Trip 2026",
   "settings": { "width": 1920, "height": 1080,
@@ -105,7 +105,7 @@ Key rules:
 ```mermaid
 flowchart LR
   read["read UTF-8 text"] --> json["parse JSON"]
-  json --> version{"schemaVersion present and 1..=25?"}
+  json --> version{"schemaVersion present and 1..=26?"}
   version -- "no" --> malformed["malformedProject"]
   version -- "> 20" --> newer["projectTooNew"]
   version -- "yes" --> migrate["migrate step by step"]
@@ -149,7 +149,8 @@ loads a file written by the previous version (`crates/app-core/tests/fixtures/pr
 | v21 → v22 | curves and HSL (design `curves-hsl.md` §4, task 0760) | new `adjust` parameters, stored only when set, so only the version is bumped (`grading_step`): an older app cannot read a curve value; fixture `project-v22.json` has two curves and a keyframed HSL slider |
 | v22 → v23 | camera motion and stabilisation (design `motion-analysis.md` §4, task 0770) | `Project.motionPaths` and `VisualProps.stabilize` are optional on read and omitted when absent, so only the version is bumped (`motion_step`); fixture `project-v23.json` has a motion path and a stabilised clip |
 | v23 → v24 | frame effects (design `retime-image-processing.md` §3, task 0780) | `VisualProps.frameFx` is optional on read and omitted when nothing is set, so only the version is bumped (`frame_fx_step`); fixture `project-v24.json` has a slowed clip with all three |
-| v24 → v25 | cutout subjects (design `local-cutout.md` §3, task 0930) | `VisualProps.cutout` is optional on read and omitted for people, so only the version is bumped (`cutout_step`); fixture `project-v25.json` has a clip that cuts out a tracked object with two marks, and a `cutout` effect |
+| v24 → v25 | removed objects (design `object-removal.md` §5, task 0940) | `Project.objectRemovals` and `VisualProps.removals` are optional on read and omitted when empty, so only the version is bumped (`object_removal_step`); fixture `project-v25.json` has a removal, its patch and a clip that shows it |
+| v25 → v26 | cutout subjects (design `local-cutout.md` §3, task 0930) | `VisualProps.cutout` is optional on read and omitted for people, so only the version is bumped (`cutout_step`); fixture `project-v26.json` has a clip that cuts out a tracked object with two marks, and a `cutout` effect |
 
 Steps that write a source shape write it as a **literal** of their own version (v2 → v3 writes
 `{ "kind": "text", "content" }`), never by serializing today's model types, so later model changes

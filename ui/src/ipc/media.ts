@@ -1,6 +1,6 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 
-import type { MediaView_Serialize } from "@/bindings";
+import type { JobId, MediaView_Serialize } from "@/bindings";
 
 let base: string | undefined;
 
@@ -30,6 +30,11 @@ export function filmstripTileUrl(item: Versioned, tile: number): string {
 /** 96 x 96 JPEG of a found face (a tracked region of kind `face`) of `item`. */
 export function faceUrl(item: Versioned, region: string): string {
   return mediaUrl(`face/${region}?v=${version(item)}`);
+}
+
+/** JPEG of cover suggestion `index` of the search `job`, until another search has finished. */
+export function coverSuggestionUrl(job: JobId, index: number): string {
+  return mediaUrl(`cover-suggestion/${job}/${index}`);
 }
 
 /** Binary waveform (see `parseWaveform`) of audio and of video with audio. */

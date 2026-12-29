@@ -2,7 +2,7 @@
 
 - **Status:** Proposed (task 0930). After implementation this file is a record, not a spec.
 - **Date:** 2026-12-27
-- **Decision record:** ADR-0016 (models, runtime, spike, derived mattes).
+- **Decision record:** ADR-0017 (models, runtime, spike, derived mattes).
 - **Features:** F4.01, F4.02, F4.09. No matte or cutout code exists today, so all three start from zero.
 - **Builds on:** `region-tracking.md` (stored regions, box drawing), `compositing.md` (`mask` and
   `chroma-key` packages), `effects.md` §5 (passes), `performance.md` §4 (derived files, render
@@ -107,8 +107,8 @@ Changed: `RemoveTrackedRegion` fails with a new `RegionInUse` while a cutout ref
 (`command/attributes.rs`). Pasting a clip whose region is not in the project falls back to `People`.
 Split, duplicate, trim and speed changes copy `VisualProps`, so the halves share the subject and mattes.
 
-**Project file.** Schema v24 → **v25**: only additions with defaults, so the step just raises the
-number. Fixture `project-v25.json` holds an object cutout with marks and a `cutout` instance.
+**Project file.** Schema v25 → **v26**: only additions with defaults, so the step just raises the
+number. Fixture `project-v26.json` holds an object cutout with marks and a `cutout` instance.
 `docs/architecture/04-persistence-and-lifecycle.md` gets its row.
 
 ## 4. Mattes
@@ -416,7 +416,7 @@ sequenceDiagram
 
 | What | Budget | Measured by |
 |---|---|---|
-| Inference | ADR-0016 S2, S3, S5 | ignored timing tests in `vision`, release |
+| Inference | ADR-0017 S2, S3, S5 | ignored timing tests in `vision`, release |
 | Flicker: mean change of the matte from frame to frame, over pixels whose blurred luma changed by less than 2/255 and that lie within 8 px of the edge | at most 2/255 over 10 s | ignored test on real footage; pure function tested on synthetic data |
 | Lag: distance between the edge of a matte and its unfiltered one on a moving shape | at most 1 matte pixel | synthetic unit test |
 | Preview 1080p30, one clip with `cutout` and `person-outline` | no dropped frames on a mid-range iGPU | the preview's late-frame log |
@@ -429,7 +429,7 @@ Apple Silicon is not known. The task's code has no macOS-only part, so no run is
 
 | Risk | Answer |
 |---|---|
-| tract cannot run a model or is too slow | the ordered fallbacks of ADR-0016; steps 1 to 5 of §11 are useful with any model |
+| tract cannot run a model or is too slow | the ordered fallbacks of ADR-0017; steps 1 to 5 of §11 are useful with any model |
 | Points from a box select a part of the object only | brush marks; candidate choice by box fit; S6 decides early |
 | A halo of old background on hair | `shift`; better edges are a later task |
 | A long clip takes many minutes | nearest chunk first, resumable, pauses for playback and export |
@@ -457,12 +457,12 @@ with a reason otherwise). `src-tauri`: the job with a fake model (order, resume,
 
 ## 11. Implementation order
 
-"Spike" = needs the result of ADR-0016's spike. Steps on the same line of **Parallel** touch different files.
+"Spike" = needs the result of ADR-0017's spike. Steps on the same line of **Parallel** touch different files.
 
 | # | Agent | Step | Needs | Spike |
 |---|---|---|---|---|
-| 0 | backend | Spike: S1 to S6, numbers into ADR-0016, status Accepted or a fallback | | is it |
-| 1 | backend | `app-core`: `cutout.rs`, commands, validation, v25, `matte` in the manifest, `AddEffect` placement | | no |
+| 0 | backend | Spike: S1 to S6, numbers into ADR-0017, status Accepted or a fallback | | is it |
+| 1 | backend | `app-core`: `cutout.rs`, commands, validation, v26, `matte` in the manifest, `AddEffect` placement | | no |
 | 2 | backend | `engine::media`: `DerivedKind::Matte`, pins per kind, chunk format, `needed`, `MatteStore` | 1 | no |
 | 3 | backend | `engine::render`: plan, compositor, `fx` binding, packages `cutout`, `person-*`, goldens, library strips (`effect_previews.rs` needs a synthetic matte), render cache | 1, 2 | no |
 | 4 | backend | `src-tauri/models.rs`: `ModelStore` moved out of `captions.rs`, no change in behaviour | | no |

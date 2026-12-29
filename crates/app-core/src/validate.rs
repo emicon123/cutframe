@@ -158,6 +158,10 @@ pub enum ValidationError {
     /// the project, `MotionPath::check`, or more than `MAX_MOTION_PATHS` paths.
     #[error("a motion path of media {0} is invalid")]
     MotionPath(MediaId),
+    /// A removal breaks its rules (design `object-removal.md` §5): a repeated id or patch, not videos
+    /// of the project, `ObjectRemoval::check`, or more than `MAX_REMOVALS`.
+    #[error("object removal {0:?} is invalid")]
+    ObjectRemoval(crate::removal::ObjectRemovalId),
     /// Only videos and freeze frames can be stabilised.
     #[error("clip {0:?} cannot be stabilised")]
     Stabilize(ClipId),
@@ -277,6 +281,21 @@ impl Project {
         });
         if let Some((_, path)) = bad_path {
             return Err(ValidationError::MotionPath(path.media));
+        }
+        let mut removals = HashSet::new();
+        let mut patches = HashSet::new();
+        let video = |id: &MediaId| media.get(id).is_some_and(|m| m.kind == MediaKind::Video);
+        for (index, removal) in self.object_removals.iter().enumerate() {
+            let ok = index < crate::removal::MAX_REMOVALS
+                && removals.insert(removal.id)
+                && patches.insert(removal.patch)
+                && removal.media != removal.patch
+                && video(&removal.media)
+                && video(&removal.patch)
+                && removal.check();
+            if !ok {
+                return Err(ValidationError::ObjectRemoval(removal.id));
+            }
         }
         Ok(())
     }

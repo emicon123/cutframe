@@ -23,7 +23,7 @@ pub(super) fn open_h264(_: &EncoderFilter) -> ProbeReport {
     })
 }
 
-pub(super) fn test_gpu() -> Arc<engine::render::GpuContext> {
+pub(crate) fn test_gpu() -> Arc<engine::render::GpuContext> {
     static GPU: OnceLock<Arc<engine::render::GpuContext>> = OnceLock::new();
     let new = || engine::render::GpuContext::for_tests().expect("the test GPU");
     Arc::clone(GPU.get_or_init(|| Arc::new(new())))

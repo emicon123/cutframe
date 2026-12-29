@@ -1,4 +1,4 @@
-# ADR-0016: Local segmentation (MODNet and SlimSAM via `tract-onnx`) and derived mattes
+# ADR-0017: Local segmentation (MODNet and SlimSAM via `tract-onnx`) and derived mattes
 
 - **Status:** Proposed (2026-12-27; the backend spike below decides whether it is accepted as written)
 - **Date:** 2026-12-27

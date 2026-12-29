@@ -29,6 +29,7 @@ import { RecoveryDialog } from "@/features/project/RecoveryDialog";
 import { UnsavedChangesDialog } from "@/features/project/UnsavedChangesDialog";
 import { VersionsDialog } from "@/features/project/VersionsDialog";
 import { useWindowTitle } from "@/features/project/useWindowTitle";
+import { startRemovalSync } from "@/features/removal/objectRemoval";
 import { startObjectTrackingSync } from "@/features/tracking/objectTracking";
 import { checkOnStartup, startUpdateSync } from "@/features/updater/updater";
 import { startVoiceoverSync } from "@/features/voiceover/voiceoverStore";
@@ -53,6 +54,7 @@ export function App() {
   useEffect(() => startArchiveSync(), []);
   useEffect(() => startFaceBlurSync(), []);
   useEffect(() => startObjectTrackingSync(), []);
+  useEffect(() => startRemovalSync(), []);
   useEffect(() => startMeterSync(), []);
   useEffect(() => startLoudnessSync(), []);
   useEffect(() => startSoundJobSync(), []);
