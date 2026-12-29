@@ -21,6 +21,7 @@ import { ErrorDialog } from "@/features/notifications/ErrorDialog";
 import { Toaster } from "@/features/notifications/Toaster";
 import { PreferencesDialog } from "@/features/preferences/PreferencesDialog";
 import { loadPreferences } from "@/features/preferences/preferencesStore";
+import { startContentSearchSync } from "@/features/media-bin/contentSearch";
 import { startPreviewSync } from "@/features/preview/overlaySync";
 import { syncPreviewSettings } from "@/features/preview/previewStore";
 import { startArchiveSync } from "@/features/project/archive";
@@ -55,6 +56,7 @@ export function App() {
   useEffect(() => startFaceBlurSync(), []);
   useEffect(() => startObjectTrackingSync(), []);
   useEffect(() => startRemovalSync(), []);
+  useEffect(() => startContentSearchSync(), []);
   useEffect(() => startMeterSync(), []);
   useEffect(() => startLoudnessSync(), []);
   useEffect(() => startSoundJobSync(), []);
