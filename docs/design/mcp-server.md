@@ -261,4 +261,4 @@ A test in `src-tauri/src/mcp/handlers.rs` fails when a tool is in the catalog (`
    - `preferences.rs` v4 (`mcp_enabled`), local pipe/socket bridge + session token, `cutframe-mcp` stdio server, core read & timeline tools, packaging.
 2. **[0910-t3-mcp-editing-and-ui.task.md](file:///d:/cutframe/.claude/tasks/0910-t3-mcp-editing-and-ui.task.md)** (`backend` → `frontend`):
    - `capture_frame_at`, `get_transcript`, `generate_captions`, text/audio/speed/effect/format/export tools, Tauri IPC status/config commands + `pnpm bindings`, Preferences UI (EN + `ui/src/i18n/pl.ts`), update `docs/architecture/`.
-3. **`0920-t3-mcp-e2e-completion.task.md`** (`architect` → `backend`): the tools of §6.2 "A Whole Edit", the fuller summary, the catalog/dispatch parity test and the end-to-end scenario.
+3. **`done/0920-t3-mcp-e2e-completion.task.md`** (`architect` → `backend`): the tools of §6.2 "A Whole Edit", the fuller summary, the catalog/dispatch parity test and the end-to-end scenario.
