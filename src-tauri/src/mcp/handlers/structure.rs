@@ -341,7 +341,7 @@ pub(super) fn remove_media(app: &AppHandle, args: &Value) -> Result<ToolOutcome,
     state_edit(app, |doc| doc.execute(Box::new(command)).map(Some))?;
     Ok(ToolOutcome::json(&json!({
         "removed": ids,
-        "mediaCount": state.root_snapshot().media.len(),
+        "mediaCount": listed_media(&state.project_state().project).count(),
     })))
 }
 

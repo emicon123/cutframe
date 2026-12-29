@@ -25,7 +25,7 @@ pub fn all_tools() -> Vec<ToolDefinition> {
     vec![
         ToolDefinition {
             name: "get_project_summary",
-            description: "Read the open Cutframe project summary: resolution, fps, duration in seconds, playhead position, file path and unsaved changes, tracks (top to bottom, with muted/hidden/locked), clips (IDs, names, start/end in seconds, speed or speed curve points (x 0..=10000 over the clip, speed in percent), text, effects, transition into the next clip, shape style, colour), media count, and undo/redo availability. A clip's transform, volume, keyframes (atSec on the timeline) and in/out/combo animations are listed only when set: a value that is missing is the default (centred, scale 1, opacity 1, no crop, volume 1).",
+            description: "Read the open Cutframe project summary: resolution, fps, duration in seconds, playhead position, file path and unsaved changes, tracks (top to bottom, with muted/hidden/locked), clips (IDs, names, start/end in seconds, speed or speed curve points (x 0..=10000 over the clip, speed in percent), text, effects, transition into the next clip, shape style, colour, names of removedObjects), media count, and undo/redo availability. A clip's transform, volume, keyframes (atSec on the timeline) and in/out/combo animations are listed only when set: a value that is missing is the default (centred, scale 1, opacity 1, no crop, volume 1).",
             input_schema: empty_object_schema(),
         },
         ToolDefinition {

@@ -213,7 +213,7 @@ Every tool below is argument mapping over a command that the UI already uses; no
 - **No-op edits** add nothing to the undo history.
 - **Unsaved work.** `open_project` and `new_project` refuse while the project is dirty unless the call says `discardUnsaved: true`, checked again right before the project is replaced. `save_project_as` and `export_subtitles` refuse an existing file without `overwrite: true`.
 - **The editor follows.** A project that a client opens or edits while the home screen shows brings the editor up (`leaveHome` in `ui/src/ipc/projectSync.ts`).
-- **Nothing is write-only.** `get_project_summary` reports transform, crop, opacity, volume, keyframes per property with easing, in/out/combo animations, the transition after a clip with its parameters, shape style, card colour, and effects with their settings. Fields at their default are left out to keep the summary short.
+- **Nothing is write-only.** `get_project_summary` reports transform, crop, opacity, volume, keyframes per property with easing, in/out/combo animations, the transition after a clip with its parameters, shape style, card colour, effects with their settings, and the names of objects taken out of the video (F4.03; the files made for them are not listed as media). Fields at their default are left out to keep the summary short.
 
 **Not covered** (add one only when a real client needs it):
 

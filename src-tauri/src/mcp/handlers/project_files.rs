@@ -105,7 +105,7 @@ fn file_answer(app: &AppHandle) -> ToolOutcome {
         "dirty": state.dirty,
         "durationSec": seconds(state.project.duration),
         "trackCount": state.project.tracks.len(),
-        "mediaCount": state.project.media.len(),
+        "mediaCount": listed_media(&state.project).count(),
     }))
 }
 

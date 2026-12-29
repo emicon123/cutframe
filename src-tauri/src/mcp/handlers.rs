@@ -40,7 +40,7 @@ use uuid::Uuid;
 use crate::ipc::IpcError;
 use crate::ipc::types::{
     ClipSourceView, ClipView, EffectInstanceView, ExportQuality, ExportResolution, ExportSettings,
-    ExportTarget, JobId, VideoCodec, VideoExportSettings,
+    ExportTarget, JobId, MediaView, ProjectView, VideoCodec, VideoExportSettings,
 };
 use crate::jobs::JobSnapshot;
 use crate::state::AppState;
@@ -147,7 +147,7 @@ fn project_summary(app: &AppHandle) -> ToolOutcome {
         "filePath": project_state.file_path,
         "dirty": project_state.dirty,
         "trackCount": project.tracks.len(),
-        "mediaCount": project.media.len(),
+        "mediaCount": listed_media(project).count(),
         "tracks": project.tracks.iter().map(|track| track_json(track, project.main_track)).collect::<Vec<_>>(),
         "history": {
             "canUndo": project_state.history.can_undo,
@@ -263,6 +263,18 @@ fn clip_json(clip: &ClipView) -> Value {
             }
             _ => {}
         }
+        let removed: Vec<String> = clip
+            .removals
+            .iter()
+            .filter(|removal| removal.shown)
+            .map(|removal| {
+                let default = || format!("Object {}", removal.number);
+                removal.name.clone().unwrap_or_else(default)
+            })
+            .collect();
+        if !removed.is_empty() {
+            map.insert("removedObjects".into(), json!(removed));
+        }
     }
     json
 }
@@ -287,12 +299,15 @@ fn effect_json(effect: &EffectInstanceView) -> Value {
     json
 }
 
+/// The media the user sees: without the files the app made for removed objects.
+fn listed_media(project: &ProjectView) -> impl Iterator<Item = &MediaView> {
+    project.media.iter().filter(|item| !item.patch)
+}
+
 fn list_media(app: &AppHandle) -> ToolOutcome {
     let state = app.state::<AppState>();
     let project = state.project_state().project;
-    let media = project
-        .media
-        .iter()
+    let media = listed_media(&project)
         .map(|item| {
             json!({
                 "mediaId": item.id,
@@ -1672,6 +1687,68 @@ mod tests {
         );
         assert!(json.get("keyframes").is_none());
         assert!(json["transition"].is_null());
+    }
+
+    /// An object taken out of a video (F4.03) is named on its clip; the file made for it is no media
+    /// of the user's.
+    #[test]
+    fn removed_objects_are_named_and_their_files_hidden() {
+        use app_core::media::samples;
+        let mut doc = Document::new(Project::new("MCP"));
+        let (video, patch) = (samples::video(1), samples::video(2));
+        let (media, source_hash) = (video.id, video.fingerprint.hash.clone());
+        doc.execute(Box::new(app_core::command::AddMedia::new(vec![video])))
+            .unwrap();
+        let add = AddClips::new(vec![NewClipSource::Media { media }], Placement::Append);
+        let clip = add.clip_ids()[0];
+        doc.execute(Box::new(add)).unwrap();
+        let removal = app_core::ObjectRemoval {
+            id: app_core::ObjectRemovalId::new(),
+            media,
+            source_hash,
+            region: app_core::tracking::TrackedRegionId::new(),
+            name: None,
+            number: 1,
+            patch: patch.id,
+            start: Time::ZERO,
+            end: Time::from_seconds(5),
+            picture: (1920, 1080),
+            tile: (200, 100),
+            path: Arc::new(app_core::TilePath(vec![app_core::TileStep {
+                time: Time::ZERO,
+                x: 0,
+                y: 0,
+            }])),
+        };
+        let id = removal.id;
+        doc.execute(Box::new(app_core::command::RemoveObject::new(
+            clip, removal, patch,
+        )))
+        .unwrap();
+
+        let catalog = testing::catalog();
+        let removed = |doc: &Document| {
+            let project = doc.project();
+            let (track, clip) = project.clip(clip).unwrap();
+            let view = ClipView::new(clip, project.tracks[track].kind, project, &catalog);
+            clip_json(&view).get("removedObjects").cloned()
+        };
+        assert_eq!(removed(&doc), Some(json!(["Object 1"])));
+        let state = crate::ipc::types::ProjectState::new(
+            &doc,
+            1,
+            None,
+            false,
+            &Default::default(),
+            &catalog,
+            &Default::default(),
+        );
+        let listed: Vec<_> = listed_media(&state.project).map(|item| item.id).collect();
+        assert_eq!(listed, [media]);
+
+        let show = app_core::command::ShowObjectRemoval::new(clip, id, false);
+        doc.execute(Box::new(show)).unwrap();
+        assert_eq!(removed(&doc), None);
     }
 
     #[test]
