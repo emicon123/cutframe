@@ -611,7 +611,7 @@ pub fn speed_curve_presets() -> Vec<SpeedCurvePresetShape> {
 }
 
 impl ClipView {
-    fn new(
+    pub(crate) fn new(
         clip: &Clip,
         kind: TrackKind,
         project: &Project,

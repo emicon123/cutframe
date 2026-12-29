@@ -96,3 +96,13 @@ unchanged.
   reuse `pub(crate)` helpers).
 - `pnpm check` and `cargo deny --all-features check` pass; `pnpm e2e` still passes (no UI change
   is expected, but the Preferences tab and its tests must keep working).
+
+## Outcome (2026-12-29)
+
+Done with 28 tools; the catalog, the coverage table and what is not covered are in
+`docs/design/mcp-server.md` §6.2. No new IPC command and no change in `ui/src/bindings.ts`.
+
+The scenario is `e2e/specs/36-mcp-edit.spec.ts`. It passes on Windows with the real phone footage and
+with the fixtures; its frames and the export were looked at.
+
+Not manually tested: a real AI client (Claude Desktop, Claude Code) calling the new tools, and macOS.

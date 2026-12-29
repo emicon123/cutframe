@@ -117,6 +117,7 @@ pub struct AddClips {
     placement: Placement,
     ids: Vec<ClipId>,
     image_duration: Time,
+    still_duration: Option<Time>,
     track_ids: IdPool<TrackId>,
     previous: Option<Vec<Track>>,
 }
@@ -130,6 +131,7 @@ impl AddClips {
             sources,
             placement,
             image_duration: DEFAULT_IMAGE_DURATION,
+            still_duration: None,
             track_ids: IdPool::default(),
             previous: None,
         }
@@ -142,6 +144,15 @@ impl AddClips {
         self
     }
 
+    /// The length of every new clip whose source has none of its own (images, colour cards, titles
+    /// and shapes), rounded to whole project frames, instead of the defaults. The placement sees
+    /// this length, so a clip never lands on a spot it does not fit. Fails the apply with
+    /// [`CommandError::InvalidValue`] unless it is positive.
+    pub fn with_still_duration(mut self, duration: Time) -> Self {
+        self.still_duration = Some(duration);
+        self
+    }
+
     /// The ids of the new clips, one per source, in source order.
     pub fn clip_ids(&self) -> &[ClipId] {
         &self.ids
@@ -149,10 +160,23 @@ impl AddClips {
 
     /// The new clips (at start 0) and the tracks they may go on.
     fn clips(&self, project: &Project) -> Result<Vec<(Clip, Lane)>, CommandError> {
-        let durations = Durations {
-            image: self.image_duration,
-            text: whole_frames(DEFAULT_TEXT_DURATION, project.settings.frame_rate),
-            shape: whole_frames(DEFAULT_SHAPE_DURATION, project.settings.frame_rate),
+        let rate = project.settings.frame_rate;
+        let durations = match self.still_duration {
+            Some(duration) => {
+                let duration = whole_frames(duration, rate);
+                Durations {
+                    image: duration,
+                    color: duration,
+                    text: duration,
+                    shape: duration,
+                }
+            }
+            None => Durations {
+                image: self.image_duration,
+                color: DEFAULT_COLOR_DURATION,
+                text: whole_frames(DEFAULT_TEXT_DURATION, rate),
+                shape: whole_frames(DEFAULT_SHAPE_DURATION, rate),
+            },
         };
         self.sources
             .iter()
@@ -170,6 +194,7 @@ impl AddClips {
 #[derive(Debug, Clone, Copy)]
 struct Durations {
     image: Time,
+    color: Time,
     text: Time,
     shape: Time,
 }
@@ -195,7 +220,7 @@ fn new_clip(
 ) -> Result<(Clip, Lane), CommandError> {
     let id = match source {
         &NewClipSource::Color { color } => {
-            let clip = Clip::color(color.to_string(), Time::ZERO, DEFAULT_COLOR_DURATION, color);
+            let clip = Clip::color(color.to_string(), Time::ZERO, durations.color, color);
             return Ok((clip, Lane::Video));
         }
         NewClipSource::Text { content, style } => {
@@ -286,7 +311,8 @@ impl Command for AddClips {
         if self.sources.is_empty() {
             return Err(CommandError::NothingToEdit);
         }
-        if self.image_duration <= Time::ZERO {
+        if self.image_duration <= Time::ZERO || self.still_duration.is_some_and(|d| d <= Time::ZERO)
+        {
             return Err(CommandError::InvalidValue);
         }
         self.track_ids.rewind();

@@ -26,7 +26,7 @@ The UI never sees a video frame as JSON. It receives project state as JSON over 
 binary over `media://`; the preview itself is painted by the GPU into a native child window that the
 DOM must not cover (ADR-0005).
 
-### 1.1 The MCP connector (tasks 0900/0910, design `mcp-server.md`)
+### 1.1 The MCP connector (tasks 0900/0910/0920, design `mcp-server.md`)
 
 An AI client (Claude Desktop, Claude Code, Codex, Antigravity) does not talk to the GUI directly.
 It launches `cutframe --mcp`, the **same executable** in a second, windowless process mode: that
@@ -53,6 +53,10 @@ flowchart LR
   `project-changed` and become undo entries exactly like UI edits. Frames for the vision-capable
   tools (`capture_frame_at`) are rendered offscreen and returned as MCP image content, never over
   Tauri IPC.
+- The tools cover a whole edit, from `new_project` and import to export and save. They share
+  `pub(crate)` helpers with the IPC commands (`src-tauri/src/ipc/commands.rs`), so both build the
+  same model command. Seconds exist only in `src-tauri/src/mcp/handlers.rs` and its modules. The
+  catalog, the table of tools and commands, and what is not covered are in `mcp-server.md` §6.2.
 
 ## 2. Windows
 

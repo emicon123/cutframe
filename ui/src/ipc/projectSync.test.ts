@@ -109,6 +109,23 @@ describe("startProjectSync", () => {
     expect(spy).toHaveBeenCalled();
   });
 
+  it("shows the editor when an AI client opens or edits a project from the home screen", async () => {
+    mockStartup(() => null, []);
+    stop = startProjectSync();
+    await vi.waitFor(() => expect(useUiStore.getState().started).toBe(true));
+
+    await events.projectChanged.emit({ ...project, revision: 4 });
+    await vi.waitFor(() => expect(useProjectStore.getState().state?.revision).toBe(4));
+    expect(useUiStore.getState().view).toBe("home");
+
+    await events.projectChanged.emit({ ...project, revision: 5, filePath: "C:\\a.cutframe" });
+    await vi.waitFor(() => expect(useUiStore.getState().view).toBe("editor"));
+
+    useUiStore.setState({ view: "home" });
+    await events.projectChanged.emit({ ...project, revision: 6, dirty: true });
+    await vi.waitFor(() => expect(useUiStore.getState().view).toBe("editor"));
+  });
+
   it("closes the window on quitRequested when nothing is unsaved", async () => {
     const calls: string[] = [];
     mockStartup(() => null, calls, {

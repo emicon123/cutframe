@@ -1600,7 +1600,7 @@ pub fn add_text_template(
         .map(|a| {
             Ok((
                 a.slot,
-                resolve_animation(&state, rate, a.effect, a.slot, None)?,
+                resolve_animation(&state.effects, rate, a.effect, a.slot, None)?,
             ))
         })
         .collect::<Result<Vec<_>, IpcError>>()?;
@@ -2047,7 +2047,17 @@ pub fn new_project(
     state: State<'_, AppState>,
     settings: Option<ProjectSettings>,
 ) -> Result<(), IpcError> {
-    let mut project = Project::new(DEFAULT_PROJECT_NAME);
+    start_project(&app, &state, DEFAULT_PROJECT_NAME, settings)
+}
+
+/// [`new_project`] under a given name.
+pub(crate) fn start_project(
+    app: &AppHandle,
+    state: &AppState,
+    name: &str,
+    settings: Option<ProjectSettings>,
+) -> Result<(), IpcError> {
+    let mut project = Project::new(name);
     if let Some(settings) = settings {
         settings
             .validate()
@@ -2055,7 +2065,7 @@ pub fn new_project(
         project.settings = settings;
     }
     state.set_luts(Vec::new());
-    state.replace_project(&app, project, None, CURRENT_SCHEMA_VERSION)
+    state.replace_project(app, project, None, CURRENT_SCHEMA_VERSION)
 }
 
 /// Opens the project file at `path` (absolute) in place of the open project. The history is
@@ -2070,8 +2080,20 @@ pub async fn open_project(
     path: String,
 ) -> Result<(), IpcError> {
     let path = std::path::absolute(PathBuf::from(path)).map_err(|err| IpcError::io(&err))?;
+    open_project_file(&app, &state, path, || Ok(())).await
+}
+
+/// Opens the project file at `path`: [`open_project`], with `may_replace` asked once the file has
+/// been read, right before the open project is replaced (reading takes a while, and the user can
+/// edit meanwhile). Its error leaves the open project unchanged.
+pub(crate) async fn open_project_file(
+    app: &AppHandle,
+    state: &AppState,
+    path: PathBuf,
+    may_replace: impl FnOnce() -> Result<(), IpcError>,
+) -> Result<(), IpcError> {
     let fonts = state.fonts.clone();
-    let imported_fonts = imported_fonts_dir(&app)?;
+    let imported_fonts = imported_fonts_dir(app)?;
     let (path, loaded) = tauri::async_runtime::spawn_blocking(move || {
         let loaded = project_file::read_project_file(&path).map(|mut loaded| {
             // ADR-0002 §7: media next to the project (relative path) wins over the absolute path.
@@ -2085,9 +2107,10 @@ pub async fn open_project(
     })
     .await?;
     let (loaded, luts) = loaded?;
+    may_replace()?;
     let entry = RecentEntry::new(&loaded.project, &path);
     state.set_luts(luts);
-    state.replace_project(&app, loaded.project, Some(path), loaded.source_version)?;
+    state.replace_project(app, loaded.project, Some(path), loaded.source_version)?;
     // Missing or changed media files, in the background.
     state.check_media();
     // Previews missing from the cache (another machine, an evicted or cleared cache).
@@ -4437,6 +4460,20 @@ pub async fn import_subtitles_dialog(
     let Some(path) = path else {
         return Ok(None);
     };
+    import_subtitles_file(&app, &state, path, style, position_y)
+        .await
+        .map(Some)
+}
+
+/// Adds the captions of the subtitle file at `path`: [`import_subtitles_dialog`] without the
+/// dialog.
+pub(crate) async fn import_subtitles_file(
+    app: &AppHandle,
+    state: &AppState,
+    path: PathBuf,
+    style: app_core::TextStyle,
+    position_y: f32,
+) -> Result<SubtitleImport, IpcError> {
     let parsed = tauri::async_runtime::spawn_blocking(move || read_subtitles(&path))
         .await
         .map_err(|err| IpcError::Internal(err.to_string()))??;
@@ -4450,18 +4487,18 @@ pub async fn import_subtitles_dialog(
     let command = AddCaptions::new(parsed.captions, style, position_y, CaptionOrigin::Import);
     let track = command.track_id();
     let captions = state
-        .edit(&app, |doc| {
+        .edit(app, |doc| {
             doc.execute(Box::new(command))?;
             Ok(Some(
                 doc.project().track(track).map_or(0, |t| t.clips.len()),
             ))
         })?
         .unwrap_or(0);
-    Ok(Some(SubtitleImport {
+    Ok(SubtitleImport {
         track,
         captions: u32::try_from(captions).unwrap_or(u32::MAX),
         skipped: parsed.skipped,
-    }))
+    })
 }
 
 /// Reads and parses a subtitle file by its extension.
@@ -4488,14 +4525,7 @@ pub async fn export_subtitles_dialog(
     filter_label: String,
 ) -> Result<Option<String>, IpcError> {
     let project = state.snapshot();
-    let caption_track = project
-        .track(track)
-        .filter(|t| t.kind == TrackKind::Caption)
-        .ok_or_else(|| IpcError::InvalidEdit(format!("{track:?} is not a caption track")))?;
-    let text = match format {
-        SubtitleFormat::Srt => subtitles::write_srt(caption_track),
-        SubtitleFormat::Txt => subtitles::write_txt(caption_track),
-    };
+    let text = subtitle_text(&project, track, format)?;
     let (tx, mut rx) = tauri::async_runtime::channel(1);
     let mut dialog = app
         .dialog()
@@ -4518,6 +4548,22 @@ pub async fn export_subtitles_dialog(
     })
     .await
     .map_err(|err| IpcError::Internal(err.to_string()))?
+}
+
+/// The contents of a subtitle file with the captions of `track`.
+pub(crate) fn subtitle_text(
+    project: &Project,
+    track: TrackId,
+    format: SubtitleFormat,
+) -> Result<String, IpcError> {
+    let track = project
+        .track(track)
+        .filter(|t| t.kind == TrackKind::Caption)
+        .ok_or_else(|| IpcError::InvalidEdit(format!("{track:?} is not a caption track")))?;
+    Ok(match format {
+        SubtitleFormat::Srt => subtitles::write_srt(track),
+        SubtitleFormat::Txt => subtitles::write_txt(track),
+    })
 }
 
 /// Every installed effect package, for the library panel (design `effects.md` §6, task 0530)
@@ -4559,23 +4605,46 @@ pub fn set_clip_animation(
     effect: Option<EffectId>,
     duration: Option<Time>,
 ) -> Result<(), IpcError> {
+    let command = clip_animation_command(
+        &state.effects,
+        &state.snapshot(),
+        clips,
+        slot,
+        effect,
+        duration,
+    )?;
+    state.edit(&app, |doc| {
+        let changes = command.changes(doc.project())?;
+        edit_if_changed(doc, EditPhase::Commit, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
+/// The edit of [`set_clip_animation`], checked against the catalogue.
+pub(crate) fn clip_animation_command(
+    catalog: &app_core::effects::EffectCatalog,
+    project: &Project,
+    clips: Vec<ClipId>,
+    slot: AnimationSlot,
+    effect: Option<EffectId>,
+    duration: Option<Time>,
+) -> Result<SetClipAnimation, IpcError> {
     if clips.is_empty() {
         return Err(IpcError::InvalidEdit("no clips".to_owned()));
     }
-    let snapshot = state.snapshot();
-    let rate = snapshot.settings.frame_rate;
+    let rate = project.settings.frame_rate;
     let (clips, animation) = match effect {
         None => (clips, None),
         Some(id) => {
-            let text_only = state.effects.get(&id).is_some_and(|m| m.text_only());
-            let animation = resolve_animation(&state, rate, id, slot, duration)?;
+            let text_only = catalog.get(&id).is_some_and(|m| m.text_only());
+            let animation = resolve_animation(catalog, rate, id, slot, duration)?;
             // A text reveal (F2.20) applies to titles and captions only; other clips in the
             // selection are skipped.
             let clips = if text_only {
                 let texts: Vec<ClipId> = clips
                     .into_iter()
                     .filter(|&c| {
-                        snapshot.clip(c).is_some_and(|(_, clip)| {
+                        project.clip(c).is_some_and(|(_, clip)| {
                             matches!(clip.source, app_core::ClipSource::Text { .. })
                         })
                     })
@@ -4592,28 +4661,20 @@ pub fn set_clip_animation(
             (clips, Some(animation))
         }
     };
-    let command = SetClipAnimation::new(clips, slot, animation);
-    state.edit(&app, |doc| {
-        let changes = command.changes(doc.project())?;
-        edit_if_changed(doc, EditPhase::Commit, changes, Box::new(command))
-    })?;
-    Ok(())
+    Ok(SetClipAnimation::new(clips, slot, animation))
 }
 
 /// The animation `id` in `slot`: the package must exist, be an `animation` and fill `slot`;
 /// `duration` (or the package's default) is snapped to whole frames of `rate`, at least one.
-/// Shared by `set_clip_animation` and `add_text_template`.
+/// Shared by `clip_animation_command` and `add_text_template`.
 fn resolve_animation(
-    state: &AppState,
+    catalog: &app_core::effects::EffectCatalog,
     rate: FrameRate,
     id: EffectId,
     slot: AnimationSlot,
     duration: Option<Time>,
 ) -> Result<ClipAnimation, IpcError> {
-    let manifest = state
-        .effects
-        .get(&id)
-        .ok_or_else(|| IpcError::InvalidEdit(format!("unknown effect {}", id.as_str())))?;
+    let manifest = manifest_of(catalog, &id)?;
     if manifest.kind != EffectKind::Animation {
         return Err(IpcError::InvalidEdit(format!(
             "{} is not an animation",
@@ -4677,7 +4738,7 @@ pub fn set_clip_animation_duration(
 // ---- Transitions (task 0550; design `effects.md` §4.4, §4.5, §6) ----
 
 /// The installed transition package `id`, or `invalidEdit` (unknown, or another kind).
-fn transition_manifest<'a>(
+pub(crate) fn transition_manifest<'a>(
     catalog: &'a app_core::effects::EffectCatalog,
     id: &EffectId,
 ) -> Result<&'a app_core::effects::EffectManifest, IpcError> {
@@ -4721,6 +4782,22 @@ pub fn set_transition(
     duration: Option<Time>,
     params: Option<std::collections::BTreeMap<String, app_core::effects::ParamValue>>,
 ) -> Result<(), IpcError> {
+    let command = transition_command(&state.effects, clips, effect, duration, params)?;
+    state.edit(&app, |doc| {
+        let changes = command.changes(doc.project())?;
+        edit_if_changed(doc, EditPhase::Commit, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
+/// The edit of [`set_transition`], checked against the catalogue.
+pub(crate) fn transition_command(
+    catalog: &app_core::effects::EffectCatalog,
+    clips: Vec<ClipId>,
+    effect: Option<EffectId>,
+    duration: Option<Time>,
+    params: Option<std::collections::BTreeMap<String, app_core::effects::ParamValue>>,
+) -> Result<app_core::command::SetTransition, IpcError> {
     let duration = duration.map(ipc_time).transpose()?;
     let choice = match effect {
         None if params.is_some() => {
@@ -4730,7 +4807,7 @@ pub fn set_transition(
         }
         None => None,
         Some(id) => {
-            let manifest = transition_manifest(&state.effects, &id)?;
+            let manifest = transition_manifest(catalog, &id)?;
             let millis = i64::from(manifest.default_duration_ms().unwrap_or(500));
             let effect = EffectRef {
                 id,
@@ -4738,8 +4815,7 @@ pub fn set_transition(
             };
             let params = params
                 .map(|mut params| {
-                    state
-                        .effects
+                    catalog
                         .check(&effect, &params)
                         .map_err(|err| IpcError::InvalidEdit(err.to_string()))?;
                     params.retain(|name, value| {
@@ -4757,12 +4833,9 @@ pub fn set_transition(
             })
         }
     };
-    let command = app_core::command::SetTransition::new(clips, choice, duration);
-    state.edit(&app, |doc| {
-        let changes = command.changes(doc.project())?;
-        edit_if_changed(doc, EditPhase::Commit, changes, Box::new(command))
-    })?;
-    Ok(())
+    Ok(app_core::command::SetTransition::new(
+        clips, choice, duration,
+    ))
 }
 
 /// Changes the length of the transition after `clip` (`setTransitionDuration`, F2.24) as an
@@ -4811,7 +4884,22 @@ pub fn set_transition_param(
     value: app_core::effects::ParamValue,
     phase: EditPhase,
 ) -> Result<(), IpcError> {
-    let project = state.snapshot();
+    let command = transition_param_command(&state.effects, &state.snapshot(), clips, param, value)?;
+    state.edit(&app, |doc| {
+        let changes = command.changes(&doc.committed())?;
+        edit_if_changed(doc, phase, changes, Box::new(command))
+    })?;
+    Ok(())
+}
+
+/// The edit of [`set_transition_param`], checked against the catalogue.
+pub(crate) fn transition_param_command(
+    catalog: &app_core::effects::EffectCatalog,
+    project: &Project,
+    clips: Vec<ClipId>,
+    param: String,
+    value: app_core::effects::ParamValue,
+) -> Result<app_core::command::SetTransitionParam, IpcError> {
     let mut defaults = std::collections::BTreeMap::new();
     for &id in &clips {
         let (_, clip) = project
@@ -4820,9 +4908,8 @@ pub fn set_transition_param(
         let Some(transition) = &clip.transition else {
             continue;
         };
-        let manifest = transition_manifest(&state.effects, &transition.effect.id)?;
-        state
-            .effects
+        let manifest = transition_manifest(catalog, &transition.effect.id)?;
+        catalog
             .check(&transition.effect, &transition.params)
             .map_err(|err| IpcError::InvalidEdit(err.to_string()))?;
         let spec = manifest.param(&param).ok_or_else(|| {
@@ -4833,13 +4920,7 @@ pub fn set_transition_param(
             .map_err(|err| IpcError::InvalidEdit(format!("{param}: {err}")))?;
         defaults.insert(manifest.id.clone(), spec.default_value());
     }
-    let command =
-        app_core::command::SetTransitionParam::new(clips, param, value).with_defaults(defaults);
-    state.edit(&app, |doc| {
-        let changes = command.changes(&doc.committed())?;
-        edit_if_changed(doc, phase, changes, Box::new(command))
-    })?;
-    Ok(())
+    Ok(app_core::command::SetTransitionParam::new(clips, param, value).with_defaults(defaults))
 }
 
 // ---- Filters, adjustments and LUTs (task 0540; design `effects.md`, addendum A-I) ----
@@ -5205,16 +5286,38 @@ pub fn add_adjustment_clip(
     effect: EffectId,
     settings: Option<app_core::effects::EffectSettings>,
 ) -> Result<ClipId, IpcError> {
-    let manifest = clip_effect(&state.effects, &effect)?;
-    let settings = settings.unwrap_or_default();
+    let command = adjustment_command(
+        &state.effects,
+        state.snapshot().settings.frame_rate,
+        track,
+        start,
+        duration,
+        effect,
+        settings.unwrap_or_default(),
+    )?;
+    let id = command.clip_id();
+    state.edit(&app, |doc| doc.execute(Box::new(command)).map(Some))?;
+    Ok(id)
+}
+
+/// The edit of [`add_adjustment_clip`], checked against the catalogue.
+pub(crate) fn adjustment_command(
+    catalog: &app_core::effects::EffectCatalog,
+    rate: FrameRate,
+    track: Option<TrackId>,
+    start: Time,
+    duration: Option<Time>,
+    effect: EffectId,
+    settings: app_core::effects::EffectSettings,
+) -> Result<app_core::command::AddAdjustmentClip, IpcError> {
+    let manifest = clip_effect(catalog, &effect)?;
     check_settings(manifest, &settings)?;
-    let rate = state.snapshot().settings.frame_rate;
     let start = ipc_time(start)?;
     let duration = duration
         .map(ipc_time)
         .transpose()?
         .map(|d| still_duration(d, rate));
-    let command = app_core::command::AddAdjustmentClip::new(
+    Ok(app_core::command::AddAdjustmentClip::new(
         track,
         start,
         duration,
@@ -5223,10 +5326,7 @@ pub fn add_adjustment_clip(
             version: manifest.version,
         },
         settings,
-    );
-    let id = command.clip_id();
-    state.edit(&app, |doc| doc.execute(Box::new(command)).map(Some))?;
-    Ok(id)
+    ))
 }
 
 /// Auto adjust (F2.32, F4.04, design `auto-enhance-cover.md` §2): for each listed media or freeze
