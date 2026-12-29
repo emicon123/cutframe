@@ -10,7 +10,9 @@
 //!   `motion-analysis.md` §5), classical too.
 //! - [`cover`]: which frames make a good cover (design `auto-enhance-cover.md` §3), classical too.
 //! - [`inpaint`]: a video without one of its objects (design `object-removal.md` §4), classical too.
-//! - [`MatteFilter`]: fills and steadies the mattes of a cutout (design `local-cutout.md` §4.3).
+//! - [`PeopleMattes`] and [`ObjectMattes`]: the mattes of a cutout (ADR-0017, design
+//!   `local-cutout.md`), made by models the caller has on disk. [`MatteFilter`] fills and steadies
+//!   them.
 //!
 //! Frames arrive as plain RGB buffers: this crate does not depend on `engine`.
 
@@ -28,7 +30,11 @@ pub use detect::{
     NMS_IOU, iou,
 };
 pub use matte::{
-    Flicker, FramePair, MAX_MATTE_GAP, MatteFilter, MatteInput, StableMatte, flicker, matte_margin,
+    Candidate, Flicker, FramePair, MASK_SIDE, MAX_MATTE_GAP, MatteFilter, MatteInput, ModNet,
+    OBJECT_CROP_SIDE, OBJECT_KEYFRAME_STEP, OBJECT_MARGIN, OBJECT_THREADS, ObjectFrame,
+    ObjectMattes, ObjectModel, PEOPLE_STEP, PeopleFrame, PeopleMattes, PeopleModel, PeopleResult,
+    PromptPoint, RgbPicture, SlimSam, StableMatte, flicker, matte_margin, object_matte_size,
+    people_matte_size, people_workers, region_at,
 };
 pub use motion::MotionEstimator;
 pub use region::{
@@ -39,11 +45,11 @@ pub use track::{
     MAX_TRACKS, MIN_DETECTION_RATIO, TrackerOptions, cap_tracks, track_faces, track_faces_counted,
 };
 
-/// Why detection failed.
+/// Why the analysis of a picture failed.
 #[derive(Debug, thiserror::Error)]
 pub enum VisionError {
     /// The model could not be loaded, optimised or run (a bug or an unsupported CPU).
-    #[error("face model: {0}")]
+    #[error("vision model: {0}")]
     Model(String),
     /// The picture buffer does not match its size.
     #[error("invalid picture")]
@@ -51,4 +57,7 @@ pub enum VisionError {
     /// Too many frames in a row came without a matte ([`MAX_MATTE_GAP`]).
     #[error("too many frames without a matte")]
     MatteGap,
+    /// The caller stopped the work.
+    #[error("cancelled")]
+    Cancelled,
 }

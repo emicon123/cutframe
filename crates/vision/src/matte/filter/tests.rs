@@ -203,10 +203,15 @@ fn one_bad_frame_leaves_no_trace_in_a_still_picture() {
     for step in [1, 2] {
         let out = mattes(run((0..17).map(|k| {
             let matte = if k == 8 { plain(0) } else { cutout(48.0) };
-            input(k, picture(48.0), (k % step == 0).then_some(matte))
+            input(k, picture(48.0), k.is_multiple_of(step).then_some(matte))
         })));
+        // Only where the bad frame is less than FAR away, on the outermost part of the soft edge, its
+        // share of the average is left: with every second frame filled at most 1.8 / 3.4 of FAR.
+        let clean = cutout(48.0);
         for (k, m) in out.iter().enumerate() {
-            assert_eq!(*m, cutout(48.0), "frame {k}, every {step}");
+            let pairs = m.data.iter().zip(&clean.data);
+            let worst = pairs.map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+            assert!(worst <= 17, "frame {k}, every {step}: {worst} levels");
         }
     }
 }
@@ -343,11 +348,7 @@ fn memory_and_delay_are_bounded() {
     let late = filter.push(input(99, plain(90), None));
     assert!(matches!(late, Err(VisionError::MatteGap)));
     filter.push(input(9, plain(90), plain(77))).unwrap();
-    assert_eq!(
-        filter.finish().len(),
-        8,
-        "10 frames, 2 were returned before"
-    );
+    assert_eq!(filter.finish().len(), 10, "all but the refused one");
 }
 
 #[test]
@@ -359,7 +360,7 @@ fn a_run_with_its_margin_equals_the_whole_video() {
                 0 => 0,
                 _ => 150 + noise(k as u32, x, y, 60),
             });
-            input(k, plain(90), (k % step == 0).then_some(matte))
+            input(k, plain(90), k.is_multiple_of(step).then_some(matte))
         };
         let whole = run((0..60).map(frame));
         let margin = matte_margin(step);

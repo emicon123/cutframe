@@ -124,4 +124,34 @@ bounds.
   background job. If it proves too slow or too coarse in use, the way out is `ort` with a GPU, in a new amendment.
 - **S6 in part.** One keep point on the shirt gave the whole person as the first candidate and the shirt as the second (predicted IoU
   0.91 and 0.98), so choosing by the box matters. Five objects by hand are still to do.
-- **S3, S4, S7:** not measured yet; they are checked with the finished job.
+- **S7:** not checked yet; it is checked with the finished job.
+
+### Measured with the finished code (`vision::PeopleMattes`, `vision::ObjectMattes`, 2026-12-29)
+
+Release build without LTO, no compiler running unless noted. Repeat with
+`cargo test -p vision --release --test matte_real_media -- --ignored --nocapture --test-threads 1`.
+
+- **S2 confirmed.** 10 s of the talking clip (300 frames, every second one inferred, 6 workers) take 41.4 s: 7.25 finished
+  frames/s, 3.63 runs/s. The filter adds 1.9 ms per frame. (A compiler ran during the first seconds.)
+- **S3 pass for people:** 475 MB committed at the peak with 6 workers, which share one set of weights. **The object model
+  needs 1.64 GB** at the peak of a keyframe, slightly more than the limit that S3 set for the people model. Only one runs at a time.
+- **S4 pass:** flicker **1.71** of 255 from frame to frame (worst pair 9.74). Between inferred frames only: 3.55 from the
+  model, 2.60 filtered. By eye no body part is missing and hair is soft; now and then a piece of the dark door behind the
+  ear or a corner of the white shirt print is wrong for a moment, and a fast head movement leaves a faint halo on filled frames.
+- **MODNet outside its field:** in `talking-portrait-cc0.webm`, a man standing in a room, the man is right, but parts of an office
+  chair and of other people come and go (flicker 4.46). The object mode is the way out, as expected.
+- **S5, whole keyframe:** 4.9 to 5.5 s, so 10 to 11 times the clip's length at 2 keyframes per second (3.5 minutes for 18 keyframes
+  while a compiler ran, 1.6 minutes without).
+- **Label -10 is not neutral (differs from Decision 2 and design §5).** Padding 3 points to 48 flipped 1,090 of 65,536 mask pixels
+  in one candidate and moved logits by up to 23. A real man lost his head and arms (IoU 0.72 padded, 0.94 exact). The decoder is
+  therefore prepared once per number of points, without padding.
+- **S6 pass, 4 of 5,** first frame, box only, against outlines drawn by hand: person 0.97, shirt 0.96, man 0.94, ceiling unit
+  0.94, **plastic chair 0.63** (arms and seat are missing). By eye a small cake is right and an office chair is wrong (floor
+  between its parts). Thin or open shapes need brush marks.
+- **Three layouts of points instead of one (differs from design §5).** Points half way to the corners lie beside a head or a chair
+  and pull the ground in. The decoder is asked about the middle only, about the design's layout and about a cross; the
+  existing score chooses among all nine masks. The person rose from 0.86 to 0.96. This costs little next to the encoder.
+- **Soft edge (differs from design §5).** The logits of the ground are only around -2 to -5, so a plain sigmoid showed its ghost. The
+  logits are smoothed over 3 x 3 and the opacity runs from 0 to 1 between -1.5 and 1.5.
+- **Objects through a clip:** the man with a moving camera, 8.6 s: shown in all 256 frames, flicker 0.97. The shirt, 4 s: shown in all
+  120 frames, flicker **3.21**, above 2, because the masks of neighbouring keyframes disagree about the white and red print.
