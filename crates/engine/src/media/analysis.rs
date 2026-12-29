@@ -244,6 +244,56 @@ pub fn analysis_frames_backward<T>(
     Ok(total)
 }
 
+/// Quick, rough samples of what `asset` shows (design `content-search.md` §4.1): one picture near each
+/// `k * interval` for `k` in `points`, upright and squeezed into `size` whatever its shape. The keyframe
+/// up to half an interval before a point is taken as it is, so files with frequent keyframes (phones)
+/// are hardly decoded. `visit(k, time, picture)` gets the time from which the picture is shown. An
+/// image has the one point 0. Stops early when `visit` breaks; fails with `Cancelled` soon after
+/// `cancel` is set.
+pub fn sampled_frames(
+    path: &Path,
+    asset: &MediaAsset,
+    points: Range<u32>,
+    interval: Time,
+    size: (u32, u32),
+    cancel: &AtomicBool,
+    visit: &mut dyn FnMut(u32, Time, &RgbImage) -> ControlFlow<()>,
+) -> Result<(), MediaError> {
+    if points.is_empty() {
+        return Ok(());
+    }
+    if asset.kind != MediaKind::Video || asset.info.duration.is_none() {
+        let picture = upright_picture(path, size.0.max(size.1) * 2, cancel)?;
+        let _ = visit(0, Time::ZERO, &picture.resized(size.0, size.1)?);
+        return Ok(());
+    }
+    let video = checked_video(asset)?;
+    let (w, h) = stored_size(video, size);
+    let approx = Time::from_flicks(interval.flicks() / 2);
+    let mut reader = VideoReader::open(path, video.stream_index, asset.info.origin, cancel)?;
+    // With few keyframes decoding on is quicker than seeking for every point.
+    let mut forward = false;
+    for k in points {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(cancelled());
+        }
+        let point = Time::from_flicks(interval.flicks() * i64::from(k));
+        let (frame, decoded_forward) = if forward {
+            reader.frame_at(point, None)?
+        } else {
+            reader.seek_frame_at(point, Some(approx))?
+        };
+        forward |= decoded_forward;
+        let time = super::probe::ts_to_time(frame.best_effort_timestamp, reader.time_base())
+            .map_or(point, |t| (t - asset.info.origin).max(Time::ZERO));
+        let picture = frame_to_rgb(&frame, w, h, video)?.rotated(video.rotation);
+        if visit(k, time, &picture).is_break() {
+            break;
+        }
+    }
+    Ok(())
+}
+
 /// One frame of [`source_frames`].
 #[derive(Debug)]
 pub struct SourceFrame<'a> {

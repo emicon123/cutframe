@@ -1,9 +1,7 @@
 //! Auto captions in the shell (ADR-0011, design `captions.md` §4.1): the speech models on disk,
 //! their resumable download, and the transcription job.
 //!
-//! - **Models** live in `<app data>/models/whisper/<file>`. A download writes `<file>.part`,
-//!   resumes it with an HTTP `Range` request, checks size and SHA-256 when complete and only then
-//!   renames it (a mismatch deletes the part file: `modelRejected`).
+//! - **Models** live in `<app data>/models/whisper/<file>`, downloaded by [`crate::model_files`].
 //! - **One transcription at a time:** [`TranscriptionSlot`] holds the running job (`busy`); quit
 //!   cancels it without asking.
 //! - **The job** (a dedicated below-normal `transcribe` thread) runs `downloadingModel` (only when
@@ -12,16 +10,14 @@
 //!   `AddCaptions` once no gesture is open. A project replaced meanwhile ends `cancelled`.
 //!   Success emits `transcription-report`, then `job-finished`.
 
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
 use app_core::captions::{SegmentOptions, segment};
 use app_core::command::{AddCaptions, CAPTION_POSITION_RANGE, CaptionOrigin};
 use app_core::{Project, TextStyle, Time};
-use sha2::{Digest, Sha256};
-use speech::{ModelFile, ModelKind, SpeechError, Transcript};
+use speech::{ModelKind, SpeechError, Transcript};
 
 use crate::ipc::IpcError;
 use crate::ipc::events::TranscriptionReport;
@@ -29,6 +25,7 @@ use crate::ipc::types::{JobId, JobKind, JobStage};
 use crate::jobs::{
     JobContext, JobManager, JobRequest, JobSlot, OpenTimeline, edit_timeline_when_idle,
 };
+use crate::model_files::{RemoteFile, download_file, kib, part_of};
 
 /// Where the models live, under the app data folder.
 pub const MODELS_DIR: &str = "models/whisper";
@@ -65,7 +62,7 @@ impl ModelStore {
     }
 
     fn part_path(&self, kind: ModelKind) -> PathBuf {
-        part_of(&self.dir, kind.file())
+        part_of(&self.dir, &remote(kind))
     }
 
     /// Whether `kind` is downloaded (a file of the right size; the hash was checked when it was
@@ -101,139 +98,19 @@ impl ModelStore {
         if self.state(kind).downloaded {
             return Ok(());
         }
-        download_file(&self.dir, kind.file(), url, cancel, progress)
+        download_file(&self.dir, &remote(kind), url, cancel, progress)
     }
 }
 
-fn part_of(dir: &Path, file: &ModelFile) -> PathBuf {
-    dir.join(format!("{}.part", file.file))
-}
-
-/// Downloads `file` from `url` into `dir` (resuming `<file>.part`), verifies it and renames it.
-fn download_file(
-    dir: &Path,
-    file: &ModelFile,
-    url: &str,
-    cancel: &AtomicBool,
-    progress: &mut dyn FnMut(u64, u64),
-) -> Result<(), IpcError> {
-    std::fs::create_dir_all(dir).map_err(|err| IpcError::io(&err))?;
-    let part = part_of(dir, file);
-    tauri::async_runtime::block_on(fetch(url, &part, file.bytes, cancel, progress))?;
-    verify(&part, file)?;
-    std::fs::rename(&part, dir.join(file.file)).map_err(|err| IpcError::io(&err))
-}
-
-/// The TLS crypto provider reqwest uses (the updater installs the same one).
-fn crypto_provider() {
-    if rustls::crypto::CryptoProvider::get_default().is_none() {
-        // Another thread may have installed it meanwhile: either way one is installed.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+/// `kind`'s file as something to download.
+fn remote(kind: ModelKind) -> RemoteFile {
+    let file = kind.file();
+    RemoteFile {
+        file: file.file,
+        url: file.url,
+        bytes: file.bytes,
+        sha256: file.sha256,
     }
-}
-
-fn network(err: impl std::fmt::Display) -> IpcError {
-    IpcError::Network(err.to_string())
-}
-
-/// Appends the rest of `url` to `part` (`Range: bytes=<len>-`; a `200` starts over), checking
-/// `cancel` per chunk.
-async fn fetch(
-    url: &str,
-    part: &Path,
-    total: u64,
-    cancel: &AtomicBool,
-    progress: &mut dyn FnMut(u64, u64),
-) -> Result<(), IpcError> {
-    let mut have = std::fs::metadata(part).map_or(0, |m| m.len());
-    if have > total {
-        std::fs::remove_file(part).map_err(|err| IpcError::io(&err))?;
-        have = 0;
-    }
-    if have == total {
-        return Ok(());
-    }
-    crypto_provider();
-    let client = reqwest::Client::builder()
-        .user_agent(concat!("Cutframe/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(network)?;
-    let mut request = client.get(url);
-    if have > 0 {
-        request = request.header(reqwest::header::RANGE, format!("bytes={have}-"));
-    }
-    let mut response = request.send().await.map_err(network)?;
-    let status = response.status();
-    let append = match status.as_u16() {
-        206 => true,
-        200 => false,
-        _ => return Err(network(format!("HTTP {status}"))),
-    };
-    let mut out = std::fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .append(append)
-        .truncate(!append)
-        .open(part)
-        .map_err(|err| IpcError::io(&err))?;
-    if !append {
-        have = 0;
-    }
-    progress(have, total);
-    loop {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(IpcError::Cancelled("download cancelled".into()));
-        }
-        let Some(chunk) = response.chunk().await.map_err(network)? else {
-            break;
-        };
-        out.write_all(&chunk).map_err(|err| IpcError::io(&err))?;
-        have += chunk.len() as u64;
-        progress(have.min(total), total);
-        if have > total {
-            break;
-        }
-    }
-    out.flush().map_err(|err| IpcError::io(&err))?;
-    Ok(())
-}
-
-/// Size and SHA-256 of a complete part file; a mismatch deletes it (`modelRejected`). A short
-/// file is a broken connection (`network`, resumable).
-fn verify(part: &Path, file: &ModelFile) -> Result<(), IpcError> {
-    let size = std::fs::metadata(part)
-        .map_err(|err| IpcError::io(&err))?
-        .len();
-    if size < file.bytes {
-        return Err(network(format!(
-            "the download stopped at {size} of {} bytes",
-            file.bytes
-        )));
-    }
-    let mut hasher = Sha256::new();
-    let mut reader = std::fs::File::open(part).map_err(|err| IpcError::io(&err))?;
-    let mut buffer = vec![0u8; 1 << 20];
-    loop {
-        let n = reader.read(&mut buffer).map_err(|err| IpcError::io(&err))?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buffer[..n]);
-    }
-    drop(reader);
-    let hex: String = hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    if size != file.bytes || hex != file.sha256 {
-        let _ = std::fs::remove_file(part);
-        return Err(IpcError::ModelRejected(format!(
-            "{}: {size} bytes, SHA-256 {hex}",
-            file.file
-        )));
-    }
-    Ok(())
 }
 
 /// Speech-to-text as the job sees it; the real one is [`speech::Transcriber`], tests use fakes.
@@ -473,11 +350,6 @@ fn run(
     }
     ctx.host().transcription_report(report);
     Ok(())
-}
-
-/// Bytes in KiB for the job's `usize` progress counters.
-fn kib(bytes: u64) -> usize {
-    usize::try_from(bytes / 1024).unwrap_or(usize::MAX)
 }
 
 #[cfg(test)]

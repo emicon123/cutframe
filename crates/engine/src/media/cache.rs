@@ -5,6 +5,7 @@
 //!                                              filmstrip-0000.jpg ...
 //!                                              waveform.bin
 //!                                              faces-v1.json
+//!                                              content-v1.bin
 //!                                              used     (empty; mtime = last use)
 //! ```
 //!
@@ -38,6 +39,9 @@ pub enum Product {
     /// Raw face detections on the analysis grid (design `face-tracking.md` §5.5); JSON, read and
     /// written by the face blur job, never served by `media://`.
     Faces,
+    /// What the media shows, for the search by content (design `content-search.md` §4.2); read and
+    /// written by `content_search`, never served by `media://`.
+    Content,
     /// A small square picture of one face (task 0775).
     Face(FaceCrop),
 }
@@ -76,6 +80,7 @@ impl Product {
             Self::FilmstripTile(n) => format!("filmstrip-{n:04}.jpg"),
             Self::Waveform => "waveform.bin".to_owned(),
             Self::Faces => "faces-v1.json".to_owned(),
+            Self::Content => "content-v1.bin".to_owned(),
             Self::Face(f) => format!(
                 "face-{}-{}-{}-{}-{}.jpg",
                 f.time, f.x, f.y, f.width, f.height
@@ -87,7 +92,7 @@ impl Product {
     pub fn content_type(self) -> &'static str {
         match self {
             Self::Poster | Self::FilmstripTile(_) | Self::Face(_) => "image/jpeg",
-            Self::Waveform => "application/octet-stream",
+            Self::Waveform | Self::Content => "application/octet-stream",
             Self::Faces => "application/json",
         }
     }

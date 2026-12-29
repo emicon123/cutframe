@@ -1626,6 +1626,37 @@ export const commands = {
 	 */
 	showObjectRemoval: (clip: ClipId, removal: ObjectRemovalId, shown: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("show_object_removal", { clip, removal, shown }, options),
 	/**
+	 *  Whether the search models are on this computer, and how much of the project's media can be
+	 *  searched by what it shows.
+	 */
+	getContentSearchStatus: (options?: InvokeOptions) => __TAURI_INVOKE<ContentSearchStatus_Serialize>("get_content_search_status", undefined, options),
+	/**
+	 *  Looks through the project's videos and images that cannot be searched by content yet, also those
+	 *  added meanwhile, and returns the job id at once. Progress: `jobProgress` with stages
+	 *  `downloadingModel` (bytes, only while the models are missing) and `indexingContent`;
+	 *  `contentIndexChanged` after each medium, then `jobFinished`. It pauses for playback, edits and
+	 *  exports. Cancel with `cancelJob`: the next run goes on from there. Never changes the project.
+	 * 
+	 *  Errors (immediate): `busy` (it runs already), `unavailable` (models missing and `allowDownload`
+	 *  false). Job results: `cancelled`, `network` (starting again resumes the download),
+	 *  `modelRejected` (size or SHA-256 mismatch; the file was deleted), `io`, `internal`.
+	 */
+	startContentIndexing: (allowDownload: boolean, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_content_indexing", { allowDownload }, options),
+	/**
+	 *  The moments of the project's media that show what `query` asks for, best first. Only what was
+	 *  looked through so far is searched. Works offline.
+	 * 
+	 *  Errors: `unavailable` (the models are not downloaded), `invalidEdit` (the picture to compare with
+	 *  was not looked through), `internal`.
+	 */
+	searchContent: (query: ContentQuery, options?: InvokeOptions) => __TAURI_INVOKE<ContentMatch[]>("search_content", { query }, options),
+	/**
+	 *  Deletes the search models and their partial downloads. What was looked through is kept.
+	 * 
+	 *  Errors: `busy` (the media is being looked through), `io`.
+	 */
+	deleteContentModels: (options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_content_models", undefined, options),
+	/**
 	 *  Splits `clip` wherever its video cuts to another scene, as one undoable edit
 	 *  (`splitAtSceneCuts`); returns the job id at once. Progress: `jobProgress` with stage
 	 *  `detectingScenes`; then `sceneDetectionReport` (success only, also with no cut found: nothing
@@ -1754,6 +1785,7 @@ export const events = {
 	audioSyncReport: makeEvent<AudioSyncReport, AudioSyncReport>("audio-sync-report"),
 	autoReframeReport: makeEvent<AutoReframeReport, AutoReframeReport>("auto-reframe-report"),
 	beatDetectionReport: makeEvent<BeatDetectionReport_Serialize, BeatDetectionReport_Deserialize>("beat-detection-report"),
+	contentIndexChanged: makeEvent<ContentIndexChanged, ContentIndexChanged>("content-index-changed"),
 	exportCapabilitiesChanged: makeEvent<ExportCapabilitiesChanged, ExportCapabilitiesChanged>("export-capabilities-changed"),
 	exportReport: makeEvent<ExportReport_Serialize, ExportReport_Deserialize>("export-report"),
 	faceBlurReport: makeEvent<FaceBlurReport, FaceBlurReport>("face-blur-report"),
@@ -2752,6 +2784,69 @@ export type Compressor_Serialize = {
 	release: number | null,
 	/**  Gain after the reduction, dB, `0..=24`. */
 	makeup: number | null,
+};
+
+/**
+ *  The content index of one medium is done, or it was found unreadable (design `content-search.md`
+ *  §6): a search may find more now, and `getContentSearchStatus` counts it.
+ */
+export type ContentIndexChanged = {
+	jobId: JobId,
+	media: MediaId,
+};
+
+/**  A moment found by `searchContent`. Media times. */
+export type ContentMatch = {
+	media: MediaId,
+	start: Time,
+	/**  Equal to `start` for an image. */
+	end: Time,
+	/**  Where it fits best. */
+	best: Time,
+};
+
+/**  What to search the media for. */
+export type ContentQuery = 
+/**  A description, in Polish or English (the model knows more languages). */
+{ kind: "text"; text: string } | 
+/**  Pictures that look like the one `media` shows at `time` (media time). */
+{ kind: "picture"; media: MediaId; time: Time };
+
+/**  What the search by content can do now (`getContentSearchStatus`, design `content-search.md` §6). */
+export type ContentSearchStatus = ContentSearchStatus_Serialize | ContentSearchStatus_Deserialize;
+
+/**  What the search by content can do now (`getContentSearchStatus`, design `content-search.md` §6). */
+export type ContentSearchStatus_Deserialize = {
+	/**  Download size of the models in bytes, a decimal string (ADR-0003 §3). */
+	modelBytes: string,
+	/**  Bytes of them already on this computer, an interrupted download included (decimal string). */
+	modelBytesOnDisk: string,
+	downloaded: boolean,
+	/**  Videos and images that were looked through. */
+	searchable: number,
+	/**  Those that `startContentIndexing` would look through. */
+	pending: number,
+	/**  Those that are missing, changed or cannot be read. */
+	skipped: number,
+	/**  The running indexing. */
+	job?: JobId | null,
+};
+
+/**  What the search by content can do now (`getContentSearchStatus`, design `content-search.md` §6). */
+export type ContentSearchStatus_Serialize = {
+	/**  Download size of the models in bytes, a decimal string (ADR-0003 §3). */
+	modelBytes: string,
+	/**  Bytes of them already on this computer, an interrupted download included (decimal string). */
+	modelBytesOnDisk: string,
+	downloaded: boolean,
+	/**  Videos and images that were looked through. */
+	searchable: number,
+	/**  Those that `startContentIndexing` would look through. */
+	pending: number,
+	/**  Those that are missing, changed or cannot be read. */
+	skipped: number,
+	/**  The running indexing. */
+	job: JobId | null,
 };
 
 /**  Insets as fractions of the display-oriented source. */
@@ -4222,6 +4317,8 @@ export type JobKind = "import" | "mediaCheck" | "previews" | "relink" | "extract
 "textToSpeech" | "faceBlur" | "objectTracking" | 
 /**  Taking a tracked object out of a clip's video. */
 "objectRemoval" | 
+/**  Looking through the media so that it can be searched by content. */
+"contentIndex" | 
 /**  Splitting a clip where its video cuts to another scene. */
 "sceneDetection" | 
 /**  Measuring the camera's motion in a clip to steady it. */
@@ -4310,7 +4407,7 @@ export type JobStage =
 "exportEncoding" | 
 /**  Export: flushing the encoders, finishing the MP4 and renaming it. No progress value. */
 "exportFinalizing" | 
-/**  Transcription: downloading the speech model; progress is bytes done / model size. */
+/**  Downloading a model (transcription, search by content); progress is bytes done / model size. */
 "downloadingModel" | 
 /**
  *  Writing a media item's or the timeline's sound: extract audio (frames written / frames of
@@ -4331,6 +4428,8 @@ export type JobStage =
 "trackingObject" | 
 /**  Object removal (`startObjectRemoval`): frames of its three passes done / all. */
 "removingObject" | 
+/**  Looking through the media (`startContentIndexing`): pictures done / all. */
+"indexingContent" | 
 /**  Scene cuts of a clip (`startSceneDetection`): media time looked at / the clip's. */
 "detectingScenes" | 
 /**  The camera's motion in a clip (`startStabilization`): media time measured / to measure. */
@@ -7741,6 +7840,10 @@ export type MockCommandHandlers = {
     startObjectTracking: (args: { request: ObjectTrackingRequest }) => JobId | Promise<JobId>,
     startObjectRemoval: (args: { request: ObjectRemovalRequest }) => JobId | Promise<JobId>,
     showObjectRemoval: (args: { clip: ClipId; removal: ObjectRemovalId; shown: boolean }) => null | Promise<null>,
+    getContentSearchStatus: () => ContentSearchStatus_Serialize | Promise<ContentSearchStatus_Serialize>,
+    startContentIndexing: (args: { allowDownload: boolean }) => JobId | Promise<JobId>,
+    searchContent: (args: { query: ContentQuery }) => ContentMatch[] | Promise<ContentMatch[]>,
+    deleteContentModels: () => null | Promise<null>,
     startSceneDetection: (args: { clip: ClipId }) => JobId | Promise<JobId>,
     startStabilization: (args: { clip: ClipId; level: StabilizeLevel }) => JobId | Promise<JobId>,
     setStabilization: (args: { clip: ClipId; level: StabilizeLevel | null }) => null | Promise<null>,
@@ -7974,6 +8077,10 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "start_object_tracking": return mockCommandHandler(mockHandlers.startObjectTracking, "start_object_tracking", args);
             case "start_object_removal": return mockCommandHandler(mockHandlers.startObjectRemoval, "start_object_removal", args);
             case "show_object_removal": return mockCommandHandler(mockHandlers.showObjectRemoval, "show_object_removal", args);
+            case "get_content_search_status": return mockCommandHandler(mockHandlers.getContentSearchStatus, "get_content_search_status", args);
+            case "start_content_indexing": return mockCommandHandler(mockHandlers.startContentIndexing, "start_content_indexing", args);
+            case "search_content": return mockCommandHandler(mockHandlers.searchContent, "search_content", args);
+            case "delete_content_models": return mockCommandHandler(mockHandlers.deleteContentModels, "delete_content_models", args);
             case "start_scene_detection": return mockCommandHandler(mockHandlers.startSceneDetection, "start_scene_detection", args);
             case "start_stabilization": return mockCommandHandler(mockHandlers.startStabilization, "start_stabilization", args);
             case "set_stabilization": return mockCommandHandler(mockHandlers.setStabilization, "set_stabilization", args);

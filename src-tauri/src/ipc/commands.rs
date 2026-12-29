@@ -38,13 +38,13 @@ use super::IpcError;
 use super::events::{PlaybackTick, PreviewLayout};
 use super::types::{
     AboutInfo, AppInfo, AttachRegionRequest, AutoReframeRequest, BuildProfile, CacheInfo,
-    ClipValues, EffectInfo, ExportCapabilities, ExportCheck, ExportSettings, FaceBlurRequest,
-    FollowRegionRequest, FontFamilyInfo, FontImport, JobId, JobList, McpClientConfigs, McpStatus,
-    ObjectRemovalRequest, ObjectTrackingRequest, PlaybackTarget, PreviewCursor, PreviewMode,
-    PreviewOverlay, PreviewQuality, PreviewRect, PreviewView, ProjectState, ProxyStates,
-    RecentProject, RecoveryEntry, RegionBlurRequest, RenderCacheView, SeekMode, ShuttleKey,
-    SpeechModel, SpeechModelInfo, SubtitleImport, TextTemplate, TranscriptionSettings, UpdateInfo,
-    VoiceInfo,
+    ClipValues, ContentMatch, ContentQuery, ContentSearchStatus, EffectInfo, ExportCapabilities,
+    ExportCheck, ExportSettings, FaceBlurRequest, FollowRegionRequest, FontFamilyInfo, FontImport,
+    JobId, JobList, McpClientConfigs, McpStatus, ObjectRemovalRequest, ObjectTrackingRequest,
+    PlaybackTarget, PreviewCursor, PreviewMode, PreviewOverlay, PreviewQuality, PreviewRect,
+    PreviewView, ProjectState, ProxyStates, RecentProject, RecoveryEntry, RegionBlurRequest,
+    RenderCacheView, SeekMode, ShuttleKey, SpeechModel, SpeechModelInfo, SubtitleImport,
+    TextTemplate, TranscriptionSettings, UpdateInfo, VoiceInfo,
 };
 use super::types::{AudioInput, InputChannel, RecorderInfo};
 use crate::archive;
@@ -3969,6 +3969,97 @@ pub fn show_object_removal(
         doc.execute(Box::new(command)).map(Some)
     })?;
     Ok(())
+}
+
+// ---- Search by content (task 0960, design `content-search.md` §6) -----------------------------
+
+/// The search models' folder in app data.
+fn search_models(app: &AppHandle) -> Result<crate::content_search::ModelStore, IpcError> {
+    Ok(crate::content_search::ModelStore::new(
+        app.path()
+            .app_data_dir()?
+            .join(crate::content_search::MODELS_DIR),
+    ))
+}
+
+/// Whether the search models are on this computer, and how much of the project's media can be
+/// searched by what it shows.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn get_content_search_status(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ContentSearchStatus, IpcError> {
+    let models = search_models(&app)?;
+    let search = std::sync::Arc::clone(&state.content_search);
+    let (project, cache) = (state.root_snapshot(), state.previews.cache());
+    Ok(tauri::async_runtime::spawn_blocking(move || {
+        search.status(&models, cache.as_deref(), &project)
+    })
+    .await?)
+}
+
+/// Looks through the project's videos and images that cannot be searched by content yet, also those
+/// added meanwhile, and returns the job id at once. Progress: `jobProgress` with stages
+/// `downloadingModel` (bytes, only while the models are missing) and `indexingContent`;
+/// `contentIndexChanged` after each medium, then `jobFinished`. It pauses for playback, edits and
+/// exports. Cancel with `cancelJob`: the next run goes on from there. Never changes the project.
+///
+/// Errors (immediate): `busy` (it runs already), `unavailable` (models missing and `allowDownload`
+/// false). Job results: `cancelled`, `network` (starting again resumes the download),
+/// `modelRejected` (size or SHA-256 mismatch; the file was deleted), `io`, `internal`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn start_content_indexing(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    allow_download: bool,
+) -> Result<JobId, IpcError> {
+    state.content_search.start(
+        &state.jobs,
+        search_models(&app)?,
+        state.previews.cache(),
+        allow_download,
+    )
+}
+
+/// The moments of the project's media that show what `query` asks for, best first. Only what was
+/// looked through so far is searched. Works offline.
+///
+/// Errors: `unavailable` (the models are not downloaded), `invalidEdit` (the picture to compare with
+/// was not looked through), `internal`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn search_content(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    query: ContentQuery,
+) -> Result<Vec<ContentMatch>, IpcError> {
+    let models = search_models(&app)?;
+    let search = std::sync::Arc::clone(&state.content_search);
+    let (project, cache) = (state.root_snapshot(), state.previews.cache());
+    tauri::async_runtime::spawn_blocking(move || {
+        search.search(&models, cache.as_deref(), &project, &query)
+    })
+    .await?
+}
+
+/// Deletes the search models and their partial downloads. What was looked through is kept.
+///
+/// Errors: `busy` (the media is being looked through), `io`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn delete_content_models(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), IpcError> {
+    let models = search_models(&app)?;
+    let search = std::sync::Arc::clone(&state.content_search);
+    tauri::async_runtime::spawn_blocking(move || search.delete_models(&models)).await?
 }
 
 /// Splits `clip` wherever its video cuts to another scene, as one undoable edit

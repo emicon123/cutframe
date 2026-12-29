@@ -389,6 +389,20 @@ Immediate errors: `busy`, `invalidEdit` (not a video media clip, an object not i
 object. `MediaView.patch` marks the generated pixels: the media panel hides them, the relink dialog does not. No
 pixels cross IPC. Backend: `src-tauri/src/object_removal.rs`, `engine::media::patch`, `vision::inpaint`.
 
+### 4.6d-4 Search by content (task 0960, design `content-search.md`)
+
+| Command | Returns | Notes |
+|---|---|---|
+| `getContentSearchStatus()` | `ContentSearchStatus` | `modelBytes`, `modelBytesOnDisk` (decimal strings), `downloaded`; how many videos and images are `searchable`, `pending` and `skipped` (missing, changed or unreadable); the running `job` |
+| `startContentIndexing(allowDownload)` | `JobId` | Looks through every video and image not looked through yet, also those added meanwhile. Stages `downloadingModel` (only while the models are missing) and `indexingContent`; `content-index-changed { jobId, media }` after each, then `job-finished`. After a cancel the next run goes on there |
+| `searchContent(query)` | `ContentMatch[]` | `ContentQuery`: `{ kind: "text", text }` or `{ kind: "picture", media, time }`. `ContentMatch { media, start, end, best }` in media time, best first, at most 60. Offline; about 0.2 s, the first one about 2 s |
+| `deleteContentModels()` | — | The indexes stay |
+
+Errors: `busy` (the job runs), `unavailable` (models not downloaded), `invalidEdit` (the picture to compare with was not
+looked through). Job results: `cancelled`, `network` (starting again resumes the download), `modelRejected`, `io`,
+`internal`. Nothing here changes the project. No vectors cross IPC. Backend: `src-tauri/src/content_search.rs`,
+`src-tauri/src/model_files.rs` (downloads, shared with the captions), `vision::semantic`.
+
 ### 4.6e Speech tools (task 0720, design `speech-tools.md` §5)
 
 | Command | Returns | Notes |

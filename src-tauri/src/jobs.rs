@@ -32,7 +32,7 @@ use tauri_specta::Event;
 
 use crate::ipc::IpcError;
 use crate::ipc::events::{
-    ArchiveReport, AudioSyncReport, AutoReframeReport, BeatDetectionReport,
+    ArchiveReport, AudioSyncReport, AutoReframeReport, BeatDetectionReport, ContentIndexChanged,
     ExportCapabilitiesChanged, ExportReport, FaceBlurReport, FacesFoundReport, JobFinished,
     JobProgress, JobsChanged, LoudnessReport, MediaJobReport, ObjectRemovalReport,
     ObjectTrackingReport, SceneDetectionReport, SilenceAnalysisReport, SoundJobReport,
@@ -86,6 +86,8 @@ pub trait JobHost: Send + Sync + 'static {
     fn object_tracking_report(&self, event: ObjectTrackingReport);
     /// An object was taken out of a clip (success only), just before its `job-finished`.
     fn object_removal_report(&self, event: ObjectRemovalReport);
+    /// One more medium can be searched by content, or cannot be read.
+    fn content_index_changed(&self, event: ContentIndexChanged);
     /// A clip was split at its scene cuts (success only), just before its `job-finished`.
     fn scene_detection_report(&self, event: SceneDetectionReport);
     /// A clip was stabilised (success only), just before its `job-finished`.
@@ -264,6 +266,11 @@ impl JobKind {
             Self::FaceBlur => own("face-blur", BelowNormal, true),
             Self::ObjectTracking => own("object-tracking", BelowNormal, true),
             Self::ObjectRemoval => own("object-removal", BelowNormal, true),
+            // The user does not wait for it: playback, edits and exports go first.
+            Self::ContentIndex => KindPolicy {
+                yields: true,
+                ..own("content-index", BelowNormal, true)
+            },
             Self::SceneDetection => own("scene-detection", BelowNormal, true),
             Self::Stabilization => own("stabilization", BelowNormal, true),
             Self::AutoReframe => own("auto-reframe", BelowNormal, true),
@@ -1520,6 +1527,12 @@ impl JobHost for TauriJobHost {
         }
     }
 
+    fn content_index_changed(&self, event: ContentIndexChanged) {
+        if let Err(err) = event.emit(&self.app) {
+            tracing::warn!(%err, "failed to emit content-index-changed");
+        }
+    }
+
     fn scene_detection_report(&self, event: SceneDetectionReport) {
         if let Err(err) = event.emit(&self.app) {
             tracing::warn!(%err, "failed to emit scene-detection-report");
@@ -1610,6 +1623,7 @@ pub(crate) mod tests {
         FacesFound(FacesFoundReport),
         ObjectTracking(ObjectTrackingReport),
         ObjectRemoval(ObjectRemovalReport),
+        ContentIndex(ContentIndexChanged),
         SceneDetection(SceneDetectionReport),
         Stabilization(StabilizationReport),
         AutoReframe(AutoReframeReport),
@@ -1726,6 +1740,10 @@ pub(crate) mod tests {
 
         fn object_removal_report(&self, event: ObjectRemovalReport) {
             lock(&self.events).push(Recorded::ObjectRemoval(event));
+        }
+
+        fn content_index_changed(&self, event: ContentIndexChanged) {
+            lock(&self.events).push(Recorded::ContentIndex(event));
         }
 
         fn scene_detection_report(&self, event: SceneDetectionReport) {

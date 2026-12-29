@@ -9,6 +9,7 @@ mod bench;
 mod captions;
 #[cfg(test)]
 mod compound_tests;
+mod content_search;
 mod derived;
 mod e2e;
 mod effects;
@@ -30,6 +31,7 @@ mod macos_menu;
 mod mcp;
 mod media_paths;
 mod media_status;
+mod model_files;
 mod motion_analysis;
 mod object_removal;
 mod object_tracking;
@@ -64,12 +66,13 @@ use crate::derived::{Derived, TauriDerivedHost};
 use crate::ipc::commands;
 use crate::ipc::events::{
     AppInfoChanged, ArchiveReport, AudioLevels, AudioSyncReport, AutoReframeReport,
-    BeatDetectionReport, ExportCapabilitiesChanged, ExportReport, FaceBlurReport, FacesFoundReport,
-    JobFinished, JobProgress, JobsChanged, LoudnessReport, McpStatusChanged, MediaJobReport,
-    ObjectRemovalReport, ObjectTrackingReport, OpenFileRequested, PlaybackTick, PreviewLayout,
-    PreviewPointer, ProjectChanged, ProxyLayersChanged, ProxyStatesChanged, QuitRequested,
-    RecorderStatus, RenderCacheChanged, SceneDetectionReport, SilenceAnalysisReport,
-    SoundJobReport, StabilizationReport, TextToSpeechReport, TranscriptionReport, UpdateProgress,
+    BeatDetectionReport, ContentIndexChanged, ExportCapabilitiesChanged, ExportReport,
+    FaceBlurReport, FacesFoundReport, JobFinished, JobProgress, JobsChanged, LoudnessReport,
+    McpStatusChanged, MediaJobReport, ObjectRemovalReport, ObjectTrackingReport, OpenFileRequested,
+    PlaybackTick, PreviewLayout, PreviewPointer, ProjectChanged, ProxyLayersChanged,
+    ProxyStatesChanged, QuitRequested, RecorderStatus, RenderCacheChanged, SceneDetectionReport,
+    SilenceAnalysisReport, SoundJobReport, StabilizationReport, TextToSpeechReport,
+    TranscriptionReport, UpdateProgress,
 };
 use crate::jobs::{JobManager, Priority, TauriJobHost};
 use crate::preview::Preview;
@@ -288,6 +291,10 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::start_object_tracking,
             commands::start_object_removal,
             commands::show_object_removal,
+            commands::get_content_search_status,
+            commands::start_content_indexing,
+            commands::search_content,
+            commands::delete_content_models,
             commands::start_scene_detection,
             commands::start_stabilization,
             commands::set_stabilization,
@@ -332,6 +339,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             FacesFoundReport,
             ObjectTrackingReport,
             ObjectRemovalReport,
+            ContentIndexChanged,
             SceneDetectionReport,
             StabilizationReport,
             AutoReframeReport,
@@ -688,6 +696,8 @@ fn on_window_event(window: &Window, event: &WindowEvent) {
             state.object_tracking.cancel(&state.jobs);
             // And an object removal, whose unfinished file it deletes.
             state.object_removal.cancel(&state.jobs);
+            // And the look through the media, which goes on where it stopped next time.
+            state.content_search.cancel(&state.jobs);
             // And the motion analyses (design `motion-analysis.md` §8).
             state.motion.cancel(&state.jobs);
             // Nothing queued starts any more, and a paused job wakes up and ends.

@@ -26,6 +26,7 @@ import { useProjectStore } from "@/stores/projectStore";
 import { useUiStore } from "@/stores/uiStore";
 
 import { browseMedia } from "./browse";
+import { ContentResults } from "./ContentResults";
 import { fileNameOf } from "./dropTarget";
 import { cancelAllImports, cancelImport, importFromDialog, importPaths } from "./importActions";
 import { summaryLines } from "./importSummary";
@@ -162,8 +163,9 @@ function EmptyState() {
 function MediaContent({ media }: { media: MediaView_Serialize[] }) {
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
-  const { layout, sort, direction, kinds, setKinds } = useUiStore(
+  const { search, layout, sort, direction, kinds, setKinds } = useUiStore(
     useShallow((s) => ({
+      search: s.mediaSearch,
       layout: s.mediaLayout,
       sort: s.mediaSort,
       direction: s.mediaSortDirection,
@@ -176,7 +178,9 @@ function MediaContent({ media }: { media: MediaView_Serialize[] }) {
   return (
     <>
       <MediaToolbar query={query} onQueryChange={setQuery} />
-      {visible.length > 0 ? (
+      {search === "content" ? (
+        <ContentResults media={media} text={query} onTextChange={setQuery} />
+      ) : visible.length > 0 ? (
         <MediaBrowser media={visible} layout={layout} />
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs text-muted-foreground">

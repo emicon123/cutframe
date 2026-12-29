@@ -27,6 +27,8 @@
 //     credited all the same. Licence text: scripts/licenses/openai-whisper-LICENSE.txt.
 //   - Model (ADR-0013): the YuNet face detector (MIT), embedded by crates/vision. Licence text:
 //     crates/vision/models/LICENSE.
+//   - Model (ADR-0017): the SigLIP 2 weights and their Gemma tokenizer (Apache-2.0). Not shipped: the
+//     app downloads them on first use (src-tauri/src/content_search.rs). SPDX licence text.
 //   Licence texts come from each package's own LICENSE/COPYING/NOTICE files. A package that ships
 //   none falls back to the canonical SPDX text in scripts/licenses/spdx/ (license-list-data v3.27.0).
 //
@@ -378,7 +380,7 @@ function nativePackages() {
 }
 
 function modelPackages() {
-  return [...whisperModel(), ...yunetModel()];
+  return [...whisperModel(), ...yunetModel(), ...siglipModel()];
 }
 
 // ADR-0013: the YuNet face detector (MIT), embedded in Cutframe.exe by crates/vision. Version is
@@ -422,6 +424,26 @@ function whisperModel() {
       },
       null,
       existsSync(text) ? [addText("OpenAI Whisper LICENSE", readFileSync(text, "utf8"))].filter(Boolean) : [],
+    ),
+  ];
+}
+
+// ADR-0017: the search model. Downloaded on first use, credited all the same.
+function siglipModel() {
+  if (!linkedCrates.has("tract-onnx")) return [];
+  return [
+    finish(
+      {
+        ecosystem: "model",
+        name: "SigLIP 2 model weights and tokenizer (downloaded on first use)",
+        version: "base-patch32-256",
+        license: "Apache-2.0",
+        repository: "https://github.com/google-research/big_vision",
+        homepage: "https://huggingface.co/google/siglip2-base-patch32-256",
+        authors: ["Google"],
+      },
+      null,
+      [],
     ),
   ];
 }

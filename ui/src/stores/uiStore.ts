@@ -4,6 +4,7 @@ import type { MediaKind } from "@/bindings";
 import type { MediaSortKey, SortDirection } from "@/features/media-bin/browse";
 
 export type MediaLayout = "grid" | "list";
+export type MediaSearch = "name" | "content";
 
 /** What fills the window: the home screen (recent projects) or the editor (design `home-screen.md` §7). */
 export type View = "home" | "editor";
@@ -85,6 +86,8 @@ type UiStore = {
   versionsOpen: boolean;
   /** Media panel view: grid of thumbnails or a dense list. */
   mediaLayout: MediaLayout;
+  /** What the search box of the media panel looks at: file names or what the media shows (F4.22). */
+  mediaSearch: MediaSearch;
   mediaSort: MediaSortKey;
   mediaSortDirection: SortDirection;
   /** Kinds the media panel shows; empty shows all. */
@@ -152,6 +155,7 @@ type UiStore = {
   setPanelCollapsed: (panel: PanelKey, collapsed: boolean) => void;
   bumpLayoutVersion: () => void;
   setMediaLayout: (layout: MediaLayout) => void;
+  setMediaSearch: (search: MediaSearch) => void;
   setMediaSort: (sort: MediaSortKey, direction: SortDirection) => void;
   setMediaKinds: (kinds: MediaKind[]) => void;
 };
@@ -168,6 +172,7 @@ export const useUiStore = create<UiStore>()((set) => ({
   setVoiceoverOpen: (voiceoverOpen) => set({ voiceoverOpen }),
   setRecording: (recording) => set({ recording }),
   mediaLayout: "grid",
+  mediaSearch: "name",
   mediaSort: "imported",
   mediaSortDirection: "asc",
   mediaKinds: [],
@@ -232,6 +237,7 @@ export const useUiStore = create<UiStore>()((set) => ({
     ),
   bumpLayoutVersion: () => set((s) => ({ layoutVersion: s.layoutVersion + 1 })),
   setMediaLayout: (mediaLayout) => set({ mediaLayout }),
+  setMediaSearch: (mediaSearch) => set({ mediaSearch }),
   setMediaSort: (mediaSort, mediaSortDirection) => set({ mediaSort, mediaSortDirection }),
   setMediaKinds: (mediaKinds) => set({ mediaKinds }),
 }));
