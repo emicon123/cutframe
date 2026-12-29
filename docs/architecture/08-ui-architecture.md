@@ -427,6 +427,12 @@ progress and Cancel; a background-preview indicator with no Cancel; an import re
 until read (or 4 s when every file was added); a missing-media notice that opens the relink dialog.
 `browse.ts`, `selection.ts`, `skim.ts`, `waveformDraw.ts`, `dropTarget.ts` are pure and tested.
 
+**Search by content** (F4.22, task 0960, design `content-search.md` §7): *Content* in the media toolbar sets
+`uiStore.mediaSearch`, and `ContentResults.tsx` takes the place of `MediaBrowser`: the download offer, the found moments
+(picture from the filmstrip, a click plays the media there), *Find similar pictures* and the state of the index.
+`contentSearch.ts` holds the status, the running job and the newest answer; it starts the job once per set of media
+(`mediaSignature`); `startContentSearchSync` (from `App`) feeds the events.
+
 **Extract audio** (F2.77): the media bin's context menu runs `extractAudio` on the selected online
 videos with sound (`extractAudio.ts`); the job shows in the import jobs list and its outcome in the
 import result toast.

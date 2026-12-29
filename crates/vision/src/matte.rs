@@ -1,4 +1,4 @@
-//! Mattes: an 8-bit opacity picture per video frame (ADR-0017, design `local-cutout.md`).
+//! Mattes: an 8-bit opacity picture per video frame (ADR-0018, design `local-cutout.md`).
 
 mod filter;
 mod net;

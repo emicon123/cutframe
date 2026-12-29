@@ -25,4 +25,5 @@ Sections: Status, Date, Context, Decision, Rationale (incl. rejected options), C
 | [0014](0014-colour-pipeline-precision.md) | Colour pipeline: working space, precision and output dither | Accepted |
 | [0015](0015-ffmpeg-8-1.md) | FFmpeg 8.1 with `rsmpeg` 0.18 | Accepted |
 | [0016](0016-object-removal-without-a-model.md) | Object removal without an AI model | Accepted |
-| [0017](0017-local-segmentation-and-mattes.md) | Local segmentation (MODNet and SlimSAM via `tract-onnx`) and derived mattes | Accepted |
+| [0017](0017-search-media-by-content.md) | Search media by content (SigLIP 2 via `tract-onnx`, CPU) | Accepted |
+| [0018](0018-local-segmentation-and-mattes.md) | Local segmentation (MODNet and SlimSAM via `tract-onnx`) and derived mattes | Accepted |

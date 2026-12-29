@@ -2,7 +2,7 @@
 //!
 //! A **matte** is an opacity picture per source frame, made by a model on this computer. The
 //! project stores only the choice of its subject ([`VisualProps::cutout`]); the mattes are derived
-//! files (ADR-0017). What a clip does with its matte is up to its effects: the packages whose
+//! files (ADR-0018). What a clip does with its matte is up to its effects: the packages whose
 //! manifest has a `matte` block ([`crate::effects::MatteSpec`]) read it.
 //!
 //! [`VisualProps::cutout`]: crate::props::VisualProps::cutout
@@ -18,9 +18,9 @@ use crate::tracking::{TrackedRegionId, TrackedRegionKind};
 pub const MAX_CUTOUT_MARKS: usize = 32;
 /// Range of [`CutoutMark::at`] on each axis: the box and one box length around it.
 pub const CUTOUT_MARK_RANGE: std::ops::RangeInclusive<f32> = -1.0..=2.0;
-/// The model of [`CutoutSubject::People`]; part of the key of its mattes (ADR-0017).
+/// The model of [`CutoutSubject::People`]; part of the key of its mattes (ADR-0018).
 pub const PEOPLE_MODEL: &str = "modnet-fa2fa546";
-/// The model of [`CutoutSubject::Object`]; part of the key of its mattes (ADR-0017).
+/// The model of [`CutoutSubject::Object`]; part of the key of its mattes (ADR-0018).
 pub const OBJECT_MODEL: &str = "slimsam77-5850ab45";
 
 /// What the matte of a clip shows (F4.01, F4.02). Not animatable.

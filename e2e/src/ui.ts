@@ -110,7 +110,10 @@ export async function newProject(page: Page): Promise<ProjectSnapshot> {
 /** File → Exit, as a user quits (the menu lives in the editor, so a new project is opened first). */
 export async function quitApp(page: Page): Promise<void> {
   await newProject(page);
-  await menu(page, "file", "exit");
+  await menu(page, "file", "exit").catch((error: unknown) => {
+    // The app can be gone before Playwright hears that its click arrived.
+    if (!page.isClosed()) throw error;
+  });
 }
 
 // --- media ----------------------------------------------------------------------------------------

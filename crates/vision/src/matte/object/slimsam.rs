@@ -1,4 +1,4 @@
-//! SlimSAM-77-uniform (ADR-0017 decision 2): an encoder for the picture and a decoder for the points.
+//! SlimSAM-77-uniform (ADR-0018 decision 2): an encoder for the picture and a decoder for the points.
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -14,7 +14,7 @@ use crate::VisionError;
 use crate::matte::net::{Net, tensor};
 use crate::matte::picture::RgbPicture;
 
-/// Threads of the model (ADR-0017, spike S5: more gain nearly nothing).
+/// Threads of the model (ADR-0018, spike S5: more gain nearly nothing).
 pub const OBJECT_THREADS: usize = 6;
 
 /// Masks per run.
@@ -25,7 +25,7 @@ const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
 const SPREAD: [f32; 3] = [0.229, 0.224, 0.225];
 
 /// The object model. The decoder is prepared once per number of points: the label -10, which the export
-/// offers for padding, still changes the masks (ADR-0017 "Spike outcome").
+/// offers for padding, still changes the masks (ADR-0018 "Spike outcome").
 #[derive(Debug)]
 pub struct SlimSam {
     encoder: Net,

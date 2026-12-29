@@ -621,7 +621,7 @@ pub struct ExportEnv {
     pub catalog: Arc<app_core::effects::EffectCatalog>,
     /// The project's parsed LUTs (task 0540 §B).
     pub luts: engine::render::LutStore,
-    /// The mattes of the cutouts (ADR-0017): a frame that lacks one fails the export.
+    /// The mattes of the cutouts (ADR-0018): a frame that lacks one fails the export.
     pub mattes: MatteStore,
 }
 

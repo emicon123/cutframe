@@ -342,3 +342,88 @@ fn source_frames_stop_and_cancel_and_need_a_video() {
     let err = source_frames(&path, &asset, range, 64, &AtomicBool::new(false), go_on).unwrap_err();
     assert_eq!(err.kind, MediaErrorKind::UnsupportedFormat);
 }
+
+mod sampled {
+    use engine::media::analysis::sampled_frames;
+
+    use super::*;
+
+    fn times(name: &str, points: std::ops::Range<u32>, interval: Time) -> Vec<(u32, Time)> {
+        let (path, asset) = load(name);
+        let mut seen = Vec::new();
+        sampled_frames(
+            &path,
+            &asset,
+            points,
+            interval,
+            (64, 64),
+            &AtomicBool::new(false),
+            &mut |k, time, picture| {
+                assert_eq!((picture.width, picture.height), (64, 64));
+                seen.push((k, time));
+                ControlFlow::Continue(())
+            },
+        )
+        .expect("sampled");
+        seen
+    }
+
+    /// Every point got a picture shown at most half an interval before it. Which one depends on where
+    /// the run began: a key frame, or the exact frame when decoding went on from the point before.
+    fn assert_close(name: &str, points: std::ops::Range<u32>) {
+        let interval = Time::from_flicks(app_core::FLICKS_PER_SECOND / 4);
+        let seen = times(name, points.clone(), interval);
+        let numbers: Vec<u32> = seen.iter().map(|s| s.0).collect();
+        assert_eq!(numbers, points.collect::<Vec<_>>());
+        for (k, time) in seen {
+            let point = Time::from_flicks(interval.flicks() * i64::from(k));
+            let back = (point - time).flicks();
+            assert!(
+                (0..=interval.flicks() / 2).contains(&back),
+                "{name}: point {k} got the picture of {time:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_point_gets_a_picture_shown_at_most_half_an_interval_before() {
+        assert_close("scene-cuts.mp4", 0..4);
+        assert_close("numbered-gop.mp4", 0..4);
+    }
+
+    #[test]
+    fn a_run_goes_on_from_any_point() {
+        for from in 1..=4 {
+            assert_close("numbered-gop.mp4", from..4);
+        }
+    }
+
+    #[test]
+    fn turned_videos_and_images_are_squeezed_too() {
+        let interval = Time::from_seconds(2);
+        assert_eq!(
+            times("hevc-portrait-cw90-vfr.mov", 0..1, interval)[0].1,
+            Time::ZERO
+        );
+        assert_eq!(
+            times("exif-orientation-6.jpg", 0..1, interval),
+            [(0, Time::ZERO)]
+        );
+        assert_eq!(times("image-grid.heic", 0..1, interval), [(0, Time::ZERO)]);
+    }
+
+    #[test]
+    fn a_cancelled_run_stops() {
+        let (path, asset) = load("numbered-gop.mp4");
+        let result = sampled_frames(
+            &path,
+            &asset,
+            0..4,
+            Time::from_seconds(1),
+            (64, 64),
+            &AtomicBool::new(true),
+            &mut |_, _, _| panic!("no picture after a cancel"),
+        );
+        assert_eq!(result.unwrap_err().kind, MediaErrorKind::Cancelled);
+    }
+}

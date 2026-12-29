@@ -1,4 +1,4 @@
-//! Mattes of people (ADR-0017 decision 1): MODNet on several frames at once, results in frame order.
+//! Mattes of people (ADR-0018 decision 1): MODNet on several frames at once, results in frame order.
 //!
 //! [`ModNet`] runs the model; [`PeopleMattes`] is the worker pool and takes any [`PeopleModel`], so
 //! its order, limits and cancellation are tested without one. The results go into a
@@ -23,9 +23,9 @@ use super::picture::RgbPicture;
 use crate::VisionError;
 use crate::region::GreyImage;
 
-/// Every how many frames the model runs; the filter fills the others (ADR-0017, spike S2).
+/// Every how many frames the model runs; the filter fills the others (ADR-0018, spike S2).
 pub const PEOPLE_STEP: usize = 2;
-/// Most frames at a time; more workers are slower together (ADR-0017, spike S2).
+/// Most frames at a time; more workers are slower together (ADR-0018, spike S2).
 const MAX_WORKERS: usize = 6;
 /// Frames the pool holds per worker, with or without a matte to make.
 const HELD_PER_WORKER: usize = 4;

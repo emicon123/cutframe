@@ -611,7 +611,7 @@ pub fn speed_curve_presets() -> Vec<SpeedCurvePresetShape> {
 }
 
 impl ClipView {
-    fn new(
+    pub(crate) fn new(
         clip: &Clip,
         kind: TrackKind,
         project: &Project,
@@ -944,6 +944,8 @@ pub enum JobKind {
     ObjectTracking,
     /// Taking a tracked object out of a clip's video.
     ObjectRemoval,
+    /// Looking through the media so that it can be searched by content.
+    ContentIndex,
     /// Splitting a clip where its video cuts to another scene.
     SceneDetection,
     /// Measuring the camera's motion in a clip to steady it.
@@ -1089,7 +1091,8 @@ pub enum JobStage {
     ExportEncoding,
     /// Export: flushing the encoders, finishing the MP4 and renaming it. No progress value.
     ExportFinalizing,
-    /// Transcription and cutouts: downloading the models; progress is bytes done / size of all.
+    /// Downloading models (transcription, search by content, cutouts); progress is bytes done / size
+    /// of all.
     DownloadingModel,
     /// Writing a media item's or the timeline's sound: extract audio (frames written / frames of
     /// all items) or the transcription mixdown to 16 kHz mono (samples done / samples).
@@ -1104,6 +1107,8 @@ pub enum JobStage {
     TrackingObject,
     /// Object removal (`startObjectRemoval`): frames of its three passes done / all.
     RemovingObject,
+    /// Looking through the media (`startContentIndexing`): pictures done / all.
+    IndexingContent,
     /// Scene cuts of a clip (`startSceneDetection`): media time looked at / the clip's.
     DetectingScenes,
     /// The camera's motion in a clip (`startStabilization`): media time measured / to measure.
@@ -3044,7 +3049,7 @@ pub struct SpeechModelInfo {
     pub partial_bytes: Option<String>,
 }
 
-/// A model that makes cutouts (ADR-0017 §4).
+/// A model that makes cutouts (ADR-0018 §4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum CutoutModel {
@@ -3102,6 +3107,47 @@ pub struct CutoutStates {
     pub revision: u32,
     /// Every clip with an enabled effect that reads its cutout, those inside compound clips too.
     pub clips: Vec<ClipCutout>,
+}
+
+/// What the search by content can do now (`getContentSearchStatus`, design `content-search.md` §6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentSearchStatus {
+    /// Download size of the models in bytes, a decimal string (ADR-0003 §3).
+    pub model_bytes: String,
+    /// Bytes of them already on this computer, an interrupted download included (decimal string).
+    pub model_bytes_on_disk: String,
+    pub downloaded: bool,
+    /// Videos and images that were looked through.
+    pub searchable: u32,
+    /// Those that `startContentIndexing` would look through.
+    pub pending: u32,
+    /// Those that are missing, changed or cannot be read.
+    pub skipped: u32,
+    /// The running indexing.
+    pub job: Option<JobId>,
+}
+
+/// What to search the media for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ContentQuery {
+    /// A description, in Polish or English (the model knows more languages).
+    Text { text: String },
+    /// Pictures that look like the one `media` shows at `time` (media time).
+    Picture { media: MediaId, time: Time },
+}
+
+/// A moment found by `searchContent`. Media times.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentMatch {
+    pub media: MediaId,
+    pub start: Time,
+    /// Equal to `start` for an image.
+    pub end: Time,
+    /// Where it fits best.
+    pub best: Time,
 }
 
 /// Blur or mosaic for the faces: the `privacy-blur` `mode` choice ids.

@@ -1,7 +1,7 @@
-//! Auto captions in the shell (ADR-0011, design `captions.md` §4.1): the speech models and the
-//! transcription job.
+//! Auto captions in the shell (ADR-0011, design `captions.md` §4.1): the speech models on disk,
+//! their resumable download, and the transcription job.
 //!
-//! - **Models** live in `<app data>/models/whisper/<file>`; [`crate::models`] downloads them.
+//! - **Models** live in `<app data>/models/whisper/<file>`, downloaded by [`crate::model_files`].
 //! - **One transcription at a time:** [`TranscriptionSlot`] holds the running job (`busy`); quit
 //!   cancels it without asking.
 //! - **The job** (a dedicated below-normal `transcribe` thread) runs `downloadingModel` (only when
@@ -10,7 +10,7 @@
 //!   `AddCaptions` once no gesture is open. A project replaced meanwhile ends `cancelled`.
 //!   Success emits `transcription-report`, then `job-finished`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -25,7 +25,7 @@ use crate::ipc::types::{JobId, JobKind, JobStage};
 use crate::jobs::{
     JobContext, JobManager, JobRequest, JobSlot, OpenTimeline, edit_timeline_when_idle,
 };
-use crate::models::{Model, ModelFile, ModelStore};
+use crate::model_files::{RemoteFile, download_file, kib, part_of};
 
 /// Where the models live, under the app data folder.
 pub const MODELS_DIR: &str = "models/whisper";
@@ -37,21 +37,79 @@ pub const MAX_CHARS_RANGE: std::ops::RangeInclusive<u32> = 10..=80;
 /// The running transcription, if any (like the export slot).
 pub type TranscriptionSlot = JobSlot;
 
-impl From<ModelKind> for ModelFile {
-    fn from(kind: ModelKind) -> Self {
-        let file = kind.file();
-        Self {
-            file: file.file,
-            url: file.url,
-            bytes: file.bytes,
-            sha256: file.sha256,
+/// The model files in one folder.
+#[derive(Debug, Clone)]
+pub struct ModelStore {
+    dir: PathBuf,
+}
+
+/// A model on disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModelState {
+    /// The verified file is there.
+    pub downloaded: bool,
+    /// Bytes of an interrupted download.
+    pub partial: Option<u64>,
+}
+
+impl ModelStore {
+    pub fn new(dir: PathBuf) -> Self {
+        Self { dir }
+    }
+
+    pub fn path(&self, kind: ModelKind) -> PathBuf {
+        self.dir.join(kind.file().file)
+    }
+
+    fn part_path(&self, kind: ModelKind) -> PathBuf {
+        part_of(&self.dir, &remote(kind))
+    }
+
+    /// Whether `kind` is downloaded (a file of the right size; the hash was checked when it was
+    /// renamed into place) and how much of an interrupted download is there.
+    pub fn state(&self, kind: ModelKind) -> ModelState {
+        let size = |path: PathBuf| std::fs::metadata(path).ok().map(|m| m.len());
+        ModelState {
+            downloaded: size(self.path(kind)) == Some(kind.file().bytes),
+            partial: size(self.part_path(kind)).filter(|&n| n > 0),
         }
+    }
+
+    /// Deletes the model and its part file; missing files are fine.
+    pub fn delete(&self, kind: ModelKind) -> std::io::Result<()> {
+        for path in [self.path(kind), self.part_path(kind)] {
+            match std::fs::remove_file(path) {
+                Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Downloads `kind` from `url` (resuming its part file) and verifies it, unless it is
+    /// already there. `progress(done, total)` in bytes.
+    pub fn download(
+        &self,
+        kind: ModelKind,
+        url: &str,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> Result<(), IpcError> {
+        if self.state(kind).downloaded {
+            return Ok(());
+        }
+        download_file(&self.dir, &remote(kind), url, cancel, progress)
     }
 }
 
-impl Model for ModelKind {
-    fn files(&self) -> Vec<ModelFile> {
-        vec![(*self).into()]
+/// `kind`'s file as something to download.
+fn remote(kind: ModelKind) -> RemoteFile {
+    let file = kind.file();
+    RemoteFile {
+        file: file.file,
+        url: file.url,
+        bytes: file.bytes,
+        sha256: file.sha256,
     }
 }
 
@@ -166,7 +224,7 @@ fn check(env: &TranscriptionEnv, project: &Project, request: &Request) -> Result
     if project.duration() > MAX_TRANSCRIPTION {
         return invalid("the timeline is longer than 60 minutes");
     }
-    if !request.allow_download && !env.models.state(&request.model).downloaded {
+    if !request.allow_download && !env.models.state(request.model).downloaded {
         return Err(IpcError::Unavailable(
             "the speech model is not downloaded".into(),
         ));
@@ -185,7 +243,7 @@ pub fn start(
     let slot = Arc::clone(&env.slot);
     slot.start("a transcription is running", |token| {
         check(&env, &timeline.project, &request)?;
-        let stage = if env.models.state(&request.model).downloaded {
+        let stage = if env.models.state(request.model).downloaded {
             JobStage::ExtractingAudio
         } else {
             JobStage::DownloadingModel
@@ -219,17 +277,13 @@ fn run(
     let project = &timeline.project;
     let cancelled = || IpcError::Cancelled("transcription cancelled".into());
     let file = request.model.file();
-    if !env.models.state(&request.model).downloaded {
+    if !env.models.state(request.model).downloaded {
         ctx.set_stage(JobStage::DownloadingModel);
-        let url = |file: &ModelFile| env.url.as_deref().unwrap_or(file.url);
-        env.models.download(
-            &request.model,
-            &url,
-            ctx.cancel_flag(),
-            &mut |done, total| {
+        let url = env.url.as_deref().unwrap_or(file.url);
+        env.models
+            .download(request.model, url, ctx.cancel_flag(), &mut |done, total| {
                 ctx.set_progress(kib(done), kib(total));
-            },
-        )?;
+            })?;
         tracing::info!(file = file.file, "speech model downloaded");
     }
 
@@ -296,11 +350,6 @@ fn run(
     }
     ctx.host().transcription_report(report);
     Ok(())
-}
-
-/// Bytes in KiB for the job's `usize` progress counters.
-fn kib(bytes: u64) -> usize {
-    usize::try_from(bytes / 1024).unwrap_or(usize::MAX)
 }
 
 #[cfg(test)]

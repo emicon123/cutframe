@@ -1,4 +1,4 @@
-//! Cutouts in the shell (ADR-0017, design `local-cutout.md` §4.3 and §7): which clips need mattes and
+//! Cutouts in the shell (ADR-0018, design `local-cutout.md` §4.3 and §7): which clips need mattes and
 //! have them, and the job that makes them.
 //!
 //! - **What is needed** is [`needed`] for every clip of the whole project. [`Cutouts::queue_update`]
@@ -53,7 +53,8 @@ use crate::ipc::types::{
 };
 use crate::jobs::{JobContext, JobManager, JobRequest, JobSlot, Priority, SlotToken};
 use crate::media_status::{self, StatusKey};
-use crate::models::{Model, ModelFile, ModelState, ModelStore};
+use crate::model_files::RemoteFile;
+use crate::models::{Model, ModelState, ModelStore};
 use crate::state::AppState;
 
 #[cfg(any(test, feature = "e2e"))]
@@ -106,7 +107,7 @@ impl CutoutModels for ModelStore {
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(u64, u64),
     ) -> Result<(), IpcError> {
-        let url = |file: &ModelFile| file.url;
+        let url = |file: &RemoteFile| file.url;
         ModelStore::download(self, &model, &url, cancel, progress)
     }
 

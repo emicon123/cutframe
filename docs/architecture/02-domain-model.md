@@ -480,7 +480,7 @@ be removed on its own.
 opacity picture per source frame that its effects read: `People` (the default) or
 `Object { region, marks }`, a stored `TrackedRegion` of kind `object` and up to 32 brush marks
 (`CutoutMark { at, keep }`, `at` in the region's box, `-1..=2` per axis), so they move with the object.
-The mattes themselves are derived files and never in the project (ADR-0017).
+The mattes themselves are derived files and never in the project (ADR-0018).
 
 - `Project::cutout_fits` is the invariant (`ValidationError::Cutout`): an object only on a clip of a video
   asset without a loop or on a freeze frame, with a region of the same media.

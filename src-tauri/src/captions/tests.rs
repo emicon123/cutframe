@@ -326,6 +326,23 @@ fn start_checks_settings_cpu_timeline_and_model() {
     ));
 }
 
+#[test]
+fn the_model_store_reports_and_deletes() {
+    let store = ModelStore::new(temp_dir("store"));
+    assert_eq!(
+        store.state(ModelKind::Fast),
+        ModelState {
+            downloaded: false,
+            partial: None
+        }
+    );
+    std::fs::write(store.part_path(ModelKind::Fast), [1u8; 10]).unwrap();
+    assert_eq!(store.state(ModelKind::Fast).partial, Some(10));
+    store.delete(ModelKind::Fast).unwrap();
+    assert_eq!(store.state(ModelKind::Fast).partial, None);
+    store.delete(ModelKind::Accurate).unwrap();
+}
+
 /// [`audible`] with a picture clip, so the two can be combined; and their ids.
 fn combinable() -> (Project, Vec<ClipId>) {
     let mut project = audible();

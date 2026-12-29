@@ -1,6 +1,6 @@
 //! The store of derived files that hang off a project's videos: preview proxies, rendered preview
 //! segments (design `docs/design/performance.md` §4.1) and the mattes of cutouts (design
-//! `local-cutout.md` §4.2, ADR-0017). Everything in it can be made again. Only the preview reads
+//! `local-cutout.md` §4.2, ADR-0018). Everything in it can be made again. Only the preview reads
 //! proxies and segments; mattes are also read by the export.
 //!
 //! ```text

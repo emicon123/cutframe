@@ -1,4 +1,4 @@
-# ADR-0017: Local segmentation (MODNet and SlimSAM via `tract-onnx`) and derived mattes
+# ADR-0018: Local segmentation (MODNet and SlimSAM via `tract-onnx`) and derived mattes
 
 - **Status:** Accepted (2026-12-29, with the changes in "Spike outcome")
 - **Date:** 2026-12-27
@@ -100,9 +100,9 @@ Rejected:
   the open project are pinned.
 - MODNet is trained on people near the camera. Small people, crowds and backs may fail. The object
   mode is the way out.
-- Credits: MODNet and SlimSAM go into `scripts/gen-licenses.mjs` like the Whisper weights. The licence
-  files at the pinned commits must be read once during implementation; so far only the README and
-  the model card metadata were checked.
+- Credits: MODNet and SlimSAM go into `scripts/gen-licenses.mjs` like the Whisper weights. Both
+  repositories carry the Apache-2.0 licence text, and the model cards of the ONNX exports at the pinned
+  commits say Apache-2.0 (read on 2026-12-29).
 - `flate2` becomes a direct dependency of `engine` (MIT OR Apache-2.0, already in `Cargo.lock`).
 
 ## Spike outcome (2026-12-29)

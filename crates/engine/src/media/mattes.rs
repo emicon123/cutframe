@@ -1,4 +1,4 @@
-//! The mattes of cutouts (F4.01, F4.02, F4.09; design `docs/design/local-cutout.md` §4, ADR-0017):
+//! The mattes of cutouts (F4.01, F4.02, F4.09; design `docs/design/local-cutout.md` §4, ADR-0018):
 //! one opacity picture per source frame of a video, or one for a photo, made by a model in a
 //! background job and read by the render graph.
 //!

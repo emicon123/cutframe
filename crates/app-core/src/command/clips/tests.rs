@@ -592,6 +592,32 @@ fn images_take_the_given_duration_and_media_clips_start_at_normal_speed() {
     );
 }
 
+#[test]
+fn a_still_duration_is_what_the_placement_sees() {
+    let p = project();
+    let place = |project: &Project, source, start, seconds: f64| {
+        let duration = Time::from_flicks((seconds * crate::FLICKS_PER_SECOND as f64) as i64);
+        let mut command = AddClips::new(vec![source], Placement::Overlay { at: start })
+            .with_still_duration(duration);
+        let id = command.clip_ids()[0];
+        let after = assert_reversible(&mut command, project);
+        let (track, clip) = after.clip(id).unwrap();
+        let found = (after.tracks[track].id, clip.duration);
+        (after, found)
+    };
+    let (p, (track, length)) = place(&p, GRAY, Time::ZERO, 1.0);
+    assert_eq!(length, Time::from_seconds(1));
+    let (p, (same, _)) = place(&p, GRAY, Time::from_seconds(2), 1.0);
+    assert_eq!(same, track);
+    // The gap of 1 s takes a 1 s card (rounded to whole frames), not a longer one.
+    let (_, (gap, length)) = place(&p, GRAY, Time::from_seconds(1), 0.99);
+    assert_eq!((gap, length), (track, Time::from_seconds(1)));
+    let (_, (other, _)) = place(&p, media(&p, 2), Time::from_seconds(1), 1.5);
+    assert_ne!(other, track);
+    let mut zero = AddClips::new(vec![GRAY], Placement::Append).with_still_duration(Time::ZERO);
+    assert_eq!(zero.apply(&mut p.clone()), Err(CommandError::InvalidValue));
+}
+
 // ---- Text clips (design `text.md` §3.1) -----------------------------------------------------
 
 fn title(content: &str) -> NewClipSource {

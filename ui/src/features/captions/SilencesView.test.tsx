@@ -24,7 +24,8 @@ const initial = useSilenceStore.getInitialState();
 let calls: [string, unknown][];
 let detect: (settings: SilenceSettings) => TimeRange[] | Promise<TimeRange[]>;
 
-const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+// Long enough for a few timer steps in a row: one takes up to 16 ms on Windows.
+const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 60)));
 const sent = (name: string) => calls.filter(([command]) => command === name).map(([, args]) => args);
 const range = (start: number, end: number): TimeRange => ({ start: start * S, end: end * S });
 const PAUSES = [range(2, 3), range(5, 7), range(9, 9.5)];
