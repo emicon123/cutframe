@@ -155,6 +155,7 @@ fn dropped_frames_with_and_without_the_cache() {
         let context = SegmentContext {
             catalog: &catalog,
             luts: &luts,
+            mattes: &Default::default(),
             fonts: &fonts.library(),
             large_media: &large,
             app_version: "harness",
@@ -184,6 +185,7 @@ fn dropped_frames_with_and_without_the_cache() {
                     candidates: encoders.clone(),
                     fonts: fonts.clone(),
                     luts: luts.clone(),
+                    mattes: Default::default(),
                     ..request(&project, &catalog, out.path().to_owned())
                 };
                 let summary = run_export(Arc::clone(&gpu), request, &Quiet).expect("a segment");

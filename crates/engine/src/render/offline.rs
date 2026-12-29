@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use app_core::effects::EffectCatalog;
 use app_core::media::MediaId;
-use app_core::{CanvasBackground, MediaAsset, Project, Time};
+use app_core::{CanvasBackground, ClipId, MediaAsset, Project, Time};
 
 use super::GpuContext;
 use super::compositor::{Compositor, CompositorConfig, create_canvas};
@@ -18,6 +18,7 @@ use super::frames::{FetchPolicy, FrameLookup, FrameProvider, FrameSpan, Pace, Pl
 use super::offscreen::{OUTPUT_FORMAT, Readback};
 use super::plan::{BackgroundPlan, LayerContent, RenderPlan, build_plan_with};
 use super::present::PresentPass;
+use crate::media::mattes::MatteStore;
 use crate::media::readers::{DecodePath, ReaderOptions, ReaderPool};
 
 /// Reader limits and thread priority. Export uses `max_readers: 4, max_hw_readers: 2` and
@@ -27,7 +28,7 @@ pub struct OfflineOptions {
     pub max_readers: usize,
     pub max_hw_readers: usize,
     pub below_normal_priority: bool,
-    /// What a layer whose media is offline or does not decode does.
+    /// What a layer whose media is offline or does not decode, or whose matte is missing, does.
     pub failed_media: FailedMedia,
 }
 
@@ -43,13 +44,15 @@ impl Default for OfflineOptions {
     }
 }
 
-/// How the offline renderer treats media that are offline or fail to decode.
+/// How the offline renderer treats media that are offline or fail to decode, and mattes that are
+/// missing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FailedMedia {
-    /// `render_frame` returns [`RenderError::MediaOffline`] or [`RenderError::Decode`].
+    /// `render_frame` returns [`RenderError::MediaOffline`], [`RenderError::Decode`] or
+    /// [`RenderError::MatteMissing`].
     Error,
     /// The layer shows the placeholder, like in the preview (an export the user continued
-    /// anyway, golden tests).
+    /// anyway, golden tests). Without its matte a clip is drawn without the effects that read it.
     Placeholder,
 }
 
@@ -79,6 +82,9 @@ pub enum RenderError {
     MediaOffline(MediaId),
     #[error("media {0} cannot be decoded")]
     Decode(MediaId),
+    /// An effect of the clip reads its matte, which was not made yet or is gone.
+    #[error("the cutout of clip {} is not there", .0.0)]
+    MatteMissing(ClipId),
     #[error("the GPU failed (device lost or read-back error)")]
     Gpu,
 }
@@ -162,6 +168,11 @@ impl OfflineRenderer {
     /// Looks the LUTs of `adjust` instances up in `luts` (the preview's store, so exports match).
     pub fn set_luts(&mut self, luts: super::fx::LutStore) {
         self.compositor.set_luts(luts);
+    }
+
+    /// Reads mattes from `mattes` (the preview's store; a new renderer has none).
+    pub fn set_mattes(&mut self, mattes: MatteStore) {
+        self.compositor.set_mattes(mattes);
     }
 
     /// Draws text with `fonts` (the same library as the preview, so titles match; a new
@@ -248,7 +259,11 @@ impl OfflineRenderer {
             &targets.canvas_view,
         );
         let failure = match self.options.failed_media {
-            FailedMedia::Error => self.failures.first().copied(),
+            FailedMedia::Error => {
+                let failed = self.failures.first().copied().map(failure_error);
+                let missing = self.compositor.missing_matte();
+                failed.or(missing.map(RenderError::MatteMissing))
+            }
             FailedMedia::Placeholder => None,
         };
         match format {
@@ -257,7 +272,7 @@ impl OfflineRenderer {
                 self.compositor.submitted(&gpu);
                 self.compositor.release_completed();
                 if let Some(failure) = failure {
-                    return Err(failure_error(failure));
+                    return Err(failure);
                 }
                 Ok(RenderedFrame::Gpu(&targets.canvas_view))
             }
@@ -285,7 +300,7 @@ impl OfflineRenderer {
                 self.compositor.release_completed();
                 let pixels = pixels?;
                 if let Some(failure) = failure {
-                    return Err(failure_error(failure));
+                    return Err(failure);
                 }
                 Ok(RenderedFrame::Rgba8(pixels))
             }

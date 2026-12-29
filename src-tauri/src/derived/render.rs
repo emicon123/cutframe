@@ -673,6 +673,8 @@ impl Derived {
             catalog: &shown.catalog,
             luts: &shown.luts,
             fonts: &shown.fonts.library(),
+            // Task 0930, step 7: the app's matte store.
+            mattes: &Default::default(),
             large_media: &inputs.large_media,
             app_version: env!("CARGO_PKG_VERSION"),
         };
@@ -759,6 +761,7 @@ impl Derived {
             fonts: shown.fonts.clone(),
             catalog: Arc::clone(&shown.catalog),
             luts: shown.luts.clone(),
+            mattes: Default::default(),
         };
         let made = (self.segment_maker)(Arc::clone(gpu), request, &Observer(ctx));
         // LUTs and fonts are shared with the app: replaced during the run, it drew with others.

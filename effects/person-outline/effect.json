@@ -1,0 +1,82 @@
+{
+  "id": "person-outline",
+  "version": 1,
+  "kind": "effect",
+  "category": "light",
+  "name": {
+    "en": "Person outline",
+    "pl": "Obrys postaci"
+  },
+  "description": {
+    "en": "A line around the person or the cut out object, behind it and over the background.",
+    "pl": "Linia wokół postaci lub wyciętego obiektu, za nim, a na tle."
+  },
+  "tags": {
+    "en": [
+      "person",
+      "outline",
+      "sticker",
+      "stroke",
+      "cutout"
+    ],
+    "pl": [
+      "postać",
+      "osoba",
+      "obrys",
+      "kontur",
+      "naklejka",
+      "wycinanie"
+    ]
+  },
+  "matte": {
+    "history": 0
+  },
+  "passes": [
+    {
+      "entry": "outline_grow",
+      "scale": 0.5
+    },
+    {
+      "entry": "fx_main"
+    }
+  ],
+  "params": [
+    {
+      "id": "colour",
+      "type": "color",
+      "default": "#ffffffff",
+      "name": {
+        "en": "Colour",
+        "pl": "Kolor"
+      }
+    },
+    {
+      "id": "width",
+      "type": "float",
+      "default": 0.008,
+      "min": 0.0,
+      "max": 0.03,
+      "step": 0.001,
+      "unit": "fraction",
+      "ui": "slider",
+      "name": {
+        "en": "Width",
+        "pl": "Szerokość"
+      }
+    },
+    {
+      "id": "softness",
+      "type": "float",
+      "default": 0.2,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Softness",
+        "pl": "Miękkość"
+      }
+    }
+  ]
+}

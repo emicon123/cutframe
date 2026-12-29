@@ -711,6 +711,8 @@ fn run_target(
                 fonts: env.fonts.clone(),
                 catalog: Arc::clone(&env.catalog),
                 luts: env.luts.clone(),
+                // Task 0930, step 7: the app's matte store.
+                mattes: Default::default(),
             };
             tracing::info!(
                 path = %request.output.display(),
@@ -745,6 +747,8 @@ fn run_target(
                     fonts: env.fonts.clone(),
                     catalog: Arc::clone(&env.catalog),
                     luts: env.luts.clone(),
+                    // Task 0930, step 7: the app's matte store.
+                    mattes: Default::default(),
                     output,
                     overwrite,
                 },

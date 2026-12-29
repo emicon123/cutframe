@@ -21,6 +21,8 @@ arc-swap.workspace = true
 cpal.workspace = true
 crossbeam-channel.workspace = true
 ebur128.workspace = true
+# Matte chunks (`media::mattes`).
+flate2.workspace = true
 hound.workspace = true
 image-webp.workspace = true
 pollster.workspace = true

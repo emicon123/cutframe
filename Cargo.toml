@@ -29,6 +29,8 @@ cosmic-text = { version = "0.19", default-features = false, features = ["std", "
 # Audio output (WASAPI on Windows; Apache-2.0).
 cpal = "0.18"
 crossbeam-channel = "0.5"
+# Raw deflate of matte chunks (ADR-0017; MIT OR Apache-2.0, already in the tree through png).
+flate2 = "1.1"
 # The per-user local app data folder, resolved before Tauri starts (MIT OR Apache-2.0).
 dirs = "7"
 # WAV writing for extracted audio and voiceover takes (design `audio-basics.md`; Apache-2.0,

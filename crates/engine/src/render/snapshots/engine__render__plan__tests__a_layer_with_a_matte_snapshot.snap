@@ -1,0 +1,184 @@
+---
+source: crates/engine/src/render/plan.rs
+expression: "matte_layers(&project, ms(200))"
+---
+[
+    LayerPlan {
+        clip: ClipId(
+            00000000-0000-0000-0000-000000000064,
+        ),
+        content: Video {
+            media: MediaId(
+                00000000-0000-0000-0000-000000000050,
+            ),
+            sample_time: Time(
+                3680880000,
+            ),
+            pace: Forward {
+                speed: Speed(
+                    100,
+                ),
+            },
+            frames: FrameWork {
+                mix: Hold,
+                exposure: Time(
+                    0,
+                ),
+                denoise: 0.0,
+            },
+            convert: ConvertParams {
+                matrix: Some(
+                    Bt709,
+                ),
+                range: Limited,
+                transfer: Sdr,
+                rotation: None,
+                alpha: Opaque,
+                display_size: (
+                    1920,
+                    1080,
+                ),
+            },
+            patches: [],
+        },
+        transform: Affine2 {
+            rows: [
+                [
+                    1920.0,
+                    0.0,
+                    0.0,
+                ],
+                [
+                    0.0,
+                    1080.0,
+                    0.0,
+                ],
+            ],
+        },
+        crop: CropInsets {
+            left: 0.0,
+            top: 0.0,
+            right: 0.0,
+            bottom: 0.0,
+        },
+        stabilize: None,
+        opacity: 1.0,
+        blend: Normal,
+        effects: [
+            EffectPass {
+                effect: EffectRef {
+                    id: EffectId(
+                        "cutout",
+                    ),
+                    version: 1,
+                },
+                params: [
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                ],
+                curves: [],
+                mix: 1.0,
+                time: 0.2,
+                progress: 0.02,
+                seed: 992,
+                frame: 6,
+                lut: None,
+            },
+            EffectPass {
+                effect: EffectRef {
+                    id: EffectId(
+                        "person-trail",
+                    ),
+                    version: 1,
+                },
+                params: [
+                    205,
+                    204,
+                    204,
+                    62,
+                    205,
+                    204,
+                    76,
+                    63,
+                    0,
+                    0,
+                    128,
+                    63,
+                    0,
+                    0,
+                    128,
+                    63,
+                    4,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    63,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                ],
+                curves: [],
+                mix: 1.0,
+                time: 0.2,
+                progress: 0.02,
+                seed: 993,
+                frame: 6,
+                lut: None,
+            },
+        ],
+        matte: Some(
+            MattePlan {
+                key: MatteKey(40eec96a8f13f4a8bf20fc564dc3a246),
+                step: Time(
+                    23520000,
+                ),
+                time: Time(
+                    3680880000,
+                ),
+                between: false,
+                history: [
+                    Time(
+                        3624432000,
+                    ),
+                    Time(
+                        3567984000,
+                    ),
+                    Time(
+                        3511536000,
+                    ),
+                    Time(
+                        3455088000,
+                    ),
+                    Time(
+                        3398640000,
+                    ),
+                    Time(
+                        3342192000,
+                    ),
+                ],
+            },
+        ),
+    },
+]

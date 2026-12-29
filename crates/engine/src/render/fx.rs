@@ -15,8 +15,9 @@
 //! **Bindings.** Group 0: `fx: FxFrame` (dynamic offset) and the linear clamp sampler
 //! `fx_linear`. Group 1: `src` (the instance's input), `prev` (the previous pass's output, `src`
 //! for the first pass), `src_b` (transitions; a transparent texel otherwise), `fx_lut_tex` (the
-//! instance's LUT, a 2x2x2 identity when it has none) and `fx_curve_tex` (the instance's curves, one
-//! row of [`CURVE_SAMPLES`] each). Group 2: `params` (dynamic offset). All
+//! instance's LUT, a 2x2x2 identity when it has none), `fx_curve_tex` (the instance's curves, one
+//! row of [`CURVE_SAMPLES`] each) and `fx_matte_tex` (the clip's mattes, layer 0 of this frame, then the
+//! earlier ones; a white texel for a package that reads none). Group 2: `params` (dynamic offset). All
 //! uniforms of one composite live in one buffer: slot `i` holds `FxFrame` at `i * SLOT` and
 //! `Params` at `i * SLOT + PARAMS_OFFSET`.
 //!
@@ -24,7 +25,8 @@
 //! (pass scale relative to the input, the last pass at the input size), or the last pass into a
 //! given target (adjustment items write the canvas). Pipelines are made on first use per
 //! `(id, version, pass)`; a package whose module or pipeline fails to compile is bypassed for the
-//! rest of the session with one warning. Missing packages are bypassed too.
+//! rest of the session with one warning. Missing packages are bypassed too, and so are packages that
+//! read the matte (`EffectManifest::matte`) while there is none.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -213,6 +215,7 @@ struct FxFrame {
 @group(1) @binding(2) var src_b: texture_2d<f32>;
 @group(1) @binding(3) var fx_lut_tex: texture_3d<f32>;
 @group(1) @binding(4) var fx_curve_tex: texture_2d<f32>;
+@group(1) @binding(5) var fx_matte_tex: texture_2d_array<f32>;
 
 fn fx_sample(t: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
   return textureSampleLevel(t, fx_linear, uv, 0.0);
@@ -297,6 +300,26 @@ fn fx_curve(curve: u32, x: f32) -> f32 {
   let a = textureLoad(fx_curve_tex, vec2<i32>(i, row), 0).r;
   let b = textureLoad(fx_curve_tex, vec2<i32>(i + 1, row), 0).r;
   return mix(a, b, at - f32(i));
+}
+
+// The clip's matte at this frame: 1 on the subject, 0 on the background. `uv` as for `src`.
+fn fx_matte(uv: vec2<f32>) -> f32 {
+  return textureSampleLevel(fx_matte_tex, fx_linear, uv, 0, 0.0).r;
+}
+
+// The matte `n` steps of 0.08 s earlier, 1 to the manifest's `history`; 0 where there is none.
+fn fx_matte_past(uv: vec2<f32>, n: u32) -> f32 {
+  if (n >= textureNumLayers(fx_matte_tex)) {
+    return 0.0;
+  }
+  return textureSampleLevel(fx_matte_tex, fx_linear, uv, i32(n), 0.0).r;
+}
+
+// Premultiplied `c` behind the subject and over the background of `base`, at a pixel with matte `m`.
+// The background may be cut out already (`base.a` near `m`): the soft edge then stays opaque.
+fn fx_behind(base: vec4<f32>, c: vec4<f32>, m: f32) -> vec4<f32> {
+  let subject = base * min(m / max(base.a, 0.0001), 1.0);
+  return subject + c * (1.0 - m) + (base - subject) * (1.0 - c.a);
 }
 ";
 
@@ -482,6 +505,8 @@ pub(crate) struct FxRunner {
     curve_textures: Vec<(Vec<f32>, wgpu::TextureView)>,
     /// Bound for an instance without curves.
     no_curves: wgpu::TextureView,
+    /// Bound for a package that reads no matte.
+    no_matte: wgpu::TextureView,
 }
 
 impl FxRunner {
@@ -514,6 +539,7 @@ impl FxRunner {
             clear,
             identity_lut,
             no_curves,
+            white_matte(device, queue),
         )
     }
 
@@ -531,10 +557,12 @@ impl FxRunner {
                 self.clear.clone(),
                 self.identity_lut.clone(),
                 self.no_curves.clone(),
+                self.no_matte.clone(),
             )
         }
     }
 
+    #[expect(clippy::too_many_arguments, reason = "the parts that runners share")]
     fn from_parts(
         device: &wgpu::Device,
         layouts: Layouts,
@@ -543,6 +571,7 @@ impl FxRunner {
         clear: wgpu::TextureView,
         identity_lut: wgpu::TextureView,
         no_curves: wgpu::TextureView,
+        no_matte: wgpu::TextureView,
     ) -> Self {
         let capacity = 16;
         let uniforms = uniform_buffer(device, capacity);
@@ -567,6 +596,7 @@ impl FxRunner {
             lut_textures: HashMap::new(),
             curve_textures: Vec::new(),
             no_curves,
+            no_matte,
         }
     }
 
@@ -673,7 +703,8 @@ impl FxRunner {
     /// Runs `passes` over `input` (`size` pixels) and returns the result: a pooled texture, or
     /// `output` when given (the last draw writes it; it must have `size`). Instances whose
     /// package is missing or broken are skipped; when nothing ran, the result is `input` (or a
-    /// copy into `output`, done by the caller: `None` is returned then).
+    /// copy into `output`, done by the caller: `None` is returned then). `matte`: the mattes of the
+    /// clip ([`super::matte::MatteTextures`]); without them, instances that read them are skipped.
     #[allow(clippy::too_many_arguments)]
     pub fn run(
         &mut self,
@@ -682,10 +713,19 @@ impl FxRunner {
         encoder: &mut wgpu::CommandEncoder,
         passes: &[EffectPass],
         input: &wgpu::TextureView,
+        matte: Option<&wgpu::TextureView>,
         size: (u32, u32),
         output: Option<&wgpu::TextureView>,
     ) -> Option<wgpu::TextureView> {
-        self.run_with(device, queue, encoder, passes, input, None, size, output)
+        self.run_with(
+            device,
+            queue,
+            encoder,
+            passes,
+            (input, None, matte),
+            size,
+            output,
+        )
     }
 
     /// Runs the transition `pass` with side A as `src` and side B as `src_b` (both `size`
@@ -706,14 +746,13 @@ impl FxRunner {
             queue,
             encoder,
             std::slice::from_ref(pass),
-            side_a,
-            Some(side_b),
+            (side_a, Some(side_b), None),
             size,
             None,
         )
     }
 
-    /// [`Self::run`] with `src_b` bound to `input_b` (a transparent texel when `None`).
+    /// [`Self::run`] with `src`, `src_b` (a transparent texel when `None`) and the mattes.
     #[allow(clippy::too_many_arguments)]
     fn run_with(
         &mut self,
@@ -721,12 +760,16 @@ impl FxRunner {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         passes: &[EffectPass],
-        input: &wgpu::TextureView,
-        input_b: Option<&wgpu::TextureView>,
+        (input, input_b, matte): (
+            &wgpu::TextureView,
+            Option<&wgpu::TextureView>,
+            Option<&wgpu::TextureView>,
+        ),
         size: (u32, u32),
         output: Option<&wgpu::TextureView>,
     ) -> Option<wgpu::TextureView> {
         let src_b = input_b.unwrap_or(&self.clear).clone();
+        let mattes = matte.unwrap_or(&self.no_matte).clone();
         let catalog = Arc::clone(&self.catalog);
         let runnable: Vec<(usize, &EffectManifest)> = passes
             .iter()
@@ -735,6 +778,7 @@ impl FxRunner {
                 let manifest = catalog.get(&pass.effect.id)?;
                 (manifest.version == pass.effect.version
                     && !pass.params.is_empty()
+                    && (manifest.matte.is_none() || matte.is_some())
                     && self.compile(device, manifest))
                 .then_some((i, manifest))
             })
@@ -804,6 +848,10 @@ impl FxRunner {
                         wgpu::BindGroupEntry {
                             binding: 4,
                             resource: wgpu::BindingResource::TextureView(&curves),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 5,
+                            resource: wgpu::BindingResource::TextureView(&mattes),
                         },
                     ],
                 });
@@ -1047,6 +1095,7 @@ impl Layouts {
                 texture(3, wgpu::TextureViewDimension::D3, true),
                 // `R32Float` cannot be filtered on every GPU.
                 texture(4, wgpu::TextureViewDimension::D2, false),
+                texture(5, wgpu::TextureViewDimension::D2Array, true),
             ],
         });
         let params = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1155,6 +1204,13 @@ fn texture_3d_or_2d(
         size,
     );
     texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+/// One white texel for `fx_matte_tex`.
+fn white_matte(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
+    let (texture, view) = super::matte::array_texture(device, (1, 1), 1);
+    super::matte::write_layer(queue, &texture, 0, (1, 1), &[0xff]);
+    view
 }
 
 /// The `R32Float` texture of a curve table: [`CURVE_SAMPLES`] wide, one row per curve.

@@ -11,6 +11,9 @@
 //! cargo test -p engine --test effect_previews -- --ignored
 //! ```
 //!
+//! `CUTFRAME_PREVIEWS=<id>,<id>` rewrites only those. Effects that read the clip's matte get a
+//! synthetic one (`support/mattes.rs`).
+//!
 //! Review the rewritten PNGs, then commit them.
 
 use std::fs::File;
@@ -32,6 +35,9 @@ use engine::media::{fingerprint, probe};
 use engine::render::{
     FailedMedia, GpuContext, OfflineOptions, OfflineRenderer, OutputFormat, RenderedFrame,
 };
+
+#[path = "support/mattes.rs"]
+mod mattes;
 
 const FRAME: (u32, u32) = (160, 90);
 
@@ -178,8 +184,13 @@ fn generate_preview_strips() {
     let video = video();
     let image = image();
     let strip_width = (FRAME.0 * PREVIEW_FRAMES) as usize;
+    let only = std::env::var("CUTFRAME_PREVIEWS").ok();
     for package in catalog.packages() {
         let manifest = &package.manifest;
+        let wanted = |ids: &String| ids.split(',').any(|id| id.trim() == manifest.id.as_str());
+        if !only.as_ref().is_none_or(wanted) {
+            continue;
+        }
         let effect = EffectRef {
             id: manifest.id.clone(),
             version: manifest.version,
@@ -202,6 +213,7 @@ fn generate_preview_strips() {
             },
         );
         renderer.set_catalog(Arc::clone(&catalog));
+        renderer.set_mattes(mattes::store(&project, &catalog, &[]));
         let mut rgb = vec![0u8; strip_width * FRAME.1 as usize * 3];
         for i in 0..PREVIEW_FRAMES {
             let rgba =

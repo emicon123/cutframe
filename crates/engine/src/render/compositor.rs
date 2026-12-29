@@ -37,6 +37,11 @@
 //! passes run over that copy and the last one writes the canvas, then the layer pass continues
 //! with the canvas loaded. Effect textures are pooled; nothing is cached across frames.
 //!
+//! **Mattes** (task 0930, design `local-cutout.md` §6.1). A layer with a [`LayerPlan::matte`] also
+//! looks up its mattes in the [`MatteStore`], at the time of the frame that is drawn, so a stale frame has
+//! its own. While they are read from disk the layer counts as missing. Where there is none, the
+//! passes that need it are skipped and [`RenderOutcome::missing_mattes`] says so.
+//!
 //! **Frame effects** (task 0780, design `retime-image-processing.md` §5). A video layer with
 //! [`app_core::FrameWork`] also looks up the source frames next to its own. They are converted like
 //! any source, and before the layer pass the [`Retimer`] makes one picture of them (interpolated,
@@ -93,11 +98,13 @@ use super::frames::{
     FetchPolicy, FrameId, FrameLookup, FrameProvider, FrameRef, Pace, PlaceholderKind,
 };
 use super::fx::{FxRunner, LutStore};
+use super::matte::{LayerMattes, MatteTextures};
 use super::plan::{
-    Affine2, BackgroundPlan, LayerContent, LayerPlan, PatchPlan, RenderPlan, TextMeasure,
+    Affine2, BackgroundPlan, LayerContent, LayerPlan, MattePlan, PatchPlan, RenderPlan, TextMeasure,
 };
 use super::retime::{Picture, Retimer};
 use crate::media::FrameData;
+use crate::media::mattes::{MatteId, MatteLookup, MatteStore, chunk_of, chunk_start};
 use crate::shape;
 use crate::text::{FontLibraryHandle, TextEngine, layer_key};
 
@@ -250,8 +257,12 @@ pub enum MissingLayers {
 pub struct RenderOutcome {
     /// Layers drawn with a stale frame (`BestAvailable`).
     pub stale_layers: u32,
-    /// Layers whose frame was missing (`BestAvailable`): left out, or the canvas was kept.
+    /// Layers whose frame (or its matte) was missing (`BestAvailable`): left out, or the canvas was
+    /// kept.
     pub missing_layers: u32,
+    /// Layers without a matte their effects need, because it was not made yet or is gone: drawn without
+    /// those effects.
+    pub missing_mattes: u32,
     /// Whether anything was recorded into the encoder. `false` when the canvas already shows
     /// this plan with these frames, or with [`MissingLayers::KeepCanvas`] and a missing layer.
     pub drawn: bool,
@@ -267,6 +278,8 @@ enum LayerKey {
     Neighbour(FrameId),
     /// The new pixels of a place where an object was taken out.
     Patch(FrameId),
+    /// The layer's matte, or an earlier one; `None` where there is none.
+    Matte(Option<MatteId>),
     Missing,
     Failed(PlaceholderKind),
     /// A compound: the number of the draw its texture holds ([`NestedSlot::draw`]).
@@ -324,6 +337,15 @@ fn patch_key(patches: &[Patch]) -> u64 {
 
 /// How far the timestamp of a patch may be from that of its frame (a proxy's are rounded).
 const PATCH_SLACK: Time = Time::from_flicks(app_core::FLICKS_PER_SECOND / 1000);
+
+/// The source frame a layer shows.
+#[derive(Debug, Clone, Copy)]
+struct Shown {
+    /// `None` for an image.
+    pts: Option<Time>,
+    /// Not the frame that was asked for.
+    stale: bool,
+}
 
 /// Answer of [`patches_for`].
 enum Patched {
@@ -1319,6 +1341,14 @@ pub struct Compositor {
     /// The layers with frame effects of the current composite.
     retimes: Vec<Retime>,
     retimer: Retimer,
+    mattes: MatteStore,
+    /// The source frame of the last [`Self::resolve`].
+    shown: Option<Shown>,
+    /// The mattes of each layer of the current composite.
+    layer_mattes: Vec<Option<LayerMattes>>,
+    matte_textures: MatteTextures,
+    /// The first clip of the last render whose matte was missing.
+    missing_matte: Option<ClipId>,
     /// (uniform offset, texture) of each draw of the canvas pass, bottom to top.
     draws: Vec<(u32, Bind)>,
     /// The draws (index into `draws`) with a blend mode other than normal, in order.
@@ -1362,7 +1392,7 @@ impl Compositor {
     /// The compositor for the compounds of this one's plans (module docs).
     fn make_child(&self, gpu: &GpuContext) -> Self {
         let device = &gpu.device;
-        Self::from_passes(
+        let mut child = Self::from_passes(
             CompositorConfig {
                 budget: self.config.budget.child(),
                 ..self.config
@@ -1373,7 +1403,9 @@ impl Compositor {
             self.fx.share(device),
             self.blend.clone(),
             self.retimer.share(),
-        )
+        );
+        child.mattes = self.mattes.clone();
+        child
     }
 
     fn from_passes(
@@ -1407,6 +1439,11 @@ impl Compositor {
             targets: Vec::new(),
             retimes: Vec::new(),
             retimer,
+            mattes: MatteStore::default(),
+            shown: None,
+            layer_mattes: Vec::new(),
+            matte_textures: MatteTextures::default(),
+            missing_matte: None,
             draws: Vec::new(),
             blended: Vec::new(),
             blend,
@@ -1438,6 +1475,7 @@ impl Compositor {
         self.cache.spare.clear();
         self.spare_uploads.clear();
         self.retimer.trim();
+        self.matte_textures.clear();
         if let Some(child) = &mut self.child {
             child.set_budget(budget.child());
         }
@@ -1493,6 +1531,21 @@ impl Compositor {
         }
         self.fx.set_luts(luts);
         self.forget_composites();
+    }
+
+    /// Looks mattes up in `mattes` (a new compositor has an empty store: every matte is missing).
+    pub fn set_mattes(&mut self, mattes: MatteStore) {
+        if let Some(child) = &mut self.child {
+            child.set_mattes(mattes.clone());
+        }
+        self.mattes = mattes;
+        self.forget_composites();
+    }
+
+    /// The first clip whose matte was missing in the last render, compounds included
+    /// ([`RenderOutcome::missing_mattes`]).
+    pub fn missing_matte(&self) -> Option<ClipId> {
+        self.missing_matte
     }
 
     /// The text engine, also the [`TextMeasure`] to pass to `build_plan`, so the plan and the
@@ -1569,6 +1622,7 @@ impl Compositor {
             self.resolved.clear();
             self.targets.clear();
             self.retimes.clear();
+            self.layer_mattes.clear();
             self.raster_misses.clear();
             return outcome;
         }
@@ -1604,6 +1658,7 @@ impl Compositor {
         self.times.composite += converted.elapsed();
         self.cache.evict(self.count);
         self.rasters.evict(self.count);
+        self.matte_textures.expire(self.count);
         self.spare_uploads.append(&mut self.used_uploads);
         if self.spare_uploads.len() > SPARE_TEXTURES {
             let excess = self.spare_uploads.len() - SPARE_TEXTURES;
@@ -1612,6 +1667,7 @@ impl Compositor {
         self.resolved.clear();
         self.targets.clear();
         self.retimes.clear();
+        self.layer_mattes.clear();
         let keys = std::mem::take(&mut self.keys);
         match &mut self.last {
             Some(last) => {
@@ -1685,6 +1741,9 @@ impl Compositor {
         self.keys.clear();
         self.targets.clear();
         self.retimes.clear();
+        self.layer_mattes.clear();
+        self.layer_mattes.resize_with(plan.layers.len(), || None);
+        self.missing_matte = None;
         let mut outcome = RenderOutcome::default();
         self.raster_misses.clear();
         let scale = render_scale(plan.render_size, plan.canvas);
@@ -1724,7 +1783,13 @@ impl Compositor {
                 continue;
             }
             let size = on_canvas_size(layer.transform, layer.crop, zoom_of(layer), scale);
-            let resolved = self.resolve(&layer.content, size, frames, &mut outcome);
+            let mut resolved = self.resolve(&layer.content, size, frames, &mut outcome);
+            if let Some(matte) = &layer.matte
+                && matches!(resolved, Resolved::Source(_) | Resolved::Retimed(_))
+                && !self.fetch_mattes(index, layer.clip, matte, &resolved, &mut outcome)
+            {
+                resolved = Resolved::Skip;
+            }
             self.resolved.push(resolved);
         }
         match &plan.background {
@@ -1756,6 +1821,81 @@ impl Compositor {
             BackgroundPlan::Blur { main: None, .. } => {}
         }
         outcome
+    }
+
+    /// Looks up the mattes of layer `index` (module docs) and pushes their keys. `false` while they are
+    /// being read: the layer cannot be drawn yet.
+    fn fetch_mattes(
+        &mut self,
+        index: usize,
+        clip: ClipId,
+        plan: &MattePlan,
+        resolved: &Resolved,
+        outcome: &mut RenderOutcome,
+    ) -> bool {
+        let policy = self.config.policy;
+        let pts = self.shown.and_then(|shown| shown.pts);
+        let stale = self.shown.is_some_and(|shown| shown.stale);
+        let mixed = plan.between && matches!(resolved, Resolved::Retimed(_));
+        let time = match pts {
+            Some(pts) if !mixed && stale => pts,
+            // The frame shown where a chunk starts may have started before. That chunk has its matte
+            // too, and the one before may not be needed at all.
+            Some(pts) if !mixed => pts.max(chunk_start(chunk_of(plan.time))),
+            _ => plan.time,
+        };
+        let held = MattePlan {
+            between: mixed,
+            ..plan.clone()
+        };
+        let mut late = false;
+        let mut gone = false;
+        let now = match self.mattes.frame(&held, time, policy) {
+            MatteLookup::Ready(matte) => Some(matte),
+            MatteLookup::Loading => {
+                late = true;
+                None
+            }
+            MatteLookup::Missing => {
+                // An old frame from outside the analysed part, while the right one is on its way.
+                late = stale && self.mattes.has(plan);
+                gone = !late;
+                None
+            }
+        };
+        let mut earlier = Vec::with_capacity(plan.history.len());
+        if now.is_some() {
+            for &then in &plan.history {
+                earlier.push(match self.mattes.earlier(plan, then, time, policy) {
+                    Some(MatteLookup::Ready(matte)) => Some(matte),
+                    Some(MatteLookup::Loading) => {
+                        late = true;
+                        None
+                    }
+                    Some(MatteLookup::Missing) => {
+                        gone = true;
+                        None
+                    }
+                    None => None,
+                });
+            }
+        }
+        if late {
+            outcome.missing_layers += 1;
+            self.keys.push(LayerKey::Missing);
+            return false;
+        }
+        if gone {
+            outcome.missing_mattes += 1;
+            self.missing_matte = self.missing_matte.or(Some(clip));
+        }
+        self.keys.push(LayerKey::Matte(now.as_ref().map(|m| m.id)));
+        for matte in &earlier {
+            self.keys
+                .push(LayerKey::Matte(matte.as_ref().map(|m| m.id)));
+        }
+        self.layer_mattes[index] = now.map(|now| LayerMattes { now, earlier });
+        true
     }
 
     /// Drops the textures of compounds that were not shown lately, and with the last of them the
@@ -1826,6 +1966,8 @@ impl Compositor {
         std::mem::swap(&mut child.text, &mut self.text);
         outcome.stale_layers += drawn.stale_layers;
         outcome.missing_layers += drawn.missing_layers;
+        outcome.missing_mattes += drawn.missing_mattes;
+        self.missing_matte = self.missing_matte.or(child.missing_matte);
         self.keys.push(LayerKey::Nested(slot.draw));
         self.child = Some(child);
         Resolved::Nested(index)
@@ -1840,6 +1982,7 @@ impl Compositor {
         outcome: &mut RenderOutcome,
     ) -> Resolved {
         let policy = self.config.policy;
+        self.shown = None;
         let mut retimed = None;
         let (plans, layer_pace): (&[PatchPlan], Pace) = match content {
             LayerContent::Video { patches, pace, .. } => (patches, *pace),
@@ -1889,6 +2032,7 @@ impl Compositor {
                 return Resolved::Skip;
             }
         };
+        let stale = matches!(lookup, FrameLookup::Stale(_));
         let frame = match lookup {
             FrameLookup::Exact(frame) => frame,
             FrameLookup::Stale(frame) => {
@@ -1907,6 +2051,10 @@ impl Compositor {
                 return Resolved::Stripes(kind);
             }
         };
+        self.shown = Some(Shown {
+            pts: frame.pts(),
+            stale,
+        });
         // The new pixels of every frame that is shown or mixed.
         let around: (&[FrameRef], &[FrameRef]) = match &retimed {
             Some((before, after, ..)) => (before, after),
@@ -2486,6 +2634,7 @@ impl Compositor {
                     encoder,
                     &layer.effects,
                     &copy,
+                    None,
                     size,
                     Some(canvas),
                 );
@@ -2593,12 +2742,18 @@ impl Compositor {
             let Some((view, size)) = input else {
                 continue;
             };
+            let matte = self
+                .layer_mattes
+                .get(index)
+                .and_then(Option::as_ref)
+                .map(|m| self.matte_textures.view(device, &gpu.queue, m, self.count));
             if let Some(out) = self.fx.run(
                 device,
                 &gpu.queue,
                 encoder,
                 &layer.effects,
                 &view,
+                matte.as_ref(),
                 size,
                 None,
             ) {
@@ -2916,6 +3071,7 @@ mod tests {
             opacity: 1.0,
             blend: app_core::props::BlendMode::Normal,
             effects: Vec::new(),
+            matte: None,
         };
         let plan = RenderPlan {
             frame: 0,

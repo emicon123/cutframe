@@ -12,6 +12,7 @@ mod convert_parity;
 pub mod frames;
 pub mod fx;
 mod gpu;
+mod matte;
 pub mod offline;
 mod offscreen;
 pub mod overlay;
@@ -46,8 +47,8 @@ pub use overlay::{
 };
 pub use plan::{
     Affine2, BackgroundPlan, BlurSource, EffectPass, FillSpan, FixedMeasure, LayerContent,
-    LayerPlan, NoText, PlanOptions, RenderPlan, TextLayer, TextMeasure, TransitionPlan, build_plan,
-    build_plan_options, build_plan_with, render_size,
+    LayerPlan, MattePlan, NoText, PlanOptions, RenderPlan, TextLayer, TextMeasure, TransitionPlan,
+    build_plan, build_plan_options, build_plan_with, render_size,
 };
 pub use sample::{
     PICK_LONG_SIDE, SAMPLE_FRAMES, SAMPLE_WIDTH, SampledFrame, pick_color, pick_project,

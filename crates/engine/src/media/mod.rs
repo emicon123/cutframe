@@ -8,7 +8,9 @@
 //!   [`picture`] (RGB pictures, JPEG), [`still`] (HEIF tile grids) and [`waveform`].
 //! - [`analysis`]: small upright frames on a media-time grid for face detection.
 //! - [`cache`]: the content-keyed preview cache on disk.
-//! - [`derived`]: the store of derived video files (preview proxies) with its size limit.
+//! - [`derived`]: the store of derived files (preview proxies, segments, mattes) with its size limit.
+//! - [`mattes`]: the opacity pictures of cutouts: which ones a clip needs, their files and the store
+//!   the render graph reads them from.
 //! - [`patch`]: full frames for taking an object out of a video, and the file with the new pixels.
 //! - [`proxy`]: which media get a preview proxy, and making one.
 //! - `d3d12` (Windows): D3D12VA hardware decode on the render device and zero-copy frames.
@@ -30,6 +32,7 @@ pub mod fingerprint;
 pub(crate) mod frame;
 mod heif;
 pub(crate) mod input;
+pub mod mattes;
 pub mod patch;
 pub mod picture;
 pub mod previews;

@@ -9,6 +9,8 @@
 //!   with keyframes, speed curves, compounds, transitions and effects already evaluated), without
 //!   its position on the timeline, plus the contents the plan only names: media, LUTs, effect
 //!   packages and fonts. A visible change misses; undo, redo and moving a whole run hit again.
+//!   Mattes are named by their content, so the plan is enough; a frame whose mattes are not all there
+//!   is not rendered ahead.
 //!
 //! The analysis measures text with [`NoText`], which needs no font system: the real size of a title
 //! follows from its content, style, canvas and fonts, and all of those are in the hash.
@@ -28,6 +30,7 @@ use super::plan::{
 };
 use crate::export::plan::segment_size;
 use crate::media::derived::DerivedFile;
+use crate::media::mattes::MatteStore;
 use crate::media::readers::lower_thread_priority;
 use crate::text::FontLibrary;
 
@@ -60,6 +63,8 @@ mod weight {
     pub const DENOISE: u32 = 6;
     pub const BLURRED_BACKGROUND: u32 = 3;
     pub const TRANSITION: u32 = 3;
+    /// Reading and uploading the matte of a layer.
+    pub const MATTE: u32 = 1;
     /// A compound, plus the cost of its own plan.
     pub const COMPOUND: u32 = 1;
 }
@@ -99,6 +104,7 @@ pub struct SegmentContext<'a> {
     pub catalog: &'a EffectCatalog,
     pub luts: &'a LutStore,
     pub fonts: &'a FontLibrary,
+    pub mattes: &'a MatteStore,
     /// Video above 1080p that the preview reads without a proxy ([`large_media`]).
     pub large_media: &'a HashSet<MediaId>,
     /// Another version may draw differently.
@@ -173,7 +179,8 @@ pub fn frame_cost(
         } else {
             weight::BLEND
         };
-        content + blend + passes(&layer.effects)
+        let matte = u32::from(layer.matte.is_some()) * weight::MATTE;
+        content + blend + matte + passes(&layer.effects)
     };
     let background = match &plan.background {
         BackgroundPlan::Color(_) => 0,
@@ -331,8 +338,9 @@ fn heavy_frame(
         return None;
     }
     let mut named = Named::default();
-    // A file that is not in the project cannot be rendered from the original.
-    if !named.collect(&plan) {
+    // A file that is not in the project cannot be rendered from the original, and a frame without its
+    // matte does not look as it will.
+    if !named.collect(&plan, ctx.mattes) {
         return None;
     }
     // The place on the timeline is not content: a moved run keeps its hashes.
@@ -374,14 +382,15 @@ struct Named {
 }
 
 impl Named {
-    /// `false` when the plan shows a placeholder.
-    fn collect(&mut self, plan: &RenderPlan) -> bool {
+    /// `false` when the plan shows a placeholder or lacks a matte.
+    fn collect(&mut self, plan: &RenderPlan, mattes: &MatteStore) -> bool {
         let mut complete = true;
         if let BackgroundPlan::Image { content, .. } = &plan.background {
-            complete &= self.content(content);
+            complete &= self.content(content, mattes);
         }
         for layer in &plan.layers {
-            complete &= self.content(&layer.content);
+            complete &= self.content(&layer.content, mattes);
+            complete &= layer.matte.as_ref().is_none_or(|m| mattes.has(m));
             self.packages |= !layer.effects.is_empty();
             self.luts
                 .extend(layer.effects.iter().filter_map(|pass| pass.lut));
@@ -390,7 +399,7 @@ impl Named {
         complete
     }
 
-    fn content(&mut self, content: &LayerContent) -> bool {
+    fn content(&mut self, content: &LayerContent, mattes: &MatteStore) -> bool {
         match content {
             LayerContent::Video { media, patches, .. } => {
                 self.media.push(*media);
@@ -398,7 +407,7 @@ impl Named {
             }
             LayerContent::Image { media, .. } => self.media.push(*media),
             LayerContent::Text(_) => self.text = true,
-            LayerContent::Compound(inside) => return self.collect(inside),
+            LayerContent::Compound(inside) => return self.collect(inside, mattes),
             LayerContent::Placeholder(_) => return false,
             LayerContent::Color(_) | LayerContent::Shape(_) | LayerContent::Adjustment => {}
         }

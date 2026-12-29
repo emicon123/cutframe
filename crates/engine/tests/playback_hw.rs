@@ -137,6 +137,7 @@ fn start_export(
         fonts: Default::default(),
         catalog: catalog(),
         luts: Default::default(),
+        mattes: Default::default(),
     };
     eprintln!(
         "background export with {:?}",

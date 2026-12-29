@@ -41,6 +41,11 @@ fn catalog_with(glow_shader: &str) -> EffectCatalog {
             include_str!("../../../../../effects/cross-dissolve/effect.json"),
             include_str!("../../../../../effects/cross-dissolve/shader.wgsl"),
         ),
+        package(
+            "person-glow",
+            include_str!("../../../../../effects/person-glow/effect.json"),
+            include_str!("../../../../../effects/person-glow/shader.wgsl"),
+        ),
     ]);
     assert!(errors.is_empty(), "{errors:?}");
     catalog
@@ -66,6 +71,7 @@ struct World {
     catalog: EffectCatalog,
     luts: LutStore,
     fonts: FontLibraryHandle,
+    mattes: MatteStore,
     large: HashSet<MediaId>,
     version: &'static str,
 }
@@ -76,6 +82,7 @@ impl Default for World {
             catalog: catalog().clone(),
             luts: LutStore::default(),
             fonts: FontLibraryHandle::empty(),
+            mattes: MatteStore::default(),
             large: HashSet::new(),
             version: "1.0.0",
         }
@@ -88,6 +95,7 @@ impl World {
             catalog: &self.catalog,
             luts: &self.luts,
             fonts: &self.fonts.library(),
+            mattes: &self.mattes,
             large_media: &self.large,
             app_version: self.version,
         };
@@ -245,6 +253,7 @@ fn a_cancelled_analysis_gives_nothing() {
         catalog: &world.catalog,
         luts: &world.luts,
         fonts: &world.fonts.library(),
+        mattes: &world.mattes,
         large_media: &world.large,
         app_version: world.version,
     };
@@ -362,6 +371,54 @@ fn missing_media_ends_a_run() {
     let found = World::default().segments(&project);
     assert_eq!(found.len(), 1);
     assert_eq!((found[0].first_frame, found[0].frames), (0, 60));
+}
+
+/// A frame without its matte would be stored without the effect: it waits until the matte is there.
+#[test]
+fn a_run_needs_its_mattes() {
+    use crate::media::mattes::{ChunkBuilder, needed};
+    let world = World::default();
+    let video = samples::video(1);
+    let mut clip = heavy_clip(Time::ZERO, ms(5000));
+    clip.source = ClipSource::media_at(video.id, Time::ZERO);
+    clip.effects = vec![effect("person-glow")];
+    let mut project = project_of(vec![clip.clone()]);
+    project.media = vec![video];
+    let cost = |project: &Project| {
+        let plan = build_plan_with(project, Time::ZERO, (640, 360), &mut NoText, catalog());
+        frame_cost(&plan, catalog(), &HashSet::new())
+    };
+    let passes = catalog()
+        .get(&"person-glow".parse().unwrap())
+        .unwrap()
+        .passes
+        .len() as u32;
+    assert_eq!(cost(&project), 2 + passes + 1);
+
+    assert!(world.segments(&project).is_empty());
+    let need = needed(&project, &clip, catalog()).unwrap();
+    assert_eq!(need.chunks, 0..2);
+    let insert = |number: i64| {
+        let mut chunk = ChunkBuilder::new(number, (4, 4)).unwrap();
+        let start = crate::media::mattes::chunk_start(number);
+        chunk.push(start, false, &[255; 16]).unwrap();
+        let chunk = Arc::new(chunk.finish().unwrap());
+        world.mattes.insert(need.key, need.step, chunk);
+    };
+    insert(0);
+    let some = world.segments(&project);
+    assert_eq!(some.len(), 1);
+    assert_eq!((some[0].first_frame, some[0].frames), (0, 120));
+    insert(1);
+    let all = world.segments(&project);
+    assert_eq!((all[0].first_frame, all[0].frames), (0, 150));
+
+    // Another subject is another picture.
+    let before = hashes(&all);
+    project.media[0].fingerprint.hash = "ab".repeat(16);
+    assert!(world.segments(&project).is_empty(), "other mattes");
+    project.media[0].fingerprint.hash = samples::video(1).fingerprint.hash;
+    assert_eq!(world.hashes(&project), before);
 }
 
 /// 12 s: a keyframed video with a glow under a title and a light overlay.

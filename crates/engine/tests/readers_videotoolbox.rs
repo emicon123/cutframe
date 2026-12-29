@@ -164,6 +164,7 @@ fn export(
         fonts: Default::default(),
         catalog: Default::default(),
         luts: Default::default(),
+        mattes: Default::default(),
     };
     run_export(Arc::clone(gpu), request, &Quiet).map_err(|err| err.to_string())?;
     Ok(output)

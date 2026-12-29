@@ -103,6 +103,7 @@ fn request(
         fonts: Default::default(),
         catalog: Arc::clone(gpu_catalog),
         luts: Default::default(),
+        mattes: Default::default(),
     }
 }
 
@@ -490,6 +491,7 @@ fn a_segment_looks_like_the_live_timeline() {
         &SegmentContext {
             catalog: &f.catalog,
             luts: &f.render.shared.luts,
+            mattes: &f.render.shared.mattes,
             fonts: &f.render.shared.fonts.library(),
             large_media: &Default::default(),
             app_version: "test",

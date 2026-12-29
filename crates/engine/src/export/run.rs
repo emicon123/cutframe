@@ -151,6 +151,8 @@ pub struct ExportRequest {
     pub catalog: Arc<app_core::effects::EffectCatalog>,
     /// The project's parsed LUTs: the preview's store, so export matches it.
     pub luts: crate::render::LutStore,
+    /// The mattes of cutouts: the preview's store. The export fails when one is missing.
+    pub mattes: crate::media::mattes::MatteStore,
 }
 
 /// An audio-only export, everything decided before it starts.
@@ -196,6 +198,8 @@ pub enum ExportErrorKind {
     Gpu,
     /// The cover image could not be read or decoded (task 0650).
     CoverFailed,
+    /// The matte of a cutout is not there: not made yet, or deleted during the export (task 0930).
+    CutoutMissing,
     Internal,
 }
 
@@ -350,6 +354,7 @@ pub fn run_export_with(
     renderer.set_fonts(req.fonts.clone());
     renderer.set_catalog(Arc::clone(&req.catalog));
     renderer.set_luts(req.luts.clone());
+    renderer.set_mattes(req.mattes.clone());
     let mut stats = Stats::default();
     let cover = match &req.cover {
         Some(source) => {
@@ -694,6 +699,9 @@ pub(super) fn render_failure(err: RenderError) -> ExportFailure {
         }
         RenderError::Decode(media) => {
             ExportFailure::media(ExportErrorKind::DecodeFailed, media, err.to_string())
+        }
+        RenderError::MatteMissing(_) => {
+            ExportFailure::new(ExportErrorKind::CutoutMissing, err.to_string())
         }
         RenderError::Gpu => ExportFailure::new(ExportErrorKind::Gpu, err.to_string()),
     }

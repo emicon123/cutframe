@@ -40,6 +40,11 @@
 //! are left out. [`PlanOptions::bypass_looks`] (the preview's before/after split) leaves out
 //! every clip instance, every adjustment layer and the patches of removed objects.
 //!
+//! **Mattes** (task 0930, design `local-cutout.md` §6): when a pass of a clip reads its matte
+//! (`EffectManifest::matte`), the layer says which one ([`LayerPlan::matte`]). A plan never asks whether
+//! the matte exists; the compositor does. Where a clip can have none (text, colour, shapes, compounds,
+//! looping stickers, adjustment clips) such a pass is left out.
+//!
 //! **Transitions** (task 0550, design `effects.md` §4.5, §5.1): on a video track whose frame lies
 //! in a transition window ([`app_core::transition::active_transition`]) both clips are drawn, the
 //! left clip as side A, the next clip as side B, each with its own effects and placement, as
@@ -66,8 +71,8 @@ use app_core::effects::{EffectCatalog, EffectInstanceId, EffectKind, EffectRef, 
 use app_core::media::MediaKind;
 use app_core::motion::StabilizeMap;
 use app_core::placement::{
-    SourcePlacement, place, place_box, place_source, stabilize_map_of, video_sampling,
-    visible_size, visual_values,
+    SourcePlacement, media_length, place, place_box, place_source, stabilize_map_of,
+    video_sampling, visible_size, visual_values,
 };
 use app_core::props::{BlendMode, CropInsets, Flip, Vec2, VisualProps};
 use app_core::text::{TextSpan, reveal_units};
@@ -80,6 +85,7 @@ use app_core::{
 
 use super::convert::ConvertParams;
 use super::frames::{Pace, PlaceholderKind};
+use crate::media::mattes::{HISTORY_STEP, MatteKey, MatteSource};
 
 /// Everything needed to draw one frame.
 #[derive(Debug, Clone, PartialEq)]
@@ -188,6 +194,23 @@ pub struct LayerPlan {
     /// The clip's effect stack at the plan's time, in order (module docs). For an adjustment
     /// layer, the passes over the canvas.
     pub effects: Vec<EffectPass>,
+    /// The matte its effects read; `None` when none of them needs one.
+    pub matte: Option<MattePlan>,
+}
+
+/// Which matte the effects of a layer read (module docs).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MattePlan {
+    pub key: MatteKey,
+    /// Media time from one matte to the next, part of the names of the files.
+    pub step: Time,
+    /// Media time of the matte of this frame; 0 for a photo.
+    pub time: Time,
+    /// The picture lies between two source frames: two mattes are mixed as well.
+    pub between: bool,
+    /// Media times of the earlier mattes, newest first, [`HISTORY_STEP`] of timeline apart. Fewer than
+    /// the effects ask for where the media starts; empty when none asks and where nothing moves.
+    pub history: Vec<Time>,
 }
 
 /// One effect instance evaluated at a frame (design `effects.md` §5.1): plain data, so plans
@@ -520,7 +543,8 @@ impl Scene<'_> {
                 if self.options.bypass_looks {
                     continue;
                 }
-                let effects = effect_passes(clip, time, self.rate, self.catalog);
+                let mut effects = effect_passes(clip, time, self.rate, self.catalog);
+                effects.retain(|pass| self.matte_history(pass).is_none());
                 if !effects.is_empty() {
                     layers.push(LayerPlan {
                         clip: clip.id,
@@ -536,6 +560,7 @@ impl Scene<'_> {
                         opacity: 1.0,
                         blend: BlendMode::Normal,
                         effects,
+                        matte: None,
                     });
                 }
                 continue;
@@ -567,8 +592,64 @@ impl Scene<'_> {
         let (mut layer, shape) = self.layer(clip, t, outer, text)?;
         if !self.options.bypass_looks && !matches!(layer.content, LayerContent::Placeholder(_)) {
             layer.effects = effect_passes(clip, t, self.rate, self.catalog);
+            layer.matte = self.matte(clip, t, &layer);
+            if layer.matte.is_none() {
+                layer
+                    .effects
+                    .retain(|pass| self.matte_history(pass).is_none());
+            }
         }
         Some((layer, shape))
+    }
+
+    /// How many earlier mattes `pass` reads; `None` when it reads no matte.
+    fn matte_history(&self, pass: &EffectPass) -> Option<u32> {
+        let matte = self.catalog.get(&pass.effect.id)?.matte?;
+        Some(matte.history)
+    }
+
+    /// The matte the passes of `layer` read (module docs), with its frame and passes already set.
+    /// What it asks for is always part of [`crate::media::mattes::needed`].
+    fn matte(&self, clip: &Clip, t: Time, layer: &LayerPlan) -> Option<MattePlan> {
+        let passes = layer.effects.iter();
+        let history = passes.filter_map(|pass| self.matte_history(pass)).max()?;
+        let MatteSource { key, step, photo } = MatteSource::of(self.project, clip)?;
+        let still = MattePlan {
+            key,
+            step,
+            time: Time::ZERO,
+            between: false,
+            history: Vec::new(),
+        };
+        let LayerContent::Video {
+            sample_time,
+            frames,
+            ..
+        } = &layer.content
+        else {
+            return photo.then_some(still);
+        };
+        let length = media_length(self.project.media_asset(clip.source.media()?)?, clip);
+        let frame = self.rate.frame_duration();
+        let mut earlier = Vec::new();
+        let mut last = clip.handle_sample_time(t, frame, length)?;
+        for n in 1..=i64::from(history) {
+            let then = Time(t.flicks() - n * HISTORY_STEP.flicks());
+            let then = clip.handle_sample_time(then, frame, length)?;
+            // A freeze frame, or held where the media ends.
+            if then == last {
+                break;
+            }
+            earlier.push(then);
+            last = then;
+        }
+        Some(MattePlan {
+            time: *sample_time,
+            between: frames.interpolates()
+                && length.is_none_or(|length| *sample_time + step < length),
+            history: earlier,
+            ..still
+        })
     }
 
     /// Both sides and the pass of `active` at `t` (module docs), or `None` for a plain cut: the
@@ -767,6 +848,7 @@ impl Scene<'_> {
             opacity: values.opacity,
             blend: visual.blend,
             effects: Vec::new(),
+            matte: None,
         };
         let shape = Shape {
             visible,
@@ -934,6 +1016,7 @@ fn text_layer(
         opacity: values.opacity,
         blend: visual.blend,
         effects: Vec::new(),
+        matte: None,
     };
     let shape = Shape {
         visible: size,
@@ -976,6 +1059,7 @@ fn shape_layer(
         opacity: values.opacity,
         blend: visual.blend,
         effects: Vec::new(),
+        matte: None,
     };
     let shape = Shape {
         visible: size,
@@ -2957,5 +3041,243 @@ mod tests {
             speed: app_core::Speed::new(200).unwrap(),
         };
         assert!(layers.iter().all(|(_, _, pace)| *pace == twice));
+    }
+
+    // ---- mattes (task 0930) --------------------------------------------------------------------
+
+    fn matte_catalog() -> EffectCatalog {
+        let package = |id: &str, manifest: &str, shader: &str| {
+            let mut source = app_core::effects::PackageSource::new(id, manifest);
+            source.shader = Some(shader.into());
+            source
+        };
+        let (catalog, errors) = EffectCatalog::from_packages(vec![
+            package(
+                "cutout",
+                include_str!("../../../../effects/cutout/effect.json"),
+                include_str!("../../../../effects/cutout/shader.wgsl"),
+            ),
+            package(
+                "person-trail",
+                include_str!("../../../../effects/person-trail/effect.json"),
+                include_str!("../../../../effects/person-trail/shader.wgsl"),
+            ),
+        ]);
+        assert!(errors.is_empty(), "{errors:?}");
+        catalog
+    }
+
+    /// Ten seconds of the 1x video from 5 s, at 30 fps, with `effects`.
+    fn cut_out(effects: &[&str], edit: impl FnOnce(&mut Clip)) -> Project {
+        let mut media = with_id(samples::video(1), 0x50);
+        media.info.duration = Some(long(60));
+        let mut clip = media_clip(100, Time::ZERO, long(10), media.id, long(5));
+        clip.effects = effects
+            .iter()
+            .enumerate()
+            .map(|(n, id)| instance(900 + n as u128, id, 1.0))
+            .collect();
+        edit(&mut clip);
+        let main = track(10, TrackKind::Video, vec![clip]);
+        let mut project = project(Vec::new(), main, Vec::new());
+        project.settings.frame_rate = FrameRate::FPS_30;
+        project.media = vec![media];
+        project
+    }
+
+    fn matte_layers(project: &Project, t: Time) -> Vec<LayerPlan> {
+        build_plan_with(project, t, FULL_HD, &mut NoText, &matte_catalog()).layers
+    }
+
+    fn matte_at(project: &Project, t: Time) -> MattePlan {
+        let mut layers = matte_layers(project, t);
+        assert_eq!(layers.len(), 1);
+        layers.remove(0).matte.expect("a matte")
+    }
+
+    #[test]
+    fn a_layer_with_a_matte_snapshot() {
+        let project = cut_out(&["cutout", "person-trail"], |_| {});
+        insta::assert_debug_snapshot!(matte_layers(&project, ms(200)));
+    }
+
+    #[test]
+    fn matte_times_follow_the_picture() {
+        let project = cut_out(&["cutout", "person-trail"], |_| {});
+        let whole = matte_at(&project, long(4));
+        let [layer] = &matte_layers(&project, long(4))[..] else {
+            panic!("one layer");
+        };
+        assert_eq!(whole.time, sample_time(layer));
+        assert!(!whole.between);
+        // 0.48 s back, 0.08 s apart.
+        let back: Vec<Time> = (1..=6).map(|n| whole.time - ms(80 * n)).collect();
+        assert_eq!(whole.history, back);
+        // Only the trail reads them.
+        assert!(
+            matte_at(&cut_out(&["cutout"], |_| {}), long(4))
+                .history
+                .is_empty()
+        );
+
+        // A split changes nothing, also right after it: the earlier ones come from the handle.
+        let mut split = project.clone();
+        app_core::command::Command::apply(
+            &mut app_core::command::SplitClips::new(vec![ClipId(Uuid::from_u128(100))], long(4)),
+            &mut split,
+        )
+        .unwrap();
+        for t in [long(4), ms(4200), ms(3900)] {
+            assert_eq!(matte_at(&split, t), matte_at(&project, t), "{t:?}");
+        }
+
+        // Twice the speed: twice as far apart. Backwards: later in the media.
+        let source = |speed: u16, reverse| ClipSource::Media {
+            media: project.media[0].id,
+            source_in: long(5),
+            speed: app_core::Speed::new(speed).unwrap(),
+            reverse,
+            loop_len: None,
+            curve: None,
+        };
+        let fast = cut_out(&["person-trail"], |clip| clip.source = source(200, false));
+        let fast = matte_at(&fast, long(4));
+        assert_eq!(fast.history[1], fast.time - ms(320));
+        let back = cut_out(&["person-trail"], |clip| clip.source = source(100, true));
+        let back = matte_at(&back, long(4));
+        assert_eq!(back.history[1], back.time + ms(160));
+    }
+
+    #[test]
+    fn a_trail_is_short_where_the_media_starts_and_absent_on_stills() {
+        let start = cut_out(&["person-trail"], |clip| {
+            clip.source = ClipSource::media_at(MediaId(Uuid::from_u128(0x50)), Time::ZERO);
+        });
+        // Held at the first frame.
+        assert_eq!(matte_at(&start, Time::ZERO).history, [Time::ZERO]);
+        let few = matte_at(&start, ms(200)).history;
+        assert!((2..=3).contains(&few.len()), "{few:?}");
+        let freeze = cut_out(&["person-trail"], |clip| {
+            clip.source = ClipSource::Freeze {
+                media: MediaId(Uuid::from_u128(0x50)),
+                source_time: long(9),
+            };
+        });
+        let matte = matte_at(&freeze, long(4));
+        assert_eq!((matte.time, matte.history), (long(9), Vec::new()));
+    }
+
+    #[test]
+    fn mixed_frames_mix_their_mattes() {
+        let slow = |interpolation| {
+            cut_out(&["cutout"], |clip| {
+                clip.source = ClipSource::Media {
+                    media: MediaId(Uuid::from_u128(0x50)),
+                    source_in: long(5),
+                    speed: app_core::Speed::new(50).unwrap(),
+                    reverse: false,
+                    loop_len: None,
+                    curve: None,
+                };
+                clip.visual.as_mut().unwrap().frame_fx.interpolation = interpolation;
+            })
+        };
+        use app_core::frame_fx::FrameInterpolation;
+        let blended = slow(FrameInterpolation::Blend);
+        assert!(matte_at(&blended, long(1)).between);
+        assert!(!matte_at(&slow(FrameInterpolation::Off), long(1)).between);
+    }
+
+    #[test]
+    fn a_layer_without_a_matte_loses_the_passes_that_read_it() {
+        let passes = |edit: fn(&mut Clip)| {
+            let project = cut_out(&["cutout", "person-trail"], edit);
+            let mut layers = matte_layers(&project, long(1));
+            let layer = layers.remove(0);
+            assert_eq!(layer.matte, None);
+            layer.effects.len()
+        };
+        assert_eq!(
+            passes(
+                |clip| clip.source = Clip::color("C", Time::ZERO, long(1), Rgba8::BLACK)
+                    .source
+                    .clone()
+            ),
+            0
+        );
+        assert_eq!(
+            passes(|clip| clip.effects.iter_mut().for_each(|e| e.enabled = false)),
+            0
+        );
+        // An adjustment clip has no picture of its own: nothing is left of it.
+        let mut project = cut_out(&[], |_| {});
+        let mut look = Clip::adjustment("A", Time::ZERO, long(1));
+        look.effects = vec![instance(1, "cutout", 1.0)];
+        project
+            .tracks
+            .insert(0, track(2, TrackKind::Adjustment, vec![look]));
+        assert_eq!(matte_layers(&project, ms(500)).len(), 1);
+    }
+
+    /// The preview renders smaller than the export and asks for the same mattes.
+    #[test]
+    fn the_render_size_does_not_change_the_mattes() {
+        let project = cut_out(&["cutout", "person-trail"], |_| {});
+        for t in [ms(33), ms(3990), long(4)] {
+            let small =
+                build_plan_with(&project, t, (640, 360), &mut NoText, &matte_catalog()).layers;
+            assert_eq!(small[0].matte, matte_layers(&project, t)[0].matte);
+        }
+    }
+
+    /// Whatever a plan reads is in [`crate::media::mattes::needed`], so the job makes it and the
+    /// pins keep it.
+    #[test]
+    fn every_matte_of_a_plan_is_needed() {
+        use crate::media::mattes::{chunk_of, needed};
+        let source = |speed: u16, reverse, at: Time| ClipSource::Media {
+            media: MediaId(Uuid::from_u128(0x50)),
+            source_in: at,
+            speed: app_core::Speed::new(speed).unwrap(),
+            reverse,
+            loop_len: None,
+            curve: None,
+        };
+        let cases = [
+            (100, false, long(5)),
+            (100, true, ms(7990)),
+            (250, false, ms(120)),
+            (250, true, long(8)),
+            (33, false, ms(3999)),
+            (33, true, ms(4001)),
+            (50, false, long(8)),
+        ];
+        use app_core::frame_fx::FrameInterpolation;
+        let blend = [FrameInterpolation::default(), FrameInterpolation::Blend];
+        for ((speed, reverse, at), mix) in cases.iter().flat_map(|c| blend.map(|b| (*c, b))) {
+            let project = cut_out(&["person-trail"], |clip| {
+                clip.source = source(speed, reverse, at);
+                clip.visual.as_mut().unwrap().frame_fx.interpolation = mix;
+            });
+            let clip = &project.tracks[0].clips[0];
+            let need = needed(&project, clip, &matte_catalog()).unwrap();
+            for frame in 0..300 {
+                let matte = matte_at(&project, Time::from_frames(frame, FrameRate::FPS_30));
+                assert_eq!((matte.key, matte.step), (need.key, need.step));
+                let next = matte.between.then(|| matte.time + matte.step);
+                for time in matte
+                    .history
+                    .iter()
+                    .copied()
+                    .chain([matte.time])
+                    .chain(next)
+                {
+                    assert!(
+                        need.chunks.contains(&chunk_of(time)),
+                        "{speed} {reverse} frame {frame}: {time:?} not in {need:?}"
+                    );
+                }
+            }
+        }
     }
 }

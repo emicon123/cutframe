@@ -404,10 +404,20 @@ fn an_adjustment_clip_affects_only_the_tracks_below() {
 
 /// A headless preview of `project` with the bundled catalogue and `luts`.
 pub(super) fn preview_of(project: Project, luts: &LutStore) -> engine::preview::PreviewHandle {
+    preview_with(project, luts, &Default::default())
+}
+
+/// [`preview_of`] with `mattes`.
+pub(super) fn preview_with(
+    project: Project,
+    luts: &LutStore,
+    mattes: &engine::media::mattes::MatteStore,
+) -> engine::preview::PreviewHandle {
     let snapshot = Arc::new(arc_swap::ArcSwap::from_pointee(project));
     let setup = engine::preview::PreviewSetup {
         catalog: bundled(),
         luts: luts.clone(),
+        mattes: mattes.clone(),
         fonts: test_fonts(),
         ..engine::preview::PreviewSetup::new(snapshot)
     };

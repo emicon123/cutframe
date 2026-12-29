@@ -272,6 +272,7 @@ fn analysis(project: &Project, catalog: &EffectCatalog) {
     let context = SegmentContext {
         catalog,
         luts: &LutStore::default(),
+        mattes: &Default::default(),
         fonts: &fonts,
         large_media: &large_media(project, &HashMap::new()),
         app_version: env!("CARGO_PKG_VERSION"),

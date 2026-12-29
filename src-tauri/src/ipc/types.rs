@@ -1579,7 +1579,8 @@ impl From<engine::export::run::ExportErrorKind> for ExportErrorKind {
             Engine::WriteFailed => Self::WriteFailed,
             Engine::Gpu => Self::Gpu,
             Engine::CoverFailed => Self::CoverFailed,
-            Engine::Internal => Self::Internal,
+            // Task 0930, step 7 gives it a kind of its own in the contract.
+            Engine::CutoutMissing | Engine::Internal => Self::Internal,
         }
     }
 }

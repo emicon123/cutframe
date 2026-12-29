@@ -255,6 +255,7 @@ mod warp_tests {
             opacity: 1.0,
             blend: app_core::props::BlendMode::Normal,
             effects: Vec::new(),
+            matte: None,
         }
     }
 

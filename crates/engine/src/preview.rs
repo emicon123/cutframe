@@ -167,6 +167,9 @@ pub struct PreviewSetup {
     /// The project's parsed LUTs (task 0540 §B); the shell fills it and calls
     /// [`PreviewHandle::request_redraw`] after a change.
     pub luts: crate::render::LutStore,
+    /// The mattes of cutouts (F4.01). The preview draws again when one appears: it takes the store's
+    /// wake callback ([`crate::media::mattes::MatteStore::set_wake`]).
+    pub mattes: crate::media::mattes::MatteStore,
     /// The derived files the preview reads instead of originals (performance.md §4.3); change
     /// them with [`PreviewHandle::set_sources`]. Nothing but the preview's readers sees them.
     pub sources: PreviewSources,
@@ -221,6 +224,7 @@ impl PreviewSetup {
             fonts: crate::text::FontLibraryHandle::empty(),
             catalog: Arc::new(app_core::effects::EffectCatalog::default()),
             luts: crate::render::LutStore::default(),
+            mattes: crate::media::mattes::MatteStore::default(),
             sources: PreviewSources::default(),
             on_derived_failed: Arc::new(|_| {}),
             on_proxy_layers: Box::new(|_| {}),
@@ -812,6 +816,7 @@ struct Shared {
     fonts: crate::text::FontLibraryHandle,
     catalog: Arc<app_core::effects::EffectCatalog>,
     luts: crate::render::LutStore,
+    mattes: crate::media::mattes::MatteStore,
     /// Read by the scene's readers only.
     sources: Arc<ArcSwap<PreviewSources>>,
     on_derived_failed: DerivedFailed,
@@ -825,6 +830,9 @@ impl Shared {
     /// What the render loop of `setup` shares with its handle; `tx` is the loop's own channel.
     fn new(setup: PreviewSetup, tx: Sender<Message>, playback: Arc<Playback>) -> Self {
         let layout = Arc::new(ArcSwap::from_pointee(PreviewLayout::default()));
+        let frame_ready = FrameReadyNotifier::new(tx.clone());
+        let matte_ready = frame_ready.clone();
+        setup.mattes.set_wake(move || matte_ready.notify());
         Self {
             presented: Arc::new(AtomicU64::new(0)),
             available: Arc::new(AtomicBool::new(true)),
@@ -832,7 +840,7 @@ impl Shared {
             played: setup.played,
             transport: setup.transport,
             playback,
-            frame_ready: FrameReadyNotifier::new(tx.clone()),
+            frame_ready,
             tx,
             on_gpu_changed: setup.on_gpu_changed,
             on_media_unavailable: setup.on_media_unavailable,
@@ -841,6 +849,7 @@ impl Shared {
             fonts: setup.fonts,
             catalog: setup.catalog,
             luts: setup.luts,
+            mattes: setup.mattes,
             sources: Arc::new(ArcSwap::from_pointee(setup.sources)),
             on_derived_failed: setup.on_derived_failed,
             proxy_layers: Arc::new(AtomicU32::new(0)),
@@ -1239,6 +1248,7 @@ impl Scene {
         compositor.set_fonts(shared.fonts.clone());
         compositor.set_catalog(Arc::clone(&shared.catalog));
         compositor.set_luts(shared.luts.clone());
+        compositor.set_mattes(shared.mattes.clone());
         Self {
             compositor,
             readers,

@@ -135,7 +135,8 @@ chunk 0. Disabled instances, hidden tracks and offline media are the caller's bu
 - **Step.** With `d` the source frame duration, every `n`-th frame,
   `n = max(1, floor((1/30 s x min(1, slowest speed)) / d + 0.01))`. The 0.01 makes 59.94 fps count as 60. A
   30 fps source always has `n = 1`, so no speed change invalidates it. A 60 or 120 fps source needs a new
-  run when it is first slowed down.
+  run when it is first slowed down. The speed is the clip's own: a slowed-down
+  compound around it does not count, so there its mattes may change less than 30 times per second.
 - **File name.** `DerivedStore` hash = BLAKE3 of key, step and chunk number, 32 hex characters.
 - **Relink.** The same content keeps its mattes; other content has another fingerprint, so they are
   missing. The region stays, as today.
@@ -149,7 +150,7 @@ becomes per kind: the shell pins the needed chunks of the open project.
 
 A chunk is a header (magic, version, width, height, count), a table (`time: i64`, `offset: u32`,
 `len: u32`, `flags: u8`) and one raw-deflate block per frame. `time` is the source frame's time; the
-first is the chunk start. Flags: `CUT` (first frame of a new scene) and `EMPTY` (no data, all zero;
+first is the frame on screen at the chunk's start, stored with the chunk's start as its time. Flags: `CUT` (first frame of a new scene) and `EMPTY` (no data, all zero;
 also the object is lost). Any frame decodes alone, so scrubbing, reverse and speed curves are lookups.
 
 | Subject | Stored matte | Budget (to be measured) |
@@ -158,7 +159,7 @@ also the object is lost). Any frame decodes alone, so scrubbing, reverse and spe
 | Object | long side 960 | the same |
 
 12 KB per frame is 0.36 MB per second of 30 fps footage, about 215 MB for 10 minutes; the video cache
-limit is 20 GB by default. The job calls `make_room` before each chunk.
+limit is 20 GB by default. `MatteStore::commit` calls `make_room` before it writes a chunk.
 
 ### 4.3 The analysis job
 
@@ -199,13 +200,24 @@ impl MatteStore {
     /// except across a cut. `Exact` reads the file here; `BestAvailable` asks the loader thread.
     pub fn frame(&self, need: &MattePlan, time: Time, policy: FetchPolicy) -> MatteLookup;
     pub fn contains(&self, need: &Need) -> bool;   // from an index in memory, no disk access
-    pub fn insert(&self, key: MatteKey, step: Time, chunk: i64, data: Arc<Chunk>);  // tests
+    /// `then` as seen from `now`, for trails; `None` across a cut.
+    pub fn earlier(&self, need: &MattePlan, then: Time, now: Time, policy: FetchPolicy) -> Option<MatteLookup>;
+    /// The chunks of `need` without a file: the work of the job.
+    pub fn missing(&self, need: &Need) -> Vec<i64>;
+    pub fn has(&self, plan: &MattePlan) -> bool;   // what one frame reads
+    pub fn attach(&self, files: DerivedStore);     // at start-up and when the cache folder changes
+    pub fn refresh(&self);                         // after something else deleted files
+    /// Makes room, writes the file and raises the generation.
+    pub fn commit(&self, key: MatteKey, step: Time, chunk: Chunk) -> Result<(), StoreError>;
+    pub fn insert(&self, key: MatteKey, step: Time, chunk: Arc<Chunk>);  // tests: no file
     pub fn generation(&self) -> u64;
+    pub fn set_wake(&self, wake: impl Fn() + Send + Sync + 'static);     // the preview's redraw
 }
 ```
 
-It keeps compressed chunks (LRU, 64 MB) and a few decoded frames, and loads the next chunk in playing
-direction early. Budget: one lookup at most 1 ms when the chunk is in memory.
+It keeps compressed chunks (LRU, 64 MB) and a few decoded frames. In the second half of a chunk it loads the
+next one early, in the first half the one before; that serves both directions without tracking them.
+A damaged or deleted file is forgotten (and deleted) when it is read, and the generation is raised. Budget: one lookup at most 1 ms when the chunk is in memory.
 
 ## 5. Object mattes: tracker, points and SlimSAM
 
@@ -260,7 +272,10 @@ that needs a matte is dropped where there is none to have (text, colour, adjustm
 The compositor gets `set_mattes(store)`. In `fetch`, for a layer with `matte`:
 
 - current matte: looked up at the **pts of the frame that is drawn**, so a stale frame during scrubbing has
-  its own matte; at `time` when `between` is set;
+  its own matte; at `time` when `between` is set. For the exact frame the pts is not taken before the start of
+  the chunk of `time`: the frame shown there may have started in the chunk before, which may not be needed.
+  A stale frame from outside the analysed range counts as loading while the matte for `time` exists,
+  so the background does not flash;
 - `Ready`: uploaded to a pooled `R8Unorm` array texture (layer 0 now, 1.. history). The matte's identity goes
   into `LayerKey`, so an arriving matte redraws a paused frame;
 - `Loading`: counts as a missing layer, so the preview keeps its canvas for the usual 250 ms;
@@ -296,7 +311,7 @@ fn fx_matte_past(uv: vec2<f32>, n: u32) -> f32;     // n = 1..history; 0 where t
 | `person-trail` (`history` 6) | `colour`, `length` 1..6 (4), `opacity` 0..1 (0.5) | one: earlier mattes, older ones fainter |
 
 Widths are fractions of the input height, as elsewhere. With `c` the effect's premultiplied colour and
-coverage at a pixel, the composites are `src x m + over(c, src) x (1 - m)`: the effect lies **behind the
+coverage at a pixel, the composites are `src x m + over(c, src) x (1 - m)` (prelude `fx_behind`, which also keeps the soft edge of a cut-out picture opaque): the effect lies **behind the
 person and over the background**, and works after `cutout` too, where the background is transparent. With
 an inverted cutout the effect still follows the subject.
 
@@ -312,7 +327,8 @@ so an outline ends at the picture's edge.
 | Effect stack | here, in source space. Matte packages go to the front: `AddEffect` gets a placement "after the leading `cutout`, `chroma-key` and matte packages", used when no index is given. A matte effect the user moves behind a distorting effect does not follow the distortion |
 | Crop, stabilisation, placement, opacity, blend, transitions | after, on the finished picture; each transition side has its own matte |
 | Blurred canvas background | shows the main clip after its effects, so without its background, as with chroma key |
-| Render cache | the plan (with the key) is part of the segment hash; a segment with a missing matte is not rendered (`Named::collect`). `Inputs` and `SegmentMap` gain a matte generation that the shell raises when a job ends |
+| Render cache | the plan (with the key) is part of the segment hash; a segment with a missing matte is not rendered (`Named::collect`). So a new matte never makes a finished segment wrong, and `SegmentMap` needs no matte generation; only the shell's `Inputs` gets one, to analyse again when a job ends |
+| Removed objects (task 0940) | painted in before the effects. The matte is made from the source picture without them, so a removal needs no new analysis. If a removed person is in the People matte, `cutout` keeps the filled-in background there |
 
 `frame_cost` adds 1 per layer with a matte.
 

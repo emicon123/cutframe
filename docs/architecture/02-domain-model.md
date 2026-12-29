@@ -494,8 +494,8 @@ The mattes themselves are derived files and never in the project (ADR-0017).
   `EffectCatalog::leading_before(id)` names the packages a new instance goes behind and
   `AddEffect::after_leading` applies it when no index is given. `cutout` itself goes first.
 
-No bundled package has a `matte` block yet; the analysis, the rendering and the IPC follow in later steps
-of task 0930.
+Packages with a `matte` block: `cutout`, `person-outline`, `person-glow` and `person-trail`
+([07](07-preview-and-render.md) §9.6). The analysis and the IPC follow in later steps of task 0930.
 
 ## 7. Media assets
 

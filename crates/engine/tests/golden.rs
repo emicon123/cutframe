@@ -1646,6 +1646,7 @@ fn a_png_still_export_matches_the_golden_frame() {
             fonts: test_fonts(),
             catalog: Default::default(),
             luts: Default::default(),
+            mattes: Default::default(),
             output: target.clone(),
             overwrite: false,
         },
@@ -2252,6 +2253,14 @@ mod compositing;
 /// The video effects library, effect stacks, region blur and effect segments (task 0570).
 #[path = "golden_effects/video_effects.rs"]
 mod video_effects;
+
+/// Cutouts and the effects that follow the person (task 0930).
+#[path = "golden_effects/cutouts.rs"]
+mod cutouts;
+
+/// Synthetic mattes.
+#[path = "support/mattes.rs"]
+mod mattes;
 
 /// Compound clips (task 0640).
 #[path = "golden_effects/compounds.rs"]

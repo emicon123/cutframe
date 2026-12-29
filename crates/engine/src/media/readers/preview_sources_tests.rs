@@ -477,6 +477,7 @@ fn only_the_preview_reads_a_proxy() {
             fonts: Default::default(),
             catalog: Default::default(),
             luts: Default::default(),
+            mattes: Default::default(),
             output: still.clone(),
             overwrite: false,
         },
@@ -507,6 +508,7 @@ fn only_the_preview_reads_a_proxy() {
             fonts: Default::default(),
             catalog: Default::default(),
             luts: Default::default(),
+            mattes: Default::default(),
         },
         &Quiet,
     )

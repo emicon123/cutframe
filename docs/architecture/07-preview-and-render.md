@@ -267,6 +267,8 @@ Heavy stretches of the timeline are rendered ahead into video files and played f
   a run of frames that reach `Budgets::heavy_threshold` is cut every 5 s into `Segment`s. A
   segment's hash covers everything its picture depends on: the plans of its frames (without frame
   number and time), media, LUT, effect-package and font contents, frame rate, size and app version.
+  Mattes (§9.6) are named by their content in the plan. A frame whose mattes are not all there is not
+  rendered ahead, so a segment is never without a cutout.
   The same picture elsewhere, or again after an undo, is the same file.
 - **Who renders:** the `renderCache` job (`src-tauri/src/derived/render.rs`) on the derived lane. It
   analyses the snapshot the preview shows, then renders the missing segments nearest to the playhead
@@ -573,7 +575,7 @@ flowchart TB
   `RenderPlan.layers` at its track's place. `PlanOptions { bypass_looks }` drops all of them
   (the before/after split); `build_plan_with` is `build_plan_options` with the defaults.
 - **Running packages** (`render/fx.rs`). The engine generates every pass module: a prelude
-  (`FxFrame` uniform, `src`/`prev`/`src_b`/`fx_lut_tex`/`fx_curve_tex` bindings, `fx_sample`, `fx_luma`,
+  (`FxFrame` uniform, `src`/`prev`/`src_b`/`fx_lut_tex`/`fx_curve_tex`/`fx_matte_tex` bindings, `fx_sample`, `fx_luma`,
   `fx_(un)premultiply`, `fx_hash`, `fx_to_linear`/`fx_to_display` (2.2), `fx_saturation`,
   `fx_lut`), the `Params` struct laid out from the manifest (f32/i32/u32, `vec2`, `vec4` colours,
   at most 256 bytes), the package's `shader.wgsl`, and a fullscreen-triangle wrapper that calls the
@@ -704,6 +706,37 @@ flowchart TB
   transition, blend inside, reversed and curved, offline equals preview) and the plan and scheduler tests.
   `render/timing.rs` measures the first frame; `tests/playback_hw.rs` has the `compound` scenario.
 
+### 9.6 Mattes: cutouts and effects that follow the person (task 0930, design `local-cutout.md` §6)
+
+A matte is a picture of how much each pixel belongs to the person or the object, 0 to 1. Where they are
+kept is in [06](06-media-pipeline.md) §6.3.
+
+- **Plan.** A package with a `matte` block in its manifest reads the matte of its clip. `LayerPlan.matte`
+  (`MattePlan`) names it: key, step, media time, whether two are mixed (`between`: the picture is
+  interpolated) and the earlier ones for a trail (`history`, 0.08 s of timeline apart, through
+  `Clip::handle_sample_time`, so speed and reverse are right and a split changes nothing). The plan
+  never asks whether a matte exists. A pass is left out where none is possible: text, colour, shapes,
+  compounds, animated stickers and adjustment clips.
+- **Compositor.** `set_mattes(MatteStore)`, compounds included. The matte is looked up at the timestamp
+  of the frame that is drawn, so a stale frame has its own. *Ready*: a pooled `R8Unorm` array
+  texture (`render/matte.rs`, layer 0 now, then the history), and its identity goes into the layer keys, so an
+  arriving matte redraws a paused frame. *Loading* (from disk): a missing layer, the preview
+  keeps its canvas as for a late frame. *Missing*: the passes that read it are skipped and
+  `RenderOutcome.missing_mattes` counts the layer.
+- **Export.** `OfflineRenderer` waits for files, never for an analysis. With `FailedMedia::Error` a missing
+  matte is `RenderError::MatteMissing(clip)` (`ExportErrorKind::CutoutMissing`); with `Placeholder` the clip
+  is drawn whole.
+- **Shaders.** Group 1 binding 5 is `fx_matte_tex`; the prelude has `fx_matte(uv)` and
+  `fx_matte_past(uv, n)`. UV is that of the whole upright source, like `src`: crop, stabilisation,
+  placement and transitions come after the effects and move picture and matte together.
+- **Packages.** `cutout` (hidden, `single`), `person-outline`, `person-glow` and `person-trail`. The last
+  three draw behind the subject and over the background, also after `cutout`.
+- **Removed objects** (§9) are painted into the picture before the effects. The matte is made from the source
+  picture and its key does not depend on the removals, so removing something does not ask for
+  a new analysis. If a removed person is in the People matte, `cutout` keeps the filled-in background there.
+- **Tests.** `tests/golden/cutout/` and the three packages in `tests/golden/video-effects/`, all with the
+  synthetic mattes of `tests/support/mattes.rs`; plan tests in `render/plan.rs`.
+
 ## 10. Failure handling summary
 
 | Failure | Behaviour |
@@ -715,6 +748,8 @@ flowchart TB
 | Offscreen render timeout | `503` from `/preview/frame`; `render_frame` returns `None` |
 | Missing media in a layer | `Offline` placeholder; one `MediaUnavailable` per media, then `AppState::report_missing` |
 | Corrupt frame | the previous frame is held; three failures in 1 s stop that reader (`DecodeError` placeholder) |
+| A matte is missing | preview: the clip is drawn without the effects that read it; export: fails with `CutoutMissing` |
+| A matte file is damaged | it is deleted and counts as missing |
 | A proxy cannot be read | the original is read instead, no placeholder; one `on_derived_failed` per file |
 | A render-cache segment cannot be read | the timeline is drawn live; one `on_derived_failed`, the shell deletes the file and does not make it again by itself this session |
 | Hardware decoder fails or cannot wrap | that stream reopens with download or software decode, remembered per file for the session |

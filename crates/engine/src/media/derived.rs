@@ -1,17 +1,19 @@
-//! The store of derived video files: preview proxies and (later) rendered preview segments
-//! (design `docs/design/performance.md` §4.1). Everything in it can be made again; only the
-//! preview reads it.
+//! The store of derived files that hang off a project's videos: preview proxies, rendered preview
+//! segments (design `docs/design/performance.md` §4.1) and the mattes of cutouts (design
+//! `local-cutout.md` §4.2, ADR-0017). Everything in it can be made again. Only the preview reads
+//! proxies and segments; mattes are also read by the export.
 //!
 //! ```text
 //! <cache root>/video/v1/proxies/<source hash>.mp4 + .json
 //! <cache root>/video/v1/render/<segment hash>.mp4 + .json
+//! <cache root>/video/v1/mattes/<chunk hash>.mat + .json
 //! ```
 //!
-//! - The `.json` sidecar is the commit marker: the video is written as `<hash>.mp4.tmp`, renamed,
+//! - The `.json` sidecar is the commit marker: the file is written as `<hash>.mp4.tmp`, renamed,
 //!   and only then gets its sidecar. [`DerivedStore::get`] serves a file only if the sidecar
-//!   parses, has the current version and names the exact length of the video; anything else is
+//!   parses, has the current version and names the exact length of the file; anything else is
 //!   deleted and counts as missing.
-//! - One size limit for both kinds. [`DerivedStore::evict`] deletes the least recently used files
+//! - One size limit for all kinds. [`DerivedStore::evict`] deletes the least recently used files
 //!   (the sidecar's modification time) and never a pinned one ([`DerivedStore::set_pinned`]: what
 //!   the preview may be reading).
 //!
@@ -42,15 +44,26 @@ pub enum DerivedKind {
     Proxy,
     /// A rendered part of the timeline, named by a hash of what it shows.
     Render,
+    /// Four seconds of the mattes of a video, or the matte of a photo ([`super::mattes`]), named
+    /// by a hash of what they are made from.
+    Matte,
 }
 
 impl DerivedKind {
-    pub const ALL: [DerivedKind; 2] = [Self::Proxy, Self::Render];
+    pub const ALL: [DerivedKind; 3] = [Self::Proxy, Self::Render, Self::Matte];
 
     fn folder(self) -> &'static str {
         match self {
             Self::Proxy => "proxies",
             Self::Render => "render",
+            Self::Matte => "mattes",
+        }
+    }
+
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Proxy | Self::Render => "mp4",
+            Self::Matte => "mat",
         }
     }
 }
@@ -61,9 +74,9 @@ impl DerivedKind {
 pub struct DerivedMeta {
     /// [`DERIVED_VERSION`] when it was written.
     pub version: u32,
-    /// Length of the video file.
+    /// Length of the file.
     pub bytes: u64,
-    /// Proxy: media time of its first frame. Render: 0.
+    /// Proxy and matte: media time of its first frame. Render: 0.
     pub start: Time,
     pub width: u32,
     pub height: u32,
@@ -152,17 +165,22 @@ impl Inner {
             .join(format!("{hash}.{extension}"))
     }
 
+    /// The derived file itself, next to its sidecar.
+    fn data(&self, kind: DerivedKind, hash: &str) -> PathBuf {
+        self.file(kind, hash, kind.extension())
+    }
+
     /// Deletes the sidecar first: even if the video is still open somewhere (and cannot be
     /// deleted on Windows), it is no longer valid.
     fn delete_pair(&self, kind: DerivedKind, hash: &str) -> io::Result<()> {
         delete(&self.file(kind, hash, "json"))?;
-        delete(&self.file(kind, hash, "mp4"))
+        delete(&self.data(kind, hash))
     }
 
     fn read_valid(&self, kind: DerivedKind, hash: &str) -> Option<DerivedMeta> {
         let sidecar = std::fs::read(self.file(kind, hash, "json")).ok()?;
         let meta: DerivedMeta = serde_json::from_slice(&sidecar).ok()?;
-        let bytes = std::fs::metadata(self.file(kind, hash, "mp4")).ok()?.len();
+        let bytes = std::fs::metadata(self.data(kind, hash)).ok()?.len();
         (meta.version == DERIVED_VERSION && meta.bytes == bytes).then_some(meta)
     }
 
@@ -174,7 +192,8 @@ impl Inner {
             for file in std::fs::read_dir(self.dir.join(kind.folder()))?.flatten() {
                 let name = file.file_name();
                 let name = name.to_string_lossy();
-                if let Some((hash, "mp4" | "json")) = name.split_once('.')
+                if let Some((hash, extension)) = name.split_once('.')
+                    && (extension == "json" || extension == kind.extension())
                     && valid_hash(hash)
                 {
                     hashes.insert(hash.to_owned());
@@ -182,7 +201,7 @@ impl Inner {
             }
             for hash in hashes {
                 let sidecar = std::fs::metadata(self.file(kind, &hash, "json")).ok();
-                let video = std::fs::metadata(self.file(kind, &hash, "mp4")).ok();
+                let video = std::fs::metadata(self.data(kind, &hash)).ok();
                 entries.push(Entry {
                     kind,
                     bytes: [&sidecar, &video]
@@ -235,10 +254,39 @@ impl DerivedStore {
         self.inner.lock().limit
     }
 
-    /// Replaces the set of files that eviction must not delete: everything the preview may read.
-    /// Set it before publishing new sources to the preview.
-    pub fn set_pinned(&self, pinned: impl IntoIterator<Item = (DerivedKind, String)>) {
-        self.inner.lock().pinned = pinned.into_iter().collect();
+    /// Replaces the files of `kind` that eviction must not delete: everything the preview may read,
+    /// or the open project needs. The pins of the other kinds stay. Set it before publishing new
+    /// sources to the preview.
+    pub fn set_pinned(&self, kind: DerivedKind, hashes: impl IntoIterator<Item = String>) {
+        let mut state = self.inner.lock();
+        state.pinned.retain(|(other, _)| *other != kind);
+        state
+            .pinned
+            .extend(hashes.into_iter().map(|hash| (kind, hash)));
+    }
+
+    /// The hashes of `kind` that have both a file and a sidecar. They are not validated:
+    /// [`Self::get`] may still find one damaged.
+    pub fn hashes(&self, kind: DerivedKind) -> io::Result<HashSet<String>> {
+        let _guard = self.inner.lock();
+        let (mut data, mut sidecars) = (HashSet::new(), HashSet::new());
+        for file in std::fs::read_dir(self.inner.dir.join(kind.folder()))?.flatten() {
+            let name = file.file_name();
+            let name = name.to_string_lossy();
+            let Some((hash, extension)) = name.split_once('.') else {
+                continue;
+            };
+            if !valid_hash(hash) {
+                continue;
+            }
+            if extension == "json" {
+                sidecars.insert(hash.to_owned());
+            } else if extension == kind.extension() {
+                data.insert(hash.to_owned());
+            }
+        }
+        data.retain(|hash| sidecars.contains(hash));
+        Ok(data)
     }
 
     /// Housekeeping at startup, before any job writes: deletes temporary files of an interrupted
@@ -253,7 +301,7 @@ impl DerivedStore {
                 let path = file.path();
                 let stale = match path.extension().and_then(|e| e.to_str()) {
                     Some("tmp") => true,
-                    Some("mp4") => !path.with_extension("json").exists(),
+                    Some(e) if e == kind.extension() => !path.with_extension("json").exists(),
                     _ => false,
                 };
                 if stale && let Err(err) = delete(&path) {
@@ -299,7 +347,7 @@ impl DerivedStore {
         }
         Some(DerivedFile {
             hash: hash.to_owned(),
-            path: self.inner.file(kind, hash, "mp4"),
+            path: self.inner.data(kind, hash),
             meta,
         })
     }
@@ -312,7 +360,9 @@ impl DerivedStore {
             return Err(malformed());
         }
         std::fs::create_dir_all(self.inner.dir.join(kind.folder()))?;
-        let path = self.inner.file(kind, hash, "mp4.tmp");
+        let path = self
+            .inner
+            .file(kind, hash, &format!("{}.tmp", kind.extension()));
         delete(&path)?;
         Ok(PartialFile {
             inner: Arc::clone(&self.inner),
@@ -371,7 +421,7 @@ impl DerivedStore {
             }
             let (kind, hash) = key;
             // The video first: one that is still open keeps its sidecar and stays valid.
-            let deleted = delete(&self.inner.file(kind, &hash, "mp4"))
+            let deleted = delete(&self.inner.data(kind, &hash))
                 .and_then(|()| delete(&self.inner.file(kind, &hash, "json")));
             match deleted {
                 Ok(()) => left -= entry.bytes,
@@ -417,7 +467,7 @@ pub struct PartialFile {
 }
 
 impl PartialFile {
-    /// `<hash>.mp4.tmp`. Close the file before [`Self::commit`] or the drop.
+    /// `<hash>.mp4.tmp` (`.mat.tmp` for a matte). Close the file before [`Self::commit`] or the drop.
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -447,7 +497,7 @@ impl PartialFile {
             frames,
         };
         let json = serde_json::to_vec(&meta).map_err(io::Error::from)?;
-        let video = self.inner.file(self.kind, &self.hash, "mp4");
+        let video = self.inner.data(self.kind, &self.hash);
         let sidecar = self.inner.file(self.kind, &self.hash, "json");
         let sidecar_tmp = self.inner.file(self.kind, &self.hash, "json.tmp");
         let _guard = self.inner.lock();
@@ -483,7 +533,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use DerivedKind::{Proxy, Render};
+    use DerivedKind::{Matte, Proxy, Render};
 
     struct TempRoot(PathBuf);
 
@@ -616,7 +666,7 @@ mod tests {
         store.set_limit(4 * each);
         assert_eq!(store.evict(0).unwrap(), 0, "it fits");
 
-        store.set_pinned([(Proxy, hash(1))]);
+        store.set_pinned(Proxy, [hash(1)]);
         assert_eq!(store.evict(1).unwrap(), each);
         assert_eq!(store.get(Render, &hash(2)), None, "the oldest not pinned");
         // Looking a file up makes it the most recently used.
@@ -628,17 +678,64 @@ mod tests {
     }
 
     #[test]
+    fn mattes_have_their_own_folder_and_extension() {
+        let root = TempRoot::new("mattes");
+        let store = DerivedStore::open(&root.0, 10_000).unwrap();
+        put(&store, Matte, 1, 100, 0);
+        let file = store.get(Matte, &hash(1)).expect("committed");
+        let folder = root.0.join("video/v1/mattes");
+        assert_eq!(file.path, folder.join(hash(1) + ".mat"));
+        assert_eq!(files(&store, Matte), [hash(1) + ".json", hash(1) + ".mat"]);
+        assert_eq!(store.get(Proxy, &hash(1)), None);
+        // An interrupted session: a partial file, a file without a sidecar, a sidecar alone.
+        std::fs::write(folder.join(hash(2) + ".mat.tmp"), b"half").unwrap();
+        std::fs::write(folder.join(hash(3) + ".mat"), b"orphan").unwrap();
+        std::fs::write(folder.join(hash(4) + ".json"), b"{}").unwrap();
+        assert_eq!(store.hashes(Matte).unwrap(), HashSet::from([hash(1)]));
+        store.clean_up();
+        assert_eq!(
+            files(&store, Matte).len(),
+            3,
+            "the sidecar alone is harmless"
+        );
+        assert_eq!(store.get(Matte, &hash(4)), None);
+        assert_eq!(files(&store, Matte).len(), 2);
+        store.clear().unwrap();
+        assert_eq!(store.used_bytes().unwrap(), 0);
+    }
+
+    #[test]
+    fn pins_are_kept_per_kind() {
+        let root = TempRoot::new("pins");
+        let store = DerivedStore::open(&root.0, 0).unwrap();
+        for kind in DerivedKind::ALL {
+            put(&store, kind, 1, 100, 0);
+            put(&store, kind, 2, 100, 0);
+        }
+        store.set_pinned(Proxy, [hash(1)]);
+        store.set_pinned(Matte, [hash(1), hash(2)]);
+        // What the preview shows changed: the mattes stay pinned.
+        store.set_pinned(Proxy, [hash(2)]);
+        store.set_pinned(Render, []);
+        store.evict(0).unwrap();
+        let left = |kind| store.hashes(kind).unwrap();
+        assert_eq!(left(Proxy), HashSet::from([hash(2)]));
+        assert_eq!(left(Render), HashSet::new());
+        assert_eq!(left(Matte), HashSet::from([hash(1), hash(2)]));
+    }
+
+    #[test]
     fn making_room_reports_a_full_cache_and_a_full_disk() {
         let root = TempRoot::new("room");
         let store = DerivedStore::open(&root.0, 5_000).unwrap();
         put(&store, Proxy, 1, 3_000, 0);
         let plenty = |_: &Path| Some(u64::MAX);
-        store.set_pinned([(Proxy, hash(1))]);
+        store.set_pinned(Proxy, [hash(1)]);
         assert!(matches!(
             store.make_room_with(3_000, &plenty),
             Err(StoreError::CacheFull)
         ));
-        store.set_pinned([]);
+        store.set_pinned(Proxy, []);
         store.make_room_with(3_000, &plenty).expect("evicted");
         assert_eq!(store.used_bytes().unwrap(), 0);
         let free = |bytes: u64| move |_: &Path| Some(bytes);
@@ -673,7 +770,7 @@ mod tests {
         assert!(root.0.join("video/keep").exists());
         assert!(root.0.join("media/v9").exists(), "not ours");
         assert!(store.get(Proxy, &hash(1)).is_some());
-        store.set_pinned([(Proxy, hash(1))]);
+        store.set_pinned(Proxy, [hash(1)]);
         store.clear().unwrap();
         assert_eq!(store.used_bytes().unwrap(), 0);
     }

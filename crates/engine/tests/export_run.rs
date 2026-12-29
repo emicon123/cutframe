@@ -250,6 +250,7 @@ fn request(project: Project, quality: ExportQuality, output: PathBuf) -> ExportR
         fonts: Default::default(),
         catalog: Default::default(),
         luts: Default::default(),
+        mattes: Default::default(),
     }
 }
 
@@ -640,6 +641,7 @@ fn a_60_fps_project_exports_at_30_fps_on_the_30_fps_grid() {
         fonts: Default::default(),
         catalog: Default::default(),
         luts: Default::default(),
+        mattes: Default::default(),
     };
     run_export(Arc::clone(&gpu), req, &Observer::default()).expect("the export");
     let (decoded, time_base) = decode(&target, 0);

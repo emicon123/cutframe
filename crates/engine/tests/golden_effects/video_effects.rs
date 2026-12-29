@@ -50,6 +50,7 @@ fn render_v(project: &Project, n: i64) -> Picture {
     let mut renderer = renderer(scene_gpu(), FailedMedia::Placeholder);
     renderer.set_catalog(bundled());
     renderer.set_luts(LutStore::default());
+    renderer.set_mattes(mattes::store(project, &bundled(), &[]));
     Picture::new(size, render_with(&mut renderer, project, n, size))
 }
 

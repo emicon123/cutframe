@@ -60,6 +60,7 @@ RenderPlan {
             opacity: 1.0,
             blend: Normal,
             effects: [],
+            matte: None,
         },
         LayerPlan {
             clip: ClipId(
@@ -190,6 +191,7 @@ RenderPlan {
             opacity: 1.0,
             blend: Normal,
             effects: [],
+            matte: None,
         },
     ],
     transitions: [],

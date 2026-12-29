@@ -697,13 +697,8 @@ impl Derived {
         };
         // Pinned before published. Pins belong to the store, which may be a new one.
         if let Some(store) = store {
-            let proxies = sources
-                .proxies
-                .keys()
-                .map(|hash| (DerivedKind::Proxy, hash));
-            let segments = state.render.ready_hashes();
-            let segments = segments.map(|hash| (DerivedKind::Render, hash));
-            store.set_pinned(proxies.chain(segments).map(|(kind, h)| (kind, h.clone())));
+            store.set_pinned(DerivedKind::Proxy, sources.proxies.keys().cloned());
+            store.set_pinned(DerivedKind::Render, state.render.ready_hashes().cloned());
         }
         if state.published != sources {
             state.published = sources.clone();

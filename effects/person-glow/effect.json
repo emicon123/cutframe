@@ -1,0 +1,86 @@
+{
+  "id": "person-glow",
+  "version": 1,
+  "kind": "effect",
+  "category": "light",
+  "name": {
+    "en": "Person glow",
+    "pl": "Poświata postaci"
+  },
+  "description": {
+    "en": "A soft light behind the person or the cut out object.",
+    "pl": "Miękkie światło za postacią lub wyciętym obiektem."
+  },
+  "tags": {
+    "en": [
+      "person",
+      "glow",
+      "halo",
+      "neon",
+      "cutout"
+    ],
+    "pl": [
+      "postać",
+      "osoba",
+      "poświata",
+      "aureola",
+      "neon",
+      "wycinanie"
+    ]
+  },
+  "matte": {
+    "history": 0
+  },
+  "passes": [
+    {
+      "entry": "halo_h",
+      "scale": 0.25
+    },
+    {
+      "entry": "halo_v",
+      "scale": 0.25
+    },
+    {
+      "entry": "fx_main"
+    }
+  ],
+  "params": [
+    {
+      "id": "colour",
+      "type": "color",
+      "default": "#ffe28aff",
+      "name": {
+        "en": "Colour",
+        "pl": "Kolor"
+      }
+    },
+    {
+      "id": "radius",
+      "type": "float",
+      "default": 0.04,
+      "min": 0.005,
+      "max": 0.15,
+      "step": 0.005,
+      "unit": "fraction",
+      "ui": "slider",
+      "name": {
+        "en": "Radius",
+        "pl": "Promień"
+      }
+    },
+    {
+      "id": "intensity",
+      "type": "float",
+      "default": 0.8,
+      "min": 0.0,
+      "max": 2.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Intensity",
+        "pl": "Intensywność"
+      }
+    }
+  ]
+}

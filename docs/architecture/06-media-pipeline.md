@@ -203,14 +203,14 @@ media/v1/<first 2 hex>/<hash>/poster.jpg
 ### 6.1 Derived video files (task 0700, design `performance.md` §4.1, §4.2)
 
 `engine::media::derived::DerivedStore`, at `<cache root>/video/v1/`, holds files that only the preview
-reads: `proxies/<source hash>.mp4` and (later) `render/<segment hash>.mp4`, each with a `.json`
-sidecar.
+reads: `proxies/<source hash>.mp4` and `render/<segment hash>.mp4`; and the mattes of cutouts,
+`mattes/<hash>.mat` (§6.3), which exports read too. Each has a `.json` sidecar.
 
 - The sidecar is the commit marker: the video is written as `<hash>.mp4.tmp`, renamed, then the
   sidecar is written. `get` serves a file only if the sidecar parses, has the current version and
   names the video's exact length; it deletes anything else. Dropping a `PartialFile` deletes it.
-- One size limit for both kinds (default 20 GB), least recently used first by the sidecar's
-  modification time; pinned files stay. `make_room` runs before a job: `CacheFull` if only pinned
+- One size limit for all kinds (default 20 GB), least recently used first by the sidecar's
+  modification time; pinned files stay (`set_pinned(kind, hashes)`, one set per kind). `make_room` runs before a job: `CacheFull` if only pinned
   files are left, `DiskFull` if less than 2 GiB would stay free.
 - `engine::media::proxy`: `eligibility` (heavy: more than 1920 x 1088 pixels, or HEVC, AV1 or VP9
   above 60 fps) and `make_proxy`: software decode, `swscale` to at most 1920 pixels on the long side
@@ -247,6 +247,27 @@ never on the main thread. Jobs, files and states are keyed by the content hash.
   Both keep automatic proxies off until the next import or open. A lower limit evicts at once, except
   what the preview reads. The cache size in Preferences counts the whole cache root, video included.
 - Without a preview engine there is no `Derived`, and no proxies.
+
+### 6.3 Mattes (task 0930, design `local-cutout.md` §4)
+
+`engine::media::mattes`. A matte is one byte per pixel: how much it belongs to the person or the
+object. They are made in chunks of 4 s of media time, one file each. The analysis job is not wired yet.
+
+- **Names.** `MatteKey` = BLAKE3 of the format version, the media's content hash, the model and, for an object,
+  its track and marks. `file_hash(key, step, chunk)` names a file. So undo, a copy of the clip and a moved
+  file find the old mattes again. `step` is every n-th source frame, so that mattes change at least 30 times per
+  second of timeline.
+- **`needed(project, clip, catalog)`** is the only answer to which chunks a clip reads: its source range plus the
+  handles of transitions and the history of trails. The job, the pins and the export check all use it.
+- **`Chunk`** (`mattes/chunk.rs`): a header, a table (time, offset, length, flags `CUT` and `EMPTY`) and one raw
+  deflate block per matte, so any one decodes alone. `parse` checks the header and the table, `decode`
+  the block; neither panics on damaged data.
+- **`MatteStore`** (`mattes/store.rs`), a cheap clone for the preview, exports and the render cache. It knows from
+  memory which files exist (`attach`, `refresh`, `commit`), keeps up to 64 MB of chunks and 32 decoded
+  mattes, least recently used first, and raises `generation` when what exists changes. `Exact` reads the
+  file in the call; `BestAvailable` answers `Loading`, asks the `matte-loader` thread and wakes the preview when it
+  is there. The neighbour chunk is loaded early. A file that is gone or damaged is forgotten, deleted and
+  `Missing`; what is in memory stays usable when its file is evicted.
 
 ## 7. `media://`
 
