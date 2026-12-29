@@ -161,6 +161,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::remove_track,
             commands::rename_track,
             commands::rename_project,
+            commands::set_project_metadata,
             commands::cancel_gesture,
             commands::undo,
             commands::redo,

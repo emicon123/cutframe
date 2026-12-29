@@ -90,6 +90,7 @@ and clamps it. A replaced project opens on its main timeline (`src-tauri/src/com
 | `SetMasterVolume` | `setMasterVolume` | `Project.master_volume` `0..=4`; a gesture (F2.81) | value not finite or out of range |
 | `SetMasterLimiter` | `setMasterLimiter` | `Project.master_limiter` on/off (task 0611); no entry when unchanged | never |
 | `RenameProject` | `renameProject` | non-empty name | empty name |
+| `SetProjectMetadata` | `setProjectMetadata` | some or all of the YouTube title, description, hashtags and chapters, tidied (task 0990, [02](02-domain-model.md) §6.9); one step | a text, hashtag list or chapter list over its limit, a chapter without a title or out of range, two chapters in one second (`InvalidMetadata`) |
 | `SetProjectSettings` | `setProjectSettings` | canvas size, frame rate, sample rate | out-of-range settings |
 | `AddMedia` | `importMedia` | one import job's assets, in input order | duplicate id, invalid asset |
 | `RemoveMedia` | `removeMedia` | removes assets (the UI removes their clips in the same batch) | asset still used by a clip or the background |

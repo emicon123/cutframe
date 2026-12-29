@@ -13,8 +13,9 @@ use app_core::media::{FilmstripLayout, HdrTransfer, MediaAsset};
 use app_core::tracking::{TrackedRegionId, TrackedRegionKind};
 use app_core::{
     AudioProps, CanvasBackground, Clip, ClipId, ClipSource, CurvePoint, Document, FrameRate,
-    GroupId, LinkId, Marker, MediaId, MediaKind, Project, ProjectId, ProjectSettings, Rational,
-    Rgba8, SpeedCurvePreset, Time, Track, TrackId, TrackKind, VisualProps,
+    GroupId, LinkId, Marker, MediaId, MediaKind, MetadataIssue, Project, ProjectId,
+    ProjectSettings, Rational, Rgba8, SpeedCurvePreset, Time, Track, TrackId, TrackKind,
+    VisualProps,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -105,6 +106,57 @@ pub struct ProjectView {
     /// The master true-peak limiter (−1 dBTP) is on (design `audio-polish.md` §3). Set with
     /// `setMasterLimiter`.
     pub master_limiter: bool,
+    /// The YouTube title, description, hashtags and chapters. Set with `setProjectMetadata`.
+    pub metadata: MetadataView,
+}
+
+/// The YouTube texts of the whole project, also while a compound clip is open (task 0990, design
+/// `mcp-server.md` §6.3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MetadataView {
+    pub title: String,
+    pub description: String,
+    /// Without the leading `#`.
+    pub hashtags: Vec<String>,
+    /// In time order.
+    pub chapters: Vec<ChapterView>,
+    /// The text for YouTube's description field: description, chapters and hashtags.
+    pub upload_text: String,
+    /// What YouTube would object to; never blocks an export.
+    pub issues: Vec<MetadataIssue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ChapterView {
+    pub start: Time,
+    /// `start` as YouTube reads it: `01:05`, or `1:01:05` from an hour on.
+    pub timestamp: String,
+    pub title: String,
+}
+
+impl MetadataView {
+    /// `root` is the whole project, not an open compound clip.
+    pub fn new(root: &Project) -> Self {
+        let metadata = &root.metadata;
+        Self {
+            title: metadata.title.clone(),
+            description: metadata.description.clone(),
+            hashtags: metadata.hashtags.clone(),
+            chapters: metadata
+                .chapters
+                .iter()
+                .map(|chapter| ChapterView {
+                    start: chapter.start,
+                    timestamp: chapter.timestamp(),
+                    title: chapter.title.clone(),
+                })
+                .collect(),
+            upload_text: metadata.upload_text(),
+            issues: metadata.issues(root.duration()),
+        }
+    }
 }
 
 /// A stored tracked region (design `region-tracking.md` §4.1).
@@ -698,6 +750,7 @@ impl ProjectState {
                     .collect(),
                 master_volume: project.master_volume,
                 master_limiter: project.master_limiter,
+                metadata: MetadataView::new(doc.root()),
                 luts: project
                     .luts
                     .iter()

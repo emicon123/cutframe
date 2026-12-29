@@ -15,7 +15,7 @@ rejected an embedded LLM/OAuth client).
 These rows have not been audited yet (`?`). First check the code, set each row's status in the
 catalog, and drop anything already `done` from the scope.
 
-- [ ] `F4.20` AI-written titles, descriptions, hashtags — *?* (via MCP only)
+- [x] `F4.20` AI-written titles, descriptions, hashtags — *done* (via MCP only)
 
 ## Scope
 

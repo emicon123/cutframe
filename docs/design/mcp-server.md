@@ -1,6 +1,6 @@
 # MCP Server & Local AI Connector
 
-- **Status:** Implemented (2026-12-11), tasks `0900` and `0910`; extended to a whole edit (2026-12-27), task `0920`. Deviations from the proposal are marked **Implemented** below.
+- **Status:** Implemented (2026-12-11), tasks `0900` and `0910`; extended to a whole edit (2026-12-27), task `0920`, and to the YouTube texts (2026-12-29), task `0990` (§6.3). Deviations from the proposal are marked **Implemented** below.
 - **Scope:** Local Model Context Protocol (MCP) server and authenticated app bridge enabling any MCP-compatible host (**Claude Desktop** on Claude Pro, **Claude Code**, **OpenAI Codex**, **Antigravity**, etc.) to inspect and edit the open Cutframe project live with full undo/redo.
 
 ---
@@ -110,6 +110,7 @@ stateDiagram-v2
 ## 5. Model & Preferences Impact
 
 ### `app-core`
+- Task `0990` added `Project.metadata` (schema v27), see §6.3. Before it:
 - **No schema changes** to `.cutframe` project files (`schemaVersion` unchanged).
 - **No new model types** required: all MCP edits map to existing `app_core::command::Command` and `Batch` operations.
 - **Time conversion helper:** Pure conversion functions at the `src-tauri` MCP boundary (`seconds_to_time(f64) -> Result<Time, McpError>` snapping cleanly to integer flicks within `±MAX_IPC_FLICKS`, and `time_to_seconds(Time) -> f64`).
@@ -229,6 +230,46 @@ Every tool below is argument mapping over a command that the UI already uses; no
 
 A test in `src-tauri/src/mcp/handlers.rs` fails when a tool is in the catalog (`crates/mcp/src/tools.rs`) but not in `dispatch`, or the other way round.
 
+### 6.3 YouTube texts (task `0990`, F4.20)
+
+The AI client writes the title, description, hashtags and chapters; Cutframe stores and shows them. Prompts
+to copy are in [`mcp-recipes.md`](mcp-recipes.md).
+
+| Tool | Purpose | Undoable |
+|---|---|---|
+| `get_project_metadata` | The four texts, `uploadText` (the finished description field) and `issues` in words | No |
+| `set_project_metadata` | Sets the fields that are given, keeps the others, answers like `get_project_metadata` | Yes, one step |
+
+`get_project_summary` has the four texts as `metadata` once one of them is set.
+
+**Decisions**
+
+- **In the project file**, not beside it: the texts travel with the project, its versions and copies, and undo
+  works as for any edit. `Project.metadata` is optional on read, so older files open unchanged; the version
+  goes to 27 so that an older app refuses the file instead of dropping the texts on save (ADR-0002).
+- **Partial edits.** The command takes a patch and merges it with the project at the time of the edit, so a
+  client that rewrites the title cannot undo what the user typed into the description meanwhile.
+- **Chapters are text, not timeline markers.** Markers (F2.88) are the user's editing aid, snap clips and carry
+  colours; two lists that have to agree would be worse than one. The cost: chapters do not move when the
+  video is cut later. Write them last, or ask the client to write them again.
+- **Chapter times are not snapped to frames**, unlike every other time of a client: at 29.97 fps the frame before
+  12 s would read `00:11`. A timestamp is the start rounded down to a second, so two chapters in the same second
+  are refused.
+- **Limits block, rules only warn.** Over YouTube's lengths (title 100, description 5000 characters) or over 60
+  hashtags, where YouTube ignores all of them, an edit is refused. What depends on the rest of the video (3
+  chapters, the first at 0, 10 s each, none after the end) or on a character to fix (`<`, `>`) is an *issue*: shown
+  in the dialog and given to the client, never in the way of an edit or an export.
+- **Rust lays out the text** (`ProjectMetadata::upload_text`), so the dialog's *Copy* and the client see the same.
+
+**Export dialog.** *Video details for YouTube* (`VideoDetails.tsx`, video target only) has the four fields, the
+issues and two copy buttons (title, description with chapters and hashtags). It is folded until there is a text.
+Chapters are edited as lines (`01:30 The trail`), the form YouTube uses, so a list can be pasted in. Leaving a
+field, or closing the dialog, saves it as one edit. The texts are not written into the exported file.
+
+Sources for YouTube's rules (read 2026-12-29): [chapters](https://support.google.com/youtube/answer/9884579),
+[hashtags](https://support.google.com/youtube/answer/6390658),
+[title and description](https://developers.google.com/youtube/data/reference/rest/v3/videos).
+
 ---
 
 ## 7. Engine, Threading & Security Rules
@@ -262,3 +303,4 @@ A test in `src-tauri/src/mcp/handlers.rs` fails when a tool is in the catalog (`
 2. **[0910-t3-mcp-editing-and-ui.task.md](file:///d:/cutframe/.claude/tasks/0910-t3-mcp-editing-and-ui.task.md)** (`backend` → `frontend`):
    - `capture_frame_at`, `get_transcript`, `generate_captions`, text/audio/speed/effect/format/export tools, Tauri IPC status/config commands + `pnpm bindings`, Preferences UI (EN + `ui/src/i18n/pl.ts`), update `docs/architecture/`.
 3. **`done/0920-t3-mcp-e2e-completion.task.md`** (`architect` → `backend`): the tools of §6.2 "A Whole Edit", the fuller summary, the catalog/dispatch parity test and the end-to-end scenario.
+4. **`done/0990-t3-mcp-ai-authoring.task.md`** (`architect` → `backend` → `frontend`): §6.3 and `mcp-recipes.md`.

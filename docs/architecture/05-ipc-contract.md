@@ -162,6 +162,7 @@ released, and `edit` only publishes when the closure reports a change (`state.rs
 | `setMasterVolume` | `volume: number`, `phase` | — | Task 0610 (F2.81); linear 0..=4; gesture; `invalidEdit` out of range |
 | `setMasterLimiter` | `enabled: boolean` | — | Task 0611; the −1 dBTP master true-peak limiter on/off; one history entry (`setMasterLimiter`), none when unchanged |
 | `renameProject` | `name` | — | Non-empty |
+| `setProjectMetadata` | `patch: MetadataPatch` (`title`, `description`, `hashtags`, `chapters`; `null` or left out = keep) | `MetadataView` as it is now | Task 0990 (F4.20); one history entry, none when unchanged; the answer lets *Copy* use a text saved a moment ago; `invalidEdit` over a limit |
 | `cancelGesture` | — | — | Escape, blur, lost pointer capture |
 | `undo` / `redo` | — | `bool` | `false` = nothing to do (no event) |
 | `jumpToHistory` | `index` | `bool` | Any number of steps as one revision |
@@ -649,7 +650,7 @@ report. A `mediaOffline` failure also marks the media offline (`project-changed`
 
 | View | Extra over the model | Deliberately absent |
 |---|---|---|
-| `ProjectView` | `openCompounds` (`{ clip, name }[]`, outermost first; empty = the main timeline): while it is not empty, `tracks`, `mainTrack`, `magnetic`, `markers` and `duration` are the open compound's; `duration` (also carries `masterVolume`, task 0610, and `masterLimiter`, task 0611) | `schemaVersion` |
+| `ProjectView` | `openCompounds` (`{ clip, name }[]`, outermost first; empty = the main timeline): while it is not empty, `tracks`, `mainTrack`, `magnetic`, `markers` and `duration` are the open compound's; `duration` (also carries `masterVolume`, task 0610, and `masterLimiter`, task 0611); `metadata: MetadataView` (task 0990): the project's YouTube texts, `uploadText` and `issues`, also inside a compound | `schemaVersion` |
 | `TrackView` | `audio` (the mixer strip, task 0730; absent while neutral) | — |
 | `ClipView` | `speedCurve` (absent for a constant speed; task 0640): `points` of the visible window for the editor and `map` (clip offset → media time, 8 entries per piece, linear between) for drawing; `source` is a view enum (`ClipSourceView`, exported as `ClipSource`) without the raw curve; its `compound` variant (task 0640) has `sourceIn`, `speed`, `reverse`, `contentDuration` and `clipCount`, never the clips inside; `sourceDuration` (trim limit: the media, or the content of a compound); `effects[].missing` (task 0540); `transition` (`TransitionView` with `missing`) and `handles` (video-track clips; task 0550) | — |
 | `LutView` | `missing` (the file did not read or parse this session) | `relative` path |

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::effects::{ClipAnimations, EffectInstance};
 use crate::media::{MediaAsset, MediaId, MediaPath};
+use crate::metadata::ProjectMetadata;
 use crate::props::{AudioProps, VisualProps};
 use crate::shape::ShapeStyle;
 use crate::speed_curve::SpeedCurve;
@@ -164,6 +165,10 @@ pub struct Project {
     /// order, unique ids. Omitted when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub object_removals: Vec<crate::removal::ObjectRemoval>,
+    /// The YouTube title, description, hashtags and chapters (F4.20, schema v27, design
+    /// `mcp-server.md` §6.3). Omitted when empty.
+    #[serde(default, skip_serializing_if = "ProjectMetadata::is_empty")]
+    pub metadata: ProjectMetadata,
     /// Linear gain of the whole mix before the final clamp, `0..=`[`crate::props::MAX_TRACK_VOLUME`]; 1 =
     /// unchanged (F2.81, schema v16). Not animatable. Absent in older files (= 1).
     #[serde(default = "unity")]
@@ -1343,6 +1348,7 @@ impl Project {
             tracked_regions: Vec::new(),
             motion_paths: Vec::new(),
             object_removals: Vec::new(),
+            metadata: ProjectMetadata::default(),
             master_volume: 1.0,
             master_limiter: true,
         }
@@ -1436,6 +1442,7 @@ impl Project {
             tracked_regions: self.tracked_regions.clone(),
             motion_paths: self.motion_paths.clone(),
             object_removals: self.object_removals.clone(),
+            metadata: self.metadata.clone(),
             master_volume: self.master_volume,
             master_limiter: self.master_limiter,
         })

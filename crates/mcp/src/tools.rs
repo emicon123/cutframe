@@ -25,7 +25,7 @@ pub fn all_tools() -> Vec<ToolDefinition> {
     vec![
         ToolDefinition {
             name: "get_project_summary",
-            description: "Read the open Cutframe project summary: resolution, fps, duration in seconds, playhead position, file path and unsaved changes, tracks (top to bottom, with muted/hidden/locked), clips (IDs, names, start/end in seconds, speed or speed curve points (x 0..=10000 over the clip, speed in percent), text, effects, transition into the next clip, shape style, colour, names of removedObjects), media count, and undo/redo availability. A clip's transform, volume, keyframes (atSec on the timeline) and in/out/combo animations are listed only when set: a value that is missing is the default (centred, scale 1, opacity 1, no crop, volume 1).",
+            description: "Read the open Cutframe project summary: resolution, fps, duration in seconds, playhead position, file path and unsaved changes, tracks (top to bottom, with muted/hidden/locked), clips (IDs, names, start/end in seconds, speed or speed curve points (x 0..=10000 over the clip, speed in percent), text, effects, transition into the next clip, shape style, colour, names of removedObjects), media count, undo/redo availability, and the YouTube metadata (title, description, hashtags, chapters) once it is written. A clip's transform, volume, keyframes (atSec on the timeline) and in/out/combo animations are listed only when set: a value that is missing is the default (centred, scale 1, opacity 1, no crop, volume 1).",
             input_schema: empty_object_schema(),
         },
         ToolDefinition {
@@ -343,6 +343,43 @@ pub fn all_tools() -> Vec<ToolDefinition> {
                     "width": { "type": "integer", "minimum": 16, "maximum": 7680 },
                     "height": { "type": "integer", "minimum": 16, "maximum": 4320 },
                     "fps": { "type": "integer", "enum": [24, 25, 30, 60] }
+                },
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "get_project_metadata",
+            description: "Read the YouTube texts stored in the project: title, description, hashtags (without #) and chapters (startSec, title), plus uploadText (description, chapters and hashtags as they go into YouTube's description field) and issues (what YouTube would object to).",
+            input_schema: empty_object_schema(),
+        },
+        ToolDefinition {
+            name: "set_project_metadata",
+            description: "Write the YouTube title, description, hashtags and chapters into the project (one undo step). Fields you leave out keep their value; an empty string or list clears one. The user sees, edits and copies them in the export dialog. Write them from get_transcript (generate_captions first when it is empty). Do not repeat the chapters or hashtags inside the description: they are added below it. YouTube shows chapters only when there are at least 3, the first at 0, each at least 10 seconds long. Returns the same as get_project_metadata.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string", "maxLength": 100, "description": "Video title, at most 100 characters, without < and >." },
+                    "description": { "type": "string", "maxLength": 5000, "description": "Description without chapters and hashtags; all together at most 5000 characters, without < and >." },
+                    "hashtags": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "maxItems": 60,
+                        "description": "Single words, with or without #. YouTube shows up to three by the title."
+                    },
+                    "chapters": {
+                        "type": "array",
+                        "maxItems": 100,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "startSec": { "type": "number", "minimum": 0.0, "description": "Timeline time in seconds; shown rounded down to a whole second." },
+                                "title": { "type": "string", "maxLength": 100 }
+                            },
+                            "required": ["startSec", "title"],
+                            "additionalProperties": false
+                        },
+                        "description": "The whole chapter list; replaces the one that is there."
+                    }
                 },
                 "additionalProperties": false
             }),

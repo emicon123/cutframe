@@ -18,6 +18,7 @@ mod keyframes;
 mod layout;
 mod linking;
 mod markers;
+mod metadata;
 mod motion;
 mod properties;
 mod removal;
@@ -68,6 +69,7 @@ pub use keyframes::{
 pub use layout::{ApplySplitLayout, Cell, SplitLayout};
 pub use linking::{DetachAudio, GroupClips, LinkClips, UngroupClips, UnlinkClips};
 pub use markers::{AddMarker, MarkerTarget, RemoveMarker, RenameClip, SetClipColor, UpdateMarker};
+pub use metadata::SetProjectMetadata;
 pub use motion::{AutoReframe, RemoveStabilization, StabilizeClip, split_at_scene_cuts};
 pub use properties::{
     PropertyKey, PropertyValue, ResetClipProperties, SetClipProperty, keyframe_time,
@@ -323,6 +325,8 @@ pub enum HistoryLabel {
     SetCutout,
     /// One stroke of the cutout brush, or clearing its marks (F4.02).
     CutoutMarks,
+    /// Changing the YouTube title, description, hashtags or chapters (F4.20).
+    SetProjectMetadata,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -363,6 +367,9 @@ pub enum CommandError {
     /// Project settings outside the supported ranges ([`ProjectSettings::validate`]).
     #[error("invalid project settings: {0}")]
     InvalidSettings(ValidationError),
+    /// The YouTube texts break their limits (F4.20).
+    #[error("{0}")]
+    InvalidMetadata(crate::metadata::MetadataError),
     /// A history jump to a point that is not in the history ([`crate::Document::jump_to`]).
     #[error("history point {index} is out of range (0..={len})")]
     HistoryOutOfRange { index: usize, len: usize },
@@ -1114,6 +1121,7 @@ mod tests {
             (HistoryLabel::RestoreVersion, "restoreVersion"),
             (HistoryLabel::CombineClips, "combineClips"),
             (HistoryLabel::UncombineClip, "uncombineClip"),
+            (HistoryLabel::SetProjectMetadata, "setProjectMetadata"),
         ];
         for (label, key) in keys {
             assert_eq!(serde_json::to_value(label).unwrap(), key);

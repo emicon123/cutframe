@@ -87,6 +87,7 @@ function withMedia(media: MediaView_Serialize[]): ProjectState {
       trackedRegions: [],
       masterVolume: 1,
       masterLimiter: true,
+      metadata: { title: "", description: "", hashtags: [], chapters: [], uploadText: "", issues: [] },
       openCompounds: [],
     },
     history: { canUndo: false, canRedo: false, undoLabel: null, redoLabel: null, entries: [], current: 0 },

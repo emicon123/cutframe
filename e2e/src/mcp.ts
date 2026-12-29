@@ -107,7 +107,7 @@ export type McpEdit = {
 
 /**
  * Import two films, cut, dissolve, zoom, animate, mute, add a shape, an adjustment layer, a title
- * and subtitles, save, export and open again, as the client of task 0920. Each edit has to show up
+ * and subtitles, write the YouTube texts, save, export and open again, as the client of task 0920. Each edit has to show up
  * in `get_project_summary`. `edit` runs one step; the caller may check undo around it.
  */
 export async function editThroughMcp(
@@ -229,6 +229,17 @@ export async function editThroughMcp(
   frames.titles = await mcp.frame(0.3);
   frames.mono = await mcp.frame((cut + end) / 2);
 
+  await edit("video details", async () => {
+    const answer = await mcp.call("set_project_metadata", {
+      title: "Zrobione przez AI",
+      description: "Krótki film.",
+      hashtags: ["#wideo", "test"],
+      chapters: [{ startSec: 0, title: "Początek" }],
+    });
+    expect(answer.uploadText).toBe("Krótki film.\n\n00:00 Początek\n\n#wideo #test");
+    expect(answer.issues.length).toBeGreaterThan(0);
+  });
+
   const srtPath = join(outDir, "mcp-out.srt");
   await mcp.call("export_subtitles", { path: srtPath, overwrite: true });
   expect(await mcp.refusal("export_subtitles", { path: srtPath })).toContain("overwrite");
@@ -261,5 +272,7 @@ export async function editThroughMcp(
   await mcp.call("open_project", { path: saved.filePath });
   const reopened = await summary();
   expect(reopened.tracks).toEqual(before.tracks);
+  expect(reopened.metadata).toEqual(before.metadata);
+  expect(reopened.metadata.hashtags).toEqual(["wideo", "test"]);
   return { projectPath: saved.filePath, exportPath, srtPath, durationSec: reopened.durationSec, frames };
 }
