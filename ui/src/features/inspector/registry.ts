@@ -2,6 +2,7 @@
  * The inspector's clip sections, in display order. Adding a section is one entry here; the shell
  * picks the sections the selection has in common (`visibleSections`).
  */
+import { canCutOut } from "@/features/cutout/cutoutStore";
 import { hasFraming } from "@/features/framing/framingStore";
 import { t } from "@/i18n";
 
@@ -9,6 +10,7 @@ import { AdjustSection } from "./AdjustSection";
 import { AudioEffectsSection } from "./AudioEffectsSection";
 import { AudioSection } from "./AudioSection";
 import { BeatsSection } from "./BeatsSection";
+import { CutoutSection } from "./CutoutSection";
 import { ChromaKeySection } from "./ChromaKeySection";
 import { AnimationSection } from "./AnimationSection";
 import { ClipSection } from "./ClipSection";
@@ -90,6 +92,8 @@ export const SECTIONS: readonly InspectorSection[] = [
     single: true,
     Component: EffectsSection,
   },
+  // Background removal and object cutout (F4.01, F4.02, task 0930): clips of video and photo files.
+  { id: "cutout", title: t.inspector.cutout.title, applies: canCutOut, Component: CutoutSection },
   // Masks and chroma key (F2.64-F2.66, task 0560): clips that draw.
   { id: "mask", title: t.inspector.mask.title, applies: hasVisual, Component: MaskSection },
   { id: "chromaKey", title: t.inspector.chromaKey.title, applies: hasVisual, Component: ChromaKeySection },

@@ -18,6 +18,7 @@ const SELF_EXPLAINING: ReadonlySet<ExportErrorKind> = new Set<ExportErrorKind>([
   "mediaOffline",
   "diskFull",
   "coverFailed",
+  "cutoutMissing",
 ]);
 
 /** The reason line of a failed export (export.md §5.3). */

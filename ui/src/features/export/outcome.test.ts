@@ -89,6 +89,7 @@ describe("exportEndToast", () => {
       "writeFailed",
       "gpu",
       "coverFailed",
+      "cutoutMissing",
       "internal",
     ];
     for (const kind of kinds) {
@@ -122,6 +123,7 @@ describe("exportEndToast", () => {
     expect(failed("encoderFailed")?.action).toBe("openLogs");
     expect(failed("internal")?.action).toBe("openLogs");
     expect(failed("coverFailed")?.action).toBeUndefined();
+    expect(failed("cutoutMissing")?.action).toBeUndefined();
   });
 
   it("words a failure without a report from its IpcError", () => {

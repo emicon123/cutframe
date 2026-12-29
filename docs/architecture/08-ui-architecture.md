@@ -604,6 +604,20 @@ selections and is hidden when every selected clip's media has a one-channel audi
   it (`showObjectRemoval`). `features/removal/objectRemoval.ts` holds the one running job, the chosen area and the
   toasts; `startRemovalSync` (from `App`) feeds the events. "Remove object…" in the clip menu brings the section into
   view (`uiStore.removalRequested`).
+- **Cutout** (F4.01, F4.02, task 0930, design `local-cutout.md` §7, `CutoutSection.tsx`, before Mask, for clips of
+  video and photo files): *Remove background* (the `cutout` package, first in the stack; off keeps its settings),
+  edge, feather, invert; for one clip the subject (people, or a tracked object of a video) with *Track object* and,
+  for an object, the *Keep* / *Remove* brushes and *Clear marks*. Subject and state also show while another package
+  with `EffectInfo.matte` uses the cutout. `features/cutout/cutoutStore.ts` mirrors `CutoutStates` (older revisions
+  dropped) and holds the one running job, the open download question and the armed brush;
+  `cutoutActions.ts` does an edit first and then `prepareCutouts`: `listCutoutModels`, `CutoutConsentDialog` when a
+  model it needs is missing, `startCutout`. A no leaves the effect on and the state `missing`. `applyEffect` starts it
+  for matte packages from the library, the inspector and a drop on the timeline. After a brush stroke nothing starts
+  by itself: *Update cutout* does. `startCutoutSync` (from `App`) feeds the events, follows a job from before a webview
+  reload, and puts the brush away on playback, on a selection change, when its object is gone and when another draw
+  mode is turned on. Rows of tracked objects get *Cut out*, and *Delete* is disabled while a cutout of the open
+  timeline shows the object. The export dialog names the clips that are not ready (`cutoutNotReady`), offers *Prepare
+  cutouts* for the whole project with its progress, and checks again when the states change.
 - **Framing** (F3.34, F3.40, F3.41, task 0770, design `motion-analysis.md` §9, `FramingSection.tsx`, after
   Transform, for clips of a video file): *Stabilise* (Off / Light / Medium / Strong; a plain edit when
   `ClipView.motionCovered`, else a job; "Measure the whole clip" when the clip was made longer), *Auto
@@ -830,7 +844,7 @@ guides, nothing is drawn in the DOM.
 | `manipulate.ts` (pure, tested) | `normalizeLayout` (drops non-finite points), `toWindow` (client → preview-window px: `(client − area) × dpr`), `hitLayer` (point in the convex quad, either winding; a selected layer under the pointer wins, else the top-most), `hitHandle` (rotation handle, then nearest corner, within 8 CSS px; never on a locked layer), `cornerCursor` (by the on-screen diagonal), the drag values (below) and move snapping |
 | `pointer.ts` | `attachPreviewPointer(element, deps)`: the state machine below, Ctrl+wheel zoom and panning; stores and IPC come in as `PreviewPointerDeps` (`appPointerDeps` in the app, fakes in tests). `PreviewArea`'s `usePreviewPointer` attaches it to the picture element |
 | `nativeInput.ts` | Windows, `native` mode: `preview-pointer` → `pointerdown/move/up/cancel` (`pointerId` 1, mouse), `wheel`, `dblclick` on the slot, client position `(round(slot.left × dpr) + x) / dpr`; blurs the focused element on `down`; a `MutationObserver` maps `style.cursor` to `PreviewCursor`. `pointer.ts` sets DOM pointer capture for trusted events only |
-| `overlaySync.ts` | `startPreviewSync()` (from `App`): `previewLayout` → `previewStore.layout`, `getPreviewLayout` once unless an event came first; `setPreviewOverlay({ selected, guides, pixelRatio, canvasGuides, mask, region, faces })` at start-up, on every selection change, on a `devicePixelRatio` change (window `resize`) and, through `setPreviewGuides`, on a guide change at most once per animation frame. `region` (task 0766, `regionTarget`) is the armed clip with the box being drawn (resent at most once per animation frame while dragging) or the selected tracked object's clip and id |
+| `overlaySync.ts` | `startPreviewSync()` (from `App`): `previewLayout` → `previewStore.layout`, `getPreviewLayout` once unless an event came first; `setPreviewOverlay({ selected, guides, pixelRatio, canvasGuides, mask, region, faces, cutout })` at start-up, on every selection change, on a `devicePixelRatio` change (window `resize`) and, through `setPreviewGuides`, on a guide change at most once per animation frame. `region` (task 0766, `regionTarget`) is the armed clip with the box being drawn (resent at most once per animation frame while dragging) or the selected tracked object's clip and id; `cutout` (task 0930, `cutoutTarget`) is the brush's clip, stroke and kind, and `region` is then `null` |
 
 **Track object draw mode** (task 0766). While `objectTracking.drawing` is set, `pointer.ts` shows a
 crosshair; a press (paused only; while playing it pauses) on the picture needs
@@ -839,6 +853,12 @@ source-UV box (`features/tracking/regionDraw.ts`: `uvAt` through the published m
 the picture, Shift = square in source pixels) sent as the overlay draft, and the release starts
 tracking when the box is at least 2 % per side; a smaller box or a plain click keeps the mode
 armed. No selection change and no gesture; Escape leaves the mode.
+
+**Cutout brush** (task 0930). While `cutoutStore.brush` is set, a press on the picture starts a stroke in the same
+source mapping (`PreviewLayout.region`, which the engine fills for `PreviewOverlay.cutout`), with a point every 2 CSS px,
+sent as the overlay's `draft` once per animation frame. The release sends at most 8 points evenly along it
+(`features/cutout/strokePoints.ts`) as `addCutoutMarks` with the time of the pressed frame; a click gives one. The brush
+stays on until Escape. A stroke whose brush went away meanwhile does not count.
 
 Drag values, all from the press-time layout and the start values, so every update is absolute
 (ADR-0006). Start values are the model's (`clip.visual.*.value`) for static properties; a keyframed

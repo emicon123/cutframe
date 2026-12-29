@@ -1,4 +1,4 @@
-import type { ExportCheck, ExportIssue, ExportTarget_Deserialize, MediaId } from "@/bindings";
+import type { ClipId, ExportCheck, ExportIssue, ExportTarget_Deserialize, MediaId } from "@/bindings";
 import { formatBytes } from "@/features/preferences/preferences";
 import { t } from "@/i18n";
 import { FLICKS_PER_SECOND, formatDuration, formatFrameRate, formatTimecode } from "@/lib/time";
@@ -80,14 +80,23 @@ export function isBlocking(issue: ExportIssue): boolean {
   return issue.kind !== "fileExists" && issue.kind !== "lowDiskSpace";
 }
 
-/** Readable text of an issue; `mediaName` names a media id from the project. */
-export function issueText(issue: ExportIssue, mediaName: (id: MediaId) => string): string {
+/**
+ * Readable text of an issue; `mediaName` names a media id from the project, `clipName` a clip, or gives
+ * `null` for one that is not in the open timeline.
+ */
+export function issueText(
+  issue: ExportIssue,
+  mediaName: (id: MediaId) => string,
+  clipName: (id: ClipId) => string | null = () => null,
+): string {
   const texts = t.export.issues;
   switch (issue.kind) {
     case "outputIsSource":
       return texts.outputIsSource(mediaName(issue.media));
     case "mediaOffline":
       return texts.mediaOffline(mediaName(issue.media));
+    case "cutoutNotReady":
+      return texts.cutoutNotReady(clipName(issue.clip));
     default:
       return texts[issue.kind];
   }
@@ -102,11 +111,12 @@ export function issueViews(
   check: ExportCheck,
   preset: PresetValue | null,
   mediaName: (id: MediaId) => string,
+  clipName?: (id: ClipId) => string | null,
 ): IssueView[] {
   const views: IssueView[] = check.issues.map((issue, index) => ({
     key: `${issue.kind}-${index}`,
     tone: isBlocking(issue) ? "error" : "warning",
-    text: issueText(issue, mediaName),
+    text: issueText(issue, mediaName, clipName),
     ...(issue.kind === "mediaOffline" ? { relink: issue.media } : {}),
   }));
   if (preset === "shorts") {

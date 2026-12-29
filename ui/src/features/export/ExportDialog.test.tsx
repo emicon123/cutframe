@@ -13,8 +13,10 @@ import {
   mockCommands,
   type MockCommandHandlers,
 } from "@/bindings";
+import { CutoutConsentDialog } from "@/features/cutout/CutoutConsentDialog";
+import { applyCutoutStates, useCutoutStore } from "@/features/cutout/cutoutStore";
 import { useRelinkStore } from "@/features/media-bin/relinkStore";
-import { projectState, S } from "@/features/inspector/testProject";
+import { clip, projectState, S, track } from "@/features/inspector/testProject";
 import { t } from "@/i18n";
 import { describeError } from "@/ipc/errors";
 import { jobResults } from "@/ipc/jobResults";
@@ -111,6 +113,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  useCutoutStore.setState(useCutoutStore.getInitialState(), true);
   useExportStore.setState(initialExportState);
   useAppStore.setState({ previewOccluders: 0 });
   useProjectStore.setState({ state: null });
@@ -159,6 +162,52 @@ describe("ExportDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: t.export.relink }));
     expect(useExportStore.getState().dialogOpen).toBe(false);
     expect(useRelinkStore.getState()).toMatchObject({ open: true, focus: "a" });
+  });
+
+  it("prepares the cutouts of the whole project and checks again when they are ready (task 0930)", async () => {
+    const state = projectState([track("main", "video", [clip("c1", { name: "Beach" })])]);
+    useProjectStore.setState({ state });
+    let ready = false;
+    const starts: unknown[] = [];
+    const notReady: ExportIssue[] = [
+      { kind: "cutoutNotReady", clip: "c1" },
+      { kind: "cutoutNotReady", clip: "inside" },
+    ];
+    setup({
+      checkExport: () => (ready ? result() : result(notReady, false)),
+      listCutoutModels: () => [],
+      startCutout: (args) => (starts.push(args), "cutout-1"),
+    });
+    expect(await screen.findByText(t.export.issues.cutoutNotReady("Beach"))).toBeTruthy();
+    expect(screen.getByText(t.export.issues.cutoutNotReady(null))).toBeTruthy();
+    expect(startButton()).toHaveProperty("disabled", true);
+    fireEvent.click(screen.getByTestId("export-prepare-cutouts"));
+    expect(await screen.findByTestId("export-cutout-progress")).toBeTruthy();
+    expect(starts).toEqual([{ clips: [], allowDownload: false }]);
+
+    ready = true;
+    await act(async () => {
+      jobResults.finished({ jobId: "cutout-1", result: { Ok: null } });
+      await Promise.resolve();
+      applyCutoutStates({ revision: 1, clips: [{ clip: "c1", state: { kind: "ready", gaps: false } }] });
+    });
+    await waitFor(() => expect(startButton()).toHaveProperty("disabled", false));
+    expect(screen.queryByTestId("export-prepare-cutouts")).toBeNull();
+  });
+
+  it("stays open below the question before a model download (task 0930)", async () => {
+    render(<CutoutConsentDialog />);
+    setup({
+      checkExport: () => result([{ kind: "cutoutNotReady", clip: "inside" }], false),
+      listCutoutModels: () => [{ model: "people", bytes: "1000", downloaded: false, partialBytes: null }],
+    });
+    fireEvent.click(await screen.findByTestId("export-prepare-cutouts"));
+    const no = await screen.findByTestId("cutout-consent-cancel");
+    fireEvent.pointerDown(no);
+    fireEvent.click(no);
+    await waitFor(() => expect(screen.queryByTestId("cutout-consent")).toBeNull());
+    expect(useExportStore.getState().dialogOpen).toBe(true);
+    expect(await screen.findByTestId("export-prepare-cutouts")).toBeTruthy();
   });
 
   it("starts the export, remembers the folder and closes", async () => {

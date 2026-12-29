@@ -10,6 +10,8 @@ import { startBeatSync } from "@/features/beats/beatSync";
 import { startFramingSync } from "@/features/framing/framingSync";
 import { startCaptionSync } from "@/features/captions/captionSync";
 import { TranscriptionDialog } from "@/features/captions/TranscriptionDialog";
+import { startCutoutSync } from "@/features/cutout/cutoutActions";
+import { CutoutConsentDialog } from "@/features/cutout/CutoutConsentDialog";
 import { startFaceBlurSync } from "@/features/effects/faceBlur";
 import { EditorLayout } from "@/features/editor/EditorLayout";
 import { installShortcuts } from "@/features/editor/shortcuts";
@@ -55,6 +57,7 @@ export function App() {
   useEffect(() => startFaceBlurSync(), []);
   useEffect(() => startObjectTrackingSync(), []);
   useEffect(() => startRemovalSync(), []);
+  useEffect(() => startCutoutSync(), []);
   useEffect(() => startMeterSync(), []);
   useEffect(() => startLoudnessSync(), []);
   useEffect(() => startSoundJobSync(), []);
@@ -89,6 +92,7 @@ export function App() {
       <ShortcutsDialog />
       <ExportDialog />
       <TranscriptionDialog />
+      <CutoutConsentDialog />
       <RecoveryDialog />
       {/* Before the unsaved prompt: quitting asks about the export first. */}
       <QuitExportDialog />

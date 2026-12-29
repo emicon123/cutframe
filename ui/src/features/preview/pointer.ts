@@ -20,6 +20,8 @@
  *   armed clip's source picture (the draft the engine draws), and the release starts tracking when
  *   the box is big enough; otherwise the mode stays armed. No selection change, no move gesture;
  *   Escape leaves the mode.
+ * - The cutout brush (task 0930) paints on the armed clip in the same way: every press and drag is one
+ *   stroke, drawn by the engine, and the release adds it. The brush stays on for the next stroke.
  *
  * The values come from the pure functions of `manipulate.ts`; stores and IPC come in as `deps`.
  */
@@ -44,9 +46,13 @@ import {
   movedMaskCenter,
   rotatedMask,
   type ScreenMask,
+  uvAt,
 } from "@/features/compositing/mask";
 import { pickKeyColor } from "@/features/compositing/compositingActions";
 import { canvasPointAt, disarmEyedropper, eyedropperStore } from "@/features/compositing/eyedropper";
+import { paintCutout } from "@/features/cutout/cutoutActions";
+import { brushTarget, disarmBrush, setBrushStroke } from "@/features/cutout/cutoutStore";
+import { extendStroke } from "@/features/cutout/strokePoints";
 import { animKeyOf, editAt, isAnimated } from "@/features/keyframes/keyframes";
 import { editTextClip } from "@/features/text/addText";
 import { DRAG_THRESHOLD } from "@/features/timeline/hitTest";
@@ -149,6 +155,13 @@ export type PreviewPointerDeps = {
   /** A box big enough was released: tracking starts (and the mode ends). */
   track?: (clip: ClipId, box: RegionBox) => void;
   disarmRegion?: () => void;
+  /** The armed cutout brush (task 0930): the clip and the time of the painted frame, or `null`. */
+  brush?: () => { clip: ClipId; at: Time } | null;
+  /** The stroke being painted (source UV), empty when there is none (any more). */
+  setStroke?: (stroke: readonly Point[]) => void;
+  /** A stroke on the frame at `at` was released. */
+  paint?: (clip: ClipId, at: Time, stroke: readonly Point[]) => void;
+  disarmBrush?: () => void;
   /** A click on a found face's box ticks or unticks it (task 0775). */
   toggleFace?: (region: TrackedRegionId) => void;
 };
@@ -269,8 +282,15 @@ export const appPointerDeps: PreviewPointerDeps = {
   setDraft: setTrackingDraft,
   track: (clip, box) => void startTracking(clip, box),
   disarmRegion: disarmTracking,
+  brush: brushTarget,
+  setStroke: setBrushStroke,
+  paint: (clip, at, stroke) => void paintCutout(clip, at, stroke),
+  disarmBrush,
   toggleFace,
 };
+
+/** The pointer travel (CSS px) after which a stroke gets its next point. */
+const STROKE_STEP = 2;
 
 /** Ctrl+wheel travel (CSS px of `deltaY`) per zoom step; one mouse notch is about 100. */
 const WHEEL_STEP = 50;
@@ -325,6 +345,16 @@ type State =
       aspect: number;
       dragging: boolean;
     }
+  /** A stroke of the cutout brush; `last` is the client point of its newest point. */
+  | {
+      mode: "brush";
+      pointerId: number;
+      last: Point;
+      region: ScreenRegion;
+      clip: ClipId;
+      at: Time;
+      stroke: readonly Point[];
+    }
   /** A drag Escape or blur cancelled: ignore the pointer until it is released. */
   | { mode: "done"; pointerId: number };
 
@@ -370,7 +400,7 @@ export function attachPreviewPointer(
   };
 
   const hover = (event: PointerEvent) => {
-    if (deps.eyedropper?.() || deps.regionDraw?.()) {
+    if (deps.eyedropper?.() || deps.regionDraw?.() || deps.brush?.()) {
       setCursor("crosshair");
       return;
     }
@@ -575,6 +605,18 @@ export function attachPreviewPointer(
       };
       return;
     }
+    const brush = deps.brush?.();
+    if (brush) {
+      event.preventDefault();
+      const region = layout.region;
+      const point = region?.clip === brush.clip ? uvAt(region, p0) : null;
+      if (!region || !point) return;
+      capture(event);
+      const last = { x: event.clientX, y: event.clientY };
+      state = { mode: "brush", pointerId: event.pointerId, last, region, ...brush, stroke: [point] };
+      deps.setStroke?.(state.stroke);
+      return;
+    }
     const target = targetAt(layout, p0);
     const face = faceAt(layout, p0, target);
     if (face) {
@@ -653,6 +695,21 @@ export function attachPreviewPointer(
         deps.setDraft?.(boxFromDrag(s.region, s.p0, here(event), event.shiftKey, s.aspect));
         return;
       }
+      case "brush": {
+        if (event.pointerId !== s.pointerId) return;
+        // Put away meanwhile (another clip selected, playback, undo): the stroke does not count.
+        if (deps.brush?.()?.clip !== s.clip) {
+          state = { mode: "done", pointerId: s.pointerId };
+          return;
+        }
+        if (Math.hypot(event.clientX - s.last.x, event.clientY - s.last.y) < STROKE_STEP) return;
+        const point = uvAt(s.region, here(event));
+        if (!point) return;
+        const stroke = extendStroke(s.stroke, point);
+        state = { ...s, last: { x: event.clientX, y: event.clientY }, stroke };
+        deps.setStroke?.(stroke);
+        return;
+      }
       case "pan": {
         if (event.pointerId !== s.pointerId) return;
         const dpr = deps.dpr();
@@ -688,6 +745,10 @@ export function attachPreviewPointer(
       if (box && isBigEnough(box)) deps.track?.(s.clip, box);
       else deps.setDraft?.(null);
     }
+    if (s.mode === "brush") {
+      if (deps.brush?.()?.clip === s.clip) deps.paint?.(s.clip, s.at, s.stroke);
+      deps.setStroke?.([]);
+    }
     reset();
     // Untrusted events come from `nativeInput.ts`; the shell holds the native capture for them.
     if (event.isTrusted && element.hasPointerCapture(event.pointerId)) {
@@ -698,6 +759,7 @@ export function attachPreviewPointer(
   const onLost = (event: PointerEvent) => {
     if (!ownPointer(event)) return;
     if (state.mode === "region") deps.setDraft?.(null);
+    if (state.mode === "brush") deps.setStroke?.([]);
     cancelDrag({ mode: "idle" });
     reset();
   };
@@ -722,6 +784,13 @@ export function attachPreviewPointer(
       setCursor(idleCursor());
       return;
     }
+    if (event.key === "Escape" && (state.mode === "brush" || (state.mode === "idle" && deps.brush?.()))) {
+      event.preventDefault();
+      deps.disarmBrush?.();
+      state = state.mode === "brush" ? { mode: "done", pointerId: state.pointerId } : state;
+      setCursor(idleCursor());
+      return;
+    }
     if (event.key !== "Escape" || state.mode !== "drag") return;
     event.preventDefault();
     cancelDrag({ mode: "done", pointerId: state.drag.pointerId });
@@ -732,10 +801,15 @@ export function attachPreviewPointer(
       deps.setDraft?.(null);
       state = { mode: "done", pointerId: state.pointerId };
     }
+    if (state.mode === "brush") {
+      deps.setStroke?.([]);
+      state = { mode: "done", pointerId: state.pointerId };
+    }
   };
 
   const onDoubleClick = (event: MouseEvent) => {
-    if (event.button !== 0 || deps.playing() || !deps.editText || deps.regionDraw?.()) return;
+    if (event.button !== 0 || deps.playing() || !deps.editText || deps.regionDraw?.() || deps.brush?.())
+      return;
     if (faceAt(deps.layout(), here(event), null)) return;
     const layer = hitLayer(deps.layout(), here(event), deps.selection());
     if (layer) deps.editText(layer.clip);
@@ -745,7 +819,8 @@ export function attachPreviewPointer(
     if (!isZoomWheel(event)) return;
     // No page zoom, ever.
     event.preventDefault();
-    if (state.mode === "drag" || state.mode === "pressed" || state.mode === "region") return;
+    if (state.mode === "drag" || state.mode === "pressed") return;
+    if (state.mode === "region" || state.mode === "brush") return;
     wheel += event.deltaY;
     if (Math.abs(wheel) < WHEEL_STEP) return;
     const direction = wheel < 0 ? 1 : -1;

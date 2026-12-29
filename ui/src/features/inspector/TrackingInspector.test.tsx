@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { type EffectInfo_Serialize, mockCommands, type TrackedRegionView_Serialize } from "@/bindings";
+import { useCutoutStore } from "@/features/cutout/cutoutStore";
 import { useFaceBlurStore } from "@/features/effects/faceBlur";
 import { useLibraryStore } from "@/features/library/libraryStore";
 import { useTrackingStore } from "@/features/tracking/objectTracking";
@@ -113,6 +114,9 @@ beforeEach(() => {
   mockCommands({
     startObjectTracking: record("startObjectTracking", "job-1"),
     cancelJob: record("cancelJob"),
+    listCutoutModels: () => [],
+    setCutoutSubject: record("setCutoutSubject"),
+    startCutout: record("startCutout", "job-2"),
     renameTrackedRegion: record("renameTrackedRegion"),
     removeTrackedRegion: record("removeTrackedRegion"),
     blurTrackedRegions: record("blurTrackedRegions", ["fx-2"]),
@@ -130,6 +134,7 @@ afterEach(() => {
     setPlayhead(0);
   });
   useTrackingStore.setState({ drawing: null, draft: null, job: null, selected: null });
+  useCutoutStore.setState(useCutoutStore.getInitialState(), true);
   useFaceBlurStore.setState({ job: null, mode: "blur", strength: null });
   useProjectStore.setState({ state: null });
   vi.unstubAllGlobals();
@@ -193,6 +198,29 @@ describe("Tracked objects section (F3.38)", () => {
       { request: { clip: "video", regions: ["r1"], mode: "blur", strength: 0.04 } },
     ]);
     expect(sent("removeTrackedRegion")).toEqual([{ region: "r1" }]);
+  });
+
+  it("cuts an object out, and keeps one that a cutout shows from being deleted (task 0930)", async () => {
+    show("video");
+    fireEvent.click(
+      within(screen.getByTestId("tracked-object-row-r2")).getByTestId("tracked-object-cut-out"),
+    );
+    await settle();
+    expect(sent("setCutoutSubject")).toEqual([
+      { clip: "video", subject: { kind: "object", region: "r2" }, removeBackground: true },
+    ]);
+    expect(sent("startCutout")).toEqual([{ clips: ["video"], allowDownload: false }]);
+
+    const state = structuredClone(useProjectStore.getState().state);
+    const cut = state?.project.tracks[0]?.clips[0];
+    if (!state || !cut) throw new Error("no clip");
+    cut.visual = visual({ cutout: { kind: "object", region: "r2" } });
+    act(() => useProjectStore.setState({ state }));
+    const button = (id: string) =>
+      within(screen.getByTestId(`tracked-object-row-${id}`)).getByTestId("tracked-object-delete");
+    expect(button("r2")).toBeDisabled();
+    expect(button("r2").parentElement?.title).toBe(t.inspector.cutout.regionInUse);
+    expect(button("r1")).toBeEnabled();
   });
 
   it("shows the empty list text", () => {

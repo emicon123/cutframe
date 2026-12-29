@@ -6,7 +6,7 @@ import { jobStageText, t } from "@/i18n";
 import type { TranscriptionJob } from "./captionStore";
 
 export type JobView = {
-  /** The stage, translated ("Downloading the speech model"); "Starting…" before the first event. */
+  /** The stage, translated ("Downloading the model"); "Starting…" before the first event. */
   stage: string;
   /** 0..=100, `null` while unknown. */
   percent: number | null;

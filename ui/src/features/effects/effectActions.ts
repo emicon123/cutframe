@@ -3,15 +3,23 @@
  * one command and one history entry; a slider drag is one gesture (ADR-0006).
  */
 import { type ClipId, commands, type EditPhase, type EffectInstanceRef, type ParamValue } from "@/bindings";
+import { prepareForEffect } from "@/features/cutout/cutoutActions";
+import { useLibraryStore } from "@/features/library/libraryStore";
 import { beginGesture } from "@/ipc/gesture";
 import { run } from "@/stores/appStore";
 import { playheadStore } from "@/stores/playheadStore";
 
 const playhead = () => playheadStore.getState().time;
 
-/** Appends the package `effect` to the stacks of `clips` (the same effect may be there already). */
-export function applyEffect(clips: readonly ClipId[], effect: string): Promise<null | undefined> {
-  return run(commands.addEffect([...clips], effect, null, null));
+/**
+ * Appends the package `effect` to the stacks of `clips` (the same effect may be there already). One
+ * that reads the clip's cutout also starts preparing it.
+ */
+export async function applyEffect(clips: readonly ClipId[], effect: string): Promise<null | undefined> {
+  const added = await run(commands.addEffect([...clips], effect, null, null));
+  const info = useLibraryStore.getState().effects?.find((each) => each.id === effect);
+  if (added !== undefined && info?.matte) prepareForEffect(clips);
+  return added;
 }
 
 export function removeEffect(ref: EffectInstanceRef): void {

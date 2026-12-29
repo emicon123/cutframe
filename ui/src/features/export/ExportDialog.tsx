@@ -28,8 +28,12 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { burnInSummary } from "@/features/captions/captions";
 import { missingLutsInUse } from "@/features/looks/looks";
 import { openRelink } from "@/features/media-bin/relinkStore";
+import { cancelCutout, prepareCutouts } from "@/features/cutout/cutoutActions";
+import { CutoutConsentDialog } from "@/features/cutout/CutoutConsentDialog";
+import { useCutoutStore } from "@/features/cutout/cutoutStore";
+import { InlineJobProgress } from "@/features/jobs/InlineJobProgress";
 import { usePreviewOccluder } from "@/features/preview/occlusion";
-import { t } from "@/i18n";
+import { jobStageText, t } from "@/i18n";
 import { describeError, isIpcError, logError } from "@/ipc/errors";
 import { openDialog } from "@/lib/dialogs";
 import { formatFrameRate, formatTimecode } from "@/lib/time";
@@ -38,7 +42,14 @@ import { playheadStore } from "@/stores/playheadStore";
 import { useProjectStore } from "@/stores/projectStore";
 import { timelineViewStore } from "@/stores/timelineViewStore";
 
-import { closeExportDialog, mediaName, setCapabilities, startExportJob, useExportStore } from "./exportStore";
+import {
+  clipName,
+  closeExportDialog,
+  mediaName,
+  setCapabilities,
+  startExportJob,
+  useExportStore,
+} from "./exportStore";
 import { defaultExportFolder, rememberFolder } from "./folder";
 import { Field } from "./Field";
 import { PresetField } from "./PresetField";
@@ -158,11 +169,14 @@ function ExportFormView({ project }: { project: ProjectView }) {
     };
   }, []);
 
+  const cutouts = useCutoutStore((s) => s.revision);
+
   const request = buildRequest(form);
   const requestKey = request.ok ? JSON.stringify(request.settings) : null;
 
   // Debounced; a newer change or the dialog closing drops an answer still in flight. The project
-  // revision (a relink, media going offline) and the probe finishing re-check the same settings.
+  // revision (a relink, media going offline), the probe finishing and a cutout that got ready re-check
+  // the same settings.
   useEffect(() => {
     if (requestKey === null) return;
     let live = true;
@@ -177,7 +191,7 @@ function ExportFormView({ project }: { project: ProjectView }) {
       live = false;
       window.clearTimeout(timer);
     };
-  }, [requestKey, revision, capabilities?.probed]);
+  }, [requestKey, revision, capabilities?.probed, cutouts]);
 
   const current = checked !== null && checked.key === requestKey ? checked : null;
   // An older answer stays (dimmed) while the next check runs, but only one for the same target.
@@ -250,7 +264,7 @@ function ExportFormView({ project }: { project: ProjectView }) {
   const hevc = hevcAvailable(capabilities);
   const encoders = availableEncoders(capabilities, form.video.codec);
   const autoEncoder = form.video.encoder === null ? (currentCheck?.encoder ?? null) : null;
-  const issues = check ? issueViews(check, form.kind === "video" ? label : null, mediaName) : [];
+  const issues = check ? issueViews(check, form.kind === "video" ? label : null, mediaName, clipName) : [];
 
   return (
     <form
@@ -538,7 +552,9 @@ function ExportFormView({ project }: { project: ProjectView }) {
             ))}
           </ul>
         )}
+        {check?.issues.some((issue) => issue.kind === "cutoutNotReady") && <PrepareCutouts />}
       </section>
+      <CutoutConsentDialog inExport />
 
       {startError && (
         <p role="alert" className="text-sm text-destructive">
@@ -601,6 +617,36 @@ function MissingLutsLine({ project }: { project: ProjectView }) {
       <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
       <span className="flex-1">{t.export.missingLuts(count)}</span>
     </p>
+  );
+}
+
+/** Prepares every cutout of the project from here; the dialog checks again when they are ready. */
+function PrepareCutouts() {
+  const job = useCutoutStore((s) => s.job);
+  const tc = t.inspector.cutout;
+  if (job)
+    return (
+      <InlineJobProgress
+        label={job.stage === "downloadingModel" ? jobStageText(job.stage) : tc.running}
+        progress={job.progress}
+        cancelling={job.cancelling}
+        onCancel={cancelCutout}
+        testId="export-cutout-progress"
+      />
+    );
+  return (
+    <div className="grid justify-items-start gap-1">
+      <Button
+        type="button"
+        variant="outline"
+        size="xs"
+        data-testid="export-prepare-cutouts"
+        onClick={() => void prepareCutouts([])}
+      >
+        {tc.prepareAll}
+      </Button>
+      <p className="text-xs text-muted-foreground">{tc.duration}</p>
+    </div>
   );
 }
 

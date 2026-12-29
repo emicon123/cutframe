@@ -122,6 +122,7 @@ describe("issues", () => {
     { kind: "lowDiskSpace" },
     { kind: "invalidRange" },
     { kind: "coverMissing" },
+    { kind: "cutoutNotReady", clip: "c" },
   ];
 
   it("words every issue, naming the media from the project", () => {
@@ -133,6 +134,13 @@ describe("issues", () => {
     expect(issueText({ kind: "fileLocked" }, mediaName)).toBe(t.export.issues.fileLocked);
     expect(issueText({ kind: "invalidRange" }, mediaName)).toBe(t.export.issues.invalidRange);
     expect(issueText({ kind: "coverMissing" }, mediaName)).toBe(t.export.issues.coverMissing);
+  });
+
+  it("names the clip of a cutout that is not ready, if it is in the open timeline", () => {
+    const issue: ExportIssue = { kind: "cutoutNotReady", clip: "c" };
+    const texts = t.export.issues;
+    expect(issueText(issue, mediaName, () => "Beach")).toBe(texts.cutoutNotReady("Beach"));
+    expect(issueText(issue, mediaName, () => null)).toBe(texts.cutoutNotReady(null));
   });
 
   it("blocks on everything but an existing file and low disk space", () => {

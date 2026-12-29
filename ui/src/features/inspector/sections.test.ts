@@ -158,6 +158,7 @@ describe("visibleSections", () => {
       ["filter", ["video"]],
       ["adjust", ["video"]],
       ["effects", ["video"]],
+      ["cutout", ["video"]],
       ["mask", ["video"]],
       ["chromaKey", ["video"]],
       ["audio", ["video"]],

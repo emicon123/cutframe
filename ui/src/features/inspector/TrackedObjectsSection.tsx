@@ -3,7 +3,7 @@
  * "Track object" arms the draw mode on the preview; while the clip's tracking job runs, its
  * progress and Cancel. Below, the tracked objects of the clip's media inside its used part: a
  * click selects one (its box is drawn on the paused preview), a double-click renames it, and each
- * row can blur or delete its object.
+ * row can cut out, blur or delete its object.
  */
 import { Trash2 } from "lucide-react";
 import { useStore } from "zustand";
@@ -11,6 +11,8 @@ import { useShallow } from "zustand/react/shallow";
 
 import type { TrackedRegionView } from "@/bindings";
 import { Button } from "@/components/ui/button";
+import { cutOutObject } from "@/features/cutout/cutoutActions";
+import { canCutOut, regionsInUse } from "@/features/cutout/cutoutStore";
 import { strengthRange } from "@/features/effects/faceBlur";
 import {
   armTracking,
@@ -28,12 +30,14 @@ import { blurTrackedObject, removeTrackedObject } from "@/features/tracking/trac
 import { t } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { playheadStore } from "@/stores/playheadStore";
+import { useProjectStore } from "@/stores/projectStore";
 
 import { useLookCatalog } from "./lookFields";
 import { RegionName } from "./RegionName";
 import type { InspectorItem } from "./sections";
 
 const tt = t.inspector.tracking;
+const tc = t.inspector.cutout;
 
 export function TrackedObjectsSection({
   item,
@@ -49,6 +53,7 @@ export function TrackedObjectsSection({
   // Re-renders only when the playhead enters or leaves the clip.
   const playheadOver = useStore(playheadStore, (s) => playheadInside(clip, s.time));
   const { effects } = useLookCatalog();
+  const tracks = useProjectStore((s) => s.state?.project.tracks);
   if (!canTrackObjects(item)) return null;
   const byId = new Map(regions.map((region) => [region.id, region]));
   // Faces have their own list, under Blur faces.
@@ -57,6 +62,7 @@ export function TrackedObjectsSection({
   const armed = drawing?.clip === clip.id;
   const reason = trackDisabledReason(item, job, playheadOver);
   const strength = strengthRange(effects).default;
+  const inUse = regionsInUse(tracks ?? []);
 
   return (
     <div className="flex flex-col gap-2 rounded-md border p-2" data-testid="tracked-objects-section">
@@ -100,6 +106,8 @@ export function TrackedObjectsSection({
               region={region}
               selected={selected?.clip === clip.id && selected.region === region.id}
               locked={item.track.locked}
+              inUse={inUse.has(region.id)}
+              onCutOut={canCutOut(item) ? () => void cutOutObject(clip.id, region.id) : null}
               onSelect={() => selectTrackedRegion({ clip: clip.id, region: region.id })}
               onBlur={() => blurTrackedObject(clip.id, region.id, strength)}
             />
@@ -114,12 +122,18 @@ function TrackedObjectRow({
   region,
   selected,
   locked,
+  inUse,
+  onCutOut,
   onSelect,
   onBlur,
 }: {
   region: TrackedRegionView;
   selected: boolean;
   locked: boolean;
+  /** A cutout shows it: it cannot be deleted. */
+  inUse: boolean;
+  /** `null`: this clip cannot be cut out. */
+  onCutOut: (() => void) | null;
   onSelect: () => void;
   onBlur: () => void;
 }) {
@@ -131,6 +145,19 @@ function TrackedObjectRow({
       data-selected={selected}
     >
       <RegionName region={region} pressed={selected} onClick={onSelect} />
+      {onCutOut && (
+        <Button
+          size="xs"
+          variant="outline"
+          aria-label={tc.cutOutLabel(label)}
+          title={tc.cutOutLabel(label)}
+          disabled={locked}
+          data-testid="tracked-object-cut-out"
+          onClick={onCutOut}
+        >
+          {tc.cutOut}
+        </Button>
+      )}
       <Button
         size="xs"
         variant="outline"
@@ -142,16 +169,19 @@ function TrackedObjectRow({
       >
         {tt.blur}
       </Button>
-      <Button
-        size="icon-xs"
-        variant="ghost"
-        aria-label={tt.removeLabel(label)}
-        title={tt.removeLabel(label)}
-        data-testid="tracked-object-delete"
-        onClick={() => removeTrackedObject(region.id)}
-      >
-        <Trash2 aria-hidden />
-      </Button>
+      {/* A disabled button gets no pointer events, so the reason sits on a wrapper. */}
+      <span title={inUse ? tc.regionInUse : tt.removeLabel(label)}>
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          aria-label={tt.removeLabel(label)}
+          disabled={inUse}
+          data-testid="tracked-object-delete"
+          onClick={() => removeTrackedObject(region.id)}
+        >
+          <Trash2 aria-hidden />
+        </Button>
+      </span>
     </li>
   );
 }

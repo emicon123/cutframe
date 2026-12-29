@@ -2,6 +2,7 @@ import { create } from "zustand";
 
 import {
   commands,
+  type ClipId,
   type ExportCapabilities,
   type ExportReport,
   type ExportSettings_Deserialize,
@@ -12,6 +13,7 @@ import {
   type LoudnessMeasurement,
   type MediaId,
 } from "@/bindings";
+import { clipLabel } from "@/features/timeline/renderer";
 import { t } from "@/i18n";
 import { run } from "@/stores/appStore";
 import { showMainTimeline } from "@/stores/openTimeline";
@@ -217,6 +219,13 @@ const dispatch = (action: ExportAction) => useExportStore.getState().dispatch(ac
 export function mediaName(id: MediaId): string {
   const media = useProjectStore.getState().state?.project.media.find((m) => m.id === id);
   return media?.fileName ?? t.export.unknownMedia;
+}
+
+/** The name of a clip of the open timeline; `null` for one inside a compound clip that is not open. */
+export function clipName(id: ClipId): string | null {
+  const tracks = useProjectStore.getState().state?.project.tracks ?? [];
+  const clip = tracks.flatMap((track) => track.clips).find((c) => c.id === id);
+  return clip ? clipLabel(clip) : null;
 }
 
 /**

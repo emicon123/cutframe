@@ -9,7 +9,8 @@
  *   on a guide change at most once per animation frame. It also carries the tracking box (task
  *   0766): the armed clip with the box being drawn (at most once per animation frame while
  *   dragging), or the selected tracked object's box; and the numbered boxes of the faces to
- *   choose from while their list is open (task 0775).
+ *   choose from while their list is open (task 0775); and the marks and the stroke of the cutout
+ *   brush while it is on (task 0930).
  * - `previewLayout` events land in `previewStore.layout`; `getPreviewLayout` fills it once at
  *   start-up unless an event came first.
  */
@@ -22,6 +23,7 @@ import {
   type TrackView_Serialize,
 } from "@/bindings";
 import { instanceOf, MASK_ID } from "@/features/compositing/mask";
+import { cutoutTarget, useCutoutStore } from "@/features/cutout/cutoutStore";
 import { facesTarget, useFaceChoiceStore } from "@/features/tracking/faceChoice";
 import { regionTarget, useTrackingStore } from "@/features/tracking/objectTracking";
 import { logError } from "@/ipc/errors";
@@ -38,6 +40,7 @@ let sentRatio = 1;
 let sentMask: string | null = null;
 let sentRegion: string | null = null;
 let sentFaces: string | null = null;
+let sentCutout: string | null = null;
 
 /**
  * The mask of the one selected clip that draws (its linked audio aside), or `null`: its handles
@@ -60,12 +63,17 @@ export function maskTarget(
 const currentMask = () =>
   maskTarget(useProjectStore.getState().state?.project.tracks ?? [], selectionStore.getState().clips);
 
+const currentCutout = () => cutoutTarget(useCutoutStore.getState());
+
+/** None while the cutout brush is on: the layout then maps the painted clip, without a yellow box. */
 const currentRegion = () =>
-  regionTarget(
-    useTrackingStore.getState(),
-    useProjectStore.getState().state?.project.tracks ?? [],
-    selectionStore.getState().clips,
-  );
+  useCutoutStore.getState().brush
+    ? null
+    : regionTarget(
+        useTrackingStore.getState(),
+        useProjectStore.getState().state?.project.tracks ?? [],
+        selectionStore.getState().clips,
+      );
 
 const currentFaces = () => {
   const project = useProjectStore.getState().state?.project;
@@ -87,6 +95,8 @@ function sendOverlay(): void {
   sentRegion = JSON.stringify(region);
   const faces = currentFaces();
   sentFaces = JSON.stringify(faces);
+  const cutout = currentCutout();
+  sentCutout = JSON.stringify(cutout);
   commands
     .setPreviewOverlay({
       selected: [...selectionStore.getState().clips],
@@ -96,6 +106,7 @@ function sendOverlay(): void {
       mask,
       region,
       faces,
+      cutout,
     })
     .catch(logTransportError("setPreviewOverlay"));
 }
@@ -163,6 +174,10 @@ export function startPreviewSync(): () => void {
   const stopFaces = useFaceChoiceStore.subscribe(() => {
     if (JSON.stringify(currentFaces()) !== sentFaces) sendNextFrame();
   });
+  // The cutout brush turned on or off, and its stroke (once per frame while painting).
+  const stopCutout = useCutoutStore.subscribe(() => {
+    if (JSON.stringify(currentCutout()) !== sentCutout) sendNextFrame();
+  });
   const stopGuides = usePreviewStore.subscribe((s, before) => {
     if (s.guides !== before.guides) sendOverlay();
   });
@@ -182,6 +197,7 @@ export function startPreviewSync(): () => void {
     stopProject();
     stopTracking();
     stopFaces();
+    stopCutout();
     stopGuides();
     window.removeEventListener("resize", onResize);
     stopRatio();

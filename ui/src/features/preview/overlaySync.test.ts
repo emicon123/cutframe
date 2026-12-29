@@ -12,6 +12,7 @@ import {
   armTracking,
   useTrackingStore,
 } from "@/features/tracking/objectTracking";
+import { armBrush, disarmBrush, setBrushStroke } from "@/features/cutout/cutoutStore";
 import { listFaces, toggleFace, useFaceChoiceStore } from "@/features/tracking/faceChoice";
 import { clip, projectState, track } from "@/features/inspector/testProject";
 import { useProjectStore } from "@/stores/projectStore";
@@ -90,6 +91,7 @@ describe("preview overlay sync", () => {
         mask: null,
         region: null,
         faces: null,
+        cutout: null,
       },
     ]);
   });
@@ -153,6 +155,34 @@ describe("preview overlay sync", () => {
     nextFrame();
     await vi.waitFor(() => expect(sent).toHaveLength(4));
     expect(sent[3]?.region).toBeNull();
+  });
+
+  it("sends the cutout brush and its stroke once per frame, without a tracking box (task 0930)", async () => {
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    const state = projectState([track("main", "video", [clip("a", { trackedRegions: ["r1"] })])]);
+    useProjectStore.setState({ state });
+    useTrackingStore.setState({ selected: { clip: "a", region: "r1" } });
+    nextFrame();
+    await vi.waitFor(() => expect(sent.at(-1)?.region).toMatchObject({ tracked: "r1" }));
+    armBrush("a", false);
+    nextFrame();
+    await vi.waitFor(() => expect(sent.at(-1)?.cutout).toEqual({ clip: "a", draft: [], keep: false }));
+    expect(sent.at(-1)?.region).toBeNull();
+    const before = sent.length;
+    setBrushStroke([{ x: 0.1, y: 0.1 }]);
+    const stroke = [
+      { x: 0.1, y: 0.1 },
+      { x: 0.2, y: 0.1 },
+    ];
+    setBrushStroke(stroke);
+    nextFrame();
+    await vi.waitFor(() => expect(sent).toHaveLength(before + 1));
+    expect(sent.at(-1)?.cutout?.draft).toEqual(stroke);
+    disarmBrush();
+    nextFrame();
+    await vi.waitFor(() => expect(sent.at(-1)?.cutout).toBeNull());
+    expect(sent.at(-1)?.region).toMatchObject({ tracked: "r1" });
+    useProjectStore.setState({ state: null });
   });
 
   it("sends the boxes of the listed clip's faces, and a ticked one again (task 0775)", async () => {

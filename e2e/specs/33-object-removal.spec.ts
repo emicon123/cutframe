@@ -17,6 +17,7 @@ import {
   importMedia,
   mainTrack,
   newProject,
+  sourceMapping,
   waitForSnapshot,
 } from "../src/ui.ts";
 
@@ -26,18 +27,7 @@ const removals = (s: Snapshot) => mainTrack(s).clips[0]!.removals ?? [];
 /** Tracks what is inside the source UV box, drawn on the preview at the playhead. */
 async function track(page: Page, clip: string, [u0, v0, u1, v1]: [number, number, number, number]) {
   await page.getByTestId("track-object-button").click();
-  await expect
-    .poll(() => page.evaluate((id) => window.__cutframeE2E!.preview().region?.clip === id, clip), {
-      message: "the engine publishes the clip's source mapping",
-    })
-    .toBe(true);
-  const { dpr, region } = await page.evaluate(() => window.__cutframeE2E!.preview());
-  const picture = await page.getByTestId("preview-area").locator("> div.relative").boundingBox();
-  if (!picture || !region) throw new Error("no preview picture");
-  const at = (u: number, v: number) => ({
-    x: picture.x + (region.origin.x + u * region.u.x + v * region.v.x) / dpr,
-    y: picture.y + (region.origin.y + u * region.u.y + v * region.v.y) / dpr,
-  });
+  const at = await sourceMapping(page, clip);
   await drag(page, at(u0, v0), at(u1, v1));
   await waitForSnapshot(page, (s) => s.project.trackedRegions?.length === 1, "object tracked", 90_000);
 }

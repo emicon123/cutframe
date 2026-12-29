@@ -213,6 +213,25 @@ export async function drag(
   await page.mouse.up();
 }
 
+/**
+ * Where a point of the clip's source picture (0..1) is on the page, once the engine has published the
+ * clip's mapping: while "Track object" or a cutout brush is on.
+ */
+export async function sourceMapping(page: Page, clip: string) {
+  await expect
+    .poll(() => page.evaluate((id) => window.__cutframeE2E!.preview().region?.clip === id, clip), {
+      message: "the engine publishes the clip's source mapping",
+    })
+    .toBe(true);
+  const { dpr, region } = await page.evaluate(() => window.__cutframeE2E!.preview());
+  const picture = await page.getByTestId("preview-area").locator("> div.relative").boundingBox();
+  if (!picture || !region) throw new Error("no preview picture");
+  return (u: number, v: number) => ({
+    x: picture.x + (region.origin.x + u * region.u.x + v * region.v.x) / dpr,
+    y: picture.y + (region.origin.y + u * region.u.y + v * region.v.y) / dpr,
+  });
+}
+
 /** Moves the playhead by clicking the ruler above the tracks at `time` (flicks). */
 export async function clickRuler(page: Page, time: number): Promise<void> {
   await page

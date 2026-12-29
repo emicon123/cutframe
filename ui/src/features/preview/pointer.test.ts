@@ -510,6 +510,105 @@ describe("preview pointer: track object draw mode (task 0766)", () => {
   });
 });
 
+describe("preview pointer: cutout brush (task 0930)", () => {
+  let brush: { clip: ClipId; at: number } | null;
+  let strokes: number[];
+  const region = { clip: "logo", origin: { x: 150, y: 75 }, u: { x: 100, y: 0 }, v: { x: 0, y: 50 } };
+
+  beforeEach(() => {
+    brush = { clip: "logo", at: S };
+    strokes = [];
+    detach();
+    detach = attachPreviewPointer(element, {
+      ...deps,
+      brush: () => brush,
+      setStroke: (stroke) => strokes.push(stroke.length),
+      paint: (clip, at, stroke) =>
+        log.push(
+          `paint ${clip} ${at / S} ${stroke.map((p) => `${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(" ")}`,
+        ),
+      disarmBrush: () => {
+        log.push("disarm");
+        brush = null;
+      },
+    });
+    layout = { canvasRect, layers: [bg, logo], handles: null, mask: null, region };
+  });
+
+  it("paints a stroke in the source picture and stays on, without selecting or moving the clip", () => {
+    pointer("pointermove", 170, 90);
+    expect(element.style.cursor).toBe("crosshair");
+    pointer("pointerdown", 160, 100);
+    pointer("pointermove", 161, 100);
+    pointer("pointermove", 180, 100);
+    pointer("pointermove", 200, 100);
+    pointer("pointerup", 200, 100);
+    expect(strokes).toEqual([1, 2, 3, 0]);
+    pointer("pointerdown", 220, 90);
+    pointer("pointerup", 220, 90);
+    expect(log).toEqual(["paint logo 1 0.10,0.50 0.30,0.50 0.50,0.50", "paint logo 1 0.70,0.30"]);
+    expect(selection).toEqual([]);
+  });
+
+  it("ignores a press while the engine has not published the clip's mapping", () => {
+    layout = { ...layout, region: null };
+    pointer("pointerdown", 160, 100);
+    pointer("pointermove", 200, 100);
+    pointer("pointerup", 200, 100);
+    expect(log).toEqual([]);
+    expect(strokes).toEqual([]);
+  });
+
+  it("drops the stroke when the brush goes to another clip or away in the middle of it", () => {
+    pointer("pointerdown", 160, 100);
+    brush = { clip: "bg", at: S };
+    pointer("pointermove", 200, 100);
+    pointer("pointerup", 200, 100);
+    brush = { clip: "logo", at: S };
+    pointer("pointerdown", 160, 100);
+    brush = null;
+    pointer("pointerup", 160, 100);
+    expect(log).toEqual([]);
+  });
+
+  it("paints on the frame that was pressed, also when the playhead moves meanwhile", () => {
+    pointer("pointerdown", 160, 100);
+    brush = { clip: "logo", at: 2 * S };
+    pointer("pointerup", 160, 100);
+    expect(log).toEqual(["paint logo 1 0.10,0.50"]);
+  });
+
+  it("Escape puts the brush away, also in the middle of a stroke", () => {
+    pointer("pointerdown", 160, 100);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    pointer("pointermove", 200, 100);
+    pointer("pointerup", 200, 100);
+    expect(log).toEqual(["disarm"]);
+    brush = { clip: "logo", at: S };
+    const escape = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+    window.dispatchEvent(escape);
+    expect(escape.defaultPrevented).toBe(true);
+    expect(log).toEqual(["disarm", "disarm"]);
+  });
+
+  it("drops the stroke on a lost capture and on window blur", () => {
+    pointer("pointerdown", 160, 100);
+    pointer("pointercancel", 160, 100);
+    pointer("pointerdown", 160, 100);
+    window.dispatchEvent(new Event("blur"));
+    pointer("pointerup", 160, 100);
+    expect(strokes).toEqual([1, 0, 1, 0]);
+    expect(log).toEqual([]);
+  });
+
+  it("only pauses when pressed while playing", () => {
+    playing = true;
+    pointer("pointerdown", 160, 100);
+    pointer("pointerup", 160, 100);
+    expect(log).toEqual(["pause"]);
+  });
+});
+
 describe("preview pointer: keyframed transform (app deps)", () => {
   let calls: [string, unknown][];
 
