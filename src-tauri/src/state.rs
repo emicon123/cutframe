@@ -94,6 +94,8 @@ pub struct AppState {
     pub object_removal: Arc<crate::object_removal::RemovalSlot>,
     /// The running scene detection, stabilisation and reframe (design `motion-analysis.md` §8).
     pub motion: crate::motion_analysis::MotionSlots,
+    /// The running cover search and the last one's pictures (design `auto-enhance-cover.md` §3).
+    pub cover_suggestions: Arc<crate::cover_suggestion::CoverSuggestions>,
     /// The Voiceover panel's recorder (design `audio-basics.md` §5.5).
     pub recorder: crate::recorder::RecorderSlot,
     /// The running `measureLoudness` job (design `audio-polish.md` §5.2.3).
@@ -264,6 +266,7 @@ impl AppState {
             object_removal: Arc::default(),
             motion: crate::motion_analysis::MotionSlots::default(),
             recorder: crate::recorder::RecorderSlot::default(),
+            cover_suggestions: Arc::default(),
             loudness: crate::loudness::LoudnessSlot::default(),
             sound_jobs: Arc::default(),
             archive: Arc::default(),

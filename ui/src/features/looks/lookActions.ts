@@ -112,7 +112,7 @@ export function ensureAdjust(clips: readonly ClipId[]): void {
   applyLookPackage(clips, ADJUST_ID, "adjust");
 }
 
-/** Auto adjust (F2.32) at the playhead. */
+/** Auto adjust (F2.32, F4.04): measures the whole clips; keyframed values are keyed at the playhead. */
 export function autoAdjust(clips: readonly ClipId[]): Promise<null | undefined> {
   return run(commands.autoAdjust([...clips], playhead()));
 }

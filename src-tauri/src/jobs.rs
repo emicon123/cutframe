@@ -32,7 +32,7 @@ use tauri_specta::Event;
 
 use crate::ipc::IpcError;
 use crate::ipc::events::{
-    ArchiveReport, AudioSyncReport, AutoReframeReport, BeatDetectionReport,
+    ArchiveReport, AudioSyncReport, AutoReframeReport, BeatDetectionReport, CoverSuggestionReport,
     ExportCapabilitiesChanged, ExportReport, FaceBlurReport, FacesFoundReport, JobFinished,
     JobProgress, JobsChanged, LoudnessReport, MediaJobReport, ObjectRemovalReport,
     ObjectTrackingReport, SceneDetectionReport, SilenceAnalysisReport, SoundJobReport,
@@ -92,6 +92,8 @@ pub trait JobHost: Send + Sync + 'static {
     fn stabilization_report(&self, event: StabilizationReport);
     /// Clips were reframed (success only), just before the `job-finished`.
     fn auto_reframe_report(&self, event: AutoReframeReport);
+    /// Covers were suggested (success only), just before the `job-finished`.
+    fn cover_suggestion_report(&self, event: CoverSuggestionReport);
     /// Runs `edit` on the document like a command handler does: under the document lock,
     /// publishing the snapshot and emitting `project-changed` if `edit` returns `Ok(true)`.
     fn edit(
@@ -267,6 +269,7 @@ impl JobKind {
             Self::SceneDetection => own("scene-detection", BelowNormal, true),
             Self::Stabilization => own("stabilization", BelowNormal, true),
             Self::AutoReframe => own("auto-reframe", BelowNormal, true),
+            Self::CoverSuggestion => own("cover-suggestion", BelowNormal, true),
             Self::Archive => own("archive", BelowNormal, true),
             Self::Export => own("export", BelowNormal, true),
             Self::EncoderProbe => own("encoder-probe", Normal, false),
@@ -1520,6 +1523,12 @@ impl JobHost for TauriJobHost {
         }
     }
 
+    fn cover_suggestion_report(&self, event: CoverSuggestionReport) {
+        if let Err(err) = event.emit(&self.app) {
+            tracing::warn!(%err, "failed to emit cover-suggestion-report");
+        }
+    }
+
     fn scene_detection_report(&self, event: SceneDetectionReport) {
         if let Err(err) = event.emit(&self.app) {
             tracing::warn!(%err, "failed to emit scene-detection-report");
@@ -1611,6 +1620,7 @@ pub(crate) mod tests {
         ObjectTracking(ObjectTrackingReport),
         ObjectRemoval(ObjectRemovalReport),
         SceneDetection(SceneDetectionReport),
+        CoverSuggestion(CoverSuggestionReport),
         Stabilization(StabilizationReport),
         AutoReframe(AutoReframeReport),
     }
@@ -1728,6 +1738,9 @@ pub(crate) mod tests {
             lock(&self.events).push(Recorded::ObjectRemoval(event));
         }
 
+        fn cover_suggestion_report(&self, event: CoverSuggestionReport) {
+            lock(&self.events).push(Recorded::CoverSuggestion(event));
+        }
         fn scene_detection_report(&self, event: SceneDetectionReport) {
             lock(&self.events).push(Recorded::SceneDetection(event));
         }

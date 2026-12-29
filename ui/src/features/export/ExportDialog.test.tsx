@@ -1,5 +1,6 @@
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { mockConvertFileSrc } from "@tauri-apps/api/mocks";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -15,11 +16,14 @@ import {
 import { useRelinkStore } from "@/features/media-bin/relinkStore";
 import { projectState, S } from "@/features/inspector/testProject";
 import { t } from "@/i18n";
+import { describeError } from "@/ipc/errors";
+import { jobResults } from "@/ipc/jobResults";
 import { useAppStore } from "@/stores/appStore";
 import { playheadStore } from "@/stores/playheadStore";
 import { useProjectStore } from "@/stores/projectStore";
 import { clearRange, setRangeEnd } from "@/stores/timelineViewStore";
 
+import { coverSearchProgress, rememberCovers, useCoverSuggestionStore } from "./coverSuggestions";
 import { ExportDialog } from "./ExportDialog";
 import { type ExportJob, initialExportState, useExportStore } from "./exportStore";
 
@@ -101,6 +105,7 @@ const startButton = () => screen.getByRole("button", { name: t.export.start });
 const lastPath = (calls: Setup) => calls.checks.at(-1)?.path;
 
 beforeEach(() => {
+  mockConvertFileSrc("windows");
   window.localStorage.clear();
   useProjectStore.setState({ state: projectState([]) });
 });
@@ -506,6 +511,74 @@ describe("ExportDialog range, cover and presets", () => {
     playheadStore.setState({ time: 6 * S });
     fireEvent.click(screen.getByRole("button", { name: t.export.setCoverFromPlayhead }));
     await waitFor(() => expect(lastTarget(calls)).toMatchObject({ cover: { kind: "frame", time: 6 * S } }));
+  });
+
+  /** Opens the dialog with a frame cover and presses "Suggest frames". */
+  async function suggest(calls: Setup) {
+    await screen.findByRole("dialog");
+    fireEvent.change(screen.getByLabelText(t.export.cover), { target: { value: "frame" } });
+    fireEvent.click(screen.getByRole("button", { name: t.export.coverSuggestions.suggest }));
+    return calls;
+  }
+
+  it("suggests frames of the exported range and uses the clicked one", async () => {
+    const ranges: unknown[] = [];
+    setRangeEnd("in", 2 * S);
+    setRangeEnd("out", 7 * S);
+    const calls = await suggest(setup({ suggestCovers: ({ range }) => (ranges.push(range), "search-1") }));
+    await waitFor(() => expect(ranges).toEqual([{ start: 2 * S, end: 7 * S }]));
+    const button = screen.getByRole("button", { name: t.export.coverSuggestions.suggest });
+    expect(button).toHaveProperty("disabled", true);
+    act(() => coverSearchProgress({ jobId: "search-1", stage: "choosingCover", progress: 0.4 }));
+    expect(screen.getByText(t.export.coverSuggestions.searching(40))).toBeTruthy();
+
+    rememberCovers({
+      jobId: "search-1",
+      covers: [
+        { time: 5 * S, hasFace: true },
+        { time: 3 * S, hasFace: false },
+      ],
+    });
+    act(() => jobResults.finished({ jobId: "search-1", result: { Ok: null } }));
+    const second = await screen.findByRole("button", {
+      name: t.export.coverSuggestions.useFrame("00:00:03:00"),
+    });
+    expect(screen.getAllByTestId("export-cover-suggestion")).toHaveLength(2);
+    expect(second.querySelector("img")?.getAttribute("src")).toContain("cover-suggestion/search-1/1");
+    expect(button).toHaveProperty("disabled", false);
+    expect(second.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(second);
+    expect(second.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByLabelText(t.export.coverTime)).toHaveProperty("value", "00:00:03:00");
+    await waitFor(() => expect(lastTarget(calls)).toMatchObject({ cover: { kind: "frame", time: 3 * S } }));
+  });
+
+  it("says when no frame is good enough, and why a search failed", async () => {
+    let job = 0;
+    await suggest(setup({ suggestCovers: () => `none-${++job}` }));
+    await waitFor(() => expect(useCoverSuggestionStore.getState().search?.id).toBe("none-1"));
+    rememberCovers({ jobId: "none-1", covers: [] });
+    act(() => jobResults.finished({ jobId: "none-1", result: { Ok: null } }));
+    expect(await screen.findByText(t.export.coverSuggestions.none)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: t.export.coverSuggestions.suggest }));
+    await waitFor(() => expect(useCoverSuggestionStore.getState().search?.id).toBe("none-2"));
+    const error: IpcError = { kind: "unavailable", message: "media offline" };
+    act(() => jobResults.finished({ jobId: "none-2", result: { Err: error } }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      t.export.coverSuggestions.failed(describeError(error)),
+    );
+  });
+
+  it("stops the search when the dialog closes", async () => {
+    const cancelled: string[] = [];
+    await suggest(
+      setup({ suggestCovers: () => "search-9", cancelJob: ({ id }) => (cancelled.push(id), null) }),
+    );
+    await waitFor(() => expect(useCoverSuggestionStore.getState().search?.id).toBe("search-9"));
+    act(() => useExportStore.setState({ dialogOpen: false }));
+    await waitFor(() => expect(cancelled).toEqual(["search-9"]));
+    expect(useCoverSuggestionStore.getState()).toMatchObject({ search: null, found: null });
   });
 
   it("asks for a cover image and sends the chosen file", async () => {

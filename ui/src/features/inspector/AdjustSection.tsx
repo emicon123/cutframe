@@ -63,6 +63,13 @@ export function AdjustSection({ targets, project }: SectionProps) {
   const [only] = targets;
   const single = targets.length === 1 && only !== undefined && instances.length === 1 ? only : null;
   const auto = targets.every((item) => canAutoAdjust(item.clip));
+  // It looks at several frames of each clip: seconds for 4K footage.
+  const [measuring, setMeasuring] = useState(false);
+  const enhance = async () => {
+    setMeasuring(true);
+    await autoAdjust(ids);
+    setMeasuring(false);
+  };
 
   if (effects === null) return <p className="text-xs text-muted-foreground">{t.inspector.filter.loading}</p>;
 
@@ -73,11 +80,12 @@ export function AdjustSection({ targets, project }: SectionProps) {
           variant="outline"
           size="xs"
           title={auto ? ta.autoHint : ta.autoUnavailable}
-          disabled={disabled || !auto}
+          disabled={disabled || !auto || measuring}
+          aria-busy={measuring}
           data-testid="inspector-adjust-auto"
-          onClick={() => void autoAdjust(ids)}
+          onClick={() => void enhance()}
         >
-          {ta.auto}
+          {measuring ? ta.autoRunning : ta.auto}
         </Button>
         <Button
           variant="outline"
