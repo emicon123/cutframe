@@ -157,6 +157,7 @@ for the user (PowerShell): `[Environment]::SetEnvironmentVariable('CUTFRAME_TEST
 | `31-frame-effects` | task 0780 (F3.35-F3.37, F3.42) | the moving disc at half speed: *Blend* and *Smooth* each change the picture between two source frames, so do motion blur and noise reduction, and everything off gives the picture from before |
 | `32-audio-sync` | task 0810 (F3.58) | a made-up recorder that ran 4 s before a film with the same, quieter sound: *Sync by audio* from the Edit menu cuts those 4 s within one frame, the film stays, one undo |
 | `33-object-removal` | task 0940 (F4.03) | the panned portrait on a plain background: tracked, removed (its place looks like the background, its pixels are not in the media panel), shown again, two undo steps give the pictures from before |
+| `34-enhance-cover` | task 0950 (F4.04, F4.21) | the panned portrait: *Auto enhance* changes the picture and one undo brings it back; the export dialog suggests three frames with pictures and the clicked one becomes the cover |
 | `35-content-search` | task 0960 (F4.22) | *Content* beside the media search offers the model download with its size and downloads nothing by itself; the search by name is as before after switching back |
 
 ## 3. Interactive testing with Playwright MCP: `pnpm e2e:app`

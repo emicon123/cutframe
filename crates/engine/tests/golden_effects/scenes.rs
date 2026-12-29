@@ -253,7 +253,7 @@ fn an_identity_lut_is_the_input_and_a_missing_one_is_no_lut() {
     assert_eq!(without.rgba, no_lut.rgba);
 }
 
-/// White balance, exposure and levels of `app_core::adjust` are the oracle of the shader.
+/// `app_core::adjust::grade`, which auto adjust measures with, is the oracle of the shader.
 #[test]
 fn adjust_cpu_oracle() {
     let _serial = serial();
@@ -264,15 +264,19 @@ fn adjust_cpu_oracle() {
         ("exposure", 0.25),
         ("whites", 0.3),
         ("blacks", -0.2),
+        ("contrast", 0.2),
+        ("brightness", 0.3),
+        ("vibrance", 0.25),
     ];
+    let values = settings.map(|(k, v)| (k.to_owned(), v)).into();
     for grey in [0x10u8, 0x40, 0x80, 0xb0, 0xe0] {
-        let colour = Rgba8::rgb(grey, grey.saturating_add(0x10), grey.saturating_sub(0x08));
+        let colour = Rgba8::rgb(grey, grey.saturating_add(0x10), grey.saturating_sub(0x18));
         let mut clip = color_clip(Time::ZERO, ms(1000), colour);
         clip.effects = vec![instance("adjust", &settings, 1.0)];
         let project = project(SMALL, Vec::new(), vec![clip], Vec::new());
         let picture = render_fx(&project, 0, &luts);
         let rgb = [colour.r, colour.g, colour.b].map(|c| f32::from(c) / 255.0);
-        let expected = app_core::adjust::basic(rgb, 0.4, -0.3, 0.25, 0.3, -0.2).map(|c| c * 255.0);
+        let expected = app_core::adjust::grade(rgb, &values).map(|c| c * 255.0);
         // The mean of one tile of the output dither (ADR-0014).
         let tile: Vec<_> = picture.pixels_in((32, 16, 40, 24)).collect();
         let actual: [f32; 3] =

@@ -298,7 +298,9 @@ sequenceDiagram
 - Status codes: `200`, `400` (malformed id/tile, missing `v`, bad cover hash), `404` (unknown id,
   stale `v`, a product the kind does not have, a tile out of range), `503` (queue full, file
   unreachable with nothing cached), `500` (generation failed, remembered for the session).
-- `/effect/<id>/preview` is the one route that does not touch the project: `src-tauri` reads the
+- `/cover-suggestion/<jobId>/<index>` (task 0950) answers from the JPEGs that the last cover search
+  keeps in memory, `404` once another one has finished.
+- `/effect/<id>/preview` is a route that does not touch the project: `src-tauri` reads the
   bundled `effects/` folder once at start-up into an immutable `app_core::effects::EffectCatalog`
   (`src-tauri/src/effects.rs`, [05](05-ipc-contract.md) §4) and the handler answers from it. A
   package version different from `v` or a package without `preview.png` is `404`; nothing is

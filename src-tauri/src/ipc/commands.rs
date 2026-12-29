@@ -39,12 +39,12 @@ use super::events::{PlaybackTick, PreviewLayout};
 use super::types::{
     AboutInfo, AppInfo, AttachRegionRequest, AutoReframeRequest, BuildProfile, CacheInfo,
     ClipValues, ContentMatch, ContentQuery, ContentSearchStatus, EffectInfo, ExportCapabilities,
-    ExportCheck, ExportSettings, FaceBlurRequest, FollowRegionRequest, FontFamilyInfo, FontImport,
-    JobId, JobList, McpClientConfigs, McpStatus, ObjectRemovalRequest, ObjectTrackingRequest,
-    PlaybackTarget, PreviewCursor, PreviewMode, PreviewOverlay, PreviewQuality, PreviewRect,
-    PreviewView, ProjectState, ProxyStates, RecentProject, RecoveryEntry, RegionBlurRequest,
-    RenderCacheView, SeekMode, ShuttleKey, SpeechModel, SpeechModelInfo, SubtitleImport,
-    TextTemplate, TranscriptionSettings, UpdateInfo, VoiceInfo,
+    ExportCheck, ExportRange, ExportSettings, FaceBlurRequest, FollowRegionRequest, FontFamilyInfo,
+    FontImport, JobId, JobList, McpClientConfigs, McpStatus, ObjectRemovalRequest,
+    ObjectTrackingRequest, PlaybackTarget, PreviewCursor, PreviewMode, PreviewOverlay,
+    PreviewQuality, PreviewRect, PreviewView, ProjectState, ProxyStates, RecentProject,
+    RecoveryEntry, RegionBlurRequest, RenderCacheView, SeekMode, ShuttleKey, SpeechModel,
+    SpeechModelInfo, SubtitleImport, TextTemplate, TranscriptionSettings, UpdateInfo, VoiceInfo,
 };
 use super::types::{AudioInput, InputChannel, RecorderInfo};
 use crate::archive;
@@ -3437,6 +3437,41 @@ pub async fn start_export(
     export::start_session(&state, settings, overwrite).await
 }
 
+/// Looks for the frames that make the best cover (F4.21, design `auto-enhance-cover.md` §3) in the
+/// whole project or in `range` of it (clamped to the timeline): sharp ones, with a face if there
+/// is one, well lit and colourful, never a black or blurred one. A search still running is
+/// cancelled. Stage `choosingCover`; then `coverSuggestionReport` (success only) and
+/// `job-finished`. The project does not change: a suggestion's `time` goes into the export's
+/// `cover`.
+///
+/// Errors (immediate): `unavailable` (no GPU), `invalidEdit` (an empty timeline or range).
+/// `job-finished` can carry `unavailable` (media offline in every frame).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn suggest_covers(
+    state: State<'_, AppState>,
+    range: Option<ExportRange>,
+) -> Result<JobId, IpcError> {
+    let gpu = state
+        .preview
+        .as_ref()
+        .filter(|preview| preview.is_available())
+        .and_then(|preview| preview.gpu())
+        .ok_or_else(|| IpcError::Unavailable("no GPU to render covers".into()))?;
+    let env = crate::cover_suggestion::Env {
+        gpu,
+        fonts: state.fonts.handle.clone(),
+        catalog: std::sync::Arc::clone(&state.effects),
+        luts: state.luts.clone(),
+        load: std::sync::Arc::new(crate::face_blur::load_yunet),
+    };
+    let (project, _) = state.root_at_revision();
+    state
+        .cover_suggestions
+        .start(&state.jobs, env, project, range)
+}
+
 /// Opens Explorer at a file this session exported, with the file selected (the export done
 /// toast's *Show in folder*). `path` is `exportReport`'s `done.path`. Errors: `invalidEdit` when
 /// no export of this session produced `path` (the webview cannot reveal other files),
@@ -5194,11 +5229,13 @@ pub fn add_adjustment_clip(
     Ok(id)
 }
 
-/// Auto adjust (F2.32, addendum §C): for each listed media or freeze clip, renders the clip alone
-/// at `at` (clamped into the clip; its own looks left out) at 256 px, analyses it and sets
-/// `temperature`, `tint`, `exposure`, `blacks` and `whites` of its `adjust` instance (added when
-/// the clip has none; keyframed parameters get a keyframe at `at`). The user's other adjust
-/// values stay. One undo step for every clip. Colour, text and adjustment clips are skipped.
+/// Auto adjust (F2.32, F4.04, design `auto-enhance-cover.md` §2): for each listed media or freeze
+/// clip, renders up to five frames spread over the clip (alone, its own looks left out) at
+/// 256 px, finds the faces in them, measures them together and sets `temperature`, `tint`,
+/// `exposure`, `blacks`, `whites`, `contrast`, `brightness` and `vibrance` of its `adjust`
+/// instance (added when the clip has none; keyframed parameters get a keyframe at `at`). The
+/// user's other adjust values stay. One undo step for every clip. Colour, text and adjustment
+/// clips are skipped.
 ///
 /// Errors: `invalidEdit` (no listed clip shows media), `unavailable` (no GPU, or `adjust` is not
 /// installed), `io` (no frame could be rendered, e.g. the media is offline), `trackLocked`.
@@ -5235,19 +5272,18 @@ pub async fn auto_adjust(
         let project = std::sync::Arc::clone(&project);
         let media = media.clone();
         tauri::async_runtime::spawn_blocking(move || {
+            let mut detector = crate::face_blur::load_yunet()
+                .inspect_err(|err| tracing::warn!(%err, "auto adjust without faces"))
+                .ok();
             media
                 .into_iter()
                 .map(|clip| {
-                    let frame = engine::render::sample_clip(
-                        std::sync::Arc::clone(&gpu),
-                        &project,
-                        clip,
-                        at,
-                    )?;
-                    Some((
-                        clip,
-                        app_core::adjust::auto(&frame.rgba, frame.width, frame.height),
-                    ))
+                    let frames: Vec<_> =
+                        engine::render::sample_clip(std::sync::Arc::clone(&gpu), &project, clip)
+                            .into_iter()
+                            .map(|frame| auto_frame(frame, detector.as_deref_mut()))
+                            .collect();
+                    (!frames.is_empty()).then(|| (clip, app_core::adjust::auto(&frames)))
                 })
                 .collect::<Option<Vec<_>>>()
         })
@@ -5295,6 +5331,34 @@ pub async fn auto_adjust(
     let batch = Batch::new(HistoryLabel::AutoAdjust, commands);
     state.edit(&app, |doc| doc.execute(Box::new(batch)).map(Some))?;
     Ok(())
+}
+
+/// A sampled frame with its faces, as auto adjust measures it.
+fn auto_frame(
+    frame: engine::render::SampledFrame,
+    detector: Option<&mut (dyn crate::face_blur::Detect + 'static)>,
+) -> app_core::adjust::AutoFrame {
+    let picture =
+        engine::media::picture::RgbImage::from_rgba(frame.width, frame.height, &frame.rgba);
+    let faces = detector
+        .zip(picture)
+        .and_then(|(detector, picture)| {
+            detector
+                .detect(&picture)
+                .inspect_err(|err| tracing::warn!(%err, "auto adjust without faces"))
+                .ok()
+        })
+        .unwrap_or_default();
+    app_core::adjust::AutoFrame {
+        width: frame.width,
+        height: frame.height,
+        rgba: frame.rgba,
+        faces: faces
+            .iter()
+            .filter(|face| face.score >= vision::TrackerOptions::default().min_score)
+            .map(vision::Face::bounds)
+            .collect(),
+    }
 }
 
 /// Copies a filter's or `adjust`'s static values at `at` (no keyframes) to every other clip on

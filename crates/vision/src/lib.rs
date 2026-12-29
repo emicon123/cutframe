@@ -8,12 +8,14 @@
 //!   [`app_core::tracking::RegionTrack`]s.
 //! - [`SceneDetector`] and [`MotionEstimator`]: hard cuts and the camera's motion (design
 //!   `motion-analysis.md` §5), classical too.
+//! - [`cover`]: which frames make a good cover (design `auto-enhance-cover.md` §3), classical too.
 //! - [`semantic`]: pictures and descriptions as vectors, to search media by what it shows
 //!   (ADR-0017, design `content-search.md`); its models are downloaded.
 //! - [`inpaint`]: a video without one of its objects (design `object-removal.md` §4), classical too.
 //!
 //! Frames arrive as plain RGB buffers: this crate does not depend on `engine`.
 
+pub mod cover;
 mod detect;
 pub mod inpaint;
 mod motion;

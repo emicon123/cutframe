@@ -370,6 +370,7 @@ function ExportFormView({ project }: { project: ProjectView }) {
       {form.kind === "video" && (
         <CoverFields
           cover={form.cover}
+          range={form.range}
           rate={project.settings.frameRate}
           onChange={(cover) => setForm((f) => ({ ...f, cover }))}
           onError={setStartError}

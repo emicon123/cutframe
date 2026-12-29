@@ -1135,6 +1135,9 @@ generator.
 
 ### C. Auto adjust (F2.32)
 
+> **Extended by task 0950:** `auto-enhance-cover.md` §2 replaces the frame and the analysis below (several frames of
+> the clip, faces, three more parameters). The command, the errors and the undo step are unchanged.
+
 - Media and freeze clips only (the UI disables it for colour, text and adjustment clips).
 - **Frame:** the preview thread renders the clip alone at the playhead (clamped into the clip),
   its own effects bypassed, fitted, no transform, at 256 px wide, and returns RGBA8

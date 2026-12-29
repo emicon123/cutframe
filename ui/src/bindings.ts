@@ -1309,11 +1309,13 @@ export const commands = {
 	 */
 	addAdjustmentClip: (track: TrackId | null, start: Time, duration: Time | null, effect: EffectId, settings: EffectSettings_Deserialize | null, options?: InvokeOptions) => __TAURI_INVOKE<ClipId>("add_adjustment_clip", { track, start, duration, effect, settings }, options),
 	/**
-	 *  Auto adjust (F2.32, addendum §C): for each listed media or freeze clip, renders the clip alone
-	 *  at `at` (clamped into the clip; its own looks left out) at 256 px, analyses it and sets
-	 *  `temperature`, `tint`, `exposure`, `blacks` and `whites` of its `adjust` instance (added when
-	 *  the clip has none; keyframed parameters get a keyframe at `at`). The user's other adjust
-	 *  values stay. One undo step for every clip. Colour, text and adjustment clips are skipped.
+	 *  Auto adjust (F2.32, F4.04, design `auto-enhance-cover.md` §2): for each listed media or freeze
+	 *  clip, renders up to five frames spread over the clip (alone, its own looks left out) at
+	 *  256 px, finds the faces in them, measures them together and sets `temperature`, `tint`,
+	 *  `exposure`, `blacks`, `whites`, `contrast`, `brightness` and `vibrance` of its `adjust`
+	 *  instance (added when the clip has none; keyframed parameters get a keyframe at `at`). The
+	 *  user's other adjust values stay. One undo step for every clip. Colour, text and adjustment
+	 *  clips are skipped.
 	 * 
 	 *  Errors: `invalidEdit` (no listed clip shows media), `unavailable` (no GPU, or `adjust` is not
 	 *  installed), `io` (no frame could be rendered, e.g. the media is offline), `trackLocked`.
@@ -1670,6 +1672,18 @@ export const commands = {
 	 */
 	startSceneDetection: (clip: ClipId, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_scene_detection", { clip }, options),
 	/**
+	 *  Looks for the frames that make the best cover (F4.21, design `auto-enhance-cover.md` §3) in the
+	 *  whole project or in `range` of it (clamped to the timeline): sharp ones, with a face if there
+	 *  is one, well lit and colourful, never a black or blurred one. A search still running is
+	 *  cancelled. Stage `choosingCover`; then `coverSuggestionReport` (success only) and
+	 *  `job-finished`. The project does not change: a suggestion's `time` goes into the export's
+	 *  `cover`.
+	 * 
+	 *  Errors (immediate): `unavailable` (no GPU), `invalidEdit` (an empty timeline or range).
+	 *  `job-finished` can carry `unavailable` (media offline in every frame).
+	 */
+	suggestCovers: (range: ExportRange | null, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("suggest_covers", { range }, options),
+	/**
 	 *  Measures the camera's motion in `clip` and steadies the picture (`stabilizeClip`, one undoable
 	 *  edit); returns the job id at once. The motion is stored in the project, so other levels and small
 	 *  trims need no new analysis (`ClipView.motionCovered`, `setStabilization`). Progress:
@@ -1786,6 +1800,7 @@ export const events = {
 	autoReframeReport: makeEvent<AutoReframeReport, AutoReframeReport>("auto-reframe-report"),
 	beatDetectionReport: makeEvent<BeatDetectionReport_Serialize, BeatDetectionReport_Deserialize>("beat-detection-report"),
 	contentIndexChanged: makeEvent<ContentIndexChanged, ContentIndexChanged>("content-index-changed"),
+	coverSuggestionReport: makeEvent<CoverSuggestionReport, CoverSuggestionReport>("cover-suggestion-report"),
 	exportCapabilitiesChanged: makeEvent<ExportCapabilitiesChanged, ExportCapabilitiesChanged>("export-capabilities-changed"),
 	exportReport: makeEvent<ExportReport_Serialize, ExportReport_Deserialize>("export-report"),
 	faceBlurReport: makeEvent<FaceBlurReport, FaceBlurReport>("face-blur-report"),
@@ -2847,6 +2862,25 @@ export type ContentSearchStatus_Serialize = {
 	skipped: number,
 	/**  The running indexing. */
 	job: JobId | null,
+};
+
+/**  A frame that would make a good cover (`suggestCovers`). */
+export type CoverSuggestion = {
+	/**  The frame's start: the `time` of an `ExportCover` `frame`. */
+	time: Time,
+	/**  Somebody's face is in the picture. */
+	hasFace: boolean,
+};
+
+/**
+ *  Frames that make a good cover were looked for (`suggestCovers`), emitted once just before the
+ *  job's `job-finished` `Ok` (design `auto-enhance-cover.md` §3). The picture of `covers[i]` is
+ *  `media://cover-suggestion/<jobId>/<i>` until the next search finishes.
+ */
+export type CoverSuggestionReport = {
+	jobId: JobId,
+	/**  Best first, at most three; empty when every frame is black, empty or blurred. */
+	covers: CoverSuggestion[],
 };
 
 /**  Insets as fractions of the display-oriented source. */
@@ -4324,7 +4358,9 @@ export type JobKind = "import" | "mediaCheck" | "previews" | "relink" | "extract
 /**  Measuring the camera's motion in a clip to steady it. */
 "stabilization" | 
 /**  Moving clips inside a canvas of another ratio so that their subject stays in view. */
-"autoReframe" | "export" | "encoderProbe" | 
+"autoReframe" | 
+/**  Looking for frames that make a good cover. */
+"coverSuggestion" | "export" | "encoderProbe" | 
 /**  Making a smaller copy of heavy media for the preview. */
 "proxy" | 
 /**  Rendering heavy timeline parts ahead for the preview. */
@@ -4436,6 +4472,8 @@ export type JobStage =
 "analyzingMotion" | 
 /**  Faces and scenes for `startAutoReframe`: media time looked at / that of all clips. */
 "findingSubject" | 
+/**  Cover suggestions (`suggestCovers`): frames looked at / all. */
+"choosingCover" | 
 /**
  *  Measuring loudness: of the whole timeline (`measureLoudness`, samples done / samples), or
  *  before normalising (`normalizeLoudness`, `normalizeClips`; may jump to its end).
@@ -7845,6 +7883,7 @@ export type MockCommandHandlers = {
     searchContent: (args: { query: ContentQuery }) => ContentMatch[] | Promise<ContentMatch[]>,
     deleteContentModels: () => null | Promise<null>,
     startSceneDetection: (args: { clip: ClipId }) => JobId | Promise<JobId>,
+    suggestCovers: (args: { range: ExportRange | null }) => JobId | Promise<JobId>,
     startStabilization: (args: { clip: ClipId; level: StabilizeLevel }) => JobId | Promise<JobId>,
     setStabilization: (args: { clip: ClipId; level: StabilizeLevel | null }) => null | Promise<null>,
     startAutoReframe: (args: { request: AutoReframeRequest_Deserialize }) => JobId | Promise<JobId>,
@@ -8082,6 +8121,7 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "search_content": return mockCommandHandler(mockHandlers.searchContent, "search_content", args);
             case "delete_content_models": return mockCommandHandler(mockHandlers.deleteContentModels, "delete_content_models", args);
             case "start_scene_detection": return mockCommandHandler(mockHandlers.startSceneDetection, "start_scene_detection", args);
+            case "suggest_covers": return mockCommandHandler(mockHandlers.suggestCovers, "suggest_covers", args);
             case "start_stabilization": return mockCommandHandler(mockHandlers.startStabilization, "start_stabilization", args);
             case "set_stabilization": return mockCommandHandler(mockHandlers.setStabilization, "set_stabilization", args);
             case "start_auto_reframe": return mockCommandHandler(mockHandlers.startAutoReframe, "start_auto_reframe", args);

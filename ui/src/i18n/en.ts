@@ -696,6 +696,17 @@ export const en = {
     noCoverImage: "No image chosen",
     coverHint:
       "Shown in Explorer, players and on the home screen. YouTube ignores it: for a YouTube thumbnail, export the current frame as an image and upload it.",
+    /** F4.21 (design `auto-enhance-cover.md` §3): good frames for the cover. */
+    coverSuggestions: {
+      suggest: "Suggest frames",
+      hint: "Find three sharp, well-lit frames in the exported range, with a face if there is one",
+      searching: (percent: number) => `Looking for good frames… ${percent}%`,
+      none: "No good frame found: they are all black, empty or blurred.",
+      failed: (reason: string) => `Could not look for frames: ${reason}`,
+      use: "Use",
+      used: "In use",
+      useFrame: (time: string) => `Use the frame at ${time} as the cover`,
+    },
     fileName: "File name",
     folder: "Folder",
     browse: "Browse…",
@@ -1152,6 +1163,7 @@ export const en = {
         detectingScenes: "Finding scene cuts",
         analyzingMotion: "Measuring the camera motion",
         findingSubject: "Finding the subject",
+        choosingCover: "Looking for a cover",
         measuringLoudness: "Measuring loudness",
         analysingNoise: "Learning the noise",
         analysingSpeech: "Listening for pauses",
@@ -1950,8 +1962,10 @@ export const en = {
         point: (n: number, count: number) => `Point ${n} of ${count}`,
         pointValue: (x: string, y: number) => `${x} → ${y}`,
       },
-      auto: "Auto",
-      autoHint: "Correct white balance, exposure and levels from the frame at the playhead",
+      auto: "Auto enhance",
+      autoRunning: "Measuring…",
+      autoHint:
+        "Measure the whole clip and correct its white balance, exposure, contrast and colour. Undo takes it back in one step.",
       autoUnavailable: "Auto adjust needs a video, image or freeze frame clip",
       reset: "Reset",
       resetHint: "Put every adjustment back to neutral. The LUT stays.",
