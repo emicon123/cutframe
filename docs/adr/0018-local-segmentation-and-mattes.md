@@ -155,3 +155,22 @@ Release build without LTO, no compiler running unless noted. Repeat with
   logits are smoothed over 3 x 3 and the opacity runs from 0 to 1 between -1.5 and 1.5.
 - **Objects through a clip:** the man with a moving camera, 8.6 s: shown in all 256 frames, flicker 0.97. The shirt, 4 s: shown in all
   120 frames, flicker **3.21**, above 2, because the masks of neighbouring keyframes disagree about the white and red print.
+- **Steadier choice between the nine masks (differs from design §5).** Above, each keyframe chose alone by predicted IoU times the fit
+  to the box, and a wrong choice showed for about a second. Now the score is also multiplied by the share of the mask that is
+  fully in, of all that is not fully out (ground that came along is half-transparent), and the mean likeness (IoU, measured
+  in the box) to the **first choices** of the keyframes before and after is added. A choice unlike both neighbours while they are
+  alike is a miss, which is bridged. Marks still come first. Only first choices count, so a result does not depend on where a run
+  is cut; `OBJECT_MARGIN` grew by 0.6 s on each side, about two more keyframes in a run. Measured with real tracks, except
+  for the fixed box, at 1280 x 720 (the man at 464 x 832):
+
+  | | Flicker before | after | Overlap with the MODNet matte, before | after |
+  |---|---|---|---|---|
+  | person, 10 s | 4.12 | 3.09 | 0.923 | 0.940 |
+  | person, a fixed and too narrow box, 10 s | 4.09 | 2.92 | 0.857 | 0.924 |
+  | shirt, 10 s | 2.36 | 1.51 | | |
+  | man, 8.6 s | 0.97 | 0.95 | | |
+
+  The five outlines did not change. The print of the shirt no longer comes and goes. **A person in front of a dark door still
+  shows pieces of it** in about half of the keyframes: there two masks mostly score within 0.1 of each other, one with holes in the print and
+  one with a faint sign beside the head. Removing half-transparent pieces apart from the object made this worse (flicker 3.39)
+  and was left out. Brush marks, or the people model for people, are the way out.

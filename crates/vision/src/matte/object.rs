@@ -1,4 +1,4 @@
-//! Mattes of one tracked object (ADR-0017 decision 2, design `local-cutout.md` §5). A segmentation
+//! Mattes of one tracked object (ADR-0018 decision 2, design `local-cutout.md` §5). A segmentation
 //! model cuts the object out of a few **keyframes** per second, prompted with points made from the
 //! object's tracked box and the user's marks; between them the matte moves with the box.
 //!
@@ -22,12 +22,14 @@ mod slimsam;
 
 pub use slimsam::{OBJECT_THREADS, SlimSam};
 
-/// Media time between keyframes (ADR-0017, spike S5): the first frame at or after each multiple is
+/// Media time between keyframes (ADR-0018, spike S5): the first frame at or after each multiple is
 /// one, and so is the first frame of a scene and of the track.
 pub const OBJECT_KEYFRAME_STEP: Time = Time(FLICKS_PER_SECOND / 2);
 /// Media time to push before and after a run, so that its mattes do not depend on where it was cut
-/// out of the video: a bridged gap and the window of the filter down to 25 fps.
-pub const OBJECT_MARGIN: Time = Time(BRIDGE.0 + matte_margin(1) as i64 * (FLICKS_PER_SECOND / 25));
+/// out of the video: a bridged gap, the keyframe after it that its last one is compared with, and
+/// the window of the filter down to 25 fps.
+pub const OBJECT_MARGIN: Time =
+    Time(BRIDGE.0 + NEIGHBOUR.0 + matte_margin(1) as i64 * (FLICKS_PER_SECOND / 25));
 /// Side of the square picture the model looks at, pixels.
 pub const OBJECT_CROP_SIDE: u32 = 1024;
 /// Side of the masks it gives.
@@ -36,6 +38,8 @@ pub const MASK_SIDE: usize = 256;
 /// Longest time between two good keyframes that is filled from both: one miss (up to 0.5 s) and some
 /// slack for frames that do not lie on the grid.
 const BRIDGE: Time = Time(OBJECT_KEYFRAME_STEP.0 * 2 + FLICKS_PER_SECOND / 10);
+/// Keyframes farther apart are not compared; one step with the same slack.
+const NEIGHBOUR: Time = Time(OBJECT_KEYFRAME_STEP.0 + FLICKS_PER_SECOND / 10);
 /// Long side of the mattes, pixels.
 const MATTE_LONG: u32 = 960;
 /// Side of the crop, in long sides of the box.
@@ -73,8 +77,14 @@ const LAYOUTS: [&[([f32; 2], bool)]; 3] = [
 const YIELD: f32 = 0.05;
 /// A keyframe whose best candidate scores less is a miss.
 const MIN_SCORE: f32 = 0.5;
-/// So is one whose area, compared with the box, changed by more than this factor.
-const MAX_AREA_CHANGE: f32 = 2.5;
+/// How much the mean likeness (IoU) to the two neighbouring keyframes counts beside the score.
+const STEADY: f32 = 1.0;
+/// A choice less like both neighbours than this is a miss when they are at least [`ALIKE`] each other.
+const STRAY: f32 = 0.5;
+const ALIKE: f32 = 0.75;
+/// Side of a [`Shape`] and what it covers, in box sides.
+const SHAPE_SIDE: usize = 64;
+const SHAPE_SPAN: f32 = 1.6;
 /// Logits at which the matte is fully in or out. The model leaves the ground around -2 to -5, so a plain
 /// sigmoid would show its ghost.
 const EDGE: f32 = 1.5;
@@ -156,15 +166,47 @@ struct Mask {
     window: [f32; 4],
     /// [`smooth`].
     logits: Vec<f32>,
-    /// Area of the mask over the area of the box.
-    fill: f32,
 }
 
-/// `mask`: `None` for a miss.
+/// A candidate that fits the box.
+#[derive(Debug)]
+struct Offer {
+    /// How many of the user's marks it agrees with.
+    agreed: usize,
+    /// Predicted IoU times the fit to the box times [`sureness`].
+    score: f32,
+    shape: Shape,
+    mask: Mask,
+}
+
+/// A keyframe.
 #[derive(Debug)]
 struct Key {
     time: Time,
-    mask: Option<Mask>,
+    /// The shape of the offer that is best without a look at other keyframes.
+    first: Option<Shape>,
+    choice: Choice,
+}
+
+#[derive(Debug)]
+enum Choice {
+    /// The keyframe after it may still matter.
+    Open(Vec<Offer>),
+    /// `None` for a miss.
+    Made(Option<Mask>),
+}
+
+impl Key {
+    fn is_open(&self) -> bool {
+        matches!(self.choice, Choice::Open(_))
+    }
+
+    fn mask(&self) -> Option<&Mask> {
+        match &self.choice {
+            Choice::Made(mask) => mask.as_ref(),
+            Choice::Open(_) => None,
+        }
+    }
 }
 
 /// A frame that waits for the keyframe after it.
@@ -178,7 +220,7 @@ struct Waiting {
 
 /// Makes the steady mattes of one object from frames [pushed](Self::push) in order. Every frame
 /// comes out once, in order; its matte is `None` where the object is lost. It holds the frames of
-/// about a second as small grey pictures.
+/// about two seconds as small grey pictures.
 #[derive(Debug)]
 pub struct ObjectMattes<M> {
     model: M,
@@ -250,8 +292,12 @@ impl<M: ObjectModel> ObjectMattes<M> {
         if let Some(region) = region
             && self.is_keyframe(time, cut)
         {
-            let mask = self.keyframe(time, &picture, region, cancel)?;
-            self.keys.push_back(Key { time, mask });
+            let offers = self.keyframe(&picture, region, cancel)?;
+            self.keys.push_back(Key {
+                time,
+                first: first_choice(&offers).map(|i| offers[i].shape.clone()),
+                choice: Choice::Open(offers),
+            });
         }
         self.last = Some((time, region.is_some()));
         let (width, height) = object_matte_size(size.0, size.1);
@@ -276,51 +322,69 @@ impl<M: ObjectModel> ObjectMattes<M> {
 
     fn keyframe(
         &mut self,
-        time: Time,
         picture: &RgbPicture,
         region: Region,
         cancel: &AtomicBool,
-    ) -> Result<Option<Mask>, VisionError> {
-        let Some(prompt) = Prompt::new(region, &self.marks, picture.width(), picture.height())
-        else {
-            return Ok(None);
+    ) -> Result<Vec<Offer>, VisionError> {
+        let (width, height) = (picture.width(), picture.height());
+        let Some(prompt) = Prompt::new(region, &self.marks, width, height) else {
+            return Ok(Vec::new());
         };
         let side = OBJECT_CROP_SIDE;
         let crop = picture.part(prompt.crop, side, side, OUTSIDE_COLOR);
         let candidates = self.model.candidates(&crop, &prompt.prompts, cancel)?;
-        let Some(best) = choose(candidates, prompt.bounds, &prompt.marks) else {
-            return Ok(None);
-        };
-        let (width, height) = (picture.width() as f32, picture.height() as f32);
+        let (width, height) = (width as f32, height as f32);
         let crop = prompt.crop;
-        let inside = best.logits.iter().filter(|l| **l > 0.0).count() as f32;
-        let area = inside / best.logits.len() as f32 * crop.width * crop.height;
-        let fill = area / (region.size.x * width * region.size.y * height);
-        // An older keyframe says nothing about this one any more.
-        let previous = self.keys.iter().rev().find_map(|key| {
-            let mask = key.mask.as_ref()?;
-            (time - key.time <= BRIDGE).then_some(mask.fill)
+        let window = [
+            crop.x / width,
+            crop.y / height,
+            crop.width / width,
+            crop.height / height,
+        ];
+        let seen = [
+            seen_samples(crop.x, crop.width, width),
+            seen_samples(crop.y, crop.height, height),
+        ];
+        let offers = candidates.into_iter().filter_map(|candidate| {
+            let (agreed, score) = rated(&candidate, prompt.bounds, &prompt.marks)?;
+            let logits = smooth(&candidate.logits, seen.clone());
+            Some(Offer {
+                agreed,
+                score: score * sureness(&logits, &seen),
+                shape: Shape::new(&candidate.logits, region, window),
+                mask: Mask {
+                    region,
+                    window,
+                    logits,
+                },
+            })
         });
-        if previous.is_some_and(|p| fill > p * MAX_AREA_CHANGE || p > fill * MAX_AREA_CHANGE) {
-            return Ok(None);
+        Ok(offers.collect())
+    }
+
+    /// Makes the choices of the keyframes whose neighbours are known.
+    fn settle(&mut self, now: Time, ended: bool) {
+        for i in 0..self.keys.len() {
+            let time = self.keys[i].time;
+            let known = ended || i + 1 < self.keys.len() || now - time > NEIGHBOUR;
+            if !known {
+                return;
+            }
+            let shape = |k: Option<usize>| {
+                let key = self.keys.get(k?)?;
+                let near = (key.time - time).flicks().abs() <= NEIGHBOUR.flicks();
+                key.first.as_ref().filter(|_| near)
+            };
+            let Choice::Open(offers) = &self.keys[i].choice else {
+                continue;
+            };
+            let best = steady_choice(offers, shape(i.checked_sub(1)), shape(Some(i + 1)));
+            let key = &mut self.keys[i];
+            if let Choice::Open(offers) = &mut key.choice {
+                let mask = best.map(|best| offers.swap_remove(best).mask);
+                key.choice = Choice::Made(mask);
+            }
         }
-        Ok(Some(Mask {
-            region,
-            window: [
-                crop.x / width,
-                crop.y / height,
-                crop.width / width,
-                crop.height / height,
-            ],
-            logits: smooth(
-                &best.logits,
-                [
-                    seen_samples(crop.x, crop.width, width),
-                    seen_samples(crop.y, crop.height, height),
-                ],
-            ),
-            fill,
-        }))
     }
 
     /// Finishes the frames of the current part.
@@ -332,13 +396,18 @@ impl<M: ObjectModel> ObjectMattes<M> {
 
     /// Hands the frames to the filter whose keyframes are known.
     fn resolve(&mut self, ended: bool, out: &mut Vec<StableMatte>) -> Result<(), VisionError> {
-        let Some(now) = self.waiting.back().map(|f| f.time) else {
+        let Some(mut now) = self.waiting.back().map(|f| f.time) else {
             return Ok(());
         };
-        let keys: Vec<(Time, bool)> = self
-            .keys
-            .iter()
-            .map(|key| (key.time, key.mask.is_some()))
+        self.settle(now, ended);
+        let open = self.keys.iter().position(Key::is_open);
+        let made = open.unwrap_or(self.keys.len());
+        if let Some(open) = open {
+            // All that is known is what was before it.
+            now = Time(self.keys[open].time.flicks() - 1);
+        }
+        let keys: Vec<(Time, bool)> = (self.keys.iter().take(made))
+            .map(|key| (key.time, key.mask().is_some()))
             .collect();
         while let Some(frame) = self.waiting.front() {
             let shown = match frame.region {
@@ -367,14 +436,13 @@ impl<M: ObjectModel> ObjectMattes<M> {
             })?;
             self.hand_out(done, out);
         }
-        // The keyframes before the last good one that a waiting frame can still use.
-        if let Some(first) = self.waiting.front().map(|f| f.time) {
-            let before = |key: &Key| key.time <= first && key.mask.is_some();
-            let keep = self.keys.iter().rposition(before).unwrap_or(0);
-            self.keys.drain(..keep);
-        } else if let Some(keep) = self.keys.iter().rposition(|key| key.mask.is_some()) {
-            self.keys.drain(..keep);
-        }
+        // The keyframes before the last good one that a waiting frame can still use. The next choice needs
+        // the one before it.
+        let first = self.waiting.front().map(|f| f.time);
+        let before =
+            |key: &Key| first.is_none_or(|first| key.time <= first) && key.mask().is_some();
+        let keep = self.keys.iter().rposition(before).unwrap_or(0);
+        self.keys.drain(..keep.min(made.saturating_sub(1)));
         Ok(())
     }
 
@@ -393,7 +461,7 @@ impl<M: ObjectModel> ObjectMattes<M> {
     fn drawn(&self, source: Source, region: Region, luma: &GreyImage) -> Option<GreyImage> {
         let (width, height) = (luma.width, luma.height);
         let draw = |i: usize| {
-            let mask = self.keys[i].mask.as_ref()?;
+            let mask = self.keys[i].mask()?;
             Some(mask.drawn(region, width, height))
         };
         let alpha = match source {
@@ -519,6 +587,16 @@ fn opacity(logit: f32) -> f32 {
     (0.5 + logit / (2.0 * EDGE)).clamp(0.0, 1.0)
 }
 
+/// The share, 0..1, of all that is not fully out of the matte that is fully in it. Low for a mask with
+/// half-transparent parts: a piece of the ground that came along, or a hole in the object.
+/// `seen` as in [`smooth`]; what is beyond does not count.
+fn sureness(smoothed: &[f32], [columns, rows]: &[Range<usize>; 2]) -> f32 {
+    let lines = smoothed.as_chunks::<MASK_SIDE>().0;
+    let seen = || lines[rows.clone()].iter().flat_map(|l| &l[columns.clone()]);
+    let above = |edge: f32| seen().filter(|l| **l > edge).count() as f32;
+    above(EDGE) / above(-EDGE).max(1.0)
+}
+
 /// The mean of the 3 x 3 cut logits around each one: takes out the model's checkerboard and the steps
 /// of the coarse mask. `seen` are the columns and the rows that show the picture; beyond them the
 /// last one goes on, so that an object cut off by the edge of the picture does not fade there.
@@ -639,25 +717,100 @@ impl Prompt {
     }
 }
 
-/// The candidate whose predicted IoU times the fit of its bounds to the box is best, among those that
-/// agree with most of the marks; `None` when that is too little.
-fn choose(
-    candidates: Vec<Candidate>,
-    bounds: [f32; 4],
-    marks: &[PromptPoint],
-) -> Option<Candidate> {
-    let scored = candidates.into_iter().filter_map(|candidate| {
-        let score = candidate.iou * iou(mask_bounds(&candidate.logits)?, bounds);
-        let place = |v: f32| (v * MASK_SIDE as f32) as usize;
-        let agrees = |mark: &&PromptPoint| {
-            let logit = candidate.logits[place(mark.at.y) * MASK_SIDE + place(mark.at.x)];
-            (logit > 0.0) == mark.keep
-        };
-        let agreed = marks.iter().filter(agrees).count();
-        (score >= MIN_SCORE).then_some((agreed, score, candidate))
+/// How many of the marks a candidate agrees with, and its predicted IoU times the fit of its bounds to
+/// the box; `None` when that is too little.
+fn rated(candidate: &Candidate, bounds: [f32; 4], marks: &[PromptPoint]) -> Option<(usize, f32)> {
+    let score = candidate.iou * iou(mask_bounds(&candidate.logits)?, bounds);
+    let place = |v: f32| (v * MASK_SIDE as f32) as usize;
+    let agrees = |mark: &&PromptPoint| {
+        let logit = candidate.logits[place(mark.at.y) * MASK_SIDE + place(mark.at.x)];
+        (logit > 0.0) == mark.keep
+    };
+    (score >= MIN_SCORE).then(|| (marks.iter().filter(agrees).count(), score))
+}
+
+/// The offer that is best by `rate` among those that agree with most of the marks.
+fn best_offer(offers: &[Offer], rate: impl Fn(&Offer) -> f32) -> Option<usize> {
+    let rated = offers.iter().map(|offer| (offer.agreed, rate(offer)));
+    let best = |a: &(usize, (usize, f32)), b: &(usize, (usize, f32))| {
+        a.1.0.cmp(&b.1.0).then(a.1.1.total_cmp(&b.1.1))
+    };
+    rated.enumerate().max_by(best).map(|(i, _)| i)
+}
+
+/// The best offer of a keyframe on its own.
+fn first_choice(offers: &[Offer]) -> Option<usize> {
+    best_offer(offers, |offer| offer.score)
+}
+
+/// The best offer of a keyframe that also looks like the first choices of the keyframes `before` and
+/// `after` it; `None` when nothing looks like either of them while they look alike.
+///
+/// Only their first choices count, not what they became: so a keyframe depends on its two
+/// neighbours and on nothing else, wherever a run starts.
+fn steady_choice(offers: &[Offer], before: Option<&Shape>, after: Option<&Shape>) -> Option<usize> {
+    let near: Vec<&Shape> = before.into_iter().chain(after).collect();
+    let likeness = |offer: &Offer| {
+        let sum: f32 = near.iter().map(|shape| offer.shape.likeness(shape)).sum();
+        // One alone may be the wrong one, so it counts half.
+        sum / 2.0
+    };
+    let best = best_offer(offers, |offer| offer.score + STEADY * likeness(offer))?;
+    let stray = |near: &Shape| offers[best].shape.likeness(near) < STRAY;
+    let spoiled = before.zip(after).is_some_and(|(before, after)| {
+        before.likeness(after) >= ALIKE && stray(before) && stray(after)
     });
-    let best = scored.max_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)))?;
-    Some(best.2)
+    (!spoiled).then_some(best)
+}
+
+/// Where a mask is, measured in its box, so that masks of two keyframes can be compared.
+#[derive(Debug, Clone, PartialEq)]
+struct Shape {
+    /// [`SHAPE_SIDE`] rows over [`SHAPE_SPAN`] boxes around the middle; `None` where the model saw
+    /// nothing of the picture.
+    inside: Vec<Option<bool>>,
+}
+
+impl Shape {
+    /// `window`: what the logits cover, see [`Mask::window`].
+    fn new(logits: &[f32], region: Region, window: [f32; 4]) -> Self {
+        // The samples that the columns (rows) fall on.
+        let axis = |center: f32, size: f32, from: f32, length: f32| -> Vec<Option<usize>> {
+            let sample = |i: usize| {
+                let place = (i as f32 + 0.5) / SHAPE_SIDE as f32 - 0.5;
+                let place = center + place * SHAPE_SPAN * size;
+                let at = (place - from) / length;
+                let seen = (0.0..1.0).contains(&place) && (0.0..1.0).contains(&at);
+                seen.then_some(((at * MASK_SIDE as f32) as usize).min(MASK_SIDE - 1))
+            };
+            (0..SHAPE_SIDE).map(sample).collect()
+        };
+        let [x, y, w, h] = window;
+        let columns = axis(region.center.x, region.size.x, x, w);
+        let rows = axis(region.center.y, region.size.y, y, h);
+        let inside = rows.iter().flat_map(|row| {
+            let line = columns.iter();
+            line.map(move |column| Some(logits[(*row)? * MASK_SIDE + (*column)?] > 0.0))
+        });
+        Self {
+            inside: inside.collect(),
+        }
+    }
+
+    /// IoU, 0..1, of what both could see.
+    fn likeness(&self, other: &Self) -> f32 {
+        let (mut both, mut any) = (0u32, 0u32);
+        for (a, b) in self.inside.iter().zip(&other.inside) {
+            if let (Some(a), Some(b)) = (a, b) {
+                both += u32::from(*a && *b);
+                any += u32::from(*a || *b);
+            }
+        }
+        if any == 0 {
+            return 1.0;
+        }
+        both as f32 / any as f32
+    }
 }
 
 /// Left, top, right, bottom of the positive logits, 0..1; `None` when there are none.

@@ -1,6 +1,6 @@
 //! The cutout models on real footage from `%CUTFRAME_TEST_MEDIA%\people\` with the model files of
 //! `%CUTFRAME_TEST_MODELS%` (`modnet.onnx`, `slimsam-encoder.onnx`, `slimsam-decoder.onnx`; both
-//! outside the repository): speed, flicker (ADR-0017, spike S4) and how well a box selects an object
+//! outside the repository): speed, flicker (ADR-0018, spike S4) and how well a box selects an object
 //! (S6). Skips when a variable is unset. With `CUTFRAME_MATTE_OUT` naming a folder, pictures of the
 //! results are written there as `.ppm`.
 //!
@@ -492,6 +492,33 @@ fn objects_from_boxes() {
     assert!(good >= 4, "{good}");
 }
 
+/// Compares every 10th matte of a person with the one MODNet makes, which knows nothing of the box.
+fn print_agreement(models: &Path, frames: &[(Time, RgbPicture)], mattes: &[StableMatte]) {
+    let (width, height) = (frames[0].1.width(), frames[0].1.height());
+    let model = ModNet::load(&models.join("modnet.onnx"), width, height).unwrap();
+    let (width, height) = model.size();
+    let mut fits = Vec::new();
+    for ((_, picture), matte) in frames.iter().zip(mattes).step_by(10) {
+        let people = model.matte(&picture.scaled(width, height), &NEVER).unwrap();
+        // The same places of both, whatever their sizes.
+        let object = |i: usize| {
+            let matte = matte.matte.as_ref()?;
+            let x = (i as u32 % width * 2 + 1) * matte.width / (width * 2);
+            let y = (i as u32 / width * 2 + 1) * matte.height / (height * 2);
+            Some(matte.data[(y * matte.width + x) as usize])
+        };
+        let (mut both, mut any) = (0u64, 0u64);
+        for (i, &a) in people.data.iter().enumerate() {
+            let b = object(i).unwrap_or(0);
+            both += u64::from(a.min(b));
+            any += u64::from(a.max(b));
+        }
+        fits.push(both as f64 / any.max(1) as f64);
+    }
+    let mean = fits.iter().sum::<f64>() / fits.len() as f64;
+    println!("  overlap with MODNet: {mean:.3} on average, every 10th frame: {fits:.2?}");
+}
+
 #[test]
 #[ignore = "needs CUTFRAME_TEST_MEDIA and CUTFRAME_TEST_MODELS; slow, run in release by hand"]
 fn objects_through_a_clip() {
@@ -503,9 +530,14 @@ fn objects_through_a_clip() {
         last: Vec::new(),
         spent: Vec::new(),
     };
-    for (index, seconds) in [(1, 4.0), (3, 8.6)] {
+    for (index, seconds) in [(0, 10.0), (1, 10.0), (3, 8.6)] {
         let object = &OBJECTS[index];
-        let frames = frames(&media.join(object.clip), seconds, object.decoded());
+        let size = if object.clip == PORTRAIT {
+            SMALL
+        } else {
+            (1280, 720)
+        };
+        let frames = frames(&media.join(object.clip), seconds, size);
         let start = region(object.bounds, object.size.0, object.size.1);
         let grey = |p: &RgbPicture| {
             let long = p.width().max(p.height());
@@ -563,6 +595,9 @@ fn objects_through_a_clip() {
             model.spent.len(),
             (spent - inference) * 1000.0 / count as f64,
         );
+        if object.name == "person" {
+            print_agreement(&models, &frames, &out);
+        }
         for (i, (_, picture)) in frames.iter().enumerate() {
             show(
                 &format!("run-{}-{i:03}", object.name),

@@ -222,19 +222,24 @@ A damaged or deleted file is forgotten (and deleted) when it is read, and the ge
 ## 5. Object mattes: tracker, points and SlimSAM
 
 The track exists before the job starts, so each frame is independent and "both directions" was already
-solved by the tracker. Keyframes are 5 per second of media (3 if spike S5 says so), plus the first frame
-of the track and of every scene. For a keyframe:
+solved by the tracker. Keyframes are 2 per second of media (ADR-0018, spike S5), plus the first frame of
+the track and of every scene. For a keyframe:
 
 1. **Crop** a square around the track's box, 1.6 x its long side, from a picture of long side 1920 at
-   most, padded where it leaves the picture. The mask output is small (expected 256 x 256, to be
-   confirmed), so it is spent on the object, not on the whole picture.
-2. **Points.** Keep: the box centre and four points half way to its corners. Remove: four points just
-   outside the middle of each side. Then the user's marks. An automatic point closer than 5 % of the
-   box to a mark of the other kind is dropped. Padded to 48 with label -10, so tract needs one plan.
-3. **Decode** gives three candidates with a predicted IoU. Take the best
-   `predicted IoU x IoU(bounds of the mask, box)`. Below 0.5, or when the area changes by more than 2.5 x
-   against the last accepted keyframe while the box did not, the keyframe is a **miss**.
-4. **Soft edge:** a sigmoid of the mask logits, then into the full-picture matte.
+   most, padded where it leaves the picture. The masks are 256 x 256, so they are spent on the object,
+   not on the whole picture.
+2. **Points,** in three layouts: the box centre only; the centre and four points half way to the corners;
+   a cross. The last two also have remove points outside the box. Then the user's marks. An automatic
+   point closer than 5 % of the box to a mark of the other kind is dropped. No padding: it changed the
+   masks, so the decoder is prepared once per number of points.
+3. **Decode** gives three candidates per layout with a predicted IoU. The score is
+   `predicted IoU x IoU(bounds of the mask, box) x share of the mask that is fully opaque`; candidates
+   below 0.5 before the last factor are out.
+4. **Choose** when the next keyframe is known: most of the user's marks first, then the score plus the
+   likeness, measured in the box, to the first choices of both neighbouring keyframes of the scene. A
+   choice unlike both neighbours while they are alike is a **miss**. Only first choices count, so the
+   result does not depend on where a run was cut (`OBJECT_MARGIN`).
+5. **Soft edge:** the logits are smoothed over 3 x 3 and ramped, then drawn into the full-picture matte.
 
 **Frames between keyframes** take both neighbours, each moved and scaled by the change of the track's
 box since that keyframe, and mix them linearly. So the matte moves at the tracker's rate. Then the

@@ -102,27 +102,55 @@ fn marks_follow_the_box_and_win_over_opposite_points() {
 
 // --- Choice -----------------------------------------------------------------------------------
 
+/// The predicted IoU of the first choice, which tells the candidates of a test apart.
+fn first(candidates: Vec<Candidate>, bounds: [f32; 4], marks: &[PromptPoint]) -> Option<f32> {
+    let (offers, ious): (Vec<_>, Vec<_>) = candidates
+        .iter()
+        .filter_map(|c| {
+            let (agreed, score) = rated(c, bounds, marks)?;
+            Some((offer(agreed, score, &c.logits), c.iou))
+        })
+        .unzip();
+    first_choice(&offers).map(|i| ious[i])
+}
+
+/// An offer in a picture that is all box.
+fn offer(agreed: usize, score: f32, logits: &[f32]) -> Offer {
+    let (region, window) = (region(0.5, 0.5, 1.0, 1.0), [0.0, 0.0, 1.0, 1.0]);
+    Offer {
+        agreed,
+        score,
+        shape: Shape::new(logits, region, window),
+        mask: Mask {
+            region,
+            window,
+            logits: Vec::new(),
+        },
+    }
+}
+
+/// An offer that covers the columns up to `right`.
+fn wide(right: f32, score: f32) -> Offer {
+    offer(0, score, &logits(|x, _| x < right))
+}
+
 #[test]
 fn the_candidate_that_fits_the_box_wins_over_a_surer_one() {
     let bounds = [0.2, 0.3, 0.8, 0.7];
     let whole = boxed([0.0, 0.0, 1.0, 1.0], 0.99);
     let fits = boxed(bounds, 0.9);
     let small = boxed([0.4, 0.4, 0.5, 0.5], 0.95);
-    let best = choose(
-        vec![whole.clone(), fits.clone(), small.clone()],
-        bounds,
-        &[],
-    );
-    assert_eq!(best.unwrap().iou, 0.9);
-    assert_eq!(choose(vec![whole, small], bounds, &[]), None, "none fits");
+    let all = vec![whole.clone(), fits.clone(), small.clone()];
+    assert_eq!(first(all, bounds, &[]), Some(0.9));
+    assert_eq!(first(vec![whole, small], bounds, &[]), None, "none fits");
     let unsure = Candidate { iou: 0.4, ..fits };
-    assert_eq!(choose(vec![unsure], bounds, &[]), None);
+    assert_eq!(first(vec![unsure], bounds, &[]), None);
     let empty = Candidate {
         iou: 1.0,
         logits: logits(|_, _| false),
     };
-    assert_eq!(choose(vec![empty], bounds, &[]), None);
-    assert_eq!(choose(Vec::new(), bounds, &[]), None);
+    assert_eq!(first(vec![empty], bounds, &[]), None);
+    assert_eq!(first(Vec::new(), bounds, &[]), None);
 }
 
 #[test]
@@ -135,10 +163,83 @@ fn marks_decide_before_the_fit() {
         at: v(0.5, y),
         keep,
     };
-    let best = |marks: &[PromptPoint]| choose(both(), bounds, marks).unwrap().iou;
+    let best = |marks: &[PromptPoint]| first(both(), bounds, marks).unwrap();
     assert_eq!(best(&[]), 0.95);
     assert_eq!(best(&[mark(0.75, false)]), 0.9);
     assert_eq!(best(&[mark(0.75, true)]), 0.95);
+}
+
+#[test]
+fn a_likeness_to_both_neighbours_steadies_the_choice() {
+    let offers = [wide(1.0, 0.9), wide(0.8, 0.8)];
+    let (all, part) = (&wide(1.0, 1.0).shape, &wide(0.8, 1.0).shape);
+    assert!((all.likeness(part) - 0.8).abs() < 0.02);
+    let choice = |before, after| steady_choice(&offers, before, after);
+    assert_eq!(choice(None, None), Some(0));
+    assert_eq!(choice(Some(part), Some(part)), Some(1));
+    // One like each: the fit decides.
+    assert_eq!(choice(Some(part), Some(all)), Some(0));
+    // At the ends of a part there is one neighbour.
+    assert_eq!(choice(None, Some(part)), Some(1));
+    assert_eq!(choice(Some(all), None), Some(0));
+    assert_eq!(steady_choice(&[], Some(all), Some(all)), None);
+}
+
+#[test]
+fn an_offer_unlike_two_neighbours_that_are_alike_is_a_miss() {
+    let stray = [wide(0.3, 0.9)];
+    let (all, part) = (&wide(1.0, 1.0).shape, &wide(0.35, 1.0).shape);
+    assert_eq!(steady_choice(&stray, Some(all), Some(all)), None);
+    // It may be the first of a new look, or one neighbour may be the wrong one.
+    assert_eq!(steady_choice(&stray, Some(all), Some(part)), Some(0));
+    assert_eq!(steady_choice(&stray, Some(all), None), Some(0));
+}
+
+#[test]
+fn marks_decide_before_the_neighbours() {
+    let marked = Offer {
+        agreed: 1,
+        ..wide(0.7, 0.6)
+    };
+    let offers = [wide(1.0, 0.9), marked];
+    let all = &wide(1.0, 1.0).shape;
+    assert_eq!(steady_choice(&offers, Some(all), Some(all)), Some(1));
+}
+
+#[test]
+fn shapes_are_compared_where_both_were_seen() {
+    let left_half = logits(|x, _| x < 0.5);
+    let window = [0.0, 0.0, 1.0, 1.0];
+    let inside = Shape::new(&left_half, region(0.5, 0.5, 0.5, 0.5), window);
+    // The same object, half of its box beyond the left edge: only its right part is seen.
+    let shifted = Shape::new(&logits(|_, _| false), region(0.0, 0.5, 0.5, 0.5), window);
+    assert!(inside.inside.iter().all(Option::is_some));
+    let unseen = shifted.inside.iter().filter(|i| i.is_none()).count();
+    assert_eq!(unseen, SHAPE_SIDE * SHAPE_SIDE / 2);
+    assert_eq!(inside.likeness(&shifted), 1.0);
+    assert_eq!(inside.likeness(&inside), 1.0);
+}
+
+#[test]
+fn a_mask_with_unsure_parts_is_less_sure() {
+    let ground = |unsure: f32| -> Vec<f32> {
+        let of = |i: usize| match i % MASK_SIDE {
+            0..100 => 4.0,
+            100..150 => unsure,
+            _ => -4.0,
+        };
+        (0..MASK_SIDE * MASK_SIDE).map(of).collect()
+    };
+    let all = 0..MASK_SIDE;
+    let sure = |unsure, rows| sureness(&ground(unsure), &[all.clone(), rows]);
+    assert_eq!(sure(-4.0, 0..MASK_SIDE), 1.0);
+    assert_eq!(sure(4.0, 0..MASK_SIDE), 1.0);
+    assert!((sure(0.5, 0..MASK_SIDE) - 100.0 / 150.0).abs() < 1e-3);
+    // Rows beyond the picture repeat its last one and say nothing.
+    let mut below = ground(-4.0);
+    below[200 * MASK_SIDE..].fill(0.5);
+    assert_eq!(sureness(&below, &[all.clone(), 0..200]), 1.0);
+    assert_eq!(sureness(&below, &[200..MASK_SIDE, 0..200]), 0.0);
 }
 
 #[test]
@@ -248,7 +349,7 @@ fn a_decision_never_changes_with_later_keyframes() {
 // --- The whole run, with a fake model ---------------------------------------------------------
 
 /// "Segments" the bright pixels of the crop. `calls` counts the runs; those listed in `misses` find
-/// nothing.
+/// nothing. On a ground brighter than usual it prefers a mask without the lowest quarter.
 #[derive(Clone, Default)]
 struct Fake {
     calls: Arc<Mutex<usize>>,
@@ -271,11 +372,21 @@ impl ObjectModel for Fake {
         }
         let small = crop.scaled(MASK_SIDE as u32, MASK_SIDE as u32);
         let pixels = small.data().as_chunks::<3>().0;
-        let logits = pixels.iter().map(|p| (f32::from(p[0]) - 128.0) / 8.0);
-        Ok(vec![Candidate {
-            iou: 0.95,
-            logits: logits.collect(),
-        }])
+        let logits: Vec<f32> = (pixels.iter())
+            .map(|p| (f32::from(p[0]) - 128.0) / 8.0)
+            .collect();
+        let whole = |iou| Candidate {
+            iou,
+            logits: logits.clone(),
+        };
+        if pixels[MASK_SIDE * MASK_SIDE / 2][0] < 40 {
+            return Ok(vec![whole(0.95)]);
+        }
+        let [_, top, _, bottom] = mask_bounds(&logits).unwrap();
+        let end = ((bottom - (bottom - top) / 4.0) * MASK_SIDE as f32) as usize;
+        let mut part = whole(0.95);
+        part.logits[end * MASK_SIDE..].fill(-9.0);
+        Ok(vec![whole(0.65), part])
     }
 }
 
@@ -294,6 +405,13 @@ fn scene(x: f32, r: f32) -> (RgbPicture, Region) {
     let size = v(2.0 * r / W as f32, 2.0 * r / H as f32);
     let center = v(x / W as f32, 0.5);
     (picture, Region { center, size })
+}
+
+/// `frame` on a ground that makes [`Fake`] choose badly.
+fn misleading(frame: ObjectFrame) -> ObjectFrame {
+    let data = frame.picture.data().iter().map(|v| (*v).max(60)).collect();
+    let picture = RgbPicture::new(W, H, data).unwrap();
+    ObjectFrame { picture, ..frame }
 }
 
 fn frame(t: i64, x: f32, r: f32) -> ObjectFrame {
@@ -393,8 +511,8 @@ fn a_short_loss_is_bridged_and_a_long_one_is_empty() {
 }
 
 #[test]
-fn a_mask_that_jumps_in_size_is_a_miss() {
-    // The bright area grows threefold at one keyframe while the box stays.
+fn a_mask_much_smaller_than_its_box_is_a_miss() {
+    // The bright area shrinks at one keyframe while the box stays.
     let out = run(
         Fake::default(),
         (0..61).map(|t| {
@@ -411,11 +529,39 @@ fn a_mask_that_jumps_in_size_is_a_miss() {
 }
 
 #[test]
+fn one_wrong_keyframe_among_good_ones_changes_nothing() {
+    let clip = |bad: &[i64]| {
+        let frames = (0..76).map(|t| {
+            let frame = frame(t, 100.0 + t as f32, 25.0);
+            if bad.contains(&t) {
+                misleading(frame)
+            } else {
+                frame
+            }
+        });
+        let out = run(Fake::default(), frames);
+        let area = |m: &StableMatte| measure(m.matte.as_ref().unwrap()).1;
+        out.iter().map(area).collect::<Vec<_>>()
+    };
+    let good = clip(&[]);
+    for bad in [&[30][..], &[0], &[75], &[15, 45]] {
+        for (t, (a, b)) in clip(bad).iter().zip(&good).enumerate() {
+            assert!((a / b - 1.0).abs() < 0.02, "{bad:?}, frame {t}: {a}, {b}");
+        }
+    }
+    // Alone it is what the model prefers.
+    let frames = (0..10).map(|t| misleading(frame(t, 100.0, 25.0)));
+    let alone = run(Fake::default(), frames);
+    let area = measure(alone[5].matte.as_ref().unwrap()).1;
+    assert!(area < 0.85 * good[5], "{area} of {}", good[5]);
+}
+
+#[test]
 fn few_frames_are_held() {
     let mut mattes = ObjectMattes::new(Fake::default(), Vec::new());
     for t in 0..200 {
         mattes.push(frame(t, 100.0, 25.0), &NEVER).unwrap();
-        assert!(mattes.waiting.len() <= 34 && mattes.keys.len() <= 3);
+        assert!(mattes.waiting.len() <= 48 && mattes.keys.len() <= 4);
     }
     let other = ObjectFrame {
         picture: RgbPicture::new(2, 2, vec![0; 12]).unwrap(),
@@ -428,12 +574,21 @@ fn few_frames_are_held() {
 #[test]
 fn a_run_with_its_margin_equals_the_whole_video() {
     let clip = |range: std::ops::Range<i64>| {
-        let frames = range.map(|t| frame(t, 80.0 + t as f32 * 0.8, 24.0));
+        // The choice hangs on the neighbours in many places; every run starts with a wrong one.
+        let start = range.start;
+        let frames = range.map(|t| {
+            let frame = frame(t, 60.0 + t as f32 * 0.8, 24.0);
+            if t == start || [2, 4, 5, 8, 9, 11].contains(&(t / STEP)) {
+                misleading(frame)
+            } else {
+                frame
+            }
+        });
         run(Fake::default(), frames)
     };
-    let whole = clip(0..180);
+    let whole = clip(0..240);
     let margin = (OBJECT_MARGIN.flicks() as u64).div_ceil(FRAME as u64) as i64;
-    for start in [60, 67] {
+    for start in (60..130).step_by(7) {
         let part = clip(start - margin..start + 30 + margin);
         let range = |from: i64| from as usize..from as usize + 30;
         assert!(part[range(margin)] == whole[range(start)], "from {start}");
