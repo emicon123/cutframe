@@ -1,4 +1,4 @@
-//! On-device face detection and tracking (ADR-0013, design `face-tracking.md` §5.3). Its own
+//! On-device picture analysis (ADR-0013, design `face-tracking.md` §5.3). Its own
 //! crate (like `speech`) so the `app-core` and `engine` test loops never compile the ONNX runtime.
 //!
 //! - [`FaceDetector`]: YuNet (embedded, MIT) run by `tract-onnx` on the CPU.
@@ -9,6 +9,8 @@
 //! - [`SceneDetector`] and [`MotionEstimator`]: hard cuts and the camera's motion (design
 //!   `motion-analysis.md` §5), classical too.
 //! - [`cover`]: which frames make a good cover (design `auto-enhance-cover.md` §3), classical too.
+//! - [`semantic`]: pictures and descriptions as vectors, to search media by what it shows
+//!   (ADR-0017, design `content-search.md`); its models are downloaded.
 //! - [`inpaint`]: a video without one of its objects (design `object-removal.md` §4), classical too.
 //!
 //! Frames arrive as plain RGB buffers: this crate does not depend on `engine`.
@@ -19,6 +21,7 @@ pub mod inpaint;
 mod motion;
 mod region;
 mod scenes;
+pub mod semantic;
 mod track;
 
 pub use detect::{
@@ -38,7 +41,7 @@ pub use track::{
 #[derive(Debug, thiserror::Error)]
 pub enum VisionError {
     /// The model could not be loaded, optimised or run (a bug or an unsupported CPU).
-    #[error("face model: {0}")]
+    #[error("model: {0}")]
     Model(String),
     /// The picture buffer does not match its size.
     #[error("invalid picture")]

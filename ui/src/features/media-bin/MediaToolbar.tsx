@@ -1,4 +1,4 @@
-import { ArrowDownWideNarrow, Filter, LayoutGrid, List, Search, X } from "lucide-react";
+import { ArrowDownWideNarrow, Filter, LayoutGrid, List, ScanEye, Search, X } from "lucide-react";
 import { useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
@@ -18,7 +18,7 @@ import { type MediaLayout, useUiStore } from "@/stores/uiStore";
 
 import { MEDIA_KINDS, MEDIA_SORT_KEYS, toggleKind } from "./browse";
 
-/** Search, type filter, sort and grid/list toggle of the media panel. */
+/** Search by name or content, type filter, sort and grid/list toggle of the media panel. */
 export function MediaToolbar({
   query,
   onQueryChange,
@@ -26,8 +26,11 @@ export function MediaToolbar({
   query: string;
   onQueryChange: (query: string) => void;
 }) {
+  const byContent = useUiStore((s) => s.mediaSearch === "content");
+  const setSearch = useUiStore((s) => s.setMediaSearch);
+  const label = byContent ? t.mediaBin.content.search : t.mediaBin.search;
   return (
-    <div className="flex shrink-0 items-center gap-1 border-b px-2 py-1">
+    <div className="@container flex shrink-0 items-center gap-1 border-b px-2 py-1">
       <div className="relative min-w-0 flex-1">
         <Search
           className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground"
@@ -36,8 +39,9 @@ export function MediaToolbar({
         <Input
           type="search"
           value={query}
-          placeholder={t.mediaBin.searchPlaceholder}
-          aria-label={t.mediaBin.search}
+          placeholder={byContent ? t.mediaBin.content.placeholder : t.mediaBin.searchPlaceholder}
+          title={byContent ? label : undefined}
+          aria-label={label}
           className="h-7 pr-7 pl-7 text-xs md:text-xs [&::-webkit-search-cancel-button]:hidden"
           onChange={(event) => onQueryChange(event.target.value)}
           onKeyDown={(event) => {
@@ -59,9 +63,27 @@ export function MediaToolbar({
           </Button>
         )}
       </div>
-      <KindFilter />
-      <SortMenu />
-      <LayoutToggle />
+      <Button
+        variant="ghost"
+        size="xs"
+        aria-label={t.mediaBin.content.mode}
+        aria-pressed={byContent}
+        title={t.mediaBin.content.modeTip}
+        data-testid="media-search-content"
+        className={cn(byContent && "bg-accent text-accent-foreground")}
+        onClick={() => setSearch(byContent ? "name" : "content")}
+      >
+        <ScanEye aria-hidden />
+        {/* In a narrow panel the room is for the search box. */}
+        <span className="hidden @[18rem]:inline">{t.mediaBin.content.mode}</span>
+      </Button>
+      {!byContent && (
+        <>
+          <KindFilter />
+          <SortMenu />
+          <LayoutToggle />
+        </>
+      )}
     </div>
   );
 }

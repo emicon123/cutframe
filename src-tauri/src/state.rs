@@ -92,6 +92,8 @@ pub struct AppState {
     pub object_tracking: Arc<crate::object_tracking::TrackingSlot>,
     /// The running object removal (one at a time, design `object-removal.md` §5).
     pub object_removal: Arc<crate::object_removal::RemovalSlot>,
+    /// The search by content: its job, indexes and text model (design `content-search.md`).
+    pub content_search: Arc<crate::content_search::ContentSearch>,
     /// The running scene detection, stabilisation and reframe (design `motion-analysis.md` §8).
     pub motion: crate::motion_analysis::MotionSlots,
     /// The running cover search and the last one's pictures (design `auto-enhance-cover.md` §3).
@@ -264,6 +266,7 @@ impl AppState {
             face_blur: Arc::default(),
             object_tracking: Arc::default(),
             object_removal: Arc::default(),
+            content_search: Arc::default(),
             motion: crate::motion_analysis::MotionSlots::default(),
             recorder: crate::recorder::RecorderSlot::default(),
             cover_suggestions: Arc::default(),

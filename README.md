@@ -88,8 +88,8 @@ the Rust crates linked into the app (`cargo metadata`, normal dependencies of `s
 proc-macros), the npm packages bundled into the UI (`pnpm licenses list --prod`), the Rust standard
 library and the FFmpeg LGPL notice and source offer (`scripts/ffmpeg.json`, `.ffmpeg/NOTICE.txt`),
 plus whisper.cpp and ggml (C++ that `whisper-rs-sys` vendors and links statically, so `cargo
-metadata` does not list them) and a credit for the OpenAI Whisper model weights, which the app
-downloads on first use rather than ships.
+metadata` does not list them) and a credit for the OpenAI Whisper and SigLIP 2 model
+weights, which the app downloads on first use rather than ships.
 Licence texts come from each package; packages that ship none fall back to the SPDX texts in
 `scripts/licenses/spdx/`. The output is gitignored; `pnpm dev`, `pnpm build` and `pnpm check` run
 it first, and it fails on a package without a licence and on copyleft npm packages.

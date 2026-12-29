@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/app-core", "crates/engine", "crates/mcp", "crates/speech", "crates/vision", "src-tauri"]
 
 [workspace.package]
-version = "0.11.5"
+version = "0.11.6"
 edition = "2024"
 rust-version = "1.100"
 publish = false
@@ -95,7 +95,7 @@ tracing = "0.1"
 # Rolling log files in the app log folder (MIT).
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
-tokio = { version = "1.54", default-features = false, features = ["net", "io-util", "sync", "macros"] }
+tokio = { version = "1.54", default-features = false, features = ["net", "io-util", "sync", "macros", "time"] }
 # Face detection inference (ADR-0013): pure-Rust ONNX runtime on the CPU, no native library
 # (MIT OR Apache-2.0). Without the default `transformers` feature (LLM ops YuNet does not use).
 tract-onnx = { version = "0.23", default-features = false }

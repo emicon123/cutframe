@@ -25,3 +25,4 @@ Sections: Status, Date, Context, Decision, Rationale (incl. rejected options), C
 | [0014](0014-colour-pipeline-precision.md) | Colour pipeline: working space, precision and output dither | Accepted |
 | [0015](0015-ffmpeg-8-1.md) | FFmpeg 8.1 with `rsmpeg` 0.18 | Accepted |
 | [0016](0016-object-removal-without-a-model.md) | Object removal without an AI model | Accepted |
+| [0017](0017-search-media-by-content.md) | Search media by content (SigLIP 2 via `tract-onnx`, CPU) | Accepted |

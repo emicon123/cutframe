@@ -200,6 +200,15 @@ pub struct ObjectRemovalReport {
     pub made_up: f32,
 }
 
+/// The content index of one medium is done, or it was found unreadable (design `content-search.md`
+/// §6): a search may find more now, and `getContentSearchStatus` counts it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentIndexChanged {
+    pub job_id: JobId,
+    pub media: app_core::MediaId,
+}
+
 /// A clip was looked through for scene cuts, emitted once just before the job's `job-finished` `Ok`
 /// (design `motion-analysis.md` §8).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type, Event)]
