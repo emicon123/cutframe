@@ -105,6 +105,17 @@ fn the_subject_and_background_removal_are_one_step() {
     let people = assert_reversible(&mut people, &after);
     assert!(subject(&people, v).is_people());
     assert_eq!(&clip(&people, v).effects, effects);
+    // One that is switched off goes on again in the same step, also when the subject stays.
+    let mut off = after.clone();
+    clip_mut(&mut off, v).unwrap().effects[0].enabled = false;
+    for subject in [CutoutSubject::People, object(id)] {
+        let mut on = SetCutoutSubject::new(v, subject, Some(cutout_effect()));
+        let on = assert_reversible(&mut on, &off);
+        assert_eq!(&clip(&on, v).effects, effects);
+    }
+    let subject_only = SetCutoutSubject::new(v, CutoutSubject::People, None);
+    let subject_only = try_apply(&off, subject_only).unwrap();
+    assert!(!clip(&subject_only, v).effects[0].enabled);
     // Without the effect, the stack is left alone.
     let mut plain = SetCutoutSubject::new(v, object(id), None);
     let plain = assert_reversible(&mut plain, &p);

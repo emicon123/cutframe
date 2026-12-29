@@ -67,13 +67,20 @@ impl Command for SetCutoutSubject {
             .map(|e| {
                 EffectInstance::new(self.instance_id(), e.clone(), &EffectSettings::default())
             });
-        if added.is_none() && clip.cutout() == Some(&self.subject) {
+        // A background removal that is switched off goes on again, with its settings.
+        let off = self.remove_background.as_ref().and_then(|e| {
+            let mut own = clip.effects.iter();
+            own.position(|own| own.effect.id == e.id && !own.enabled)
+        });
+        if added.is_none() && off.is_none() && clip.cutout() == Some(&self.subject) {
             return Err(CommandError::NothingToEdit);
         }
         let clip = clip_mut(project, self.clip)?;
         let effects = clip.effects.clone();
         if let Some(instance) = added {
             clip.effects.insert(0, instance);
+        } else if let Some(instance) = off.and_then(|i| clip.effects.get_mut(i)) {
+            instance.enabled = true;
         }
         let subject = std::mem::replace(subject_mut(clip)?, self.subject.clone());
         self.previous = Some((subject, effects));

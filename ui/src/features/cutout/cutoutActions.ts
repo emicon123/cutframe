@@ -181,14 +181,9 @@ export async function cutOutObject(clip: ClipId, region: TrackedRegionId): Promi
   if (!item) return;
   const subject = subjectOf(item.clip);
   const instance = removalOf(item.clip);
-  if (!instance || subject.kind !== "object" || subject.region !== region) {
+  if (!instance?.enabled || subject.kind !== "object" || subject.region !== region) {
     const edit = commands.setCutoutSubject(clip, { kind: "object", region }, true);
     if (!worked(await run(edit))) return;
-  }
-  // The command leaves a removal that is switched off as it is.
-  if (instance && !instance.enabled) {
-    const on = commands.setEffectEnabled([{ clip, effect: instance.id }], true);
-    if (!worked(await run(on))) return;
   }
   await prepareCutouts([clip], "object");
 }

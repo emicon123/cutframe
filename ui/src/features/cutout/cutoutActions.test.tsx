@@ -286,10 +286,10 @@ describe("the subject", () => {
     ]);
   });
 
-  it("only switches the removal on again when the object is the same", async () => {
+  it("switches a removal that is off on again in the same step", async () => {
     project(clip("a", { visual: visual({ cutout: objectSubject() }), effects: [removal(false)] }));
     await cutOutObject("a", "r1");
-    expect(calls.map(([name]) => name)).toEqual(["setEffectEnabled", "start"]);
+    expect(calls.map(([name]) => name)).toEqual(["setCutoutSubject", "start"]);
   });
 });
 
