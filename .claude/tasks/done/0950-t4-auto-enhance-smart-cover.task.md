@@ -14,8 +14,8 @@ LLM and no subscription.
 These rows have not been audited yet (`?`). First check the code, set each row's status in the
 catalog, and drop anything already `done` from the scope.
 
-- [ ] `F4.04` Auto colour correction / auto enhance — *?*
-- [ ] `F4.21` Smart cover/thumbnail suggestion — *?*
+- [x] `F4.04` Auto colour correction / auto enhance — *?*
+- [x] `F4.21` Smart cover/thumbnail suggestion — *?*
 
 ## Scope
 
@@ -42,3 +42,9 @@ catalog, and drop anything already `done` from the scope.
 - each row above is updated in `docs/feature-catalog.md` (status + short evidence note); partial rows say what is missing
 - `pnpm check` passes; after any IPC change `pnpm bindings` is re-run and `ui/src/bindings.ts` committed
 - architecture rules in `CLAUDE.md` hold (model changes are undoable commands, no frames over JSON IPC, integer flicks, LGPL-only FFmpeg, no reference-product names or assets)
+
+## Result (2026-12-29)
+
+Done with heuristics and the existing face detector; design, rules and limits in `docs/design/auto-enhance-cover.md`.
+Auto enhance extends the F2.32 button instead of adding a second one. Built in the cloud: not manually tested on phone
+footage, on a real GPU or on the owner's PC.

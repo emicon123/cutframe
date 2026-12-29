@@ -40,6 +40,7 @@ impl Scene {
                 pace: Pace::NORMAL,
                 frames: FrameWork::NONE,
                 convert: ConvertParams::for_video(&stream),
+                patches: Vec::new(),
             },
             transform: Affine2::rect(0.0, 0.0, width as f32, height as f32),
             crop: Default::default(),
@@ -176,14 +177,24 @@ fn video_needs(plan: &RenderPlan, starts: Time, needs: &mut Vec<Need>) {
                 sample_time,
                 pace,
                 frames,
+                patches,
                 ..
-            } => needs.push(Need {
-                media: *media,
-                sample_time: *sample_time,
-                neighbours: frames.neighbours(),
-                pace: *pace,
-                starts,
-            }),
+            } => {
+                let need = Need {
+                    media: *media,
+                    sample_time: *sample_time,
+                    neighbours: frames.neighbours(),
+                    pace: *pace,
+                    starts,
+                };
+                needs.push(need);
+                let shown = patches.iter().filter(|p| p.covers(*sample_time));
+                needs.extend(shown.map(|patch| Need {
+                    media: patch.media,
+                    sample_time: *sample_time - patch.start,
+                    ..need
+                }));
+            }
             LayerContent::Compound(inside) => video_needs(inside, starts, needs),
             _ => {}
         }

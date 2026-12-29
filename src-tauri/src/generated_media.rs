@@ -36,6 +36,13 @@ impl Locations {
         })
     }
 
+    /// Where the pictures made for removed objects go (design `object-removal.md` §5): `<project file
+    /// stem> patches` next to the project, else the fallback. The user has no use for them elsewhere.
+    pub fn patches_dir(&self) -> PathBuf {
+        let beside = beside_project(self.project_file.as_deref(), "patches");
+        first_writable(beside.into_iter(), &self.fallback)
+    }
+
     /// See [`generated_dir`].
     pub fn dir(&self) -> PathBuf {
         generated_dir(
@@ -51,13 +58,21 @@ impl Locations {
 /// chosen folder exists when this returns (unless even the fallback cannot be created; writing
 /// the file then fails with a clear I/O error).
 pub fn generated_dir(file_path: Option<&Path>, music: Option<&Path>, fallback: &Path) -> PathBuf {
-    let beside_project = file_path.and_then(|file| {
-        let folder = file.parent()?;
-        let stem = file.file_stem()?.to_string_lossy();
-        Some(folder.join(format!("{} audio", sanitise(&stem))))
-    });
     let music = music.map(|music| music.join("Cutframe"));
-    for dir in beside_project.into_iter().chain(music) {
+    let beside = beside_project(file_path, "audio");
+    first_writable(beside.into_iter().chain(music), fallback)
+}
+
+/// `<project folder>/<project file stem> <what>`.
+fn beside_project(file_path: Option<&Path>, what: &str) -> Option<PathBuf> {
+    let file = file_path?;
+    let folder = file.parent()?;
+    let stem = file.file_stem()?.to_string_lossy();
+    Some(folder.join(format!("{} {what}", sanitise(&stem))))
+}
+
+fn first_writable(dirs: impl Iterator<Item = PathBuf>, fallback: &Path) -> PathBuf {
+    for dir in dirs {
         if writable(&dir) {
             return dir;
         }

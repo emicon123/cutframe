@@ -53,6 +53,7 @@ export function clip(id: string, overrides: Partial<ClipView_Serialize> = {}): C
     sourceEnd: 2 * S,
     trackedRegions: [],
     motionCovered: false,
+    removals: [],
     ...overrides,
   };
 }
@@ -92,6 +93,7 @@ export function media(
     hdr: null,
     audio: null,
     animated: false,
+    patch: false,
     status: "online",
     usedBy: 1,
     previewVersion: "1",

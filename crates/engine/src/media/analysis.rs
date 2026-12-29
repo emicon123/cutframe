@@ -9,8 +9,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use app_core::Time;
-use app_core::media::{MediaAsset, MediaKind};
+use app_core::media::{MediaAsset, MediaKind, VideoStreamInfo};
 use rsmpeg::avutil::AVFrame;
+use rsmpeg::ffi;
 
 use super::error::{MediaError, MediaErrorKind};
 use super::picture::{RgbImage, fit_long_side, frame_to_rgb};
@@ -267,13 +268,58 @@ pub fn source_frames(
     cancel: &AtomicBool,
     visit: &mut dyn FnMut(SourceFrame<'_>) -> ControlFlow<()>,
 ) -> Result<AnalysisStats, MediaError> {
-    let mut stats = AnalysisStats::default();
-    let video = asset
-        .info
-        .video
-        .as_ref()
+    let video = checked_video(asset)?;
+    let (width, height) = video.display_size();
+    let (w, h) = stored_size(video, fit_long_side(width, height, long_side));
+    let started = Instant::now();
+    let mut waiting = Duration::ZERO;
+    let mut first = true;
+    let mut stats = shown_frames(path, asset, range.clone(), cancel, &mut |shown| {
+        let picture = frame_to_rgb(shown.frame, w, h, video)?.rotated(video.rotation);
+        // The first visited frame stands for everything from the start of the range on.
+        let time = if first { range.start } else { shown.time };
+        first = false;
+        let visiting = Instant::now();
+        let flow = visit(SourceFrame {
+            time,
+            until: shown.until,
+            picture: &picture,
+        });
+        waiting += visiting.elapsed();
+        Ok(flow)
+    })?;
+    stats.decode_time = started.elapsed().saturating_sub(waiting);
+    Ok(stats)
+}
+
+fn checked_video(asset: &MediaAsset) -> Result<&VideoStreamInfo, MediaError> {
+    let video = asset.info.video.as_ref();
+    video
         .filter(|_| asset.kind == MediaKind::Video && asset.info.duration.is_some())
-        .ok_or_else(|| MediaError::new(MediaErrorKind::UnsupportedFormat, "not a video"))?;
+        .ok_or_else(|| MediaError::new(MediaErrorKind::UnsupportedFormat, "not a video"))
+}
+
+/// One frame of [`shown_frames`].
+pub(super) struct ShownFrame<'a> {
+    /// The frame's own media time; the first one's may lie before the range.
+    pub time: Time,
+    /// The time of the next frame, at most the end of the range.
+    pub until: Time,
+    pub frame: &'a AVFrame,
+    /// Of the stream's timestamps.
+    pub time_base: ffi::AVRational,
+}
+
+/// The decoded frames behind [`source_frames`].
+pub(super) fn shown_frames(
+    path: &Path,
+    asset: &MediaAsset,
+    range: Range<Time>,
+    cancel: &AtomicBool,
+    visit: &mut dyn FnMut(ShownFrame<'_>) -> Result<ControlFlow<()>, MediaError>,
+) -> Result<AnalysisStats, MediaError> {
+    let mut stats = AnalysisStats::default();
+    let video = checked_video(asset)?;
     if range.start >= range.end {
         return Ok(stats);
     }
@@ -284,11 +330,9 @@ pub fn source_frames(
         })
         .filter(|&d| d > 0)
         .unwrap_or(app_core::FLICKS_PER_SECOND / 30);
-    let (width, height) = video.display_size();
-    let (w, h) = stored_size(video, fit_long_side(width, height, long_side));
     let mut reader = VideoReader::open(path, video.stream_index, asset.info.origin, cancel)?;
+    let time_base = reader.time_base();
 
-    let started = Instant::now();
     // Like `analysis_frames`: a seek can land after its target, so go further back until it does not.
     let mut first = None;
     for attempt in 0..=SEEK_BACK_OFFS {
@@ -314,7 +358,6 @@ pub fn source_frames(
     }
     let mut shown: Option<(Time, AVFrame)> = None;
     let mut next = first;
-    let mut waiting = Duration::ZERO;
     loop {
         if cancel.load(Ordering::Relaxed) {
             return Err(cancelled());
@@ -335,26 +378,18 @@ pub fn source_frames(
         let until = ahead
             .as_ref()
             .map_or(range.end, |(t, _)| (*t).min(range.end));
-        if let Some((time, frame)) = &shown {
-            // The first visited frame stands for everything from the start of the range on.
-            let time = if stats.visited == 0 {
-                range.start
-            } else {
-                *time
+        if let Some((time, frame)) = &shown
+            && until > (*time).max(range.start)
+        {
+            stats.visited += 1;
+            let shown = ShownFrame {
+                time: *time,
+                until,
+                frame,
+                time_base,
             };
-            if until > time {
-                let picture = frame_to_rgb(frame, w, h, video)?.rotated(video.rotation);
-                stats.visited += 1;
-                let visiting = Instant::now();
-                let flow = visit(SourceFrame {
-                    time,
-                    until,
-                    picture: &picture,
-                });
-                waiting += visiting.elapsed();
-                if flow.is_break() {
-                    break;
-                }
+            if visit(shown)?.is_break() {
+                break;
             }
         }
         match ahead {
@@ -364,7 +399,6 @@ pub fn source_frames(
         }
         next = reader.next_frame()?;
     }
-    stats.decode_time = started.elapsed().saturating_sub(waiting);
     Ok(stats)
 }
 

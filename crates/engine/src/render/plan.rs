@@ -38,7 +38,7 @@
 //! [`LayerContent::Adjustment`] layer whose passes run over the canvas drawn so far. Instances
 //! that are disabled, missing (unknown package, newer version, invalid values) or at intensity 0
 //! are left out. [`PlanOptions::bypass_looks`] (the preview's before/after split) leaves out
-//! every clip instance and every adjustment layer.
+//! every clip instance, every adjustment layer and the patches of removed objects.
 //!
 //! **Transitions** (task 0550, design `effects.md` §4.5, §5.1): on a video track whose frame lies
 //! in a transition window ([`app_core::transition::active_transition`]) both clips are drawn, the
@@ -59,6 +59,7 @@
 //! of the compound times their own ([`Pace::within`]).
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use app_core::captions::{CaptionWord, active_word};
 use app_core::effects::{EffectCatalog, EffectInstanceId, EffectKind, EffectRef, RevealValue};
@@ -72,8 +73,9 @@ use app_core::props::{BlendMode, CropInsets, Flip, Vec2, VisualProps};
 use app_core::text::{TextSpan, reveal_units};
 use app_core::transition::{ActiveTransition, active_transition};
 use app_core::{
-    CanvasBackground, Clip, ClipId, ClipSource, FitMode, FrameWork, LutId, MediaId, Project, Rgba8,
-    TextFill, TextGradient, TextStyle, Time, TimelineRef, Track, TrackKind,
+    CanvasBackground, Clip, ClipId, ClipSource, FitMode, FrameWork, LutId, MediaId, ObjectRemoval,
+    Project, Rgba8, TextFill, TextGradient, TextStyle, TilePath, Time, TimelineRef, Track,
+    TrackKind,
 };
 
 use super::convert::ConvertParams;
@@ -216,7 +218,7 @@ pub struct EffectPass {
 /// Choices of [`build_plan_options`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PlanOptions {
-    /// Leave out every clip instance and adjustment layer: the "before" half of the preview's
+    /// Leave out every clip instance and adjustment layer, and show removed objects: the "before" half of the preview's
     /// before/after split (task 0540 §G). Transforms, keyframes, animations stay.
     pub bypass_looks: bool,
 }
@@ -254,6 +256,9 @@ pub enum LayerContent {
         /// The frame effects: what is made of the source frames around `sample_time`.
         frames: FrameWork,
         convert: ConvertParams,
+        /// The new pixels where objects were taken out, lowest first (F4.03, design
+        /// `object-removal.md` §6). None with [`PlanOptions::bypass_looks`].
+        patches: Vec<PatchPlan>,
     },
     /// A still image.
     Image {
@@ -276,6 +281,37 @@ pub enum LayerContent {
     /// inside it over a transparent canvas, drawn into a texture that is then a premultiplied
     /// source of canvas size.
     Compound(Box<RenderPlan>),
+}
+
+/// One object taken out of a video layer: the part of its source frames that comes from another file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PatchPlan {
+    /// The project media with the new pixels ([`app_core::ObjectRemoval::patch`]).
+    pub media: MediaId,
+    /// The media time of the video at the patch's time 0, and where it ends.
+    pub start: Time,
+    pub end: Time,
+    /// Size of the video's stored picture and of the tile, in pixels.
+    pub picture: (u32, u32),
+    pub tile: (u32, u32),
+    pub path: Arc<TilePath>,
+}
+
+impl PatchPlan {
+    fn of(removal: &ObjectRemoval) -> Self {
+        Self {
+            media: removal.patch,
+            start: removal.start,
+            end: removal.end,
+            picture: removal.picture,
+            tile: removal.tile,
+            path: Arc::clone(&removal.path),
+        }
+    }
+
+    pub fn covers(&self, source: Time) -> bool {
+        source >= self.start && source < self.end
+    }
 }
 
 /// What a text layer shows: the clip's content and style, plus fill overrides.
@@ -626,6 +662,11 @@ impl Scene<'_> {
                     ConvertParams::for_image(info)
                 } else {
                     ConvertParams::for_video(info)
+                },
+                patches: if self.options.bypass_looks || asset.info.animated {
+                    Vec::new()
+                } else {
+                    project.removals_of(clip).map(PatchPlan::of).collect()
                 },
             })
         };

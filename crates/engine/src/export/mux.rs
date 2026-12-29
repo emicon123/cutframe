@@ -278,6 +278,22 @@ impl Muxer {
         Self::open(path, c"mp4", video, None, options, None)
     }
 
+    /// [`Self::create_video_only`] as a QuickTime file, which takes codecs that MP4 does not (FFV1,
+    /// `media::patch`).
+    pub fn create_mov(
+        path: &Path,
+        video: &AVCodecContext,
+        color: ColorTags,
+        time_base: ffi::AVRational,
+    ) -> Result<Self, StreamError> {
+        let options = MuxOptions {
+            faststart: false,
+            write_limit: None,
+        };
+        let video = Some((video, color, Some(time_base)));
+        Self::open(path, c"mov", video, None, options, None)
+    }
+
     fn open(
         path: &Path,
         format: &std::ffi::CStr,

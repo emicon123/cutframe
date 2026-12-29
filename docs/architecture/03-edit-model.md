@@ -141,6 +141,8 @@ and clamps it. A replaced project opens on its main timeline (`src-tauri/src/com
 | `StabilizeClip` | `stabilizeClip` | sets level and zoom, and stores a new motion path if it has one (paths of the media inside it go) | unknown clip, no video, a path of other media, `NothingToEdit`, locked track |
 | `RemoveStabilization` | `removeStabilization` | turns it off; the path stays | unknown clip, `NothingToEdit`, locked track |
 | `AutoReframe` | `autoReframe` | `fit = fill`, one scale and new `position` keys per clip | unknown clip, no picture, `NothingToEdit`, locked track |
+| `RemoveObject` | `removeObject` | stores an `ObjectRemoval` and its patch media and shows it on the clip, in place of a removal of the same tracked object (task 0940, design `object-removal.md` §5.2) | unknown clip, not a video media clip, a removal of other media or content, more than 4 on the clip or 256 in the project, locked track |
+| `ShowObjectRemoval` | `removeObject` / `restoreObject` | shows the clip without the object of a stored removal, or with it again | unknown clip or removal, one of other media, `NothingToEdit`, more than 4, locked track |
 | `RestoreVersion` | `restoreVersion` | swaps the whole project for a kept version (task 0800, design `versions-archive.md`); media with the same id and content and LUTs with the same id keep their current paths | a version of another project |
 | `Batch` | chosen by caller | several edits as one entry (e.g. remove media + its clips) | first failing child |
 

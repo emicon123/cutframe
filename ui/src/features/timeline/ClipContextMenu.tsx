@@ -5,7 +5,7 @@
  * keyframe diamond of a selected clip (F2.58, F2.59): the easing presets and delete. On a point of a
  * clip's volume line (F2.80): Delete point.
  */
-import { AudioLines, Pencil, Scissors, UserRoundSearch, Volume2 } from "lucide-react";
+import { AudioLines, Eraser, Pencil, Scissors, UserRoundSearch, Volume2 } from "lucide-react";
 import { useStore } from "zustand";
 import { type MouseEvent, type ReactNode, useState } from "react";
 
@@ -47,6 +47,7 @@ import {
 } from "@/features/keyframes/keyframeActions";
 import { easingsOf, keyframeRef, type KeyMark, sameMark } from "@/features/keyframes/keyframes";
 import { usePreviewOccluder } from "@/features/preview/occlusion";
+import { canTrackObjects } from "@/features/tracking/objectTracking";
 import { t } from "@/i18n";
 import { run } from "@/stores/appStore";
 import { keyframeSelectionStore, setKeyframeSelection } from "@/stores/keyframeSelectionStore";
@@ -191,6 +192,7 @@ function MenuItem({ entry }: { entry: MenuEntry }) {
   if (entry === "beats") return <BeatsItem />;
   if (entry === "auto-reframe") return <AutoReframeItem />;
   if (entry === "scene-cuts") return <SceneCutsItem />;
+  if (entry === "remove-object") return <RemoveObjectItem />;
   if (entry === "split-screen") return <SplitScreenItems />;
   if (entry === "render-preview")
     return (
@@ -313,6 +315,26 @@ function SceneCutsItem() {
     >
       <Scissors aria-hidden />
       {t.edit.sceneCuts}
+    </ContextMenuItem>
+  );
+}
+
+/** "Remove object…" (F4.03) shows its Inspector section; only for one selected video clip. */
+function RemoveObjectItem() {
+  const selected = useStore(selectionStore, (s) => s.clips);
+  const project = useProjectStore((s) => s.state?.project ?? null);
+  const videos = project ? inspectorItems(project, selected).filter(canTrackObjects) : [];
+  if (videos.length !== 1) return null;
+  return (
+    <ContextMenuItem
+      data-testid="timeline-remove-object"
+      onSelect={() => {
+        openPanel("inspector");
+        useUiStore.getState().setRemovalRequested(true);
+      }}
+    >
+      <Eraser aria-hidden />
+      {t.edit.removeObject}
     </ContextMenuItem>
   );
 }

@@ -15,7 +15,8 @@ specta = ["dep:specta"]
 test-support = []
 
 [dependencies]
-serde.workspace = true
+# `rc`: a removal shares its path with the render plans.
+serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true
 base64.workspace = true
 similar.workspace = true

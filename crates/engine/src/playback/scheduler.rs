@@ -203,13 +203,22 @@ impl<'a> Level<'a> {
             return;
         };
         if let Some(sampling) = video_sampling(asset, clip, t, frame, pace.speed()) {
-            needs.push(Need {
+            let need = Need {
                 media,
                 sample_time: sampling.time,
                 neighbours: sampling.work.neighbours(),
                 pace,
                 starts,
-            });
+            };
+            needs.push(need);
+            // With it the pixels where objects were taken out.
+            let patches = self.project.removals_of(clip);
+            let shown = patches.filter(|r| (r.start..r.end).contains(&sampling.time));
+            needs.extend(shown.map(|removal| Need {
+                media: removal.patch,
+                sample_time: sampling.time - removal.start,
+                ..need
+            }));
         }
     }
 }

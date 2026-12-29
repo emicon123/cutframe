@@ -443,7 +443,8 @@ fn only_the_preview_reads_a_proxy() {
     assert!(is_blue(center(rgba, size)), "offline renderer");
 
     let clip = project.tracks[0].clips[0].id;
-    let sample = crate::render::sample_clip(warp(), &project, clip, Time::ZERO).expect("a sample");
+    let sample = crate::render::sample_clip(warp(), &project, clip);
+    let sample = sample.first().expect("a sample");
     assert!(
         is_blue(center(&sample.rgba, (sample.width, sample.height))),
         "colour sampling"

@@ -145,13 +145,18 @@ pub fn frame_cost(
     };
     let layer = |layer: &LayerPlan| {
         let content = match &layer.content {
-            LayerContent::Video { media, frames, .. } => {
+            LayerContent::Video {
+                media,
+                frames,
+                patches,
+                ..
+            } => {
                 let video = if large_media.contains(media) {
                     weight::LARGE_VIDEO
                 } else {
                     weight::VIDEO
                 };
-                video + frame_work_cost(frames)
+                video + frame_work_cost(frames) + patches.len() as u32 * weight::VIDEO
             }
             LayerContent::Image { .. }
             | LayerContent::Color(_)
@@ -387,9 +392,11 @@ impl Named {
 
     fn content(&mut self, content: &LayerContent) -> bool {
         match content {
-            LayerContent::Video { media, .. } | LayerContent::Image { media, .. } => {
+            LayerContent::Video { media, patches, .. } => {
                 self.media.push(*media);
+                self.media.extend(patches.iter().map(|p| p.media));
             }
+            LayerContent::Image { media, .. } => self.media.push(*media),
             LayerContent::Text(_) => self.text = true,
             LayerContent::Compound(inside) => return self.collect(inside),
             LayerContent::Placeholder(_) => return false,

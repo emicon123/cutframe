@@ -250,7 +250,7 @@ A test in `src-tauri/src/mcp/handlers.rs` fails when a tool is in the catalog (`
   - `src-tauri` unit tests: seconds↔flicks round-trips (including `MAX_IPC_FLICKS` rejection), bad-token bridge rejection, `mcp.json` round trip and token uniqueness, client snippets.
   - `crates/mcp` tests: the stdio server against a fake bridge, verifying `initialize`, `tools/list`, `tools/call` and error framing.
   - `ui` Vitest: Preferences tabs and EN + PL key parity (`Translations` makes a missing key a type error; the parity test checks the tables line up).
-  - `e2e/specs/33-mcp-edit.spec.ts`: a real `cutframe --mcp` process makes a whole video in the running app (import, cut, dissolve, keyframes, animations, mute, shape, title, adjustment layer, subtitles, save, export, reopen), with undo and redo checked in the editor after each edit. Uses real footage when `CUTFRAME_TEST_MEDIA` is set.
+  - `e2e/specs/35-mcp-edit.spec.ts`: a real `cutframe --mcp` process makes a whole video in the running app (import, cut, dissolve, keyframes, animations, mute, shape, title, adjustment layer, subtitles, save, export, reopen), with undo and redo checked in the editor after each edit. Uses real footage when `CUTFRAME_TEST_MEDIA` is set.
   - `devops`: `cargo deny --all-features check`; the CLI ships inside the existing `cutframe` binary, so NSIS and the macOS `.app` need no extra asset.
 
 ---

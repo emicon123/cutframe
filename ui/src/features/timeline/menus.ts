@@ -12,6 +12,7 @@ export type MenuEntry =
   | "beats"
   | "auto-reframe"
   | "scene-cuts"
+  | "remove-object"
   | "split-screen"
   | "render-preview"
   | "clear-preview"
@@ -38,6 +39,7 @@ const CLIP_MENU: readonly MenuEntry[] = [
   "beats",
   "auto-reframe",
   "scene-cuts",
+  "remove-object",
   "-",
   "group",
   "ungroup",

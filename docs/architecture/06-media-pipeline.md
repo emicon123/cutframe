@@ -166,6 +166,7 @@ and a predicted five-scale size estimate; levels and templates follow the size o
 object may come closer until it outgrows the picture (task 0776). `finish_region_track` merges both directions, fills misses,
 smooths and thins.
 
+`media::patch::stored_frames` (object removal, task 0940) hands out the same frames in full size, as they are stored.
 `source_frames(path, asset, range, long_side, cancel, visit)` (scene cuts, stabilisation, reframe, task 0770)
 visits every frame shown inside `range` once, with its real time span (`SourceFrame { time, until,
 picture }`): variable frame rates come out right, nothing is repeated or skipped. `vision::SceneDetector`
@@ -294,7 +295,9 @@ sequenceDiagram
 - Status codes: `200`, `400` (malformed id/tile, missing `v`, bad cover hash), `404` (unknown id,
   stale `v`, a product the kind does not have, a tile out of range), `503` (queue full, file
   unreachable with nothing cached), `500` (generation failed, remembered for the session).
-- `/effect/<id>/preview` is the one route that does not touch the project: `src-tauri` reads the
+- `/cover-suggestion/<jobId>/<index>` (task 0950) answers from the JPEGs that the last cover search
+  keeps in memory, `404` once another one has finished.
+- `/effect/<id>/preview` is a route that does not touch the project: `src-tauri` reads the
   bundled `effects/` folder once at start-up into an immutable `app_core::effects::EffectCatalog`
   (`src-tauri/src/effects.rs`, [05](05-ipc-contract.md) §4) and the handler answers from it. A
   package version different from `v` or a package without `preview.png` is `404`; nothing is

@@ -329,7 +329,8 @@ function buildTarget(form: ExportForm): ExportTarget_Deserialize | null {
   }
 }
 
-function rangeOf(range: RangeChoice): ExportRange | null {
+/** The range as Rust takes it; `null` is the whole timeline. */
+export function rangeOf(range: RangeChoice): ExportRange | null {
   return range.kind === "whole" ? null : { start: range.start, end: range.end };
 }
 

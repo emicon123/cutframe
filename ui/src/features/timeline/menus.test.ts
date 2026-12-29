@@ -32,6 +32,7 @@ describe("contextMenuItems", () => {
     expect(items).toContain("beats");
     expect(items).toContain("auto-reframe");
     expect(items).toContain("scene-cuts");
+    expect(items).toContain("remove-object");
     expect(items).toContain("copy-attributes");
     expect(items).toContain("paste-attributes");
   });
@@ -61,6 +62,7 @@ describe("contextMenuItems", () => {
           "beats",
           "auto-reframe",
           "scene-cuts",
+          "remove-object",
           "split-screen",
           "render-preview",
           "clear-preview",

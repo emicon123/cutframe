@@ -54,6 +54,7 @@ flowchart LR
 | `master_limiter` | `bool` | The master true-peak limiter (ceiling −1 dBTP) after the master volume; default on, also for migrated files (schema v17, design `audio-polish.md` §3) |
 | `luts` | `Vec<LutItem>` | Imported `.cube` LUTs (task 0540): `{ id: LutId, name, path: MediaPath }`, unique ids, non-blank names; referenced like media (relative path written on save), unused entries kept |
 | `motion_paths` | `Vec<MotionPath>` | Measured camera motion per media (task 0770, §6.5); omitted when empty |
+| `object_removals` | `Vec<ObjectRemoval>` | Objects taken out of videos (task 0940, §6.7); omitted when empty |
 
 `Project::new(name)` creates exactly one magnetic video main track ("Video 1") and one audio track
 ("Audio 1"), an empty media list and the default settings (1920×1080, 30 fps, 48 kHz).
@@ -300,7 +301,7 @@ combo) in one undo step. Schema v9 stores the three slots.
 
 | Type | Fields | Range checked by `check(duration)` |
 |---|---|---|
-| `VisualProps` | `position`, `scale`, `rotation`, `opacity`, `crop`, `flip`, `fit`, `blend` (task 0560, not animated, omitted when normal), `stabilize` (task 0770, `{ level, zoom }`, omitted when off, §6.5), `frame_fx` (task 0780, `{ interpolation, motionBlur, denoise }`, not animated, omitted when nothing is set, §6.6) | finite position; scale `0.01 <= abs <= 100` per axis (`MIN_SCALE`, `MAX_SCALE`; negative mirrors); opacity `0..=1`; crop insets `>= 0` with `left+right < 1`, `top+bottom < 1` |
+| `VisualProps` | `position`, `scale`, `rotation`, `opacity`, `crop`, `flip`, `fit`, `blend` (task 0560, not animated, omitted when normal), `stabilize` (task 0770, `{ level, zoom }`, omitted when off, §6.5), `frame_fx` (task 0780, `{ interpolation, motionBlur, denoise }`, not animated, omitted when nothing is set, §6.6), `removals` (task 0940, ids of removed objects, at most 4, omitted when empty, §6.7) | finite position; scale `0.01 <= abs <= 100` per axis (`MIN_SCALE`, `MAX_SCALE`; negative mirrors); opacity `0..=1`; crop insets `>= 0` with `left+right < 1`, `top+bottom < 1` |
 | `AudioProps` | `volume`, `fade_in`, `fade_out`, `preserve_pitch` (time-stretch vs. tape-style resample off 1x, default true), `pan` (F2.83, schema v16: balance -1 left ..= 1 right, not animatable; `pan_gains()` is the capped equal-power law, unity at centre, never above 1), `channels: ChannelMode` (F2.83, schema v17: `stereo` / `left` / `right` / `mono` / `swap`, applied to the voice's stereo PCM before volume, fade and pan; `ChannelMode::map`; not animatable), `fade_in_curve` / `fade_out_curve: FadeCurve` (F3.22) and `fx: AudioFx` (F3.14-F3.19: noise reduction with its learned profile, pitch, enhancement, equaliser, compressor, voice effect; schema v21, not animatable, design `pro-audio.md` §3) | volume `0..=MAX_VOLUME` (4, i.e. +12 dB); fades `>= 0`, sum `<= duration`; pan `-1..=1` |
 
 Keyframes are sorted, unique in `time` and inside `0..=duration`, with valid easings — the same
@@ -461,6 +462,16 @@ covered, a `Hold` key at every cut).
 (schema v24; the numbers are `0..=1`), for clips of video files; others keep and ignore it.
 `placement::video_sampling` turns it into the media time and the `FrameWork` of one project frame (which source
 frames, mixed how, shutter time). Plan, playback scheduler and the placement of stabilised clips share it.
+
+### 6.7 Removed objects (task 0940, design `object-removal.md`)
+
+`removal.rs`: `Project.object_removals: Vec<ObjectRemoval>` (schema v25). A removal belongs to a stretch of
+a video (media time) and to its content (`source_hash`): `patch` is the project media with the new pixels,
+`path` the place of that tile in the stored picture over time. `VisualProps.removals` names those a clip shows.
+`Project::removals_of(clip)` gives the ones that apply (unknown ones and ones of other content are skipped),
+`removals_for` also those that could be shown again, `is_patch` tells patches from the user's media.
+`RemoveMedia` of the video takes its removals and patches along (and its revert restores them); a patch cannot
+be removed on its own.
 
 ## 7. Media assets
 

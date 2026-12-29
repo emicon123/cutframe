@@ -138,6 +138,9 @@ type UiStore = {
   /** Set by "Beats…" in the clip menu until the Inspector shows that section (F3.20). */
   beatsRequested: boolean;
   setBeatsRequested: (requested: boolean) => void;
+  /** "Remove object…" was picked in the clip menu; the inspector's section comes into view and clears it. */
+  removalRequested: boolean;
+  setRemovalRequested: (requested: boolean) => void;
   setView: (view: View) => void;
   setStarted: () => void;
   setHistoryPanelOpen: (open: boolean) => void;
@@ -210,6 +213,8 @@ export const useUiStore = create<UiStore>()((set) => ({
   setReadAloudRequested: (readAloudRequested) => set({ readAloudRequested }),
   beatsRequested: false,
   setBeatsRequested: (beatsRequested) => set({ beatsRequested }),
+  removalRequested: false,
+  setRemovalRequested: (removalRequested) => set({ removalRequested }),
   requestClipRename: () => set((s) => ({ renameClipRequest: s.renameClipRequest + 1 })),
   setView: (view) => set({ view }),
   setStarted: () => set({ started: true }),

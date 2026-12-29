@@ -9,6 +9,7 @@
 //! - [`analysis`]: small upright frames on a media-time grid for face detection.
 //! - [`cache`]: the content-keyed preview cache on disk.
 //! - [`derived`]: the store of derived video files (preview proxies) with its size limit.
+//! - [`patch`]: full frames for taking an object out of a video, and the file with the new pixels.
 //! - [`proxy`]: which media get a preview proxy, and making one.
 //! - `d3d12` (Windows): D3D12VA hardware decode on the render device and zero-copy frames.
 //! - `videotoolbox` (macOS): VideoToolbox hardware decode with frames copied back to the CPU.
@@ -29,6 +30,7 @@ pub mod fingerprint;
 pub(crate) mod frame;
 mod heif;
 pub(crate) mod input;
+pub mod patch;
 pub mod picture;
 pub mod previews;
 pub mod probe;
