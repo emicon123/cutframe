@@ -23,7 +23,7 @@ import { playheadStore } from "@/stores/playheadStore";
 import { useProjectStore } from "@/stores/projectStore";
 import { clearRange, setRangeEnd } from "@/stores/timelineViewStore";
 
-import { coverSearchProgress, rememberCovers, useCoverSuggestionStore } from "./coverSuggestions";
+import { coverSearchProgress, rememberCovers, useCoverSuggestionStore } from "./coverSearch";
 import { ExportDialog } from "./ExportDialog";
 import { type ExportJob, initialExportState, useExportStore } from "./exportStore";
 

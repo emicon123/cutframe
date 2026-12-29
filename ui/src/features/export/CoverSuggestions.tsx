@@ -8,7 +8,7 @@ import { coverSuggestionUrl } from "@/ipc/media";
 import { formatTimecode } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
-import { startCoverSuggestionSync, suggestCovers, useCoverSuggestionStore } from "./coverSuggestions";
+import { startCoverSuggestionSync, suggestCovers, useCoverSuggestionStore } from "./coverSearch";
 
 const tc = t.export.coverSuggestions;
 

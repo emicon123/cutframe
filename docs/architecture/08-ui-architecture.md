@@ -125,7 +125,7 @@ flowchart LR
   `range`, which Rust validates as `invalidRange` and clamps), a *Cover* row for video (*None* /
   *Frame* at a timecode / *Image* from the dialog plugin's file picker; sent as `cover`, Rust
   reports `coverMissing` and `coverFailed`; with *Frame*, *Suggest frames* (task 0950,
-  `CoverSuggestions.tsx`, `coverSuggestions.ts`) offers three pictures of the range; a hint points to the frame export for YouTube
+  `CoverSuggestions.tsx`, `coverSearch.ts`) offers three pictures of the range; a hint points to the frame export for YouTube
   thumbnails). The preset select lists the built-in presets (YouTube 1080p, 4K, Shorts, Square;
   Square is the default for a 1:1 canvas), then the user's saved presets (`userPresets.ts`:
   `{ id, name, choice, customMbps }` records in `localStorage` `export.userPresets.v1`, parsed
