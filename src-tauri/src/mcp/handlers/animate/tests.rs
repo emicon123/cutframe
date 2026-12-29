@@ -205,6 +205,10 @@ fn clip_animations_are_set_resized_and_cleared() {
     for (args, key) in [
         (json!({ "slot": "middle", "effectId": null }), "slot"),
         (json!({ "slot": "in", "effectId": "glow" }), "glow"),
+        (
+            json!({ "slot": "in", "effectId": "spin-out" }),
+            "the in slot, only in: out",
+        ),
         (json!({ "slot": "in", "effectId": "Fade In" }), "effectId"),
         (
             json!({ "slot": "in", "effectId": "fade-in", "durationSec": 0 }),

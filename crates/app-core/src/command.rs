@@ -321,7 +321,7 @@ pub enum HistoryLabel {
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum CommandError {
-    #[error("track {0:?} does not exist")]
+    #[error("track {0} does not exist")]
     TrackNotFound(TrackId),
     #[error("name must not be empty")]
     EmptyName,
@@ -357,19 +357,19 @@ pub enum CommandError {
     /// A history jump to a point that is not in the history ([`crate::Document::jump_to`]).
     #[error("history point {index} is out of range (0..={len})")]
     HistoryOutOfRange { index: usize, len: usize },
-    #[error("clip {0:?} does not exist")]
+    #[error("clip {0} does not exist")]
     ClipNotFound(crate::model::ClipId),
     /// The main track cannot be removed or moved.
     #[error("the main track cannot be removed or moved")]
     MainTrack,
     /// The edit would change a clip on a locked track.
-    #[error("track {0:?} is locked")]
+    #[error("track {0} is locked; unlock it first")]
     TrackLocked(TrackId),
     /// The clip would overlap another clip on its track.
     #[error("the clip would overlap another clip")]
     Overlap,
     /// The clip cannot live on that track (e.g. audio-only media on a video track).
-    #[error("the clip does not fit that track")]
+    #[error("that kind of clip does not go on that kind of track")]
     TrackKindMismatch,
     /// An edit was given nothing to work on (e.g. no sources to add).
     #[error("nothing to edit")]
@@ -400,10 +400,10 @@ pub enum CommandError {
     #[error("the edit would make the project invalid: {0}")]
     InvalidResult(ValidationError),
     /// A marker with this id is not in the list it was looked up in.
-    #[error("marker {0:?} does not exist")]
+    #[error("marker {0} does not exist")]
     MarkerNotFound(crate::model::MarkerId),
     /// A marker with this id is already in the list.
-    #[error("marker {0:?} already exists")]
+    #[error("marker {0} already exists")]
     MarkerExists(crate::model::MarkerId),
     /// A marker time outside the timeline or the clip.
     #[error("the marker time is outside the timeline or the clip")]
@@ -412,7 +412,7 @@ pub enum CommandError {
     #[error("the keyframe time is outside the clip")]
     KeyframeOutOfRange,
     /// No keyframe at that time of that property.
-    #[error("no keyframe of {target:?} at {time:?} on clip {clip:?}")]
+    #[error("no keyframe of {target:?} at {time:?} on clip {clip}")]
     KeyframeNotFound {
         clip: crate::model::ClipId,
         target: AnimTarget,
@@ -422,10 +422,10 @@ pub enum CommandError {
     #[error("the keyframe would land on another keyframe")]
     KeyframeCollision,
     /// No effect instance with this id on the clip it was looked up on.
-    #[error("effect instance {0:?} does not exist")]
+    #[error("effect instance {0} does not exist")]
     EffectNotFound(crate::effects::EffectInstanceId),
     /// No project LUT with this id.
-    #[error("LUT {0:?} does not exist")]
+    #[error("LUT {0} does not exist")]
     LutNotFound(crate::model::LutId),
     /// The clips cannot become one compound (none draws, or the selected main-track clips are not
     /// neighbours), or a compound has no picture clip to put back on the main track.

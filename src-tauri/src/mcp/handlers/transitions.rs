@@ -132,7 +132,7 @@ fn transition_edit(
     for id in clips {
         let (track, clip) = project
             .clip(id)
-            .ok_or_else(|| format!("clip {id:?} is not in the project"))?;
+            .ok_or_else(|| format!("clip {id} is not in the project"))?;
         let track = &project.tracks[track];
         let applies = if removing {
             clip.transition.is_some()
@@ -159,7 +159,7 @@ fn clips_before_cuts(project: &Project, args: &Value) -> Result<Vec<ClipId>, Str
     let id = opt_track_id(args, "trackId")?.unwrap_or(project.main_track);
     let track = project
         .track(id)
-        .ok_or_else(|| format!("track {id:?} is not in the project"))?;
+        .ok_or_else(|| format!("track {id} is not in the project"))?;
     let clips: Vec<ClipId> = track
         .clips
         .windows(2)
@@ -167,7 +167,7 @@ fn clips_before_cuts(project: &Project, args: &Value) -> Result<Vec<ClipId>, Str
         .map(|pair| pair[0].id)
         .collect();
     if clips.is_empty() {
-        return Err(format!("track {id:?} has no cuts between adjacent clips"));
+        return Err(format!("track {id} has no cuts between adjacent clips"));
     }
     Ok(clips)
 }
@@ -202,7 +202,7 @@ fn transition_of(project: &Project, clip: ClipId) -> Result<&Transition, String>
     find_clip(project, clip)?
         .transition
         .as_ref()
-        .ok_or_else(|| format!("clip {clip:?} has no transition after it; use set_transition"))
+        .ok_or_else(|| format!("clip {clip} has no transition after it; use set_transition"))
 }
 
 fn transition_answer(project: &Project, clip: ClipId) -> Result<ToolOutcome, String> {

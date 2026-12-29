@@ -5,7 +5,7 @@ use std::io::{BufRead, Write};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::tools::all_tools;
+use crate::tools::{ToolDefinition, all_tools};
 use crate::{BridgeClient, ToolOutcome};
 
 const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -139,17 +139,19 @@ fn handle_request(
             let Some(name) = params.get("name").and_then(Value::as_str) else {
                 return JsonRpcResponse::err(id, -32602, "missing tool name");
             };
-            let known = all_tools().iter().any(|t| t.name == name);
-            if !known {
+            let Some(tool) = all_tools().into_iter().find(|t| t.name == name) else {
                 return JsonRpcResponse::err(id, -32602, format!("unknown tool '{name}'"));
-            }
+            };
             let arguments = params
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            let outcome = match bridge.call_tool(name, arguments) {
-                Ok(outcome) => outcome,
-                Err(err) => ToolOutcome::error(err.to_string()),
+            // A misspelt argument must not pass as "not given": the edit would look done.
+            let outcome = match unknown_argument(&tool, &arguments) {
+                Some(message) => ToolOutcome::error(message),
+                None => bridge
+                    .call_tool(name, arguments)
+                    .unwrap_or_else(|err| ToolOutcome::error(err.to_string())),
             };
             JsonRpcResponse::ok(
                 id,
@@ -158,6 +160,25 @@ fn handle_request(
         }
         _ => JsonRpcResponse::err(id, -32601, format!("method not found: {method}")),
     }
+}
+
+/// The error for the first argument the tool's (closed) schema does not list.
+fn unknown_argument(tool: &ToolDefinition, arguments: &Value) -> Option<String> {
+    let known = tool.input_schema["properties"].as_object()?;
+    let unknown = arguments
+        .as_object()?
+        .keys()
+        .find(|key| !known.contains_key(*key))?;
+    let names = known.keys().map(String::as_str).collect::<Vec<_>>();
+    Some(if names.is_empty() {
+        format!("unknown argument '{unknown}': {} takes none", tool.name)
+    } else {
+        format!(
+            "unknown argument '{unknown}': {} takes {}",
+            tool.name,
+            names.join(", ")
+        )
+    })
 }
 
 #[cfg(test)]
@@ -221,6 +242,38 @@ mod tests {
         assert_eq!(lines[2]["result"]["isError"], false);
         assert_eq!(lines[3]["id"], 4);
         assert_eq!(lines[3]["error"]["code"], -32602);
+    }
+
+    #[test]
+    fn a_misspelt_argument_is_an_error_that_lists_the_right_ones() {
+        let bridge = FakeBridge {
+            reply: Ok(ToolOutcome::text("done")),
+        };
+        let call = |name: &str, arguments: Value| {
+            let request = json!({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": { "name": name, "arguments": arguments }
+            });
+            let mut out = Vec::new();
+            serve_stdio(Cursor::new(request.to_string()), &mut out, &bridge).unwrap();
+            serde_json::from_slice::<Value>(&out).unwrap()["result"].clone()
+        };
+
+        let wrong = call("set_playhead", json!({ "atSec": 1, "atSeconds": 2 }));
+        assert_eq!(wrong["isError"], true);
+        assert_eq!(
+            wrong["content"][0]["text"],
+            "unknown argument 'atSeconds': set_playhead takes atSec"
+        );
+        let none = call("list_media", json!({ "kind": "video" }));
+        assert_eq!(
+            none["content"][0]["text"],
+            "unknown argument 'kind': list_media takes none"
+        );
+        assert_eq!(
+            call("set_playhead", json!({ "atSec": 1 }))["isError"],
+            false
+        );
     }
 
     #[test]

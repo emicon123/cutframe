@@ -412,7 +412,9 @@ lists the new variant.
 
 New `crates/engine/src/shape/raster.rs` (tiny-skia only, no wgpu): builds the path for the kind
 (rounded rect, oval, arrow polygon, line bar), fills with `PaintStyle::Fill` when `fill`, then
-strokes with `PaintStyle::Stroke` (`stroke.width * canvas.0 * raster_scale`, round joins), into a
+strokes with `PaintStyle::Stroke` (`stroke.width * canvas.0 * raster_scale`, round joins, mitred for
+rectangles). The path is inset by half the stroke, so the outline lies inside the box and is never
+cut by it; a stroke wider than the box is limited to its shorter side. It draws into a
 transparent `Pixmap` of the base box times the raster scale. The output is premultiplied RGBA8, the
 same `TextImage` type `text/raster.rs` produces, so the compositor uploads both without a second
 code path.
