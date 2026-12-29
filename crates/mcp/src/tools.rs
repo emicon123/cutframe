@@ -385,7 +385,7 @@ pub fn all_tools() -> Vec<ToolDefinition> {
                     "cropBottom": { "type": "number", "minimum": 0.0, "maximum": 0.99 },
                     "volume": { "type": "number", "minimum": 0.0, "maximum": 4.0, "description": "Linear gain (1 = unchanged); use it with atSec for volume keyframes." },
                     "atSec": { "type": "number", "minimum": 0.0, "description": "Timeline time of the keyframe, inside every listed clip; rounded to a project frame. Required when the property already has keyframes." },
-                    "easing": easing_schema("Curve from this keyframe to the next one (default: linear). Needs atSec.")
+                    "easing": easing_schema("Curve from this keyframe to the next one. Without it a new keyframe takes the curve of the keyframe before it (linear when there is none). Needs atSec.")
                 },
                 "required": ["clipIds"],
                 "additionalProperties": false

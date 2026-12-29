@@ -167,9 +167,10 @@ export async function editThroughMcp(
     await mcp.call("set_clip_property", { clipIds: [second], scale: 1.6, positionX: 0.15, atSec: end });
   });
   const zoomed = await clip(second);
+  // A new keyframe takes the curve of the one before it, as in the editor.
   expect(zoomed.keyframes.scale).toEqual([
     { atSec: cut, scale: 1, easing: "easeInOut" },
-    { atSec: expect.closeTo(end, 1), scale: 1.6, easing: "linear" },
+    { atSec: expect.closeTo(end, 1), scale: 1.6, easing: "easeInOut" },
   ]);
   expect(zoomed.keyframes.position).toHaveLength(2);
   frames.zoomed = await mcp.frame(end - 0.05);

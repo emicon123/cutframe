@@ -44,16 +44,17 @@ fn values_with_a_time_become_keyframes() {
         json!({ "clipIds": [a], "scale": 1.5, "positionY": 0.1, "atSec": 1.033 }),
     )
     .unwrap();
+    // The second keyframe has no easing of its own, so it takes the one before it, as in the editor.
     assert_eq!(
         look(&doc, a)["keyframes"],
         json!({
             "scale": [
                 { "atSec": 0.0, "scale": 1.0, "easing": "easeInOut" },
-                { "atSec": 1.033, "scale": 1.5, "easing": "linear" }
+                { "atSec": 1.033, "scale": 1.5, "easing": "easeInOut" }
             ],
             "position": [
                 { "atSec": 0.0, "positionX": 0.0, "positionY": 0.0, "easing": "easeInOut" },
-                { "atSec": 1.033, "positionX": 0.0, "positionY": 0.1, "easing": "linear" }
+                { "atSec": 1.033, "positionX": 0.0, "positionY": 0.1, "easing": "easeInOut" }
             ]
         })
     );
