@@ -1,6 +1,6 @@
 # ADR-0017: Local segmentation (MODNet and SlimSAM via `tract-onnx`) and derived mattes
 
-- **Status:** Proposed (2026-12-27; the backend spike below decides whether it is accepted as written)
+- **Status:** Accepted (2026-12-29, with the changes in "Spike outcome")
 - **Date:** 2026-12-27
 - **Design:** `docs/design/local-cutout.md` (task 0930)
 - **Extends:** ADR-0013 (runtime, `crates/vision`), ADR-0011 §4 (model download), ADR-0002 §5
@@ -104,3 +104,24 @@ Rejected:
   files at the pinned commits must be read once during implementation; so far only the README and
   the model card metadata were checked.
 - `flate2` becomes a direct dependency of `engine` (MIT OR Apache-2.0, already in `Cargo.lock`).
+
+## Spike outcome (2026-12-29)
+
+Dev PC (i7-12700H, release build, `tract-onnx` 0.23.11), pictures from
+`people/talking-1080p-ccbysa.webm`. Another build ran on the PC during part of it, so the times are upper
+bounds.
+
+- **S1 pass.** MODNet loads in 0.2 s and runs at 896 x 512, 672 x 384 and 512 x 288. By eye the matte is clean, with soft hair.
+- **S2 between the limits.** At 672 x 384 one worker needs about 0.98 s per frame, 4 workers about 1.4 s each (**2.8 frames/s**
+  together), 6 workers about 1.6 s (**3.8 frames/s**), 8 workers about 2.2 s (3.6 frames/s). So, as planned: **every second
+  frame is inferred and the rest filled**, on `clamp(logical CPUs * 3 / 10, 1, 6)` workers. That is about 7 finished frames/s,
+  40 to 50 s for 10 s of 30 fps footage. 70 % of the time is matrix products, 12 % `Resize`.
+- **S5 loads, misses the speed.** The SlimSAM encoder needs 8.9 s on one thread, 4.6 s on 6 and 4.3 s on 12; the decoder 0.09 to
+  0.16 s. Four attention layers over 4096 x 4096 tokens take most of it. The decoder gives three 256 x 256 candidates.
+- **Decision on S5 (differs from the table).** The other listed model, EfficientSAM-Ti, attends over all tokens in every layer, so
+  it is not expected to be faster (not measured). SlimSAM stays, run as **one plan on 6 threads**, with **2 keyframes per
+  second**; the tracker moves the matte between them. That is about 9 times the clip's length (90 s for 10 s), as a
+  background job. If it proves too slow or too coarse in use, the way out is `ort` with a GPU, in a new amendment.
+- **S6 in part.** One keep point on the shirt gave the whole person as the first candidate and the shirt as the second (predicted IoU
+  0.91 and 0.98), so choosing by the box matters. Five objects by hand are still to do.
+- **S3, S4, S7:** not measured yet; they are checked with the finished job.
