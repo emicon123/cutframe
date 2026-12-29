@@ -50,7 +50,8 @@ pub use plan::{
     build_plan_options, build_plan_with, render_size,
 };
 pub use sample::{
-    PICK_LONG_SIDE, SAMPLE_WIDTH, SampledFrame, pick_color, pick_project, sample_clip,
+    PICK_LONG_SIDE, SAMPLE_FRAMES, SAMPLE_WIDTH, SampledFrame, pick_color, pick_project,
+    sample_clip,
 };
 pub use view::{
     MAX_ZOOM_PERCENT, MIN_ZOOM_PERCENT, PreviewQuality, PreviewView, PreviewZoom, present_rect,

@@ -950,6 +950,8 @@ pub enum JobKind {
     Stabilization,
     /// Moving clips inside a canvas of another ratio so that their subject stays in view.
     AutoReframe,
+    /// Looking for frames that make a good cover.
+    CoverSuggestion,
     Export,
     EncoderProbe,
     /// Making a smaller copy of heavy media for the preview.
@@ -1106,6 +1108,8 @@ pub enum JobStage {
     AnalyzingMotion,
     /// Faces and scenes for `startAutoReframe`: media time looked at / that of all clips.
     FindingSubject,
+    /// Cover suggestions (`suggestCovers`): frames looked at / all.
+    ChoosingCover,
     /// Measuring loudness: of the whole timeline (`measureLoudness`, samples done / samples), or
     /// before normalising (`normalizeLoudness`, `normalizeClips`; may jump to its end).
     MeasuringLoudness,
@@ -1406,6 +1410,16 @@ pub enum ExportCover {
     Frame { time: Time },
     /// An image file (`.jpg`, `.jpeg`, `.png`, `.webp`, `.bmp`), absolute path. User data.
     Image { path: String },
+}
+
+/// A frame that would make a good cover (`suggestCovers`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CoverSuggestion {
+    /// The frame's start: the `time` of an `ExportCover` `frame`.
+    pub time: Time,
+    /// Somebody's face is in the picture.
+    pub has_face: bool,
 }
 
 /// The extensions an image cover may have (lowercase, without the dot).

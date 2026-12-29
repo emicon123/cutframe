@@ -1,6 +1,7 @@
-//! One frame of one clip for auto adjust (design `effects.md`, task 0540 §C): the clip alone,
-//! its own effects, transform, keyframes and animations left out, filling a frame 256 pixels wide
-//! with the project's aspect, read back as RGBA8.
+//! Frames of one clip for auto adjust (design `effects.md`, task 0540 §C, and
+//! `auto-enhance-cover.md` §2): the clip alone, its own effects, transform, keyframes and
+//! animations left out, filling a frame 256 pixels wide with the project's aspect, read back as
+//! RGBA8.
 //!
 //! Deviation from §C: it renders through an [`OfflineRenderer`] on the caller's thread (a job
 //! worker) instead of a `PreviewHandle::sample_clip` message to the preview thread, so the
@@ -8,14 +9,17 @@
 
 use std::sync::Arc;
 
+use app_core::media::MediaKind;
 use app_core::props::{FitMode, VisualProps};
-use app_core::{ClipId, Project, Time, Track, TrackKind};
+use app_core::{ClipId, ClipSource, Project, Time, Track, TrackKind};
 
 use super::GpuContext;
 use super::offline::{FailedMedia, OfflineOptions, OfflineRenderer, OutputFormat, RenderedFrame};
 
 /// Width of the sampled frame in pixels.
 pub const SAMPLE_WIDTH: u32 = 256;
+/// Most frames [`sample_clip`] takes of one clip.
+pub const SAMPLE_FRAMES: i64 = 5;
 
 /// A sampled frame: tight RGBA8 rows, top to bottom.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,21 +54,38 @@ pub fn sample_project(project: &Project, clip: ClipId) -> Option<Project> {
     Some(sample)
 }
 
-/// Renders `clip` of `project` at `at` (clamped into the clip) on `gpu`. `None` when the clip
-/// shows no media, or its media is offline or does not decode. Blocks while decoding: call it
-/// from a worker.
-pub fn sample_clip(
-    gpu: Arc<GpuContext>,
-    project: &Project,
-    clip: ClipId,
-    at: Time,
-) -> Option<SampledFrame> {
-    let sample = sample_project(project, clip)?;
+/// The project frames [`sample_clip`] renders of a clip that shows frames `first..=last`: one per
+/// second, at most [`SAMPLE_FRAMES`], spread evenly and away from the ends; one of a still.
+fn sample_frames(first: i64, last: i64, per_second: i64, still: bool) -> Vec<i64> {
+    let frames = last - first + 1;
+    let count = if still {
+        1
+    } else {
+        (frames / per_second.max(1)).clamp(1, SAMPLE_FRAMES)
+    };
+    (0..count)
+        .map(|i| first + frames * (2 * i + 1) / (2 * count))
+        .collect()
+}
+
+/// Renders frames spread over `clip` of `project` on `gpu`. Empty when the clip shows no media,
+/// or its media is offline or does not decode; a frame that fails is left out. Blocks while
+/// decoding: call it from a worker.
+pub fn sample_clip(gpu: Arc<GpuContext>, project: &Project, clip: ClipId) -> Vec<SampledFrame> {
+    let Some(sample) = sample_project(project, clip) else {
+        return Vec::new();
+    };
     let source = &sample.tracks[0].clips[0];
     let rate = sample.settings.frame_rate;
     let first = source.start.to_frames(rate);
     let last = (source.end() - Time(1)).to_frames(rate).max(first);
-    let n = at.to_frames(rate).clamp(first, last);
+    let still = matches!(source.source, ClipSource::Freeze { .. })
+        || source
+            .source
+            .media()
+            .and_then(|id| sample.media_asset(id))
+            .is_some_and(|asset| asset.kind == MediaKind::Image);
+    let frames = sample_frames(first, last, Time::from_seconds(1).to_frames(rate), still);
     let (w, h) = (sample.settings.width.max(1), sample.settings.height.max(1));
     let width = SAMPLE_WIDTH;
     let height = ((u64::from(width) * u64::from(h)) / u64::from(w)).clamp(1, 4096) as u32;
@@ -77,18 +98,23 @@ pub fn sample_clip(
             failed_media: FailedMedia::Error,
         },
     );
-    match renderer.render_frame(&sample, n, (width, height), OutputFormat::Rgba8) {
-        Ok(RenderedFrame::Rgba8(rgba)) => Some(SampledFrame {
-            width,
-            height,
-            rgba: rgba.to_vec(),
-        }),
-        Ok(RenderedFrame::Gpu(_)) => None,
-        Err(err) => {
-            tracing::warn!(%err, ?clip, "cannot sample the clip");
-            None
-        }
-    }
+    frames
+        .into_iter()
+        .filter_map(|n| {
+            match renderer.render_frame(&sample, n, (width, height), OutputFormat::Rgba8) {
+                Ok(RenderedFrame::Rgba8(rgba)) => Some(SampledFrame {
+                    width,
+                    height,
+                    rgba: rgba.to_vec(),
+                }),
+                Ok(RenderedFrame::Gpu(_)) => None,
+                Err(err) => {
+                    tracing::warn!(%err, ?clip, frame = n, "cannot sample the clip");
+                    None
+                }
+            }
+        })
+        .collect()
 }
 
 /// Longest side of the frame [`pick_color`] renders, in pixels.
@@ -175,9 +201,18 @@ pub fn pick_color(
 mod tests {
     use app_core::effects::{EffectInstance, EffectInstanceId, EffectRef, EffectSettings};
     use app_core::media::samples;
-    use app_core::{Clip, ClipFields, ClipSource, Rgba8};
+    use app_core::{Clip, ClipFields, Rgba8};
 
     use super::*;
+
+    #[test]
+    fn sampled_frames_are_spread_over_the_clip() {
+        assert_eq!(sample_frames(30, 30, 30, false), [30]);
+        assert_eq!(sample_frames(0, 44, 30, false), [22]);
+        assert_eq!(sample_frames(100, 159, 30, false), [115, 145]);
+        assert_eq!(sample_frames(0, 299, 30, false), [30, 90, 150, 210, 270]);
+        assert_eq!(sample_frames(0, 299, 30, true), [150]);
+    }
 
     #[test]
     fn the_sample_project_holds_the_clip_alone_without_looks() {

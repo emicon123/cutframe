@@ -9,6 +9,7 @@ import { openDialog } from "@/lib/dialogs";
 import { baseName } from "@/lib/fileName";
 import { playheadStore } from "@/stores/playheadStore";
 
+import { CoverSuggestions } from "./CoverSuggestions";
 import { Field } from "./Field";
 import {
   COVER_EXTENSIONS,
@@ -17,6 +18,7 @@ import {
   coverOfKind,
   customRange,
   type RangeChoice,
+  rangeOf,
 } from "./settings";
 import { TimecodeField } from "./TimecodeField";
 
@@ -91,16 +93,18 @@ export function RangeFields({
 }
 
 /**
- * The video's cover (export-extended.md §2): none, the frame at a time (the playhead by default) or
- * an image file from the native picker. The hint says YouTube ignores it.
+ * The video's cover (export-extended.md §2): none, the frame at a time (the playhead by default, or
+ * a suggested one from `range`) or an image file from the native picker. The hint says YouTube ignores it.
  */
 export function CoverFields({
   cover,
+  range,
   rate,
   onChange,
   onError,
 }: {
   cover: CoverChoice;
+  range: RangeChoice;
   rate: FrameRate;
   onChange: (cover: CoverChoice) => void;
   onError: (message: string) => void;
@@ -128,6 +132,7 @@ export function CoverFields({
         <Field label={t.export.cover} htmlFor={ids.kind}>
           <NativeSelect
             id={ids.kind}
+            data-testid="export-cover"
             value={cover.kind}
             onChange={(e) =>
               onChange(
@@ -174,6 +179,14 @@ export function CoverFields({
           </div>
         )}
       </div>
+      {cover.kind === "frame" && (
+        <CoverSuggestions
+          range={rangeOf(range)}
+          time={cover.time}
+          rate={rate}
+          onUse={(time) => onChange({ kind: "frame", time })}
+        />
+      )}
       {cover.kind !== "none" && <p className="text-xs text-muted-foreground">{t.export.coverHint}</p>}
     </div>
   );
