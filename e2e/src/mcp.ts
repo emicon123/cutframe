@@ -199,15 +199,16 @@ export async function editThroughMcp(
     await mcp.call("set_track_flag", { trackId: main.trackId, flag: "muted", value: true });
   });
 
+  // At the top, clear of the subtitles.
   let shape = "";
   await edit("shape", async () => {
-    const args = { shape: "rectangle", startSec: 0, durationSec: cut, fill: "#ffcc00", positionY: 0.35 };
+    const args = { shape: "rectangle", startSec: 0, durationSec: cut, fill: "#ffcc00", positionY: -0.35 };
     shape = (await mcp.call("add_shape", { ...args, width: 0.8, height: 0.08, cornerRadius: 0.5 })).clipId;
   });
   expect((await clip(shape)).shape).toMatchObject({ shape: "rectangle", width: 0.8, fill: "#ffcc00ff" });
   await edit("title", async () => {
     const args = { content: "Zażółć gęślą jaźń", startSec: 0, durationSec: cut, color: "#101010" };
-    await mcp.call("add_text", { ...args, fontSize: 64, positionY: 0.35 });
+    await mcp.call("add_text", { ...args, fontSize: 64, positionY: -0.35 });
   });
   await edit("adjustment layer", async () => {
     await mcp.call("add_adjustment_layer", {

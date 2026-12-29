@@ -207,7 +207,7 @@ Every tool below is argument mapping over a command that the UI already uses; no
 **Rules that hold for all of them**
 
 - **Times.** A time from the client is snapped to a clip edge within 1 ms of it, else to the nearest project frame (`timeline_time`). The answers print seconds, so an edge that is not on a frame (audio, a 29.97 fps source) would otherwise be missed by its own printed value.
-- **Units.** Position is a fraction of the canvas from its centre and scale a factor, as in the inspector's model; `add_text` keeps its 0..1 position from `0910`.
+- **Units.** Position is a fraction of the canvas from its centre and scale a factor, as in the inspector's model; captions (`generate_captions`, `import_subtitles`) keep their 0 = top .. 1 = bottom from `0910`.
 - **Animated properties.** `set_clip_property` without `atSec` on a property that has keyframes is an error asking for `atSec`: overwriting a whole animation has to be asked for with `clear_animation`.
 - **Transitions.** Which clips have a cut after them is worked out before the edit. The answer lists `applied` and `skipped`; no cut at all is an answer, not an error. Durations are shortened to what the clips allow.
 - **No-op edits** add nothing to the undo history.

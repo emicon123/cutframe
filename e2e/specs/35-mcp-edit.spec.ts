@@ -9,7 +9,7 @@ import { join } from "node:path";
 import type { Page } from "@playwright/test";
 
 import { readAppState } from "../src/app.ts";
-import { ffprobe } from "../src/ffprobe.ts";
+import { ffprobe, rate } from "../src/ffprobe.ts";
 import { expect, test, workDir } from "../src/fixtures.ts";
 import { editThroughMcp, McpClient } from "../src/mcp.ts";
 import { copyFixture, goHome, menu, newProject, snapshot, waitForSnapshot } from "../src/ui.ts";
@@ -45,8 +45,8 @@ test("an AI client makes a whole video", async ({ page }, info) => {
     footage?.every((file) => existsSync(file)) === true
       ? footage
       : [
-          copyFixture("h264-aac.mp4", workDir(), "mcp-a.mp4"),
-          copyFixture("h264-aac.mp4", workDir(), "mcp-b.mp4"),
+          copyFixture("scene-cuts.mp4", workDir(), "mcp-a.mp4"),
+          copyFixture("face-pan-2s.mkv", workDir(), "mcp-b.mkv"),
         ];
   const mcp = new McpClient(readAppState()!.dataDir);
   try {
@@ -79,7 +79,15 @@ test("an AI client makes a whole video", async ({ page }, info) => {
 
     const probe = ffprobe(edit.exportPath);
     expect(Math.abs(Number(probe.format.duration) - edit.durationSec)).toBeLessThan(0.15);
-    expect(probe.streams.find((s) => s.codec_type === "video")).toMatchObject({ width: 1280, height: 720 });
+    await info.attach("mcp-export-probe", {
+      body: JSON.stringify(probe, null, 2),
+      contentType: "application/json",
+    });
+    expect(probe.format.format_name).toContain("mp4");
+    const video = probe.streams.find((s) => s.codec_type === "video");
+    expect(video).toMatchObject({ codec_name: "h264", width: 1280, height: 720, pix_fmt: "yuv420p" });
+    expect(rate(video?.avg_frame_rate)).toBeCloseTo(30, 1);
+    expect(probe.streams.find((s) => s.codec_type === "audio")).toMatchObject({ codec_name: "aac" });
     expect(readFileSync(edit.srtPath, "utf8")).toContain("Pierwszy napis");
   } finally {
     mcp.close();
