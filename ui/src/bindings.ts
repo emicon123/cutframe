@@ -1781,6 +1781,69 @@ export const commands = {
 	 */
 	startAutoReframe: (request: AutoReframeRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_auto_reframe", { request }, options),
 	/**
+	 *  Listens to `clip` and looks through its video for [`find_highlights`] (design
+	 *  `auto-highlights-edit.md`); returns the job id at once. Nothing in the project changes. Progress:
+	 *  `jobProgress` with stage `ratingMoments`, then `jobFinished`; there is no report. The analysis stays
+	 *  until the next one or until another project is opened. Cancel with `cancelJob`; quitting cancels it
+	 *  too.
+	 * 
+	 *  Errors (immediate): `busy` (highlights are being looked for or added), `invalidEdit` (unknown clip;
+	 *  not a video media clip, or a loop), `unavailable` (media offline; more than 60 minutes). Job results:
+	 *  `cancelled`, `unavailable` / `io` (decoding failed), `internal` (the face model failed).
+	 */
+	startHighlightAnalysis: (clip: ClipId, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_highlight_analysis", { clip }, options),
+	/**
+	 *  The best parts of the analysed clip, best first; fewer than asked for (or none) when there are no
+	 *  more good ones. The same settings give the same list. Fast enough to call when a setting changes.
+	 * 
+	 *  Errors: `stale` (no analysis of the clip, or it was trimmed, retimed, deleted or its file changed),
+	 *  `invalidEdit` (a length outside 10..=180 s, a count outside 1..=10).
+	 */
+	findHighlights: (settings: HighlightSettings, options?: InvokeOptions) => __TAURI_INVOKE<HighlightList_Serialize>("find_highlights", { settings }, options),
+	/**
+	 *  Copies parts of the analysed clip, with their linked sound and visible captions, to the end of the main
+	 *  track in time order, as one undoable edit (`addHighlights`); returns the job id at once. With
+	 *  `request.vertical` the project becomes 1080 x 1920 (unless it is 9:16 already) and the copies
+	 *  follow their main face, in the same edit. Progress (only then): `jobProgress` with stage
+	 *  `findingSubject`; then `highlightsAddedReport` (success only) and `jobFinished`. Cancel with
+	 *  `cancelJob`; quitting cancels it too.
+	 * 
+	 *  Errors (immediate): `busy` (highlights are being looked for or added), `stale` (as
+	 *  [`find_highlights`]), `invalidEdit` (no range; one shorter than a frame, outside the clip or over
+	 *  another one; a time outside ±2^53 flicks), `trackLocked` (the main track), `unavailable` (vertical:
+	 *  media offline). Job results: `cancelled`, `stale`, `trackLocked`, `invalidEdit` (a rotated picture too small
+	 *  to fill the canvas), `unavailable` / `io`, `internal`.
+	 */
+	startAddingHighlights: (request: AddHighlightsRequest, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_adding_highlights", { request }, options),
+	/**
+	 *  Finds the beats of `music` and looks through `media` for [`plan_auto_edit`] (design
+	 *  `auto-highlights-edit.md`); returns the job id at once. Nothing in the project changes. Media that is
+	 *  offline or damaged is no error: the plan lists it as unused. Progress: `jobProgress` with stage
+	 *  `ratingMoments`, then `jobFinished`; there is no report. The analysis stays until the next one or
+	 *  until another project is opened. Cancel with `cancelJob`; quitting cancels it too.
+	 * 
+	 *  Errors (immediate): `busy` (one runs), `invalidEdit` (no or over 200 media; one that is not a video or
+	 *  photo of the project; music that is no audio media), `unavailable` (the music is offline; more than
+	 *  60 minutes of video or of music). Job results: `cancelled`, `internal` (the face model failed).
+	 */
+	startAutoEditAnalysis: (media: MediaId[], music: MediaId, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_auto_edit_analysis", { media, music }, options),
+	/**
+	 *  The edit [`create_auto_edit`] would make of the analysed media. The same settings give the same
+	 *  plan while the project stays the same. Fast enough to call when a setting changes.
+	 * 
+	 *  Errors: `stale` (no analysis, or a medium or the music was removed or its file changed),
+	 *  `invalidEdit` (a length outside 1 s..=60 min).
+	 */
+	planAutoEdit: (settings: AutoEditSettings_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<AutoEditPlan_Serialize>("plan_auto_edit", { settings }, options),
+	/**
+	 *  Puts the edit of [`plan_auto_edit`] at the end of the main track, with the music on a new audio
+	 *  track under it, as one undoable edit (`autoEdit`).
+	 * 
+	 *  Errors: `stale` and `invalidEdit` as [`plan_auto_edit`], `invalidEdit` also for a plan without
+	 *  segments, `trackLocked` (the main track).
+	 */
+	createAutoEdit: (settings: AutoEditSettings_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("create_auto_edit", { settings }, options),
+	/**
 	 *  Renames a tracked region (`renameTrackedObject`); `name` empty or blank restores the default
 	 *  name ("Object {number}", shown by the UI). Errors: `invalidEdit` (unknown region, a name over
 	 *  100 characters, the same name).
@@ -1868,6 +1931,7 @@ export const events = {
 	exportReport: makeEvent<ExportReport_Serialize, ExportReport_Deserialize>("export-report"),
 	faceBlurReport: makeEvent<FaceBlurReport, FaceBlurReport>("face-blur-report"),
 	facesFoundReport: makeEvent<FacesFoundReport, FacesFoundReport>("faces-found-report"),
+	highlightsAddedReport: makeEvent<HighlightsAddedReport, HighlightsAddedReport>("highlights-added-report"),
 	jobFinished: makeEvent<JobFinished, JobFinished>("job-finished"),
 	jobProgress: makeEvent<JobProgress_Serialize, JobProgress_Deserialize>("job-progress"),
 	jobsChanged: makeEvent<JobsChanged_Serialize, JobsChanged_Deserialize>("jobs-changed"),
@@ -1958,6 +2022,18 @@ export type AboutInfo_Serialize = {
 	ffmpegLicense: string,
 	/**  The folder with the log files; `None` when logs go to stdout only. */
 	logDir: string | null,
+};
+
+/**  What `start_adding_highlights` adds (design `auto-highlights-edit.md` §5). */
+export type AddHighlightsRequest = {
+	/**  The analysed clip. */
+	clip: ClipId,
+	/**  From the start of the clip, not overlapping, in any order. */
+	ranges: TimeRange[],
+	/**  What the new clips are called, before their number (localised by the UI). */
+	name: string,
+	/**  Also makes the project 1080 x 1920 and keeps the main face of each copy in view. */
+	vertical: boolean,
 };
 
 /**  One animated property of one clip. */
@@ -2300,6 +2376,77 @@ export type AudioSyncReport = {
 	 *  two devices differ.
 	 */
 	drift: Time,
+};
+
+/**  How often the edit cuts. */
+export type AutoEditPace = 
+/**  About every second. */
+"fast" | 
+/**  About every 2 s. */
+"medium" | 
+/**  About every 4 s. */
+"slow";
+
+/**  The edit as it would be made. */
+export type AutoEditPlan = AutoEditPlan_Serialize | AutoEditPlan_Deserialize;
+
+/**  The edit as it would be made. */
+export type AutoEditPlan_Deserialize = {
+	/**  One after the other, without gaps. */
+	segments: AutoEditSegment[],
+	duration: Time,
+	/**  `None`: the song has no steady beat, so the cuts are at even distances. */
+	bpm?: number | null,
+	/**  There is not enough good footage for the length. */
+	endsEarly: boolean,
+	unused: UnusedMedia[],
+};
+
+/**  The edit as it would be made. */
+export type AutoEditPlan_Serialize = {
+	/**  One after the other, without gaps. */
+	segments: AutoEditSegment[],
+	duration: Time,
+	/**  `None`: the song has no steady beat, so the cuts are at even distances. */
+	bpm: number | null,
+	/**  There is not enough good footage for the length. */
+	endsEarly: boolean,
+	unused: UnusedMedia[],
+};
+
+/**  One clip of the edit. */
+export type AutoEditSegment = {
+	moment: MomentRef,
+	/**  Media time of its first frame; 0 for photos. */
+	sourceIn: Time,
+	/**  From the start of the edit. */
+	start: Time,
+	duration: Time,
+};
+
+/**  What the user asks for. */
+export type AutoEditSettings = AutoEditSettings_Serialize | AutoEditSettings_Deserialize;
+
+/**  What the user asks for. */
+export type AutoEditSettings_Deserialize = {
+	pace: AutoEditPace,
+	/**  At most this long, 1 s..=60 min; `None`: the whole song. */
+	length?: Time | null,
+	/**  The clips are heard quietly under the music instead of not at all. */
+	keepSound: boolean,
+	/**  Moments the user does not want. */
+	excluded: MomentRef[],
+};
+
+/**  What the user asks for. */
+export type AutoEditSettings_Serialize = {
+	pace: AutoEditPace,
+	/**  At most this long, 1 s..=60 min; `None`: the whole song. */
+	length: Time | null,
+	/**  The clips are heard quietly under the music instead of not at all. */
+	keepSound: boolean,
+	/**  Moments the user does not want. */
+	excluded: MomentRef[],
 };
 
 /**
@@ -4157,6 +4304,83 @@ export type HdrTransfer = "pq" | "hlg" |
  */
 "dolbyVisionOnly";
 
+/**  One suggested fragment. */
+export type Highlight = Highlight_Serialize | Highlight_Deserialize;
+
+/**  The suggestions for a clip. */
+export type HighlightList = HighlightList_Serialize | HighlightList_Deserialize;
+
+/**  The suggestions for a clip. */
+export type HighlightList_Deserialize = {
+	/**  Best first; fewer than asked for when there are no more good ones. */
+	highlights: Highlight_Deserialize[],
+	hasSound: boolean,
+	/**  Captions over the clip were used. */
+	hasTranscript: boolean,
+};
+
+/**  The suggestions for a clip. */
+export type HighlightList_Serialize = {
+	/**  Best first; fewer than asked for when there are no more good ones. */
+	highlights: Highlight_Serialize[],
+	hasSound: boolean,
+	/**  Captions over the clip were used. */
+	hasTranscript: boolean,
+};
+
+/**  What a fragment has more of than the others. */
+export type HighlightReason = 
+/**  Dense speech. */
+"speech" | 
+/**  Loud, lively sound. */
+"lively" | 
+/**  Sharp, well lit pictures. */
+"picture" | "face" | "motion";
+
+/**  What the user asks for. */
+export type HighlightSettings = {
+	/**  10..=180 s. */
+	maxLength: Time,
+	/**  1..=10. */
+	count: number,
+};
+
+/**  One suggested fragment. */
+export type Highlight_Deserialize = {
+	/**  From the start of the clip, in whole frames. */
+	range: TimeRange,
+	/**  The media time of its best picture. */
+	picture: Time,
+	/**  At most two, the strongest first. */
+	reasons: HighlightReason[],
+	/**  Its first words, from the user's captions. */
+	text?: string | null,
+};
+
+/**  One suggested fragment. */
+export type Highlight_Serialize = {
+	/**  From the start of the clip, in whole frames. */
+	range: TimeRange,
+	/**  The media time of its best picture. */
+	picture: Time,
+	/**  At most two, the strongest first. */
+	reasons: HighlightReason[],
+	/**  Its first words, from the user's captions. */
+	text: string | null,
+};
+
+/**
+ *  Highlights were added to the timeline, emitted once just before the job's `job-finished` `Ok`
+ *  (design `auto-highlights-edit.md` §7).
+ */
+export type HighlightsAddedReport = {
+	jobId: JobId,
+	/**  The new picture clips, one per range in the order of the request. */
+	clips: ClipId[],
+	/**  Those of `clips` moved to 9:16 in which nobody was found: they fill the canvas, centred. */
+	withoutSubject: ClipId[],
+};
+
 export type HistoryEntryView = {
 	/**  Key of the edit (e.g. `addTrack`). The UI translates it. */
 	label: HistoryLabel,
@@ -4387,7 +4611,11 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 /**  One stroke of the cutout brush, or clearing its marks (F4.02). */
 "cutoutMarks" | 
 /**  Changing the YouTube title, description, hashtags or chapters (F4.20). */
-"setProjectMetadata";
+"setProjectMetadata" | 
+/**  Copying the chosen best parts of a clip to the end of the main track (F4.12). */
+"addHighlights" | 
+/**  A first cut of selected media to a song (F4.13). */
+"autoEdit";
 
 export type HistoryState = HistoryState_Serialize | HistoryState_Deserialize;
 
@@ -4521,8 +4749,8 @@ export type IpcError =
 { kind: "cacheFull"; message: string } | 
 /**
  *  The silence analysis is missing, or the sound it heard was edited since (also: a clip was
- *  changed while its beats were being detected or its sound compared). Nothing changed; analyse again (or undo the
- *  edit).
+ *  changed while its beats were being detected or its sound compared, or the clip or media of a
+ *  highlight or auto edit analysis changed). Nothing changed; analyse again (or undo the edit).
  */
 { kind: "stale"; message: string };
 
@@ -4564,6 +4792,10 @@ export type JobKind = "import" | "mediaCheck" | "previews" | "relink" | "extract
 "autoReframe" | 
 /**  Looking for frames that make a good cover. */
 "coverSuggestion" | 
+/**  Looking for the best parts of a clip, or adding the chosen ones. */
+"highlights" | 
+/**  Looking through media for a first cut to a song. */
+"autoEdit" | 
 /**  Cutting people or an object out of clips. */
 "cutout" | "export" | "encoderProbe" | 
 /**  Making a smaller copy of heavy media for the preview. */
@@ -4682,6 +4914,8 @@ export type JobStage =
 "findingSubject" | 
 /**  Cover suggestions (`suggestCovers`): frames looked at / all. */
 "choosingCover" | 
+/**  The analyses of `startHighlightAnalysis` and `startAutoEditAnalysis`: sound, pictures, cuts. */
+"ratingMoments" | 
 /**  Cutouts (`startCutout`): frames cut out / all that were missing. */
 "cuttingOut" | 
 /**
@@ -5244,6 +5478,13 @@ export type MetadataView = {
 	uploadText: string,
 	/**  What YouTube would object to; never blocks an export. */
 	issues: MetadataIssue[],
+};
+
+/**  A moment of a medium, named by the picture it was chosen for. */
+export type MomentRef = {
+	media: MediaId,
+	/**  Media time of the picture; 0 for a photo. */
+	sample: Time,
 };
 
 /**  What a new clip shows. */
@@ -7665,6 +7906,22 @@ export type TransportStateView = "paused" | "playing";
  */
 export type UiLanguage = "system" | "en" | "pl";
 
+export type UnusedMedia = {
+	media: MediaId,
+	reason: UnusedReason,
+};
+
+/**  Why a medium is not in the edit. */
+export type UnusedReason = 
+/**  Offline or damaged. */
+"unreadable" | 
+/**  Black, empty or blurred. */
+"noGoodPicture" | 
+/**  No scene lasts a beat. */
+"tooShort" | 
+/**  The edit was full before its turn. */
+"noRoom";
+
 /**  A newer release found by `checkForUpdate` (F0.12). */
 export type UpdateInfo = UpdateInfo_Serialize | UpdateInfo_Deserialize;
 
@@ -8182,6 +8439,12 @@ export type MockCommandHandlers = {
     startStabilization: (args: { clip: ClipId; level: StabilizeLevel }) => JobId | Promise<JobId>,
     setStabilization: (args: { clip: ClipId; level: StabilizeLevel | null }) => null | Promise<null>,
     startAutoReframe: (args: { request: AutoReframeRequest_Deserialize }) => JobId | Promise<JobId>,
+    startHighlightAnalysis: (args: { clip: ClipId }) => JobId | Promise<JobId>,
+    findHighlights: (args: { settings: HighlightSettings }) => HighlightList_Serialize | Promise<HighlightList_Serialize>,
+    startAddingHighlights: (args: { request: AddHighlightsRequest }) => JobId | Promise<JobId>,
+    startAutoEditAnalysis: (args: { media: MediaId[]; music: MediaId }) => JobId | Promise<JobId>,
+    planAutoEdit: (args: { settings: AutoEditSettings_Deserialize }) => AutoEditPlan_Serialize | Promise<AutoEditPlan_Serialize>,
+    createAutoEdit: (args: { settings: AutoEditSettings_Deserialize }) => null | Promise<null>,
     renameTrackedRegion: (args: { region: TrackedRegionId; name: string }) => null | Promise<null>,
     removeTrackedRegion: (args: { region: TrackedRegionId }) => null | Promise<null>,
     blurTrackedRegions: (args: { request: RegionBlurRequest }) => EffectInstanceId[] | Promise<EffectInstanceId[]>,
@@ -8427,6 +8690,12 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "start_stabilization": return mockCommandHandler(mockHandlers.startStabilization, "start_stabilization", args);
             case "set_stabilization": return mockCommandHandler(mockHandlers.setStabilization, "set_stabilization", args);
             case "start_auto_reframe": return mockCommandHandler(mockHandlers.startAutoReframe, "start_auto_reframe", args);
+            case "start_highlight_analysis": return mockCommandHandler(mockHandlers.startHighlightAnalysis, "start_highlight_analysis", args);
+            case "find_highlights": return mockCommandHandler(mockHandlers.findHighlights, "find_highlights", args);
+            case "start_adding_highlights": return mockCommandHandler(mockHandlers.startAddingHighlights, "start_adding_highlights", args);
+            case "start_auto_edit_analysis": return mockCommandHandler(mockHandlers.startAutoEditAnalysis, "start_auto_edit_analysis", args);
+            case "plan_auto_edit": return mockCommandHandler(mockHandlers.planAutoEdit, "plan_auto_edit", args);
+            case "create_auto_edit": return mockCommandHandler(mockHandlers.createAutoEdit, "create_auto_edit", args);
             case "rename_tracked_region": return mockCommandHandler(mockHandlers.renameTrackedRegion, "rename_tracked_region", args);
             case "remove_tracked_region": return mockCommandHandler(mockHandlers.removeTrackedRegion, "remove_tracked_region", args);
             case "blur_tracked_regions": return mockCommandHandler(mockHandlers.blurTrackedRegions, "blur_tracked_regions", args);

@@ -92,8 +92,8 @@ pub enum IpcError {
     #[error("{0}")]
     CacheFull(String),
     /// The silence analysis is missing, or the sound it heard was edited since (also: a clip was
-    /// changed while its beats were being detected or its sound compared). Nothing changed; analyse again (or undo the
-    /// edit).
+    /// changed while its beats were being detected or its sound compared, or the clip or media of a
+    /// highlight or auto edit analysis changed). Nothing changed; analyse again (or undo the edit).
     #[error("{0}")]
     Stale(String),
 }

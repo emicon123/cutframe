@@ -249,6 +249,17 @@ fn new_clip(
         }
         &NewClipSource::Media { media } => media,
     };
+    let clip = media_clip(project, id, durations.image)?;
+    let lane = if clip.visual.is_some() {
+        Lane::Video
+    } else {
+        Lane::Audio
+    };
+    Ok((clip, lane))
+}
+
+/// A clip of all of the media item `id` at start 0; an image lasts `image`.
+pub fn media_clip(project: &Project, id: MediaId, image: Time) -> Result<Clip, CommandError> {
     let asset = project
         .media_asset(id)
         .ok_or(CommandError::MediaNotFound(id))?;
@@ -258,17 +269,16 @@ fn new_clip(
         .map_or(name, |(stem, _)| stem)
         .to_owned();
     let has_audio = has_sound(asset);
-    let (duration, lane) = match asset.kind {
-        MediaKind::Image => (durations.image, Lane::Video),
-        MediaKind::Video => (asset.info.duration.unwrap_or_default(), Lane::Video),
-        MediaKind::Audio => (asset.info.duration.unwrap_or_default(), Lane::Audio),
+    let duration = match asset.kind {
+        MediaKind::Image => image,
+        MediaKind::Video | MediaKind::Audio => asset.info.duration.unwrap_or_default(),
     };
     let loop_len = if asset.info.animated {
         asset.info.duration
     } else {
         None
     };
-    let clip = Clip::from(ClipFields {
+    Ok(Clip::from(ClipFields {
         id: ClipId::new(),
         name,
         start: Time::ZERO,
@@ -283,15 +293,14 @@ fn new_clip(
         },
         link: None,
         group: None,
-        visual: (lane == Lane::Video).then(VisualProps::default),
+        visual: (asset.kind != MediaKind::Audio).then(VisualProps::default),
         audio: has_audio.then(AudioProps::default),
         color: None,
         markers: Vec::new(),
         animations: crate::effects::ClipAnimations::default(),
         effects: Vec::new(),
         transition: None,
-    });
-    Ok((clip, lane))
+    }))
 }
 
 impl Command for AddClips {

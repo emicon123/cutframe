@@ -43,7 +43,7 @@ pub fn split_at_scene_cuts(
 }
 
 /// `id` if it shows a video that can be analysed: not a loop, a freeze frame or a compound.
-fn video_clip(project: &Project, id: ClipId) -> Result<&Clip, CommandError> {
+pub(super) fn video_clip(project: &Project, id: ClipId) -> Result<&Clip, CommandError> {
     let (_, clip) = project.clip(id).ok_or(CommandError::ClipNotFound(id))?;
     match steady_range(project, clip) {
         Some(_) if clip.source_end().is_some() => Ok(clip),
@@ -52,7 +52,7 @@ fn video_clip(project: &Project, id: ClipId) -> Result<&Clip, CommandError> {
 }
 
 /// The start of the first project frame of `clip` that shows the video on the other side of `cut`.
-fn frame_after_cut(project: &Project, clip: &Clip, cut: Time) -> Option<Time> {
+pub(crate) fn frame_after_cut(project: &Project, clip: &Clip, cut: Time) -> Option<Time> {
     let rate = project.settings.frame_rate;
     let frame = rate.frame_duration();
     let at = |k: i64| Time::from_frames(k, rate);

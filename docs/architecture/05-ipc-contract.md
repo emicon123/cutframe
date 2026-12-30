@@ -474,6 +474,23 @@ Backend: `src-tauri/src/beats.rs`, `engine::beats` (onsets), `app_core::beats` (
 
 Backend: `src-tauri/src/audio_sync.rs`, `engine::audio_sync` (offsets), `app_core::command::sync_plan`, `SyncClips`.
 
+### 4.6g-3 Highlights and auto edit (task 0970, design `auto-highlights-edit.md` §7)
+
+| Command | Returns | Notes |
+|---|---|---|
+| `startHighlightAnalysis(clip)` | `JobId` | Listens to the clip and looks through its video; the analysis is kept in Rust. Stage `ratingMoments`, then `job-finished`, no report |
+| `findHighlights(settings)` | `HighlightList` | `HighlightSettings { maxLength, count }` (10 to 180 s, 1 to 10). Instant; best first, fewer or none when there are no more good ones; `stale`, `invalidEdit` |
+| `startAddingHighlights(request)` | `JobId` | `AddHighlightsRequest { clip, ranges, name, vertical }`. Copies at the end of the main track, `name 1`, `name 2` in time order, one entry (`addHighlights`); `vertical` also makes the project 1080 x 1920 and reframes the copies (stage `findingSubject`; without it the job is not listed). Then `highlights-added-report` and `job-finished`. `stale`, `trackLocked` and `invalidEdit` come at once when they are known at the start, else as the job's result |
+| `startAutoEditAnalysis(media, music)` | `JobId` | 1 to 200 videos and photos and one audio media. Stage `ratingMoments`, then `job-finished`, no report |
+| `planAutoEdit(settings)` | `AutoEditPlan` | `AutoEditSettings { pace, length, keepSound, excluded }`. Instant; the same settings give the same plan; `stale`, `invalidEdit` |
+| `createAutoEdit(settings)` | — | Plans again under the document lock and adds the edit, one entry (`autoEdit`); `stale`, `trackLocked`, `invalidEdit` (nothing to add) |
+
+Immediate errors of the analyses: `busy` (looking for and adding highlights share one slot), `invalidEdit`, `unavailable` (the
+clip or the music is offline, over 60 minutes). Unreadable media of an auto edit is `unused` in the plan, not an error.
+An analysis is `stale` once the clip's source or duration, or the content of a file changed or was removed; moving, styling
+and captioning keep it, undo makes it valid again, another project drops it. Backend:
+`src-tauri/src/{highlights,auto_edit,moments}.rs`, `app_core::{highlights, auto_edit, moments}`.
+
 ### 4.6h Versions and archive (task 0800, design `versions-archive.md` §5)
 
 | Command | Returns | Notes |
@@ -572,7 +589,7 @@ Every fallible command rejects with `IpcError`, serialized as `{ kind, message }
 | `updateRejected` | The downloaded update or its signature did not verify (or it is not an installer) | "Could not be verified"; nothing installed |
 | `updateNotWritable` | macOS: the app cannot replace itself where it is (started from the `.dmg` or Downloads, i.e. translocated, or no write access and the password prompt declined) | "Move it to Applications"; nothing installed, the update stays ready |
 | `fileExists` | Export: the target exists and `overwrite` was not set | Ask "Replace?", then call again with `overwrite` |
-| `busy` | Export, transcription, silence analysis, beat detection, sync by audio, face blur, object tracking, scene detection, stabilisation or reframe: one is already running | The start button stays disabled while one runs |
+| `busy` | Export, transcription, silence analysis, beat detection, sync by audio, face blur, object tracking, scene detection, stabilisation, reframe, highlights or auto edit: one is already running | The start button stays disabled while one runs |
 | `stale` | `detectSilences` / `removeSilences`: no analysis matches the open timeline (task 0720); result of a beat detection or a sync by audio whose clip changed (tasks 0740, 0810) | "Analyse again" |
 | `network` | A speech-model download failed | "Check the connection"; starting again resumes the download |
 | `modelRejected` | A downloaded model (speech, cutouts) failed its size or SHA-256 check (deleted) | "Download failed verification"; start again to re-download |
@@ -613,6 +630,7 @@ jobs are logged in `JobHandle::finish` (`warn`; `cancelled` at `info`). Log file
 | `export-report` | `{ jobId, outcome }` | Once per export, just before its `job-finished`; not for a cancelled export. `outcome` is `{ kind: "done", path, bytes, encoder?, elapsedMs, loudness? }` (`encoder` is `null` for audio and stills; `loudness` a `LoudnessMeasurement` of the sound handed to the encoder, `null` for stills and GIF, task 0611 B3) or `{ kind: "failed", error: ExportErrorKind, media?, keptPath?, detail }` |
 | `transcription-report` | `{ jobId, track?, captions, language }` | Once per successful transcription, just before its `job-finished`; `track` is `null` when nothing was recognised |
 | `silence-analysis-report` | `{ jobId, track, suggestedThresholdDb }` | Once per successful silence analysis, just before its `job-finished` |
+| `highlights-added-report` | `{ jobId, clips, withoutSubject }` | Once per successful `startAddingHighlights`, just before its `job-finished`; `clips` in the order of the request's ranges, `withoutSubject` only with `vertical` |
 | `beat-detection-report` | `{ jobId, clip, beats, bpm? }` | Once per successful beat detection, just before its `job-finished`; `beats` 0 = no steady beat, nothing changed |
 | `audio-sync-report` | `{ jobId, synced, unmatched, trimmed, drift }` | Once per successful sync by audio, just before its `job-finished`; clip ids that matched and that did not, how many lost their beginning at the timeline's start, and how far the clocks drift apart (flicks) |
 | `archive-report` | `{ jobId, path, missing }` | Once per successful archive, just before its `job-finished`; `path` is the new project file, `missing` the names of files that were not there to copy |
@@ -683,7 +701,7 @@ Long work is a job, not a blocking command: `importMedia`, `relinkMedia`, `relin
   shutdown wake it. Playback alone also holds the pool's background queue.
 - A `JobRequest` may carry a key: an unfinished, not cancelled job of the same kind and key is
   returned instead of a second one.
-- Kinds that answer `busy` (captions, silence analysis, beat detection, sync by audio, sound jobs, face blur, tracking, scene detection, stabilisation, reframe, cutouts, export) keep the running id in a `JobSlot`;
+- Kinds that answer `busy` (captions, silence analysis, beat detection, sync by audio, sound jobs, face blur, tracking, scene detection, stabilisation, reframe, highlights, auto edit, cutouts, export) keep the running id in a `JobSlot`;
   the job body owns its `SlotToken`, so the slot is free however the job ends.
 - `JobKind` says what a job is for and never changes; `JobState` is `queued`, `running` or `paused`.
   `mediaCheck` and `encoderProbe` are not listed. A `JobRequest::quiet` job is listed only once it
@@ -692,7 +710,7 @@ Long work is a job, not a blocking command: `importMedia`, `relinkMedia`, `relin
   `probingEncoders`, `exportPreparing`, `exportEncoding`, `exportFinalizing`, `downloadingModel`,
   `extractingAudio`, `transcribing`, `detectingFaces`, `trackingObject`, `measuringLoudness`,
   `aligningTake`, `makingProxy`, `renderingPreview`, `analysingSpeech`, `synthesisingSpeech`,
-  `analysingNoise`, `detectingScenes`, `analyzingMotion`, `findingSubject`, `cuttingOut`. A job may change its
+  `analysingNoise`, `detectingScenes`, `analyzingMotion`, `findingSubject`, `cuttingOut`, `ratingMoments`. A job may change its
   stage while it runs (`JobContext::set_stage`); the next `job-progress` carries the new stage even
   if the progress did not move.
 - `progress` is `null` until the total is known (folder walking) and `0..=1` afterwards.

@@ -11,7 +11,7 @@
 
 use std::sync::Arc;
 
-use app_core::beats::detect_beats;
+use app_core::beats::{detect_beats, tempo};
 use app_core::command::SetBeatMarkers;
 use app_core::{Animated, AudioProps, Clip, ClipId, Project, Time, Track, TrackKind};
 use engine::beats::onset_strength;
@@ -89,14 +89,6 @@ pub(crate) fn same_timing(now: &Clip, heard: &Clip) -> bool {
     now.duration == heard.duration && now.source == heard.source
 }
 
-/// The tempo of `beats`: the median distance, in beats per minute.
-fn tempo(beats: &[Time]) -> Option<f32> {
-    let mut steps: Vec<Time> = beats.windows(2).map(|pair| pair[1] - pair[0]).collect();
-    steps.sort_unstable();
-    let middle = steps.get(steps.len() / 2)?.as_seconds_f64();
-    (middle > 0.0).then(|| (60.0 / middle) as f32)
-}
-
 fn run(
     ctx: &JobContext,
     timeline: &OpenTimeline,
@@ -144,4 +136,4 @@ fn run(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

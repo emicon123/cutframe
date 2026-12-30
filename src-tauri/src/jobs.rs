@@ -34,9 +34,10 @@ use crate::ipc::IpcError;
 use crate::ipc::events::{
     ArchiveReport, AudioSyncReport, AutoReframeReport, BeatDetectionReport, ContentIndexChanged,
     CoverSuggestionReport, ExportCapabilitiesChanged, ExportReport, FaceBlurReport,
-    FacesFoundReport, JobFinished, JobProgress, JobsChanged, LoudnessReport, MediaJobReport,
-    ObjectRemovalReport, ObjectTrackingReport, SceneDetectionReport, SilenceAnalysisReport,
-    SoundJobReport, StabilizationReport, TextToSpeechReport, TranscriptionReport,
+    FacesFoundReport, HighlightsAddedReport, JobFinished, JobProgress, JobsChanged, LoudnessReport,
+    MediaJobReport, ObjectRemovalReport, ObjectTrackingReport, SceneDetectionReport,
+    SilenceAnalysisReport, SoundJobReport, StabilizationReport, TextToSpeechReport,
+    TranscriptionReport,
 };
 use crate::ipc::types::{JobId, JobKind, JobList, JobStage, JobState, JobSummary};
 use crate::media_status::StatusUpdate;
@@ -96,6 +97,8 @@ pub trait JobHost: Send + Sync + 'static {
     fn auto_reframe_report(&self, event: AutoReframeReport);
     /// Covers were suggested (success only), just before the `job-finished`.
     fn cover_suggestion_report(&self, event: CoverSuggestionReport);
+    /// Highlights were added (success only), just before the `job-finished`.
+    fn highlights_added_report(&self, event: HighlightsAddedReport);
     /// Runs `edit` on the document like a command handler does: under the document lock,
     /// publishing the snapshot and emitting `project-changed` if `edit` returns `Ok(true)`.
     fn edit(
@@ -277,6 +280,8 @@ impl JobKind {
             Self::Stabilization => own("stabilization", BelowNormal, true),
             Self::AutoReframe => own("auto-reframe", BelowNormal, true),
             Self::CoverSuggestion => own("cover-suggestion", BelowNormal, true),
+            Self::Highlights => own("highlights", BelowNormal, true),
+            Self::AutoEdit => own("auto-edit", BelowNormal, true),
             Self::Cutout => KindPolicy {
                 yields: true,
                 ..own("cutout", BelowNormal, true)
@@ -1546,6 +1551,12 @@ impl JobHost for TauriJobHost {
         }
     }
 
+    fn highlights_added_report(&self, event: HighlightsAddedReport) {
+        if let Err(err) = event.emit(&self.app) {
+            tracing::warn!(%err, "failed to emit highlights-added-report");
+        }
+    }
+
     fn scene_detection_report(&self, event: SceneDetectionReport) {
         if let Err(err) = event.emit(&self.app) {
             tracing::warn!(%err, "failed to emit scene-detection-report");
@@ -1639,6 +1650,7 @@ pub(crate) mod tests {
         ContentIndex(ContentIndexChanged),
         SceneDetection(SceneDetectionReport),
         CoverSuggestion(CoverSuggestionReport),
+        HighlightsAdded(HighlightsAddedReport),
         Stabilization(StabilizationReport),
         AutoReframe(AutoReframeReport),
     }
@@ -1762,6 +1774,10 @@ pub(crate) mod tests {
 
         fn cover_suggestion_report(&self, event: CoverSuggestionReport) {
             lock(&self.events).push(Recorded::CoverSuggestion(event));
+        }
+
+        fn highlights_added_report(&self, event: HighlightsAddedReport) {
+            lock(&self.events).push(Recorded::HighlightsAdded(event));
         }
         fn scene_detection_report(&self, event: SceneDetectionReport) {
             lock(&self.events).push(Recorded::SceneDetection(event));

@@ -1006,6 +1006,8 @@ export const en = {
       cutoutMarks: "Correct Cutout",
       setProjectMetadata: "Video Details",
       syncByAudio: "Sync by Audio",
+      addHighlights: "Add Highlights",
+      autoEdit: "Auto Edit",
       restoreVersion: "Restore Version",
     } satisfies Record<HistoryLabel, string>,
     /** Shown for a key this UI build does not know. */
@@ -1202,6 +1204,7 @@ export const en = {
         analyzingMotion: "Measuring the camera motion",
         findingSubject: "Finding the subject",
         choosingCover: "Looking for a cover",
+        ratingMoments: "Looking for the best moments",
         cuttingOut: "Cutting out",
         measuringLoudness: "Measuring loudness",
         analysingNoise: "Learning the noise",

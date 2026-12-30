@@ -64,18 +64,31 @@ impl MotionSlots {
 
 /// The video a clip shows, when the job started.
 #[derive(Debug, Clone)]
-struct Target {
-    clip: Clip,
-    asset: MediaAsset,
+pub(crate) struct Target {
+    pub clip: Clip,
+    pub asset: MediaAsset,
     /// Media time the clip shows, inside the media.
-    used: Range<Time>,
+    pub used: Range<Time>,
 }
 
 impl Target {
-    /// `clip` in `project`, if it shows a video that can be analysed.
+    /// `clip` in `project`, if it shows a video that can be analysed and can be edited.
     fn of(project: &Project, clip: ClipId) -> Result<Self, IpcError> {
+        let target = Self::video(project, clip)?;
+        if project
+            .clip(clip)
+            .is_some_and(|(track, _)| project.tracks[track].locked)
+        {
+            return Err(IpcError::TrackLocked("the clip's track is locked".into()));
+        }
+        Ok(target)
+    }
+
+    /// `clip` in `project`, if it shows a video that can be analysed. Errors: `invalidEdit` (unknown clip,
+    /// not a video media clip), `unavailable` (offline, over 60 minutes of source).
+    pub fn video(project: &Project, clip: ClipId) -> Result<Self, IpcError> {
         let invalid = |what: &str| IpcError::InvalidEdit(what.into());
-        let (track, clip) = project.clip(clip).ok_or_else(|| invalid("unknown clip"))?;
+        let (_, clip) = project.clip(clip).ok_or_else(|| invalid("unknown clip"))?;
         let looping = matches!(
             clip.source,
             ClipSource::Media {
@@ -95,9 +108,6 @@ impl Target {
             })
             .zip(clip.source_end())
             .ok_or_else(|| invalid("not a video media clip"))?;
-        if project.tracks[track].locked {
-            return Err(IpcError::TrackLocked("the clip's track is locked".into()));
-        }
         if !Path::new(&asset.path.absolute).is_file() {
             return Err(IpcError::Unavailable("the media file is offline".into()));
         }
@@ -172,7 +182,7 @@ fn too_long() -> IpcError {
     IpcError::Unavailable("the clip's source range is too long to analyse".into())
 }
 
-fn media_error(err: MediaError) -> IpcError {
+pub(crate) fn media_error(err: MediaError) -> IpcError {
     match err.kind {
         MediaErrorKind::Cancelled => cancelled(),
         MediaErrorKind::FileNotFound => IpcError::Unavailable(format!("media offline: {err}")),
@@ -182,12 +192,12 @@ fn media_error(err: MediaError) -> IpcError {
 }
 
 /// Job progress is counted in milliseconds of media.
-fn milliseconds(time: Time) -> usize {
+pub(crate) fn milliseconds(time: Time) -> usize {
     usize::try_from(time.flicks() / (app_core::FLICKS_PER_SECOND / 1000)).unwrap_or(0)
 }
 
 /// Runs `edit` once no gesture is open. `edit` returns `None` when the clip is not what was analysed.
-fn store<T>(
+pub(crate) fn store<T>(
     ctx: &JobContext,
     timeline: &OpenTimeline,
     mut edit: impl FnMut(&mut Document) -> Result<Option<(T, bool)>, CommandError>,
@@ -518,7 +528,7 @@ fn auto_reframe(
 }
 
 /// The scenes of the target's video, each with the face that is largest for longest.
-fn find_subjects(
+pub(crate) fn find_subjects(
     ctx: &JobContext,
     source: &FaceSource,
     target: &Target,

@@ -255,6 +255,18 @@ pub struct AutoReframeReport {
     pub unchanged: Vec<app_core::ClipId>,
 }
 
+/// Highlights were added to the timeline, emitted once just before the job's `job-finished` `Ok`
+/// (design `auto-highlights-edit.md` §7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct HighlightsAddedReport {
+    pub job_id: JobId,
+    /// The new picture clips, one per range in the order of the request.
+    pub clips: Vec<app_core::ClipId>,
+    /// Those of `clips` moved to 9:16 in which nobody was found: they fill the canvas, centred.
+    pub without_subject: Vec<app_core::ClipId>,
+}
+
 /// The local MCP bridge started, stopped or failed (design `mcp-server.md` §6.1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type, Event)]
 pub struct McpStatusChanged(pub super::types::McpStatus);

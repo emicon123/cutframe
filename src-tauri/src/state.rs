@@ -105,6 +105,12 @@ pub struct AppState {
     pub motion: crate::motion_analysis::MotionSlots,
     /// The running cover search and the last one's pictures (design `auto-enhance-cover.md` §3).
     pub cover_suggestions: Arc<crate::cover_suggestion::CoverSuggestions>,
+    /// The highlight search: the running job and the last analysis (design `auto-highlights-edit.md`).
+    pub highlights: crate::highlights::HighlightState,
+    /// The auto edit: the running analysis and the last one.
+    pub auto_edit: crate::auto_edit::AutoEditState,
+    /// What both found in the media of this project.
+    pub moments: Arc<crate::moments::MomentCache>,
     /// The Voiceover panel's recorder (design `audio-basics.md` §5.5).
     pub recorder: crate::recorder::RecorderSlot,
     /// The running `measureLoudness` job (design `audio-polish.md` §5.2.3).
@@ -277,6 +283,9 @@ impl AppState {
             object_removal: Arc::default(),
             content_search: Arc::default(),
             motion: crate::motion_analysis::MotionSlots::default(),
+            highlights: crate::highlights::HighlightState::default(),
+            auto_edit: crate::auto_edit::AutoEditState::default(),
+            moments: Arc::default(),
             recorder: crate::recorder::RecorderSlot::default(),
             cover_suggestions: Arc::default(),
             loudness: crate::loudness::LoudnessSlot::default(),
@@ -832,6 +841,9 @@ impl AppState {
             session.state()
         };
         self.silence.clear(&self.jobs);
+        self.highlights.clear(&self.jobs);
+        self.auto_edit.clear(&self.jobs);
+        self.moments.clear();
         self.sound_jobs.cancel(&self.jobs);
         if let Some(cutouts) = &self.cutouts {
             cutouts.cancel();

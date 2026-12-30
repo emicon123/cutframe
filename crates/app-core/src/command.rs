@@ -4,6 +4,7 @@ mod animation;
 mod arrange;
 mod attributes;
 mod audio;
+mod auto_edit;
 mod background;
 mod beats;
 mod captions;
@@ -14,6 +15,7 @@ mod cut;
 mod cutout;
 mod effects;
 mod freeze;
+mod highlights;
 mod keyframes;
 mod layout;
 mod linking;
@@ -41,12 +43,15 @@ pub use animation::{SetClipAnimation, SetClipAnimationDuration};
 pub use arrange::{Edge, MoveClips, TrimClip};
 pub use attributes::{ApplyClipAttributes, ClipAttributes};
 pub use audio::{ReduceNoise, ScaleClipVolumes, SetTrackAudio};
+pub use auto_edit::build_auto_edit;
 pub use background::SetCanvasBackground;
 pub use beats::{BeatCutMode, BeatCutReport, SetBeatMarkers, cut_to_beats};
+pub(crate) use captions::round_to_frame;
 pub use captions::{
     AddCaptions, CAPTION_POSITION_RANGE, CaptionOrigin, MergeCaptions, SplitCaption,
 };
 pub use clipboard::{ClipboardContent, ClipboardItem, PasteClips};
+pub use clips::media_clip;
 pub use clips::{
     AddClips, AddVoiceover, NewClipSource, Placement, RemoveClipsOfMedia, ReplaceClipMedia,
     TrackTarget,
@@ -62,6 +67,7 @@ pub use effects::{
     SetEffectLut, SetEffectParam, SetLutPath,
 };
 pub use freeze::InsertFreezeFrame;
+pub use highlights::{HighlightCopies, copy_highlights};
 pub use keyframes::{
     AnimRef, AnimTarget, ClearAnimation, KeyframeRef, MIX_PARAM, MoveKeyframes, RemoveKeyframes,
     SetKeyframeEasing, SetVolumeKeyframe, ToggleKeyframe,
@@ -70,6 +76,7 @@ pub use layout::{ApplySplitLayout, Cell, SplitLayout};
 pub use linking::{DetachAudio, GroupClips, LinkClips, UngroupClips, UnlinkClips};
 pub use markers::{AddMarker, MarkerTarget, RemoveMarker, RenameClip, SetClipColor, UpdateMarker};
 pub use metadata::SetProjectMetadata;
+pub(crate) use motion::frame_after_cut;
 pub use motion::{AutoReframe, RemoveStabilization, StabilizeClip, split_at_scene_cuts};
 pub use properties::{
     PropertyKey, PropertyValue, ResetClipProperties, SetClipProperty, keyframe_time,
@@ -327,6 +334,10 @@ pub enum HistoryLabel {
     CutoutMarks,
     /// Changing the YouTube title, description, hashtags or chapters (F4.20).
     SetProjectMetadata,
+    /// Copying the chosen best parts of a clip to the end of the main track (F4.12).
+    AddHighlights,
+    /// A first cut of selected media to a song (F4.13).
+    AutoEdit,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

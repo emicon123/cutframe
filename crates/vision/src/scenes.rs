@@ -21,18 +21,20 @@ const ALIKE: f32 = 0.4;
 /// Levels of each channel in the colour histogram.
 const LEVELS: usize = 4;
 
-/// One frame, small.
-#[derive(Debug)]
-struct Look {
-    time: Time,
+/// One picture, small, to see how much another one differs.
+#[derive(Debug, Clone)]
+pub struct Glance {
     rgb: Vec<u8>,
     histogram: [f32; LEVELS * LEVELS * LEVELS],
-    /// The distance from the frame before.
-    step: f32,
 }
 
-impl Look {
-    fn new(time: Time, rgb: &[u8], width: usize, height: usize) -> Self {
+impl Glance {
+    /// Of a packed RGB picture; `None` for a buffer that does not match its size.
+    pub fn new(rgb: &[u8], width: u32, height: u32) -> Option<Self> {
+        let (width, height) = (width as usize, height as usize);
+        if width * height == 0 || rgb.len() != width * height * 3 {
+            return None;
+        }
         let scale = (width.max(height) as f32 / SIDE as f32).max(1.0);
         let (w, h) = (
             ((width as f32 / scale) as usize).max(1),
@@ -64,17 +66,15 @@ impl Look {
                 small.extend(pixel);
             }
         }
-        Self {
-            time,
+        Some(Self {
             rgb: small,
             histogram,
-            step: 0.0,
-        }
+        })
     }
 
     /// How different two pictures are: the mean difference of the pixels plus the part of the picture
     /// that has another colour, 0..=2.
-    fn distance(&self, other: &Self) -> f32 {
+    pub fn distance(&self, other: &Self) -> f32 {
         if self.rgb.len() != other.rgb.len() {
             return 2.0;
         }
@@ -92,6 +92,15 @@ impl Look {
             .sum();
         pixels as f32 / (self.rgb.len() as f32 * 255.0) + colours / 2.0
     }
+}
+
+/// One frame of a [`SceneDetector`].
+#[derive(Debug)]
+struct Look {
+    time: Time,
+    glance: Glance,
+    /// The distance from the frame before.
+    step: f32,
 }
 
 /// Finds the cuts of a video whose frames are [pushed](Self::push) in order.
@@ -112,17 +121,18 @@ impl SceneDetector {
     /// The next frame: packed RGB, shown from `time` on. A buffer that does not match its size is
     /// ignored.
     pub fn push(&mut self, time: Time, rgb: &[u8], width: u32, height: u32) {
-        let (width, height) = (width as usize, height as usize);
-        if width * height == 0 || rgb.len() != width * height * 3 {
+        let Some(glance) = Glance::new(rgb, width, height) else {
             return;
-        }
-        let mut look = Look::new(time, rgb, width, height);
-        match self.recent.back() {
-            Some(before) => look.step = look.distance(before),
+        };
+        let step = match self.recent.back() {
+            Some(before) => glance.distance(&before.glance),
             // There is no step to the first frame.
-            None => self.judged = 1,
-        }
-        self.recent.push_back(look);
+            None => {
+                self.judged = 1;
+                0.0
+            }
+        };
+        self.recent.push_back(Look { time, glance, step });
         while self.judged < self.recent.len()
             && time - self.recent[self.judged].time > REACH
             && self.recent.len() - self.judged > FLASH
@@ -179,7 +189,7 @@ impl SceneDetector {
                 .checked_sub(before + 1)
                 .and_then(|i| self.recent.get(i))
                 .zip(self.recent.get(index + after))
-                .is_some_and(|(a, b)| a.distance(b) < ALIKE * look.step)
+                .is_some_and(|(a, b)| a.glance.distance(&b.glance) < ALIKE * look.step)
         };
         !(1..=FLASH).any(|n| alike(0, n) || alike(n, 0))
     }

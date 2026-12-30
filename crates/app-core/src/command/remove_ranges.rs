@@ -394,7 +394,7 @@ fn cut_clip(clip: Clip, cuts: &Cuts, timed: bool, ids: &mut IdPool<ClipId>, part
 }
 
 /// Gives the new cut edges of `part` a short fade. A fade of its own at the other edge gives way.
-fn fade_cuts(part: &mut Clip, at_start: bool, at_end: bool) {
+pub(super) fn fade_cuts(part: &mut Clip, at_start: bool, at_end: bool) {
     let duration = part.duration;
     let fade = CUT_FADE.min(Time(duration.flicks() / 2));
     if let Some(audio) = &mut part.audio {

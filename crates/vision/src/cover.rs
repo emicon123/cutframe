@@ -1,6 +1,6 @@
 //! Which frames of a video make a good cover (F4.21, design `auto-enhance-cover.md` §3). Pure,
 //! deterministic, no model of its own: [`look`] measures one frame (sharpness, faces, light,
-//! colour), [`choose`] picks the best few that are apart in time.
+//! colour), [`rate`] scores them, [`choose`] picks the best few that are apart in time.
 
 use crate::{Face, TrackerOptions, VisionError};
 
@@ -224,10 +224,9 @@ fn quantile(mut values: Vec<f32>, q: f32) -> f32 {
     *values.select_nth_unstable_by(rank, f32::total_cmp).1
 }
 
-/// The indices of the best `count` frames of `looks` (in the order of time), best first. Frames
-/// that are not usable are never chosen, so there may be fewer. The chosen ones lie apart in time as
-/// far as the good frames allow: a quarter of the frames at first, then less.
-pub fn choose(looks: &[CoverLook], count: usize) -> Vec<usize> {
+/// How good each of `looks`, frames of one video, is as a picture: `0..=1`, comparable within one
+/// call. `None` for a frame that is not usable, or blurred next to the sharp ones of the video.
+pub fn rate(looks: &[CoverLook]) -> Vec<Option<f32>> {
     // Sharpness in a face and in a whole frame are different scales.
     let sharp = |with_face: bool| {
         let values = looks
@@ -238,25 +237,33 @@ pub fn choose(looks: &[CoverLook], count: usize) -> Vec<usize> {
         quantile(values, 0.9).max(1e-6)
     };
     let (sharp_face, sharp_frame) = (sharp(true), sharp(false));
-    let mut ranked: Vec<(usize, f32)> = looks
+    looks
         .iter()
-        .enumerate()
-        .filter(|(_, l)| l.usable)
-        .filter_map(|(i, l)| {
+        .map(|l| {
             let sharp = if l.face.is_some() {
                 sharp_face
             } else {
                 sharp_frame
             };
             let relative = (l.sharpness / sharp).min(1.0);
-            (relative >= MIN_RELATIVE_SHARPNESS).then(|| {
-                let score = 0.4 * relative.sqrt()
+            (l.usable && relative >= MIN_RELATIVE_SHARPNESS).then(|| {
+                0.4 * relative.sqrt()
                     + 0.35 * l.face.unwrap_or(0.0)
                     + 0.15 * l.light
-                    + 0.1 * l.colour;
-                (i, score)
+                    + 0.1 * l.colour
             })
         })
+        .collect()
+}
+
+/// The indices of the best `count` frames of `looks` (in the order of time), best first. Frames
+/// without a [rating](rate) are never chosen, so there may be fewer. The chosen ones lie apart in time as
+/// far as the good frames allow: a quarter of the frames at first, then less.
+pub fn choose(looks: &[CoverLook], count: usize) -> Vec<usize> {
+    let mut ranked: Vec<(usize, f32)> = rate(looks)
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, rating)| Some((i, rating?)))
         .collect();
     ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
 
@@ -374,6 +381,19 @@ mod tests {
             );
         }
         assert!(!chosen.contains(&12), "blurred next to the others");
+    }
+
+    #[test]
+    fn a_rating_is_for_usable_frames_that_are_sharp_next_to_the_others() {
+        let mut looks = vec![seen(100.0, None); 6];
+        looks[1].usable = false;
+        looks[2].sharpness = 5.0;
+        looks[3] = seen(100.0, Some(0.8));
+        let ratings = rate(&looks);
+        assert_eq!((ratings[1], ratings[2]), (None, None));
+        assert!(ratings[3] > ratings[0] && ratings[0] == ratings[4]);
+        assert!(ratings.iter().flatten().all(|r| (0.0..=1.0).contains(r)));
+        assert_eq!(rate(&[]), []);
     }
 
     #[test]

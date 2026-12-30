@@ -120,3 +120,15 @@ fn slow_and_uneven_frames_work_and_bad_buffers_are_ignored() {
     assert_eq!(detector.finish(), [cut]);
     assert!(SceneDetector::new().finish().is_empty());
 }
+
+#[test]
+fn a_glance_tells_another_picture_from_the_same_one() {
+    let see = |seed, x, light| Glance::new(&scene(seed, (x, 0.0), light), W, H).unwrap();
+    let first = see(1, 0.0, 0.0);
+    assert_eq!(first.distance(&first), 0.0);
+    let near = first.distance(&see(1, 4.0, 2.0));
+    let far = first.distance(&see(2, 0.0, 0.0));
+    assert!(near < 0.15 && 0.15 < far && far <= 2.0, "{near} {far}");
+    assert!(Glance::new(&[0; 5], 1, 1).is_none());
+    assert!(Glance::new(&[], 0, 0).is_none());
+}

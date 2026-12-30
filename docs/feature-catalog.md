@@ -580,8 +580,8 @@ Every row here needs a model ADR (licence, size, download vs bundle, CPU/GPU cos
 | F4.09 | Body effects that follow a person (outline, glow, trail) | 0930 (ADR-0018): effect packages `person-outline`, `person-glow`, `person-trail` read the matte of F4.01 (or of the object) and draw behind the figure; the trail uses up to six earlier mattes. They keep following across cuts and transitions (golden `cutout/transition`) and work on a removed background. Adding one starts the analysis. The outline was checked on real footage up to the exported file | done |
 | F4.10 | Style transfer / cartoon / anime effects | Model | ? |
 | F4.11 | Eye-contact correction | Model | ? |
-| F4.12 | Auto highlights: turn a long video into short clips | Local heuristics (task 0970) or an MCP host LLM on the user's own subscription (task 1000) | ? |
-| F4.13 | Smart auto-edit: build a cut from selected media and music | Local heuristics (task 0970) or an MCP host LLM on the user's own subscription (task 1000) | ? |
+| F4.12 | Auto highlights: turn a long video into short clips | Local heuristics (task 0970) or an MCP host LLM on the user's own subscription (task 1000). Audited 2026-12-29: nothing in the code. Design: `docs/design/auto-highlights-edit.md` | missing |
+| F4.13 | Smart auto-edit: build a cut from selected media and music | Local heuristics (task 0970) or an MCP host LLM on the user's own subscription (task 1000). Audited 2026-12-29: nothing in the code. Design: `docs/design/auto-highlights-edit.md` | missing |
 | F4.14 | Script-to-video (generate a video draft from text) | Model + content. Over MCP with the user's own AI client: a prompt that plans and builds a draft with the existing tools is in `docs/design/mcp-recipes.md` (task 0990); nothing in the app | ? |
 | F4.15 | AI image / sticker generation | Model, likely online | ? |
 | F4.16 | AI music generation | Model, likely online | ? |

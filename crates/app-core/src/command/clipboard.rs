@@ -146,6 +146,12 @@ impl PasteClips {
         })
     }
 
+    /// The history entry of a paste that is part of another action.
+    pub(super) fn with_label(mut self, label: HistoryLabel) -> Self {
+        self.label = label;
+        self
+    }
+
     /// The ids of the pasted clips, one per item in clipboard order.
     pub fn clip_ids(&self) -> &[ClipId] {
         &self.ids

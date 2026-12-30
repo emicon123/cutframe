@@ -15,7 +15,7 @@ use crate::jobs::tests::{FakeHost, Recorded, wait_finished};
 const RATE: usize = 16_000;
 
 /// 20 s of a drum-like thump every half second (120 BPM) from 0.25 s on, as a WAV in `dir`.
-fn write_track(dir: &Path, thumps: bool) -> std::path::PathBuf {
+pub(crate) fn write_track(dir: &Path, thumps: bool) -> std::path::PathBuf {
     let mut data = Vec::new();
     for i in 0..20 * RATE {
         let t = i as f32 / RATE as f32 - 0.25;

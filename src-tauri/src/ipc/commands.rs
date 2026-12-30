@@ -25,10 +25,11 @@ use app_core::serialization::{self, CURRENT_SCHEMA_VERSION};
 use app_core::subtitles::{self, SubtitleFormat};
 use app_core::tracking::TrackedRegionId;
 use app_core::{
-    BeatChoice, CanvasBackground, ClipId, Document, Easing, EditPhase, FillerLanguage, FillerMatch,
-    FrameRate, MAX_IPC_FLICKS, Marker, MarkerId, MediaId, MetadataPatch, Project, ProjectId,
-    ProjectSettings, Rgba8, SilenceSettings, SpeechTrack, Speed, SpeedCurveChoice, Time, TimeRange,
-    TrackId, TrackKind, WordRef,
+    AutoEditPlan, AutoEditSettings, BeatChoice, CanvasBackground, ClipId, Document, Easing,
+    EditPhase, FillerLanguage, FillerMatch, FrameRate, HighlightList, HighlightSettings,
+    MAX_IPC_FLICKS, Marker, MarkerId, MediaId, MetadataPatch, Project, ProjectId, ProjectSettings,
+    Rgba8, SilenceSettings, SpeechTrack, Speed, SpeedCurveChoice, Time, TimeRange, TrackId,
+    TrackKind, WordRef,
 };
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -37,15 +38,15 @@ use uuid::Uuid;
 use super::IpcError;
 use super::events::{PlaybackTick, PreviewLayout};
 use super::types::{
-    AboutInfo, AppInfo, AttachRegionRequest, AutoReframeRequest, BuildProfile, CacheInfo,
-    ClipValues, ContentMatch, ContentQuery, ContentSearchStatus, CutoutModelInfo, CutoutStates,
-    EffectInfo, ExportCapabilities, ExportCheck, ExportRange, ExportSettings, FaceBlurRequest,
-    FollowRegionRequest, FontFamilyInfo, FontImport, JobId, JobList, McpClientConfigs, McpStatus,
-    MetadataView, ObjectRemovalRequest, ObjectTrackingRequest, PlaybackTarget, PreviewCursor,
-    PreviewMode, PreviewOverlay, PreviewQuality, PreviewRect, PreviewView, ProjectState,
-    ProxyStates, RecentProject, RecoveryEntry, RegionBlurRequest, RenderCacheView, SeekMode,
-    ShuttleKey, SpeechModel, SpeechModelInfo, SubtitleImport, TextTemplate, TranscriptionSettings,
-    UpdateInfo, VoiceInfo,
+    AboutInfo, AddHighlightsRequest, AppInfo, AttachRegionRequest, AutoReframeRequest,
+    BuildProfile, CacheInfo, ClipValues, ContentMatch, ContentQuery, ContentSearchStatus,
+    CutoutModelInfo, CutoutStates, EffectInfo, ExportCapabilities, ExportCheck, ExportRange,
+    ExportSettings, FaceBlurRequest, FollowRegionRequest, FontFamilyInfo, FontImport, JobId,
+    JobList, McpClientConfigs, McpStatus, MetadataView, ObjectRemovalRequest,
+    ObjectTrackingRequest, PlaybackTarget, PreviewCursor, PreviewMode, PreviewOverlay,
+    PreviewQuality, PreviewRect, PreviewView, ProjectState, ProxyStates, RecentProject,
+    RecoveryEntry, RegionBlurRequest, RenderCacheView, SeekMode, ShuttleKey, SpeechModel,
+    SpeechModelInfo, SubtitleImport, TextTemplate, TranscriptionSettings, UpdateInfo, VoiceInfo,
 };
 use super::types::{AudioInput, InputChannel, RecorderInfo};
 use crate::archive;
@@ -4401,18 +4402,160 @@ pub async fn start_auto_reframe(
     state: State<'_, AppState>,
     request: AutoReframeRequest,
 ) -> Result<JobId, IpcError> {
-    let faces = crate::motion_analysis::FaceSource {
-        cache: state.previews.cache(),
-        load: std::sync::Arc::new(crate::face_blur::load_yunet),
-    };
     crate::motion_analysis::start_auto_reframe(
         &state.jobs,
         &state.motion,
-        faces,
+        face_source(&state),
         state.open_timeline(),
         &request.clips,
         request.region,
     )
+}
+
+/// How the app finds faces.
+fn face_source(state: &AppState) -> crate::motion_analysis::FaceSource {
+    crate::motion_analysis::FaceSource {
+        cache: state.previews.cache(),
+        load: std::sync::Arc::new(crate::face_blur::load_yunet),
+    }
+}
+
+/// Listens to `clip` and looks through its video for [`find_highlights`] (design
+/// `auto-highlights-edit.md`); returns the job id at once. Nothing in the project changes. Progress:
+/// `jobProgress` with stage `ratingMoments`, then `jobFinished`; there is no report. The analysis stays
+/// until the next one or until another project is opened. Cancel with `cancelJob`; quitting cancels it
+/// too.
+///
+/// Errors (immediate): `busy` (highlights are being looked for or added), `invalidEdit` (unknown clip;
+/// not a video media clip, or a loop), `unavailable` (media offline; more than 60 minutes). Job results:
+/// `cancelled`, `unavailable` / `io` (decoding failed), `internal` (the face model failed).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn start_highlight_analysis(
+    state: State<'_, AppState>,
+    clip: ClipId,
+) -> Result<JobId, IpcError> {
+    state.highlights.start(
+        &state.jobs,
+        &state.moments,
+        face_source(&state),
+        state.open_timeline(),
+        clip,
+    )
+}
+
+/// The best parts of the analysed clip, best first; fewer than asked for (or none) when there are no
+/// more good ones. The same settings give the same list. Fast enough to call when a setting changes.
+///
+/// Errors: `stale` (no analysis of the clip, or it was trimmed, retimed, deleted or its file changed),
+/// `invalidEdit` (a length outside 10..=180 s, a count outside 1..=10).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "debug"))]
+pub fn find_highlights(
+    state: State<'_, AppState>,
+    settings: HighlightSettings,
+) -> Result<HighlightList, IpcError> {
+    state.highlights.find(&state.open_timeline(), &settings)
+}
+
+/// Copies parts of the analysed clip, with their linked sound and visible captions, to the end of the main
+/// track in time order, as one undoable edit (`addHighlights`); returns the job id at once. With
+/// `request.vertical` the project becomes 1080 x 1920 (unless it is 9:16 already) and the copies
+/// follow their main face, in the same edit. Progress (only then): `jobProgress` with stage
+/// `findingSubject`; then `highlightsAddedReport` (success only) and `jobFinished`. Cancel with
+/// `cancelJob`; quitting cancels it too.
+///
+/// Errors (immediate): `busy` (highlights are being looked for or added), `stale` (as
+/// [`find_highlights`]), `invalidEdit` (no range; one shorter than a frame, outside the clip or over
+/// another one; a time outside ±2^53 flicks), `trackLocked` (the main track), `unavailable` (vertical:
+/// media offline). Job results: `cancelled`, `stale`, `trackLocked`, `invalidEdit` (a rotated picture too small
+/// to fill the canvas), `unavailable` / `io`, `internal`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn start_adding_highlights(
+    state: State<'_, AppState>,
+    request: AddHighlightsRequest,
+) -> Result<JobId, IpcError> {
+    for range in &request.ranges {
+        ipc_time(range.start)?;
+        ipc_time(range.end)?;
+    }
+    state.highlights.start_adding(
+        &state.jobs,
+        face_source(&state),
+        state.open_timeline(),
+        request,
+    )
+}
+
+/// Finds the beats of `music` and looks through `media` for [`plan_auto_edit`] (design
+/// `auto-highlights-edit.md`); returns the job id at once. Nothing in the project changes. Media that is
+/// offline or damaged is no error: the plan lists it as unused. Progress: `jobProgress` with stage
+/// `ratingMoments`, then `jobFinished`; there is no report. The analysis stays until the next one or
+/// until another project is opened. Cancel with `cancelJob`; quitting cancels it too.
+///
+/// Errors (immediate): `busy` (one runs), `invalidEdit` (no or over 200 media; one that is not a video or
+/// photo of the project; music that is no audio media), `unavailable` (the music is offline; more than
+/// 60 minutes of video or of music). Job results: `cancelled`, `internal` (the face model failed).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn start_auto_edit_analysis(
+    state: State<'_, AppState>,
+    media: Vec<MediaId>,
+    music: MediaId,
+) -> Result<JobId, IpcError> {
+    state.auto_edit.start(
+        &state.jobs,
+        &state.moments,
+        std::sync::Arc::new(crate::face_blur::load_yunet),
+        state.open_timeline().project,
+        &media,
+        music,
+    )
+}
+
+/// The edit [`create_auto_edit`] would make of the analysed media. The same settings give the same
+/// plan while the project stays the same. Fast enough to call when a setting changes.
+///
+/// Errors: `stale` (no analysis, or a medium or the music was removed or its file changed),
+/// `invalidEdit` (a length outside 1 s..=60 min).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "debug"))]
+pub fn plan_auto_edit(
+    state: State<'_, AppState>,
+    settings: AutoEditSettings,
+) -> Result<AutoEditPlan, IpcError> {
+    state
+        .auto_edit
+        .plan(&state.open_timeline().project, &settings)
+}
+
+/// Puts the edit of [`plan_auto_edit`] at the end of the main track, with the music on a new audio
+/// track under it, as one undoable edit (`autoEdit`).
+///
+/// Errors: `stale` and `invalidEdit` as [`plan_auto_edit`], `invalidEdit` also for a plan without
+/// segments, `trackLocked` (the main track).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn create_auto_edit(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    settings: AutoEditSettings,
+) -> Result<(), IpcError> {
+    // Planned under the document lock, so nothing can be edited in between.
+    let created = state.edit(&app, |doc| {
+        match state.auto_edit.command(doc.project(), &settings) {
+            Some(command) => doc.execute(Box::new(command?)).map(Some),
+            None => Ok(None),
+        }
+    })?;
+    created.ok_or_else(crate::auto_edit::stale)
 }
 
 /// Renames a tracked region (`renameTrackedObject`); `name` empty or blank restores the default

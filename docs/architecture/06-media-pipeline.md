@@ -178,6 +178,11 @@ finds hard cuts (colour difference and histogram against the frames around it, f
 them share (RANSAC), about 7 ms a frame at long side 640. The reframe job reads and fills the face cache
 above: grid point `k` belongs to the frame with `time <= k * grid < until`.
 
+The highlights and the auto edit (task 0970, `src-tauri/src/moments.rs`) use both: `sampled_frames` every 0.5 to 2 s at long
+side 640, each picture measured like a cover (`vision::cover::{look, rate}`), then `source_frames` with a `SceneDetector` only
+where neighbours differ (`vision::Glance`) and at the ends of the range. The `Footage` stays in memory for the session, by
+content hash and range.
+
 ## 6. The cache
 
 `engine::media::cache::PreviewCache`, at `<cache root>/media/v1/`:

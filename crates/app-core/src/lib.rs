@@ -6,6 +6,7 @@
 pub mod adjust;
 pub mod animation;
 pub mod audio_fx;
+pub mod auto_edit;
 pub mod beats;
 pub mod captions;
 pub mod command;
@@ -14,10 +15,12 @@ pub mod document;
 pub mod effects;
 pub mod fillers;
 pub mod frame_fx;
+pub mod highlights;
 pub mod lut;
 pub mod media;
 pub mod metadata;
 pub mod model;
+pub mod moments;
 pub mod motion;
 pub mod placement;
 pub mod props;
@@ -42,6 +45,10 @@ pub use audio_fx::{
     AudioFx, Compressor, DuckSettings, Ducking, Equalizer, FadeCurve, TrackAudio, VoiceEffect,
     VoiceEffectKind,
 };
+pub use auto_edit::{
+    AutoEditPace, AutoEditPlan, AutoEditSegment, AutoEditSettings, Material, MomentRef,
+    UnusedMedia, UnusedReason,
+};
 pub use beats::BeatChoice;
 pub use captions::CaptionWord;
 pub use cutout::{CutoutMark, CutoutSubject};
@@ -50,6 +57,7 @@ pub use fillers::{FillerLanguage, FillerMatch, FillerTier};
 pub use frame_fx::{
     FrameFx, FrameInterpolation, FrameMix, FrameSampling, FrameWork, frame_sampling,
 };
+pub use highlights::{Highlight, HighlightList, HighlightReason, HighlightSettings};
 pub use media::{MediaAsset, MediaId, MediaKind, cover_hash};
 pub use metadata::{Chapter, MetadataError, MetadataIssue, MetadataPatch, ProjectMetadata};
 pub use model::{
@@ -57,6 +65,7 @@ pub use model::{
     MAX_COMPOUND_DEPTH, Marker, MarkerId, Project, ProjectId, ProjectSettings, Rgba8, Timeline,
     TimelineRef, Track, TrackId, TrackKind,
 };
+pub use moments::{Footage, Sample};
 pub use props::{
     Animated, AudioProps, BlendMode, ChannelMode, CropInsets, Easing, FitMode, Flip, Keyframe,
     Vec2, VisualProps,

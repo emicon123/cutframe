@@ -67,6 +67,14 @@ pub fn detect_beats(onsets: &[f32]) -> Vec<Time> {
         .collect()
 }
 
+/// The tempo of `beats`: the median distance, in beats per minute. `None` for fewer than two.
+pub fn tempo(beats: &[Time]) -> Option<f32> {
+    let mut steps: Vec<Time> = beats.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    steps.sort_unstable();
+    let middle = steps.get(steps.len() / 2)?.as_seconds_f64();
+    (middle > 0.0).then(|| (60.0 / middle) as f32)
+}
+
 /// `onsets` over their surroundings (half a second to each side), in units of their deviation.
 /// All zero when nothing changes.
 fn normalised(onsets: &[f32]) -> Vec<f64> {

@@ -14,7 +14,7 @@ use app_core::tracking::{TrackedRegionId, TrackedRegionKind};
 use app_core::{
     AudioProps, CanvasBackground, Clip, ClipId, ClipSource, CurvePoint, Document, FrameRate,
     GroupId, LinkId, Marker, MediaId, MediaKind, MetadataIssue, Project, ProjectId,
-    ProjectSettings, Rational, Rgba8, SpeedCurvePreset, Time, Track, TrackId, TrackKind,
+    ProjectSettings, Rational, Rgba8, SpeedCurvePreset, Time, TimeRange, Track, TrackId, TrackKind,
     VisualProps,
 };
 use serde::{Deserialize, Serialize};
@@ -1007,6 +1007,10 @@ pub enum JobKind {
     AutoReframe,
     /// Looking for frames that make a good cover.
     CoverSuggestion,
+    /// Looking for the best parts of a clip, or adding the chosen ones.
+    Highlights,
+    /// Looking through media for a first cut to a song.
+    AutoEdit,
     /// Cutting people or an object out of clips.
     Cutout,
     Export,
@@ -1170,6 +1174,8 @@ pub enum JobStage {
     FindingSubject,
     /// Cover suggestions (`suggestCovers`): frames looked at / all.
     ChoosingCover,
+    /// The analyses of `startHighlightAnalysis` and `startAutoEditAnalysis`: sound, pictures, cuts.
+    RatingMoments,
     /// Cutouts (`startCutout`): frames cut out / all that were missing.
     CuttingOut,
     /// Measuring loudness: of the whole timeline (`measureLoudness`, samples done / samples), or
@@ -3262,6 +3268,20 @@ pub struct AutoReframeRequest {
     pub clips: Vec<ClipId>,
     /// The tracked object to keep in view (one clip only); `null` finds the main face by itself.
     pub region: Option<TrackedRegionId>,
+}
+
+/// What `start_adding_highlights` adds (design `auto-highlights-edit.md` §5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AddHighlightsRequest {
+    /// The analysed clip.
+    pub clip: ClipId,
+    /// From the start of the clip, not overlapping, in any order.
+    pub ranges: Vec<TimeRange>,
+    /// What the new clips are called, before their number (localised by the UI).
+    pub name: String,
+    /// Also makes the project 1080 x 1920 and keeps the main face of each copy in view.
+    pub vertical: bool,
 }
 
 /// What `blur_tracked_regions` adds.

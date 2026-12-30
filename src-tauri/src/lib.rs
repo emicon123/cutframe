@@ -2,6 +2,7 @@
 
 mod archive;
 mod audio_sync;
+mod auto_edit;
 mod autosave;
 mod beats;
 #[cfg(test)]
@@ -21,6 +22,7 @@ mod face_blur;
 mod ffmpeg_check;
 mod fonts;
 mod generated_media;
+mod highlights;
 mod import;
 mod ipc;
 mod jobs;
@@ -35,6 +37,7 @@ mod media_paths;
 mod media_status;
 mod model_files;
 mod models;
+mod moments;
 mod motion_analysis;
 mod object_removal;
 mod object_tracking;
@@ -70,11 +73,11 @@ use crate::ipc::commands;
 use crate::ipc::events::{
     AppInfoChanged, ArchiveReport, AudioLevels, AudioSyncReport, AutoReframeReport,
     BeatDetectionReport, ContentIndexChanged, CoverSuggestionReport, CutoutStatesChanged,
-    ExportCapabilitiesChanged, ExportReport, FaceBlurReport, FacesFoundReport, JobFinished,
-    JobProgress, JobsChanged, LoudnessReport, McpStatusChanged, MediaJobReport,
-    ObjectRemovalReport, ObjectTrackingReport, OpenFileRequested, PlaybackTick, PreviewLayout,
-    PreviewPointer, ProjectChanged, ProxyLayersChanged, ProxyStatesChanged, QuitRequested,
-    RecorderStatus, RenderCacheChanged, SceneDetectionReport, SilenceAnalysisReport,
+    ExportCapabilitiesChanged, ExportReport, FaceBlurReport, FacesFoundReport,
+    HighlightsAddedReport, JobFinished, JobProgress, JobsChanged, LoudnessReport, McpStatusChanged,
+    MediaJobReport, ObjectRemovalReport, ObjectTrackingReport, OpenFileRequested, PlaybackTick,
+    PreviewLayout, PreviewPointer, ProjectChanged, ProxyLayersChanged, ProxyStatesChanged,
+    QuitRequested, RecorderStatus, RenderCacheChanged, SceneDetectionReport, SilenceAnalysisReport,
     SoundJobReport, StabilizationReport, TextToSpeechReport, TranscriptionReport, UpdateProgress,
 };
 use crate::jobs::{JobManager, Priority, TauriJobHost};
@@ -310,6 +313,12 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::start_stabilization,
             commands::set_stabilization,
             commands::start_auto_reframe,
+            commands::start_highlight_analysis,
+            commands::find_highlights,
+            commands::start_adding_highlights,
+            commands::start_auto_edit_analysis,
+            commands::plan_auto_edit,
+            commands::create_auto_edit,
             commands::rename_tracked_region,
             commands::remove_tracked_region,
             commands::blur_tracked_regions,
@@ -356,6 +365,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             CoverSuggestionReport,
             StabilizationReport,
             AutoReframeReport,
+            HighlightsAddedReport,
             McpStatusChanged,
             AudioLevels,
             RecorderStatus
@@ -727,6 +737,8 @@ fn on_window_event(window: &Window, event: &WindowEvent) {
             // And the motion analyses (design `motion-analysis.md` §8).
             state.motion.cancel(&state.jobs);
             state.cover_suggestions.cancel(&state.jobs);
+            state.highlights.cancel(&state.jobs);
+            state.auto_edit.cancel(&state.jobs);
             // And a cutout, whose finished parts stay.
             if let Some(cutouts) = &state.cutouts {
                 cutouts.cancel();
