@@ -6,14 +6,18 @@ use app_core::captions::TimedWord;
 use app_core::media::MediaPath;
 use app_core::model::ClipSource;
 use app_core::{AudioProps, Clip, ClipFields, ClipId, Document, MediaAsset, MediaId, TrackKind};
+use tempfile::TempDir;
 
 use super::*;
 use crate::jobs::tests::{FakeHost, Recorded, wait_finished};
 
-fn temp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("cutframe-captions-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+/// A models folder whose `fast` model "exists" (a file of the right size, about 250 MB), deleted
+/// with the guard: a test keeps it to its end.
+fn models_dir() -> TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ModelStore::new(dir.path().to_owned());
+    let model = std::fs::File::create(store.path(ModelKind::Fast)).unwrap();
+    model.set_len(ModelKind::Fast.file().bytes).unwrap();
     dir
 }
 
@@ -99,16 +103,12 @@ fn word(text: &str, ms: i64) -> TimedWord {
     }
 }
 
-/// An environment whose `fast` model "exists" (a file of the right size) and whose loader
-/// returns `fake`.
-fn env(name: &str, fake: Fake) -> TranscriptionEnv {
-    let store = ModelStore::new(temp_dir(name));
-    let model = std::fs::File::create(store.path(ModelKind::Fast)).unwrap();
-    model.set_len(ModelKind::Fast.file().bytes).unwrap();
+/// An environment with the models in `dir` ([`models_dir`]) and a loader that returns `fake`.
+fn env(dir: &TempDir, fake: Fake) -> TranscriptionEnv {
     let fake = Mutex::new(Some(fake));
     TranscriptionEnv {
         slot: Arc::default(),
-        models: store,
+        models: ModelStore::new(dir.path().to_owned()),
         load: Arc::new(move |_, _| {
             let fake = fake.lock().unwrap().take().expect("loaded once");
             Ok(Box::new(fake) as Box<dyn Recogniser>)
@@ -140,6 +140,7 @@ fn silent_fake() -> Fake {
 
 #[test]
 fn a_transcription_adds_one_caption_track_as_one_undo_step() {
+    let dir = models_dir();
     let (host, rx) = FakeHost::new();
     let project = audible();
     *host.document.lock().unwrap() = Document::new(project.clone());
@@ -149,7 +150,7 @@ fn a_transcription_adds_one_caption_track_as_one_undo_step() {
         gate: None,
         prompts: None,
     };
-    let env = env("job", fake);
+    let env = env(&dir, fake);
     let slot = Arc::clone(&env.slot);
     let id = start(&jobs, env, Arc::new(project).into(), request()).unwrap();
     while wait_finished(&rx) != id {}
@@ -187,12 +188,13 @@ fn a_transcription_adds_one_caption_track_as_one_undo_step() {
 
 #[test]
 fn a_second_transcription_is_busy_and_nothing_heard_adds_nothing() {
+    let dir = models_dir();
     let (host, rx) = FakeHost::new();
     let project = Arc::new(audible());
     let jobs = JobManager::with_workers(host.clone(), 1);
     let (open, gate) = mpsc::channel();
     let env = env(
-        "busy",
+        &dir,
         Fake {
             words: vec![],
             gate: Some(gate),
@@ -216,6 +218,7 @@ fn a_second_transcription_is_busy_and_nothing_heard_adds_nothing() {
 
 #[test]
 fn keeping_fillers_prompts_in_polish_and_english_only() {
+    let dir = models_dir();
     let prompt = |language: Option<&str>, keep_fillers: bool| {
         let (host, rx) = FakeHost::new();
         let jobs = JobManager::with_workers(host, 1);
@@ -230,7 +233,7 @@ fn keeping_fillers_prompts_in_polish_and_english_only() {
             ..request()
         };
         let project = Arc::new(audible()).into();
-        let id = start(&jobs, env("prompt", fake), project, request).unwrap();
+        let id = start(&jobs, env(&dir, fake), project, request).unwrap();
         while wait_finished(&rx) != id {}
         got.recv().unwrap()
     };
@@ -243,6 +246,7 @@ fn keeping_fillers_prompts_in_polish_and_english_only() {
 
 #[test]
 fn a_replaced_project_ends_cancelled_and_adds_nothing() {
+    let dir = models_dir();
     let (host, rx) = FakeHost::new();
     let project = audible();
     *host.document.lock().unwrap() = Document::new(project.clone());
@@ -253,13 +257,7 @@ fn a_replaced_project_ends_cancelled_and_adds_nothing() {
         gate: Some(gate),
         prompts: None,
     };
-    let id = start(
-        &jobs,
-        env("replaced", fake),
-        Arc::new(project).into(),
-        request(),
-    )
-    .unwrap();
+    let id = start(&jobs, env(&dir, fake), Arc::new(project).into(), request()).unwrap();
     *host.document.lock().unwrap() = Document::new(Project::new("Other"));
     open.send(()).unwrap();
     while wait_finished(&rx) != id {}
@@ -272,6 +270,7 @@ fn a_replaced_project_ends_cancelled_and_adds_nothing() {
 
 #[test]
 fn start_checks_settings_cpu_timeline_and_model() {
+    let dir = models_dir();
     let (host, _rx) = FakeHost::new();
     let jobs = JobManager::with_workers(host, 1);
     let audible = Arc::new(audible());
@@ -280,13 +279,13 @@ fn start_checks_settings_cpu_timeline_and_model() {
     };
     let silent = Arc::new(Project::new("Silent"));
     assert!(matches!(
-        check(env("silent", silent_fake()), &silent, request()),
+        check(env(&dir, silent_fake()), &silent, request()),
         Err(IpcError::InvalidEdit(_))
     ));
     let mut muted = (*audible).clone();
     muted.tracks[1].muted = true;
     assert!(matches!(
-        check(env("muted", silent_fake()), &Arc::new(muted), request()),
+        check(env(&dir, silent_fake()), &Arc::new(muted), request()),
         Err(IpcError::InvalidEdit(_))
     ));
     for bad in [
@@ -304,13 +303,13 @@ fn start_checks_settings_cpu_timeline_and_model() {
         },
     ] {
         assert!(matches!(
-            check(env("bad", silent_fake()), &audible, bad),
+            check(env(&dir, silent_fake()), &audible, bad),
             Err(IpcError::InvalidEdit(_))
         ));
     }
     let no_cpu = TranscriptionEnv {
         cpu_supported: false,
-        ..env("cpu", silent_fake())
+        ..env(&dir, silent_fake())
     };
     assert!(matches!(
         check(no_cpu, &audible, request()),
@@ -321,14 +320,15 @@ fn start_checks_settings_cpu_timeline_and_model() {
         ..request()
     };
     assert!(matches!(
-        check(env("missing", silent_fake()), &audible, missing),
+        check(env(&dir, silent_fake()), &audible, missing),
         Err(IpcError::Unavailable(_))
     ));
 }
 
 #[test]
 fn the_model_store_reports_and_deletes() {
-    let store = ModelStore::new(temp_dir("store"));
+    let dir = tempfile::tempdir().unwrap();
+    let store = ModelStore::new(dir.path().to_owned());
     assert_eq!(
         store.state(ModelKind::Fast),
         ModelState {
@@ -356,6 +356,7 @@ fn combinable() -> (Project, Vec<ClipId>) {
 
 #[test]
 fn captions_land_in_the_compound_they_were_started_in() {
+    let dir = models_dir();
     let (host, rx) = FakeHost::new();
     let (project, clips) = combinable();
     *host.document.lock().unwrap() = Document::new(project);
@@ -368,7 +369,7 @@ fn captions_land_in_the_compound_they_were_started_in() {
         gate: None,
         prompts: None,
     };
-    let id = start(&jobs, env("compound", fake), timeline, request()).unwrap();
+    let id = start(&jobs, env(&dir, fake), timeline, request()).unwrap();
     while wait_finished(&rx) != id {}
     let doc = host.document.lock().unwrap();
     let captions = |tracks: &[app_core::Track]| {
@@ -388,6 +389,7 @@ fn captions_land_in_the_compound_they_were_started_in() {
 
 #[test]
 fn a_job_whose_compound_is_gone_ends_cancelled_and_changes_nothing() {
+    let dir = models_dir();
     let (host, rx) = FakeHost::new();
     let (project, clips) = combinable();
     *host.document.lock().unwrap() = Document::new(project);
@@ -399,7 +401,7 @@ fn a_job_whose_compound_is_gone_ends_cancelled_and_changes_nothing() {
         gate: Some(gate),
         prompts: None,
     };
-    let id = start(&jobs, env("gone", fake), timeline, request()).unwrap();
+    let id = start(&jobs, env(&dir, fake), timeline, request()).unwrap();
     assert!(host.document.lock().unwrap().undo(), "uncombined meanwhile");
     let before = host.document.lock().unwrap().snapshot();
     open.send(()).unwrap();
