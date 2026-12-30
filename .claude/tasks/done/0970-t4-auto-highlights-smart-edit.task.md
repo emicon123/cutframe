@@ -14,8 +14,8 @@ cuts, beats). Heuristics only — no LLM, no model download, no subscription.
 These rows have not been audited yet (`?`). First check the code, set each row's status in the
 catalog, and drop anything already `done` from the scope.
 
-- [ ] `F4.12` Auto highlights: turn a long video into short clips — *?*
-- [ ] `F4.13` Smart auto-edit: build a cut from selected media and music — *?*
+- [x] `F4.12` Auto highlights: turn a long video into short clips — *done*
+- [x] `F4.13` Smart auto-edit: build a cut from selected media and music — *done*
 
 ## Scope
 
@@ -43,3 +43,9 @@ catalog, and drop anything already `done` from the scope.
 - each row above is updated in `docs/feature-catalog.md` (status + short evidence note); partial rows say what is missing
 - `pnpm check` passes; after any IPC change `pnpm bindings` is re-run and `ui/src/bindings.ts` committed
 - architecture rules in `CLAUDE.md` hold (model changes are undoable commands, no frames over JSON IPC, integer flicks, LGPL-only FFmpeg, no reference-product names or assets)
+
+## Result (2026-12-30)
+
+Done, version 0.11.11: `docs/design/auto-highlights-edit.md` (measured times in §3.4). The two dialogs of the scope became
+one non-modal *Auto* tab, so the preview stays usable. No new golden frames: nothing is drawn in a new way.
+**Not manually tested**: the owner's own long recordings, real phone clips cut to a real song, an hour of 4K.
