@@ -379,10 +379,11 @@ inserted between existing ones.
 
 | ID | Feature | Notes | Status |
 |---|---|---|---|
-| F2.72 | Sticker library (static and animated) | Out of scope (private hobby use): licensed content is a public-product need; use own files. Was: Content | n/a |
+| F2.72 | Sticker library (static and animated) | Out of scope (private hobby use) as a bundled library: licensed content is a public-product need; use own files or a user-licensed library connector (`F5.15`, task 1280). Was: Content | n/a |
 | F2.73 | Import own stickers (PNG, GIF, APNG, animated WebP) | Done (task 0600, design `docs/design/stickers-shapes.md`): animated GIF/APNG probe as video with `info.animated` and clips carry `source.loop_len`, so they repeat seamlessly at any project frame rate (golden `sticker_alpha`/`sticker_loop`); animated WebP is decoded by `image-webp` (ADR-0012) and `.apng` is in `MEDIA_EXTENSIONS`; *Add sticker…* in the media bin's `+` menu, its context menu and *File* imports through the normal job and places the clips at the playhead (`Placement::Overlay`); the media item shows an *Animated* badge; alpha is straight, so no black fringe. Verified by `e2e/specs/13-stickers-shapes.spec.ts` (sticker loop, stretch, save/reload) | done |
 | F2.74 | Sticker in/out/loop animations | Done (tasks 0580, 0600): a sticker is an image or video clip, so `Clip.animations` (F2.48-F2.52) applies unchanged, including the looping `pulse` combo; a sticker's in/out is the same fade/zoom/slide/spin/bounce. Animated stickers also repeat via `source.loop_len` (F2.73), so a long sticker clip loops its frames while a callout animation runs on top. Only F2.48's blur-in gap remains (a shader package, not sticker-specific) | done |
 | F2.75 | Shapes (rectangle, circle, arrow, line) with fill/stroke | Done (task 0600, design `docs/design/stickers-shapes.md`): `ClipSource::Shape { style }` on video tracks (`shape.rs`: kinds, defaults, ranges, `check`), rastered with `tiny-skia` into the shared text raster cache (`RasterKind::Shape`); timeline *Shape ▾*, Edit → Add shape and `add_clips`/`set_shape_style`; inspector *Shape* section (kind label, width/height % of canvas width, rectangle corner radius, fill and stroke with colour + alpha, the last paint cannot be switched off); transform, keyframes and 0580 animations work, crop/fit hidden; schema v13; goldens `shape_rect`/`ellipse`/`arrow`/`line_rotated`/`alpha_overlay`. Verified by `e2e/specs/13-stickers-shapes.spec.ts` (all kinds, stroke, undo/redo, export) | done |
+| F2.117 | Import and render Lottie/Bodymovin JSON animations (user-licensed) | Animated vector overlays from a user's paid animation/icon library as alpha overlay clips with looping, frame-rate adaptation, preview/export parity and provenance; renderer licence audit, no expressions, unsupported features rejected clearly. **Task 1290** | missing |
 
 ### Audio basics
 
@@ -398,8 +399,8 @@ inserted between existing ones.
 | F2.83 | Pan / balance; mono/stereo handling | 0610: `AudioProps.pan` (-1..=1, equal-power law with unity at the centre), inspector Pan slider; mono sources play on both channels, multichannel is downmixed to stereo (audited). Tests: `pan_gains` table and proptest, mixer tests. 0611: per-clip channel mode `AudioProps.channels` (stereo, left only, right only, mono, swap; schema 17), inspector Channels select. Not manually tested in `pnpm dev` | partial |
 | F2.84 | Audio speed change with pitch options | Covered by 0370 (F1.79 constant speed, F1.80 preserve-pitch toggle with `atempo` or `asetrate`); audited in 0610. Pitch shift without a speed change stays out of scope | done |
 | F2.85 | Manual beat markers on music clips | 0610: **B** adds a clip marker (beat colour) to the audio clip under the playhead, one undo step per tap, also while playing; clip markers are snap targets for moves and trims. Vitest `beatMarker.test.ts`, `editDrag.test.ts`. Not manually tested in `pnpm dev` | partial |
-| F2.86 | Built-in sound effects library | Out of scope (private hobby use): licensed content is a public-product need; use own files. Was: Content | n/a |
-| F2.87 | Built-in royalty-free music library | Out of scope (private hobby use): licensed content is a public-product need; use own files or the YouTube Audio Library. Was: Content | n/a |
+| F2.86 | Built-in sound effects library | Out of scope (private hobby use) as a bundled library: licensed content is a public-product need; use own files or a user-licensed library connector (`F5.15`, task 1280). Was: Content | n/a |
+| F2.87 | Built-in royalty-free music library | Out of scope (private hobby use) as a bundled library: licensed content is a public-product need; use own files, the YouTube Audio Library or a user-licensed library connector (`F5.15`, task 1280). Was: Content | n/a |
 
 ### Timeline productivity
 
@@ -606,14 +607,18 @@ Mostly product, legal and infrastructure decisions; several may end up `n/a`.
 |---|---|---|---|
 | F5.01 | Template library: apply a template and swap in own media | Content + template format ADR | ? |
 | F5.02 | Create and share own templates | | ? |
-| F5.03 | Downloadable asset packs (effects, fonts, stickers, transitions) | Content + CDN | ? |
-| F5.04 | Stock video / photo library | Content | ? |
+| F5.03 | Downloadable asset packs (effects, fonts, stickers, transitions) | Content + CDN; free/community packs task 1170, user-licensed provider libraries task 1280 | ? |
+| F5.04 | Stock video / photo library | Content; free providers task 1170, user-licensed paid libraries task 1280 (F5.15) | ? |
 | F5.05 | Brand kit (logos, colours, fonts) | | ? |
 | F5.06 | User accounts / sign-in | | ? |
-| F5.07 | Cloud storage and project sync across devices | | ? |
+| F5.07 | Cloud storage and project sync across devices | User-owned cloud drive connectors (import + project backup; no Cutframe cloud/sync service; hosted real-time sync stays out of scope): **task 1310** | ? |
 | F5.08 | Team spaces, shared projects, review comments on the timeline | | ? |
-| F5.09 | Direct publishing to social/video platforms | | ? |
+| F5.09 | Direct publishing to social/video platforms | YouTube with the user's Google account: task 1150; TikTok/Instagram/Facebook with the user's own developer-app credentials: task 1320 | ? |
 | F5.10 | Subscription / licensing for premium features | | ? |
 | F5.11 | Mobile or web companion app | | ? |
 | F5.12 | Third-party plugin / effect SDK | Effects-as-data makes this feasible | ? |
 | F5.13 | Opt-in crash reporting and usage telemetry | Privacy review | ? |
+| F5.14 | Bring-your-own-licence connector platform | Opt-in provider framework: OS-vault credentials (API key/OAuth), per-connector consent/network guard, capability adapters, connector manager UI, licence/provenance records on imported/generated assets; disabled by default, no Cutframe accounts or keys, no content bundled. **Task 1270** | missing |
+| F5.15 | Bring-your-own-licence content library connectors | Connect the user's own paid stock video/photo, music/SFX, sticker/animation, font and Cutframe pack/template subscriptions via API key/OAuth or a read-only synced local folder; search/preview/import into the media bin with licence/attribution metadata; proprietary AE/PR/Canva templates not converted. **Task 1280** | missing |
+| F5.16 | Bring-your-own-key AI service connectors (speech, translation, TTS, images) | User-configured cloud AI providers behind one capability layer as optional alternatives to local models: transcription/captions, translation, text-to-speech/voiceover, image generation; per-request consent showing uploaded data/cost/terms, progress/cancel, provenance on generated media; no Cutframe key/account/billing. **Task 1300** | missing |
+| F5.17 | Bring-your-own-key AI video, music and avatar connectors | User-configured cloud providers for text/image-to-video clips, music/SFX generation, voice cloning with explicit consent and lip-sync/avatar presenter clips; generated media imported with provenance; same consent/cost/vault rules as F5.16. **Task 1330** | missing |
