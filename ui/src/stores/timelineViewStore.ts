@@ -59,6 +59,11 @@ export function setRangeEnd(edge: "in" | "out", time: number) {
   timelineViewStore.setState({ range: next });
 }
 
+/** Sets both ends at once. */
+export function setRange(range: TimelineRange) {
+  timelineViewStore.setState({ range });
+}
+
 export function clearRange() {
   timelineViewStore.setState({ range: EMPTY_RANGE });
 }

@@ -1,5 +1,6 @@
 import {
   type AudioExportFormat,
+  type AutoEditPace,
   type BeatCutMode,
   type BlendMode,
   type BuildProfile,
@@ -20,6 +21,7 @@ import {
   type GpuDeviceType,
   type GpuFallback,
   type HdrTransfer,
+  type HighlightReason,
   type HistoryLabel,
   type InputChannel,
   type IpcError,
@@ -40,6 +42,7 @@ import {
   type TrackedRegionKind,
   type TrackingFailure,
   type UiLanguage,
+  type UnusedReason,
   type VideoCodec,
   type VoiceEffectKind,
   type VersionKind,
@@ -57,6 +60,7 @@ import type { CaptionMode } from "@/features/captions/captionStore";
 import type { PresetLabel } from "@/features/export/presets";
 import type { RemovalArea } from "@/features/removal/objectRemoval";
 import type { TextPresetId, TextTemplateId } from "@/features/text/presets";
+import type { AutoMode } from "@/stores/uiStore";
 
 /** The AI clients the connector tab offers a ready-to-paste MCP config for. */
 export type McpClient = "claudeDesktop" | "claudeCode" | "codex" | "antigravity";
@@ -2301,6 +2305,86 @@ export const en = {
     media: "Media",
     library: "Library",
     captions: "Captions",
+    auto: "Auto",
+  },
+  /** The *Auto* tab: the best parts of a clip and a first cut to a song (F4.12, F4.13; design `auto-highlights-edit.md`). */
+  auto: {
+    title: "Auto",
+    modes: {
+      label: "What to make",
+      highlights: "Highlights",
+      edit: "Auto edit",
+    } satisfies Record<AutoMode | "label", string>,
+    /** Entries of the clip menu and of the media menu. */
+    menu: { highlights: "Auto highlights…", edit: "Auto edit…" },
+    seconds: (n: number) => `${n} s`,
+    again: "Analyse again",
+    goTo: "Go to this moment",
+    stale: "The clip or media changed since the analysis.",
+    added: "Added to the end of the timeline.",
+    /** Kinds whose general text is about something else. */
+    errors: {
+      busy: "The best moments are already being looked for.",
+      invalidEdit: "These clips or media cannot be used for this.",
+      unavailable: "A file is missing, or the media are longer than 60 minutes.",
+    },
+    highlights: {
+      intro: "Finds the best parts of a long recording. Select a video clip on the timeline.",
+      find: "Find highlights",
+      findIn: (name: string) => `Find highlights in “${name}”`,
+      failed: "The highlights could not be found",
+      addFailed: "The highlights could not be added",
+      length: "Up to",
+      count: "How many",
+      vertical: "Vertical 9:16",
+      verticalHint: "Changes the format of the whole project. Undo brings it back.",
+      list: "Highlights found",
+      reasons: {
+        speech: "Speech",
+        lively: "Lively",
+        picture: "Good picture",
+        face: "Face",
+        motion: "Movement",
+      } satisfies Record<HighlightReason, string>,
+      choose: (time: string) => `Add the highlight at ${time}`,
+      play: "Play",
+      export: "Export…",
+      add: (n: number) => (n === 0 ? "Add highlights" : n === 1 ? "Add 1 highlight" : `Add ${n} highlights`),
+      /** The name of the new clips; Rust adds a number. */
+      clipName: "Highlight",
+      noTranscript: "With captions, fragments end with whole sentences.",
+      empty: "No good fragment of this length. Try a shorter one.",
+      centred: (n: number) => `No face found in ${n}: centred.`,
+    },
+    edit: {
+      intro: "Cuts your clips to music. Select videos and photos in Media, then Auto edit…",
+      media: "Selected media",
+      music: "Music",
+      noMusic: "Import a song first.",
+      prepare: "Prepare",
+      failed: "The edit could not be prepared",
+      pace: "Pace",
+      paces: { fast: "Fast", medium: "Medium", slow: "Slow" } satisfies Record<AutoEditPace, string>,
+      length: "Length",
+      wholeSong: "Whole song",
+      keepSound: "Keep the clips' sound quietly",
+      create: "Create edit",
+      createFailed: "The edit could not be created",
+      storyboard: "The edit",
+      play: "Play this moment",
+      playSegment: (name: string, length: string) => `Play ${name}, ${length}`,
+      another: "Use another moment",
+      noBeat: "No steady beat found: cuts at even distances.",
+      endsEarly: (time: string) => `Not enough footage: the edit ends after ${time}.`,
+      empty: "None of the clips can be used.",
+      unusedLabel: "Not in the edit",
+      unused: {
+        unreadable: "Cannot be read",
+        noGoodPicture: "No sharp picture",
+        tooShort: "Too short",
+        noRoom: "No room left",
+      } satisfies Record<UnusedReason, string>,
+    },
   },
   /** The effect library (F2.44–F2.47; design `effects.md` §7). */
   library: {

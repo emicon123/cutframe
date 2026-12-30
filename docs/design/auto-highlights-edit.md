@@ -1,6 +1,6 @@
 # Design: auto highlights and auto edit
 
-- **Status:** Accepted; backend (B1 to B3) implemented, UI open (task 0970)
+- **Status:** Accepted; implemented (task 0970)
 - **Date:** 2026-12-29
 - **Features:** F4.12 (auto highlights), F4.13 (smart auto-edit). Audited 2026-12-29: neither exists in the code.
 - **Builds on:** `auto-enhance-cover.md` §3 (`vision::cover`), `speech-tools.md` §4 (envelope, pauses, transcript),
@@ -185,7 +185,8 @@ itself, never from the segment before, so it is at most half a frame off. The fi
 
 **Moments per media.** With `L` the longest distance of two boundaries `n` beats apart: for each rated sample, a window of
 `L` around it, moved so that it lies inside one scene, and dropped if it holds a sample without a rating. By rating, those
-that do not overlap; the windows of excluded samples count as taken, so *another moment* is not the same shot half a second
+that do not overlap (one that overlaps by up to a frame, the rounding of the cuts, moves behind the other); the
+windows of excluded samples count as taken, so *another moment* is not the same shot half a second
 later. A media without a scene of length `L` offers its longest scene without such samples once, if that lasts
 a beat. A photo is one moment of any length; so are animated stickers, which loop.
 

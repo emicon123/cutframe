@@ -10,7 +10,6 @@ import {
   type ContentMatch,
   type ContentQuery,
   type ContentSearchStatus_Serialize,
-  FILMSTRIP_FRAME_HEIGHT,
   type MediaView_Serialize,
 } from "@/bindings";
 import { Button } from "@/components/ui/button";
@@ -23,7 +22,6 @@ import {
 import { formatBytes } from "@/features/preferences/preferences";
 import { usePreviewOccluder } from "@/features/preview/occlusion";
 import { t } from "@/i18n";
-import { filmstripTileUrl } from "@/ipc/media";
 import { formatDuration } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
@@ -40,8 +38,7 @@ import {
   startContentIndexing,
   useContentSearchStore,
 } from "./contentSearch";
-import { skimFrame, tileBackground } from "./skim";
-import { Thumbnail } from "./Thumbnail";
+import { MomentPicture } from "./MomentPicture";
 
 /** Typing pauses this long before the description is searched for. */
 const TYPING_MS = 350;
@@ -349,25 +346,5 @@ function MatchRow({
         <Images aria-hidden />
       </Button>
     </li>
-  );
-}
-
-/** The filmstrip frame nearest to `time`, or the poster where there is no filmstrip. */
-function MomentPicture({ item, time }: { item: MediaView_Serialize; time: number }) {
-  const layout = item.filmstrip;
-  const frame = layout && item.duration ? skimFrame(layout, time / item.duration) : null;
-  if (!layout || !frame) return <Thumbnail item={item} className="aspect-video w-20 shrink-0" />;
-  return (
-    <span className="flex aspect-video w-20 shrink-0 justify-center overflow-hidden rounded-sm bg-muted">
-      <span
-        className="h-full max-w-full bg-no-repeat"
-        data-testid="content-frame"
-        style={{
-          aspectRatio: `${layout.frameWidth} / ${FILMSTRIP_FRAME_HEIGHT}`,
-          backgroundImage: `url("${filmstripTileUrl(item, frame.tile)}")`,
-          ...tileBackground(frame),
-        }}
-      />
-    </span>
   );
 }

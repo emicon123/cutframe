@@ -5,7 +5,7 @@
  * keyframe diamond of a selected clip (F2.58, F2.59): the easing presets and delete. On a point of a
  * clip's volume line (F2.80): Delete point.
  */
-import { AudioLines, Eraser, Pencil, Scissors, UserRoundSearch, Volume2 } from "lucide-react";
+import { AudioLines, Eraser, Pencil, Scissors, Sparkles, UserRoundSearch, Volume2 } from "lucide-react";
 import { useStore } from "zustand";
 import { type MouseEvent, type ReactNode, useState } from "react";
 
@@ -30,6 +30,7 @@ import {
 } from "@/features/editor/actions";
 import { hasAudio, hasCommon, inspectorItems, isText } from "@/features/inspector/sections";
 import { applySplitLayout } from "@/features/compositing/compositingActions";
+import { showHighlights } from "@/features/auto/openAuto";
 import { openPanel } from "@/features/editor/layout";
 import {
   autoReframe,
@@ -192,6 +193,7 @@ function MenuItem({ entry }: { entry: MenuEntry }) {
   if (entry === "beats") return <BeatsItem />;
   if (entry === "auto-reframe") return <AutoReframeItem />;
   if (entry === "scene-cuts") return <SceneCutsItem />;
+  if (entry === "auto-highlights") return <AutoHighlightsItem />;
   if (entry === "remove-object") return <RemoveObjectItem />;
   if (entry === "split-screen") return <SplitScreenItems />;
   if (entry === "render-preview")
@@ -315,6 +317,18 @@ function SceneCutsItem() {
     >
       <Scissors aria-hidden />
       {t.edit.sceneCuts}
+    </ContextMenuItem>
+  );
+}
+
+/** "Auto highlights…" (F4.12) shows the *Auto* tab for the clip; only for one selected video clip. */
+function AutoHighlightsItem() {
+  const [video, ...others] = useSelectedVideos();
+  if (!video || others.length > 0) return null;
+  return (
+    <ContextMenuItem onSelect={() => showHighlights(video.clip.id)} data-testid="context-auto-highlights">
+      <Sparkles aria-hidden />
+      {t.auto.menu.highlights}
     </ContextMenuItem>
   );
 }

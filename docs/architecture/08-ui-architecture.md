@@ -78,9 +78,9 @@ flowchart LR
   capture-phase key handler makes Space / Escape stop (Escape cancels the countdown); R records
   while focus is in the panel. Device, channel and the three toggles persist in the preferences;
   the latency correction is Preferences → Audio (ms, −200…500).
-- The left panel (`LeftPanel.tsx`) has two tabs, *Media* (`MediaBin`) and *Captions*
-  (`CaptionsPanel`), switched by `uiStore.leftTab`; both stay mounted in `<Activity>`, so the hidden
-  one keeps its search and scroll. The tab switch replaces each panel's title (`tabs` prop).
+- The left panel (`LeftPanel.tsx`) has four tabs, *Media* (`MediaBin`), *Library* (`LibraryPanel`), *Captions*
+  (`CaptionsPanel`) and *Auto* (`AutoPanel`), switched by `uiStore.leftTab`; all stay mounted in `<Activity>`, so the
+  hidden ones keep their search and scroll. The tab switch replaces each panel's title (`tabs` prop).
 
 - Panels are `react-resizable-panels`: two groups (rows and columns), media bin and inspector
   collapsible. Sizes live in `localStorage` under `layout.editor.v1.rows` / `.columns` through a
@@ -815,6 +815,19 @@ UI holds only what the user reviewed.
 detection and how to cut (mode, every n-th beat, first beat; for the session) and shows the toasts;
 `beatSync.ts` feeds it `jobProgress` and `beatDetectionReport` (started in `App`); `inspector/BeatsSection.tsx`
 is the section for one clip with sound, revealed by *Beats…* in the clip menu.
+
+**Auto** (task 0970, design `auto-highlights-edit.md` §8; F4.12, F4.13): the *Auto* tab, `features/auto/`, switches
+between *Highlights* and *Auto edit* (`uiStore.autoMode`). `openAuto.ts` opens it from the clip menu and the media menu.
+
+| Module | Role |
+|---|---|
+| `autoJob.ts`, `autoSync.ts` | one running job per slot: start, progress, cancel, failure toasts in the tab's own words; the events, and forgetting everything with another project (started in `App`) |
+| `highlightStore.ts`, `HighlightsView.tsx` | the analysed clip, settings, found fragments, the unchecked ones and the clips made of them (looked up in the project, so an undo offers the fragments again); *Export…* sets the in/out range and opens the export dialog, not inside a compound clip |
+| `autoEditStore.ts`, `AutoEditView.tsx` | the media and song, settings, the planned edit as a storyboard; *Create edit* only while the plan on screen belongs to the current settings, which are sent as they are |
+| `playRange.ts` | plays a part of the timeline or of a media item and pauses on the first tick at its end |
+
+Both queries (`findHighlights`, `planAutoEdit`) are `coalesced` and asked again on every project change while the
+view shows; `stale` greys the list out until an undo or *Analyse again*.
 
 **Sync by audio** (task 0810, design `audio-sync.md`; F3.58): `features/audio-sync/audioSync.ts` decides when
 the action `sync-by-audio` (clip menu, Edit menu) is enabled, starts the job, keeps its `audioSyncReport`

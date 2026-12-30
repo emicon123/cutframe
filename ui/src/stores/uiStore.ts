@@ -12,8 +12,11 @@ export type View = "home" | "editor";
 /** The collapsible side panels that menu actions toggle. */
 export type PanelKey = "mediaBin" | "inspector";
 
-/** The tabs of the left panel: the media bin, the effect library and the captions panel. */
-export type LeftTab = "media" | "library" | "captions";
+/** The tabs of the left panel: the media bin, the effect library, the captions panel and *Auto*. */
+export type LeftTab = "media" | "library" | "captions" | "auto";
+
+/** What the *Auto* tab shows (F4.12, F4.13). */
+export type AutoMode = "highlights" | "edit";
 
 const SNAPPING_KEY = "timeline.snapping.v1";
 const SKIMMING_KEY = "timeline.skimming.v1";
@@ -102,6 +105,8 @@ type UiStore = {
   /** The left panel's tab. */
   leftTab: LeftTab;
   setLeftTab: (tab: LeftTab) => void;
+  autoMode: AutoMode;
+  setAutoMode: (mode: AutoMode) => void;
   /** Timeline snapping (F1.45); Alt held during a drag bypasses it. */
   snapping: boolean;
   /** Track height in CSS px (F2.93). */
@@ -182,6 +187,8 @@ export const useUiStore = create<UiStore>()((set) => ({
   layoutVersion: 0,
   leftTab: "media",
   setLeftTab: (leftTab) => set({ leftTab }),
+  autoMode: "highlights",
+  setAutoMode: (autoMode) => set({ autoMode }),
   snapping: readToggle(SNAPPING_KEY),
   trackHeight: readNumber(TRACK_HEIGHT_KEY, MIN_TRACK_HEIGHT, MAX_TRACK_HEIGHT, DEFAULT_TRACK_HEIGHT),
   thumbnailSize: readNumber(THUMBNAIL_KEY, MIN_THUMBNAIL_SIZE, MAX_THUMBNAIL_SIZE, MAX_THUMBNAIL_SIZE),

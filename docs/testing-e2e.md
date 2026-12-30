@@ -166,6 +166,7 @@ for the user (PowerShell): `[Environment]::SetEnvironmentVariable('CUTFRAME_TEST
 | `35-content-search` | task 0960 (F4.22) | *Content* beside the media search offers the model download with its size and downloads nothing by itself; the search by name is as before after switching back |
 | `36-mcp-edit` | task 0920 | `cutframe --mcp` (`e2e/src/mcp.ts`) makes a whole video over stdio from the home screen: two films, cut, dissolve, keyframed zoom, in/out animations, mute, shape, title, adjustment layer, SRT in and out, save, 720p export (ffprobe), reopen; every edit shows in the editor and is one undo step; refusals for used media, existing files and unsaved work; real footage with `CUTFRAME_TEST_MEDIA`, else fixtures |
 | `37-cutout` | task 0930 (F4.01, F4.02) | with made-up models: *Remove background* leaves the canvas around the middle of the picture, one undo and redo, *Person outline* on the same cutout; a tracked object cut out, a *Keep* stroke, the export refused until *Prepare cutouts*, the stroke undone in one step |
+| `38-auto-highlights-edit` | task 0970 (F4.12, F4.13) | highlights of a made-up minute avoid its silent and its black stretch, *Play* stops at the end of one, two are added upright in one undo step, *Export…* opens the dialog with the in/out range; a video with scene cuts and a photo cut to 120 BPM drums, within a frame of the beats and of the plan, one undo step; both on real footage with `CUTFRAME_TEST_MEDIA` |
 
 ## 3. Interactive testing with Playwright MCP: `pnpm e2e:app`
 

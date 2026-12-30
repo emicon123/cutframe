@@ -67,9 +67,10 @@ export function MediaBin({ tabs }: { tabs?: ReactNode }) {
       data-shortcut-scope="media-bin"
       onKeyDown={onKeyDown}
     >
-      <header className="flex h-9 shrink-0 items-center justify-between border-b px-3">
+      {/* The buttons wrap below the tabs in a narrow panel, as in the captions panel. */}
+      <header className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-x-1 border-b px-3 py-0.5">
         {tabs ?? <h2 className="font-semibold">{t.mediaBin.title}</h2>}
-        <div className="flex items-center gap-0.5">
+        <div className="ml-auto flex items-center gap-0.5">
           <Button
             variant="ghost"
             size="sm"

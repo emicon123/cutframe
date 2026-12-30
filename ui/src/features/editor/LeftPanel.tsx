@@ -1,10 +1,11 @@
 /**
- * The left panel: the media bin, the effect library and the captions panel as tabs (design
- * `effects.md` §7, `captions.md` §2). `<Activity>` keeps the hidden tab's state (search, scroll)
+ * The left panel: the media bin, the effect library, the captions panel and *Auto* as tabs
+ * (design `effects.md` §7, `captions.md` §2, `auto-highlights-edit.md` §8). `<Activity>` keeps the hidden tab's state (search, scroll)
  * while the other one shows.
  */
 import { Activity } from "react";
 
+import { AutoPanel } from "@/features/auto/AutoPanel";
 import { CaptionsPanel } from "@/features/captions/CaptionsPanel";
 import { LibraryPanel } from "@/features/library/LibraryPanel";
 import { MediaBin } from "@/features/media-bin/MediaBin";
@@ -12,7 +13,7 @@ import { t } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { type LeftTab, useUiStore } from "@/stores/uiStore";
 
-const TABS: readonly LeftTab[] = ["media", "library", "captions"];
+const TABS: readonly LeftTab[] = ["media", "library", "captions", "auto"];
 
 export function LeftPanel() {
   const tab = useUiStore((s) => s.leftTab);
@@ -27,6 +28,9 @@ export function LeftPanel() {
       </Activity>
       <Activity mode={tab === "captions" ? "visible" : "hidden"}>
         <CaptionsPanel tabs={tabs} />
+      </Activity>
+      <Activity mode={tab === "auto" ? "visible" : "hidden"}>
+        <AutoPanel tabs={tabs} />
       </Activity>
     </>
   );

@@ -182,6 +182,7 @@ pub fn plan_auto_edit(
     let steps = |n: usize| marks.windows(n + 1).map(move |w| w[n] - w[0]);
     let longest = steps(every.min(last)).max().unwrap_or(Time::ZERO);
     let beat = steps(1).min().unwrap_or(Time::ZERO);
+    let frame = project.settings.frame_rate.frame_duration();
 
     let mut unused = Vec::new();
     // Per medium with moments: its moments, best first.
@@ -194,7 +195,9 @@ pub fn plan_auto_edit(
             .map(|m| m.sample)
             .collect();
         let found = match (&item.footage, project.media_asset(item.media)) {
-            (Some(footage), Some(asset)) => moments(asset, footage, longest, beat, &excluded),
+            (Some(footage), Some(asset)) => {
+                moments(asset, footage, longest, beat, frame, &excluded)
+            }
             _ => Err(UnusedReason::Unreadable),
         };
         match found {
@@ -321,6 +324,7 @@ fn moments(
     footage: &Footage,
     longest: Time,
     beat: Time,
+    frame: Time,
     excluded: &[Time],
 ) -> Result<Vec<Moment>, UnusedReason> {
     if asset.kind == MediaKind::Image || asset.info.animated {
@@ -356,25 +360,51 @@ fn moments(
         .collect();
     windows.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
     if !windows.is_empty() {
-        let overlap = |a: &Range<Time>, b: &Range<Time>| a.start < b.end && b.start < a.end;
-        let mut taken: Vec<Range<Time>> = windows
-            .iter()
-            .filter(|(_, sample, _)| excluded.contains(sample))
-            .map(|(_, _, window)| window.clone())
-            .collect();
-        let mut moments = Vec::new();
-        for (rating, sample, window) in windows {
-            if excluded.contains(&sample) || taken.iter().any(|t| overlap(t, &window)) {
-                continue;
+        // Samples as far apart as the cuts all count, though rounding to frames makes a cut a little longer.
+        let overlap =
+            |a: &Range<Time>, b: &Range<Time>| a.start + frame < b.end && b.start + frame < a.end;
+        // Excluded parts stay taken, so another moment is not the same shot.
+        windows.sort_by_key(|(_, sample, _)| !excluded.contains(sample));
+        let mut taken: Vec<(f32, Time, Range<Time>)> = Vec::new();
+        for window in windows {
+            if excluded.contains(&window.1) || !taken.iter().any(|t| overlap(&t.2, &window.2)) {
+                taken.push(window);
             }
-            moments.push(Moment {
+        }
+        // Then each starts where the one before it ends, at the earliest, so nothing is shown twice. Of
+        // two that do not fit their scene like that, the better one stays.
+        taken.sort_by_key(|(_, _, window)| window.start);
+        let mut apart: Vec<(f32, Time, Range<Time>)> = Vec::new();
+        for (rating, sample, window) in taken {
+            loop {
+                let start = apart
+                    .last()
+                    .map_or(window.start, |l| l.2.end.max(window.start));
+                let moved = start..start + longest;
+                let inside = scenes
+                    .iter()
+                    .any(|s| s.start <= window.start && moved.end <= s.end);
+                if start == window.start || (inside && moved.contains(&sample) && good(&moved)) {
+                    apart.push((rating, sample, moved));
+                    break;
+                }
+                if apart.last().is_some_and(|l| l.0 >= rating) {
+                    break;
+                }
+                apart.pop();
+            }
+        }
+        apart.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        let moments = apart
+            .into_iter()
+            .filter(|(_, sample, _)| !excluded.contains(sample))
+            .map(|(rating, sample, window)| Moment {
                 sample,
                 rating,
                 source_in: window.start,
                 room: None,
-            });
-            taken.push(window);
-        }
+            })
+            .collect();
         return Ok(moments);
     }
 

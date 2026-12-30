@@ -5,6 +5,7 @@ import { emit } from "@tauri-apps/api/event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mockCommands, type MediaView_Serialize } from "@/bindings";
+import { useAutoEditStore } from "@/features/auto/autoEditStore";
 import { t } from "@/i18n";
 import { FLICKS_PER_SECOND } from "@/lib/time";
 import { jobResults } from "@/ipc/jobResults";
@@ -550,6 +551,34 @@ describe("MediaBin", () => {
     fireEvent.keyDown(option("portrait.mp4"), { key: "Delete" });
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByRole("alert").textContent).toBe(t.mediaBin.remove.used(3));
+  });
+
+  it("opens Auto edit with the selected media, once its menu has closed (F4.13)", async () => {
+    useProjectStore.setState({ state: withMedia([video, photo, song]) });
+    render(<MediaBin />);
+    fireEvent.contextMenu(option("song.mp3"));
+    expect(await screen.findByTestId("context-auto-edit")).toHaveAttribute("aria-disabled", "true");
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+
+    fireEvent.click(option("beach.heic"));
+    fireEvent.click(option("portrait.mp4"), { ctrlKey: true });
+    fireEvent.click(option("song.mp3"), { ctrlKey: true });
+    fireEvent.contextMenu(option("song.mp3"));
+    // Whether the menu was still in the page when the tab changed: hiding the tab would keep it there.
+    let menuLeft: boolean | null = null;
+    const stop = useUiStore.subscribe((s) => {
+      if (s.leftTab === "auto") menuLeft ??= screen.queryByRole("menu") !== null;
+    });
+    fireEvent.click(await screen.findByTestId("context-auto-edit"));
+    await waitFor(() => expect(useUiStore.getState().leftTab).toBe("auto"));
+    stop();
+    expect(menuLeft).toBe(false);
+    expect(useUiStore.getState().autoMode).toBe("edit");
+    // In the order of the panel, without the song: that is the music.
+    expect(useAutoEditStore.getState()).toMatchObject({ media: ["m1", "m2"], music: "m3" });
+    useUiStore.setState({ leftTab: "media", autoMode: "highlights" });
+    useAutoEditStore.setState(useAutoEditStore.getInitialState(), true);
   });
 
   it("previews an item alone in the player: double-click, Enter or the context menu (F1.17)", async () => {

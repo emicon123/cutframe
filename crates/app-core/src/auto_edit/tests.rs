@@ -3,6 +3,7 @@ use proptest::prelude::*;
 use super::*;
 use crate::command::test_support::{MAIN, PushClip, color, empty};
 use crate::media::samples;
+use crate::time::FrameRate;
 
 fn s(seconds: i64) -> Time {
     Time::from_seconds(seconds)
@@ -268,6 +269,39 @@ fn photos_and_stickers_last_any_time() {
     let edit = plan(&project, &material, &beats, &settings);
     assert_eq!(order(&edit, &material), [0]);
     assert!(edit.unused.is_empty(), "the user took it out");
+}
+
+/// Cuts of 2 s around samples 2 s apart, as the analysis of a long video takes them: a cut that is a
+/// part of a frame longer after rounding must not cost every other moment.
+#[test]
+fn rounding_the_cuts_to_frames_keeps_all_moments() {
+    for ntsc in [false, true] {
+        let mut project = project(120, &[30, 30]);
+        if ntsc {
+            project.settings.frame_rate = FrameRate::NTSC_30;
+        } else {
+            // The edit starts between two frames.
+            let recording = color(0.0, 10.017);
+            project.tracks[MAIN].clips.push(recording);
+        }
+        let mut material = material(&project);
+        for item in &mut material {
+            footage(item)
+                .samples
+                .retain(|x| x.time.flicks() % s(2).flicks() == 0);
+        }
+        let beats = beats(&project, 0, 500);
+        let plan = plan(
+            &project,
+            &material,
+            &beats,
+            &AutoEditSettings {
+                length: None,
+                ..settings(AutoEditPace::Medium, 1)
+            },
+        );
+        assert!(plan.duration >= s(50), "ntsc {ntsc}: {:?}", plan.duration);
+    }
 }
 
 #[test]

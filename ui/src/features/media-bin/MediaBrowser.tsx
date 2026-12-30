@@ -1,5 +1,6 @@
 import {
   AudioLines,
+  Clapperboard,
   FileMinus,
   FilePlay,
   FolderSearch,
@@ -22,6 +23,7 @@ import {
   ContextMenuShortcut,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import { showAutoEdit } from "@/features/auto/openAuto";
 import { bindingLabel } from "@/features/editor/actions";
 import { usePreviewOccluder } from "@/features/preview/occlusion";
 import { addStickerFromDialog } from "@/features/stickers/stickerActions";
@@ -114,6 +116,8 @@ export function MediaBrowser({ media, layout }: { media: MediaView_Serialize[]; 
   const [selection, setSelection] = useState<Selection>(emptySelection);
   const [menuOpen, setMenuOpen] = useState(false);
   const [removing, setRemoving] = useState<MediaView_Serialize[] | null>(null);
+  /** Runs once the menu is gone: hiding this tab while the menu closes would leave it in the page. */
+  const afterMenu = useRef<(() => void) | null>(null);
   const drag = useRef<DragState>({ pending: null, dragging: false, suppressClick: false });
   usePreviewOccluder(menuOpen);
 
@@ -254,6 +258,7 @@ export function MediaBrowser({ media, layout }: { media: MediaView_Serialize[]; 
   const single = selectedIds.length === 1 ? selectedIds[0] : undefined;
   const toRelink = media.filter((item) => selected.has(item.id) && needsRelink(item));
   const toExtract = extractableMedia(media, selectedIds);
+  const canAutoEdit = media.some((item) => selected.has(item.id) && item.kind !== "audio");
   // One item: its own dialog; several: the dialog for every item that needs a relink.
   const relink = () => openRelink(toRelink.length === 1 && toRelink[0] ? toRelink[0].id : null);
 
@@ -295,7 +300,13 @@ export function MediaBrowser({ media, layout }: { media: MediaView_Serialize[]; 
             ))}
           </div>
         </ContextMenuTrigger>
-        <ContextMenuContent className="min-w-52">
+        <ContextMenuContent
+          className="min-w-52"
+          onCloseAutoFocus={() => {
+            afterMenu.current?.();
+            afterMenu.current = null;
+          }}
+        >
           <ContextMenuItem onSelect={() => void importFromDialog()}>
             <Upload aria-hidden />
             {t.file.importMedia}
@@ -327,6 +338,16 @@ export function MediaBrowser({ media, layout }: { media: MediaView_Serialize[]; 
           >
             <AudioLines aria-hidden />
             {t.mediaBin.actions.extractAudio}
+          </ContextMenuItem>
+          <ContextMenuItem
+            disabled={!canAutoEdit}
+            onSelect={() => {
+              afterMenu.current = () => showAutoEdit(media, selectedIds);
+            }}
+            data-testid="context-auto-edit"
+          >
+            <Clapperboard aria-hidden />
+            {t.auto.menu.edit}
           </ContextMenuItem>
           <ProxyMenuItems ids={selectedIds} />
           <ContextMenuSeparator />
