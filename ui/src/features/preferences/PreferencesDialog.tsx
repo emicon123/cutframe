@@ -691,6 +691,9 @@ function IntegrationsTab() {
       </dl>
 
       <p className="text-xs text-muted-foreground">{m.restartHint}</p>
+      <p className="text-xs text-muted-foreground" data-testid="preferences-mcp-extension-hint">
+        {m.extensionHint}
+      </p>
 
       {configs && (
         <div className="grid gap-3">

@@ -121,7 +121,7 @@ impl BridgeResponse {
 #[derive(Debug, thiserror::Error)]
 pub enum BridgeError {
     #[error(
-        "Cutframe is not reachable ({0}). Open Cutframe and turn on Preferences -> AI connector."
+        "Cutframe is not running, or the local MCP connector is off ({0}). Open Cutframe and turn on Preferences -> AI connector -> Enable the local MCP connector."
     )]
     NotRunning(String),
     #[error("failed to read MCP session file: {0}")]
@@ -254,4 +254,85 @@ fn connect_endpoint(endpoint: &str) -> Result<std::os::unix::net::UnixStream, Br
         }
         _ => BridgeError::Io(err),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_session_file_points_at_the_connector_setting() {
+        let session = std::env::temp_dir().join("cutframe-mcp-test-missing-session.json");
+        let _ = std::fs::remove_file(&session);
+        let client = LocalBridgeClient::new(session);
+        let message = client
+            .call_tool("get_project_summary", serde_json::json!({}))
+            .expect_err("no session file means Cutframe is not running")
+            .to_string();
+        // Both causes (Cutframe closed, connector switched off) get the same actionable hint.
+        assert!(message.contains("Cutframe is not running"), "{message}");
+        assert!(message.contains("Preferences -> AI connector"), "{message}");
+        assert!(
+            message.contains("Enable the local MCP connector"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn stale_session_file_pointing_at_dead_endpoint_reports_not_running() {
+        let dir =
+            std::env::temp_dir().join(format!("cutframe-mcp-test-stale-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let session_path = dir.join("mcp-session.json");
+        let dead_endpoint = if cfg!(windows) {
+            format!(r"\\.\pipe\cutframe-mcp-nonexistent-{}", std::process::id())
+        } else {
+            dir.join("missing.sock").to_string_lossy().into_owned()
+        };
+        let session = SessionInfo {
+            endpoint: dead_endpoint,
+            token: "0".repeat(64),
+            pid: 999_999,
+        };
+        std::fs::write(&session_path, serde_json::to_string(&session).unwrap()).unwrap();
+
+        let client = LocalBridgeClient::new(session_path.clone());
+        let err = client
+            .call_tool("get_project_summary", serde_json::json!({}))
+            .expect_err("dead endpoint must return NotRunning without hanging");
+        let message = err.to_string();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(matches!(err, BridgeError::NotRunning(_)), "{message}");
+        assert!(message.contains("Cutframe is not running"), "{message}");
+        assert!(message.contains("Preferences -> AI connector"), "{message}");
+    }
+
+    #[test]
+    fn stdio_server_returns_actionable_tool_error_when_cutframe_is_closed() {
+        let session = std::env::temp_dir().join("cutframe-mcp-test-stdio-closed.json");
+        let _ = std::fs::remove_file(&session);
+        let client = LocalBridgeClient::new(session);
+        let input = concat!(
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#,
+            "\n",
+            r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            "\n",
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_project_summary","arguments":{}}}"#,
+            "\n"
+        );
+        let mut out = Vec::new();
+        protocol::serve_stdio(std::io::Cursor::new(input), &mut out, &client).unwrap();
+
+        let replies: Vec<Value> = String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(replies.len(), 2);
+        assert_eq!(replies[1]["id"], 2);
+        assert_eq!(replies[1]["result"]["isError"], true);
+        let text = replies[1]["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("Preferences -> AI connector"), "{text}");
+    }
 }

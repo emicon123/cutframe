@@ -411,6 +411,8 @@ export const pl: Translations = {
       executable: "Plik programu Cutframe",
       restartHint:
         "Zostaw Cutframe otwarty, gdy klient AI pracuje. Łącznik nasłuchuje tylko na tym komputerze i jest chroniony tokenem sesji.",
+      extensionHint:
+        "Claude Desktop: kliknij dwukrotnie rozszerzenie .mcpb z wydania na GitHubie, aby je zainstalować, a potem zostaw Cutframe otwarty z włączonym łącznikiem. Poniższy JSON to konfiguracja ręczna.",
       clientsHint:
         "Wklej jedną z poniższych konfiguracji do ustawień MCP klienta. Uruchamia ona tę instalację Cutframe.",
       clientNames: {

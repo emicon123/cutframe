@@ -27,7 +27,9 @@ export class McpClient {
 
   /** `dataDir`: `CUTFRAME_DATA_DIR` of the running app, where its session file is. */
   constructor(dataDir: string) {
-    this.child = spawn(APP_EXE, ["--mcp"], {
+    // The standalone server of the `.mcpb` bundle, to run the same spec through it.
+    const bundled = process.env.CUTFRAME_E2E_MCP_EXE;
+    this.child = spawn(bundled ?? APP_EXE, bundled ? [] : ["--mcp"], {
       env: { ...process.env, CUTFRAME_DATA_DIR: dataDir },
       stdio: ["pipe", "pipe", "ignore"],
     });

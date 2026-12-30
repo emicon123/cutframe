@@ -112,6 +112,9 @@ jobs:
       - name: Third-party licence notices
         run: pnpm gen:licenses
 
+      # The Claude Desktop extension manifest (task 1020): version = Cargo.toml and valid MCPB schema.
+      - run: pnpm mcpb:check
+
       # Unit tests of the build scripts (the macOS FFmpeg licence gate, scripts/check-ffmpeg-license.mjs).
       - run: pnpm test:scripts
 
@@ -239,11 +242,24 @@ jobs:
         timeout-minutes: 10 # backstop; the app's own watchdog exits with code 5 after 90 s
         run: ./scripts/check-windows-installer.ps1 -Installer 'target/release/bundle/nsis/*-setup.exe'
 
+      # Claude Desktop extension (.mcpb, task 1020): the self-contained cutframe-mcp.exe of this
+      # version, packed by scripts/mcpb.mjs with the mcpb CLI.
+      - name: Build the MCP server binary
+        if: inputs.package
+        run: cargo build --release -p mcp --bin cutframe-mcp
+
+      - name: Pack the Claude Desktop extension (.mcpb)
+        if: inputs.package
+        run: node scripts/mcpb.mjs pack --platform windows-x64 --binary target/release/cutframe-mcp.exe
+
       - uses: actions/upload-artifact@v7
         if: inputs.package
         with:
           name: cutframe-windows-installer
-          path: target/release/bundle/nsis/*-setup.exe
+          path: |
+            target/release/bundle/nsis/*-setup.exe
+            target/release/bundle/mcpb/*.mcpb
+            target/release/bundle/mcpb/*.mcpb.sha256
           if-no-files-found: error
 
       # Optional (input `e2e`, off by default): the Playwright suite over CDP against the e2e build
@@ -329,6 +345,8 @@ jobs:
       - name: Third-party licence notices
         if: ${{ !cancelled() && steps.ffmpeg.outcome == 'success' }}
         run: pnpm gen:licenses
+      - if: ${{ !cancelled() && steps.ffmpeg.outcome == 'success' }}
+        run: pnpm mcpb:check
       - if: ${{ !cancelled() && steps.ffmpeg.outcome == 'success' }}
         run: pnpm test:scripts
       - if: ${{ !cancelled() && steps.ffmpeg.outcome == 'success' }}
@@ -442,6 +460,25 @@ jobs:
         if: ${{ !cancelled() && steps.bundle.outcome == 'success' }}
         timeout-minutes: 10 # backstop; the app's own watchdog exits with code 5 after 90 s
         run: bash scripts/check-macos-bundle.sh target/release/bundle/macos/Cutframe.app
+
+      # Claude Desktop extension (.mcpb, task 1020) for Apple Silicon, built and packed like the
+      # Windows one (scripts/mcpb.mjs validates the manifest and runs the MCP handshake).
+      - name: Build the MCP server binary
+        if: ${{ !cancelled() && steps.bundle.outcome == 'success' }}
+        run: cargo build --release -p mcp --bin cutframe-mcp
+
+      - name: Pack the Claude Desktop extension (.mcpb)
+        if: ${{ !cancelled() && steps.bundle.outcome == 'success' }}
+        run: node scripts/mcpb.mjs pack --platform macos-arm64 --binary target/release/cutframe-mcp
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.bundle.outcome == 'success' }}
+        with:
+          name: cutframe-macos-arm64-mcpb
+          path: |
+            target/release/bundle/mcpb/*.mcpb
+            target/release/bundle/mcpb/*.mcpb.sha256
+          if-no-files-found: error
 
       # For manual tests on a Mac. ditto keeps the symlinks, extended attributes and signatures that
       # a plain zip would break. Unsigned by Apple: see ADR-0010 for the first-launch steps.

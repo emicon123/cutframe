@@ -95,8 +95,8 @@ is missing or the public key is still the placeholder.
 
    | Job | Runner | Assets |
    |---|---|---|
-   | `windows` | `windows-latest` | `Cutframe_0.2.0_x64-setup.exe`, `Cutframe_0.2.0_x64-setup.exe.sig` |
-   | `macos` | `macos-latest` (arm64) | `Cutframe_0.2.0_aarch64.dmg`, `Cutframe_0.2.0_aarch64.app.tar.gz`, `Cutframe_0.2.0_aarch64.app.tar.gz.sig` |
+   | `windows` | `windows-latest` | `Cutframe_0.2.0_x64-setup.exe`, `Cutframe_0.2.0_x64-setup.exe.sig`, `cutframe-0.2.0-windows-x64.mcpb`, `cutframe-0.2.0-windows-x64.mcpb.sha256` |
+   | `macos` | `macos-latest` (arm64) | `Cutframe_0.2.0_aarch64.dmg`, `Cutframe_0.2.0_aarch64.app.tar.gz`, `Cutframe_0.2.0_aarch64.app.tar.gz.sig`, `cutframe-0.2.0-macos-arm64.mcpb`, `cutframe-0.2.0-macos-arm64.mcpb.sha256` |
 
    The `publish` job then writes `latest.json`, checks it and uploads it, and **publishes the
    release as the latest release** (not a pre-release). From that moment every installed copy is

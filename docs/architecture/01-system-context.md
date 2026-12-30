@@ -26,12 +26,14 @@ The UI never sees a video frame as JSON. It receives project state as JSON over 
 binary over `media://`; the preview itself is painted by the GPU into a native child window that the
 DOM must not cover (ADR-0005).
 
-### 1.1 The MCP connector (tasks 0900/0910/0920, design `mcp-server.md`)
+### 1.1 The MCP connector (tasks 0900/0910/0920/1020, design `mcp-server.md`)
 
 An AI client (Claude Desktop, Claude Code, Codex, Antigravity) does not talk to the GUI directly.
-It launches `cutframe --mcp`, the **same executable** in a second, windowless process mode: that
-process speaks MCP JSON-RPC over stdio to the client and forwards each `tools/call` over an
-authenticated local bridge to the running app (`src-tauri/src/mcp/`).
+Manual configurations launch `cutframe --mcp`, the **same executable** in a second, windowless
+process mode; the Claude Desktop `.mcpb` extension bundle (`packaging/mcpb/`, task 1020) carries the
+standalone `cutframe-mcp` binary from `crates/mcp` with the same stdio server. Both speak MCP
+JSON-RPC over stdio to the client and forward each `tools/call` over an authenticated local bridge
+to the running app (`src-tauri/src/mcp/`).
 
 ```mermaid
 flowchart LR

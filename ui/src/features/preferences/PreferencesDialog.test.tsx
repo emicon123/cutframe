@@ -366,6 +366,10 @@ describe("AI connector tab", () => {
     const toggle = await screen.findByTestId("preferences-mcp-toggle");
     expect(toggle).toHaveProperty("checked", false);
     expect(screen.getByText(t.preferences.integrations.disabled)).toBeDefined();
+    // Both install paths are named: the Claude Desktop .mcpb extension and the manual snippets below.
+    expect(screen.getByTestId("preferences-mcp-extension-hint").textContent).toBe(
+      t.preferences.integrations.extensionHint,
+    );
     // The snippets are copyable before the connector is on, so setup can happen in either order.
     expect(screen.getByText(clientConfigs.claudeCodeCommand)).toBeDefined();
 

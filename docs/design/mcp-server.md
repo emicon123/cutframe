@@ -38,7 +38,9 @@ Evaluated before diagramming, with YAGNI/KISS as the tie-breaker:
 
 1. User opens **Preferences → AI connector** in Cutframe and turns the connector on (off by default).
 2. Cutframe starts the local authenticated bridge and shows status **Listening**.
-3. User clicks **Copy config** for their client (**Claude Desktop**, **Claude Code**, **Codex**, or **Antigravity**) and pastes it once into that client's MCP configuration.
+3. User connects their client via either path (§10):
+   - **Claude Desktop (`.mcpb` extension, task `1020`):** double-click `cutframe-<version>-<platform>.mcpb` from the GitHub release to install it with no JSON editing.
+   - **Manual setup (any MCP host):** click **Copy config** for **Claude Desktop**, **Claude Code**, **Codex**, or **Antigravity** and paste it once into that client's MCP configuration.
 4. User chats in Claude Desktop (logged into Claude Pro) or Antigravity/Codex:
    *"Import `intro.mp4` from Desktop, cut the silence at the start, add captions, and export 9:16."*
 5. The LLM calls MCP tools; Cutframe executes each edit on the main thread, emits `project-changed` so the timeline and native `wgpu` preview update immediately, and records each step in `HistoryState` (`Ctrl+Z` undoes it).
@@ -304,3 +306,20 @@ Sources for YouTube's rules (read 2026-12-29): [chapters](https://support.google
    - `capture_frame_at`, `get_transcript`, `generate_captions`, text/audio/speed/effect/format/export tools, Tauri IPC status/config commands + `pnpm bindings`, Preferences UI (EN + `ui/src/i18n/pl.ts`), update `docs/architecture/`.
 3. **`done/0920-t3-mcp-e2e-completion.task.md`** (`architect` → `backend`): the tools of §6.2 "A Whole Edit", the fuller summary, the catalog/dispatch parity test and the end-to-end scenario.
 4. **`done/0990-t3-mcp-ai-authoring.task.md`** (`architect` → `backend` → `frontend`): §6.3 and `mcp-recipes.md`.
+5. **`1020-t3-mcpb-desktop-extension.task.md`** (`devops` → `backend`): Claude Desktop `.mcpb` extension bundle (§10).
+
+---
+
+## 10. Packaging & Claude Desktop Extension (`.mcpb`, task `1020`)
+
+Cutframe supports two ways to connect an AI client to the same local bridge (`LocalBridgeClient` ↔ Named Pipe / Unix Socket + `mcp-session.json`):
+
+| Install path | Best for | Binary launched | Where config lives |
+|---|---|---|---|
+| **Desktop Extension (`.mcpb`)** | Claude Desktop on Windows x64 and macOS arm64 | Bundled `cutframe-mcp.exe` / `cutframe-mcp` inside the `.mcpb` (`server.type: "binary"`) | Managed by Claude Desktop on double-click; no JSON editing |
+| **Manual copy-config** | Claude Code, Codex, Antigravity, or Claude Desktop without `.mcpb` | Installed GUI binary with `--mcp` (`cutframe.exe --mcp` / `Cutframe --mcp`) | User pastes the snippet from **Preferences → AI connector** |
+
+### Design choices
+- **Self-contained binary (`cutframe-mcp`) inside the `.mcpb`.** A `.mcpb` bundle cannot reliably guess where the user installed Cutframe without a `user_config` path prompt, whereas bundling the tiny `crates/mcp` stdio binary inside `server/` makes double-click installation zero-config and version-locks the tool catalog (`tools_generated: true`) to that release.
+- **Same local session contract, never hangs.** Whether launched from `.mcpb` (`cutframe-mcp`) or manual config (`cutframe --mcp`), the stdio server reads `mcp-session.json` in Cutframe's `app_data_dir` (`CUTFRAME_MCP_SESSION` / `CUTFRAME_DATA_DIR` overrides for testing). If Cutframe is closed, the connector is disabled, or the session file is stale, `tools/call` immediately returns an MCP tool error (`isError: true`) telling the user to open Cutframe and enable **Preferences → AI connector → Enable the local MCP connector**.
+- **Version sync & release pipeline.** `packaging/mcpb/manifest.json` (`manifest_version: "0.3"`) and `packaging/mcpb/icon.png` (512×512) are validated by `pnpm mcpb:check` (`scripts/mcpb.mjs check` + `mcpb validate`). `scripts/mcpb.mjs pack` checks the target executable's magic header, verifies its `initialize` + `tools/list` MCP handshake and `serverInfo.version == Cargo.toml`, writes `cutframe-<version>-<platform>.mcpb` (`windows-x64`, `macos-arm64`) and `<artifact>.sha256`, and `release.yml` checks `manifest.json` version == `Cargo.toml` == tag and uploads both platform bundles to the GitHub release.

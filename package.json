@@ -4,7 +4,9 @@
   "license": "GPL-3.0-or-later",
   "type": "module",
   "packageManager": "pnpm@12.25.1",
-  "engines": { "node": ">=26" },
+  "engines": {
+    "node": ">=26"
+  },
   "scripts": {
     "tauri": "tauri",
     "dev": "pnpm gen:licenses && tauri dev",
@@ -12,13 +14,16 @@
     "setup:ffmpeg": "node scripts/setup-ffmpeg.mjs",
     "check:toolchain": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-toolchain.ps1",
     "gen:licenses": "node scripts/gen-licenses.mjs",
-    "test:scripts": "node --test scripts/check-ffmpeg-license.test.mjs scripts/latest-json.test.mjs",
+    "mcpb:check": "node scripts/mcpb.mjs check && mcpb validate packaging/mcpb/manifest.json",
+    "mcpb:pack": "node scripts/mcpb.mjs pack",
+    "test:scripts": "node --test scripts/check-ffmpeg-license.test.mjs scripts/latest-json.test.mjs scripts/mcpb.test.mjs",
     "bindings": "cargo test -p cutframe export_typescript_bindings",
     "e2e": "node e2e/run.ts",
     "e2e:app": "node e2e/run.ts app",
-    "check": "cargo fmt --all --check && pnpm gen:licenses && pnpm test:scripts && pnpm --dir ui typecheck && pnpm --dir ui lint && pnpm --dir ui exec prettier --check . && pnpm --dir ui test && pnpm --dir ui build && pnpm --dir e2e typecheck && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace"
+    "check": "cargo fmt --all --check && pnpm gen:licenses && pnpm mcpb:check && pnpm test:scripts && pnpm --dir ui typecheck && pnpm --dir ui lint && pnpm --dir ui exec prettier --check . && pnpm --dir ui test && pnpm --dir ui build && pnpm --dir e2e typecheck && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace"
   },
   "devDependencies": {
+    "@anthropic-ai/mcpb": "2.1.2",
     "@tauri-apps/cli": "^2.13.0"
   }
 }

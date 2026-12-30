@@ -69,6 +69,8 @@ never embedded into a normal binary, and the e2e binary is never `target/debug/c
   `slimsam-*.onnx` from that folder instead of made-up models. Then only the test with real footage in
   `37-cutout` runs: `$env:CUTFRAME_E2E_CUTOUT_MODELS="D:\cutframe-testmedia\models-0930"; pnpm e2e 37-cutout`.
   It needs `people\talking-1080p-ccbysa.webm` in `CUTFRAME_TEST_MEDIA` and takes two minutes.
+- `CUTFRAME_E2E_MCP_EXE=<cutframe-mcp.exe>` (set by hand): `36-mcp-edit` talks to the app through this
+  server, such as the one unpacked from a `.mcpb` bundle, instead of `cutframe --mcp`.
 
 It is stopped by pid with `taskkill /PID <pid> /T /F` (the app and its WebView2 processes), never by
 image name, so another Cutframe the user has open is not touched.

@@ -517,6 +517,8 @@ export const en = {
       executable: "Cutframe executable",
       restartHint:
         "Keep Cutframe open while the AI client works. The connector listens only for this computer, protected by a per-session token.",
+      extensionHint:
+        "Claude Desktop: double-click the .mcpb extension from the GitHub release to install it, then keep Cutframe open with the connector enabled. The JSON below is the manual setup.",
       clientsHint:
         "Paste one of these into the client's MCP settings. It launches this installation of Cutframe.",
       clientNames: {
