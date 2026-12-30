@@ -16,6 +16,7 @@ pub mod fillers;
 pub mod frame_fx;
 pub mod lut;
 pub mod media;
+pub mod metadata;
 pub mod model;
 pub mod motion;
 pub mod placement;
@@ -50,6 +51,7 @@ pub use frame_fx::{
     FrameFx, FrameInterpolation, FrameMix, FrameSampling, FrameWork, frame_sampling,
 };
 pub use media::{MediaAsset, MediaId, MediaKind, cover_hash};
+pub use metadata::{Chapter, MetadataError, MetadataIssue, MetadataPatch, ProjectMetadata};
 pub use model::{
     CanvasBackground, Clip, ClipFields, ClipId, ClipSource, GroupId, LinkId, LutId, LutItem,
     MAX_COMPOUND_DEPTH, Marker, MarkerId, Project, ProjectId, ProjectSettings, Rgba8, Timeline,

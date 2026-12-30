@@ -624,6 +624,16 @@ export const commands = {
 	renameTrack: (id: TrackId, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("rename_track", { id, name }, options),
 	renameProject: (name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("rename_project", { name }, options),
 	/**
+	 *  Sets some or all of the YouTube title, description, hashtags and chapters
+	 *  (`setProjectMetadata`, F4.20); a field that is `null` or left out keeps its value. The texts are
+	 *  tidied (trimmed, hashtags without `#` and repeats, chapters in time order). One history entry;
+	 *  values the project already has record nothing. Returns the texts as they are now.
+	 * 
+	 *  Errors: `invalidEdit` (a text over YouTube's limit, a chapter without a title, two chapters in
+	 *  one second).
+	 */
+	setProjectMetadata: (patch: MetadataPatch_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<MetadataView>("set_project_metadata", { patch }, options),
+	/**
 	 *  Cancels the open gesture (ADR-0006) and restores the state before it; records nothing. Call it
 	 *  on Escape, lost pointer capture, window blur and at startup. Does nothing if no gesture is open.
 	 */
@@ -2444,6 +2454,19 @@ export type ChannelMode =
 "mono" | 
 /**  Left and right exchanged. */
 "swap";
+
+/**  A chapter of the finished video. It is text, not a marker: it does not move with the clips. */
+export type Chapter = {
+	start: Time,
+	title: string,
+};
+
+export type ChapterView = {
+	start: Time,
+	/**  `start` as YouTube reads it: `01:05`, or `1:01:05` from an hour on. */
+	timestamp: string,
+	title: string,
+};
 
 /**  One option of a `choice` parameter. */
 export type ChoiceOptionView = {
@@ -4362,7 +4385,9 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 /**  Choosing what a clip's cutout shows, people or a tracked object (F4.01, F4.02). */
 "setCutout" | 
 /**  One stroke of the cutout brush, or clearing its marks (F4.02). */
-"cutoutMarks";
+"cutoutMarks" | 
+/**  Changing the YouTube title, description, hashtags or chapters (F4.20). */
+"setProjectMetadata";
 
 export type HistoryState = HistoryState_Serialize | HistoryState_Deserialize;
 
@@ -5173,6 +5198,52 @@ export type MediaView_Serialize = {
 	 *  offline like any other.
 	 */
 	patch: boolean,
+};
+
+/**
+ *  Why YouTube would refuse the texts or not show the chapters. Never blocks an edit: a list of
+ *  chapters is written one by one, and the video may still change.
+ */
+export type MetadataIssue = 
+/**  `<` or `>` in the title or the text to upload. */
+"angleBrackets" | 
+/**  Description, chapters and hashtags together are over the limit of a description. */
+"uploadTextTooLong" | "tooFewChapters" | "firstChapterNotAtZero" | "chapterTooShort" | "chapterAfterEnd";
+
+/**  New values for some of the fields; `None` keeps what is there. */
+export type MetadataPatch = MetadataPatch_Serialize | MetadataPatch_Deserialize;
+
+/**  New values for some of the fields; `None` keeps what is there. */
+export type MetadataPatch_Deserialize = {
+	title?: string | null,
+	description?: string | null,
+	hashtags?: string[] | null,
+	chapters?: Chapter[] | null,
+};
+
+/**  New values for some of the fields; `None` keeps what is there. */
+export type MetadataPatch_Serialize = {
+	title: string | null,
+	description: string | null,
+	hashtags: string[] | null,
+	chapters: Chapter[] | null,
+};
+
+/**
+ *  The YouTube texts of the whole project, also while a compound clip is open (task 0990, design
+ *  `mcp-server.md` §6.3).
+ */
+export type MetadataView = {
+	title: string,
+	description: string,
+	/**  Without the leading `#`. */
+	hashtags: string[],
+	/**  In time order. */
+	chapters: ChapterView[],
+	/**  The text for YouTube's description field: description, chapters and hashtags. */
+	uploadText: string,
+	/**  What YouTube would object to; never blocks an export. */
+	issues: MetadataIssue[],
 };
 
 /**  What a new clip shows. */
@@ -6174,6 +6245,8 @@ export type ProjectView_Deserialize = {
 	 *  `setMasterLimiter`.
 	 */
 	masterLimiter: boolean,
+	/**  The YouTube title, description, hashtags and chapters. Set with `setProjectMetadata`. */
+	metadata: MetadataView,
 };
 
 /**
@@ -6223,6 +6296,8 @@ export type ProjectView_Serialize = {
 	 *  `setMasterLimiter`.
 	 */
 	masterLimiter: boolean,
+	/**  The YouTube title, description, hashtags and chapters. Set with `setProjectMetadata`. */
+	metadata: MetadataView,
 };
 
 /**
@@ -7958,6 +8033,7 @@ export type MockCommandHandlers = {
     removeTrack: (args: { id: TrackId }) => null | Promise<null>,
     renameTrack: (args: { id: TrackId; name: string }) => null | Promise<null>,
     renameProject: (args: { name: string }) => null | Promise<null>,
+    setProjectMetadata: (args: { patch: MetadataPatch_Deserialize }) => MetadataView | Promise<MetadataView>,
     cancelGesture: () => null | Promise<null>,
     undo: () => boolean | Promise<boolean>,
     redo: () => boolean | Promise<boolean>,
@@ -8202,6 +8278,7 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "remove_track": return mockCommandHandler(mockHandlers.removeTrack, "remove_track", args);
             case "rename_track": return mockCommandHandler(mockHandlers.renameTrack, "rename_track", args);
             case "rename_project": return mockCommandHandler(mockHandlers.renameProject, "rename_project", args);
+            case "set_project_metadata": return mockCommandHandler(mockHandlers.setProjectMetadata, "set_project_metadata", args);
             case "cancel_gesture": return mockCommandHandler(mockHandlers.cancelGesture, "cancel_gesture", args);
             case "undo": return mockCommandHandler(mockHandlers.undo, "undo", args);
             case "redo": return mockCommandHandler(mockHandlers.redo, "redo", args);

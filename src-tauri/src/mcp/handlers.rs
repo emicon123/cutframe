@@ -6,6 +6,7 @@
 //! client (design §6.2).
 
 mod animate;
+mod metadata;
 mod project_files;
 mod structure;
 #[cfg(test)]
@@ -76,6 +77,8 @@ pub(super) async fn dispatch(app: &AppHandle, tool: &str, arguments: Value) -> T
         "list_effects" => Ok(list_effects(app)),
         "apply_effect" => apply_effect(app, &arguments),
         "set_project_format" => set_project_format(app, &arguments),
+        "get_project_metadata" => Ok(metadata::get_project_metadata(app)),
+        "set_project_metadata" => metadata::set_project_metadata(app, &arguments),
         "export_video" => export_video(app, &arguments).await,
         "set_clip_property" => animate::set_clip_property(app, &arguments),
         "toggle_keyframe" => animate::toggle_keyframe(app, &arguments),
@@ -128,7 +131,7 @@ fn project_summary(app: &AppHandle) -> ToolOutcome {
     let project = &project_state.project;
     let (width, height) = (project.settings.width, project.settings.height);
     let tick = state.playback_tick();
-    let summary = json!({
+    let mut summary = json!({
         "name": project.name,
         "canvas": {
             "width": width,
@@ -156,6 +159,9 @@ fn project_summary(app: &AppHandle) -> ToolOutcome {
             "cursor": project_state.history.current,
         },
     });
+    if let Some(metadata) = metadata::summary_json(&project.metadata) {
+        summary["metadata"] = metadata;
+    }
     ToolOutcome::json(&summary)
 }
 

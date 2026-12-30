@@ -81,6 +81,7 @@ import {
 } from "./settings";
 import { freeSpaceText, type IssueView, issueViews, summaryLine } from "./summary";
 import { readUserPresets, savedChoices } from "./userPresets";
+import { VideoDetails } from "./VideoDetails";
 
 /** `checkExport` runs this long after the last change (export.md §7). */
 export const CHECK_DEBOUNCE_MS = 150;
@@ -389,6 +390,10 @@ function ExportFormView({ project }: { project: ProjectView }) {
           onChange={(cover) => setForm((f) => ({ ...f, cover }))}
           onError={setStartError}
         />
+      )}
+
+      {form.kind === "video" && (
+        <VideoDetails details={project.metadata} partOnly={form.range.kind !== "whole"} />
       )}
 
       {form.kind === "video" && (

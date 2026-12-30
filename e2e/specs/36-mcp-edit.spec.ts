@@ -77,6 +77,12 @@ test("an AI client makes a whole video", async ({ page }, info) => {
     expect(opened.filePath).toBe(edit.projectPath);
     expect(opened.dirty).toBe(false);
 
+    // The texts the client wrote are in the export dialog.
+    await page.getByTestId("action-export").click();
+    await expect(page.getByTestId("export-details-title")).toHaveValue("Zrobione przez AI");
+    await expect(page.getByTestId("export-details-chapters")).toHaveValue("00:00 Początek");
+    await page.getByTestId("export-cancel").click();
+
     const probe = ffprobe(edit.exportPath);
     expect(Math.abs(Number(probe.format.duration) - edit.durationSec)).toBeLessThan(0.15);
     await info.attach("mcp-export-probe", {

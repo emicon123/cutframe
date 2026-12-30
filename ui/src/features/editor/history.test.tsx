@@ -57,6 +57,7 @@ const state = (h: Pick<HistoryState, "entries" | "current">): ProjectState => ({
     trackedRegions: [],
     masterVolume: 1,
     masterLimiter: true,
+    metadata: { title: "", description: "", hashtags: [], chapters: [], uploadText: "", issues: [] },
     openCompounds: [],
   },
   history: {

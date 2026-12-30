@@ -20,6 +20,7 @@ function stateAt(revision: number, name = `rev ${revision}`): ProjectState {
       trackedRegions: [],
       masterVolume: 1,
       masterLimiter: true,
+      metadata: { title: "", description: "", hashtags: [], chapters: [], uploadText: "", issues: [] },
       openCompounds: [],
     },
     history: { canUndo: false, canRedo: false, undoLabel: null, redoLabel: null, entries: [], current: 0 },

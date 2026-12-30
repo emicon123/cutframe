@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::model::Project;
 use crate::validate::ValidationError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 26;
+pub const CURRENT_SCHEMA_VERSION: u32 = 27;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
@@ -167,6 +167,9 @@ fn migrate(mut value: Value, version: u32) -> Result<Value, LoadError> {
     }
     if version < 26 {
         value = cutout_step(value, 26);
+    }
+    if version < 27 {
+        value = metadata_step(value, 27);
     }
     Ok(value)
 }
@@ -339,6 +342,17 @@ fn object_removal_step(mut value: Value, to: u32) -> Value {
 /// file instead of dropping them on save. Self-contained, so a parallel schema change only
 /// renumbers it.
 fn cutout_step(mut value: Value, to: u32) -> Value {
+    if let Some(project) = value.as_object_mut() {
+        project.insert("schemaVersion".to_owned(), Value::from(to));
+    }
+    value
+}
+
+/// The YouTube texts (design `mcp-server.md` §6.3, task 0990): `Project.metadata` is optional on
+/// read, so this step only sets `schemaVersion` to `to`. The bump makes an older app refuse the
+/// file instead of dropping them on save. Self-contained, so a parallel schema change only
+/// renumbers it.
+fn metadata_step(mut value: Value, to: u32) -> Value {
     if let Some(project) = value.as_object_mut() {
         project.insert("schemaVersion".to_owned(), Value::from(to));
     }
@@ -1830,10 +1844,32 @@ mod tests {
         ));
     }
 
-    /// The v26 fixture is exactly what this version writes: load → save gives the same JSON. Its
+    /// The v27 fixture is exactly what this version writes: load → save gives the same JSON. It
+    /// has the YouTube texts.
+    #[test]
+    fn loads_v27_fixture_and_writes_it_back_unchanged() {
+        let text = include_str!("../tests/fixtures/project-v27.json");
+        let loaded = load(text).unwrap();
+        assert_eq!(loaded.source_version, 27);
+        let written: Value = serde_json::from_str(&to_json(&loaded.project)).unwrap();
+        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        let metadata = &loaded.project.metadata;
+        assert_eq!(metadata.title, "Weekend w Tatrach");
+        assert_eq!(metadata.chapters[1].timestamp(), "00:12");
+
+        // Files hold tidy texts only.
+        let bad = text.replace("\"tatry\"", "\"#tatry\"");
+        assert_ne!(bad, text);
+        assert!(matches!(
+            load(&bad).unwrap_err(),
+            LoadError::Invalid(ValidationError::Metadata)
+        ));
+    }
+
+    /// The v26 fixture loads and saves as v27: only the version changes. Its
     /// video clip cuts out a tracked object with a keep and a remove mark.
     #[test]
-    fn loads_v26_fixture_and_writes_it_back_unchanged() {
+    fn loads_v26_fixture_and_only_changes_the_version() {
         use crate::cutout::{CutoutMark, CutoutSubject};
         use crate::props::Vec2;
 
@@ -1842,7 +1878,9 @@ mod tests {
         assert_eq!(loaded.source_version, 26);
         let project = loaded.project;
         let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
-        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        let mut expected = serde_json::from_str::<Value>(text).unwrap();
+        expected["schemaVersion"] = Value::from(CURRENT_SCHEMA_VERSION);
+        assert_eq!(written, expected);
 
         let clip = &project.tracks[0].clips[0];
         let region = project.tracked_regions[0].id;

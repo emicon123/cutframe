@@ -12,10 +12,10 @@ use app_core::command::{
     RemoveKeyframes, RemoveMarker, RemoveMedia, RemoveTrack, RenameClip, RenameProject,
     RenameTrack, ReplaceClipMedia, ResetClipProperties, SetCanvasBackground, SetClipAnimation,
     SetClipAnimationDuration, SetClipColor, SetClipProperty, SetClipReverse, SetClipSpeed,
-    SetKeyframeEasing, SetMagnetic, SetMasterLimiter, SetMasterVolume, SetProjectSettings,
-    SetShapeStyle, SetSpeedCurve, SetText, SetTextSpanStyle, SetTextStyle, SetTrackAudio,
-    SetTrackFlag, SetTrackVolume, SetVolumeKeyframe, ShapeStyleValue, Side, SplitClips,
-    TextStyleValue, ToggleKeyframe, TrackFlag, TrackTarget, TrimClip, TrimToPlayhead,
+    SetKeyframeEasing, SetMagnetic, SetMasterLimiter, SetMasterVolume, SetProjectMetadata,
+    SetProjectSettings, SetShapeStyle, SetSpeedCurve, SetText, SetTextSpanStyle, SetTextStyle,
+    SetTrackAudio, SetTrackFlag, SetTrackVolume, SetVolumeKeyframe, ShapeStyleValue, Side,
+    SplitClips, TextStyleValue, ToggleKeyframe, TrackFlag, TrackTarget, TrimClip, TrimToPlayhead,
     UncombineClip, UngroupClips, UnlinkClips, UpdateMarker,
 };
 use app_core::command::{BeatCutMode, BeatCutReport, SetBeatMarkers};
@@ -26,9 +26,9 @@ use app_core::subtitles::{self, SubtitleFormat};
 use app_core::tracking::TrackedRegionId;
 use app_core::{
     BeatChoice, CanvasBackground, ClipId, Document, Easing, EditPhase, FillerLanguage, FillerMatch,
-    FrameRate, MAX_IPC_FLICKS, Marker, MarkerId, MediaId, Project, ProjectId, ProjectSettings,
-    Rgba8, SilenceSettings, SpeechTrack, Speed, SpeedCurveChoice, Time, TimeRange, TrackId,
-    TrackKind, WordRef,
+    FrameRate, MAX_IPC_FLICKS, Marker, MarkerId, MediaId, MetadataPatch, Project, ProjectId,
+    ProjectSettings, Rgba8, SilenceSettings, SpeechTrack, Speed, SpeedCurveChoice, Time, TimeRange,
+    TrackId, TrackKind, WordRef,
 };
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -41,11 +41,11 @@ use super::types::{
     ClipValues, ContentMatch, ContentQuery, ContentSearchStatus, CutoutModelInfo, CutoutStates,
     EffectInfo, ExportCapabilities, ExportCheck, ExportRange, ExportSettings, FaceBlurRequest,
     FollowRegionRequest, FontFamilyInfo, FontImport, JobId, JobList, McpClientConfigs, McpStatus,
-    ObjectRemovalRequest, ObjectTrackingRequest, PlaybackTarget, PreviewCursor, PreviewMode,
-    PreviewOverlay, PreviewQuality, PreviewRect, PreviewView, ProjectState, ProxyStates,
-    RecentProject, RecoveryEntry, RegionBlurRequest, RenderCacheView, SeekMode, ShuttleKey,
-    SpeechModel, SpeechModelInfo, SubtitleImport, TextTemplate, TranscriptionSettings, UpdateInfo,
-    VoiceInfo,
+    MetadataView, ObjectRemovalRequest, ObjectTrackingRequest, PlaybackTarget, PreviewCursor,
+    PreviewMode, PreviewOverlay, PreviewQuality, PreviewRect, PreviewView, ProjectState,
+    ProxyStates, RecentProject, RecoveryEntry, RegionBlurRequest, RenderCacheView, SeekMode,
+    ShuttleKey, SpeechModel, SpeechModelInfo, SubtitleImport, TextTemplate, TranscriptionSettings,
+    UpdateInfo, VoiceInfo,
 };
 use super::types::{AudioInput, InputChannel, RecorderInfo};
 use crate::archive;
@@ -1481,6 +1481,43 @@ pub fn rename_project(
         doc.execute(Box::new(RenameProject::new(name))).map(Some)
     })?;
     Ok(())
+}
+
+/// Sets some or all of the YouTube title, description, hashtags and chapters
+/// (`setProjectMetadata`, F4.20); a field that is `null` or left out keeps its value. The texts are
+/// tidied (trimmed, hashtags without `#` and repeats, chapters in time order). One history entry;
+/// values the project already has record nothing. Returns the texts as they are now.
+///
+/// Errors: `invalidEdit` (a text over YouTube's limit, a chapter without a title, two chapters in
+/// one second).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn set_project_metadata(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    patch: MetadataPatch,
+) -> Result<MetadataView, IpcError> {
+    edit_metadata(&app, &state, patch)
+}
+
+/// `set_project_metadata`, shared with the MCP tool.
+pub(crate) fn edit_metadata(
+    app: &AppHandle,
+    state: &AppState,
+    patch: MetadataPatch,
+) -> Result<MetadataView, IpcError> {
+    let command = SetProjectMetadata::new(patch);
+    let mut view = None;
+    state.edit(app, |doc| {
+        let changes = command.changes(doc.project())?;
+        if changes {
+            doc.execute(Box::new(command))?;
+        }
+        view = Some(MetadataView::new(doc.root()));
+        Ok(changes.then_some(()))
+    })?;
+    view.ok_or_else(|| IpcError::Internal("the edit did not run".into()))
 }
 
 /// Edits the content of a title (F2.02, F2.03) as an ADR-0006 gesture: the docked editor and the

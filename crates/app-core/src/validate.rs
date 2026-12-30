@@ -98,6 +98,9 @@ pub enum ValidationError {
     /// styles, an override out of range or more than [`crate::text::MAX_TEXT_SPANS`].
     #[error("text clip {clip:?} has invalid rich-text spans")]
     TextSpans { clip: ClipId },
+    /// The YouTube texts are over their limits or not as [`crate::ProjectMetadata`] stores them.
+    #[error("the video's title, description, hashtags or chapters are invalid")]
+    Metadata,
     /// A blur amount outside 0..=1, or an image background that is not an image asset.
     #[error("the canvas background is invalid")]
     Background,
@@ -281,6 +284,9 @@ impl Project {
         });
         if let Some((_, path)) = bad_path {
             return Err(ValidationError::MotionPath(path.media));
+        }
+        if !self.metadata.is_tidy() {
+            return Err(ValidationError::Metadata);
         }
         let mut removals = HashSet::new();
         let mut patches = HashSet::new();

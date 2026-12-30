@@ -497,6 +497,14 @@ The mattes themselves are derived files and never in the project (ADR-0018).
 Packages with a `matte` block: `cutout`, `person-outline`, `person-glow` and `person-trail`
 ([07](07-preview-and-render.md) §9.6). The analysis job is in [06](06-media-pipeline.md) §6.4.
 
+### 6.9 YouTube texts (task 0990, design `mcp-server.md` §6.3)
+
+`metadata.rs`: `Project.metadata: ProjectMetadata { title, description, hashtags, chapters }` (schema v27).
+`patched(MetadataPatch)` is the only way in: it trims, drops `#`, spaces and repeats from hashtags, sorts
+chapters and checks YouTube's limits; `validate` accepts only what it produces (`ValidationError::Metadata`).
+A `Chapter { start, title }` is text, not a marker, and does not follow edits. `upload_text()` lays out the
+description field; `issues(duration)` lists what YouTube would object to and never blocks an edit.
+
 ## 7. Media assets
 
 `crates/app-core/src/media.rs`:
