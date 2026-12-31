@@ -292,3 +292,201 @@ fn the_preview_draws_a_transition_like_the_export() {
         max_diff(&last, &expected)
     );
 }
+
+/// The reader limits of `capture_frame_at` (`src-tauri/src/mcp/handlers.rs`).
+const CAPTURE: OfflineOptions = OfflineOptions {
+    max_readers: 2,
+    max_hw_readers: 1,
+    below_normal_priority: false,
+    failed_media: FailedMedia::Placeholder,
+};
+
+/// Frames at progress 0.25, 0.5 and 0.75 of the window.
+const WINDOW_SAMPLES: [i64; 3] = [25, 30, 35];
+
+/// One renderer made with `options`, for frames of the scenes below.
+fn offline(gpu: Arc<GpuContext>, options: OfflineOptions) -> OfflineRenderer {
+    let mut renderer = OfflineRenderer::new(gpu, options);
+    renderer.set_fonts(test_fonts());
+    renderer.set_catalog(bundled());
+    renderer
+}
+
+fn frame_of(renderer: &mut OfflineRenderer, project: &Project, n: i64) -> Picture {
+    Picture::new(WIDE, render_with(renderer, project, n, WIDE))
+}
+
+/// [`scene`] with a cross dissolve and `overlays` above it, each on its own track of the given kind
+/// (bottom to top).
+fn scene_under(media: &[MediaAsset], overlays: Vec<(TrackKind, Clip)>) -> Project {
+    let mut project = scene(Some(transition("cross-dissolve", &[])), true);
+    project.media.extend_from_slice(media);
+    for (kind, clip) in overlays {
+        let mut track = Track::new(kind, "Overlay");
+        track.clips = vec![clip];
+        project.tracks.insert(0, track);
+    }
+    project.validate().expect("valid");
+    project
+}
+
+/// `clip` in the cell `index` of a 3 x 3 grid of the canvas.
+fn in_cell(clip: Clip, index: usize) -> Clip {
+    with_visual(clip, |v| {
+        v.fit = FitMode::Stretch;
+        v.scale.value = Vec2 { x: 0.3, y: 0.3 };
+        v.position.value = Vec2 {
+            x: (index % 3) as f32 / 3.0 - 1.0 / 3.0,
+            y: (index / 3) as f32 / 3.0 - 1.0 / 3.0,
+        };
+    })
+}
+
+/// The canvas pixels well inside cell `index` of [`in_cell`].
+fn cell(index: usize) -> (u32, u32, u32, u32) {
+    let (x, y) = (index as u32 % 3 * 42, index as u32 / 3 * 24);
+    (x + 10, y + 6, x + 32, y + 18)
+}
+
+/// How many pixels in `area` differ visibly between `a` and `b`.
+fn changed(a: &Picture, b: &Picture, area: (u32, u32, u32, u32)) -> usize {
+    a.pixels_in(area)
+        .zip(b.pixels_in(area))
+        .filter(|(a, b)| a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > 8))
+        .count()
+}
+
+/// Task 1002: a transition between two videos below more videos than the renderer has readers.
+/// Every video is in the picture, in the capture and in the export, and nothing else changes.
+#[test]
+fn videos_above_a_transition_are_never_left_out() {
+    let _serial = serial();
+    // Each is a media of its own, also the second time.
+    let files = [
+        "vp8.webm",
+        "mpeg4.m4v",
+        "av1.mkv",
+        "hevc-portrait-cw90-vfr.mov",
+        "vp8.webm",
+        "mpeg4.m4v",
+        "av1.mkv",
+        "hevc-portrait-cw90-vfr.mov",
+    ]
+    .map(asset);
+    let clips: Vec<(TrackKind, Clip)> = files
+        .iter()
+        .enumerate()
+        .map(|(i, file)| {
+            let clip = media_clip(file, ms(800), ms(400), Time::ZERO);
+            (TrackKind::Video, in_cell(clip, i))
+        })
+        .collect();
+    let bare = scene_under(&[], Vec::new());
+    let mut reference = offline(scene_gpu(), OfflineOptions::default());
+    // One overlay is one video more than the capture has readers, three are one more than the
+    // export has, and all of them are more than any renderer opens at once.
+    for (count, options) in [
+        (1, CAPTURE),
+        (3, OfflineOptions::default()),
+        (files.len(), CAPTURE),
+        (files.len(), OfflineOptions::default()),
+    ] {
+        let project = scene_under(&files[..count], clips[..count].to_vec());
+        let mut renderer = offline(scene_gpu(), options);
+        for n in WINDOW_SAMPLES {
+            let under = frame_of(&mut reference, &bare, n);
+            let picture = frame_of(&mut renderer, &project, n);
+            for i in 0..files.len() + 1 {
+                let changed = changed(&under, &picture, cell(i));
+                let what = format!("frame {n}, {count} videos above, cell {i}: {options:?}");
+                if i < count {
+                    assert!(changed > 60, "{what}: only {changed} of 264 pixels changed");
+                } else {
+                    assert_eq!(changed, 0, "{what}: the transition below changed");
+                }
+            }
+        }
+    }
+}
+
+/// Task 1002: the preview, the capture and the export draw a transition below an overlay alike,
+/// for every kind of overlay, over the whole canvas with half opacity and smaller than it.
+#[test]
+fn a_transition_below_an_overlay_is_the_same_in_preview_capture_and_export() {
+    let _serial = serial();
+    let video = asset("vp8.webm");
+    let photo = asset("image.png");
+    let mut adjustment = Clip::adjustment("Adjustment", Time::ZERO, ms(1500));
+    adjustment.effects = vec![super::effects::adjust(&[("saturation", -1.0)])];
+    let above = |media: &MediaAsset| media_clip(media, ms(800), ms(400), Time::ZERO);
+    let kinds = [
+        ("another video", TrackKind::Video, above(&video)),
+        // Its media is set below: every `scene` has new ids.
+        ("the file of clip B", TrackKind::Video, above(&video)),
+        (
+            "a photo",
+            TrackKind::Video,
+            media_clip(&photo, Time::ZERO, ms(1500), Time::ZERO),
+        ),
+        (
+            "a shape",
+            TrackKind::Video,
+            shape_clip(ShapeKind::Ellipse, ShapeStyle::default()),
+        ),
+        (
+            "a text",
+            TrackKind::Text,
+            Clip::text("T", Time::ZERO, ms(1500), "Title"),
+        ),
+        ("an adjustment layer", TrackKind::Adjustment, adjustment),
+    ];
+    let luts = LutStore::default();
+    for (what, kind, clip) in kinds {
+        for full in [true, false] {
+            // An adjustment layer always covers the canvas.
+            if clip.visual.is_none() && !full {
+                continue;
+            }
+            let mut clip = clip.clone();
+            if let Some(visual) = &mut clip.visual {
+                if full {
+                    visual.opacity.value = 0.5;
+                } else {
+                    visual.scale.value = Vec2 { x: 0.4, y: 0.4 };
+                }
+            }
+            let mut project = scene_under(&[video.clone(), photo.clone()], vec![(kind, clip)]);
+            if what == "the file of clip B" {
+                let source = ClipSource::media_at(project.media[1].id, Time::ZERO);
+                project.tracks[0].clips[0].source = source;
+            }
+            let preview = preview_of(project.clone(), &luts);
+            let gpu = preview.gpu().expect("the preview's device");
+            let mut capture = offline(Arc::clone(&gpu), CAPTURE);
+            let mut export = offline(gpu, OfflineOptions::default());
+            for n in WINDOW_SAMPLES {
+                let what = format!("{what}, full screen: {full}, frame {n}");
+                let exported = frame_of(&mut export, &project, n);
+                let captured = frame_of(&mut capture, &project, n);
+                assert_eq!(max_diff(&captured, &exported), 0, "capture, {what}");
+                preview.seek(
+                    Time::from_frames(n, FrameRate::FPS_30),
+                    engine::transport::SeekMode::Exact,
+                );
+                let mut difference = u8::MAX;
+                for _ in 0..200 {
+                    let frame = preview
+                        .render_frame(WIDE.0, WIDE.1, Duration::from_secs(60))
+                        .expect("a preview frame");
+                    let shown = Picture::new((frame.width, frame.height), frame.rgba);
+                    difference = max_diff(&shown, &exported);
+                    if difference <= 1 {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                assert!(difference <= 1, "preview, {what}: {difference}");
+            }
+        }
+    }
+}

@@ -495,7 +495,7 @@ thread (`src-tauri/src/export/mod.rs` starts it and implements the observer over
 
 - **Preparing:** every media file the exported range reaches (`Project::media_in`) must exist (`mediaOffline { media }`), a stale
   partial file of the same target is deleted, free space must be at least 64 MiB, then the
-  `OfflineRenderer` (4 readers, 2 hardware, below normal), and per encoder attempt the video
+  `OfflineRenderer` (4 readers, up to 8 while a frame shows more videos, 2 hardware, below normal), and per encoder attempt the video
   encoder, the AAC encoder and the muxer on the partial file.
 - **Encoding**, frame by frame in order: cancel check, the playback throttle (a frame starts at
   most every 50 ms while `TransportShared::is_playing`), `render_frame`, the NV12 pass into a free

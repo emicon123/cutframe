@@ -1511,6 +1511,11 @@ strips and goldens are implemented. How it works today: `docs/architecture/07-pr
   clip's source (a transition on a split point needs two readers). The left clip's reader decodes
   on into its handle. No new limits: two readers of one track count like an overlay; export
   (`max_readers` 4) opens the right side's reader at the first window frame with an exact seek.
+  Offline renders go over their limit when a frame needs it (render-graph.md §4.5, task 1002).
+- **Overlays are not part of a transition.** A transition belongs to its track: `flash` or
+  `fade-white` colours only what that track draws, and clips on the tracks above stay as they are,
+  also when they start exactly at the cut. To bring an overlay in with the flash, give it an
+  animation of its own (`fade-in`) or start it later.
 - **Packages** (all version 1, en + pl, `transition.defaultDurationMs` in brackets; F2.27
   parameters where they make sense):
 

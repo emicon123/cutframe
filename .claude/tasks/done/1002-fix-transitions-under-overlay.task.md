@@ -3,6 +3,30 @@
 **Tier:** 1 (bug) · **Agents:** `backend` · **Depends on:** nothing
 **Spec:** `docs/design/effects.md` §4.5, §5.2, `docs/design/render-graph.md` §4.5, `docs/design/mcp-server.md` (`capture_frame_at`), `AGENTS.md`
 
+## Cause
+
+Found and reproduced on 2026-12-31; the lead below is right.
+
+- **Trigger:** a frame that shows more videos than the offline renderer has readers. The capture had 2, and a
+  transition between two files uses both, so the video above it was missing (it needed a file of its own: with
+  the file of A or B the busy reader was shared, with a seek per frame). The export had 4, so the same
+  happened from the fifth video on, and with a third reversed video in one frame.
+- **Cause:** `ReaderPool::pick` found no idle reader and gave none, also to an `Exact` lookup. That became
+  `FrameLookup::Missing`, and the compositor left the layer out without a word.
+- **Fix:** an `Exact` lookup goes over the limit, up to 8 readers (`EXACT_READERS`, the preview's maximum), then
+  reopens the reader used last, whose frame is already taken. The next frame closes what it does not need.
+  If no reader thread can start, the media counts as failed: the export stops with the error, the capture
+  shows the placeholder, and it is logged (`crates/engine/src/media/readers/mod.rs`).
+- **Step 1:** a transition below another video, the file of clip B, a photo, a shape, a text and an adjustment
+  layer, over the whole canvas at half opacity and smaller, at progress 0.25, 0.5 and 0.75: preview, capture
+  options and export options give the same picture. Apart from the reader limit nothing was wrong.
+- **`flash` in the owner's project:** intended look, no fault. A transition belongs to its track, so it does not
+  colour the overlays above it (`docs/design/effects.md`, "As built", task 0550 phase 2). An overlay that should come out of the flash
+  gets an animation of its own.
+- **Tests:** `videos_above_a_transition_are_never_left_out` and
+  `a_transition_below_an_overlay_is_the_same_in_preview_capture_and_export` (`tests/golden_effects/transitions.rs`),
+  both fail without the fix, and two pool tests in `media/readers/tests.rs`.
+
 ## Why
 
 While an AI client edited a video through the MCP connector (reported 2026-12-31), transitions on a track

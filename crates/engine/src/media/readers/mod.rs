@@ -81,6 +81,12 @@ const MIN_HW_EXTENT: i32 = 256;
 /// holds up to two windows of CPU frames.
 pub const MAX_REVERSE_READERS: usize = 2;
 
+/// Readers that `Exact` lookups of one frame may open at most, also when
+/// [`ReaderOptions::max_readers`] is lower: an offline render never leaves a video out for want of a
+/// reader. It is what the preview has at most. A frame that shows more videos reopens readers whose
+/// picture it already has: slow, but complete.
+const EXACT_READERS: usize = 8;
+
 /// Above this effective rate (transport rate x clip speed, in percent of normal) a playing
 /// reader decodes keyframes only and sample and hold shows the latest (`clip-speed-audio.md`
 /// §5.1). Up to it every frame is decoded, with catch-up when behind.
@@ -114,7 +120,9 @@ pub enum ReaderEvent {
     DerivedFailed(String),
 }
 
-/// Reader limits (playback.md §7; export uses fewer, render-graph.md §4.5).
+/// Reader limits (playback.md §7; export uses fewer, render-graph.md §4.5). A `BestAvailable` lookup
+/// without a free reader is `Missing`; an `Exact` one goes over `max_readers`, up to
+/// [`EXACT_READERS`], and the next frame closes the readers over it that no layer used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReaderOptions {
     pub max_readers: usize,
@@ -616,7 +624,8 @@ impl ReaderPool {
     pub(crate) fn segment_frame(&mut self, project: &Arc<Project>, frame: i64) -> Option<FrameRef> {
         let (media, binding, sample_time) = self.segment_source(project, frame)?;
         let (reverse, steering) = self.steering(FetchPolicy::BestAvailable, Pace::NORMAL);
-        let index = self.pick(media, &binding, sample_time, reverse)?;
+        let policy = FetchPolicy::BestAvailable;
+        let index = self.pick(media, &binding, sample_time, reverse, policy)?;
         let reader = &mut self.readers[index];
         reader.last_used = Instant::now();
         reader.used_in_frame = self.frame;
@@ -1005,7 +1014,20 @@ impl ReaderPool {
     /// without lookahead): one that gets there without a seek, else an idle reader of the
     /// media, else a new one under the limits, else the least recently used idle reader,
     /// reassigned.
-    fn pick(&mut self, media: MediaId, binding: &Binding, t: Time, reverse: bool) -> Option<usize> {
+    ///
+    /// With every reader busy in this frame, `BestAvailable` gets `None` (or the media's own busy
+    /// reader). `Exact` opens one more, up to [`EXACT_READERS`], then takes over the reader used
+    /// last: its lookup has returned the frame, and the readers of the layers before it stay as
+    /// they are for the next frame.
+    fn pick(
+        &mut self,
+        media: MediaId,
+        binding: &Binding,
+        t: Time,
+        reverse: bool,
+        policy: FetchPolicy,
+    ) -> Option<usize> {
+        let exact = policy == FetchPolicy::Exact;
         let source = binding.source;
         let frame = self.frame;
         let now = Instant::now();
@@ -1048,18 +1070,29 @@ impl ReaderPool {
         }
         if reverse && self.reverse_readers() >= MAX_REVERSE_READERS {
             let index = lru(&self.readers, &|r| r.reverse && idle(r))
-                .or_else(|| lru(&self.readers, &mine))?;
+                .or_else(|| lru(&self.readers, &mine))
+                .or_else(|| exact.then(|| last_used(&self.readers, &|r| r.reverse))?)?;
             if mine(&self.readers[index]) {
                 return Some(index);
             }
             self.readers.remove(index);
         }
         if self.readers.len() >= self.options.max_readers {
-            let index = lru(&self.readers, &idle).or_else(|| lru(&self.readers, &mine))?;
-            if mine(&self.readers[index]) {
-                return Some(index);
+            let index = match lru(&self.readers, &idle) {
+                Some(index) => Some(index),
+                None if exact && self.readers.len() < EXACT_READERS => None,
+                None => {
+                    let index = lru(&self.readers, &mine)
+                        .or_else(|| exact.then(|| last_used(&self.readers, &|_| true))?)?;
+                    if mine(&self.readers[index]) {
+                        return Some(index);
+                    }
+                    Some(index)
+                }
+            };
+            if let Some(index) = index {
+                self.readers.remove(index);
             }
-            self.readers.remove(index);
         }
         let reader = self.spawn(media, binding, reverse)?;
         self.readers.push(reader);
@@ -1086,6 +1119,16 @@ fn lru(readers: &[Reader], filter: &dyn Fn(&Reader) -> bool) -> Option<usize> {
             .map(|(index, _)| index)
     };
     pick(false).or_else(|| pick(true))
+}
+
+/// The most recently used reader that passes `filter`.
+fn last_used(readers: &[Reader], filter: &dyn Fn(&Reader) -> bool) -> Option<usize> {
+    readers
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| filter(r))
+        .max_by_key(|(_, r)| r.last_used)
+        .map(|(index, _)| index)
 }
 
 impl ReaderPool {
@@ -1210,8 +1253,14 @@ impl FrameProvider for ReaderPool {
             reach_of(neighbours)
         };
         loop {
-            let Some(index) = self.pick(media, &binding, sample_time, reverse) else {
-                return FrameLookup::Missing.into();
+            let Some(index) = self.pick(media, &binding, sample_time, reverse, policy) else {
+                if policy == FetchPolicy::BestAvailable {
+                    return FrameLookup::Missing.into();
+                }
+                // No reader thread could start. An offline render reports it, or shows the
+                // placeholder, instead of a picture without the layer.
+                tracing::warn!(%media, "no video reader for an exact frame");
+                return FrameLookup::Failed(PlaceholderKind::DecodeError).into();
             };
             let frame = self.frame;
             let reader = &mut self.readers[index];

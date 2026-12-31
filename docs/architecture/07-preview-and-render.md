@@ -545,6 +545,10 @@ record where 0320 differs. The parts that constrain every other document:
   same way when a seek's first frame comes after the target.
 - **Pool binding**: readers serve one media in one direction for their whole life; at most 2 reverse
   readers (`MAX_REVERSE_READERS`), counted against the 8.
+- **No free reader** (every one already serves another layer of this frame): the preview leaves the
+  layer out until one is free. An `Exact` lookup (export, stills, `capture_frame_at`) never does: it
+  goes over the renderer's own limit up to 8 readers (`EXACT_READERS`), then reopens the reader used
+  last, whose frame is already taken. The next frame closes readers over the limit that are idle.
 - **Scheduler** (`playback/scheduler.rs`): `Need` carries the pace; reversed clips are primed at
   their first sample time near the end of their range on a reverse reader, freeze frames at their
   source time. A clip continues its predecessor (no priming) when, in the direction its reader

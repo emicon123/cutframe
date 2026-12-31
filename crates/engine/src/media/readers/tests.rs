@@ -141,6 +141,68 @@ fn readers_are_limited_shared_and_reassigned() {
     assert_eq!(pool.decode_path(c.id), Some(DecodePath::Software));
 }
 
+/// Task 1002: an offline render never leaves a video out because every reader is busy.
+#[test]
+fn exact_lookups_go_over_the_reader_limit_and_fall_back_to_reopening() {
+    let files = ["h264-aac.mp4", "vp8.webm", "mpeg4.m4v"];
+    let media: Vec<MediaAsset> = (0..EXACT_READERS + 2)
+        .map(|i| asset(files[i % files.len()]))
+        .collect();
+    let options = ReaderOptions {
+        max_readers: 2,
+        max_hw_readers: 0,
+        ..ReaderOptions::default()
+    };
+    let (mut pool, _) = pool_with(&media, options);
+    // Three videos in every frame: one reader each, kept from frame to frame.
+    for t in [0, 40, 80] {
+        pool.begin_frame();
+        for asset in &media[..3] {
+            exact(&mut pool, asset.id, ms(t));
+        }
+        assert_eq!(pool.reader_count(), 3);
+    }
+    let seeks = |pool: &ReaderPool| {
+        media[..3]
+            .iter()
+            .map(|a| pool.seek_count(a.id))
+            .sum::<u32>()
+    };
+    let before = seeks(&pool);
+    // More than may be open at once: all are there, and the first ones keep their readers.
+    for t in [120, 160] {
+        pool.begin_frame();
+        for asset in &media {
+            exact(&mut pool, asset.id, ms(t));
+        }
+        assert_eq!(pool.reader_count(), EXACT_READERS);
+    }
+    assert_eq!(seeks(&pool), before, "the first readers decode on");
+    // Back to one video: the readers over the limit close.
+    pool.begin_frame();
+    exact(&mut pool, media[0].id, ms(200));
+    pool.begin_frame();
+    assert_eq!(pool.reader_count(), 2);
+}
+
+#[test]
+fn a_third_reversed_video_is_not_left_out_of_an_exact_frame() {
+    let media = ["h264-aac.mp4", "vp8.webm", "mpeg4.m4v"].map(asset);
+    let (mut pool, _) = pool_with(&media, ReaderOptions::default());
+    pool.set_rate(1);
+    let pace = Pace::Reverse {
+        speed: app_core::Speed::NORMAL,
+    };
+    for t in [300, 260] {
+        pool.begin_frame();
+        for asset in &media {
+            let found = pool.video(asset.id, ms(t), pace, FetchPolicy::Exact);
+            assert!(matches!(found, FrameLookup::Exact(_)), "{found:?}");
+        }
+        assert_eq!(pool.reverse_readers(), MAX_REVERSE_READERS);
+    }
+}
+
 #[test]
 fn lower_limits_close_idle_readers_only() {
     let media = ["h264-aac.mp4", "vp8.webm", "mpeg4.m4v", "mjpeg.avi"].map(asset);

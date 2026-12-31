@@ -422,6 +422,7 @@ the probe in `exportPreparing`.
   source cache (2 frames per source, render-graph.md §6), canvas and readers on the shared
   `Arc<GpuContext>` (ADR-0004 §6). Readers: at most 4 video readers, of which at most 2 use
   hardware decode, so the preview keeps its own decoder budget (render-graph.md Risks: pools).
+  A frame that shows more than 4 videos gets more software readers, up to 8 (render-graph.md §4.5).
 - **GPU share.** wgpu has one queue: an export frame (2–8 ms of GPU work at 4K) can delay one
   preview present. While the preview transport plays, export throttles to 20 frames/s (§4.2);
   paused edits and scrubbing are light and need no throttle.

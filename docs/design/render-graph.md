@@ -298,6 +298,12 @@ pub enum OutputFormat {
   `Compositor::submitted` must be called after each submit so held GPU frames are released when
   that submission completes. `FrameProvider` gained `begin_frame` (two layers of one media at
   different times get two readers). `RenderedFrame::Rgba8` is the canvas over black (opaque).
+- **Reader limit (task 1002).** `max_readers` is what a renderer keeps, not how many videos a frame may
+  show. An `Exact` lookup that finds every reader busy in this frame opens another one, up to 8
+  (`EXACT_READERS`, what the preview has at most, so the memory bound is the known one); hardware
+  readers stay limited, the extra ones decode in software. With more than 8 videos in a frame the
+  reader used last is reopened for the next layer: slow, but no layer is ever left out. If no reader
+  can start, the media counts as failed (`RenderError::Decode`, or the placeholder).
 
 ## 5. Colour and the frame path
 
