@@ -52,8 +52,8 @@ const facesFound = (page: Page) =>
 const across = (x: number) => 0.5 + (x - 0.5) * (9 / 16);
 /** The upper lip and the wall beside the head. */
 const lips = (f: Frame) =>
-  meanColor(f, across(0.46), across(0.54), 0.725, 0.74);
-const wall = (f: Frame) => meanColor(f, across(0.02), across(0.12), 0.2, 0.8);
+  meanColor(f, across(0.46), 0.722, across(0.54), 0.735);
+const wall = (f: Frame) => meanColor(f, across(0.02), 0.2, across(0.12), 0.8);
 
 test("makeup and smooth skin change the face only, and undo takes them back", async ({
   page,
@@ -72,7 +72,7 @@ test("makeup and smooth skin change the face only, and undo takes them back", as
   await page.getByTestId("retouch-makeup-preset-classic").click();
   await waitForSnapshot(
     page,
-    (s) => effect(s, "makeup")?.params?.liner !== undefined,
+    (s) => Number(effect(s, "makeup")?.params?.liner?.value) > 0.7,
     "preset applied",
   );
   const green = (frame: Frame) => lips(frame).g;
@@ -124,11 +124,13 @@ test("the box around the body is dragged on the preview", async ({
     "body shape added",
   );
   await settledPreview(page);
-  const at = await sourceMapping(page, clip);
+  const at = await sourceMapping(page, clip, "mask");
   await drag(page, at(0.5, 0.5), at(0.6, 0.45));
   const moved = await waitForSnapshot(
     page,
-    (s) => effect(s, "body-reshape")?.params?.center !== undefined,
+    (s) =>
+      ((effect(s, "body-reshape")?.params?.center?.value as { x?: number })
+        ?.x ?? 0) > 0.55,
     "box moved",
   );
   const center = effect(moved, "body-reshape")!.params!.center!.value as {
