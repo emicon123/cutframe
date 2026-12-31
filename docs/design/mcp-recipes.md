@@ -81,3 +81,50 @@ Format: 16:9, 30 fps (9:16 for Shorts)
 Script:
 <text>
 ```
+
+## 5. Shorts from a long video (F4.12)
+
+The client reads what is said and picks the moments itself. The *Auto* tab of the app does the same without an AI
+client, from pauses, loudness and pictures; it does not understand the words.
+
+```text
+Use the Cutframe tools. Find the 3 best moments of the open project for YouTube Shorts and export them.
+
+1. Call get_project_summary. If a compound clip is open (openCompounds is not empty), ask me to close it. Read
+   get_transcript; if it is empty, call generate_captions first. Read a long video in parts with startSec and endSec.
+2. Pick 3 moments of 20 to 60 seconds. Each has to make sense on its own: it starts with the sentence that makes
+   people stay, ends on a finished thought, and never starts or ends inside a word (use the word times). Look at the
+   start of each with capture_frame_at.
+3. Mark them with one add_markers call: "Short 1: <title>" at the start and "Short 1 end" at the end, one colour per
+   Short. Show me a table with the times, titles and why you chose them. Wait for my OK.
+4. Note the cursor from get_history. Call set_project_format with preset 9:16, then make the picture fill the frame
+   with set_clip_property: a clip of 16:9 needs scale 3.16. Move it with positionX if the person is not in the middle.
+   Check a frame of every Short with capture_frame_at: the face is in the picture and the captions fit.
+5. Export one after the other with export_video: rangeStartSec and rangeEndSec of the Short, and an outputPath of its
+   own in <full folder path>. While an answer says running, ask get_job_status before you start the next one.
+6. Go back to the old format with undo, as many steps as the cursor moved since step 4. Leave the markers.
+```
+
+To move a chosen start or end, drag its marker and say "the markers have moved, read list_markers and export again".
+"Remove the markers you added" clears only those (`clear_markers` with their ids).
+
+## 6. A short edit from selected media and music (F4.13)
+
+For a cut exactly on the beat use *Auto edit...* in the media panel; this one chooses by what the pictures show.
+
+```text
+Use the Cutframe tools. Make a 30 second edit from my media and music.
+
+Media: <full paths>
+Music: <full path>
+
+1. Call get_project_summary. If the project has clips or unsaved changes, stop and tell me.
+2. Import the files with import_media. Put the videos and photos on the timeline with add_clip and look at a few
+   frames of each with capture_frame_at.
+3. Give me a plan as a table: time, file and part of it, why. Start with the strongest picture, change the shot every
+   2 to 4 seconds, no blurred or shaky parts. Wait for my OK.
+4. Build it with split_clip, delete_clip (ripple), trim_clip and move_clip. Mute the clips with set_clip_volume 0, add
+   the music with add_clip, trim it to the end of the pictures and give it a fade-out of 1 second.
+5. Mark the parts with one add_markers call. Check a frame of every part with capture_frame_at and tell me what you
+   would still change.
+```

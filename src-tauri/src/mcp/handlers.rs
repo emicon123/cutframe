@@ -6,11 +6,13 @@
 //! client (design §6.2).
 
 mod animate;
+mod markers;
 mod metadata;
 mod project_files;
 mod structure;
 #[cfg(test)]
 mod testing;
+mod transcript;
 mod transitions;
 
 use std::path::Path;
@@ -40,8 +42,8 @@ use uuid::Uuid;
 
 use crate::ipc::IpcError;
 use crate::ipc::types::{
-    ClipSourceView, ClipView, EffectInstanceView, ExportQuality, ExportResolution, ExportSettings,
-    ExportTarget, JobId, MediaView, ProjectView, VideoCodec, VideoExportSettings,
+    ClipSourceView, ClipView, EffectInstanceView, ExportQuality, ExportRange, ExportResolution,
+    ExportSettings, ExportTarget, JobId, MediaView, ProjectView, VideoCodec, VideoExportSettings,
 };
 use crate::jobs::JobSnapshot;
 use crate::state::AppState;
@@ -68,7 +70,7 @@ pub(super) async fn dispatch(app: &AppHandle, tool: &str, arguments: Value) -> T
         "delete_clip" => delete_clip(app, &arguments),
         "get_job_status" => get_job_status(app, &arguments),
         "capture_frame_at" => capture_frame_at(app, &arguments).await,
-        "get_transcript" => get_transcript(app, &arguments),
+        "get_transcript" => transcript::get_transcript(app, &arguments),
         "generate_captions" => generate_captions(app, &arguments).await,
         "add_text" => add_text(app, &arguments),
         "update_text" => update_text(app, &arguments),
@@ -80,6 +82,9 @@ pub(super) async fn dispatch(app: &AppHandle, tool: &str, arguments: Value) -> T
         "get_project_metadata" => Ok(metadata::get_project_metadata(app)),
         "set_project_metadata" => metadata::set_project_metadata(app, &arguments),
         "export_video" => export_video(app, &arguments).await,
+        "list_markers" => Ok(markers::list_markers(app)),
+        "add_markers" => markers::add_markers(app, &arguments),
+        "clear_markers" => markers::clear_markers(app, &arguments),
         "set_clip_property" => animate::set_clip_property(app, &arguments),
         "toggle_keyframe" => animate::toggle_keyframe(app, &arguments),
         "remove_keyframes" => animate::remove_keyframes(app, &arguments),
@@ -151,6 +156,7 @@ fn project_summary(app: &AppHandle) -> ToolOutcome {
         "dirty": project_state.dirty,
         "trackCount": project.tracks.len(),
         "mediaCount": listed_media(project).count(),
+        "markerCount": project.markers.len(),
         "tracks": project.tracks.iter().map(|track| track_json(track, project.main_track)).collect::<Vec<_>>(),
         "history": {
             "canUndo": project_state.history.can_undo,
@@ -720,54 +726,6 @@ fn render_frame(
     Ok((png, Time::from_frames(frame, project.settings.frame_rate)))
 }
 
-fn get_transcript(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
-    let start = opt_time(args, "startSec")?;
-    let end = opt_time(args, "endSec")?;
-    if let (Some(start), Some(end)) = (start, end)
-        && end <= start
-    {
-        return Err("endSec must be after startSec".into());
-    }
-    let project = app.state::<AppState>().project_state().project;
-    let mut segments = Vec::new();
-    for track in &project.tracks {
-        if !matches!(track.kind, TrackKind::Text | TrackKind::Caption) {
-            continue;
-        }
-        for clip in &track.clips {
-            let ClipSourceView::Text { content, words, .. } = &clip.source else {
-                continue;
-            };
-            if start.is_some_and(|start| clip.start + clip.duration <= start)
-                || end.is_some_and(|end| clip.start >= end)
-            {
-                continue;
-            }
-            let words = words
-                .iter()
-                .map(|word| {
-                    let text = content.get(word.bytes()).unwrap_or_default().to_owned();
-                    json!({
-                        "startSec": seconds(clip.start + word.start),
-                        "endSec": seconds(clip.start + word.end),
-                        "text": text,
-                    })
-                })
-                .collect::<Vec<_>>();
-            segments.push(json!({
-                "clipId": clip.id,
-                "trackId": track.id,
-                "trackKind": track.kind,
-                "startSec": seconds(clip.start),
-                "endSec": seconds(clip.start + clip.duration),
-                "text": content,
-                "words": words,
-            }));
-        }
-    }
-    Ok(ToolOutcome::json(&json!({ "segments": segments })))
-}
-
 async fn generate_captions(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
     use crate::captions::{MODELS_DIR, ModelStore, Request, TranscriptionEnv};
     use crate::ipc::types::{SpeechModel, TranscriptionSettings};
@@ -1167,6 +1125,16 @@ async fn export_video(app: &AppHandle, args: &Value) -> Result<ToolOutcome, Stri
         }
     };
     let wait = opt_f64(args, "waitSec")?.unwrap_or(30.0);
+    let state = app.state::<AppState>();
+    let range = export_range(&state.root_snapshot(), args)?;
+    if range.is_some() && !state.project_state().project.open_compounds.is_empty() {
+        // The export takes the main timeline, but every time the client reads now is the compound's.
+        return Err(
+            "a compound clip is open, and a range is a part of the main timeline; ask the user to \
+             close the compound clip first"
+                .into(),
+        );
+    }
     let settings = ExportSettings {
         path: path.clone(),
         target: ExportTarget::Video {
@@ -1177,24 +1145,64 @@ async fn export_video(app: &AppHandle, args: &Value) -> Result<ToolOutcome, Stri
                 quality,
                 encoder: None,
             },
-            range: None,
+            range,
             cover: None,
         },
     };
-    let state = app.state::<AppState>();
     let job = crate::export::start_session(&state, settings, overwrite)
         .await
         .map_err(|err| err.to_string())?;
     let finished = wait_for_job(app, job, Duration::from_secs_f64(wait.clamp(0.0, 300.0))).await;
     let status = job_status(finished.as_ref());
     let exists = Path::new(&path).exists();
-    Ok(ToolOutcome::json(&json!({
+    let mut answer = json!({
         "jobId": job,
         "status": status,
         "outputPath": path,
         "fileExists": exists,
         "error": finished.and_then(|result| result.err().map(|err| err.to_string())),
-    })))
+    });
+    if let Some(range) = range {
+        answer["rangeStartSec"] = json!(seconds(range.start));
+        answer["rangeEndSec"] = json!(seconds(range.end));
+    }
+    Ok(ToolOutcome::json(&answer))
+}
+
+/// The part of the timeline between `rangeStartSec` (default 0) and `rangeEndSec` (default the end);
+/// `None` without either. Both ends are on project frames: the first frame at or after the time,
+/// so a cut that lies between two frames never shows the clip before it, and ranges that meet share no
+/// frame.
+fn export_range(project: &Project, args: &Value) -> Result<Option<ExportRange>, String> {
+    let (start, end) = (
+        opt_time(args, "rangeStartSec")?,
+        opt_time(args, "rangeEndSec")?,
+    );
+    if start.is_none() && end.is_none() {
+        return Ok(None);
+    }
+    let rate = project.settings.frame_rate;
+    let frame = rate.frame_duration().flicks();
+    let to_frame = |time: Time| {
+        let frames = (time.flicks() + frame - 1).div_euclid(frame);
+        Time::from_frames(frames, rate)
+    };
+    let length = project.duration();
+    let on_timeline = |time| to_frame(timeline_time(project, time));
+    let range = ExportRange {
+        start: start.map_or(Time::ZERO, on_timeline),
+        end: end.map_or(to_frame(length), on_timeline),
+    };
+    if range.start < Time::ZERO || range.start >= length || range.end > to_frame(length) {
+        return Err(format!(
+            "rangeStartSec and rangeEndSec must lie on the timeline (0 to {} s)",
+            seconds(length)
+        ));
+    }
+    if range.end <= range.start {
+        return Err("rangeEndSec must be at least one frame after rangeStartSec".into());
+    }
+    Ok(Some(range))
 }
 
 // ---- Shared helpers ---------------------------------------------------------------------------
@@ -1821,6 +1829,62 @@ mod tests {
         let show = app_core::command::ShowObjectRemoval::new(clip, id, false);
         doc.execute(Box::new(show)).unwrap();
         assert_eq!(removed(&doc), None);
+    }
+
+    #[test]
+    fn an_export_range_is_whole_frames_of_the_timeline() {
+        let (doc, _, second) = testing::document();
+        let mut project = doc.project().clone();
+        let rate = project.settings.frame_rate;
+        let frames = |project: &Project, args: Value| {
+            export_range(project, &args).map(|range| {
+                let range = range.expect("a range");
+                assert_eq!(
+                    range.start,
+                    Time::from_frames(range.start.to_frames(rate), rate)
+                );
+                assert_eq!(
+                    range.end,
+                    Time::from_frames(range.end.to_frames(rate), rate)
+                );
+                (range.start.to_frames(rate), range.end.to_frames(rate))
+            })
+        };
+        assert_eq!(export_range(&project, &json!({})), Ok(None));
+        let range = |start: f64, end: f64| json!({ "rangeStartSec": start, "rangeEndSec": end });
+        assert_eq!(frames(&project, range(1.033, 4.0)), Ok((31, 120)));
+        assert_eq!(
+            frames(&project, json!({ "rangeStartSec": 9 })),
+            Ok((270, 300))
+        );
+        assert_eq!(frames(&project, json!({ "rangeEndSec": 2 })), Ok((0, 60)));
+
+        for (start, end, key) in [
+            (4.0, 4.0, "rangeEndSec"),
+            (4.0, 3.0, "rangeEndSec"),
+            (-1.0, 3.0, "0 to 10 s"),
+            (10.0, 11.0, "0 to 10 s"),
+            (9.0, 10.5, "0 to 10 s"),
+        ] {
+            testing::assert_names(export_range(&project, &range(start, end)), key);
+        }
+
+        // A cut and an end between two frames: 5.01 s is after frame 150, 10.01 s after frame 300.
+        let main = project.main_index().unwrap();
+        let shift = Time::from_flicks(app_core::FLICKS_PER_SECOND / 100);
+        for clip in &mut project.tracks[main].clips {
+            if clip.id == second {
+                clip.start = clip.start + shift;
+            } else {
+                clip.duration = clip.duration + shift;
+            }
+        }
+        assert_eq!(frames(&project, range(0.0, 5.01)), Ok((0, 151)));
+        assert_eq!(frames(&project, range(5.01, 10.01)), Ok((151, 301)));
+        assert_eq!(
+            frames(&project, json!({ "rangeStartSec": 5.01 })),
+            Ok((151, 301))
+        );
     }
 
     #[test]

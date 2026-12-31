@@ -94,6 +94,8 @@ test("an AI client makes a whole video", async ({ page }, info) => {
     expect(video).toMatchObject({ codec_name: "h264", width: 1280, height: 720, pix_fmt: "yuv420p" });
     expect(rate(video?.avg_frame_rate)).toBeCloseTo(30, 1);
     expect(probe.streams.find((s) => s.codec_type === "audio")).toMatchObject({ codec_name: "aac" });
+    const part = ffprobe(edit.part.path).streams.find((s) => s.codec_type === "video");
+    expect(Number(part?.nb_frames)).toBe(edit.part.frames);
     expect(readFileSync(edit.srtPath, "utf8")).toContain("Pierwszy napis");
   } finally {
     mcp.close();
