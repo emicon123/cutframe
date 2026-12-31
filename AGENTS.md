@@ -18,7 +18,7 @@ Whatever can be done locally, prefer to do it locally. E.g. local tests are fast
 editors such as CapCut (nominative comparison only, see "Hard constraints"). Shipped product: **Windows 10/11
 x64** (the primary platform) with an easy NSIS installer (no admin rights) and automatic updates,
 and, since ADR-0010 (2026-11-30), **macOS 13+ on Apple Silicon** (`aarch64-apple-darwin`) as a
-second platform: an ad-hoc signed `.dmg` with automatic updates (port in progress, tasks 0420–0480). Development happens on Windows
+second platform: an ad-hoc signed `.dmg` with automatic updates (tasks 0420–0470). Development happens on Windows
 only (decision of 2026-11-22; no Mac is available): Linux and the Raspberry Pi are no longer
 development or CI platforms (ADR-0001 and ADR-0005 amendments). The legacy Linux code paths
 (`frames` preview mode) are still in the code but unmaintained on Linux.
@@ -51,8 +51,8 @@ prompts, commit messages, source UI strings) is in **English**. The UI also ship
   licence policy).
 - No CapCut names, logos or assets anywhere in the product.
 - The installer must not need admin rights (NSIS `currentUser`) and the app must update itself.
-  On macOS the bundle is ad-hoc signed and not notarized (no Apple Developer Program; task 0480 is
-  deferred); updates are verified by the updater's minisign signature on both platforms.
+  On macOS the bundle is ad-hoc signed and not notarized (no Apple Developer Program; task 0480 was
+  dropped on 2026-12-31); updates are verified by the updater's minisign signature on both platforms.
 - "Cutframe" (`app.cutframe.editor`) is the product name (confirmed 2026-11-29). Never change the
   identifier: that breaks updates and app-data paths.
 - Our own code is GPL-3.0-or-later (`LICENSE`, ADR-0007); dependencies stay permissive or LGPL-dynamic

@@ -12,7 +12,7 @@ the project model are Rust; the UI is a web frontend in WebView2 driven by typed
 is a native wgpu surface. Windows 10/11 x64 is the only platform the code supports today, and it
 stays the development and primary CI platform (ADR-0001 amendment of 2026-11-22). **Target.**
 macOS 13+ on Apple Silicon as a second shipping platform, ADR-0010, tasks
-0420–0480.
+0420–0470.
 
 The repository is a Cargo workspace plus a pnpm workspace:
 

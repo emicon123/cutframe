@@ -446,7 +446,7 @@ manual checks on a friend's Mac are occasional.
 | F2.109 | Hardware decode with VideoToolbox | 0450: copy-back first, zero copy (`CVPixelBuffer` → `IOSurface` → Metal → wgpu) only if needed. Software fallback for unsupported codecs and profiles, as on Windows | missing |
 | F2.110 | Export with VideoToolbox encoders (H.264, HEVC) | *LGPL.* 0460: `h264_videotoolbox` / `hevc_videotoolbox` first in the macOS chain, software VideoToolbox as the fallback, `hvc1` tag; Windows chain unchanged | missing |
 | F2.111 | macOS `.dmg` downloads with automatic updates | 0470: manual `macos-latest` CI job, ad-hoc signed `.app` + `.dmg` in the tagged release, `darwin-aarch64` in the one `latest.json` (minisign), bundle-swap install in `updater.rs`, `docs/install-macos.md` ("Open Anyway") | missing |
-| F2.112 | Developer ID signing and notarization (optional) | 0480: deferred, the user has not joined the Apple Developer Program (99 USD/year); ad-hoc builds from F2.111 need "Open Anyway" once per install | missing |
+| F2.112 | Developer ID signing and notarization (optional) | 0480: dropped 2026-12-31, the user will not pay for the Apple Developer Program (99 USD/year); ad-hoc builds from F2.111 need "Open Anyway" once per install | n/a |
 
 ---
 

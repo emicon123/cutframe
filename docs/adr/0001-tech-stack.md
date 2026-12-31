@@ -177,8 +177,8 @@ Decided by the user on 2026-11-29/30 (task 0410). Details and rejected options: 
 - **Principle 3 (zero copy)** applies to macOS only after the VideoToolbox zero-copy step (task
   0450); until then macOS copies decoded frames back to the CPU path.
 - **Code signing:** still none on Windows. On macOS the bundle is ad-hoc signed only; Developer ID
-  signing and notarization (task 0480) are deferred because the user has not joined the Apple
-  Developer Program.
+  signing and notarization (task 0480) were dropped on 2026-12-31: the user will not pay for the
+  Apple Developer Program.
 - **Quality gates:** `pnpm check` on the Windows machine stays the primary gate. The manual
   macOS CI job is the gate for macOS-specific changes and runs before every release tag;
   manual tests on a real Mac are occasional (ADR-0010 decision 10).

@@ -24,7 +24,7 @@ for *intent*. Say so in the task instead of silently following one of them.
 **Platforms.** Everything in this set describes **Windows 10/11 x64**, the primary platform and the
 only one the code supports today (D3D12 + WARP, Win32 child-window preview, D3D12VA decode, the
 Windows encoder chain, NSIS). **Target.** macOS 13+ on Apple Silicon as a second platform
-([ADR-0010](../adr/0010-macos-second-platform.md), tasks 0420–0480): Metal,
+([ADR-0010](../adr/0010-macos-second-platform.md), tasks 0420–0470): Metal,
 an `NSView` + `CAMetalLayer` preview with the same contract as the Win32 child window (`frames`
 as the macOS-only fallback), VideoToolbox decode and encode, our own LGPL FFmpeg dylibs, ad-hoc
 signed `.dmg` and the same updater feed. When a macOS task lands, the document for its area

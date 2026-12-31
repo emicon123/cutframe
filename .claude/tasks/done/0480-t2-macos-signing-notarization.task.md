@@ -3,9 +3,10 @@
 **Tier:** 2 · **Agents:** **user**, `devops` · **Depends on:** `0470`
 **Spec:** ADR-0010 (task 0410), ADR-0001 amendment "private use" (no code signing on Windows)
 
-**Status (2026-11-30, ADR-0010):** deferred. The user has not joined the Apple Developer Program;
-the ad-hoc signed builds from 0470 ship until the user decides otherwise. Do not start this task
-without that decision.
+**Status (2026-12-31): dropped, not implemented.** The user decided not to pay for an Apple Developer
+account, so nothing below was built. The macOS build stays ad-hoc signed and not notarized (task
+0470), and users allow it once with "Open Anyway" (`docs/install-macos.md`). The scope is kept only
+as a record, in case that decision ever changes.
 
 ## Why
 

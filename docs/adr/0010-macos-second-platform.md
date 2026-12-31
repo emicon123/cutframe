@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-11-30
 - **Amends:** ADR-0001 ("Amendment 2026-11-22: Windows is the only platform"), ADR-0005 (rule 1, §7)
-- **Tasks:** 0410 (this ADR), 0420–0470 (implementation), 0480 (optional, deferred)
+- **Tasks:** 0410 (this ADR), 0420–0470 (implementation), 0480 (dropped 2026-12-31)
 
 ## Context
 
@@ -106,9 +106,9 @@ on Windows. Cutframe is a hobby project (`CLAUDE.md` "Purpose"), so the port mus
    not notarized, so on first launch Gatekeeper blocks it until the user allows it once:
    System Settings → Privacy & Security → Open Anyway (macOS 15 removed the Control-click bypass),
    or `xattr -dr com.apple.quarantine /Applications/Cutframe.app`. `docs/install-macos.md`
-   documents this. Developer ID signing and notarization (task 0480) are **deferred**: they need
-   the Apple Developer Program, which the user has not joined, and the task stays optional until
-   the user decides otherwise.
+   documents this. Developer ID signing and notarization (task 0480) are **dropped**
+   (decision of 2026-12-31, deferred until then): they need the paid Apple Developer Program, which
+   the user will not join.
 9. **Updates: the existing updater, one feed.** `tauri-plugin-updater` updates the macOS bundle
    from a `Cutframe.app.tar.gz` signed with the existing minisign key
    (`TAURI_SIGNING_PRIVATE_KEY`). The minisign signature is independent of Apple code signing, so
@@ -178,8 +178,8 @@ Rejected:
   ADR-0005 "Rejected".
 - **Homebrew FFmpeg, or a third-party macOS build:** Homebrew links GPL x264/x265; other builds are
   either GPL, static, or not reproducible with a known configure line.
-- **Apple Developer ID signing and notarization now:** 99 USD per year, which the user has not
-  chosen to pay; kept as optional task 0480.
+- **Apple Developer ID signing and notarization now:** 99 USD per year, which the user will not
+  pay; task 0480 was dropped on 2026-12-31.
 - **A Mac development machine or a rented remote Mac as a gate:** cost and setup out of proportion for
   a hobby project; the manual CI job covers builds and tests.
 - **`cargo check --target <arch>-apple-darwin` on Windows as a gate:** the FFmpeg bindings and the
