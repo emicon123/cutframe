@@ -138,8 +138,9 @@ export function randomTracks(random: () => number): TrackView_Serialize[] {
   });
 }
 
+const KIND_KEYS = new Set<string | symbol>(["clip", "clipBorder", "clipLabel"]);
 const THEME = new Proxy({} as TimelineTheme, {
-  get: (_, key) => (key === "clip" ? THEME_CLIPS : `theme:${String(key)}`),
+  get: (_, key) => (KIND_KEYS.has(key) ? THEME_CLIPS : `theme:${String(key)}`),
 });
 const THEME_CLIPS = { video: "video", audio: "audio", text: "text", caption: "caption", adjustment: "adj" };
 
@@ -185,7 +186,16 @@ export const VIEWS = {
 };
 
 const METHODS = [
-  ...["arc", "beginPath", "bezierCurveTo", "clip", "closePath", "createLinearGradient", "drawImage"],
+  ...[
+    "arc",
+    "beginPath",
+    "bezierCurveTo",
+    "clearRect",
+    "clip",
+    "closePath",
+    "createLinearGradient",
+    "drawImage",
+  ],
   ...["fill", "fillRect", "fillText", "lineTo", "measureText", "moveTo", "rect", "restore", "roundRect"],
   ...["save", "setLineDash", "setTransform", "stroke", "strokeRect", "translate"],
 ];

@@ -3,6 +3,7 @@
  * (design `effects.md` §7, `captions.md` §2, `auto-highlights-edit.md` §8). `<Activity>` keeps the hidden tab's state (search, scroll)
  * while the other one shows.
  */
+import { Captions, Clapperboard, type LucideIcon, Sparkles, WandSparkles } from "lucide-react";
 import { Activity } from "react";
 
 import { AutoPanel } from "@/features/auto/AutoPanel";
@@ -14,6 +15,13 @@ import { cn } from "@/lib/utils";
 import { type LeftTab, useUiStore } from "@/stores/uiStore";
 
 const TABS: readonly LeftTab[] = ["media", "library", "captions", "auto"];
+
+const TAB_ICONS: Readonly<Record<LeftTab, LucideIcon>> = {
+  media: Clapperboard,
+  library: Sparkles,
+  captions: Captions,
+  auto: WandSparkles,
+};
 
 export function LeftPanel() {
   const tab = useUiStore((s) => s.leftTab);
@@ -40,22 +48,26 @@ function LeftPanelTabs({ current }: { current: LeftTab }) {
   const setTab = useUiStore((s) => s.setLeftTab);
   return (
     <div role="tablist" aria-label={t.leftPanel.tabs} className="flex items-center gap-1">
-      {TABS.map((tab) => (
-        <button
-          key={tab}
-          type="button"
-          role="tab"
-          aria-selected={tab === current}
-          data-testid={`left-panel-${tab}`}
-          className={cn(
-            "rounded-md px-2 py-0.5 font-semibold text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-            tab === current && "bg-accent text-foreground",
-          )}
-          onClick={() => setTab(tab)}
-        >
-          {t.leftPanel[tab]}
-        </button>
-      ))}
+      {TABS.map((tab) => {
+        const Icon = TAB_ICONS[tab];
+        return (
+          <button
+            key={tab}
+            type="button"
+            role="tab"
+            aria-selected={tab === current}
+            data-testid={`left-panel-${tab}`}
+            className={cn(
+              "flex h-13 min-w-13 flex-col items-center justify-center gap-1 rounded-lg px-1.5 font-medium focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+              tab === current ? "active-soft" : "text-muted-foreground hover:text-foreground",
+            )}
+            onClick={() => setTab(tab)}
+          >
+            <Icon className="size-4" aria-hidden />
+            {t.leftPanel[tab]}
+          </button>
+        );
+      })}
     </div>
   );
 }

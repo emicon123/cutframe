@@ -30,8 +30,8 @@ function frame(): number {
   frames = new Map();
   log.length = 0;
   act(() => due.forEach((callback) => callback(now)));
-  // The background is filled once per draw.
-  return log.filter((line) => line === "fillRect(0,0,1500,400)").length;
+  // The canvas is cleared once per draw.
+  return log.filter((line) => line === "clearRect(0,0,1500,400)").length;
 }
 
 const apply = (state: ProjectState) => act(() => useProjectStore.getState().apply(state));

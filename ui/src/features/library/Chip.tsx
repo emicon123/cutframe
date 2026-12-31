@@ -25,8 +25,9 @@ export function Chip({
       aria-pressed={tab ? undefined : active}
       data-testid={testId}
       className={cn(
-        "shrink-0 rounded-md px-1.5 py-0.5 text-2xs font-semibold text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-        active && "bg-accent text-foreground",
+        "shrink-0 rounded-md px-1.5 py-0.5 text-2xs font-semibold focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+        // Kind tabs use the gold active style, category filter pills the cyan toggle (task 1340).
+        active ? (tab ? "active-soft" : "toggle-on") : "text-muted-foreground hover:text-foreground",
       )}
       onClick={onClick}
     >

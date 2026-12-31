@@ -55,6 +55,29 @@ flowchart LR
 └ StatusBar: GPU, preview mode, GPU notice, auto captions progress, version ───┘
 ```
 
+- **Theme ("Kosmos, calm", task 1340).** Colours, radii and fonts are tokens in
+  `ui/src/index.css` (oklch; dark only). The editor root and the home screen use `app-ground` (a
+  still radial navy gradient plus a cyan horizon glow); `features/editor/Backdrop.tsx` draws a
+  sacred-geometry SVG and eight bokeh dots behind the panels (`aria-hidden`, no pointer input).
+  The figure turns once per 240 s only while `playheadStore.state === "playing"` (CSS
+  `animation-play-state`, re-rendered only on start/stop) and never under
+  `prefers-reduced-motion`. Panels are floating cards (`panel-card`: 14px radius, 1px `--border`,
+  soft shadow) with 8px padding and 8px gaps in which the resize handles live (invisible at rest,
+  a `--border` line on hover/drag). Panels are 84% opaque `--panel` / 86% `--timeline`, with no
+  `backdrop-filter` (WebView2 repaint cost); sticky headers use `--panel-solid`. Accents: muted
+  gold `--primary` (selection, focus ring, active tab via `active-soft`) and muted cyan `--cyan`
+  (toggles via `toggle-on`, filter pills, the saved and GPU dots, the timeline zoom slider). Only
+  three things glow: Export and Play (`hero`, a gold→pink gradient) and the playhead. The timeline
+  renderer reads per-kind `--clip-<kind>`, `--clip-<kind>-border` and `--clip-<kind>-label`, draws
+  the selected clip as a 1.5px gold frame with `--clip-selected-glow`, and the playhead as a
+  gold→cyan (`--playhead` → `--playhead-end`) line with a triangle cap and "root" curves at its
+  foot; the canvas is cleared each frame so the translucent timeline panel shows through. The
+  preview picture box is inset from the panel edge and its frame is a box-shadow, so the native
+  slot keeps the box's exact rect; `--preview-bg` stays near black. Fonts: Geist Variable (UI,
+  canvas labels) and Geist Mono Variable (`font-mono`: timecodes), bundled via
+  `@fontsource-variable/*`. Text on panels keeps at least 4.5:1 (`--muted-foreground` #9aa7d0,
+  `--muted-foreground-min` #8c9ac4).
+
 - **Voiceover** (F2.78, `features/voiceover/`, design `audio-basics.md` §6.4): Insert → Record
   voiceover… (also the timeline toolbar microphone, a toggle) sets `uiStore.voiceoverOpen`, and
   `VoiceoverPanel` replaces the inspector (and the history panel) in the right column.

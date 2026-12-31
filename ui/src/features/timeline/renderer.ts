@@ -73,11 +73,20 @@ export type TimelineTheme = {
   ruler: string;
   rulerText: string;
   tick: string;
+  /** The playhead: gold at the top, fading to `playheadEnd` at the bottom, with a soft glow. */
   playhead: string;
+  playheadEnd: string;
+  playheadGlow: string;
   clipText: string;
   selected: string;
+  /** The soft glow round a selected clip's outline. */
+  selectedGlow: string;
   snapLine: string;
   clip: Record<TrackKind, string>;
+  /** 1px outline of clips, per track kind. */
+  clipBorder: Record<TrackKind, string>;
+  /** Clip name and length, per track kind. */
+  clipLabel: Record<TrackKind, string>;
   /** Waveform bars on clips. */
   wave: string;
   /** Strip behind the waveform under a video clip's filmstrip. */
@@ -86,15 +95,28 @@ export type TimelineTheme = {
   labelShade: string;
   /** Pill behind the speed, reverse and freeze badges (text in `clipText`). */
   badge: string;
-  /** Transition blocks on cuts (task 0550). */
+  /** Transition blocks on cuts (task 0550), and their outline. */
   transition: string;
+  transitionBorder: string;
   /** Volume line on clips with sound (halo in `badge`). */
   volume: string;
-  /** Compound clips (F2.90). */
+  /** Compound clips (F2.90), and their outline. */
   compound: string;
+  compoundBorder: string;
   /** The strip of heavy parts on the ruler. */
   cache: Record<RenderCacheState, string>;
 };
+
+/** `--clip-<kind><suffix>` for every track kind. */
+function kindTokens(v: (name: string) => string, suffix: string): Record<TrackKind, string> {
+  return {
+    video: v(`--clip-video${suffix}`),
+    audio: v(`--clip-audio${suffix}`),
+    text: v(`--clip-text${suffix}`),
+    caption: v(`--clip-caption${suffix}`),
+    adjustment: v(`--clip-adjustment${suffix}`),
+  };
+}
 
 /** Reads the colour tokens from CSS custom properties defined in `index.css`. */
 export function readTheme(element: Element): TimelineTheme {
@@ -112,23 +134,24 @@ export function readTheme(element: Element): TimelineTheme {
     rulerText: v("--muted-foreground"),
     tick: v("--border"),
     playhead: v("--playhead"),
+    playheadEnd: v("--playhead-end"),
+    playheadGlow: v("--playhead-glow"),
     clipText: v("--foreground"),
     selected: v("--clip-selected"),
+    selectedGlow: v("--clip-selected-glow"),
     snapLine: v("--snap-line"),
-    clip: {
-      video: v("--clip-video"),
-      audio: v("--clip-audio"),
-      text: v("--clip-text"),
-      caption: v("--clip-caption"),
-      adjustment: v("--clip-adjustment"),
-    },
+    clip: kindTokens(v, ""),
+    clipBorder: kindTokens(v, "-border"),
+    clipLabel: kindTokens(v, "-label"),
     wave: v("--clip-wave"),
     waveBand: v("--clip-wave-band"),
     labelShade: v("--clip-label-shade"),
     badge: v("--clip-badge"),
     transition: v("--clip-transition"),
+    transitionBorder: v("--clip-transition-border"),
     volume: v("--clip-volume"),
     compound: v("--clip-compound"),
+    compoundBorder: v("--clip-compound-border"),
     cache: {
       needed: v("--cache-needed"),
       rendering: v("--cache-rendering"),
@@ -193,6 +216,8 @@ export type ClipProducts = {
   waveforms: { get(item: MediaView_Serialize, index: number): PeakLevels | null };
 };
 
+/** Corner radius of a clip body. */
+const CLIP_RADIUS = 8;
 /** Opacity of the clips on a muted or hidden track (`trackDimmed`). */
 const DIMMED_ALPHA = 0.4;
 /** Clips narrower than this get no link or group marker. */
@@ -232,8 +257,8 @@ export function playheadX(time: number, viewport: Viewport, width: number): numb
 export function drawTimeline(ctx: CanvasRenderingContext2D, scene: Scene) {
   const { width, height, tracks, viewport, theme } = scene;
   const trackHeight = sceneTrackHeight(scene);
-  ctx.fillStyle = theme.background;
-  ctx.fillRect(0, 0, width, height);
+  // The panel behind the canvas paints the (translucent) timeline background.
+  ctx.clearRect(0, 0, width, height);
 
   tracks.forEach((track, index) => {
     const top = trackTop(index, trackHeight);
@@ -263,23 +288,57 @@ export function drawTimeline(ctx: CanvasRenderingContext2D, scene: Scene) {
   if (scene.markers) drawMarkers(ctx, scene.markers, scene);
 
   const x = playheadX(scene.playhead, viewport, width);
-  if (x !== null) {
-    ctx.strokeStyle = theme.playhead;
-    ctx.lineWidth = 1;
+  if (x !== null) drawPlayhead(ctx, x, height, theme);
+}
+
+/** Half the width of the playhead's triangle cap, and its height. */
+const PLAYHEAD_CAP_HALF = 7;
+const PLAYHEAD_CAP_HEIGHT = 12;
+/** The "roots" at the playhead's foot: half their width and their height. */
+const ROOTS_HALF = 60;
+const ROOTS_HEIGHT = 30;
+
+/**
+ * The playhead (task 1340): a 1.5px line from gold to cyan with a soft glow, a gold downward
+ * triangle on top and thin roots at the bottom, cyan to the left and gold to the right.
+ */
+function drawPlayhead(ctx: CanvasRenderingContext2D, x: number, height: number, theme: TimelineTheme) {
+  ctx.save();
+  const line = ctx.createLinearGradient(0, 0, 0, height);
+  line.addColorStop(0, theme.playhead);
+  line.addColorStop(1, theme.playheadEnd);
+  ctx.shadowColor = theme.playheadGlow;
+  ctx.shadowBlur = 8;
+  ctx.strokeStyle = line;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(x, 0);
+  ctx.lineTo(x, height);
+  ctx.stroke();
+  ctx.fillStyle = theme.playhead;
+  ctx.beginPath();
+  ctx.moveTo(x - PLAYHEAD_CAP_HALF, 0);
+  ctx.lineTo(x + PLAYHEAD_CAP_HALF, 0);
+  ctx.lineTo(x, PLAYHEAD_CAP_HEIGHT);
+  ctx.closePath();
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.globalAlpha = 0.8;
+  ctx.lineWidth = 1;
+  const top = height - ROOTS_HEIGHT;
+  for (const [side, color] of [
+    [-1, theme.playheadEnd],
+    [1, theme.playhead],
+  ] as const) {
+    ctx.strokeStyle = color;
     ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, height);
+    ctx.moveTo(x, top);
+    ctx.bezierCurveTo(x, top + 18, x + side * 30, top + 12, x + side * ROOTS_HALF, height);
+    ctx.moveTo(x, top + 8);
+    ctx.bezierCurveTo(x + side * 3, top + 20, x + side * 18, top + 22, x + side * 32, height);
     ctx.stroke();
-    ctx.fillStyle = theme.playhead;
-    ctx.beginPath();
-    ctx.moveTo(x - 6, 0);
-    ctx.lineTo(x + 6, 0);
-    ctx.lineTo(x + 6, 8);
-    ctx.lineTo(x, 14);
-    ctx.lineTo(x - 6, 8);
-    ctx.closePath();
-    ctx.fill();
   }
+  ctx.restore();
 }
 
 function drawRuler(ctx: CanvasRenderingContext2D, { width, viewport, theme }: Scene) {
@@ -293,7 +352,7 @@ function drawRuler(ctx: CanvasRenderingContext2D, { width, viewport, theme }: Sc
 
   ctx.strokeStyle = theme.tick;
   ctx.fillStyle = theme.rulerText;
-  ctx.font = "11px 'Inter Variable', sans-serif";
+  ctx.font = "11px 'Geist Variable', sans-serif";
   ctx.textBaseline = "top";
   ctx.beginPath();
   for (let time = first, i = Math.round(first / minor); time <= end; time += minor, i++) {
@@ -341,7 +400,7 @@ function drawClips(ctx: CanvasRenderingContext2D, track: TrackView, top: number,
     ctx.globalAlpha = alpha;
     ctx.fillStyle = offline ? theme.offline : clipFill(clip, track.kind, theme);
     ctx.beginPath();
-    ctx.roundRect(x + 0.5, top + BODY_TOP, Math.max(2, w - 1), body, 6);
+    ctx.roundRect(x + 0.5, top + BODY_TOP, Math.max(2, w - 1), body, CLIP_RADIUS);
     ctx.fill();
     ctx.save();
     ctx.clip();
@@ -349,22 +408,23 @@ function drawClips(ctx: CanvasRenderingContext2D, track: TrackView, top: number,
     else if (fromMedia) drawClipMedia(ctx, clip, source.media, track.kind, x, w, top, scene);
     else if (source.kind === "compound") drawCompoundEdges(ctx, x, w, top + BODY_TOP, body, theme);
     // F1.36: the name, and the length under it (with the offline note for a missing file).
-    ctx.fillStyle = theme.clipText;
-    ctx.font = "500 12px 'Inter Variable', sans-serif";
+    const label = theme.clipLabel[track.kind];
+    ctx.fillStyle = label;
+    ctx.font = "500 12px 'Geist Variable', sans-serif";
     ctx.textBaseline = "top";
     const left = Math.max(x, 0) + 8;
     const sign = source.kind === "compound" ? COMPOUND_SIGN_WIDTH + 5 : 0;
-    if (sign > 0) drawCompoundSign(ctx, left, top + 15, theme.clipText);
+    if (sign > 0) drawCompoundSign(ctx, left, top + 15, label);
     ctx.fillText(clipLabel(clip), left + sign, top + 9);
     const duration = scene.durationText(clip.duration);
-    ctx.font = "500 11px 'Inter Variable', sans-serif";
+    ctx.font = "500 11px 'Geist Variable', sans-serif";
     ctx.globalAlpha = 0.75 * alpha;
     ctx.fillText(duration, left, top + 27);
     ctx.globalAlpha = alpha;
     let after = left + ctx.measureText(duration).width + 8;
     if (offline) {
       ctx.fillStyle = theme.invalid;
-      ctx.font = "600 11px 'Inter Variable', sans-serif";
+      ctx.font = "600 11px 'Geist Variable', sans-serif";
       ctx.fillText(scene.offlineLabel, after, top + 27);
       after += ctx.measureText(scene.offlineLabel).width + 8;
     }
@@ -376,13 +436,24 @@ function drawClips(ctx: CanvasRenderingContext2D, track: TrackView, top: number,
     drawClipMarkers(ctx, clip, x, w, top, height, theme);
     if (hasVolumeLine(clip)) drawVolumeLine(ctx, clip, x, w, top, scene, alpha, track.locked);
     ctx.restore();
+    // The clip's own 1px outline, inside its edge.
+    ctx.strokeStyle = source.kind === "compound" ? theme.compoundBorder : theme.clipBorder[track.kind];
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(x + 1, top + BODY_TOP + 0.5, Math.max(1, w - 2), body - 1, CLIP_RADIUS);
+    ctx.stroke();
     ctx.globalAlpha = 1;
     if (scene.selected.has(clip.id)) {
+      // A single gold frame with a soft glow.
+      ctx.save();
       ctx.strokeStyle = theme.selected;
-      ctx.lineWidth = 2;
+      ctx.shadowColor = theme.selectedGlow;
+      ctx.shadowBlur = 14;
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.roundRect(x + 1.5, top + BODY_TOP + 1, Math.max(2, w - 3), body - 2, 5);
+      ctx.roundRect(x + 1.25, top + BODY_TOP + 0.75, Math.max(2, w - 2.5), body - 1.5, CLIP_RADIUS);
       ctx.stroke();
+      ctx.restore();
     }
     const marks = scene.keyframes?.get(clip.id);
     if (marks) drawDiamonds(ctx, clip.start, marks, diamondY(top, height), scene);
@@ -430,6 +501,11 @@ function drawTransitions(
     ctx.beginPath();
     ctx.roundRect(x0, rows.y0, x1 - x0, rowHeight, 4);
     ctx.fill();
+    if (!transition.missing) {
+      ctx.strokeStyle = theme.transitionBorder;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
     ctx.clip();
     ctx.globalAlpha = alpha;
     for (const band of missingBands(cut.time, transition.duration, cut.left.handles, cut.right.handles)) {
@@ -607,7 +683,7 @@ function drawReadout(
   readout: { x: number; y: number; text: string },
   { width, theme }: Scene,
 ) {
-  ctx.font = "600 11px 'Inter Variable', sans-serif";
+  ctx.font = "600 11px 'Geist Variable', sans-serif";
   ctx.textBaseline = "middle";
   const textWidth = ctx.measureText(readout.text).width;
   const pillWidth = textWidth + BADGE_PADDING * 2;
@@ -752,7 +828,7 @@ function drawBadges(
   theme: TimelineTheme,
 ) {
   if (badges.length === 0) return;
-  ctx.font = "600 10px 'Inter Variable', sans-serif";
+  ctx.font = "600 10px 'Geist Variable', sans-serif";
   ctx.textBaseline = "middle";
   let left = x;
   for (const badge of badges) {

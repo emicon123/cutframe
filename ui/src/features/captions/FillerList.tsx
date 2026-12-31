@@ -142,7 +142,7 @@ export function FillerList({
             const on = group.filter((match) => isChecked(match, switched)).length;
             return (
               <section key={tier} aria-label={tf.tiers[tier]}>
-                <header className="sticky top-0 z-10 flex flex-col border-b bg-panel px-3 py-1.5 text-xs font-medium">
+                <header className="sticky top-0 z-10 flex flex-col border-b bg-panel-solid px-3 py-1.5 text-xs font-medium">
                   <CheckField
                     label={`${tf.tiers[tier]} (${group.length})`}
                     checked={on > 0}

@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { usePreviewOccluder } from "@/features/preview/occlusion";
 import { t } from "@/i18n";
+import { cn } from "@/lib/utils";
 import { useProjectStore } from "@/stores/projectStore";
 
 import { exportSubtitles, importSubtitles } from "./captionActions";
@@ -92,8 +93,8 @@ function ModeSwitch({ mode }: { mode: CaptionMode }) {
         <Button
           key={each}
           size="xs"
-          variant={mode === each ? "secondary" : "ghost"}
-          className="min-w-0 flex-1"
+          variant="ghost"
+          className={cn("min-w-0 flex-1", mode === each && "active-soft")}
           aria-pressed={mode === each}
           data-testid={`captions-mode-${each}`}
           onClick={() => setCaptionMode(each)}
