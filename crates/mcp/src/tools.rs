@@ -25,7 +25,7 @@ pub fn all_tools() -> Vec<ToolDefinition> {
     vec![
         ToolDefinition {
             name: "get_project_summary",
-            description: "Read the open Cutframe project summary: resolution, fps, duration in seconds, playhead position, file path and unsaved changes, tracks (top to bottom, with muted/hidden/locked), clips (IDs, names, start/end in seconds, speed or speed curve points (x 0..=10000 over the clip, speed in percent), text, effects, transition into the next clip, shape style, colour, names of removedObjects), media count, undo/redo availability, and the YouTube metadata (title, description, hashtags, chapters) once it is written. A clip's transform, volume, keyframes (atSec on the timeline) and in/out/combo animations are listed only when set: a value that is missing is the default (centred, scale 1, opacity 1, no crop, volume 1).",
+            description: "Read the open Cutframe project summary: resolution, fps, duration in seconds, playhead position, file path and unsaved changes, tracks (top to bottom, with muted/hidden/locked), clips (IDs, names, start/end in seconds, speed or speed curve points (x 0..=10000 over the clip, speed in percent), text, effects, transition into the next clip, shape style, colour, names of removedObjects), media and marker counts, undo/redo availability, and the YouTube metadata (title, description, hashtags, chapters) once it is written. A clip's transform, volume, keyframes (atSec on the timeline) and in/out/combo animations are listed only when set: a value that is missing is the default (centred, scale 1, opacity 1, no crop, volume 1).",
             input_schema: empty_object_schema(),
         },
         ToolDefinition {
@@ -219,12 +219,12 @@ pub fn all_tools() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "get_transcript",
-            description: "Read existing caption/transcript clips on the timeline with timestamps in seconds and optional word timings.",
+            description: "Read the caption and text clips on the timeline: text, startSec and endSec, word timings, and line, the number of the clip on its track (from 1). line does not depend on startSec and endSec, so a long video can be read in parts; it changes when captions are added, removed or moved past each other, clipId does not.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "startSec": { "type": "number", "minimum": 0.0 },
-                    "endSec": { "type": "number", "minimum": 0.0 }
+                    "startSec": { "type": "number", "minimum": 0.0, "description": "Only lines that end after this time (default: from the start)." },
+                    "endSec": { "type": "number", "minimum": 0.0, "description": "Only lines that start before this time (default: to the end). Read a long video in parts." }
                 },
                 "additionalProperties": false
             }),
@@ -386,7 +386,7 @@ pub fn all_tools() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "export_video",
-            description: "Export the timeline to an MP4 video file using Cutframe's GPU/hardware export pipeline.",
+            description: "Export the timeline, or the part between rangeStartSec and rangeEndSec, to an MP4 video file using Cutframe's GPU/hardware export pipeline. The picture has the project's format: for a vertical Short call set_project_format first and check it with capture_frame_at. One export runs at a time; when the answer says running, poll get_job_status before the next one.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -394,10 +394,54 @@ pub fn all_tools() -> Vec<ToolDefinition> {
                     "resolution": { "type": "string", "enum": ["project", "480p", "720p", "1080p", "1440p", "2160p"], "description": "Output resolution (default: project)." },
                     "codec": { "type": "string", "enum": ["h264", "hevc"], "description": "Video codec (default: h264)." },
                     "quality": { "type": "string", "enum": ["low", "recommended", "high"], "description": "Encoding quality preset (default: recommended)." },
+                    "rangeStartSec": { "type": "number", "minimum": 0.0, "description": "Timeline time of the first frame to export (default: the start). Rounded to a project frame." },
+                    "rangeEndSec": { "type": "number", "exclusiveMinimum": 0.0, "description": "Timeline time where the export stops, at most the project's duration (default: the end). The frame at this time is not exported." },
                     "overwrite": { "type": "boolean", "description": "Overwrite outputPath if it already exists (default: false)." },
                     "waitSec": { "type": "number", "minimum": 0.0, "maximum": 300.0, "description": "Max seconds to wait for export completion before returning jobId (default: 30)." }
                 },
                 "required": ["outputPath"],
+                "additionalProperties": false
+            }),
+        },
+        // ---- Timeline markers ----
+        ToolDefinition {
+            name: "list_markers",
+            description: "List the markers on the timeline ruler in time order: markerId, atSec, label and color. Markers inside clips (such as beats) are not listed.",
+            input_schema: empty_object_schema(),
+        },
+        ToolDefinition {
+            name: "add_markers",
+            description: "Add markers to the timeline ruler (all of them are one undo step), for example at the start and end of each moment worth a Short. The user sees them on the ruler and in the markers panel; they do not change the video, and do not move when the cut changes. Returns the new markers.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "markers": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "atSec": { "type": "number", "minimum": 0.0, "description": "Timeline time, at most the project's duration; rounded to a project frame." },
+                                "label": { "type": "string", "description": "A short name; an empty one shows the time." },
+                                "color": { "type": "string", "description": "Hex colour like #22C55E (default: amber)." }
+                            },
+                            "required": ["atSec", "label"],
+                            "additionalProperties": false
+                        }
+                    }
+                },
+                "required": ["markers"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "clear_markers",
+            description: "Remove markers from the timeline ruler (one undo step): those in markerIds, or all of them without it. Name the ones you added, so that the user's own markers stay.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "markerIds": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Ids from add_markers or list_markers (default: every timeline marker)." }
+                },
                 "additionalProperties": false
             }),
         },

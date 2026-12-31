@@ -1,6 +1,6 @@
 # MCP Server & Local AI Connector
 
-- **Status:** Implemented (2026-12-11), tasks `0900` and `0910`; extended to a whole edit (2026-12-27), task `0920`, and to the YouTube texts (2026-12-29), task `0990` (§6.3). Deviations from the proposal are marked **Implemented** below.
+- **Status:** Implemented (2026-12-11), tasks `0900` and `0910`; extended to a whole edit (2026-12-27), task `0920`, and to the YouTube texts (2026-12-29), task `0990` (§6.3), and to picking and exporting moments (2026-12-31), task `1000` (§6.4). Deviations from the proposal are marked **Implemented** below.
 - **Scope:** Local Model Context Protocol (MCP) server and authenticated app bridge enabling any MCP-compatible host (**Claude Desktop** on Claude Pro, **Claude Code**, **OpenAI Codex**, **Antigravity**, etc.) to inspect and edit the open Cutframe project live with full undo/redo.
 
 ---
@@ -157,13 +157,13 @@ All timestamps and durations in MCP schemas are `f64` **seconds** (`startSec`, `
 | Tool | Purpose | Undoable |
 |---|---|---|
 | `capture_frame_at` | Renders the frame at `atSec` (default: current playhead) offscreen via the engine render graph (same path as `/preview/frame`), downscales to max 1280px wide, encodes PNG/JPEG, and returns MCP `ImageContent`. Never crosses Tauri JSON IPC. | No |
-| `get_transcript` | Returns existing STT/caption segments (`clipId` or timeline range) with `startSec`, `endSec`, `text`. | No |
+| `get_transcript` | Returns existing STT/caption segments (all, or those in a timeline range) with `line` (§6.4), `startSec`, `endSec`, `text` and word times. | No |
 | `generate_captions` | Triggers local Whisper STT job (`ADR-0011`) on target audio/timeline and returns when ready (or status). | Yes (when captions added) |
 | `add_text` / `update_text` | Creates or updates a text clip (`text`, `startSec`, `durationSec`, style/position). | Yes |
 | `set_clip_volume` / `set_clip_speed` | Adjusts clip audio gain/mute or playback speed. | Yes |
 | `apply_effect` | Applies an installed effect from `EffectCatalog` (`ADR-0008`). | Yes |
 | `set_project_format` | Sets canvas aspect/resolution preset (e.g. `16:9`, `9:16`, `1:1`). | Yes |
-| `export_video` | Starts export with preset (`youtube_1080p`, `shorts_1080x1920`, etc.) and `outputPath` (rejects overwriting existing files unless `overwrite: true`). | No |
+| `export_video` | Starts export with preset (`youtube_1080p`, `shorts_1080x1920`, etc.) and `outputPath` (rejects overwriting existing files unless `overwrite: true`); a part of the timeline with `rangeStartSec` / `rangeEndSec` (§6.4). | No |
 
 #### Task `0920` — A Whole Edit
 
@@ -223,7 +223,7 @@ Every tool below is argument mapping over a command that the UI already uses; no
 - Keyframes on effect, filter and adjustment parameters (F2.55); moving keyframes in time (F2.58): remove and set again.
 - Flip, fit mode, blend mode, masks, chroma key, blur regions and tracking.
 - Saved styles, looks, text templates and presets (F2.16, F2.17, F2.19, F2.28 tiles, F2.35): pass the explicit style and parameters.
-- Clipboard (F1.46), replace media (F1.51), detach audio (F1.50), markers, groups, compound clips, multicam, audio sync, beats.
+- Clipboard (F1.46), replace media (F1.51), detach audio (F1.50), clip markers (F2.89), groups, compound clips, multicam, audio sync, beats.
 - Audio processing beyond volume and speed: EQ, compressor, denoise, ducking, voiceover, text to speech.
 - Stabilisation, auto reframe, scene cuts, frame blending, colour management, LUT import.
 - Playback, timeline zoom, selection and pointer gestures: they are the user's view, not the edit.
@@ -272,6 +272,43 @@ Sources for YouTube's rules (read 2026-12-29): [chapters](https://support.google
 [hashtags](https://support.google.com/youtube/answer/6390658),
 [title and description](https://developers.google.com/youtube/data/reference/rest/v3/videos).
 
+### 6.4 Moments: markers, transcript lines and range export (task `1000`, F4.12, F4.13)
+
+The AI client reads the transcript, picks the best moments, marks them and exports each one. Prompts are in
+[`mcp-recipes.md`](mcp-recipes.md) (5 and 6). The *Auto* tab (`auto-highlights-edit.md`) does this without a client.
+
+| Tool | Model command / shared IPC helper | Undoable | Features |
+|---|---|---|---|
+| `list_markers` (read only) | `Project.markers` | No | F2.88 |
+| `add_markers` | `Batch` of `AddMarker` | Yes, one step per call | F2.88 |
+| `clear_markers` | `Batch` of `RemoveMarker` | Yes, one step per call | F2.88 |
+| `get_transcript`: `line`, `startSec`, `endSec` | the project view | No | F4.12 |
+| `export_video`: `rangeStartSec`, `rangeEndSec` | `ExportRange` of `start_session` | No | F2.100 |
+
+**Decisions**
+
+- **A moment is two markers**, its start and its end, tied by label and colour. A range in the project model would need a
+  schema change and its own UI; the user can drag a marker and ask for the export again.
+- **Only markers of the timeline.** Clip markers hold the beats of music. `get_project_summary` has `markerCount`, and
+  `list_markers` the rest. `clear_markers` takes the ids to remove, so that the user's own markers can stay; without
+  ids it removes all, and an empty list is an error.
+- **All or nothing.** One bad marker (named by its index) and none is added. A time past the end of the video is refused.
+- **`line` is the number of the clip on its track, from 1**, whatever part is asked for. A translated track pairs with
+  its source by it (task `1010`). It is a position, not an identity: it changes when captions are added or removed.
+  Edits take the `clipId`.
+- **An exported range is whole project frames**, from the first frame at or after `rangeStartSec` to the last one before
+  `rangeEndSec`. The engine alone would start with the frame that contains the time, which can still show the clip
+  before the cut. Frames come from the same render graph as `capture_frame_at`. A range that leaves the timeline is
+  refused, where the engine would shorten it; ranges of different calls may overlap.
+- **No `aspectRatio` argument.** The client calls `set_project_format`, looks at the result with `capture_frame_at`,
+  exports, and goes back with `undo`. Another format needs another framing of the clips, so an override at the export
+  would give a picture that nobody has seen. A running export keeps the project as it was at its start.
+- **One range per call, one export at a time.** The client polls `get_job_status`. The cover of task `1005` becomes one more
+  optional argument of `export_video`, next to the range.
+- **No project per Short:** `save_project_as` is there for a client that wants one.
+- **An open compound clip** makes a range an error: the export is of the main timeline, the times a client reads
+  are of the compound clip.
+
 ---
 
 ## 7. Engine, Threading & Security Rules
@@ -293,7 +330,7 @@ Sources for YouTube's rules (read 2026-12-29): [chapters](https://support.google
   - `src-tauri` unit tests: seconds↔flicks round-trips (including `MAX_IPC_FLICKS` rejection), bad-token bridge rejection, `mcp.json` round trip and token uniqueness, client snippets.
   - `crates/mcp` tests: the stdio server against a fake bridge, verifying `initialize`, `tools/list`, `tools/call` and error framing.
   - `ui` Vitest: Preferences tabs and EN + PL key parity (`Translations` makes a missing key a type error; the parity test checks the tables line up).
-  - `e2e/specs/36-mcp-edit.spec.ts`: a real `cutframe --mcp` process makes a whole video in the running app (import, cut, dissolve, keyframes, animations, mute, shape, title, adjustment layer, subtitles, save, export, reopen), with undo and redo checked in the editor after each edit. Uses real footage when `CUTFRAME_TEST_MEDIA` is set.
+  - `e2e/specs/36-mcp-edit.spec.ts`: a real `cutframe --mcp` process makes a whole video in the running app (import, cut, dissolve, keyframes, animations, mute, shape, title, adjustment layer, subtitles, markers, save, export of the whole and of a range, reopen), with undo and redo checked in the editor after each edit. Uses real footage when `CUTFRAME_TEST_MEDIA` is set.
   - `devops`: `cargo deny --all-features check`; the CLI ships inside the existing `cutframe` binary, so NSIS and the macOS `.app` need no extra asset.
 
 ---
@@ -306,7 +343,8 @@ Sources for YouTube's rules (read 2026-12-29): [chapters](https://support.google
    - `capture_frame_at`, `get_transcript`, `generate_captions`, text/audio/speed/effect/format/export tools, Tauri IPC status/config commands + `pnpm bindings`, Preferences UI (EN + `ui/src/i18n/pl.ts`), update `docs/architecture/`.
 3. **`done/0920-t3-mcp-e2e-completion.task.md`** (`architect` → `backend`): the tools of §6.2 "A Whole Edit", the fuller summary, the catalog/dispatch parity test and the end-to-end scenario.
 4. **`done/0990-t3-mcp-ai-authoring.task.md`** (`architect` → `backend` → `frontend`): §6.3 and `mcp-recipes.md`.
-5. **`1020-t3-mcpb-desktop-extension.task.md`** (`devops` → `backend`): Claude Desktop `.mcpb` extension bundle (§10).
+5. **`done/1000-t3-mcp-agent-clipping.task.md`** (`architect` → `backend`): §6.4 and the recipes 5 and 6.
+6. **`1020-t3-mcpb-desktop-extension.task.md`** (`devops` → `backend`): Claude Desktop `.mcpb` extension bundle (§10).
 
 ---
 

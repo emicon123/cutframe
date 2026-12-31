@@ -101,6 +101,8 @@ export class McpClient {
 export type McpEdit = {
   projectPath: string;
   exportPath: string;
+  /** The export of a range, and how many frames it has to have. */
+  part: { path: string; frames: number };
   srtPath: string;
   durationSec: number;
   /** Frames taken on the way, by name. */
@@ -242,6 +244,28 @@ export async function editThroughMcp(
     expect(answer.issues.length).toBeGreaterThan(0);
   });
 
+  // The moments of task 1000: marked, read and exported on their own.
+  const partEnd = Math.floor(cut * 30) / 30;
+  await edit("markers", async () => {
+    await mcp.call("add_markers", {
+      markers: [
+        { atSec: partEnd, label: "Short 1 end", color: "#22c55e" },
+        { atSec: 0, label: "Short 1", color: "#22c55e" },
+      ],
+    });
+  });
+  const { markers } = await mcp.call("list_markers");
+  expect(markers.map((m: { label: string }) => m.label)).toEqual(["Short 1", "Short 1 end"]);
+  expect(await mcp.refusal("add_markers", { markers: [{ atSec: end + 5, label: "x" }] })).toContain(
+    "outside the timeline",
+  );
+  await edit("clear a marker", async () => {
+    const answer = await mcp.call("clear_markers", { markerIds: [markers[1].markerId] });
+    expect(answer).toMatchObject({ removed: 1, markerCount: 1 });
+  });
+  const { segments: lines } = await mcp.call("get_transcript", { startSec: 0.55, endSec: 0.95 });
+  expect(lines).toContainEqual(expect.objectContaining({ line: 2, text: "Drugi", trackKind: "caption" }));
+
   const srtPath = join(outDir, "mcp-out.srt");
   await mcp.call("export_subtitles", { path: srtPath, overwrite: true });
   expect(await mcp.refusal("export_subtitles", { path: srtPath })).toContain("overwrite");
@@ -255,18 +279,26 @@ export async function editThroughMcp(
   expect(existsSync(saved.filePath)).toBe(true);
   await mcp.call("save_project");
 
+  const exportVideo = async (args: Json) => {
+    let done = await mcp.call("export_video", {
+      resolution: "720p",
+      overwrite: true,
+      waitSec: 240,
+      ...args,
+    });
+    for (let i = 0; done.status === "running" && i < 5; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      done = { ...done, ...(await mcp.call("get_job_status", { jobId: done.jobId })) };
+    }
+    expect(done).toMatchObject({ status: "done" });
+  };
   const exportPath = join(outDir, "mcp-export.mp4");
-  let done = await mcp.call("export_video", {
-    outputPath: exportPath,
-    resolution: "720p",
-    overwrite: true,
-    waitSec: 240,
-  });
-  for (let i = 0; done.status === "running" && i < 5; i++) {
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-    done = { ...done, ...(await mcp.call("get_job_status", { jobId: done.jobId })) };
-  }
-  expect(done).toMatchObject({ status: "done" });
+  await exportVideo({ outputPath: exportPath });
+  const partPath = join(outDir, "mcp-part.mp4");
+  await exportVideo({ outputPath: partPath, rangeStartSec: 0, rangeEndSec: partEnd });
+  expect(
+    await mcp.refusal("export_video", { outputPath: partPath, overwrite: true, rangeStartSec: end + 5 }),
+  ).toContain("rangeStartSec");
 
   const before = await summary();
   await mcp.call("new_project", { name: "Next" });
@@ -276,5 +308,12 @@ export async function editThroughMcp(
   expect(reopened.tracks).toEqual(before.tracks);
   expect(reopened.metadata).toEqual(before.metadata);
   expect(reopened.metadata.hashtags).toEqual(["wideo", "test"]);
-  return { projectPath: saved.filePath, exportPath, srtPath, durationSec: reopened.durationSec, frames };
+  return {
+    projectPath: saved.filePath,
+    exportPath,
+    part: { path: partPath, frames: Math.round(partEnd * 30) },
+    srtPath,
+    durationSec: reopened.durationSec,
+    frames,
+  };
 }
