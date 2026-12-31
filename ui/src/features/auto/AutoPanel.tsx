@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { t } from "@/i18n";
+import { cn } from "@/lib/utils";
 import { type AutoMode, useUiStore } from "@/stores/uiStore";
 
 import { AutoEditView } from "./AutoEditView";
@@ -27,8 +28,11 @@ export function AutoPanel({ tabs }: { tabs?: ReactNode }) {
           <Button
             key={each}
             size="xs"
-            variant={mode === each ? "secondary" : "ghost"}
-            className="h-auto min-h-6 min-w-0 flex-1 py-0.5 whitespace-normal"
+            variant="ghost"
+            className={cn(
+              "h-auto min-h-6 min-w-0 flex-1 py-0.5 whitespace-normal",
+              mode === each && "active-soft",
+            )}
             aria-pressed={mode === each}
             data-testid={`auto-mode-${each}`}
             onClick={() => setMode(each)}

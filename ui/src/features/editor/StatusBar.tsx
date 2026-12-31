@@ -24,10 +24,14 @@ export function StatusBar() {
   const transcription = useCaptionStore((s) => (s.job && !s.dialogOpen ? statusText(s.job) : null));
 
   return (
-    <footer className="flex h-6 shrink-0 items-center gap-3 border-t bg-panel px-3 text-xs text-muted-foreground">
+    <footer className="-my-1 flex h-6 shrink-0 items-center gap-3 px-3 text-xs text-muted-foreground">
       {info && (
         <>
           <span className="flex items-center gap-1.5">
+            <span
+              aria-hidden
+              className={cn("size-1.5 shrink-0 rounded-full", info.gpu ? "bg-cyan" : "bg-muted-foreground")}
+            />
             <Cpu className="size-3.5" aria-hidden />
             {info.gpu ? t.status.gpu(info.gpu.adapter, info.gpu.backend) : t.status.noGpu}
             {info.gpu?.software && ` (${t.status.software})`}

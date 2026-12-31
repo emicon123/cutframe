@@ -1,71 +1,140 @@
 @import "tailwindcss";
 @import "tw-animate-css";
-@import "@fontsource-variable/inter";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
 
 @custom-variant dark (&:is(.dark *));
 
 /* Dark-first editor theme. Components use these tokens only; never hard-code colors. */
+/*
+ * "Kosmos, calm" (task 1340): a deep cosmic-navy ground, floating panels, muted gold for selection
+ * and focus, muted cyan for toggles. Only the Export and Play buttons (`hero`) and the playhead
+ * glow. Text on panels keeps at least 4.5:1 (the darkest text grey is `--muted-foreground-min`).
+ * Dark-first editor theme. Components use these tokens only; never hard-code colors.
+ */
 :root,
 .dark {
-  --background: oklch(0.16 0.008 285);
-  --foreground: oklch(0.94 0.005 285);
-  --card: oklch(0.2 0.009 285);
-  --card-foreground: oklch(0.94 0.005 285);
-  --popover: oklch(0.21 0.01 285);
-  --popover-foreground: oklch(0.94 0.005 285);
-  --primary: oklch(0.68 0.19 292);
-  --primary-foreground: oklch(0.99 0 0);
-  --secondary: oklch(0.26 0.01 285);
-  --secondary-foreground: oklch(0.94 0.005 285);
-  --muted: oklch(0.24 0.009 285);
-  --muted-foreground: oklch(0.68 0.012 285);
-  --accent: oklch(0.29 0.014 285);
-  --accent-foreground: oklch(0.97 0.005 285);
-  --destructive: oklch(0.64 0.21 25);
-  --warning: oklch(0.8 0.15 80);
-  --success: oklch(0.72 0.15 155);
-  --border: oklch(0.28 0.01 285);
-  --input: oklch(0.3 0.01 285);
-  --ring: oklch(0.68 0.19 292);
-  --radius: 0.5rem;
+  /* #04061a: the darkest stop of the app ground; solid surfaces that need it. */
+  --background: oklch(0.135 0.045 272.7);
+  /* #eaf0ff */
+  --foreground: oklch(0.955 0.021 268.4);
+  /* rgba(9,14,38,0.84) */
+  --card: oklch(0.175 0.05 271.5 / 0.84);
+  --card-foreground: oklch(0.955 0.021 268.4);
+  /* #0e1534: menus, popovers, dialogs. Text #c8d2f0. */
+  --popover: oklch(0.21 0.062 270.7);
+  --popover-foreground: oklch(0.866 0.043 270.9);
+  /* Muted gold #d9a04e: selection, active tab, focus ring. Dark text #1a0b24 on it. */
+  --primary: oklch(0.744 0.12 74);
+  --primary-foreground: oklch(0.186 0.052 310);
+  /* Gold text on dark (#ecc283) and its soft active background with a 1px inset edge. */
+  --primary-text: oklch(0.837 0.094 77.1);
+  --primary-soft: oklch(0.744 0.12 74 / 0.12);
+  --primary-edge: oklch(0.744 0.12 74 / 0.35);
+  /* Muted cyan #67bfd4: toggles, filter pills, the saved and GPU dots, the zoom slider. */
+  --cyan: oklch(0.758 0.09 215.2);
+  --cyan-text: oklch(0.87 0.058 212.9);
+  --cyan-soft: oklch(0.758 0.09 215.2 / 0.12);
+  --cyan-edge: oklch(0.758 0.09 215.2 / 0.28);
+  /* Surfaces tinted with rgba(140,170,230,…) over the panels. */
+  --secondary: oklch(0.738 0.094 263.7 / 0.1);
+  --secondary-foreground: oklch(0.866 0.043 270.9);
+  --muted: oklch(0.738 0.094 263.7 / 0.07);
+  /* #9aa7d0 (section labels, hints); never darker than #8c9ac4 for text. */
+  --muted-foreground: oklch(0.733 0.061 271.1);
+  --muted-foreground-min: oklch(0.69 0.064 270.3);
+  --accent: oklch(0.738 0.094 263.7 / 0.1);
+  --accent-foreground: oklch(0.955 0.021 268.4);
+  --destructive: oklch(0.66 0.17 22);
+  --warning: oklch(0.86 0.13 95);
+  --success: oklch(0.76 0.12 160);
+  /* rgba(140,170,230,0.12) */
+  --border: oklch(0.738 0.094 263.7 / 0.12);
+  --input: oklch(0.738 0.094 263.7 / 0.12);
+  --ring: oklch(0.744 0.12 74);
+  /* Controls 8–10px; panels use `--radius-panel`. */
+  --radius: 0.625rem;
+
+  /* The hero gradient: only the Export and Play buttons. */
+  --hero-1: oklch(0.921 0.096 88.5);
+  --hero-2: oklch(0.822 0.154 74.3);
+  --hero-3: oklch(0.781 0.142 357.6);
+  --hero-foreground: oklch(0.186 0.052 310);
+  --hero-glow: oklch(0.822 0.154 74.3 / 0.45);
+
+  /* The app ground behind the panels: #101c50 → #08103a → #04061a, and a cyan horizon glow. */
+  --ground-1: oklch(0.254 0.096 268.6);
+  --ground-2: oklch(0.199 0.082 269);
+  --ground-3: oklch(0.135 0.045 272.7);
+  --ground-glow: oklch(0.758 0.09 215.2 / 0.18);
+  --ground-glow-fade: oklch(0.758 0.09 215.2 / 0.04);
+  /* Sacred-geometry backdrop strokes (cyan, gold, violet) and bokeh dots. */
+  --geometry-cyan: oklch(0.758 0.09 215.2);
+  --geometry-gold: oklch(0.744 0.12 74);
+  --geometry-violet: oklch(0.635 0.21 288.9);
 
   /* Editor-specific */
-  --panel: oklch(0.19 0.008 285);
-  --timeline: oklch(0.17 0.008 285);
-  --track: oklch(0.21 0.009 285);
-  --track-alt: oklch(0.195 0.009 285);
-  --track-main: oklch(0.235 0.018 292);
-  --ruler: oklch(0.23 0.01 285);
-  --playhead: oklch(0.72 0.2 15);
+  --panel: oklch(0.175 0.05 271.5 / 0.84);
+  /* The panel colour fully opaque: sticky headers over scrolled content. */
+  --panel-solid: oklch(0.175 0.05 271.5);
+  --panel-shadow: oklch(0.08 0.03 272 / 0.55);
+  --timeline: oklch(0.156 0.047 271.1 / 0.86);
+  --track: oklch(0.738 0.094 263.7 / 0.04);
+  --track-alt: oklch(0.738 0.094 263.7 / 0.02);
+  --track-main: oklch(0.744 0.12 74 / 0.05);
+  --ruler: oklch(0.19 0.055 271);
+  /* Playhead line: gold to cyan, with a soft gold glow. */
+  --playhead: oklch(0.852 0.139 78.9);
+  --playhead-end: oklch(0.758 0.09 215.2);
+  --playhead-glow: oklch(0.852 0.139 78.9 / 0.55);
   /* Strip on the ruler: heavy parts not rendered, being rendered and ready for the preview. */
-  --cache-needed: oklch(0.72 0.17 50);
-  --cache-rendering: oklch(0.65 0.17 250);
-  --cache-ready: oklch(0.72 0.17 150);
-  --clip-video: oklch(0.55 0.15 292);
-  --clip-audio: oklch(0.6 0.13 165);
-  --clip-text: oklch(0.7 0.14 75);
-  --clip-caption: oklch(0.62 0.12 230);
-  --clip-adjustment: oklch(0.6 0.12 330);
-  --clip-compound: oklch(0.5 0.1 262);
-  --clip-transition: oklch(0.78 0.12 200);
+  --cache-needed: oklch(0.7 0.13 50);
+  --cache-rendering: oklch(0.64 0.12 255);
+  --cache-ready: oklch(0.72 0.12 155);
+  /* Clip fill, 1px border and label colour per track kind. */
+  --clip-video: oklch(0.311 0.107 268.2);
+  --clip-video-border: oklch(0.679 0.11 265.9 / 0.35);
+  --clip-video-label: oklch(0.922 0.037 268.9);
+  --clip-audio: oklch(0.758 0.09 215.2 / 0.1);
+  --clip-audio-border: oklch(0.758 0.09 215.2 / 0.35);
+  --clip-audio-label: oklch(0.9 0.042 213.3);
+  --clip-text: oklch(0.744 0.12 74 / 0.16);
+  --clip-text-border: oklch(0.744 0.12 74 / 0.45);
+  --clip-text-label: oklch(0.88 0.07 80.1);
+  --clip-caption: oklch(0.653 0.127 312 / 0.14);
+  --clip-caption-border: oklch(0.703 0.108 309.9 / 0.38);
+  --clip-caption-label: oklch(0.895 0.038 309.6);
+  --clip-adjustment: oklch(0.68 0.12 0 / 0.14);
+  --clip-adjustment-border: oklch(0.72 0.11 0 / 0.4);
+  --clip-adjustment-label: oklch(0.9 0.04 0);
+  --clip-compound: oklch(0.33 0.09 292);
+  --clip-compound-border: oklch(0.68 0.11 292 / 0.4);
+  --clip-transition: oklch(0.758 0.09 215.2 / 0.14);
+  --clip-transition-border: oklch(0.758 0.09 215.2 / 0.4);
   /* Waveform bars on clips, the strip behind them under a filmstrip, and the label shade. */
-  --clip-wave: oklch(0.95 0.03 165 / 0.8);
-  --clip-wave-band: oklch(0.16 0.02 285 / 0.75);
-  --clip-label-shade: oklch(0.1 0.005 285 / 0.7);
+  --clip-wave: oklch(0.758 0.09 215.2 / 0.85);
+  --clip-wave-band: oklch(0.156 0.047 271.1 / 0.75);
+  --clip-label-shade: oklch(0.12 0.04 271 / 0.7);
   /* Pill behind the speed, reverse and freeze badges on clips. */
-  --clip-badge: oklch(0.1 0.005 285 / 0.72);
+  --clip-badge: oklch(0.12 0.04 271 / 0.75);
   /* Volume line on clips with sound, drawn over the waveform with a dark halo. */
-  --clip-volume: oklch(0.86 0.15 65);
-  /* Outline of selected clips and the marquee, and the snap indicator line. */
-  --clip-selected: oklch(0.97 0.005 285);
-  --snap-line: oklch(0.86 0.16 95);
-  --preview-bg: oklch(0.1 0.005 285);
+  --clip-volume: oklch(0.88 0.1 80);
+  /* Outline of selected clips (with a soft gold glow) and the marquee. */
+  --clip-selected: oklch(0.744 0.12 74);
+  --clip-selected-glow: oklch(0.744 0.12 74 / 0.3);
+  /* The snap indicator line. */
+  --snap-line: oklch(0.9 0.08 200);
+  /* Near black: the native preview letterboxes in black. */
+  --preview-bg: oklch(0.1 0.01 272);
   /* The master limiter's gain-reduction bar on the master meter. */
-  --limiter: oklch(0.72 0.17 50);
+  --limiter: oklch(0.7 0.13 50);
+  /* Native scrollbar thumbs, tinted like the borders. */
+  --scrollbar: oklch(0.738 0.094 263.7 / 0.28);
 }
 
 @theme inline {
-  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -87,6 +156,11 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-panel: var(--panel);
+  --color-panel-solid: var(--panel-solid);
+  --color-primary-text: var(--primary-text);
+  --color-cyan: var(--cyan);
+  --color-cyan-text: var(--cyan-text);
+  --color-muted-foreground-min: var(--muted-foreground-min);
   --color-timeline: var(--timeline);
   --color-preview-bg: var(--preview-bg);
   --color-clip-audio: var(--clip-audio);
@@ -105,6 +179,73 @@
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
+  /* Floating editor panels. */
+  --radius-panel: 14px;
+}
+
+/* The app ground (task 1340): still, behind the floating panels of the editor and the home screen. */
+@utility app-ground {
+  background-color: var(--ground-3);
+  background-image:
+    radial-gradient(ellipse at 50% 100%, var(--ground-glow), var(--ground-glow-fade) 45%, transparent 70%),
+    radial-gradient(ellipse at 50% 38%, var(--ground-1), var(--ground-2) 35%, var(--ground-3) 75%);
+}
+
+/* A floating editor panel: 14px radius, 1px border, a soft dark shadow. Its content sets the
+   translucent `bg-panel` / `bg-timeline`; no backdrop-filter (WebView2 repaint cost). */
+@utility panel-card {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  box-shadow: 0 8px 24px var(--panel-shadow);
+}
+
+/* Only the Export and Play buttons: the bright gold to pink gradient with a gold glow. */
+@utility hero {
+  background-image: linear-gradient(115deg, var(--hero-1), var(--hero-2) 45%, var(--hero-3) 85%);
+  color: var(--hero-foreground);
+  box-shadow: 0 0 22px var(--hero-glow);
+}
+
+/* The active tab or segment: soft gold background, 1px gold inset edge, gold text. No glow. */
+@utility active-soft {
+  background-color: var(--primary-soft);
+  box-shadow: inset 0 0 0 1px var(--primary-edge);
+  color: var(--primary-text);
+}
+
+/* A toggle that is on (snapping, ripple trim, loop, filter pills): the cyan version. */
+@utility toggle-on {
+  background-color: var(--cyan-soft);
+  box-shadow: inset 0 0 0 1px var(--cyan-edge);
+  color: var(--cyan-text);
+}
+
+/* The sacred-geometry backdrop turns once per 240 s, only while the preview plays
+   (`data-playing`), and never with reduced motion. Paused, it keeps its angle. */
+.geometry-backdrop {
+  transform: translate(-50%, -50%);
+  animation: geometry-turn 240s linear infinite;
+  animation-play-state: paused;
+}
+
+.geometry-backdrop[data-playing] {
+  animation-play-state: running;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .geometry-backdrop {
+    animation: none;
+  }
+}
+
+@keyframes geometry-turn {
+  from {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
 }
 
 /* A package preview strip (design `effects.md` §9.2): `--fx-frames` frames side by side, animated
@@ -130,6 +271,10 @@
 @layer base {
   * {
     @apply border-border outline-ring/50;
+    scrollbar-color: var(--scrollbar) transparent;
+  }
+  html {
+    color-scheme: dark;
   }
   html,
   body,

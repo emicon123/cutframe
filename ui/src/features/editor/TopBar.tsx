@@ -27,7 +27,13 @@ function ExportButton({ ctx }: { ctx: ActionContext }) {
       <TooltipTrigger asChild>
         {/* The span keeps the tooltip working while the button is disabled. */}
         <span tabIndex={disabled ? 0 : -1}>
-          <Button size="sm" disabled={disabled} onClick={action.run} data-testid="action-export">
+          <Button
+            size="sm"
+            disabled={disabled}
+            onClick={action.run}
+            data-testid="action-export"
+            className="rounded-lg hero px-4 font-semibold hover:brightness-105 disabled:shadow-none"
+          >
             <Download className="size-4" aria-hidden />
             {t.topBar.export}
           </Button>
@@ -40,14 +46,27 @@ function ExportButton({ ctx }: { ctx: ActionContext }) {
 
 export function TopBar() {
   const name = useProjectStore((s) => s.state?.project.name);
+  const dirty = useProjectStore((s) => s.state?.dirty ?? false);
   const ctx = useActionContext();
 
   return (
-    <header className="flex h-11 shrink-0 items-center gap-2 border-b bg-panel px-3">
+    <header className="flex h-12 shrink-0 items-center gap-2 panel-card bg-panel px-3">
       <img src="/logo.svg" alt="" className="size-6" />
       <span className="font-semibold">{t.app.name}</span>
       <span className="text-muted-foreground">/</span>
       <span className="truncate">{name === undefined ? name : displayProjectName(name)}</span>
+      {/* The saved state: a cyan dot once saved, a hollow one with unsaved changes (the window
+          title marks them with "*" for assistive technology). */}
+      {name !== undefined && (
+        <span
+          aria-hidden
+          className={
+            dirty
+              ? "size-2 shrink-0 rounded-full border border-muted-foreground"
+              : "size-2 shrink-0 rounded-full bg-cyan"
+          }
+        />
+      )}
 
       <div className="ml-4">
         <MainMenu />

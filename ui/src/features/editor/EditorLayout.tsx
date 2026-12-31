@@ -10,6 +10,7 @@ import { VoiceoverPanel } from "@/features/voiceover/VoiceoverPanel";
 import { closeVoiceover } from "@/features/voiceover/voiceoverStore";
 import { type PanelKey, useUiStore } from "@/stores/uiStore";
 
+import { Backdrop } from "./Backdrop";
 import { HistoryPanel } from "./HistoryPanel";
 import { LeftPanel } from "./LeftPanel";
 import { LAYOUT_IDS, layoutStorage, PANEL_REFS } from "./layout";
@@ -40,7 +41,9 @@ export function EditorLayout() {
   // While a voiceover take runs, only the Voiceover panel takes input (audio-basics.md §6.4).
   const recording = useUiStore((s) => s.recording);
   return (
-    <div className="flex h-full flex-col" data-testid="editor">
+    // Floating panels over the still app ground (task 1340): 8px round the editor and between panels.
+    <div className="relative isolate flex h-full flex-col gap-2 app-ground p-2" data-testid="editor">
+      <Backdrop />
       <div className="contents" inert={recording}>
         <TopBar />
       </div>
@@ -75,25 +78,27 @@ function PanelGroups({ recording }: { recording: boolean }) {
         >
           <ResizablePanel
             id="panel-media-bin"
-            defaultSize="22%"
+            defaultSize="20%"
             minSize="14%"
             maxSize="40%"
             collapsible
             panelRef={PANEL_REFS.mediaBin}
             onResize={onMediaBinResize}
           >
-            <div className="h-full" inert={recording}>
+            <div className="h-full panel-card" inert={recording}>
               <LeftPanel />
             </div>
           </ResizablePanel>
           <ResizableHandle />
-          <ResizablePanel id="panel-preview" defaultSize="56%" minSize="30%">
-            <PreviewArea />
+          <ResizablePanel id="panel-preview" defaultSize="61%" minSize="30%">
+            <div className="h-full panel-card">
+              <PreviewArea />
+            </div>
           </ResizablePanel>
           <ResizableHandle />
           <ResizablePanel
             id="panel-inspector"
-            defaultSize="22%"
+            defaultSize="19%"
             minSize="14%"
             maxSize="40%"
             collapsible
@@ -101,7 +106,7 @@ function PanelGroups({ recording }: { recording: boolean }) {
             onResize={onInspectorResize}
           >
             {/* Beside the preview, never over it: no preview occluder needed. */}
-            <div className="flex h-full flex-col">
+            <div className="flex h-full flex-col panel-card">
               <div className="min-h-0 flex-1">{voiceoverOpen ? <VoiceoverPanel /> : <Inspector />}</div>
               {historyPanelOpen && !voiceoverOpen && (
                 <div className="flex h-2/5 min-h-32 flex-col">
@@ -114,7 +119,7 @@ function PanelGroups({ recording }: { recording: boolean }) {
       </ResizablePanel>
       <ResizableHandle />
       <ResizablePanel id="panel-timeline" defaultSize="38%" minSize="20%" collapsible>
-        <div className="h-full" inert={recording}>
+        <div className="h-full panel-card" inert={recording}>
           <Timeline />
         </div>
       </ResizablePanel>

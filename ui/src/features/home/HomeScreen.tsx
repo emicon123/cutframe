@@ -47,8 +47,8 @@ export function HomeScreen({ recent = appRecent }: { recent?: Recent }) {
   };
 
   return (
-    <div className="flex h-full flex-col bg-background" data-testid="home-screen">
-      <header className="flex h-11 shrink-0 items-center gap-2 border-b bg-panel px-3">
+    <div className="flex h-full flex-col gap-2 app-ground p-2" data-testid="home-screen">
+      <header className="flex h-12 shrink-0 items-center gap-2 panel-card bg-panel px-3">
         <img src="/logo.svg" alt="" className="size-6" />
         <span className="font-semibold">{t.app.name}</span>
       </header>

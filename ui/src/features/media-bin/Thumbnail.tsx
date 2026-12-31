@@ -212,7 +212,7 @@ function WaveformThumb({ item }: { item: MediaView_Serialize }) {
         const ratio = window.devicePixelRatio || 1;
         element.width = Math.max(1, Math.round(element.clientWidth * ratio));
         element.height = Math.max(1, Math.round(element.clientHeight * ratio));
-        const color = getComputedStyle(element).getPropertyValue("--clip-audio").trim();
+        const color = getComputedStyle(element).getPropertyValue("--clip-wave").trim();
         drawWaveform(element, waveform.peaks, color);
       };
       draw();

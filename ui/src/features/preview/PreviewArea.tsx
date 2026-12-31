@@ -77,12 +77,17 @@ export function PreviewArea() {
 
   return (
     <div
-      className={cn("flex h-full flex-col bg-panel", fullScreen && "fixed inset-0 z-40")}
+      className={cn("flex h-full flex-col", fullScreen ? "fixed inset-0 z-40 bg-background" : "bg-panel")}
       data-testid="preview-area"
       data-full-screen={fullScreen || undefined}
     >
       <SourceBar />
-      <div ref={pictureRef} className="relative min-h-0 flex-1 bg-preview-bg">
+      {/* The picture box, inset from the panel edge: a thin frame and a soft dark shadow (box shadows, so the slot keeps the box's exact rect) outside
+          the slot, so the native preview (which covers the slot) never hides them. */}
+      <div
+        ref={pictureRef}
+        className="relative mx-2 mt-2 min-h-0 flex-1 bg-preview-bg shadow-[0_0_0_1px_var(--border),0_10px_30px_var(--panel-shadow)]"
+      >
         {mode === "native" && <NativePreviewSlot picture={pictureRef} />}
         {mode === "frames" && <FramePreview />}
         {mode === "unavailable" && <PreviewMessage text={t.preview.unavailable} />}
@@ -289,7 +294,7 @@ function TransportBar() {
   const length = source ? (source.media?.duration ?? null) : timelineLength;
 
   return (
-    <div className="grid h-11 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 border-t px-3">
+    <div className="grid h-14 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 px-3">
       <span className="flex items-center gap-1.5 font-mono text-sm tabular-nums">
         <PlayheadTimecode rate={rate} source={source?.id ?? null} />
         {length !== null && (
@@ -321,7 +326,7 @@ function TransportBar() {
           tooltip={actionTooltip(play, ctx)}
           disabled={!isEnabled(play, ctx)}
           onClick={play.run}
-          variant="secondary"
+          variant="hero"
         >
           {ctx.playing ? <Pause className="size-4" aria-hidden /> : <Play className="size-4" aria-hidden />}
         </TransportButton>
@@ -388,19 +393,23 @@ function TransportButton({
   disabled: boolean;
   onClick: () => void;
   pressed?: boolean;
-  variant: "secondary" | "ghost";
+  /** `hero`: the Play button, a 40px round button with the hero gradient (task 1340). */
+  variant: "hero" | "ghost";
   children: ReactNode;
 }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <Button
-          variant={variant}
-          size="icon"
+          variant={variant === "hero" ? "default" : "ghost"}
+          size={variant === "hero" ? "icon-lg" : "icon"}
           aria-label={label}
           aria-pressed={pressed}
           data-testid={testId}
-          className={cn(pressed && "bg-accent text-primary")}
+          className={cn(
+            variant === "hero" && "rounded-full hero hover:brightness-105 disabled:shadow-none",
+            pressed && "toggle-on",
+          )}
           disabled={disabled}
           onClick={onClick}
         >
@@ -589,5 +598,5 @@ function PlayheadTimecode({ rate, source }: { rate: FrameRate; source: MediaId |
     return playheadStore.subscribe(show);
   }, [rate, source]);
 
-  return <span ref={ref} data-testid="playhead-timecode" />;
+  return <span ref={ref} className="text-primary-text" data-testid="playhead-timecode" />;
 }

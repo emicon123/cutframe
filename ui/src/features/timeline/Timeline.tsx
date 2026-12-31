@@ -379,7 +379,7 @@ function ActionButton({ id, icon: Icon }: { id: ActionId; icon: ComponentType<{ 
           aria-label={actionLabel(action, ctx)}
           aria-pressed={checked}
           data-testid={`action-${id}`}
-          className={cn(checked && "bg-accent text-primary")}
+          className={cn(checked && "toggle-on")}
           disabled={!isEnabled(action, ctx)}
           onClick={action.run}
         >
@@ -451,7 +451,7 @@ function SnappingToggle() {
           size="sm"
           aria-pressed={snapping}
           aria-label={t.timeline.snapping}
-          className={cn(snapping && "bg-accent text-primary")}
+          className={cn(snapping && "toggle-on")}
           onClick={() => setSnapping(!snapping)}
         >
           <Magnet className="size-3.5" aria-hidden />
@@ -474,7 +474,7 @@ function RippleTrimToggle() {
           size="sm"
           aria-pressed={rippleTrim}
           aria-label={t.timeline.rippleTrim}
-          className={cn(rippleTrim && "bg-accent text-primary")}
+          className={cn(rippleTrim && "toggle-on")}
           onClick={() => setRippleTrim(!rippleTrim)}
         >
           <FoldHorizontal className="size-3.5 rotate-90" aria-hidden />
@@ -497,7 +497,7 @@ function MarkersToggle() {
           size="sm"
           aria-pressed={open}
           aria-label={t.view.markersPanel}
-          className={cn(open && "bg-accent text-primary")}
+          className={cn(open && "toggle-on")}
           onClick={() => setOpen(!open)}
         >
           <Flag className="size-3.5" aria-hidden />
@@ -521,7 +521,7 @@ function MixerToggle() {
           aria-pressed={open}
           aria-label={t.view.mixer}
           data-testid="mixer-toggle"
-          className={cn(open && "bg-accent text-primary")}
+          className={cn(open && "toggle-on")}
           onClick={() => setOpen(!open)}
         >
           <SlidersVertical className="size-3.5" aria-hidden />
@@ -582,6 +582,7 @@ function ZoomSlider() {
         <div className="w-28 px-1">
           <Slider
             aria-label={t.timeline.zoom}
+            className="[&_[data-slot=slider-range]]:bg-cyan [&_[data-slot=slider-thumb]]:border-cyan"
             min={0}
             max={ZOOM_SLIDER_STEPS}
             step={1}

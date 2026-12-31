@@ -94,7 +94,7 @@ coupled (`rsmpeg`, `rusty_ffmpeg`).
 | IPC | `tauri-specta` / `specta` | `=2.0.0-rc.29` / `=2.0.0-rc.28`, `specta-typescript =0.0.15` |
 | UI | React / Vite / TypeScript | React 19.3, Vite 8, TypeScript 6 (with a TypeScript 7 alias for checks) |
 | UI | Tailwind / Radix / Zustand | Tailwind v4 via `@tailwindcss/vite`, `radix-ui` 1.8, Zustand 5 |
-| UI | Panels / icons / fonts | `react-resizable-panels` 4, `lucide-react`, `@fontsource-variable/inter` |
+| UI | Panels / icons / fonts | `react-resizable-panels` 4, `lucide-react`, `@fontsource-variable/geist` + `@fontsource-variable/geist-mono` |
 | Tooling | Node / pnpm | Node ≥ 26, `pnpm@12.25.1` (Node 26 ships no corepack) |
 | Tests | Rust: `insta`, `proptest`, `tempfile`; UI: Vitest, Testing Library (`user-event`, `jest-dom`), jsdom | `cargo test`, `vitest run`; `pnpm --dir ui test:coverage` (v8). `cargo-nextest` is an optional faster local runner, not part of CI |
 | Speech | `whisper-rs` | 0.16 (`raw-api`, `tracing_backend`); builds whisper.cpp with CMake through the `cmake` crate: `CMAKE`, else the first `cmake.exe` on `PATH`, else the Visual Studio IDE's bundled CMake; generator = newest Visual Studio (VS 18 needs CMake ≥ 4.2, VS 2022 Build Tools' 3.31 lacks it). `pnpm check:toolchain` (`scripts/check-toolchain.ps1`) checks the pair; CI runs it as a step |

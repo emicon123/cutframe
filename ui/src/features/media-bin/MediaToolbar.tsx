@@ -70,7 +70,7 @@ export function MediaToolbar({
         aria-pressed={byContent}
         title={t.mediaBin.content.modeTip}
         data-testid="media-search-content"
-        className={cn(byContent && "bg-accent text-accent-foreground")}
+        className={cn(byContent && "toggle-on")}
         onClick={() => setSearch(byContent ? "name" : "content")}
       >
         <ScanEye aria-hidden />
@@ -189,7 +189,7 @@ function LayoutToggle() {
           aria-label={t.mediaBin.layout[layout]}
           title={t.mediaBin.layout[layout]}
           aria-pressed={current === layout}
-          className={cn(current === layout && "bg-accent text-accent-foreground")}
+          className={cn(current === layout && "active-soft")}
           onClick={() => setLayout(layout)}
         >
           <Icon aria-hidden />
