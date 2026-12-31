@@ -158,6 +158,9 @@ type UiStore = {
   /** The same for "Remove background" in the AI menu (F4.01). */
   cutoutRequested: boolean;
   setCutoutRequested: (requested: boolean) => void;
+  /** The same for "Retouch…" (F4.07, F4.08). */
+  retouchRequested: boolean;
+  setRetouchRequested: (requested: boolean) => void;
   /** The same for "Upscale…" (F4.05). */
   upscaleRequested: boolean;
   setUpscaleRequested: (requested: boolean) => void;
@@ -244,6 +247,8 @@ export const useUiStore = create<UiStore>()((set) => ({
   setRemovalRequested: (removalRequested) => set({ removalRequested }),
   cutoutRequested: false,
   setCutoutRequested: (cutoutRequested) => set({ cutoutRequested }),
+  retouchRequested: false,
+  setRetouchRequested: (retouchRequested) => set({ retouchRequested }),
   upscaleRequested: false,
   setUpscaleRequested: (upscaleRequested) => set({ upscaleRequested }),
   requestClipRename: () => set((s) => ({ renameClipRequest: s.renameClipRequest + 1 })),

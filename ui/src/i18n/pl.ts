@@ -68,6 +68,7 @@ export const pl: Translations = {
     connectClaude: "Połącz z Claude Desktop…",
     contentSearch: "Szukaj ujęć po treści",
     removeBackground: "Usuń tło…",
+    retouch: "Retusz twarzy i sylwetki…",
   },
   defaultNames: {
     project: "Projekt bez nazwy",

@@ -123,6 +123,8 @@ handles are those of the mask (`PreviewLayout.mask`; the clip's mask comes first
 
 ## 6. UI
 
+*AI → Retouch face and body…* opens the inspector with this section in view.
+
 `RetouchSection.tsx`; `features/retouch/retouchStore.ts` mirrors `CutoutStates.faces` and holds the running job,
 `retouchActions.ts` does an edit first and then `startFaceAnalysis`. All controls are switches, buttons, sliders and colour fields
 that the keyboard reaches.

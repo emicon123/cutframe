@@ -4,7 +4,7 @@
  * Below the faces, whether they were found, the progress of the job and the button that starts it.
  * The box around the body is dragged on the preview like a mask, or follows a tracked object.
  */
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import type { CutoutState, Rgba8 } from "@/bindings";
@@ -32,6 +32,7 @@ import {
   useFaceStore,
 } from "@/features/retouch/retouchStore";
 import { t } from "@/i18n";
+import { useUiStore } from "@/stores/uiStore";
 
 import { FollowObjectSelect } from "./EffectsSection";
 import { CheckField, ColorField, FieldGroup } from "./fields";
@@ -92,8 +93,18 @@ export function RetouchSection({ targets, project }: SectionProps) {
   const states = useFaceStore(useShallow((s) => ids.map((id) => s.states.get(id) ?? null)));
   const [single] = targets;
   const body = targets.length === 1 && single ? instanceOf(single.clip, BODY_ID) : null;
+  const requested = useUiStore((s) => s.retouchRequested);
+  const root = useRef<HTMLDivElement>(null);
+
+  // "Retouch face and body…" in the AI menu brings the section into view.
+  useEffect(() => {
+    if (!requested) return;
+    root.current?.scrollIntoView({ block: "start" });
+    useUiStore.getState().setRetouchRequested(false);
+  }, [requested]);
+
   return (
-    <>
+    <div ref={root} className="flex flex-col gap-3">
       <FieldGroup label={tr.face}>
         {FACE_EFFECTS.map((effect) => (
           <EffectSwitch key={effect} targets={targets} effect={effect}>
@@ -115,7 +126,7 @@ export function RetouchSection({ targets, project }: SectionProps) {
           )}
         </EffectSwitch>
       </FieldGroup>
-    </>
+    </div>
   );
 }
 

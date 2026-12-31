@@ -9,6 +9,7 @@ import { t } from "@/i18n";
 import { pl } from "@/i18n/pl";
 import { setPlayhead } from "@/stores/playheadStore";
 import { useProjectStore } from "@/stores/projectStore";
+import { useUiStore } from "@/stores/uiStore";
 
 import { RetouchSection } from "./RetouchSection";
 import { SECTIONS } from "./registry";
@@ -166,6 +167,15 @@ describe("RetouchSection (F4.07, F4.08)", () => {
     // An older report changes nothing.
     act(() => applyFaceStates({ revision: 1, clips: [], faces: [] }));
     expect(useFaceStore.getState().states.size).toBe(1);
+  });
+
+  it("comes into view when the AI menu asks for it", () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    useUiStore.setState({ retouchRequested: true });
+    show([{}]);
+    expect(scrolled).toHaveBeenCalledOnce();
+    expect(useUiStore.getState().retouchRequested).toBe(false);
   });
 
   it("is disabled on a locked track", () => {

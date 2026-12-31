@@ -128,6 +128,7 @@ export const en = {
     connectClaude: "Connect to Claude Desktop…",
     contentSearch: "Search media by what they show",
     removeBackground: "Remove background…",
+    retouch: "Retouch face and body…",
   },
   /** Names Rust stores for new projects and tracks, shown translated (lib/defaultNames.ts). */
   defaultNames: {

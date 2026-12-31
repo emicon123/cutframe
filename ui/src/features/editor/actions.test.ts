@@ -775,7 +775,7 @@ describe("AI menu", () => {
   });
 
   it("enables the clip functions only for clips they work on", () => {
-    const ids = ["read-aloud", "auto-reframe", "remove-background", "remove-object", "upscale"];
+    const ids = ["read-aloud", "auto-reframe", "remove-background", "retouch", "remove-object", "upscale"];
     for (const id of ids) expect(item(ctx({ clipsSelected: true }), id)?.disabled).toBe(true);
     const c = ctx({ clipsSelected: true, canUpscale: true, canRemoveObject: true });
     expect(item(c, "upscale")?.disabled).toBe(false);
