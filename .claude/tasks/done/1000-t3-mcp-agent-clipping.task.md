@@ -52,3 +52,10 @@ name both paths (local heuristics + MCP/agent) instead of reopening the row.
 - each row above in `docs/feature-catalog.md` gets both paths in its evidence note (local heuristics of `0970` + MCP/agent variant); partial rows say what is missing
 - `pnpm check` passes; after any IPC change `pnpm bindings` is re-run and `ui/src/bindings.ts` committed
 - architecture rules in `AGENTS.md` hold (model changes are undoable commands, no frames over JSON IPC, integer flicks, LGPL-only FFmpeg, no reference-product names or assets); no API keys or model calls in the app
+
+## Outcome (2026-12-31)
+
+Done; design in `docs/design/mcp-server.md` §6.4, prompts 5 and 6 in `docs/design/mcp-recipes.md`. Checked through the real
+`cutframe --mcp` against the running app: markers, transcript lines, and a 9:16 range export whose frames match
+`capture_frame_at`. `F4.12` and `F4.13` have both paths in the catalog. Not manually tested: an AI client that picks
+three moments of a real 5 to 10 minute talk.
