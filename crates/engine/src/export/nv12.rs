@@ -27,7 +27,7 @@ use crossbeam_channel::{Receiver, TryRecvError};
 use rsmpeg::avutil::AVFrame;
 use rsmpeg::ffi;
 
-use crate::color::{YuvMatrix, dither_offset};
+use crate::color::{ColorRange, YuvMatrix, dither_offset};
 use crate::render::{GpuContext, MAP_CALLBACK_TIMEOUT};
 
 const SHADER: &str = concat!(
@@ -128,6 +128,8 @@ struct Uniforms {
     m0: [f32; 4],
     m1: [f32; 4],
     m2: [f32; 4],
+    /// Scale and offset of the Y' codes, then of the Cb and Cr codes.
+    codes: [f32; 4],
 }
 
 #[derive(Debug)]
@@ -173,6 +175,17 @@ impl Nv12Pass {
     /// The pass for frames of `size` (the export size; `w` and `h` should be even, as every
     /// export size is, export.md §4.1).
     pub fn new(gpu: Arc<GpuContext>, size: (u32, u32)) -> Self {
+        Self::with_colors(gpu, size, YuvMatrix::Bt709, ColorRange::Limited)
+    }
+
+    /// [`Self::new`] for another matrix and range than the export's: a copy of a video in the video's
+    /// own colours (design `video-upscaling.md` §4.3).
+    pub fn with_colors(
+        gpu: Arc<GpuContext>,
+        size: (u32, u32),
+        matrix: YuvMatrix,
+        range: ColorRange,
+    ) -> Self {
         let device = &gpu.device;
         let geometry = Geometry::new(size);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -262,7 +275,11 @@ impl Nv12Pass {
         let chroma_texture = target("nv12.chroma", geometry.chroma, CHROMA_FORMAT);
         let chroma_view = chroma_texture.create_view(&wgpu::TextureViewDescriptor::default());
 
-        let matrix = YuvMatrix::Bt709.from_rgb();
+        let matrix = matrix.from_rgb();
+        let codes = match range {
+            ColorRange::Limited => [219.0, 16.0, 224.0, 128.0],
+            ColorRange::Full => [255.0, 0.0, 255.0, 128.0],
+        };
         let row = |r: [f32; 3]| [r[0], r[1], r[2], 0.0];
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("nv12.uniforms"),
@@ -277,6 +294,7 @@ impl Nv12Pass {
                 m0: row(matrix[0]),
                 m1: row(matrix[1]),
                 m2: row(matrix[2]),
+                codes,
             }),
         );
 

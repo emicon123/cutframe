@@ -29,6 +29,8 @@
 //     crates/vision/models/LICENSE.
 //   - Model (ADR-0017): the SigLIP 2 weights and their Gemma tokenizer (Apache-2.0). Not shipped: the
 //     app downloads them on first use (src-tauri/src/content_search.rs). SPDX licence text.
+//   - Model (ADR-0019): the upscaling network (CC BY 4.0), converted and embedded by crates/engine. Notice:
+//     crates/engine/models/upscale/LICENSE.txt.
 //   Licence texts come from each package's own LICENSE/COPYING/NOTICE files. A package that ships
 //   none falls back to the canonical SPDX text in scripts/licenses/spdx/ (license-list-data v3.27.0).
 //
@@ -380,7 +382,7 @@ function nativePackages() {
 }
 
 function modelPackages() {
-  return [...whisperModel(), ...yunetModel(), ...siglipModel(), ...cutoutModels()];
+  return [...whisperModel(), ...yunetModel(), ...siglipModel(), ...cutoutModels(), ...upscaleModel()];
 }
 
 // ADR-0013: the YuNet face detector (MIT), embedded in Cutframe.exe by crates/vision. Version is
@@ -469,6 +471,28 @@ function cutoutModels() {
       "https://github.com/czg1225/SlimSAM",
       "https://huggingface.co/Xenova/slimsam-77-uniform",
       ["Zigeng Chen", "Gongfan Fang", "Xinyin Ma", "Xinchao Wang"],
+    ),
+  ];
+}
+
+// ADR-0019: the upscaling model, embedded in Cutframe.exe by crates/engine. CC BY 4.0 asks for the author,
+// the source, the licence and the change that was made; the notice beside the model has all four.
+function upscaleModel() {
+  const text = join(ROOT, "crates", "engine", "models", "upscale", "LICENSE.txt");
+  if (!existsSync(text)) problems.push("upscaling model: no LICENSE.txt in crates/engine/models/upscale");
+  return [
+    finish(
+      {
+        ecosystem: "model",
+        name: "2xNomosUni_compact_multijpg_ldl upscaling model (converted to 16-bit floats)",
+        version: "65a50da", // the Hugging Face commit
+        license: "CC-BY-4.0",
+        repository: "https://huggingface.co/Phips/2xNomosUni_compact_multijpg_ldl",
+        homepage: null,
+        authors: ["Philip Hofmann"],
+      },
+      null,
+      existsSync(text) ? [addText("2xNomosUni_compact_multijpg_ldl notice", readFileSync(text, "utf8"))].filter(Boolean) : [],
     ),
   ];
 }

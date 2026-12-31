@@ -9,7 +9,7 @@
 
 | File | Folder | Schema | Written by |
 |---|---|---|---|
-| `<name>.cutframe` | wherever the user saves | project, `schemaVersion` 27 | Save / Save As |
+| `<name>.cutframe` | wherever the user saves | project, `schemaVersion` 28 | Save / Save As |
 | `<name>.cutframe.v<n>.bak` | next to the project | the untouched older file | first save over a file loaded from version `n` |
 | `preferences.json` | app **config** dir (roaming) | preferences, version 6 | Preferences → Save |
 | `presets.json` | app **config** dir | user presets, version 1: `adjust` look presets (task 0540) and `textPresets` `{ id, name, style }` (task 0590, at most 200; an invalid style is dropped with a warning on read) | `savePreset` / `deletePreset`, `saveTextPreset` / `deleteTextPreset` |
@@ -41,7 +41,7 @@ The project is pretty-printed JSON of the model in camelCase, tagged unions for 
 
 ```jsonc
 {
-  "schemaVersion": 27,
+  "schemaVersion": 28,
   "id": "0193…",                     // UUID v7
   "name": "Trip 2026",
   "settings": { "width": 1920, "height": 1080,
@@ -107,7 +107,7 @@ Key rules:
 ```mermaid
 flowchart LR
   read["read UTF-8 text"] --> json["parse JSON"]
-  json --> version{"schemaVersion present and 1..=27?"}
+  json --> version{"schemaVersion present and 1..=28?"}
   version -- "no" --> malformed["malformedProject"]
   version -- "> 20" --> newer["projectTooNew"]
   version -- "yes" --> migrate["migrate step by step"]
@@ -154,6 +154,7 @@ loads a file written by the previous version (`crates/app-core/tests/fixtures/pr
 | v24 → v25 | removed objects (design `object-removal.md` §5, task 0940) | `Project.objectRemovals` and `VisualProps.removals` are optional on read and omitted when empty, so only the version is bumped (`object_removal_step`); fixture `project-v25.json` has a removal, its patch and a clip that shows it |
 | v25 → v26 | cutout subjects (design `local-cutout.md` §3, task 0930) | `VisualProps.cutout` is optional on read and omitted for people, so only the version is bumped (`cutout_step`); fixture `project-v26.json` has a clip that cuts out a tracked object with two marks, and a `cutout` effect |
 | v26 → v27 | YouTube texts (design `mcp-server.md` §6.3, task 0990) | `Project.metadata` is optional on read and omitted when empty, so only the version is bumped (`metadata_step`); fixture `project-v27.json` has all four texts |
+| v27 → v28 | larger pictures (design `video-upscaling.md` §5, task 0980) | `Project.upscales` and `VisualProps.upscale` are optional on read and omitted when empty, so only the version is bumped (`upscale_step`); fixture `project-v28.json` has a clip that shows one |
 
 Steps that write a source shape write it as a **literal** of their own version (v2 → v3 writes
 `{ "kind": "text", "content" }`), never by serializing today's model types, so later model changes

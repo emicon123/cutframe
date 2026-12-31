@@ -99,6 +99,8 @@ pub struct AppState {
     pub object_tracking: Arc<crate::object_tracking::TrackingSlot>,
     /// The running object removal (one at a time, design `object-removal.md` §5).
     pub object_removal: Arc<crate::object_removal::RemovalSlot>,
+    /// The running upscale (one at a time, design `video-upscaling.md` §5.2).
+    pub upscale: Arc<crate::upscale::UpscaleSlot>,
     /// The search by content: its job, indexes and text model (design `content-search.md`).
     pub content_search: Arc<crate::content_search::ContentSearch>,
     /// The running scene detection, stabilisation and reframe (design `motion-analysis.md` §8).
@@ -281,6 +283,7 @@ impl AppState {
             face_blur: Arc::default(),
             object_tracking: Arc::default(),
             object_removal: Arc::default(),
+            upscale: Arc::default(),
             content_search: Arc::default(),
             motion: crate::motion_analysis::MotionSlots::default(),
             highlights: crate::highlights::HighlightState::default(),

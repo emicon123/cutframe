@@ -69,6 +69,8 @@ never embedded into a normal binary, and the e2e binary is never `target/debug/c
   `slimsam-*.onnx` from that folder instead of made-up models. Then only the test with real footage in
   `37-cutout` runs: `$env:CUTFRAME_E2E_CUTOUT_MODELS="D:\cutframe-testmedia\models-0930"; pnpm e2e 37-cutout`.
   It needs `people\talking-1080p-ccbysa.webm` in `CUTFRAME_TEST_MEDIA` and takes two minutes.
+- `CUTFRAME_E2E_REAL_UPSCALE=1` (set by hand): upscaling uses the real model, and needs a hardware GPU
+  (`src-tauri/src/upscale.rs`). For manual checks with `pnpm e2e:app`.
 - `CUTFRAME_E2E_MCP_EXE=<cutframe-mcp.exe>` (set by hand): `36-mcp-edit` talks to the app through this
   server, such as the one unpacked from a `.mcpb` bundle, instead of `cutframe --mcp`.
 
@@ -169,6 +171,7 @@ for the user (PowerShell): `[Environment]::SetEnvironmentVariable('CUTFRAME_TEST
 | `36-mcp-edit` | task 0920 | `cutframe --mcp` (`e2e/src/mcp.ts`) makes a whole video over stdio from the home screen: two films, cut, dissolve, keyframed zoom, in/out animations, mute, shape, title, adjustment layer, SRT in and out, save, 720p export (ffprobe), reopen; every edit shows in the editor and is one undo step; refusals for used media, existing files and unsaved work; real footage with `CUTFRAME_TEST_MEDIA`, else fixtures |
 | `37-cutout` | task 0930 (F4.01, F4.02) | with made-up models: *Remove background* leaves the canvas around the middle of the picture, one undo and redo, *Person outline* on the same cutout; a tracked object cut out, a *Keep* stroke, the export refused until *Prepare cutouts*, the stroke undone in one step |
 | `38-auto-highlights-edit` | task 0970 (F4.12, F4.13) | highlights of a made-up minute avoid its silent and its black stretch, *Play* stops at the end of one, two are added upright in one undo step, *Export…* opens the dialog with the in/out range; a video with scene cuts and a photo cut to 120 BPM drums, within a frame of the beats and of the plan, one undo step; both on real footage with `CUTFRAME_TEST_MEDIA` |
+| `39-upscale` | task 0980 (F4.05) | with a made-up model: *Upscale…* in the clip menu, the job, a picture that differs from the original; *Compare* shows the original on its left half; the eye, undo and redo give the exact pictures from before; *Remove* and its undo; the exported frame is closer to the enhanced picture than to the original |
 
 ## 3. Interactive testing with Playwright MCP: `pnpm e2e:app`
 

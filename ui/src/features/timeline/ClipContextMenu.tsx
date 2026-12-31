@@ -5,7 +5,16 @@
  * keyframe diamond of a selected clip (F2.58, F2.59): the easing presets and delete. On a point of a
  * clip's volume line (F2.80): Delete point.
  */
-import { AudioLines, Eraser, Pencil, Scissors, Sparkles, UserRoundSearch, Volume2 } from "lucide-react";
+import {
+  AudioLines,
+  Eraser,
+  Pencil,
+  Scissors,
+  Sparkles,
+  UserRoundSearch,
+  Volume2,
+  WandSparkles,
+} from "lucide-react";
 import { useStore } from "zustand";
 import { type MouseEvent, type ReactNode, useState } from "react";
 
@@ -49,6 +58,7 @@ import {
 import { easingsOf, keyframeRef, type KeyMark, sameMark } from "@/features/keyframes/keyframes";
 import { usePreviewOccluder } from "@/features/preview/occlusion";
 import { canTrackObjects } from "@/features/tracking/objectTracking";
+import { canUpscale } from "@/features/upscale/upscale";
 import { t } from "@/i18n";
 import { run } from "@/stores/appStore";
 import { keyframeSelectionStore, setKeyframeSelection } from "@/stores/keyframeSelectionStore";
@@ -195,6 +205,7 @@ function MenuItem({ entry }: { entry: MenuEntry }) {
   if (entry === "scene-cuts") return <SceneCutsItem />;
   if (entry === "auto-highlights") return <AutoHighlightsItem />;
   if (entry === "remove-object") return <RemoveObjectItem />;
+  if (entry === "upscale") return <UpscaleItem />;
   if (entry === "split-screen") return <SplitScreenItems />;
   if (entry === "render-preview")
     return (
@@ -349,6 +360,26 @@ function RemoveObjectItem() {
     >
       <Eraser aria-hidden />
       {t.edit.removeObject}
+    </ContextMenuItem>
+  );
+}
+
+/** "Upscale…" (F4.05) shows its Inspector section; only for one selected video clip. */
+function UpscaleItem() {
+  const selected = useStore(selectionStore, (s) => s.clips);
+  const project = useProjectStore((s) => s.state?.project ?? null);
+  const videos = project ? inspectorItems(project, selected).filter(canUpscale) : [];
+  if (videos.length !== 1) return null;
+  return (
+    <ContextMenuItem
+      data-testid="timeline-upscale"
+      onSelect={() => {
+        openPanel("inspector");
+        useUiStore.getState().setUpscaleRequested(true);
+      }}
+    >
+      <WandSparkles aria-hidden />
+      {t.edit.upscale}
     </ContextMenuItem>
   );
 }

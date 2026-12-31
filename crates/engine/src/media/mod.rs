@@ -13,6 +13,7 @@
 //!   the render graph reads them from.
 //! - [`patch`]: full frames for taking an object out of a video, and the file with the new pixels.
 //! - [`proxy`]: which media get a preview proxy, and making one.
+//! - [`upscaled`]: which videos can be made larger, and the file with the larger picture.
 //! - `d3d12` (Windows): D3D12VA hardware decode on the render device and zero-copy frames.
 //! - `videotoolbox` (macOS): VideoToolbox hardware decode with frames copied back to the CPU.
 //! - [`readers`]: the video reader threads and the frame provider of the render graph.
@@ -40,8 +41,10 @@ pub mod probe;
 pub mod proxy;
 mod reader;
 pub mod readers;
+mod short_gop;
 pub mod still;
 mod tonemap;
+pub mod upscaled;
 #[cfg(target_os = "macos")]
 mod videotoolbox;
 pub mod waveform;

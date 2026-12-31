@@ -12,10 +12,12 @@
 // operation by operation; the WARP parity test (`tests/export_nv12.rs`) holds them together.
 
 struct Params {
-    // Rows of the R'G'B' to Y'CbCr matrix (engine::color::YuvMatrix::Bt709.from_rgb()).
+    // Rows of the R'G'B' to Y'CbCr matrix (engine::color::YuvMatrix::from_rgb(), Bt709 for exports).
     m0: vec4<f32>,
     m1: vec4<f32>,
     m2: vec4<f32>,
+    // Scale and offset of the Y' codes, then of the C codes: 219, 16, 224, 128 for limited range.
+    codes: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -35,7 +37,7 @@ fn rgb_at(x: i32, y: i32) -> vec3<f32> {
 }
 
 fn code(value: f32, dither: f32) -> f32 {
-    return floor(value + 0.5 + dither) / 255.0;
+    return clamp(floor(value + 0.5 + dither), 0.0, 255.0) / 255.0;
 }
 
 @fragment
@@ -43,7 +45,7 @@ fn fs_luma(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let p = vec2<i32>(position.xy);
     let rgb = rgb_at(p.x, p.y);
     let y = dot(params.m0.xyz, rgb);
-    return vec4<f32>(code(16.0 + 219.0 * y, dither_offset(vec2<u32>(position.xy))), 0.0, 0.0, 1.0);
+    return vec4<f32>(code(params.codes.y + params.codes.x * y, dither_offset(vec2<u32>(position.xy))), 0.0, 0.0, 1.0);
 }
 
 fn row_filtered(x: i32, y: i32) -> vec3<f32> {
@@ -59,5 +61,6 @@ fn fs_chroma(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let cb = dot(params.m1.xyz, rgb);
     let cr = dot(params.m2.xyz, rgb);
     let d = dither_offset(vec2<u32>(position.xy));
-    return vec4<f32>(code(128.0 + 224.0 * cb, d), code(128.0 + 224.0 * cr, -d), 0.0, 1.0);
+    return vec4<f32>(code(params.codes.w + params.codes.z * cb, d),
+        code(params.codes.w + params.codes.z * cr, -d), 0.0, 1.0);
 }

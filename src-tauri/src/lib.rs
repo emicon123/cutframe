@@ -57,6 +57,7 @@ mod sound_jobs;
 mod state;
 mod tts;
 mod updater;
+mod upscale;
 mod versions;
 
 use std::path::{Path, PathBuf};
@@ -304,6 +305,9 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::start_object_tracking,
             commands::start_object_removal,
             commands::show_object_removal,
+            commands::start_upscale,
+            commands::show_upscale,
+            commands::remove_upscales,
             commands::get_content_search_status,
             commands::start_content_indexing,
             commands::search_content,
@@ -732,6 +736,8 @@ fn on_window_event(window: &Window, event: &WindowEvent) {
             state.object_tracking.cancel(&state.jobs);
             // And an object removal, whose unfinished file it deletes.
             state.object_removal.cancel(&state.jobs);
+            // And an upscale, whose unfinished file it deletes.
+            state.upscale.cancel(&state.jobs);
             // And the look through the media, which goes on where it stopped next time.
             state.content_search.cancel(&state.jobs);
             // And the motion analyses (design `motion-analysis.md` §8).

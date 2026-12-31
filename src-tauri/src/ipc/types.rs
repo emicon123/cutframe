@@ -237,6 +237,65 @@ impl ClipRemovalView {
     }
 }
 
+/// The larger picture of a clip's video (design `video-upscaling.md` §7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipUpscaleView {
+    pub id: app_core::UpscaleId,
+    /// The clip shows it (`showUpscale`).
+    pub shown: bool,
+    /// It reaches everything the clip shows. After a longer trim it does not: upscale again.
+    pub complete: bool,
+}
+
+impl ClipUpscaleView {
+    /// The one shown, else the newest that touches what the clip uses.
+    pub(crate) fn of(project: &Project, clip: &Clip) -> Option<Self> {
+        /// A video may begin or end a few frames beside its sound.
+        const SLACK: Time = Time::from_flicks(app_core::FLICKS_PER_SECOND / 10);
+        let (upscale, shown) = project.upscale_for(clip)?;
+        let used = clip.source_in()..clip.source_end().unwrap_or(clip.source_in());
+        Some(Self {
+            id: upscale.id,
+            shown,
+            complete: upscale.start <= used.start + SLACK && upscale.end + SLACK >= used.end,
+        })
+    }
+}
+
+/// What a video can be made into (design `video-upscaling.md` §7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UpscaleOfferView {
+    /// The new size, upright.
+    pub width: u32,
+    pub height: u32,
+    /// Estimated size of the file per minute of video.
+    pub bytes_per_minute: u32,
+}
+
+impl UpscaleOfferView {
+    pub(crate) fn of(asset: &MediaAsset) -> Option<Self> {
+        let offer = engine::media::upscaled::offer(&asset.info)?;
+        let (width, height) = offer.size;
+        let turned = asset
+            .info
+            .video
+            .as_ref()
+            .is_some_and(|v| v.rotation.swaps_axes());
+        let (width, height) = if turned {
+            (height, width)
+        } else {
+            (width, height)
+        };
+        Some(Self {
+            width,
+            height,
+            bytes_per_minute: u32::try_from(offer.bytes_per_minute).unwrap_or(u32::MAX),
+        })
+    }
+}
+
 /// An imported `.cube` LUT of the project.
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -576,6 +635,8 @@ pub struct ClipView {
     /// The objects that were taken out of what the clip shows (F4.03), or can be again without a new
     /// run; one per tracked object.
     pub removals: Vec<ClipRemovalView>,
+    /// The larger picture the clip shows, or can show without a new run (F4.05).
+    pub upscale: Option<ClipUpscaleView>,
     /// The camera's motion is known for everything the clip shows, so `setStabilization` can turn
     /// stabilisation on without an analysis.
     pub motion_covered: bool,
@@ -699,6 +760,7 @@ impl ClipView {
             source_end: clip.source_end(),
             tracked_regions: project.regions_of_clip(clip).map(|r| r.id).collect(),
             removals: ClipRemovalView::all(project, clip),
+            upscale: ClipUpscaleView::of(project, clip),
             motion_covered: project.motion_covered(clip),
             speed_curve: SpeedCurveView::of(clip),
         }
@@ -901,6 +963,8 @@ pub struct MediaView {
     /// The new pixels of a removed object, made by the app: not for the media panel. Its file can go
     /// offline like any other.
     pub patch: bool,
+    /// What `startUpscale` would make of it; `None` for media that cannot be made larger.
+    pub upscale: Option<UpscaleOfferView>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
@@ -953,6 +1017,7 @@ impl MediaView {
             filmstrip: FilmstripLayout::of(asset),
             animated: asset.info.animated,
             patch,
+            upscale: UpscaleOfferView::of(asset).filter(|_| !patch),
         }
     }
 }
@@ -1013,6 +1078,8 @@ pub enum JobKind {
     AutoEdit,
     /// Cutting people or an object out of clips.
     Cutout,
+    /// Making a clip's video twice as large.
+    Upscale,
     Export,
     EncoderProbe,
     /// Making a smaller copy of heavy media for the preview.
@@ -1164,6 +1231,8 @@ pub enum JobStage {
     TrackingObject,
     /// Object removal (`startObjectRemoval`): frames of its three passes done / all.
     RemovingObject,
+    /// Making a video larger (`startUpscale`): media time done / the range worked on.
+    Upscaling,
     /// Looking through the media (`startContentIndexing`): pictures done / all.
     IndexingContent,
     /// Scene cuts of a clip (`startSceneDetection`): media time looked at / the clip's.

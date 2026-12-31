@@ -77,6 +77,7 @@ use app_core::placement::{
 use app_core::props::{BlendMode, CropInsets, Flip, Vec2, VisualProps};
 use app_core::text::{TextSpan, reveal_units};
 use app_core::transition::{ActiveTransition, active_transition};
+use app_core::upscale::{UPSCALE, Upscale};
 use app_core::{
     CanvasBackground, Clip, ClipId, ClipSource, FitMode, FrameWork, LutId, MediaId, ObjectRemoval,
     Project, Rgba8, TextFill, TextGradient, TextStyle, TilePath, Time, TimelineRef, Track,
@@ -282,6 +283,9 @@ pub enum LayerContent {
         /// The new pixels where objects were taken out, lowest first (F4.03, design
         /// `object-removal.md` §6). None with [`PlanOptions::bypass_looks`].
         patches: Vec<PatchPlan>,
+        /// The larger picture drawn instead of the source's (F4.05, design `video-upscaling.md` §6).
+        /// None with [`PlanOptions::bypass_looks`].
+        upscale: Option<UpscalePlan>,
     },
     /// A still image.
     Image {
@@ -329,6 +333,33 @@ impl PatchPlan {
             picture: removal.picture,
             tile: removal.tile,
             path: Arc::clone(&removal.path),
+        }
+    }
+
+    pub fn covers(&self, source: Time) -> bool {
+        source >= self.start && source < self.end
+    }
+}
+
+/// The larger picture of a video layer: a file with one frame per source frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UpscalePlan {
+    /// The project media with the picture ([`Upscale::enhanced`]).
+    pub media: MediaId,
+    /// The media time of the video at the file's time 0, and where it ends.
+    pub start: Time,
+    pub end: Time,
+    /// How many times larger it is.
+    pub scale: u32,
+}
+
+impl UpscalePlan {
+    fn of(upscale: &Upscale) -> Self {
+        Self {
+            media: upscale.enhanced,
+            start: upscale.start,
+            end: upscale.end,
+            scale: UPSCALE,
         }
     }
 
@@ -748,6 +779,11 @@ impl Scene<'_> {
                     Vec::new()
                 } else {
                     project.removals_of(clip).map(PatchPlan::of).collect()
+                },
+                upscale: if self.options.bypass_looks || asset.info.animated {
+                    None
+                } else {
+                    project.upscale_of(clip).map(UpscalePlan::of)
                 },
             })
         };

@@ -38,6 +38,7 @@ mod text;
 mod tracking;
 mod tracks;
 mod transitions;
+mod upscale;
 
 pub use animation::{SetClipAnimation, SetClipAnimationDuration};
 pub use arrange::{Edge, MoveClips, TrimClip};
@@ -97,6 +98,7 @@ pub use tracks::{
     MoveTrack, SetMasterLimiter, SetMasterVolume, SetTrackFlag, SetTrackVolume, TrackFlag,
 };
 pub use transitions::{SetTransition, SetTransitionDuration, SetTransitionParam, TransitionChoice};
+pub use upscale::{ApplyUpscale, RemoveUpscales, ShowUpscale};
 
 use serde::{Deserialize, Serialize};
 
@@ -338,6 +340,12 @@ pub enum HistoryLabel {
     AddHighlights,
     /// A first cut of selected media to a song (F4.13).
     AutoEdit,
+    /// Showing a video with the larger picture made for it (F4.05).
+    Upscale,
+    /// Showing the original of a video that was made larger.
+    ShowOriginal,
+    /// Taking the larger versions of a video out of the project.
+    RemoveUpscale,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -807,6 +815,8 @@ pub struct RemoveMedia {
     paths: Vec<(usize, crate::motion::MotionPath)>,
     /// The removals of their objects, likewise; the patches are among `removed`.
     removals: Vec<(usize, crate::removal::ObjectRemoval)>,
+    /// Their enhanced versions, likewise; the files are among `removed`.
+    upscales: Vec<(usize, crate::upscale::Upscale)>,
 }
 
 impl RemoveMedia {
@@ -824,6 +834,7 @@ impl RemoveMedia {
             regions: Vec::new(),
             paths: Vec::new(),
             removals: Vec::new(),
+            upscales: Vec::new(),
         }
     }
 }
@@ -865,18 +876,19 @@ impl Command for RemoveMedia {
             if background || media_users(project, id) > 0 {
                 return Err(CommandError::MediaInUse(id));
             }
-            // A patch goes with its video.
-            let patched =
-                |r: &crate::removal::ObjectRemoval| r.patch == id && !self.ids.contains(&r.media);
-            if project.object_removals.iter().any(patched) {
+            // A patch or an enhanced version goes with its video.
+            let made = project.object_removals.iter().map(|r| (r.patch, r.media));
+            let mut made = made.chain(project.upscales.iter().map(|u| (u.enhanced, u.media)));
+            if made.any(|(file, video)| file == id && !self.ids.contains(&video)) {
                 return Err(CommandError::MediaInUse(id));
             }
             indices.push(index);
         }
-        let gone = |r: &crate::removal::ObjectRemoval| self.ids.contains(&r.media);
-        for removal in project.object_removals.iter().filter(|r| gone(r)) {
-            let patch = project.media.iter().position(|m| m.id == removal.patch);
-            indices.extend(patch.filter(|index| !indices.contains(index)));
+        let made = project.object_removals.iter().map(|r| (r.patch, r.media));
+        let made = made.chain(project.upscales.iter().map(|u| (u.enhanced, u.media)));
+        for (file, _) in made.filter(|(_, video)| self.ids.contains(video)) {
+            let file = project.media.iter().position(|m| m.id == file);
+            indices.extend(file.filter(|index| !indices.contains(index)));
         }
         indices.sort_unstable();
         self.removed = indices
@@ -896,10 +908,16 @@ impl Command for RemoveMedia {
         self.removals = take(&mut project.object_removals, |removal| {
             self.ids.contains(&removal.media)
         });
+        self.upscales = take(&mut project.upscales, |upscale| {
+            self.ids.contains(&upscale.media)
+        });
         Ok(())
     }
 
     fn revert(&mut self, project: &mut Project) {
+        for (index, upscale) in std::mem::take(&mut self.upscales) {
+            project.upscales.insert(index, upscale);
+        }
         for (index, removal) in std::mem::take(&mut self.removals) {
             project.object_removals.insert(index, removal);
         }
@@ -1133,6 +1151,9 @@ mod tests {
             (HistoryLabel::CombineClips, "combineClips"),
             (HistoryLabel::UncombineClip, "uncombineClip"),
             (HistoryLabel::SetProjectMetadata, "setProjectMetadata"),
+            (HistoryLabel::Upscale, "upscale"),
+            (HistoryLabel::ShowOriginal, "showOriginal"),
+            (HistoryLabel::RemoveUpscale, "removeUpscale"),
         ];
         for (label, key) in keys {
             assert_eq!(serde_json::to_value(label).unwrap(), key);

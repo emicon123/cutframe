@@ -305,6 +305,7 @@ impl PropertyValue {
             frame_fx: visual.frame_fx,
             removals: visual.removals.clone(),
             cutout: visual.cutout.clone(),
+            upscale: visual.upscale,
         };
         let changed = self.set_visual_value(&evaluated)?;
         let mut v = visual.clone();

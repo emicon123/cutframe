@@ -20,3 +20,4 @@ pub mod shape;
 pub mod speech;
 pub mod text;
 pub mod transport;
+pub mod upscale;

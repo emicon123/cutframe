@@ -34,6 +34,7 @@ describe("contextMenuItems", () => {
     expect(items).toContain("scene-cuts");
     expect(items).toContain("auto-highlights");
     expect(items).toContain("remove-object");
+    expect(items).toContain("upscale");
     expect(items).toContain("copy-attributes");
     expect(items).toContain("paste-attributes");
   });
@@ -65,6 +66,7 @@ describe("contextMenuItems", () => {
           "scene-cuts",
           "auto-highlights",
           "remove-object",
+          "upscale",
           "split-screen",
           "render-preview",
           "clear-preview",

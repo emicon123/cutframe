@@ -155,13 +155,17 @@ pub fn frame_cost(
                 media,
                 frames,
                 patches,
+                upscale,
                 ..
             } => {
-                let video = if large_media.contains(media) {
-                    weight::LARGE_VIDEO
-                } else {
-                    weight::VIDEO
+                let cost = |media| {
+                    if large_media.contains(media) {
+                        weight::LARGE_VIDEO
+                    } else {
+                        weight::VIDEO
+                    }
                 };
+                let video = cost(media) + upscale.as_ref().map_or(0, |u| cost(&u.media));
                 video + frame_work_cost(frames) + patches.len() as u32 * weight::VIDEO
             }
             LayerContent::Image { .. }
@@ -401,9 +405,15 @@ impl Named {
 
     fn content(&mut self, content: &LayerContent, mattes: &MatteStore) -> bool {
         match content {
-            LayerContent::Video { media, patches, .. } => {
+            LayerContent::Video {
+                media,
+                patches,
+                upscale,
+                ..
+            } => {
                 self.media.push(*media);
                 self.media.extend(patches.iter().map(|p| p.media));
+                self.media.extend(upscale.iter().map(|u| u.media));
             }
             LayerContent::Image { media, .. } => self.media.push(*media),
             LayerContent::Text(_) => self.text = true,

@@ -4211,6 +4211,75 @@ pub fn show_object_removal(
     Ok(())
 }
 
+/// Makes the video that `clip` shows twice as large, with a second to spare on both sides, and shows that
+/// on the clip, as one undoable edit (`upscale`); returns the job id at once. The larger video is written
+/// to a file next to the project's other generated media. It can take many times the clip's length, and
+/// waits while something plays, is edited or exported. Progress: `jobProgress` with stage `upscaling`; then
+/// `jobFinished`. Cancel with `cancelJob`; quitting cancels it too.
+///
+/// Errors (immediate): `busy` (an upscale runs), `invalidEdit` (unknown clip; not a video media clip),
+/// `trackLocked`, `unavailable` (media offline; not eligible, see `MediaView.upscale`; used range longer
+/// than 5 minutes), `diskFull`. Job results: `cancelled` (also when the project was closed or replaced
+/// meanwhile), `stale` (the clip was deleted or shows another file), `unavailable` (no hardware GPU, no
+/// encoder, the video cannot be read), `io`, `diskFull`, `trackLocked`, `internal`, `invalidEdit` (too
+/// many enhanced versions).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn start_upscale(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clip: ClipId,
+) -> Result<JobId, IpcError> {
+    crate::upscale::start(
+        &state.jobs,
+        std::sync::Arc::clone(&state.upscale),
+        std::sync::Arc::clone(&state.encoder_probe),
+        crate::upscale::Setup::system(),
+        state.open_timeline(),
+        crate::generated_media::Locations::of(&app)?,
+        clip,
+    )
+}
+
+/// Shows the larger picture `upscale` on `clip` (`upscale`), or the original again (`showOriginal`).
+/// Errors: `invalidEdit` (unknown clip or enhanced version, one of another media, as it is already),
+/// `trackLocked`.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn show_upscale(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    clip: ClipId,
+    upscale: app_core::UpscaleId,
+    shown: bool,
+) -> Result<(), IpcError> {
+    state.edit(&app, |doc| {
+        let command = app_core::command::ShowUpscale::new(clip, upscale, shown);
+        doc.execute(Box::new(command)).map(Some)
+    })?;
+    Ok(())
+}
+
+/// Takes all larger pictures of the video `media` out of the project, for all its clips
+/// (`removeUpscale`). The files stay on the disk. Errors: `invalidEdit` (there is none), `trackLocked`
+/// (a clip on a locked track shows one).
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn remove_upscales(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    media: MediaId,
+) -> Result<(), IpcError> {
+    state.edit(&app, |doc| {
+        let command = app_core::command::RemoveUpscales::new(media);
+        doc.execute(Box::new(command)).map(Some)
+    })?;
+    Ok(())
+}
+
 // ---- Search by content (task 0960, design `content-search.md` §6) -----------------------------
 
 /// The search models' folder in app data.

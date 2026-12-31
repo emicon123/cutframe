@@ -36,6 +36,7 @@ use app_core::props::{Animated, CropInsets, FitMode, Flip, Vec2, VisualProps};
 use app_core::removal::{ObjectRemoval, ObjectRemovalId, TilePath, TileStep};
 use app_core::text::{SpanStyle, TextAlign, TextSpan};
 use app_core::tracking::TrackedRegionId;
+use app_core::upscale::{Upscale, UpscaleId};
 use app_core::{
     CanvasBackground, Clip, ClipFields, ClipSource, FrameFx, FrameInterpolation, FrameRate,
     MediaAsset, MediaId, Project, Rgba8, ShapeKind, ShapeStroke, ShapeStyle, Speed, TextStyle,
@@ -679,6 +680,186 @@ fn a_patch_covers_its_own_pixels_only() {
                 "{name} frame {n}: {wide} x {high} pixels changed"
             );
         }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Gives `project`'s first clip, which shows `media[0]`, a picture twice as large: the video with fine
+/// columns, `STRIPES` brighter and darker, which the video itself cannot have.
+fn enlarged(project: &Project, dir: &Path, (start, end): (Time, Time)) -> Project {
+    let mut project = project.clone();
+    let video = project.media[0].clone();
+    let info = video.info.video.clone().expect("a video");
+    let size = (info.width as usize * 2, info.height as usize * 2);
+    let file = dir.join(format!("{}.mov", MediaId::new()));
+    let mut writer: Option<PatchWriter> = None;
+    let from = Path::new(&video.path.absolute);
+    let stop = AtomicBool::new(false);
+    stored_frames(from, &video, start..end, &stop, &mut |frame| {
+        let planes = [0, 1, 2].map(|n| {
+            let step = if n == 0 { 1 } else { 2 };
+            let (width, height) = (size.0 / step, size.1 / step);
+            let row = frame.size.0.div_ceil(step);
+            let at = |i: usize| {
+                let (x, y) = (i % width, i / width);
+                let value = frame.planes[n][y / 2 * row + x / 2];
+                match (n, x % 2) {
+                    (0, 0) => (value + STRIPES).min(255),
+                    (0, _) => value.saturating_sub(STRIPES),
+                    _ => value,
+                }
+            };
+            (0..width * height).map(at).collect::<Vec<u16>>()
+        });
+        let writer = writer.get_or_insert_with(|| {
+            PatchWriter::create(&file, &info, size, frame.time_base).expect("create the file")
+        });
+        let time = (frame.time - start).max(Time::ZERO);
+        writer
+            .write(time, frame.until - frame.time, &planes)
+            .expect("write the file");
+        ControlFlow::Continue(())
+    })
+    .expect("read the video");
+    writer.expect("frames").finish().expect("finish the file");
+    let probed = probe(&file).expect("probe the file");
+    let enhanced = MediaAsset {
+        id: MediaId::new(),
+        kind: probed.kind,
+        path: MediaPath::absolute(file.to_string_lossy()),
+        fingerprint: fingerprint(&file).expect("fingerprint"),
+        info: probed.info,
+    };
+    let upscale = Upscale {
+        id: UpscaleId::new(),
+        media: video.id,
+        source_hash: video.fingerprint.hash.clone(),
+        enhanced: enhanced.id,
+        start,
+        end,
+        picture: (info.width, info.height),
+        output: (size.0 as u32, size.1 as u32),
+    };
+    let main = project.main_index().expect("the main track");
+    let visual = project.tracks[main].clips[0].visual.get_or_insert_default();
+    visual.upscale = Some(upscale.id);
+    project.media.push(enhanced);
+    project.upscales.push(upscale);
+    project.validate().expect("a valid project");
+    project
+}
+
+const STRIPES: u16 = 24;
+
+/// F4.05: a clip shows its larger picture with all its pixels, frame by frame, also turned, trimmed and
+/// sped up; outside the stretch that has one, and without the file, it shows the video.
+#[test]
+fn an_upscaled_clip_uses_the_larger_picture() {
+    let _serial = serial();
+    let dir = std::env::temp_dir().join(format!("cutframe-golden-{}", MediaId::new()));
+    std::fs::create_dir_all(&dir).expect("a folder for the files");
+    // The mean step between neighbours across the stripes.
+    let step = |picture: &Picture, turned: bool| {
+        let (width, height) = picture.size;
+        let (dx, dy) = if turned { (0, 1) } else { (1, 0) };
+        let mut sum = 0u64;
+        for y in 0..height - 1 {
+            for x in 0..width - 1 {
+                let (a, b) = (picture.pixel(x, y), picture.pixel(x + dx, y + dy));
+                sum += u64::from(a[1].abs_diff(b[1]));
+            }
+        }
+        sum as f64 / f64::from((width - 1) * (height - 1))
+    };
+    let mean_diff = |a: &Picture, b: &Picture| {
+        let sum: u64 = a
+            .rgba
+            .iter()
+            .zip(&b.rgba)
+            .map(|(a, b)| u64::from(a.abs_diff(*b)))
+            .sum();
+        sum as f64 / a.rgba.len() as f64
+    };
+    for (name, percent, source_in, frames) in [
+        ("h264-aac.mp4", 100, 200, [0, 4, 7]),
+        ("numbered-gop.mp4", 200, 200, [0, 4, 7]),
+        ("hevc-portrait-cw90-vfr.mov", 100, 200, [0, 4, 7]),
+    ] {
+        let video = asset(name);
+        let info = video.info.video.clone().expect("a video");
+        let turned = info.rotation.swaps_axes();
+        let mut clip = media_clip(&video, Time::ZERO, ms(300), ms(source_in));
+        if let ClipSource::Media { speed, .. } = &mut clip.source {
+            *speed = Speed::new(percent).expect("speed");
+        }
+        let small = info.display_size();
+        let large = (small.0 * 2, small.1 * 2);
+        let plain = project(small, vec![video], vec![clip], Vec::new());
+        let upscaled = enlarged(&plain, &dir, (ms(source_in / 2), ms(1000)));
+        let draw = |project: &Project, n, size| {
+            let renderer = &mut renderer(scene_gpu(), FailedMedia::Placeholder);
+            Picture::new(size, render_with(renderer, project, n, size))
+        };
+        for n in frames {
+            let more =
+                step(&draw(&upscaled, n, large), turned) - step(&draw(&plain, n, large), turned);
+            assert!(more > 20.0, "{name} frame {n}: {more}");
+            // The columns cancel out in a small picture: it is the same frame.
+            let off = mean_diff(&draw(&upscaled, n, small), &draw(&plain, n, small));
+            assert!(off < 6.0, "{name} frame {n}: {off}");
+        }
+
+        let mut elsewhere = upscaled.clone();
+        elsewhere.upscales[0].start = ms(5000);
+        elsewhere.upscales[0].end = ms(6000);
+        assert_eq!(draw(&elsewhere, 4, large), draw(&plain, 4, large), "{name}");
+
+        let mut gone = upscaled.clone();
+        gone.media[1].path = MediaPath::absolute(dir.join("gone.mov").to_string_lossy());
+        assert_eq!(draw(&gone, 4, large), draw(&plain, 4, large), "{name}");
+        let mut strict = renderer(scene_gpu(), FailedMedia::Error);
+        assert!(
+            strict
+                .render_frame(&gone, 4, large, OutputFormat::Rgba8)
+                .is_err(),
+            "{name}: an export must not go on without the file"
+        );
+
+        // A removed object is drawn on top.
+        let patched = patched(&plain, &dir, (ms(source_in / 2), ms(1000)), |v| {
+            if v < 128 { v + 60 } else { v - 60 }
+        });
+        let both = enlarged(&patched, &dir, (ms(source_in / 2), ms(1000)));
+        let (both, only) = (draw(&both, 4, large), draw(&upscaled, 4, large));
+        let (new, old) = (both.rgba.as_chunks::<4>().0, only.rgba.as_chunks::<4>().0);
+        let changed = new
+            .iter()
+            .zip(old)
+            .filter(|(a, b)| a[1].abs_diff(b[1]) > 8)
+            .count();
+        let tile = 4 * 32 * 24;
+        assert!(
+            (tile / 2..=tile * 5 / 4).contains(&changed),
+            "{name}: {changed}"
+        );
+        assert!(
+            step(&both, turned) > 15.0,
+            "{name}: larger around the object"
+        );
+
+        // Frame effects mix frames of the larger picture.
+        let mut blurred = upscaled.clone();
+        let main = blurred.main_index().expect("the main track");
+        let visual = blurred.tracks[main].clips[0]
+            .visual
+            .as_mut()
+            .expect("visual");
+        visual.frame_fx = FrameFx {
+            motion_blur: 0.5,
+            ..FrameFx::default()
+        };
+        let more = step(&draw(&blurred, 4, large), turned);
+        assert!(more > 10.0, "{name}: {more}");
     }
     let _ = std::fs::remove_dir_all(dir);
 }

@@ -41,6 +41,7 @@ impl Scene {
                 frames: FrameWork::NONE,
                 convert: ConvertParams::for_video(&stream),
                 patches: Vec::new(),
+                upscale: None,
             },
             transform: Affine2::rect(0.0, 0.0, width as f32, height as f32),
             crop: Default::default(),
@@ -179,6 +180,7 @@ fn video_needs(plan: &RenderPlan, starts: Time, needs: &mut Vec<Need>) {
                 pace,
                 frames,
                 patches,
+                upscale,
                 ..
             } => {
                 let need = Need {
@@ -193,6 +195,12 @@ fn video_needs(plan: &RenderPlan, starts: Time, needs: &mut Vec<Need>) {
                 needs.extend(shown.map(|patch| Need {
                     media: patch.media,
                     sample_time: *sample_time - patch.start,
+                    ..need
+                }));
+                let larger = upscale.iter().filter(|u| u.covers(*sample_time));
+                needs.extend(larger.map(|upscale| Need {
+                    media: upscale.media,
+                    sample_time: *sample_time - upscale.start,
                     ..need
                 }));
             }

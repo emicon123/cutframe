@@ -415,6 +415,11 @@ record where 0320 differs. The parts that constrain every other document:
   (retiming, effects, masks) sees a video without the object. A patch that is not decoded yet counts as stale in the
   preview and is waited for in exports. "Compare" (`bypass_looks`) shows the original. Golden test
   `a_patch_covers_its_own_pixels_only`.
+- **Larger pictures** (task 0980, design `video-upscaling.md` §6). `LayerContent::Video.upscale` names a file with one frame, twice as wide and
+  high, per source frame. The convert pass draws that frame instead of the source's, up to twice the display size; patches are
+  drawn over it. The source is still decoded, for its timestamps. Until the larger frame is ready the preview shows the source and counts
+  the layer as stale; an export waits. Outside the stretch that has one, and with "Compare", the source shows. Golden test
+  `an_upscaled_clip_uses_the_larger_picture`.
 - **Canvas background.** `Color` is the clear colour. `Blur { amount }`: the main-track layer
   (`BackgroundPlan::Blur.main`: its index and its cropped, flipped picture placed with fill) is
   drawn into a quarter-render-size texture over black and blurred by a separable Gaussian

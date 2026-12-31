@@ -339,6 +339,7 @@ export const en = {
     autoReframe: "Auto reframe",
     sceneCuts: "Split at scene cuts",
     removeObject: "Remove object…",
+    upscale: "Upscale…",
     /** F3.58: moves the selected clips to where they hear the same. */
     syncByAudio: "Sync by audio",
     audioSync: {
@@ -1008,6 +1009,9 @@ export const en = {
       autoReframe: "Auto Reframe",
       removeObject: "Remove Object",
       restoreObject: "Restore Object",
+      upscale: "Upscale",
+      showOriginal: "Show Original",
+      removeUpscale: "Remove Enhanced Version",
       setCutout: "Cut Out",
       cutoutMarks: "Correct Cutout",
       setProjectMetadata: "Video Details",
@@ -1205,6 +1209,7 @@ export const en = {
         detectingFaces: "Finding faces",
         trackingObject: "Tracking the object",
         removingObject: "Removing the object",
+        upscaling: "Upscaling the video",
         indexingContent: "Looking through the media",
         detectingScenes: "Finding scene cuts",
         analyzingMotion: "Measuring the camera motion",
@@ -1746,6 +1751,27 @@ export const en = {
       restore: (name: string) => `Show ${name} again`,
       hide: (name: string) => `Remove ${name} again`,
       incomplete: "The clip is longer now and shows parts where the object is still there. Remove it again.",
+    },
+    /** Video upscaling (F4.05, task 0980; design `video-upscaling.md` §7). */
+    upscale: {
+      title: "Upscale",
+      button: "Upscale",
+      size: (from: string, to: string) => `${from} → ${to}`,
+      hint: (size: string) =>
+        `Makes a sharper copy on this computer. This can take many times the clip's length and about ${size} of disk space. It can invent small detail, so small text may come out wrong.`,
+      running: "Upscaling…",
+      busy: "Another clip is being upscaled.",
+      enhanced: "Enhanced",
+      original: "Original",
+      showOriginal: "Show the original",
+      showEnhanced: "Show the enhanced picture",
+      remove: "Remove the enhanced version",
+      removeHint: 'For all clips of this video. The file stays in the project\'s "patches" folder.',
+      incomplete: "The clip now shows more than was upscaled. Upscale again.",
+      done: "The clip is upscaled",
+      failed: "Could not upscale the clip",
+      unavailable:
+        "This needs a graphics card, a video of up to 1920 pixels without HDR or transparency, and at most 5 minutes.",
     },
     framing: {
       title: "Framing",

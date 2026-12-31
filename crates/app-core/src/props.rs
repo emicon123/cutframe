@@ -210,6 +210,11 @@ pub struct VisualProps {
     /// `local-cutout.md`). Not animatable. Omitted from JSON for people.
     #[serde(default, skip_serializing_if = "CutoutSubject::is_people")]
     pub cutout: CutoutSubject,
+    /// The enhanced version shown in place of the video's own picture, one of
+    /// [`crate::model::Project::upscales`] (F4.05, schema v28, design `video-upscaling.md` §5). It may
+    /// name nothing. Omitted from JSON when none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upscale: Option<crate::upscale::UpscaleId>,
 }
 
 impl Default for VisualProps {
@@ -227,6 +232,7 @@ impl Default for VisualProps {
             frame_fx: FrameFx::default(),
             removals: Vec::new(),
             cutout: CutoutSubject::default(),
+            upscale: None,
         }
     }
 }

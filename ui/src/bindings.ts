@@ -1690,6 +1690,33 @@ export const commands = {
 	 */
 	showObjectRemoval: (clip: ClipId, removal: ObjectRemovalId, shown: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("show_object_removal", { clip, removal, shown }, options),
 	/**
+	 *  Makes the video that `clip` shows twice as large, with a second to spare on both sides, and shows that
+	 *  on the clip, as one undoable edit (`upscale`); returns the job id at once. The larger video is written
+	 *  to a file next to the project's other generated media. It can take many times the clip's length, and
+	 *  waits while something plays, is edited or exported. Progress: `jobProgress` with stage `upscaling`; then
+	 *  `jobFinished`. Cancel with `cancelJob`; quitting cancels it too.
+	 * 
+	 *  Errors (immediate): `busy` (an upscale runs), `invalidEdit` (unknown clip; not a video media clip),
+	 *  `trackLocked`, `unavailable` (media offline; not eligible, see `MediaView.upscale`; used range longer
+	 *  than 5 minutes), `diskFull`. Job results: `cancelled` (also when the project was closed or replaced
+	 *  meanwhile), `stale` (the clip was deleted or shows another file), `unavailable` (no hardware GPU, no
+	 *  encoder, the video cannot be read), `io`, `diskFull`, `trackLocked`, `internal`, `invalidEdit` (too
+	 *  many enhanced versions).
+	 */
+	startUpscale: (clip: ClipId, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_upscale", { clip }, options),
+	/**
+	 *  Shows the larger picture `upscale` on `clip` (`upscale`), or the original again (`showOriginal`).
+	 *  Errors: `invalidEdit` (unknown clip or enhanced version, one of another media, as it is already),
+	 *  `trackLocked`.
+	 */
+	showUpscale: (clip: ClipId, upscale: UpscaleId, shown: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("show_upscale", { clip, upscale, shown }, options),
+	/**
+	 *  Takes all larger pictures of the video `media` out of the project, for all its clips
+	 *  (`removeUpscale`). The files stay on the disk. Errors: `invalidEdit` (there is none), `trackLocked`
+	 *  (a clip on a locked track shows one).
+	 */
+	removeUpscales: (media: MediaId, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_upscales", { media }, options),
+	/**
 	 *  Whether the search models are on this computer, and how much of the project's media can be
 	 *  searched by what it shows.
 	 */
@@ -2813,6 +2840,15 @@ contentDuration: Time;
 /**  How many clips are directly inside. */
 clipCount: number };
 
+/**  The larger picture of a clip's video (design `video-upscaling.md` §7). */
+export type ClipUpscaleView = {
+	id: UpscaleId,
+	/**  The clip shows it (`showUpscale`). */
+	shown: boolean,
+	/**  It reaches everything the clip shows. After a longer trim it does not: upscale again. */
+	complete: boolean,
+};
+
 /**
  *  A clip's animatable properties at one time (`evaluateClip`), clamped as the renderer and
  *  the mixer use them.
@@ -2914,6 +2950,8 @@ export type ClipView_Deserialize = {
 	 *  run; one per tracked object.
 	 */
 	removals: ClipRemovalView_Deserialize[],
+	/**  The larger picture the clip shows, or can show without a new run (F4.05). */
+	upscale?: ClipUpscaleView | null,
 	/**
 	 *  The camera's motion is known for everything the clip shows, so `setStabilization` can turn
 	 *  stabilisation on without an analysis.
@@ -2984,6 +3022,8 @@ export type ClipView_Serialize = {
 	 *  run; one per tracked object.
 	 */
 	removals: ClipRemovalView_Serialize[],
+	/**  The larger picture the clip shows, or can show without a new run (F4.05). */
+	upscale: ClipUpscaleView | null,
 	/**
 	 *  The camera's motion is known for everything the clip shows, so `setStabilization` can turn
 	 *  stabilisation on without an analysis.
@@ -4615,7 +4655,13 @@ export type HistoryLabel = "addTrack" | "removeTrack" | "renameTrack" | "renameP
 /**  Copying the chosen best parts of a clip to the end of the main track (F4.12). */
 "addHighlights" | 
 /**  A first cut of selected media to a song (F4.13). */
-"autoEdit";
+"autoEdit" | 
+/**  Showing a video with the larger picture made for it (F4.05). */
+"upscale" | 
+/**  Showing the original of a video that was made larger. */
+"showOriginal" | 
+/**  Taking the larger versions of a video out of the project. */
+"removeUpscale";
 
 export type HistoryState = HistoryState_Serialize | HistoryState_Deserialize;
 
@@ -4797,7 +4843,9 @@ export type JobKind = "import" | "mediaCheck" | "previews" | "relink" | "extract
 /**  Looking through media for a first cut to a song. */
 "autoEdit" | 
 /**  Cutting people or an object out of clips. */
-"cutout" | "export" | "encoderProbe" | 
+"cutout" | 
+/**  Making a clip's video twice as large. */
+"upscale" | "export" | "encoderProbe" | 
 /**  Making a smaller copy of heavy media for the preview. */
 "proxy" | 
 /**  Rendering heavy timeline parts ahead for the preview. */
@@ -4904,6 +4952,8 @@ export type JobStage =
 "trackingObject" | 
 /**  Object removal (`startObjectRemoval`): frames of its three passes done / all. */
 "removingObject" | 
+/**  Making a video larger (`startUpscale`): media time done / the range worked on. */
+"upscaling" | 
 /**  Looking through the media (`startContentIndexing`): pictures done / all. */
 "indexingContent" | 
 /**  Scene cuts of a clip (`startSceneDetection`): media time looked at / the clip's. */
@@ -5379,6 +5429,8 @@ export type MediaView_Deserialize = {
 	 *  offline like any other.
 	 */
 	patch: boolean,
+	/**  What `startUpscale` would make of it; `None` for media that cannot be made larger. */
+	upscale?: UpscaleOfferView | null,
 };
 
 /**
@@ -5432,6 +5484,8 @@ export type MediaView_Serialize = {
 	 *  offline like any other.
 	 */
 	patch: boolean,
+	/**  What `startUpscale` would make of it; `None` for media that cannot be made larger. */
+	upscale: UpscaleOfferView | null,
 };
 
 /**
@@ -7991,6 +8045,18 @@ export type UpdateProgress_Serialize =
  */
 { state: "failed"; error: IpcError };
 
+/**  Id of a stored enhanced version (UUID v7, like every id). */
+export type UpscaleId = string;
+
+/**  What a video can be made into (design `video-upscaling.md` §7). */
+export type UpscaleOfferView = {
+	/**  The new size, upright. */
+	width: number,
+	height: number,
+	/**  Estimated size of the file per minute of video. */
+	bytesPerMinute: number,
+};
+
 /**  One saved `adjust` preset. */
 export type UserPreset = {
 	/**  A UUID, as text. */
@@ -8102,6 +8168,12 @@ export type VisualProps_Deserialize = {
 	 *  `local-cutout.md`). Not animatable. Omitted from JSON for people.
 	 */
 	cutout?: CutoutSubject_Deserialize,
+	/**
+	 *  The enhanced version shown in place of the video's own picture, one of
+	 *  [`crate::model::Project::upscales`] (F4.05, schema v28, design `video-upscaling.md` §5). It may
+	 *  name nothing. Omitted from JSON when none.
+	 */
+	upscale?: UpscaleId | null,
 };
 
 /**  Visual properties of a clip that draws (everything on video and text tracks). */
@@ -8147,6 +8219,12 @@ export type VisualProps_Serialize = {
 	 *  `local-cutout.md`). Not animatable. Omitted from JSON for people.
 	 */
 	cutout?: CutoutSubject_Serialize,
+	/**
+	 *  The enhanced version shown in place of the video's own picture, one of
+	 *  [`crate::model::Project::upscales`] (F4.05, schema v28, design `video-upscaling.md` §5). It may
+	 *  name nothing. Omitted from JSON when none.
+	 */
+	upscale?: UpscaleId,
 };
 
 /**
@@ -8430,6 +8508,9 @@ export type MockCommandHandlers = {
     startObjectTracking: (args: { request: ObjectTrackingRequest }) => JobId | Promise<JobId>,
     startObjectRemoval: (args: { request: ObjectRemovalRequest }) => JobId | Promise<JobId>,
     showObjectRemoval: (args: { clip: ClipId; removal: ObjectRemovalId; shown: boolean }) => null | Promise<null>,
+    startUpscale: (args: { clip: ClipId }) => JobId | Promise<JobId>,
+    showUpscale: (args: { clip: ClipId; upscale: UpscaleId; shown: boolean }) => null | Promise<null>,
+    removeUpscales: (args: { media: MediaId }) => null | Promise<null>,
     getContentSearchStatus: () => ContentSearchStatus_Serialize | Promise<ContentSearchStatus_Serialize>,
     startContentIndexing: (args: { allowDownload: boolean }) => JobId | Promise<JobId>,
     searchContent: (args: { query: ContentQuery }) => ContentMatch[] | Promise<ContentMatch[]>,
@@ -8681,6 +8762,9 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "start_object_tracking": return mockCommandHandler(mockHandlers.startObjectTracking, "start_object_tracking", args);
             case "start_object_removal": return mockCommandHandler(mockHandlers.startObjectRemoval, "start_object_removal", args);
             case "show_object_removal": return mockCommandHandler(mockHandlers.showObjectRemoval, "show_object_removal", args);
+            case "start_upscale": return mockCommandHandler(mockHandlers.startUpscale, "start_upscale", args);
+            case "show_upscale": return mockCommandHandler(mockHandlers.showUpscale, "show_upscale", args);
+            case "remove_upscales": return mockCommandHandler(mockHandlers.removeUpscales, "remove_upscales", args);
             case "get_content_search_status": return mockCommandHandler(mockHandlers.getContentSearchStatus, "get_content_search_status", args);
             case "start_content_indexing": return mockCommandHandler(mockHandlers.startContentIndexing, "start_content_indexing", args);
             case "search_content": return mockCommandHandler(mockHandlers.searchContent, "search_content", args);

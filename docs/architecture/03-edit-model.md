@@ -150,6 +150,9 @@ and clamps it. A replaced project opens on its main timeline (`src-tauri/src/com
 | `build_auto_edit` (makes the command) | `autoEdit` | a `PasteClips` of the segments of an `AutoEditPlan` at the end of the main track, with the music, its beat markers and a fade-out on a new audio track (task 0970, §6) | no segments (`NothingToEdit`), unknown media, main track locked |
 | `RemoveObject` | `removeObject` | stores an `ObjectRemoval` and its patch media and shows it on the clip, in place of a removal of the same tracked object (task 0940, design `object-removal.md` §5.2) | unknown clip, not a video media clip, a removal of other media or content, more than 4 on the clip or 256 in the project, locked track |
 | `ShowObjectRemoval` | `removeObject` / `restoreObject` | shows the clip without the object of a stored removal, or with it again | unknown clip or removal, one of other media, `NothingToEdit`, more than 4, locked track |
+| `ApplyUpscale` | `upscale` | stores an `Upscale` and its media and shows it on the clip (task 0980, design `video-upscaling.md` §5.1) | unknown clip, one of other media, not a video, over 64 in the project, locked track |
+| `ShowUpscale` | `upscale` / `showOriginal` | shows a stored larger picture on a clip of its video, or the original again | unknown clip or upscale, one of other media, `NothingToEdit`, locked track |
+| `RemoveUpscales` | `removeUpscale` | takes every larger picture of a video and its media out of the project; the files stay | `NothingToEdit`, a clip on a locked track shows one |
 | `RestoreVersion` | `restoreVersion` | swaps the whole project for a kept version (task 0800, design `versions-archive.md`); media with the same id and content and LUTs with the same id keep their current paths | a version of another project |
 | `Batch` | chosen by caller | several edits as one entry (e.g. remove media + its clips) | first failing child |
 
