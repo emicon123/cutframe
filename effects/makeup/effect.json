@@ -1,0 +1,127 @@
+{
+  "id": "makeup",
+  "version": 1,
+  "kind": "effect",
+  "category": "retouch",
+  "name": {
+    "en": "Makeup",
+    "pl": "Makijaż"
+  },
+  "description": {
+    "en": "Lipstick, blush, eyeshadow and eyeliner that follow the face.",
+    "pl": "Szminka, róż, cień do powiek i kreska, które podążają za twarzą."
+  },
+  "tags": {
+    "en": [
+      "makeup",
+      "lipstick",
+      "blush",
+      "eyeshadow",
+      "eyeliner",
+      "face",
+      "beauty"
+    ],
+    "pl": [
+      "makijaż",
+      "szminka",
+      "róż",
+      "cień",
+      "kreska",
+      "twarz",
+      "upiększanie"
+    ]
+  },
+  "single": true,
+  "faces": true,
+  "idle": ["lips", "blush", "shadow", "liner"],
+  "passes": [
+    {
+      "entry": "fx_main"
+    }
+  ],
+  "params": [
+    {
+      "id": "lipColour",
+      "type": "color",
+      "default": "#b8434eff",
+      "name": {
+        "en": "Lip colour",
+        "pl": "Kolor ust"
+      }
+    },
+    {
+      "id": "lips",
+      "type": "float",
+      "default": 0.45,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Lips",
+        "pl": "Usta"
+      }
+    },
+    {
+      "id": "blushColour",
+      "type": "color",
+      "default": "#e0777aff",
+      "name": {
+        "en": "Blush colour",
+        "pl": "Kolor różu"
+      }
+    },
+    {
+      "id": "blush",
+      "type": "float",
+      "default": 0.3,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Blush",
+        "pl": "Róż"
+      }
+    },
+    {
+      "id": "shadowColour",
+      "type": "color",
+      "default": "#8a5a4eff",
+      "name": {
+        "en": "Eyeshadow colour",
+        "pl": "Kolor cienia"
+      }
+    },
+    {
+      "id": "shadow",
+      "type": "float",
+      "default": 0.3,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Eyeshadow",
+        "pl": "Cień do powiek"
+      }
+    },
+    {
+      "id": "liner",
+      "type": "float",
+      "default": 0.0,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Eyeliner",
+        "pl": "Kreska"
+      }
+    }
+  ]
+}

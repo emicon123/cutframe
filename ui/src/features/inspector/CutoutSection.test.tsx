@@ -64,7 +64,8 @@ function show(
   next.project.trackedRegions = [region("r1", 1), region("r2", 2), region("r3", 3, "other")];
   if (offline) next.project.media = MEDIA.map((m) => ({ ...m, status: "offline" as const }));
   useProjectStore.setState({ state: next });
-  if (state) applyCutoutStates({ revision: 1, clips: views.map(({ id }) => ({ clip: id, state })) });
+  if (state)
+    applyCutoutStates({ revision: 1, faces: [], clips: views.map(({ id }) => ({ clip: id, state })) });
   const targets = inspectorItems(
     next.project,
     views.map(({ id }) => id),

@@ -42,6 +42,7 @@ const SPOTLIGHT = {
   looping: false,
   textOnly: false,
   matte: false,
+  faces: false,
   hidden: false,
 } satisfies EffectInfo_Serialize;
 

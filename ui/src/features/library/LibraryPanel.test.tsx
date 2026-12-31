@@ -41,6 +41,7 @@ function effect(
     looping: false,
     textOnly: false,
     matte: false,
+    faces: false,
     slots,
     hidden: false,
   };

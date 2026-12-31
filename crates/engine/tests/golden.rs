@@ -2439,6 +2439,9 @@ mod video_effects;
 #[path = "golden_effects/cutouts.rs"]
 mod cutouts;
 
+#[path = "golden_effects/faces.rs"]
+mod faces;
+
 /// Synthetic mattes.
 #[path = "support/mattes.rs"]
 mod mattes;

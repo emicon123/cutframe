@@ -50,6 +50,7 @@ impl Scene {
             blend: Default::default(),
             effects: Vec::new(),
             matte: None,
+            faces: None,
         };
         let cached = RenderPlan {
             frame: plan.frame,

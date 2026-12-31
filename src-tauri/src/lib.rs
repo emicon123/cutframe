@@ -224,6 +224,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::list_cutout_models,
             commands::get_cutout_states,
             commands::start_cutout,
+            commands::start_face_analysis,
             commands::set_cutout_subject,
             commands::add_cutout_marks,
             commands::clear_cutout_marks,

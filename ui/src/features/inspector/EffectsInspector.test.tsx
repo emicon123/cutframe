@@ -33,6 +33,7 @@ function pkg(
     looping: false,
     textOnly: false,
     matte: false,
+    faces: false,
     hidden: false,
   } satisfies EffectInfo_Serialize;
 }
@@ -143,6 +144,15 @@ describe("Effects (F2.38-F2.41)", () => {
     fireEvent.change(add, { target: { value: "vhs" } });
     await settle();
     expect(sent("addEffect")).toEqual([{ clips: ["video"], effect: "vhs", settings: null, index: null }]);
+  });
+
+  it("keeps a retouch effect folded: its settings are in the Retouch section", () => {
+    useLibraryStore.setState({ effects: [{ ...SHAKE, id: "makeup", category: "retouch", faces: true }] });
+    show([instance("m", "makeup")]);
+    expect(screen.queryByTestId("inspector-effect-0-param-amount")).toBeNull();
+    fireEvent.click(screen.getAllByRole("button", { name: /^Show the settings of/ })[0] as HTMLElement);
+    expect(screen.getByTestId("inspector-effect-0-param-amount")).toBeTruthy();
+    expect(screen.queryByTestId("inspector-effect-0-mix")).toBeNull();
   });
 
   it("lists the stack without the filter and reorders, toggles and removes", async () => {

@@ -580,7 +580,7 @@ flowchart TB
   `RenderPlan.layers` at its track's place. `PlanOptions { bypass_looks }` drops all of them
   (the before/after split); `build_plan_with` is `build_plan_options` with the defaults.
 - **Running packages** (`render/fx.rs`). The engine generates every pass module: a prelude
-  (`FxFrame` uniform, `src`/`prev`/`src_b`/`fx_lut_tex`/`fx_curve_tex`/`fx_matte_tex` bindings, `fx_sample`, `fx_luma`,
+  (`FxFrame` uniform, `src`/`prev`/`src_b`/`fx_lut_tex`/`fx_curve_tex`/`fx_matte_tex`/`fx_face_tex` bindings, `fx_sample`, `fx_luma`,
   `fx_(un)premultiply`, `fx_hash`, `fx_to_linear`/`fx_to_display` (2.2), `fx_saturation`,
   `fx_lut`), the `Params` struct laid out from the manifest (f32/i32/u32, `vec2`, `vec4` colours,
   at most 256 bytes), the package's `shader.wgsl`, and a fullscreen-triangle wrapper that calls the
@@ -739,6 +739,10 @@ kept is in [06](06-media-pipeline.md) §6.3.
 - **Removed objects** (§9) are painted into the picture before the effects. The matte is made from the source
   picture and its key does not depend on the removals, so removing something does not ask for
   a new analysis. If a removed person is in the People matte, `cutout` keeps the filled-in background there.
+- **Faces** (task 1040, design `face-retouch.md` §4.2, §5). A package with `"faces": true` reads the points of up to four
+  faces: `LayerPlan.faces`, looked up like a matte and uploaded as `fx_face_tex` (group 1 binding 6, one row per face). The prelude has
+  `fx_face_weight`, `fx_face_point`, `fx_face_near`, `fx_face_distance` and `fx_face_size`. Without the points an export fails with
+  `MatteMissing` and the preview draws the clip without these effects. Goldens: `tests/golden/retouch/`.
 - **Tests.** `tests/golden/cutout/` and the three packages in `tests/golden/video-effects/`, all with the
   synthetic mattes of `tests/support/mattes.rs`; plan tests in `render/plan.rs`.
 

@@ -37,6 +37,7 @@ const EFFECTS: EffectInfo_Serialize[] = [
     looping: false,
     textOnly: false,
     matte: false,
+    faces: false,
     slots: ["in"],
     hidden: false,
   },
@@ -48,6 +49,7 @@ const TYPEWRITER: EffectInfo_Serialize = {
   name: { en: "Typewriter" },
   textOnly: true,
   matte: false,
+  faces: false,
 };
 
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));

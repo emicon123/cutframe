@@ -91,7 +91,7 @@ function mock(handlers: Partial<MockCommandHandlers> = {}) {
     setEffectEnabled: record("setEffectEnabled"),
     setCutoutSubject: record("setCutoutSubject"),
     addCutoutMarks: record("addCutoutMarks"),
-    getCutoutStates: () => ({ revision: 0, clips: [] }),
+    getCutoutStates: () => ({ revision: 0, faces: [], clips: [] }),
     listJobs: () => ({ revision: 0, jobs: [] }),
     ...handlers,
   });
@@ -119,10 +119,14 @@ afterEach(() => {
 
 describe("cutout states", () => {
   it("drops states that are older than the ones shown", () => {
-    applyCutoutStates({ revision: 3, clips: [{ clip: "a", state: { kind: "preparing" } }] });
-    applyCutoutStates({ revision: 2, clips: [] });
+    applyCutoutStates({ revision: 3, faces: [], clips: [{ clip: "a", state: { kind: "preparing" } }] });
+    applyCutoutStates({ revision: 2, faces: [], clips: [] });
     expect(store().states.get("a")).toEqual({ kind: "preparing" });
-    applyCutoutStates({ revision: 4, clips: [{ clip: "a", state: { kind: "ready", gaps: false } }] });
+    applyCutoutStates({
+      revision: 4,
+      faces: [],
+      clips: [{ clip: "a", state: { kind: "ready", gaps: false } }],
+    });
     expect(store().states.get("a")).toEqual({ kind: "ready", gaps: false });
   });
 });
@@ -197,6 +201,7 @@ describe("the download question", () => {
   it("asks for both models when a clip is inside a compound clip", async () => {
     applyCutoutStates({
       revision: 1,
+      faces: [],
       clips: [
         { clip: "inner", state: { kind: "missing", outdated: false } },
         { clip: "a", state: { kind: "ready", gaps: false } },
@@ -268,7 +273,11 @@ describe("the subject", () => {
   it("starts the job only when an effect of the clip uses the cutout", async () => {
     await setCutoutSubject("a", { kind: "object", region: "r1" });
     expect(calls.map(([name]) => name)).toEqual(["setCutoutSubject"]);
-    applyCutoutStates({ revision: 1, clips: [{ clip: "a", state: { kind: "ready", gaps: false } }] });
+    applyCutoutStates({
+      revision: 1,
+      faces: [],
+      clips: [{ clip: "a", state: { kind: "ready", gaps: false } }],
+    });
     await setCutoutSubject("a", { kind: "people" });
     expect(named("setCutoutSubject").at(-1)).toEqual({
       clip: "a",
@@ -406,7 +415,11 @@ describe("the brush", () => {
 describe("startCutoutSync", () => {
   it("takes the states, follows their changes and a job from before a reload", async () => {
     mock({
-      getCutoutStates: () => ({ revision: 1, clips: [{ clip: "a", state: { kind: "preparing" } }] }),
+      getCutoutStates: () => ({
+        revision: 1,
+        faces: [],
+        clips: [{ clip: "a", state: { kind: "preparing" } }],
+      }),
       listJobs: () => ({
         revision: 1,
         jobs: [
@@ -428,6 +441,7 @@ describe("startCutoutSync", () => {
     await vi.waitFor(() => expect(store().job?.progress).toBe(0.5));
     await events.cutoutStatesChanged.emit({
       revision: 2,
+      faces: [],
       clips: [{ clip: "a", state: { kind: "ready", gaps: true } }],
     });
     await vi.waitFor(() => expect(store().states.get("a")).toEqual({ kind: "ready", gaps: true }));

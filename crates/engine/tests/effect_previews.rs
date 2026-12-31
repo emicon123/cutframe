@@ -12,7 +12,7 @@
 //! ```
 //!
 //! `CUTFRAME_PREVIEWS=<id>,<id>` rewrites only those. Effects that read the clip's matte get a
-//! synthetic one (`support/mattes.rs`).
+//! synthetic one (`support/mattes.rs`), and those that read faces show the drawn face of the fixtures.
 //!
 //! Review the rewritten PNGs, then commit them.
 
@@ -82,8 +82,9 @@ fn video() -> MediaAsset {
     }
 }
 
-fn image() -> MediaAsset {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/media/image.png");
+fn image(name: &str) -> MediaAsset {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/media");
+    let path = path.join(name);
     let probed = probe(&path).expect("probe");
     MediaAsset {
         id: MediaId::new(),
@@ -182,7 +183,8 @@ fn generate_preview_strips() {
     let gpu = Arc::new(GpuContext::for_tests().expect("the test GPU"));
     let catalog = Arc::new(catalog());
     let video = video();
-    let image = image();
+    let face = image("drawn-face.png");
+    let image = image("image.png");
     let strip_width = (FRAME.0 * PREVIEW_FRAMES) as usize;
     let only = std::env::var("CUTFRAME_PREVIEWS").ok();
     for package in catalog.packages() {
@@ -197,6 +199,7 @@ fn generate_preview_strips() {
         };
         // The project frame of strip frame `i`.
         let (project, frame_of): (Project, fn(u32) -> i64) = match manifest.kind {
+            EffectKind::Effect if manifest.category == "retouch" => (project(&face, effect), |_| 0),
             EffectKind::Filter | EffectKind::Effect => {
                 (project(&video, effect), |i| i64::from(i) * 4)
             }

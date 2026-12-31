@@ -52,6 +52,8 @@ pub const MAX_MATTE_HISTORY: u32 = 6;
 pub const CUTOUT: &str = "cutout";
 /// The green-screen package (`effects/chroma-key`).
 pub const CHROMA_KEY: &str = "chroma-key";
+/// The package that changes the shape of faces (`effects/face-reshape`).
+pub const FACE_RESHAPE: &str = "face-reshape";
 /// Frames of a package's `preview.png` strip, side by side at 160 x 90 each (design §9.2).
 pub const PREVIEW_FRAMES: u32 = 8;
 
@@ -171,7 +173,7 @@ impl EffectKind {
             ],
             Self::Adjust => &["adjust"],
             Self::Effect => &[
-                "basic", "blur", "distort", "glitch", "retro", "light", "frame", "other",
+                "basic", "blur", "distort", "glitch", "retro", "light", "frame", "retouch", "other",
             ],
             Self::Transition => &[
                 "basic", "slide", "zoom", "blur", "glitch", "light", "shape", "other",
@@ -863,6 +865,11 @@ pub struct EffectManifest {
     pub lut: bool,
     /// The package needs the clip's matte; `effect` packages only.
     pub matte: Option<MatteSpec>,
+    /// The package needs the points of the clip's faces ([`crate::faces`]); `effect` packages only.
+    pub faces: bool,
+    /// The `float` parameters that do all the work: while every one of them is exactly 0 the engine
+    /// skips the package, so the picture stays as it is to the last bit. Empty = never skipped.
+    pub idle: Vec<String>,
     /// One to [`MAX_PASSES`] passes; at least one of them is `fx_main`.
     pub passes: Vec<PassSpec>,
     pub params: Vec<ParamSpec>,
@@ -895,6 +902,8 @@ impl EffectManifest {
                 "mix",
                 "lut",
                 "matte",
+                "faces",
+                "idle",
                 "passes",
                 "params",
                 "migrations",
@@ -975,6 +984,16 @@ impl EffectManifest {
             ));
         }
         let matte = parse_matte(object.get("matte"), kind)?;
+        let faces = match object.get("faces") {
+            None => false,
+            Some(value) => boolean(value, "faces")?,
+        };
+        if faces && kind != EffectKind::Effect {
+            return Err(PackageError::manifest(
+                "faces",
+                "only an effect package may read the faces",
+            ));
+        }
         let passes = match object.get("passes") {
             None => vec![PassSpec {
                 entry: "fx_main".to_owned(),
@@ -985,6 +1004,10 @@ impl EffectManifest {
         let params = match object.get("params") {
             None => Vec::new(),
             Some(value) => parse_params(value)?,
+        };
+        let idle = match object.get("idle") {
+            None => Vec::new(),
+            Some(value) => parse_idle(value, &params)?,
         };
         let migrations = match object.get("migrations") {
             None => parse_migrations(&Value::Array(Vec::new()), version)?,
@@ -1007,6 +1030,8 @@ impl EffectManifest {
             mix,
             lut,
             matte,
+            faces,
+            idle,
             passes,
             params,
             migrations,
@@ -1017,6 +1042,15 @@ impl EffectManifest {
 
     pub fn param(&self, id: &str) -> Option<&ParamSpec> {
         self.params.iter().find(|param| param.id == id)
+    }
+
+    /// Whether `values` leave the picture as it is ([`EffectManifest::idle`]).
+    pub fn is_idle(&self, values: &ParamMap) -> bool {
+        !self.idle.is_empty()
+            && self.idle.iter().all(|id| {
+                let default = || self.param(id).map(ParamSpec::default_value);
+                values.get(id).cloned().or_else(default) == Some(ParamValue::Number(0.0))
+            })
     }
 
     /// A `filter`, `adjust`, `effect` or `transition` without `shader.wgsl` does not load.
@@ -1218,16 +1252,29 @@ impl EffectCatalog {
     }
 
     /// The packages at the front of an effect stack that a new instance of `id` goes behind when the
-    /// user names no place ([`crate::command::AddEffect::after_leading`], design `local-cutout.md`
-    /// §6.3): for a package that reads the matte, `chroma-key` and every package that reads the
-    /// matte; nothing for [`CUTOUT`], which goes first, since it would cut off what the others draw
-    /// behind the person. `None` for the other packages: they go to the end.
+    /// user names no place ([`crate::command::AddEffect::after_leading`]). `None`: it goes to the end.
+    ///
+    /// Packages that read the matte or the faces need the picture where it was filmed, so they go before
+    /// everything that may move it:
+    /// - nothing is before [`CUTOUT`], which would cut off what the others draw behind the person;
+    /// - a package that reads the matte goes behind `chroma-key` and the others that read it (design
+    ///   `local-cutout.md` §6.3);
+    /// - one that reads the faces goes behind the same and its own kind, but [`FACE_RESHAPE`] stays the
+    ///   last of them: it moves the parts of the face (design `face-retouch.md` §5.4).
     pub fn leading_before(&self, id: &EffectId) -> Option<Vec<EffectId>> {
-        self.get(id)?.matte?;
+        let manifest = self.get(id)?;
+        if manifest.matte.is_none() && !manifest.faces {
+            return None;
+        }
         if id.as_str() == CUTOUT {
             return Some(Vec::new());
         }
-        let leads = |m: &&EffectManifest| m.matte.is_some() || m.id.as_str() == CHROMA_KEY;
+        let reshapes = id.as_str() == FACE_RESHAPE;
+        let leads = |m: &&EffectManifest| {
+            m.matte.is_some()
+                || m.id.as_str() == CHROMA_KEY
+                || (manifest.faces && m.faces && (reshapes || m.id.as_str() != FACE_RESHAPE))
+        };
         let manifests = self.packages.values().map(|p| &p.manifest);
         Some(manifests.filter(leads).map(|m| m.id.clone()).collect())
     }
@@ -1427,6 +1474,25 @@ fn localized(value: &Value, field: &str) -> Result<LocalizedText, PackageError> 
         return Err(PackageError::manifest(field, "the `en` locale is required"));
     }
     Ok(text)
+}
+
+fn parse_idle(value: &Value, params: &[ParamSpec]) -> Result<Vec<String>, PackageError> {
+    let list = value
+        .as_array()
+        .ok_or_else(|| PackageError::manifest("idle", "expected a list of parameter ids"))?;
+    list.iter()
+        .enumerate()
+        .map(|(index, id)| {
+            let field = format!("idle[{index}]");
+            let id = string(id, &field)?;
+            let float = |p: &ParamSpec| p.id == id && matches!(p.kind, ParamType::Float { .. });
+            if !params.iter().any(float) {
+                let message = format!("\"{id}\" is not a float parameter of the package");
+                return Err(PackageError::manifest(&field, message));
+            }
+            Ok(id.to_owned())
+        })
+        .collect()
 }
 
 fn localized_tags(
@@ -2408,6 +2474,58 @@ mod tests {
         for other in ["shake", "chroma-key", "not-installed"] {
             assert_eq!(leading(other), None, "{other}");
         }
+    }
+
+    #[test]
+    fn packages_that_read_the_faces_go_first_and_the_one_that_moves_them_last() {
+        let package = |id: &str, extra: &str| source(id, &effect_text(id, extra));
+        let (catalog, errors) = EffectCatalog::from_packages(vec![
+            package("cutout", ", \"matte\": {}, \"single\": true"),
+            package("makeup", ", \"faces\": true"),
+            package("skin-smooth", ", \"faces\": true"),
+            package("face-reshape", ", \"faces\": true"),
+            package("shake", ""),
+        ]);
+        assert_eq!(errors, []);
+        assert!(catalog.get(&"makeup".parse().unwrap()).unwrap().faces);
+        let leading = |id: &str| {
+            let ids = catalog.leading_before(&id.parse().unwrap())?;
+            Some(ids.iter().map(EffectId::to_string).collect::<Vec<_>>())
+        };
+        let colours = ["cutout", "makeup", "skin-smooth"].map(String::from);
+        assert_eq!(leading("makeup"), Some(colours.to_vec()));
+        let all = ["cutout", "face-reshape", "makeup", "skin-smooth"].map(String::from);
+        assert_eq!(leading("face-reshape"), Some(all.to_vec()));
+        assert_eq!(leading("shake"), None);
+        assert_eq!(error(&effect_text("p", ", \"faces\": 1")).field, "faces");
+        let filter = WARM.replace("\"version\": 1,", "\"version\": 1, \"faces\": true,");
+        assert_eq!(error(&filter).field, "faces");
+    }
+
+    #[test]
+    fn a_package_is_idle_while_its_named_parameters_are_zero() {
+        let float = |id: &str, default: f32| {
+            format!(
+                "{{ \"id\": \"{id}\", \"type\": \"float\", \"name\": {{ \"en\": \"{id}\" }}, \
+                 \"min\": -1, \"max\": 1, \"default\": {default} }}"
+            )
+        };
+        let params = format!(
+            "\"params\": [{}, {}]",
+            float("slim", 0.3),
+            float("jaw", 0.0)
+        );
+        let text = |idle: &str| effect_text("p", &format!(", \"idle\": {idle}, {params}"));
+        let manifest = EffectManifest::parse(&text("[\"slim\", \"jaw\"]")).unwrap();
+        let slim = |value| ParamMap::from([("slim".to_owned(), ParamValue::Number(value))]);
+        assert!(manifest.is_idle(&slim(0.0)));
+        assert!(!manifest.is_idle(&slim(-0.1)) && !manifest.is_idle(&ParamMap::new()));
+        assert!(
+            !EffectManifest::parse(&text("[]"))
+                .unwrap()
+                .is_idle(&slim(0.0))
+        );
+        assert_eq!(error(&text("[\"slim\", \"nose\"]")).field, "idle[1]");
     }
 
     #[test]

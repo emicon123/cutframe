@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use app_core::Time;
+use app_core::faces::mix_faces;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
 use super::chunk::Chunk;
@@ -282,16 +283,16 @@ impl MatteStore {
                 Found::Ready(next) if index + 1 < chunk.frames() => (next, index + 1),
                 Found::Ready(next) => (next, 0),
                 Found::Loading => return MatteLookup::Loading,
-                Found::Missing => return self.decode(file, &chunk, index, None),
+                Found::Missing => return self.decode(plan.faces, file, &chunk, index, None),
             };
             let (from, to) = (chunk.time(index), next.time(at));
             let part = (time - from).flicks().max(0) as f64 / (to - from).flicks().max(1) as f64;
             let part = (part.min(1.0) * 255.0).round() as u8;
             if part > 0 && !next.is_cut(at) && next.size() == chunk.size() {
-                return self.decode(file, &chunk, index, Some((&next, at, part)));
+                return self.decode(plan.faces, file, &chunk, index, Some((&next, at, part)));
             }
         }
-        self.decode(file, &chunk, index, None)
+        self.decode(plan.faces, file, &chunk, index, None)
     }
 
     /// The matte of an earlier moment of a trail, `then`, for the picture at `now`: like
@@ -322,6 +323,7 @@ impl MatteStore {
     /// Matte `index` of `chunk`, mixed with `part` of 255 of another one.
     fn decode(
         &self,
+        faces: bool,
         file: FileId,
         chunk: &Chunk,
         index: usize,
@@ -351,11 +353,15 @@ impl MatteStore {
         if let Some((next, at, part)) = mix {
             let Ok(next) = next.decode(at) else {
                 // Dealt with when that one is shown itself.
-                return self.decode(file, chunk, index, None);
+                return self.decode(faces, file, chunk, index, None);
             };
-            for (value, next) in alpha.iter_mut().zip(next) {
-                let (part, a, b) = (u32::from(part), u32::from(*value), u32::from(next));
-                *value = ((a * (255 - part) + b * part + 127) / 255) as u8;
+            if faces {
+                alpha = mix_faces(&alpha, &next, f32::from(part) / 255.0).unwrap_or(alpha);
+            } else {
+                for (value, next) in alpha.iter_mut().zip(next) {
+                    let (part, a, b) = (u32::from(part), u32::from(*value), u32::from(next));
+                    *value = ((a * (255 - part) + b * part + 127) / 255) as u8;
+                }
             }
         }
         let matte = Arc::new(Matte {

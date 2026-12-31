@@ -28,6 +28,7 @@ function info(id: string, kind: EffectInfo_Serialize["kind"], hidden = false): E
     looping: false,
     textOnly: false,
     matte: false,
+    faces: false,
     hidden,
   };
 }

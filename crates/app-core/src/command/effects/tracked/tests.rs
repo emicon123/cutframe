@@ -83,8 +83,17 @@ fn a_privacy_blur_follows_centre_and_size_and_stays_visible() {
 }
 
 #[test]
-fn a_mask_measures_its_width_in_input_heights() {
-    let (p, v, [_, mask, _], region) = project();
+fn a_mask_and_a_body_box_measure_their_width_in_input_heights() {
+    for effect in [MASK, BODY_RESHAPE] {
+        follows_in_input_heights(effect);
+    }
+}
+
+fn follows_in_input_heights(effect: &str) {
+    let (mut p, v, [_, mask, _], region) = project();
+    let clips = p.tracks[MAIN].clips.iter_mut();
+    let mut stack = clips.flat_map(|clip| &mut clip.effects);
+    stack.find(|e| e.id == mask).unwrap().effect = instance(effect).effect;
     let after = assert_reversible(
         &mut AttachTrackedRegion::new(target(v, mask), region, AttachParams::Mask),
         &p,

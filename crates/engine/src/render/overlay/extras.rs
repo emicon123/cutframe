@@ -11,6 +11,8 @@ use crate::render::plan::{LayerContent, LayerPlan, RenderPlan};
 
 /// The mask package's id (`effects/mask`).
 pub const MASK_EFFECT: &str = "mask";
+/// The body reshape package (`effects/body-reshape`): its box has the handles of a rectangular mask.
+pub const BODY_EFFECT: &str = "body-reshape";
 /// Distance of the mask rotation handle beyond the mask's top, logical pixels.
 const MASK_ROTATE_DISTANCE: f32 = 28.0;
 /// Segments of an ellipse outline.
@@ -86,7 +88,8 @@ fn mask_values(params: &app_core::effects::ParamMap) -> Option<MaskValues> {
     };
     let shape = match params.get("shape") {
         Some(ParamValue::Choice(c)) => c.clone(),
-        _ => return None,
+        None => "rectangle".to_owned(),
+        Some(_) => return None,
     };
     let center = match params.get("center") {
         Some(ParamValue::Point(p)) => (p.x, p.y),
@@ -114,7 +117,7 @@ pub(super) fn layout_mask(
 ) -> Option<LayoutMask> {
     let (_, clip) = project.clip(target.clip)?;
     let instance = clip.effects.iter().find(|i| i.id == target.instance)?;
-    if instance.effect.id.as_str() != MASK_EFFECT || !instance.enabled {
+    if ![MASK_EFFECT, BODY_EFFECT].contains(&instance.effect.id.as_str()) || !instance.enabled {
         return None;
     }
     let manifest = catalog.check_instance(instance).ok()?;

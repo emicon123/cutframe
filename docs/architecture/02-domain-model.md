@@ -115,7 +115,7 @@ enabled, mix: Animated<f32>, params: BTreeMap<String, Animated<ParamValue>>, lut
 `params` is sparse: only values that differ from the manifest default are stored. `mix` (0..=1) is
 the filter intensity; packages with `"mix": false` (`adjust`) ignore it. `lut` names a
 `Project.luts` entry and is allowed only on packages with `"lut": true`. A package with a `matte`
-block reads the clip's matte (§6.7). Copies of a clip (split,
+block reads the clip's matte (§6.7), one with `"faces": true` the points of its faces (§6.8). Copies of a clip (split,
 paste, duplicate, freeze) get instance ids derived from the clip and the original id
 (`derive_instance_id`), so redo recreates the same ids. `ClipSource::Adjustment {}` is an
 **adjustment clip**: it lives on a `TrackKind::Adjustment` track, has neither `visual` nor `audio`,
@@ -494,6 +494,11 @@ The mattes themselves are derived files and never in the project (ADR-0018).
 - Such packages belong at the front of the stack, before anything distorts the picture:
   `EffectCatalog::leading_before(id)` names the packages a new instance goes behind and
   `AddEffect::after_leading` applies it when no index is given. `cutout` itself goes first.
+
+A package with `"faces": true` (`EffectManifest.faces`, `effect` packages only; task 1040, design `face-retouch.md`) reads the
+face points of the clip, which are derived files too. `leading_before` puts it behind `cutout` and the other face packages, with
+`face-reshape` last of them. `"idle": [ids]` (`EffectManifest.idle`, any package) names float parameters: while all of them are 0
+the engine leaves the package out.
 
 Packages with a `matte` block: `cutout`, `person-outline`, `person-glow` and `person-trail`
 ([07](07-preview-and-render.md) §9.6). The analysis job is in [06](06-media-pipeline.md) §6.4.

@@ -7,6 +7,10 @@
 //! - [`Chunk`] is one file: four seconds of mattes ([`CHUNK`]).
 //! - [`MatteStore`] hands out the mattes to the preview, the export and the render cache.
 //!
+//! The points of faces (`face-retouch.md` §4) are kept the same way: a "matte" of
+//! [`app_core::faces::FACE_TABLE_SIZE`] bytes per source frame. [`needed_faces`] and
+//! [`MatteSource::faces`] are their counterparts, and [`all_needs`] has both.
+//!
 //! The mattes show the **source picture**, before anything the project does to it. Objects taken out
 //! of a video (`object-removal.md`) are drawn over the converted source, so they are not part of the
 //! key and the matte stays aligned with the picture that has them.
@@ -17,9 +21,10 @@ mod store;
 use std::ops::Range;
 
 use app_core::cutout::{CutoutSubject, OBJECT_MODEL, PEOPLE_MODEL};
-use app_core::effects::EffectCatalog;
+use app_core::effects::{EffectCatalog, EffectManifest};
+use app_core::faces::FACE_MODEL;
 use app_core::frame_fx::source_frame;
-use app_core::media::MediaKind;
+use app_core::media::{MediaAsset, MediaKind};
 use app_core::placement::media_length;
 use app_core::{
     Clip, ClipId, ClipSource, FLICKS_PER_SECOND, FrameInterpolation, Project, Time, TimelineRef,
@@ -92,6 +97,20 @@ impl MatteKey {
         }
         Some(Self(first_half(&hasher)))
     }
+
+    /// The key of the face points of a file with this fingerprint.
+    fn of_faces(fingerprint: &str) -> Self {
+        let mut hasher = blake3::Hasher::new();
+        for bytes in [
+            &MATTE_VERSION.to_le_bytes()[..],
+            fingerprint.as_bytes(),
+            FACE_MODEL.as_bytes(),
+        ] {
+            hasher.update(&(bytes.len() as u64).to_le_bytes());
+            hasher.update(bytes);
+        }
+        Self(first_half(&hasher))
+    }
 }
 
 /// The name of the file with chunk `chunk` of the mattes of `key` that are `step` apart
@@ -136,6 +155,9 @@ pub struct MatteSource {
     pub step: Time,
     /// The clip shows a photo: one matte, at time 0.
     pub photo: bool,
+    /// Pictures between two mattes mix them, whatever the clip says: points of a face that moves would
+    /// lag behind it, while a matte is only held.
+    pub between: bool,
 }
 
 impl MatteSource {
@@ -145,32 +167,52 @@ impl MatteSource {
     /// The step depends on the clip alone. In a compound that plays slower the same mattes last
     /// longer, so that the plan and [`needed`] agree at every depth.
     pub fn of(project: &Project, clip: &Clip) -> Option<Self> {
-        let (ClipSource::Media {
-            media,
-            loop_len: None,
-            ..
-        }
-        | ClipSource::Freeze { media, .. }) = &clip.source
-        else {
-            return None;
-        };
         let subject = clip.cutout()?;
-        let asset = project.media_asset(*media)?;
-        let video = asset.info.video.as_ref()?;
-        if asset.info.animated || !project.cutout_fits(clip, subject) {
+        let asset = pictures(project, clip)?;
+        if !project.cutout_fits(clip, subject) {
             return None;
         }
+        let key = MatteKey::of(project, &asset.fingerprint.hash, subject)?;
+        Self::with_key(asset, clip, key, false)
+    }
+
+    /// The face points a clip can have; `None` as for [`Self::of`]. They show every face of the source,
+    /// so they do not depend on settings of the clip.
+    pub fn faces(project: &Project, clip: &Clip) -> Option<Self> {
+        let asset = pictures(project, clip)?;
+        let key = MatteKey::of_faces(&asset.fingerprint.hash);
+        Self::with_key(asset, clip, key, true)
+    }
+
+    fn with_key(asset: &MediaAsset, clip: &Clip, key: MatteKey, mix: bool) -> Option<Self> {
+        let frame = source_frame(asset.info.video.as_ref()?);
         let (step, photo) = match asset.kind {
-            MediaKind::Video => (step(source_frame(video), clip), false),
+            MediaKind::Video => (step(frame, clip), false),
             MediaKind::Image => (CHUNK, true),
             MediaKind::Audio => return None,
         };
         Some(Self {
-            key: MatteKey::of(project, &asset.fingerprint.hash, subject)?,
+            key,
             step,
             photo,
+            between: mix && !photo && step > frame,
         })
     }
+}
+
+/// The file whose pictures `clip` shows, when they can have mattes.
+fn pictures<'a>(project: &'a Project, clip: &Clip) -> Option<&'a MediaAsset> {
+    let (ClipSource::Media {
+        media,
+        loop_len: None,
+        ..
+    }
+    | ClipSource::Freeze { media, .. }) = &clip.source
+    else {
+        return None;
+    };
+    let asset = project.media_asset(*media)?;
+    (asset.info.video.is_some() && !asset.info.animated).then_some(asset)
 }
 
 /// Every n-th source frame, so that the mattes of the slowest part of `clip` still change 30 times per
@@ -206,10 +248,18 @@ impl Need {
 /// How many earlier mattes the enabled effects of `clip` read, or `None` when none of them reads the
 /// matte at all.
 fn history_read(clip: &Clip, catalog: &EffectCatalog) -> Option<u32> {
-    let enabled = clip.effects.iter().filter(|effect| effect.enabled);
-    enabled
-        .filter_map(|effect| Some(catalog.check_instance(effect).ok()?.matte?.history))
+    enabled(clip, catalog)
+        .filter_map(|manifest| Some(manifest.matte?.history))
         .max()
+}
+
+/// The packages of the effects of `clip` that are on and work.
+fn enabled<'a>(
+    clip: &'a Clip,
+    catalog: &'a EffectCatalog,
+) -> impl Iterator<Item = &'a EffectManifest> {
+    let enabled = clip.effects.iter().filter(|effect| effect.enabled);
+    enabled.filter_map(|effect| catalog.check_instance(effect).ok())
 }
 
 /// The mattes that the preview and the export of `clip` read; `None` when no enabled effect of it
@@ -221,12 +271,37 @@ fn history_read(clip: &Clip, catalog: &EffectCatalog) -> Option<u32> {
 /// ([`app_core::Document::root`]) when `clip` lies in a compound.
 pub fn needed(project: &Project, clip: &Clip, catalog: &EffectCatalog) -> Option<Need> {
     let history = history_read(clip, catalog)?;
-    let MatteSource { key, step, photo } = MatteSource::of(project, clip)?;
-    let range = if photo {
+    need(project, clip, MatteSource::of(project, clip)?, history)
+}
+
+/// The face points that the preview and the export of `clip` read, as [`needed`].
+pub fn needed_faces(project: &Project, clip: &Clip, catalog: &EffectCatalog) -> Option<Need> {
+    if !enabled(clip, catalog).any(|manifest| manifest.faces) {
+        return None;
+    }
+    need(project, clip, MatteSource::faces(project, clip)?, 0)
+}
+
+/// [`needed`] and [`needed_faces`]: everything of `clip` that has to be kept.
+pub fn all_needs(
+    project: &Project,
+    clip: &Clip,
+    catalog: &EffectCatalog,
+) -> impl Iterator<Item = Need> + use<> {
+    let needs = [
+        needed(project, clip, catalog),
+        needed_faces(project, clip, catalog),
+    ];
+    needs.into_iter().flatten()
+}
+
+fn need(project: &Project, clip: &Clip, source: MatteSource, history: u32) -> Option<Need> {
+    let range = if source.photo {
         Time::ZERO..Time(1)
     } else {
-        shown_range(project, clip, step, history)?
+        shown_range(project, clip, source, history)?
     };
+    let MatteSource { key, step, .. } = source;
     Some(Need {
         key,
         step,
@@ -235,9 +310,19 @@ pub fn needed(project: &Project, clip: &Clip, catalog: &EffectCatalog) -> Option
     })
 }
 
-fn shown_range(project: &Project, clip: &Clip, step: Time, history: u32) -> Option<Range<Time>> {
+fn shown_range(
+    project: &Project,
+    clip: &Clip,
+    source: MatteSource,
+    history: u32,
+) -> Option<Range<Time>> {
     if let ClipSource::Freeze { source_time, .. } = clip.source {
-        return Some(source_time..source_time + Time(1));
+        let mixed = if source.between {
+            source.step
+        } else {
+            Time::ZERO
+        };
+        return Some(source_time..source_time + mixed + Time(1));
     }
     let media = project.media_asset(clip.source.media()?)?;
     let length = media_length(media, clip);
@@ -248,11 +333,12 @@ fn shown_range(project: &Project, clip: &Clip, step: Time, history: u32) -> Opti
     let last = clip.handle_sample_time(clip.end() + after - Time(1), frame, length)?;
     // An interpolated picture is the one at the start of its project frame, up to half a source frame
     // earlier, and is mixed with the frame after it.
-    let mixed = clip
-        .visual
-        .as_ref()
-        .is_some_and(|v| v.frame_fx.interpolation != FrameInterpolation::default());
-    let margin = if mixed { step } else { Time::ZERO };
+    let mixed = source.between
+        || clip
+            .visual
+            .as_ref()
+            .is_some_and(|v| v.frame_fx.interpolation != FrameInterpolation::default());
+    let margin = if mixed { source.step } else { Time::ZERO };
     let start = (first.min(last) - margin).max(Time::ZERO);
     let end = first.max(last) + margin;
     let end = length.map_or(end, |length| end.min(length - Time(1)));

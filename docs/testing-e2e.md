@@ -172,6 +172,7 @@ for the user (PowerShell): `[Environment]::SetEnvironmentVariable('CUTFRAME_TEST
 | `37-cutout` | task 0930 (F4.01, F4.02) | with made-up models: *Remove background* leaves the canvas around the middle of the picture, one undo and redo, *Person outline* on the same cutout; a tracked object cut out, a *Keep* stroke, the export refused until *Prepare cutouts*, the stroke undone in one step |
 | `38-auto-highlights-edit` | task 0970 (F4.12, F4.13) | highlights of a made-up minute avoid its silent and its black stretch, *Play* stops at the end of one, two are added upright in one undo step, *Export…* opens the dialog with the in/out range; a video with scene cuts and a photo cut to 120 BPM drums, within a frame of the beats and of the plan, one undo step; both on real footage with `CUTFRAME_TEST_MEDIA` |
 | `39-upscale` | task 0980 (F4.05) | with a made-up model: *Upscale…* in the clip menu, the job, a picture that differs from the original; *Compare* shows the original on its left half; the eye, undo and redo give the exact pictures from before; *Remove* and its undo; the exported frame is closer to the enhanced picture than to the original |
+| `40-face-retouch` | task 1040 (F4.07, F4.08) | a drawn face with the real face model: a makeup preset changes the lips and not the wall, undo gives the picture from before, a second effect needs no new search, an export; the box of *Body shape* is dragged on the preview |
 
 ## 3. Interactive testing with Playwright MCP: `pnpm e2e:app`
 

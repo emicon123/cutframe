@@ -149,7 +149,7 @@ released, and `edit` only publishes when the closure reports a change (`state.rs
 | `resetEffect` | `refs` | — | Task 0540; defaults, intensity 1, no keyframes; keeps the LUT |
 | `addAdjustmentClip` | `track: TrackId \| null`, `start`, `duration \| null`, `effect`, `settings \| null` | `ClipId` | Task 0540; `null` track = new adjustment track at the top of the overlays; `overlap` on an occupied span |
 | `autoAdjust` | `clips`, `at` | — | Tasks 0540 and 0950, async; renders up to 5 frames spread over each media clip alone at 256 px, sets `temperature`, `tint`, `exposure`, `blacks`, `whites`, `contrast`, `brightness`, `vibrance` of its `adjust` (added if absent; a keyframed one gets a keyframe at `at`); one `autoAdjust` entry; `invalidEdit` without a media clip, `io` without a frame, `unavailable` without a GPU |
-| `applyEffectToAll` | `source: EffectInstanceRef`, `at` | — | Task 0540; a filter or `adjust`'s static values at `at` onto every other clip of the unlocked video tracks |
+| `applyEffectToAll` | `source: EffectInstanceRef`, `at` | — | Task 0540; the static values at `at` of a filter, `adjust` or an effect that reads faces (`EffectInfo.faces`) onto every other clip of the unlocked video tracks |
 | `importLut` | `clips`, `path` | `LutId` | Task 0540, async; parses the `.cube` off the main thread (`invalidLut`, `fileNotFound`, `io`), reuses a LUT with the same file, sets it on each clip's `adjust` (added if absent); one `importLut` entry |
 | `setEffectLut` | `clips`, `lut: LutId \| null` | — | Task 0540; set or clear the `adjust` LUT |
 | `relinkLut` | `id: LutId`, `path` | — | Task 0540, async; "Locate…" for a missing LUT; undoable path change |
@@ -295,7 +295,7 @@ never the Windows ones).
   media }` (one per media; with a range only the clips that overlap it, for a still only the
   clips at its time, plus the clips at a `frame` cover's time), `codecUnavailable` (video only),
   `fileLocked`, `invalidRange`, `coverMissing`, `cutoutNotReady` (one per `clip` that is seen in the
-  exported part or its cover frame and lacks a matte anywhere in what it shows); non-blocking `fileExists` (start with `overwrite`) and `lowDiskSpace` (free
+  exported part or its cover frame and lacks a matte anywhere in what it shows), `facesNotReady` (the same for the faces of a retouch effect); non-blocking `fileExists` (start with `overwrite`) and `lowDiskSpace` (free
   < 1.2 x estimate).
 - **The export job** reports `job-progress` with the stages `exportPreparing` (probe wait,
   encoder, muxer; `progress: null`), `exportEncoding` (`progress` = frames handed to the encoder /
@@ -423,6 +423,15 @@ engine). Job results: `cancelled`, `network`, `modelRejected`, `diskFull`, `cach
 file changed or went offline meanwhile), `internal`. What is finished stays, and the next start goes on from there.
 Nothing starts by itself: after an edit that makes a cutout `missing` the UI calls `startCutout` again. Backend:
 `src-tauri/src/cutout.rs` ([06](06-media-pipeline.md) §6.4).
+
+### 4.6d-5a Faces for retouching (task 1040, design `face-retouch.md` §7, ADR-0020)
+
+| Command | Returns | Notes |
+|---|---|---|
+| `startFaceAnalysis(clips)` | `JobId` | Finds the faces that are missing for the retouch effects of `clips` (empty: of the whole project, without offline clips). Job kind `faceAnalysis`, stage `detectingFaces` (frames). Not an undo step; no download |
+
+It fails and ends like `startCutout`, and both may run or wait at the same time. `CutoutStates.faces` has the state of every
+clip with an enabled effect that reads the faces (`EffectInfo.faces`), in the form of `clips`.
 
 ### 4.6d-6 Upscaling (task 0980, design `video-upscaling.md` §7, ADR-0019)
 

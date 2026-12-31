@@ -189,7 +189,11 @@ describe("ExportDialog", () => {
     await act(async () => {
       jobResults.finished({ jobId: "cutout-1", result: { Ok: null } });
       await Promise.resolve();
-      applyCutoutStates({ revision: 1, clips: [{ clip: "c1", state: { kind: "ready", gaps: false } }] });
+      applyCutoutStates({
+        revision: 1,
+        faces: [],
+        clips: [{ clip: "c1", state: { kind: "ready", gaps: false } }],
+      });
     });
     await waitFor(() => expect(startButton()).toHaveProperty("disabled", false));
     expect(screen.queryByTestId("export-prepare-cutouts")).toBeNull();

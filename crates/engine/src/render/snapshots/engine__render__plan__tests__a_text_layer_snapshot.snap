@@ -154,6 +154,7 @@ RenderPlan {
             blend: Normal,
             effects: [],
             matte: None,
+            faces: None,
         },
     ],
     transitions: [],

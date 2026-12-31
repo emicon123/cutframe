@@ -994,6 +994,7 @@ fn apply_effect(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
         },
         settings,
     )
+    .after_leading(state.effects.leading_before(&manifest.id))
     .replacing(crate::ipc::commands::replaced_by(&state.effects, manifest));
     state_edit(app, |doc| doc.execute(Box::new(command)).map(|_| Some(())))?;
     Ok(ToolOutcome::json(&json!({

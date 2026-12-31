@@ -1080,6 +1080,8 @@ pub enum JobKind {
     Cutout,
     /// Making a clip's video twice as large.
     Upscale,
+    /// Finding the faces of clips and their parts, for retouching.
+    FaceAnalysis,
     Export,
     EncoderProbe,
     /// Making a smaller copy of heavy media for the preview.
@@ -1224,7 +1226,8 @@ pub enum JobStage {
     /// Transcription: speech-to-text; progress is whisper's percentage.
     Transcribing,
     /// Face blur: decoding the clip's frames and finding faces; progress is analysed grid frames
-    /// done / total (frames found in the cache count as done at once).
+    /// done / total (frames found in the cache count as done at once). Retouching
+    /// (`startFaceAnalysis`): frames looked at / all that were missing.
     DetectingFaces,
     /// Object tracking: frames followed / frames of the clip's used range (both directions; a
     /// direction that lost the object counts its remaining frames as done).
@@ -1630,6 +1633,9 @@ pub enum ExportIssue {
     /// Blocking, one per clip: an effect of a visible clip in the exported part needs a cutout that is
     /// not (completely) prepared: offer `startCutout`. The clip may lie inside a compound clip.
     CutoutNotReady { clip: ClipId },
+    /// Like `cutoutNotReady`, for an effect that reads the clip's faces (`EffectInfo.faces`): offer
+    /// `startFaceAnalysis`.
+    FacesNotReady { clip: ClipId },
 }
 
 impl ExportIssue {
@@ -2212,7 +2218,7 @@ impl From<CanvasGuides> for engine::render::CanvasGuides {
     }
 }
 
-/// A mask instance of a clip (`setPreviewOverlay.mask`).
+/// A mask instance of a clip, or the box of its body reshape (`setPreviewOverlay.mask`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PreviewMaskTarget {
@@ -3235,6 +3241,9 @@ pub struct CutoutStates {
     pub revision: u32,
     /// Every clip with an enabled effect that reads its cutout, those inside compound clips too.
     pub clips: Vec<ClipCutout>,
+    /// Every clip with an enabled effect that reads its faces (`EffectInfo.faces`), in the same way;
+    /// `startFaceAnalysis` prepares them.
+    pub faces: Vec<ClipCutout>,
 }
 
 /// What the search by content can do now (`getContentSearchStatus`, design `content-search.md` §6).
@@ -3472,6 +3481,9 @@ pub struct EffectInfo {
     /// It reads the clip's cutout: with it enabled the clip is in `CutoutStates`, and it does nothing
     /// where the cutout is not prepared.
     pub matte: bool,
+    /// It reads where the clip's faces are: with it enabled the clip is in `CutoutStates.faces`, and it
+    /// does nothing where they are not prepared (`startFaceAnalysis`).
+    pub faces: bool,
 }
 
 /// What a text template adds (F2.19, design `text-advanced.md` §4): the data comes from the UI's
@@ -3580,6 +3592,7 @@ impl EffectInfo {
             hidden: manifest.hidden,
             text_only: manifest.text_only(),
             matte: manifest.matte.is_some(),
+            faces: manifest.faces,
         }
     }
 }

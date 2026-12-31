@@ -60,11 +60,13 @@ fn golden_v(name: &str, project: &Project) -> Picture {
     picture
 }
 
-/// The listed effect packages (not `mask`, `chroma-key` and other hidden helpers).
+/// The listed effect packages (not `mask`, `chroma-key` and other hidden helpers; those that read faces
+/// are in `faces.rs`).
 fn library_effects() -> Vec<String> {
     bundled()
         .packages()
         .filter(|p| p.manifest.kind == EffectKind::Effect && !p.manifest.hidden)
+        .filter(|p| !p.manifest.faces)
         .map(|p| p.manifest.id.as_str().to_owned())
         .collect()
 }

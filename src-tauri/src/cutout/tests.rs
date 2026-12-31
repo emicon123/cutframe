@@ -446,6 +446,103 @@ fn a_photo_has_one_matte() {
     assert_eq!(bench.state(0), CutoutState::Ready { gaps: false });
 }
 
+/// The first clip of a bench on the film with a moving head, with a retouch effect and no cutout.
+fn retouched() -> Arc<Bench> {
+    let fixtures =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/engine/tests/fixtures/media");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Film.mov");
+    std::fs::copy(fixtures.join("face-pan-2s.mkv"), &path).unwrap();
+    let asset = asset(&path);
+    let mut clip = cut_out(asset.id, Time::ZERO, Time::from_seconds(2));
+    clip.effects[0].effect.id = "skin-smooth".parse().unwrap();
+    let mut project = Project::new("Retouch");
+    project.media.push(asset);
+    let main = project.main_index().unwrap();
+    project.tracks[main].clips.push(clip);
+    Bench::with_project(project, dir)
+}
+
+fn face_state(bench: &Bench) -> CutoutState {
+    bench.cutouts().update();
+    let states = bench.cutouts().states();
+    assert!(states.clips.is_empty(), "{states:?}");
+    assert_eq!(states.faces.len(), 1);
+    states.faces[0].state
+}
+
+#[test]
+fn faces_are_found_by_a_job_of_their_own() {
+    let bench = retouched();
+    assert_eq!(face_state(&bench), CutoutState::Missing { outdated: false });
+    assert!(matches!(bench.start(), Err(IpcError::InvalidEdit(_))));
+    let id = bench.cutouts().start_faces(&[bench.clip(0)]).unwrap();
+    bench.finish(id).unwrap();
+    assert_eq!(face_state(&bench), CutoutState::Ready { gaps: false });
+
+    let stored = lock(&bench.stored);
+    let chunk = &stored[0].1;
+    // The middle of the head goes from x 55 to x 265 of 320 in two seconds.
+    let middle = |time: Time| {
+        let table = chunk.decode(chunk.at(time)).unwrap();
+        let values = app_core::faces::face_values(&table).unwrap();
+        assert!(values[0] > 0.5, "{}", values[0]);
+        let xs = values[1..app_core::faces::FACE_VALUES].iter().step_by(2);
+        xs.sum::<f32>() / app_core::faces::FACE_POINTS as f32
+    };
+    let (early, late) = (middle(frame_time(2)), middle(frame_time(18)));
+    assert!(
+        (early - 0.24).abs() < 0.05 && (late - 0.76).abs() < 0.05,
+        "{early} {late}"
+    );
+}
+
+#[test]
+fn the_face_of_a_drawing_is_found_where_it_was_drawn() {
+    let media = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/engine/tests/fixtures/media");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Drawn.png");
+    std::fs::copy(media.join("drawn-face.png"), &path).unwrap();
+    let asset = asset(&path);
+    let mut clip = cut_out(asset.id, Time::ZERO, Time::from_seconds(2));
+    clip.effects[0].effect.id = "makeup".parse().unwrap();
+    let mut project = Project::new("Drawn");
+    project.media.push(asset);
+    let main = project.main_index().unwrap();
+    project.tracks[main].clips.push(clip);
+    let bench = Bench::with_project(project, dir);
+    let id = bench.cutouts().start_faces(&[]).unwrap();
+    bench.finish(id).unwrap();
+    let table = lock(&bench.stored)[0].1.decode(0).unwrap();
+    let found = app_core::faces::face_values(&table).unwrap();
+    let drawn = std::fs::read(media.join("drawn-face.points")).unwrap();
+    let drawn = app_core::faces::face_values(&drawn).unwrap();
+    assert!(found[0] > 0.9, "{}", found[0]);
+    let points = 1..app_core::faces::FACE_VALUES;
+    let away = points
+        .clone()
+        .map(|at| (found[at] - drawn[at]).abs())
+        .sum::<f32>();
+    let away = away / points.len() as f32;
+    assert!(away < 0.02, "{away}");
+}
+
+#[test]
+fn a_cancelled_face_job_leaves_no_partial_chunk() {
+    let bench = retouched();
+    bench.jobs.hold(HoldReason::Playback, true);
+    let id = bench.cutouts().start_faces(&[]).unwrap();
+    assert_eq!(face_state(&bench), CutoutState::Preparing);
+    assert!(matches!(
+        bench.cutouts().start_faces(&[]),
+        Err(IpcError::Busy(_))
+    ));
+    bench.cutouts().cancel();
+    assert!(matches!(bench.finish(id), Err(IpcError::Cancelled(_))));
+    assert_eq!(face_state(&bench), CutoutState::Missing { outdated: false });
+    assert!(lock(&bench.stored).is_empty());
+}
+
 #[test]
 fn no_matte_of_a_changed_or_missing_file_is_stored() {
     type Damage = fn(&Path);

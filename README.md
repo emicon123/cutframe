@@ -62,6 +62,7 @@ English and Polish.
 - Remove an unwanted object from a video
 - Blur faces automatically, all of them or only the ones you pick, and track moving objects
 - Upscale low-resolution clips to twice their size
+- Retouch faces: smooth skin, white teeth, bright eyes, makeup and face shape, plus a body shape tool
 - Search your media by describing what it shows
 - Find highlights in a long video, or build a first cut to the beat of a song
 

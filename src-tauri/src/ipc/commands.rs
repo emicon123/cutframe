@@ -2781,7 +2781,7 @@ pub async fn list_cutout_models(
 }
 
 /// Whether the cutouts of the project's clips are prepared, for every clip with an enabled effect
-/// that reads one (`EffectInfo.matte`); later changes come as `cutoutStatesChanged`. Empty without a
+/// that reads one (`EffectInfo.matte`), and whether their faces are (`EffectInfo.faces`); later changes come as `cutoutStatesChanged`. Empty without a
 /// preview engine.
 #[tauri::command]
 #[specta::specta]
@@ -2813,6 +2813,21 @@ pub async fn start_cutout(
 ) -> Result<JobId, IpcError> {
     let cutouts = cutouts(&state)?;
     tauri::async_runtime::spawn_blocking(move || cutouts.start(&clips, allow_download)).await?
+}
+
+/// Looks for the faces of `clips` in the frames that a retouch effect (`EffectInfo.faces`) needs and that
+/// were not looked at yet; an empty list means every clip of the whole project. Works like
+/// `startCutout`, with the same errors, but the model is part of the app: nothing is downloaded. Job
+/// kind `faceAnalysis`, stage `detectingFaces`. Runs next to a cutout job.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn start_face_analysis(
+    state: State<'_, AppState>,
+    clips: Vec<ClipId>,
+) -> Result<JobId, IpcError> {
+    let cutouts = cutouts(&state)?;
+    tauri::async_runtime::spawn_blocking(move || cutouts.start_faces(&clips)).await?
 }
 
 /// Sets what the cutout of a clip shows (`setCutout`); with `removeBackground` it also adds the
@@ -5514,7 +5529,8 @@ fn instance_manifest<'a>(
 
 /// Adds a filter, `adjust` or effect to every listed clip that draws (`addEffect`, F2.28-F2.31):
 /// one undo step. A filter or `adjust` replaces the clip's instance of the same kind (one per
-/// clip); an effect is inserted at `index` (`null` appends). `settings` are static starting
+/// clip); an effect is inserted at `index` (`null`: at the end, or where a package that reads the
+/// cutout or the faces belongs). `settings` are static starting
 /// values (`null` = the package defaults, intensity 1). Clips that cannot hold effects (audio)
 /// are skipped.
 ///
@@ -5544,6 +5560,7 @@ pub fn add_effect(
         settings,
     )
     .at_index(index.map(|i| i as usize))
+    .after_leading(state.effects.leading_before(&manifest.id))
     .replacing(replaced_by(&state.effects, manifest));
     state.edit(&app, |doc| {
         let changes = command.changes(doc.project())?;
@@ -5869,13 +5886,14 @@ fn auto_frame(
     }
 }
 
-/// Copies a filter's or `adjust`'s static values at `at` (no keyframes) to every other clip on
-/// the video tracks (`applyEffectToAll`, F2.33, addendum §D): hidden tracks included, locked
-/// ones skipped; text, caption, audio and adjustment tracks are not targets. Each target's
-/// instance of the same kind is replaced. One undo step.
+/// Copies the static values of a filter, `adjust` or a face retouching effect
+/// (`EffectInfo.faces`) at `at` (no keyframes) to every other clip on the video tracks
+/// (`applyEffectToAll`, F2.33, addendum §D): hidden tracks included, locked ones skipped; text,
+/// caption, audio and adjustment tracks are not targets. Each target's instance of the same kind
+/// is replaced. One undo step.
 ///
-/// Errors: `invalidEdit` (unknown clip or instance, an instance that is not a filter or
-/// `adjust`, no other clip to apply to, `at` outside ±2^53 flicks).
+/// Errors: `invalidEdit` (unknown clip or instance, an instance of another kind, no
+/// other clip to apply to, `at` outside ±2^53 flicks).
 #[tauri::command]
 #[specta::specta]
 #[tracing::instrument(skip_all, err(Debug, level = "warn"))]
@@ -5888,12 +5906,13 @@ pub fn apply_effect_to_all(
     let at = ipc_time(at)?;
     let project = state.snapshot();
     let manifest = instance_manifest(&project, &state.effects, &source)?;
-    if !matches!(manifest.kind, EffectKind::Filter | EffectKind::Adjust) {
+    if !matches!(manifest.kind, EffectKind::Filter | EffectKind::Adjust) && !manifest.faces {
         return Err(IpcError::InvalidEdit(
-            "only filters and adjust apply to all clips".into(),
+            "only filters, adjust and face retouching apply to all clips".into(),
         ));
     }
     let command = app_core::command::ApplyEffectToAll::new(source, at)
+        .after_leading(state.effects.leading_before(&manifest.id))
         .replacing(replaced_by(&state.effects, manifest));
     state.edit(&app, |doc| {
         let changes = command.changes(doc.project())?;

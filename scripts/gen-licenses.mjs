@@ -382,7 +382,7 @@ function nativePackages() {
 }
 
 function modelPackages() {
-  return [...whisperModel(), ...yunetModel(), ...siglipModel(), ...cutoutModels(), ...upscaleModel()];
+  return [...whisperModel(), ...yunetModel(), ...faceMeshModel(), ...siglipModel(), ...cutoutModels(), ...upscaleModel()];
 }
 
 // ADR-0013: the YuNet face detector (MIT), embedded in Cutframe.exe by crates/vision. Version is
@@ -404,6 +404,29 @@ function yunetModel() {
       },
       null,
       existsSync(text) ? [addText("YuNet LICENSE", readFileSync(text, "utf8"))].filter(Boolean) : [],
+    ),
+  ];
+}
+
+// ADR-0020: the face landmark model, embedded in Cutframe.exe by crates/vision. Apache-2.0 section 4(b) asks to
+// say that the file was changed: converted from TensorFlow Lite to ONNX.
+function faceMeshModel() {
+  if (!linkedCrates.has("tract-onnx")) return [];
+  const text = join(ROOT, "crates", "vision", "models", "LICENSE-face-landmarks.txt");
+  if (!existsSync(text)) problems.push("face landmarks: no LICENSE-face-landmarks.txt in crates/vision/models");
+  return [
+    finish(
+      {
+        ecosystem: "model",
+        name: "MediaPipe Face Mesh V2 landmark model (converted to ONNX)",
+        version: "float16/1",
+        license: "Apache-2.0",
+        repository: "https://github.com/google-ai-edge/mediapipe",
+        homepage: "https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker",
+        authors: ["Geng Yan", "Ivan Grishchenko", "Google"],
+      },
+      null,
+      existsSync(text) ? [addText("Face landmarks LICENSE", readFileSync(text, "utf8"))].filter(Boolean) : [],
     ),
   ];
 }

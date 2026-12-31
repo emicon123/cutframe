@@ -509,6 +509,7 @@ fn plan() -> MattePlan {
         step: ms(100),
         time: Time::ZERO,
         between: false,
+        faces: false,
         history: Vec::new(),
     }
 }

@@ -997,7 +997,7 @@ export const commands = {
 	listCutoutModels: (options?: InvokeOptions) => __TAURI_INVOKE<CutoutModelInfo_Serialize[]>("list_cutout_models", undefined, options),
 	/**
 	 *  Whether the cutouts of the project's clips are prepared, for every clip with an enabled effect
-	 *  that reads one (`EffectInfo.matte`); later changes come as `cutoutStatesChanged`. Empty without a
+	 *  that reads one (`EffectInfo.matte`), and whether their faces are (`EffectInfo.faces`); later changes come as `cutoutStatesChanged`. Empty without a
 	 *  preview engine.
 	 */
 	getCutoutStates: (options?: InvokeOptions) => __TAURI_INVOKE<CutoutStates>("get_cutout_states", undefined, options),
@@ -1017,6 +1017,13 @@ export const commands = {
 	 *  changed meanwhile), `internal` (a model could not run).
 	 */
 	startCutout: (clips: ClipId[], allowDownload: boolean, options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_cutout", { clips, allowDownload }, options),
+	/**
+	 *  Looks for the faces of `clips` in the frames that a retouch effect (`EffectInfo.faces`) needs and that
+	 *  were not looked at yet; an empty list means every clip of the whole project. Works like
+	 *  `startCutout`, with the same errors, but the model is part of the app: nothing is downloaded. Job
+	 *  kind `faceAnalysis`, stage `detectingFaces`. Runs next to a cutout job.
+	 */
+	startFaceAnalysis: (clips: ClipId[], options?: InvokeOptions) => __TAURI_INVOKE<JobId>("start_face_analysis", { clips }, options),
 	/**
 	 *  Sets what the cutout of a clip shows (`setCutout`); with `removeBackground` it also adds the
 	 *  background removal, first of the clip's effects, unless it has one: one undo step. Switch the
@@ -1310,7 +1317,8 @@ export const commands = {
 	/**
 	 *  Adds a filter, `adjust` or effect to every listed clip that draws (`addEffect`, F2.28-F2.31):
 	 *  one undo step. A filter or `adjust` replaces the clip's instance of the same kind (one per
-	 *  clip); an effect is inserted at `index` (`null` appends). `settings` are static starting
+	 *  clip); an effect is inserted at `index` (`null`: at the end, or where a package that reads the
+	 *  cutout or the faces belongs). `settings` are static starting
 	 *  values (`null` = the package defaults, intensity 1). Clips that cannot hold effects (audio)
 	 *  are skipped.
 	 * 
@@ -1384,13 +1392,14 @@ export const commands = {
 	 */
 	autoAdjust: (clips: ClipId[], at: Time, options?: InvokeOptions) => __TAURI_INVOKE<null>("auto_adjust", { clips, at }, options),
 	/**
-	 *  Copies a filter's or `adjust`'s static values at `at` (no keyframes) to every other clip on
-	 *  the video tracks (`applyEffectToAll`, F2.33, addendum §D): hidden tracks included, locked
-	 *  ones skipped; text, caption, audio and adjustment tracks are not targets. Each target's
-	 *  instance of the same kind is replaced. One undo step.
+	 *  Copies the static values of a filter, `adjust` or a face retouching effect
+	 *  (`EffectInfo.faces`) at `at` (no keyframes) to every other clip on the video tracks
+	 *  (`applyEffectToAll`, F2.33, addendum §D): hidden tracks included, locked ones skipped; text,
+	 *  caption, audio and adjustment tracks are not targets. Each target's instance of the same kind
+	 *  is replaced. One undo step.
 	 * 
-	 *  Errors: `invalidEdit` (unknown clip or instance, an instance that is not a filter or
-	 *  `adjust`, no other clip to apply to, `at` outside ±2^53 flicks).
+	 *  Errors: `invalidEdit` (unknown clip or instance, an instance of another kind, no
+	 *  other clip to apply to, `at` outside ±2^53 flicks).
 	 */
 	applyEffectToAll: (source: EffectInstanceRef, at: Time, options?: InvokeOptions) => __TAURI_INVOKE<null>("apply_effect_to_all", { source, at }, options),
 	/**
@@ -3250,6 +3259,11 @@ export type CutoutStates = {
 	revision: number,
 	/**  Every clip with an enabled effect that reads its cutout, those inside compound clips too. */
 	clips: ClipCutout[],
+	/**
+	 *  Every clip with an enabled effect that reads its faces (`EffectInfo.faces`), in the same way;
+	 *  `startFaceAnalysis` prepares them.
+	 */
+	faces: ClipCutout[],
 };
 
 /**
@@ -3416,6 +3430,11 @@ export type EffectInfo_Deserialize = {
 	 *  where the cutout is not prepared.
 	 */
 	matte: boolean,
+	/**
+	 *  It reads where the clip's faces are: with it enabled the clip is in `CutoutStates.faces`, and it
+	 *  does nothing where they are not prepared (`startFaceAnalysis`).
+	 */
+	faces: boolean,
 };
 
 /**
@@ -3456,6 +3475,11 @@ export type EffectInfo_Serialize = {
 	 *  where the cutout is not prepared.
 	 */
 	matte: boolean,
+	/**
+	 *  It reads where the clip's faces are: with it enabled the clip is in `CutoutStates.faces`, and it
+	 *  does nothing where they are not prepared (`startFaceAnalysis`).
+	 */
+	faces: boolean,
 };
 
 /**  Identifies an effect instance; unique within the project (its own namespace, design §4.2). */
@@ -3869,7 +3893,12 @@ export type ExportIssue =
  *  Blocking, one per clip: an effect of a visible clip in the exported part needs a cutout that is
  *  not (completely) prepared: offer `startCutout`. The clip may lie inside a compound clip.
  */
-{ kind: "cutoutNotReady"; clip: ClipId };
+{ kind: "cutoutNotReady"; clip: ClipId } | 
+/**
+ *  Like `cutoutNotReady`, for an effect that reads the clip's faces (`EffectInfo.faces`): offer
+ *  `startFaceAnalysis`.
+ */
+{ kind: "facesNotReady"; clip: ClipId };
 
 /**  How an export ended (`exportReport`); a cancelled export has no report. */
 export type ExportOutcome = ExportOutcome_Serialize | ExportOutcome_Deserialize;
@@ -4845,7 +4874,9 @@ export type JobKind = "import" | "mediaCheck" | "previews" | "relink" | "extract
 /**  Cutting people or an object out of clips. */
 "cutout" | 
 /**  Making a clip's video twice as large. */
-"upscale" | "export" | "encoderProbe" | 
+"upscale" | 
+/**  Finding the faces of clips and their parts, for retouching. */
+"faceAnalysis" | "export" | "encoderProbe" | 
 /**  Making a smaller copy of heavy media for the preview. */
 "proxy" | 
 /**  Rendering heavy timeline parts ahead for the preview. */
@@ -4942,7 +4973,8 @@ export type JobStage =
 "transcribing" | 
 /**
  *  Face blur: decoding the clip's frames and finding faces; progress is analysed grid frames
- *  done / total (frames found in the cache count as done at once).
+ *  done / total (frames found in the cache count as done at once). Retouching
+ *  (`startFaceAnalysis`): frames looked at / all that were missing.
  */
 "detectingFaces" | 
 /**
@@ -6108,7 +6140,7 @@ export type PreviewLayout_Serialize = {
  */
 export type PreviewMask = PreviewMask_Serialize | PreviewMask_Deserialize;
 
-/**  A mask instance of a clip (`setPreviewOverlay.mask`). */
+/**  A mask instance of a clip, or the box of its body reshape (`setPreviewOverlay.mask`). */
 export type PreviewMaskTarget = {
 	clip: ClipId,
 	instance: EffectInstanceId,
@@ -8427,6 +8459,7 @@ export type MockCommandHandlers = {
     listCutoutModels: () => CutoutModelInfo_Serialize[] | Promise<CutoutModelInfo_Serialize[]>,
     getCutoutStates: () => CutoutStates | Promise<CutoutStates>,
     startCutout: (args: { clips: ClipId[]; allowDownload: boolean }) => JobId | Promise<JobId>,
+    startFaceAnalysis: (args: { clips: ClipId[] }) => JobId | Promise<JobId>,
     setCutoutSubject: (args: { clip: ClipId; subject: CutoutSubject_Deserialize; removeBackground: boolean }) => null | Promise<null>,
     addCutoutMarks: (args: { clip: ClipId; at: Time; points: Vec2[]; keep: boolean }) => null | Promise<null>,
     clearCutoutMarks: (args: { clip: ClipId }) => null | Promise<null>,
@@ -8681,6 +8714,7 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "list_cutout_models": return mockCommandHandler(mockHandlers.listCutoutModels, "list_cutout_models", args);
             case "get_cutout_states": return mockCommandHandler(mockHandlers.getCutoutStates, "get_cutout_states", args);
             case "start_cutout": return mockCommandHandler(mockHandlers.startCutout, "start_cutout", args);
+            case "start_face_analysis": return mockCommandHandler(mockHandlers.startFaceAnalysis, "start_face_analysis", args);
             case "set_cutout_subject": return mockCommandHandler(mockHandlers.setCutoutSubject, "set_cutout_subject", args);
             case "add_cutout_marks": return mockCommandHandler(mockHandlers.addCutoutMarks, "add_cutout_marks", args);
             case "clear_cutout_marks": return mockCommandHandler(mockHandlers.clearCutoutMarks, "clear_cutout_marks", args);
