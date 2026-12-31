@@ -41,3 +41,10 @@ complete, so the bundle and its tool list match the release.
 - every feature above works end-to-end in `pnpm dev` and has tests (`app-core` unit/property tests for commands, Vitest for UI logic, golden frames for rendering)
 - `pnpm check` passes; after any IPC change `pnpm bindings` is re-run and `ui/src/bindings.ts` committed
 - architecture rules in `AGENTS.md` hold (model changes are undoable commands, no frames over JSON IPC, integer flicks, LGPL-only FFmpeg, no reference-product names or assets); no cloud calls, tool behaviour unchanged
+
+## Result (2026-12-31)
+
+Done, version 1.0.0, before `1000`, `1005` and `1010` at the owner's request: the bundle has the 54 tools of today and gets
+theirs with the release that adds them. The server unpacked from a built `.mcpb` made a whole video in the running app
+(e2e `36-mcp-edit` with `CUTFRAME_E2E_MCP_EXE`), and says what to turn on when Cutframe is closed or the connector is off.
+**Not manually tested**: the double-click installation in Claude Desktop on a clean Windows profile.
