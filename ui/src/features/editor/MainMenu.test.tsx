@@ -55,9 +55,10 @@ async function openMenu(label: string) {
 }
 
 describe("MainMenu", () => {
-  it("shows File, Edit, View and Help", () => {
+  it("shows every menu", () => {
     render(<MainMenu />);
-    for (const label of [t.menu.file, t.menu.edit, t.menu.view, t.menu.help]) {
+    const { file, edit, clip, insert, ai, view, help } = t.menu;
+    for (const label of [file, edit, clip, insert, ai, view, help]) {
       expect(screen.getByRole("button", { name: label })).toBeTruthy();
     }
   });
@@ -84,6 +85,14 @@ describe("MainMenu", () => {
     fireEvent.click(within(menu).getByRole("menuitem", { name: /Undo Add Track/ }));
     await waitFor(() => expect(undos).toBe(1));
     await waitFor(() => expect(useAppStore.getState().previewOccluders).toBe(0));
+  });
+
+  it("opens a submenu with its actions", async () => {
+    render(<MainMenu />);
+    const menu = await openMenu(t.menu.clip);
+    expect(within(menu).queryByRole("menuitem", { name: t.edit.openCompound })).toBeNull();
+    fireEvent.keyDown(within(menu).getByRole("menuitem", { name: t.menu.compound }), { key: "ArrowRight" });
+    expect(await screen.findByRole("menuitem", { name: t.edit.openCompound })).toBeTruthy();
   });
 
   it("disables Save before a project is loaded", async () => {

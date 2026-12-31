@@ -36,10 +36,10 @@ Evaluated before diagramming, with YAGNI/KISS as the tie-breaker:
 
 ## 3. User Flow
 
-1. User opens **Preferences → AI connector** in Cutframe and turns the connector on (off by default).
+1. User turns the connector on (off by default): **AI → AI connector (MCP) on**, or **Preferences → AI connector**.
 2. Cutframe starts the local authenticated bridge and shows status **Listening**.
 3. User connects their client via either path (§10):
-   - **Claude Desktop (`.mcpb` extension, task `1020`):** double-click `cutframe-<version>-<platform>.mcpb` from the GitHub release to install it with no JSON editing.
+   - **Claude Desktop (`.mcpb` extension, task `1020`):** **AI → Connect to Claude Desktop… → Install in Claude Desktop** turns the connector on, downloads `cutframe-<version>-<platform>.mcpb` from the GitHub release and opens it in Claude Desktop, where the user confirms.
    - **Manual setup (any MCP host):** click **Copy config** for **Claude Desktop**, **Claude Code**, **Codex**, or **Antigravity** and paste it once into that client's MCP configuration.
 4. User chats in Claude Desktop (logged into Claude Pro) or Antigravity/Codex:
    *"Import `intro.mp4` from Desktop, cut the silence at the start, add captions, and export 9:16."*
@@ -354,10 +354,11 @@ Cutframe supports two ways to connect an AI client to the same local bridge (`Lo
 
 | Install path | Best for | Binary launched | Where config lives |
 |---|---|---|---|
-| **Desktop Extension (`.mcpb`)** | Claude Desktop on Windows x64 and macOS arm64 | Bundled `cutframe-mcp.exe` / `cutframe-mcp` inside the `.mcpb` (`server.type: "binary"`) | Managed by Claude Desktop on double-click; no JSON editing |
+| **Desktop Extension (`.mcpb`)** | Claude Desktop on Windows x64 and macOS arm64 | Bundled `cutframe-mcp.exe` / `cutframe-mcp` inside the `.mcpb` (`server.type: "binary"`) | Managed by Claude Desktop; no JSON editing |
 | **Manual copy-config** | Claude Code, Codex, Antigravity, or Claude Desktop without `.mcpb` | Installed GUI binary with `--mcp` (`cutframe.exe --mcp` / `Cutframe --mcp`) | User pastes the snippet from **Preferences → AI connector** |
 
 ### Design choices
 - **Self-contained binary (`cutframe-mcp`) inside the `.mcpb`.** A `.mcpb` bundle cannot reliably guess where the user installed Cutframe without a `user_config` path prompt, whereas bundling the tiny `crates/mcp` stdio binary inside `server/` makes double-click installation zero-config and version-locks the tool catalog (`tools_generated: true`) to that release.
 - **Same local session contract, never hangs.** Whether launched from `.mcpb` (`cutframe-mcp`) or manual config (`cutframe --mcp`), the stdio server reads `mcp-session.json` in Cutframe's `app_data_dir` (`CUTFRAME_MCP_SESSION` / `CUTFRAME_DATA_DIR` overrides for testing). If Cutframe is closed, the connector is disabled, or the session file is stale, `tools/call` immediately returns an MCP tool error (`isError: true`) telling the user to open Cutframe and enable **Preferences → AI connector → Enable the local MCP connector**.
+- **One click from the app, not a double-click** (`src-tauri/src/mcp/extension.rs`, `installClaudeExtension`). The Microsoft Store build of Claude Desktop registers no file type for `.mcpb` (checked with 20.10192, 2026-12-31), so a double-click does nothing useful on Windows. It does take the file as an argument, so the app starts its execution alias `claude-desktop.exe <file>` (or the classic installer's `claude.exe`; `open -a Claude` on macOS). Without Claude Desktop the file is shown in its folder, and the tab always gives the manual way: Settings → Extensions → Advanced settings → Install Extension. A build whose version has no GitHub release (development) gets a `network` error.
 - **Version sync & release pipeline.** `packaging/mcpb/manifest.json` (`manifest_version: "0.3"`) and `packaging/mcpb/icon.png` (512×512) are validated by `pnpm mcpb:check` (`scripts/mcpb.mjs check` + `mcpb validate`). `scripts/mcpb.mjs pack` checks the target executable's magic header, verifies its `initialize` + `tools/list` MCP handshake and `serverInfo.version == Cargo.toml`, writes `cutframe-<version>-<platform>.mcpb` (`windows-x64`, `macos-arm64`) and `<artifact>.sha256`, and `release.yml` checks `manifest.json` version == `Cargo.toml` == tag and uploads both platform bundles to the GitHub release.

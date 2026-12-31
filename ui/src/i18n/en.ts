@@ -111,8 +111,23 @@ export const en = {
     bar: "Main menu",
     file: "File",
     edit: "Edit",
+    clip: "Clip",
+    insert: "Insert",
+    ai: "AI",
     view: "View",
     help: "Help",
+    /** Submenus of Clip and Insert. */
+    nudge: "Move clips",
+    keyframes: "Keyframes",
+    compound: "Compound clip",
+    shapes: "Shape",
+  },
+  /** Entries only the AI menu has. */
+  ai: {
+    connector: "AI connector (MCP) on",
+    connectClaude: "Connect to Claude Desktop…",
+    contentSearch: "Search media by what they show",
+    removeBackground: "Remove background…",
   },
   /** Names Rust stores for new projects and tracks, shown translated (lib/defaultNames.ts). */
   defaultNames: {
@@ -518,8 +533,23 @@ export const en = {
       executable: "Cutframe executable",
       restartHint:
         "Keep Cutframe open while the AI client works. The connector listens only for this computer, protected by a per-session token.",
-      extensionHint:
-        "Claude Desktop: double-click the .mcpb extension from the GitHub release to install it, then keep Cutframe open with the connector enabled. The JSON below is the manual setup.",
+      /** The one-click setup of Claude Desktop with its `.mcpb` extension. */
+      extension: {
+        title: "Connect Claude Desktop",
+        steps: [
+          "Click the button: Cutframe turns the connector on, downloads the extension and opens it in Claude Desktop.",
+          "In the Claude window, confirm the installation.",
+          "Keep Cutframe open and ask Claude for an edit of your video.",
+        ],
+        install: "Install in Claude Desktop",
+        installing: "Downloading…",
+        opened: "Now confirm the installation in the Claude Desktop window.",
+        notFound:
+          "Claude Desktop was not found on this computer. The downloaded file is shown in its folder.",
+        manual: (path: string) =>
+          `If Claude does not show the installation: in Claude Desktop, open Settings → Extensions → Advanced settings → Install Extension and choose ${path}`,
+      },
+      otherClients: "Manual setup and other AI clients",
       clientsHint:
         "Paste one of these into the client's MCP settings. It launches this installation of Cutframe.",
       clientNames: {

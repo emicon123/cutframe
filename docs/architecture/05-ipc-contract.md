@@ -579,9 +579,10 @@ project while the home screen shows brings the editor up.
 
 | Command | Arguments | Returns | Notes |
 |---|---|---|---|
-| `getMcpStatus` | — | `McpStatus` | `{ enabled, listening, endpoint?, error? }`; the Preferences tab reads it on open |
+| `getMcpStatus` | — | `McpStatus` | `{ enabled, listening, endpoint?, error? }`; `mcpStore.ts` reads it at startup, for the AI menu and the Preferences tab |
 | `setMcpEnabled` | `enabled: bool` | `McpStatus` | Writes `mcp.json`, starts or stops the bridge, emits `mcp-status-changed`; `io` when the file cannot be written, `unavailable` when the bridge cannot listen (the returned status carries the reason) |
 | `getMcpClientConfigs` | — | `McpClientConfigs` | Ready-to-paste snippets for Claude Desktop, Claude Code, Codex and Antigravity, all launching `"<this exe>" --mcp` |
+| `installClaudeExtension` | — | `ClaudeExtension` | Downloads this version's `.mcpb` from the GitHub release into Downloads (checked against the published SHA-256) and opens it in Claude Desktop, which asks before installing: `{ path, opened }`; `opened: false` when Claude Desktop is not found (the file manager shows the file). `network` when the download fails or its checksum is wrong, `io` when it cannot be written |
 
 ## 5. Errors
 

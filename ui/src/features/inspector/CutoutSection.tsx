@@ -6,7 +6,7 @@
  * background" while another effect (person outline…) uses the cutout.
  */
 import { Brush, Eraser } from "lucide-react";
-import { useId } from "react";
+import { useEffect, useId, useRef } from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 
@@ -44,6 +44,7 @@ import {
 import { regionLabel } from "@/features/tracking/regionName";
 import { jobStageText, t } from "@/i18n";
 import { playheadStore } from "@/stores/playheadStore";
+import { useUiStore } from "@/stores/uiStore";
 
 import { CheckField } from "./fields";
 import { PackageSlider } from "./packageFields";
@@ -67,9 +68,18 @@ export function CutoutSection({ targets, project }: SectionProps) {
   const allOn = on.value && !on.mixed;
   const [single] = targets;
   const used = allOn || states.some((state) => state !== null);
+  const requested = useUiStore((s) => s.cutoutRequested);
+  const root = useRef<HTMLDivElement>(null);
+
+  // "Remove background…" in the AI menu brings the section into view.
+  useEffect(() => {
+    if (!requested) return;
+    root.current?.scrollIntoView({ block: "center" });
+    useUiStore.getState().setCutoutRequested(false);
+  }, [requested]);
 
   return (
-    <>
+    <div ref={root} className="flex flex-col gap-3">
       <CheckField
         label={tc.removeBackground}
         checked={on.value}
@@ -114,7 +124,7 @@ export function CutoutSection({ targets, project }: SectionProps) {
       {used && targets.length === 1 && single && subjectOf(single.clip).kind === "object" && (
         <Brushes item={single} disabled={locked} />
       )}
-    </>
+    </div>
   );
 }
 

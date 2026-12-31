@@ -89,10 +89,13 @@ project you have open: import media, cut the timeline, add captions, text, trans
 write the YouTube title, description, hashtags and chapters, and export the video. You see each edit
 live and can undo it.
 
-1. In Cutframe, turn on **Preferences → AI connector** (it is off by default).
-2. Claude Desktop: from version 1.0.0, install the `.mcpb` extension from the
-   [Releases](https://github.com/emicon123/cutframe/releases) page. Any other MCP client: copy the
-   configuration from the same Preferences tab.
+1. Claude Desktop: choose **AI → Connect to Claude Desktop…** and click **Install in Claude Desktop**,
+   then confirm in Claude. This also turns the connector on (it is off by default).
+   In version 1.0.0, turn on **Preferences → AI connector** and install the `.mcpb` file from the
+   [Releases](https://github.com/emicon123/cutframe/releases) page in Claude Desktop under
+   Settings → Extensions → Advanced settings → Install Extension.
+2. Any other MCP client: turn the connector on in the **AI** menu and copy the configuration from
+   **Preferences → AI connector**.
 3. Ask for an edit, for example: *"Import intro.mp4, cut the silence at the start, add captions and
    export it as a vertical Short."*
 

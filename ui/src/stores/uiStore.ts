@@ -15,6 +15,10 @@ export type PanelKey = "mediaBin" | "inspector";
 /** The tabs of the left panel: the media bin, the effect library, the captions panel and *Auto*. */
 export type LeftTab = "media" | "library" | "captions" | "auto";
 
+/** The tabs of the Preferences dialog. */
+export type PreferencesTab =
+  "general" | "editing" | "audio" | "performance" | "integrations" | "cache" | "shortcuts";
+
 /** What the *Auto* tab shows (F4.12, F4.13). */
 export type AutoMode = "highlights" | "edit";
 
@@ -96,6 +100,8 @@ type UiStore = {
   /** Kinds the media panel shows; empty shows all. */
   mediaKinds: MediaKind[];
   preferencesOpen: boolean;
+  /** The tab the Preferences dialog opens on. */
+  preferencesTab: PreferencesTab;
   /** Help → About (F0.10). */
   aboutOpen: boolean;
   /** Mirrors the panels' collapsed state (the panels own it), for the View menu check marks. */
@@ -149,6 +155,9 @@ type UiStore = {
   /** "Remove object…" was picked in the clip menu; the inspector's section comes into view and clears it. */
   removalRequested: boolean;
   setRemovalRequested: (requested: boolean) => void;
+  /** The same for "Remove background" in the AI menu (F4.01). */
+  cutoutRequested: boolean;
+  setCutoutRequested: (requested: boolean) => void;
   /** The same for "Upscale…" (F4.05). */
   upscaleRequested: boolean;
   setUpscaleRequested: (requested: boolean) => void;
@@ -158,7 +167,9 @@ type UiStore = {
   setShortcutsOpen: (open: boolean) => void;
   setProjectSettingsOpen: (open: boolean) => void;
   setVersionsOpen: (open: boolean) => void;
+  /** Opens on the General tab. */
   setPreferencesOpen: (open: boolean) => void;
+  showPreferencesTab: (tab: PreferencesTab) => void;
   setAboutOpen: (open: boolean) => void;
   setPanelCollapsed: (panel: PanelKey, collapsed: boolean) => void;
   bumpLayoutVersion: () => void;
@@ -185,6 +196,7 @@ export const useUiStore = create<UiStore>()((set) => ({
   mediaSortDirection: "asc",
   mediaKinds: [],
   preferencesOpen: false,
+  preferencesTab: "general",
   aboutOpen: false,
   collapsedPanels: { mediaBin: false, inspector: false },
   layoutVersion: 0,
@@ -230,6 +242,8 @@ export const useUiStore = create<UiStore>()((set) => ({
   setBeatsRequested: (beatsRequested) => set({ beatsRequested }),
   removalRequested: false,
   setRemovalRequested: (removalRequested) => set({ removalRequested }),
+  cutoutRequested: false,
+  setCutoutRequested: (cutoutRequested) => set({ cutoutRequested }),
   upscaleRequested: false,
   setUpscaleRequested: (upscaleRequested) => set({ upscaleRequested }),
   requestClipRename: () => set((s) => ({ renameClipRequest: s.renameClipRequest + 1 })),
@@ -239,7 +253,8 @@ export const useUiStore = create<UiStore>()((set) => ({
   setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
   setProjectSettingsOpen: (projectSettingsOpen) => set({ projectSettingsOpen }),
   setVersionsOpen: (versionsOpen) => set({ versionsOpen }),
-  setPreferencesOpen: (preferencesOpen) => set({ preferencesOpen }),
+  setPreferencesOpen: (preferencesOpen) => set({ preferencesOpen, preferencesTab: "general" }),
+  showPreferencesTab: (preferencesTab) => set({ preferencesOpen: true, preferencesTab }),
   setAboutOpen: (aboutOpen) => set({ aboutOpen }),
   setPanelCollapsed: (panel, collapsed) =>
     set((s) =>

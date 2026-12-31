@@ -40,6 +40,7 @@ import {
 import { hasAudio, hasCommon, inspectorItems, isText } from "@/features/inspector/sections";
 import { applySplitLayout } from "@/features/compositing/compositingActions";
 import { showHighlights } from "@/features/auto/openAuto";
+import { showInspectorSection } from "@/features/editor/aiActions";
 import { openPanel } from "@/features/editor/layout";
 import {
   autoReframe,
@@ -351,13 +352,7 @@ function RemoveObjectItem() {
   const videos = project ? inspectorItems(project, selected).filter(canTrackObjects) : [];
   if (videos.length !== 1) return null;
   return (
-    <ContextMenuItem
-      data-testid="timeline-remove-object"
-      onSelect={() => {
-        openPanel("inspector");
-        useUiStore.getState().setRemovalRequested(true);
-      }}
-    >
+    <ContextMenuItem data-testid="timeline-remove-object" onSelect={() => showInspectorSection("removal")}>
       <Eraser aria-hidden />
       {t.edit.removeObject}
     </ContextMenuItem>
@@ -371,13 +366,7 @@ function UpscaleItem() {
   const videos = project ? inspectorItems(project, selected).filter(canUpscale) : [];
   if (videos.length !== 1) return null;
   return (
-    <ContextMenuItem
-      data-testid="timeline-upscale"
-      onSelect={() => {
-        openPanel("inspector");
-        useUiStore.getState().setUpscaleRequested(true);
-      }}
-    >
+    <ContextMenuItem data-testid="timeline-upscale" onSelect={() => showInspectorSection("upscale")}>
       <WandSparkles aria-hidden />
       {t.edit.upscale}
     </ContextMenuItem>
@@ -390,13 +379,7 @@ function ReadAloudItem() {
   const project = useProjectStore((s) => s.state?.project ?? null);
   if (!project || !hasCommon(inspectorItems(project, selected), isText)) return null;
   return (
-    <ContextMenuItem
-      data-testid="timeline-read-aloud"
-      onSelect={() => {
-        openPanel("inspector");
-        useUiStore.getState().setReadAloudRequested(true);
-      }}
-    >
+    <ContextMenuItem data-testid="timeline-read-aloud" onSelect={() => showInspectorSection("readAloud")}>
       <Volume2 aria-hidden />
       {t.edit.readAloud}
     </ContextMenuItem>

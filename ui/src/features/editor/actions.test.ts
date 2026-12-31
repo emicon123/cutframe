@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { mockCommands } from "@/bindings";
+import { useMcpStore } from "@/features/preferences/mcpStore";
 import { t } from "@/i18n";
 import { setPlatform } from "@/lib/platform";
 import { playheadStore } from "@/stores/playheadStore";
 import { type ProjectState, useProjectStore } from "@/stores/projectStore";
 import { selectionStore } from "@/stores/selectionStore";
+import { useUiStore } from "@/stores/uiStore";
 
 import {
   type Action,
@@ -18,12 +21,14 @@ import {
   isEnabled,
   modKeyLabel,
   type Menu,
+  menuActions,
   MENUS,
   menuModel,
   SEPARATOR,
   shortcutGroups,
   shortcutLabel,
 } from "./actions";
+import { NO_AI_FLAGS } from "./aiActions";
 
 const ctx = (overrides: Partial<ActionContext> = {}): ActionContext => ({
   loaded: true,
@@ -67,11 +72,18 @@ const ctx = (overrides: Partial<ActionContext> = {}): ActionContext => ({
   canKeyframe: false,
   hasKeyframes: false,
   keyframesSelected: false,
+  aiConnector: false,
+  ...NO_AI_FLAGS,
   ...overrides,
 });
 
 const actionItems = (menu: ReturnType<typeof menuModel>[number] | undefined) =>
-  (menu?.items ?? []).flatMap((item) => (item.kind === "action" ? [item] : []));
+  (menu?.items ?? [])
+    .flatMap((item) => (item.kind === "submenu" ? item.items : [item]))
+    .flatMap((item) => (item.kind === "action" ? [item] : []));
+
+/** The actions of one menu, those of its submenus included. */
+const itemsOf = (c: ActionContext, id: Menu["id"]) => actionItems(menuModel(c).find((m) => m.id === id));
 
 describe("recording", () => {
   it("disables every action while a voiceover take runs", () => {
@@ -84,7 +96,7 @@ describe("registry", () => {
   it("registers every action once and shows it in at least one menu", () => {
     const ids = ACTIONS.map((a) => a.id);
     expect(new Set(ids).size).toBe(ids.length);
-    const inMenus = new Set(MENUS.flatMap((m) => m.items));
+    const inMenus = new Set(MENUS.flatMap(menuActions));
     for (const id of ids) expect(inMenus.has(id)).toBe(true);
   });
 
@@ -158,8 +170,18 @@ describe("bindingLabel", () => {
 describe("menuModel", () => {
   const menus = menuModel(ctx());
 
-  it("builds File, Edit, View and Help in order", () => {
-    expect(menus.map((m) => m.label)).toEqual([t.menu.file, t.menu.edit, t.menu.view, t.menu.help]);
+  it("builds the menus in order", () => {
+    expect(menus.map((m) => m.id)).toEqual(["file", "edit", "clip", "insert", "ai", "view", "help"]);
+  });
+
+  // The Edit menu once had 55 entries in one column.
+  it("keeps Edit, Clip, Insert and AI short, with Preferences last in Edit", () => {
+    for (const id of ["edit", "clip", "insert", "ai"]) {
+      const entries = menus.find((m) => m.id === id)?.items.filter((item) => item.kind !== "separator") ?? [];
+      expect(entries.length).toBeGreaterThan(0);
+      expect(entries.length).toBeLessThanOrEqual(20);
+    }
+    expect(menus[1]?.items.at(-1)).toMatchObject({ id: "preferences" });
   });
 
   it("shows the file actions with their shortcuts and separators", () => {
@@ -204,7 +226,7 @@ describe("menuModel", () => {
   });
 
   it("disables project actions before a project is loaded", () => {
-    const file = actionItems(menuModel(ctx({ loaded: false }))[0]);
+    const file = itemsOf(ctx({ loaded: false }), "file");
     const disabled = file.filter((i) => i.disabled).map((i) => i.id);
     expect(disabled).toEqual([
       "go-home",
@@ -222,7 +244,7 @@ describe("menuModel", () => {
   });
 
   it("checks the history panel toggle when the panel is open", () => {
-    const find = (c: ActionContext) => actionItems(menuModel(c)[2]).find((i) => i.id === "history-panel");
+    const find = (c: ActionContext) => itemsOf(c, "view").find((i) => i.id === "history-panel");
     expect(find(ctx())?.checked).toBe(false);
     expect(find(ctx({ historyPanelOpen: true }))?.checked).toBe(true);
     expect(actionItems(menus[0])[0]?.checked).toBeUndefined();
@@ -259,7 +281,13 @@ describe("menuModel", () => {
 describe("shortcutGroups", () => {
   it("lists every shortcut once, grouped by the first menu that has it", () => {
     const groups = shortcutGroups();
-    expect(groups.map((g) => g.label)).toEqual([t.menu.file, t.menu.edit, t.menu.view]);
+    expect(groups.map((g) => g.label)).toEqual([
+      t.menu.file,
+      t.menu.edit,
+      t.menu.clip,
+      t.menu.insert,
+      t.menu.view,
+    ]);
     expect(groups[1]?.rows).toEqual([
       { id: "undo", label: t.edit.undo, keys: ["Ctrl+Z"] },
       { id: "redo", label: t.edit.redo, keys: ["Ctrl+Shift+Z", "Ctrl+Y"] },
@@ -267,43 +295,47 @@ describe("shortcutGroups", () => {
       { id: "copy", label: t.edit.copy, keys: ["Ctrl+C"] },
       { id: "paste", label: t.edit.paste, keys: ["Ctrl+V"] },
       { id: "duplicate", label: t.edit.duplicate, keys: ["Ctrl+D"] },
-      { id: "split", label: t.edit.split, keys: ["Ctrl+B"] },
       { id: "delete", label: t.edit.delete, keys: ["Del"] },
       { id: "ripple-delete", label: t.edit.rippleDelete, keys: ["Shift+Del"] },
-      { id: "delete-keyframes", label: t.keyframes.deleteSelected, keys: ["Del"] },
+      { id: "select-all", label: t.edit.selectAll, keys: ["Ctrl+A"] },
+      { id: "select-at-playhead", label: t.edit.selectAtPlayhead, keys: ["D"] },
+      { id: "select-forward", label: t.edit.selectForward, keys: ["Ctrl+Shift+Right"] },
+      { id: "select-backward", label: t.edit.selectBackward, keys: ["Ctrl+Shift+Left"] },
+      { id: "deselect", label: t.edit.deselect, keys: [t.keys.escape] },
+      { id: "set-in", label: t.edit.setIn, keys: ["I"] },
+      { id: "set-out", label: t.edit.setOut, keys: ["O"] },
+      { id: "clear-range", label: t.edit.clearRange, keys: ["Shift+I", "Shift+O"] },
+      { id: "preferences", label: t.edit.preferences, keys: ["Ctrl+,"] },
+    ]);
+    expect(groups[2]?.rows).toEqual([
+      { id: "split", label: t.edit.split, keys: ["Ctrl+B"] },
       { id: "trim-left", label: t.edit.trimLeft, keys: ["Q"] },
       { id: "trim-right", label: t.edit.trimRight, keys: ["W"] },
       { id: "nudge-clip-left", label: t.edit.nudgeLeft, keys: ["Alt+Left"] },
       { id: "nudge-clip-right", label: t.edit.nudgeRight, keys: ["Alt+Right"] },
       { id: "nudge-clip-up", label: t.edit.nudgeUp, keys: ["Alt+Up"] },
       { id: "nudge-clip-down", label: t.edit.nudgeDown, keys: ["Alt+Down"] },
-      { id: "add-marker", label: t.edit.addMarker, keys: ["M"] },
-      { id: "add-beat-marker", label: t.edit.addBeatMarker, keys: ["B"] },
       { id: "copy-attributes", label: t.edit.copyAttributes, keys: ["Ctrl+Alt+C"] },
       { id: "paste-attributes", label: t.edit.pasteAttributes, keys: ["Ctrl+Alt+V"] },
       { id: "toggle-keyframe", label: t.keyframes.toggle, keys: ["Alt+K"] },
       { id: "previous-keyframe", label: t.keyframes.previous, keys: ["Alt+["] },
       { id: "next-keyframe", label: t.keyframes.next, keys: ["Alt+]"] },
-      { id: "set-in", label: t.edit.setIn, keys: ["I"] },
-      { id: "set-out", label: t.edit.setOut, keys: ["O"] },
-      { id: "clear-range", label: t.edit.clearRange, keys: ["Shift+I", "Shift+O"] },
-      { id: "select-forward", label: t.edit.selectForward, keys: ["Ctrl+Shift+Right"] },
-      { id: "select-backward", label: t.edit.selectBackward, keys: ["Ctrl+Shift+Left"] },
+      { id: "delete-keyframes", label: t.keyframes.deleteSelected, keys: ["Del"] },
       { id: "group", label: t.edit.group, keys: ["Ctrl+G"] },
       { id: "ungroup", label: t.edit.ungroup, keys: ["Ctrl+Shift+G"] },
       { id: "combine", label: t.edit.combine, keys: ["Alt+G"] },
       { id: "uncombine", label: t.edit.uncombine, keys: ["Alt+Shift+G"] },
-      { id: "freeze-frame", label: t.edit.freezeFrame, keys: ["Shift+F"] },
-      { id: "add-text", label: t.edit.addText, keys: ["T"] },
       { id: "edit-text", label: t.edit.editText, keys: [t.keys.enter] },
       { id: "merge-captions", label: t.edit.mergeCaptions, keys: ["Ctrl+M"] },
       { id: "split-caption", label: t.edit.splitCaption, keys: [`Ctrl+Shift+${t.keys.enter}`] },
-      { id: "select-all", label: t.edit.selectAll, keys: ["Ctrl+A"] },
-      { id: "select-at-playhead", label: t.edit.selectAtPlayhead, keys: ["D"] },
-      { id: "deselect", label: t.edit.deselect, keys: [t.keys.escape] },
-      { id: "preferences", label: t.edit.preferences, keys: ["Ctrl+,"] },
     ]);
-    expect(groups[2]?.rows).toEqual([
+    expect(groups[3]?.rows).toEqual([
+      { id: "add-text", label: t.edit.addText, keys: ["T"] },
+      { id: "freeze-frame", label: t.edit.freezeFrame, keys: ["Shift+F"] },
+      { id: "add-marker", label: t.edit.addMarker, keys: ["M"] },
+      { id: "add-beat-marker", label: t.edit.addBeatMarker, keys: ["B"] },
+    ]);
+    expect(groups[4]?.rows).toEqual([
       { id: "play-pause", label: t.playback.playPause, keys: [t.keys.space] },
       { id: "play-from-start", label: t.playback.playFromStart, keys: [`Shift+${t.keys.space}`] },
       { id: "shuttle-reverse", label: t.playback.shuttleReverse, keys: ["J"] },
@@ -345,7 +377,7 @@ describe("actionTooltip", () => {
 
 describe("panel and preferences actions", () => {
   it("checks the side panel toggles while the panels are open", () => {
-    const view = (c: ActionContext) => actionItems(menuModel(c)[2]);
+    const view = (c: ActionContext) => itemsOf(c, "view");
     const checked = (c: ActionContext, id: string) => view(c).find((i) => i.id === id)?.checked;
     expect(checked(ctx(), "toggle-media-bin")).toBe(true);
     expect(checked(ctx({ mediaBinOpen: false }), "toggle-media-bin")).toBe(false);
@@ -354,13 +386,13 @@ describe("panel and preferences actions", () => {
   });
 
   it("opens Preferences from the Edit menu with Ctrl+,", () => {
-    const edit = actionItems(menuModel(ctx())[1]);
+    const edit = itemsOf(ctx(), "edit");
     expect(edit.at(-1)).toMatchObject({ id: "preferences", label: t.edit.preferences, shortcut: "Ctrl+," });
   });
 });
 
 describe("export action", () => {
-  const item = (c: ActionContext) => actionItems(menuModel(c)[0]).find((i) => i.id === "export");
+  const item = (c: ActionContext) => itemsOf(c, "file").find((i) => i.id === "export");
 
   it("is File → Export… with Ctrl+E and opens the dialog", async () => {
     const { useExportStore } = await import("@/features/export/exportStore");
@@ -409,7 +441,7 @@ describe("actionContext", () => {
 
 describe("transport actions", () => {
   it("labels play/pause by the transport state and checks the loop toggle", () => {
-    const item = (c: ActionContext, id: string) => actionItems(menuModel(c)[2]).find((i) => i.id === id);
+    const item = (c: ActionContext, id: string) => itemsOf(c, "view").find((i) => i.id === id);
     expect(item(ctx(), "play-pause")).toMatchObject({ label: t.playback.play, shortcut: t.keys.space });
     expect(item(ctx({ playing: true }), "play-pause")?.label).toBe(t.playback.pause);
     expect(item(ctx(), "loop")).toMatchObject({ checked: false, shortcut: "" });
@@ -417,7 +449,7 @@ describe("transport actions", () => {
   });
 
   it("cannot start an empty timeline but can always pause", () => {
-    const item = (c: ActionContext, id: string) => actionItems(menuModel(c)[2]).find((i) => i.id === id);
+    const item = (c: ActionContext, id: string) => itemsOf(c, "view").find((i) => i.id === id);
     const empty = ctx({ canPlay: false });
     expect(item(empty, "play-pause")?.disabled).toBe(true);
     expect(item(empty, "shuttle-forward")?.disabled).toBe(true);
@@ -431,7 +463,7 @@ describe("home screen", () => {
     const file = menuModel(ctx())[0];
     expect(file?.items[0]).toMatchObject({ kind: "action", id: "go-home", label: t.file.home, shortcut: "" });
     expect(file?.items[1]).toEqual({ kind: "separator" });
-    const onHome = actionItems(menuModel(ctx({ editorOpen: false }))[0]);
+    const onHome = itemsOf(ctx({ editorOpen: false }), "file");
     const disabled = (id: string) => onHome.find((item) => item.id === id)?.disabled;
     expect(disabled("go-home")).toBe(true);
     expect(disabled("save")).toBe(true);
@@ -442,7 +474,8 @@ describe("home screen", () => {
 });
 
 describe("timeline edit actions", () => {
-  const edit = (c: ActionContext) => actionItems(menuModel(c)[1]);
+  /** The commands of the old, single Edit menu: they are in three menus now. */
+  const edit = (c: ActionContext) => [...itemsOf(c, "edit"), ...itemsOf(c, "clip"), ...itemsOf(c, "insert")];
   const item = (c: ActionContext, id: string) => edit(c).find((i) => i.id === id);
 
   it("lists split, delete, trim and clipboard actions in the Edit menu with their shortcuts", () => {
@@ -565,10 +598,11 @@ describe("timeline edit actions", () => {
     });
   });
 
-  it("lists the new shortcuts in the reference panel under Edit", () => {
+  it("lists the new shortcuts in the reference panel under Edit and Clip", () => {
     const rows = shortcutGroups().find((g) => g.id === "edit")?.rows ?? [];
     expect(rows.find((r) => r.id === "ripple-delete")?.keys).toEqual(["Shift+Del"]);
-    expect(rows.find((r) => r.id === "split")?.label).toBe(t.edit.split);
+    const clip = shortcutGroups().find((g) => g.id === "clip")?.rows ?? [];
+    expect(clip.find((r) => r.id === "split")?.label).toBe(t.edit.split);
   });
 });
 
@@ -647,6 +681,7 @@ describe("clipFlags", () => {
       canMergeCaptions: false,
       canKeyframe: false,
       hasKeyframes: false,
+      ...NO_AI_FLAGS,
     });
   });
 
@@ -664,7 +699,7 @@ describe("clipFlags", () => {
 });
 
 describe("preview actions (F1.55, F1.61-F1.63, F1.17)", () => {
-  const view = (c: ActionContext) => actionItems(menuModel(c)[2]);
+  const view = (c: ActionContext) => itemsOf(c, "view");
   const item = (c: ActionContext, id: string) => view(c).find((i) => i.id === id);
 
   it("checks the quality in use", () => {
@@ -699,5 +734,62 @@ describe("preview actions (F1.55, F1.61-F1.63, F1.17)", () => {
     expect(item(empty, "shuttle-forward")?.disabled).toBe(false);
     expect(item(empty, "back-to-timeline")?.disabled).toBe(false);
     expect(item(ctx(), "back-to-timeline")?.disabled).toBe(true);
+  });
+});
+
+describe("AI menu", () => {
+  const item = (c: ActionContext, id: string) => itemsOf(c, "ai").find((i) => i.id === id);
+
+  it("starts with the connector switch and the way to its settings, also on the home screen", () => {
+    const home = ctx({ editorOpen: false });
+    expect(itemsOf(home, "ai").slice(0, 2)).toMatchObject([
+      { id: "ai-connector", disabled: false, checked: false },
+      { id: "connect-claude-desktop", disabled: false },
+    ]);
+    expect(item(ctx({ aiConnector: true }), "ai-connector")?.checked).toBe(true);
+    expect(item(home, "auto-captions")?.disabled).toBe(true);
+  });
+
+  it("opens Preferences on the AI connector tab", () => {
+    getAction("connect-claude-desktop").run();
+    expect(useUiStore.getState()).toMatchObject({ preferencesOpen: true, preferencesTab: "integrations" });
+    getAction("preferences").run();
+    expect(useUiStore.getState().preferencesTab).toBe("general");
+    useUiStore.getState().setPreferencesOpen(false);
+  });
+
+  it("turns the connector on and off", async () => {
+    const sent: boolean[] = [];
+    mockCommands({
+      setMcpEnabled: ({ enabled }) => {
+        sent.push(enabled);
+        return { enabled, listening: enabled, endpoint: null, error: null };
+      },
+    });
+    getAction("ai-connector").run();
+    await vi.waitFor(() => expect(useMcpStore.getState().status?.enabled).toBe(true));
+    getAction("ai-connector").run();
+    await vi.waitFor(() => expect(useMcpStore.getState().status?.enabled).toBe(false));
+    expect(sent).toEqual([true, false]);
+    useMcpStore.setState({ status: null });
+  });
+
+  it("enables the clip functions only for clips they work on", () => {
+    const ids = ["read-aloud", "auto-reframe", "remove-background", "remove-object", "upscale"];
+    for (const id of ids) expect(item(ctx({ clipsSelected: true }), id)?.disabled).toBe(true);
+    const c = ctx({ clipsSelected: true, canUpscale: true, canRemoveObject: true });
+    expect(item(c, "upscale")?.disabled).toBe(false);
+    expect(item(c, "remove-object")?.disabled).toBe(false);
+    expect(item(c, "read-aloud")?.disabled).toBe(true);
+  });
+
+  it("shows the panels of the functions that need no clip", () => {
+    getAction("content-search").run();
+    expect(useUiStore.getState()).toMatchObject({ leftTab: "media", mediaSearch: "content" });
+    getAction("auto-edit").run();
+    expect(useUiStore.getState()).toMatchObject({ leftTab: "auto", autoMode: "edit" });
+    getAction("auto-highlights").run();
+    expect(useUiStore.getState().autoMode).toBe("highlights");
+    useUiStore.setState({ leftTab: "media", mediaSearch: "name" });
   });
 });

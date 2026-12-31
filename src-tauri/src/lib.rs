@@ -240,6 +240,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
             commands::get_mcp_status,
             commands::set_mcp_enabled,
             commands::get_mcp_client_configs,
+            commands::install_claude_extension,
             commands::get_cache_info,
             commands::clear_cache,
             commands::list_recent_projects,

@@ -60,7 +60,7 @@ test("a recorder is synced with the camera by their sound", async ({
 
   await clickClip(page, film.id);
   await clickClip(page, voice.id, ["Control"]);
-  await menu(page, "edit", "sync-by-audio");
+  await menu(page, "clip", "sync-by-audio");
   // What the recorder heard before the camera ran lies before the timeline: 4 s are cut off.
   const synced = await waitForSnapshot(
     page,
