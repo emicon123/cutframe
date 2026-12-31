@@ -1,7 +1,7 @@
 # Task 1005: MCP — local AI tools (content search, enhance, cover, cutout, object removal)
 
 **Tier:** 3 · **Agents:** `architect`, `backend` · **Depends on:** `0920`, `0930`, `0940`, `0950`, `0960`
-**Coordinate with:** `1000` and `1010` (both extend `export_video` / `get_transcript`), `1020`, `1030`
+**Coordinate with:** `1000` and `1010` (both extend `export_video` / `get_transcript`), `1020`, `1030`; `1004`, `1007`, `1008` (share the job convention and `cancel_job`: whichever task lands first adds them)
 **Spec:** `docs/design/mcp-server.md`, `docs/design/content-search.md`, `docs/design/auto-enhance-cover.md`, `docs/design/local-cutout.md`, `docs/design/object-removal.md`, `docs/feature-catalog.md`, `AGENTS.md`
 
 ## Why
@@ -131,9 +131,10 @@ first; default is `false`. `0940` object removal and `0950` auto enhance / cover
 
 - Custom brush cutout (`F4.02`), brush masks and face tools; objects can only be removed through a
   tracked region here.
-- Auto highlights / smart auto-edit (`0970`): task `1000` is the agent variant; nothing here calls
-  the local heuristic commands.
-- Video upscaling (`0980`), audio sync, scenes, beats, stabilisation: separate tasks.
+- Auto highlights / smart auto-edit (`0970`): task `1000` is the agent variant, and `1004` exposes the
+  local heuristic commands; nothing here calls them.
+- Scene cuts and looking at source files (`1004`), beats and audio (`1007`), stabilisation and reframe
+  (`1008`): separate tasks. Video upscaling (`0980`) and audio sync have no MCP task.
 - Downloading or bundling new models, cloud calls, API keys, or changing how models are stored.
 - Sending frames over Tauri JSON IPC (`capture_frame_at` stays the visual channel).
 

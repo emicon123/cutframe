@@ -1,7 +1,7 @@
 # Task 1240: Multi-layer social templates (built-in and own)
 
 **Tier:** 2 · **Agents:** `architect`, `backend`, `frontend` · **Depends on:** `0510` (text), `0580` (animations), `0590` (text styles/rich text/templates), `0600` (stickers/shapes)
-**Coordinate with:** `1230` (cover title), `1200` (social export profiles), `1250` (stylised effects), `1140` (project templates: keep layer-template storage/format clearly separate from or shared with the project-skeleton format)
+**Coordinate with:** `1006` (text styles and templates over MCP, and where the bundled template data lives), `1230` (cover title), `1200` (social export profiles), `1250` (stylised effects), `1140` (project templates: keep layer-template storage/format clearly separate from or shared with the project-skeleton format)
 **Spec:** `docs/feature-catalog.md` (`F2.114`, related `F2.19`, `F2.17`, `F5.01`/`F5.02` stay out of scope), `docs/design/text-advanced.md`, `docs/design/stickers-shapes.md`, `docs/design/effects.md` §4.6, `AGENTS.md`
 
 ## Why
@@ -51,6 +51,14 @@ Write `docs/design/templates.md` (or extend `text-advanced.md` / `stickers-shape
   lower third, callout arrow, quote, reaction, end card/CTA), default text localised EN/PL, only
   bundled OFL fonts and shapes/own generated assets.
 
+### MCP
+
+- An AI client had to glue title bars together from shapes (reported 2026-12-31), so the templates are also
+  reachable over MCP: list the built-in and own templates (id, name, layers, default texts, length) and
+  apply one at a time with own texts per layer, as one undo step; the answer has the new clip ids. Use the
+  list and apply tools of `1006` if it lands first. The built-in definitions therefore live where Rust can
+  read them, not only in the UI. Handler tests and an entry in `docs/design/mcp-server.md`.
+
 ### Frontend
 
 - Library Templates tab (extend the existing Text tab / Library panel pattern): built-in and *My
@@ -78,6 +86,8 @@ Write `docs/design/templates.md` (or extend `text-advanced.md` / `stickers-shape
 - Selecting a 3-layer composition and saving it as an own template survives app restart and applies
   correctly in a different project (own image/sticker assets still resolve); deleting it removes
   its assets; unsupported selections show a clear message.
+- An MCP client applies a built-in template (background, text and animation as a whole) with its own texts,
+  and one undo removes it.
 - Tests: app-core commands/properties, backend store, Vitest UI, golden/export check and e2e;
   manual check in `pnpm dev` on Windows; `pnpm check` passes; `pnpm bindings` committed; F2.114
   updated with evidence; architecture rules in `AGENTS.md` hold.

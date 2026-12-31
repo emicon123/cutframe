@@ -1,6 +1,6 @@
 # Task 1030: MCP — Cutframe skill and Claude Code plugin
 
-**Tier:** 3 · **Agents:** `architect`, `backend`, `devops` · **Depends on:** `0920`, `0990`, `1000`, `1005`, `1010` (all tools and recipes exist)
+**Tier:** 3 · **Agents:** `architect`, `backend`, `devops` · **Depends on:** `0920`, `0990`, `1000`, `1004`–`1010` (all tools and recipes exist)
 **Spec:** `docs/design/mcp-server.md`, `docs/design/mcp-recipes.md`, `docs/feature-catalog.md`, `.claude/skills/skill-creator/SKILL.md`, Claude Code plugin docs (`.claude-plugin/plugin.json`, `.mcp.json`), `AGENTS.md`
 
 ## Why
@@ -17,6 +17,8 @@ No new catalog rows. The skill packages workflows that other rows add:
 - `F4.20` titles, descriptions, hashtags (`0990`)
 - `F3.07` translated captions (`1010`)
 - `F4.22` media content search, `F4.04` auto enhance, `F4.21` smart cover, `F4.01` background removal, `F4.09` person effects, `F4.03` object removal (`1005`)
+- looking at source files, scene cuts and auto edit (`1004`), text styles and templates (`1006`), beats and
+  the mix (`1007`), stabilising, reframing and smooth slow motion (`1008`), the effect stack (`1009`)
 
 ## Scope
 
@@ -25,7 +27,9 @@ No new catalog rows. The skill packages workflows that other rows add:
   ..."), a short body with the essentials, and long recipes in `references/` (progressive
   disclosure). Do not duplicate the MCP tool schemas — those live in the tool descriptions; the
   skill says which tool in what order and what to check. Cover: inspect first (summary,
-  transcript, frame, search media by content when looking for B-roll); transcript → highlight
+  transcript, frame, contact sheets of the source files before
+  anything goes on the timeline, search media by content when looking for B-roll); project frame rate
+  matched to the footage (`1003`); transcript → highlight
   ranges → markers → 9:16 → export Shorts; captions and a translated caption track; packaging text
   (title/description/hashtags/chapters) with a cover picked from suggestions; auto-edit to music;
   cleaning up footage (auto enhance, background removal and person effects, removing a small
