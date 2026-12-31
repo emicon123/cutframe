@@ -53,8 +53,21 @@ export const pl: Translations = {
     bar: "Menu główne",
     file: "Plik",
     edit: "Edycja",
+    clip: "Klip",
+    insert: "Wstaw",
+    ai: "AI",
     view: "Widok",
     help: "Pomoc",
+    nudge: "Przesuń klipy",
+    keyframes: "Klatki kluczowe",
+    compound: "Klip złożony",
+    shapes: "Kształt",
+  },
+  ai: {
+    connector: "Łącznik AI (MCP) włączony",
+    connectClaude: "Połącz z Claude Desktop…",
+    contentSearch: "Szukaj ujęć po treści",
+    removeBackground: "Usuń tło…",
   },
   defaultNames: {
     project: "Projekt bez nazwy",
@@ -412,8 +425,21 @@ export const pl: Translations = {
       executable: "Plik programu Cutframe",
       restartHint:
         "Zostaw Cutframe otwarty, gdy klient AI pracuje. Łącznik nasłuchuje tylko na tym komputerze i jest chroniony tokenem sesji.",
-      extensionHint:
-        "Claude Desktop: kliknij dwukrotnie rozszerzenie .mcpb z wydania na GitHubie, aby je zainstalować, a potem zostaw Cutframe otwarty z włączonym łącznikiem. Poniższy JSON to konfiguracja ręczna.",
+      extension: {
+        title: "Połącz z Claude Desktop",
+        steps: [
+          "Kliknij przycisk: Cutframe włączy łącznik, pobierze rozszerzenie i otworzy je w Claude Desktop.",
+          "W oknie Claude potwierdź instalację.",
+          "Zostaw Cutframe otwarty i poproś Claude o zmontowanie filmu.",
+        ],
+        install: "Zainstaluj w Claude Desktop",
+        installing: "Pobieranie…",
+        opened: "Teraz potwierdź instalację w oknie Claude Desktop.",
+        notFound: "Nie znaleziono Claude Desktop na tym komputerze. Pobrany plik jest pokazany w folderze.",
+        manual: (path: string) =>
+          `Jeśli Claude nie pokazuje instalacji: w Claude Desktop otwórz Ustawienia → Rozszerzenia → Ustawienia zaawansowane → Zainstaluj rozszerzenie i wskaż ${path}`,
+      },
+      otherClients: "Konfiguracja ręczna i inne programy AI",
       clientsHint:
         "Wklej jedną z poniższych konfiguracji do ustawień MCP klienta. Uruchamia ona tę instalację Cutframe.",
       clientNames: {

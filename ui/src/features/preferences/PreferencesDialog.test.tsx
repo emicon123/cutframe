@@ -16,6 +16,7 @@ import { useAppStore } from "@/stores/appStore";
 import { useToastStore } from "@/stores/toastStore";
 import { useUiStore } from "@/stores/uiStore";
 
+import { useMcpStore } from "./mcpStore";
 import type { Preferences } from "./preferences";
 import { PreferencesDialog } from "./PreferencesDialog";
 import { usePreferencesStore } from "./preferencesStore";
@@ -64,6 +65,7 @@ function setup(handlers: Partial<MockCommandHandlers> = {}) {
     },
     ...handlers,
   });
+  useMcpStore.setState({ status: null });
   useUiStore.setState({ preferencesOpen: true });
   render(<PreferencesDialog />);
   return sent;
@@ -366,10 +368,8 @@ describe("AI connector tab", () => {
     const toggle = await screen.findByTestId("preferences-mcp-toggle");
     expect(toggle).toHaveProperty("checked", false);
     expect(screen.getByText(t.preferences.integrations.disabled)).toBeDefined();
-    // Both install paths are named: the Claude Desktop .mcpb extension and the manual snippets below.
-    expect(screen.getByTestId("preferences-mcp-extension-hint").textContent).toBe(
-      t.preferences.integrations.extensionHint,
-    );
+    // Both install paths are there: the Claude Desktop extension and the manual snippets below it.
+    expect(screen.getByTestId("preferences-mcp-extension")).toBeDefined();
     // The snippets are copyable before the connector is on, so setup can happen in either order.
     expect(screen.getByText(clientConfigs.claudeCodeCommand)).toBeDefined();
 
@@ -380,6 +380,36 @@ describe("AI connector tab", () => {
     expect(screen.getByText(clientConfigs.claudeCodeCommand)).toBeDefined();
     expect(screen.getByText(clientConfigs.executablePath)).toBeDefined();
   });
+
+  it.each([true, false])(
+    "installs the Claude Desktop extension in one click (opened: %s)",
+    async (opened) => {
+      const calls: string[] = [];
+      const path = "C:\\Users\\me\\Downloads\\cutframe.mcpb";
+      setup({
+        getMcpStatus: () => mcpStatus(false, false),
+        getMcpClientConfigs: () => clientConfigs,
+        setMcpEnabled: ({ enabled }) => {
+          calls.push(`enabled ${enabled}`);
+          return mcpStatus(enabled, enabled);
+        },
+        installClaudeExtension: () => {
+          calls.push("install");
+          return { path, opened };
+        },
+      });
+      await openTab(t.preferences.tabs.integrations);
+      const button = await screen.findByTestId("preferences-mcp-install");
+      await waitFor(() => expect(button).toHaveProperty("disabled", false));
+      fireEvent.click(button);
+
+      const { extension } = t.preferences.integrations;
+      expect(await screen.findByText(opened ? extension.opened : extension.notFound)).toBeDefined();
+      // The way that always works stays on screen: another program may have taken the file.
+      expect(screen.getByText(extension.manual(path))).toBeDefined();
+      expect(calls).toEqual(["enabled true", "install"]);
+    },
+  );
 
   // Regression: the tall AI connector tab pushed the dialog past a small window, so its title,
   // tabs, close button, Cancel and Save were all off screen and the modal looked like a hang.

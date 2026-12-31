@@ -2509,6 +2509,16 @@ pub struct McpClientConfigs {
     pub antigravity_json: String,
 }
 
+/// The downloaded Claude Desktop extension (design `mcp-server.md` §10).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ClaudeExtension {
+    /// The `.mcpb` file in the user's Downloads folder.
+    pub path: String,
+    /// Claude Desktop was started with the file; otherwise the file manager shows it.
+    pub opened: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AppInfo {

@@ -1,5 +1,6 @@
 import { commands, events } from "@/bindings";
 import { applyAppInfoChange } from "@/features/editor/gpuNotice";
+import { startMcpSync } from "@/features/preferences/mcpStore";
 import { fileActions } from "@/features/project/fileActions";
 import { recovery } from "@/features/project/recovery";
 import { logError } from "@/ipc/errors";
@@ -32,7 +33,7 @@ export function startProjectSync(): () => void {
   let disposed = false;
   /** A tick is newer than the `getPlayback` snapshot taken before it. */
   let ticked = false;
-  const unlisteners: (() => void)[] = [];
+  const unlisteners: (() => void)[] = [startMcpSync()];
   const { apply } = useProjectStore.getState();
   const { setInfo, reportError } = useAppStore.getState();
 

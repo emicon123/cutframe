@@ -39,10 +39,10 @@ use super::IpcError;
 use super::events::{PlaybackTick, PreviewLayout};
 use super::types::{
     AboutInfo, AddHighlightsRequest, AppInfo, AttachRegionRequest, AutoReframeRequest,
-    BuildProfile, CacheInfo, ClipValues, ContentMatch, ContentQuery, ContentSearchStatus,
-    CutoutModelInfo, CutoutStates, EffectInfo, ExportCapabilities, ExportCheck, ExportRange,
-    ExportSettings, FaceBlurRequest, FollowRegionRequest, FontFamilyInfo, FontImport, JobId,
-    JobList, McpClientConfigs, McpStatus, MetadataView, ObjectRemovalRequest,
+    BuildProfile, CacheInfo, ClaudeExtension, ClipValues, ContentMatch, ContentQuery,
+    ContentSearchStatus, CutoutModelInfo, CutoutStates, EffectInfo, ExportCapabilities,
+    ExportCheck, ExportRange, ExportSettings, FaceBlurRequest, FollowRegionRequest, FontFamilyInfo,
+    FontImport, JobId, JobList, McpClientConfigs, McpStatus, MetadataView, ObjectRemovalRequest,
     ObjectTrackingRequest, PlaybackTarget, PreviewCursor, PreviewMode, PreviewOverlay,
     PreviewQuality, PreviewRect, PreviewView, ProjectState, ProxyStates, RecentProject,
     RecoveryEntry, RegionBlurRequest, RenderCacheView, SeekMode, ShuttleKey, SpeechModel,
@@ -3114,6 +3114,18 @@ pub fn set_mcp_enabled(
 #[specta::specta]
 pub fn get_mcp_client_configs(mcp: State<'_, crate::mcp::McpState>) -> McpClientConfigs {
     mcp.client_configs()
+}
+
+/// Downloads the Claude Desktop extension (`.mcpb`) of this version from the GitHub release into
+/// the Downloads folder and opens it in Claude Desktop, which asks before installing. Without
+/// Claude Desktop the file is shown in the file manager (`opened: false`). Errors: `network` when
+/// the download fails or its checksum is wrong, `io` when the file cannot be written.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub async fn install_claude_extension(app: AppHandle) -> Result<ClaudeExtension, IpcError> {
+    let downloads = app.path().download_dir()?;
+    crate::mcp::extension::install(&downloads).await
 }
 
 /// Validates and replaces all preferences, writes the file, applies them (autosave interval, cache

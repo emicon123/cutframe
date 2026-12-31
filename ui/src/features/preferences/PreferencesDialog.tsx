@@ -1,6 +1,6 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 
-import { commands, events, type McpClientConfigs, type McpStatus, type UiLanguage } from "@/bindings";
+import { type ClaudeExtension, commands, type McpClientConfigs, type UiLanguage } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -19,7 +19,9 @@ import { LOCALES, locale, localeFor, t, type McpClient } from "@/i18n";
 import { describeError, logError } from "@/ipc/errors";
 import { openDialog } from "@/lib/dialogs";
 import { useAppStore } from "@/stores/appStore";
-import { useUiStore } from "@/stores/uiStore";
+import { type PreferencesTab, useUiStore } from "@/stores/uiStore";
+
+import { refreshMcpStatus, setMcpEnabled, useMcpStore } from "./mcpStore";
 
 import {
   AUTOSAVE_RANGE,
@@ -48,9 +50,7 @@ import {
   usePreferencesStore,
 } from "./preferencesStore";
 
-type TabId = "general" | "editing" | "audio" | "performance" | "integrations" | "cache" | "shortcuts";
-
-const TABS: readonly TabId[] = [
+const TABS: readonly PreferencesTab[] = [
   "general",
   "editing",
   "audio",
@@ -61,7 +61,7 @@ const TABS: readonly TabId[] = [
 ];
 
 /** The tab that shows each validated field, so a rejected Save can switch to it. */
-const FIELD_TAB: Readonly<Record<FormField, TabId>> = {
+const FIELD_TAB: Readonly<Record<FormField, PreferencesTab>> = {
   autosaveSeconds: "general",
   imageSeconds: "editing",
   transitionSeconds: "editing",
@@ -99,7 +99,7 @@ export function PreferencesDialog() {
       {/* Header, tabs and buttons stay on screen; only the tab body scrolls (a tall tab such as
           the AI connector once pushed the buttons out of a small window, leaving no way out). */}
       <DialogContent
-        className="flex flex-col overflow-hidden sm:max-w-xl"
+        className="flex flex-col overflow-hidden sm:max-w-2xl"
         closeLabel={t.preferences.close}
         data-testid="preferences-dialog"
       >
@@ -123,7 +123,7 @@ export function PreferencesDialog() {
 function PreferencesBody({ base, onDone }: { base: Preferences; onDone: () => void }) {
   const [initial] = useState(() => formFromPreferences(base));
   const [form, setForm] = useState(initial);
-  const [tab, setTab] = useState<TabId>("general");
+  const [tab, setTab] = useState(() => useUiStore.getState().preferencesTab);
   const [rejected, setRejected] = useState<FormField | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -166,10 +166,11 @@ function PreferencesBody({ base, onDone }: { base: Preferences; onDone: () => vo
         void save();
       }}
     >
-      <Tabs className="min-h-0" value={tab} onValueChange={(value) => setTab(value as TabId)}>
-        <TabsList className="w-full">
+      <Tabs className="min-h-0" value={tab} onValueChange={(value) => setTab(value as PreferencesTab)}>
+        {/* Wraps instead of running out of the dialog when the labels need more room. */}
+        <TabsList className="h-auto w-full flex-wrap">
           {TABS.map((id) => (
-            <TabsTrigger key={id} value={id}>
+            <TabsTrigger key={id} value={id} className="h-7">
               {t.preferences.tabs[id]}
             </TabsTrigger>
           ))}
@@ -580,20 +581,20 @@ function ShortcutsTab() {
 }
 
 function IntegrationsTab() {
-  const [status, setStatus] = useState<McpStatus | null>(null);
+  const status = useMcpStore((s) => s.status);
   const [configs, setConfigs] = useState<McpClientConfigs | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
+  const [installing, setInstalling] = useState(false);
+  const [extension, setExtension] = useState<ClaudeExtension | null>(null);
   const m = t.preferences.integrations;
 
   useEffect(() => {
     let current = true;
-    void Promise.all([commands.getMcpStatus(), commands.getMcpClientConfigs()])
-      .then(([nextStatus, nextConfigs]) => {
-        if (!current) return;
-        setStatus(nextStatus);
-        setConfigs(nextConfigs);
+    void Promise.all([refreshMcpStatus(), commands.getMcpClientConfigs()])
+      .then(([, nextConfigs]) => {
+        if (current) setConfigs(nextConfigs);
       })
       .catch((failure: unknown) => {
         logError(failure);
@@ -604,29 +605,31 @@ function IntegrationsTab() {
     };
   }, []);
 
-  // Startup failures and changes made elsewhere arrive as `mcp-status-changed`.
-  useEffect(() => {
-    const subscription = events.mcpStatusChanged.listen((event) => setStatus(event.payload));
-    subscription.catch(logError);
-    return () => {
-      void subscription.then((stop) => stop()).catch(() => undefined);
-    };
-  }, []);
-
-  const toggle = async (enabled: boolean) => {
+  const attempt = async (work: () => Promise<void>) => {
     setBusy(true);
+    setError(null);
     try {
-      setStatus(await commands.setMcpEnabled(enabled));
-      setError(null);
+      await work();
     } catch (failure) {
       logError(failure);
       setError(describeError(failure));
-      // A refused start leaves the status with the reason in it.
-      await commands.getMcpStatus().then(setStatus, () => undefined);
     } finally {
       setBusy(false);
     }
   };
+
+  const toggle = (enabled: boolean) => attempt(() => setMcpEnabled(enabled));
+
+  const install = () =>
+    attempt(async () => {
+      setInstalling(true);
+      try {
+        if (!status?.listening) await setMcpEnabled(true);
+        setExtension(await commands.installClaudeExtension());
+      } finally {
+        setInstalling(false);
+      }
+    });
 
   const copy = async (id: string, text: string) => {
     try {
@@ -691,15 +694,52 @@ function IntegrationsTab() {
       </dl>
 
       <p className="text-xs text-muted-foreground">{m.restartHint}</p>
-      <p className="text-xs text-muted-foreground" data-testid="preferences-mcp-extension-hint">
-        {m.extensionHint}
-      </p>
+
+      <section
+        aria-label={m.extension.title}
+        className="grid gap-3 rounded-md border border-primary/50 p-3"
+        data-testid="preferences-mcp-extension"
+      >
+        <h3 className="font-medium">{m.extension.title}</h3>
+        <ol className="grid list-decimal gap-1 pl-5 text-muted-foreground">
+          {m.extension.steps.map((step) => (
+            <li key={step}>{step}</li>
+          ))}
+        </ol>
+        <div>
+          <Button
+            type="button"
+            size="sm"
+            disabled={busy || status === null}
+            data-testid="preferences-mcp-install"
+            onClick={() => void install()}
+          >
+            {installing ? m.extension.installing : m.extension.install}
+          </Button>
+        </div>
+        {extension && (
+          <div role="status" className="grid gap-1">
+            <p className="font-medium">{extension.opened ? m.extension.opened : m.extension.notFound}</p>
+            <p className="text-xs break-words text-muted-foreground select-text">
+              {m.extension.manual(extension.path)}
+            </p>
+          </div>
+        )}
+        {error && (
+          <p role="alert" className="text-destructive">
+            {error}
+          </p>
+        )}
+      </section>
 
       {configs && (
-        <div className="grid gap-3">
-          <p className="text-xs text-muted-foreground">{m.clientsHint}</p>
+        <details>
+          <summary className="cursor-pointer font-medium" data-testid="preferences-mcp-manual">
+            {m.otherClients}
+          </summary>
+          <p className="mt-2 text-xs text-muted-foreground">{m.clientsHint}</p>
           {clients.map((client) => (
-            <div key={client.id} className="grid gap-1.5 rounded-md border p-3">
+            <div key={client.id} className="mt-3 grid gap-1.5 rounded-md border p-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-medium">{m.clientNames[client.id]}</span>
                 <Button
@@ -718,13 +758,7 @@ function IntegrationsTab() {
               </pre>
             </div>
           ))}
-        </div>
-      )}
-
-      {error && (
-        <p role="alert" className="text-destructive">
-          {error}
-        </p>
+        </details>
       )}
     </div>
   );

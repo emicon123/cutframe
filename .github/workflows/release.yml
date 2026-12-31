@@ -106,7 +106,7 @@ jobs:
 
           - **Windows 10/11 (x64):** ``Cutframe_*_x64-setup.exe``. Installs for your user, no admin rights.
           - **macOS 13+ on Apple Silicon (M1 or later):** ``Cutframe_*_aarch64.dmg``. The app is not notarized by Apple: read [Installing Cutframe on a Mac](https://github.com/$repo/blob/$tag/docs/install-macos.md) before the first launch.
-          - **Claude Desktop extension (optional):** ``cutframe-*-windows-x64.mcpb`` on Windows, ``cutframe-*-macos-arm64.mcpb`` on Apple Silicon. Double-click it in Claude Desktop; turn the connector on in Cutframe under Preferences → AI connector (``docs/design/mcp-server.md``).
+          - **Claude Desktop extension (optional):** ``cutframe-*-windows-x64.mcpb`` on Windows, ``cutframe-*-macos-arm64.mcpb`` on Apple Silicon. Cutframe downloads it for you: AI → Connect to Claude Desktop…. By hand: Claude Desktop → Settings → Extensions → Advanced settings → Install Extension (``docs/design/mcp-server.md``).
 
           Installed copies update themselves; ``latest.json``, ``*.sig`` and ``*.app.tar.gz`` are the files the updater uses.
           "@

@@ -1,4 +1,4 @@
-/** The two menu entries that open the *Auto* tab (design `auto-highlights-edit.md` §2). */
+/** The menu entries that open the *Auto* tab (design `auto-highlights-edit.md` §2). */
 import type { ClipId, MediaId, MediaView_Serialize } from "@/bindings";
 import { openPanel } from "@/features/editor/layout";
 import { type AutoMode, useUiStore } from "@/stores/uiStore";
@@ -6,7 +6,8 @@ import { type AutoMode, useUiStore } from "@/stores/uiStore";
 import { chooseAutoEditMedia } from "./autoEditStore";
 import { chooseHighlightClip } from "./highlightStore";
 
-function showAuto(mode: AutoMode): void {
+/** Also the AI menu: the tab says what to select when there is nothing to work on yet. */
+export function showAuto(mode: AutoMode): void {
   const { setAutoMode, setLeftTab } = useUiStore.getState();
   setAutoMode(mode);
   setLeftTab("auto");

@@ -55,7 +55,7 @@ flowchart LR
 └ StatusBar: GPU, preview mode, GPU notice, auto captions progress, version ───┘
 ```
 
-- **Voiceover** (F2.78, `features/voiceover/`, design `audio-basics.md` §6.4): Edit → Record
+- **Voiceover** (F2.78, `features/voiceover/`, design `audio-basics.md` §6.4): Insert → Record
   voiceover… (also the timeline toolbar microphone, a toggle) sets `uiStore.voiceoverOpen`, and
   `VoiceoverPanel` replaces the inspector (and the history panel) in the right column.
   `voiceoverStore.ts` is the controller: `listAudioInputs`, then `openRecorder` with the remembered
@@ -114,6 +114,12 @@ flowchart LR
   same in words (the canvas's `title`, set without React). *Render preview* and *Delete rendered
   preview* are in the right-click menu of an empty lane (`cacheActions.ts`); only a job started there
   reports a failure as a toast.
+- The main menu (`MENUS` in `features/editor/actions.ts`) is File, Edit, Clip, Insert, AI, View and
+  Help. An entry is an action or a submenu of actions (moving clips, keyframes, compound clip,
+  shape), which keeps each menu short enough for a small screen. The AI menu has the connector's
+  switch (`mcpStore.ts`), *Connect to Claude Desktop…* (Preferences on the AI connector tab) and the
+  functions that run on this computer; those for clips follow the rules of the clip menu
+  (`aiActions.ts`).
 - `TopBar` shows the project name, the main menu and undo/redo buttons built from the action
   registry. Export (File → Export…, Ctrl+E; enabled whenever the timeline has content) opens
   `ExportDialog` (`features/export/`): a *Video / Audio only / Current frame* choice (task 0400)
@@ -722,7 +728,7 @@ WebView2 gives no HTML5 drop with native file drop on). The timeline registers a
 (`dropLook` in `Timeline.tsx`): a clip under the pointer takes the look, empty lane space, the
 space below the lanes or the ruler gets an adjustment clip (`addAdjustmentClip`) at that time on
 the adjustment track under the pointer, or the first one with room, or a new one. The action
-`add-adjustment-layer` (timeline toolbar, Edit menu, lane context menu) adds a neutral `adjust`
+`add-adjustment-layer` (timeline toolbar, Insert menu, lane context menu) adds a neutral `adjust`
 clip at the playhead the same way and selects it. The export dialog lists LUTs that a clip uses
 and whose file is missing (`missingLutsInUse`) as a warning; they never block the export.
 
@@ -773,7 +779,7 @@ per changed parameter, so with changed parameters it is more than one undo step.
 
 | Module | Role |
 |---|---|
-| `addText.ts` | `addTextAtPlayhead` (`T`, Edit → Add text, the timeline toolbar's text button): `addClips([{ kind: "text", content: t.text.placeholder, style: null }], { kind: "overlay", at: playhead })`, then selects the clip and opens the dock with the text selected. `editTextClip` / `editSelectedText` open the dock on a title (double-click on the timeline or a preview layer, Enter) |
+| `addText.ts` | `addTextAtPlayhead` (`T`, Insert → Add text, the timeline toolbar's text button): `addClips([{ kind: "text", content: t.text.placeholder, style: null }], { kind: "overlay", at: playhead })`, then selects the clip and opens the dock with the text selected. `editTextClip` / `editSelectedText` open the dock on a title (double-click on the timeline or a preview layer, Enter) |
 | `textEditStore.ts` | vanilla store: the title the dock edits (`clip`) and whether to select its text |
 | `textGesture.ts` (pure, tested) | `createTextGesture`: one `setText` gesture per editing session (opens on the first input, `update` per frame via `beginGesture`, nothing sent while an IME composes, `commit` the last text, `cancel`); `clampTextLength` (UTF-8 bytes ≤ `MAX_TEXT_LEN`, on a character boundary); `firstLine` |
 | `useTextEditor.ts` | the field's state: the typed draft while a gesture is open, the model's content otherwise (undo shows up); commits what is still typed on unmount |
@@ -845,7 +851,7 @@ Both queries (`findHighlights`, `planAutoEdit`) are `coalesced` and asked again 
 view shows; `stale` greys the list out until an undo or *Analyse again*.
 
 **Sync by audio** (task 0810, design `audio-sync.md`; F3.58): `features/audio-sync/audioSync.ts` decides when
-the action `sync-by-audio` (clip menu, Edit menu) is enabled, starts the job, keeps its `audioSyncReport`
+the action `sync-by-audio` (both Clip menus) is enabled, starts the job, keeps its `audioSyncReport`
 (listened to from `App`) and shows the toast. Progress and cancel are in the job list.
 
 **Versions and archive** (task 0800, design `versions-archive.md`; F3.59, F3.60):
@@ -860,7 +866,7 @@ Elsewhere: the inspector's `CaptionStyleSection` (*Apply to all* switch, preset 
 `HighlightSection` (`TextStyleValue` `highlight`: switch, word colour, box and its colour; a hint
 without word timings); every text style section sends `styleTargets` ids. Caption tracks have their
 own header icon and clip colour (`--clip-caption`), hide and lock flags, and SRT/TXT export in the
-track menu. Actions: Edit → Auto captions…, Merge captions (Ctrl+M), Split caption at the cursor
+track menu. Actions: AI → Auto captions…, Clip → Merge captions (Ctrl+M), Split caption at the cursor
 (Ctrl+Shift+Enter, handled by the field while typing); File → Import subtitles…, Export subtitles…
 (SRT of the panel's track). The export dialog shows a read-only "Captions: burned in (N) / hidden"
 line for video.

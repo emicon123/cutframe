@@ -197,7 +197,7 @@ test("a retimed compound clip says why it cannot be uncombined", async ({ page }
   await page.getByTestId("speed-tab-curve").click();
   await page.getByTestId("speed-curve-preset-bullet").click();
   const curved = await waitForSnapshot(page, (s) => compoundOf(s)?.speedCurve != null, "a curve on it");
-  await menu(page, "edit", "uncombine");
+  await menu(page, "clip", "uncombine", "compound");
   await expect(page.getByRole("status").filter({ hasText: "1×" })).toBeVisible();
   expect((await snapshot(page)).history.current).toBe(curved.history.current);
 });

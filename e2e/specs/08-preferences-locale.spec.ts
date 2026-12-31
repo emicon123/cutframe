@@ -20,6 +20,27 @@ async function setLanguage(page: Page, language: "system" | "en" | "pl"): Promis
   await expect(page.getByTestId("preferences-dialog")).toBeHidden();
 }
 
+/** AI → Connect to Claude Desktop… shows the connector tab, with every tab label inside the tab bar. */
+async function checkConnectorTab(page: Page): Promise<void> {
+  await newProject(page);
+  await menu(page, "ai", "connect-claude-desktop");
+  const dialog = page.getByTestId("preferences-dialog");
+  await expect(page.getByTestId("preferences-mcp-install")).toBeVisible();
+  const outside = await dialog.getByRole("tablist").evaluate((list) => {
+    const bar = list.getBoundingClientRect();
+    return [...list.querySelectorAll("[role=tab]")]
+      .filter((tab) => {
+        const box = tab.getBoundingClientRect();
+        return box.left < bar.left || box.right > bar.right || tab.scrollWidth > tab.clientWidth + 1;
+      })
+      .map((tab) => tab.textContent);
+  });
+  expect(outside).toEqual([]);
+  await test.info().attach("connector-tab", { body: await page.screenshot(), contentType: "image/png" });
+  await page.getByTestId("preferences-cancel").click();
+  await expect(dialog).toBeHidden();
+}
+
 test("the UI language survives a restart", async ({ app }) => {
   test.setTimeout(180_000);
   let page = app.page;
@@ -29,12 +50,14 @@ test("the UI language survives a restart", async ({ app }) => {
   await expect(page.getByTestId("home-screen")).toBeVisible();
   expect(await lang(page)).toBe("pl");
   await expect(page.getByTestId("home-new-project")).toHaveText("Nowy projekt");
+  await checkConnectorTab(page);
 
   await setLanguage(page, "en");
   page = await app.restart(quitApp);
   await expect(page.getByTestId("home-screen")).toBeVisible();
   expect(await lang(page)).toBe("en");
   await expect(page.getByTestId("home-new-project")).toHaveText("New project");
+  await checkConnectorTab(page);
 
   // Leave the app as it started for later specs.
   await setLanguage(page, "system");
@@ -94,4 +117,18 @@ test("the AI connector turns on and the app still starts with it on", async ({ a
   await expect(toggle).not.toBeChecked();
   await page.getByTestId("preferences-cancel").click();
   await expect(dialog).toBeHidden();
+});
+
+// The Edit menu once had 55 entries and ran far below a small window.
+test("every main menu fits the window without scrolling", async ({ page }) => {
+  await newProject(page);
+  for (const name of ["edit", "clip", "insert", "ai"]) {
+    await page.getByTestId(`menu-${name}`).click();
+    const open = page.locator("[role=menu]");
+    await expect(open).toBeVisible();
+    await test.info().attach(`menu-${name}`, { body: await page.screenshot(), contentType: "image/png" });
+    expect(await open.evaluate((el) => el.scrollHeight - el.clientHeight), name).toBeLessThanOrEqual(1);
+    await page.keyboard.press("Escape");
+    await expect(open).toHaveCount(0);
+  }
 });

@@ -54,6 +54,15 @@ fn network(err: impl std::fmt::Display) -> IpcError {
     IpcError::Network(err.to_string())
 }
 
+/// The client of every download the app makes itself.
+pub fn http_client() -> Result<reqwest::Client, IpcError> {
+    crypto_provider();
+    reqwest::Client::builder()
+        .user_agent(concat!("Cutframe/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(network)
+}
+
 /// Appends the rest of `url` to `part` (`Range: bytes=<len>-`; a `200` starts over), checking
 /// `cancel` per chunk.
 async fn fetch(
@@ -71,12 +80,7 @@ async fn fetch(
     if have == total {
         return Ok(());
     }
-    crypto_provider();
-    let client = reqwest::Client::builder()
-        .user_agent(concat!("Cutframe/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(network)?;
-    let mut request = client.get(url);
+    let mut request = http_client()?.get(url);
     if have > 0 {
         request = request.header(reqwest::header::RANGE, format!("bytes={have}-"));
     }

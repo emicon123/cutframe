@@ -1135,6 +1135,13 @@ export const commands = {
 	 *  Antigravity, all launching this installation (`cutframe --mcp`).
 	 */
 	getMcpClientConfigs: (options?: InvokeOptions) => __TAURI_INVOKE<McpClientConfigs>("get_mcp_client_configs", undefined, options),
+	/**
+	 *  Downloads the Claude Desktop extension (`.mcpb`) of this version from the GitHub release into
+	 *  the Downloads folder and opens it in Claude Desktop, which asks before installing. Without
+	 *  Claude Desktop the file is shown in the file manager (`opened: false`). Errors: `network` when
+	 *  the download fails or its checksum is wrong, `io` when the file cannot be written.
+	 */
+	installClaudeExtension: (options?: InvokeOptions) => __TAURI_INVOKE<ClaudeExtension>("install_claude_extension", undefined, options),
 	/**  The effective cache folder and what it holds. */
 	getCacheInfo: (options?: InvokeOptions) => __TAURI_INVOKE<CacheInfo>("get_cache_info", undefined, options),
 	/**
@@ -2655,6 +2662,14 @@ export type ChapterView = {
 export type ChoiceOptionView = {
 	id: string,
 	name: { [key in string]: string },
+};
+
+/**  The downloaded Claude Desktop extension (design `mcp-server.md` §10). */
+export type ClaudeExtension = {
+	/**  The `.mcpb` file in the user's Downloads folder. */
+	path: string,
+	/**  Claude Desktop was started with the file; otherwise the file manager shows it. */
+	opened: boolean,
 };
 
 /**  One animation set on a clip: the package and how long the slot runs (design §4.6). */
@@ -8476,6 +8491,7 @@ export type MockCommandHandlers = {
     getMcpStatus: () => McpStatus_Serialize | Promise<McpStatus_Serialize>,
     setMcpEnabled: (args: { enabled: boolean }) => McpStatus_Serialize | Promise<McpStatus_Serialize>,
     getMcpClientConfigs: () => McpClientConfigs | Promise<McpClientConfigs>,
+    installClaudeExtension: () => ClaudeExtension | Promise<ClaudeExtension>,
     getCacheInfo: () => CacheInfo | Promise<CacheInfo>,
     clearCache: () => CacheInfo | Promise<CacheInfo>,
     listRecentProjects: () => RecentProject_Serialize[] | Promise<RecentProject_Serialize[]>,
@@ -8731,6 +8747,7 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "get_mcp_status": return mockCommandHandler(mockHandlers.getMcpStatus, "get_mcp_status", args);
             case "set_mcp_enabled": return mockCommandHandler(mockHandlers.setMcpEnabled, "set_mcp_enabled", args);
             case "get_mcp_client_configs": return mockCommandHandler(mockHandlers.getMcpClientConfigs, "get_mcp_client_configs", args);
+            case "install_claude_extension": return mockCommandHandler(mockHandlers.installClaudeExtension, "install_claude_extension", args);
             case "get_cache_info": return mockCommandHandler(mockHandlers.getCacheInfo, "get_cache_info", args);
             case "clear_cache": return mockCommandHandler(mockHandlers.clearCache, "clear_cache", args);
             case "list_recent_projects": return mockCommandHandler(mockHandlers.listRecentProjects, "list_recent_projects", args);

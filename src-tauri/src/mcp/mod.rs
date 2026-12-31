@@ -1,6 +1,7 @@
 //! Local MCP bridge lifecycle, configuration persistence, and client snippet generation.
 
 mod bridge;
+pub mod extension;
 mod handlers;
 
 use std::fs;

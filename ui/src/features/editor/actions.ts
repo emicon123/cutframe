@@ -3,6 +3,7 @@ import { useShallow } from "zustand/react/shallow";
 
 import { type ClipId, commands, type PreviewQuality, type ShapeKind } from "@/bindings";
 import { canSyncAudio, syncByAudio } from "@/features/audio-sync/audioSync";
+import { showAuto, showHighlights } from "@/features/auto/openAuto";
 import {
   exportSubtitles,
   importSubtitles,
@@ -21,6 +22,7 @@ import {
 import { hasAnimation } from "@/features/keyframes/keyframes";
 import { importFromDialog } from "@/features/media-bin/importActions";
 import { openLogsFolder } from "@/features/notifications/logs";
+import { setMcpEnabled, useMcpStore } from "@/features/preferences/mcpStore";
 import {
   QUALITIES,
   setPreviewQuality,
@@ -102,6 +104,15 @@ import { openCompoundsOf } from "@/stores/openTimeline";
 import { clearRange } from "@/stores/timelineViewStore";
 import { useUiStore } from "@/stores/uiStore";
 
+import {
+  type AiFlags,
+  aiFlags,
+  NO_AI_FLAGS,
+  reframeSelection,
+  selectedVideo,
+  showContentSearch,
+  showInspectorSection,
+} from "./aiActions";
 import { resetPanelLayout, togglePanel } from "./layout";
 
 /**
@@ -210,7 +221,9 @@ export type ActionContext = {
   hasKeyframes: boolean;
   /** Keyframe diamonds are selected on the timeline: Delete removes them (F2.58). */
   keyframesSelected: boolean;
-};
+  /** The local AI connector (MCP) is on. */
+  aiConnector: boolean;
+} & AiFlags;
 
 /** The selection-store part of the context. */
 export type SelectionFlags = Pick<ActionContext, "clipsSelected" | "gapSelected" | "cutSelected">;
@@ -232,7 +245,11 @@ export type ClipFlags = Pick<
   | "canMergeCaptions"
   | "canKeyframe"
   | "hasKeyframes"
+  | keyof AiFlags
 >;
+
+/** The AI-connector part of the context. */
+export type ConnectorFlags = Pick<ActionContext, "aiConnector">;
 
 /** The keyframe-selection part of the context. */
 export type KeyframeFlags = Pick<ActionContext, "keyframesSelected">;
@@ -336,6 +353,16 @@ export type ActionId =
   | "check-for-updates"
   | "open-logs-folder"
   | "about"
+  | "ai-connector"
+  | "connect-claude-desktop"
+  | "auto-highlights"
+  | "auto-edit"
+  | "content-search"
+  | "read-aloud"
+  | "auto-reframe"
+  | "remove-background"
+  | "remove-object"
+  | "upscale"
   | "play-pause"
   | "play-from-start"
   | "shuttle-reverse"
@@ -1033,6 +1060,71 @@ export const ACTIONS: readonly Action[] = [
     label: t.help.about,
     run: () => ui().setAboutOpen(true),
   },
+  // The AI menu (design `mcp-server.md` §3): the connector first, then the functions that run on
+  // this computer, which otherwise live in the clip menu, the media menu and the panels.
+  {
+    id: "ai-connector",
+    label: t.ai.connector,
+    checked: (ctx) => ctx.aiConnector,
+    run: () => void run(setMcpEnabled(!connectorFlags(useMcpStore.getState()).aiConnector)),
+  },
+  {
+    id: "connect-claude-desktop",
+    label: t.ai.connectClaude,
+    run: () => ui().showPreferencesTab("integrations"),
+  },
+  {
+    id: "auto-highlights",
+    label: t.auto.menu.highlights,
+    enabled: editing,
+    run: () => {
+      const clip = selectedVideo();
+      if (clip) showHighlights(clip);
+      else showAuto("highlights");
+    },
+  },
+  {
+    id: "auto-edit",
+    label: t.auto.menu.edit,
+    enabled: editing,
+    run: () => showAuto("edit"),
+  },
+  {
+    id: "content-search",
+    label: t.ai.contentSearch,
+    enabled: editing,
+    run: showContentSearch,
+  },
+  {
+    id: "read-aloud",
+    label: t.edit.readAloud,
+    enabled: (ctx) => clipsSelected(ctx) && ctx.canReadAloud,
+    run: () => showInspectorSection("readAloud"),
+  },
+  {
+    id: "auto-reframe",
+    label: t.edit.autoReframe,
+    enabled: (ctx) => clipsSelected(ctx) && ctx.canReframe,
+    run: reframeSelection,
+  },
+  {
+    id: "remove-background",
+    label: t.ai.removeBackground,
+    enabled: (ctx) => clipsSelected(ctx) && ctx.canRemoveBackground,
+    run: () => showInspectorSection("cutout"),
+  },
+  {
+    id: "remove-object",
+    label: t.edit.removeObject,
+    enabled: (ctx) => clipsSelected(ctx) && ctx.canRemoveObject,
+    run: () => showInspectorSection("removal"),
+  },
+  {
+    id: "upscale",
+    label: t.edit.upscale,
+    enabled: (ctx) => clipsSelected(ctx) && ctx.canUpscale,
+    run: () => showInspectorSection("upscale"),
+  },
   // F1.58, F1.59, F1.67, F1.68 (playback design §2). Not timeline-scoped: the transport answers
   // wherever the focus is, except while typing or in a dialog.
   {
@@ -1223,11 +1315,26 @@ export const ACTIONS: readonly Action[] = [
 
 export const SEPARATOR = "-";
 
-export type Menu = {
-  id: "file" | "edit" | "view" | "help";
+type MenuEntry = ActionId | typeof SEPARATOR;
+
+/** Actions that belong together behind one entry, so that a menu stays short. */
+export type Submenu = {
+  id: "nudge" | "keyframes" | "compound" | "shapes";
   label: string;
-  items: readonly (ActionId | typeof SEPARATOR)[];
+  items: readonly MenuEntry[];
 };
+
+export type Menu = {
+  id: "file" | "edit" | "clip" | "insert" | "ai" | "view" | "help";
+  label: string;
+  items: readonly (MenuEntry | Submenu)[];
+};
+
+/** Every action of a menu, those of its submenus included, in menu order. */
+export const menuActions = (menu: Menu): ActionId[] =>
+  menu.items
+    .flatMap((item) => (typeof item === "string" ? [item] : item.items))
+    .filter((item) => item !== SEPARATOR);
 
 /** Main menu layout. An action may appear in several menus; it is still registered once. */
 export const MENUS: readonly Menu[] = [
@@ -1268,71 +1375,98 @@ export const MENUS: readonly Menu[] = [
       "copy",
       "paste",
       "duplicate",
-      SEPARATOR,
-      "split",
       "delete",
       "ripple-delete",
-      "delete-keyframes",
-      "trim-left",
-      "trim-right",
-      "nudge-clip-left",
-      "nudge-clip-right",
-      "nudge-clip-up",
-      "nudge-clip-down",
       SEPARATOR,
-      "add-marker",
-      "add-beat-marker",
-      "record-voiceover",
-      "copy-attributes",
-      "paste-attributes",
-      SEPARATOR,
-      "toggle-keyframe",
-      "previous-keyframe",
-      "next-keyframe",
+      "select-all",
+      "select-at-playhead",
+      "select-forward",
+      "select-backward",
+      "deselect",
       SEPARATOR,
       "set-in",
       "set-out",
       "clear-range",
       SEPARATOR,
-      "select-forward",
-      "select-backward",
+      "magnetic",
+      SEPARATOR,
+      "preferences",
+    ],
+  },
+  {
+    id: "clip",
+    label: t.menu.clip,
+    items: [
+      "split",
+      "trim-left",
+      "trim-right",
+      {
+        id: "nudge",
+        label: t.menu.nudge,
+        items: ["nudge-clip-left", "nudge-clip-right", "nudge-clip-up", "nudge-clip-down"],
+      },
+      SEPARATOR,
+      "copy-attributes",
+      "paste-attributes",
+      {
+        id: "keyframes",
+        label: t.menu.keyframes,
+        items: ["toggle-keyframe", "previous-keyframe", "next-keyframe", "delete-keyframes"],
+      },
       SEPARATOR,
       "group",
       "ungroup",
       "link-toggle",
+      { id: "compound", label: t.menu.compound, items: ["combine", "uncombine", "open-compound"] },
       SEPARATOR,
-      "combine",
-      "uncombine",
-      "open-compound",
-      SEPARATOR,
+      "reverse",
+      "replace-media",
       "detach-audio",
       "sync-by-audio",
-      "replace-media",
       SEPARATOR,
-      "freeze-frame",
-      "reverse",
-      SEPARATOR,
-      "add-text",
       "edit-text",
-      "add-adjustment-layer",
-      "add-shape-rectangle",
-      "add-shape-ellipse",
-      "add-shape-arrow",
-      "add-shape-line",
-      SEPARATOR,
-      "auto-captions",
       "merge-captions",
       "split-caption",
+    ],
+  },
+  {
+    id: "insert",
+    label: t.menu.insert,
+    items: [
+      "add-text",
+      {
+        id: "shapes",
+        label: t.menu.shapes,
+        items: ["add-shape-rectangle", "add-shape-ellipse", "add-shape-arrow", "add-shape-line"],
+      },
+      "add-sticker",
+      "add-adjustment-layer",
+      "freeze-frame",
       SEPARATOR,
-      "magnetic",
+      "record-voiceover",
       SEPARATOR,
-      "select-all",
-      "select-at-playhead",
-      "deselect",
+      "add-marker",
+      "add-beat-marker",
+    ],
+  },
+  {
+    id: "ai",
+    label: t.menu.ai,
+    items: [
+      "ai-connector",
+      "connect-claude-desktop",
       SEPARATOR,
-      "history-panel",
+      "auto-captions",
+      "read-aloud",
       SEPARATOR,
-      "preferences",
+      "auto-highlights",
+      "auto-edit",
+      "content-search",
+      SEPARATOR,
+      "auto-reframe",
+      "remove-background",
+      "remove-object",
+      "upscale",
     ],
   },
   {
@@ -1414,7 +1548,10 @@ const NO_CLIP_FLAGS: ClipFlags = {
   canMergeCaptions: false,
   canKeyframe: false,
   hasKeyframes: false,
+  ...NO_AI_FLAGS,
 };
+
+const NO_CONNECTOR: ConnectorFlags = { aiConnector: false };
 
 const NO_KEYFRAMES: KeyframeFlags = { keyframesSelected: false };
 
@@ -1433,6 +1570,7 @@ export function actionContext(
   preview: PreviewFlags = NO_PREVIEW,
   captions: CaptionFlags = NO_CAPTIONS,
   keyframes: KeyframeFlags = NO_KEYFRAMES,
+  connector: ConnectorFlags = NO_CONNECTOR,
 ): ActionContext {
   const history = state?.history;
   return {
@@ -1452,6 +1590,7 @@ export function actionContext(
     ...preview,
     ...captions,
     ...keyframes,
+    ...connector,
   };
 }
 
@@ -1511,6 +1650,7 @@ export function clipFlags(state: ProjectState | null, selected: readonly ClipId[
     canMergeCaptions: mergeForSelection(tracks, selected) !== null,
     canKeyframe: animatable.length > 0,
     hasKeyframes: animatable.some(hasAnimation),
+    ...aiFlags(state, selected),
   };
 }
 
@@ -1539,6 +1679,10 @@ function captionFlags(s: CaptionStoreState): CaptionFlags {
   return { canSplitCaption: s.caret !== null };
 }
 
+function connectorFlags(s: ReturnType<typeof useMcpStore.getState>): ConnectorFlags {
+  return { aiConnector: s.status?.enabled ?? false };
+}
+
 /** File → Export subtitles…: the captions panel's track as SRT. */
 function exportPanelSubtitles(): void {
   const tracks = useProjectStore.getState().state?.project.tracks ?? [];
@@ -1559,6 +1703,7 @@ export function currentActionContext(): ActionContext {
     previewFlags(usePreviewStore.getState()),
     captionFlags(useCaptionStore.getState()),
     keyframeFlags(),
+    connectorFlags(useMcpStore.getState()),
   );
 }
 
@@ -1577,7 +1722,18 @@ export function useActionContext(): ActionContext {
   // Re-evaluated on keyframe-selection and project changes (a deleted keyframe unselects it).
   useStore(keyframeSelectionStore, (s) => s.marks);
   const keyframes = useProjectStore(useShallow(() => keyframeFlags()));
-  return { ...project, ...flags, ...selection, ...clips, ...playback, ...preview, ...captions, ...keyframes };
+  const connector = useMcpStore(useShallow(connectorFlags));
+  return {
+    ...project,
+    ...flags,
+    ...selection,
+    ...clips,
+    ...playback,
+    ...preview,
+    ...captions,
+    ...keyframes,
+    ...connector,
+  };
 }
 
 export function getAction(id: ActionId, actions: readonly Action[] = ACTIONS): Action {
@@ -1650,7 +1806,9 @@ export type MenuItemView =
       checked: boolean | undefined;
     };
 
-export type MenuView = { id: Menu["id"]; label: string; items: MenuItemView[] };
+export type SubmenuView = { kind: "submenu"; id: Submenu["id"]; label: string; items: MenuItemView[] };
+
+export type MenuView = { id: Menu["id"]; label: string; items: (MenuItemView | SubmenuView)[] };
 
 /** What the main menu shows for `ctx`. */
 export function menuModel(
@@ -1658,21 +1816,26 @@ export function menuModel(
   menus: readonly Menu[] = MENUS,
   actions: readonly Action[] = ACTIONS,
 ): MenuView[] {
+  const entry = (item: MenuEntry): MenuItemView => {
+    if (item === SEPARATOR) return { kind: "separator" };
+    const action = getAction(item, actions);
+    return {
+      kind: "action",
+      id: action.id,
+      label: actionLabel(action, ctx),
+      shortcut: shortcutLabel(action),
+      disabled: !isEnabled(action, ctx),
+      checked: action.checked?.(ctx),
+    };
+  };
   return menus.map((menu) => ({
     id: menu.id,
     label: menu.label,
-    items: menu.items.map((item): MenuItemView => {
-      if (item === SEPARATOR) return { kind: "separator" };
-      const action = getAction(item, actions);
-      return {
-        kind: "action",
-        id: action.id,
-        label: actionLabel(action, ctx),
-        shortcut: shortcutLabel(action),
-        disabled: !isEnabled(action, ctx),
-        checked: action.checked?.(ctx),
-      };
-    }),
+    items: menu.items.map((item) =>
+      typeof item === "string"
+        ? entry(item)
+        : { kind: "submenu", id: item.id, label: item.label, items: item.items.map(entry) },
+    ),
   }));
 }
 
@@ -1694,8 +1857,8 @@ export function shortcutGroups(
   const groups: ShortcutGroup[] = [];
   for (const menu of menus) {
     const rows: ShortcutGroup["rows"] = [];
-    for (const item of menu.items) {
-      if (item === SEPARATOR || seen.has(item)) continue;
+    for (const item of menuActions(menu)) {
+      if (seen.has(item)) continue;
       seen.add(item);
       const action = getAction(item, actions);
       if (!action.shortcuts?.length) continue;

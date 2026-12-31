@@ -61,8 +61,10 @@ export const mainTrack = (state: ProjectSnapshot) =>
 /** Runs `menu-item-<action>` from the main menu `menu-<menu>`. */
 export async function menu(
   page: Page,
-  menuName: "file" | "edit" | "view" | "help",
+  menuName: "file" | "edit" | "clip" | "insert" | "ai" | "view" | "help",
   action: string,
+  /** The submenu that has the action. */
+  submenu?: "nudge" | "keyframes" | "compound" | "shapes",
 ): Promise<void> {
   // A menu that was just used stays in the DOM for its closing animation; its items are not
   // clickable any more, so wait for it to go first.
@@ -71,6 +73,7 @@ export async function menu(
   // Right after a menu or dialog closed, the trigger can miss the first press; press it again.
   for (let attempt = 0; attempt < 3 && !(await item.isVisible()); attempt++) {
     await page.getByTestId(`menu-${menuName}`).click();
+    if (submenu) await page.getByTestId(`menu-sub-${submenu}`).click();
     await item.waitFor({ state: "visible", timeout: 2000 }).catch(() => undefined);
   }
   await item.click();
