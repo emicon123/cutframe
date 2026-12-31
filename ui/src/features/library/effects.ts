@@ -14,7 +14,7 @@ export const EFFECT_KINDS: readonly EffectKind[] = ["filter", "adjust", "effect"
 export const CATEGORY_ORDER: Readonly<Record<EffectKind, readonly string[]>> = {
   filter: ["natural", "warm", "cool", "vintage", "film", "blackWhite", "vivid", "other"],
   adjust: ["adjust"],
-  effect: ["basic", "blur", "distort", "glitch", "retro", "light", "frame", "other"],
+  effect: ["basic", "blur", "distort", "glitch", "retro", "light", "frame", "retouch", "other"],
   transition: ["basic", "slide", "zoom", "blur", "glitch", "light", "shape", "other"],
   animation: ["fade", "zoom", "slide", "spin", "bounce", "text", "other"],
 };

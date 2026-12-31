@@ -2,7 +2,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use app_core::media::{MediaPath, samples};
-use app_core::{Clip, ClipFields, ClipSource, FLICKS_PER_SECOND, FrameRate, Rgba8, Time};
+use app_core::{Clip, ClipFields, ClipId, ClipSource, FLICKS_PER_SECOND, FrameRate, Rgba8, Time};
 use engine::export::encoders::{EncoderError, EncoderFilter, EncoderKind, OptionSet};
 
 use super::{check as check_with, prepare as prepare_with, *};
@@ -561,6 +561,15 @@ fn an_export_that_shows_an_unprepared_cutout_is_refused() {
     shown.tracks[0].hidden = false;
     let both = [hidden, seen].map(|clip| ExportIssue::CutoutNotReady { clip });
     assert_eq!(issues(&shown, &mp4), (both.to_vec(), false));
+
+    let mut retouched = project.clone();
+    for clip in retouched.tracks.iter_mut().flat_map(|t| &mut t.clips) {
+        for instance in &mut clip.effects {
+            instance.effect.id = "makeup".parse().unwrap();
+        }
+    }
+    let no_faces = (vec![ExportIssue::FacesNotReady { clip: seen }], false);
+    assert_eq!(issues(&retouched, &mp4), no_faces);
 
     let store = |clip: ClipId| {
         let need = needed(&project, project.clip(clip).unwrap().1, &catalog).unwrap();

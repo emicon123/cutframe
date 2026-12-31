@@ -40,6 +40,8 @@ import { formatFrameRate, formatTimecode } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { playheadStore } from "@/stores/playheadStore";
 import { useProjectStore } from "@/stores/projectStore";
+import { cancelFaces, findFaces } from "@/features/retouch/retouchActions";
+import { useFaceStore } from "@/features/retouch/retouchStore";
 import { timelineViewStore } from "@/stores/timelineViewStore";
 
 import {
@@ -558,6 +560,7 @@ function ExportFormView({ project }: { project: ProjectView }) {
           </ul>
         )}
         {check?.issues.some((issue) => issue.kind === "cutoutNotReady") && <PrepareCutouts />}
+        {check?.issues.some((issue) => issue.kind === "facesNotReady") && <FindFaces />}
       </section>
       <CutoutConsentDialog inExport />
 
@@ -651,6 +654,34 @@ function PrepareCutouts() {
         {tc.prepareAll}
       </Button>
       <p className="text-xs text-muted-foreground">{tc.duration}</p>
+    </div>
+  );
+}
+
+function FindFaces() {
+  const job = useFaceStore((s) => s.job);
+  const tr = t.inspector.retouch;
+  if (job)
+    return (
+      <InlineJobProgress
+        label={tr.running}
+        progress={job.progress}
+        cancelling={job.cancelling}
+        onCancel={cancelFaces}
+        testId="export-faces-progress"
+      />
+    );
+  return (
+    <div>
+      <Button
+        type="button"
+        variant="outline"
+        size="xs"
+        data-testid="export-find-faces"
+        onClick={() => void findFaces([])}
+      >
+        {tr.find}
+      </Button>
     </div>
   );
 }

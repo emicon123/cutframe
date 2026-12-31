@@ -305,6 +305,10 @@ at the end of a job.
   disappears later fails the export (`cutoutMissing`).
 - **Models** come from `ModelStore` in `<app data>/models/cutout`, after consent. Tests and the e2e build use
   `cutout::fake` and need no download. `a_real_film_loses_its_background` (ignored) runs the real ones on a film.
+- **Faces** (task 1040, ADR-0020, design `face-retouch.md` §3, §4): the points that retouch effects read are made by the same
+  code as a job of their own (`Kind::Faces`, job kind `faceAnalysis`, its own slot). `vision::FaceScanner` runs the embedded
+  landmark model on every frame; a table of points per frame (`app_core::faces`) is stored as if it were a
+  matte (`MatteSource::faces`). Exports are refused with `facesNotReady`.
 
 ## 7. `media://`
 

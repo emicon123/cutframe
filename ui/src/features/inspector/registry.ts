@@ -32,6 +32,7 @@ import {
   isShape,
   isText,
 } from "./sections";
+import { RetouchSection } from "./RetouchSection";
 import { ShapeSection } from "./ShapeSection";
 import { SpeechSection } from "./SpeechSection";
 import { SpeedSection } from "./SpeedSection";
@@ -94,6 +95,8 @@ export const SECTIONS: readonly InspectorSection[] = [
   },
   // Background removal and object cutout (F4.01, F4.02, task 0930): clips of video and photo files.
   { id: "cutout", title: t.inspector.cutout.title, applies: canCutOut, Component: CutoutSection },
+  // Face retouch and body reshape (F4.07, F4.08, task 1040): the same clips.
+  { id: "retouch", title: t.inspector.retouch.title, applies: canCutOut, Component: RetouchSection },
   // Masks and chroma key (F2.64-F2.66, task 0560): clips that draw.
   { id: "mask", title: t.inspector.mask.title, applies: hasVisual, Component: MaskSection },
   { id: "chromaKey", title: t.inspector.chromaKey.title, applies: hasVisual, Component: ChromaKeySection },

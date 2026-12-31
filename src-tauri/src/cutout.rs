@@ -4,8 +4,10 @@
 //! - **What is needed** is [`needed`] for every clip of the whole project. [`Cutouts::queue_update`]
 //!   compares it with the [`MatteStore`] after every edit, change of a media file, eviction and
 //!   finished chunk; it pins the files, so that eviction spares them, and tells the UI.
-//! - **One job at a time** ([`JobSlot`], `busy`), on the `cutout` thread. It waits while something
+//! - **One job of a kind at a time** ([`JobSlot`], `busy`), on the `cutout` thread. It waits while something
 //!   plays, is recorded or exported, and changes nothing in the project, so there is nothing to undo.
+//! - **Faces** (`face-retouch.md` §4.3): the points that the retouch effects read are made the same way,
+//!   by a job of their own ([`Kind::Faces`]) with an embedded model.
 //! - **Order:** the clip nearest to the playhead, there the missing chunk nearest to the frame shown,
 //!   and up to [`RUN_CHUNKS`] with it. After every such run it looks again, so the work follows the
 //!   playhead and a chunk that was evicted meanwhile is made again.
@@ -23,6 +25,7 @@ use std::time::{Duration, Instant};
 
 use app_core::cutout::{CutoutMark, CutoutSubject};
 use app_core::effects::EffectCatalog;
+use app_core::faces::{FACE_TABLE_SIZE, encode_faces};
 use app_core::media::{MediaAsset, MediaKind};
 use app_core::tracking::{ANALYSIS_STEP, RegionTrack};
 use app_core::{Clip, ClipId, Project, Time};
@@ -30,7 +33,7 @@ use engine::media::analysis::{SourceFrame, analysis_frames, source_frames};
 use engine::media::derived::StoreError;
 use engine::media::mattes::{
     CHUNK, Chunk, ChunkBuilder, MAX_CHUNK_FRAMES, MatteKey, MatteStore, Need, chunk_of,
-    chunk_start, needed,
+    chunk_start, needed, needed_faces,
 };
 use engine::media::picture::RgbImage;
 use engine::media::readers::lower_thread_priority;
@@ -38,10 +41,11 @@ use engine::media::{MediaError, MediaErrorKind};
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 use vision::{
-    Candidate, MatteFilter, ModNet, OBJECT_MARGIN, ObjectFrame, ObjectMattes, ObjectModel,
-    PEOPLE_STEP, PeopleFrame, PeopleMattes, PeopleModel, PeopleResult, PromptPoint, RgbPicture,
-    SceneDetector, SlimSam, StableMatte, VisionError, matte_margin, object_matte_size,
-    people_matte_size, people_workers, region_at,
+    Candidate, FACE_SCAN_MARGIN, FACE_SCAN_SIDE, FaceScanner, GreyImage, MatteFilter, ModNet,
+    OBJECT_MARGIN, ObjectFrame, ObjectMattes, ObjectModel, PEOPLE_STEP, PeopleFrame, PeopleMattes,
+    PeopleModel, PeopleResult, PromptPoint, RgbPicture, ScannedFrame, SceneDetector, SlimSam,
+    StableMatte, VisionError, matte_margin, object_matte_size, people_matte_size, people_workers,
+    region_at,
 };
 
 use crate::derived::OpenMedia;
@@ -78,6 +82,46 @@ const REPORT_EVERY: Duration = Duration::from_secs(1);
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What a job makes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Kind {
+    /// The mattes of cutouts.
+    Mattes,
+    /// The points of faces.
+    Faces,
+}
+
+impl Kind {
+    fn need(self, project: &Project, clip: &Clip, catalog: &EffectCatalog) -> Option<Need> {
+        match self {
+            Self::Mattes => needed(project, clip, catalog),
+            Self::Faces => needed_faces(project, clip, catalog),
+        }
+    }
+
+    /// For messages.
+    fn noun(self) -> &'static str {
+        match self {
+            Self::Mattes => "cutout",
+            Self::Faces => "face analysis",
+        }
+    }
+
+    fn stage(self) -> JobStage {
+        match self {
+            Self::Mattes => JobStage::CuttingOut,
+            Self::Faces => JobStage::DetectingFaces,
+        }
+    }
+
+    fn job(self) -> JobKind {
+        match self {
+            Self::Mattes => JobKind::Cutout,
+            Self::Faces => JobKind::FaceAnalysis,
+        }
+    }
 }
 
 /// The models as the job sees them.
@@ -171,10 +215,10 @@ type Commit =
 #[derive(Default)]
 struct State {
     reported: CutoutStates,
-    /// What the running job makes; empty without one.
-    working: Vec<Need>,
+    /// What the running jobs make; empty without one.
+    working: Vec<(Kind, Need)>,
     /// What each clip needed when it was last ready, to tell "changed since" from "never made".
-    ready: HashMap<ClipId, Need>,
+    ready: HashMap<(Kind, ClipId), Need>,
     /// The store's generation the host was told about last.
     generation: u64,
 }
@@ -187,6 +231,7 @@ pub struct Cutouts {
     catalog: Arc<EffectCatalog>,
     models: Box<dyn CutoutModels>,
     slot: Arc<JobSlot>,
+    face_slot: Arc<JobSlot>,
     state: Mutex<State>,
     /// An update waits in the pool.
     queued: AtomicBool,
@@ -216,6 +261,7 @@ impl Cutouts {
             catalog,
             models,
             slot: Arc::default(),
+            face_slot: Arc::default(),
             state: Mutex::default(),
             queued: AtomicBool::new(false),
             updating: Mutex::new(()),
@@ -223,9 +269,10 @@ impl Cutouts {
         }
     }
 
-    /// Stops the running job; its finished chunks stay.
+    /// Stops the running jobs; their finished chunks stay.
     pub fn cancel(&self) {
         self.slot.cancel(&self.jobs);
+        self.face_slot.cancel(&self.jobs);
     }
 
     pub fn states(&self) -> CutoutStates {
@@ -265,22 +312,27 @@ impl Cutouts {
         let Some(media) = self.host.media() else {
             return;
         };
-        let needs = needs(&media.project, &self.catalog);
-        self.mattes
-            .pin(needs.iter().flat_map(|(_, need)| need.files()));
+        let [mattes, faces] =
+            [Kind::Mattes, Kind::Faces].map(|kind| needs(&media.project, &self.catalog, kind));
+        let all = mattes.iter().chain(&faces);
+        self.mattes.pin(all.flat_map(|(_, need)| need.files()));
         let generation = self.mattes.generation();
         let (event, new_mattes) = {
             let mut state = lock(&self.state);
-            let clips: Vec<_> = needs
-                .into_iter()
-                .map(|(clip, need)| ClipCutout {
+            let mut states = |needs: Vec<(&Clip, Need)>, kind| -> Vec<ClipCutout> {
+                let state_of = |(clip, need): (&Clip, Need)| ClipCutout {
                     clip: clip.id,
-                    state: self.clip_state(&mut state, &media, clip, need),
-                })
-                .collect();
-            let event = (state.reported.clips != clips).then(|| {
+                    state: self.clip_state(&mut state, &media, clip, kind, need),
+                };
+                needs.into_iter().map(state_of).collect()
+            };
+            let clips = states(mattes, Kind::Mattes);
+            let faces = states(faces, Kind::Faces);
+            let known = (&state.reported.clips, &state.reported.faces) == (&clips, &faces);
+            let event = (!known).then(|| {
                 state.reported.revision += 1;
                 state.reported.clips = clips;
+                state.reported.faces = faces;
                 CutoutStatesChanged(state.reported.clone())
             });
             // Not for every chunk of a job: each time the render cache starts over.
@@ -303,6 +355,7 @@ impl Cutouts {
         state: &mut State,
         media: &OpenMedia,
         clip: &Clip,
+        kind: Kind,
         need: Need,
     ) -> CutoutState {
         let asset = asset_of(&media.project, clip);
@@ -311,19 +364,23 @@ impl Cutouts {
         }
         let missing = self.mattes.missing(&need);
         if missing.is_empty() {
-            let gaps = track_of(&media.project, clip).is_some_and(|track| has_gaps(track, &need));
-            state.ready.insert(clip.id, need);
+            let track = track_of(&media.project, clip).filter(|_| kind == Kind::Mattes);
+            let gaps = track.is_some_and(|track| has_gaps(track, &need));
+            state.ready.insert((kind, clip.id), need);
             return CutoutState::Ready { gaps };
         }
         let making = |chunk: &i64| {
             let mut working = state.working.iter();
-            working.any(|w| same_mattes(w, &need) && w.chunks.contains(chunk))
+            working.any(|(_, w)| same_mattes(w, &need) && w.chunks.contains(chunk))
         };
         if missing.iter().all(making) {
             return CutoutState::Preparing;
         }
         CutoutState::Missing {
-            outdated: state.ready.get(&clip.id).is_some_and(|old| *old != need),
+            outdated: state
+                .ready
+                .get(&(kind, clip.id))
+                .is_some_and(|old| *old != need),
         }
     }
 
@@ -334,18 +391,37 @@ impl Cutouts {
         clips: &[ClipId],
         allow_download: bool,
     ) -> Result<JobId, IpcError> {
-        self.slot
-            .start("a cutout is being prepared", |token| {
+        self.start_kind(Kind::Mattes, clips, allow_download)
+    }
+
+    /// Starts looking for the faces of `clips` that a retouch effect needs, as [`Self::start`]; see
+    /// `startFaceAnalysis`. The model is part of the app.
+    pub fn start_faces(self: &Arc<Self>, clips: &[ClipId]) -> Result<JobId, IpcError> {
+        self.start_kind(Kind::Faces, clips, false)
+    }
+
+    fn start_kind(
+        self: &Arc<Self>,
+        kind: Kind,
+        clips: &[ClipId],
+        allow_download: bool,
+    ) -> Result<JobId, IpcError> {
+        let (slot, busy) = match kind {
+            Kind::Mattes => (&self.slot, "a cutout is being prepared"),
+            Kind::Faces => (&self.face_slot, "faces are being looked for"),
+        };
+        slot.start(busy, |token| {
                 let media = self
                     .host
                     .media()
                     .ok_or_else(|| IpcError::Unavailable("the app is starting".into()))?;
-                let work = self.work(&media, clips)?;
+                let work = self.work(&media, clips, kind)?;
                 let missing = self.missing(&work);
                 if missing.len() > MAX_CHUNKS {
-                    return Err(IpcError::Unavailable(
-                        "more than 60 minutes of cutouts are missing".into(),
-                    ));
+                    let noun = kind.noun();
+                    return Err(IpcError::Unavailable(format!(
+                        "more than 60 minutes are missing: {noun}"
+                    )));
                 }
                 let downloads = self.downloads(&work);
                 if !downloads.is_empty() && !allow_download {
@@ -354,49 +430,55 @@ impl Cutouts {
                     )));
                 }
                 let stage = if downloads.is_empty() {
-                    JobStage::CuttingOut
+                    kind.stage()
                 } else {
                     JobStage::DownloadingModel
                 };
                 let total = missing.iter().map(|(_, step, _)| frames_in_chunk(*step));
                 let total = total.sum::<usize>();
-                lock(&self.state).working = work.iter().map(|w| w.need.clone()).collect();
+                let working = work.iter().map(|w| (kind, w.need.clone()));
+                lock(&self.state).working.extend(working);
                 let working = Working {
                     cutouts: Arc::clone(self),
+                    kind,
                     _token: token,
                 };
                 let this = Arc::clone(self);
                 let subject = work.first().filter(|_| work.len() == 1);
                 let subject = subject.and_then(|w| crate::jobs::file_label(&w.path));
-                let request = JobRequest::new(JobKind::Cutout, stage).subject(subject);
+                let request = JobRequest::new(kind.job(), stage).subject(subject);
                 let id = self.jobs.start_long(request, move |ctx| {
                     let started = Instant::now();
-                    let result = Run::new(&this, &ctx, total).run(&work, &downloads);
-                    tracing::info!(elapsed = ?started.elapsed(), ok = result.is_ok(), "cutout ended");
+                    let result = Run::new(&this, &ctx, kind, total).run(&work, &downloads);
+                    tracing::info!(elapsed = ?started.elapsed(), ok = result.is_ok(), ?kind, "cutout ended");
                     drop(working);
                     this.update();
                     ctx.finish(result);
                 });
-                tracing::info!(job = %id.0, chunks = missing.len(), "cutout started");
+                tracing::info!(job = %id.0, chunks = missing.len(), ?kind, "cutout started");
                 Ok(id)
             })
             .inspect(|_| self.queue_update())
     }
 
     /// What there is to do for `clips` (all that need something when empty).
-    fn work(&self, media: &OpenMedia, clips: &[ClipId]) -> Result<Vec<Work>, IpcError> {
+    fn work(&self, media: &OpenMedia, clips: &[ClipId], kind: Kind) -> Result<Vec<Work>, IpcError> {
         let project = &media.project;
-        let needs = needs(project, &self.catalog);
+        let needs = needs(project, &self.catalog, kind);
         if let Some(id) = clips
             .iter()
             .find(|id| !needs.iter().any(|(clip, _)| clip.id == **id))
         {
             return Err(IpcError::InvalidEdit(format!(
-                "{id:?} is not there or needs no cutout"
+                "{id:?} is not there or needs no {}",
+                kind.noun()
             )));
         }
         if needs.is_empty() {
-            return Err(IpcError::InvalidEdit("no clip needs a cutout".into()));
+            return Err(IpcError::InvalidEdit(format!(
+                "no clip needs a {}",
+                kind.noun()
+            )));
         }
         let mut offline = None;
         let mut work = Vec::new();
@@ -412,6 +494,7 @@ impl Cutouts {
                 continue;
             }
             let subject = match clip.cutout() {
+                _ if kind == Kind::Faces => Subject::Faces,
                 Some(CutoutSubject::Object { marks, .. }) => {
                     let track = track_of(project, clip).cloned();
                     let track = track.ok_or_else(|| {
@@ -454,7 +537,7 @@ impl Cutouts {
             .into_iter()
             .filter(|model| {
                 work.iter()
-                    .any(|w| w.subject.model() == *model && !self.mattes.contains(&w.need))
+                    .any(|w| w.subject.model() == Some(*model) && !self.mattes.contains(&w.need))
                     && !self.models.state(*model).downloaded
             })
             .collect()
@@ -464,21 +547,24 @@ impl Cutouts {
 /// While a job runs, or waits to: the slot and [`State::working`].
 struct Working {
     cutouts: Arc<Cutouts>,
+    kind: Kind,
     _token: SlotToken,
 }
 
 impl Drop for Working {
     fn drop(&mut self) {
-        lock(&self.cutouts.state).working.clear();
+        let mut state = lock(&self.cutouts.state);
+        state.working.retain(|(kind, _)| *kind != self.kind);
+        drop(state);
         self.cutouts.queue_update();
     }
 }
 
-/// Every clip that needs mattes, those inside compounds too.
-fn needs<'a>(project: &'a Project, catalog: &EffectCatalog) -> Vec<(&'a Clip, Need)> {
+/// Every clip that needs mattes, or faces, those inside compounds too.
+fn needs<'a>(project: &'a Project, catalog: &EffectCatalog, kind: Kind) -> Vec<(&'a Clip, Need)> {
     let clips = project.all_clips();
     clips
-        .filter_map(|clip| Some((clip, needed(project, clip, catalog)?)))
+        .filter_map(|clip| Some((clip, kind.need(project, clip, catalog)?)))
         .collect()
 }
 
@@ -531,13 +617,17 @@ fn kib(bytes: u64) -> usize {
 enum Subject {
     People,
     Object(RegionTrack, Vec<CutoutMark>),
+    /// Not a cutout: the points of all faces.
+    Faces,
 }
 
 impl Subject {
-    fn model(&self) -> CutoutModel {
+    /// The model that is downloaded for it.
+    fn model(&self) -> Option<CutoutModel> {
         match self {
-            Self::People => CutoutModel::People,
-            Self::Object(..) => CutoutModel::Object,
+            Self::People => Some(CutoutModel::People),
+            Self::Object(..) => Some(CutoutModel::Object),
+            Self::Faces => None,
         }
     }
 }
@@ -622,6 +712,7 @@ enum Maker {
         mattes: ObjectMattes<SharedObject>,
         track: RegionTrack,
     },
+    Faces(Box<FaceScanner>),
 }
 
 /// A frame of a run that gets a matte.
@@ -639,6 +730,7 @@ impl Maker {
         match self {
             Self::People { size, .. } => *size,
             Self::Object { .. } => object_matte_size(picture.width(), picture.height()),
+            Self::Faces(_) => FACE_TABLE_SIZE,
         }
     }
 
@@ -682,6 +774,10 @@ impl Maker {
                 };
                 mattes.push(frame, cancel)
             }
+            Self::Faces(scanner) => {
+                let found = scanner.push(time, index, cut, &picture)?;
+                Ok(found.into_iter().map(face_table).collect())
+            }
         }
     }
 
@@ -695,7 +791,22 @@ impl Maker {
                 Ok(out)
             }
             Self::Object { mattes, .. } => mattes.finish(),
+            Self::Faces(scanner) => Ok(scanner.finish().into_iter().map(face_table).collect()),
         }
+    }
+}
+
+/// The faces of a frame in the form that is stored.
+fn face_table(frame: ScannedFrame) -> StableMatte {
+    let (width, height) = FACE_TABLE_SIZE;
+    StableMatte {
+        time: frame.time,
+        cut: frame.cut,
+        matte: Some(GreyImage {
+            width,
+            height,
+            data: encode_faces(&frame.faces),
+        }),
     }
 }
 
@@ -824,7 +935,7 @@ fn vision_error(err: VisionError) -> IpcError {
 }
 
 fn cancelled() -> IpcError {
-    IpcError::Cancelled("the cutout was cancelled".into())
+    IpcError::Cancelled("the preparation was cancelled".into())
 }
 
 fn store_error(err: StoreError) -> IpcError {
@@ -840,6 +951,7 @@ fn store_error(err: StoreError) -> IpcError {
 struct Run<'a> {
     cutouts: &'a Cutouts,
     ctx: &'a JobContext,
+    kind: Kind,
     /// Frames of finished runs, and of all.
     done: usize,
     total: usize,
@@ -851,10 +963,11 @@ struct Run<'a> {
 }
 
 impl<'a> Run<'a> {
-    fn new(cutouts: &'a Cutouts, ctx: &'a JobContext, total: usize) -> Self {
+    fn new(cutouts: &'a Cutouts, ctx: &'a JobContext, kind: Kind, total: usize) -> Self {
         Self {
             cutouts,
             ctx,
+            kind,
             done: 0,
             total,
             people: None,
@@ -866,7 +979,7 @@ impl<'a> Run<'a> {
 
     fn run(mut self, work: &[Work], downloads: &[CutoutModel]) -> Result<(), IpcError> {
         self.download(downloads)?;
-        self.ctx.set_stage(JobStage::CuttingOut);
+        self.ctx.set_stage(self.kind.stage());
         self.ctx.set_progress(0, self.total);
         loop {
             self.ctx.checkpoint()?;
@@ -954,6 +1067,11 @@ impl<'a> Run<'a> {
                 };
                 (maker, side, OBJECT_MARGIN)
             }
+            Subject::Faces => {
+                let maker = Maker::Faces(Box::new(FaceScanner::new().map_err(vision_error)?));
+                let side = FACE_SCAN_SIDE.min(width.max(height));
+                (maker, side, Time(step.flicks() * FACE_SCAN_MARGIN as i64))
+            }
         };
 
         let ctx = self.ctx;
@@ -1020,10 +1138,48 @@ impl<'a> Run<'a> {
 
     /// A photo has one matte, in chunk 0.
     fn make_photo(&mut self, work: &Work) -> Result<(), IpcError> {
+        let matte = match work.subject {
+            Subject::Faces => self.photo_faces(work)?,
+            _ => self.photo_matte(work)?,
+        };
+        let size = matte.matte.as_ref().map(|m| (m.width, m.height));
+        let mut writer = Writer::new(0..1, size.ok_or_else(|| bug("no matte"))?);
+        let mut store = |chunk, data| self.store(work, chunk, data);
+        writer.push(matte, &mut store)?;
+        writer.finish(&mut store)
+    }
+
+    fn photo_faces(&self, work: &Work) -> Result<StableMatte, IpcError> {
+        self.photo(work, FACE_SCAN_SIDE, &mut |picture, _| {
+            let mut scanner = FaceScanner::new()?;
+            scanner.push(Time::ZERO, 0, false, &picture)?;
+            let found = scanner.finish().into_iter().next();
+            let found = found.ok_or_else(|| VisionError::Model("a frame was lost".into()))?;
+            Ok(face_table(found))
+        })
+    }
+
+    fn photo_matte(&mut self, work: &Work) -> Result<StableMatte, IpcError> {
         let video = work.asset.info.video.as_ref();
         let (width, height) = video.ok_or_else(|| bug("no picture"))?.display_size();
         let model = self.people(width, height)?;
         let (w, h) = model.size();
+        self.photo(work, w.max(h), &mut |picture, cancel| {
+            Ok(StableMatte {
+                time: Time::ZERO,
+                cut: false,
+                matte: Some(model.matte(&picture.scaled(w, h), cancel)?),
+            })
+        })
+    }
+
+    /// What `make` gets out of the photo, which it sees with a long side of `side` pixels.
+    fn photo(
+        &self,
+        work: &Work,
+        side: u32,
+        make: &mut dyn FnMut(RgbPicture, &AtomicBool) -> Result<StableMatte, VisionError>,
+    ) -> Result<StableMatte, IpcError> {
         let cancel = self.ctx.cancel_flag();
         let mut matte = None;
         let whole = Time::ZERO..CHUNK;
@@ -1032,29 +1188,17 @@ impl<'a> Run<'a> {
             &work.asset,
             whole,
             CHUNK,
-            w.max(h),
+            side,
             &|_| false,
             cancel,
             &mut |_, image| {
-                let made = picture(image).and_then(|picture| {
-                    let picture = picture.scaled(w, h);
-                    model.matte(&picture, cancel).map_err(vision_error)
-                });
-                matte = Some(made);
+                let made = picture(image);
+                matte = Some(made.and_then(|picture| make(picture, cancel).map_err(vision_error)));
                 ControlFlow::Break(())
             },
         )
         .map_err(|err| self.media_error(work, &err))?;
-        let matte = matte.ok_or_else(|| IpcError::Io("the photo has no picture".into()))??;
-        let mut writer = Writer::new(0..1, (w, h));
-        let matte = StableMatte {
-            time: Time::ZERO,
-            cut: false,
-            matte: Some(matte),
-        };
-        let mut store = |chunk, data| self.store(work, chunk, data);
-        writer.push(matte, &mut store)?;
-        writer.finish(&mut store)
+        matte.ok_or_else(|| IpcError::Io("the photo has no picture".into()))?
     }
 
     /// The first frames of the scenes in and around `range`.

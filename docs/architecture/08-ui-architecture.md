@@ -662,6 +662,12 @@ selections and is hidden when every selected clip's media has a one-channel audi
   mode is turned on. Rows of tracked objects get *Cut out*, and *Delete* is disabled while a cutout of the open
   timeline shows the object. The export dialog names the clips that are not ready (`cutoutNotReady`), offers *Prepare
   cutouts* for the whole project with its progress, and checks again when the states change.
+- **Retouch** (F4.07, F4.08, task 1040, design `face-retouch.md` §6, `RetouchSection.tsx`, after Cutout, for the same clips): a
+  switch, sliders, *Reset* and *Apply to all* for each face package, makeup presets (`addEffect` with settings, one undo step), and
+  *Body shape* with its box and *Follow tracked object*. `features/retouch/retouchStore.ts` mirrors `CutoutStates.faces` and
+  the one running search; `retouchActions.ts` does an edit first and then `startFaceAnalysis` for clips without faces, also
+  after `applyEffect` of a package with `EffectInfo.faces`. `startFaceSync` (from `App`) feeds it. `maskTarget` gives the
+  preview the box of `body-reshape` when the clip has no mask. The export dialog offers *Find faces*.
 - **Framing** (F3.34, F3.40, F3.41, task 0770, design `motion-analysis.md` §9, `FramingSection.tsx`, after
   Transform, for clips of a video file): *Stabilise* (Off / Light / Medium / Strong; a plain edit when
   `ClipView.motionCovered`, else a job; "Measure the whole clip" when the clip was made longer), *Auto

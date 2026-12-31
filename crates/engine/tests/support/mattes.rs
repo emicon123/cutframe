@@ -1,11 +1,16 @@
 //! Synthetic mattes for the golden frames and the library preview strips: a figure (a head on
-//! shoulders) that walks to the right, instead of the answer of a segmentation model.
+//! shoulders) that walks to the right, instead of the answer of a segmentation model. And the points of
+//! the drawn face `fixtures/media/drawn-face.png`, made with it by `drawn-face.py`.
 
 use app_core::effects::EffectCatalog;
+use app_core::faces::FACE_TABLE_SIZE;
 use app_core::{Project, Time};
-use engine::media::mattes::{CHUNK, Chunk, ChunkBuilder, MatteStore, chunk_start, needed};
+use engine::media::mattes::{
+    CHUNK, Chunk, ChunkBuilder, MatteStore, chunk_start, needed, needed_faces,
+};
 
 const SIZE: (u32, u32) = (192, 108);
+const FACES: &[u8] = include_bytes!("../fixtures/media/drawn-face.points");
 
 /// The figure at media time `time`, one byte per pixel; half its way takes one second.
 fn figure(time: Time) -> Vec<u8> {
@@ -41,10 +46,18 @@ pub fn walk(number: i64, step: Time, cuts: &[Time]) -> Chunk {
     builder.finish().expect("a chunk")
 }
 
-/// The mattes that every clip of `project` needs, compounds included.
+/// The mattes that every clip of `project` needs, compounds included. A clip that needs faces must show
+/// that picture.
 pub fn store(project: &Project, catalog: &EffectCatalog, cuts: &[Time]) -> MatteStore {
     let store = MatteStore::default();
     for clip in project.all_clips() {
+        if let Some(need) = needed_faces(project, clip, catalog) {
+            assert_eq!(need.chunks, 0..1, "a photo");
+            let mut builder = ChunkBuilder::new(0, FACE_TABLE_SIZE).expect("a size");
+            builder.push(Time::ZERO, false, FACES).expect("a table");
+            let chunk = builder.finish().expect("a chunk");
+            store.insert(need.key, need.step, chunk.into());
+        }
         let Some(need) = needed(project, clip, catalog) else {
             continue;
         };

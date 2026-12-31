@@ -160,8 +160,10 @@ function EffectRow({
   regions: readonly TrackedRegionView[];
   disabled: boolean;
 }) {
-  const [open, setOpen] = useState(true);
   const entry = entries[row];
+  // Retouch effects have a section of their own; here they only take part in the order.
+  const retouch = entry?.info?.category === "retouch";
+  const [open, setOpen] = useState(!retouch);
   if (!entry) return null;
   const { instance, info } = entry;
   const ref: EffectInstanceRef = { clip: item.clip.id, effect: instance.id };
@@ -241,17 +243,19 @@ function EffectRow({
       {(instance.missing || !info) && <p className="text-xs text-muted-foreground">{te.missing}</p>}
       {open && info && !instance.missing && (
         <div className="flex flex-col gap-2">
-          <NumberParam
-            item={item}
-            instance={instance}
-            reference={ref}
-            param={{ id: MIX_PARAM, default: 1, animatable: true }}
-            label={te.intensity}
-            scale={MIX_SCALE}
-            unit={t.inspector.units.percent}
-            disabled={disabled}
-            testId={`${testId}-mix`}
-          />
+          {!retouch && (
+            <NumberParam
+              item={item}
+              instance={instance}
+              reference={ref}
+              param={{ id: MIX_PARAM, default: 1, animatable: true }}
+              label={te.intensity}
+              scale={MIX_SCALE}
+              unit={t.inspector.units.percent}
+              disabled={disabled}
+              testId={`${testId}-mix`}
+            />
+          )}
           {info.params.map((param) => (
             <ParamControl
               key={param.id}
@@ -287,7 +291,7 @@ function EffectRow({
  * "Follow tracked object" (task 0766): keys the effect's point (and size for a blur or mask) to
  * one of the clip's tracked objects. Picking an object applies it at once, like "Add effect".
  */
-function FollowObjectSelect({
+export function FollowObjectSelect({
   item,
   reference,
   regions,

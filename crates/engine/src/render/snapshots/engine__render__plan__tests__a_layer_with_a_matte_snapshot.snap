@@ -159,6 +159,7 @@ expression: "matte_layers(&project, ms(200))"
                     3680880000,
                 ),
                 between: false,
+                faces: false,
                 history: [
                     Time(
                         3624432000,
@@ -181,5 +182,6 @@ expression: "matte_layers(&project, ms(200))"
                 ],
             },
         ),
+        faces: None,
     },
 ]

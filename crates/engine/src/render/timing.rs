@@ -391,6 +391,7 @@ fn plan_of(provider: &Synthetic, canvas: (u32, u32), render: (u32, u32), n: i64)
                 blend: app_core::props::BlendMode::Normal,
                 effects: Vec::new(),
                 matte: None,
+                faces: None,
             }
         })
         .collect();

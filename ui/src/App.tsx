@@ -12,6 +12,7 @@ import { startFramingSync } from "@/features/framing/framingSync";
 import { startCaptionSync } from "@/features/captions/captionSync";
 import { TranscriptionDialog } from "@/features/captions/TranscriptionDialog";
 import { startCutoutSync } from "@/features/cutout/cutoutActions";
+import { startFaceSync } from "@/features/retouch/retouchActions";
 import { CutoutConsentDialog } from "@/features/cutout/CutoutConsentDialog";
 import { startFaceBlurSync } from "@/features/effects/faceBlur";
 import { EditorLayout } from "@/features/editor/EditorLayout";
@@ -63,6 +64,7 @@ export function App() {
   useEffect(() => startRemovalSync(), []);
   useEffect(() => startUpscaleSync(), []);
   useEffect(() => startCutoutSync(), []);
+  useEffect(() => startFaceSync(), []);
   useEffect(() => startContentSearchSync(), []);
   useEffect(() => startMeterSync(), []);
   useEffect(() => startLoudnessSync(), []);

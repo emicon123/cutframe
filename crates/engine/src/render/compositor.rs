@@ -97,15 +97,15 @@ use super::convert::{
 use super::frames::{
     FetchPolicy, FrameId, FrameLookup, FrameProvider, FrameRef, Pace, PlaceholderKind,
 };
-use super::fx::{FxRunner, LutStore};
-use super::matte::{LayerMattes, MatteTextures};
+use super::fx::{FxRunner, LutStore, Reads};
+use super::matte::{FaceTextures, LayerMattes, MatteTextures};
 use super::plan::{
     Affine2, BackgroundPlan, LayerContent, LayerPlan, MattePlan, PatchPlan, RenderPlan,
     TextMeasure, UpscalePlan,
 };
 use super::retime::{Picture, Retimer};
 use crate::media::FrameData;
-use crate::media::mattes::{MatteId, MatteLookup, MatteStore, chunk_of, chunk_start};
+use crate::media::mattes::{Matte, MatteId, MatteLookup, MatteStore, chunk_of, chunk_start};
 use crate::shape;
 use crate::text::{FontLibraryHandle, TextEngine, layer_key};
 
@@ -1436,6 +1436,9 @@ pub struct Compositor {
     /// The mattes of each layer of the current composite.
     layer_mattes: Vec<Option<LayerMattes>>,
     matte_textures: MatteTextures,
+    /// The face points of each layer of the current composite.
+    layer_faces: Vec<Option<Arc<Matte>>>,
+    face_textures: FaceTextures,
     /// The first clip of the last render whose matte was missing.
     missing_matte: Option<ClipId>,
     /// (uniform offset, texture) of each draw of the canvas pass, bottom to top.
@@ -1532,6 +1535,8 @@ impl Compositor {
             shown: None,
             layer_mattes: Vec::new(),
             matte_textures: MatteTextures::default(),
+            layer_faces: Vec::new(),
+            face_textures: FaceTextures::default(),
             missing_matte: None,
             draws: Vec::new(),
             blended: Vec::new(),
@@ -1565,6 +1570,7 @@ impl Compositor {
         self.spare_uploads.clear();
         self.retimer.trim();
         self.matte_textures.clear();
+        self.face_textures.clear();
         if let Some(child) = &mut self.child {
             child.set_budget(budget.child());
         }
@@ -1712,6 +1718,7 @@ impl Compositor {
             self.targets.clear();
             self.retimes.clear();
             self.layer_mattes.clear();
+            self.layer_faces.clear();
             self.raster_misses.clear();
             return outcome;
         }
@@ -1748,6 +1755,7 @@ impl Compositor {
         self.cache.evict(self.count);
         self.rasters.evict(self.count);
         self.matte_textures.expire(self.count);
+        self.face_textures.expire(self.count);
         self.spare_uploads.append(&mut self.used_uploads);
         if self.spare_uploads.len() > SPARE_TEXTURES {
             let excess = self.spare_uploads.len() - SPARE_TEXTURES;
@@ -1757,6 +1765,7 @@ impl Compositor {
         self.targets.clear();
         self.retimes.clear();
         self.layer_mattes.clear();
+        self.layer_faces.clear();
         let keys = std::mem::take(&mut self.keys);
         match &mut self.last {
             Some(last) => {
@@ -1832,6 +1841,8 @@ impl Compositor {
         self.retimes.clear();
         self.layer_mattes.clear();
         self.layer_mattes.resize_with(plan.layers.len(), || None);
+        self.layer_faces.clear();
+        self.layer_faces.resize_with(plan.layers.len(), || None);
         self.missing_matte = None;
         let mut outcome = RenderOutcome::default();
         self.raster_misses.clear();
@@ -1873,11 +1884,12 @@ impl Compositor {
             }
             let size = on_canvas_size(layer.transform, layer.crop, zoom_of(layer), scale);
             let mut resolved = self.resolve(&layer.content, size, frames, &mut outcome);
-            if let Some(matte) = &layer.matte
-                && matches!(resolved, Resolved::Source(_) | Resolved::Retimed(_))
-                && !self.fetch_mattes(index, layer.clip, matte, &resolved, &mut outcome)
-            {
-                resolved = Resolved::Skip;
+            for matte in layer.matte.iter().chain(&layer.faces) {
+                if matches!(resolved, Resolved::Source(_) | Resolved::Retimed(_))
+                    && !self.fetch_mattes(index, layer.clip, matte, &resolved, &mut outcome)
+                {
+                    resolved = Resolved::Skip;
+                }
             }
             self.resolved.push(resolved);
         }
@@ -1912,7 +1924,7 @@ impl Compositor {
         outcome
     }
 
-    /// Looks up the mattes of layer `index` (module docs) and pushes their keys. `false` while they are
+    /// Looks up the mattes, or the face points, of layer `index` (module docs) and pushes their keys. `false` while they are
     /// being read: the layer cannot be drawn yet.
     fn fetch_mattes(
         &mut self,
@@ -1934,7 +1946,7 @@ impl Compositor {
             _ => plan.time,
         };
         let held = MattePlan {
-            between: mixed,
+            between: mixed || (plan.faces && plan.between),
             ..plan.clone()
         };
         let mut late = false;
@@ -1983,7 +1995,11 @@ impl Compositor {
             self.keys
                 .push(LayerKey::Matte(matte.as_ref().map(|m| m.id)));
         }
-        self.layer_mattes[index] = now.map(|now| LayerMattes { now, earlier });
+        if plan.faces {
+            self.layer_faces[index] = now;
+        } else {
+            self.layer_mattes[index] = now.map(|now| LayerMattes { now, earlier });
+        }
         true
     }
 
@@ -2758,7 +2774,7 @@ impl Compositor {
                     encoder,
                     &layer.effects,
                     &copy,
-                    None,
+                    Reads::default(),
                     size,
                     Some(canvas),
                 );
@@ -2871,13 +2887,21 @@ impl Compositor {
                 .get(index)
                 .and_then(Option::as_ref)
                 .map(|m| self.matte_textures.view(device, &gpu.queue, m, self.count));
+            let faces = self
+                .layer_faces
+                .get(index)
+                .and_then(Option::as_ref)
+                .and_then(|m| self.face_textures.view(device, &gpu.queue, m, self.count));
             if let Some(out) = self.fx.run(
                 device,
                 &gpu.queue,
                 encoder,
                 &layer.effects,
                 &view,
-                matte.as_ref(),
+                Reads {
+                    matte: matte.as_ref(),
+                    faces: faces.as_ref(),
+                },
                 size,
                 None,
             ) {
@@ -3196,6 +3220,7 @@ mod tests {
             blend: app_core::props::BlendMode::Normal,
             effects: Vec::new(),
             matte: None,
+            faces: None,
         };
         let plan = RenderPlan {
             frame: 0,

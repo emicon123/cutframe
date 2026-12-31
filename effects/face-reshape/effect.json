@@ -1,0 +1,127 @@
+{
+  "id": "face-reshape",
+  "version": 1,
+  "kind": "effect",
+  "category": "retouch",
+  "name": {
+    "en": "Face shape",
+    "pl": "Kształt twarzy"
+  },
+  "description": {
+    "en": "Slims the face, changes the jaw, chin, eyes and nose, and lifts the smile.",
+    "pl": "Wyszczupla twarz, zmienia żuchwę, brodę, oczy i nos oraz podnosi uśmiech."
+  },
+  "tags": {
+    "en": [
+      "face",
+      "shape",
+      "slim",
+      "jaw",
+      "smile",
+      "reshape"
+    ],
+    "pl": [
+      "twarz",
+      "kształt",
+      "wyszczuplanie",
+      "żuchwa",
+      "uśmiech",
+      "modelowanie"
+    ]
+  },
+  "single": true,
+  "mix": false,
+  "faces": true,
+  "idle": ["slim", "jaw", "chin", "eyes", "nose", "smile"],
+  "passes": [
+    {
+      "entry": "fx_main"
+    }
+  ],
+  "params": [
+    {
+      "id": "slim",
+      "type": "float",
+      "default": 0.3,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Slim face",
+        "pl": "Szczupła twarz"
+      }
+    },
+    {
+      "id": "jaw",
+      "type": "float",
+      "default": 0.2,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Narrow jaw",
+        "pl": "Wąska żuchwa"
+      }
+    },
+    {
+      "id": "chin",
+      "type": "float",
+      "default": 0.0,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Longer chin",
+        "pl": "Dłuższa broda"
+      }
+    },
+    {
+      "id": "eyes",
+      "type": "float",
+      "default": 0.0,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Larger eyes",
+        "pl": "Większe oczy"
+      }
+    },
+    {
+      "id": "nose",
+      "type": "float",
+      "default": 0.0,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Narrow nose",
+        "pl": "Węższy nos"
+      }
+    },
+    {
+      "id": "smile",
+      "type": "float",
+      "default": 0.0,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Smile",
+        "pl": "Uśmiech"
+      }
+    }
+  ]
+}

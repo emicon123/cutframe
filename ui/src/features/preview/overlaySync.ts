@@ -28,6 +28,7 @@ import { facesTarget, useFaceChoiceStore } from "@/features/tracking/faceChoice"
 import { regionTarget, useTrackingStore } from "@/features/tracking/objectTracking";
 import { logError } from "@/ipc/errors";
 import { watchDevicePixelRatio } from "@/lib/pixelRatio";
+import { BODY_ID } from "@/features/retouch/retouchStore";
 import { logTransportError } from "@/stores/playheadStore";
 import { useProjectStore } from "@/stores/projectStore";
 import { selectionStore } from "@/stores/selectionStore";
@@ -43,8 +44,8 @@ let sentFaces: string | null = null;
 let sentCutout: string | null = null;
 
 /**
- * The mask of the one selected clip that draws (its linked audio aside), or `null`: its handles
- * show while the clip is the handle clip.
+ * The mask of the one selected clip that draws (its linked audio aside), without one the box of its
+ * body reshape, or `null`: the handles show while the clip is the handle clip.
  */
 export function maskTarget(
   tracks: readonly TrackView_Serialize[],
@@ -56,8 +57,8 @@ export function maskTarget(
   );
   const [only] = visual;
   if (visual.length !== 1 || !only) return null;
-  const mask = instanceOf(only, MASK_ID);
-  return mask?.enabled ? { clip: only.id, instance: mask.id } : null;
+  const shown = [MASK_ID, BODY_ID].map((id) => instanceOf(only, id)).find((each) => each?.enabled);
+  return shown ? { clip: only.id, instance: shown.id } : null;
 }
 
 const currentMask = () =>

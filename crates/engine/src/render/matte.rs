@@ -1,7 +1,10 @@
 //! The mattes of the current composite on the GPU (design `local-cutout.md` §6.1): one `R8Unorm` array
-//! texture per layer that needs them, layer 0 the matte of the frame, then the earlier ones.
+//! texture per layer that needs them, layer 0 the matte of the frame, then the earlier ones. And the points
+//! of faces ([`FaceTextures`]).
 
 use std::sync::Arc;
+
+use app_core::faces::{FACE_POINTS, FACE_VALUES, MAX_FACES, face_values};
 
 use crate::media::mattes::{Matte, MatteId};
 
@@ -160,4 +163,93 @@ pub(super) fn write_layer(
             depth_or_array_layers: 1,
         },
     );
+}
+
+/// The face points of one compositor on the GPU (design `face-retouch.md` §4.2): one `Rg32Float` texture
+/// per frame shown, a row per face with its weight, its points and the corners of the box around them.
+#[derive(Debug, Default)]
+pub(super) struct FaceTextures {
+    /// What it shows, its view and the composite of the last use.
+    entries: Vec<(MatteId, wgpu::TextureView, u64)>,
+}
+
+impl FaceTextures {
+    /// The texture of `table` for composite `now`; `None` when it is no table of faces.
+    pub fn view(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        table: &Matte,
+        now: u64,
+    ) -> Option<wgpu::TextureView> {
+        if let Some((_, view, used)) = self.entries.iter_mut().find(|(id, ..)| *id == table.id) {
+            *used = now;
+            return Some(view.clone());
+        }
+        let view = face_texture(device, queue, &face_values(&table.alpha)?);
+        self.entries.push((table.id, view.clone(), now));
+        Some(view)
+    }
+
+    /// Drops what was not used lately. A face that moves needs another texture every frame, so few are
+    /// kept.
+    pub fn expire(&mut self, now: u64) {
+        const AGE: u64 = 2;
+        self.entries
+            .retain(|(.., used)| now.saturating_sub(*used) <= AGE);
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+}
+
+/// The texture of a frame without faces.
+pub(super) fn no_faces(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
+    face_texture(device, queue, &vec![0.0; MAX_FACES * FACE_VALUES])
+}
+
+fn face_texture(device: &wgpu::Device, queue: &wgpu::Queue, values: &[f32]) -> wgpu::TextureView {
+    /// The weight, the points and two corners.
+    const WIDTH: usize = 1 + FACE_POINTS + 2;
+    let mut texels: Vec<[f32; 2]> = Vec::with_capacity(WIDTH * MAX_FACES);
+    for face in values.as_chunks::<FACE_VALUES>().0 {
+        let points = face[1..].as_chunks::<2>().0;
+        let corner = |pick: fn(f32, f32) -> f32| {
+            let first = points[0];
+            points
+                .iter()
+                .fold(first, |a, b| [pick(a[0], b[0]), pick(a[1], b[1])])
+        };
+        texels.push([face[0], 0.0]);
+        texels.extend(points);
+        texels.push(corner(f32::min));
+        texels.push(corner(f32::max));
+    }
+    let size = wgpu::Extent3d {
+        width: WIDTH as u32,
+        height: MAX_FACES as u32,
+        depth_or_array_layers: 1,
+    };
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("fx.faces"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rg32Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        texture.as_image_copy(),
+        bytemuck::cast_slice(&texels),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(WIDTH as u32 * 8),
+            rows_per_image: None,
+        },
+        size,
+    );
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
 }

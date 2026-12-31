@@ -31,6 +31,7 @@ function effect(
     looping,
     textOnly: false,
     matte: false,
+    faces: false,
     slots,
     hidden: false,
   };

@@ -88,6 +88,7 @@ RenderPlan {
             blend: Normal,
             effects: [],
             matte: None,
+            faces: None,
         },
         LayerPlan {
             clip: ClipId(
@@ -134,6 +135,7 @@ RenderPlan {
             blend: Normal,
             effects: [],
             matte: None,
+            faces: None,
         },
         LayerPlan {
             clip: ClipId(
@@ -265,6 +267,7 @@ RenderPlan {
             blend: Normal,
             effects: [],
             matte: None,
+            faces: None,
         },
     ],
     transitions: [],

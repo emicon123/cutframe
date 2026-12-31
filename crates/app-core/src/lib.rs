@@ -13,6 +13,7 @@ pub mod command;
 pub mod cutout;
 pub mod document;
 pub mod effects;
+pub mod faces;
 pub mod fillers;
 pub mod frame_fx;
 pub mod highlights;

@@ -63,7 +63,7 @@ mod weight {
     pub const DENOISE: u32 = 6;
     pub const BLURRED_BACKGROUND: u32 = 3;
     pub const TRANSITION: u32 = 3;
-    /// Reading and uploading the matte of a layer.
+    /// Reading and uploading the matte of a layer, or the points of its faces.
     pub const MATTE: u32 = 1;
     /// A compound, plus the cost of its own plan.
     pub const COMPOUND: u32 = 1;
@@ -183,7 +183,8 @@ pub fn frame_cost(
         } else {
             weight::BLEND
         };
-        let matte = u32::from(layer.matte.is_some()) * weight::MATTE;
+        let mattes = u32::from(layer.matte.is_some()) + u32::from(layer.faces.is_some());
+        let matte = mattes * weight::MATTE;
         content + blend + matte + passes(&layer.effects)
     };
     let background = match &plan.background {
@@ -394,7 +395,8 @@ impl Named {
         }
         for layer in &plan.layers {
             complete &= self.content(&layer.content, mattes);
-            complete &= layer.matte.as_ref().is_none_or(|m| mattes.has(m));
+            let mut reads = layer.matte.iter().chain(&layer.faces);
+            complete &= reads.all(|m| mattes.has(m));
             self.packages |= !layer.effects.is_empty();
             self.luts
                 .extend(layer.effects.iter().filter_map(|pass| pass.lut));

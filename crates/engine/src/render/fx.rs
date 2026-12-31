@@ -17,7 +17,8 @@
 //! for the first pass), `src_b` (transitions; a transparent texel otherwise), `fx_lut_tex` (the
 //! instance's LUT, a 2x2x2 identity when it has none), `fx_curve_tex` (the instance's curves, one
 //! row of [`CURVE_SAMPLES`] each) and `fx_matte_tex` (the clip's mattes, layer 0 of this frame, then the
-//! earlier ones; a white texel for a package that reads none). Group 2: `params` (dynamic offset). All
+//! earlier ones; a white texel for a package that reads none) and `fx_face_tex` (the points of the clip's
+//! faces, [`super::matte::FaceTextures`]; no face for a package that reads none). Group 2: `params` (dynamic offset). All
 //! uniforms of one composite live in one buffer: slot `i` holds `FxFrame` at `i * SLOT` and
 //! `Params` at `i * SLOT + PARAMS_OFFSET`.
 //!
@@ -26,7 +27,7 @@
 //! given target (adjustment items write the canvas). Pipelines are made on first use per
 //! `(id, version, pass)`; a package whose module or pipeline fails to compile is bypassed for the
 //! rest of the session with one warning. Missing packages are bypassed too, and so are packages that
-//! read the matte (`EffectManifest::matte`) while there is none.
+//! read the matte or the faces (`EffectManifest::matte`, `faces`) while there is none.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -35,6 +36,7 @@ use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use app_core::effects::{
     EffectCatalog, EffectId, EffectKind, EffectManifest, ParamMap, ParamType, ParamValue, curve,
 };
+use app_core::faces;
 use app_core::lut::CubeLut;
 use app_core::{ClipId, LutId};
 use bytemuck::{Pod, Zeroable};
@@ -216,6 +218,7 @@ struct FxFrame {
 @group(1) @binding(3) var fx_lut_tex: texture_3d<f32>;
 @group(1) @binding(4) var fx_curve_tex: texture_2d<f32>;
 @group(1) @binding(5) var fx_matte_tex: texture_2d_array<f32>;
+@group(1) @binding(6) var fx_face_tex: texture_2d<f32>;
 
 fn fx_sample(t: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
   return textureSampleLevel(t, fx_linear, uv, 0.0);
@@ -321,7 +324,95 @@ fn fx_behind(base: vec4<f32>, c: vec4<f32>, m: f32) -> vec4<f32> {
   let subject = base * min(m / max(base.a, 0.0001), 1.0);
   return subject + c * (1.0 - m) + (base - subject) * (1.0 - c.a);
 }
+
+// Faces 0 to FX_FACES - 1: how much is done to one, 0 where there is none.
+fn fx_face_weight(face: i32) -> f32 {
+  return textureLoad(fx_face_tex, vec2<i32>(0, face), 0).r;
+}
+
+// Point `n` of a face (the FX_* constants), as a `uv` of `src`.
+fn fx_face_point(face: i32, n: i32) -> vec2<f32> {
+  return textureLoad(fx_face_tex, vec2<i32>(n + 1, face), 0).rg;
+}
+
+// Width / height of the picture; `uv * vec2(fx_aspect(), 1.0)` is in picture heights.
+fn fx_aspect() -> f32 {
+  return fx.size.x / fx.size.y;
+}
+
+// From the forehead to the chin, or across where that is more (a face that looks up or down), in picture
+// heights: the unit that sizes on a face are given in.
+fn fx_face_size(face: i32) -> f32 {
+  let scale = vec2<f32>(fx_aspect(), 1.0);
+  let tall = (fx_face_point(face, FX_FACE.x) - fx_face_point(face, FX_FACE.x + 18)) * scale;
+  let wide = (fx_face_point(face, FX_FACE.x + 8) - fx_face_point(face, FX_FACE.x + 28)) * scale;
+  return max(length(tall), length(wide));
+}
+
+// Whether `uv` is within `margin` picture heights of the box around a face.
+fn fx_face_near(face: i32, uv: vec2<f32>, margin: f32) -> bool {
+  let low = textureLoad(fx_face_tex, vec2<i32>(FX_FACE_POINTS + 1, face), 0).rg;
+  let high = textureLoad(fx_face_tex, vec2<i32>(FX_FACE_POINTS + 2, face), 0).rg;
+  let m = vec2<f32>(margin / fx_aspect(), margin);
+  return all(uv >= low - m) && all(uv <= high + m);
+}
+
+// Signed distance in picture heights from `uv` to the outline that the points of `part` (first,
+// count) of a face make: negative inside.
+fn fx_face_distance(face: i32, part: vec2<i32>, uv: vec2<f32>) -> f32 {
+  let scale = vec2<f32>(fx_aspect(), 1.0);
+  let p = uv * scale;
+  var b = fx_face_point(face, part.x + part.y - 1) * scale;
+  var near = 1e9;
+  var inside = false;
+  for (var i = 0; i < part.y; i = i + 1) {
+    let a = fx_face_point(face, part.x + i) * scale;
+    let e = b - a;
+    let w = p - a;
+    let d = w - e * clamp(dot(w, e) / max(dot(e, e), 1e-12), 0.0, 1.0);
+    near = min(near, dot(d, d));
+    if ((a.y > p.y) != (b.y > p.y) && p.x < e.x * w.y / e.y + a.x) {
+      inside = !inside;
+    }
+    b = a;
+  }
+  return select(sqrt(near), -sqrt(near), inside);
+}
 ";
+
+/// The places of the points in a face table, from [`faces`].
+fn face_constants() -> String {
+    let mut out = format!(
+        "const FX_FACES: i32 = {};\nconst FX_FACE_POINTS: i32 = {};\n",
+        faces::MAX_FACES,
+        faces::FACE_POINTS
+    );
+    for (name, part) in [
+        ("FACE", faces::OVAL),
+        ("LIPS", faces::LIPS_OUTER),
+        ("MOUTH", faces::LIPS_INNER),
+        ("EYE_A", faces::EYE_A),
+        ("EYE_B", faces::EYE_B),
+        ("BROW_A", faces::BROW_A),
+        ("BROW_B", faces::BROW_B),
+    ] {
+        let (first, count) = (part.start, part.len());
+        out += &format!("const FX_{name}: vec2<i32> = vec2<i32>({first}, {count});\n");
+    }
+    for (name, point) in [
+        ("IRIS_A", faces::IRIS_A),
+        ("IRIS_B", faces::IRIS_B),
+        ("NOSE_TIP", faces::NOSE_TIP),
+        ("NOSE_BRIDGE", faces::NOSE_BRIDGE),
+        ("NOSE_A", faces::NOSE_A),
+        ("NOSE_B", faces::NOSE_B),
+        ("CHEEK_A", faces::CHEEK_A),
+        ("CHEEK_B", faces::CHEEK_B),
+    ] {
+        out += &format!("const FX_{name}: i32 = {point};\n");
+    }
+    out
+}
 
 /// The module of pass `pass` of `manifest` (module docs): prelude, `Params`, the package source
 /// and the wrapper. `None` when the parameters do not fit.
@@ -335,7 +426,7 @@ pub fn shader_source(manifest: &EffectManifest, package: &str, pass: usize) -> O
         "out"
     };
     Some(format!(
-        "{PRELUDE}\n{}@group(2) @binding(0) var<uniform> params: Params;\n\n\
+        "{PRELUDE}\n{}\n{}@group(2) @binding(0) var<uniform> params: Params;\n\n\
          // ---- package source ----\n{package}\n\n\
          // ---- wrapper (generated) ----\n\
          struct FxVertexOut {{\n  @builtin(position) position: vec4<f32>,\n  @location(0) uv: vec2<f32>,\n}};\n\n\
@@ -345,6 +436,7 @@ pub fn shader_source(manifest: &EffectManifest, package: &str, pass: usize) -> O
          \x20 out.uv = vec2<f32>(x, y);\n  return out;\n}}\n\n\
          @fragment\nfn fx_fragment(in: FxVertexOut) -> @location(0) vec4<f32> {{\n\
          \x20 let out = {entry}(in.uv);\n  return {result};\n}}\n",
+        face_constants(),
         layout.wgsl
     ))
 }
@@ -507,6 +599,18 @@ pub(crate) struct FxRunner {
     no_curves: wgpu::TextureView,
     /// Bound for a package that reads no matte.
     no_matte: wgpu::TextureView,
+    /// Bound for a package that reads no faces.
+    no_faces: wgpu::TextureView,
+}
+
+/// What the effects of a clip read besides its picture; an instance that needs one that is missing is
+/// skipped.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Reads<'a> {
+    /// Its mattes ([`super::matte::MatteTextures`]).
+    pub matte: Option<&'a wgpu::TextureView>,
+    /// The points of its faces ([`super::matte::FaceTextures`]).
+    pub faces: Option<&'a wgpu::TextureView>,
 }
 
 impl FxRunner {
@@ -540,6 +644,7 @@ impl FxRunner {
             identity_lut,
             no_curves,
             white_matte(device, queue),
+            super::matte::no_faces(device, queue),
         )
     }
 
@@ -558,6 +663,7 @@ impl FxRunner {
                 self.identity_lut.clone(),
                 self.no_curves.clone(),
                 self.no_matte.clone(),
+                self.no_faces.clone(),
             )
         }
     }
@@ -572,6 +678,7 @@ impl FxRunner {
         identity_lut: wgpu::TextureView,
         no_curves: wgpu::TextureView,
         no_matte: wgpu::TextureView,
+        no_faces: wgpu::TextureView,
     ) -> Self {
         let capacity = 16;
         let uniforms = uniform_buffer(device, capacity);
@@ -597,6 +704,7 @@ impl FxRunner {
             curve_textures: Vec::new(),
             no_curves,
             no_matte,
+            no_faces,
         }
     }
 
@@ -703,8 +811,7 @@ impl FxRunner {
     /// Runs `passes` over `input` (`size` pixels) and returns the result: a pooled texture, or
     /// `output` when given (the last draw writes it; it must have `size`). Instances whose
     /// package is missing or broken are skipped; when nothing ran, the result is `input` (or a
-    /// copy into `output`, done by the caller: `None` is returned then). `matte`: the mattes of the
-    /// clip ([`super::matte::MatteTextures`]); without them, instances that read them are skipped.
+    /// copy into `output`, done by the caller: `None` is returned then).
     #[allow(clippy::too_many_arguments)]
     pub fn run(
         &mut self,
@@ -713,7 +820,7 @@ impl FxRunner {
         encoder: &mut wgpu::CommandEncoder,
         passes: &[EffectPass],
         input: &wgpu::TextureView,
-        matte: Option<&wgpu::TextureView>,
+        reads: Reads<'_>,
         size: (u32, u32),
         output: Option<&wgpu::TextureView>,
     ) -> Option<wgpu::TextureView> {
@@ -722,7 +829,7 @@ impl FxRunner {
             queue,
             encoder,
             passes,
-            (input, None, matte),
+            (input, None, reads),
             size,
             output,
         )
@@ -746,13 +853,13 @@ impl FxRunner {
             queue,
             encoder,
             std::slice::from_ref(pass),
-            (side_a, Some(side_b), None),
+            (side_a, Some(side_b), Reads::default()),
             size,
             None,
         )
     }
 
-    /// [`Self::run`] with `src`, `src_b` (a transparent texel when `None`) and the mattes.
+    /// [`Self::run`] with `src`, `src_b` (a transparent texel when `None`) and the rest.
     #[allow(clippy::too_many_arguments)]
     fn run_with(
         &mut self,
@@ -760,16 +867,13 @@ impl FxRunner {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         passes: &[EffectPass],
-        (input, input_b, matte): (
-            &wgpu::TextureView,
-            Option<&wgpu::TextureView>,
-            Option<&wgpu::TextureView>,
-        ),
+        (input, input_b, reads): (&wgpu::TextureView, Option<&wgpu::TextureView>, Reads<'_>),
         size: (u32, u32),
         output: Option<&wgpu::TextureView>,
     ) -> Option<wgpu::TextureView> {
         let src_b = input_b.unwrap_or(&self.clear).clone();
-        let mattes = matte.unwrap_or(&self.no_matte).clone();
+        let mattes = reads.matte.unwrap_or(&self.no_matte).clone();
+        let faces = reads.faces.unwrap_or(&self.no_faces).clone();
         let catalog = Arc::clone(&self.catalog);
         let runnable: Vec<(usize, &EffectManifest)> = passes
             .iter()
@@ -778,7 +882,8 @@ impl FxRunner {
                 let manifest = catalog.get(&pass.effect.id)?;
                 (manifest.version == pass.effect.version
                     && !pass.params.is_empty()
-                    && (manifest.matte.is_none() || matte.is_some())
+                    && (manifest.matte.is_none() || reads.matte.is_some())
+                    && (!manifest.faces || reads.faces.is_some())
                     && self.compile(device, manifest))
                 .then_some((i, manifest))
             })
@@ -852,6 +957,10 @@ impl FxRunner {
                         wgpu::BindGroupEntry {
                             binding: 5,
                             resource: wgpu::BindingResource::TextureView(&mattes),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 6,
+                            resource: wgpu::BindingResource::TextureView(&faces),
                         },
                     ],
                 });
@@ -1096,6 +1205,7 @@ impl Layouts {
                 // `R32Float` cannot be filtered on every GPU.
                 texture(4, wgpu::TextureViewDimension::D2, false),
                 texture(5, wgpu::TextureViewDimension::D2Array, true),
+                texture(6, wgpu::TextureViewDimension::D2, false),
             ],
         });
         let params = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

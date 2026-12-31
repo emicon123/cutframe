@@ -197,6 +197,8 @@ pub struct LayerPlan {
     pub effects: Vec<EffectPass>,
     /// The matte its effects read; `None` when none of them needs one.
     pub matte: Option<MattePlan>,
+    /// The points of the faces its effects read; `None` when none of them needs them.
+    pub faces: Option<MattePlan>,
 }
 
 /// Which matte the effects of a layer read (module docs).
@@ -207,8 +209,11 @@ pub struct MattePlan {
     pub step: Time,
     /// Media time of the matte of this frame; 0 for a photo.
     pub time: Time,
-    /// The picture lies between two source frames: two mattes are mixed as well.
+    /// The picture lies between two source frames: two mattes are mixed as well. Face points are mixed
+    /// for every picture between two of them ([`MatteSource::between`]).
     pub between: bool,
+    /// These are the points of faces ([`app_core::faces`]), not opacities.
+    pub faces: bool,
     /// Media times of the earlier mattes, newest first, [`HISTORY_STEP`] of timeline apart. Fewer than
     /// the effects ask for where the media starts; empty when none asks and where nothing moves.
     pub history: Vec<Time>,
@@ -575,6 +580,7 @@ impl Scene<'_> {
                     continue;
                 }
                 let mut effects = effect_passes(clip, time, self.rate, self.catalog);
+                effects.retain(|pass| !self.reads_faces(pass));
                 effects.retain(|pass| self.matte_history(pass).is_none());
                 if !effects.is_empty() {
                     layers.push(LayerPlan {
@@ -592,6 +598,7 @@ impl Scene<'_> {
                         blend: BlendMode::Normal,
                         effects,
                         matte: None,
+                        faces: None,
                     });
                 }
                 continue;
@@ -629,6 +636,10 @@ impl Scene<'_> {
                     .effects
                     .retain(|pass| self.matte_history(pass).is_none());
             }
+            layer.faces = self.faces(clip, &layer);
+            if layer.faces.is_none() {
+                layer.effects.retain(|pass| !self.reads_faces(pass));
+            }
         }
         Some((layer, shape))
     }
@@ -639,28 +650,31 @@ impl Scene<'_> {
         Some(matte.history)
     }
 
+    fn reads_faces(&self, pass: &EffectPass) -> bool {
+        self.catalog.get(&pass.effect.id).is_some_and(|m| m.faces)
+    }
+
+    /// The points of faces the passes of `layer` read, as [`Self::matte`].
+    fn faces(&self, clip: &Clip, layer: &LayerPlan) -> Option<MattePlan> {
+        if !layer.effects.iter().any(|pass| self.reads_faces(pass)) {
+            return None;
+        }
+        let source = MatteSource::faces(self.project, clip)?;
+        let length = media_length(self.project.media_asset(clip.source.media()?)?, clip);
+        source_plan(source, true, layer, length)
+    }
+
     /// The matte the passes of `layer` read (module docs), with its frame and passes already set.
     /// What it asks for is always part of [`crate::media::mattes::needed`].
     fn matte(&self, clip: &Clip, t: Time, layer: &LayerPlan) -> Option<MattePlan> {
         let passes = layer.effects.iter();
         let history = passes.filter_map(|pass| self.matte_history(pass)).max()?;
-        let MatteSource { key, step, photo } = MatteSource::of(self.project, clip)?;
-        let still = MattePlan {
-            key,
-            step,
-            time: Time::ZERO,
-            between: false,
-            history: Vec::new(),
-        };
-        let LayerContent::Video {
-            sample_time,
-            frames,
-            ..
-        } = &layer.content
-        else {
-            return photo.then_some(still);
-        };
+        let source = MatteSource::of(self.project, clip)?;
         let length = media_length(self.project.media_asset(clip.source.media()?)?, clip);
+        let now = source_plan(source, false, layer, length)?;
+        if !matches!(layer.content, LayerContent::Video { .. }) {
+            return Some(now);
+        }
         let frame = self.rate.frame_duration();
         let mut earlier = Vec::new();
         let mut last = clip.handle_sample_time(t, frame, length)?;
@@ -675,11 +689,8 @@ impl Scene<'_> {
             last = then;
         }
         Some(MattePlan {
-            time: *sample_time,
-            between: frames.interpolates()
-                && length.is_none_or(|length| *sample_time + step < length),
             history: earlier,
-            ..still
+            ..now
         })
     }
 
@@ -885,6 +896,7 @@ impl Scene<'_> {
             blend: visual.blend,
             effects: Vec::new(),
             matte: None,
+            faces: None,
         };
         let shape = Shape {
             visible,
@@ -892,6 +904,38 @@ impl Scene<'_> {
         };
         Some((plan, shape))
     }
+}
+
+/// What `layer` reads of `source` for its own frame, without a history; `None` where the content does
+/// not fit. `length` is the end of the media.
+fn source_plan(
+    source: MatteSource,
+    faces: bool,
+    layer: &LayerPlan,
+    length: Option<Time>,
+) -> Option<MattePlan> {
+    let still = MattePlan {
+        key: source.key,
+        step: source.step,
+        time: Time::ZERO,
+        between: false,
+        faces,
+        history: Vec::new(),
+    };
+    let LayerContent::Video {
+        sample_time,
+        frames,
+        ..
+    } = &layer.content
+    else {
+        return source.photo.then_some(still);
+    };
+    Some(MattePlan {
+        time: *sample_time,
+        between: (source.between || frames.interpolates())
+            && length.is_none_or(|length| *sample_time + source.step < length),
+        ..still
+    })
 }
 
 /// The background of a nested plan.
@@ -987,6 +1031,9 @@ fn effect_passes(
                 return None;
             }
             let values = instance.params_at(manifest, local);
+            if manifest.is_idle(&values) {
+                return None;
+            }
             let params = super::fx::pack_params(manifest, &values);
             if params.is_empty() {
                 return None;
@@ -1053,6 +1100,7 @@ fn text_layer(
         blend: visual.blend,
         effects: Vec::new(),
         matte: None,
+        faces: None,
     };
     let shape = Shape {
         visible: size,
@@ -1096,6 +1144,7 @@ fn shape_layer(
         blend: visual.blend,
         effects: Vec::new(),
         matte: None,
+        faces: None,
     };
     let shape = Shape {
         visible: size,

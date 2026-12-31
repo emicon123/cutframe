@@ -361,6 +361,7 @@ export type ActionId =
   | "read-aloud"
   | "auto-reframe"
   | "remove-background"
+  | "retouch"
   | "remove-object"
   | "upscale"
   | "play-pause"
@@ -1114,6 +1115,12 @@ export const ACTIONS: readonly Action[] = [
     run: () => showInspectorSection("cutout"),
   },
   {
+    id: "retouch",
+    label: t.ai.retouch,
+    enabled: (ctx) => clipsSelected(ctx) && ctx.canRetouch,
+    run: () => showInspectorSection("retouch"),
+  },
+  {
     id: "remove-object",
     label: t.edit.removeObject,
     enabled: (ctx) => clipsSelected(ctx) && ctx.canRemoveObject,
@@ -1465,6 +1472,7 @@ export const MENUS: readonly Menu[] = [
       SEPARATOR,
       "auto-reframe",
       "remove-background",
+      "retouch",
       "remove-object",
       "upscale",
     ],

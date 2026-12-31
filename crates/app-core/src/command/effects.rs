@@ -636,6 +636,7 @@ pub struct ApplyEffectToAll {
     source: EffectInstanceRef,
     at: Time,
     replacing: Vec<EffectId>,
+    leading: Option<Vec<EffectId>>,
     seed: EffectInstanceId,
     applied: Option<AddEffect>,
 }
@@ -646,6 +647,7 @@ impl ApplyEffectToAll {
             source,
             at,
             replacing: Vec::new(),
+            leading: None,
             seed: EffectInstanceId::new(),
             applied: None,
         }
@@ -653,6 +655,12 @@ impl ApplyEffectToAll {
 
     pub fn replacing(mut self, ids: Vec<EffectId>) -> Self {
         self.replacing = ids;
+        self
+    }
+
+    /// As [`AddEffect::after_leading`].
+    pub fn after_leading(mut self, ids: Option<Vec<EffectId>>) -> Self {
+        self.leading = ids;
         self
     }
 
@@ -681,6 +689,7 @@ impl ApplyEffectToAll {
             instance.settings_at(local),
         )
         .replacing(self.replacing.clone())
+        .after_leading(self.leading.clone())
         .with_label(HistoryLabel::ApplyEffectToAll);
         command.seed = self.seed;
         Ok(command)

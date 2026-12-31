@@ -97,6 +97,8 @@ export function issueText(
       return texts.mediaOffline(mediaName(issue.media));
     case "cutoutNotReady":
       return texts.cutoutNotReady(clipName(issue.clip));
+    case "facesNotReady":
+      return texts.facesNotReady(clipName(issue.clip));
     default:
       return texts[issue.kind];
   }

@@ -221,15 +221,16 @@ export async function drag(
 
 /**
  * Where a point of the clip's source picture (0..1) is on the page, once the engine has published the
- * clip's mapping: while "Track object" or a cutout brush is on.
+ * clip's mapping: `region` while "Track object" or a cutout brush is on, `mask` while the handles of
+ * a mask or a body box are shown.
  */
-export async function sourceMapping(page: Page, clip: string) {
+export async function sourceMapping(page: Page, clip: string, of: "region" | "mask" = "region") {
   await expect
-    .poll(() => page.evaluate((id) => window.__cutframeE2E!.preview().region?.clip === id, clip), {
+    .poll(() => page.evaluate(([id, key]) => window.__cutframeE2E!.preview()[key]?.clip === id, [clip, of] as const), {
       message: "the engine publishes the clip's source mapping",
     })
     .toBe(true);
-  const { dpr, region } = await page.evaluate(() => window.__cutframeE2E!.preview());
+  const { dpr, [of]: region } = await page.evaluate(() => window.__cutframeE2E!.preview());
   const picture = await page.getByTestId("preview-area").locator("> div.relative").boundingBox();
   if (!picture || !region) throw new Error("no preview picture");
   return (u: number, v: number) => ({

@@ -1,0 +1,137 @@
+{
+  "id": "body-reshape",
+  "version": 1,
+  "kind": "effect",
+  "category": "retouch",
+  "name": {
+    "en": "Body shape",
+    "pl": "Kształt sylwetki"
+  },
+  "description": {
+    "en": "Slims the body, the waist or the legs inside a region that can follow a tracked object.",
+    "pl": "Wyszczupla sylwetkę, talię lub nogi w obszarze, który może podążać za śledzonym obiektem."
+  },
+  "tags": {
+    "en": [
+      "body",
+      "shape",
+      "slim",
+      "waist",
+      "legs",
+      "reshape"
+    ],
+    "pl": [
+      "sylwetka",
+      "ciało",
+      "wyszczuplanie",
+      "talia",
+      "nogi",
+      "modelowanie"
+    ]
+  },
+  "mix": false,
+  "idle": ["slim", "waist", "legs"],
+  "passes": [
+    {
+      "entry": "fx_main"
+    }
+  ],
+  "params": [
+    {
+      "id": "center",
+      "type": "point",
+      "default": {
+        "x": 0.5,
+        "y": 0.5
+      },
+      "name": {
+        "en": "Centre",
+        "pl": "Środek"
+      }
+    },
+    {
+      "id": "width",
+      "type": "float",
+      "default": 0.5,
+      "min": 0.01,
+      "max": 4.0,
+      "step": 0.01,
+      "unit": "fraction",
+      "ui": "slider",
+      "name": {
+        "en": "Width",
+        "pl": "Szerokość"
+      }
+    },
+    {
+      "id": "height",
+      "type": "float",
+      "default": 0.9,
+      "min": 0.01,
+      "max": 4.0,
+      "step": 0.01,
+      "unit": "fraction",
+      "ui": "slider",
+      "name": {
+        "en": "Height",
+        "pl": "Wysokość"
+      }
+    },
+    {
+      "id": "rotation",
+      "type": "float",
+      "default": 0.0,
+      "min": -360.0,
+      "max": 360.0,
+      "step": 1.0,
+      "unit": "degrees",
+      "ui": "angle",
+      "name": {
+        "en": "Rotation",
+        "pl": "Obrót"
+      }
+    },
+    {
+      "id": "slim",
+      "type": "float",
+      "default": 0.3,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Slim body",
+        "pl": "Szczupła sylwetka"
+      }
+    },
+    {
+      "id": "waist",
+      "type": "float",
+      "default": 0.0,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Narrow waist",
+        "pl": "Węższa talia"
+      }
+    },
+    {
+      "id": "legs",
+      "type": "float",
+      "default": 0.0,
+      "min": -1.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Slim legs",
+        "pl": "Szczupłe nogi"
+      }
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 //! `AttachTrackedRegion` (design `region-tracking.md` §3.4, §3.5): keys an effect's point (and,
-//! for `privacy-blur` and `mask`, its size) to a stored tracked region of the same clip.
+//! for `privacy-blur`, `mask` and `body-reshape`, its size) to a stored tracked region of the same
+//! clip.
 
 use super::face_blur::map;
 use super::{
@@ -14,7 +15,9 @@ use crate::tracking::{TrackedRegionId, region_keyframes};
 
 /// The mask package's id (`effects/mask`).
 pub const MASK: &str = "mask";
-/// Width and height range of the mask (its manifest), input heights.
+/// The package that reshapes a body (`effects/body-reshape`).
+pub const BODY_RESHAPE: &str = "body-reshape";
+/// Width and height range of both (their manifests), input heights.
 const MASK_SIZE_RANGE: (f32, f32) = (0.01, 4.0);
 
 /// Which parameters of an instance follow a region (design §3.4 table).
@@ -22,7 +25,7 @@ const MASK_SIZE_RANGE: (f32, f32) = (0.01, 4.0);
 pub enum AttachParams {
     /// `privacy-blur`: `center`, `width`, `height` (picture fractions) and `mix`.
     PrivacyBlur,
-    /// `mask`: `center`; `width = w × aspect`, `height = h` (input heights).
+    /// `mask` and `body-reshape`: `center`; `width = w × aspect`, `height = h` (input heights).
     Mask,
     /// Any other package: its first `point` parameter only.
     Point(String),
@@ -33,7 +36,7 @@ impl AttachParams {
     pub fn for_effect(manifest: &EffectManifest) -> Option<Self> {
         match manifest.id.as_str() {
             PRIVACY_BLUR => Some(Self::PrivacyBlur),
-            MASK => Some(Self::Mask),
+            MASK | BODY_RESHAPE => Some(Self::Mask),
             _ => manifest
                 .params
                 .iter()
@@ -109,7 +112,7 @@ impl AttachTrackedRegion {
                     instance.mix = keys.visible.clone();
                     instance.region = Some(self.region);
                 }
-                AttachParams::Mask if id == MASK => {
+                AttachParams::Mask if id == MASK || id == BODY_RESHAPE => {
                     let width = map(keys.width.clone(), |w| {
                         ParamValue::Number((w * aspect).clamp(MASK_SIZE_RANGE.0, MASK_SIZE_RANGE.1))
                     });
@@ -121,7 +124,7 @@ impl AttachTrackedRegion {
                     });
                     params.insert("height".to_owned(), height);
                 }
-                AttachParams::Point(param) if id != PRIVACY_BLUR && id != MASK => {
+                AttachParams::Point(param) if ![PRIVACY_BLUR, MASK, BODY_RESHAPE].contains(&id) => {
                     instance.params.insert(param.clone(), center);
                 }
                 _ => return Err(CommandError::InvalidValue),

@@ -1,0 +1,78 @@
+{
+  "id": "skin-smooth",
+  "version": 1,
+  "kind": "effect",
+  "category": "retouch",
+  "name": {
+    "en": "Smooth skin",
+    "pl": "Gładka skóra"
+  },
+  "description": {
+    "en": "Softens the skin of faces and keeps eyes, lips and hair sharp.",
+    "pl": "Wygładza skórę twarzy, a oczy, usta i włosy zostawia ostre."
+  },
+  "tags": {
+    "en": [
+      "skin",
+      "smooth",
+      "soft",
+      "face",
+      "beauty",
+      "retouch"
+    ],
+    "pl": [
+      "skóra",
+      "wygładzanie",
+      "twarz",
+      "upiększanie",
+      "retusz",
+      "cera"
+    ]
+  },
+  "single": true,
+  "faces": true,
+  "idle": ["amount"],
+  "passes": [
+    {
+      "entry": "smooth_h",
+      "scale": 0.5
+    },
+    {
+      "entry": "smooth_v",
+      "scale": 0.5
+    },
+    {
+      "entry": "fx_main"
+    }
+  ],
+  "params": [
+    {
+      "id": "amount",
+      "type": "float",
+      "default": 0.5,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Amount",
+        "pl": "Siła"
+      }
+    },
+    {
+      "id": "texture",
+      "type": "float",
+      "default": 0.3,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.01,
+      "unit": "percent",
+      "ui": "slider",
+      "name": {
+        "en": "Skin texture",
+        "pl": "Faktura skóry"
+      }
+    }
+  ]
+}

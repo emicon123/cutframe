@@ -172,6 +172,8 @@ export type CutframeE2E = {
     dpr: number;
     canvasRect: Box;
     region: { clip: string; origin: Point; u: Point; v: Point } | null;
+    /** The same mapping for the clip whose mask or body box has its handles shown. */
+    mask: { clip: string; origin: Point; u: Point; v: Point } | null;
     /** The face boxes drawn (task 0775): their corners in the same pixels. */
     faces: { region: string; corners: Point[] }[];
   };

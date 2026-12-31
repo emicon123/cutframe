@@ -37,7 +37,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use app_core::effects::EffectCatalog;
-use app_core::{ClipId, MediaId, Project, ProjectId, Time};
+use app_core::{MediaId, Project, ProjectId, Time};
 use engine::export::cover::{CoverSource, cover_frame};
 use engine::export::encoders::ProbeReport;
 pub use engine::export::output::free_space;
@@ -55,7 +55,7 @@ use engine::export::run::{
     ExportSummary, run_audio_export, run_export,
 };
 use engine::export::still::{StillExportRequest, run_still_export};
-use engine::media::mattes::{MatteStore, needed};
+use engine::media::mattes::{MatteStore, Need, needed, needed_faces};
 use engine::render::GpuContext;
 use engine::transport::TransportShared;
 
@@ -248,9 +248,9 @@ fn check_video(
                 offline.push(media);
             }
         }
-        for clip in cutouts.unprepared(project, Window::At(at)) {
-            if !unprepared.contains(&clip) {
-                unprepared.push(clip);
+        for issue in cutouts.unprepared(project, Window::At(at)) {
+            if !unprepared.contains(&issue) {
+                unprepared.push(issue);
             }
         }
     }
@@ -259,11 +259,7 @@ fn check_video(
             .into_iter()
             .map(|media| ExportIssue::MediaOffline { media }),
     );
-    issues.extend(
-        unprepared
-            .into_iter()
-            .map(|clip| ExportIssue::CutoutNotReady { clip }),
-    );
+    issues.extend(unprepared);
 
     let encoder = report.and_then(|report| {
         let first = report
@@ -385,12 +381,7 @@ fn check_still(
                 .into_iter()
                 .map(|media| ExportIssue::MediaOffline { media }),
         );
-        issues.extend(
-            cutouts
-                .unprepared(project, Window::At(plan.time))
-                .into_iter()
-                .map(|clip| ExportIssue::CutoutNotReady { clip }),
-        );
+        issues.extend(cutouts.unprepared(project, Window::At(plan.time)));
     }
     low_disk_space(plan.map(|p| p.estimated_bytes), free_bytes, &mut issues);
     let canvas = &project.settings;
@@ -479,17 +470,24 @@ pub struct Cutouts<'a> {
 }
 
 impl Cutouts<'_> {
-    /// The clips seen in `window` that lack a matte. All mattes of such a clip count, also those of
+    /// An issue for every clip seen in `window` that lacks a matte or the points of its faces. All mattes of such a clip count, also those of
     /// the part outside of the window: the UI prepares whole clips.
-    fn unprepared(self, project: &Project, window: Window) -> Vec<ClipId> {
+    fn unprepared(self, project: &Project, window: Window) -> Vec<ExportIssue> {
         let (from, to) = window.bounds(project);
-        let clips = project.visible_clips_in(from, to).into_iter();
-        clips
-            .filter(|clip| {
-                needed(project, clip, self.catalog).is_some_and(|need| !self.mattes.contains(&need))
-            })
-            .map(|clip| clip.id)
-            .collect()
+        let clips = project.visible_clips_in(from, to);
+        let lacks = |need: Option<Need>| need.is_some_and(|need| !self.mattes.contains(&need));
+        let mut issues = Vec::new();
+        for clip in &clips {
+            if lacks(needed(project, clip, self.catalog)) {
+                issues.push(ExportIssue::CutoutNotReady { clip: clip.id });
+            }
+        }
+        for clip in &clips {
+            if lacks(needed_faces(project, clip, self.catalog)) {
+                issues.push(ExportIssue::FacesNotReady { clip: clip.id });
+            }
+        }
+        issues
     }
 }
 

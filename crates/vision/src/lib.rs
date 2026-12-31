@@ -22,6 +22,7 @@ pub mod cover;
 mod detect;
 pub mod inpaint;
 mod matte;
+mod mesh;
 mod motion;
 mod region;
 mod scenes;
@@ -38,6 +39,10 @@ pub use matte::{
     ObjectMattes, ObjectModel, PEOPLE_STEP, PeopleFrame, PeopleMattes, PeopleModel, PeopleResult,
     PromptPoint, RgbPicture, SlimSam, StableMatte, flicker, matte_margin, object_matte_size,
     people_matte_size, people_workers, region_at,
+};
+pub use mesh::{
+    FACE_SCAN_MARGIN, FACE_SCAN_SIDE, FaceMesh, FaceScanner, MESH_MODEL, MESH_MODEL_SHA256,
+    ScannedFrame,
 };
 pub use motion::MotionEstimator;
 pub use region::{

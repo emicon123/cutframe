@@ -20,6 +20,7 @@ import { openPanel } from "./layout";
 export type AiFlags = {
   canReframe: boolean;
   canRemoveBackground: boolean;
+  canRetouch: boolean;
   canRemoveObject: boolean;
   canUpscale: boolean;
   canReadAloud: boolean;
@@ -28,6 +29,7 @@ export type AiFlags = {
 export const NO_AI_FLAGS: AiFlags = {
   canReframe: false,
   canRemoveBackground: false,
+  canRetouch: false,
   canRemoveObject: false,
   canUpscale: false,
   canReadAloud: false,
@@ -39,6 +41,7 @@ export function aiFlags(state: ProjectState | null, selected: readonly ClipId[])
   return {
     canReframe: hasCommon(items, canAnalyse),
     canRemoveBackground: hasCommon(items, canCutOut),
+    canRetouch: hasCommon(items, canCutOut),
     canRemoveObject: items.filter(canTrackObjects).length === 1,
     canUpscale: items.filter(canUpscale).length === 1,
     canReadAloud: hasCommon(items, isText),
@@ -68,10 +71,13 @@ export function reframeSelection(): void {
 }
 
 /** Opens the inspector with one of its sections in view. */
-export function showInspectorSection(section: "cutout" | "removal" | "upscale" | "readAloud"): void {
+export function showInspectorSection(
+  section: "cutout" | "retouch" | "removal" | "upscale" | "readAloud",
+): void {
   openPanel("inspector");
   const ui = useUiStore.getState();
   if (section === "cutout") ui.setCutoutRequested(true);
+  else if (section === "retouch") ui.setRetouchRequested(true);
   else if (section === "removal") ui.setRemovalRequested(true);
   else if (section === "upscale") ui.setUpscaleRequested(true);
   else ui.setReadAloudRequested(true);

@@ -286,6 +286,10 @@ impl JobKind {
                 yields: true,
                 ..own("cutout", BelowNormal, true)
             },
+            Self::FaceAnalysis => KindPolicy {
+                yields: true,
+                ..own("face-analysis", BelowNormal, true)
+            },
             // Many times the length of the clip: playback, edits and exports go first.
             Self::Upscale => KindPolicy {
                 yields: true,
