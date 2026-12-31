@@ -4,10 +4,12 @@ Tiny, licence-clean files for the probe and format-coverage tests (`crates/engin
 design `docs/design/media-import.md` §10). About 375 KB in total (budget: 2 MB).
 
 Every file is made by `generate.sh` from FFmpeg's built-in test sources (`testsrc2`, `sine`) with
-the pinned LGPL build (`scripts/ffmpeg.json`, n7.1.5) and only LGPL-compatible encoders
+the pinned LGPL build (`scripts/ffmpeg.json`, n7.1.5) and, except for `h264-444-slices.mp4`
+(`h264_nvenc`, needs an NVIDIA GPU), only LGPL-compatible software encoders
 (`libopenh264`, `libkvazaar`, `libvpx` (VP8 and VP9), `libaom-av1`, `libopus`, `libmp3lame`, `libwebp` and
 FFmpeg's native ones). No camera footage, no third-party content. The output is bit-exact, so
-running the script again gives the same bytes.
+running the script again gives the same bytes (`h264-444-slices.mp4` may differ with another GPU or
+driver; without NVENC the script keeps the committed file).
 
 ```bash
 # from the repo root, with the pinned ffmpeg on PATH
@@ -22,6 +24,7 @@ HEIF tile-grid container, and the broken files.
 |---|---|---|
 | `h264-aac.mp4` | 1 s 64x64 30 fps H.264 (`libopenh264`) + stereo 48 kHz AAC, faststart | duration, codec names, channels, SDR has no HDR info |
 | `numbered-gop.mp4` | 2 s 64x32 30 fps MPEG-4 Part 2 (`mpeg4`, 2 B-frames, keyframes at frames 0, 12, 21, 30, 39, 48, 57); frame n shows n in binary as eight 8-pixel bars (`geq`) | which source frame a render shows: clip speed, reverse across GOP boundaries, freeze frames (`tests/golden.rs`, reverse reader tests) |
+| `h264-444-slices.mp4` | 0.4 s 320x320 25 fps H.264 High 4:4:4 (`h264_nvenc`, `yuv444p`), 4 slices per picture, keyframe every 5 frames; made on an NVIDIA GPU because `libopenh264` is 4:2:0 only | a format D3D12VA refuses, large enough to try hardware: the reader reopens it in software instead of showing pictures without their first slice (`tests/readers.rs`) |
 | `hevc-portrait-cw90-vfr.mov` | 2 s HEVC (`libkvazaar`), frames 10–19 dropped (VFR), display matrix −90° (`-display_rotation`) | `rotation = cw90`, frame times from timestamps, sample-and-hold at 20 times |
 | `mpeg2-anamorphic.mpg` | 144x108 MPEG-2, SAR 4:3 | `display_size` 192x108 |
 | `vp9-opus-no-duration.webm` | VP9 + Opus written to a pipe (no duration in the container) | duration from the last packet |

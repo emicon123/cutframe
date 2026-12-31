@@ -158,6 +158,41 @@ fn every_video_fixture_decodes_in_software_on_warp() {
     }
 }
 
+/// A stream the hardware decoder refuses, with several slices per picture: FFmpeg loses only the
+/// first slice, decodes the others in software and reports no error, so the reader has to notice
+/// the software frame and reopen the file. Without that, the top of the picture is a green strip.
+/// Uses the machine's own GPU: without a hardware decoder (WARP) both pools decode in software and
+/// the test passes trivially.
+#[test]
+fn a_stream_refused_by_the_hardware_decoder_shows_no_damaged_slices() {
+    let gpu = Arc::new(GpuContext::new().expect("a GPU or the software adapter"));
+    let asset = asset_at(&fixture("h264-444-slices.mp4"));
+    // 25 fps, a keyframe every 5 frames: the first frame, mid-GOP, the next keyframe, the last
+    // frame, and back to mid-GOP; each with a running pool and with a fresh one that starts there.
+    let (mut hardware, _) = pool(Some(Arc::clone(&gpu)), vec![asset.clone()]);
+    let (mut software, _) = pool(None, vec![asset.clone()]);
+    for index in [0, 3, 5, 9, 2] {
+        let t = Time::from_flicks(FLICKS_PER_SECOND / 25 * index);
+        let expected = exact_video(&mut software, asset.id, t);
+        let expected = expected.cpu().expect("a CPU frame");
+        let (mut fresh, _) = pool(Some(Arc::clone(&gpu)), vec![asset.clone()]);
+        for (name, pool) in [("running", &mut hardware), ("fresh", &mut fresh)] {
+            let frame = exact_video(pool, asset.id, t);
+            let cpu = frame.cpu().expect("a CPU frame");
+            // Not `assert_eq`: it would print every byte of the planes.
+            assert!(
+                cpu == expected,
+                "frame {index} differs from software decode ({name} pool)"
+            );
+            assert_eq!(
+                pool.decode_path(asset.id),
+                Some(DecodePath::Software),
+                "frame {index} ({name} pool)"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_missing_file_is_offline_and_reported_once() {
     let mut asset = asset_at(&fixture("h264-aac.mp4"));

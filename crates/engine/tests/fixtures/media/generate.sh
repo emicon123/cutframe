@@ -28,6 +28,16 @@ ff -f lavfi -i "color=c=black:s=64x32:r=30:d=2,format=yuv420p,geq=lum='if(bitand
   -c:v mpeg4 -g 10 -bf 2 -sc_threshold 1000000000 -q:v 2 "${EXACT[@]}" -movflags +faststart \
   numbered-gop.mp4
 
+# Several slices per picture in a format D3D12VA does not decode (H.264 High 4:4:4), at least
+# 256x256 so that the reader tries hardware first. Needs an NVIDIA GPU: libopenh264 is 4:2:0 only.
+# Without NVENC the committed file stays.
+if ff -f lavfi -i "testsrc2=s=320x320:r=25:d=0.4,format=yuv444p" -c:v h264_nvenc -pix_fmt yuv444p \
+  -g 5 -bf 0 -rc constqp -qp 34 -slices 4 "${EXACT[@]}" -movflags +faststart "$tmp/slices.mp4"; then
+  mv "$tmp/slices.mp4" h264-444-slices.mp4
+else
+  echo "no NVENC: keeping the committed h264-444-slices.mp4" >&2
+fi
+
 # Portrait phone clip: HEVC, display matrix "rotate 90 degrees clockwise", VFR (frames 10-19 of
 # 60 at 30 fps dropped, so one frame lasts 11/30 s). Encoded, then remuxed with the rotation.
 ff -f lavfi -i "$SRC_V:duration=2" -vf "select='not(between(n\,10\,19))'" -fps_mode passthrough \

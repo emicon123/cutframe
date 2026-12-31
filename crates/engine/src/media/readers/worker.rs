@@ -798,6 +798,15 @@ impl<'c> Decoder<'c> {
                 .map(FrameData::Cpu)
                 .map_err(Failure::Hardware);
         }
+        // A software frame out of a hardware decoder: the hardware was refused in `get_format`.
+        // With several slices per picture FFmpeg then loses only the first one, decodes the rest
+        // in software and reports no error, so the picture is damaged (a green strip at the top).
+        if self.path != DecodePath::Software {
+            return Err(Failure::Hardware(MediaError::new(
+                MediaErrorKind::UnsupportedCodec,
+                "the hardware decoder returned a software frame",
+            )));
+        }
         self.converter
             .convert(&frame)
             .map(FrameData::Cpu)

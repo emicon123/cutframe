@@ -7,8 +7,8 @@
 //!    `AV_HWDEVICE_TYPE_D3D12VA`, so decoder and renderer use the same device (and, on a hybrid
 //!    laptop, the same GPU). One per `GpuContext`, shared by every reader.
 //! 2. [`open_hw_decoder`] opens a decoder for a stream with that device. Its `get_format` picks
-//!    `AV_PIX_FMT_D3D12` when the hardware supports the profile; otherwise decoding fails and
-//!    [`hw_active`] tells the reader to reopen the stream in software.
+//!    `AV_PIX_FMT_D3D12` when the hardware supports the profile; otherwise decoding fails or
+//!    gives (damaged) software frames, and the reader reopens the stream in software.
 //! 3. On the decode thread, [`FrameWrapper::wrap`] waits on the frame's decode fence and wraps its
 //!    `ID3D12Resource` as an `NV12` or `P010` [`GpuFrame`]. If the device lacks those formats or
 //!    the wrap fails, [`download_hw_frame`](super::decode::download_hw_frame) copies the frame to
@@ -355,9 +355,9 @@ fn d3d12_decoder(id: ffi::AVCodecID) -> Option<rsmpeg::avcodec::AVCodecRef<'stat
 
 /// Opens a decoder for `stream` that decodes into D3D12VA surfaces on `device`. Fails when no
 /// decoder for the codec supports D3D12VA or the picture is smaller than [`MIN_HW_EXTENT`]; the
-/// reader then decodes in software. A profile the hardware cannot decode (4:2:2, 12-bit) opens
-/// but fails at the first frame with [`hw_active`] `false`; the reader then reopens the stream
-/// in software.
+/// reader then decodes in software. A profile the hardware cannot decode (4:2:2, 12-bit) opens,
+/// but its first frame is an error or, with several slices per picture, a damaged software frame
+/// (see [`get_format`]); on either the reader reopens the stream in software.
 pub(crate) fn open_hw_decoder(
     stream: &ffi::AVStream,
     device: &HwDevice,
@@ -412,9 +412,15 @@ pub(crate) fn open_hw_decoder(
 }
 
 /// FFmpeg's format negotiation: D3D12 surfaces when offered and their frames context can be
-/// made, else `AV_PIX_FMT_NONE`, so decoding fails and the reader reopens the stream with a
-/// proper (multi-threaded) software decoder. Falling back inside this decoder is not an option:
-/// it runs single-threaded, and FFmpeg's native `av1` decoder has no software path at all.
+/// made, else `AV_PIX_FMT_NONE`, so the reader reopens the stream with a proper (multi-threaded)
+/// software decoder. Falling back inside this decoder is not an option: it runs single-threaded,
+/// and FFmpeg's native `av1` decoder has no software path at all.
+///
+/// `AV_PIX_FMT_NONE` does not always fail the decode: in H.264 with several slices per picture it
+/// loses only the first slice, and FFmpeg decodes the others in software and returns the damaged
+/// frame without an error. The reader therefore treats any frame that is not [`is_hw_frame`] as a
+/// hardware failure.
+///
 /// FFmpeg calls this again without D3D12 in the list when the hwaccel fails to initialise.
 unsafe extern "C" fn get_format(
     ctx: *mut ffi::AVCodecContext,
@@ -442,7 +448,7 @@ unsafe extern "C" fn get_format(
 }
 
 /// Whether `decoder` (from [`open_hw_decoder`]) has negotiated D3D12VA surfaces. `false` after a
-/// decode error means the hardware cannot decode this stream: reopen it in software.
+/// decode error or a software frame means the hardware cannot decode this stream.
 pub(crate) fn hw_active(decoder: &AVCodecContext) -> bool {
     !decoder.hw_frames_ctx.is_null()
 }

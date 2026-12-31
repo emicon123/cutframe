@@ -437,7 +437,10 @@ record where 0320 differs. The parts that constrain every other document:
 - **Decode.** One reader thread per (media, stream, direction), at most 8 (4 in hardware, 2 in
   GOP-reverse mode): D3D12VA on wgpu's own `ID3D12Device`, frames sampled in place as
   `NV12`/`P010`; per-stream fallback to hardware decode with download, then software;
-  `CUTFRAME_HWDECODE=off` forces software. A sampled hardware frame is transitioned back to `COMMON`
+  `CUTFRAME_HWDECODE=off` forces software. A software frame out of a hardware decoder counts as a
+  hardware failure and reopens the stream in software: the format was refused, and with several
+  slices per picture FFmpeg returns such frames without an error but with the first slice missing
+  (a green strip at the top). A sampled hardware frame is transitioned back to `COMMON`
   and released only after its submission completed. Reverse readers always download (§9.1).
   **macOS** (task 0450 step 1, ADR-0010 decision 5): one `AV_HWDEVICE_TYPE_VIDEOTOOLBOX`
   device context per pool (pools without a GPU decode in software, as on Windows); `get_format`

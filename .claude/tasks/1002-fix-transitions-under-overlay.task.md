@@ -17,6 +17,15 @@ through `capture_frame_at`, so the fault may be in the capture alone.
    Use different media for A, B and the overlay, then the same media.
 3. An opaque full-screen overlay hides the transition below it by design; that is not the bug.
 
+**Seen in the owner's project (2026-12-31, export only, cause not investigated):** main track clip A,
+`flash` transition, clip B; a smaller overlay video, with a `zoom-in` animation, and two shape lines
+start exactly at the cut. The `flash` whitens only the main track. At the cut the canvas is white while
+the overlay and the lines are already drawn at full strength on top, so they pop in instead of coming out
+of the flash. No layer was missing in the export. This follows from drawing a transition as a layer
+below the overlays; decide whether that is the reported fault or the intended look. A, B and the
+overlay are three videos in one frame (B and the overlay use the same file), which is also the case
+of the `capture_frame_at` reader limit below.
+
 **Lead from reading the code (2026-12-31, not reproduced):** `render_frame` in
 `src-tauri/src/mcp/handlers.rs` makes its renderer with `max_readers: 2` (the export has 4, the preview
 up to 8). A transition between two files already uses both. In `ReaderPool::pick`

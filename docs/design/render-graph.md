@@ -554,9 +554,12 @@ WARP) decodes in software; 4K60 HEVC then costs about 2 cores per reader.
   fixtures) also removes the device, which takes the preview down with it. Streams below 256
   pixels in either dimension never open in hardware.
 - **No in-decoder software fallback.** When D3D12VA cannot be used, `get_format` returns
-  `AV_PIX_FMT_NONE` and the decode fails (`hw_active() == false`); the reader reopens the stream
-  with the software decoder. FFmpeg's own fallback would run single-threaded, and the native
-  `av1` decoder has no software path at all.
+  `AV_PIX_FMT_NONE` and the reader reopens the stream with the software decoder. The decode does
+  not always fail by itself: in H.264 with several slices per picture FFmpeg loses only the first
+  slice, decodes the others in software and returns the frame without an error (a green strip at
+  the top, inherited by the following P frames; task 1001). A software frame out of a hardware
+  decoder therefore counts as a hardware failure and is never published. FFmpeg's own fallback
+  would also run single-threaded, and the native `av1` decoder has no software path at all.
 - **Release state (adds to step 5).** wgpu leaves a sampled surface in the shader-resource
   state, while FFmpeg's decode queue expects `D3D12_RESOURCE_STATE_COMMON` when it reuses the
   surface as a reference or output. Without a transition back the debug layer reports a state

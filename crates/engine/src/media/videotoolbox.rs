@@ -10,8 +10,8 @@
 //!    `AV_PIX_FMT_VIDEOTOOLBOX` when the stream is 4:2:0 at 8 or 10 bits; FFmpeg then creates the
 //!    `VTDecompressionSession`. When VideoToolbox cannot decode the stream (no decoder for the
 //!    codec or profile, H.264 without a hardware decoder, a session error) the format is dropped
-//!    and decoding fails with [`hw_active`] `false`; the reader reopens the stream in software,
-//!    like the D3D12VA path on Windows.
+//!    and decoding fails or gives (damaged) software frames; the reader reopens the stream in
+//!    software, like the D3D12VA path on Windows.
 //! 3. On the decode thread, [`crate::media::decode::download_hw_frame`] copies each
 //!    `CVPixelBuffer` to CPU memory (`NV12` or `P010`), which the existing CPU frame path reads
 //!    natively (`media::frame`).
@@ -182,8 +182,8 @@ fn copy_back_format(format: ffi::AVPixelFormat) -> bool {
 /// codec supports VideoToolbox, the picture is smaller than [`MIN_HW_EXTENT`] or its format
 /// would not come back as `NV12`/`P010`; the reader then decodes in software. A stream that
 /// VideoToolbox cannot decode (unsupported profile, no hardware decoder for H.264, a session
-/// error) opens but fails at the first frame with [`hw_active`] `false`; the reader then reopens
-/// it in software.
+/// error) opens, but its first frame is an error or, with several slices per picture, a damaged
+/// software frame (see [`get_format`]); on either the reader reopens it in software.
 pub(crate) fn open_hw_decoder(
     stream: &ffi::AVStream,
     device: &HwDevice,
@@ -249,9 +249,14 @@ pub(crate) fn open_hw_decoder(
 }
 
 /// FFmpeg's format negotiation: VideoToolbox frames when offered for a 4:2:0 8/10-bit stream,
-/// else `AV_PIX_FMT_NONE`, so decoding fails and the reader reopens the stream with a proper
-/// (multi-threaded) software decoder, as on Windows. FFmpeg calls this again without
-/// VideoToolbox in the list when the hwaccel (the `VTDecompressionSession`) fails to initialise.
+/// else `AV_PIX_FMT_NONE`, so the reader reopens the stream with a proper (multi-threaded)
+/// software decoder, as on Windows. FFmpeg calls this again without VideoToolbox in the list when
+/// the hwaccel (the `VTDecompressionSession`) fails to initialise.
+///
+/// `AV_PIX_FMT_NONE` does not always fail the decode: in H.264 with several slices per picture it
+/// loses only the first slice, and FFmpeg decodes the others in software and returns the damaged
+/// frame without an error. The reader therefore treats any frame that is not [`is_hw_frame`] as a
+/// hardware failure.
 unsafe extern "C" fn get_format(
     ctx: *mut ffi::AVCodecContext,
     formats: *const ffi::AVPixelFormat,
@@ -282,7 +287,7 @@ unsafe extern "C" fn get_format(
 }
 
 /// Whether `decoder` (from [`open_hw_decoder`]) has negotiated VideoToolbox frames. `false`
-/// after a decode error means VideoToolbox cannot decode this stream: reopen it in software.
+/// after a decode error or a software frame means VideoToolbox cannot decode this stream.
 pub(crate) fn hw_active(decoder: &AVCodecContext) -> bool {
     !decoder.hw_frames_ctx.is_null()
 }
