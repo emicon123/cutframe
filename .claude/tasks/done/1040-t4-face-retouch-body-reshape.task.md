@@ -70,7 +70,7 @@ catalog, and drop anything already `done` from the scope.
 
 ## Result (2026-12-31)
 
-Done, version 1.0.2: ADR-0020, design `docs/design/face-retouch.md`. The landmark model (MediaPipe, Apache-2.0, 2.5 MB) is in the app, so
+Done, version 1.0.3: ADR-0020, design `docs/design/face-retouch.md`. The landmark model (MediaPipe, Apache-2.0, 2.5 MB) is in the app, so
 there is no download, no consent dialog and nothing to delete; the found points are in the cache of the mattes and go with *Clear cache*.
 Measured on 4 cloud CPU cores without a GPU: 28 s for the faces of 6 s of 1080p30, 37 ms per 1080p frame for all effects together.
 **Not measured on the owner's PC** (the command is in the design, §8). **Not manually tested**: real faces, phone footage, macOS, the
