@@ -354,7 +354,7 @@ export type ActionId =
   | "open-logs-folder"
   | "about"
   | "ai-connector"
-  | "connect-claude-desktop"
+  | "connect-ai-programs"
   | "auto-highlights"
   | "auto-edit"
   | "content-search"
@@ -1070,8 +1070,8 @@ export const ACTIONS: readonly Action[] = [
     run: () => void run(setMcpEnabled(!connectorFlags(useMcpStore.getState()).aiConnector)),
   },
   {
-    id: "connect-claude-desktop",
-    label: t.ai.connectClaude,
+    id: "connect-ai-programs",
+    label: t.ai.connectPrograms,
     run: () => ui().showPreferencesTab("integrations"),
   },
   {
@@ -1461,7 +1461,7 @@ export const MENUS: readonly Menu[] = [
     label: t.menu.ai,
     items: [
       "ai-connector",
-      "connect-claude-desktop",
+      "connect-ai-programs",
       SEPARATOR,
       "auto-captions",
       "read-aloud",

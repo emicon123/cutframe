@@ -85,19 +85,23 @@ The full list, with the state of each feature, is in the
 ## Edit video with Claude and other AI assistants (MCP)
 
 Cutframe has a built-in [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server with
-more than 50 tools. An AI assistant such as Claude Desktop, Claude Code or OpenAI Codex can work in the
-project you have open: import media, cut the timeline, add captions, text, transitions and effects,
-write the YouTube title, description, hashtags and chapters, and export the video. You see each edit
-live and can undo it.
+more than 50 tools. An AI assistant such as Claude, ChatGPT/Codex, Cursor, Antigravity, Gemini CLI or
+Grok Build can work in the project you have open: import media, cut the timeline, add captions, text,
+transitions and effects, write the YouTube title, description, hashtags and chapters, and export the
+video. You see each edit live and can undo it.
 
-1. Claude Desktop: choose **AI → Connect to Claude Desktop…** and click **Install in Claude Desktop**,
+1. Claude Desktop: choose **AI → Connect Claude, ChatGPT, Gemini, Grok…** and click **Install in Claude Desktop**,
    then confirm in Claude. This also turns the connector on (it is off by default).
    In version 1.0.0, turn on **Preferences → AI connector** and install the `.mcpb` file from the
    [Releases](https://github.com/emicon123/cutframe/releases) page in Claude Desktop under
    Settings → Extensions → Advanced settings → Install Extension.
-2. Any other MCP client: turn the connector on in the **AI** menu and copy the configuration from
+2. ChatGPT desktop app and Codex, Cursor, Antigravity, Gemini CLI or Grok Build (in versions after
+   1.0.3): choose the same menu entry, click **Connect** next to the program and restart it.
+   ChatGPT, Gemini and Grok in a web browser cannot connect, because Cutframe is only reachable from
+   your own computer.
+3. Any other MCP client: turn the connector on in the **AI** menu and copy the configuration from
    **Preferences → AI connector**.
-3. Ask for an edit, for example: *"Import intro.mp4, cut the silence at the start, add captions and
+4. Ask for an edit, for example: *"Import intro.mp4, cut the silence at the start, add captions and
    export it as a vertical Short."*
 
 Cutframe needs no API key; you use the AI client you already have. The connector itself is local, but

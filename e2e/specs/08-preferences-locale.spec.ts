@@ -4,9 +4,14 @@
  * File → Exit and starts again with the same data folder. The run's data folder is thrown away
  * afterwards, so the user's own preference is never touched.
  */
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
 import type { Page } from "@playwright/test";
 
+import { readAppState } from "../src/app.ts";
 import { expect, test } from "../src/fixtures.ts";
+import { McpClient } from "../src/mcp.ts";
 import { menu, newProject, quitApp } from "../src/ui.ts";
 
 const lang = (page: Page) => page.evaluate(() => document.documentElement.lang);
@@ -20,10 +25,10 @@ async function setLanguage(page: Page, language: "system" | "en" | "pl"): Promis
   await expect(page.getByTestId("preferences-dialog")).toBeHidden();
 }
 
-/** AI → Connect to Claude Desktop… shows the connector tab, with every tab label inside the tab bar. */
+/** AI → Connect Claude, ChatGPT, Gemini, Grok… shows the connector tab, with every tab label inside the tab bar. */
 async function checkConnectorTab(page: Page): Promise<void> {
   await newProject(page);
-  await menu(page, "ai", "connect-claude-desktop");
+  await menu(page, "ai", "connect-ai-programs");
   const dialog = page.getByTestId("preferences-dialog");
   await expect(page.getByTestId("preferences-mcp-install")).toBeVisible();
   const outside = await dialog.getByRole("tablist").evaluate((list) => {
@@ -131,4 +136,45 @@ test("every main menu fits the window without scrolling", async ({ page }) => {
     await page.keyboard.press("Escape");
     await expect(open).toHaveCount(0);
   }
+});
+
+test("one click adds Cutframe to an AI program's own settings", async ({ app }) => {
+  const page = app.page;
+  // The e2e build keeps the programs' settings in its data folder, never in the real home folder.
+  const { dataDir } = readAppState()!;
+  const home = join(dataDir, "home");
+  const settings = join(home, ".gemini", "config", "mcp_config.json");
+  mkdirSync(dirname(settings), { recursive: true });
+  writeFileSync(settings, '{ "mcpServers": { "mine": { "command": "x" } } }');
+
+  const { dialog, toggle } = await openConnectorTab(page);
+  for (const client of ["codex", "cursor", "antigravity", "geminiCli", "grok"]) {
+    await page.getByTestId(`preferences-mcp-connect-${client}`).click();
+    await expect(page.getByTestId(`preferences-mcp-connect-${client}`)).toBeHidden();
+  }
+  await expect(toggle).toBeChecked();
+  await page.getByTestId("preferences-mcp-programs").scrollIntoViewIfNeeded();
+  await test.info().attach("ai-programs", { body: await page.screenshot(), contentType: "image/png" });
+
+  const { mcpServers } = JSON.parse(readFileSync(settings, "utf8")) as {
+    mcpServers: Record<string, { command: string; args?: string[] }>;
+  };
+  expect(mcpServers.mine).toEqual({ command: "x" });
+  const server = mcpServers.cutframe!;
+  expect(server.args).toEqual(["--mcp"]);
+  expect(readFileSync(join(home, ".codex", "config.toml"), "utf8")).toContain("[mcp_servers.cutframe]");
+  // What was written starts a server that reaches this app.
+  const mcp = new McpClient(dataDir, [server.command, ...server.args!]);
+  try {
+    expect((await mcp.listTools()).length).toBeGreaterThan(50);
+    await mcp.call("get_project_summary");
+  } finally {
+    mcp.close();
+  }
+
+  // Leave the connector off for later specs.
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await page.getByTestId("preferences-cancel").click();
+  await expect(dialog).toBeHidden();
 });

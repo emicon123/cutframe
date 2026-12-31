@@ -28,8 +28,9 @@ DOM must not cover (ADR-0005).
 
 ### 1.1 The MCP connector (tasks 0900/0910/0920/1020, design `mcp-server.md`)
 
-An AI client (Claude Desktop, Claude Code, Codex, Antigravity) does not talk to the GUI directly.
-Manual configurations launch `cutframe --mcp`, the **same executable** in a second, windowless
+An AI client (Claude Desktop, Claude Code, ChatGPT/Codex, Cursor, Antigravity, Gemini CLI, Grok
+Build) does not talk to the GUI directly. One-click (`src-tauri/src/mcp/clients.rs`) and manual
+configurations launch `cutframe --mcp`, the **same executable** in a second, windowless
 process mode; the Claude Desktop `.mcpb` extension bundle (`packaging/mcpb/`, task 1020) carries the
 standalone `cutframe-mcp` binary from `crates/mcp` with the same stdio server. Both speak MCP
 JSON-RPC over stdio to the client and forward each `tools/call` over an authenticated local bridge

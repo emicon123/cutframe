@@ -1142,6 +1142,17 @@ export const commands = {
 	 *  the download fails or its checksum is wrong, `io` when the file cannot be written.
 	 */
 	installClaudeExtension: (options?: InvokeOptions) => __TAURI_INVOKE<ClaudeExtension>("install_claude_extension", undefined, options),
+	/**
+	 *  The AI clients that connect with one click, and which of them already start this installation.
+	 *  Errors: `unavailable` when the home folder is unknown.
+	 */
+	getAiClients: (options?: InvokeOptions) => __TAURI_INVOKE<AiClientState[]>("get_ai_clients", undefined, options),
+	/**
+	 *  Adds the `cutframe` MCP server to the client's own per-user configuration file and keeps
+	 *  everything else in it. Errors: `invalidClientConfig` when the file cannot be parsed (it is left
+	 *  alone), `io` when it cannot be read or written.
+	 */
+	connectAiClient: (client: AiClient, options?: InvokeOptions) => __TAURI_INVOKE<AiClientState>("connect_ai_client", { client }, options),
 	/**  The effective cache folder and what it holds. */
 	getCacheInfo: (options?: InvokeOptions) => __TAURI_INVOKE<CacheInfo>("get_cache_info", undefined, options),
 	/**
@@ -2077,6 +2088,24 @@ export type AddHighlightsRequest = {
 	name: string,
 	/**  Also makes the project 1080 x 1920 and keeps the main face of each copy in view. */
 	vertical: boolean,
+};
+
+/**  An AI client that `connect_ai_client` can set up (design `mcp-server.md` §11). */
+export type AiClient = 
+/**  The ChatGPT desktop app, the Codex CLI and the Codex IDE extension (one shared file). */
+"codex" | "cursor" | "antigravity" | "geminiCli" | 
+/**  Grok Build. */
+"grok";
+
+/**  Whether an AI client on this computer is set up to start this installation of Cutframe. */
+export type AiClientState = {
+	client: AiClient,
+	/**  The client's settings were found on this computer; only a hint. */
+	detected: boolean,
+	/**  Its configuration starts this installation (`<this exe> --mcp`). */
+	connected: boolean,
+	/**  The client's own configuration file. */
+	configPath: string,
 };
 
 /**  One animated property of one clip. */
@@ -4817,6 +4846,11 @@ export type IpcError =
 { kind: "modelRejected"; message: string } | 
 /**  A subtitle file had nothing usable (not SRT/ASS/LRC, or no caption with valid times). */
 { kind: "invalidSubtitles"; message: string } | 
+/**
+ *  `connectAiClient`: the client's configuration file is not what the client documents (broken
+ *  or with comments in JSON). It was left as it is.
+ */
+{ kind: "invalidClientConfig"; message: string } | 
 /**
  *  A `.cube` LUT file was rejected (1D, another domain, wrong row count, bad numbers); the
  *  message names the line. Nothing changed.
@@ -8492,6 +8526,8 @@ export type MockCommandHandlers = {
     setMcpEnabled: (args: { enabled: boolean }) => McpStatus_Serialize | Promise<McpStatus_Serialize>,
     getMcpClientConfigs: () => McpClientConfigs | Promise<McpClientConfigs>,
     installClaudeExtension: () => ClaudeExtension | Promise<ClaudeExtension>,
+    getAiClients: () => AiClientState[] | Promise<AiClientState[]>,
+    connectAiClient: (args: { client: AiClient }) => AiClientState | Promise<AiClientState>,
     getCacheInfo: () => CacheInfo | Promise<CacheInfo>,
     clearCache: () => CacheInfo | Promise<CacheInfo>,
     listRecentProjects: () => RecentProject_Serialize[] | Promise<RecentProject_Serialize[]>,
@@ -8748,6 +8784,8 @@ export function mockCommands(handlers: Partial<MockCommandHandlers> = {}): void 
             case "set_mcp_enabled": return mockCommandHandler(mockHandlers.setMcpEnabled, "set_mcp_enabled", args);
             case "get_mcp_client_configs": return mockCommandHandler(mockHandlers.getMcpClientConfigs, "get_mcp_client_configs", args);
             case "install_claude_extension": return mockCommandHandler(mockHandlers.installClaudeExtension, "install_claude_extension", args);
+            case "get_ai_clients": return mockCommandHandler(mockHandlers.getAiClients, "get_ai_clients", args);
+            case "connect_ai_client": return mockCommandHandler(mockHandlers.connectAiClient, "connect_ai_client", args);
             case "get_cache_info": return mockCommandHandler(mockHandlers.getCacheInfo, "get_cache_info", args);
             case "clear_cache": return mockCommandHandler(mockHandlers.clearCache, "clear_cache", args);
             case "list_recent_projects": return mockCommandHandler(mockHandlers.listRecentProjects, "list_recent_projects", args);

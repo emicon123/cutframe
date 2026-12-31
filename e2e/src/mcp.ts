@@ -25,11 +25,15 @@ export class McpClient {
   >();
   private nextId = 1;
 
-  /** `dataDir`: `CUTFRAME_DATA_DIR` of the running app, where its session file is. */
-  constructor(dataDir: string) {
+  /**
+   * `dataDir`: `CUTFRAME_DATA_DIR` of the running app, where its session file is. `command`: another
+   * way to start the server, such as one read from a client's settings.
+   */
+  constructor(dataDir: string, command?: [string, ...string[]]) {
     // The standalone server of the `.mcpb` bundle, to run the same spec through it.
     const bundled = process.env.CUTFRAME_E2E_MCP_EXE;
-    this.child = spawn(bundled ?? APP_EXE, bundled ? [] : ["--mcp"], {
+    const [exe, ...args] = command ?? (bundled ? [bundled] : [APP_EXE, "--mcp"]);
+    this.child = spawn(exe, args, {
       env: { ...process.env, CUTFRAME_DATA_DIR: dataDir },
       stdio: ["pipe", "pipe", "ignore"],
     });

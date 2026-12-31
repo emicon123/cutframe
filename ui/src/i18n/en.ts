@@ -45,6 +45,7 @@ import {
   type UnusedReason,
   type VideoCodec,
   type VoiceEffectKind,
+  type AiClient,
   type VersionKind,
 } from "@/bindings";
 import type {
@@ -125,7 +126,7 @@ export const en = {
   /** Entries only the AI menu has. */
   ai: {
     connector: "AI connector (MCP) on",
-    connectClaude: "Connect to Claude Desktop…",
+    connectPrograms: "Connect Claude, ChatGPT, Gemini, Grok…",
     contentSearch: "Search media by what they show",
     removeBackground: "Remove background…",
     retouch: "Retouch face and body…",
@@ -549,6 +550,32 @@ export const en = {
           "Claude Desktop was not found on this computer. The downloaded file is shown in its folder.",
         manual: (path: string) =>
           `If Claude does not show the installation: in Claude Desktop, open Settings → Extensions → Advanced settings → Install Extension and choose ${path}`,
+      },
+      /** One button per program: Cutframe adds itself to the program's own MCP settings. */
+      programs: {
+        title: "Connect ChatGPT, Cursor, Antigravity, Gemini or Grok",
+        description:
+          "One click turns the connector on and adds Cutframe to the program's settings. Its other settings stay as they are.",
+        connect: "Connect",
+        connectTo: (name: string) => `Connect ${name}`,
+        connected: "Added",
+        notDetected: "not found on this computer",
+        names: {
+          codex: "ChatGPT and Codex",
+          cursor: "Cursor",
+          antigravity: "Antigravity",
+          geminiCli: "Gemini CLI",
+          grok: "Grok Build",
+        } satisfies Record<AiClient, string>,
+        next: {
+          codex: "Restart the ChatGPT app, Codex or your editor, then ask for an edit of your video.",
+          cursor: "Restart Cursor. If it asks, allow the cutframe server in its MCP settings.",
+          antigravity: "Restart Antigravity, then ask for an edit of your video.",
+          geminiCli: "Start Gemini CLI again in a folder you trust; /mcp shows the connection.",
+          grok: "Start Grok Build again, or type /mcps in it and press r.",
+        } satisfies Record<AiClient, string>,
+        webHint:
+          "ChatGPT, Gemini and Grok in a web browser cannot connect: Cutframe is only reachable from programs on this computer.",
       },
       otherClients: "Manual setup and other AI clients",
       clientsHint:
@@ -1080,6 +1107,8 @@ export const en = {
       network:
         "The download failed. Check the internet connection and try again: it continues where it stopped",
       modelRejected: "The downloaded model was damaged and has been deleted. Try again",
+      invalidClientConfig:
+        "Cutframe cannot safely edit this program's settings file, so nothing in it was changed. Use the manual setup below.",
       invalidSubtitles: "The file has no usable subtitles",
       invalidLut: "The file is not a usable 3D .cube LUT",
       microphoneBlocked: `Microphone access is blocked. On Windows, turn on Settings > Privacy & security > Microphone > Let desktop apps access your microphone. On macOS, allow ${APP_NAME} in System Settings > Privacy & Security > Microphone`,

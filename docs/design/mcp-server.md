@@ -38,8 +38,9 @@ Evaluated before diagramming, with YAGNI/KISS as the tie-breaker:
 
 1. User turns the connector on (off by default): **AI → AI connector (MCP) on**, or **Preferences → AI connector**.
 2. Cutframe starts the local authenticated bridge and shows status **Listening**.
-3. User connects their client via either path (§10):
-   - **Claude Desktop (`.mcpb` extension, task `1020`):** **AI → Connect to Claude Desktop… → Install in Claude Desktop** turns the connector on, downloads `cutframe-<version>-<platform>.mcpb` from the GitHub release and opens it in Claude Desktop, where the user confirms.
+3. User connects their client (§10, §11):
+   - **Claude Desktop (`.mcpb` extension, task `1020`):** **AI → Connect Claude, ChatGPT, Gemini, Grok… → Install in Claude Desktop** turns the connector on, downloads `cutframe-<version>-<platform>.mcpb` from the GitHub release and opens it in Claude Desktop, where the user confirms.
+   - **ChatGPT/Codex, Cursor, Antigravity, Gemini CLI, Grok Build:** the **Connect** button of the program on the same tab turns the connector on and adds Cutframe to the program's own MCP settings (§11). The program is restarted once.
    - **Manual setup (any MCP host):** click **Copy config** for **Claude Desktop**, **Claude Code**, **Codex**, or **Antigravity** and paste it once into that client's MCP configuration.
 4. User chats in Claude Desktop (logged into Claude Pro) or Antigravity/Codex:
    *"Import `intro.mp4` from Desktop, cut the silence at the start, add captions, and export 9:16."*
@@ -133,6 +134,7 @@ stateDiagram-v2
 - `get_mcp_status() -> McpStatus` (`{ enabled: bool, listening: bool, endpoint: Option<String>, error: Option<String> }`)
 - `set_mcp_enabled(enabled: bool) -> Result<McpStatus, IpcError>`
 - `get_mcp_client_configs() -> McpClientConfigs` (returns ready-to-copy JSON/CLI snippets for Claude Desktop, Claude Code, Codex, and Antigravity, all launching `"<this executable>" --mcp`).
+- `get_ai_clients() -> Result<Vec<AiClientState>, IpcError>` and `connect_ai_client(client) -> Result<AiClientState, IpcError>` (§11).
 - Event: `mcp-status-changed` (`McpStatus`, kebab-case per ADR-0003).
 
 ### 6.2 MCP Tools (exposed over `stdio` by `cutframe-mcp`)
@@ -362,3 +364,38 @@ Cutframe supports two ways to connect an AI client to the same local bridge (`Lo
 - **Same local session contract, never hangs.** Whether launched from `.mcpb` (`cutframe-mcp`) or manual config (`cutframe --mcp`), the stdio server reads `mcp-session.json` in Cutframe's `app_data_dir` (`CUTFRAME_MCP_SESSION` / `CUTFRAME_DATA_DIR` overrides for testing). If Cutframe is closed, the connector is disabled, or the session file is stale, `tools/call` immediately returns an MCP tool error (`isError: true`) telling the user to open Cutframe and enable **Preferences → AI connector → Enable the local MCP connector**.
 - **One click from the app, not a double-click** (`src-tauri/src/mcp/extension.rs`, `installClaudeExtension`). The Microsoft Store build of Claude Desktop registers no file type for `.mcpb` (checked with 20.10192, 2026-12-31), so a double-click does nothing useful on Windows. It does take the file as an argument, so the app starts its execution alias `claude-desktop.exe <file>` (or the classic installer's `claude.exe`; `open -a Claude` on macOS). Without Claude Desktop the file is shown in its folder, and the tab always gives the manual way: Settings → Extensions → Advanced settings → Install Extension. A build whose version has no GitHub release (development) gets a `network` error.
 - **Version sync & release pipeline.** `packaging/mcpb/manifest.json` (`manifest_version: "0.3"`) and `packaging/mcpb/icon.png` (512×512) are validated by `pnpm mcpb:check` (`scripts/mcpb.mjs check` + `mcpb validate`). `scripts/mcpb.mjs pack` checks the target executable's magic header, verifies its `initialize` + `tools/list` MCP handshake and `serverInfo.version == Cargo.toml`, writes `cutframe-<version>-<platform>.mcpb` (`windows-x64`, `macos-arm64`) and `<artifact>.sha256`, and `release.yml` checks `manifest.json` version == `Cargo.toml` == tag and uploads both platform bundles to the GitHub release.
+
+---
+
+## 11. One-click setup of the other clients (2026-12-31)
+
+`connect_ai_client` (`src-tauri/src/mcp/clients.rs`) adds a `cutframe` server, launching
+`"<this executable>" --mcp`, to the client's per-user MCP settings. No client is started, no account
+is needed and nothing leaves the computer.
+
+| Client | File | Used by | Extra keys we set |
+|---|---|---|---|
+| ChatGPT / Codex | `~/.codex/config.toml` (`$CODEX_HOME` when set) | ChatGPT desktop app, Codex CLI, Codex IDE extension | `tool_timeout_sec = 330` |
+| Cursor | `~/.cursor/mcp.json` | the editor; its documentation (2026-12-31) redirects to Grok Build's, whose Agents Window and terminal UI read the same file | `type: "stdio"` |
+| Antigravity | `~/.gemini/config/mcp_config.json` | the app, the IDE and the CLI | `timeoutSeconds: 330` |
+| Gemini CLI | `~/.gemini/settings.json` | Gemini CLI (it starts servers only in trusted folders) | — |
+| Grok Build | `~/.grok/config.toml` | the `grok` terminal UI | — |
+
+- **Files, not deeplinks.** Only Cursor documents an install link; a file works the same way for all
+  five, needs no running client and can be tested without one.
+- **The rest of the file stays as it is.** JSON is changed as text around our entry (order, number
+  format and line breaks of everything else survive); TOML goes through `toml_edit`, which keeps
+  comments. An existing `cutframe` entry keeps its other keys (`env`, chosen tools, a timeout); only
+  the command and arguments are refreshed and a "disabled" switch is cleared. The write is atomic.
+- **A file we cannot parse is not touched** (also JSON with comments): `invalidClientConfig`, and the
+  tab names the file and points to the manual setup.
+- **Timeouts.** `generate_captions` and `export_video` may wait up to 300 s; Codex cancels a call
+  after 60 s and Antigravity after 180 s by default.
+- **"Not found on this computer" is a hint, not a lock:** the button also works before the client is
+  installed. "Added" means that the file starts this installation, not that the client has been
+  restarted.
+- **Not possible:** ChatGPT, Gemini and Grok in a web browser reach only servers on the internet.
+  Cutframe opens no network port (§7), so they cannot connect.
+- **Tests:** unit tests of the edits in `clients.rs`; `08-preferences-locale.spec.ts` clicks all five
+  buttons and starts the server from what was written. The e2e build uses `<data dir>/home` instead
+  of the home folder, so no test touches the settings of the programs on the computer.

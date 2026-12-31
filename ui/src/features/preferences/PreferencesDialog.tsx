@@ -21,6 +21,7 @@ import { openDialog } from "@/lib/dialogs";
 import { useAppStore } from "@/stores/appStore";
 import { type PreferencesTab, useUiStore } from "@/stores/uiStore";
 
+import { AiClients } from "./AiClients";
 import { refreshMcpStatus, setMcpEnabled, useMcpStore } from "./mcpStore";
 
 import {
@@ -731,6 +732,8 @@ function IntegrationsTab() {
           </p>
         )}
       </section>
+
+      <AiClients />
 
       {configs && (
         <details>

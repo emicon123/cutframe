@@ -744,14 +744,14 @@ describe("AI menu", () => {
     const home = ctx({ editorOpen: false });
     expect(itemsOf(home, "ai").slice(0, 2)).toMatchObject([
       { id: "ai-connector", disabled: false, checked: false },
-      { id: "connect-claude-desktop", disabled: false },
+      { id: "connect-ai-programs", disabled: false },
     ]);
     expect(item(ctx({ aiConnector: true }), "ai-connector")?.checked).toBe(true);
     expect(item(home, "auto-captions")?.disabled).toBe(true);
   });
 
   it("opens Preferences on the AI connector tab", () => {
-    getAction("connect-claude-desktop").run();
+    getAction("connect-ai-programs").run();
     expect(useUiStore.getState()).toMatchObject({ preferencesOpen: true, preferencesTab: "integrations" });
     getAction("preferences").run();
     expect(useUiStore.getState().preferencesTab).toBe("general");

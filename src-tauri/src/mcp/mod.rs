@@ -1,6 +1,7 @@
 //! Local MCP bridge lifecycle, configuration persistence, and client snippet generation.
 
 mod bridge;
+pub mod clients;
 pub mod extension;
 mod handlers;
 
@@ -14,7 +15,7 @@ use uuid::Uuid;
 
 use crate::ipc::IpcError;
 use crate::ipc::events::McpStatusChanged;
-use crate::ipc::types::{McpClientConfigs, McpStatus};
+use crate::ipc::types::{AiClient, AiClientState, McpClientConfigs, McpStatus};
 
 const CONFIG_FILE_NAME: &str = "mcp.json";
 
@@ -167,6 +168,18 @@ impl McpState {
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// The clients that connect with one click, and whether they start this installation.
+pub fn ai_clients() -> Result<Vec<AiClientState>, IpcError> {
+    let exe = resolve_mcp_executable();
+    Ok(clients::ClientHome::resolve()?.states(&exe.to_string_lossy()))
+}
+
+/// Adds this installation to the client's own configuration.
+pub fn connect_ai_client(client: AiClient) -> Result<AiClientState, IpcError> {
+    let exe = resolve_mcp_executable();
+    clients::ClientHome::resolve()?.connect(client, &exe.to_string_lossy())
 }
 
 fn generate_token() -> String {

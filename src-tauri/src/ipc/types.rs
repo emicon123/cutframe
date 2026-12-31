@@ -2509,6 +2509,32 @@ pub struct McpClientConfigs {
     pub antigravity_json: String,
 }
 
+/// An AI client that `connect_ai_client` can set up (design `mcp-server.md` §11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum AiClient {
+    /// The ChatGPT desktop app, the Codex CLI and the Codex IDE extension (one shared file).
+    Codex,
+    Cursor,
+    Antigravity,
+    GeminiCli,
+    /// Grok Build.
+    Grok,
+}
+
+/// Whether an AI client on this computer is set up to start this installation of Cutframe.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AiClientState {
+    pub client: AiClient,
+    /// The client's settings were found on this computer; only a hint.
+    pub detected: bool,
+    /// Its configuration starts this installation (`<this exe> --mcp`).
+    pub connected: bool,
+    /// The client's own configuration file.
+    pub config_path: String,
+}
+
 /// The downloaded Claude Desktop extension (design `mcp-server.md` §10).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]

@@ -38,15 +38,16 @@ use uuid::Uuid;
 use super::IpcError;
 use super::events::{PlaybackTick, PreviewLayout};
 use super::types::{
-    AboutInfo, AddHighlightsRequest, AppInfo, AttachRegionRequest, AutoReframeRequest,
-    BuildProfile, CacheInfo, ClaudeExtension, ClipValues, ContentMatch, ContentQuery,
-    ContentSearchStatus, CutoutModelInfo, CutoutStates, EffectInfo, ExportCapabilities,
-    ExportCheck, ExportRange, ExportSettings, FaceBlurRequest, FollowRegionRequest, FontFamilyInfo,
-    FontImport, JobId, JobList, McpClientConfigs, McpStatus, MetadataView, ObjectRemovalRequest,
-    ObjectTrackingRequest, PlaybackTarget, PreviewCursor, PreviewMode, PreviewOverlay,
-    PreviewQuality, PreviewRect, PreviewView, ProjectState, ProxyStates, RecentProject,
-    RecoveryEntry, RegionBlurRequest, RenderCacheView, SeekMode, ShuttleKey, SpeechModel,
-    SpeechModelInfo, SubtitleImport, TextTemplate, TranscriptionSettings, UpdateInfo, VoiceInfo,
+    AboutInfo, AddHighlightsRequest, AiClient, AiClientState, AppInfo, AttachRegionRequest,
+    AutoReframeRequest, BuildProfile, CacheInfo, ClaudeExtension, ClipValues, ContentMatch,
+    ContentQuery, ContentSearchStatus, CutoutModelInfo, CutoutStates, EffectInfo,
+    ExportCapabilities, ExportCheck, ExportRange, ExportSettings, FaceBlurRequest,
+    FollowRegionRequest, FontFamilyInfo, FontImport, JobId, JobList, McpClientConfigs, McpStatus,
+    MetadataView, ObjectRemovalRequest, ObjectTrackingRequest, PlaybackTarget, PreviewCursor,
+    PreviewMode, PreviewOverlay, PreviewQuality, PreviewRect, PreviewView, ProjectState,
+    ProxyStates, RecentProject, RecoveryEntry, RegionBlurRequest, RenderCacheView, SeekMode,
+    ShuttleKey, SpeechModel, SpeechModelInfo, SubtitleImport, TextTemplate, TranscriptionSettings,
+    UpdateInfo, VoiceInfo,
 };
 use super::types::{AudioInput, InputChannel, RecorderInfo};
 use crate::archive;
@@ -3126,6 +3127,25 @@ pub fn get_mcp_client_configs(mcp: State<'_, crate::mcp::McpState>) -> McpClient
 pub async fn install_claude_extension(app: AppHandle) -> Result<ClaudeExtension, IpcError> {
     let downloads = app.path().download_dir()?;
     crate::mcp::extension::install(&downloads).await
+}
+
+/// The AI clients that connect with one click, and which of them already start this installation.
+/// Errors: `unavailable` when the home folder is unknown.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn get_ai_clients() -> Result<Vec<AiClientState>, IpcError> {
+    crate::mcp::ai_clients()
+}
+
+/// Adds the `cutframe` MCP server to the client's own per-user configuration file and keeps
+/// everything else in it. Errors: `invalidClientConfig` when the file cannot be parsed (it is left
+/// alone), `io` when it cannot be read or written.
+#[tauri::command]
+#[specta::specta]
+#[tracing::instrument(skip_all, err(Debug, level = "warn"))]
+pub fn connect_ai_client(client: AiClient) -> Result<AiClientState, IpcError> {
+    crate::mcp::connect_ai_client(client)
 }
 
 /// Validates and replaces all preferences, writes the file, applies them (autosave interval, cache

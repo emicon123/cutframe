@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   type CacheInfo,
+  type AiClient,
+  type AiClientState,
   type McpClientConfigs,
   type McpStatus_Serialize,
   mockCommands,
@@ -352,11 +354,69 @@ const clientConfigs: McpClientConfigs = {
   antigravityJson: '{ "mcpServers": { "cutframe": {} } }',
 };
 
+const aiClient = (client: AiClient, detected: boolean, connected = false): AiClientState => ({
+  client,
+  detected,
+  connected,
+  configPath: `C:\\Users\\me\\${client}`,
+});
+const aiClients = [aiClient("codex", true), aiClient("cursor", true, true), aiClient("grok", false)];
+
 describe("AI connector tab", () => {
+  it("connects an AI program with one click", async () => {
+    const calls: string[] = [];
+    setup({
+      getMcpStatus: () => mcpStatus(false, false),
+      getAiClients: () => aiClients,
+      getMcpClientConfigs: () => clientConfigs,
+      setMcpEnabled: ({ enabled }) => {
+        calls.push(`enabled ${enabled}`);
+        return mcpStatus(enabled, enabled);
+      },
+      connectAiClient: ({ client }) => {
+        calls.push(client);
+        return aiClient(client, true, true);
+      },
+    });
+    await openTab(t.preferences.tabs.integrations);
+    const { programs } = t.preferences.integrations;
+    const button = await screen.findByTestId("preferences-mcp-connect-codex");
+    await waitFor(() => expect(button).toHaveProperty("disabled", false));
+    expect(screen.queryByTestId("preferences-mcp-connect-cursor")).toBeNull();
+    expect(screen.getByTestId("preferences-mcp-program-grok").textContent).toContain(programs.notDetected);
+
+    fireEvent.click(button);
+
+    expect(await screen.findByText(programs.next.codex)).toBeDefined();
+    expect(screen.queryByTestId("preferences-mcp-connect-codex")).toBeNull();
+    expect(calls).toEqual(["enabled true", "codex"]);
+  });
+
+  it("names the settings file it could not change", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    setup({
+      getMcpStatus: () => mcpStatus(true, true),
+      getAiClients: () => aiClients,
+      getMcpClientConfigs: () => clientConfigs,
+      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- an `IpcError`
+      connectAiClient: () => Promise.reject({ kind: "invalidClientConfig", message: "line 1" }),
+    });
+    await openTab(t.preferences.tabs.integrations);
+    const button = await screen.findByTestId("preferences-mcp-connect-grok");
+    await waitFor(() => expect(button).toHaveProperty("disabled", false));
+    fireEvent.click(button);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(t.errors.kinds.invalidClientConfig);
+    expect(alert.textContent).toContain(aiClient("grok", false).configPath);
+    expect(screen.getByTestId("preferences-mcp-connect-grok")).toBeDefined();
+  });
+
   it("turns the bridge on and shows the client snippets", async () => {
     const toggled: boolean[] = [];
     setup({
       getMcpStatus: () => mcpStatus(false, false),
+      getAiClients: () => aiClients,
       getMcpClientConfigs: () => clientConfigs,
       setMcpEnabled: ({ enabled }) => {
         toggled.push(enabled);
@@ -388,6 +448,7 @@ describe("AI connector tab", () => {
       const path = "C:\\Users\\me\\Downloads\\cutframe.mcpb";
       setup({
         getMcpStatus: () => mcpStatus(false, false),
+        getAiClients: () => aiClients,
         getMcpClientConfigs: () => clientConfigs,
         setMcpEnabled: ({ enabled }) => {
           calls.push(`enabled ${enabled}`);
@@ -415,7 +476,11 @@ describe("AI connector tab", () => {
   // tabs, close button, Cancel and Save were all off screen and the modal looked like a hang.
   // jsdom has no layout, so this pins the structure that keeps them on screen.
   it("scrolls the tab body and keeps the buttons outside it", async () => {
-    setup({ getMcpStatus: () => mcpStatus(false, false), getMcpClientConfigs: () => clientConfigs });
+    setup({
+      getMcpStatus: () => mcpStatus(false, false),
+      getAiClients: () => aiClients,
+      getMcpClientConfigs: () => clientConfigs,
+    });
     await openTab(t.preferences.tabs.integrations);
     await screen.findByTestId("preferences-mcp-toggle");
 
@@ -436,6 +501,7 @@ describe("AI connector tab", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     setup({
       getMcpStatus: () => mcpStatus(false, false),
+      getAiClients: () => aiClients,
       getMcpClientConfigs: () => clientConfigs,
       // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- an `IpcError`
       setMcpEnabled: () => Promise.reject({ kind: "unavailable", message: "pipe in use" }),

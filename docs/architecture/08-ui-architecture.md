@@ -140,7 +140,8 @@ flowchart LR
 - The main menu (`MENUS` in `features/editor/actions.ts`) is File, Edit, Clip, Insert, AI, View and
   Help. An entry is an action or a submenu of actions (moving clips, keyframes, compound clip,
   shape), which keeps each menu short enough for a small screen. The AI menu has the connector's
-  switch (`mcpStore.ts`), *Connect to Claude Desktop…* (Preferences on the AI connector tab) and the
+  switch (`mcpStore.ts`), *Connect Claude, ChatGPT, Gemini, Grok…* (Preferences on the AI connector tab, with one
+  button per program in `AiClients.tsx`) and the
   functions that run on this computer; those for clips follow the rules of the clip menu
   (`aiActions.ts`).
 - `TopBar` shows the project name, the main menu and undo/redo buttons built from the action

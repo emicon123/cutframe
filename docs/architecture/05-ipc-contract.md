@@ -591,6 +591,8 @@ project while the home screen shows brings the editor up.
 | `getMcpStatus` | — | `McpStatus` | `{ enabled, listening, endpoint?, error? }`; `mcpStore.ts` reads it at startup, for the AI menu and the Preferences tab |
 | `setMcpEnabled` | `enabled: bool` | `McpStatus` | Writes `mcp.json`, starts or stops the bridge, emits `mcp-status-changed`; `io` when the file cannot be written, `unavailable` when the bridge cannot listen (the returned status carries the reason) |
 | `getMcpClientConfigs` | — | `McpClientConfigs` | Ready-to-paste snippets for Claude Desktop, Claude Code, Codex and Antigravity, all launching `"<this exe>" --mcp` |
+| `getAiClients` | — | `AiClientState[]` | ChatGPT/Codex, Cursor, Antigravity, Gemini CLI and Grok Build: `{ client, detected, connected, configPath }`; `connected` = its configuration starts this executable |
+| `connectAiClient` | `client: AiClient` | `AiClientState` | Adds `cutframe` to the client's own per-user MCP settings and keeps the rest of the file (`mcp-server.md` §11). `invalidClientConfig` when the file cannot be parsed (left alone), `io` when it cannot be read or written |
 | `installClaudeExtension` | — | `ClaudeExtension` | Downloads this version's `.mcpb` from the GitHub release into Downloads (checked against the published SHA-256) and opens it in Claude Desktop, which asks before installing: `{ path, opened }`; `opened: false` when Claude Desktop is not found (the file manager shows the file). `network` when the download fails or its checksum is wrong, `io` when it cannot be written |
 
 ## 5. Errors

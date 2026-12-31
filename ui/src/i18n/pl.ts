@@ -1,4 +1,4 @@
-import { MAX_IMPORT_FILES } from "@/bindings";
+import { type AiClient, MAX_IMPORT_FILES } from "@/bindings";
 
 import type { McpClient } from "./en";
 import type { Translations } from "./types";
@@ -65,7 +65,7 @@ export const pl: Translations = {
   },
   ai: {
     connector: "Łącznik AI (MCP) włączony",
-    connectClaude: "Połącz z Claude Desktop…",
+    connectPrograms: "Połącz z Claude, ChatGPT, Gemini, Grok…",
     contentSearch: "Szukaj ujęć po treści",
     removeBackground: "Usuń tło…",
     retouch: "Retusz twarzy i sylwetki…",
@@ -439,6 +439,33 @@ export const pl: Translations = {
         notFound: "Nie znaleziono Claude Desktop na tym komputerze. Pobrany plik jest pokazany w folderze.",
         manual: (path: string) =>
           `Jeśli Claude nie pokazuje instalacji: w Claude Desktop otwórz Ustawienia → Rozszerzenia → Ustawienia zaawansowane → Zainstaluj rozszerzenie i wskaż ${path}`,
+      },
+      programs: {
+        title: "Połącz z ChatGPT, Cursor, Antigravity, Gemini lub Grok",
+        description:
+          "Jedno kliknięcie włącza łącznik i dopisuje Cutframe do ustawień programu. Pozostałe jego ustawienia się nie zmieniają.",
+        connect: "Połącz",
+        connectTo: (name: string) => `Połącz z ${name}`,
+        connected: "Dodano",
+        notDetected: "nie znaleziono na tym komputerze",
+        names: {
+          codex: "ChatGPT i Codex",
+          cursor: "Cursor",
+          antigravity: "Antigravity",
+          geminiCli: "Gemini CLI",
+          grok: "Grok Build",
+        } satisfies Record<AiClient, string>,
+        next: {
+          codex:
+            "Uruchom ponownie aplikację ChatGPT, Codex lub edytor kodu, a potem poproś o zmontowanie filmu.",
+          cursor: "Uruchom ponownie Cursor. Jeśli zapyta, zezwól na serwer cutframe w jego ustawieniach MCP.",
+          antigravity: "Uruchom ponownie Antigravity, a potem poproś o zmontowanie filmu.",
+          geminiCli:
+            "Uruchom ponownie Gemini CLI w folderze, któremu ufasz; polecenie /mcp pokaże połączenie.",
+          grok: "Uruchom ponownie Grok Build albo wpisz w nim /mcps i naciśnij r.",
+        } satisfies Record<AiClient, string>,
+        webHint:
+          "ChatGPT, Gemini i Grok w przeglądarce nie mogą się połączyć: Cutframe jest dostępny tylko dla programów na tym komputerze.",
       },
       otherClients: "Konfiguracja ręczna i inne programy AI",
       clientsHint:
@@ -933,6 +960,8 @@ export const pl: Translations = {
       network:
         "Pobieranie nie powiodło się. Sprawdź połączenie z internetem i spróbuj ponownie: pobieranie wznowi się od miejsca przerwania",
       modelRejected: "Pobrany model był uszkodzony i został usunięty. Spróbuj ponownie",
+      invalidClientConfig:
+        "Cutframe nie może bezpiecznie zmienić pliku ustawień tego programu, więc nic w nim nie zmieniono. Użyj konfiguracji ręcznej poniżej.",
       invalidSubtitles: "Plik nie zawiera napisów, których można użyć",
       invalidLut: "Plik nie jest obsługiwanym plikiem LUT 3D .cube",
       microphoneBlocked: `Dostęp do mikrofonu jest zablokowany. W Windows włącz Ustawienia > Prywatność i ochrona > Mikrofon > Zezwalaj aplikacjom klasycznym na dostęp do mikrofonu. W macOS zezwól aplikacji ${APP_NAME} w Ustawieniach systemowych > Prywatność i ochrona > Mikrofon`,
