@@ -183,9 +183,13 @@ fn a_failing_encoder_is_replaced_and_a_cancel_stops() {
         let range = Time::ZERO..ms(200);
         make_upscaled(&gpu, &model, &source, range, encoders, &path, observer)
     };
-    // Not in the pinned FFmpeg.
+    // The other platform's encoder: not in this one's FFmpeg.
     let missing = EncoderCandidate {
-        kind: EncoderKind::VideoToolbox,
+        kind: if cfg!(target_os = "macos") {
+            EncoderKind::MfSoftware
+        } else {
+            EncoderKind::VideoToolbox
+        },
         ..OPENH264
     };
     let made = make(&[missing, OPENH264], &Observer::default()).unwrap();
