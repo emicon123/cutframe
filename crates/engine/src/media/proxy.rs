@@ -8,18 +8,15 @@
 //! [`DerivedStore`](super::derived::DerivedStore). Only the preview reads it
 //! (`ReaderPool::for_preview`).
 
-use std::collections::VecDeque;
 use std::ffi::{CString, c_int};
 use std::path::Path;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use app_core::media::{MediaInfo, MediaKind, VideoStreamInfo};
 use app_core::{FrameRate, MediaAsset, Time};
-use rsmpeg::avcodec::AVPacket;
 use rsmpeg::avutil::AVFrame;
-use rsmpeg::error::RsmpegError;
 use rsmpeg::ffi;
 
 use super::derived::{DerivedFile, PartialFile, StoreError};
@@ -29,21 +26,16 @@ use super::input::error_string;
 use super::probe::ts_to_time;
 use super::reader::VideoReader;
 use super::readers::software_decode_threads;
+use super::short_gop::ShortGopWriter;
 use crate::color::ColorRange;
-use crate::export::encoders::{
-    BFrames, ComGuard, EncoderCandidate, EncoderSettings, OpenEncoder, OptionSet, open_encoder,
-};
-use crate::export::mux::{CHROMA_LOCATION, ColorTags, Muxer, StreamError};
-use crate::export::nv12::{YuvLayout, alloc_video_frame};
+use crate::export::encoders::{BFrames, ComGuard, EncoderCandidate, EncoderSettings, OptionSet};
+use crate::export::mux::{CHROMA_LOCATION, ColorTags, StreamError};
 use crate::export::plan::VideoCodec;
 
 /// Longest side of a proxy in pixels.
 pub const PROXY_LONG_SIDE: u32 = 1920;
 /// Frames from keyframe to keyframe: a seek decodes at most this many.
 pub const PROXY_GOP: u32 = 10;
-
-/// How long an encoder may keep saying "try again" without a packet.
-const ENCODER_STALL: Duration = Duration::from_secs(10);
 
 /// Whether a media can have a proxy, and whether it gets one without asking.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -88,7 +80,7 @@ pub fn estimated_bytes(info: &MediaInfo) -> u64 {
 }
 
 /// 30 when unknown.
-fn frames_per_second(video: &VideoStreamInfo) -> f64 {
+pub(super) fn frames_per_second(video: &VideoStreamInfo) -> f64 {
     video.frame_rate.map_or(30.0, |rate| rate.as_f64())
 }
 
@@ -115,7 +107,7 @@ fn video_kbps(video: &VideoStreamInfo) -> u32 {
 /// The frame rate the encoder plans its bitrate with: the common rate nearest to the source's
 /// average (which may be any fraction for variable frame rates). The file's timing does not
 /// depend on it.
-fn encoder_rate(video: &VideoStreamInfo) -> FrameRate {
+pub(super) fn encoder_rate(video: &VideoStreamInfo) -> FrameRate {
     let fps = frames_per_second(video);
     let distance = |rate: u32| (f64::from(rate) / fps.max(0.1)).ln().abs();
     [10, 15, 24, 25, 30, 48, 50, 60, 90, 100, 120, 240]
@@ -267,7 +259,7 @@ pub fn make_proxy(
             ..*candidate
         };
         let started = Instant::now();
-        match Attempt::run(asset, video, candidate, out.path(), obs) {
+        match copy(asset, video, candidate, out.path(), obs) {
             Ok(done) => {
                 tracing::info!(
                     media = %asset.id, encoder = ?candidate.kind, frames = done.frames,
@@ -297,178 +289,86 @@ struct Done {
 }
 
 /// One pass over the source with one encoder.
-struct Attempt {
-    encoder: OpenEncoder,
-    muxer: Muxer,
-    /// Timestamp and duration (source ticks, from the first frame) of the frames whose packets
-    /// have not come out yet. Without B-frames packet `n` is frame `n`.
-    pending: VecDeque<(i64, i64)>,
-    packets: i64,
-}
+fn copy(
+    asset: &MediaAsset,
+    video: &VideoStreamInfo,
+    candidate: EncoderCandidate,
+    path: &Path,
+    obs: &dyn ProxyObserver,
+) -> Result<Done, ProxyError> {
+    let size = proxy_size(video);
+    let settings = EncoderSettings {
+        width: size.0,
+        height: size.1,
+        frame_rate: encoder_rate(video),
+        video_kbps: video_kbps(video),
+        gop: PROXY_GOP,
+        b_frames: BFrames::None,
+        color: color_tags(video),
+    };
+    let mut source = VideoReader::open_with(
+        Path::new(&asset.path.absolute),
+        video.stream_index,
+        asset.info.origin,
+        obs.cancel_flag(),
+        |stream| super::decode::open_decoder_with_threads(stream, software_decode_threads()),
+    )?;
+    source.start_at_keyframe();
+    let time_base = source.time_base();
+    let mut writer = ShortGopWriter::create(path, candidate, settings, time_base)?;
+    let layout = writer.layout();
+    let mut picture = writer.picture()?;
 
-impl Attempt {
-    fn run(
-        asset: &MediaAsset,
-        video: &VideoStreamInfo,
-        candidate: EncoderCandidate,
-        path: &Path,
-        obs: &dyn ProxyObserver,
-    ) -> Result<Done, ProxyError> {
-        let size = proxy_size(video);
-        let color = color_tags(video);
-        let settings = EncoderSettings {
-            width: size.0,
-            height: size.1,
-            frame_rate: encoder_rate(video),
-            video_kbps: video_kbps(video),
-            gop: PROXY_GOP,
-            b_frames: BFrames::None,
-            color,
-        };
-        let encoder =
-            open_encoder(candidate, &settings).map_err(|e| ProxyError::Encoder(e.to_string()))?;
-        let layout = YuvLayout::from_pixel_format(encoder.pixel_format)
-            .ok_or_else(|| ProxyError::Encoder("unexpected input format".into()))?;
-        let mut picture =
-            alloc_video_frame(size, layout).map_err(|e| ProxyError::Encoder(e.to_string()))?;
-        color.apply_to_frame(&mut picture);
-
-        let mut source = VideoReader::open_with(
-            Path::new(&asset.path.absolute),
-            video.stream_index,
-            asset.info.origin,
-            obs.cancel_flag(),
-            |stream| super::decode::open_decoder_with_threads(stream, software_decode_threads()),
-        )?;
-        source.start_at_keyframe();
-        let time_base = source.time_base();
-        let muxer = Muxer::create_video_only(path, &encoder.context, color, time_base)?;
-        let mut this = Self {
-            encoder,
-            muxer,
-            pending: VecDeque::new(),
-            packets: 0,
-        };
-
-        let duration = asset.info.duration.unwrap_or(Time::ZERO).as_seconds_f64();
-        let mut scaler: Option<FrameScaler> = None;
-        // First and last timestamp in ticks of the source.
-        let mut first: Option<i64> = None;
-        let mut last = 0i64;
-        let mut frames = 0u32;
-        loop {
-            obs.checkpoint();
-            if obs.cancel_flag().load(Ordering::Relaxed) {
-                return Err(ProxyError::Cancelled);
-            }
-            let Some((_, frame)) = source.next_frame()? else {
-                break;
-            };
-            // As the readers do: a frame without a (later) timestamp follows the previous one.
-            let ts = match (frame.best_effort_timestamp, first) {
-                (ffi::AV_NOPTS_VALUE, None) => 0,
-                (ffi::AV_NOPTS_VALUE, Some(_)) => last + 1,
-                (ts, None) => ts,
-                (ts, Some(_)) => ts.max(last + 1),
-            };
-            let start = *first.get_or_insert(ts);
-            last = ts;
-            let scaler = match &mut scaler {
-                Some(scaler) if scaler.fits(&frame) => scaler,
-                slot => slot.insert(FrameScaler::new(&frame, size, layout.pixel_format())?),
-            };
-            // An encoder may still hold the previous picture.
-            picture
-                .make_writable()
-                .map_err(|e| ProxyError::Encoder(e.to_string()))?;
-            scaler.scale(&frame, &mut picture)?;
-            picture.set_pts(i64::from(frames));
-            this.pending.push_back((ts - start, frame.duration.max(1)));
-            this.encode(Some(&picture))?;
-            frames += 1;
-            if duration > 0.0 {
-                let done = ts_to_time(ts, time_base).unwrap_or(Time::ZERO) - asset.info.origin;
-                obs.progress((done.as_seconds_f64() / duration).clamp(0.0, 1.0) as f32);
-            }
+    let duration = asset.info.duration.unwrap_or(Time::ZERO).as_seconds_f64();
+    let mut scaler: Option<FrameScaler> = None;
+    // First and last timestamp in ticks of the source.
+    let mut first: Option<i64> = None;
+    let mut last = 0i64;
+    loop {
+        obs.checkpoint();
+        if obs.cancel_flag().load(Ordering::Relaxed) {
+            return Err(ProxyError::Cancelled);
         }
-        let Some(first) = first else {
-            return Err(ProxyError::Media(MediaError::new(
-                MediaErrorKind::Damaged,
-                "the video stream has no frames",
-            )));
+        let Some((_, frame)) = source.next_frame()? else {
+            break;
         };
-        this.encode(None)?;
-        if !this.pending.is_empty() {
-            return Err(ProxyError::Encoder(format!(
-                "{} frames came back without a packet",
-                this.pending.len()
-            )));
-        }
-        this.muxer.finish()?;
-        let start = ts_to_time(first, time_base).unwrap_or(asset.info.origin) - asset.info.origin;
-        Ok(Done {
-            start,
-            size,
-            frames,
-        })
-    }
-
-    /// Sends `picture` (`None`: the flush, which waits for every packet) and muxes the packets
-    /// that are ready.
-    fn encode(&mut self, picture: Option<&AVFrame>) -> Result<(), ProxyError> {
-        let failed = |what: &str, err: RsmpegError| ProxyError::Encoder(format!("{what}: {err}"));
-        let mut deadline = Instant::now() + ENCODER_STALL;
-        loop {
-            match self.encoder.context.send_frame(picture) {
-                Ok(()) => break,
-                Err(RsmpegError::SendFrameAgainError) if Instant::now() < deadline => {
-                    if !self.drain()?.0 {
-                        std::thread::sleep(Duration::from_micros(500));
-                    }
-                }
-                Err(err) => return Err(failed("send_frame", err)),
-            }
-        }
-        loop {
-            let (any, flushed) = self.drain()?;
-            if flushed || picture.is_some() {
-                return Ok(());
-            }
-            if any {
-                deadline = Instant::now() + ENCODER_STALL;
-            } else if Instant::now() > deadline {
-                return Err(ProxyError::Encoder("the encoder did not finish".into()));
-            }
-            std::thread::sleep(Duration::from_millis(1));
+        // As the readers do: a frame without a (later) timestamp follows the previous one.
+        let ts = match (frame.best_effort_timestamp, first) {
+            (ffi::AV_NOPTS_VALUE, None) => 0,
+            (ffi::AV_NOPTS_VALUE, Some(_)) => last + 1,
+            (ts, None) => ts,
+            (ts, Some(_)) => ts.max(last + 1),
+        };
+        let start = *first.get_or_insert(ts);
+        last = ts;
+        let scaler = match &mut scaler {
+            Some(scaler) if scaler.fits(&frame) => scaler,
+            slot => slot.insert(FrameScaler::new(&frame, size, layout.pixel_format())?),
+        };
+        // An encoder may still hold the previous picture.
+        picture
+            .make_writable()
+            .map_err(|e| ProxyError::Encoder(e.to_string()))?;
+        scaler.scale(&frame, &mut picture)?;
+        writer.write(&mut picture, ts - start, frame.duration.max(1))?;
+        if duration > 0.0 {
+            let done = ts_to_time(ts, time_base).unwrap_or(Time::ZERO) - asset.info.origin;
+            obs.progress((done.as_seconds_f64() / duration).clamp(0.0, 1.0) as f32);
         }
     }
-
-    /// Muxes the packets that are ready: whether there was one, and whether the encoder is
-    /// flushed.
-    fn drain(&mut self) -> Result<(bool, bool), ProxyError> {
-        let mut any = false;
-        loop {
-            match self.encoder.context.receive_packet() {
-                Ok(packet) => self.write(packet)?,
-                Err(RsmpegError::EncoderDrainError) => return Ok((any, false)),
-                Err(RsmpegError::EncoderFlushedError) => return Ok((any, true)),
-                Err(err) => return Err(ProxyError::Encoder(format!("receive_packet: {err}"))),
-            }
-            any = true;
-        }
-    }
-
-    fn write(&mut self, packet: AVPacket) -> Result<(), ProxyError> {
-        let in_order = packet.pts == self.packets;
-        let Some((pts, duration)) = self.pending.pop_front().filter(|_| in_order) else {
-            return Err(ProxyError::Encoder(format!(
-                "packet {} came back for frame {}",
-                self.packets, packet.pts
-            )));
-        };
-        self.packets += 1;
-        Ok(self.muxer.write_video_at(packet, pts, duration)?)
-    }
+    let Some(first) = first else {
+        return Err(ProxyError::Media(MediaError::new(
+            MediaErrorKind::Damaged,
+            "the video stream has no frames",
+        )));
+    };
+    let frames = writer.finish()?;
+    let start = ts_to_time(first, time_base).unwrap_or(asset.info.origin) - asset.info.origin;
+    Ok(Done {
+        start,
+        size,
+        frames,
+    })
 }
 
 /// swscale threads: scaling 4K is as much work as decoding it.

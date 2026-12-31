@@ -1,0 +1,11 @@
+2xNomosUni_compact_multijpg_ldl
+Copyright (c) Philip Hofmann
+
+Licensed under the Creative Commons Attribution 4.0 International License (CC BY 4.0).
+The licence text: https://creativecommons.org/licenses/by/4.0/legalcode
+Summary: https://creativecommons.org/licenses/by/4.0/
+
+Source: https://huggingface.co/Phips/2xNomosUni_compact_multijpg_ldl
+
+Changes: the weights were converted to 16-bit floats and to another file format for Cutframe.
+The author does not endorse Cutframe. The model comes without warranties; see section 5 of the licence.

@@ -17,7 +17,7 @@ use crate::jobs::HoldReason;
 use crate::jobs::tests::{FakeHost, Recorded};
 use crate::media_status::tests::asset_for;
 
-pub(super) fn open_h264(_: &EncoderFilter) -> ProbeReport {
+pub(crate) fn open_h264(_: &EncoderFilter) -> ProbeReport {
     ProbeReport::run_with(&EncoderFilter::default(), |kind, _| match kind {
         EncoderKind::OpenH264 => Ok(OptionSet::Full),
         _ => Err(engine::export::encoders::EncoderError::NotInBuild("fake")),

@@ -37,6 +37,7 @@ const video: MediaView_Serialize = {
   audio: null,
   animated: false,
   patch: false,
+  upscale: null,
   status: "online",
   usedBy: 0,
   previewVersion: "0123456789abcdef",

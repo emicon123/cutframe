@@ -14,6 +14,7 @@ export type MenuEntry =
   | "scene-cuts"
   | "auto-highlights"
   | "remove-object"
+  | "upscale"
   | "split-screen"
   | "render-preview"
   | "clear-preview"
@@ -42,6 +43,7 @@ const CLIP_MENU: readonly MenuEntry[] = [
   "scene-cuts",
   "auto-highlights",
   "remove-object",
+  "upscale",
   "-",
   "group",
   "ungroup",

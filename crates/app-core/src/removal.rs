@@ -112,9 +112,11 @@ impl Project {
         self.object_removals.iter().find(|r| r.id == id)
     }
 
-    /// Whether `media` holds the pixels of a removal: no media for the user to see.
+    /// Whether `media` holds the pixels of a removal or an enhanced version
+    /// ([`crate::upscale::Upscale::enhanced`]): no media for the user to see.
     pub fn is_patch(&self, media: MediaId) -> bool {
         self.object_removals.iter().any(|r| r.patch == media)
+            || self.upscales.iter().any(|u| u.enhanced == media)
     }
 
     /// Whether the video is still the one the patch was made for, and the patch is there.

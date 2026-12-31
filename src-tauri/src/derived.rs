@@ -542,7 +542,8 @@ impl From<ProxyError> for Problem {
     }
 }
 
-struct Observer<'a>(&'a JobContext);
+/// A job as the makers of preview copies and of larger videos see it.
+pub(crate) struct Observer<'a>(pub &'a JobContext);
 
 impl ProxyObserver for Observer<'_> {
     fn cancel_flag(&self) -> &AtomicBool {

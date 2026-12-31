@@ -170,6 +170,9 @@ smooths and thins.
 step of `interval`, squeezed to `size`: a key frame within half a step is taken without decoding further. A photo is one point.
 
 `media::patch::stored_frames` (object removal, task 0940) hands out the same frames in full size, as they are stored.
+`media::upscaled::make_upscaled` (task 0980, ADR-0019) makes each of them twice as large on the job's own GPU device (`engine::upscale`: the
+network in tiles, then a detail filter over time) and writes an H.264 file with `media::short_gop::ShortGopWriter`, which proxies use too:
+a keyframe every 10 frames, no B-frames, the source's timestamps, matrix and range.
 `source_frames(path, asset, range, long_side, cancel, visit)` (scene cuts, stabilisation, reframe, task 0770)
 visits every frame shown inside `range` once, with its real time span (`SourceFrame { time, until,
 picture }`): variable frame rates come out right, nothing is repeated or skipped. `vision::SceneDetector`

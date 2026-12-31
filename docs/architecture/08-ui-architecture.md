@@ -610,6 +610,15 @@ selections and is hidden when every selected clip's media has a one-channel audi
   it (`showObjectRemoval`). `features/removal/objectRemoval.ts` holds the one running job, the chosen area and the
   toasts; `startRemovalSync` (from `App`) feeds the events. "Remove object…" in the clip menu brings the section into
   view (`uiStore.removalRequested`).
+- **Upscale** (F4.05, task 0980, design `video-upscaling.md` §7, `UpscaleSection.tsx`, in Effects below *Remove
+  object*, for clips of a video file and freeze frames of one, not looping stickers): the new size (`MediaView.upscale`),
+  the button and a hint with the disk space, or the reason why it is off; progress, remaining time and Cancel while it
+  runs. With a `ClipView.upscale` a row says *Enhanced* or *Original*, with the eye (`showUpscale`) and *Remove*
+  (`removeUpscales`, all clips of the video); the button comes back only when it is not `complete`.
+  `features/upscale/upscale.ts` holds the one running job and the toasts. `startUpscaleSync` (from `App`) feeds
+  `jobProgress` and follows the job's state in `jobStore`: while it is not `running` the section says *Paused*, and that
+  time does not count for the estimate, which is shown from 5 % on. "Upscale…" in the clip menu brings the section into
+  view (`uiStore.upscaleRequested`).
 - **Cutout** (F4.01, F4.02, task 0930, design `local-cutout.md` §7, `CutoutSection.tsx`, before Mask, for clips of
   video and photo files): *Remove background* (the `cutout` package, first in the stack; off keeps its settings),
   edge, feather, invert; for one clip the subject (people, or a tracked object of a video) with *Track object* and,

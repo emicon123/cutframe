@@ -61,6 +61,7 @@ RenderPlan {
                     ),
                 },
                 patches: [],
+                upscale: None,
             },
             transform: Affine2 {
                 rows: [

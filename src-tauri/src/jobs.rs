@@ -286,6 +286,11 @@ impl JobKind {
                 yields: true,
                 ..own("cutout", BelowNormal, true)
             },
+            // Many times the length of the clip: playback, edits and exports go first.
+            Self::Upscale => KindPolicy {
+                yields: true,
+                ..own("upscale", BelowNormal, true)
+            },
             Self::Archive => own("archive", BelowNormal, true),
             Self::Export => own("export", BelowNormal, true),
             Self::EncoderProbe => own("encoder-probe", Normal, false),

@@ -100,7 +100,8 @@ use super::frames::{
 use super::fx::{FxRunner, LutStore};
 use super::matte::{LayerMattes, MatteTextures};
 use super::plan::{
-    Affine2, BackgroundPlan, LayerContent, LayerPlan, MattePlan, PatchPlan, RenderPlan, TextMeasure,
+    Affine2, BackgroundPlan, LayerContent, LayerPlan, MattePlan, PatchPlan, RenderPlan,
+    TextMeasure, UpscalePlan,
 };
 use super::retime::{Picture, Retimer};
 use crate::media::FrameData;
@@ -278,6 +279,8 @@ enum LayerKey {
     Neighbour(FrameId),
     /// The new pixels of a place where an object was taken out.
     Patch(FrameId),
+    /// The larger picture drawn instead of a source frame.
+    Larger(FrameId),
     /// The layer's matte, or an earlier one; `None` where there is none.
     Matte(Option<MatteId>),
     Missing,
@@ -308,11 +311,20 @@ enum Resolved {
 struct Target {
     frame: FrameRef,
     params: ConvertParams,
+    /// Drawn instead of `frame`: the same picture with more pixels.
+    base: Option<Larger>,
     patches: Vec<Patch>,
     /// Largest on-canvas size of the layers that use it, then the convert size.
     size: (u32, u32),
     /// The cache entry after the convert; `None` if the frame could not be converted.
     key: Option<CacheKey>,
+}
+
+/// The larger picture of one source frame, and how many times larger it is.
+#[derive(Debug, Clone)]
+struct Larger {
+    frame: FrameRef,
+    scale: u32,
 }
 
 /// The new pixels for one source frame, drawn over it when it is converted.
@@ -347,6 +359,72 @@ struct Shown {
     stale: bool,
 }
 
+/// The frames of a file that go with the source frames a layer shows.
+enum Beside {
+    /// The file has none of them.
+    Outside,
+    /// The one of the layer's own frame is not decoded yet.
+    Missing,
+    /// The file cannot be read.
+    Failed,
+    /// For each source frame its time in the file and the frame there; `None` outside the file, or while
+    /// a neighbour is decoded (`complete` is then false).
+    Found(Vec<Option<(Time, FrameRef)>>),
+}
+
+/// Looks up the frames of `media`, which starts at `start` and ends at `end` of the source, for the
+/// source frames `shown` of a layer (`main` is the layer's own).
+#[allow(clippy::too_many_arguments)]
+fn beside(
+    media: MediaId,
+    (start, end): (Time, Time),
+    shown: &[&FrameRef],
+    main: usize,
+    pace: Pace,
+    policy: FetchPolicy,
+    provider: &mut dyn FrameProvider,
+    complete: &mut bool,
+) -> Beside {
+    // The times in the file.
+    let wanted: Vec<Option<Time>> = shown
+        .iter()
+        .map(|frame| {
+            let pts = frame.pts()?;
+            (start..end)
+                .contains(&(pts + PATCH_SLACK))
+                .then(|| pts - start)
+        })
+        .collect();
+    if wanted.iter().all(Option::is_none) {
+        return Beside::Outside;
+    }
+    let at = shown[main].pts().map_or(Time::ZERO, |pts| pts - start);
+    let at = (at + PATCH_SLACK).clamp(Time::ZERO, end - start - Time::from_flicks(1));
+    let reach = |n: usize| u8::try_from(n).unwrap_or(u8::MAX);
+    let neighbours = (reach(main), reach(shown.len() - 1 - main));
+    let span = provider.video_span(media, at, neighbours, pace, policy);
+    let own = match span.frame {
+        FrameLookup::Exact(frame) => frame,
+        FrameLookup::Stale(_) | FrameLookup::Missing => return Beside::Missing,
+        FrameLookup::Failed(_) => return Beside::Failed,
+    };
+    *complete &= span.complete || shown.len() == 1;
+    let found: Vec<FrameRef> = span
+        .before
+        .into_iter()
+        .chain([own])
+        .chain(span.after)
+        .collect();
+    let frames = wanted.into_iter().map(|time| {
+        let time = time?;
+        let fits = |frame: &&FrameRef| frame.pts().is_some_and(|t| t <= time + PATCH_SLACK);
+        let frame = found.iter().rev().find(fits);
+        *complete &= frame.is_some();
+        Some((time, frame?.clone()))
+    });
+    Beside::Found(frames.collect())
+}
+
 /// Answer of [`patches_for`].
 enum Patched {
     /// For each frame, in order.
@@ -367,46 +445,26 @@ fn patches_for(
 ) -> Patched {
     let mut all = vec![Vec::new(); shown.len()];
     for plan in plans.iter().take(MAX_CLIP_REMOVALS) {
-        // The patch's times.
-        let wanted: Vec<Option<Time>> = shown
-            .iter()
-            .map(|frame| {
-                let pts = frame.pts()?;
-                (plan.covers(pts + PATCH_SLACK)).then(|| pts - plan.start)
-            })
-            .collect();
-        if wanted.iter().all(Option::is_none) {
-            continue;
-        }
-        let length = plan.end - plan.start;
-        let at = shown[main].pts().map_or(Time::ZERO, |pts| pts - plan.start);
-        let at = (at + PATCH_SLACK).clamp(Time::ZERO, length - Time::from_flicks(1));
-        let reach = |n: usize| u8::try_from(n).unwrap_or(u8::MAX);
-        let neighbours = (reach(main), reach(shown.len() - 1 - main));
-        let span = provider.video_span(plan.media, at, neighbours, pace, policy);
-        let own = match span.frame {
-            FrameLookup::Exact(frame) => frame,
-            FrameLookup::Stale(_) | FrameLookup::Missing => return Patched::Missing,
+        let found = match beside(
+            plan.media,
+            (plan.start, plan.end),
+            shown,
+            main,
+            pace,
+            policy,
+            provider,
+            complete,
+        ) {
+            Beside::Found(found) => found,
+            Beside::Missing => return Patched::Missing,
             // Nothing to show: the picture as it was filmed.
-            FrameLookup::Failed(_) => continue,
+            Beside::Outside | Beside::Failed => continue,
         };
-        *complete &= span.complete || shown.len() == 1;
-        let found: Vec<FrameRef> = span
-            .before
-            .into_iter()
-            .chain([own])
-            .chain(span.after)
-            .collect();
-        for (time, patches) in wanted.iter().zip(&mut all) {
-            let Some(time) = *time else { continue };
-            let fits = |frame: &&FrameRef| frame.pts().is_some_and(|t| t <= time + PATCH_SLACK);
-            let Some(frame) = found.iter().rev().find(fits) else {
-                *complete = false;
-                continue;
-            };
+        for (found, patches) in found.into_iter().zip(&mut all) {
+            let Some((time, frame)) = found else { continue };
             let (x, y) = plan.path.at(time + PATCH_SLACK);
             patches.push(Patch {
-                frame: frame.clone(),
+                frame,
                 rect: PatchRect {
                     x,
                     y,
@@ -417,6 +475,35 @@ fn patches_for(
         }
     }
     Patched::Ready(all)
+}
+
+/// The larger pictures of the source frames of a layer, in order. While they are decoded, and outside the
+/// stretch that has them, the source frames show (`complete` turns false in the first case).
+fn larger_for(
+    plan: &UpscalePlan,
+    shown: &[&FrameRef],
+    main: usize,
+    pace: Pace,
+    policy: FetchPolicy,
+    provider: &mut dyn FrameProvider,
+    complete: &mut bool,
+) -> Vec<Option<Larger>> {
+    let stretch = (plan.start, plan.end);
+    match beside(
+        plan.media, stretch, shown, main, pace, policy, provider, complete,
+    ) {
+        Beside::Found(found) => {
+            let larger = |(_, frame)| Larger {
+                frame,
+                scale: plan.scale,
+            };
+            found.into_iter().map(|f| f.map(larger)).collect()
+        }
+        outcome => {
+            *complete &= !matches!(outcome, Beside::Missing);
+            vec![None; shown.len()]
+        }
+    }
 }
 
 /// The picture of a layer with frame effects.
@@ -533,6 +620,8 @@ pub(super) struct CacheKey {
     pub frame: FrameId,
     pub size: (u32, u32),
     pub params: ConvertParams,
+    /// The larger picture it was made from instead.
+    pub base: Option<FrameId>,
     pub patches: u64,
 }
 
@@ -1984,9 +2073,14 @@ impl Compositor {
         let policy = self.config.policy;
         self.shown = None;
         let mut retimed = None;
-        let (plans, layer_pace): (&[PatchPlan], Pace) = match content {
-            LayerContent::Video { patches, pace, .. } => (patches, *pace),
-            _ => (&[], Pace::NORMAL),
+        let (plans, upscale, layer_pace): (&[PatchPlan], _, Pace) = match content {
+            LayerContent::Video {
+                patches,
+                upscale,
+                pace,
+                ..
+            } => (patches, upscale.as_ref(), *pace),
+            _ => (&[], None, Pace::NORMAL),
         };
         let (lookup, params) = match content {
             LayerContent::Video {
@@ -2062,6 +2156,21 @@ impl Compositor {
         };
         let shown: Vec<&FrameRef> = around.0.iter().chain([&frame]).chain(around.1).collect();
         let main = around.0.len();
+        let mut bases = vec![None; shown.len()];
+        if let Some(plan) = upscale {
+            let mut complete = true;
+            bases = larger_for(
+                plan,
+                &shown,
+                main,
+                layer_pace,
+                policy,
+                frames,
+                &mut complete,
+            );
+            // Softer for a moment, but the right picture.
+            outcome.stale_layers += u32::from(!complete);
+        }
         let mut patches = vec![Vec::new(); shown.len()];
         if !plans.is_empty() {
             let mut complete = true;
@@ -2085,15 +2194,19 @@ impl Compositor {
             if !complete && retimed.take().is_some() {
                 outcome.stale_layers += 1;
                 patches = vec![std::mem::take(&mut patches[main])];
+                bases = vec![bases[main].take()];
             }
         }
         self.keys.push(LayerKey::Frame(frame.id()));
         for patch in patches.iter().flatten() {
             self.keys.push(LayerKey::Patch(patch.frame.id()));
         }
+        for base in bases.iter().flatten() {
+            self.keys.push(LayerKey::Larger(base.frame.id()));
+        }
         let Some((before, after, time, work)) = retimed else {
-            let patches = patches.pop().unwrap_or_default();
-            return Resolved::Source(self.target(frame, patches, params, size));
+            let (base, patches) = (bases.pop().flatten(), patches.pop().unwrap_or_default());
+            return Resolved::Source(self.target(frame, base, patches, params, size));
         };
         for near in before.iter().chain(&after) {
             self.keys.push(LayerKey::Neighbour(near.id()));
@@ -2102,8 +2215,9 @@ impl Compositor {
             .into_iter()
             .chain([frame])
             .chain(after)
+            .zip(bases)
             .zip(patches)
-            .map(|(frame, patches)| self.target(frame, patches, params, size))
+            .map(|((frame, base), patches)| self.target(frame, base, patches, params, size))
             .collect();
         self.retimes.push(Retime {
             frames,
@@ -2116,17 +2230,22 @@ impl Compositor {
         Resolved::Retimed(self.retimes.len() - 1)
     }
 
-    /// The index in `targets` of `frame` with `patches`, drawn at `size` render pixels.
+    /// The index in `targets` of `frame` (or `base` in its place) with `patches`, drawn at `size` render pixels.
     fn target(
         &mut self,
         frame: FrameRef,
+        base: Option<Larger>,
         patches: Vec<Patch>,
         params: ConvertParams,
         size: (u32, u32),
     ) -> usize {
         let key = patch_key(&patches);
+        let base_key = base.as_ref().map(|b| b.frame.id());
         let same = |t: &Target| {
-            t.frame.id() == frame.id() && t.params == params && patch_key(&t.patches) == key
+            t.frame.id() == frame.id()
+                && t.params == params
+                && t.base.as_ref().map(|b| b.frame.id()) == base_key
+                && patch_key(&t.patches) == key
         };
         match self.targets.iter().position(same) {
             Some(index) => {
@@ -2138,6 +2257,7 @@ impl Compositor {
                 self.targets.push(Target {
                     frame,
                     params,
+                    base,
                     patches,
                     size,
                     key: None,
@@ -2177,11 +2297,14 @@ impl Compositor {
         let now = self.count;
         for index in 0..self.targets.len() {
             let target = &self.targets[index];
-            let size = convert_size(target.size, target.params.display_size);
+            let (width, height) = target.params.display_size;
+            let scale = target.base.as_ref().map_or(1, |base| base.scale);
+            let size = convert_size(target.size, (width * scale, height * scale));
             let key = CacheKey {
                 frame: target.frame.id(),
                 size,
                 params: target.params,
+                base: target.base.as_ref().map(|base| base.frame.id()),
                 patches: patch_key(&target.patches),
             };
             if self.cache.touch(&key, now) {
@@ -2207,8 +2330,9 @@ impl Compositor {
                 #[cfg(windows)]
                 FrameData::Gpu(surface) => Some(gpu_source(surface)),
             };
+            let drawn = target.base.as_ref().map_or(&target.frame, |b| &b.frame);
             // Without it the layer shows the placeholder.
-            let Some(source) = upload(&target.frame) else {
+            let Some(source) = upload(drawn) else {
                 continue;
             };
             let patches: Vec<(SourceTextures, &Patch)> = target
@@ -2232,7 +2356,7 @@ impl Compositor {
                 );
             }
             #[cfg(windows)]
-            for frame in [&target.frame]
+            for frame in [drawn]
                 .into_iter()
                 .chain(target.patches.iter().map(|p| &p.frame))
             {
@@ -3247,6 +3371,7 @@ mod tests {
                     pts: None,
                 },
                 size: (4, 4),
+                base: None,
                 patches: 0,
                 params: crate::render::ConvertParams {
                     matrix: None,
@@ -3305,6 +3430,7 @@ mod tests {
                 pts: Some(app_core::Time(pts)),
             },
             size: (4, 4),
+            base: None,
             patches: 0,
             params: crate::render::ConvertParams {
                 matrix: None,

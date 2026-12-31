@@ -216,6 +216,42 @@ fn large_media_is_video_above_1080p_without_a_proxy() {
 }
 
 #[test]
+fn a_larger_picture_costs_a_video_and_is_in_the_hash() {
+    let (video, enhanced) = (samples::video(1), samples::video(2));
+    let mut clip = Clip::from(ClipFields {
+        source: ClipSource::media_at(video.id, Time::ZERO),
+        ..Clip::color("V", Time::ZERO, ms(1000), Rgba8::BLACK).into()
+    });
+    let upscale = app_core::Upscale {
+        id: app_core::UpscaleId::new(),
+        media: video.id,
+        source_hash: video.fingerprint.hash.clone(),
+        enhanced: enhanced.id,
+        start: Time::ZERO,
+        end: ms(1000),
+        picture: (1920, 1080),
+        output: (3840, 2160),
+    };
+    clip.visual.get_or_insert_default().upscale = Some(upscale.id);
+    let mut project = project_of(vec![clip]);
+    project.media = vec![video, enhanced];
+    let cost = |project: &Project, large: &[MediaId]| {
+        let plan = build_plan_with(project, Time::ZERO, (640, 360), &mut NoText, catalog());
+        frame_cost(&plan, catalog(), &large.iter().copied().collect())
+    };
+    assert_eq!(cost(&project, &[]), 2);
+    project.upscales = vec![upscale.clone()];
+    assert_eq!(cost(&project, &[]), 4);
+    assert_eq!(cost(&project, &[upscale.enhanced]), 6);
+
+    let world = World::default();
+    let before = world.hashes(&project);
+    assert_eq!(before.len(), 1, "heavy enough");
+    project.media[1].fingerprint.hash = "other".into();
+    assert_ne!(world.hashes(&project), before);
+}
+
+#[test]
 fn heavy_runs_are_cut_every_five_seconds() {
     let world = World::default();
     let light = |start, len| Clip::color("L", start, len, Rgba8::BLACK);

@@ -55,6 +55,7 @@ flowchart LR
 | `luts` | `Vec<LutItem>` | Imported `.cube` LUTs (task 0540): `{ id: LutId, name, path: MediaPath }`, unique ids, non-blank names; referenced like media (relative path written on save), unused entries kept |
 | `motion_paths` | `Vec<MotionPath>` | Measured camera motion per media (task 0770, §6.5); omitted when empty |
 | `object_removals` | `Vec<ObjectRemoval>` | Objects taken out of videos (task 0940, §6.7); omitted when empty |
+| `upscales` | `Vec<Upscale>` | Larger pictures of videos (task 0980, §6.10); omitted when empty |
 
 `Project::new(name)` creates exactly one magnetic video main track ("Video 1") and one audio track
 ("Audio 1"), an empty media list and the default settings (1920×1080, 30 fps, 48 kHz).
@@ -504,6 +505,14 @@ Packages with a `matte` block: `cutout`, `person-outline`, `person-glow` and `pe
 chapters and checks YouTube's limits; `validate` accepts only what it produces (`ValidationError::Metadata`).
 A `Chapter { start, title }` is text, not a marker, and does not follow edits. `upload_text()` lays out the
 description field; `issues(duration)` lists what YouTube would object to and never blocks an edit.
+
+### 6.10 Larger pictures (task 0980, design `video-upscaling.md` §5)
+
+`upscale.rs`: `Project.upscales: Vec<Upscale>` (schema v28, at most 64). An upscale belongs to a stretch of a video (media time) and to its
+content (`source_hash`): `enhanced` is the project media with the picture, twice as wide and high, one frame per frame of the video.
+`VisualProps.upscale` names the one a clip shows; it may name nothing. `Project::upscale_of(clip)` gives the one that applies,
+`upscale_for` also one that could be shown again. `is_patch` is true for `enhanced`, so it is hidden from the user like a patch, and
+`RemoveMedia` of the video takes both along.
 
 ## 7. Media assets
 

@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::model::Project;
 use crate::validate::ValidationError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 27;
+pub const CURRENT_SCHEMA_VERSION: u32 = 28;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
@@ -171,6 +171,9 @@ fn migrate(mut value: Value, version: u32) -> Result<Value, LoadError> {
     if version < 27 {
         value = metadata_step(value, 27);
     }
+    if version < 28 {
+        value = upscale_step(value, 28);
+    }
     Ok(value)
 }
 
@@ -331,6 +334,16 @@ fn frame_fx_step(mut value: Value, to: u32) -> Value {
 /// and `VisualProps.removals` are optional on read, so this step only sets `schemaVersion` to `to`.
 /// The bump makes an older app refuse the file instead of dropping them on save.
 fn object_removal_step(mut value: Value, to: u32) -> Value {
+    if let Some(project) = value.as_object_mut() {
+        project.insert("schemaVersion".to_owned(), Value::from(to));
+    }
+    value
+}
+
+/// Videos made larger (design `video-upscaling.md` §5, task 0980): `Project.upscales` and
+/// `VisualProps.upscale` are optional on read, so this step only sets `schemaVersion` to `to`. The bump
+/// makes an older app refuse the file instead of dropping them on save.
+fn upscale_step(mut value: Value, to: u32) -> Value {
     if let Some(project) = value.as_object_mut() {
         project.insert("schemaVersion".to_owned(), Value::from(to));
     }
@@ -1844,15 +1857,38 @@ mod tests {
         ));
     }
 
-    /// The v27 fixture is exactly what this version writes: load → save gives the same JSON. It
-    /// has the YouTube texts.
+    /// The v28 fixture is exactly what this version writes: load → save gives the same JSON. Its video
+    /// clip shows an enhanced version.
     #[test]
-    fn loads_v27_fixture_and_writes_it_back_unchanged() {
+    fn loads_v28_fixture_and_writes_it_back_unchanged() {
+        let text = include_str!("../tests/fixtures/project-v28.json");
+        let loaded = load(text).unwrap();
+        assert_eq!(loaded.source_version, 28);
+        let project = loaded.project;
+        let written: Value = serde_json::from_str(&to_json(&project)).unwrap();
+        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        let shown = project.upscale_of(&project.tracks[0].clips[0]).unwrap();
+        assert_eq!((shown.picture, shown.output), ((1920, 1080), (3840, 2160)));
+        assert!(project.is_patch(shown.enhanced));
+
+        let bad = text.replace("3840", "3842");
+        assert_ne!(bad, text);
+        assert!(matches!(
+            load(&bad).unwrap_err(),
+            LoadError::Invalid(ValidationError::Upscale(_))
+        ));
+    }
+
+    /// The v27 fixture loads and saves as v28: only the version changes. It has the YouTube texts.
+    #[test]
+    fn loads_v27_fixture_and_only_changes_the_version() {
         let text = include_str!("../tests/fixtures/project-v27.json");
         let loaded = load(text).unwrap();
         assert_eq!(loaded.source_version, 27);
         let written: Value = serde_json::from_str(&to_json(&loaded.project)).unwrap();
-        assert_eq!(written, serde_json::from_str::<Value>(text).unwrap());
+        let mut expected = serde_json::from_str::<Value>(text).unwrap();
+        expected["schemaVersion"] = Value::from(CURRENT_SCHEMA_VERSION);
+        assert_eq!(written, expected);
         let metadata = &loaded.project.metadata;
         assert_eq!(metadata.title, "Weekend w Tatrach");
         assert_eq!(metadata.chapters[1].timestamp(), "00:12");

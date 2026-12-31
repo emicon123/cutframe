@@ -75,6 +75,7 @@ RenderPlan {
                     ),
                 },
                 patches: [],
+                upscale: None,
             },
             transform: Affine2 {
                 rows: [
@@ -185,6 +186,7 @@ RenderPlan {
                     ),
                 },
                 patches: [],
+                upscale: None,
             },
             transform: Affine2 {
                 rows: [

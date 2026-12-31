@@ -27,3 +27,4 @@ Sections: Status, Date, Context, Decision, Rationale (incl. rejected options), C
 | [0016](0016-object-removal-without-a-model.md) | Object removal without an AI model | Accepted |
 | [0017](0017-search-media-by-content.md) | Search media by content (SigLIP 2 via `tract-onnx`, CPU) | Accepted |
 | [0018](0018-local-segmentation-and-mattes.md) | Local segmentation (MODNet and SlimSAM via `tract-onnx`) and derived mattes | Accepted |
+| [0019](0019-local-video-upscaling.md) | Local video upscaling (a compact 2x model on our own wgpu compute runtime) | Accepted |

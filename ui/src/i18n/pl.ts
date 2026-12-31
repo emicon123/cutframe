@@ -250,6 +250,7 @@ export const pl: Translations = {
     autoReframe: "Automatyczne kadrowanie",
     sceneCuts: "Podziel na sceny",
     removeObject: "Usuń obiekt z wideo…",
+    upscale: "Zwiększ rozdzielczość…",
     syncByAudio: "Synchronizuj po dźwięku",
     audioSync: {
       synced: (clips: number) => `Zsynchronizowano ${count(clips, "klip", "klipy", "klipów")}`,
@@ -867,6 +868,9 @@ export const pl: Translations = {
       autoReframe: "Automatyczne kadrowanie",
       removeObject: "Usunięcie obiektu",
       restoreObject: "Przywrócenie obiektu",
+      upscale: "Zwiększenie rozdzielczości",
+      showOriginal: "Pokazanie oryginału",
+      removeUpscale: "Usunięcie ulepszonej wersji",
       setCutout: "Wycięcie",
       cutoutMarks: "Poprawienie wycięcia",
       setProjectMetadata: "Szczegóły filmu",
@@ -1047,6 +1051,7 @@ export const pl: Translations = {
         detectingFaces: "Wyszukiwanie twarzy",
         trackingObject: "Śledzenie obiektu",
         removingObject: "Usuwanie obiektu",
+        upscaling: "Zwiększanie rozdzielczości",
         indexingContent: "Przeglądanie mediów",
         detectingScenes: "Wyszukiwanie cięć scen",
         analyzingMotion: "Pomiar ruchu kamery",
@@ -1565,6 +1570,27 @@ export const pl: Translations = {
       hide: (name: string) => `Usuń ponownie: ${name}`,
       incomplete:
         "Klip jest teraz dłuższy i pokazuje fragmenty, w których obiekt nadal jest. Usuń go ponownie.",
+    },
+    /** Zwiększanie rozdzielczości (F4.05, zadanie 0980; projekt `video-upscaling.md` §7). */
+    upscale: {
+      title: "Zwiększanie rozdzielczości",
+      button: "Zwiększ rozdzielczość",
+      size: (from: string, to: string) => `${from} → ${to}`,
+      hint: (size: string) =>
+        `Tworzy ostrzejszą kopię na tym komputerze. Może to trwać wielokrotnie dłużej niż klip i zająć około ${size} na dysku. Drobne szczegóły mogą zostać zmyślone, więc mały tekst może wyjść błędnie.`,
+      running: "Zwiększanie rozdzielczości…",
+      busy: "Trwa zwiększanie rozdzielczości innego klipu.",
+      enhanced: "Ulepszony",
+      original: "Oryginał",
+      showOriginal: "Pokaż oryginał",
+      showEnhanced: "Pokaż ulepszony obraz",
+      remove: "Usuń ulepszoną wersję",
+      removeHint: "Dla wszystkich klipów z tego filmu. Plik zostaje w folderze „patches” projektu.",
+      incomplete: "Klip pokazuje teraz więcej, niż ulepszono. Zwiększ rozdzielczość ponownie.",
+      done: "Rozdzielczość klipu zwiększona",
+      failed: "Nie udało się zwiększyć rozdzielczości klipu",
+      unavailable:
+        "Potrzebna jest karta graficzna oraz film do 1920 pikseli bez HDR i przezroczystości, najwyżej 5 minut.",
     },
     framing: {
       title: "Stabilizacja i kadrowanie",

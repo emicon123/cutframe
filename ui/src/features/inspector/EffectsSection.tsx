@@ -4,7 +4,7 @@
  * down, remove and its settings: intensity and the package's parameters with widgets from the
  * manifest, keyframe diamonds on the animatable ones. Filters, `adjust`, the mask and the chroma
  * key are in the same list in the model but have their own tabs. Blur faces (F3.39) and the
- * tracked objects (F3.38) sit on top, with removing one from the video (F4.03); a row whose package has a point can follow a tracked object.
+ * tracked objects (F3.38) sit on top, with removing one from the video (F4.03) and upscaling (F4.05); a row whose package has a point can follow a tracked object.
  */
 import { ChevronDown, ChevronRight, ChevronUp, Diamond, Eye, EyeOff, Trash2 } from "lucide-react";
 import { use, useState } from "react";
@@ -65,6 +65,7 @@ import { useLookCatalog } from "./lookFields";
 import { RemovalSection } from "./RemovalSection";
 import { anyLocked, type InspectorItem, type SectionProps } from "./sections";
 import { TrackedObjectsSection } from "./TrackedObjectsSection";
+import { UpscaleSection } from "./UpscaleSection";
 
 const te = t.inspector.effects;
 
@@ -82,6 +83,7 @@ export function EffectsSection({ targets, project }: SectionProps) {
       <FaceBlurRow item={item} regions={project.trackedRegions} />
       <TrackedObjectsSection item={item} regions={project.trackedRegions} />
       <RemovalSection item={item} regions={project.trackedRegions} />
+      <UpscaleSection item={item} />
       <AddEffect clip={item.clip.id} effects={effects} disabled={disabled} />
       {entries.length === 0 ? (
         <p className="text-xs text-muted-foreground" data-testid="inspector-effects-empty">

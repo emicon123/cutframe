@@ -219,6 +219,14 @@ impl<'a> Level<'a> {
                 sample_time: sampling.time - removal.start,
                 ..need
             }));
+            // And its larger picture.
+            let larger = self.project.upscale_of(clip);
+            let shown = larger.filter(|u| (u.start..u.end).contains(&sampling.time));
+            needs.extend(shown.map(|upscale| Need {
+                media: upscale.enhanced,
+                sample_time: sampling.time - upscale.start,
+                ..need
+            }));
         }
     }
 }
@@ -355,6 +363,33 @@ mod tests {
             [],
             "reverse is a timed scrub"
         );
+    }
+
+    #[test]
+    fn a_larger_picture_is_needed_with_its_video() {
+        let (mut project, media) = one_media(&[(0.0, 2.0, 0.0), (2.0, 2.0, 10.0)]);
+        let enhanced = samples::video(2);
+        let upscale = app_core::Upscale {
+            id: app_core::UpscaleId::new(),
+            media,
+            source_hash: project.media[0].fingerprint.hash.clone(),
+            enhanced: enhanced.id,
+            start: s(9.0),
+            end: s(13.0),
+            picture: (1920, 1080),
+            output: (3840, 2160),
+        };
+        project.media.push(enhanced);
+        let main = project.main_index().unwrap();
+        let visual = project.tracks[main].clips[1].visual.get_or_insert_default();
+        visual.upscale = Some(upscale.id);
+        project.upscales.push(upscale.clone());
+        let source = need(media, s(10.0) + Time(HALF), s(2.0));
+        let larger = need(upscale.enhanced, s(1.0) + Time(HALF), s(2.0));
+        assert_eq!(needs(&project, 0.6, 1, false), [source, larger]);
+        // Not outside the stretch that has one.
+        project.upscales[0].start = s(11.0);
+        assert_eq!(needs(&project, 0.6, 1, false), [source]);
     }
 
     #[test]

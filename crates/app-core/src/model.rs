@@ -165,6 +165,10 @@ pub struct Project {
     /// order, unique ids. Omitted when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub object_removals: Vec<crate::removal::ObjectRemoval>,
+    /// Larger pictures made for videos (F4.05, schema v28, design `video-upscaling.md` §5), in creation
+    /// order. Their files are project media. Omitted from JSON when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub upscales: Vec<crate::upscale::Upscale>,
     /// The YouTube title, description, hashtags and chapters (F4.20, schema v27, design
     /// `mcp-server.md` §6.3). Omitted when empty.
     #[serde(default, skip_serializing_if = "ProjectMetadata::is_empty")]
@@ -1348,6 +1352,7 @@ impl Project {
             tracked_regions: Vec::new(),
             motion_paths: Vec::new(),
             object_removals: Vec::new(),
+            upscales: Vec::new(),
             metadata: ProjectMetadata::default(),
             master_volume: 1.0,
             master_limiter: true,
@@ -1442,6 +1447,7 @@ impl Project {
             tracked_regions: self.tracked_regions.clone(),
             motion_paths: self.motion_paths.clone(),
             object_removals: self.object_removals.clone(),
+            upscales: self.upscales.clone(),
             metadata: self.metadata.clone(),
             master_volume: self.master_volume,
             master_limiter: self.master_limiter,
@@ -1490,11 +1496,15 @@ impl Project {
     pub fn media_in(&self, from: Time, to: Time) -> Vec<MediaId> {
         let mut found = Vec::new();
         self.timeline().media_in(from, to, &mut found);
-        // With an object taken out, the video needs its patch too, wherever the clip shows it.
+        // With an object taken out or a larger picture, the video needs that file too, wherever the clip
+        // shows it.
         let patches: Vec<MediaId> = self
             .all_clips()
             .filter(|c| c.source.media().is_some_and(|id| found.contains(&id)))
-            .flat_map(|c| self.removals_of(c).map(|r| r.patch))
+            .flat_map(|c| {
+                let enhanced = self.upscale_of(c).map(|u| u.enhanced);
+                self.removals_of(c).map(|r| r.patch).chain(enhanced)
+            })
             .collect();
         for patch in patches {
             if !found.contains(&patch) {

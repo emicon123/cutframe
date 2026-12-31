@@ -149,6 +149,9 @@ type UiStore = {
   /** "Remove object…" was picked in the clip menu; the inspector's section comes into view and clears it. */
   removalRequested: boolean;
   setRemovalRequested: (requested: boolean) => void;
+  /** The same for "Upscale…" (F4.05). */
+  upscaleRequested: boolean;
+  setUpscaleRequested: (requested: boolean) => void;
   setView: (view: View) => void;
   setStarted: () => void;
   setHistoryPanelOpen: (open: boolean) => void;
@@ -227,6 +230,8 @@ export const useUiStore = create<UiStore>()((set) => ({
   setBeatsRequested: (beatsRequested) => set({ beatsRequested }),
   removalRequested: false,
   setRemovalRequested: (removalRequested) => set({ removalRequested }),
+  upscaleRequested: false,
+  setUpscaleRequested: (upscaleRequested) => set({ upscaleRequested }),
   requestClipRename: () => set((s) => ({ renameClipRequest: s.renameClipRequest + 1 })),
   setView: (view) => set({ view }),
   setStarted: () => set({ started: true }),

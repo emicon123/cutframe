@@ -165,6 +165,10 @@ pub enum ValidationError {
     /// of the project, `ObjectRemoval::check`, or more than `MAX_REMOVALS`.
     #[error("object removal {0:?} is invalid")]
     ObjectRemoval(crate::removal::ObjectRemovalId),
+    /// An enhanced version breaks its rules (design `video-upscaling.md` §5): a repeated id or file, not
+    /// videos of the project, `Upscale::check`, or more than `MAX_UPSCALES`.
+    #[error("upscale {0:?} is invalid")]
+    Upscale(crate::upscale::UpscaleId),
     /// Only videos and freeze frames can be stabilised.
     #[error("clip {0:?} cannot be stabilised")]
     Stabilize(ClipId),
@@ -301,6 +305,19 @@ impl Project {
                 && removal.check();
             if !ok {
                 return Err(ValidationError::ObjectRemoval(removal.id));
+            }
+        }
+        let mut upscales = HashSet::new();
+        for (index, upscale) in self.upscales.iter().enumerate() {
+            let ok = index < crate::upscale::MAX_UPSCALES
+                && upscales.insert(upscale.id)
+                && patches.insert(upscale.enhanced)
+                && upscale.media != upscale.enhanced
+                && video(&upscale.media)
+                && video(&upscale.enhanced)
+                && upscale.check();
+            if !ok {
+                return Err(ValidationError::Upscale(upscale.id));
             }
         }
         Ok(())

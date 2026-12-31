@@ -64,6 +64,8 @@ export type ClipSnapshot = {
   trackedRegions?: string[];
   /** Objects taken out of the video (task 0940). */
   removals?: { id: string; region: string; number: number; shown: boolean; complete: boolean }[];
+  /** The larger picture of its video (task 0980). */
+  upscale?: { id: string; shown: boolean; complete: boolean } | null;
   /** The transition into the next clip (task 0550). */
   transition?: {
     effect: { id: string; version: number };
@@ -90,7 +92,7 @@ export type MediaSnapshot = {
   displayHeight: number | null;
   hdr: unknown;
   status: string;
-  /** Pixels of a removed object, not in the media panel (task 0940). */
+  /** A removed object (task 0940) or a larger picture (task 0980), not in the media panel. */
   patch?: boolean;
   /** An animated still (GIF, APNG, animated WebP) whose clips loop (F2.73). */
   animated?: boolean;

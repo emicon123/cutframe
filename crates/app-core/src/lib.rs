@@ -38,6 +38,7 @@ pub mod timeline;
 pub mod tracking;
 pub mod transcript;
 pub mod transition;
+pub mod upscale;
 pub mod validate;
 
 pub use animation::{Interpolate, VisualValues};
@@ -84,6 +85,7 @@ pub use time::{
 };
 pub use transcript::WordRef;
 pub use transition::Transition;
+pub use upscale::{Upscale, UpscaleId};
 pub use validate::ValidationError;
 
 /// Extension of project files, without the leading dot (ADR-0002 amendment §1).

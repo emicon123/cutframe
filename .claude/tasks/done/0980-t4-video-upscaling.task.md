@@ -38,3 +38,11 @@ catalog, and drop anything already `done` from the scope.
 - each row above is updated in `docs/feature-catalog.md` (status + short evidence note); partial rows say what is missing
 - `pnpm check` passes; after any IPC change `pnpm bindings` is re-run and `ui/src/bindings.ts` committed
 - architecture rules in `CLAUDE.md` hold (model changes are undoable commands, no frames over JSON IPC, integer flicks, LGPL-only FFmpeg, no reference-product names or assets); no network call at edit time
+
+## Result (2026-12-31)
+
+Done, version 1.0.0: ADR-0019, design `docs/design/video-upscaling.md`. 2x only; the model is in the app, so nothing is
+downloaded. The result is project media beside the project, not a cache entry, so clearing the cache cannot lose it.
+Measured: 7.1 frames/s at 640 x 360 and 1.7 at 1280 x 720 on a cool RTX 3070 Ti Laptop, several times slower when hot.
+The milder of two models ships, because the licence of the stronger one's base could not be verified.
+**Not manually tested**: macOS, the owner's own old footage, playback of a 1440p result on the Iris Xe.

@@ -40,6 +40,7 @@ expression: "matte_layers(&project, ms(200))"
                 ),
             },
             patches: [],
+            upscale: None,
         },
         transform: Affine2 {
             rows: [

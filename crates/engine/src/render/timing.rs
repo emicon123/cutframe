@@ -377,6 +377,7 @@ fn plan_of(provider: &Synthetic, canvas: (u32, u32), render: (u32, u32), n: i64)
                     frames: app_core::FrameWork::NONE,
                     convert: Synthetic::params(frame.visible),
                     patches: Vec::new(),
+                    upscale: None,
                 },
                 transform: Affine2::rect(
                     w * inset,

@@ -424,6 +424,20 @@ file changed or went offline meanwhile), `internal`. What is finished stays, and
 Nothing starts by itself: after an edit that makes a cutout `missing` the UI calls `startCutout` again. Backend:
 `src-tauri/src/cutout.rs` ([06](06-media-pipeline.md) §6.4).
 
+### 4.6d-6 Upscaling (task 0980, design `video-upscaling.md` §7, ADR-0019)
+
+| Command | Returns | Notes |
+|---|---|---|
+| `startUpscale(clip)` | `JobId` | Makes what the clip shows twice as large, with 1 s to spare on both sides. Job kind `upscale`, stage `upscaling`, then `job-finished`; no other event. It waits while something plays, is edited or exported. One undo step `upscale` |
+| `showUpscale(clip, upscale, shown)` | — | No job: the larger picture (`upscale`) or the original again (`showOriginal`). `invalidEdit`, `trackLocked` |
+| `removeUpscales(media)` | — | Takes all larger pictures of the video out of the project (`removeUpscale`); the files stay. `invalidEdit` (there is none), `trackLocked` |
+
+Immediate errors of `startUpscale`: `busy`, `invalidEdit` (not a video media clip), `trackLocked`, `unavailable` (offline, not eligible, more than
+5 minutes of video), `diskFull`. Job results: `cancelled`, `stale`, `unavailable` (no hardware GPU, no encoder, decode), `io`, `diskFull`,
+`trackLocked`, `invalidEdit`, `internal`. `MediaView.upscale` is `{ width, height, bytesPerMinute }`, the upright new size, or `null` for media that
+cannot be made larger. `ClipView.upscale` is `{ id, shown, complete }`: the one shown, else the newest that touches what the clip uses.
+Backend: `src-tauri/src/upscale.rs`, `engine::media::upscaled`, `engine::upscale`.
+
 ### 4.6e Speech tools (task 0720, design `speech-tools.md` §5)
 
 | Command | Returns | Notes |
