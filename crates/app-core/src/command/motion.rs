@@ -52,7 +52,7 @@ pub(super) fn video_clip(project: &Project, id: ClipId) -> Result<&Clip, Command
 }
 
 /// The start of the first project frame of `clip` that shows the video on the other side of `cut`.
-pub(crate) fn frame_after_cut(project: &Project, clip: &Clip, cut: Time) -> Option<Time> {
+pub fn frame_after_cut(project: &Project, clip: &Clip, cut: Time) -> Option<Time> {
     let rate = project.settings.frame_rate;
     let frame = rate.frame_duration();
     let at = |k: i64| Time::from_frames(k, rate);

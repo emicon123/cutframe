@@ -69,3 +69,7 @@ through Tauri's JSON IPC.
 - scene cuts of a long recording come back as times and nothing is edited
 - a client prepares, reads and creates an auto edit; one undo removes it
 - `mcp-server.md`, `mcp-recipes.md` and the catalog notes are updated; `pnpm check` passes
+
+## Result (1.0.6)
+
+Done as scoped; design in `mcp-server.md` §6.6. Not manually tested with a real AI client.

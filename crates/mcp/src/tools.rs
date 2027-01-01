@@ -195,7 +195,19 @@ pub fn all_tools() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "get_job_status",
-            description: "Check the current stage, progress (0..1), or completion result of a background job (import, transcription, export).",
+            description: "Check the current stage, progress (0..1), or completion result of a background job. A finished job that found something has it in result.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "jobId": { "type": "string" }
+                },
+                "required": ["jobId"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "cancel_job",
+            description: "Stop a running background job by its jobId and return its status. A job that has already finished is not changed.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -207,12 +219,164 @@ pub fn all_tools() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "capture_frame_at",
-            description: "Render a preview frame at atSec (default: current playhead) through Cutframe's GPU render graph and return it as a PNG image so you can visually inspect framing, cuts, and text.",
+            description: "Render a frame of the timeline at atSec (default: current playhead) through Cutframe's GPU render graph and return it as an image so you can inspect framing, cuts and text. To check MOVEMENT (a transition, an animation, a speed ramp), give startSec, endSec and count instead: one contact sheet with the timeline time printed above each picture, e.g. 12 pictures over 1 second. To look into a file that is not on the timeline use capture_media_frames.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "atSec": { "type": "number", "minimum": 0.0, "description": "Timeline time in seconds (default: current playhead)." },
-                    "maxWidth": { "type": "integer", "minimum": 128, "maximum": 1920, "description": "Maximum image width in pixels (default: 960)." }
+                    "atSec": { "type": "number", "minimum": 0.0, "description": "Timeline time in seconds (default: current playhead). Not together with a range." },
+                    "startSec": { "type": "number", "minimum": 0.0, "description": "Start of the range for a contact sheet (default: 0)." },
+                    "endSec": { "type": "number", "minimum": 0.0, "description": "End of the range (default: the end of the timeline)." },
+                    "count": { "type": "integer", "minimum": 1, "maximum": 24, "description": "Pictures spread evenly over the range (default: 12)." },
+                    "maxWidth": { "type": "integer", "minimum": 128, "maximum": 1920, "description": "Maximum image width in pixels (default: 960 for one picture, 1568 for a sheet, which is also its limit)." }
+                },
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "capture_media_frames",
+            description: "Look into an imported media file without touching the timeline, the playhead or the undo history. One atSec gives one picture. Several times, or a range, give ONE contact sheet: a grid of pictures in time order with the source time printed above each (also listed in frames). Without times you get 12 pictures spread over the whole file, a good first look. To see MOVEMENT, ask for a dense sheet of a short range, e.g. startSec 4, endSec 6, count 12. Times are seconds of the source file, upright and with HDR converted as in the preview. In sheets of a long range the pictures are near the even distances, at the printed times.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "mediaId": { "type": "string", "description": "UUID from list_media or import_media; a video or photo." },
+                    "atSec": {
+                        "anyOf": [
+                            { "type": "number", "minimum": 0.0 },
+                            { "type": "array", "items": { "type": "number", "minimum": 0.0 }, "minItems": 1, "maxItems": 24 }
+                        ],
+                        "description": "One source time, or a list of up to 24, for the exact frames. Not together with a range."
+                    },
+                    "startSec": { "type": "number", "minimum": 0.0, "description": "Start of the range in the file (default: 0)." },
+                    "endSec": { "type": "number", "minimum": 0.0, "description": "End of the range in the file (default: its end)." },
+                    "count": { "type": "integer", "minimum": 1, "maximum": 24, "description": "Pictures spread evenly over the range (default: 12)." },
+                    "maxWidth": { "type": "integer", "minimum": 128, "maximum": 1920, "description": "Maximum width of the returned image in pixels (default: 960 for one picture, 1568 for a sheet, which is also its limit)." }
+                },
+                "required": ["mediaId"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "detect_scenes",
+            description: "Find the hard cuts in a recording by looking at every frame (a background job; dissolves are not found). Give a mediaId (optionally with a range) or a clipId. Nothing is edited: result.cuts lists where new scenes start, sourceSec in the file and, for a clip, atSec on the timeline, ready for split_clip. With split true the clip is split at all its cuts as one undo step.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "mediaId": { "type": "string", "description": "A video from list_media." },
+                    "clipId": { "type": "string", "description": "A video clip on the timeline, instead of mediaId." },
+                    "startSec": { "type": "number", "minimum": 0.0, "description": "With mediaId: start of the range in the file (default: 0)." },
+                    "endSec": { "type": "number", "minimum": 0.0, "description": "With mediaId: end of the range in the file (default: its end). One call looks at 60 minutes at most." },
+                    "split": { "type": "boolean", "description": "With clipId: also split the clip there (default: false)." },
+                    "waitSec": { "type": "number", "minimum": 0.0, "maximum": 300.0, "description": "Max seconds to wait before returning status running and the jobId (default: 60)." }
+                },
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "find_highlights",
+            description: "Find the best parts of a long video clip on the timeline from speech, loudness, sharp pictures, faces and movement, without an AI model. It works without a transcript, but does not understand what is said. The first call looks through the clip (a background job; if it answers running, wait and call again); further calls with other settings are instant. Nothing is edited. Returns highlights, best first: startSec and endSec on the timeline, reasons, first words, and bestSourceSec, the source time of the best picture for capture_media_frames.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "clipId": { "type": "string" },
+                    "maxLengthSec": { "type": "number", "minimum": 10.0, "maximum": 180.0, "description": "Longest highlight (default: 30)." },
+                    "count": { "type": "integer", "minimum": 1, "maximum": 10, "description": "How many at most (default: 5)." },
+                    "waitSec": { "type": "number", "minimum": 0.0, "maximum": 300.0, "description": "Max seconds to wait before returning status running and the jobId (default: 60)." }
+                },
+                "required": ["clipId"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "add_highlights",
+            description: "Copy parts of a clip that find_highlights has looked through to the end of the main track, with their sound and captions, in time order, as one undo step. The ranges may differ from the suggested ones. result.clipIds has the new clips.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "clipId": { "type": "string", "description": "The clip given to find_highlights." },
+                    "ranges": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "startSec": { "type": "number", "minimum": 0.0 },
+                                "endSec": { "type": "number", "minimum": 0.0 }
+                            },
+                            "required": ["startSec", "endSec"],
+                            "additionalProperties": false
+                        },
+                        "description": "Parts of the clip in timeline seconds, without overlaps."
+                    },
+                    "name": { "type": "string", "description": "Name of the new clips, before their number (default: Highlight)." },
+                    "vertical": { "type": "boolean", "description": "Also make the project 1080x1920 and keep the main face in view (default: false)." },
+                    "waitSec": { "type": "number", "minimum": 0.0, "maximum": 300.0, "description": "Max seconds to wait before returning status running and the jobId (default: 60)." }
+                },
+                "required": ["clipId", "ranges"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "prepare_auto_edit",
+            description: "Step 1 of an automatic edit to music: find the beats of a song and the good moments of videos and photos (a background job). Nothing is edited. Then call plan_auto_edit.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "mediaIds": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 200, "description": "Videos and photos from list_media, at most 60 minutes of video." },
+                    "musicMediaId": { "type": "string", "description": "The song, a sound file from list_media." },
+                    "waitSec": { "type": "number", "minimum": 0.0, "maximum": 300.0, "description": "Max seconds to wait before returning status running and the jobId (default: 60)." }
+                },
+                "required": ["mediaIds", "musicMediaId"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "plan_auto_edit",
+            description: "Step 2: read the edit that create_auto_edit would make of the prepared media, without making it. segments lists mediaId, source range, place in the edit and momentSec; unused says why a medium is left out; endsEarly means there is not enough good footage. The same settings always give the same plan. Look at the chosen parts with capture_media_frames and exclude the ones you do not like.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "pace": { "type": "string", "enum": ["fast", "medium", "slow"], "description": "A cut about every 1, 2 or 4 seconds, always on a beat (default: medium)." },
+                    "lengthSec": { "type": "number", "minimum": 1.0, "maximum": 3600.0, "description": "Longest duration of the edit (default: the whole song)." },
+                    "keepSound": { "type": "boolean", "description": "Keep the clips' own sound quietly under the music (default: false, silent)." },
+                    "excluded": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "mediaId": { "type": "string" },
+                                "momentSec": { "type": "number", "minimum": 0.0 }
+                            },
+                            "required": ["mediaId", "momentSec"],
+                            "additionalProperties": false
+                        },
+                        "description": "Moments not to use, each with the mediaId and momentSec of a planned segment; another moment takes the place."
+                    }
+                },
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "create_auto_edit",
+            description: "Step 3: put the planned edit at the end of the main track with the music under it, as one undo step. Pass the same settings as to plan_auto_edit. Returns the new clipIds.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "pace": { "type": "string", "enum": ["fast", "medium", "slow"], "description": "A cut about every 1, 2 or 4 seconds, always on a beat (default: medium)." },
+                    "lengthSec": { "type": "number", "minimum": 1.0, "maximum": 3600.0, "description": "Longest duration of the edit (default: the whole song)." },
+                    "keepSound": { "type": "boolean", "description": "Keep the clips' own sound quietly under the music (default: false, silent)." },
+                    "excluded": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "mediaId": { "type": "string" },
+                                "momentSec": { "type": "number", "minimum": 0.0 }
+                            },
+                            "required": ["mediaId", "momentSec"],
+                            "additionalProperties": false
+                        },
+                        "description": "Moments not to use, each with the mediaId and momentSec of a planned segment; another moment takes the place."
+                    }
                 },
                 "additionalProperties": false
             }),

@@ -119,6 +119,43 @@ fn a_clip_is_split_at_its_scene_cuts_in_one_edit() {
 }
 
 #[test]
+fn the_cuts_of_a_part_of_a_video_are_listed_without_an_edit() {
+    let (project, _) = project("scene-cuts.mp4");
+    let (host, rx, jobs) = host(&project);
+    let slots = MotionSlots::default();
+    let asset = &project.media[0];
+    let listed = |range| {
+        let id = start_scene_listing(&jobs, &slots, asset, range, None).unwrap();
+        assert_eq!(result(&host, &rx, id), Ok(()));
+        match jobs.output(id) {
+            Some(JobOutput::Scenes(scenes)) => scenes,
+            other => panic!("{other:?}"),
+        }
+    };
+    let whole = listed(Time::ZERO..Time::from_seconds(100));
+    assert_eq!(whole.cuts, [1, 2].map(Time::from_seconds));
+    assert_eq!(whole.range.end, asset.info.duration.unwrap());
+    assert_eq!((whole.media, whole.split), (asset.id, None));
+    let part = listed(seconds(1.5)..seconds(2.5));
+    assert_eq!(part.cuts, [Time::from_seconds(2)]);
+    assert_eq!(host.document.lock().unwrap().history_len(), 0);
+
+    let refused =
+        |asset: &MediaAsset, range| start_scene_listing(&jobs, &slots, asset, range, None);
+    let whole = Time::ZERO..Time::from_seconds(3);
+    assert!(matches!(
+        refused(asset, seconds(50.0)..seconds(60.0)),
+        Err(IpcError::InvalidEdit(_))
+    ));
+    let mut gone = asset.clone();
+    gone.path = MediaPath::absolute("C:\\nowhere\\gone.mp4");
+    assert!(matches!(
+        refused(&gone, whole),
+        Err(IpcError::Unavailable(_))
+    ));
+}
+
+#[test]
 fn a_video_of_one_scene_is_not_split() {
     let (project, clip) = project("face-pan-2s.mkv");
     let (host, rx, jobs) = host(&project);

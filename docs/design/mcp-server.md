@@ -227,7 +227,7 @@ Every tool below is argument mapping over a command that the UI already uses; no
 - Saved styles, looks, text templates and presets (F2.16, F2.17, F2.19, F2.28 tiles, F2.35): pass the explicit style and parameters.
 - Clipboard (F1.46), replace media (F1.51), detach audio (F1.50), clip markers (F2.89), groups, compound clips, multicam, audio sync, beats.
 - Audio processing beyond volume and speed: EQ, compressor, denoise, ducking, voiceover, text to speech.
-- Stabilisation, auto reframe, scene cuts, frame blending, colour management, LUT import.
+- Stabilisation, auto reframe, frame blending, colour management, LUT import.
 - Playback, timeline zoom, selection and pointer gestures: they are the user's view, not the edit.
 - Relinking missing media, project versions and collecting files. After a client opens a collected project, the font list of an already open text inspector is refreshed only when it is loaded again.
 - Anything remote or over LAN (§2).
@@ -340,11 +340,58 @@ The rules (what suits, what is ignored, when the project follows the first video
 - **Tests:** `fps` mapping (each value, an integer, `29.97002997`, 59.94 refused), texts A and B, the match through `add_clip` as one undo step, an unchanged
   answer for 30 fps footage.
 
+### 6.6 Looking at the footage, scene cuts and Auto edit (task `1004`, F1.17, F3.41, F4.12, F4.13)
+
+The client sees every file before it builds anything, and can use what the app finds by itself. No model change, no IPC
+command, no binding.
+
+| Tool | Shared code | Undoable |
+|---|---|---|
+| `capture_media_frames` (read only) | `engine::media::analysis::frames_at` | No |
+| `capture_frame_at`: `startSec`, `endSec`, `count` (read only) | the offline renderer, one for the whole sheet | No |
+| `detect_scenes` | `start_scene_listing`; with `split`: `start_scene_detection` | Only with `split`, one step |
+| `find_highlights` (read only) | `HighlightState::start`, `find` | No |
+| `add_highlights` | `HighlightState::start_adding` | Yes, one step |
+| `prepare_auto_edit`, `plan_auto_edit` (read only) | `AutoEditState::start`, `plan` | No |
+| `create_auto_edit` | `add_auto_edit` (shared with the IPC command) | Yes, one step |
+| `cancel_job` | `JobManager::cancel` | No |
+
+**Pictures**
+
+- **One time gives a picture, more give one contact sheet**: a grid in time order, the time printed above each picture
+  and listed in the answer. A client reads pictures, not video, so a dense sheet of a short range is how it sees movement.
+- **Limits:** 24 tiles; a sheet fits in 1568 x 1568 pixels, above which clients shrink pictures anyway; JPEG, a few
+  hundred kB. A single `capture_frame_at` stays PNG. What is left out (fewer frames than asked for, over 24, a file that
+  took longer than 45 s) is in `note`.
+- **A range is shown by the middles of its equal parts.** A file often starts and ends with nothing to see. The first
+  picture a seek finds in the first half of a part stands for it: a look over a whole file decodes little, and nothing from before the range
+  shows up. The printed time is that of the picture shown, not the one asked for. Listed `atSec` times are exact.
+- **Upright and tone-mapped** through the filmstrip path, in software, so it never takes a reader or the hardware
+  decoder from the preview. It runs on a below-normal thread of its own and is no job: nothing to list for the user.
+- **Cancelling:** the two tools stop when the client closes its connection. All other tools run to the end, so an edit
+  or a save is never left half done.
+
+**Jobs.** One convention: `waitSec`, then `status` and `jobId`. A finished job that found something keeps it as
+`JobOutput` for the last 64 jobs, and `get_job_status` gives it as `result`. Task `1005` adds its own kinds there.
+
+**Scene cuts.** `sourceSec` is a time of the file; for a clip `atSec` is the first project frame after the cut, where
+`split_clip` makes the split that `split: true` would make.
+
+**Highlights and Auto edit**
+
+- There is one analysis of each kind, shared with the *Auto* tab: a client that looks through another clip makes the
+  tab ask for a new analysis, and the other way round.
+- `find_highlights` starts the analysis itself when there is none of the clip as it is now. Ranges are timeline
+  seconds and are put back on whole frames of the clip in `add_highlights`.
+- `plan_auto_edit` and `create_auto_edit` take the same settings; the plan has no randomness, so the client gets what it
+  has read. An excluded moment is named by the printed `momentSec` and found within 1 ms.
+- No analysis, a changed file, a busy lane and offline media answer in words with the next step.
+
 ---
 
 ## 7. Engine, Threading & Security Rules
 
-- **Main-thread safety (ADR-0004):** The pipe/socket listener runs on a background Tokio/async task and forwards every request to the `AppState` lock (model edits are synchronous and fast, and `project-changed` is emitted from there); slow operations (`import_media`, `generate_captions`, `export_video`, `capture_frame_at`) already own their worker/offscreen threads and are awaited, not run inside the lock.
+- **Main-thread safety (ADR-0004):** The pipe/socket listener runs on a background Tokio/async task and forwards every request to the `AppState` lock (model edits are synchronous and fast, and `project-changed` is emitted from there); slow operations (`import_media`, `generate_captions`, `export_video`, `capture_frame_at`, the tools of §6.6) already own their worker/offscreen threads and are awaited, not run inside the lock.
 - **Single render graph:** `capture_frame_at` uses the engine's offscreen frame renderer (the same render graph as preview and export, ADR-0005).
 - **Security:**
   - Bridge is **disabled by default** (`mcp.json` has no file until the user turns it on).
@@ -375,7 +422,8 @@ The rules (what suits, what is ignored, when the project follows the first video
 3. **`done/0920-t3-mcp-e2e-completion.task.md`** (`architect` → `backend`): the tools of §6.2 "A Whole Edit", the fuller summary, the catalog/dispatch parity test and the end-to-end scenario.
 4. **`done/0990-t3-mcp-ai-authoring.task.md`** (`architect` → `backend` → `frontend`): §6.3 and `mcp-recipes.md`.
 5. **`done/1000-t3-mcp-agent-clipping.task.md`** (`architect` → `backend`): §6.4 and the recipes 5 and 6.
-6. **`1020-t3-mcpb-desktop-extension.task.md`** (`devops` → `backend`): Claude Desktop `.mcpb` extension bundle (§10).
+6. **`done/1004-t3-mcp-source-preview-auto-edit.task.md`** (`architect` → `backend`): §6.6 and recipe 6.
+7. **`1020-t3-mcpb-desktop-extension.task.md`** (`devops` → `backend`): Claude Desktop `.mcpb` extension bundle (§10).
 
 ---
 

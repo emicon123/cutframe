@@ -25,7 +25,7 @@ use engine::speech::{Cancelled, speech_envelope};
 use crate::ipc::IpcError;
 use crate::ipc::events::HighlightsAddedReport;
 use crate::ipc::types::{AddHighlightsRequest, JobId, JobKind, JobStage};
-use crate::jobs::{JobContext, JobManager, JobRequest, JobSlot, OpenTimeline};
+use crate::jobs::{JobContext, JobManager, JobOutput, JobRequest, JobSlot, OpenTimeline};
 use crate::moments::{Looker, MomentCache};
 use crate::motion_analysis::{FaceSource, Target, find_subjects, milliseconds, store};
 
@@ -104,6 +104,13 @@ impl HighlightState {
                 ctx.finish(result);
             }))
         })
+    }
+
+    /// The analysed clip, if it still shows what was analysed.
+    pub fn analysed(&self, open: &OpenTimeline) -> Option<ClipId> {
+        let analysis = lock(&self.analysis);
+        let clip = analysis.as_ref()?.current(&open.project, &open.path)?;
+        Some(clip.id)
     }
 
     /// The best parts of the analysed clip. Errors: `stale`, `invalidEdit` (settings out of range).
@@ -272,6 +279,7 @@ fn add(
         doc.execute(added.command)?;
         Ok(Some(((added.clips, added.without_subject), true)))
     })?;
+    ctx.set_output(JobOutput::Clips(clips.clone()));
     ctx.host().highlights_added_report(HighlightsAddedReport {
         job_id: ctx.id(),
         clips,

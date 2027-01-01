@@ -6,9 +6,11 @@
 //! client (design §6.2).
 
 mod animate;
+mod automatic;
 mod frame_rate;
 mod markers;
 mod metadata;
+mod pictures;
 mod project_files;
 mod structure;
 #[cfg(test)]
@@ -30,8 +32,8 @@ use app_core::effects::{
     EffectCatalog, EffectId, EffectSettings, ParamSpec, ParamType, ParamValue,
 };
 use app_core::{
-    ClipId, Document, FrameRate, MAX_IPC_FLICKS, MediaId, Project, ProjectSettings, Speed,
-    SpeedCurveChoice, SpeedCurvePreset, Time, TrackKind,
+    ClipId, Document, FrameRate, MAX_IPC_FLICKS, MediaAsset, MediaId, Project, ProjectSettings,
+    Speed, SpeedCurveChoice, SpeedCurvePreset, Time, TrackKind,
 };
 use base64::Engine as _;
 use engine::render::{FailedMedia, OfflineOptions, OfflineRenderer, OutputFormat};
@@ -70,7 +72,15 @@ pub(super) async fn dispatch(app: &AppHandle, tool: &str, arguments: Value) -> T
         "move_clip" => move_clip(app, &arguments),
         "delete_clip" => delete_clip(app, &arguments),
         "get_job_status" => get_job_status(app, &arguments),
+        "cancel_job" => automatic::cancel_job(app, &arguments).await,
         "capture_frame_at" => capture_frame_at(app, &arguments).await,
+        "capture_media_frames" => pictures::capture_media_frames(app, &arguments).await,
+        "detect_scenes" => automatic::detect_scenes(app, &arguments).await,
+        "find_highlights" => automatic::find_highlights(app, &arguments).await,
+        "add_highlights" => automatic::add_highlights(app, &arguments).await,
+        "prepare_auto_edit" => automatic::prepare_auto_edit(app, &arguments).await,
+        "plan_auto_edit" => automatic::plan_auto_edit(app, &arguments),
+        "create_auto_edit" => automatic::create_auto_edit(app, &arguments),
         "get_transcript" => transcript::get_transcript(app, &arguments),
         "generate_captions" => generate_captions(app, &arguments).await,
         "add_text" => add_text(app, &arguments),
@@ -634,12 +644,17 @@ fn delete_clip(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
 
 fn get_job_status(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
     let id = JobId(required_uuid(args, "jobId")?);
+    Ok(ToolOutcome::json(&job_answer(app, id)?))
+}
+
+/// How job `id` is doing, with what it found once it is done.
+fn job_answer(app: &AppHandle, id: JobId) -> Result<Value, String> {
     let state = app.state::<AppState>();
     let status = state
         .jobs
         .status(id)
         .ok_or_else(|| format!("job {} is unknown or already forgotten", id.0))?;
-    Ok(ToolOutcome::json(&match status {
+    let mut answer = match status {
         JobSnapshot::Running { stage, progress } => json!({
             "jobId": id,
             "status": "running",
@@ -651,12 +666,21 @@ fn get_job_status(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> 
             "status": job_result_status(&result),
             "error": result.err().map(|err| err.to_string()),
         }),
-    }))
+    };
+    if answer["status"] == "done"
+        && let Some(output) = state.jobs.output(id)
+    {
+        answer["result"] = automatic::output_json(&state.snapshot(), &output);
+    }
+    Ok(answer)
 }
 
 // ---- Multimodal inspection and captions -------------------------------------------------------
 
 async fn capture_frame_at(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
+    if let Some(sheet) = pictures::timeline_sheet(app, args).await? {
+        return Ok(sheet);
+    }
     let at = opt_time(args, "atSec")?;
     let max_width = opt_u32(args, "maxWidth")?
         .unwrap_or(DEFAULT_FRAME_WIDTH)
@@ -687,11 +711,7 @@ fn render_frame(
     max_width: u32,
 ) -> Result<(Vec<u8>, Time), String> {
     let state = app.state::<AppState>();
-    let gpu = state
-        .preview
-        .as_ref()
-        .and_then(|preview| preview.gpu())
-        .ok_or("no GPU preview is available; start Cutframe with a GPU")?;
+    let mut renderer = frame_renderer(app, false)?;
     let project = state.snapshot();
     let at = match at {
         Some(at) => at,
@@ -704,25 +724,7 @@ fn render_frame(
             .max(0),
     );
     let (width, height) = frame_size(&project, max_width);
-    let mut renderer = OfflineRenderer::new(
-        gpu,
-        OfflineOptions {
-            max_readers: 2,
-            max_hw_readers: 1,
-            below_normal_priority: false,
-            failed_media: FailedMedia::Placeholder,
-        },
-    );
-    renderer.set_catalog(Arc::clone(&state.effects));
-    renderer.set_fonts(state.fonts.handle.clone());
-    renderer.set_luts(state.luts.clone());
-    renderer.set_mattes(state.mattes.clone());
-    let rendered = renderer
-        .render_frame(&project, frame, (width, height), OutputFormat::Rgba8)
-        .map_err(|err| format!("cannot render the frame: {err}"))?;
-    let engine::render::RenderedFrame::Rgba8(pixels) = rendered else {
-        return Err("the renderer returned a GPU frame instead of RGBA".into());
-    };
+    let pixels = frame_pixels(&mut renderer, &project, frame, (width, height))?;
     let mut png = Vec::new();
     {
         let mut encoder = png::Encoder::new(&mut png, width, height);
@@ -736,6 +738,46 @@ fn render_frame(
             .map_err(|err| format!("cannot encode the frame: {err}"))?;
     }
     Ok((png, Time::from_frames(frame, project.settings.frame_rate)))
+}
+
+/// A renderer of timeline frames with what the preview has: effects, fonts, LUTs and mattes.
+fn frame_renderer(app: &AppHandle, below_normal_priority: bool) -> Result<OfflineRenderer, String> {
+    let state = app.state::<AppState>();
+    let gpu = state
+        .preview
+        .as_ref()
+        .and_then(|preview| preview.gpu())
+        .ok_or("no GPU preview is available; start Cutframe with a GPU")?;
+    let mut renderer = OfflineRenderer::new(
+        gpu,
+        OfflineOptions {
+            max_readers: 2,
+            max_hw_readers: 1,
+            below_normal_priority,
+            failed_media: FailedMedia::Placeholder,
+        },
+    );
+    renderer.set_catalog(Arc::clone(&state.effects));
+    renderer.set_fonts(state.fonts.handle.clone());
+    renderer.set_luts(state.luts.clone());
+    renderer.set_mattes(state.mattes.clone());
+    Ok(renderer)
+}
+
+/// Project frame `frame` as RGBA.
+fn frame_pixels<'a>(
+    renderer: &'a mut OfflineRenderer,
+    project: &Project,
+    frame: i64,
+    size: (u32, u32),
+) -> Result<&'a [u8], String> {
+    let rendered = renderer
+        .render_frame(project, frame, size, OutputFormat::Rgba8)
+        .map_err(|err| format!("cannot render the frame: {err}"))?;
+    match rendered {
+        engine::render::RenderedFrame::Rgba8(pixels) => Ok(pixels),
+        _ => Err("the renderer returned a GPU frame instead of RGBA".into()),
+    }
 }
 
 async fn generate_captions(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
@@ -1269,6 +1311,26 @@ fn find_clip(project: &Project, id: ClipId) -> Result<&app_core::Clip, String> {
         .clip(id)
         .map(|(_, clip)| clip)
         .ok_or_else(|| format!("clip {id} is not in the project"))
+}
+
+fn name_of(asset: &MediaAsset) -> String {
+    crate::jobs::file_label(Path::new(&asset.path.absolute)).unwrap_or_default()
+}
+
+/// Media `id` of `project`, if its file is there.
+fn online_media(project: &Project, id: MediaId) -> Result<&MediaAsset, String> {
+    let asset = project
+        .media_asset(id)
+        .ok_or_else(|| format!("media {id} is not in the project; list_media has the ids"))?;
+    if Path::new(&asset.path.absolute).is_file() {
+        return Ok(asset);
+    }
+    Err(format!(
+        "{} is offline: there is no file {}; ask the user to put it back or relink it in the media \
+         panel",
+        name_of(asset),
+        asset.path.absolute
+    ))
 }
 
 async fn wait_for_job(

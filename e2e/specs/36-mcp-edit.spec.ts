@@ -2,8 +2,10 @@
  * A whole edit by an AI client (task 0920, design `mcp-server.md`): `cutframe --mcp` drives the
  * running app over stdio from import to export. The editor follows live, and every step is one
  * undo step. Runs on the owner's phone footage when `CUTFRAME_TEST_MEDIA` is set, else on fixtures.
- * The second test: the project takes the frame rate of the first video (task 1003).
+ * The second test: the project takes the frame rate of the first video (task 1003). The third: the client
+ * looks into files that are not on the timeline, finds scene cuts and makes an auto edit (task 1004).
  */
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -13,7 +15,7 @@ import { readAppState } from "../src/app.ts";
 import { ffprobe, rate } from "../src/ffprobe.ts";
 import { expect, test, workDir } from "../src/fixtures.ts";
 import { editThroughMcp, McpClient } from "../src/mcp.ts";
-import { fixture } from "../src/paths.ts";
+import { FFMPEG, fixture } from "../src/paths.ts";
 import { allClips, copyFixture, goHome, menu, newProject, snapshot, waitForSnapshot } from "../src/ui.ts";
 
 const media = process.env.CUTFRAME_TEST_MEDIA;
@@ -136,6 +138,82 @@ test("the first video an AI client adds sets the frame rate", async ({ page }) =
     expect((await mcp.call("get_project_summary")).frameRateWarning).toContain(
       "set_project_format with fps 25",
     );
+  } finally {
+    mcp.close();
+    await setConnector(page, false);
+  }
+});
+
+test("an AI client looks at the footage first and then makes an auto edit", async ({ page }, info) => {
+  test.setTimeout(240_000);
+  await setConnector(page, true);
+  const song = join(workDir(), "mcp-drums.wav");
+  const thump = "0.7*exp(-mod(t,0.5)/0.06)*sin(2*PI*90*mod(t,0.5))";
+  const wave = ["-f", "lavfi", "-i", `aevalsrc='${thump}':d=20:s=48000`];
+  execFileSync(FFMPEG, ["-hide_banner", "-loglevel", "error", "-y", ...wave, song]);
+  const mcp = new McpClient(readAppState()!.dataDir);
+  try {
+    await mcp.listTools();
+    await mcp.call("new_project", { discardUnsaved: true });
+    const files = [fixture("scene-cuts.mp4"), fixture("exif-orientation-6.jpg"), song];
+    const { added } = await mcp.call("import_media", { paths: files, waitSec: 60 });
+    const id = (name: string): string =>
+      added.find((item: { name: string; mediaId: string }) => item.name === name).mediaId;
+    const [video, photo, music] = [id("scene-cuts.mp4"), id("exif-orientation-6.jpg"), id("mcp-drums.wav")];
+    const before = await snapshot(page);
+
+    // Looking changes nothing in the editor.
+    const sheet = await mcp.look("capture_media_frames", {
+      mediaId: video,
+      startSec: 0.5,
+      endSec: 1.5,
+      count: 6,
+    });
+    await info.attach("mcp-media-sheet", { body: sheet.picture, contentType: "image/jpeg" });
+    expect(sheet.about.frames).toHaveLength(6);
+    expect((await mcp.look("capture_media_frames", { mediaId: photo })).about.frames).toHaveLength(1);
+    expect(await mcp.refusal("capture_media_frames", { mediaId: music })).toContain("only sound");
+    const scenes = await mcp.call("detect_scenes", { mediaId: video });
+    expect(scenes.status).toBe("done");
+    expect(scenes.result.cuts).toEqual([{ sourceSec: 1 }, { sourceSec: 2 }]);
+    const status = await mcp.call("get_job_status", { jobId: scenes.jobId });
+    expect(status.result).toEqual(scenes.result);
+
+    const settings = { pace: "fast", lengthSec: 10 };
+    expect(await mcp.refusal("plan_auto_edit", settings)).toContain("prepare_auto_edit");
+    const ready = await mcp.call("prepare_auto_edit", {
+      mediaIds: [video, photo],
+      musicMediaId: music,
+      waitSec: 120,
+    });
+    expect(ready.status).toBe("done");
+    const plan = await mcp.call("plan_auto_edit", settings);
+    expect(plan.bpm).toBeCloseTo(120, 0);
+    expect(plan.segments.length).toBeGreaterThan(1);
+    const { mediaId, momentSec } = plan.segments[0];
+    const other = await mcp.call("plan_auto_edit", { ...settings, excluded: [{ mediaId, momentSec }] });
+    expect(other.segments).not.toContainEqual(expect.objectContaining({ mediaId, momentSec }));
+    const untouched = await snapshot(page);
+    expect(untouched.project.tracks).toEqual(before.project.tracks);
+    expect(untouched.history).toEqual(before.history);
+
+    const made = await mcp.call("create_auto_edit", settings);
+    const after = await waitForSnapshot(page, (s) => allClips(s).length > 0, "the auto edit is there");
+    expect(after.history.current).toBe(before.history.current + 1);
+    expect(made.clipIds.length).toBe(allClips(after).length);
+    const film = await mcp.look("capture_frame_at", { startSec: 0, endSec: plan.durationSec, count: 8 });
+    await info.attach("mcp-timeline-sheet", { body: film.picture, contentType: "image/jpeg" });
+    expect(film.about.frames).toHaveLength(8);
+    await mcp.call("undo");
+    await waitForSnapshot(page, (s) => allClips(s).length === 0, "one undo removes the auto edit");
+
+    // The cuts of a clip, then the split.
+    const { clipIds } = await mcp.call("add_clip", { mediaId: video });
+    const cuts = await mcp.call("detect_scenes", { clipId: clipIds[0] });
+    expect(cuts.result.cuts.map((cut: { atSec: number }) => cut.atSec)).toEqual([1, 2]);
+    expect(allClips(await snapshot(page)).filter((c) => c.id === clipIds[0])).toHaveLength(1);
+    const split = await mcp.call("detect_scenes", { clipId: clipIds[0], split: true });
+    expect(split.result.splits).toBe(2);
   } finally {
     mcp.close();
     await setConnector(page, false);

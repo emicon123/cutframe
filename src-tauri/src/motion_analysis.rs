@@ -35,7 +35,8 @@ use crate::ipc::IpcError;
 use crate::ipc::events::{AutoReframeReport, SceneDetectionReport, StabilizationReport};
 use crate::ipc::types::{JobId, JobKind, JobStage};
 use crate::jobs::{
-    JobContext, JobManager, JobRequest, JobSlot, OpenTimeline, edit_timeline_when_idle,
+    JobContext, JobManager, JobOutput, JobRequest, JobSlot, OpenTimeline, SceneCuts,
+    edit_timeline_when_idle,
 };
 
 /// Long side of the analysed pictures: that of the face analysis, whose cache a reframe shares.
@@ -137,31 +138,42 @@ impl Target {
         progress: &mut dyn FnMut(Time),
         visit: &mut dyn FnMut(&SourceFrame<'_>) -> ControlFlow<()>,
     ) -> Result<(), IpcError> {
-        let started = Instant::now();
-        let stats = source_frames(
-            Path::new(&self.asset.path.absolute),
-            &self.asset,
-            range.clone(),
-            LONG_SIDE,
-            ctx.cancel_flag(),
-            &mut |frame| {
-                let flow = visit(&frame);
-                progress(frame.until - range.start);
-                flow
-            },
-        )
-        .map_err(media_error)?;
-        tracing::info!(
-            frames = stats.visited,
-            decode_ms = stats.decode_time.as_millis() as u64,
-            elapsed_ms = started.elapsed().as_millis() as u64,
-            "video analysed"
-        );
-        if ctx.is_cancelled() {
-            return Err(cancelled());
-        }
-        Ok(())
+        look(ctx, &self.asset, range, progress, visit)
     }
+}
+
+/// Hands every frame `asset` shows in `range` to `visit`; `progress` gets the media time done.
+fn look(
+    ctx: &JobContext,
+    asset: &MediaAsset,
+    range: &Range<Time>,
+    progress: &mut dyn FnMut(Time),
+    visit: &mut dyn FnMut(&SourceFrame<'_>) -> ControlFlow<()>,
+) -> Result<(), IpcError> {
+    let started = Instant::now();
+    let stats = source_frames(
+        Path::new(&asset.path.absolute),
+        asset,
+        range.clone(),
+        LONG_SIDE,
+        ctx.cancel_flag(),
+        &mut |frame| {
+            let flow = visit(&frame);
+            progress(frame.until - range.start);
+            flow
+        },
+    )
+    .map_err(media_error)?;
+    tracing::info!(
+        frames = stats.visited,
+        decode_ms = stats.decode_time.as_millis() as u64,
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        "video analysed"
+    );
+    if ctx.is_cancelled() {
+        return Err(cancelled());
+    }
+    Ok(())
 }
 
 /// `range` without what lies outside the media.
@@ -231,16 +243,60 @@ pub fn start_scene_detection(
     })
 }
 
-fn detect_scenes(
+/// Starts looking for the scene cuts of `asset` in `range` (media time) without editing anything; the
+/// job's output has them, and `clip`, the one the range is of. Errors (immediate): `busy`, `invalidEdit` (not a video, an empty range),
+/// `unavailable` (offline, over 60 minutes).
+pub fn start_scene_listing(
+    jobs: &JobManager,
+    slots: &MotionSlots,
+    asset: &MediaAsset,
+    range: Range<Time>,
+    clip: Option<ClipId>,
+) -> Result<JobId, IpcError> {
+    slots.scenes.start("scenes are being detected", |token| {
+        if asset.kind != MediaKind::Video || asset.info.video.is_none() {
+            return Err(IpcError::InvalidEdit("not a video".into()));
+        }
+        if !Path::new(&asset.path.absolute).is_file() {
+            return Err(IpcError::Unavailable("the media file is offline".into()));
+        }
+        let range = within(asset, range);
+        if range.start >= range.end {
+            return Err(IpcError::InvalidEdit("the range is empty".into()));
+        }
+        if range.end - range.start > MAX_RANGE {
+            return Err(too_long());
+        }
+        let asset = asset.clone();
+        let job = JobRequest::new(JobKind::SceneDetection, JobStage::DetectingScenes);
+        Ok(jobs.start_long(job, move |ctx| {
+            let result = scene_cuts(&ctx, &asset, &range).map(|cuts| {
+                ctx.set_output(JobOutput::Scenes(SceneCuts {
+                    media: asset.id,
+                    clip,
+                    range,
+                    cuts,
+                    split: None,
+                }));
+            });
+            drop(token);
+            ctx.finish(result);
+        }))
+    })
+}
+
+/// The media times of the first frames of new scenes in `range`.
+fn scene_cuts(
     ctx: &JobContext,
-    timeline: &OpenTimeline,
-    target: &Target,
-) -> Result<(), IpcError> {
-    let total = milliseconds(target.used.end - target.used.start);
+    asset: &MediaAsset,
+    range: &Range<Time>,
+) -> Result<Vec<Time>, IpcError> {
+    let total = milliseconds(range.end - range.start);
     let mut scenes = SceneDetector::new();
-    target.look(
+    look(
         ctx,
-        &target.used,
+        asset,
+        range,
         &mut |done| ctx.set_progress(milliseconds(done), total),
         &mut |frame| {
             let picture = frame.picture;
@@ -248,7 +304,15 @@ fn detect_scenes(
             ControlFlow::Continue(())
         },
     )?;
-    let found = scenes.finish();
+    Ok(scenes.finish())
+}
+
+fn detect_scenes(
+    ctx: &JobContext,
+    timeline: &OpenTimeline,
+    target: &Target,
+) -> Result<(), IpcError> {
+    let found = scene_cuts(ctx, &target.asset, &target.used)?;
     let clip = target.clip.id;
     let cuts = store(ctx, timeline, |doc| {
         if !target.unchanged(doc.project()) {
@@ -263,6 +327,13 @@ fn detect_scenes(
             Err(err) => Err(err),
         }
     })?;
+    ctx.set_output(JobOutput::Scenes(SceneCuts {
+        media: target.asset.id,
+        clip: Some(clip),
+        range: target.used.clone(),
+        cuts: found,
+        split: Some(cuts),
+    }));
     ctx.host().scene_detection_report(SceneDetectionReport {
         job_id: ctx.id(),
         clip,

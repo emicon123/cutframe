@@ -17,8 +17,8 @@ use app_core::beats::detect_beats;
 use app_core::command::{CommandError, PasteClips, build_auto_edit, media_clip};
 use app_core::media::MediaKind;
 use app_core::{
-    AutoEditPlan, AutoEditSettings, FLICKS_PER_SECOND, Material, MediaAsset, MediaId, Project,
-    ProjectId, Time,
+    AutoEditPlan, AutoEditSettings, FLICKS_PER_SECOND, Material, MediaAsset, MediaId, MomentRef,
+    Project, ProjectId, Time,
 };
 use engine::beats::onset_strength;
 use engine::speech::Cancelled;
@@ -168,6 +168,23 @@ impl AutoEditState {
             .filter(|a| a.matches(project))
             .ok_or_else(stale)?;
         Ok(analysis.plan(project, settings))
+    }
+
+    /// The moment of `media` nearest to `time` and at most `reach` from it, for a client that rounds times.
+    pub fn moment_near(&self, media: MediaId, time: Time, reach: Time) -> Option<MomentRef> {
+        let analysis = lock(&self.analysis);
+        let material = analysis.as_ref()?.material.iter();
+        let footage = material
+            .filter(|m| m.media == media)
+            .find_map(|m| m.footage.as_ref())?;
+        let distance = |sample: &Time| (*sample - time).flicks().abs();
+        footage
+            .samples
+            .iter()
+            .map(|sample| sample.time)
+            .min_by_key(distance)
+            .filter(|sample| distance(sample) <= reach.flicks())
+            .map(|sample| MomentRef { media, sample })
     }
 
     /// The command that makes the edit in `project`; `None` when the analysis is stale.

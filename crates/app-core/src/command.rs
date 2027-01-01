@@ -77,8 +77,9 @@ pub use layout::{ApplySplitLayout, Cell, SplitLayout};
 pub use linking::{DetachAudio, GroupClips, LinkClips, UngroupClips, UnlinkClips};
 pub use markers::{AddMarker, MarkerTarget, RemoveMarker, RenameClip, SetClipColor, UpdateMarker};
 pub use metadata::SetProjectMetadata;
-pub(crate) use motion::frame_after_cut;
-pub use motion::{AutoReframe, RemoveStabilization, StabilizeClip, split_at_scene_cuts};
+pub use motion::{
+    AutoReframe, RemoveStabilization, StabilizeClip, frame_after_cut, split_at_scene_cuts,
+};
 pub use properties::{
     PropertyKey, PropertyValue, ResetClipProperties, SetClipProperty, keyframe_time,
 };

@@ -4552,7 +4552,7 @@ pub async fn start_auto_reframe(
 }
 
 /// How the app finds faces.
-fn face_source(state: &AppState) -> crate::motion_analysis::FaceSource {
+pub(crate) fn face_source(state: &AppState) -> crate::motion_analysis::FaceSource {
     crate::motion_analysis::FaceSource {
         cache: state.previews.cache(),
         load: std::sync::Arc::new(crate::face_blur::load_yunet),
@@ -4688,16 +4688,25 @@ pub fn create_auto_edit(
     state: State<'_, AppState>,
     settings: AutoEditSettings,
 ) -> Result<(), IpcError> {
+    add_auto_edit(&app, &state, &settings).map(|_| ())
+}
+
+/// The edit of [`create_auto_edit`]; returns the frame rate the project took from the footage.
+pub(crate) fn add_auto_edit(
+    app: &AppHandle,
+    state: &AppState,
+    settings: &AutoEditSettings,
+) -> Result<Option<app_core::FrameRate>, IpcError> {
     // Planned under the document lock, so nothing can be edited in between, and again when the project
     // takes the rate of the footage, so the cuts are on its frames.
-    state.edit_adding(&app, |project| {
+    let ((), matched) = state.edit_adding(app, |project| {
         let command = state
             .auto_edit
-            .command(project, &settings)
+            .command(project, settings)
             .ok_or_else(crate::auto_edit::stale)??;
         Ok((Box::new(command), ()))
     })?;
-    Ok(())
+    Ok(matched)
 }
 
 /// Renames a tracked region (`renameTrackedObject`); `name` empty or blank restores the default

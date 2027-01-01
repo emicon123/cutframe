@@ -52,6 +52,150 @@ fn cancelled() -> MediaError {
     MediaError::new(MediaErrorKind::Cancelled, "cancelled")
 }
 
+/// Reads the frames shown at rising times of one video: seeks once, then decodes forward, and seeks again
+/// only over a gap longer than [`SEEK_GAP`].
+struct Cursor<'a> {
+    reader: VideoReader<'a>,
+    /// The latest frame at or before the last target.
+    shown: Option<(Option<Time>, AVFrame)>,
+    /// The first one after it.
+    ahead: Option<(Option<Time>, AVFrame)>,
+    eof: bool,
+    previous: Option<Time>,
+}
+
+impl<'a> Cursor<'a> {
+    fn open(
+        path: &Path,
+        asset: &MediaAsset,
+        video: &VideoStreamInfo,
+        cancel: &'a AtomicBool,
+    ) -> Result<Self, MediaError> {
+        Ok(Self {
+            reader: VideoReader::open(path, video.stream_index, asset.info.origin, cancel)?,
+            shown: None,
+            ahead: None,
+            eof: false,
+            previous: None,
+        })
+    }
+
+    fn seek(&mut self, to: Time, stats: &mut AnalysisStats) -> Result<(), MediaError> {
+        self.reader.seek(to)?;
+        stats.seeks += 1;
+        self.ahead = None;
+        self.eof = false;
+        Ok(())
+    }
+
+    /// The frame shown at `target` (not before the last one asked for) and its time. After a seek
+    /// the first frame at most `early` before `target` is taken. `None` when nothing can be read.
+    fn frame_at(
+        &mut self,
+        target: Time,
+        early: Time,
+        stats: &mut AnalysisStats,
+    ) -> Result<Option<&(Option<Time>, AVFrame)>, MediaError> {
+        let seeked = self.previous.is_none_or(|p| target - p > SEEK_GAP);
+        if seeked {
+            self.seek(target, stats)?;
+            self.shown = None;
+        }
+        self.previous = Some(target);
+        let mut retried = false;
+        let mut back_offs = 0;
+        loop {
+            let shown_at = self.shown.as_ref().and_then(|(time, _)| *time);
+            if seeked && early > Time::ZERO && shown_at.is_some_and(|t| target - t <= early) {
+                break;
+            }
+            if self.ahead.is_none() && !self.eof {
+                self.ahead = self.reader.next_frame()?;
+                self.eof = self.ahead.is_none();
+                stats.decoded += u32::from(!self.eof);
+            }
+            match &self.ahead {
+                Some((time, _)) if time.is_none_or(|t| t <= target) => {
+                    self.shown = self.ahead.take();
+                    continue;
+                }
+                _ => {}
+            }
+            // The seek landed on a keyframe after the target (containers seek by decode time,
+            // so with B-frames a keyframe whose display time follows the target can be chosen):
+            // seek further back, 0.5 s, 1 s, 2 s, 4 s before the target.
+            let late = self.shown.is_none()
+                && self
+                    .ahead
+                    .as_ref()
+                    .is_some_and(|(time, _)| time.is_some_and(|t| t > target));
+            if seeked && late && target > Time::ZERO && back_offs < SEEK_BACK_OFFS {
+                let back = Time::from_flicks(SEEK_BACK_OFF.flicks() << back_offs);
+                back_offs += 1;
+                self.seek((target - back).max(Time::ZERO), stats)?;
+                continue;
+            }
+            if self.shown.is_some() || self.ahead.is_some() || retried || stats.visited > 0 {
+                break;
+            }
+            // An imprecise index left nothing after the seek: read from the start once.
+            self.reader.rewind()?;
+            stats.seeks += 1;
+            self.eof = false;
+            retried = true;
+        }
+        // The stream starts after the target: its first frame is the closest.
+        Ok(self.shown.as_ref().or(self.ahead.as_ref()))
+    }
+}
+
+/// The pictures of `asset` at the media times `times` (rising), upright with the long side `long_side`
+/// (design `mcp-server.md` §6.6). `visit(index, time, picture)` gets the time from which the picture is shown.
+/// After a seek the first frame at most `early` before the time is taken, which keeps a look over a long
+/// file fast; zero gives the exact frames. Images (and animated stills) give one call, for index 0. Stops early when
+/// `visit` breaks; fails with `Cancelled` soon after `cancel` is set.
+pub fn frames_at(
+    path: &Path,
+    asset: &MediaAsset,
+    times: &[Time],
+    early: Time,
+    long_side: u32,
+    cancel: &AtomicBool,
+    visit: &mut dyn FnMut(usize, Time, &RgbImage) -> ControlFlow<()>,
+) -> Result<AnalysisStats, MediaError> {
+    let mut stats = AnalysisStats::default();
+    if times.is_empty() {
+        return Ok(stats);
+    }
+    if asset.kind != MediaKind::Video || asset.info.duration.is_none() {
+        let picture = upright_picture(path, long_side, cancel)?;
+        stats.visited = 1;
+        let _ = visit(0, Time::ZERO, &picture);
+        return Ok(stats);
+    }
+    let video = checked_video(asset)?;
+    let (width, height) = video.display_size();
+    let (w, h) = stored_size(video, fit_long_side(width, height, long_side));
+    let mut cursor = Cursor::open(path, asset, video, cancel)?;
+    for (index, &target) in times.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(cancelled());
+        }
+        let started = Instant::now();
+        let Some((time, frame)) = cursor.frame_at(target, early, &mut stats)? else {
+            break;
+        };
+        let time = time.unwrap_or(target).max(Time::ZERO);
+        let picture = frame_to_rgb(frame, w, h, video)?.rotated(video.rotation);
+        stats.decode_time += started.elapsed();
+        stats.visited += 1;
+        if visit(index, time, &picture).is_break() {
+            break;
+        }
+    }
+    Ok(stats)
+}
+
 /// Decodes `asset`'s pictures upright with the long side `long_side` and calls
 /// `visit(grid_index, picture)` once per grid point `k * grid` inside `range` whose index is not
 /// `skip`ped (cached). The picture of a grid point is the frame shown at that time
@@ -100,70 +244,14 @@ pub fn analysis_frames(
     let (width, height) = video.display_size();
     let upright = fit_long_side(width, height, long_side);
     let (w, h) = stored_size(video, upright);
-    let mut reader = VideoReader::open(path, video.stream_index, asset.info.origin, cancel)?;
-    // `shown`: the latest frame at or before the current target; `ahead`: the first one after.
-    let mut shown: Option<(Option<Time>, AVFrame)> = None;
-    let mut ahead: Option<(Option<Time>, AVFrame)> = None;
-    let mut eof = false;
-    let mut previous: Option<Time> = None;
+    let mut cursor = Cursor::open(path, asset, video, cancel)?;
     for k in wanted {
         if cancel.load(Ordering::Relaxed) {
             return Err(cancelled());
         }
         let target = Time::from_flicks(k * grid.flicks());
         let started = Instant::now();
-        let mut seeked = false;
-        if previous.is_none_or(|p| target - p > SEEK_GAP) {
-            reader.seek(target)?;
-            stats.seeks += 1;
-            shown = None;
-            ahead = None;
-            eof = false;
-            seeked = true;
-        }
-        previous = Some(target);
-        let mut retried = false;
-        let mut back_offs = 0;
-        loop {
-            if ahead.is_none() && !eof {
-                ahead = reader.next_frame()?;
-                eof = ahead.is_none();
-                stats.decoded += u32::from(!eof);
-            }
-            match &ahead {
-                Some((time, _)) if time.is_none_or(|t| t <= target) => {
-                    shown = ahead.take();
-                    continue;
-                }
-                _ => {}
-            }
-            // The seek landed on a keyframe after the target (containers seek by decode time,
-            // so with B-frames a keyframe whose display time follows the target can be chosen):
-            // seek further back, 0.5 s, 1 s, 2 s, 4 s before the target.
-            let late = shown.is_none()
-                && ahead
-                    .as_ref()
-                    .is_some_and(|(time, _)| time.is_some_and(|t| t > target));
-            if seeked && late && target > Time::ZERO && back_offs < SEEK_BACK_OFFS {
-                let back = Time::from_flicks(SEEK_BACK_OFF.flicks() << back_offs);
-                back_offs += 1;
-                reader.seek((target - back).max(Time::ZERO))?;
-                stats.seeks += 1;
-                ahead = None;
-                eof = false;
-                continue;
-            }
-            if shown.is_some() || ahead.is_some() || retried || stats.visited > 0 {
-                break;
-            }
-            // An imprecise index left nothing after the seek: read from the start once.
-            reader.rewind()?;
-            stats.seeks += 1;
-            eof = false;
-            retried = true;
-        }
-        // The stream starts after the target: its first frame is the closest.
-        let Some((_, frame)) = shown.as_ref().or(ahead.as_ref()) else {
+        let Some((_, frame)) = cursor.frame_at(target, Time::ZERO, &mut stats)? else {
             break;
         };
         let picture = frame_to_rgb(frame, w, h, video)?.rotated(video.rotation);

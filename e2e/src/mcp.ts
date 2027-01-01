@@ -96,6 +96,17 @@ export class McpClient {
     return Buffer.from(image.data, "base64");
   }
 
+  /** The picture and the description of a tool that looks (`capture_media_frames`, a sheet). */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  async look(name: string, args: Json): Promise<{ picture: Buffer; about: any }> {
+    const { error, content } = await this.content(name, args);
+    const image = content.find((item) => item.type === "image");
+    const text = content.find((item) => item.type === "text");
+    if (error || image?.type !== "image" || text?.type !== "text")
+      throw new Error(`${name}: ${JSON.stringify(content).slice(0, 500)}`);
+    return { picture: Buffer.from(image.data, "base64"), about: JSON.parse(text.text) };
+  }
+
   close(): void {
     this.child.stdin!.end();
     this.child.kill();

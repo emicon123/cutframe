@@ -7,7 +7,7 @@ use std::sync::atomic::AtomicBool;
 
 use app_core::media::MediaPath;
 use app_core::{MediaAsset, Time};
-use engine::media::analysis::{analysis_frames, source_frames};
+use engine::media::analysis::{analysis_frames, frames_at, source_frames};
 use engine::media::picture::RgbImage;
 use engine::media::{MediaErrorKind, fingerprint, probe};
 
@@ -94,6 +94,70 @@ fn a_slower_source_repeats_its_frames_on_the_grid() {
     assert!(stats.decoded <= 4, "{stats:?}");
     assert_eq!(seen[0].1, seen[2].1);
     assert_ne!(seen[0].1, seen[3].1);
+}
+
+/// (index, time, picture) of [`frames_at`].
+fn at(name: &str, times: &[Time], early: Time) -> Vec<(usize, Time, RgbImage)> {
+    let (path, asset) = load(name);
+    let mut seen = Vec::new();
+    frames_at(
+        &path,
+        &asset,
+        times,
+        early,
+        64,
+        &AtomicBool::new(false),
+        &mut |index, time, picture| {
+            seen.push((index, time, picture.clone()));
+            ControlFlow::Continue(())
+        },
+    )
+    .unwrap();
+    seen
+}
+
+#[test]
+fn frames_at_gives_the_frame_shown_at_each_time() {
+    // In the middle of frames 7, 8, 8 again and 44, in another group of pictures.
+    let half = Time::from_flicks(frames(1).flicks() / 2);
+    let quarter = Time::from_flicks(frames(1).flicks() / 4);
+    let times = [
+        frames(7) + half,
+        frames(8) + quarter,
+        frames(8) + half,
+        frames(44) + half,
+    ];
+    let seen = at("numbered-gop.mp4", &times, Time::ZERO);
+    let shown: Vec<Time> = seen.iter().map(|(_, time, _)| *time).collect();
+    assert_eq!(shown, [7, 8, 8, 44].map(frames));
+    assert!(seen.iter().enumerate().all(|(i, s)| s.0 == i));
+}
+
+#[test]
+fn frames_at_takes_the_first_frame_near_enough_after_a_seek_and_says_its_time() {
+    // The keyframe before it is 39.
+    let target = frames(44);
+    let exact = at("numbered-gop.mp4", &[target], Time::ZERO);
+    let early = at("numbered-gop.mp4", &[target], frames(5));
+    let too_early = at("numbered-gop.mp4", &[target], frames(4));
+    assert_eq!((exact[0].1, number(&exact[0].2)), (target, 44));
+    assert_eq!((early[0].1, number(&early[0].2)), (frames(39), 39));
+    // Too far away, so it is decoded on to the first frame that is near enough.
+    assert_eq!(too_early[0].1, frames(40));
+}
+
+#[test]
+fn frames_at_turns_videos_upright_and_gives_a_photo_once() {
+    let name = "hevc-portrait-cw90-vfr.mov";
+    let times = [Time::ZERO, Time::from_flicks(2 * GRID.flicks())];
+    let (path, asset) = load(name);
+    let (grid, _) = all(&path, &asset, 64, &|k| k != 0 && k != 2);
+    let seen = at(name, &times, Time::ZERO);
+    assert_eq!(seen.len(), 2);
+    for ((_, _, picture), (_, expected)) in seen.iter().zip(&grid) {
+        assert!(picture == expected);
+    }
+    assert_eq!(at("exif-orientation-6.jpg", &times, Time::ZERO).len(), 1);
 }
 
 #[test]

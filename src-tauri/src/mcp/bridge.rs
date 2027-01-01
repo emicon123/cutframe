@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use mcp::{BridgeRequest, BridgeResponse, SessionInfo};
 use tauri::AppHandle;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::oneshot;
 
 use super::handlers;
@@ -135,7 +135,17 @@ where
     let mut line = String::new();
     let response = match reader.read_line(&mut line).await {
         Ok(0) => return,
-        Ok(_) => process_line(&line, &app, &token).await,
+        Ok(_) => {
+            let gone = async {
+                // A client sends one line, so what follows is the end of the connection.
+                let mut rest = [0; 64];
+                while matches!(reader.read(&mut rest).await, Ok(n) if n > 0) {}
+            };
+            match process_line(&line, &app, &token, gone).await {
+                Some(response) => response,
+                None => return,
+            }
+        }
         Err(err) => BridgeResponse::failure(format!("read error: {err}")),
     };
     if let Ok(mut encoded) = serde_json::to_string(&response) {
@@ -145,16 +155,36 @@ where
     }
 }
 
-async fn process_line(line: &str, app: &AppHandle, expected_token: &str) -> BridgeResponse {
+/// Tools that only look: nobody needs them to finish once the client is gone. Everything else runs to its
+/// end.
+const ONLY_LOOKS: [&str; 2] = ["capture_frame_at", "capture_media_frames"];
+
+/// The answer to one request; `None` when `gone` came first and the work was dropped.
+async fn process_line(
+    line: &str,
+    app: &AppHandle,
+    expected_token: &str,
+    gone: impl Future<Output = ()>,
+) -> Option<BridgeResponse> {
     let req: BridgeRequest = match serde_json::from_str(line) {
         Ok(req) => req,
-        Err(err) => return BridgeResponse::failure(format!("invalid bridge request: {err}")),
+        Err(err) => {
+            return Some(BridgeResponse::failure(format!(
+                "invalid bridge request: {err}"
+            )));
+        }
     };
     if !verify_token(expected_token, &req.token) {
-        return BridgeResponse::failure("unauthorized: invalid MCP session token");
+        return Some(BridgeResponse::failure(
+            "unauthorized: invalid MCP session token",
+        ));
     }
-    let outcome = handlers::dispatch(app, &req.tool, req.arguments).await;
-    BridgeResponse::success(outcome)
+    let stops = ONLY_LOOKS.contains(&req.tool.as_str());
+    let outcome = tokio::select! {
+        outcome = handlers::dispatch(app, &req.tool, req.arguments) => outcome,
+        () = gone, if stops => return None,
+    };
+    Some(BridgeResponse::success(outcome))
 }
 
 #[cfg(windows)]

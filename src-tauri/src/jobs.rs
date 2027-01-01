@@ -26,7 +26,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use app_core::command::CommandError;
-use app_core::{ClipId, Document, MediaId, Project};
+use app_core::{ClipId, Document, MediaId, Project, Time};
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 
@@ -618,6 +618,8 @@ struct Inner {
     work_available: Condvar,
     registry: Mutex<Registry>,
     finished: Mutex<VecDeque<(JobId, Result<(), IpcError>)>>,
+    /// What the last jobs that say so found ([`JobContext::set_output`]).
+    outputs: Mutex<VecDeque<(JobId, JobOutput)>>,
     jobs_changed: Condvar,
     schedule: Mutex<Schedule>,
     /// A long job was queued or cancelled, or a hold ended.
@@ -691,6 +693,33 @@ impl Inner {
     }
 }
 
+/// Finished jobs whose result and output are remembered.
+const REMEMBERED: usize = 64;
+
+/// What a job found or made, for clients that ask for it by the job's id instead of listening to events
+/// (the MCP bridge).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JobOutput {
+    /// Where a video cuts to another scene.
+    Scenes(SceneCuts),
+    /// Clips put on the timeline.
+    Clips(Vec<ClipId>),
+}
+
+/// The scene cuts of a part of a video.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SceneCuts {
+    pub media: MediaId,
+    /// The clip the client asked about, if it was one.
+    pub clip: Option<ClipId>,
+    /// Media time looked through.
+    pub range: std::ops::Range<Time>,
+    /// The media times of the first frames of new scenes, in order.
+    pub cuts: Vec<Time>,
+    /// How many of them split the clip; `None` when nothing was to be edited.
+    pub split: Option<u32>,
+}
+
 /// Snapshot of a job's current state, used by the MCP bridge.
 #[derive(Debug, Clone)]
 pub enum JobSnapshot {
@@ -753,6 +782,7 @@ impl JobManager {
             work_available: Condvar::new(),
             registry: Mutex::default(),
             finished: Mutex::default(),
+            outputs: Mutex::default(),
             jobs_changed: Condvar::new(),
             schedule: Mutex::default(),
             schedule_changed: Condvar::new(),
@@ -1026,6 +1056,15 @@ impl JobManager {
             })
     }
 
+    /// What the recently finished job `id` found, if it is a kind that says so.
+    pub fn output(&self, id: JobId) -> Option<JobOutput> {
+        lock(&self.inner.outputs)
+            .iter()
+            .rev()
+            .find(|(job, _)| *job == id)
+            .map(|(_, output)| output.clone())
+    }
+
     /// Blocks the calling thread until job `id` finishes or `timeout` elapses.
     /// Returns `None` on timeout or if `id` is unknown.
     pub fn wait(&self, id: JobId, timeout: Duration) -> Option<Result<(), IpcError>> {
@@ -1256,6 +1295,15 @@ impl JobContext {
         push(&self.inner, priority, Box::new(move || task(context)));
     }
 
+    /// Remembers what the job found for [`JobManager::output`]. Call it before [`Self::finish`].
+    pub fn set_output(&self, output: JobOutput) {
+        let mut outputs = lock(&self.inner.outputs);
+        if outputs.len() >= REMEMBERED {
+            outputs.pop_front();
+        }
+        outputs.push_back((self.id, output));
+    }
+
     /// Ends the job: unregisters it, then emits `job-finished`. Emit everything else first.
     pub fn finish(self, result: Result<(), IpcError>) {
         match &result {
@@ -1268,7 +1316,7 @@ impl JobContext {
             registry.update(self.id, |_| true);
             registry.jobs.remove(&self.id);
             let mut finished = lock(&self.inner.finished);
-            if finished.len() >= 64 {
+            if finished.len() >= REMEMBERED {
                 finished.pop_front();
             }
             finished.push_back((self.id, result.clone()));

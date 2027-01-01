@@ -70,8 +70,8 @@ Media folder: <full path>
 Format: 16:9, 30 fps (9:16 for Shorts)
 
 1. Call get_project_summary. If the project has clips or unsaved changes, stop and tell me.
-2. Import the folder with import_media and look at what is there: list_media, and capture_frame_at after placing
-   a clip if a file name does not say what it shows.
+2. Import the folder with import_media and look at what is there: list_media, then capture_media_frames of each file
+   (the sheet of the whole file, and a dense one where the movement matters).
 3. Give me a plan as a table: time, what we see (file and part of it), text on the screen, what is said. Mark the
    scenes that no file fits; do not make anything up. Wait for my OK.
 4. Build it with set_project_format, add_clip, trim_clip, add_text and set_transition. Use a colour card
@@ -110,7 +110,8 @@ To move a chosen start or end, drag its marker and say "the markers have moved, 
 
 ## 6. A short edit from selected media and music (F4.13)
 
-For a cut exactly on the beat use *Auto edit...* in the media panel; this one chooses by what the pictures show.
+The client looks at the files first and then builds. With `prepare_auto_edit` the app makes the first version, cut on
+the beat, and the client only swaps what does not fit.
 
 ```text
 Use the Cutframe tools. Make a 30 second edit from my media and music.
@@ -119,12 +120,23 @@ Media: <full paths>
 Music: <full path>
 
 1. Call get_project_summary. If the project has clips or unsaved changes, stop and tell me.
-2. Import the files with import_media. Put the videos and photos on the timeline with add_clip and look at a few
-   frames of each with capture_frame_at.
-3. Give me a plan as a table: time, file and part of it, why. Start with the strongest picture, change the shot every
-   2 to 4 seconds, no blurred or shaky parts. Wait for my OK.
-4. Build it with split_clip, delete_clip (ripple), trim_clip and move_clip. Mute the clips with set_clip_volume 0, add
-   the music with add_clip, trim it to the end of the pictures and give it a fade-out of 1 second.
-5. Mark the parts with one add_markers call. Check a frame of every part with capture_frame_at and tell me what you
-   would still change.
+2. Import the files with import_media. Look at each one with capture_media_frames: first the sheet of the whole file,
+   then 12 pictures over 2 seconds (startSec, endSec) of the parts that look good, to see how they move. In a file with
+   many scenes call detect_scenes to get the exact cuts. Put nothing on the timeline yet.
+3. Give me a plan as a table: time, file and part of it (source seconds), why. Start with the strongest picture, change
+   the shot every 2 to 4 seconds, no blurred or shaky parts, no scene cut inside a shot. Wait for my OK.
+4. Build it with add_clip, trim_clip, split_clip, delete_clip (ripple) and move_clip. Mute the clips with
+   set_clip_volume 0, add the music with add_clip, trim it to the end of the pictures and give it a fade-out of 1 second.
+5. Check every cut with capture_frame_at (startSec and endSec around it) and tell me what you would still change.
+```
+
+```text
+Use the Cutframe tools. Make a 30 second edit of my imported videos and photos on the beat of the imported song.
+
+1. Call list_media, then prepare_auto_edit with all videos and photos and the song. While it answers running, ask
+   get_job_status.
+2. Call plan_auto_edit with lengthSec 30. Look at the chosen parts with capture_media_frames (sourceStartSec to
+   sourceEndSec of each segment). Put what is dull or repeats itself into excluded and plan again, twice at most.
+3. Show me the plan as a table: time, file, what we see. Wait for my OK.
+4. Call create_auto_edit with the same settings. Check the result with one sheet of capture_frame_at.
 ```
