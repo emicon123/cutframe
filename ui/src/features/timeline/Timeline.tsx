@@ -131,7 +131,8 @@ import { keyframeHit, keyframeMarks } from "./keyframeMarks";
 import { createClipMedia } from "./clipMedia";
 import { setZoomLevel } from "./navActions";
 import { attachPointerInteraction, type PointerOverlay } from "./pointer";
-import { drawTimeline, playheadX, readTheme, type TimelineTheme } from "./renderer";
+import { createPlayheadLayer, playheadX } from "./playheadLayer";
+import { drawTimeline, readTheme, type TimelineTheme } from "./renderer";
 import { createTimelineSkimmer } from "./skimming";
 import { toFrameGrid } from "./snapping";
 import { cutDropTarget, transitionHit } from "./transitions";
@@ -605,6 +606,7 @@ function ZoomSlider() {
 function TimelineCanvas({ contentHeight }: { contentHeight: number }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const playheadRef = useRef<HTMLCanvasElement>(null);
   const dropRef = useRef<DropPreview | null>(null);
   const cutDropRef = useRef<{ track: number; time: number } | null>(null);
   const overlayRef = useRef<PointerOverlay>({ marquee: null, snapLine: null, readout: null });
@@ -631,20 +633,21 @@ function TimelineCanvas({ contentHeight }: { contentHeight: number }) {
   useEffect(() => {
     const container = containerRef.current;
     const canvas = canvasRef.current;
+    const playheadCanvas = playheadRef.current;
     const ctx = canvas?.getContext("2d");
-    if (!container || !canvas || !ctx) return;
+    if (!container || !canvas || !playheadCanvas || !ctx) return;
 
     let theme: TimelineTheme = readTheme(container);
     let size = { width: 0, height: 0 };
     let frame = 0;
-    /** Something other than the playhead changed since the last draw. */
+    /** Something other than the playhead changed since the lanes were last drawn. */
     let stale = true;
-    let drawnPlayhead: number | null = null;
+    const playheadLayer = createPlayheadLayer(playheadCanvas);
     const mediaLookup = createMediaLookup();
     // A fresh timeline starts at the default zoom, scrolled to 0, as before the view was shared.
     setViewport(DEFAULT_VIEWPORT);
     const viewport = () => timelineViewStore.getState().viewport;
-    /** Looks at the playhead in the next frame, and draws if it moved by a pixel. */
+    /** Draws the playhead in the next frame, and the lanes only if they are `stale`. */
     const requestFrame = () => {
       frame ||= requestAnimationFrame(draw);
     };
@@ -672,11 +675,17 @@ function TimelineCanvas({ contentHeight }: { contentHeight: number }) {
         if (next !== current) setViewport(next);
         requestFrame();
       }
-      // Zoomed out on a long project the playhead takes many frames to cross a pixel.
-      const x = playheadX(playhead, viewport(), size.width);
-      if (!stale && x === drawnPlayhead) return;
+      const moving = playheadLayer.draw({
+        x: playheadX(playhead, viewport(), size.width),
+        height: size.height,
+        theme,
+        rate: transport.state === "playing" ? transport.rate : 0,
+        now,
+      });
+      // After a pause its motion settles for a moment.
+      if (moving) requestFrame();
+      if (!stale) return;
       stale = false;
-      drawnPlayhead = x;
       const dpr = window.devicePixelRatio;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       products.beginFrame();
@@ -691,7 +700,6 @@ function TimelineCanvas({ contentHeight }: { contentHeight: number }) {
         markers: project?.markers ?? EMPTY_MARKERS,
         products,
         viewport: viewport(),
-        playhead,
         theme,
         trackHeight: useUiStore.getState().trackHeight,
         thumbnailSize: useUiStore.getState().thumbnailSize,
@@ -956,6 +964,9 @@ function TimelineCanvas({ contentHeight }: { contentHeight: number }) {
           className="absolute inset-0 size-full"
           data-testid={TIMELINE_CANVAS_TEST_ID}
         />
+        <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
+          <canvas ref={playheadRef} className="absolute top-0 left-0" />
+        </div>
         {hoveringFiles && (
           <div className="pointer-events-none absolute inset-x-0 top-8 flex justify-center">
             <span className="rounded-md bg-popover px-2 py-1 text-xs font-medium text-primary shadow-md">

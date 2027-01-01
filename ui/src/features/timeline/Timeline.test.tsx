@@ -14,7 +14,7 @@ import { applyRenderCache, initialRenderCacheState, renderCacheStore } from "@/s
 import { setSelection } from "@/stores/selectionStore";
 import { setViewport } from "@/stores/timelineViewStore";
 
-import { DEFAULT_VIEWPORT, trackTop } from "./geometry";
+import { trackTop } from "./geometry";
 import { longProject, recordingContext, VIEWS } from "./testLongTimeline";
 import { Timeline } from "./Timeline";
 
@@ -184,28 +184,38 @@ describe("playback", () => {
     return frame();
   };
 
-  it("draws every frame zoomed in, without rendering React", () => {
-    mount(longProject(500));
-    act(() => setViewport({ ...DEFAULT_VIEWPORT }));
-    play();
-    frame();
-    onRender.mockClear();
-    expect(Array.from({ length: 30 }, step).reduce((a, b) => a + b, 0)).toBe(30);
-    expect(onRender).not.toHaveBeenCalled();
-  });
+  /** How often the playhead's own canvas was drawn in the last frame. */
+  const playheadDraws = () => log.filter((line) => line === "clearRect(0,0,160,400)").length;
 
-  it("draws the whole hour only when the playhead reaches another pixel", () => {
+  it("draws the playhead every frame and the lanes never, without rendering React", () => {
     mount(longProject(500));
     act(() => setViewport(VIEWS.wholeProject));
     play();
     frame();
-    // 2.4 s per pixel: 10 s of playback cross 4 or 5 of them.
-    const draws = Array.from({ length: 600 }, step).reduce((a, b) => a + b, 0);
-    expect(draws).toBeGreaterThanOrEqual(4);
-    expect(draws).toBeLessThanOrEqual(5);
+    onRender.mockClear();
+    for (let i = 0; i < 30; i++) {
+      expect(step()).toBe(0);
+      expect(playheadDraws()).toBe(1);
+    }
+    expect(onRender).not.toHaveBeenCalled();
     // Anything else that changes is still drawn at once.
     act(() => setSelection(["main-3"]));
     expect(step()).toBe(1);
     expect(step()).toBe(0);
+  });
+
+  it("settles after a pause and then asks for no more frames", () => {
+    mount(longProject(500));
+    play();
+    for (let i = 0; i < 60; i++) step();
+    act(() => playheadStore.setState({ state: "paused", rate: 0 }));
+    let settling = 0;
+    while (frames.size > 0 && settling < 200) {
+      now += 1000 / 60;
+      frame();
+      settling++;
+    }
+    expect(settling).toBeGreaterThan(10);
+    expect(settling).toBeLessThan(60);
   });
 });

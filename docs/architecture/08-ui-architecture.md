@@ -70,8 +70,8 @@ flowchart LR
   three things glow: Export and Play (`hero`, a gold→pink gradient) and the playhead. The timeline
   renderer reads per-kind `--clip-<kind>`, `--clip-<kind>-border` and `--clip-<kind>-label`, draws
   the selected clip as a 1.5px gold frame with `--clip-selected-glow`, and the playhead as a
-  gold→cyan (`--playhead` → `--playhead-end`) line with a triangle cap and "root" curves at its
-  foot; the canvas is cleared each frame so the translucent timeline panel shows through. The
+  gold→cyan (`--playhead` → `--playhead-end`) line with a triangle cap and fading "root" curves
+  at its foot; the canvas is cleared each frame so the translucent timeline panel shows through. The
   preview picture box is inset from the panel edge and its frame is a box-shadow, so the native
   slot keeps the box's exact rect; `--preview-bg` stays near black. Fonts: Geist Variable (UI,
   canvas labels) and Geist Mono Variable (`font-mono`: timecodes), bundled via
@@ -401,9 +401,12 @@ stateDiagram-v2
 - `pointer.ts` computes absolute values with the pure functions and hands them to `beginGesture`
   ([§7](#7-gestures)); it never builds a delta command.
 - The canvas redraws on `requestAnimationFrame`; `projectStore`, `selectionStore` and `playheadStore`
-  are subscribed imperatively, so a drag or playback does not re-render React components. While
-  playing it extrapolates the playhead every animation frame and redraws only when something moved
-  by a pixel; paused, only on change.
+  are subscribed imperatively, so a drag or playback does not re-render React components. The
+  playhead has a narrow canvas of its own above the lanes (`playheadLayer.ts`): while playing it is
+  extrapolated and drawn every animation frame, and the lanes are redrawn only when they change (an
+  edit, a scroll, a loaded tile). While playing, blue sparks run through its
+  swaying roots and gold ones up the line (the other way in reverse); after a pause this settles in 0.6 s and no more frames are asked for. Unlike
+  the backdrop it also moves under `prefers-reduced-motion`, on purpose (the owner's choice).
   The transport bar's timecode is written to the DOM from a store subscription for the same reason.
 - Transport actions (`features/preview/transport.ts`, registry ids `play-pause` Space,
   `shuttle-reverse` J, `shuttle-pause` K, `shuttle-forward` L, `loop`) only send the command; the

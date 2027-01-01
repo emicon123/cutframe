@@ -86,7 +86,14 @@
   /* Playhead line: gold to cyan, with a soft gold glow. */
   --playhead: oklch(0.852 0.139 78.9);
   --playhead-end: oklch(0.758 0.09 215.2);
+  --playhead-fade: oklch(0.852 0.139 78.9 / 0);
+  --playhead-end-fade: oklch(0.758 0.09 215.2 / 0);
   --playhead-glow: oklch(0.852 0.139 78.9 / 0.55);
+  --playhead-spark: oklch(0.98 0.03 90);
+  --playhead-root-spark: oklch(0.9 0.07 235);
+  --playhead-root-glow: oklch(0.62 0.21 258);
+  --playhead-core: oklch(0.78 0.16 15 / 0.8);
+  --playhead-core-fade: oklch(0.78 0.16 15 / 0);
   /* Strip on the ruler: heavy parts not rendered, being rendered and ready for the preview. */
   --cache-needed: oklch(0.7 0.13 50);
   --cache-rendering: oklch(0.64 0.12 255);

@@ -1,4 +1,4 @@
-/** Draws the timeline lanes, ruler, clips and playhead onto a canvas. No React in here. */
+/** Draws the timeline lanes, ruler and clips onto a canvas (the playhead: `playheadLayer.ts`). No React in here. */
 import type {
   ClipId,
   ClipView,
@@ -77,6 +77,16 @@ export type TimelineTheme = {
   playhead: string;
   playheadEnd: string;
   playheadGlow: string;
+  /** The same two colours, transparent: where its roots and its foot fade out. */
+  playheadFade: string;
+  playheadEndFade: string;
+  /** The sparks that run along it while playing. */
+  playheadSpark: string;
+  /** The sparks in its roots with their glow, and the glowing foot of the line. */
+  playheadRootSpark: string;
+  playheadRootGlow: string;
+  playheadCore: string;
+  playheadCoreFade: string;
   clipText: string;
   selected: string;
   /** The soft glow round a selected clip's outline. */
@@ -136,6 +146,13 @@ export function readTheme(element: Element): TimelineTheme {
     playhead: v("--playhead"),
     playheadEnd: v("--playhead-end"),
     playheadGlow: v("--playhead-glow"),
+    playheadSpark: v("--playhead-spark"),
+    playheadFade: v("--playhead-fade"),
+    playheadEndFade: v("--playhead-end-fade"),
+    playheadRootSpark: v("--playhead-root-spark"),
+    playheadRootGlow: v("--playhead-root-glow"),
+    playheadCore: v("--playhead-core"),
+    playheadCoreFade: v("--playhead-core-fade"),
     clipText: v("--foreground"),
     selected: v("--clip-selected"),
     selectedGlow: v("--clip-selected-glow"),
@@ -165,7 +182,6 @@ export type Scene = {
   height: number;
   tracks: TrackView[];
   viewport: Viewport;
-  playhead: number;
   theme: TimelineTheme;
   mainTrack: TrackId | null;
   /** Lane height in CSS px (F2.93); `TRACK_HEIGHT` when absent. */
@@ -248,12 +264,6 @@ function bodyHeight(trackHeight: number): number {
   return trackHeight - BODY_TOP * 2;
 }
 
-/** Where the playhead line is drawn, on a whole pixel; `null` while it is out of view. */
-export function playheadX(time: number, viewport: Viewport, width: number): number | null {
-  const x = Math.round(timeToX(time, viewport)) + 0.5;
-  return x >= 0 && x <= width ? x : null;
-}
-
 export function drawTimeline(ctx: CanvasRenderingContext2D, scene: Scene) {
   const { width, height, tracks, viewport, theme } = scene;
   const trackHeight = sceneTrackHeight(scene);
@@ -286,59 +296,6 @@ export function drawTimeline(ctx: CanvasRenderingContext2D, scene: Scene) {
   drawRuler(ctx, scene);
   if (scene.renderCache) drawCacheStrip(ctx, scene.renderCache, viewport, width, theme.cache);
   if (scene.markers) drawMarkers(ctx, scene.markers, scene);
-
-  const x = playheadX(scene.playhead, viewport, width);
-  if (x !== null) drawPlayhead(ctx, x, height, theme);
-}
-
-/** Half the width of the playhead's triangle cap, and its height. */
-const PLAYHEAD_CAP_HALF = 7;
-const PLAYHEAD_CAP_HEIGHT = 12;
-/** The "roots" at the playhead's foot: half their width and their height. */
-const ROOTS_HALF = 60;
-const ROOTS_HEIGHT = 30;
-
-/**
- * The playhead (task 1340): a 1.5px line from gold to cyan with a soft glow, a gold downward
- * triangle on top and thin roots at the bottom, cyan to the left and gold to the right.
- */
-function drawPlayhead(ctx: CanvasRenderingContext2D, x: number, height: number, theme: TimelineTheme) {
-  ctx.save();
-  const line = ctx.createLinearGradient(0, 0, 0, height);
-  line.addColorStop(0, theme.playhead);
-  line.addColorStop(1, theme.playheadEnd);
-  ctx.shadowColor = theme.playheadGlow;
-  ctx.shadowBlur = 8;
-  ctx.strokeStyle = line;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(x, 0);
-  ctx.lineTo(x, height);
-  ctx.stroke();
-  ctx.fillStyle = theme.playhead;
-  ctx.beginPath();
-  ctx.moveTo(x - PLAYHEAD_CAP_HALF, 0);
-  ctx.lineTo(x + PLAYHEAD_CAP_HALF, 0);
-  ctx.lineTo(x, PLAYHEAD_CAP_HEIGHT);
-  ctx.closePath();
-  ctx.fill();
-  ctx.shadowBlur = 0;
-  ctx.globalAlpha = 0.8;
-  ctx.lineWidth = 1;
-  const top = height - ROOTS_HEIGHT;
-  for (const [side, color] of [
-    [-1, theme.playheadEnd],
-    [1, theme.playhead],
-  ] as const) {
-    ctx.strokeStyle = color;
-    ctx.beginPath();
-    ctx.moveTo(x, top);
-    ctx.bezierCurveTo(x, top + 18, x + side * 30, top + 12, x + side * ROOTS_HALF, height);
-    ctx.moveTo(x, top + 8);
-    ctx.bezierCurveTo(x + side * 3, top + 20, x + side * 18, top + 22, x + side * 32, height);
-    ctx.stroke();
-  }
-  ctx.restore();
 }
 
 function drawRuler(ctx: CanvasRenderingContext2D, { width, viewport, theme }: Scene) {
