@@ -638,7 +638,7 @@ pub(super) fn running_json(jobs: &[JobSummary]) -> Vec<Value> {
 }
 
 /// `clipIds`, each once.
-fn unique_clips(args: &Value) -> Result<Vec<ClipId>, String> {
+pub(super) fn unique_clips(args: &Value) -> Result<Vec<ClipId>, String> {
     let mut clips: Vec<ClipId> = Vec::new();
     for id in required_clip_ids(args, "clipIds")? {
         if !clips.contains(&id) {

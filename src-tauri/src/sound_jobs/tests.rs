@@ -159,6 +159,13 @@ fn the_timeline_lands_on_the_target_as_one_undo_step() {
     let report = f.run(SoundJob::NormalizeTimeline { target: -16.0 });
     assert_eq!((report.changed, report.skipped), (1, 0));
     assert!((report.integrated.unwrap() + 16.0).abs() <= 0.5);
+    assert_eq!(
+        f.jobs.output(report.job_id),
+        Some(JobOutput::Normalized {
+            target: -16.0,
+            integrated: report.integrated,
+        })
+    );
     assert_eq!(f.undo_label(), Some(HistoryLabel::NormalizeLoudness));
     let project = f.host.snapshot();
     assert_ne!(project.master_volume, 1.0);
@@ -184,6 +191,14 @@ fn clips_are_brought_to_one_level_and_silent_ones_are_skipped() {
         target: -23.0,
     });
     assert_eq!((report.changed, report.skipped, report.limited), (2, 1, 0));
+    assert_eq!(
+        f.jobs.output(report.job_id),
+        Some(JobOutput::SoundClips(SoundClips {
+            changed: f.clips[..2].to_vec(),
+            skipped: f.clips[2..].to_vec(),
+            limited: Vec::new(),
+        }))
+    );
     let project = f.host.snapshot();
     let cancel = AtomicBool::new(false);
     for clip in &f.clips[..2] {
@@ -210,12 +225,21 @@ fn noise_is_learned_and_reduction_turned_on() {
     // The volume of a clip does not matter: also the silent one has noise in its source.
     let report = f.run(SoundJob::ReduceNoise {
         clips: f.clips.to_vec(),
+        amount: None,
     });
     assert_eq!((report.changed, report.skipped), (3, 0));
     assert_eq!(f.undo_label(), Some(HistoryLabel::ReduceNoise));
     let fx = f.audio(f.clips[0]).fx;
     assert_eq!(fx.denoise, DENOISE_AMOUNT);
     assert_eq!(fx.noise_profile.len(), app_core::audio_fx::NOISE_BANDS);
+
+    // Learning again keeps the amount, unless another one is given.
+    let clips = vec![f.clips[0]];
+    for (amount, denoise) in [(Some(0.8), 0.8), (None, 0.8), (Some(0.3), 0.3)] {
+        let clips = clips.clone();
+        f.run(SoundJob::ReduceNoise { clips, amount });
+        assert_eq!(f.audio(f.clips[0]).fx.denoise, denoise);
+    }
 }
 
 #[test]
@@ -225,7 +249,8 @@ fn what_cannot_be_edited_is_refused_or_left_out() {
     assert!(refused(SoundJob::NormalizeTimeline { target: 0.0 }));
     assert!(refused(SoundJob::NormalizeTimeline { target: f32::NAN }));
     assert!(refused(SoundJob::ReduceNoise {
-        clips: vec![ClipId::new()]
+        clips: vec![ClipId::new()],
+        amount: None,
     }));
 
     // Locked after the job looked at the project: nothing is edited.
@@ -242,6 +267,7 @@ fn what_cannot_be_edited_is_refused_or_left_out() {
         .unwrap();
     let job = SoundJob::ReduceNoise {
         clips: f.clips.to_vec(),
+        amount: None,
     };
     let id = start(&f.slot, &f.jobs, before.into(), job.clone()).unwrap();
     while wait_finished(&f.rx) != id {}
@@ -263,4 +289,5 @@ fn a_cancelled_job_edits_nothing() {
     f.slot.cancel(&f.jobs);
     while wait_finished(&f.rx) != id {}
     assert_eq!(f.undo_label(), None);
+    assert_eq!(f.jobs.output(id), None);
 }

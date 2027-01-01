@@ -75,7 +75,7 @@ pub(super) fn set_track_flag(app: &AppHandle, args: &Value) -> Result<ToolOutcom
     track_answer(&project, id)
 }
 
-fn required_track_id(args: &Value) -> Result<TrackId, String> {
+pub(super) fn required_track_id(args: &Value) -> Result<TrackId, String> {
     opt_track_id(args, "trackId")?.ok_or_else(|| "trackId is required".into())
 }
 

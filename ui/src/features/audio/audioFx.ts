@@ -2,14 +2,16 @@
  * Audio effects as the UI edits them (design `pro-audio.md` §6): the neutral values Rust leaves
  * out, presets, and what the number fields show and read. Pure; the sound itself is made in Rust.
  */
-import type {
-  AudioProps_Serialize,
-  Compressor,
-  Ducking,
-  Equalizer,
-  FadeCurve,
-  TrackAudio,
-  VoiceEffectKind,
+import {
+  type AudioProps_Serialize,
+  type Compressor,
+  type Ducking,
+  type Equalizer,
+  type FadeCurve,
+  type TrackAudio,
+  type VoiceEffectKind,
+  COMPRESSOR_PRESETS as RUST_COMPRESSOR_PRESETS,
+  EQUALIZER_PRESETS,
 } from "@/bindings";
 import { clamp, parseNumber } from "@/features/inspector/values";
 import { num } from "@/features/inspector/transformValues";
@@ -43,17 +45,11 @@ export function eqOf(value: Equalizer | null | undefined): EqSettings {
   };
 }
 
-const eq = (values: Partial<EqSettings>): EqSettings => ({ ...FLAT_EQ, ...values });
+/** The settings of Rust's `presets` by their ids, in display order. */
+const byId = <K extends string, T>(presets: readonly { id: K; settings: T }[]): Readonly<Record<K, T>> =>
+  Object.fromEntries(presets.map(({ id, settings }) => [id, settings])) as Record<K, T>;
 
-export const EQ_PRESETS = {
-  flat: FLAT_EQ,
-  voice: eq({ lowCut: 80, lowMid: -3, highMid: 3, high: 2 }),
-  warm: eq({ low: 3, lowMid: 2, high: -2 }),
-  bright: eq({ highMid: 2, high: 5 }),
-  bass: eq({ low: 7, lowMid: 2 }),
-  /** Makes room for a voice over music. */
-  underVoice: eq({ mid: -4, highMid: -5 }),
-} as const satisfies Record<string, EqSettings>;
+export const EQ_PRESETS = byId<(typeof EQUALIZER_PRESETS)[number]["id"], EqSettings>(EQUALIZER_PRESETS);
 export type EqPreset = keyof typeof EQ_PRESETS;
 export const EQ_PRESET_IDS = Object.keys(EQ_PRESETS) as EqPreset[];
 
@@ -93,12 +89,9 @@ export function compressorOf(value: Compressor | null | undefined): CompressorSe
   };
 }
 
-export const COMPRESSOR_PRESETS = {
-  voice: DEFAULT_COMPRESSOR,
-  strong: { threshold: -28, ratio: 6, attack: 5, release: 120, makeup: 9 },
-  music: { threshold: -16, ratio: 2, attack: 30, release: 300, makeup: 2 },
-  limiter: { threshold: -6, ratio: 20, attack: 0.5, release: 80, makeup: 0 },
-} as const satisfies Record<string, CompressorSettings>;
+export const COMPRESSOR_PRESETS = byId<(typeof RUST_COMPRESSOR_PRESETS)[number]["id"], CompressorSettings>(
+  RUST_COMPRESSOR_PRESETS,
+);
 export type CompressorPreset = keyof typeof COMPRESSOR_PRESETS;
 export const COMPRESSOR_PRESET_IDS = Object.keys(COMPRESSOR_PRESETS) as CompressorPreset[];
 

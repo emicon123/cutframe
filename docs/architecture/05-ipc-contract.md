@@ -23,6 +23,7 @@ Builder::<tauri::Wry>::new()
     .constant("SPEED_CURVE_PRESETS", …)         // { preset, points }[], in UI order
     .constant("DEFAULT_TEXT_STYLE", …)          // TextStyle::default()
     .constant("TEXT_LIBRARY", …)                // { styles, captionStyles, templates }: the bundled text looks (task 1006)
+    .constant("EQUALIZER_PRESETS", …)           // and COMPRESSOR_PRESETS: { id, settings }[], in UI order (task 1007)
     .constant("CLIP_SCALE_MIN", …)              // and CLIP_SCALE_MAX, CLIP_CROP_MIN_VISIBLE, PREVIEW_ZOOM_*
     .typ::<app_core::EditPhase>()
     .dangerously_cast_bigints_to_number()

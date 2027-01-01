@@ -39,7 +39,9 @@ use crate::ipc::events::{
     SilenceAnalysisReport, SoundJobReport, StabilizationReport, TextToSpeechReport,
     TranscriptionReport,
 };
-use crate::ipc::types::{CoverSuggestion, JobId, JobKind, JobList, JobStage, JobState, JobSummary};
+use crate::ipc::types::{
+    CoverSuggestion, JobId, JobKind, JobList, JobStage, JobState, JobSummary, LoudnessMeasurement,
+};
 use crate::media_status::StatusUpdate;
 use crate::state::AppState;
 
@@ -714,6 +716,28 @@ pub enum JobOutput {
         /// The part of the new picture that no frame shows, 0..=1.
         made_up: f32,
     },
+    /// The beats of a clip were looked for.
+    Beats(BeatDetectionReport),
+    /// How loud the whole project is.
+    Loudness(LoudnessMeasurement),
+    /// The whole project was brought to a loudness, LUFS.
+    Normalized {
+        target: f32,
+        /// What was reached; `None` for a silent timeline.
+        integrated: Option<f32>,
+    },
+    /// The sound of clips was measured and changed.
+    SoundClips(SoundClips),
+}
+
+/// What a sound job did to the clips it was asked for, in the order they were given.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SoundClips {
+    pub changed: Vec<ClipId>,
+    /// Nothing to measure, or deleted or locked meanwhile.
+    pub skipped: Vec<ClipId>,
+    /// Those of `changed` whose volume is at the top of its range.
+    pub limited: Vec<ClipId>,
 }
 
 /// The scene cuts of a part of a video.

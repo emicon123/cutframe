@@ -2029,9 +2029,13 @@ export const CLIP_SCALE_MAX = 100.0 as const;
 
 export const CLIP_SCALE_MIN = 0.01 as const;
 
+export const COMPRESSOR_PRESETS = [{"id":"voice","settings":{"attack":10.0,"makeup":4.0,"ratio":3.0,"release":150.0,"threshold":-20.0}},{"id":"strong","settings":{"attack":5.0,"makeup":9.0,"ratio":6.0,"release":120.0,"threshold":-28.0}},{"id":"music","settings":{"attack":30.0,"makeup":2.0,"ratio":2.0,"release":300.0,"threshold":-16.0}},{"id":"limiter","settings":{"attack":0.5,"makeup":0.0,"ratio":20.0,"release":80.0,"threshold":-6.0}}] as const;
+
 export const DEFAULT_FONT_FAMILY = "Noto Sans" as const;
 
 export const DEFAULT_TEXT_STYLE = {"align":"center","background":{"color":"#000000b3","cornerRadius":0.2,"enabled":false,"padding":0.25},"case":"asTyped","curve":0.0,"fill":{"color":"#ffffffff","gradient":{"angle":90.0,"enabled":false,"to":"#ffd400ff"}},"font":{"family":"Noto Sans","italic":false,"weight":400},"glow":{"color":"#ffffffcc","enabled":false,"radius":0.3},"highlight":{"boxColor":"#e0245eff","boxEnabled":false,"color":"#ffd400ff","enabled":false},"letterSpacing":0.0,"lineSpacing":1.2,"shadow":{"angle":45.0,"blur":0.06,"color":"#00000099","distance":0.06,"enabled":false},"size":0.08,"stroke":{"color":"#000000ff","enabled":false,"width":0.08},"underline":false,"wrap":true,"wrapWidth":0.9} as const;
+
+export const EQUALIZER_PRESETS = [{"id":"flat","settings":{"high":0.0,"highMid":0.0,"low":0.0,"lowCut":0.0,"lowMid":0.0,"mid":0.0}},{"id":"voice","settings":{"high":2.0,"highMid":3.0,"low":0.0,"lowCut":80.0,"lowMid":-3.0,"mid":0.0}},{"id":"warm","settings":{"high":-2.0,"highMid":0.0,"low":3.0,"lowCut":0.0,"lowMid":2.0,"mid":0.0}},{"id":"bright","settings":{"high":5.0,"highMid":2.0,"low":0.0,"lowCut":0.0,"lowMid":0.0,"mid":0.0}},{"id":"bass","settings":{"high":0.0,"highMid":0.0,"low":7.0,"lowCut":0.0,"lowMid":2.0,"mid":0.0}},{"id":"underVoice","settings":{"high":0.0,"highMid":-5.0,"low":0.0,"lowCut":0.0,"lowMid":0.0,"mid":-4.0}}] as const;
 
 export const FILMSTRIP_FRAME_HEIGHT = 96 as const;
 

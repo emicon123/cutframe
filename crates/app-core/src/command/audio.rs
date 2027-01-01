@@ -86,11 +86,12 @@ fn with_audio(
 }
 
 /// Gives clips their measured noise profiles and turns noise reduction on (F3.14). A clip whose
-/// noise reduction is on already keeps its amount. Fails as [`super::SetClipProperty`] does.
+/// noise reduction is on already keeps its amount, unless [`ReduceNoise::replacing`]. Fails as [`super::SetClipProperty`] does.
 #[derive(Debug)]
 pub struct ReduceNoise {
     profiles: HashMap<ClipId, Vec<f32>>,
     amount: f32,
+    replace: bool,
     previous: Vec<Props>,
 }
 
@@ -99,7 +100,16 @@ impl ReduceNoise {
         Self {
             profiles,
             amount,
+            replace: false,
             previous: Vec::new(),
+        }
+    }
+
+    /// Also gives the amount to clips whose noise reduction is on already.
+    pub fn replacing(self) -> Self {
+        Self {
+            replace: true,
+            ..self
         }
     }
 }
@@ -117,7 +127,7 @@ impl Command for ReduceNoise {
         let updates = updates(project, &clips, |clip| {
             with_audio(clip, |audio| {
                 audio.fx.noise_profile = self.profiles[&clip.id].clone();
-                if audio.fx.denoise == 0.0 {
+                if self.replace || audio.fx.denoise == 0.0 {
                     audio.fx.denoise = self.amount;
                 }
             })

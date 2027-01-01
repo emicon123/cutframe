@@ -61,6 +61,7 @@ flowchart LR
   editor's own buttons and never download a model (`mcp-server.md` §6.7).
 - The text tools reach the whole `TextStyle`, the fonts and the bundled styles and templates
   (`crates/app-core/src/text/library.json`, the same data as the Library's Text tab; `mcp-server.md` §6.8).
+- The sound tools measure and mix for a client that cannot hear: beats, loudness, noise, ducking (`mcp-server.md` §6.9).
 - The tools cover a whole edit, from `new_project` and import to export and save. They share
   `pub(crate)` helpers with the IPC commands (`src-tauri/src/ipc/commands.rs`), so both build the
   same model command. Seconds exist only in `src-tauri/src/mcp/handlers.rs` and its modules. The

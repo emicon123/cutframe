@@ -153,6 +153,7 @@ fn the_beats_of_a_120_bpm_track_become_markers_within_one_frame_as_one_undo_step
     let (report, result) = f.wait(id);
     result.unwrap();
     let report = report.expect("a report before the end");
+    assert_eq!(f.jobs.output(id), Some(JobOutput::Beats(report)));
     let beats = f.beats();
     assert_eq!(report.beats as usize, beats.len());
     assert!((report.bpm.unwrap() - 120.0).abs() < 2.5, "{report:?}");
@@ -180,6 +181,17 @@ fn a_track_without_a_beat_changes_nothing() {
     let report = report.unwrap();
     assert_eq!((report.beats, report.bpm), (0, None));
     assert_eq!(f.host.document.lock().unwrap().undo_label(), None);
+}
+
+#[test]
+fn a_cancelled_job_marks_nothing() {
+    let f = Fixture::new(true);
+    let id = f.start().unwrap();
+    f.slot.cancel(&f.jobs);
+    let (report, result) = f.wait(id);
+    assert!(matches!(result, Err(IpcError::Cancelled(_))), "{result:?}");
+    assert!(report.is_none() && f.beats().is_empty());
+    assert_eq!(f.jobs.output(id), None);
 }
 
 #[test]

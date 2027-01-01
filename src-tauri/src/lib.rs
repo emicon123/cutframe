@@ -430,6 +430,15 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
         )
         // The bundled text styles, caption styles and templates (design `text-advanced.md` §6.3).
         .constant("TEXT_LIBRARY", decimals(app_core::text::text_library()))
+        // The presets of the equaliser and the compressor (design `pro-audio.md` §6.1).
+        .constant(
+            "EQUALIZER_PRESETS",
+            decimals(&app_core::audio_fx::EQUALIZER_PRESETS),
+        )
+        .constant(
+            "COMPRESSOR_PRESETS",
+            decimals(&app_core::audio_fx::COMPRESSOR_PRESETS),
+        )
         // The shortest transition the commands keep, in project frames (design `effects.md`
         // §4.5); the timeline stops an edge drag there.
         .constant(

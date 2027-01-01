@@ -15,7 +15,7 @@ use engine::audio::loudness::{Cancelled, measure_timeline};
 use crate::ipc::IpcError;
 use crate::ipc::events::LoudnessReport;
 use crate::ipc::types::{JobId, JobKind, JobStage, LoudnessMeasurement};
-use crate::jobs::{JobContext, JobManager, JobRequest};
+use crate::jobs::{JobContext, JobManager, JobOutput, JobRequest};
 
 /// The running measurement, cancelled when another one starts.
 #[derive(Debug, Default)]
@@ -75,6 +75,7 @@ fn measure(
 fn finish(ctx: JobContext, result: Result<LoudnessMeasurement, Cancelled>) {
     match result {
         Ok(measurement) => {
+            ctx.set_output(JobOutput::Loudness(measurement));
             ctx.host().loudness_report(LoudnessReport {
                 job_id: ctx.id(),
                 measurement,
@@ -111,6 +112,10 @@ mod tests {
             })
             .expect("a loudness report");
         assert_eq!(report.job_id, id);
+        assert_eq!(
+            jobs.output(id),
+            Some(JobOutput::Loudness(report.measurement))
+        );
         assert_eq!(report.measurement.revision, 7);
         assert_eq!(report.measurement.target, -14.0);
         assert_eq!(report.measurement.integrated, None);

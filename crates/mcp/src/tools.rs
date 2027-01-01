@@ -25,7 +25,7 @@ pub fn all_tools() -> Vec<ToolDefinition> {
     vec![
         ToolDefinition {
             name: "get_project_summary",
-            description: "Read the open Cutframe project summary: resolution, fps, duration in seconds, playhead position, file path and unsaved changes, tracks (top to bottom, with muted/hidden/locked), clips (IDs, names, start/end in seconds, speed or speed curve points (x 0..=10000 over the clip, speed in percent), text, textStyle and textParts, effects, transition into the next clip, shape style, colour), media and marker counts, runningJobs (jobId, kind, progress; state paused = it waits while the user plays, edits or exports) while there are any, undo/redo availability, and the YouTube metadata (title, description, hashtags, chapters) once it is written. A clip has cutout (what is cut out, whether the background is removed, and state: ready, preparing, missing, outdated = prepare_cutouts has work, mediaOffline) when an effect of it needs one, and trackedObjects (regionId, name, the source seconds where it is followed, and removal: removed, partlyRemoved after a longer trim, or shownAgain) when something in it was tracked. A text clip's textStyle has the arguments of update_text that differ from the default style and is left out for the default one; textParts are its parts with a look of their own (chars as in update_text). When clips of a track share a style, it is the textStyle of the track, and only clips that differ from it have their own ({} = the default style). frameRateWarning is there only when most of the footage has a frame rate that does not suit the project, and says what to do. A clip's transform, volume, keyframes (atSec on the timeline) and in/out/combo animations are listed only when set: a value that is missing is the default (centred, scale 1, opacity 1, no crop, volume 1).",
+            description: "Read the open Cutframe project summary: resolution, fps, duration in seconds, playhead position, file path and unsaved changes, tracks (top to bottom, with muted/hidden/locked), clips (IDs, names, start/end in seconds, speed or speed curve points (x 0..=10000 over the clip, speed in percent), text, textStyle and textParts, effects, transition into the next clip, shape style, colour), media and marker counts, runningJobs (jobId, kind, progress; state paused = it waits while the user plays, edits or exports) while there are any, undo/redo availability, and the YouTube metadata (title, description, hashtags, chapters) once it is written. A track has audio (the settings of set_track_audio that differ from the default), the project masterAudio (volume, limiter), and a clip volume, noiseReduction, voiceEnhancement and beatCount where they are set. A clip has cutout (what is cut out, whether the background is removed, and state: ready, preparing, missing, outdated = prepare_cutouts has work, mediaOffline) when an effect of it needs one, and trackedObjects (regionId, name, the source seconds where it is followed, and removal: removed, partlyRemoved after a longer trim, or shownAgain) when something in it was tracked. A text clip's textStyle has the arguments of update_text that differ from the default style and is left out for the default one; textParts are its parts with a look of their own (chars as in update_text). When clips of a track share a style, it is the textStyle of the track, and only clips that differ from it have their own ({} = the default style). frameRateWarning is there only when most of the footage has a frame rate that does not suit the project, and says what to do. A clip's transform, volume, keyframes (atSec on the timeline) and in/out/combo animations are listed only when set: a value that is missing is the default (centred, scale 1, opacity 1, no crop, volume 1).",
             input_schema: empty_object_schema(),
         },
         ToolDefinition {
@@ -266,7 +266,7 @@ pub fn all_tools() -> Vec<ToolDefinition> {
                     "startSec": { "type": "number", "minimum": 0.0, "description": "With mediaId: start of the range in the file (default: 0)." },
                     "endSec": { "type": "number", "minimum": 0.0, "description": "With mediaId: end of the range in the file (default: its end). One call looks at 60 minutes at most." },
                     "split": { "type": "boolean", "description": "With clipId: also split the clip there (default: false)." },
-                    "waitSec": { "type": "number", "minimum": 0.0, "maximum": 300.0, "description": "Max seconds to wait before returning status running and the jobId (default: 60)." }
+                    "waitSec": wait_schema()
                 },
                 "additionalProperties": false
             }),
@@ -280,7 +280,7 @@ pub fn all_tools() -> Vec<ToolDefinition> {
                     "clipId": { "type": "string" },
                     "maxLengthSec": { "type": "number", "minimum": 10.0, "maximum": 180.0, "description": "Longest highlight (default: 30)." },
                     "count": { "type": "integer", "minimum": 1, "maximum": 10, "description": "How many at most (default: 5)." },
-                    "waitSec": { "type": "number", "minimum": 0.0, "maximum": 300.0, "description": "Max seconds to wait before returning status running and the jobId (default: 60)." }
+                    "waitSec": wait_schema()
                 },
                 "required": ["clipId"],
                 "additionalProperties": false
@@ -309,7 +309,7 @@ pub fn all_tools() -> Vec<ToolDefinition> {
                     },
                     "name": { "type": "string", "description": "Name of the new clips, before their number (default: Highlight)." },
                     "vertical": { "type": "boolean", "description": "Also make the project 1080x1920 and keep the main face in view (default: false)." },
-                    "waitSec": { "type": "number", "minimum": 0.0, "maximum": 300.0, "description": "Max seconds to wait before returning status running and the jobId (default: 60)." }
+                    "waitSec": wait_schema()
                 },
                 "required": ["clipId", "ranges"],
                 "additionalProperties": false
@@ -323,7 +323,7 @@ pub fn all_tools() -> Vec<ToolDefinition> {
                 "properties": {
                     "mediaIds": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 200, "description": "Videos and photos from list_media, at most 60 minutes of video." },
                     "musicMediaId": { "type": "string", "description": "The song, a sound file from list_media." },
-                    "waitSec": { "type": "number", "minimum": 0.0, "maximum": 300.0, "description": "Max seconds to wait before returning status running and the jobId (default: 60)." }
+                    "waitSec": wait_schema()
                 },
                 "required": ["mediaIds", "musicMediaId"],
                 "additionalProperties": false
@@ -650,7 +650,7 @@ pub fn all_tools() -> Vec<ToolDefinition> {
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "waitSec": { "type": "number", "minimum": 0.0, "maximum": 300.0, "description": "Max seconds to wait before returning status running and the jobId (default: 60)." }
+                    "waitSec": wait_schema()
                 },
                 "additionalProperties": false
             }),
@@ -675,7 +675,7 @@ pub fn all_tools() -> Vec<ToolDefinition> {
                 "properties": {
                     "rangeStartSec": { "type": "number", "minimum": 0.0, "description": "Start of the part to look at (default: the start)." },
                     "rangeEndSec": { "type": "number", "exclusiveMinimum": 0.0, "description": "End of the part to look at (default: the end)." },
-                    "waitSec": { "type": "number", "minimum": 0.0, "maximum": 300.0, "description": "Max seconds to wait before returning status running and the jobId (default: 60)." }
+                    "waitSec": wait_schema()
                 },
                 "additionalProperties": false
             }),
@@ -688,7 +688,7 @@ pub fn all_tools() -> Vec<ToolDefinition> {
                 "properties": {
                     "clipIds": clip_ids_schema(),
                     "enabled": { "type": "boolean", "description": "false shows the background again (default: true)." },
-                    "waitSec": { "type": "number", "minimum": 0.0, "maximum": 300.0, "description": "Max seconds to wait before returning status running and the jobId (default: 60)." }
+                    "waitSec": wait_schema()
                 },
                 "required": ["clipIds"],
                 "additionalProperties": false
@@ -701,7 +701,7 @@ pub fn all_tools() -> Vec<ToolDefinition> {
                 "type": "object",
                 "properties": {
                     "clipIds": { "type": "array", "items": { "type": "string" }, "description": "Clips with a removed background or an effect with needsCutout (default: all of them)." },
-                    "waitSec": { "type": "number", "minimum": 0.0, "maximum": 300.0, "description": "Max seconds to wait before returning status running and the jobId (default: 60)." }
+                    "waitSec": wait_schema()
                 },
                 "additionalProperties": false
             }),
@@ -718,7 +718,7 @@ pub fn all_tools() -> Vec<ToolDefinition> {
                     "centerY": { "type": "number", "minimum": 0.0, "maximum": 1.0, "description": "Middle of the box, 0 = top edge, 1 = bottom edge." },
                     "width": { "type": "number", "minimum": 0.02, "maximum": 1.0, "description": "Width of the box as a part of the picture's width." },
                     "height": { "type": "number", "minimum": 0.02, "maximum": 1.0, "description": "Height of the box as a part of the picture's height." },
-                    "waitSec": { "type": "number", "minimum": 0.0, "maximum": 300.0, "description": "Max seconds to wait before returning status running and the jobId (default: 60)." }
+                    "waitSec": wait_schema()
                 },
                 "required": ["clipId", "atSec", "centerX", "centerY", "width", "height"],
                 "additionalProperties": false
@@ -733,7 +733,7 @@ pub fn all_tools() -> Vec<ToolDefinition> {
                     "clipId": { "type": "string" },
                     "regionId": { "type": "string", "description": "From track_object, or trackedObjects of the clip in get_project_summary." },
                     "margin": { "type": "number", "minimum": 0.0, "maximum": 1.0, "description": "How much larger than the box the replaced area is on every side, as a part of the box (default: 0.1). Use more when an edge or a shadow stays." },
-                    "waitSec": { "type": "number", "minimum": 0.0, "maximum": 300.0, "description": "Max seconds to wait before returning status running and the jobId (default: 60)." }
+                    "waitSec": wait_schema()
                 },
                 "required": ["clipId", "regionId"],
                 "additionalProperties": false
@@ -752,10 +752,145 @@ pub fn all_tools() -> Vec<ToolDefinition> {
                 "additionalProperties": false
             }),
         },
+        // ---- Sound ----
+        ToolDefinition {
+            name: "detect_beats",
+            description: "Find the beats of a music clip on the timeline and mark them on it (a background job, then one undo step that does not change the sound; beats it had are replaced). One steady tempo per clip. result has beatCount, bpm and beatsSec, the beats in timeline seconds; beatCount 0 means there is no steady beat and nothing changed. Fast songs often get every second beat.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "clipId": { "type": "string", "description": "A clip with sound, at most 60 minutes long." },
+                    "waitSec": wait_schema()
+                },
+                "required": ["clipId"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "get_beats",
+            description: "Read the beats that are marked on a clip, found by detect_beats or tapped by the user, without a new analysis: beatCount, bpm and beatsSec in timeline seconds, where they are now. Use it to place titles, effects or cuts of your own on a beat.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "clipId": { "type": "string" },
+                    "startSec": { "type": "number", "minimum": 0.0, "description": "List only beats from this timeline time on." },
+                    "endSec": { "type": "number", "minimum": 0.0, "description": "List only beats up to this timeline time." }
+                },
+                "required": ["clipId"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "clear_beats",
+            description: "Remove the beat marks of a clip (one undo step). The sound and cuts made on them stay.",
+            input_schema: json!({
+                "type": "object",
+                "properties": { "clipId": { "type": "string" } },
+                "required": ["clipId"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "cut_to_beats",
+            description: "Cut the clips of the main track to the beats of the music, as one undo step; every cut is within a frame of its beat. shorten cuts the end of each clip so that the next one starts on a beat, and closes up: the video gets shorter, the music stays. split cuts the clips at the beats and moves nothing, so that you can delete or swap the pieces. Returns cuts (how many are on a beat now), tooShort (clips that reach no beat; they keep their length) and the new durationSec. Call detect_beats first.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "musicClipId": { "type": "string", "description": "The clip with the beats. All beats of its track count, so a song in several pieces works." },
+                    "mode": { "type": "string", "enum": ["shorten", "split"], "description": "shorten needs the music on an audio track of its own." },
+                    "every": { "type": "integer", "minimum": 1, "maximum": 16, "description": "Beats from one cut to the next (default: 4, one bar of most songs)." },
+                    "firstBeat": { "type": "integer", "minimum": 1, "maximum": 16, "description": "The beat to count from, 1 to every (default: 1). Use it when the bars start on another beat." }
+                },
+                "required": ["musicClipId", "mode"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "measure_loudness",
+            description: "Measure how loud the whole finished video is, as the export mixes it (a background job; nothing changes). result has integratedLufs (YouTube plays at -14), truePeakDb (the loudest peak; above -1 it may distort) and loudnessRangeLu. Use it to check a mix, which you cannot hear.",
+            input_schema: json!({
+                "type": "object",
+                "properties": { "waitSec": wait_schema() },
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "normalize_loudness",
+            description: "Bring the whole video to a loudness with the master volume, or with clipIds each of these clips on its own with its clip volume (for example voices recorded at different levels). A background job, then one undo step. For the whole video result has the integratedLufs that was reached, measured again; for clips it has changed, skipped (silent) and limited (at the highest volume). Level single clips and mix first, the whole video last.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "targetLufs": { "type": "number", "minimum": -40.0, "maximum": -5.0, "description": "-14 for YouTube (default), -16 for podcasts, -23 for broadcast." },
+                    "clipIds": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Clips with sound (default: the whole video)." },
+                    "waitSec": wait_schema()
+                },
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "reduce_noise",
+            description: "Turn down steady background noise (hiss, hum, a fan) in clips. It learns the noise from the quietest passages of each clip, a background job, then one undo step. Noise that changes, such as passing cars, stays. result has changed and skipped clips (those without a pause to learn from).",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "clipIds": clip_ids_schema(),
+                    "strength": { "type": "number", "minimum": 0.0, "maximum": 1.0, "description": "0 turns it off. Default: what the clip has already, else 0.5. Near 1 a voice can sound hollow." },
+                    "waitSec": wait_schema()
+                },
+                "required": ["clipIds"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "enhance_voice",
+            description: "Make speech in clips clearer: less rumble and mud, more presence, an evener level (one undo step). For clips where somebody speaks, not for music.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "clipIds": clip_ids_schema(),
+                    "strength": { "type": "number", "minimum": 0.0, "maximum": 1.0, "description": "0 turns it off (default: 0.5)." }
+                },
+                "required": ["clipIds"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "set_track_audio",
+            description: "Set the mixer strip of a video or audio track: volume, pan, equalizer, compressor and ducking (music that gets quieter by itself while somebody speaks). One undo step; what is not given stays. For music under a voice put the music on a track of its own and give that track ducking duck. Returns all settings of the track; get_project_summary has those that differ from the default as audio. Mute a track with set_track_flag.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "trackId": { "type": "string" },
+                    "volume": { "type": "number", "minimum": 0.0, "maximum": 4.0, "description": "Linear gain of the whole track, on top of the clip volumes (1 = unchanged, 0.5 = 6 dB quieter)." },
+                    "pan": { "type": "number", "minimum": -1.0, "maximum": 1.0, "description": "-1 = left, 0 = middle, 1 = right." },
+                    "equalizer": { "type": "string", "enum": ["flat", "voice", "warm", "bright", "bass", "underVoice"], "description": "flat = off; voice = clearer speech; underVoice = music that leaves room for a voice." },
+                    "compressor": { "type": "string", "enum": ["off", "voice", "strong", "music", "limiter"], "description": "Evens out loud and quiet parts." },
+                    "ducking": { "type": "string", "enum": ["duck", "trigger", "ignore"], "description": "duck = this track gets quieter while others speak (music); trigger = its sound turns ducked tracks down (the default of every track); ignore = neither (sound effects, room noise)." },
+                    "duckAmountDb": { "type": "number", "minimum": 0.0, "maximum": 40.0, "description": "How much quieter a ducked track gets (default: 14)." },
+                    "duckThresholdDb": { "type": "number", "minimum": -60.0, "maximum": 0.0, "description": "Level of the other tracks that counts as speech (default: -40). Lower it when quiet speech does not turn the music down." },
+                    "duckAttackSec": { "type": "number", "minimum": 0.005, "maximum": 2.0, "description": "Time to get quieter (default: 0.12)." },
+                    "duckReleaseSec": { "type": "number", "minimum": 0.05, "maximum": 5.0, "description": "Time to come back after the speech (default: 0.7)." }
+                },
+                "required": ["trackId"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "set_master_audio",
+            description: "Set the master volume and limiter of the whole video (one undo step). To reach a loudness use normalize_loudness, which finds the volume by measuring. get_project_summary has them as masterAudio when they differ from volume 1 with the limiter on.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "volume": { "type": "number", "minimum": 0.0, "maximum": 4.0, "description": "Linear gain of the whole mix (1 = unchanged)." },
+                    "limiter": { "type": "boolean", "description": "Keeps peaks below -1 dB so that nothing distorts; leave it on." }
+                },
+                "additionalProperties": false
+            }),
+        },
         // ---- Timeline markers ----
         ToolDefinition {
             name: "list_markers",
-            description: "List the markers on the timeline ruler in time order: markerId, atSec, label and color. Markers inside clips (such as beats) are not listed.",
+            description: "List the markers on the timeline ruler in time order: markerId, atSec, label and color. Markers inside clips are not listed; get_beats has the beats of a clip.",
             input_schema: empty_object_schema(),
         },
         ToolDefinition {
@@ -1204,6 +1339,11 @@ pub fn all_tools() -> Vec<ToolDefinition> {
 /// `clipIds` of the tools that edit several clips at once.
 fn clip_ids_schema() -> Value {
     json!({ "type": "array", "items": { "type": "string" }, "minItems": 1 })
+}
+
+/// `waitSec` of the tools that start a job.
+fn wait_schema() -> Value {
+    json!({ "type": "number", "minimum": 0.0, "maximum": 300.0, "description": "Max seconds to wait before returning status running and the jobId (default: 60)." })
 }
 
 /// Whether a tool takes the karaoke highlight: it needs clips with word times.

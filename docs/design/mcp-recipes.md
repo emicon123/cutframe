@@ -232,3 +232,36 @@ yellow for what matters>.
 ```
 
 Each call is one undo step. A look you saved in the editor (*Save style…*) is in `ownStyles` and works as a `preset`.
+
+## 13. Cut to the beat of a song (F3.20, F3.21)
+
+```text
+Use the Cutframe tools. Cut the clips of the open project to the beat of the song <name>.
+
+1. Call get_project_summary. The song has to be on an audio track of its own; if it is only in list_media, add it with add_clip
+   (placement drop, atSec 0).
+2. Call detect_beats with the song's clip. If beatCount is 0, stop and tell me: the song has no steady beat.
+3. Tell me the bpm, and suggest how many beats a shot should last (2 for fast, 4 for normal, 8 for calm). Wait for my OK.
+4. Call cut_to_beats with mode shorten. If tooShort is not 0, tell me which clips reach no beat.
+5. Trim the song to the end of the pictures with trim_clip and give it a fade-out of 1 second with set_clip_volume. Check the
+   cuts with a sheet of capture_frame_at.
+```
+
+"One beat later" is `undo`, then `cut_to_beats` with `firstBeat` 2.
+
+## 14. Voice over music at -14 LUFS (F3.13-F3.16, F3.24)
+
+```text
+Use the Cutframe tools. Mix the sound of the open project for YouTube: the voice clear, the music under it.
+
+1. Call get_project_summary and tell me which clips are voice, which are music and which are effects. Ask me if a name does not say
+   it. Each kind has to be on a track of its own; move clips with move_clip if it is not so.
+2. Voice: call reduce_noise (strength 0.5) and enhance_voice (strength 0.4) with the voice clips, then normalize_loudness with their
+   clipIds and targetLufs -16, so that all of them are equally loud.
+3. Music: call set_track_audio with its track: volume 0.5, equalizer underVoice, ducking duck. Effects: ducking ignore.
+4. Call normalize_loudness without clipIds, as the last step. Then call measure_loudness and read get_project_summary again.
+5. Tell me the loudness, the peak and every setting you changed. I listen and say what is too loud; you change only that and
+   repeat step 4.
+```
+
+An AI client does not hear the result: listen to it before you publish.

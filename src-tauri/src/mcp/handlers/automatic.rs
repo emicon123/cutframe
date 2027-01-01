@@ -51,11 +51,17 @@ pub(super) fn output_json(project: &Project, output: &JobOutput) -> Value {
         JobOutput::Removed { removal, made_up } => {
             local_ai::removed_json(project, *removal, *made_up)
         }
+        JobOutput::Beats(report) => sound::found_beats_json(project, report),
+        JobOutput::Loudness(measured) => sound::loudness_json(measured),
+        JobOutput::Normalized { target, integrated } => {
+            sound::normalized_json(*target, *integrated)
+        }
+        JobOutput::SoundClips(clips) => sound::clips_json(clips),
     }
 }
 
 /// `err` in words; `stale` says what to do when there is no usable analysis.
-fn words(err: &IpcError, stale: &str) -> String {
+pub(super) fn words(err: &IpcError, stale: &str) -> String {
     match err {
         IpcError::Stale(_) => stale.to_owned(),
         IpcError::Busy(what) => {

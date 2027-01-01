@@ -13,6 +13,7 @@ mod markers;
 mod metadata;
 mod pictures;
 mod project_files;
+mod sound;
 mod structure;
 #[cfg(test)]
 mod testing;
@@ -92,6 +93,16 @@ pub(super) async fn dispatch(app: &AppHandle, tool: &str, arguments: Value) -> T
         "track_object" => local_ai::track_object(app, &arguments).await,
         "remove_object" => local_ai::remove_object(app, &arguments).await,
         "restore_object" => local_ai::restore_object(app, &arguments),
+        "detect_beats" => sound::detect_beats(app, &arguments).await,
+        "get_beats" => sound::get_beats(app, &arguments),
+        "clear_beats" => sound::clear_beats(app, &arguments),
+        "cut_to_beats" => sound::cut_to_beats(app, &arguments),
+        "measure_loudness" => sound::measure_loudness(app, &arguments).await,
+        "normalize_loudness" => sound::normalize_loudness(app, &arguments).await,
+        "reduce_noise" => sound::reduce_noise(app, &arguments).await,
+        "enhance_voice" => sound::enhance_voice(app, &arguments),
+        "set_track_audio" => sound::set_track_audio(app, &arguments),
+        "set_master_audio" => sound::set_master_audio(app, &arguments),
         "get_transcript" => transcript::get_transcript(app, &arguments),
         "generate_captions" => generate_captions(app, &arguments).await,
         "list_fonts" => text::list_fonts(app, &arguments).await,
@@ -198,6 +209,9 @@ fn project_summary(app: &AppHandle) -> ToolOutcome {
     if let Some(warning) = frame_rate::project_warning(project) {
         summary["frameRateWarning"] = json!(warning);
     }
+    if let Some(master) = sound::changed_master(project.master_volume, project.master_limiter) {
+        summary["masterAudio"] = master;
+    }
     let jobs = local_ai::running_json(&state.jobs.list().jobs);
     if !jobs.is_empty() {
         summary["runningJobs"] = json!(jobs);
@@ -213,6 +227,7 @@ fn track_json(
     let clip = |clip: &ClipView| {
         let mut json = clip_json(clip);
         local_ai::add_clip_state(&mut json, clip, &project.tracked_regions, cutouts);
+        sound::add_clip_sound(&mut json, clip);
         json
     };
     let mut json = json!({
@@ -226,6 +241,9 @@ fn track_json(
         "clips": track.clips.iter().map(clip).collect::<Vec<_>>(),
     });
     text::add_styles(&mut json, track, project.settings.height);
+    if let Some(audio) = sound::changed_strip(track.volume, &track.audio) {
+        json["audio"] = audio;
+    }
     json
 }
 

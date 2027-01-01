@@ -22,7 +22,7 @@ use crate::ipc::IpcError;
 use crate::ipc::events::BeatDetectionReport;
 use crate::ipc::types::{JobId, JobKind, JobStage};
 use crate::jobs::{
-    JobContext, JobManager, JobRequest, JobSlot, OpenTimeline, edit_timeline_when_idle,
+    JobContext, JobManager, JobOutput, JobRequest, JobSlot, OpenTimeline, edit_timeline_when_idle,
 };
 
 /// The running beat detection, if any.
@@ -126,12 +126,14 @@ fn run(
             ));
         }
     }
-    ctx.host().beat_detection_report(BeatDetectionReport {
+    let report = BeatDetectionReport {
         job_id: ctx.id(),
         clip: music.id,
         beats: beats.len() as u32,
         bpm,
-    });
+    };
+    ctx.set_output(JobOutput::Beats(report));
+    ctx.host().beat_detection_report(report);
     Ok(())
 }
 

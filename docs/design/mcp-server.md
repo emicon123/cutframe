@@ -218,7 +218,7 @@ Every tool below is argument mapping over a command that the UI already uses; no
 - **No-op edits** add nothing to the undo history.
 - **Unsaved work.** `open_project` and `new_project` refuse while the project is dirty unless the call says `discardUnsaved: true`, checked again right before the project is replaced. `save_project_as` and `export_subtitles` refuse an existing file without `overwrite: true`.
 - **The editor follows.** A project that a client opens or edits while the home screen shows brings the editor up (`leaveHome` in `ui/src/ipc/projectSync.ts`).
-- **Nothing is write-only.** `get_project_summary` reports transform, crop, opacity, volume, keyframes per property with easing, in/out/combo animations, the transition after a clip with its parameters, shape style, card colour, effects with their settings, cutouts, tracked and removed objects (§6.7; the files made for removed objects are not listed as media), and the running jobs. Fields at their default are left out to keep the summary short.
+- **Nothing is write-only.** `get_project_summary` reports transform, crop, opacity, volume, keyframes per property with easing, in/out/combo animations, the transition after a clip with its parameters, shape style, card colour, effects with their settings, cutouts, the sound settings of clips, tracks and the master (§6.9), tracked and removed objects (§6.7; the files made for removed objects are not listed as media), and the running jobs. Fields at their default are left out to keep the summary short.
 
 **Not covered** (add one only when a real client needs it):
 
@@ -228,8 +228,8 @@ Every tool below is argument mapping over a command that the UI already uses; no
   (F4.07, F4.08): `apply_effect` puts one on, but the user has to start its analysis in the inspector.
 - Filter looks and saved adjustment presets (F2.28 tiles, F2.35): pass the explicit parameters.
 - Saving, renaming or deleting an own text style (F2.17), importing a font file (F2.05), multi-layer templates (F2.114, task `1240`).
-- Clipboard (F1.46), replace media (F1.51), detach audio (F1.50), clip markers (F2.89), groups, compound clips, multicam, audio sync, beats.
-- Audio processing beyond volume and speed: EQ, compressor, denoise, ducking, voiceover, text to speech.
+- Clipboard (F1.46), replace media (F1.51), detach audio (F1.50), clip markers (F2.89), groups, compound clips, multicam, audio sync.
+- Equaliser and compressor values beyond the presets and on single clips, pitch and voice effects, solo, voiceover, text to speech.
 - Stabilisation, auto reframe, frame blending, colour management, LUT import.
 - Playback, timeline zoom, selection and pointer gestures: they are the user's view, not the edit.
 - Relinking missing media, project versions and collecting files. After a client opens a collected project, the font list of an already open text inspector is refreshed only when it is loaded again.
@@ -586,6 +586,47 @@ or the file is started. Without any, the style stays the plain default of today.
 | e2e `05`, `14`, `22` | unchanged: the test ids stay |
 
 ---
+
+### 6.9 Beats, loudness, clean-up and the mixer (task `1007`, F3.13-F3.16, F3.18-F3.21, F3.24)
+
+A client cannot hear, so every tool here either measures or can be read back. No model change and no IPC command; the code is
+`src-tauri/src/mcp/handlers/sound.rs`.
+
+| Tool | Shared code | Answer | Undoable |
+|---|---|---|---|
+| `detect_beats` | `beats::start` | job; `result`: `beatCount`, `bpm`, `beatsSec`, or a `note` that there is no steady beat | Yes, one step |
+| `get_beats` (read only) | the beat markers of the clip | the same, or a range of it | No |
+| `clear_beats` | `SetBeatMarkers` | `cleared` | Yes, one step |
+| `cut_to_beats` | `command::cut_to_beats` | `cuts`, `tooShort`, `durationSec` | Yes, one step |
+| `measure_loudness` (read only) | `AppState::measure_loudness` | job; `result`: `integratedLufs`, `truePeakDb`, `loudnessRangeLu` | No |
+| `normalize_loudness` | `SoundJob::NormalizeTimeline` / `NormalizeClips` | job; `result`: the loudness reached, or `changed`, `skipped`, `limited` clips | Yes, one step |
+| `reduce_noise` | `SoundJob::ReduceNoise`; strength 0: `PropertyValue::Denoise` | job; `changed`, `skipped` | Yes, one step |
+| `enhance_voice` | `PropertyValue::Enhance` | the strength | Yes, one step |
+| `set_track_audio` | `SetTrackVolume` and `SetTrackAudio` in one `Batch` | the whole strip | Yes, one step |
+| `set_master_audio` | `SetMasterVolume`, `SetMasterLimiter` | both | Yes, one step |
+
+**Decisions**
+
+- **Beats are read from the clip, not from the job.** `result`, `get_beats` and the editor show the same markers, so the times are right after
+  the clip was moved, trimmed or split, and beats the user tapped count too. One answer lists 1000 beats at most; `startSec` has the rest.
+- **`cut_to_beats` takes a clip, the command a track.** The client has just analysed the clip. All beats of its track count, as in
+  the inspector, so a song in several pieces counts through. `firstBeat` starts at 1, as in the inspector; the model counts from 0.
+- **Presets, not sliders,** for the equaliser and the compressor: a client that cannot hear has no use for five bands. The presets moved from
+  TypeScript to `app_core::audio_fx` (`EQUALIZER_PRESETS`, `COMPRESSOR_PRESETS`, also constants in `bindings.ts`), so that the mixer, the inspector
+  and the tools have one list. Values the user set by hand are shown as numbers.
+- **Ducking is flat arguments** (`ducking` and four `duck…` values) that keep what is not given. Times are seconds, as everywhere in the tools; the
+  model has milliseconds. A `duck…` value for a track that is not ducked is an error that names the missing argument.
+- **A given strength wins.** The button keeps the amount a clip has already; `reduce_noise` with a `strength` replaces it
+  (`ReduceNoise::replacing`), otherwise a client could not change it. Without one it works like the button.
+- **All or nothing at the start:** a clip without sound or on a locked track is an error that names it. `skipped` is what turned out to
+  have nothing to measure.
+- **A target out of reach is said** (`note`, more than 1 LU off), with what to do. Loudness is always that of the whole main timeline, also
+  while a compound clip is open. A new measurement stops one that runs, as in the editor.
+- **`get_project_summary`** has `audio` on a track and `masterAudio` with the settings that differ from the default, and `noiseReduction`,
+  `voiceEnhancement` and `beatCount` on a clip. `audio` can be sent back to `set_track_audio` when it has presets.
+
+**Tests:** `handlers/sound/tests.rs` (presets in the schema, ranges, clips without sound, no beat, cuts within a frame, one undo step, read back),
+the job outputs in `beats`, `sound_jobs` and `loudness`, cancelled jobs, and the sixth test of `e2e/specs/36-mcp-edit.spec.ts`.
 
 ## 7. Engine, Threading & Security Rules
 

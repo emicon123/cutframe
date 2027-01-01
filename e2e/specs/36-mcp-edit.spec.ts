@@ -6,7 +6,8 @@
  * looks into files that are not on the timeline, finds scene cuts and makes an auto edit (task 1004). The
  * fourth: auto enhance, a cover, cutouts and object removal, each undoable, and no model downloaded
  * (task 1005). The cutout models of the e2e build are made up; that of the search is missing. The fifth:
- * styled titles, a template, an own style and karaoke captions without a shape (task 1006).
+ * styled titles, a template, an own style and karaoke captions without a shape (task 1006). The sixth:
+ * clips cut to the beats of a song, a cleaned voice over ducked music, the video at -14 LUFS (task 1007).
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -552,5 +553,113 @@ test("an AI client styles texts and captions", async ({ page }, info) => {
     await queueDialogs(page, { kind: "confirm", value: true });
     await page.locator('[data-testid^="text-own-style-"][data-testid$="-delete"]').first().click();
     await expect(page.locator('[data-testid^="text-own-style-"]')).toHaveCount(0);
+  }
+});
+
+test("an AI client cuts to the beat and mixes the sound", async ({ page }) => {
+  test.setTimeout(300_000);
+  await setConnector(page, true);
+  const make = (name: string, wave: string, seconds: number): string => {
+    const file = join(workDir(), name);
+    const source = ["-f", "lavfi", "-i", `aevalsrc='${wave}':d=${seconds}:s=48000`];
+    execFileSync(FFMPEG, ["-hide_banner", "-loglevel", "error", "-y", ...source, file]);
+    return file;
+  };
+  const song = make("mcp-song.wav", "0.7*exp(-mod(t,0.5)/0.06)*sin(2*PI*90*mod(t,0.5))", 20);
+  // A tone every other second over a quiet hiss.
+  const voice = make("mcp-voice.wav", "0.1*sin(2*PI*440*t)*lt(mod(t,2),1)+0.004*(random(0)*2-1)", 6);
+  const mcp = new McpClient(readAppState()!.dataDir);
+  const summary = () => mcp.call("get_project_summary");
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const clip = async (id: string): Promise<any> =>
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (await summary()).tracks.flatMap((t: any) => t.clips).find((c: any) => c.clipId === id);
+  try {
+    await mcp.listTools();
+    await mcp.call("new_project", { discardUnsaved: true, fps: 30 });
+    const paths = [fixture("scene-cuts.mp4"), song, voice];
+    const { added } = await mcp.call("import_media", { paths, waitSec: 60 });
+    const [film, music, speech]: string[] = paths.map(
+      (path) => added.find((item: { name: string }) => path.endsWith(item.name)).mediaId,
+    );
+    const films: string[] = [];
+    for (let i = 0; i < 3; i++) films.push((await mcp.call("add_clip", { mediaId: film })).clipIds[0]);
+    const drop = { placement: "drop", atSec: 0 };
+    const musicClipId: string = (await mcp.call("add_clip", { mediaId: music, ...drop })).clipIds[0];
+
+    expect(await mcp.refusal("cut_to_beats", { musicClipId, mode: "shorten" })).toContain("detect_beats");
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let found: any;
+    await oneStep(page, mcp, "beats", async () => {
+      const answer = await mcp.call("detect_beats", { clipId: musicClipId, waitSec: 120 });
+      expect(answer.status).toBe("done");
+      found = answer.result;
+    });
+    expect(found.bpm).toBeCloseTo(120, 0);
+    expect(found.beatsSec).toHaveLength(found.beatCount);
+    expect(found.beatCount).toBeGreaterThan(10);
+    expect(await mcp.call("get_beats", { clipId: musicClipId })).toEqual(found);
+    expect((await clip(musicClipId)).beatCount).toBe(found.beatCount);
+
+    await oneStep(page, mcp, "cut to the beat", async () => {
+      const cut = await mcp.call("cut_to_beats", { musicClipId, mode: "shorten", every: 2 });
+      expect(cut).toMatchObject({ cuts: 3, tooShort: 0 });
+    });
+    for (const id of films) {
+      const { endSec } = await clip(id);
+      const off = Math.min(...found.beatsSec.map((beat: number) => Math.abs(beat - endSec)));
+      expect(off, `the cut at ${endSec} s`).toBeLessThanOrEqual(1 / 30);
+    }
+
+    // The long tone of the test media has no beat: said, and nothing changed.
+    const tone = media ? join(media, "audio-song-44k-stereo-2min.mp3") : "";
+    if (existsSync(tone)) {
+      const long = (await mcp.call("import_media", { paths: [tone], waitSec: 60 })).added[0].mediaId;
+      const clipId: string = (await mcp.call("add_clip", { mediaId: long, ...drop })).clipIds[0];
+      const before = (await snapshot(page)).history.current;
+      const answer = await mcp.call("detect_beats", { clipId, waitSec: 120 });
+      expect(answer.result).toMatchObject({ beatCount: 0, note: expect.stringContaining("no steady beat") });
+      expect((await snapshot(page)).history.current).toBe(before);
+      await mcp.call("delete_clip", { clipIds: [clipId] });
+    }
+
+    const voiceId: string = (await mcp.call("add_clip", { mediaId: speech, ...drop })).clipIds[0];
+    await oneStep(page, mcp, "noise", async () => {
+      const answer = await mcp.call("reduce_noise", { clipIds: [voiceId], strength: 0.7, waitSec: 60 });
+      expect(answer.result).toEqual({ changed: [voiceId], skipped: [] });
+    });
+    await oneStep(page, mcp, "voice", async () => {
+      await mcp.call("enhance_voice", { clipIds: [voiceId], strength: 0.4 });
+    });
+    expect(await clip(voiceId)).toMatchObject({ noiseReduction: 0.7, voiceEnhancement: 0.4 });
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const strip = async (): Promise<any> =>
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (await summary()).tracks.find((t: any) => t.clips.some((c: any) => c.clipId === musicClipId));
+    const { trackId, audio } = await strip();
+    expect(audio).toBeUndefined();
+    await oneStep(page, mcp, "ducking", async () => {
+      const mix = { trackId, volume: 0.6, equalizer: "underVoice", ducking: "duck", duckAmountDb: 18 };
+      await mcp.call("set_track_audio", mix);
+    });
+    expect((await strip()).audio).toMatchObject({
+      volume: 0.6,
+      equalizer: "underVoice",
+      ducking: "duck",
+      duckAmountDb: 18,
+    });
+
+    const normalized = await mcp.call("normalize_loudness", { waitSec: 240 });
+    expect(Math.abs(normalized.result.integratedLufs + 14)).toBeLessThanOrEqual(1);
+    const measured = await mcp.call("measure_loudness", { waitSec: 120 });
+    expect(measured.result.integratedLufs).toBeCloseTo(normalized.result.integratedLufs, 0);
+    expect(measured.result.truePeakDb).toBeLessThanOrEqual(-0.5);
+    expect((await summary()).masterAudio.volume).not.toBe(1);
+    await mcp.call("undo");
+    expect(await summary()).not.toHaveProperty("masterAudio");
+  } finally {
+    mcp.close();
+    await setConnector(page, false);
   }
 });

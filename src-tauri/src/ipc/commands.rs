@@ -2601,7 +2601,10 @@ pub fn normalize_clips(
 #[specta::specta]
 #[tracing::instrument(skip_all, err(Debug, level = "warn"))]
 pub fn reduce_noise(state: State<'_, AppState>, clips: Vec<ClipId>) -> Result<JobId, IpcError> {
-    state.start_clip_sound_job(SoundJob::ReduceNoise { clips })
+    state.start_clip_sound_job(SoundJob::ReduceNoise {
+        clips,
+        amount: None,
+    })
 }
 
 /// The audio input devices for the Voiceover panel, the system default first (design

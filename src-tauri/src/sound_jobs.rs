@@ -21,7 +21,8 @@ use crate::ipc::IpcError;
 use crate::ipc::events::SoundJobReport;
 use crate::ipc::types::{JobId, JobKind, JobStage};
 use crate::jobs::{
-    JobContext, JobManager, JobRequest, JobSlot, OpenTimeline, edit_timeline_when_idle,
+    JobContext, JobManager, JobOutput, JobRequest, JobSlot, OpenTimeline, SoundClips,
+    edit_timeline_when_idle,
 };
 
 /// The loudness targets a job takes, LUFS.
@@ -36,8 +37,12 @@ pub enum SoundJob {
     NormalizeTimeline { target: f32 },
     /// Bring each clip to a loudness, LUFS, with its volume.
     NormalizeClips { clips: Vec<ClipId>, target: f32 },
-    /// Learn the background noise of each clip and turn noise reduction on.
-    ReduceNoise { clips: Vec<ClipId> },
+    /// Learn the background noise of each clip and turn noise reduction on, at `amount` (`0..=1`), or
+    /// without one at the amount the clip has already, else [`DENOISE_AMOUNT`].
+    ReduceNoise {
+        clips: Vec<ClipId>,
+        amount: Option<f32>,
+    },
 }
 
 impl From<Cancelled> for IpcError {
@@ -68,7 +73,7 @@ pub fn start(
             keep_editable(&timeline.project, clips)?;
             (JobKind::LoudnessNormalization, JobStage::MeasuringLoudness)
         }
-        SoundJob::ReduceNoise { clips } => {
+        SoundJob::ReduceNoise { clips, .. } => {
             keep_editable(&timeline.project, clips)?;
             (JobKind::NoiseReduction, JobStage::AnalysingNoise)
         }
@@ -118,16 +123,17 @@ fn run(
                     ctx.cancel_flag(),
                 )
             })?;
-            edit_clips(ctx, timeline, clips.len(), &factors, |factors| {
+            edit_clips(ctx, timeline, clips, &factors, |factors| {
                 Box::new(ScaleClipVolumes::new(factors))
             })
         }
-        SoundJob::ReduceNoise { clips } => {
+        SoundJob::ReduceNoise { clips, amount } => {
             let profiles = measure(ctx, clips, |clip, progress| {
                 clip_noise(&timeline.project, clip, progress, ctx.cancel_flag())
             })?;
-            edit_clips(ctx, timeline, clips.len(), &profiles, |profiles| {
-                Box::new(ReduceNoise::new(profiles, DENOISE_AMOUNT))
+            edit_clips(ctx, timeline, clips, &profiles, |profiles| match amount {
+                Some(amount) => Box::new(ReduceNoise::new(profiles, *amount).replacing()),
+                None => Box::new(ReduceNoise::new(profiles, DENOISE_AMOUNT)),
             })
         }
     }
@@ -147,7 +153,12 @@ fn normalize_whole(
         limited: 0,
         integrated: found.map(|f| f.integrated),
     };
+    let output = JobOutput::Normalized {
+        target,
+        integrated: report.integrated,
+    };
     let Some(found) = found else {
+        ctx.set_output(output);
         return Ok(report);
     };
     let changed = edit_timeline_when_idle(ctx, timeline, |doc| {
@@ -163,6 +174,7 @@ fn normalize_whole(
         Ok((1, true))
     })?;
     report.changed = changed.ok_or(Cancelled)?;
+    ctx.set_output(output);
     Ok(report)
 }
 
@@ -193,7 +205,7 @@ fn measure<T>(
 fn edit_clips<T: Clone>(
     ctx: &JobContext,
     timeline: &OpenTimeline,
-    asked: usize,
+    asked: &[ClipId],
     values: &HashMap<ClipId, T>,
     command: impl Fn(HashMap<ClipId, T>) -> Box<dyn Command>,
 ) -> Result<SoundJobReport, IpcError> {
@@ -201,22 +213,36 @@ fn edit_clips<T: Clone>(
         let mut values = values.clone();
         values.retain(|&clip, _| editable(doc.project(), clip));
         if values.is_empty() {
-            return Ok(((0, 0), false));
+            let skipped = asked.to_vec();
+            let nothing = SoundClips {
+                skipped,
+                ..SoundClips::default()
+            };
+            return Ok((nothing, false));
         }
-        let clips: Vec<ClipId> = values.keys().copied().collect();
+        let (changed, skipped): (Vec<ClipId>, Vec<ClipId>) =
+            asked.iter().partition(|&clip| values.contains_key(clip));
         doc.execute(command(values))?;
-        let limited = clips.iter().filter(|&&c| at_top(doc.project(), c));
-        Ok(((clips.len(), limited.count()), true))
+        let mut limited = changed.clone();
+        limited.retain(|&clip| at_top(doc.project(), clip));
+        let done = SoundClips {
+            changed,
+            skipped,
+            limited,
+        };
+        Ok((done, true))
     })?;
-    let (changed, limited) = edited.ok_or(Cancelled)?;
-    let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
-    Ok(SoundJobReport {
+    let done = edited.ok_or(Cancelled)?;
+    let count = |clips: &[ClipId]| u32::try_from(clips.len()).unwrap_or(u32::MAX);
+    let report = SoundJobReport {
         job_id: ctx.id(),
-        changed: count(changed),
-        skipped: count(asked - changed),
-        limited: count(limited),
+        changed: count(&done.changed),
+        skipped: count(&done.skipped),
+        limited: count(&done.limited),
         integrated: None,
-    })
+    };
+    ctx.set_output(JobOutput::SoundClips(done));
+    Ok(report)
 }
 
 /// Whether the volume of `clip` is at the top of its range.

@@ -145,6 +145,78 @@ impl Compressor {
     }
 }
 
+/// A named setting of the equaliser or the compressor.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Preset<T> {
+    pub id: &'static str,
+    pub settings: T,
+}
+
+/// The entry of `presets` with exactly these settings.
+pub fn preset_of<T: PartialEq>(presets: &[Preset<T>], settings: &T) -> Option<&'static str> {
+    presets
+        .iter()
+        .find(|preset| preset.settings == *settings)
+        .map(|preset| preset.id)
+}
+
+/// The equaliser presets in display order; the first one is off. The UI gets them as the constant
+/// `EQUALIZER_PRESETS`.
+pub const EQUALIZER_PRESETS: [Preset<Equalizer>; 6] = {
+    const fn eq(
+        id: &'static str,
+        low_cut: f32,
+        [low, low_mid, mid, high_mid, high]: [f32; 5],
+    ) -> Preset<Equalizer> {
+        Preset {
+            id,
+            settings: Equalizer {
+                low_cut,
+                low,
+                low_mid,
+                mid,
+                high_mid,
+                high,
+            },
+        }
+    }
+    [
+        eq("flat", 0.0, [0.0; 5]),
+        eq("voice", 80.0, [0.0, -3.0, 0.0, 3.0, 2.0]),
+        eq("warm", 0.0, [3.0, 2.0, 0.0, 0.0, -2.0]),
+        eq("bright", 0.0, [0.0, 0.0, 0.0, 2.0, 5.0]),
+        eq("bass", 0.0, [7.0, 2.0, 0.0, 0.0, 0.0]),
+        // Makes room for a voice over music.
+        eq("underVoice", 0.0, [0.0, 0.0, -4.0, -5.0, 0.0]),
+    ]
+};
+
+/// The compressor presets in display order; `voice` is the default. The UI gets them as the constant
+/// `COMPRESSOR_PRESETS`.
+pub const COMPRESSOR_PRESETS: [Preset<Compressor>; 4] = {
+    const fn compressor(
+        id: &'static str,
+        [threshold, ratio, attack, release, makeup]: [f32; 5],
+    ) -> Preset<Compressor> {
+        Preset {
+            id,
+            settings: Compressor {
+                threshold,
+                ratio,
+                attack,
+                release,
+                makeup,
+            },
+        }
+    }
+    [
+        compressor("voice", [-20.0, 3.0, 10.0, 150.0, 4.0]),
+        compressor("strong", [-28.0, 6.0, 5.0, 120.0, 9.0]),
+        compressor("music", [-16.0, 2.0, 30.0, 300.0, 2.0]),
+        compressor("limiter", [-6.0, 20.0, 0.5, 80.0, 0.0]),
+    ]
+};
+
 /// What a voice effect turns the sound into (F3.17).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]

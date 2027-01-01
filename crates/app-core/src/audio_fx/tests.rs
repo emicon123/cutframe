@@ -16,6 +16,27 @@ fn defaults_are_neutral_and_valid() {
 }
 
 #[test]
+fn presets_are_valid_and_found_by_their_settings() {
+    for preset in &EQUALIZER_PRESETS {
+        assert_eq!(preset.settings.check(), Ok(()), "{}", preset.id);
+        let found = preset_of(&EQUALIZER_PRESETS, &preset.settings);
+        assert_eq!(found, Some(preset.id));
+    }
+    for preset in &COMPRESSOR_PRESETS {
+        assert_eq!(preset.settings.check(), Ok(()), "{}", preset.id);
+        let found = preset_of(&COMPRESSOR_PRESETS, &preset.settings);
+        assert_eq!(found, Some(preset.id));
+    }
+    assert!(EQUALIZER_PRESETS[0].settings.is_neutral());
+    assert_eq!(COMPRESSOR_PRESETS[0].settings, Compressor::default());
+    let own = Equalizer {
+        mid: 1.0,
+        ..Equalizer::default()
+    };
+    assert_eq!(preset_of(&EQUALIZER_PRESETS, &own), None);
+}
+
+#[test]
 fn fade_curves_rise_from_silence_to_full_level() {
     for curve in FadeCurve::ALL {
         assert_eq!(curve.gain(0.0), 0.0);

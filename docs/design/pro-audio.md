@@ -142,7 +142,8 @@ step made once no gesture is open; clips deleted or locked meanwhile are left ou
 ### 6.1 Audio effects section
 
 `features/inspector/AudioEffectsSection.tsx`. Several clips edit together; different values show as
-"Mixed". `features/audio/audioFx.ts` holds the presets and pure helpers, `fxFields.tsx` the fields
+"Mixed". `features/audio/audioFx.ts` holds pure helpers (the presets come from
+`app_core::audio_fx` through `bindings.ts`), `fxFields.tsx` the fields
 shared with the mixer, `soundJobs.ts` the running job and the toast with its result.
 
 ### 6.2 Mixer
