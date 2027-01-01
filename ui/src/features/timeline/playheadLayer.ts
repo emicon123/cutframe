@@ -112,6 +112,25 @@ export function playheadX(time: number, viewport: Viewport, width: number): numb
   return x >= 0 && x <= width ? x : null;
 }
 
+/** The classic theme's playhead: a 1px line with a flag on top. */
+function drawPlainPlayhead(ctx: CanvasRenderingContext2D, x: number, height: number, theme: TimelineTheme) {
+  ctx.strokeStyle = theme.playhead;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(x, 0);
+  ctx.lineTo(x, height);
+  ctx.stroke();
+  ctx.fillStyle = theme.playhead;
+  ctx.beginPath();
+  ctx.moveTo(x - 6, 0);
+  ctx.lineTo(x + 6, 0);
+  ctx.lineTo(x + 6, 8);
+  ctx.lineTo(x, 14);
+  ctx.lineTo(x - 6, 8);
+  ctx.closePath();
+  ctx.fill();
+}
+
 /**
  * The playhead (task 1340): a 1.5px line from gold to cyan with a soft glow, a gold downward
  * triangle on top and thin roots at the bottom, cyan to the left and gold to the right. The roots
@@ -264,7 +283,8 @@ export function createPlayheadLayer(canvas: HTMLCanvasElement) {
     /** Draws if anything changed; whether the motion still needs the next frame. */
     draw({ x, height, theme, rate, now }: PlayheadFrame): boolean {
       const before = motion.energy;
-      motion = advanceMotion(motion, rate, now - last);
+      const plain = theme.playheadShape === "plain";
+      motion = plain ? STILL : advanceMotion(motion, rate, now - last);
       last = now;
       if (rate !== 0) reverse = rate < 0;
       const moving = motion.energy > 0;
@@ -288,7 +308,8 @@ export function createPlayheadLayer(canvas: HTMLCanvasElement) {
         canvas.style.transform = `translateX(${left}px)`;
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.clearRect(0, 0, width / dpr, height);
-        drawPlayhead(ctx, x - left, height, theme, motion, reverse);
+        if (plain) drawPlainPlayhead(ctx, x - left, height, theme);
+        else drawPlayhead(ctx, x - left, height, theme, motion, reverse);
       }
       drawn = { x, height, theme, dpr };
       return moving;

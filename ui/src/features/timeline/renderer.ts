@@ -62,6 +62,8 @@ import {
 } from "./geometry";
 
 export type TimelineTheme = {
+  /** Font family of every label on the canvas. */
+  font: string;
   background: string;
   track: string;
   trackAlt: string;
@@ -87,6 +89,8 @@ export type TimelineTheme = {
   playheadRootGlow: string;
   playheadCore: string;
   playheadCoreFade: string;
+  /** `plain`: a 1px line with a flag on top that never moves (the classic theme); else `roots`. */
+  playheadShape: string;
   clipText: string;
   selected: string;
   /** The soft glow round a selected clip's outline. */
@@ -143,6 +147,8 @@ export function readTheme(element: Element): TimelineTheme {
     ruler: v("--ruler"),
     rulerText: v("--muted-foreground"),
     tick: v("--border"),
+    font: v("--font-ui"),
+    playheadShape: v("--playhead-shape"),
     playhead: v("--playhead"),
     playheadEnd: v("--playhead-end"),
     playheadGlow: v("--playhead-glow"),
@@ -309,7 +315,7 @@ function drawRuler(ctx: CanvasRenderingContext2D, { width, viewport, theme }: Sc
 
   ctx.strokeStyle = theme.tick;
   ctx.fillStyle = theme.rulerText;
-  ctx.font = "11px 'Geist Variable', sans-serif";
+  ctx.font = `11px ${theme.font}`;
   ctx.textBaseline = "top";
   ctx.beginPath();
   for (let time = first, i = Math.round(first / minor); time <= end; time += minor, i++) {
@@ -367,21 +373,21 @@ function drawClips(ctx: CanvasRenderingContext2D, track: TrackView, top: number,
     // F1.36: the name, and the length under it (with the offline note for a missing file).
     const label = theme.clipLabel[track.kind];
     ctx.fillStyle = label;
-    ctx.font = "500 12px 'Geist Variable', sans-serif";
+    ctx.font = `500 12px ${theme.font}`;
     ctx.textBaseline = "top";
     const left = Math.max(x, 0) + 8;
     const sign = source.kind === "compound" ? COMPOUND_SIGN_WIDTH + 5 : 0;
     if (sign > 0) drawCompoundSign(ctx, left, top + 15, label);
     ctx.fillText(clipLabel(clip), left + sign, top + 9);
     const duration = scene.durationText(clip.duration);
-    ctx.font = "500 11px 'Geist Variable', sans-serif";
+    ctx.font = `500 11px ${theme.font}`;
     ctx.globalAlpha = 0.75 * alpha;
     ctx.fillText(duration, left, top + 27);
     ctx.globalAlpha = alpha;
     let after = left + ctx.measureText(duration).width + 8;
     if (offline) {
       ctx.fillStyle = theme.invalid;
-      ctx.font = "600 11px 'Geist Variable', sans-serif";
+      ctx.font = `600 11px ${theme.font}`;
       ctx.fillText(scene.offlineLabel, after, top + 27);
       after += ctx.measureText(scene.offlineLabel).width + 8;
     }
@@ -640,7 +646,7 @@ function drawReadout(
   readout: { x: number; y: number; text: string },
   { width, theme }: Scene,
 ) {
-  ctx.font = "600 11px 'Geist Variable', sans-serif";
+  ctx.font = `600 11px ${theme.font}`;
   ctx.textBaseline = "middle";
   const textWidth = ctx.measureText(readout.text).width;
   const pillWidth = textWidth + BADGE_PADDING * 2;
@@ -785,7 +791,7 @@ function drawBadges(
   theme: TimelineTheme,
 ) {
   if (badges.length === 0) return;
-  ctx.font = "600 10px 'Geist Variable', sans-serif";
+  ctx.font = `600 10px ${theme.font}`;
   ctx.textBaseline = "middle";
   let left = x;
   for (const badge of badges) {

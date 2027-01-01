@@ -82,6 +82,7 @@ import { useProjectStore } from "@/stores/projectStore";
 import { keyframeSelectionStore } from "@/stores/keyframeSelectionStore";
 import { renderCacheStore, shownRenderCache } from "@/stores/renderCacheStore";
 import { selectionStore } from "@/stores/selectionStore";
+import { useThemeStore } from "@/stores/themeStore";
 import {
   holdManualScroll,
   scrollManually,
@@ -732,6 +733,14 @@ function TimelineCanvas({ contentHeight }: { contentHeight: number }) {
       requestDraw();
     });
     resize.observe(container);
+    const applyTheme = () => {
+      theme = readTheme(container);
+      requestDraw();
+    };
+    const unsubscribeTheme = useThemeStore.subscribe(applyTheme);
+    // A theme's font loads on first use; the labels drawn before that used a fallback.
+    const fonts = document.fonts as FontFaceSet | undefined; // jsdom has none
+    fonts?.addEventListener("loadingdone", requestDraw);
 
     // The time and the motion are drawn; a new seek generation or loop flag alone needs no redraw.
     // F1.55: hovering shows that frame in the preview while paused; never during a drag.
@@ -887,6 +896,8 @@ function TimelineCanvas({ contentHeight }: { contentHeight: number }) {
       unsubscribeSkimming();
       unsubscribeProject();
       unsubscribePlayhead();
+      unsubscribeTheme();
+      fonts?.removeEventListener("loadingdone", requestDraw);
       unsubscribeSelection();
       unsubscribeKeyframes();
       unsubscribeView();

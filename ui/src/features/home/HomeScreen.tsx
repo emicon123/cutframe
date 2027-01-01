@@ -1,6 +1,7 @@
 import { FolderOpen, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { Logo } from "@/components/Logo";
 import { Button } from "@/components/ui/button";
 import { fileActions } from "@/features/project/fileActions";
 import { t } from "@/i18n";
@@ -47,9 +48,9 @@ export function HomeScreen({ recent = appRecent }: { recent?: Recent }) {
   };
 
   return (
-    <div className="flex h-full flex-col gap-2 app-ground p-2" data-testid="home-screen">
+    <div className="flex h-full flex-col app-ground" data-testid="home-screen">
       <header className="flex h-12 shrink-0 items-center gap-2 panel-card bg-panel px-3">
-        <img src="/logo.svg" alt="" className="size-6" />
+        <Logo />
         <span className="font-semibold">{t.app.name}</span>
       </header>
       <main className="min-h-0 flex-1 overflow-y-auto">

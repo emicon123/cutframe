@@ -2,10 +2,10 @@
 @import "tw-animate-css";
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
+@import "@fontsource-variable/inter";
 
 @custom-variant dark (&:is(.dark *));
 
-/* Dark-first editor theme. Components use these tokens only; never hard-code colors. */
 /*
  * "Kosmos, calm" (task 1340): a deep cosmic-navy ground, floating panels, muted gold for selection
  * and focus, muted cyan for toggles. Only the Export and Play buttons (`hero`) and the playhead
@@ -73,6 +73,15 @@
   --geometry-gold: oklch(0.744 0.12 74);
   --geometry-violet: oklch(0.635 0.21 288.9);
 
+  /* Canvas and CSS text, and timecodes. */
+  --font-ui: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-numbers: "Geist Mono Variable", ui-monospace, monospace;
+  /* Space round the editor, the gap between panels (the resize handles) and round the picture. */
+  --ground-gap: 0.5rem;
+  --panel-gap: 0.5rem;
+  --handle: transparent;
+  --picture-inset: 0.5rem;
+
   /* Editor-specific */
   --panel: oklch(0.175 0.05 271.5 / 0.84);
   /* The panel colour fully opaque: sticky headers over scrolled content. */
@@ -84,6 +93,7 @@
   --track-main: oklch(0.744 0.12 74 / 0.05);
   --ruler: oklch(0.19 0.055 271);
   /* Playhead line: gold to cyan, with a soft gold glow. */
+  --playhead-shape: roots;
   --playhead: oklch(0.852 0.139 78.9);
   --playhead-end: oklch(0.758 0.09 215.2);
   --playhead-fade: oklch(0.852 0.139 78.9 / 0);
@@ -139,9 +149,109 @@
   --scrollbar: oklch(0.738 0.094 263.7 / 0.28);
 }
 
+/*
+ * "Classic": the violet-grey look from before task 1340, picked in Preferences → General
+ * (`themeStore.ts`). Flat panels edge to edge with 1px lines between them.
+ */
+:root[data-theme="classic"] {
+  --background: oklch(0.16 0.008 285);
+  --foreground: oklch(0.94 0.005 285);
+  --card: oklch(0.2 0.009 285);
+  --card-foreground: oklch(0.94 0.005 285);
+  --popover: oklch(0.21 0.01 285);
+  --popover-foreground: oklch(0.94 0.005 285);
+  --primary: oklch(0.68 0.19 292);
+  --primary-foreground: oklch(0.99 0 0);
+  --secondary: oklch(0.26 0.01 285);
+  --secondary-foreground: oklch(0.94 0.005 285);
+  --muted: oklch(0.24 0.009 285);
+  --muted-foreground: oklch(0.68 0.012 285);
+  --accent: oklch(0.29 0.014 285);
+  --accent-foreground: oklch(0.97 0.005 285);
+  --destructive: oklch(0.64 0.21 25);
+  --warning: oklch(0.8 0.15 80);
+  --success: oklch(0.72 0.15 155);
+  --border: oklch(0.28 0.01 285);
+  --input: oklch(0.3 0.01 285);
+  --ring: oklch(0.68 0.19 292);
+  --radius: 0.5rem;
+
+  /* Editor-specific */
+  --panel: oklch(0.19 0.008 285);
+  --timeline: oklch(0.17 0.008 285);
+  --track: oklch(0.21 0.009 285);
+  --track-alt: oklch(0.195 0.009 285);
+  --track-main: oklch(0.235 0.018 292);
+  --ruler: oklch(0.23 0.01 285);
+  --playhead: oklch(0.72 0.2 15);
+  /* Strip on the ruler: heavy parts not rendered, being rendered and ready for the preview. */
+  --cache-needed: oklch(0.72 0.17 50);
+  --cache-rendering: oklch(0.65 0.17 250);
+  --cache-ready: oklch(0.72 0.17 150);
+  --clip-video: oklch(0.55 0.15 292);
+  --clip-audio: oklch(0.6 0.13 165);
+  --clip-text: oklch(0.7 0.14 75);
+  --clip-caption: oklch(0.62 0.12 230);
+  --clip-adjustment: oklch(0.6 0.12 330);
+  --clip-compound: oklch(0.5 0.1 262);
+  --clip-transition: oklch(0.78 0.12 200);
+  /* Waveform bars on clips, the strip behind them under a filmstrip, and the label shade. */
+  --clip-wave: oklch(0.95 0.03 165 / 0.8);
+  --clip-wave-band: oklch(0.16 0.02 285 / 0.75);
+  --clip-label-shade: oklch(0.1 0.005 285 / 0.7);
+  /* Pill behind the speed, reverse and freeze badges on clips. */
+  --clip-badge: oklch(0.1 0.005 285 / 0.72);
+  /* Volume line on clips with sound, drawn over the waveform with a dark halo. */
+  --clip-volume: oklch(0.86 0.15 65);
+  /* Outline of selected clips and the marquee, and the snap indicator line. */
+  --clip-selected: oklch(0.97 0.005 285);
+  --snap-line: oklch(0.86 0.16 95);
+  --preview-bg: oklch(0.1 0.005 285);
+  /* The master limiter's gain-reduction bar on the master meter. */
+  --limiter: oklch(0.72 0.17 50);
+
+  /* What Kosmos added, in the classic look: flat and without glows, frames or gradients. */
+  --font-ui: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-numbers: ui-monospace, monospace;
+  --ground-gap: 0px;
+  --panel-gap: 1px;
+  --handle: var(--border);
+  --picture-inset: 0px;
+  --panel-solid: var(--panel);
+  --panel-shadow: transparent;
+  --primary-text: var(--foreground);
+  --primary-soft: var(--accent);
+  --primary-edge: transparent;
+  --cyan: var(--primary);
+  --cyan-text: var(--primary);
+  --cyan-soft: var(--accent);
+  --cyan-edge: transparent;
+  --muted-foreground-min: var(--muted-foreground);
+  --hero-1: var(--primary);
+  --hero-2: var(--primary);
+  --hero-3: var(--primary);
+  --hero-foreground: var(--primary-foreground);
+  --hero-glow: transparent;
+  --playhead-shape: plain;
+  --clip-video-border: transparent;
+  --clip-video-label: var(--foreground);
+  --clip-audio-border: transparent;
+  --clip-audio-label: var(--foreground);
+  --clip-text-border: transparent;
+  --clip-text-label: var(--foreground);
+  --clip-caption-border: transparent;
+  --clip-caption-label: var(--foreground);
+  --clip-adjustment-border: transparent;
+  --clip-adjustment-label: var(--foreground);
+  --clip-compound-border: transparent;
+  --clip-transition-border: transparent;
+  --clip-selected-glow: transparent;
+  --scrollbar: oklch(0.45 0.012 285);
+}
+
 @theme inline {
-  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
+  --font-sans: var(--font-ui);
+  --font-mono: var(--font-numbers);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -192,10 +302,26 @@
 
 /* The app ground (task 1340): still, behind the floating panels of the editor and the home screen. */
 @utility app-ground {
+  gap: var(--ground-gap);
+  padding: var(--ground-gap);
   background-color: var(--ground-3);
   background-image:
     radial-gradient(ellipse at 50% 100%, var(--ground-glow), var(--ground-glow-fade) 45%, transparent 70%),
     radial-gradient(ellipse at 50% 38%, var(--ground-1), var(--ground-2) 35%, var(--ground-3) 75%);
+
+  [data-theme="classic"] & {
+    background: var(--background);
+  }
+}
+
+/* The status bar: on the ground, tucked into the gap; a panel of its own in the classic theme. */
+@utility status-strip {
+  margin-block: calc(var(--ground-gap) / -2);
+
+  [data-theme="classic"] & {
+    border-top: 1px solid var(--border);
+    background-color: var(--panel);
+  }
 }
 
 /* A floating editor panel: 14px radius, 1px border, a soft dark shadow. Its content sets the
@@ -205,6 +331,16 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-panel);
   box-shadow: 0 8px 24px var(--panel-shadow);
+
+  [data-theme="classic"] & {
+    border-width: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  [data-theme="classic"] header& {
+    border-bottom-width: 1px;
+  }
 }
 
 /* Only the Export and Play buttons: the bright gold to pink gradient with a gold glow. */
@@ -212,6 +348,20 @@
   background-image: linear-gradient(115deg, var(--hero-1), var(--hero-2) 45%, var(--hero-3) 85%);
   color: var(--hero-foreground);
   box-shadow: 0 0 22px var(--hero-glow);
+}
+
+/* The Play button: `hero` and round; in the classic theme a quiet square one. */
+@utility hero-play {
+  @apply hero;
+  border-radius: calc(infinity* 1px);
+
+  [data-theme="classic"] & {
+    --hero-1: var(--secondary);
+    --hero-2: var(--secondary);
+    --hero-3: var(--secondary);
+    --hero-foreground: var(--secondary-foreground);
+    border-radius: var(--radius-md);
+  }
 }
 
 /* The active tab or segment: soft gold background, 1px gold inset edge, gold text. No glow. */

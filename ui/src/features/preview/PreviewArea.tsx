@@ -86,7 +86,7 @@ export function PreviewArea() {
           the slot, so the native preview (which covers the slot) never hides them. */}
       <div
         ref={pictureRef}
-        className="relative mx-2 mt-2 min-h-0 flex-1 bg-preview-bg shadow-[0_0_0_1px_var(--border),0_10px_30px_var(--panel-shadow)]"
+        className="relative mx-(--picture-inset) mt-(--picture-inset) min-h-0 flex-1 bg-preview-bg shadow-[0_0_0_1px_var(--border),0_10px_30px_var(--panel-shadow)]"
       >
         {mode === "native" && <NativePreviewSlot picture={pictureRef} />}
         {mode === "frames" && <FramePreview />}
@@ -407,7 +407,7 @@ function TransportButton({
           aria-pressed={pressed}
           data-testid={testId}
           className={cn(
-            variant === "hero" && "rounded-full hero hover:brightness-105 disabled:shadow-none",
+            variant === "hero" && "hero-play hover:brightness-105 disabled:shadow-none",
             pressed && "toggle-on",
           )}
           disabled={disabled}

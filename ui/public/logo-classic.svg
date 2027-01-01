@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#161426"/>
+      <stop offset="100%" stop-color="#09090e"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.3" cy="0.25" r="0.7">
+      <stop offset="0%" stop-color="#9d7cff" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#09090e" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#6e56c2" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#252136" stop-opacity="0.6"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#332c52"/>
+      <stop offset="100%" stop-color="#1b182c"/>
+    </linearGradient>
+    <linearGradient id="glassRimTL" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#cbb8ff"/>
+      <stop offset="100%" stop-color="#7c5cff"/>
+    </linearGradient>
+    <linearGradient id="glassRimBR" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ff8ea2"/>
+      <stop offset="100%" stop-color="#ff496b"/>
+    </linearGradient>
+    <linearGradient id="playTL" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#cab8ff"/>
+    </linearGradient>
+    <linearGradient id="playBR" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ff8ca0"/>
+      <stop offset="100%" stop-color="#ff4668"/>
+    </linearGradient>
+    <clipPath id="clipTL">
+      <polygon points="0,0 1024,0 0,1024"/>
+    </clipPath>
+    <clipPath id="clipBR">
+      <polygon points="1024,0 1024,1024 0,1024"/>
+    </clipPath>
+  </defs>
+  <rect x="64" y="64" width="896" height="896" rx="208" fill="url(#bg)"/>
+  <rect x="64" y="64" width="896" height="896" rx="208" fill="url(#glow)"/>
+  <rect x="68" y="68" width="888" height="888" rx="204" fill="none" stroke="url(#rim)" stroke-width="8"/>
+  <!-- Sliced glass frame and play triangle: top-left half -->
+  <g transform="translate(-24,-24)" clip-path="url(#clipTL)">
+    <rect x="204" y="244" width="616" height="536" rx="108" fill="url(#glass)" stroke="url(#glassRimTL)" stroke-width="26"/>
+    <path d="M 406 364 A 22 22 0 0 1 440 345 L 672 489 A 26 26 0 0 1 672 535 L 440 679 A 22 22 0 0 1 406 660 Z" fill="url(#playTL)"/>
+  </g>
+  <!-- Sliced glass frame and play triangle: bottom-right half -->
+  <g transform="translate(24,24)" clip-path="url(#clipBR)">
+    <rect x="204" y="244" width="616" height="536" rx="108" fill="url(#glass)" stroke="url(#glassRimBR)" stroke-width="26"/>
+    <path d="M 406 364 A 22 22 0 0 1 440 345 L 672 489 A 26 26 0 0 1 672 535 L 440 679 A 22 22 0 0 1 406 660 Z" fill="url(#playBR)"/>
+  </g>
+</svg>

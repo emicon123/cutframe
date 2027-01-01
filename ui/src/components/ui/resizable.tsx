@@ -27,8 +27,9 @@ function ResizableHandle({
     <ResizablePrimitive.Separator
       data-slot="resizable-handle"
       className={cn(
-        // An 8px gap between floating panels (task 1340): invisible at rest, a thin line on hover/drag.
-        "relative flex w-2 shrink-0 items-center justify-center bg-transparent outline-hidden after:absolute after:inset-y-3 after:left-1/2 after:w-px after:-translate-x-1/2 after:rounded-full after:bg-transparent after:transition-colors focus-visible:after:bg-ring aria-[orientation=horizontal]:h-2 aria-[orientation=horizontal]:w-full aria-[orientation=horizontal]:after:inset-x-3 aria-[orientation=horizontal]:after:inset-y-auto aria-[orientation=horizontal]:after:top-1/2 aria-[orientation=horizontal]:after:left-auto aria-[orientation=horizontal]:after:h-px aria-[orientation=horizontal]:after:w-auto aria-[orientation=horizontal]:after:translate-x-0 aria-[orientation=horizontal]:after:-translate-y-1/2 data-[separator=active]:after:bg-border data-[separator=hover]:after:bg-border [&[aria-orientation=horizontal]>div]:rotate-90",
+        // The gap between floating panels (task 1340): invisible at rest, a thin line on hover/drag. The
+        // classic theme sets both tokens to a plain 1px line.
+        "relative flex w-(--panel-gap) shrink-0 items-center justify-center bg-(--handle) outline-hidden after:absolute after:inset-y-3 after:left-1/2 after:w-px after:-translate-x-1/2 after:rounded-full after:bg-transparent after:transition-colors focus-visible:after:bg-ring aria-[orientation=horizontal]:h-(--panel-gap) aria-[orientation=horizontal]:w-full aria-[orientation=horizontal]:after:inset-x-3 aria-[orientation=horizontal]:after:inset-y-auto aria-[orientation=horizontal]:after:top-1/2 aria-[orientation=horizontal]:after:left-auto aria-[orientation=horizontal]:after:h-px aria-[orientation=horizontal]:after:w-auto aria-[orientation=horizontal]:after:translate-x-0 aria-[orientation=horizontal]:after:-translate-y-1/2 data-[separator=active]:after:bg-border data-[separator=hover]:after:bg-border [&[aria-orientation=horizontal]>div]:rotate-90",
         className,
       )}
       {...props}

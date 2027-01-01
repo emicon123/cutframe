@@ -7,6 +7,7 @@
 import { useStore } from "zustand";
 
 import { playheadStore } from "@/stores/playheadStore";
+import { useThemeStore } from "@/stores/themeStore";
 
 /** Distance of the six outer "flower" circles from the centre, and their radius. */
 const PETAL = 150;
@@ -45,6 +46,9 @@ const DOTS = [
 export function Backdrop() {
   // Re-renders only when playback starts or stops, never per tick.
   const playing = useStore(playheadStore, (s) => s.state === "playing");
+  const classic = useThemeStore((s) => s.theme === "classic");
+  // The classic theme has flat panels edge to edge and nothing behind them.
+  if (classic) return null;
   return (
     <div className="pointer-events-none absolute inset-0 -z-10 overflow-hidden" aria-hidden>
       <svg

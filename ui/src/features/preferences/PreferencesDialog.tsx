@@ -19,6 +19,7 @@ import { LOCALES, locale, localeFor, t, type McpClient } from "@/i18n";
 import { describeError, logError } from "@/ipc/errors";
 import { openDialog } from "@/lib/dialogs";
 import { useAppStore } from "@/stores/appStore";
+import { setTheme, type Theme, THEMES, useThemeStore } from "@/stores/themeStore";
 import { type PreferencesTab, useUiStore } from "@/stores/uiStore";
 
 import { AiClients } from "./AiClients";
@@ -239,7 +240,8 @@ function fieldError(
 
 function GeneralTab(props: FormTabProps) {
   const { form, edit } = props;
-  const ids = { language: useId(), autosave: useId(), interval: useId() };
+  const theme = useThemeStore((s) => s.theme);
+  const ids = { language: useId(), theme: useId(), autosave: useId(), interval: useId() };
   return (
     <div className="grid gap-4">
       <Field label={t.preferences.general.language} htmlFor={ids.language}>
@@ -262,6 +264,23 @@ function GeneralTab(props: FormTabProps) {
             {LOCALES[localeFor(form.language)].preferences.general.languageRestart}
           </p>
         )}
+      </Field>
+
+      {/* Acts at once, so the look can be judged behind the dialog; not part of the form. */}
+      <Field label={t.preferences.general.theme} htmlFor={ids.theme}>
+        <NativeSelect
+          id={ids.theme}
+          data-testid="preferences-theme"
+          value={theme}
+          onChange={(e) => setTheme(e.target.value as Theme)}
+        >
+          {THEMES.map((id) => (
+            <option key={id} value={id}>
+              {t.preferences.general.themes[id]}
+            </option>
+          ))}
+        </NativeSelect>
+        <p className="text-xs text-muted-foreground">{t.preferences.general.themeHint}</p>
       </Field>
 
       <div className="grid gap-2">

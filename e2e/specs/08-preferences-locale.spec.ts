@@ -12,7 +12,7 @@ import type { Page } from "@playwright/test";
 import { readAppState } from "../src/app.ts";
 import { expect, test } from "../src/fixtures.ts";
 import { McpClient } from "../src/mcp.ts";
-import { menu, newProject, quitApp } from "../src/ui.ts";
+import { appendToTimeline, copyFixture, goHome, importMedia, menu, newProject, quitApp } from "../src/ui.ts";
 
 const lang = (page: Page) => page.evaluate(() => document.documentElement.lang);
 
@@ -68,6 +68,40 @@ test("the UI language survives a restart", async ({ app }) => {
   await setLanguage(page, "system");
   page = await app.restart(quitApp);
   await expect(page.getByTestId("home-screen")).toBeVisible();
+});
+
+test("the classic theme applies at once and survives a restart", async ({ app }) => {
+  test.setTimeout(180_000);
+  let page = app.page;
+  const shot = async (name: string) =>
+    test.info().attach(name, { body: await page.screenshot(), contentType: "image/png" });
+  const theme = () => page.evaluate(() => document.documentElement.dataset.theme);
+  const pick = async (value: "kosmos" | "classic") => {
+    await menu(page, "edit", "preferences");
+    await page.getByTestId("preferences-theme").selectOption(value);
+    expect(await theme()).toBe(value);
+    await shot(`preferences-${value}`);
+    await page.getByTestId("preferences-cancel").click();
+    await expect(page.getByTestId("preferences-dialog")).toBeHidden();
+  };
+
+  await newProject(page);
+  const film = copyFixture("h264-aac.mp4");
+  await importMedia(page, [film]);
+  await appendToTimeline(page, film);
+  await shot("editor-kosmos");
+  await pick("classic");
+  await shot("editor-classic");
+
+  await goHome(page);
+  page = await app.restart(quitApp);
+  await expect(page.getByTestId("home-screen")).toBeVisible();
+  expect(await theme()).toBe("classic");
+  await shot("home-classic");
+
+  // Leave the app as it started for later specs.
+  await newProject(page);
+  await pick("kosmos");
 });
 
 // Regression: the AI connector tab is taller than the window, and it used to push the whole dialog

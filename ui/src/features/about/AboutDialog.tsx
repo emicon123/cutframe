@@ -2,6 +2,7 @@ import { ChevronRight, Copy, FolderOpen } from "lucide-react";
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 
 import { type AboutInfo_Serialize, commands } from "@/bindings";
+import { Logo } from "@/components/Logo";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -45,7 +46,7 @@ export function AboutDialog({ loadLicenses = loadGenerated }: AboutDialogProps) 
       <DialogContent className="flex h-about-dialog flex-col sm:max-w-3xl" closeLabel={t.about.close}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <img src="/logo.svg" alt="" className="size-6" />
+            <Logo />
             {t.about.title}
           </DialogTitle>
           <DialogDescription>{t.about.description}</DialogDescription>

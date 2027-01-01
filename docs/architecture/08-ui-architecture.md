@@ -77,6 +77,14 @@ flowchart LR
   canvas labels) and Geist Mono Variable (`font-mono`: timecodes), bundled via
   `@fontsource-variable/*`. Text on panels keeps at least 4.5:1 (`--muted-foreground` #9aa7d0,
   `--muted-foreground-min` #8c9ac4).
+- **Themes.** Kosmos is the default; *Classic (violet)*, the look from before task 1340, is the other
+  choice in Preferences → General. `stores/themeStore.ts` keeps it in `localStorage` (`ui.theme.v1`;
+  no meaning in Rust), puts `data-theme` on `<html>` before the first render and switches at once,
+  without Save. Classic is a second set of the same tokens (`:root[data-theme="classic"]`) plus a few
+  overrides inside the utilities: flat panels edge to edge with 1px lines, no gradients or glows,
+  Inter, no backdrop, a plain playhead (`--playhead-shape: plain`) and the violet logo
+  (`components/Logo.tsx`). The timeline canvas reads its tokens again when the theme changes. A new
+  colour token needs a value in both sets. The app icon is the same in both.
 
 - **Voiceover** (F2.78, `features/voiceover/`, design `audio-basics.md` §6.4): Insert → Record
   voiceover… (also the timeline toolbar microphone, a toggle) sets `uiStore.voiceoverOpen`, and

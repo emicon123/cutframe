@@ -24,7 +24,7 @@ export function StatusBar() {
   const transcription = useCaptionStore((s) => (s.job && !s.dialogOpen ? statusText(s.job) : null));
 
   return (
-    <footer className="-my-1 flex h-6 shrink-0 items-center gap-3 px-3 text-xs text-muted-foreground">
+    <footer className="status-strip flex h-6 shrink-0 items-center gap-3 px-3 text-xs text-muted-foreground">
       {info && (
         <>
           <span className="flex items-center gap-1.5">

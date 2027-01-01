@@ -60,6 +60,7 @@ import type {
 import type { CaptionMode } from "@/features/captions/captionStore";
 import type { PresetLabel } from "@/features/export/presets";
 import type { RemovalArea } from "@/features/removal/objectRemoval";
+import type { Theme } from "@/stores/themeStore";
 import type { AutoMode } from "@/stores/uiStore";
 
 /** The AI clients the connector tab offers a ready-to-paste MCP config for. */
@@ -484,6 +485,9 @@ export const en = {
       /** The `system` option with the language it resolves to, e.g. "System language (English)". */
       systemLanguage: (name: string) => `System language (${name})`,
       languageRestart: `The new language is used after ${APP_NAME} restarts.`,
+      theme: "Theme",
+      themes: { kosmos: "Kosmos", classic: "Classic (violet)" } satisfies Record<Theme, string>,
+      themeHint: "Changes at once, without Save.",
       autosave: "Autosave for crash recovery",
       autosaveInterval: "Autosave every",
       autosaveOffHint: "Off: unsaved work cannot be recovered after a crash.",

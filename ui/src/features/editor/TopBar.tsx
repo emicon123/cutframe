@@ -1,5 +1,6 @@
 import { Download, Redo2, Undo2 } from "lucide-react";
 
+import { Logo } from "@/components/Logo";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ExportProgress } from "@/features/export/ExportProgress";
@@ -51,7 +52,7 @@ export function TopBar() {
 
   return (
     <header className="flex h-12 shrink-0 items-center gap-2 panel-card bg-panel px-3">
-      <img src="/logo.svg" alt="" className="size-6" />
+      <Logo />
       <span className="font-semibold">{t.app.name}</span>
       <span className="text-muted-foreground">/</span>
       <span className="truncate">{name === undefined ? name : displayProjectName(name)}</span>

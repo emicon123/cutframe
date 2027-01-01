@@ -42,7 +42,7 @@ export function EditorLayout() {
   const recording = useUiStore((s) => s.recording);
   return (
     // Floating panels over the still app ground (task 1340): 8px round the editor and between panels.
-    <div className="relative isolate flex h-full flex-col gap-2 app-ground p-2" data-testid="editor">
+    <div className="relative isolate flex h-full flex-col app-ground" data-testid="editor">
       <Backdrop />
       <div className="contents" inert={recording}>
         <TopBar />

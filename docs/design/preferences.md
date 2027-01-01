@@ -132,6 +132,8 @@ appears. Cache size/clear are `async` commands, not jobs: the cache is empty unt
   does not call its JS API, so no npm package and **no capability permission** is added. The
   plugin restores on window creation and saves on exit; an off-screen position is corrected by the
   plugin (manual check). Restoring triggers the normal resize → `set_preview_rect` path.
+- **The theme lives in `localStorage`** (`ui.theme.v1`) for the same reason, and is read before the
+  first render; the field in the General tab acts at once, outside the form.
 - **Panel layout lives in `localStorage`**, not in `preferences.json`: it is UI-only, changes on
   every drag, has no meaning in Rust, and ADR-0002 §5 keeps it out of the project. `EditorLayout` uses
   `react-resizable-panels` `useDefaultLayout({ id, storage })` per group (ids `layout.editor.v1.rows`,

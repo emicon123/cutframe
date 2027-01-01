@@ -15,6 +15,7 @@ import { t } from "@/i18n";
 import { pl } from "@/i18n/pl";
 import { FLICKS_PER_SECOND } from "@/lib/time";
 import { useAppStore } from "@/stores/appStore";
+import { setTheme } from "@/stores/themeStore";
 import { useToastStore } from "@/stores/toastStore";
 import { useUiStore } from "@/stores/uiStore";
 
@@ -139,6 +140,18 @@ describe("PreferencesDialog", () => {
         pl.preferences.general.languageRestart,
       ),
     );
+  });
+
+  it("switches the theme at once and keeps it, without Save", async () => {
+    const sent = setup();
+    fireEvent.change(await screen.findByLabelText(t.preferences.general.theme), {
+      target: { value: "classic" },
+    });
+    expect(document.documentElement.dataset.theme).toBe("classic");
+    expect(window.localStorage.getItem("ui.theme.v1")).toBe("classic");
+    expect(sent).toEqual([]);
+    setTheme("kosmos");
+    expect(document.documentElement.dataset.theme).toBe("kosmos");
   });
 
   it("sends null when autosave is switched off", async () => {
