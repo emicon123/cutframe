@@ -59,6 +59,7 @@ const state = (h: Pick<HistoryState, "entries" | "current">): ProjectState => ({
     masterLimiter: true,
     metadata: { title: "", description: "", hashtags: [], chapters: [], uploadText: "", issues: [] },
     openCompounds: [],
+    frameRateMismatch: null,
   },
   history: {
     canUndo: h.current > 0,

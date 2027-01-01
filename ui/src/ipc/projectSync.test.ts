@@ -4,6 +4,7 @@ import { events, mockCommands, type MockCommandHandlers, type PlaybackTick } fro
 import { answerCancelExport, useQuitPrompt } from "@/features/export/quitPrompt";
 import { fileActions } from "@/features/project/fileActions";
 import { recovery } from "@/features/project/recovery";
+import { t } from "@/i18n";
 import { playheadStore } from "@/stores/playheadStore";
 import { type ProjectState, useProjectStore } from "@/stores/projectStore";
 import { useAppStore } from "@/stores/appStore";
@@ -31,6 +32,7 @@ const project: ProjectState = {
     masterLimiter: true,
     metadata: { title: "", description: "", hashtags: [], chapters: [], uploadText: "", issues: [] },
     openCompounds: [],
+    frameRateMismatch: null,
   },
   history: { canUndo: false, canRedo: false, undoLabel: null, redoLabel: null, entries: [], current: 0 },
   filePath: null,
@@ -125,6 +127,25 @@ describe("startProjectSync", () => {
     useUiStore.setState({ view: "home" });
     await events.projectChanged.emit({ ...project, revision: 6, dirty: true });
     await vi.waitFor(() => expect(useUiStore.getState().view).toBe("editor"));
+  });
+
+  it("turns a frameRateNotice into toasts", async () => {
+    mockStartup(() => null, []);
+    useToastStore.setState({ toasts: [] });
+    stop = startProjectSync();
+    await vi.waitFor(() => expect(useProjectStore.getState().state?.revision).toBe(3));
+
+    await events.frameRateNotice.emit({
+      project: "p",
+      projectRate: { num: 25, den: 1 },
+      matched: true,
+      footageRate: null,
+    });
+    await vi.waitFor(() =>
+      expect(useToastStore.getState().toasts.map((toast) => toast.text)).toEqual([
+        t.frameRate.matched("25 fps"),
+      ]),
+    );
   });
 
   it("closes the window on quitRequested when nothing is unsaved", async () => {

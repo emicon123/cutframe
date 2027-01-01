@@ -12,7 +12,7 @@ The rate of each media is known (`MediaInfo` frame rate, `list_media.frameRate`)
 
 ## Features
 
-- [ ] `F0.18a` Frame rate of the project follows the first footage; a warning when they differ later
+- [x] `F0.18a` Frame rate of the project follows the first footage; a warning when they differ later
 
 ## Scope
 

@@ -15,6 +15,7 @@ pub mod document;
 pub mod effects;
 pub mod faces;
 pub mod fillers;
+pub mod footage_rate;
 pub mod frame_fx;
 pub mod highlights;
 pub mod lut;

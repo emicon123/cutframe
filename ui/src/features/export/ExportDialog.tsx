@@ -689,7 +689,7 @@ function FindFaces() {
 function IssueRow({ issue, onRelink }: { issue: IssueView; onRelink: (media: MediaId) => void }) {
   const media = issue.relink;
   return (
-    <li className="flex items-start gap-1.5">
+    <li className="flex items-start gap-1.5" data-testid="export-issue" data-issue={issue.key}>
       {issue.tone === "error" ? (
         <CircleAlert className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden />
       ) : (

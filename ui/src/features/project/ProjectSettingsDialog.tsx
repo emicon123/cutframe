@@ -1,6 +1,6 @@
 import { useId, useState, type ReactNode } from "react";
 
-import { commands, type ProjectSettings } from "@/bindings";
+import { commands, type FrameRate, type ProjectSettings } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -44,6 +44,7 @@ export function ProjectSettingsDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const settings = useProjectStore((s) => s.state?.project.settings);
+  const mismatch = useProjectStore((s) => s.state?.project.frameRateMismatch ?? null);
   usePreviewOccluder(open);
 
   return (
@@ -54,13 +55,24 @@ export function ProjectSettingsDialog({
           <DialogDescription>{t.projectSettings.description}</DialogDescription>
         </DialogHeader>
         {/* The content unmounts on close, so the form starts from the model each time. */}
-        {settings && <SettingsForm initial={settings} onDone={() => onOpenChange(false)} />}
+        {settings && (
+          <SettingsForm initial={settings} footageRate={mismatch} onDone={() => onOpenChange(false)} />
+        )}
       </DialogContent>
     </Dialog>
   );
 }
 
-function SettingsForm({ initial, onDone }: { initial: ProjectSettings; onDone: () => void }) {
+function SettingsForm({
+  initial,
+  footageRate,
+  onDone,
+}: {
+  initial: ProjectSettings;
+  /** The rate most of the footage has, when it does not suit the project's (`frameRateMismatch`). */
+  footageRate: FrameRate | null;
+  onDone: () => void;
+}) {
   const [form, setForm] = useState(() => formFromSettings(initial));
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -138,6 +150,7 @@ function SettingsForm({ initial, onDone }: { initial: ProjectSettings; onDone: (
       <Field label={t.projectSettings.frameRate} htmlFor={ids.rate}>
         <NativeSelect
           id={ids.rate}
+          data-testid="project-settings-rate"
           value={form.frameRate}
           onChange={(e) => setForm({ ...form, frameRate: e.target.value })}
         >
@@ -147,6 +160,23 @@ function SettingsForm({ initial, onDone }: { initial: ProjectSettings; onDone: (
             </option>
           ))}
         </NativeSelect>
+        {footageRate && form.frameRate === frameRateKey(initial.frameRate) && (
+          <div
+            className="flex items-start gap-2 text-xs text-muted-foreground"
+            data-testid="project-settings-rate-note"
+          >
+            <p className="flex-1">{t.projectSettings.rateDiffers(formatFrameRate(footageRate))}</p>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              data-testid="project-settings-use-rate"
+              onClick={() => setForm({ ...form, frameRate: frameRateKey(footageRate) })}
+            >
+              {t.frameRate.use(formatFrameRate(footageRate))}
+            </Button>
+          </div>
+        )}
       </Field>
 
       {submitError && (

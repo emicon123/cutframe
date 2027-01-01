@@ -28,7 +28,13 @@ export const commands = {
 	 * 
 	 *  Video clips take the media's whole length at 1x (with its sound when it has audio), images the
 	 *  "image and freeze-frame duration" preference (snapped to the frame grid), colour cards 5 s and
-	 *  titles 3 s (whole frames) with the given style or the default one. Fails with `overlap` for an occupied range, `trackLocked` for a locked
+	 *  titles 3 s (whole frames) with the given style or the default one.
+	 * 
+	 *  In a new project whose frame rate nobody has chosen, the first video on the empty timeline also sets
+	 *  the project's rate, in the same undo step, when it does not suit it; then, and for the first footage
+	 *  of any other unsuitable rate, `frameRateNotice` follows `projectChanged`.
+	 * 
+	 *  Fails with `overlap` for an occupied range, `trackLocked` for a locked
 	 *  target, and `invalidEdit` for no sources, unknown media or tracks, a clip that does not fit the
 	 *  track (e.g. audio-only media on a video track), or a time outside `0..=2^53` flicks.
 	 */
@@ -781,6 +787,7 @@ export const commands = {
 	/**
 	 *  Replaces the open project with an empty one (default tracks) with `settings`, or the default
 	 *  settings. The history is cleared and the project is clean. Ask about unsaved changes first.
+	 *  Without `settings` the first video may still set the frame rate (`addClips`).
 	 */
 	newProject: (settings: ProjectSettings | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("new_project", { settings }, options),
 	/**
@@ -1891,7 +1898,8 @@ export const commands = {
 	planAutoEdit: (settings: AutoEditSettings_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<AutoEditPlan_Serialize>("plan_auto_edit", { settings }, options),
 	/**
 	 *  Puts the edit of [`plan_auto_edit`] at the end of the main track, with the music on a new audio
-	 *  track under it, as one undoable edit (`autoEdit`).
+	 *  track under it, as one undoable edit (`autoEdit`). On the empty timeline of a new project it may set the
+	 *  frame rate first, like `addClips`, with the cuts on the new frames.
 	 * 
 	 *  Errors: `stale` and `invalidEdit` as [`plan_auto_edit`], `invalidEdit` also for a plan without
 	 *  segments, `trackLocked` (the main track).
@@ -1985,6 +1993,7 @@ export const events = {
 	exportReport: makeEvent<ExportReport_Serialize, ExportReport_Deserialize>("export-report"),
 	faceBlurReport: makeEvent<FaceBlurReport, FaceBlurReport>("face-blur-report"),
 	facesFoundReport: makeEvent<FacesFoundReport, FacesFoundReport>("faces-found-report"),
+	frameRateNotice: makeEvent<FrameRateNotice_Serialize, FrameRateNotice_Deserialize>("frame-rate-notice"),
 	highlightsAddedReport: makeEvent<HighlightsAddedReport, HighlightsAddedReport>("highlights-added-report"),
 	jobFinished: makeEvent<JobFinished, JobFinished>("job-finished"),
 	jobProgress: makeEvent<JobProgress_Serialize, JobProgress_Deserialize>("job-progress"),
@@ -3894,7 +3903,10 @@ export type ExportErrorKind =
 /**  A bug; details are in the log. */
 "internal";
 
-/**  A finding of `checkExport`. All but `fileExists` and `lowDiskSpace` block the export. */
+/**
+ *  A finding of `checkExport`. All but `fileExists`, `lowDiskSpace` and
+ *  `frameRateDiffers` block the export.
+ */
 export type ExportIssue = 
 /**  Blocking: nothing on the timeline. */
 { kind: "emptyTimeline" } | 
@@ -3942,7 +3954,12 @@ export type ExportIssue =
  *  Like `cutoutNotReady`, for an effect that reads the clip's faces (`EffectInfo.faces`): offer
  *  `startFaceAnalysis`.
  */
-{ kind: "facesNotReady"; clip: ClipId };
+{ kind: "facesNotReady"; clip: ClipId } | 
+/**
+ *  Warning, video only: most of the footage on the whole timeline has the rate `footage`, which
+ *  does not suit the rate of this export (`ExportCheck.frameRate`).
+ */
+{ kind: "frameRateDiffers"; footage: FrameRate };
 
 /**  How an export ended (`exportReport`); a cancelled export has no report. */
 export type ExportOutcome = ExportOutcome_Serialize | ExportOutcome_Deserialize;
@@ -4328,6 +4345,49 @@ export type FrameInterpolation =
 
 /**  A frame rate as a rational number of frames per second, e.g. `30000/1001` for 29.97 fps. */
 export type FrameRate = FrameRateRepr;
+
+/**
+ *  An edit met footage whose frame rate does not suit the project's (design `project-lifecycle.md`
+ *  §12), emitted right after its `project-changed`: at most once per footage rate and open project,
+ *  and whenever the project took the rate of its first footage.
+ */
+export type FrameRateNotice = FrameRateNotice_Serialize | FrameRateNotice_Deserialize;
+
+/**
+ *  An edit met footage whose frame rate does not suit the project's (design `project-lifecycle.md`
+ *  §12), emitted right after its `project-changed`: at most once per footage rate and open project,
+ *  and whenever the project took the rate of its first footage.
+ */
+export type FrameRateNotice_Deserialize = {
+	project: ProjectId,
+	/**  The project's rate after the edit. */
+	projectRate: FrameRate,
+	/**  The edit set it to match the first footage; one undo takes both back. */
+	matched: boolean,
+	/**
+	 *  New footage that does not suit it: offer `setProjectSettings` with this rate. Set with `matched` too
+	 *  when several files were added.
+	 */
+	footageRate?: FrameRate | null,
+};
+
+/**
+ *  An edit met footage whose frame rate does not suit the project's (design `project-lifecycle.md`
+ *  §12), emitted right after its `project-changed`: at most once per footage rate and open project,
+ *  and whenever the project took the rate of its first footage.
+ */
+export type FrameRateNotice_Serialize = {
+	project: ProjectId,
+	/**  The project's rate after the edit. */
+	projectRate: FrameRate,
+	/**  The edit set it to match the first footage; one undo takes both back. */
+	matched: boolean,
+	/**
+	 *  New footage that does not suit it: offer `setProjectSettings` with this rate. Set with `matched` too
+	 *  when several files were added.
+	 */
+	footageRate: FrameRate | null,
+};
 
 export type FrameRateRepr = {
 	num: number,
@@ -6623,6 +6683,12 @@ export type ProjectView_Deserialize = {
 	masterLimiter: boolean,
 	/**  The YouTube title, description, hashtags and chapters. Set with `setProjectMetadata`. */
 	metadata: MetadataView,
+	/**
+	 *  Most of the footage has this rate and it does not suit `settings.frameRate`, so motion looks
+	 *  uneven (design `project-lifecycle.md` §12); `None` when all is well. Of the whole project, also
+	 *  while a compound clip is open.
+	 */
+	frameRateMismatch?: FrameRate | null,
 };
 
 /**
@@ -6674,6 +6740,12 @@ export type ProjectView_Serialize = {
 	masterLimiter: boolean,
 	/**  The YouTube title, description, hashtags and chapters. Set with `setProjectMetadata`. */
 	metadata: MetadataView,
+	/**
+	 *  Most of the footage has this rate and it does not suit `settings.frameRate`, so motion looks
+	 *  uneven (design `project-lifecycle.md` §12); `None` when all is well. Of the whole project, also
+	 *  while a compound clip is open.
+	 */
+	frameRateMismatch: FrameRate | null,
 };
 
 /**

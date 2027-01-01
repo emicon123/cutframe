@@ -25,7 +25,7 @@ pub fn all_tools() -> Vec<ToolDefinition> {
     vec![
         ToolDefinition {
             name: "get_project_summary",
-            description: "Read the open Cutframe project summary: resolution, fps, duration in seconds, playhead position, file path and unsaved changes, tracks (top to bottom, with muted/hidden/locked), clips (IDs, names, start/end in seconds, speed or speed curve points (x 0..=10000 over the clip, speed in percent), text, effects, transition into the next clip, shape style, colour, names of removedObjects), media and marker counts, undo/redo availability, and the YouTube metadata (title, description, hashtags, chapters) once it is written. A clip's transform, volume, keyframes (atSec on the timeline) and in/out/combo animations are listed only when set: a value that is missing is the default (centred, scale 1, opacity 1, no crop, volume 1).",
+            description: "Read the open Cutframe project summary: resolution, fps, duration in seconds, playhead position, file path and unsaved changes, tracks (top to bottom, with muted/hidden/locked), clips (IDs, names, start/end in seconds, speed or speed curve points (x 0..=10000 over the clip, speed in percent), text, effects, transition into the next clip, shape style, colour, names of removedObjects), media and marker counts, undo/redo availability, and the YouTube metadata (title, description, hashtags, chapters) once it is written. frameRateWarning is there only when most of the footage has a frame rate that does not suit the project, and says what to do. A clip's transform, volume, keyframes (atSec on the timeline) and in/out/combo animations are listed only when set: a value that is missing is the default (centred, scale 1, opacity 1, no crop, volume 1).",
             input_schema: empty_object_schema(),
         },
         ToolDefinition {
@@ -107,7 +107,7 @@ pub fn all_tools() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "add_clip",
-            description: "Place an imported media item onto the timeline (one undo step) and return the created clipId.",
+            description: "Place an imported media item onto the timeline (one undo step) and return the created clipId. In a new project the first video also sets the project's frame rate when nobody chose one: frameRateMatched says which (the same undo step). frameRateWarning says that the video does not suit the project's frame rate, and what to do.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -342,7 +342,7 @@ pub fn all_tools() -> Vec<ToolDefinition> {
                     "preset": { "type": "string", "enum": ["16:9", "9:16", "1:1", "4:5"], "description": "Common canvas preset (1080p short/landscape)." },
                     "width": { "type": "integer", "minimum": 16, "maximum": 7680 },
                     "height": { "type": "integer", "minimum": 16, "maximum": 4320 },
-                    "fps": { "type": "integer", "enum": [24, 25, 30, 60] }
+                    "fps": { "type": "number", "enum": [23.976, 24, 25, 29.97, 30, 50, 60], "description": "Frame rate; choose that of the main footage (list_media). No clip moves." }
                 },
                 "additionalProperties": false
             }),
@@ -386,7 +386,7 @@ pub fn all_tools() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "export_video",
-            description: "Export the timeline, or the part between rangeStartSec and rangeEndSec, to an MP4 video file using Cutframe's GPU/hardware export pipeline. The picture has the project's format: for a vertical Short call set_project_format first and check it with capture_frame_at. One export runs at a time; when the answer says running, poll get_job_status before the next one.",
+            description: "Export the timeline, or the part between rangeStartSec and rangeEndSec, to an MP4 video file using Cutframe's GPU/hardware export pipeline. The picture has the project's format: for a vertical Short call set_project_format first and check it with capture_frame_at. One export runs at a time; when the answer says running, poll get_job_status before the next one. frameRateWarning in the answer says that most of the footage has a frame rate that does not suit the project, and what to do; the export is made all the same.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -812,7 +812,7 @@ pub fn all_tools() -> Vec<ToolDefinition> {
                     "preset": { "type": "string", "enum": ["16:9", "9:16", "1:1", "4:5"], "description": "Canvas preset (default: 16:9 at 1920x1080)." },
                     "width": { "type": "integer", "minimum": 16, "maximum": 7680 },
                     "height": { "type": "integer", "minimum": 16, "maximum": 4320 },
-                    "fps": { "type": "integer", "enum": [24, 25, 30, 60], "description": "Default: 30." },
+                    "fps": { "type": "number", "enum": [23.976, 24, 25, 29.97, 30, 50, 60], "description": "Default: 30, or the rate of the first video added." },
                     "discardUnsaved": { "type": "boolean", "description": "Lose the open project's unsaved changes (default: false). Only when the user agreed." }
                 },
                 "additionalProperties": false

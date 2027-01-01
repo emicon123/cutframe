@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::captions::round_to_frame;
 use super::{Command, CommandError, CommandScope, HistoryLabel, compound};
 use crate::media::{MediaId, MediaKind};
 use crate::model::{
@@ -75,6 +76,23 @@ pub enum Placement {
     /// audio fails with [`CommandError::InvalidValue`], mixed lanes with
     /// [`CommandError::TrackKindMismatch`].
     Overlay { at: Time },
+}
+
+impl Placement {
+    /// The same placement with its time on the nearest frame of `rate`: for a time chosen on the grid
+    /// of another rate.
+    pub fn on_frames(self, rate: FrameRate) -> Self {
+        let round = |time| round_to_frame(time, rate.frame_duration());
+        match self {
+            Self::Append => Self::Append,
+            Self::Insert { at } => Self::Insert { at: round(at) },
+            Self::Drop { track, start } => Self::Drop {
+                track,
+                start: round(start),
+            },
+            Self::Overlay { at } => Self::Overlay { at: round(at) },
+        }
+    }
 }
 
 /// Which tracks a new clip may go on.

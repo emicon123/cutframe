@@ -24,6 +24,7 @@ const check = (overrides: Partial<ExportCheck> = {}): ExportCheck => ({
 });
 
 const names: Record<string, string> = { v: "beach.mp4", a: "song.flac" };
+const fps30 = { num: 30, den: 1 };
 const mediaName = (id: string) => names[id] ?? "?";
 
 describe("formatBitrate", () => {
@@ -123,28 +124,48 @@ describe("issues", () => {
     { kind: "invalidRange" },
     { kind: "coverMissing" },
     { kind: "cutoutNotReady", clip: "c" },
+    { kind: "frameRateDiffers", footage: { num: 25, den: 1 } },
   ];
 
   it("words every issue, naming the media from the project", () => {
-    for (const issue of all) expect(issueText(issue, mediaName)).not.toBe("");
-    expect(issueText({ kind: "mediaOffline", media: "a" }, mediaName)).toBe(
+    for (const issue of all) expect(issueText(issue, fps30, mediaName)).not.toBe("");
+    expect(issueText({ kind: "mediaOffline", media: "a" }, fps30, mediaName)).toBe(
       t.export.issues.mediaOffline("song.flac"),
     );
-    expect(issueText({ kind: "outputIsSource", media: "v" }, mediaName)).toContain("beach.mp4");
-    expect(issueText({ kind: "fileLocked" }, mediaName)).toBe(t.export.issues.fileLocked);
-    expect(issueText({ kind: "invalidRange" }, mediaName)).toBe(t.export.issues.invalidRange);
-    expect(issueText({ kind: "coverMissing" }, mediaName)).toBe(t.export.issues.coverMissing);
+    expect(issueText({ kind: "outputIsSource", media: "v" }, fps30, mediaName)).toContain("beach.mp4");
+    expect(issueText({ kind: "fileLocked" }, fps30, mediaName)).toBe(t.export.issues.fileLocked);
+    expect(issueText({ kind: "invalidRange" }, fps30, mediaName)).toBe(t.export.issues.invalidRange);
+    expect(issueText({ kind: "coverMissing" }, fps30, mediaName)).toBe(t.export.issues.coverMissing);
   });
 
   it("names the clip of a cutout that is not ready, if it is in the open timeline", () => {
     const issue: ExportIssue = { kind: "cutoutNotReady", clip: "c" };
     const texts = t.export.issues;
-    expect(issueText(issue, mediaName, () => "Beach")).toBe(texts.cutoutNotReady("Beach"));
-    expect(issueText(issue, mediaName, () => null)).toBe(texts.cutoutNotReady(null));
+    expect(issueText(issue, fps30, mediaName, () => "Beach")).toBe(texts.cutoutNotReady("Beach"));
+    expect(issueText(issue, fps30, mediaName, () => null)).toBe(texts.cutoutNotReady(null));
   });
 
-  it("blocks on everything but an existing file and low disk space", () => {
-    expect(all.filter((i) => !isBlocking(i)).map((i) => i.kind)).toEqual(["fileExists", "lowDiskSpace"]);
+  it("blocks on everything but an existing file, low disk space and footage of another rate", () => {
+    expect(all.filter((i) => !isBlocking(i)).map((i) => i.kind)).toEqual([
+      "fileExists",
+      "lowDiskSpace",
+      "frameRateDiffers",
+    ]);
+  });
+
+  it("compares the footage with the rate of this export, not of the project", () => {
+    const [view] = issueViews(
+      check({
+        frameRate: { num: 60, den: 1 },
+        issues: [{ kind: "frameRateDiffers", footage: { num: 25, den: 1 } }],
+      }),
+      "youtube1080",
+      mediaName,
+    );
+    expect(view).toMatchObject({
+      tone: "warning",
+      text: t.export.issues.frameRateDiffers("25 fps", "60 fps"),
+    });
   });
 
   it("lists blockers first and offers relink for offline media", () => {

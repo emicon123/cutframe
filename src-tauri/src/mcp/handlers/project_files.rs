@@ -59,7 +59,10 @@ pub(super) fn new_project(app: &AppHandle, args: &Value) -> Result<ToolOutcome, 
     let discard = opt_bool(args, "discardUnsaved")?.unwrap_or(false);
     let state = app.state::<AppState>();
     may_replace(state.is_dirty(), discard).map_err(|err| err.to_string())?;
-    commands::start_project(app, &state, name, Some(settings)).map_err(|err| err.to_string())?;
+    // Without `fps` nobody has chosen the rate, so the first video may set it.
+    let rate_open = frame_rate::fps(args)?.is_none();
+    commands::start_project(app, &state, name, Some(settings), rate_open)
+        .map_err(|err| err.to_string())?;
     Ok(file_answer(app))
 }
 

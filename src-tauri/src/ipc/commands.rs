@@ -108,7 +108,13 @@ pub fn add_track(
 ///
 /// Video clips take the media's whole length at 1x (with its sound when it has audio), images the
 /// "image and freeze-frame duration" preference (snapped to the frame grid), colour cards 5 s and
-/// titles 3 s (whole frames) with the given style or the default one. Fails with `overlap` for an occupied range, `trackLocked` for a locked
+/// titles 3 s (whole frames) with the given style or the default one.
+///
+/// In a new project whose frame rate nobody has chosen, the first video on the empty timeline also sets
+/// the project's rate, in the same undo step, when it does not suit it; then, and for the first footage
+/// of any other unsuitable rate, `frameRateNotice` follows `projectChanged`.
+///
+/// Fails with `overlap` for an occupied range, `trackLocked` for a locked
 /// target, and `invalidEdit` for no sources, unknown media or tracks, a clip that does not fit the
 /// track (e.g. audio-only media on a video track), or a time outside `0..=2^53` flicks.
 #[tauri::command]
@@ -135,12 +141,19 @@ pub fn add_clips(
         )));
     }
     let preference = state.preferences().get().default_image_duration;
-    let command = AddClips::new(sources, placement);
-    let ids = command.clip_ids().to_vec();
-    state.edit(&app, |doc| {
-        let duration = still_duration(preference, doc.project().settings.frame_rate);
-        let command = command.with_image_duration(duration);
-        doc.execute(Box::new(command)).map(Some)
+    let shown = state.snapshot().settings.frame_rate;
+    let (ids, _) = state.edit_adding(&app, |project| {
+        let rate = project.settings.frame_rate;
+        // The UI chose the time on the grid it shows.
+        let placement = if rate == shown {
+            placement
+        } else {
+            placement.on_frames(rate)
+        };
+        let command = AddClips::new(sources.clone(), placement)
+            .with_image_duration(still_duration(preference, rate));
+        let ids = command.clip_ids().to_vec();
+        Ok((Box::new(command), ids))
     })?;
     Ok(ids)
 }
@@ -2080,6 +2093,7 @@ pub fn get_playback(state: State<'_, AppState>) -> PlaybackTick {
 
 /// Replaces the open project with an empty one (default tracks) with `settings`, or the default
 /// settings. The history is cleared and the project is clean. Ask about unsaved changes first.
+/// Without `settings` the first video may still set the frame rate (`addClips`).
 #[tauri::command]
 #[specta::specta]
 #[tracing::instrument(skip_all, err(Debug, level = "warn"))]
@@ -2088,15 +2102,18 @@ pub fn new_project(
     state: State<'_, AppState>,
     settings: Option<ProjectSettings>,
 ) -> Result<(), IpcError> {
-    start_project(&app, &state, DEFAULT_PROJECT_NAME, settings)
+    let rate_open = settings.is_none();
+    start_project(&app, &state, DEFAULT_PROJECT_NAME, settings, rate_open)
 }
 
-/// [`new_project`] under a given name.
+/// [`new_project`] under a given name. `rate_open`: nobody has chosen the frame rate, so the first
+/// footage may set it ([`AppState::edit_adding`]).
 pub(crate) fn start_project(
     app: &AppHandle,
     state: &AppState,
     name: &str,
     settings: Option<ProjectSettings>,
+    rate_open: bool,
 ) -> Result<(), IpcError> {
     let mut project = Project::new(name);
     if let Some(settings) = settings {
@@ -2106,7 +2123,7 @@ pub(crate) fn start_project(
         project.settings = settings;
     }
     state.set_luts(Vec::new());
-    state.replace_project(app, project, None, CURRENT_SCHEMA_VERSION)
+    state.replace_project(app, project, None, CURRENT_SCHEMA_VERSION, rate_open)
 }
 
 /// Opens the project file at `path` (absolute) in place of the open project. The history is
@@ -2151,7 +2168,13 @@ pub(crate) async fn open_project_file(
     may_replace()?;
     let entry = RecentEntry::new(&loaded.project, &path);
     state.set_luts(luts);
-    state.replace_project(app, loaded.project, Some(path), loaded.source_version)?;
+    state.replace_project(
+        app,
+        loaded.project,
+        Some(path),
+        loaded.source_version,
+        false,
+    )?;
     // Missing or changed media files, in the background.
     state.check_media();
     // Previews missing from the cache (another machine, an evicted or cleared cache).
@@ -4652,7 +4675,8 @@ pub fn plan_auto_edit(
 }
 
 /// Puts the edit of [`plan_auto_edit`] at the end of the main track, with the music on a new audio
-/// track under it, as one undoable edit (`autoEdit`).
+/// track under it, as one undoable edit (`autoEdit`). On the empty timeline of a new project it may set the
+/// frame rate first, like `addClips`, with the cuts on the new frames.
 ///
 /// Errors: `stale` and `invalidEdit` as [`plan_auto_edit`], `invalidEdit` also for a plan without
 /// segments, `trackLocked` (the main track).
@@ -4664,14 +4688,16 @@ pub fn create_auto_edit(
     state: State<'_, AppState>,
     settings: AutoEditSettings,
 ) -> Result<(), IpcError> {
-    // Planned under the document lock, so nothing can be edited in between.
-    let created = state.edit(&app, |doc| {
-        match state.auto_edit.command(doc.project(), &settings) {
-            Some(command) => doc.execute(Box::new(command?)).map(Some),
-            None => Ok(None),
-        }
+    // Planned under the document lock, so nothing can be edited in between, and again when the project
+    // takes the rate of the footage, so the cuts are on its frames.
+    state.edit_adding(&app, |project| {
+        let command = state
+            .auto_edit
+            .command(project, &settings)
+            .ok_or_else(crate::auto_edit::stale)??;
+        Ok((Box::new(command), ()))
     })?;
-    created.ok_or_else(crate::auto_edit::stale)
+    Ok(())
 }
 
 /// Renames a tracked region (`renameTrackedObject`); `name` empty or blank restores the default

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use tauri_specta::Event;
 
-use app_core::Time;
+use app_core::{FrameRate, ProjectId, Time};
 use engine::playback::TransportStatus;
 use engine::transport::PlayState;
 
@@ -22,6 +22,22 @@ pub struct ExportCapabilitiesChanged(pub ExportCapabilities);
 /// The UI keeps the payload with the highest `revision` and drops older ones.
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type, Event)]
 pub struct ProjectChanged(pub ProjectState);
+
+/// An edit met footage whose frame rate does not suit the project's (design `project-lifecycle.md`
+/// §12), emitted right after its `project-changed`: at most once per footage rate and open project,
+/// and whenever the project took the rate of its first footage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct FrameRateNotice {
+    pub project: ProjectId,
+    /// The project's rate after the edit.
+    pub project_rate: FrameRate,
+    /// The edit set it to match the first footage; one undo takes both back.
+    pub matched: bool,
+    /// New footage that does not suit it: offer `setProjectSettings` with this rate. Set with `matched` too
+    /// when several files were added.
+    pub footage_rate: Option<FrameRate>,
+}
 
 /// How an export ended, emitted once just before the export's `job-finished`. Not emitted for a
 /// cancelled export (its `job-finished` carries `cancelled`).

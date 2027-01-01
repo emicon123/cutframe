@@ -316,3 +316,195 @@ sequenceDiagram
 - If the UI never answers `quit-requested` (crashed webview), a dirty window cannot be closed with
   ✕. Accepted for now; the clean path needs no UI. Revisit if it happens.
 - Changing `PROJECT_FILE_EXTENSION` after release breaks file associations (ADR-0002 amendment).
+
+## 12. Frame rate that follows the footage (task 1003, F0.18a)
+
+- **Status:** Implemented in 1.0.5 (2027-01-01). After implementation this section is a record, not a spec.
+- **No ADR, no schema change** (`schemaVersion` stays 28): see §12.3.
+
+### 12.1 Behaviour
+
+| Situation | Result | Undo |
+|---|---|---|
+| First video on an empty timeline, rate still open (§12.3), its rate does not suit the project | the project takes the footage's rate, toast | one step: clip and rate |
+| A video with a rate that does not suit, any other case | notice with *Use 25 fps* / *Keep 30 fps*, once per session and rate | *Use* is one `setProjectSettings` step; no clip moves |
+| The longer part of the footage does not suit | a line in *Project settings* and in the export dialog | n/a |
+
+Only the rate changes, never the canvas. Footage that suits changes nothing: 60 fps footage leaves a new project at 30 fps.
+
+### 12.2 Pure functions (`app-core`, new `footage_rate.rs`)
+
+```rust
+/// The rates of the settings dialog: 24000/1001, 24, 25, 30000/1001, 30, 50, 60.
+pub const COMMON_RATES: [FrameRate; 7];
+/// The nearest common rate within 2 %, else `None`.
+pub fn common_rate(rate: Rational) -> Option<FrameRate>;
+/// The common rate of a video; `None` for images, audio, animated stills and video without one.
+pub fn footage_rate(asset: &MediaAsset) -> Option<FrameRate>;
+/// Every frame is shown equally often (or every n-th one is).
+pub fn suits(footage: FrameRate, project: FrameRate) -> bool;
+
+/// Seconds of timeline per rate, in order of first appearance.
+pub struct FootageRates(Vec<(FrameRate, Time)>);
+impl FootageRates {
+    pub fn of(root: &Project) -> Self;
+    /// The rate with the most time; the first one on a tie.
+    pub fn longest(&self) -> Option<FrameRate>;
+    /// The rates that do not suit `rate`, longest first.
+    pub fn unsuited(&self, rate: FrameRate) -> Vec<FrameRate>;
+    /// The longest unsuited rate, if it has more time than all the footage that suits `rate`.
+    pub fn mismatch(&self, rate: FrameRate) -> Option<FrameRate>;
+}
+
+pub struct FirstFootage<T> { pub command: Box<dyn Command>, pub value: T, pub matched: Option<FrameRate> }
+/// The edit `build` makes, with the rate change in front of it when it puts the first footage on
+/// an empty timeline and that footage does not suit the project. `E`: the shell's `IpcError`, because
+/// `build` can fail for reasons of its own (a stale auto edit analysis, a bad tool argument).
+pub fn match_first_footage<T, E: From<CommandError>>(
+    root: &Project,
+    build: impl Fn(&Project) -> Result<(Box<dyn Command>, T), E>,
+) -> Result<FirstFootage<T>, E>;
+```
+
+- **Normalisation.** `MediaInfo` holds only the *average* rate, so a VFR phone clip (29.97±) is snapped to the nearest
+  common rate. 2 % is half the distance between 24 and 25. 59.94 becomes 60. Anything further away (10, 12, 15, 48, 120,
+  240 fps, a VFR average of 27) is ignored: no match and no warning. This also excludes slow motion above 60 fps.
+- **`suits`.** With `q` = the higher rate / the lower one: `|q - round(q)| <= 0.002 * q`. So 29.97 in 30, 23.976 in 24, 50 in 25,
+  60 in 30 or 29.97 suit, and both directions do: 25 in 50 and 30 in 60 show each frame exactly twice. 24 in 30, 24 in 60, 25 in
+  30, 50 in 60 do not. It also works for a project rate that is not in the list.
+- **What counts.** Clips of video media on visible video tracks, forwards or backwards, at speed 100 % without a curve. Not
+  counted: sound-only clips, freeze frames, photos, stickers, generated clips, clips with another speed, hidden tracks. An offline file
+  counts (its `MediaInfo` is in the project). The weight is the time on the timeline, overlays included.
+- **Compounds** are entered recursively; a nested clip weighs the part inside the compound's used source range. A compound with
+  another speed or a curve is skipped whole. Always computed on `Document::root()`, never on the open compound.
+- **Cost:** one pass over the clips with a `MediaId → rate` map built first; it runs on each `ProjectState`, inside the 4 ms lock budget (§8).
+- **`match_first_footage`.** "Empty" = no clip on any track of the root, so a title, photo or song placed first means a notice
+  instead. `build` runs on the project and its command on a trial copy. If `longest()` of the result does not suit,
+  `build` runs again on a copy with the new rate, and the result is `Batch(label of the command, [SetProjectSettings, command])`. Everything
+  that rounds to frames therefore uses the new grid. `build` must do its own rounding from the project it is given.
+
+### 12.3 "The user has not chosen a rate"
+
+One session field, `Session.rate_open: bool`, **not** in the project file.
+
+- `true`: the project at startup and `new_project` without an explicit rate.
+- `false`, and never `true` again for this project: `new_project(Some(settings))`; an opened or restored project, whatever its
+  version; any edit that changes the rate (dialog, `set_project_format`, the match itself); `set_project_format` with an `fps`
+  equal to the current one; a notice that was shown. Undo does not reopen it. A change of only the canvas does not close it. *Apply* in
+  the dialog with an untouched 30 fps does not either: the command cannot tell.
+- Consequences: after undoing a match, adding the clip again gives the notice, so the user can keep 30 fps. *Keep 30 fps*
+  holds even after the timeline is emptied.
+- **Rejected:** a `Project.frameRateChosen` field with migration v29. Its only gain is matching in an empty project that was
+  saved and reopened; that case now gets the notice, one click away. The price is that older versions refuse every new file.
+- Project templates do not exist yet (task 1140); a project made from one will count as chosen.
+
+### 12.4 Shell (`src-tauri`)
+
+**Automatic match:** new `AppState::edit_adding(&app, build) -> Result<(T, Option<FrameRate>), IpcError>`. Under the session lock it
+calls `match_first_footage` while `rate_open` and the main timeline is open, else `build` once on the open timeline
+(inside a compound the root is not empty, so nothing could match), and executes the command. Used by exactly three callers:
+
+1. IPC `add_clips` (drag, `+`, Alt `+`, multi-select): `still_duration` moves into `build`. `Placement::Drop.start` and
+   `Overlay.at` come from the old grid: new `Placement::on_frames(rate)` rounds them when the rate given to `build` is not the current one.
+2. MCP `add_clip`: `placement()` and `still_duration` move into `build`.
+3. `create_auto_edit`: plans again inside `build`, so its cuts are on the new grid.
+
+Not matched: paste (the clipboard is cleared with the project, so the rate was settled before), *Highlights* and replace media (the
+timeline is not empty). They still warn.
+
+**Notice:** in `AppState::apply`, which every edit, undo and job goes through. With `Session.known_rates: Vec<FrameRate>`, after an edit and
+unless a gesture is open, take `unsuited(project rate)` minus `known_rates`:
+
+- the edit changed the project rate and was no match: add them silently (the user has just decided);
+- otherwise add them, set `rate_open = false` and raise a notice for the first (longest).
+
+`replace` and `replace_restored` seed `known_rates` with the unsuited rates of the file, so opening a project, splits and undo never raise one. It is
+kept per session: after reopening, footage of a rate that is already there stays quiet, a new rate warns.
+A rate that suited when it was added and stopped suiting after a settings change is known too; the dialogs still show it.
+
+**IPC** (kebab-case event, emitted after `project-changed`, outside the lock; `apply` returns it beside the state):
+
+```rust
+/// `frame-rate-notice`
+#[serde(rename_all = "camelCase")]
+pub struct FrameRateNotice {
+    pub project: ProjectId,
+    /// The project's rate after the edit.
+    pub project_rate: FrameRate,
+    /// The edit set it to match the first footage.
+    pub matched: bool,
+    /// New footage that does not suit it. With `matched` too when several files were added.
+    pub footage_rate: Option<FrameRate>,
+}
+```
+
+- `ProjectView.frame_rate_mismatch: Option<FrameRate>` (`frameRateMismatch`) = `FootageRates::mismatch` at the project rate.
+- `ExportIssue::FrameRateDiffers { footage: FrameRate }` (`frameRateDiffers`), a non-blocking warning, video target only, judged against
+  the rate of *this export* (`ExportCheck.frameRate`): choosing 25 fps in the export dialog removes it. Whole timeline, whatever the range.
+- No new command. *Use 25 fps* is `setProjectSettings({ ...settings, frameRate })`. `addClips` keeps its signature.
+- `replace_project` and `start_project` take the `rate_open` value to start with.
+
+```mermaid
+sequenceDiagram
+  participant UI
+  participant St as AppState
+  participant Core as app-core
+  UI->>St: addClips([25 fps video], append)
+  St->>Core: match_first_footage(root, build)
+  Core-->>St: Batch [SetProjectSettings 25, AddClips], matched 25
+  St-->>UI: project-changed
+  St-->>UI: frame-rate-notice { matched: true, projectRate: 25/1 }
+  UI->>UI: toast "Project set to 25 fps"
+```
+
+### 12.5 UI
+
+- **Toasts** through the existing `Toaster` (bottom right, over the timeline or inspector, so no occluder). `ToastAction` gains
+  `{ kind: "frameRate"; project; footage; current }`: two buttons, 10 s like every toast with an object action, paused on hover. *Keep*
+  only dismisses. *Use* does nothing if another project is open by then. A notice with `matched` and `footageRate` gives both toasts.
+- **Project settings:** while `frameRateMismatch` is set and the selected rate is still the project's, a line under the rate field with a button that
+  selects the footage's rate in the form (*Apply* sends it). No rate comparison in TypeScript beyond equality of keys.
+- **Export dialog:** the issue list renders `frameRateDiffers`; `isBlocking` in `summary.ts` lists it as a warning.
+
+| Key | EN | PL |
+|---|---|---|
+| `frameRate.matched(r)` | Project set to {25 fps} to match the footage | Projekt ustawiono na {25 fps}, tak jak materiał |
+| `frameRate.differs(f, p)` | This footage is {25 fps}, the project is {30 fps} | Ten materiał ma {25 fps}, a projekt {30 fps} |
+| `frameRate.differsDetail` | Motion may look uneven. Changing the rate moves no clip. | Ruch może być nierówny. Zmiana nie przesunie żadnego klipu. |
+| `frameRate.use(f)` | Use {25 fps} | Użyj {25 fps} |
+| `frameRate.keep(p)` | Keep {30 fps} | Zostaw {30 fps} |
+| `projectSettings.rateDiffers(f)` | Most of the footage is {25 fps}. Motion may look uneven. | Większość materiału ma {25 fps}. Ruch może być nierówny. |
+| `export.issues.frameRateDiffers(f, e)` | Most of the footage is {25 fps} and this export is {30 fps}: motion may look uneven. You can change the rate in Project settings. | Większość materiału ma {25 fps}, a ten eksport {30 fps}: ruch może być nierówny. Liczbę klatek zmienisz w Ustawieniach projektu. |
+
+MCP answers and `fps` values: `mcp-server.md` §6.5.
+
+### 12.6 Test plan
+
+- **app-core** (`footage_rate/tests.rs`): a table for `suits` in both directions; `common_rate` at the 2 % edges, 29.98, 59.94, 120; each ignored
+  kind of clip; weights, ties, `mismatch` at exactly half; compounds (trimmed, nested, other speed). `match_first_footage`: 25 in a new project, 60 and 29.97 (no
+  change), mixed files, photo only, a non-empty timeline, one history entry, undo and redo bit-identical. `Placement::on_frames`.
+- **src-tauri** (`state.rs`): match, undo, add again → notice; once per rate; no notice on open, split, undo or a rate change; each way
+  `rate_open` closes, and the canvas-only change that does not; auto edit cuts on the 25 fps grid; `frameRateDiffers` against a chosen export rate.
+- **Vitest:** toast actions (use, keep, project replaced), event → toasts, settings line, export issue.
+- **Playwright:** new `e2e/specs/41-frame-rate.spec.ts` with `h264-444-slices.mp4` (25 fps) and `h264-aac.mp4` (30 fps): new project + 25 fps → 25 fps, one
+  undo takes both back; `image.png` first, then 25 fps → notice, *Use 25 fps* moves no clip, undo, no second notice; the line in both dialogs. A short
+  second test in `36-mcp-edit.spec.ts`: `new_project`, `add_clip` → `frameRateMatched`.
+- **Existing specs: none should change.** Every video they put on a timeline is 30 fps, as is the owner's media except
+  `phone-android-4k60` (60, suits) and `phone-slowmo` (120, ignored). The fixtures at another rate (`h264-444-slices.mp4`,
+  `mpeg2-anamorphic.mpg` 25; grey ramps 10; `animated.gif` 5) are used by engine tests, which build the project directly. What does change: `ProjectView`
+  literals in Vitest fixtures and `src-tauri/src/mcp/handlers/transcript/tests.rs` need the new field.
+- The media folder has no 25 fps clip. Check the judder by eye once with real 25 fps footage.
+
+### 12.7 Tasks
+
+**backend**
+1. `crates/app-core/src/footage_rate.rs` (+ tests), `lib.rs`, `Placement::on_frames` in `command/clips.rs`.
+2. `src-tauri/src/state.rs` (`rate_open`, `known_rates`, `edit_adding`, notice), `ipc/events.rs`, `ipc/types.rs`, `ipc/commands.rs` (`add_clips`,
+   `create_auto_edit`, `start_project`), event registration, `export/mod.rs`; `pnpm bindings`.
+3. MCP (`mcp-server.md` §6.5): `src-tauri/src/mcp/handlers.rs`, `handlers/project_files.rs`, `crates/mcp/src/tools.rs`.
+4. `docs/architecture/03-edit-model.md`, `05-ipc-contract.md`.
+
+**frontend** (after 2)
+5. `stores/toastStore.ts`, `features/notifications/Toaster.tsx`, new `features/project/frameRateNotice.ts`, `ipc/projectSync.ts`.
+6. `features/project/ProjectSettingsDialog.tsx`, `features/export/summary.ts`, `i18n/en.ts`, `i18n/pl.ts`; Vitest fixtures and tests.
+7. `e2e/specs/41-frame-rate.spec.ts`, `36-mcp-edit.spec.ts`, `e2e/src/api.ts`; `F0.18a` in `docs/feature-catalog.md`.

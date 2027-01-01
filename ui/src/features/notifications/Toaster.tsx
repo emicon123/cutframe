@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { t } from "@/i18n";
 import { ExportedFileButtons } from "@/features/export/ExportedFileButtons";
+import { FrameRateButtons } from "@/features/project/FrameRateButtons";
 import { UpdatePrompt } from "@/features/updater/UpdatePrompt";
 import { cn } from "@/lib/utils";
 import { type Toast, toastDuration, type ToastTone, useToastStore } from "@/stores/toastStore";
@@ -82,8 +83,11 @@ function ToastItem({ toast }: { toast: Toast }) {
             {t.toasts.openLogs}
           </Button>
         )}
-        {typeof toast.action === "object" && (
+        {typeof toast.action === "object" && toast.action.kind === "exportedFile" && (
           <ExportedFileButtons path={toast.action.path} revealOnly={toast.action.revealOnly} />
+        )}
+        {typeof toast.action === "object" && toast.action.kind === "frameRate" && (
+          <FrameRateButtons choice={toast.action} onDone={() => dismiss(toast.id)} />
         )}
       </div>
       <button

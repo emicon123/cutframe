@@ -78,6 +78,16 @@ export (also by MCP), loudness and the "used" badge of the media. Never write or
 `AppState::open_compound` opens a path, pauses and maps the playhead; undo into another timeline pauses
 and clamps it. A replaced project opens on its main timeline (`src-tauri/src/compound_tests.rs`).
 
+**Frame rate that follows the footage** (task 1003, design `project-lifecycle.md` §12). `app-core`'s
+`footage_rate.rs` says which common rate a video has, whether it suits the project's (whole multiples, 29.97 as
+30) and how much of the timeline has which rate. The three edits that can put the first video on an empty
+timeline (`addClips`, `createAutoEdit`, MCP `add_clip`) go through `AppState::edit_adding`. While
+`Session.rate_open` is set (a new project whose rate nobody chose), `match_first_footage` runs the edit on a
+trial copy and, when the footage does not suit, builds it again on the new frames and records a `Batch` of
+`SetProjectSettings` and the edit, with the label of the edit: one undo step. Every other edit passes
+`Session::frame_rate_notice`, which raises `frame-rate-notice` once per unsuitable rate (`Session.known_rates`).
+Both fields are session state: not saved, and set again for each project.
+
 ## 3. Command catalogue
 
 | Command | `HistoryLabel` | What it does | Fails when |

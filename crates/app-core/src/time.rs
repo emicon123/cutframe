@@ -336,7 +336,12 @@ impl FrameRate {
     pub const FPS_24: FrameRate = FrameRate { num: 24, den: 1 };
     pub const FPS_25: FrameRate = FrameRate { num: 25, den: 1 };
     pub const FPS_30: FrameRate = FrameRate { num: 30, den: 1 };
+    pub const FPS_50: FrameRate = FrameRate { num: 50, den: 1 };
     pub const FPS_60: FrameRate = FrameRate { num: 60, den: 1 };
+    pub const NTSC_24: FrameRate = FrameRate {
+        num: 24000,
+        den: 1001,
+    };
     pub const NTSC_30: FrameRate = FrameRate {
         num: 30000,
         den: 1001,

@@ -74,7 +74,7 @@ use crate::ipc::commands;
 use crate::ipc::events::{
     AppInfoChanged, ArchiveReport, AudioLevels, AudioSyncReport, AutoReframeReport,
     BeatDetectionReport, ContentIndexChanged, CoverSuggestionReport, CutoutStatesChanged,
-    ExportCapabilitiesChanged, ExportReport, FaceBlurReport, FacesFoundReport,
+    ExportCapabilitiesChanged, ExportReport, FaceBlurReport, FacesFoundReport, FrameRateNotice,
     HighlightsAddedReport, JobFinished, JobProgress, JobsChanged, LoudnessReport, McpStatusChanged,
     MediaJobReport, ObjectRemovalReport, ObjectTrackingReport, OpenFileRequested, PlaybackTick,
     PreviewLayout, PreviewPointer, ProjectChanged, ProxyLayersChanged, ProxyStatesChanged,
@@ -339,6 +339,7 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
         ])
         .events(collect_events![
             ProjectChanged,
+            FrameRateNotice,
             QuitRequested,
             JobProgress,
             JobFinished,

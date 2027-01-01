@@ -1,4 +1,11 @@
-import type { ClipId, ExportCheck, ExportIssue, ExportTarget_Deserialize, MediaId } from "@/bindings";
+import type {
+  ClipId,
+  ExportCheck,
+  ExportIssue,
+  ExportTarget_Deserialize,
+  FrameRate,
+  MediaId,
+} from "@/bindings";
 import { formatBytes } from "@/features/preferences/preferences";
 import { t } from "@/i18n";
 import { FLICKS_PER_SECOND, formatDuration, formatFrameRate, formatTimecode } from "@/lib/time";
@@ -75,17 +82,24 @@ export type IssueView = {
   relink?: MediaId;
 };
 
-/** `fileExists` (asks first) and `lowDiskSpace` are warnings; every other issue blocks. */
+const WARNINGS: ReadonlySet<ExportIssue["kind"]> = new Set([
+  "fileExists",
+  "lowDiskSpace",
+  "frameRateDiffers",
+]);
+
+/** `fileExists` (asks first), `lowDiskSpace` and `frameRateDiffers` are warnings; every other issue blocks. */
 export function isBlocking(issue: ExportIssue): boolean {
-  return issue.kind !== "fileExists" && issue.kind !== "lowDiskSpace";
+  return !WARNINGS.has(issue.kind);
 }
 
 /**
- * Readable text of an issue; `mediaName` names a media id from the project, `clipName` a clip, or gives
+ * Readable text of an issue of an export at `exportRate`; `mediaName` names a media id from the project, `clipName` a clip, or gives
  * `null` for one that is not in the open timeline.
  */
 export function issueText(
   issue: ExportIssue,
+  exportRate: FrameRate,
   mediaName: (id: MediaId) => string,
   clipName: (id: ClipId) => string | null = () => null,
 ): string {
@@ -99,6 +113,8 @@ export function issueText(
       return texts.cutoutNotReady(clipName(issue.clip));
     case "facesNotReady":
       return texts.facesNotReady(clipName(issue.clip));
+    case "frameRateDiffers":
+      return texts.frameRateDiffers(formatFrameRate(issue.footage), formatFrameRate(exportRate));
     default:
       return texts[issue.kind];
   }
@@ -118,7 +134,7 @@ export function issueViews(
   const views: IssueView[] = check.issues.map((issue, index) => ({
     key: `${issue.kind}-${index}`,
     tone: isBlocking(issue) ? "error" : "warning",
-    text: issueText(issue, mediaName, clipName),
+    text: issueText(issue, check.frameRate, mediaName, clipName),
     ...(issue.kind === "mediaOffline" ? { relink: issue.media } : {}),
   }));
   if (preset === "shorts") {

@@ -91,7 +91,7 @@ released, and `edit` only publishes when the closure reports a change (`state.rs
 |---|---|---|---|
 | `getProject` | — | `ProjectState` | Once at start-up |
 | `addTrack` | `kind`, `index?: number` | `TrackId` | `index` clamped into the kind's section |
-| `addClips` | `sources: NewClipSource[]`, `placement: Placement` | `ClipId[]` | One undo step (`addText` when every source is `{ kind: "text", content, style \| null }`); ids in source order; `placement` `{ kind: "overlay", at }` puts clips on the topmost free unlocked overlay track of their kind (titles: text tracks) or a new top track |
+| `addClips` | `sources: NewClipSource[]`, `placement: Placement` | `ClipId[]` | One undo step (`addText` when every source is `{ kind: "text", content, style \| null }`); ids in source order; `placement` `{ kind: "overlay", at }` puts clips on the topmost free unlocked overlay track of their kind (titles: text tracks) or a new top track. The first video on the empty timeline of a new project can set the frame rate in the same step (task 1003): `frame-rate-notice` with `matched` |
 | `moveClips` | `clips`, `anchor`, `start`, `track: TrackTarget`, `phase: EditPhase` | — | Gesture; absolute start |
 | `trimClip` | `clip`, `edge: "start" \| "end"`, `time`, `ripple: bool`, `phase` | — | Gesture; clamped, never rejected; `ripple` moves the later clips on the track |
 | `splitClips` | `clips`, `at` | `ClipId[]` | Right halves, in track order |
@@ -171,7 +171,7 @@ released, and `edit` only publishes when the closure reports a change (`state.rs
 
 | Command | Arguments | Returns | Notes |
 |---|---|---|---|
-| `newProject` | `settings?: ProjectSettings` | — | Prompts are the UI's job |
+| `newProject` | `settings?: ProjectSettings` | — | Prompts are the UI's job. Without `settings` the first video may set the frame rate |
 | `openProject` | `path: string` | — | Parse → migrate → validate → resolve paths → recent |
 | `saveProject` | — | `bool` | `false` = never saved; UI runs Save As |
 | `saveProjectAs` | `path: string` | — | |
@@ -295,8 +295,9 @@ never the Windows ones).
   media }` (one per media; with a range only the clips that overlap it, for a still only the
   clips at its time, plus the clips at a `frame` cover's time), `codecUnavailable` (video only),
   `fileLocked`, `invalidRange`, `coverMissing`, `cutoutNotReady` (one per `clip` that is seen in the
-  exported part or its cover frame and lacks a matte anywhere in what it shows), `facesNotReady` (the same for the faces of a retouch effect); non-blocking `fileExists` (start with `overwrite`) and `lowDiskSpace` (free
-  < 1.2 x estimate).
+  exported part or its cover frame and lacks a matte anywhere in what it shows), `facesNotReady` (the same for the faces of a retouch effect); non-blocking `fileExists` (start with `overwrite`), `lowDiskSpace` (free
+  < 1.2 x estimate) and `frameRateDiffers { footage }` (video only: most of the footage on the whole timeline
+  has the rate `footage`, which does not suit the rate of this export, `ExportCheck.frameRate`; task 1003).
 - **The export job** reports `job-progress` with the stages `exportPreparing` (probe wait,
   encoder, muxer; `progress: null`), `exportEncoding` (`progress` = frames handed to the encoder /
   frames, audio encoder blocks / blocks, or 0 → 1 for a still; never goes back after an encoder
@@ -506,7 +507,7 @@ Backend: `src-tauri/src/audio_sync.rs`, `engine::audio_sync` (offsets), `app_cor
 | `startAddingHighlights(request)` | `JobId` | `AddHighlightsRequest { clip, ranges, name, vertical }`. Copies at the end of the main track, `name 1`, `name 2` in time order, one entry (`addHighlights`); `vertical` also makes the project 1080 x 1920 and reframes the copies (stage `findingSubject`; without it the job is not listed). Then `highlights-added-report` and `job-finished`. `stale`, `trackLocked` and `invalidEdit` come at once when they are known at the start, else as the job's result |
 | `startAutoEditAnalysis(media, music)` | `JobId` | 1 to 200 videos and photos and one audio media. Stage `ratingMoments`, then `job-finished`, no report |
 | `planAutoEdit(settings)` | `AutoEditPlan` | `AutoEditSettings { pace, length, keepSound, excluded }`. Instant; the same settings give the same plan; `stale`, `invalidEdit` |
-| `createAutoEdit(settings)` | — | Plans again under the document lock and adds the edit, one entry (`autoEdit`); `stale`, `trackLocked`, `invalidEdit` (nothing to add) |
+| `createAutoEdit(settings)` | — | Plans again under the document lock and adds the edit, one entry (`autoEdit`), which can set the frame rate like `addClips`; `stale`, `trackLocked`, `invalidEdit` (nothing to add) |
 
 Immediate errors of the analyses: `busy` (looking for and adding highlights share one slot), `invalidEdit`, `unavailable` (the
 clip or the music is offline, over 60 minutes). Unreadable media of an auto edit is `unused` in the plan, not an error.
@@ -641,6 +642,7 @@ jobs are logged in `JobHandle::finish` (`warn`; `cancelled` at `info`). Log file
 | Event | Payload | When |
 |---|---|---|
 | `project-changed` | `ProjectState` | After any visible change; order by `revision` |
+| `frame-rate-notice` | `FrameRateNotice { project, projectRate, matched, footageRate? }` | Right after the `project-changed` of an edit (also an AI client's): `matched` = the project took the rate of its first footage; `footageRate` = new footage that does not suit `projectRate`, once per rate and open project. Both can be set. *Use 25 fps* is `setProjectSettings` with that rate (task 1003) |
 | `job-progress` | `{ jobId, stage, progress? }` | ≤ 10 Hz per job, only when it moved, never after `job-finished` |
 | `job-finished` | `{ jobId, result: { Ok: null } \| { Err: IpcError } }` | Once per job; a cancelled job reports `Err` with kind `cancelled` |
 | `jobs-changed` | `JobList { revision, jobs: { id, kind, stage, state, progress?, subject? }[] }` | A listed job was added, removed or changed state or stage; at most 10 Hz, always the whole list. Not for progress alone. Drop a list with an older `revision` |
@@ -694,7 +696,7 @@ report. A `mediaOffline` failure also marks the media offline (`project-changed`
 
 | View | Extra over the model | Deliberately absent |
 |---|---|---|
-| `ProjectView` | `openCompounds` (`{ clip, name }[]`, outermost first; empty = the main timeline): while it is not empty, `tracks`, `mainTrack`, `magnetic`, `markers` and `duration` are the open compound's; `duration` (also carries `masterVolume`, task 0610, and `masterLimiter`, task 0611); `metadata: MetadataView` (task 0990): the project's YouTube texts, `uploadText` and `issues`, also inside a compound | `schemaVersion` |
+| `ProjectView` | `openCompounds` (`{ clip, name }[]`, outermost first; empty = the main timeline): while it is not empty, `tracks`, `mainTrack`, `magnetic`, `markers` and `duration` are the open compound's; `duration` (also carries `masterVolume`, task 0610, and `masterLimiter`, task 0611); `metadata: MetadataView` (task 0990): the project's YouTube texts, `uploadText` and `issues`, also inside a compound; `frameRateMismatch?: FrameRate` (task 1003): the rate of most of the footage of the whole project when it does not suit `settings.frameRate` | `schemaVersion` |
 | `TrackView` | `audio` (the mixer strip, task 0730; absent while neutral) | — |
 | `ClipView` | `speedCurve` (absent for a constant speed; task 0640): `points` of the visible window for the editor and `map` (clip offset → media time, 8 entries per piece, linear between) for drawing; `source` is a view enum (`ClipSourceView`, exported as `ClipSource`) without the raw curve; its `compound` variant (task 0640) has `sourceIn`, `speed`, `reverse`, `contentDuration` and `clipCount`, never the clips inside; `sourceDuration` (trim limit: the media, or the content of a compound); `effects[].missing` (task 0540); `transition` (`TransitionView` with `missing`) and `handles` (video-track clips; task 0550) | — |
 | `LutView` | `missing` (the file did not read or parse this session) | `relative` path |

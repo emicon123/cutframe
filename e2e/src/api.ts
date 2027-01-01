@@ -97,6 +97,7 @@ export type MediaSnapshot = {
   /** An animated still (GIF, APNG, animated WebP) whose clips loop (F2.73). */
   animated?: boolean;
 };
+export type FrameRate = { num: number; den: number };
 export type ProjectSnapshot = {
   revision: number;
   project: {
@@ -105,10 +106,12 @@ export type ProjectSnapshot = {
     settings: {
       width: number;
       height: number;
-      frameRate: unknown;
+      frameRate: FrameRate;
       sampleRate: number;
     };
     duration: number;
+    /** The rate most of the footage has, when it does not suit the project's (task 1003). */
+    frameRateMismatch: FrameRate | null;
     mainTrack: string;
     /** The master true-peak limiter (audio-polish.md §3). */
     masterLimiter: boolean;

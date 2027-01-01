@@ -1011,9 +1011,13 @@ comes back from `set_preferences`.
 - **Toasts** (`features/notifications/Toaster.tsx`, F0.08): non-blocking, stacked bottom-right above
   the status bar (the timeline/inspector corner, never over the native preview in the default
   layout, so no occluder). Info and success go after 4 s, errors and toasts with an exported
-  file's buttons after 10 s; hover or focus keeps one. `errorToast` builds the toast for a failure: the kind's text, and for a failure Rust logged
+  file's or the frame rate buttons after 10 s; hover or focus keeps one. `errorToast` builds the toast for a failure: the kind's text, and for a failure Rust logged
   (any `IpcError` except the self-explaining `invalidEdit`, `overlap`, `trackLocked`,
   `mediaTooShort`, `cancelled`) "Details are in the log file." with an **Open logs** button.
+- **Frame rate of the footage** (F0.18a, `features/project/frameRateNotice.ts`): `projectSync` turns `frame-rate-notice` into
+  toasts: the rate the project took, and/or *Use 25 fps* (`setProjectSettings`, nothing once another project is
+  open) / *Keep 30 fps*. `ProjectView.frameRateMismatch` shows a line in *Project settings* whose button only selects
+  the rate in the form; the export dialog lists `frameRateDiffers` as a warning.
 - **Error dialog** (`features/notifications/ErrorDialog.tsx`) for failures that leave a decision:
   `fileActions` routes a failed **open** (File → Open, a recent project, a double-clicked file) and a
   failed **save** (Save, Save As, the save inside the unsaved-changes prompt) to it; a failed save

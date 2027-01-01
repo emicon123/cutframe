@@ -9,6 +9,7 @@ use app_core::effects::{
     AnimationSlot, EffectId, EffectKind, EffectRef, LocalizedText, PREVIEW_FRAMES, Package,
     ParamType, ParamUi, ParamUnit, ParamValue,
 };
+use app_core::footage_rate::FootageRates;
 use app_core::media::{FilmstripLayout, HdrTransfer, MediaAsset};
 use app_core::tracking::{TrackedRegionId, TrackedRegionKind};
 use app_core::{
@@ -108,6 +109,10 @@ pub struct ProjectView {
     pub master_limiter: bool,
     /// The YouTube title, description, hashtags and chapters. Set with `setProjectMetadata`.
     pub metadata: MetadataView,
+    /// Most of the footage has this rate and it does not suit `settings.frameRate`, so motion looks
+    /// uneven (design `project-lifecycle.md` §12); `None` when all is well. Of the whole project, also
+    /// while a compound clip is open.
+    pub frame_rate_mismatch: Option<FrameRate>,
 }
 
 /// The YouTube texts of the whole project, also while a compound clip is open (task 0990, design
@@ -813,6 +818,8 @@ impl ProjectState {
                 master_volume: project.master_volume,
                 master_limiter: project.master_limiter,
                 metadata: MetadataView::new(doc.root()),
+                frame_rate_mismatch: FootageRates::of(doc.root())
+                    .mismatch(project.settings.frame_rate),
                 luts: project
                     .luts
                     .iter()
@@ -1599,7 +1606,8 @@ pub struct ExportSettings {
     pub target: ExportTarget,
 }
 
-/// A finding of `checkExport`. All but `fileExists` and `lowDiskSpace` block the export.
+/// A finding of `checkExport`. All but `fileExists`, `lowDiskSpace` and
+/// `frameRateDiffers` block the export.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ExportIssue {
@@ -1636,12 +1644,18 @@ pub enum ExportIssue {
     /// Like `cutoutNotReady`, for an effect that reads the clip's faces (`EffectInfo.faces`): offer
     /// `startFaceAnalysis`.
     FacesNotReady { clip: ClipId },
+    /// Warning, video only: most of the footage on the whole timeline has the rate `footage`, which
+    /// does not suit the rate of this export (`ExportCheck.frameRate`).
+    FrameRateDiffers { footage: FrameRate },
 }
 
 impl ExportIssue {
     /// The export cannot start while this is listed (`fileExists` needs `overwrite`).
     pub fn is_blocking(self) -> bool {
-        !matches!(self, Self::FileExists | Self::LowDiskSpace)
+        !matches!(
+            self,
+            Self::FileExists | Self::LowDiskSpace | Self::FrameRateDiffers { .. }
+        )
     }
 }
 

@@ -6,6 +6,7 @@
 //! client (design §6.2).
 
 mod animate;
+mod frame_rate;
 mod markers;
 mod metadata;
 mod project_files;
@@ -142,8 +143,7 @@ fn project_summary(app: &AppHandle) -> ToolOutcome {
             "width": width,
             "height": height,
             "aspect": aspect(width, height),
-            "frameRate": project.settings.frame_rate.num() as f64
-                / project.settings.frame_rate.den() as f64,
+            "frameRate": frame_rate::printed(project.settings.frame_rate.as_f64()),
             "sampleRate": project.settings.sample_rate,
         },
         "durationSec": seconds(project.duration),
@@ -167,6 +167,9 @@ fn project_summary(app: &AppHandle) -> ToolOutcome {
     });
     if let Some(metadata) = metadata::summary_json(&project.metadata) {
         summary["metadata"] = metadata;
+    }
+    if let Some(warning) = frame_rate::project_warning(project) {
+        summary["frameRateWarning"] = json!(warning);
     }
     ToolOutcome::json(&summary)
 }
@@ -329,7 +332,7 @@ fn list_media(app: &AppHandle) -> ToolOutcome {
                 "durationSec": item.duration.map(seconds),
                 "width": item.display_width,
                 "height": item.display_height,
-                "frameRate": item.frame_rate.map(|rate| rate.as_f64()),
+                "frameRate": item.frame_rate.map(|rate| frame_rate::printed(rate.as_f64())),
                 "videoCodec": item.video_codec,
                 "status": item.status,
                 "usedBy": item.used_by,
@@ -451,21 +454,30 @@ async fn import_media(app: &AppHandle, args: &Value) -> Result<ToolOutcome, Stri
 fn add_clip(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
     let media = MediaId(required_uuid(args, "mediaId")?);
     let state = app.state::<AppState>();
-    let project = state.snapshot();
-    let placement = placement(&project, args)?;
-    check_placement(&project, media, &placement)?;
-    let image_duration = still_duration(
-        state.preferences().get().default_image_duration,
-        state.snapshot().settings.frame_rate,
-    );
+    let preference = state.preferences().get().default_image_duration;
+    let (ids, matched) = state
+        .edit_adding(app, |project| {
+            add_clip_command(project, args, media, preference).map_err(IpcError::InvalidEdit)
+        })
+        .map_err(|err| err.to_string())?;
+    let answer = frame_rate::add_answer(&state.snapshot(), media, &ids, matched);
+    Ok(ToolOutcome::json(&answer))
+}
+
+/// The edit `add_clip` asks for in `project`, on its frames, and the ids of the new clips.
+fn add_clip_command(
+    project: &Project,
+    args: &Value,
+    media: MediaId,
+    image_duration: Time,
+) -> Result<(Box<dyn Command>, Vec<ClipId>), String> {
+    let placement = placement(project, args)?;
+    check_placement(project, media, &placement)?;
+    let image_duration = still_duration(image_duration, project.settings.frame_rate);
     let command = AddClips::new(vec![NewClipSource::Media { media }], placement)
         .with_image_duration(image_duration);
     let ids = command.clip_ids().to_vec();
-    state_edit(app, |doc| doc.execute(Box::new(command)).map(|_| Some(())))?;
-    Ok(ToolOutcome::json(&json!({
-        "clipIds": ids,
-        "sessionSeconds": seconds(state.snapshot().duration()),
-    })))
+    Ok((Box::new(command), ids))
 }
 
 /// `placement` (default `append`) with the `atSec` and `trackId` it needs.
@@ -1035,12 +1047,15 @@ fn set_project_format(app: &AppHandle, args: &Value) -> Result<ToolOutcome, Stri
         let command = SetProjectSettings::new(settings);
         state_edit(app, |doc| doc.execute(Box::new(command)).map(|_| Some(())))?;
     }
+    if frame_rate::fps(args)?.is_some() {
+        state.keep_frame_rate();
+    }
     let (width, height, rate) = (settings.width, settings.height, settings.frame_rate);
     Ok(ToolOutcome::json(&json!({
         "width": width,
         "height": height,
         "aspect": aspect(width, height),
-        "frameRate": rate.num() as f64 / rate.den() as f64,
+        "frameRate": frame_rate::printed(rate.as_f64()),
     })))
 }
 
@@ -1064,18 +1079,10 @@ fn format_settings(args: &Value, current: ProjectSettings) -> Result<ProjectSett
     if let Some(value) = opt_u32(args, "height")? {
         height = value;
     }
-    let frame_rate = match opt_u32(args, "fps")? {
-        Some(24) => FrameRate::FPS_24,
-        Some(25) => FrameRate::FPS_25,
-        Some(30) => FrameRate::FPS_30,
-        Some(60) => FrameRate::FPS_60,
-        Some(other) => return Err(format!("fps must be 24, 25, 30 or 60, not {other}")),
-        None => current.frame_rate,
-    };
     Ok(ProjectSettings {
         width,
         height,
-        frame_rate,
+        frame_rate: frame_rate::fps(args)?.unwrap_or(current.frame_rate),
         sample_rate: current.sample_rate,
     })
 }
@@ -1128,7 +1135,9 @@ async fn export_video(app: &AppHandle, args: &Value) -> Result<ToolOutcome, Stri
     let wait = opt_f64(args, "waitSec")?.unwrap_or(30.0);
     let state = app.state::<AppState>();
     let range = export_range(&state.root_snapshot(), args)?;
-    if range.is_some() && !state.project_state().project.open_compounds.is_empty() {
+    let project = state.project_state().project;
+    let warning = frame_rate::project_warning(&project);
+    if range.is_some() && !project.open_compounds.is_empty() {
         // The export takes the main timeline, but every time the client reads now is the compound's.
         return Err(
             "a compound clip is open, and a range is a part of the main timeline; ask the user to \
@@ -1166,6 +1175,9 @@ async fn export_video(app: &AppHandle, args: &Value) -> Result<ToolOutcome, Stri
     if let Some(range) = range {
         answer["rangeStartSec"] = json!(seconds(range.start));
         answer["rangeEndSec"] = json!(seconds(range.end));
+    }
+    if let Some(warning) = warning {
+        answer["frameRateWarning"] = json!(format!("{warning} Then export again."));
     }
     Ok(ToolOutcome::json(&answer))
 }

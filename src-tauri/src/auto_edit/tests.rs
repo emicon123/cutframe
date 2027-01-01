@@ -229,3 +229,31 @@ fn what_cannot_be_analysed_is_refused_at_once() {
     let refused = f.start(Arc::clone(&load));
     assert!(matches!(refused, Err(IpcError::Unavailable(_))));
 }
+
+/// On the empty timeline of a new project the footage sets the frame rate, and the cuts lie on its frames.
+#[test]
+fn the_cuts_are_on_the_frames_of_a_rate_that_follows_the_footage() {
+    use app_core::{FrameRate, Rational};
+    let f = Fixture::analysed();
+    f.change(|project| {
+        let video = project.media[0].info.video.as_mut().unwrap();
+        video.frame_rate = Some(Rational::new(25, 1).unwrap());
+    });
+    let state = crate::state::AppState::for_tests((*f.host.snapshot()).clone());
+    let settings = settings(AutoEditPace::Fast);
+    let ((), matched) = state.test_adding(|project| {
+        let command = f.state.command(project, &settings).ok_or_else(stale)??;
+        Ok((Box::new(command), ()))
+    });
+    assert_eq!(matched, Some(FrameRate::FPS_25));
+    let project = state.snapshot();
+    assert_eq!(project.settings.frame_rate, FrameRate::FPS_25);
+    let clips = &project.main().unwrap().clips;
+    assert!(clips.len() >= 2);
+    for clip in clips {
+        let frame = clip.end().to_frames(FrameRate::FPS_25);
+        assert_eq!(clip.end(), Time::from_frames(frame, FrameRate::FPS_25));
+    }
+    state.test_edit(|doc| Ok(doc.undo().then_some(())));
+    assert_eq!(*state.snapshot(), *f.host.snapshot());
+}

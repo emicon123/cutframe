@@ -8,8 +8,11 @@ use app_core::command::{
     ApplyClipAttributes, Batch, ClipAttributes, ClipboardContent, Command, CommandError,
     DeleteClips, HistoryLabel, PasteClips,
 };
+use app_core::footage_rate::{FirstFootage, FootageRates, match_first_footage};
 use app_core::serialization::CURRENT_SCHEMA_VERSION;
-use app_core::{ClipId, Document, HistoryPosition, MAX_IPC_FLICKS, Project, ProjectId, Time};
+use app_core::{
+    ClipId, Document, FrameRate, HistoryPosition, MAX_IPC_FLICKS, Project, ProjectId, Time,
+};
 use arc_swap::ArcSwap;
 use engine::budget::{BudgetInputs, budgets};
 use engine::media::mattes::MatteStore;
@@ -24,7 +27,7 @@ use crate::derived::{self, Derived, OpenMedia, RenderGpu, ShownTimeline};
 use crate::export::{EncoderProbe, ExportSlot, ExportedCover, ExportedFiles};
 use crate::fonts::Fonts;
 use crate::ipc::IpcError;
-use crate::ipc::events::{PlaybackTick, PreviewLayout, ProjectChanged};
+use crate::ipc::events::{FrameRateNotice, PlaybackTick, PreviewLayout, ProjectChanged};
 use crate::ipc::types::ProjectState;
 use crate::ipc::types::{JobId, MediaStatus, PlaybackTarget};
 use crate::jobs::{HoldReason, JobManager, OpenTimeline};
@@ -736,32 +739,81 @@ impl AppState {
         app: &AppHandle,
         edit: impl FnOnce(&mut Session) -> Result<Option<T>, IpcError>,
     ) -> Result<Option<T>, IpcError> {
-        let Some((result, state)) = self.apply(edit)? else {
-            return Ok(None);
-        };
-        // Emit outside the lock. Events may arrive out of order; the UI orders them by revision.
-        ProjectChanged(state).emit(app)?;
-        Ok(Some(result))
+        self.apply(edit)?
+            .map(|applied| applied.emit(app))
+            .transpose()
+    }
+
+    /// Runs the edit `build` makes for an edit that puts media on the timeline. While the user has
+    /// not chosen a frame rate, the first footage on the empty timeline sets the project's, in the
+    /// same undo step (design `project-lifecycle.md` §12). Returns what `build` gave and the rate set.
+    ///
+    /// `build` gets the open timeline and may run twice, the second time with the new rate: it rounds
+    /// to the frames of the project it is given. It runs under the session lock.
+    pub fn edit_adding<T>(
+        &self,
+        app: &AppHandle,
+        build: impl Fn(&Project) -> Result<(Box<dyn Command>, T), IpcError>,
+    ) -> Result<(T, Option<FrameRate>), IpcError> {
+        self.apply_adding(build)?.emit(app)
+    }
+
+    /// [`AppState::edit_adding`] without the events.
+    fn apply_adding<T>(
+        &self,
+        build: impl Fn(&Project) -> Result<(Box<dyn Command>, T), IpcError>,
+    ) -> Result<Applied<(T, Option<FrameRate>)>, IpcError> {
+        let mut session = self.lock();
+        let before = Before::of(&session);
+        let FirstFootage {
+            command,
+            value,
+            matched,
+        } = session.first_footage(build)?;
+        session.edit(|doc| doc.execute(command).map(Some))?;
+        Ok(self.finish_edit(&mut session, before, matched.is_some(), (value, matched)))
+    }
+
+    /// The user chose the project's frame rate although it did not change (`set_project_format` with
+    /// the current `fps`): footage no longer sets it.
+    pub fn keep_frame_rate(&self) {
+        self.lock().rate_open = false;
     }
 
     /// Runs `edit` and publishes the result: everything of [`AppState::edit_session`] but the
-    /// event. When undo or redo opens another compound (or leaves one), playback pauses and the
+    /// events. When undo or redo opens another compound (or leaves one), playback pauses and the
     /// playhead stays where it is, within the new timeline.
     fn apply<T>(
         &self,
         edit: impl FnOnce(&mut Session) -> Result<Option<T>, IpcError>,
-    ) -> Result<Option<(T, ProjectState)>, IpcError> {
+    ) -> Result<Option<Applied<T>>, IpcError> {
         let mut session = self.lock();
-        let path = session.document.open_path().to_vec();
+        let before = Before::of(&session);
         let Some(result) = edit(&mut session)? else {
             return Ok(None);
         };
-        if session.document.open_path() == path {
+        Ok(Some(self.finish_edit(&mut session, before, false, result)))
+    }
+
+    /// Publishes the edited document. `matched`: the edit set the frame rate to that of the first
+    /// footage.
+    fn finish_edit<T>(
+        &self,
+        session: &mut Session,
+        before: Before,
+        matched: bool,
+        result: T,
+    ) -> Applied<T> {
+        if session.document.open_path() == before.path {
             self.publish(&session.document);
         } else {
             self.publish_elsewhere(&session.document, |playhead| playhead);
         }
-        Ok(Some((result, session.state())))
+        Applied {
+            result,
+            notice: session.frame_rate_notice(before.frame_rate, matched),
+            state: session.state(),
+        }
     }
 
     /// Opens the compound clip at `path` for editing inside it (clip ids from the main timeline
@@ -821,15 +873,19 @@ impl AppState {
 
     /// Replaces the open document with `project` (new or opened project) and notifies the UI.
     /// The history starts empty, the project is clean, and the revision keeps counting up.
+    /// `rate_open`: nobody has chosen the frame rate, so the first footage may set it
+    /// ([`AppState::edit_adding`]); only for a new project.
     pub fn replace_project(
         &self,
         app: &AppHandle,
         project: Project,
         file_path: Option<PathBuf>,
         source_version: u32,
+        rate_open: bool,
     ) -> Result<(), IpcError> {
-        let state =
-            self.publish_replaced(|session| session.replace(project, file_path, source_version));
+        let state = self.publish_replaced(|session| {
+            session.replace_new(project, file_path, source_version, rate_open);
+        });
         self.notify_autosave(Msg::Discard);
         ProjectChanged(state).emit(app)?;
         Ok(())
@@ -1024,7 +1080,16 @@ impl AppState {
         self.apply(|session| session.edit(edit).map_err(IpcError::from))
             .expect("edit")
             .expect("the edit changes something")
-            .1
+            .state
+    }
+
+    /// [`AppState::edit_adding`] without a window.
+    #[cfg(test)]
+    pub fn test_adding<T>(
+        &self,
+        build: impl Fn(&Project) -> Result<(Box<dyn Command>, T), IpcError>,
+    ) -> (T, Option<FrameRate>) {
+        self.apply_adding(build).expect("edit").result
     }
 
     /// [`AppState::open_compound`] without a window.
@@ -1064,6 +1129,40 @@ impl AppState {
     }
 }
 
+/// What [`AppState::finish_edit`] compares with.
+struct Before {
+    path: Vec<ClipId>,
+    frame_rate: FrameRate,
+}
+
+impl Before {
+    fn of(session: &Session) -> Self {
+        Self {
+            path: session.document.open_path().to_vec(),
+            frame_rate: session.document.root().settings.frame_rate,
+        }
+    }
+}
+
+/// A published edit and what the UI has to hear about it.
+#[derive(Debug)]
+struct Applied<T> {
+    result: T,
+    state: ProjectState,
+    notice: Option<FrameRateNotice>,
+}
+
+impl<T> Applied<T> {
+    /// Call outside the lock. Events may arrive out of order; the UI orders them by revision.
+    fn emit(self, app: &AppHandle) -> Result<T, IpcError> {
+        ProjectChanged(self.state).emit(app)?;
+        if let Some(notice) = self.notice {
+            notice.emit(app)?;
+        }
+        Ok(self.result)
+    }
+}
+
 /// The open document and the session-wide revision. They share one lock, so every
 /// [`ProjectState`] carries the revision of exactly the state it was built from.
 #[derive(Debug)]
@@ -1097,6 +1196,11 @@ struct Session {
     catalog: Arc<app_core::effects::EffectCatalog>,
     /// The parsed LUTs, for `LutView.missing` (shared with `AppState::luts`).
     luts: engine::render::LutStore,
+    /// Nobody has chosen the project's frame rate yet, so the first footage may set it (design
+    /// `project-lifecycle.md` §12.3). Once `false` it stays so until another project.
+    rate_open: bool,
+    /// Footage rates that did not suit the project at some time: the user knows of them.
+    known_rates: Vec<FrameRate>,
 }
 
 /// `time` within ±2^53 flicks (ADR-0003 §3), else `invalidEdit` naming `what`.
@@ -1110,10 +1214,17 @@ fn check_ipc_time(time: Time, what: &str) -> Result<(), IpcError> {
     Ok(())
 }
 
+/// The footage rates on the timeline that do not suit the project, longest first.
+fn unsuited_rates(root: &Project) -> Vec<FrameRate> {
+    FootageRates::of(root).unsuited(root.settings.frame_rate)
+}
+
 impl Session {
     fn new(project: Project, luts: engine::render::LutStore) -> Self {
         let document = Document::new(project);
         Self {
+            rate_open: true,
+            known_rates: unsuited_rates(document.root()),
             saved_at: Some(document.position()),
             document,
             revision: 0,
@@ -1139,6 +1250,54 @@ impl Session {
             &self.catalog,
             &self.luts,
         )
+    }
+
+    /// The edit `build` makes for the open timeline, matching the frame rate while nobody has chosen
+    /// it. With a compound open the main timeline is not empty, so there is nothing to match.
+    fn first_footage<T>(
+        &self,
+        build: impl Fn(&Project) -> Result<(Box<dyn Command>, T), IpcError>,
+    ) -> Result<FirstFootage<T>, IpcError> {
+        if self.rate_open && self.document.open_path().is_empty() {
+            return match_first_footage(self.document.root(), build);
+        }
+        let (command, value) = build(self.document.project())?;
+        Ok(FirstFootage {
+            command,
+            value,
+            matched: None,
+        })
+    }
+
+    /// What to tell the user about frame rates after an edit in a project that had `before`, once per
+    /// footage rate. `matched`: the edit took the rate of the first footage.
+    fn frame_rate_notice(&mut self, before: FrameRate, matched: bool) -> Option<FrameRateNotice> {
+        let root = self.document.root();
+        let (project, project_rate) = (root.id, root.settings.frame_rate);
+        let changed = project_rate != before;
+        if changed {
+            self.rate_open = false;
+        }
+        if self.document.has_gesture() {
+            return None;
+        }
+        let mut new = unsuited_rates(root);
+        new.retain(|rate| !self.known_rates.contains(rate));
+        self.known_rates.extend(&new);
+        if changed && !matched {
+            // The user has just decided (or undid it).
+            return None;
+        }
+        let footage_rate = new.first().copied();
+        if footage_rate.is_some() {
+            self.rate_open = false;
+        }
+        (matched || footage_rate.is_some()).then_some(FrameRateNotice {
+            project,
+            project_rate,
+            matched,
+            footage_rate,
+        })
     }
 
     /// Bumps the revision if a status changed.
@@ -1254,6 +1413,8 @@ impl Session {
 
     fn replace(&mut self, project: Project, file_path: Option<PathBuf>, source_version: u32) {
         self.document = Document::new(project);
+        self.rate_open = false;
+        self.known_rates = unsuited_rates(self.document.root());
         self.saved_at = Some(self.document.position());
         self.file_path = file_path;
         self.source_version = source_version;
@@ -1264,6 +1425,18 @@ impl Session {
         self.clipboard = None;
         self.cover_override = None;
         self.attributes = None;
+    }
+
+    /// [`Session::replace`], with the frame rate left to the first footage when `rate_open`.
+    fn replace_new(
+        &mut self,
+        project: Project,
+        file_path: Option<PathBuf>,
+        source_version: u32,
+        rate_open: bool,
+    ) {
+        self.replace(project, file_path, source_version);
+        self.rate_open = rate_open;
     }
 
     /// [`Session::replace`] for a restored autosave: dirty until the first explicit save.
@@ -1277,6 +1450,9 @@ impl Session {
         self.saved_at = None;
     }
 }
+
+#[cfg(test)]
+mod frame_rate_tests;
 
 #[cfg(test)]
 mod tests {

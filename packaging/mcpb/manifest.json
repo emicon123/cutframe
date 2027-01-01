@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "cutframe",
   "display_name": "Cutframe",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "Let Claude edit the open Cutframe video project through the local MCP connector.",
   "long_description": "Connects Claude Desktop to Cutframe, the free desktop video editor. Claude can read the open project, import media, cut and arrange the timeline, add text and captions, and export the result. Everything runs on this computer: the extension launches the Cutframe MCP server, which talks to the running Cutframe app over a local named pipe (Windows) or Unix socket (macOS) protected by a per-session token. Turn the connector on in Cutframe under Preferences > AI connector, keep Cutframe open while Claude works, and undo any edit with Ctrl+Z.",
   "author": {

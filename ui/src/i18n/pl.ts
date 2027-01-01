@@ -182,6 +182,13 @@ export const pl: Translations = {
     failed: "Nie udało się zebrać projektu",
     busy: "Projekt jest już zbierany",
   },
+  frameRate: {
+    matched: (rate: string) => `Projekt ustawiono na ${rate}, tak jak materiał`,
+    differs: (footage: string, project: string) => `Ten materiał ma ${footage}, a projekt ${project}`,
+    differsDetail: "Ruch może być nierówny. Zmiana nie przesunie żadnego klipu.",
+    use: (footage: string) => `Użyj ${footage}`,
+    keep: (project: string) => `Zostaw ${project}`,
+  },
   projectSettings: {
     title: "Ustawienia projektu",
     description: "Rozmiar kadru i liczba klatek na sekundę. Czasy klipów pozostają dokładnie takie same.",
@@ -202,6 +209,7 @@ export const pl: Translations = {
     height: "Wysokość",
     aspectRatio: "Proporcje",
     frameRate: "Klatki na sekundę",
+    rateDiffers: (footage: string) => `Większość materiału ma ${footage}. Ruch może być nierówny.`,
     sizeErrors: {
       notInteger: "Wpisz liczbę całkowitą",
       odd: "Musi być liczbą parzystą",
@@ -754,6 +762,8 @@ export const pl: Translations = {
         clip === null
           ? "W klipie wewnątrz klipu złożonego nie znaleziono jeszcze twarzy"
           : `W klipie „${clip}” nie znaleziono jeszcze twarzy`,
+      frameRateDiffers: (footage: string, exported: string) =>
+        `Większość materiału ma ${footage}, a ten eksport ${exported}: ruch może być nierówny. Liczbę klatek zmienisz w Ustawieniach projektu.`,
       shortsNotVertical: "YouTube pokazuje jako Shorts tylko filmy pionowe lub kwadratowe",
       shortsTooLong: "Shorts mogą mieć najwyżej 3 minuty",
     },

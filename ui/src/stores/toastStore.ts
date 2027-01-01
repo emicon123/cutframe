@@ -1,13 +1,19 @@
 import { create } from "zustand";
 
+import type { FrameRate, ProjectId } from "@/bindings";
+
 export type ToastTone = "info" | "success" | "error";
 
 /**
  * Buttons on a toast: open the logs folder (F0.09), or *Show in folder* and *Play* / *Open* for a
  * file an export wrote (`path` is `exportReport`'s `done.path`, F1.98). `revealOnly`: a file
- * nothing plays, as a collected project (F3.60).
+ * nothing plays, as a collected project (F3.60). `frameRate`: *Use 25 fps* (the rate of the
+ * footage) and *Keep 30 fps* (the `current` one) for `project` (F0.18a).
  */
-export type ToastAction = "openLogs" | { kind: "exportedFile"; path: string; revealOnly?: boolean };
+export type ToastAction =
+  | "openLogs"
+  | { kind: "exportedFile"; path: string; revealOnly?: boolean }
+  | { kind: "frameRate"; project: ProjectId; footage: FrameRate; current: FrameRate };
 
 export type Toast = {
   id: number;
@@ -30,7 +36,7 @@ export const TOAST_DURATION_MS: Readonly<Record<ToastTone, number>> = {
   error: 10000,
 };
 
-/** How long a toast stays: one with file buttons as long as an error, so they can be reached. */
+/** How long a toast stays: one with file or frame rate buttons as long as an error, so they can be reached. */
 export function toastDuration(toast: Pick<Toast, "tone" | "action">): number {
   return typeof toast.action === "object" ? TOAST_DURATION_MS.error : TOAST_DURATION_MS[toast.tone];
 }

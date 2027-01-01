@@ -130,6 +130,7 @@ export function projectState(tracks: TrackView_Serialize[], revision = 1): Proje
       masterLimiter: true,
       metadata: { title: "", description: "", hashtags: [], chapters: [], uploadText: "", issues: [] },
       openCompounds: [],
+      frameRateMismatch: null,
     },
     history: { canUndo: false, canRedo: false, undoLabel: null, redoLabel: null, entries: [], current: 0 },
     filePath: null,

@@ -2,6 +2,7 @@ import { commands, events } from "@/bindings";
 import { applyAppInfoChange } from "@/features/editor/gpuNotice";
 import { startMcpSync } from "@/features/preferences/mcpStore";
 import { fileActions } from "@/features/project/fileActions";
+import { showFrameRateNotice } from "@/features/project/frameRateNotice";
 import { recovery } from "@/features/project/recovery";
 import { logError } from "@/ipc/errors";
 import { useAppStore } from "@/stores/appStore";
@@ -22,7 +23,7 @@ function leaveHome(): void {
 /**
  * Keeps the project store in sync with Rust: subscribes to `projectChanged` (and `quitRequested`,
  * answered with the unsaved-changes prompt; `openFileRequested`, a project double-clicked while
- * the app runs; `appInfoChanged`, a GPU change at runtime) first, cancels any stale gesture, then
+ * the app runs; `appInfoChanged`, a GPU change at runtime; `frameRateNotice`) first, cancels any stale gesture, then
  * fetches the current state, so no change is missed in between. Then it opens the project file the
  * app was launched with, if any (it shows the editor; otherwise the home screen stays), and only
  * after that offers crash recovery over either view. The playhead mirrors the engine's transport
@@ -42,6 +43,7 @@ export function startProjectSync(): () => void {
       apply(event.payload);
       leaveHome();
     }),
+    events.frameRateNotice.listen((event) => showFrameRateNotice(event.payload)),
     events.quitRequested.listen((event) => void fileActions.requestClose(event.payload.exporting)),
     events.openFileRequested.listen((event) => void fileActions.openPath(event.payload.path)),
     events.appInfoChanged.listen((event) => applyAppInfoChange(event.payload)),

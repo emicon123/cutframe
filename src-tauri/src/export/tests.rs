@@ -1373,3 +1373,46 @@ fn an_export_with_a_cover_hands_the_home_cover_over_before_its_report() {
     }
     assert!(target.is_file());
 }
+
+/// Judged against the rate of the export, not the project's, and never in the way (task 1003).
+#[test]
+fn footage_that_does_not_suit_the_export_rate_is_a_warning() {
+    use app_core::Rational;
+    let dir = tempfile::tempdir().unwrap();
+    let mut asset = samples::video(1);
+    let file = dir.path().join("pal.mp4");
+    std::fs::write(&file, b"online").unwrap();
+    asset.path = MediaPath::absolute(file.to_string_lossy());
+    asset.info.video.as_mut().unwrap().frame_rate = Some(Rational::new(25, 1).unwrap());
+    let mut project = project(2);
+    let mut clip = project.clips().next().unwrap().clone();
+    clip.source = ClipSource::media_at(asset.id, Time::ZERO);
+    project.media.push(asset);
+    let main = project.main_index().unwrap();
+    project.tracks[main].clips = vec![clip];
+
+    let issues = |frame_rate: Option<FrameRate>| {
+        let mut settings = settings(&dir.path().join("out.mp4"));
+        let ExportTarget::Video {
+            settings: video, ..
+        } = &mut settings.target
+        else {
+            panic!("a video");
+        };
+        video.frame_rate = frame_rate;
+        let check = check(&project, &settings, None, &plenty).unwrap().check;
+        assert!(check.can_start);
+        check.issues
+    };
+    let differs = [ExportIssue::FrameRateDiffers {
+        footage: FrameRate::FPS_25,
+    }];
+    assert_eq!(issues(None), differs, "the project's 30 fps");
+    assert_eq!(issues(Some(FrameRate::FPS_60)), differs);
+    assert_eq!(issues(Some(FrameRate::FPS_25)), []);
+    assert_eq!(issues(Some(FrameRate::FPS_50)), []);
+    assert_eq!(
+        serde_json::to_value(differs[0]).unwrap(),
+        serde_json::json!({ "kind": "frameRateDiffers", "footage": { "num": 25, "den": 1 } })
+    );
+}

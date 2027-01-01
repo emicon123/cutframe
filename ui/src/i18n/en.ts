@@ -262,6 +262,14 @@ export const en = {
     failed: "The project could not be collected",
     busy: "The project is already being collected",
   },
+  /** Footage whose frame rate does not suit the project (F0.18a). Rates are formatted: "25 fps". */
+  frameRate: {
+    matched: (rate: string) => `Project set to ${rate} to match the footage`,
+    differs: (footage: string, project: string) => `This footage is ${footage}, the project is ${project}`,
+    differsDetail: "Motion may look uneven. Changing the rate moves no clip.",
+    use: (footage: string) => `Use ${footage}`,
+    keep: (project: string) => `Keep ${project}`,
+  },
   projectSettings: {
     title: "Project settings",
     description: "Canvas size and frame rate. Clip times are kept exactly.",
@@ -282,6 +290,7 @@ export const en = {
     height: "Height",
     aspectRatio: "Aspect ratio",
     frameRate: "Frame rate",
+    rateDiffers: (footage: string) => `Most of the footage is ${footage}. Motion may look uneven.`,
     sizeErrors: {
       notInteger: "Enter a whole number",
       odd: "Must be an even number",
@@ -891,6 +900,8 @@ export const en = {
         clip === null
           ? "The faces in a clip inside a compound clip were not found yet"
           : `The faces in “${clip}” were not found yet`,
+      frameRateDiffers: (footage: string, exported: string) =>
+        `Most of the footage is ${footage} and this export is ${exported}: motion may look uneven. You can change the rate in Project settings.`,
       shortsNotVertical: "YouTube shows only vertical or square videos as Shorts",
       shortsTooLong: "Shorts can be at most 3 minutes long",
     } satisfies Record<ExportIssue["kind"] | "shortsNotVertical" | "shortsTooLong", unknown>,

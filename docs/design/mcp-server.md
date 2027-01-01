@@ -144,12 +144,12 @@ All timestamps and durations in MCP schemas are `f64` **seconds** (`startSec`, `
 #### Task `0900` — Core Read & Timeline Tools
 | Tool | Purpose | Undoable |
 |---|---|---|
-| `get_project_summary` | Returns project resolution, fps, duration (s), playhead (s), tracks, clips (id, name, track, start/end in s, source range, speed, text preview, effect names), and `history` summary. | No |
+| `get_project_summary` | Returns project resolution, fps, duration (s), playhead (s), tracks, clips (id, name, track, start/end in s, source range, speed, text preview, effect names), and `history` summary; `frameRateWarning` (§6.5). | No |
 | `list_media` | Lists imported media items (id, filename, duration in s, resolution, audio/video flags, status). | No |
 | `get_history` / `undo` / `redo` | Inspects undo stack or steps backward/forward. | Yes (history) |
 | `set_playhead` | Moves playhead to `atSec`. | No |
 | `import_media` | Imports local file paths (canonicalized, validated extensions, triggers existing import job and waits or returns `JobId`/media IDs). | No |
-| `add_clip` | Places a media item on a track at `atSec` (or appends). | Yes |
+| `add_clip` | Places a media item on a track at `atSec` (or appends). The first video can set the project's frame rate (§6.5). | Yes |
 | `split_clip` | Splits clip(s) at `atSec`. | Yes |
 | `trim_clip` | Adjusts `inSec` / `outSec` or timeline start/end. | Yes |
 | `move_clip` | Moves clip to `trackId` / `startSec`. | Yes |
@@ -164,7 +164,7 @@ All timestamps and durations in MCP schemas are `f64` **seconds** (`startSec`, `
 | `add_text` / `update_text` | Creates or updates a text clip (`text`, `startSec`, `durationSec`, style/position). | Yes |
 | `set_clip_volume` / `set_clip_speed` | Adjusts clip audio gain/mute or playback speed. | Yes |
 | `apply_effect` | Applies an installed effect from `EffectCatalog` (`ADR-0008`). | Yes |
-| `set_project_format` | Sets canvas aspect/resolution preset (e.g. `16:9`, `9:16`, `1:1`). | Yes |
+| `set_project_format` | Sets canvas aspect/resolution preset (e.g. `16:9`, `9:16`, `1:1`) and the frame rate (§6.5). | Yes |
 | `export_video` | Starts export with preset (`youtube_1080p`, `shorts_1080x1920`, etc.) and `outputPath` (rejects overwriting existing files unless `overwrite: true`); a part of the timeline with `rangeStartSec` / `rangeEndSec` (§6.4). | No |
 
 #### Task `0920` — A Whole Edit
@@ -310,6 +310,35 @@ The AI client reads the transcript, picks the best moments, marks them and expor
 - **No project per Short:** `save_project_as` is there for a client that wants one.
 - **An open compound clip** makes a range an error: the export is of the main timeline, the times a client reads
   are of the compound clip.
+
+### 6.5 Frame rate of the footage (task `1003`, F0.18a)
+
+The rules (what suits, what is ignored, when the project follows the first video) are in
+[`project-lifecycle.md`](project-lifecycle.md) §12. Every field below is left out when there is nothing to say.
+
+| Tool | Field | When |
+|---|---|---|
+| `add_clip` | `frameRateMatched`: number, e.g. `25` | this call set the project's rate; one `undo` takes back clip and rate |
+| `add_clip` | `frameRateWarning`: text A | the added video does not suit the project, **every** time (a client has no memory of an earlier notice) |
+| `get_project_summary` | `frameRateWarning`: text B | `ProjectView.frameRateMismatch` is set |
+| `export_video` | `frameRateWarning`: text B + " Then export again." | the same, read when the export starts; the export is not stopped |
+
+- **Text A:** `This video is 25 fps but the project is 30 fps, so its motion will look uneven. If it is the main footage, call
+  set_project_format with fps 25: no clip moves and it can be undone.`
+- **Text B:** `Most of the footage is 25 fps but the project is 30 fps, so motion looks uneven. Call set_project_format with fps 25:
+  no clip moves and it can be undone.`
+- The user sees the toast or notice of §12.5 for a client's edit too.
+- **`fps` of `set_project_format` and `new_project`:** `{ "type": "number", "enum": [23.976, 24, 25, 29.97, 30, 50, 60] }`. It is read with `opt_f64` and
+  taken as the `COMMON_RATES` entry within 0.005 of it (23.976, 23.98 → 24000/1001; 29.97 → 30000/1001; 25 → 25/1), so a rate printed by an
+  older answer (`29.97002997…`) works. Anything else: `fps must be 23.976, 24, 25, 29.97, 30, 50 or 60, not …`. Clients that send
+  the integers 24, 25, 30 and 60 notice nothing.
+- **Printed rates** (`canvas.frameRate`, `list_media.frameRate`, `set_project_format`'s answer, the texts) are rounded to 3 decimals, so the
+  project's own rate passes the `enum` of a strict client.
+- `fps` given, even the current one, counts as the user's choice and turns the automatic match off. `new_project` and
+  `set_project_format` without `fps` do not. The description of `new_project.fps` becomes: `Default: 30, or the rate of the first video added.`
+- Tool descriptions of `add_clip`, `export_video` and `get_project_summary` name the new fields.
+- **Tests:** `fps` mapping (each value, an integer, `29.97002997`, 59.94 refused), texts A and B, the match through `add_clip` as one undo step, an unchanged
+  answer for 30 fps footage.
 
 ---
 

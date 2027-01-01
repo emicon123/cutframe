@@ -29,6 +29,7 @@ const state: ProjectState = {
     masterLimiter: true,
     metadata: { title: "", description: "", hashtags: [], chapters: [], uploadText: "", issues: [] },
     openCompounds: [],
+    frameRateMismatch: null,
   },
   history: { canUndo: false, canRedo: false, undoLabel: null, redoLabel: null, entries: [], current: 0 },
   filePath: null,
@@ -86,6 +87,43 @@ describe("ProjectSettingsDialog", () => {
     expect(sent).toEqual([
       { width: 1080, height: 1920, frameRate: { num: 30000, den: 1001 }, sampleRate: 48000 },
     ]);
+  });
+
+  it("offers the rate of the footage until another rate is selected", async () => {
+    const sent: ProjectSettings[] = [];
+    mockCommands({
+      setProjectSettings: ({ settings }) => {
+        sent.push(settings);
+        return null;
+      },
+    });
+    const note = () => screen.queryByText(t.projectSettings.rateDiffers("25 fps"));
+    useProjectStore.setState({
+      state: { ...state, project: { ...state.project, frameRateMismatch: { num: 25, den: 1 } } },
+    });
+    render(<ProjectSettingsDialog open onOpenChange={() => undefined} />);
+
+    const rate = screen.getByLabelText<HTMLSelectElement>(t.projectSettings.frameRate);
+    expect(note()).not.toBeNull();
+    fireEvent.change(rate, { target: { value: "24/1" } });
+    expect(note()).toBeNull();
+    fireEvent.change(rate, { target: { value: "30/1" } });
+
+    fireEvent.click(screen.getByRole("button", { name: t.frameRate.use("25 fps") }));
+    expect(rate.value).toBe("25/1");
+    expect(note()).toBeNull();
+    // Only the form changed; Apply sends it.
+    expect(sent).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: t.projectSettings.apply }));
+    await waitFor(() =>
+      expect(sent).toEqual([{ ...state.project.settings, frameRate: { num: 25, den: 1 } }]),
+    );
+  });
+
+  it("says nothing about the rate while the footage suits the project", () => {
+    useProjectStore.setState({ state });
+    render(<ProjectSettingsDialog open onOpenChange={() => undefined} />);
+    expect(screen.queryByTestId("project-settings-rate-note")).toBeNull();
   });
 
   it("blocks Apply for an odd custom size", () => {

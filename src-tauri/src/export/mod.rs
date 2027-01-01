@@ -37,6 +37,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use app_core::effects::EffectCatalog;
+use app_core::footage_rate::FootageRates;
 use app_core::{MediaId, Project, ProjectId, Time};
 use engine::export::cover::{CoverSource, cover_frame};
 use engine::export::encoders::ProbeReport;
@@ -279,6 +280,9 @@ fn check_video(
         |p| (p.width, p.height),
     );
     let frame_rate = plan.map_or(canvas.frame_rate, |p| p.frame_rate);
+    if let Some(footage) = FootageRates::of(project).mismatch(frame_rate) {
+        issues.push(ExportIssue::FrameRateDiffers { footage });
+    }
     let check = ExportCheck {
         width,
         height,

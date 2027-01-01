@@ -2,6 +2,7 @@
  * A whole edit by an AI client (task 0920, design `mcp-server.md`): `cutframe --mcp` drives the
  * running app over stdio from import to export. The editor follows live, and every step is one
  * undo step. Runs on the owner's phone footage when `CUTFRAME_TEST_MEDIA` is set, else on fixtures.
+ * The second test: the project takes the frame rate of the first video (task 1003).
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -12,7 +13,8 @@ import { readAppState } from "../src/app.ts";
 import { ffprobe, rate } from "../src/ffprobe.ts";
 import { expect, test, workDir } from "../src/fixtures.ts";
 import { editThroughMcp, McpClient } from "../src/mcp.ts";
-import { copyFixture, goHome, menu, newProject, snapshot, waitForSnapshot } from "../src/ui.ts";
+import { fixture } from "../src/paths.ts";
+import { allClips, copyFixture, goHome, menu, newProject, snapshot, waitForSnapshot } from "../src/ui.ts";
 
 const media = process.env.CUTFRAME_TEST_MEDIA;
 const footage = media
@@ -97,6 +99,43 @@ test("an AI client makes a whole video", async ({ page }, info) => {
     const part = ffprobe(edit.part.path).streams.find((s) => s.codec_type === "video");
     expect(Number(part?.nb_frames)).toBe(edit.part.frames);
     expect(readFileSync(edit.srtPath, "utf8")).toContain("Pierwszy napis");
+  } finally {
+    mcp.close();
+    await setConnector(page, false);
+  }
+});
+
+test("the first video an AI client adds sets the frame rate", async ({ page }) => {
+  await setConnector(page, true);
+  const mcp = new McpClient(readAppState()!.dataDir);
+  try {
+    await mcp.listTools();
+    await mcp.call("new_project", { discardUnsaved: true });
+    const { added } = await mcp.call("import_media", {
+      paths: [fixture("h264-444-slices.mp4")],
+      waitSec: 60,
+    });
+    const before = await snapshot(page);
+    expect(before.project.settings.frameRate).toEqual({ num: 30, den: 1 });
+
+    const answer = await mcp.call("add_clip", { mediaId: added[0].mediaId });
+    expect(answer.frameRateMatched).toBe(25);
+    expect(answer).not.toHaveProperty("frameRateWarning");
+    const matched = await waitForSnapshot(page, (s) => allClips(s).length > 0, "the clip reaches the editor");
+    expect(matched.project.settings.frameRate).toEqual({ num: 25, den: 1 });
+    expect(matched.history.current).toBe(before.history.current + 1);
+
+    await mcp.call("undo");
+    const undone = await waitForSnapshot(page, (s) => allClips(s).length === 0, "the clip is undone");
+    expect(undone.project.settings.frameRate).toEqual({ num: 30, den: 1 });
+
+    // The rate is settled now, so the same clip only warns.
+    const again = await mcp.call("add_clip", { mediaId: added[0].mediaId });
+    expect(again).not.toHaveProperty("frameRateMatched");
+    expect(again.frameRateWarning).toContain("set_project_format with fps 25");
+    expect((await mcp.call("get_project_summary")).frameRateWarning).toContain(
+      "set_project_format with fps 25",
+    );
   } finally {
     mcp.close();
     await setConnector(page, false);
