@@ -24,6 +24,7 @@ import { applyCaptionStyle } from "@/features/captions/captionActions";
 import { styleTargets } from "@/features/captions/captions";
 import { setApplyToAll, useCaptionStore } from "@/features/captions/captionStore";
 import { CAPTION_PRESETS, presetOf } from "@/features/captions/presets";
+import { localized } from "@/features/library/effects";
 import { FontPicker } from "@/features/text/FontPicker";
 import {
   BOLD_WEIGHT,
@@ -36,7 +37,7 @@ import {
   subStyleValue,
   TEXT_RANGES,
 } from "@/features/text/textStyle";
-import { t } from "@/i18n";
+import { locale, t } from "@/i18n";
 import { beginGesture, type GestureSender } from "@/ipc/gesture";
 import { cn } from "@/lib/utils";
 import { selectionStore } from "@/stores/selectionStore";
@@ -504,7 +505,7 @@ export function CaptionStyleSection({ targets }: SectionProps) {
       <CheckField label={tc.inspector.applyToAll} checked={applyToAll} onChange={setApplyToAll} />
       <div role="group" aria-label={tc.presets.label} className="flex flex-wrap gap-1">
         {CAPTION_PRESETS.map((preset) => {
-          const name = tc.presets.names[preset.id];
+          const name = localized(preset.name, locale);
           return (
             <Button
               key={preset.id}

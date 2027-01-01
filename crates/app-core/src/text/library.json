@@ -1,0 +1,368 @@
+{
+  "styles": [
+    {
+      "id": "classic",
+      "name": { "en": "Classic", "pl": "Klasyczny" },
+      "style": {
+        "font": { "weight": 600 },
+        "shadow": { "enabled": true, "color": "#000000b3", "blur": 0.12, "distance": 0.04, "angle": 90 }
+      }
+    },
+    {
+      "id": "boldOutline",
+      "name": { "en": "Bold outline", "pl": "Gruby kontur" },
+      "style": {
+        "font": { "family": "Montserrat", "weight": 800 },
+        "stroke": { "enabled": true, "width": 0.12 }
+      }
+    },
+    {
+      "id": "boxed",
+      "name": { "en": "Boxed", "pl": "W ramce" },
+      "style": { "font": { "weight": 500 }, "background": { "enabled": true, "padding": 0.3 } }
+    },
+    {
+      "id": "yellowPop",
+      "name": { "en": "Yellow pop", "pl": "Żółty" },
+      "style": {
+        "font": { "family": "Anton" },
+        "fill": { "color": "#ffd400ff" },
+        "case": "upper",
+        "stroke": { "enabled": true, "width": 0.12 },
+        "shadow": { "enabled": true, "blur": 0.08, "angle": 90 }
+      }
+    },
+    {
+      "id": "neon",
+      "name": { "en": "Neon", "pl": "Neon" },
+      "style": {
+        "font": { "family": "Lobster" },
+        "fill": { "color": "#ff4fd8ff" },
+        "glow": { "enabled": true, "color": "#ff4fd8cc", "radius": 0.4 }
+      }
+    },
+    {
+      "id": "sunset",
+      "name": { "en": "Sunset", "pl": "Zachód słońca" },
+      "style": {
+        "font": { "family": "Montserrat", "weight": 900 },
+        "fill": { "color": "#ff8a00ff", "gradient": { "enabled": true, "to": "#ff2d95ff" } }
+      }
+    },
+    {
+      "id": "bebasBanner",
+      "name": { "en": "Banner", "pl": "Baner" },
+      "style": {
+        "font": { "family": "Bebas Neue" },
+        "letterSpacing": 0.05,
+        "background": { "enabled": true, "color": "#d81e2cff", "padding": 0.3, "cornerRadius": 0.1 }
+      }
+    },
+    {
+      "id": "minimal",
+      "name": { "en": "Minimal", "pl": "Minimalny" },
+      "style": {
+        "font": { "weight": 300 },
+        "fill": { "color": "#111111ff" },
+        "background": { "enabled": true, "color": "#ffffffe6", "padding": 0.35, "cornerRadius": 0.15 }
+      }
+    },
+    {
+      "id": "comic",
+      "name": { "en": "Comic", "pl": "Komiks" },
+      "style": {
+        "font": { "family": "Anton" },
+        "case": "upper",
+        "stroke": { "enabled": true, "width": 0.16 },
+        "shadow": { "enabled": true, "color": "#000000ff", "blur": 0, "distance": 0.08 }
+      }
+    },
+    {
+      "id": "softGlow",
+      "name": { "en": "Soft glow", "pl": "Miękka poświata" },
+      "style": {
+        "font": { "family": "Montserrat", "weight": 700 },
+        "glow": { "enabled": true, "color": "#ffffffb3", "radius": 0.35 }
+      }
+    },
+    {
+      "id": "ocean",
+      "name": { "en": "Ocean", "pl": "Ocean" },
+      "style": {
+        "font": { "family": "Montserrat", "weight": 900 },
+        "fill": { "color": "#00c6ffff", "gradient": { "enabled": true, "to": "#0052d4ff" } },
+        "shadow": { "enabled": true, "color": "#000000b3", "blur": 0.12, "distance": 0.04, "angle": 90 }
+      }
+    },
+    {
+      "id": "fire",
+      "name": { "en": "Fire", "pl": "Ogień" },
+      "style": {
+        "font": { "family": "Anton" },
+        "fill": { "color": "#ffd400ff", "gradient": { "enabled": true, "to": "#ff3b00ff" } },
+        "case": "upper",
+        "stroke": { "enabled": true }
+      }
+    },
+    {
+      "id": "elegant",
+      "name": { "en": "Elegant", "pl": "Elegancki" },
+      "style": {
+        "font": { "weight": 300, "italic": true },
+        "case": "upper",
+        "letterSpacing": 0.15,
+        "shadow": { "enabled": true, "color": "#000000b3", "blur": 0.12, "distance": 0.04, "angle": 90 }
+      }
+    },
+    {
+      "id": "sticker",
+      "name": { "en": "Sticker", "pl": "Naklejka" },
+      "style": {
+        "font": { "family": "Bebas Neue" },
+        "fill": { "color": "#111111ff" },
+        "background": { "enabled": true, "color": "#ffd400ff", "padding": 0.3, "cornerRadius": 0.5 }
+      }
+    },
+    {
+      "id": "retro",
+      "name": { "en": "Retro", "pl": "Retro" },
+      "style": {
+        "font": { "family": "Bebas Neue" },
+        "fill": { "color": "#ffe14dff" },
+        "letterSpacing": 0.04,
+        "stroke": { "enabled": true, "color": "#ff2e88ff", "width": 0.1 },
+        "shadow": { "enabled": true, "color": "#00e5ffff", "blur": 0, "distance": 0.1 }
+      }
+    }
+  ],
+  "captionStyles": [
+    {
+      "id": "clean",
+      "name": { "en": "Clean", "pl": "Czysty" },
+      "style": {
+        "font": { "weight": 600 },
+        "size": 0.055,
+        "lineSpacing": 1.15,
+        "wrapWidth": 0.8,
+        "shadow": { "enabled": true, "color": "#000000b3", "blur": 0.12, "distance": 0.04, "angle": 90 }
+      }
+    },
+    {
+      "id": "boldOutline",
+      "name": { "en": "Bold outline", "pl": "Gruby kontur" },
+      "style": {
+        "font": { "family": "Montserrat", "weight": 800 },
+        "size": 0.06,
+        "lineSpacing": 1.15,
+        "wrapWidth": 0.8,
+        "stroke": { "enabled": true, "width": 0.12 }
+      }
+    },
+    {
+      "id": "box",
+      "name": { "en": "Box", "pl": "Ramka" },
+      "style": {
+        "font": { "weight": 500 },
+        "size": 0.05,
+        "lineSpacing": 1.15,
+        "wrapWidth": 0.8,
+        "background": { "enabled": true, "padding": 0.3 }
+      }
+    },
+    {
+      "id": "yellowKaraoke",
+      "name": { "en": "Yellow karaoke", "pl": "Żółte karaoke" },
+      "style": {
+        "font": { "family": "Montserrat", "weight": 700 },
+        "size": 0.06,
+        "lineSpacing": 1.15,
+        "wrapWidth": 0.8,
+        "stroke": { "enabled": true, "width": 0.1 },
+        "highlight": { "enabled": true }
+      }
+    },
+    {
+      "id": "shortsPop",
+      "name": { "en": "Shorts pop", "pl": "Shorts pop" },
+      "style": {
+        "font": { "family": "Anton" },
+        "size": 0.075,
+        "case": "upper",
+        "lineSpacing": 1.15,
+        "wrapWidth": 0.8,
+        "stroke": { "enabled": true, "width": 0.14 },
+        "shadow": { "enabled": true, "blur": 0.08, "angle": 90 },
+        "highlight": { "enabled": true, "color": "#ffffffff", "boxEnabled": true }
+      }
+    }
+  ],
+  "templates": [
+    {
+      "id": "bigTitle",
+      "name": { "en": "Big title", "pl": "Wielki tytuł" },
+      "text": { "en": "Big title", "pl": "Wielki tytuł" },
+      "style": {
+        "font": { "family": "Anton" },
+        "size": 0.14,
+        "case": "upper",
+        "stroke": { "enabled": true, "width": 0.1 },
+        "shadow": { "enabled": true, "color": "#000000b3", "blur": 0.12, "distance": 0.04, "angle": 90 }
+      },
+      "animations": [{ "slot": "in", "effect": "zoom-in" }, { "slot": "out", "effect": "fade-out" }]
+    },
+    {
+      "id": "lowerThird",
+      "name": { "en": "Lower third", "pl": "Belka z podpisem" },
+      "text": { "en": "Your name\nWhat you do", "pl": "Twoje imię\nCzym się zajmujesz" },
+      "style": {
+        "font": { "family": "Montserrat", "weight": 700 },
+        "size": 0.05,
+        "align": "left",
+        "background": { "enabled": true, "color": "#000000cc", "padding": 0.4, "cornerRadius": 0.15 }
+      },
+      "animations": [{ "slot": "in", "effect": "slide-in-left" }, { "slot": "out", "effect": "slide-out-left" }],
+      "position": { "x": -0.25, "y": 0.32 }
+    },
+    {
+      "id": "subscribe",
+      "name": { "en": "Subscribe", "pl": "Subskrybuj" },
+      "text": { "en": "Subscribe!", "pl": "Subskrybuj!" },
+      "style": {
+        "font": { "family": "Montserrat", "weight": 900 },
+        "size": 0.07,
+        "background": { "enabled": true, "color": "#e62117ff", "padding": 0.35, "cornerRadius": 0.5 }
+      },
+      "animations": [{ "slot": "combo", "effect": "pulse" }],
+      "position": { "x": 0, "y": 0.3 }
+    },
+    {
+      "id": "typewriter",
+      "name": { "en": "Typewriter", "pl": "Maszyna do pisania" },
+      "text": { "en": "Once upon a time…", "pl": "Dawno, dawno temu…" },
+      "style": {
+        "size": 0.06,
+        "shadow": { "enabled": true, "color": "#000000b3", "blur": 0.12, "distance": 0.04, "angle": 90 }
+      },
+      "animations": [{ "slot": "in", "effect": "typewriter" }, { "slot": "out", "effect": "fade-out" }]
+    },
+    {
+      "id": "neonSign",
+      "name": { "en": "Neon sign", "pl": "Neon" },
+      "text": { "en": "Tonight", "pl": "Dziś wieczorem" },
+      "style": {
+        "font": { "family": "Lobster" },
+        "size": 0.1,
+        "fill": { "color": "#ff4fd8ff" },
+        "glow": { "enabled": true, "color": "#ff4fd8cc", "radius": 0.4 }
+      },
+      "animations": [{ "slot": "in", "effect": "letters-fade-in" }, { "slot": "out", "effect": "fade-out" }]
+    },
+    {
+      "id": "arcBadge",
+      "name": { "en": "Arc badge", "pl": "Odznaka w łuku" },
+      "text": { "en": "Best of the year", "pl": "Najlepsze w roku" },
+      "style": {
+        "font": { "family": "Bebas Neue" },
+        "size": 0.09,
+        "fill": { "color": "#ffd400ff" },
+        "stroke": { "enabled": true, "width": 0.1 },
+        "curve": 0.45
+      },
+      "animations": [{ "slot": "in", "effect": "bounce-in" }, { "slot": "out", "effect": "zoom-out" }]
+    },
+    {
+      "id": "chapter",
+      "name": { "en": "Chapter", "pl": "Rozdział" },
+      "text": { "en": "Chapter 1", "pl": "Rozdział 1" },
+      "style": {
+        "font": { "family": "Bebas Neue" },
+        "size": 0.12,
+        "case": "upper",
+        "letterSpacing": 0.1,
+        "shadow": { "enabled": true, "color": "#000000b3", "blur": 0.12, "distance": 0.04, "angle": 90 }
+      },
+      "animations": [{ "slot": "in", "effect": "letters-fade-in" }, { "slot": "out", "effect": "fade-out" }]
+    },
+    {
+      "id": "shortsHook",
+      "name": { "en": "Shorts hook", "pl": "Haczyk do Shortsa" },
+      "text": { "en": "Wait for it…", "pl": "Poczekaj na to…" },
+      "style": {
+        "font": { "family": "Anton" },
+        "size": 0.09,
+        "fill": { "color": "#ffd400ff" },
+        "case": "upper",
+        "stroke": { "enabled": true, "width": 0.12 },
+        "shadow": { "enabled": true, "blur": 0.08, "angle": 90 }
+      },
+      "animations": [{ "slot": "in", "effect": "bounce-in" }, { "slot": "out", "effect": "fade-out" }],
+      "position": { "x": 0, "y": -0.3 }
+    },
+    {
+      "id": "quote",
+      "name": { "en": "Quote", "pl": "Cytat" },
+      "text": { "en": "Every journey starts with a single step.", "pl": "Każda podróż zaczyna się od pierwszego kroku." },
+      "style": {
+        "font": { "family": "Lobster" },
+        "size": 0.07,
+        "wrapWidth": 0.7,
+        "shadow": { "enabled": true, "color": "#000000b3", "blur": 0.12, "distance": 0.04, "angle": 90 }
+      },
+      "animations": [{ "slot": "in", "effect": "word-by-word" }, { "slot": "out", "effect": "fade-out" }]
+    },
+    {
+      "id": "endCard",
+      "name": { "en": "End card", "pl": "Plansza końcowa" },
+      "text": { "en": "Thanks for watching!", "pl": "Dzięki za oglądanie!" },
+      "style": {
+        "font": { "family": "Montserrat", "weight": 900 },
+        "size": 0.1,
+        "fill": { "color": "#ff8a00ff", "gradient": { "enabled": true, "to": "#ff2d95ff" } },
+        "shadow": { "enabled": true, "color": "#000000b3", "blur": 0.12, "distance": 0.04, "angle": 90 }
+      },
+      "animations": [{ "slot": "in", "effect": "zoom-in" }, { "slot": "out", "effect": "zoom-out" }]
+    },
+    {
+      "id": "locationTag",
+      "name": { "en": "Location", "pl": "Lokalizacja" },
+      "text": { "en": "Kraków, Poland", "pl": "Kraków, Polska" },
+      "style": {
+        "font": { "family": "Montserrat", "weight": 600 },
+        "size": 0.04,
+        "fill": { "color": "#111111ff" },
+        "align": "left",
+        "background": { "enabled": true, "color": "#ffffffe6", "padding": 0.35, "cornerRadius": 0.3 }
+      },
+      "animations": [{ "slot": "in", "effect": "slide-in-right" }, { "slot": "out", "effect": "slide-out-right" }],
+      "position": { "x": 0.3, "y": -0.38 }
+    },
+    {
+      "id": "reaction",
+      "name": { "en": "Reaction", "pl": "Reakcja" },
+      "text": { "en": "Wow!", "pl": "Łał!" },
+      "style": {
+        "font": { "family": "Anton" },
+        "size": 0.16,
+        "fill": { "color": "#ffd400ff" },
+        "case": "upper",
+        "stroke": { "enabled": true, "width": 0.16 },
+        "shadow": { "enabled": true, "color": "#000000ff", "blur": 0, "distance": 0.08 }
+      },
+      "animations": [{ "slot": "in", "effect": "spin-in" }, { "slot": "out", "effect": "spin-out" }]
+    },
+    {
+      "id": "breakingNews",
+      "name": { "en": "Breaking news", "pl": "Pilna wiadomość" },
+      "text": { "en": "Breaking news", "pl": "Pilne" },
+      "style": {
+        "font": { "family": "Bebas Neue" },
+        "size": 0.06,
+        "align": "left",
+        "letterSpacing": 0.03,
+        "background": { "enabled": true, "color": "#d81e2cff", "padding": 0.3, "cornerRadius": 0.05 }
+      },
+      "animations": [{ "slot": "in", "effect": "slide-in-left" }, { "slot": "out", "effect": "slide-out-left" }],
+      "position": { "x": -0.25, "y": 0.34 }
+    }
+  ]
+}

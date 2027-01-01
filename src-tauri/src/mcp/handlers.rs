@@ -16,6 +16,7 @@ mod project_files;
 mod structure;
 #[cfg(test)]
 mod testing;
+mod text;
 mod transcript;
 mod transitions;
 
@@ -93,8 +94,11 @@ pub(super) async fn dispatch(app: &AppHandle, tool: &str, arguments: Value) -> T
         "restore_object" => local_ai::restore_object(app, &arguments),
         "get_transcript" => transcript::get_transcript(app, &arguments),
         "generate_captions" => generate_captions(app, &arguments).await,
-        "add_text" => add_text(app, &arguments),
-        "update_text" => update_text(app, &arguments),
+        "list_fonts" => text::list_fonts(app, &arguments).await,
+        "list_text_styles" => Ok(text::list_text_styles(app)),
+        "add_text" => text::add_text(app, &arguments).await,
+        "update_text" => text::update_text(app, &arguments).await,
+        "add_text_template" => text::add_text_template(app, &arguments),
         "set_clip_volume" => set_clip_volume(app, &arguments),
         "set_clip_speed" => set_clip_speed_tool(app, &arguments),
         "list_effects" => Ok(list_effects(app)),
@@ -211,7 +215,7 @@ fn track_json(
         local_ai::add_clip_state(&mut json, clip, &project.tracked_regions, cutouts);
         json
     };
-    json!({
+    let mut json = json!({
         "trackId": track.id,
         "kind": track.kind,
         "name": track.name,
@@ -220,7 +224,9 @@ fn track_json(
         "hidden": track.hidden,
         "locked": track.locked,
         "clips": track.clips.iter().map(clip).collect::<Vec<_>>(),
-    })
+    });
+    text::add_styles(&mut json, track, project.settings.height);
+    json
 }
 
 fn clip_json(clip: &ClipView) -> Value {
@@ -809,10 +815,11 @@ async fn generate_captions(app: &AppHandle, args: &Value) -> Result<ToolOutcome,
     let language = opt_str(args, "language")?
         .filter(|code| !code.is_empty() && *code != "auto")
         .map(str::to_owned);
+    let style = text::StyleArguments::read(app, args).await?;
     let settings = TranscriptionSettings {
         model,
         language,
-        style: app_core::TextStyle::default(),
+        style: style.for_new_clip(app.state::<AppState>().snapshot().settings.height)?,
         position_y: caption_position(args)?,
         max_chars: opt_u32(args, "maxChars")?.unwrap_or(32).clamp(10, 80),
         allow_download: opt_bool(args, "allowDownload")?.unwrap_or(true),
@@ -881,69 +888,6 @@ async fn generate_captions(app: &AppHandle, args: &Value) -> Result<ToolOutcome,
 }
 
 // ---- High-level editing -----------------------------------------------------------------------
-
-fn add_text(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
-    let content = required_str(args, "content")?.to_owned();
-    let duration =
-        opt_duration(args, "durationSec")?.unwrap_or(app_core::model::DEFAULT_TEXT_DURATION);
-    let project = app.state::<AppState>().snapshot();
-    let start = timeline_time(&project, required_time(args, "startSec")?);
-    let style = text_style(args, project.settings.height)?;
-    let position_y = opt_f64(args, "positionY")?.unwrap_or(0.0).clamp(-0.5, 0.5) as f32;
-    let add = AddClips::new(
-        vec![NewClipSource::Text {
-            content,
-            style: Some(style),
-        }],
-        Placement::Overlay { at: start },
-    )
-    .with_still_duration(duration);
-    let ids = add.clip_ids().to_vec();
-    let mut commands: Vec<Box<dyn app_core::command::Command>> = vec![Box::new(add)];
-    if position_y != 0.0 {
-        commands.push(Box::new(SetClipProperty::new(
-            ids.clone(),
-            PropertyValue::PositionY(position_y),
-        )));
-    }
-    let batch = Batch::new(HistoryLabel::AddText, commands);
-    state_edit(app, |doc| doc.execute(Box::new(batch)).map(|_| Some(())))?;
-    Ok(ToolOutcome::json(&json!({
-        "clipIds": ids,
-        "startSec": seconds(start),
-        "durationSec": seconds(duration),
-    })))
-}
-
-fn update_text(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
-    let clip = ClipId(required_uuid(args, "clipId")?);
-    let state = app.state::<AppState>();
-    let canvas_height = f32::from(u16::try_from(state.snapshot().settings.height).unwrap_or(1080));
-    let mut commands: Vec<Box<dyn app_core::command::Command>> = Vec::new();
-    if let Some(content) = opt_str(args, "content")? {
-        commands.push(Box::new(SetText::new(clip, content.to_owned())));
-    }
-    if let Some(size) = opt_f64(args, "fontSize")? {
-        commands.push(Box::new(SetTextStyle::new(
-            vec![clip],
-            TextStyleValue::Size((size as f32 / canvas_height).clamp(0.01, 1.0)),
-        )));
-    }
-    if let Some(color) = opt_str(args, "color")? {
-        let mut style = app_core::text::TextStyle::default();
-        style.fill.color = parse_color(color)?;
-        commands.push(Box::new(SetTextStyle::new(
-            vec![clip],
-            TextStyleValue::Fill(style.fill),
-        )));
-    }
-    if commands.is_empty() {
-        return Err("give content, fontSize or color to change".into());
-    }
-    let batch = Batch::new(HistoryLabel::SetText, commands);
-    state_edit(app, |doc| doc.execute(Box::new(batch)).map(|_| Some(())))?;
-    Ok(ToolOutcome::json(&json!({ "clipId": clip })))
-}
 
 fn set_clip_volume(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
     let clips = required_clip_ids(args, "clipIds")?;
@@ -1498,18 +1442,6 @@ fn parse_color(value: &str) -> Result<app_core::Rgba8, String> {
     normalized
         .parse()
         .map_err(|_| format!("'{value}' is not a colour like #RRGGBB or #RRGGBBAA"))
-}
-
-/// The default title style with the given `fontSize` (pixels of the canvas) and `color`.
-fn text_style(args: &Value, canvas_height: u32) -> Result<app_core::TextStyle, String> {
-    let mut style = app_core::TextStyle::default();
-    if let Some(size) = opt_f64(args, "fontSize")? {
-        style.size = (size / f64::from(canvas_height.max(1))).clamp(0.01, 1.0) as f32;
-    }
-    if let Some(color) = opt_str(args, "color")? {
-        style.fill.color = parse_color(color)?;
-    }
-    Ok(style)
 }
 
 /// `positionY` of captions: the tools speak 0 = top .. 1 = bottom, the model uses canvas heights

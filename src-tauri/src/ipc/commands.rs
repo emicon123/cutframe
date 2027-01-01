@@ -1630,6 +1630,21 @@ pub fn add_text_template(
     template: TextTemplate,
     at: Time,
 ) -> Result<ClipId, IpcError> {
+    let rate = state.snapshot().settings.frame_rate;
+    let (command, id) = text_template_command(&state.effects, rate, template, at, None)?;
+    state.edit(&app, |doc| doc.execute(Box::new(command)).map(Some))?;
+    Ok(id)
+}
+
+/// The edit of [`add_text_template`] and the id of its clip: a title of `duration` (`None`: 3 s) at
+/// `at`, in a project of `rate`. Also the MCP tool's (design `mcp-server.md` §6.8).
+pub(crate) fn text_template_command(
+    catalog: &app_core::effects::EffectCatalog,
+    rate: FrameRate,
+    template: TextTemplate,
+    at: Time,
+    duration: Option<Time>,
+) -> Result<(Batch, ClipId), IpcError> {
     if !(0..=MAX_IPC_FLICKS).contains(&at.flicks()) {
         return Err(IpcError::InvalidEdit(format!(
             "time {} is outside 0..=2^53 flicks",
@@ -1647,46 +1662,34 @@ pub fn add_text_template(
             "a template has at most one animation per slot, and a combo alone".into(),
         ));
     }
-    let rate = state.snapshot().settings.frame_rate;
-    let animations = template
-        .animations
-        .into_iter()
-        .map(|a| {
-            Ok((
-                a.slot,
-                resolve_animation(&state.effects, rate, a.effect, a.slot, None)?,
-            ))
-        })
-        .collect::<Result<Vec<_>, IpcError>>()?;
-    let preference = state.preferences().get().default_image_duration;
-    let add = AddClips::new(
+    let mut add = AddClips::new(
         vec![NewClipSource::Text {
             content: template.content,
             style: Some(template.style),
         }],
         Placement::Overlay { at },
     );
+    if let Some(duration) = duration {
+        add = add.with_still_duration(duration);
+    }
     let id = add.clip_ids()[0];
-    state.edit(&app, |doc| {
-        let duration = still_duration(preference, doc.project().settings.frame_rate);
-        let mut commands: Vec<Box<dyn Command>> = vec![Box::new(add.with_image_duration(duration))];
-        for (slot, animation) in animations {
-            commands.push(Box::new(SetClipAnimation::new(
-                vec![id],
-                slot,
-                Some(animation),
-            )));
-        }
-        if let Some(position) = template.position {
-            commands.push(Box::new(SetClipProperty::new(
-                vec![id],
-                PropertyValue::Position(position),
-            )));
-        }
-        doc.execute(Box::new(Batch::new(HistoryLabel::AddText, commands)))
-            .map(Some)
-    })?;
-    Ok(id)
+    let mut commands: Vec<Box<dyn Command>> = vec![Box::new(add)];
+    for animation in template.animations {
+        let slot = animation.slot;
+        let animation = resolve_animation(catalog, rate, animation.effect, slot, None)?;
+        commands.push(Box::new(SetClipAnimation::new(
+            vec![id],
+            slot,
+            Some(animation),
+        )));
+    }
+    if let Some(position) = template.position {
+        commands.push(Box::new(SetClipProperty::new(
+            vec![id],
+            PropertyValue::Position(position),
+        )));
+    }
+    Ok((Batch::new(HistoryLabel::AddText, commands), id))
 }
 
 /// Sets one style field (or the whole style) on every listed shape clip (F2.75); clips that are
@@ -1723,19 +1726,12 @@ pub fn set_shape_style(
 #[specta::specta]
 #[tracing::instrument(skip_all, err(Debug, level = "warn"))]
 pub async fn list_fonts(state: State<'_, AppState>) -> Result<Vec<FontFamilyInfo>, IpcError> {
-    let fonts = state.fonts.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        fonts.wait_ready();
-        fonts
-            .handle
-            .library()
-            .families
-            .iter()
-            .map(FontFamilyInfo::from_engine)
-            .collect()
-    })
-    .await
-    .map_err(|err| IpcError::Internal(err.to_string()))
+    let library = state.fonts.full().await?;
+    Ok(library
+        .families
+        .iter()
+        .map(FontFamilyInfo::from_engine)
+        .collect())
 }
 
 /// Copies font files (`.ttf`, `.otf`, `.ttc`) into `<app data>/fonts/` (deduplicated by content;
@@ -5152,7 +5148,7 @@ fn slot_name(slot: AnimationSlot) -> &'static str {
 
 /// The animation `id` in `slot`: the package must exist, be an `animation` and fill `slot`;
 /// `duration` (or the package's default) is snapped to whole frames of `rate`, at least one.
-/// Shared by `clip_animation_command` and `add_text_template`.
+/// Shared by `clip_animation_command` and `text_template_command`.
 fn resolve_animation(
     catalog: &app_core::effects::EffectCatalog,
     rate: FrameRate,

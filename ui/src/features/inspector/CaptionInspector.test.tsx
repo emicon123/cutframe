@@ -3,10 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { type CaptionWord, mockCommands } from "@/bindings";
 import { useCaptionStore } from "@/features/captions/captionStore";
-import { presetStyle } from "@/features/captions/presets";
+import { CAPTION_PRESETS, presetStyle } from "@/features/captions/presets";
+import { localized } from "@/features/library/effects";
 import { resetFonts } from "@/features/text/fonts";
 import { TEXT_STYLE, textSource } from "@/features/text/testStyle";
-import { t } from "@/i18n";
+import { locale, t } from "@/i18n";
 import { useProjectStore } from "@/stores/projectStore";
 import { clearSelection, setSelection } from "@/stores/selectionStore";
 
@@ -88,7 +89,9 @@ describe("Caption inspector (F3.03, F3.04)", () => {
 
   it("applies a preset as the whole style of every caption, in one call", async () => {
     show(["a"]);
-    const name = tc.presets.names.boldOutline;
+    const preset = CAPTION_PRESETS.find((p) => p.id === "boldOutline");
+    const name = localized(preset?.name ?? {}, locale);
+    expect(name).not.toBe("");
     fireEvent.click(screen.getByRole("button", { name: tc.presets.apply(name) }));
     await settle();
     expect(styleCalls()).toEqual([

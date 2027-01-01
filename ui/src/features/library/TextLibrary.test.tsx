@@ -7,12 +7,13 @@ import { TEXT_PRESETS, TEXT_TEMPLATES } from "@/features/text/presets";
 import { textEditStore } from "@/features/text/textEditStore";
 import { resetTextPresets } from "@/features/text/textPresetStore";
 import { TEXT_STYLE, textSource } from "@/features/text/testStyle";
-import { t } from "@/i18n";
+import { locale, t } from "@/i18n";
 import { confirmDialog } from "@/lib/dialogs";
 import { playheadStore } from "@/stores/playheadStore";
 import { useProjectStore } from "@/stores/projectStore";
 import { selectionStore, setSelection } from "@/stores/selectionStore";
 
+import { localized } from "./effects";
 import { LibraryPanel } from "./LibraryPanel";
 import { useLibraryStore } from "./libraryStore";
 import { matchesQuery } from "./TextLibrary";
@@ -54,6 +55,13 @@ const TYPEWRITER: EffectInfo_Serialize = {
 
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 const tl = t.library.text;
+
+/** The bundled entry with `id`; a missing one fails the test. */
+function byId<T extends { id: string }>(list: readonly T[], id: T["id"]): T {
+  const entry = list.find((item) => item.id === id);
+  if (!entry) throw new Error(`no bundled entry "${id}"`);
+  return entry;
+}
 
 function show(titleSelected: boolean) {
   const title = clip("title", { source: textSource("Hi"), audio: null });
@@ -106,12 +114,12 @@ describe("Library Text tab (F2.16, F2.17, F2.19)", () => {
     show(true);
     await openTextTab();
     fireEvent.click(screen.getByRole("button", { name: tl.styles }));
-    const name = t.text.presets.neon;
+    const neon = byId(TEXT_PRESETS, "neon");
+    const name = localized(neon.name, locale);
     fireEvent.click(screen.getByRole("button", { name: tl.applyStyle(name) }));
     await settle();
-    const neon = TEXT_PRESETS.find((p) => p.id === "neon")?.style;
     expect(calls).toEqual([
-      ["setTextStyle", { clips: ["title"], value: { key: "preset", value: neon }, phase: "commit" }],
+      ["setTextStyle", { clips: ["title"], value: { key: "preset", value: neon.style }, phase: "commit" }],
     ]);
   });
 
@@ -119,14 +127,14 @@ describe("Library Text tab (F2.16, F2.17, F2.19)", () => {
     show(false);
     await openTextTab();
     fireEvent.click(screen.getByRole("button", { name: tl.styles }));
-    fireEvent.click(screen.getByRole("button", { name: tl.addStyled(t.text.presets.classic) }));
+    const classic = byId(TEXT_PRESETS, "classic");
+    fireEvent.click(screen.getByRole("button", { name: tl.addStyled(localized(classic.name, locale)) }));
     await settle();
-    const classic = TEXT_PRESETS[0]?.style;
     expect(calls).toEqual([
       [
         "addClips",
         {
-          sources: [{ kind: "text", content: t.text.placeholder, style: classic }],
+          sources: [{ kind: "text", content: t.text.placeholder, style: classic.style }],
           placement: { kind: "overlay", at: 1234 },
         },
       ],
@@ -137,7 +145,7 @@ describe("Library Text tab (F2.16, F2.17, F2.19)", () => {
   it("adds a template with its text, animations and position, then opens the editor", async () => {
     show(false);
     await openTextTab();
-    const template = TEXT_TEMPLATES.find((tpl) => tpl.id === "lowerThird");
+    const template = byId(TEXT_TEMPLATES, "lowerThird");
     fireEvent.click(screen.getByTestId("text-template-lowerThird"));
     await settle();
     expect(calls).toEqual([
@@ -145,8 +153,8 @@ describe("Library Text tab (F2.16, F2.17, F2.19)", () => {
         "addTextTemplate",
         {
           template: {
-            content: t.text.templates.lowerThird.text,
-            style: template?.style,
+            content: localized(template.text, locale),
+            style: template.style,
             animations: [
               { slot: "in", effect: "slide-in-left" },
               { slot: "out", effect: "slide-out-left" },
@@ -178,7 +186,7 @@ describe("Library Text tab (F2.16, F2.17, F2.19)", () => {
     show(false);
     await openTextTab();
     fireEvent.change(screen.getByRole("searchbox", { name: tl.search }), {
-      target: { value: t.text.templates.arcBadge.name },
+      target: { value: localized(byId(TEXT_TEMPLATES, "arcBadge").name, locale) },
     });
     expect(screen.getByTestId("text-template-arcBadge")).toBeTruthy();
     expect(screen.queryByTestId("text-template-bigTitle")).toBeNull();

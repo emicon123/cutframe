@@ -1,7 +1,7 @@
 //! MCP tool definitions exposed by `cutframe-mcp`.
 
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 /// Metadata returned in `tools/list`.
 #[derive(Debug, Clone, Serialize)]
@@ -25,7 +25,7 @@ pub fn all_tools() -> Vec<ToolDefinition> {
     vec![
         ToolDefinition {
             name: "get_project_summary",
-            description: "Read the open Cutframe project summary: resolution, fps, duration in seconds, playhead position, file path and unsaved changes, tracks (top to bottom, with muted/hidden/locked), clips (IDs, names, start/end in seconds, speed or speed curve points (x 0..=10000 over the clip, speed in percent), text, effects, transition into the next clip, shape style, colour), media and marker counts, runningJobs (jobId, kind, progress; state paused = it waits while the user plays, edits or exports) while there are any, undo/redo availability, and the YouTube metadata (title, description, hashtags, chapters) once it is written. A clip has cutout (what is cut out, whether the background is removed, and state: ready, preparing, missing, outdated = prepare_cutouts has work, mediaOffline) when an effect of it needs one, and trackedObjects (regionId, name, the source seconds where it is followed, and removal: removed, partlyRemoved after a longer trim, or shownAgain) when something in it was tracked. frameRateWarning is there only when most of the footage has a frame rate that does not suit the project, and says what to do. A clip's transform, volume, keyframes (atSec on the timeline) and in/out/combo animations are listed only when set: a value that is missing is the default (centred, scale 1, opacity 1, no crop, volume 1).",
+            description: "Read the open Cutframe project summary: resolution, fps, duration in seconds, playhead position, file path and unsaved changes, tracks (top to bottom, with muted/hidden/locked), clips (IDs, names, start/end in seconds, speed or speed curve points (x 0..=10000 over the clip, speed in percent), text, textStyle and textParts, effects, transition into the next clip, shape style, colour), media and marker counts, runningJobs (jobId, kind, progress; state paused = it waits while the user plays, edits or exports) while there are any, undo/redo availability, and the YouTube metadata (title, description, hashtags, chapters) once it is written. A clip has cutout (what is cut out, whether the background is removed, and state: ready, preparing, missing, outdated = prepare_cutouts has work, mediaOffline) when an effect of it needs one, and trackedObjects (regionId, name, the source seconds where it is followed, and removal: removed, partlyRemoved after a longer trim, or shownAgain) when something in it was tracked. A text clip's textStyle has the arguments of update_text that differ from the default style and is left out for the default one; textParts are its parts with a look of their own (chars as in update_text). When clips of a track share a style, it is the textStyle of the track, and only clips that differ from it have their own ({} = the default style). frameRateWarning is there only when most of the footage has a frame rate that does not suit the project, and says what to do. A clip's transform, volume, keyframes (atSec on the timeline) and in/out/combo animations are listed only when set: a value that is missing is the default (centred, scale 1, opacity 1, no crop, volume 1).",
             input_schema: empty_object_schema(),
         },
         ToolDefinition {
@@ -395,49 +395,110 @@ pub fn all_tools() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "generate_captions",
-            description: "Run local Whisper speech-to-text on the timeline audio to generate a caption track.",
+            description: "Run local Whisper speech-to-text on the timeline audio to generate a caption track. Give a preset for a finished look, e.g. caption:clean; without any style argument the captions are as large as a title and plain.",
+            input_schema: with_text_style(
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "model": { "type": "string", "enum": ["fast", "accurate"], "description": "Whisper model (default: fast)." },
+                        "language": { "type": "string", "description": "ISO language code like 'en' or 'pl', or 'auto' (default: auto)." },
+                        "maxChars": { "type": "integer", "minimum": 10, "maximum": 80, "description": "Max characters per caption line (default: 32)." },
+                        "positionY": { "type": "number", "minimum": 0.0, "maximum": 1.0, "description": "Vertical position 0=top..1=bottom (default: 0.85)." },
+                        "allowDownload": { "type": "boolean", "description": "Allow downloading the speech model if missing (default: true)." },
+                        "waitSec": { "type": "number", "minimum": 0.0, "maximum": 300.0, "description": "Max seconds to wait for completion before returning jobId (default: 60)." }
+                    },
+                    "additionalProperties": false
+                }),
+                Highlight::Yes,
+            ),
+        },
+        ToolDefinition {
+            name: "list_fonts",
+            description: "List the font families a text can use: bundled with Cutframe first (the same on every computer), then imported by the user, then installed on this computer, each with the weights it really has. A computer can have hundreds, so give query to search by name.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "model": { "type": "string", "enum": ["fast", "accurate"], "description": "Whisper model (default: fast)." },
-                    "language": { "type": "string", "description": "ISO language code like 'en' or 'pl', or 'auto' (default: auto)." },
-                    "maxChars": { "type": "integer", "minimum": 10, "maximum": 80, "description": "Max characters per caption line (default: 42)." },
-                    "positionY": { "type": "number", "minimum": 0.0, "maximum": 1.0, "description": "Vertical position 0=top..1=bottom (default: 0.85)." },
-                    "allowDownload": { "type": "boolean", "description": "Allow downloading the speech model if missing (default: true)." },
-                    "waitSec": { "type": "number", "minimum": 0.0, "maximum": 300.0, "description": "Max seconds to wait for completion before returning jobId (default: 60)." }
+                    "query": { "type": "string", "description": "Only families whose name contains every one of these words, any letter case." },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "Most families to list (default: 60)." }
                 },
                 "additionalProperties": false
             }),
+        },
+        ToolDefinition {
+            name: "list_text_styles",
+            description: "List the ready-made looks of texts. styles (titles), captionStyles and ownStyles (saved by the user) have a preset for add_text, update_text, generate_captions and import_subtitles; style shows what it sets, in the same argument names, with fontSize for the open project's canvas. templates are whole animated titles for add_text_template, with the default text as an example.",
+            input_schema: empty_object_schema(),
         },
         ToolDefinition {
             name: "add_text",
-            description: "Add a text overlay title clip onto the timeline at startSec.",
-            input_schema: json!({
-                "type": "object",
-                "properties": {
-                    "content": { "type": "string", "description": "Text content (newlines allowed)." },
-                    "startSec": { "type": "number", "minimum": 0.0 },
-                    "durationSec": { "type": "number", "exclusiveMinimum": 0.0, "description": "Optional duration in seconds (default: 3.0)." },
-                    "fontSize": { "type": "number", "minimum": 8.0, "maximum": 400.0 },
-                    "color": { "type": "string", "description": "Hex color like #FFFFFF or #RRGGBBAA." },
-                    "positionY": { "type": "number", "minimum": -0.5, "maximum": 0.5, "description": "Normalized Y offset from canvas center (-0.5 top .. 0.5 bottom)." }
-                },
-                "required": ["content", "startSec"],
-                "additionalProperties": false
-            }),
+            description: "Add a text overlay title clip onto the timeline at startSec. The style arguments give it any look the editor has (font, outline, shadow, background box, glow, gradient, curve), so a title bar or a lower third needs no shape. Start from a preset of list_text_styles when one fits.",
+            input_schema: with_text_style(
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "content": { "type": "string", "description": "Text content (newlines allowed)." },
+                        "startSec": { "type": "number", "minimum": 0.0 },
+                        "durationSec": { "type": "number", "exclusiveMinimum": 0.0, "description": "Optional duration in seconds (default: 3.0)." },
+                        "positionX": title_position_schema("horizontal", "left", "right"),
+                        "positionY": title_position_schema("vertical", "top", "bottom")
+                    },
+                    "required": ["content", "startSec"],
+                    "additionalProperties": false
+                }),
+                Highlight::No,
+            ),
         },
         ToolDefinition {
             name: "update_text",
-            description: "Update the text content and/or style of an existing text or caption clip.",
+            description: "Change the text, style or position of text and caption clips, in one undo step. Name the clips with exactly one of clipId, clipIds and trackId (every text clip of the track: the way to restyle all captions). Style arguments that are left out keep the value each clip has. content and parts need a single clip.",
+            input_schema: with_text_style(
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "clipId": { "type": "string", "description": "One text or caption clip." },
+                        "clipIds": clip_ids_schema(),
+                        "trackId": { "type": "string", "description": "All text clips of this track." },
+                        "content": { "type": "string", "description": "The new text (newlines allowed). Word times of a caption are fitted to it." },
+                        "positionX": title_position_schema("horizontal", "left", "right"),
+                        "positionY": title_position_schema("vertical", "top", "bottom"),
+                        "parts": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 50,
+                            "description": "Parts of the text with a look of their own, e.g. one word in another colour. Counted in content when it is given too.",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "words": part_range_schema("First and last word, from 1, both included: [2, 2] is the second word. A word is a run of characters without spaces. Give words or chars."),
+                                    "chars": part_range_schema("First and last character, from 1, both included, with spaces and line breaks counted."),
+                                    "color": { "type": ["string", "null"], "description": "Hex colour; null goes back to the colour of the clip. The other values work the same way." },
+                                    "fontWeight": { "type": ["integer", "null"], "minimum": 100, "maximum": 900 },
+                                    "italic": { "type": ["boolean", "null"] },
+                                    "underline": { "type": ["boolean", "null"] },
+                                    "sizeScale": { "type": ["number", "null"], "minimum": 0.25, "maximum": 4.0, "description": "Multiple of the clip's font size." },
+                                    "clear": { "type": "boolean", "description": "true takes the own look of this part away before the other values are set." }
+                                },
+                                "additionalProperties": false
+                            }
+                        }
+                    },
+                    "additionalProperties": false
+                }),
+                Highlight::Yes,
+            ),
+        },
+        ToolDefinition {
+            name: "add_text_template",
+            description: "Add an animated title from a template of list_text_styles (e.g. lowerThird, bigTitle, subscribe) with your own text. It brings its style, its in and out animations and its position; change them afterwards with update_text, set_clip_animation and set_clip_property.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "clipId": { "type": "string" },
-                    "content": { "type": "string" },
-                    "fontSize": { "type": "number", "minimum": 8.0, "maximum": 400.0 },
-                    "color": { "type": "string", "description": "Hex color like #FFFFFF or #RRGGBBAA." }
+                    "template": { "type": "string", "description": "The template of list_text_styles." },
+                    "content": { "type": "string", "description": "The text, in the language of the video (newlines allowed)." },
+                    "startSec": { "type": "number", "minimum": 0.0 },
+                    "durationSec": { "type": "number", "exclusiveMinimum": 0.0, "description": "Default: 3." }
                 },
-                "required": ["clipId"],
+                "required": ["template", "content", "startSec"],
                 "additionalProperties": false
             }),
         },
@@ -1108,18 +1169,19 @@ pub fn all_tools() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "import_subtitles",
-            description: "Import a subtitle file (.srt, .ass, .ssa or .lrc) as a new caption track.",
-            input_schema: json!({
-                "type": "object",
-                "properties": {
-                    "path": { "type": "string", "description": "Absolute path of the subtitle file." },
-                    "fontSize": { "type": "number", "minimum": 8.0, "maximum": 400.0, "description": "In canvas pixels. An .ass file's own style wins." },
-                    "color": { "type": "string", "description": "Hex colour like #FFFFFF." },
-                    "positionY": { "type": "number", "minimum": 0.0, "maximum": 1.0, "description": "Vertical position 0=top..1=bottom (default: 0.85)." }
-                },
-                "required": ["path"],
-                "additionalProperties": false
-            }),
+            description: "Import a subtitle file (.srt, .ass, .ssa or .lrc) as a new caption track. Give a preset for a finished look, e.g. caption:clean. The style in an .ass file wins over the style arguments, except for highlight.",
+            input_schema: with_text_style(
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "path": { "type": "string", "description": "Absolute path of the subtitle file." },
+                        "positionY": { "type": "number", "minimum": 0.0, "maximum": 1.0, "description": "Vertical position 0=top..1=bottom (default: 0.85)." }
+                    },
+                    "required": ["path"],
+                    "additionalProperties": false
+                }),
+                Highlight::Yes,
+            ),
         },
         ToolDefinition {
             name: "export_subtitles",
@@ -1142,6 +1204,105 @@ pub fn all_tools() -> Vec<ToolDefinition> {
 /// `clipIds` of the tools that edit several clips at once.
 fn clip_ids_schema() -> Value {
     json!({ "type": "array", "items": { "type": "string" }, "minItems": 1 })
+}
+
+/// Whether a tool takes the karaoke highlight: it needs clips with word times.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Highlight {
+    Yes,
+    No,
+}
+
+/// `schema` with the style arguments of texts (design `mcp-server.md` §6.8), the same in every tool.
+fn with_text_style(mut schema: Value, highlight: Highlight) -> Value {
+    if let Some(properties) = schema["properties"].as_object_mut() {
+        let style = text_style_properties()
+            .into_iter()
+            .filter(|(key, _)| highlight == Highlight::Yes || key != "highlight");
+        properties.extend(style);
+    }
+    schema
+}
+
+fn text_style_properties() -> Map<String, Value> {
+    let color = |description: &str| json!({ "type": "string", "description": description });
+    let em = |maximum: f64, description: &str| json!({ "type": "number", "minimum": 0.0, "maximum": maximum, "description": description });
+    let angle = |description: &str| json!({ "type": "number", "minimum": -180.0, "maximum": 180.0, "description": description });
+    let switch = |description: &str, properties: Value| {
+        json!({
+            "type": ["object", "null"],
+            "description": format!("{description} An object switches it on and changes only the values it has ({{}} just switches it on); null switches it off."),
+            "properties": properties,
+            "additionalProperties": false
+        })
+    };
+    let style = json!({
+        "preset": { "type": "string", "description": "A preset of list_text_styles (e.g. neon, caption:clean, or the id of an own style) as the base; the other style arguments change it." },
+        "fontFamily": { "type": "string", "description": "A family of list_fonts, any letter case. One that is not installed is an error that names similar ones." },
+        "fontWeight": { "type": "integer", "minimum": 100, "maximum": 900, "description": "400 regular, 700 bold. A weight the family does not have is drawn with its nearest one, made bolder from 600 up." },
+        "italic": { "type": "boolean" },
+        "underline": { "type": "boolean" },
+        "fontSize": { "type": "number", "minimum": 8.0, "description": "In pixels of the project canvas (a default title is 86 on a canvas 1080 high)." },
+        "color": color("Colour of the letters like #FFFFFF, or #RRGGBBAA where AA is the opacity (FF solid, 80 half). Without gradient it is a solid fill and takes a gradient away."),
+        "gradient": switch("Fill from color to another colour.", json!({
+            "to": color("The colour at the end."),
+            "angle": angle("Degrees: 0 left to right, 90 top to bottom (default).")
+        })),
+        "case": { "type": "string", "enum": ["asTyped", "upper", "lower", "title"], "description": "How the letters are shown; the text itself stays as it is." },
+        "align": { "type": "string", "enum": ["left", "center", "right"], "description": "Of the lines inside the text block." },
+        "letterSpacing": { "type": "number", "minimum": -0.2, "maximum": 1.0, "description": "Extra space between letters in em, i.e. multiples of the font size (default: 0)." },
+        "lineSpacing": { "type": "number", "minimum": 0.5, "maximum": 3.0, "description": "Line height as a multiple of the font size (default: 1.2)." },
+        "wrapWidth": { "type": ["number", "null"], "minimum": 0.05, "maximum": 2.0, "description": "Lines longer than this are wrapped, in canvas widths (default: 0.9); null never wraps." },
+        "outline": switch("Outline around the letters.", json!({
+            "color": color("Default: black. #RRGGBBAA sets the opacity."),
+            "width": em(0.3, "In em (default: 0.08).")
+        })),
+        "shadow": switch("Drop shadow of the letters.", json!({
+            "color": color("The opacity is AA of #RRGGBBAA (default: #00000099)."),
+            "blur": em(0.5, "In em; 0 is a hard edge (default: 0.06)."),
+            "distance": em(0.5, "In em (default: 0.06)."),
+            "angle": angle("Direction in degrees: 0 right, 90 down (default: 45).")
+        })),
+        "background": switch("Box behind the whole text, which follows its size.", json!({
+            "color": color("The opacity is AA of #RRGGBBAA (default: #000000B3)."),
+            "padding": em(1.0, "Space around the text in em (default: 0.25)."),
+            "cornerRadius": em(1.0, "In em (default: 0.2).")
+        })),
+        "glow": switch("Soft halo around the letters.", json!({
+            "color": color("The strength is AA of #RRGGBBAA (default: #FFFFFFCC)."),
+            "radius": { "type": "number", "minimum": 0.01, "maximum": 1.0, "description": "In em (default: 0.3)." }
+        })),
+        "highlight": switch("Karaoke: the word that is being spoken stands out. Works on captions with word times (generate_captions, or an .ass file with them).", json!({
+            "color": color("Colour of the spoken word (default: #FFD400)."),
+            "boxColor": { "type": ["string", "null"], "description": "A box of this colour behind the spoken word; null for no box (default)." }
+        })),
+        "curve": { "type": "number", "minimum": -1.0, "maximum": 1.0, "description": "Bends the lines: 0 straight (default), positive arches up, negative down; 1 is half a circle." }
+    });
+    match style {
+        Value::Object(properties) => properties,
+        _ => Map::new(),
+    }
+}
+
+/// `positionX` and `positionY` of a title. The caption tools count from the top instead.
+fn title_position_schema(axis: &str, from: &str, to: &str) -> Value {
+    json!({
+        "type": "number",
+        "minimum": -0.5,
+        "maximum": 0.5,
+        "description": format!("Normalized {axis} offset of the text's centre from the canvas centre (-0.5 {from} edge .. 0 centre .. 0.5 {to} edge).")
+    })
+}
+
+/// A part of a text as `[first, last]`.
+fn part_range_schema(description: &str) -> Value {
+    json!({
+        "type": "array",
+        "items": { "type": "integer", "minimum": 1 },
+        "minItems": 2,
+        "maxItems": 2,
+        "description": description
+    })
 }
 
 /// The animatable clip properties.
@@ -1198,29 +1359,69 @@ mod tests {
 
     use super::*;
 
+    /// Every object of `schema`, however deep, is closed and has types and existing required keys.
+    /// The values of effect parameters are open.
+    fn check_closed(schema: &Value, at: &str) {
+        let kind = &schema["type"];
+        assert!(
+            kind.is_string() || kind.is_array() || schema.get("anyOf").is_some(),
+            "{at} has no type"
+        );
+        for option in schema["anyOf"].as_array().into_iter().flatten() {
+            check_closed(option, at);
+        }
+        if let Some(items) = schema.get("items") {
+            check_closed(items, &format!("{at}[]"));
+        }
+        let object = kind == "object"
+            || kind
+                .as_array()
+                .is_some_and(|k| k.contains(&"object".into()));
+        if !object || at.ends_with(".params") || at == "set_transition_param.value" {
+            return;
+        }
+        assert_eq!(schema["additionalProperties"], false, "{at}");
+        let properties = schema["properties"].as_object().unwrap();
+        for (key, property) in properties {
+            check_closed(property, &format!("{at}.{key}"));
+        }
+        for key in schema["required"].as_array().into_iter().flatten() {
+            assert!(
+                properties.contains_key(key.as_str().unwrap()),
+                "{at}: {key} is required but not described"
+            );
+        }
+    }
+
     #[test]
     fn every_schema_is_a_closed_object_whose_required_keys_exist() {
         let mut names = HashSet::new();
         for tool in all_tools() {
             assert!(names.insert(tool.name), "{} is listed twice", tool.name);
             assert!(!tool.description.is_empty(), "{}", tool.name);
-            let schema = &tool.input_schema;
-            assert_eq!(schema["type"], "object", "{}", tool.name);
-            assert_eq!(schema["additionalProperties"], false, "{}", tool.name);
-            let properties = schema["properties"].as_object().unwrap();
-            for (key, property) in properties {
-                assert!(
-                    property.get("type").is_some() || property.get("anyOf").is_some(),
-                    "{}: {key} has no type",
-                    tool.name
-                );
-            }
-            for key in schema["required"].as_array().into_iter().flatten() {
-                assert!(
-                    properties.contains_key(key.as_str().unwrap()),
-                    "{}: {key} is required but not described",
-                    tool.name
-                );
+            assert_eq!(tool.input_schema["type"], "object", "{}", tool.name);
+            check_closed(&tool.input_schema, tool.name);
+        }
+    }
+
+    #[test]
+    fn the_style_arguments_are_the_same_in_every_text_tool() {
+        let style = text_style_properties();
+        assert_eq!(style.len(), 19);
+        for name in [
+            "add_text",
+            "update_text",
+            "generate_captions",
+            "import_subtitles",
+        ] {
+            let tool = all_tools().into_iter().find(|t| t.name == name).unwrap();
+            for (key, schema) in &style {
+                let given = tool.input_schema["properties"].get(key);
+                if name == "add_text" && key == "highlight" {
+                    assert_eq!(given, None);
+                } else {
+                    assert_eq!(given, Some(schema), "{name}: {key}");
+                }
             }
         }
     }

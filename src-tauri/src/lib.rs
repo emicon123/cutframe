@@ -100,6 +100,14 @@ fn decimal(value: f32) -> f64 {
     value.to_string().parse().unwrap_or(f64::from(value))
 }
 
+/// `value` as JSON with every `f32` in its shortest decimal form, as [`decimal`] does for one
+/// number: the UI compares whole styles with these constants.
+fn decimals<T: serde::Serialize>(value: &T) -> serde_json::Value {
+    serde_json::to_string(value)
+        .and_then(|json| serde_json::from_str(&json))
+        .expect("a constant is plain JSON data")
+}
+
 /// The full IPC surface. Adding a command or event here is all it takes to expose it to the UI.
 pub fn ipc_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
@@ -416,6 +424,12 @@ pub fn ipc_builder() -> Builder<tauri::Wry> {
         // the style ranges, which the commands enforce.
         .constant("MAX_TEXT_LEN", app_core::text::MAX_TEXT_LEN)
         .constant("DEFAULT_FONT_FAMILY", app_core::text::DEFAULT_FONT_FAMILY)
+        .constant(
+            "DEFAULT_TEXT_STYLE",
+            decimals(&app_core::TextStyle::default()),
+        )
+        // The bundled text styles, caption styles and templates (design `text-advanced.md` §6.3).
+        .constant("TEXT_LIBRARY", decimals(app_core::text::text_library()))
         // The shortest transition the commands keep, in project frames (design `effects.md`
         // §4.5); the timeline stops an edge drag there.
         .constant(
@@ -798,6 +812,42 @@ mod tests {
         assert_eq!(super::decimal(min), 0.01);
         assert_eq!(super::decimal(min) as f32, min);
         assert_eq!(super::decimal(app_core::props::MAX_SCALE), 100.0);
+    }
+
+    #[test]
+    fn the_text_constants_print_short_decimals_and_keep_every_style() {
+        fn numbers(value: &serde_json::Value, found: &mut Vec<String>) {
+            match value {
+                serde_json::Value::Number(number) => found.push(number.to_string()),
+                serde_json::Value::Array(items) => items.iter().for_each(|v| numbers(v, found)),
+                serde_json::Value::Object(map) => map.values().for_each(|v| numbers(v, found)),
+                _ => {}
+            }
+        }
+        let library = app_core::text::text_library();
+        let (style, all) = (
+            super::decimals(&app_core::TextStyle::default()),
+            super::decimals(library),
+        );
+        assert_eq!(style["size"], 0.08);
+        let mut found = Vec::new();
+        numbers(&style, &mut found);
+        numbers(&all, &mut found);
+        assert!(found.len() > 300);
+        for number in found {
+            assert!(number.len() <= 6, "{number}");
+        }
+
+        let back = |value: &serde_json::Value| -> app_core::TextStyle {
+            serde_json::from_value(value["style"].clone()).unwrap()
+        };
+        let entries = |list: &str| all[list].as_array().unwrap().iter().map(back);
+        let styles = library.styles.iter().map(|p| p.style.clone());
+        assert!(entries("styles").eq(styles));
+        let captions = library.caption_styles.iter().map(|p| p.style.clone());
+        assert!(entries("captionStyles").eq(captions));
+        let templates = library.templates.iter().map(|t| t.style.clone());
+        assert!(entries("templates").eq(templates));
     }
 
     /// The installer's file association must use the extension the app saves with

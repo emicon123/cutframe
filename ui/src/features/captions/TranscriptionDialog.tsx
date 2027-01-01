@@ -21,6 +21,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Field } from "@/features/export/Field";
 import { formatBytes } from "@/features/preferences/preferences";
 import { CheckField } from "@/features/inspector/fields";
+import { localized } from "@/features/library/effects";
 import { usePreviewOccluder } from "@/features/preview/occlusion";
 import { locale, t } from "@/i18n";
 import { logError } from "@/ipc/errors";
@@ -233,7 +234,7 @@ function TranscriptionBody({ settings }: { settings: ProjectSettings }) {
         >
           {CAPTION_PRESETS.map((p) => (
             <option key={p.id} value={p.id}>
-              {t.captions.presets.names[p.id]}
+              {localized(p.name, locale)}
             </option>
           ))}
         </NativeSelect>

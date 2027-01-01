@@ -321,6 +321,9 @@ looks alike on every canvas: `size` is a fraction of the canvas height (default 
 decoration length is in **em** (multiples of the font size), `wrap_width` in canvas widths, angles
 in degrees clockwise (0 = right). Opacity is each `Rgba8`'s alpha.
 
+The bundled styles, caption styles and templates are data next to it: `text/library.json`, read by
+`text_library()` (task 1006). An entry's `style` holds only what differs from `TextStyle::default()`.
+
 | Field | Range (constant) | Default |
 |---|---|---|
 | `font { family, weight, italic }` | family 1..=256 bytes; weight `100..=900` | `Noto Sans` (`DEFAULT_FONT_FAMILY`, bundled), 400, false |

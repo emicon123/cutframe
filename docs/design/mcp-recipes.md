@@ -212,3 +212,23 @@ Use the Cutframe tools. Put the person in the clip at <time> on a new background
 4. Check that cutout.state is ready in get_project_summary, then look at a sheet of capture_frame_at over the clip and tell me
    where hair or hands look wrong.
 ```
+
+## 12. Titles, lower thirds and captions in one look (F2.16, F2.19, F3.03)
+
+```text
+Use the Cutframe tools. Give the open project titles and captions in one look: <for example: bold, white with a black outline,
+yellow for what matters>.
+
+1. Call get_project_summary for the texts and captions that are there (textStyle is their look), list_text_styles for the
+   styles and templates, and list_fonts only if you want a font they do not use.
+2. Add the title with add_text_template, or with add_text, a preset and only the arguments that differ from it. A lower third is
+   one add_text with a background and a positionX and positionY; never build the box from a shape. Write all texts yourself, in
+   the language of the video.
+3. Make one or two words of the title stand out with update_text and parts.
+4. Restyle all captions in one call: update_text with the trackId of their track, a caption: preset and, if you want the spoken
+   word marked, highlight. withoutWordTimes in the answer counts the captions it cannot show on.
+5. Look at every title and at three captions with capture_frame_at: nothing is cut off, nothing covers a face, and it can be read
+   at the size of a phone.
+```
+
+Each call is one undo step. A look you saved in the editor (*Save style…*) is in `ownStyles` and works as a `preset`.

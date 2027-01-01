@@ -3536,8 +3536,8 @@ pub struct EffectInfo {
     pub faces: bool,
 }
 
-/// What a text template adds (F2.19, design `text-advanced.md` §4): the data comes from the UI's
-/// template list (style, the localised default text, animations, position).
+/// What a text template adds (F2.19, design `text-advanced.md` §4): the UI sends an entry
+/// of `TEXT_LIBRARY` (style, the localised default text, animations, position).
 #[derive(Debug, Clone, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct TextTemplate {
@@ -3545,17 +3545,9 @@ pub struct TextTemplate {
     pub content: String,
     pub style: app_core::text::TextStyle,
     /// At most one per slot; `combo` together with `in` or `out` is `invalidEdit`.
-    pub animations: Vec<TemplateAnimation>,
+    pub animations: Vec<app_core::text::TemplateAnimation>,
     /// The clip position (canvas widths / heights from the centre); `null` = centred.
     pub position: Option<app_core::props::Vec2>,
-}
-
-/// One animation of a [`TextTemplate`], at its package's default duration.
-#[derive(Debug, Clone, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct TemplateAnimation {
-    pub slot: AnimationSlot,
-    pub effect: EffectId,
 }
 
 /// The preview strip of a package: `frames` tiles of 160 x 90 side by side, served by

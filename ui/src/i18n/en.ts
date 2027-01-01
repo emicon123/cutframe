@@ -60,7 +60,6 @@ import type {
 import type { CaptionMode } from "@/features/captions/captionStore";
 import type { PresetLabel } from "@/features/export/presets";
 import type { RemovalArea } from "@/features/removal/objectRemoval";
-import type { TextPresetId, TextTemplateId } from "@/features/text/presets";
 import type { AutoMode } from "@/stores/uiStore";
 
 /** The AI clients the connector tab offers a ready-to-paste MCP config for. */
@@ -2425,40 +2424,6 @@ export const en = {
       clear: "Clear formatting",
       hint: "Select text to format it",
     },
-    /** Bundled text styles (F2.16). */
-    presets: {
-      classic: "Classic",
-      boldOutline: "Bold outline",
-      boxed: "Boxed",
-      yellowPop: "Yellow pop",
-      neon: "Neon",
-      sunset: "Sunset",
-      bebasBanner: "Banner",
-      minimal: "Minimal",
-      comic: "Comic",
-      softGlow: "Soft glow",
-      ocean: "Ocean",
-      fire: "Fire",
-      elegant: "Elegant",
-      sticker: "Sticker",
-      retro: "Retro",
-    } satisfies Record<TextPresetId, string>,
-    /** Bundled text templates (F2.19): the name and the default text of the new title. */
-    templates: {
-      bigTitle: { name: "Big title", text: "Big title" },
-      lowerThird: { name: "Lower third", text: "Your name\nWhat you do" },
-      subscribe: { name: "Subscribe", text: "Subscribe!" },
-      typewriter: { name: "Typewriter", text: "Once upon a time…" },
-      neonSign: { name: "Neon sign", text: "Tonight" },
-      arcBadge: { name: "Arc badge", text: "Best of the year" },
-      chapter: { name: "Chapter", text: "Chapter 1" },
-      shortsHook: { name: "Shorts hook", text: "Wait for it…" },
-      quote: { name: "Quote", text: "Every journey starts with a single step." },
-      endCard: { name: "End card", text: "Thanks for watching!" },
-      locationTag: { name: "Location", text: "Kraków, Poland" },
-      reaction: { name: "Reaction", text: "Wow!" },
-      breakingNews: { name: "Breaking news", text: "Breaking news" },
-    } satisfies Record<TextTemplateId, { name: string; text: string }>,
   },
   /** The left panel's tabs: the media bin, the effect library and the captions panel. */
   leftPanel: {
@@ -2756,16 +2721,9 @@ export const en = {
     editorHint: "Ctrl+Enter: done · Ctrl+Shift+Enter: split · Esc: cancel",
     position: "Position",
     positionHint: "Height of every caption on this track",
-    /** Caption style presets (F3.03): `TextStyle` data in `features/captions/presets.ts`. */
+    /** Caption style presets (F3.03); their names are data (`features/captions/presets.ts`). */
     presets: {
       label: "Caption style",
-      names: {
-        clean: "Clean",
-        boldOutline: "Bold outline",
-        box: "Box",
-        yellowKaraoke: "Yellow karaoke",
-        shortsPop: "Shorts pop",
-      },
       apply: (name: string) => `Use the “${name}” style`,
     },
     /** Inspector additions for caption clips. */

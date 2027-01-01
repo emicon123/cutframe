@@ -4,12 +4,12 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import type { TextStyle } from "@/bindings";
-import { t } from "@/i18n";
-import { en } from "@/i18n/en";
-import { pl } from "@/i18n/pl";
 
-import { BUNDLED_FAMILIES, DEFAULT_TEXT_STYLE, TEXT_PRESETS, TEXT_TEMPLATES } from "./presets";
+import { DEFAULT_TEXT_STYLE, TEXT_PRESETS, TEXT_TEMPLATES } from "./presets";
 import { TEXT_RANGES } from "./textStyle";
+
+/** The font families shipped with the app (`fonts/`). */
+const BUNDLED_FAMILIES = ["Anton", "Bebas Neue", "Lobster", "Montserrat", "Noto Sans"];
 
 /** Every key path of a plain value, sorted: two styles with the same paths have the same shape. */
 function shape(value: unknown, prefix = ""): string[] {
@@ -79,15 +79,16 @@ describe("bundled text styles and templates (F2.16, F2.19)", () => {
   });
 
   it("has English and Polish names and template texts", () => {
-    for (const table of [en, pl]) {
-      for (const { id } of TEXT_PRESETS) expect(table.text.presets[id]).toBeTruthy();
-      for (const { id } of TEXT_TEMPLATES) {
-        expect(table.text.templates[id].name).toBeTruthy();
-        expect(table.text.templates[id].text.trim()).not.toBe("");
+    for (const locale of ["en", "pl"] as const) {
+      for (const { id, name } of TEXT_PRESETS) expect(name[locale].trim(), id).not.toBe("");
+      for (const { id, name, text } of TEXT_TEMPLATES) {
+        expect(name[locale].trim(), id).not.toBe("");
+        expect(text[locale].trim(), id).not.toBe("");
       }
     }
-    expect(pl.text.templates.bigTitle.text).not.toBe(en.text.templates.bigTitle.text);
-    expect(t.text.presets.classic).toBeTruthy();
+    const bigTitle = TEXT_TEMPLATES.find(({ id }) => id === "bigTitle");
+    expect(bigTitle?.text.en).toBe("Big title");
+    expect(bigTitle?.text.pl).toBe("Wielki tytuł");
   });
 
   it("keeps positions inside the canvas", () => {

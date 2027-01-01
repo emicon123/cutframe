@@ -35,7 +35,7 @@ const byId = (s: ProjectSnapshot, id: string) => allClips(s).find((c) => c.id ==
 const sourceOf = (clip: ClipSnapshot | undefined) => clip?.source as TextSource | undefined;
 const spansOf = (s: ProjectSnapshot, id: string) => sourceOf(byId(s, id))?.spans ?? [];
 
-/** The six bundled templates (`ui/src/features/text/presets.ts`). */
+/** Six of the 13 bundled templates (`crates/app-core/src/text/library.json`). */
 const TEMPLATES = ["bigTitle", "lowerThird", "subscribe", "typewriter", "neonSign", "arcBadge"];
 
 test("rich text, curve, styles, templates and a typewriter survive save and export", async ({

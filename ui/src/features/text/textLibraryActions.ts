@@ -4,7 +4,8 @@
  * karaoke highlight, one undo step), a template is one `addTextTemplate` (one *Add text* entry).
  */
 import { type ClipId, commands, type TextStyle } from "@/bindings";
-import { t } from "@/i18n";
+import { localized } from "@/features/library/effects";
+import { locale } from "@/i18n";
 import { beginGesture } from "@/ipc/gesture";
 import { run } from "@/stores/appStore";
 import { playheadStore } from "@/stores/playheadStore";
@@ -44,7 +45,7 @@ export async function addTemplate(template: BundledTextTemplate): Promise<ClipId
   const clip = await run(
     commands.addTextTemplate(
       {
-        content: t.text.templates[template.id].text,
+        content: localized(template.text, locale),
         style: template.style,
         animations: template.animations.map(({ slot, effect }) => ({ slot, effect })),
         position: template.position,

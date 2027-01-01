@@ -395,7 +395,7 @@ fn name_of(property: PropertyKey) -> &'static str {
 }
 
 /// The clip-local keyframe times of `property`; `None` when the clip does not have it.
-fn keyframe_times(clip: &Clip, property: PropertyKey) -> Option<Vec<Time>> {
+pub(super) fn keyframe_times(clip: &Clip, property: PropertyKey) -> Option<Vec<Time>> {
     fn times<T>(animated: &Animated<T>) -> Vec<Time> {
         animated.keyframes.iter().map(|k| k.time).collect()
     }

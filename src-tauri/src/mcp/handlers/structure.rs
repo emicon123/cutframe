@@ -79,7 +79,7 @@ fn required_track_id(args: &Value) -> Result<TrackId, String> {
     opt_track_id(args, "trackId")?.ok_or_else(|| "trackId is required".into())
 }
 
-fn find_track(project: &Project, id: TrackId) -> Result<&app_core::Track, String> {
+pub(super) fn find_track(project: &Project, id: TrackId) -> Result<&app_core::Track, String> {
     project
         .track(id)
         .ok_or_else(|| format!("track {id} is not in the project"))
@@ -123,7 +123,7 @@ pub(super) fn add_adjustment_layer(app: &AppHandle, args: &Value) -> Result<Tool
 }
 
 /// Runs an edit that adds one clip and says where the clip ended up.
-fn place(
+pub(super) fn place(
     app: &AppHandle,
     build: impl FnOnce(&Project) -> Result<(Box<dyn Command>, ClipId), String>,
 ) -> Result<ToolOutcome, String> {

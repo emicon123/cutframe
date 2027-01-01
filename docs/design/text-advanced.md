@@ -21,7 +21,7 @@
 | 2 | Case transform | Spans index the **typed** `content`; layout maps them to the displayed string through the existing `TextCase::apply` byte map, so "ß" → "SS" never invalidates a span | Spans on the displayed string (every case change would have to rewrite them) |
 | 3 | Spans on text edits | `set_text` remaps spans with a char-level Myers diff (`similar`) between the gesture's base and the new content: a span start sticks to the char after it, a span end to the char before it and absorbs text typed directly after it; empty spans are dropped | Prefix/suffix diff (a gesture is always applied to its base, so typing at the start and at the end in one session would delete every span in between); UI sends edit operations (fragile with paste, IME, drag-drop; model logic in TS) |
 | 4 | Curved text | `TextStyle.curve` in `-1..=1`: the widest line spans `curve × 180°` of a circle; all lines bend around one common centre (concentric arcs) after wrapping. The layer rectangle grows to the bent ink, so `visible_quad` hit-testing works unchanged | Single-line only (needs a rule for wrapped text anyway); text on an arbitrary path (non-goal in `text.md`); per-line centres (lines cross each other) |
-| 5 | Bundled text style presets | ~8 `TextStyle` values as TypeScript data in `ui/src/features/text/presets.ts` (typed against `bindings.ts`, Rust validates on apply), names in i18n; shown in a new **Text** tab of the Library | Effect packages (`effect.json` is for render passes; a style is model data); a Rust data file (one more IPC list for static UI data) |
+| 5 | Bundled text style presets | ~8 `TextStyle` values as TypeScript data in `ui/src/features/text/presets.ts` (typed against `bindings.ts`, Rust validates on apply), names in i18n; shown in a new **Text** tab of the Library. *Task 1006 moves the data to Rust (§6.3)* | Effect packages (`effect.json` is for render passes; a style is model data); a Rust data file (one more IPC list for static UI data) |
 | 6 | Applying a style preset | `set_text_style(clips, Preset(style))`: every field except `highlight`, so a caption keeps its karaoke settings; one undo step. With no title selected, a click adds a title with that style at the playhead (`addText`) | `Style(...)` (would switch the karaoke highlight off on captions) |
 | 7 | User text presets | A second list `textPresets` in the same app-data `presets.json` (F2.35's store), `{ id, name, style }`; list/save/delete over IPC; applying is decision 6. App data, not undoable | A separate file (a second copy of the store code); storing spans/animations (style presets are style only) |
 | 8 | Typewriter / reveal | Animation packages with a new `animation.reveal { unit: char\|word, soft }` block (slots `in` / `out`). The plan evaluates a `TextReveal` (units revealed, quantised) into the `TextLayer`; the raster hides or fades glyphs. Paint only: layout and the layer box never change | A new clip property or command (animations already have slots, durations, library, undo); a shader pass (text is a CPU raster, ADR-0009); hiding by changing `content` (reflows centred text, breaks the cache key per frame) |
@@ -471,13 +471,13 @@ captions satisfy. Missing: a test naming text. 0590 adds the plan test
   with a `sans-serif` fallback). An approximation is fine: the library is DOM, not the preview.
 - New store `textPresetStore.ts` (Zustand): `list_text_presets` on first open; save/delete
   replace the list with the returned one.
-- New `ui/src/features/text/presets.ts`: `DEFAULT_TEXT_STYLE`, `DEFAULT_HIGHLIGHT` (moved here
+- New `ui/src/features/text/presets.ts` (task 1006 moves the data to Rust, see the end of this section): `DEFAULT_TEXT_STYLE`, `DEFAULT_HIGHLIGHT` (moved here
   from `captions/presets.ts`, which re-imports them; caption presets themselves stay where the
   caption dialog uses them), `TEXT_PRESETS` (8 styles) and `TEXT_TEMPLATES` (6), ids only; names
   and template texts in i18n.
 - Actions in `textLibraryActions.ts`: `applyTextStyle(style)` (selected titles → `setTextStyle
   (ids, {key:"preset", value: style}, "commit")`; none → `addTextAtPlayhead(style)`),
-  `addTemplate(template)` (`addTextTemplate({...template, content: t.text.templates[id].text},
+  `addTemplate(template)` (`addTextTemplate({...template, content: localized(template.text, locale)},
   playhead)` → select, open the docked editor with the text selected).
 - `effects.ts` `CATEGORY_ORDER.animation` gains `"text"`.
 
@@ -516,9 +516,9 @@ white on red box, letter spacing 0.05), `minimal` (Noto Sans 300, black on white
 | `text.format.color` / `bigger` / `smaller` / `clear` | Text colour / Bigger / Smaller / Clear formatting | Kolor tekstu / Większy / Mniejszy / Wyczyść formatowanie |
 | `text.format.hint` | Select text to format it | Zaznacz tekst, aby go sformatować |
 | `history.setTextFormat` | Format text | Formatowanie tekstu |
-| `text.presets.<id>` | Classic, Bold outline, Boxed, Yellow pop, Neon, Sunset, Banner, Minimal | Klasyczny, Gruby kontur, W ramce, Żółty, Neon, Zachód słońca, Baner, Minimalny |
-| `text.templates.<id>.name` | Big title, Lower third, Subscribe, Typewriter, Neon sign, Arc badge | Wielki tytuł, Belka z podpisem, Subskrybuj, Maszyna do pisania, Neon, Odznaka w łuku |
-| `text.templates.<id>.text` | see the template table | see the template table |
+| `text.presets.<id>` (in `library.json` since task 1006) | Classic, Bold outline, Boxed, Yellow pop, Neon, Sunset, Banner, Minimal | Klasyczny, Gruby kontur, W ramce, Żółty, Neon, Zachód słońca, Baner, Minimalny |
+| `text.templates.<id>.name` (in `library.json` since task 1006) | Big title, Lower third, Subscribe, Typewriter, Neon sign, Arc badge | Wielki tytuł, Belka z podpisem, Subskrybuj, Maszyna do pisania, Neon, Odznaka w łuku |
+| `text.templates.<id>.text` (in `library.json` since task 1006) | see the template table | see the template table |
 | `errors.onlyTitles` (if the toast needs a key) | This works on titles only | Działa tylko na tekstach |
 
 Reveal package names are catalog data (`effect.json` `name.en` / `name.pl`, ADR-0008 §7):
@@ -527,6 +527,57 @@ Reveal package names are catalog data (`effect.json` `name.en` / `name.pl`, ADR-
 fade in" / "Pojawianie się liter".
 
 Nothing draws over the preview: the toolbar and dialog are in the dock and inspector.
+
+#### Home of the bundled styles and templates (task 1006)
+
+**Status: implemented (2027-01-01), in Rust and in the UI.** Replaces "TypeScript data" in decisions 5 and 9 and the
+`presets.ts` bullet above. Reason: the MCP tools apply a style or template by name (`mcp-server.md` §6.8), so Rust
+needs the data, and there must be one copy.
+
+- **One file:** `crates/app-core/src/text/library.json`, read by `text/library.rs` (`include_str!`, `LazyLock`; a bad file fails
+  the unit test, not the user). Three lists in display order: `styles` (15), `captionStyles` (the 5 of
+  `captions/presets.ts`), `templates` (13).
+
+  ```json
+  { "id": "neon", "name": { "en": "Neon", "pl": "Neon" },
+    "style": { "font": { "family": "Lobster" }, "fill": { "color": "#ff4fd8ff" },
+               "glow": { "enabled": true, "color": "#ff4fd8cc", "radius": 0.4 } } }
+  ```
+
+  `style` has only what differs from `TextStyle::default()`, laid over it key by key; a key the default does not have is an
+  error. A template has in addition `text: { en, pl }`, `animations: [{ slot, effect }]` and `position`. A style derived
+  from another one (`neonSign` from `neon`) is written out: no inheritance in the file.
+
+  ```rust
+  pub struct LocalizedText { pub en: String, pub pl: String }
+  pub struct StylePreset { pub id: String, pub name: LocalizedText, pub style: TextStyle }
+  pub struct TemplateAnimation { pub slot: AnimationSlot, pub effect: EffectId }
+  pub struct TemplatePreset { pub id: String, pub name: LocalizedText, pub text: LocalizedText, pub style: TextStyle,
+      pub animations: Vec<TemplateAnimation>, pub position: Option<Vec2> }
+  pub struct TextLibrary { pub styles: Vec<StylePreset>, pub caption_styles: Vec<StylePreset>,
+      pub templates: Vec<TemplatePreset> }
+  pub fn text_library() -> &'static TextLibrary;
+  ```
+
+  The IPC type `TemplateAnimation` (`ipc/types.rs`) has the same fields: move it here and use it in both.
+- **No IPC command.** The data goes into `bindings.ts` as the constants `TEXT_LIBRARY` and `DEFAULT_TEXT_STYLE`, like
+  `SPEED_CURVE_PRESETS`. It is there when the module loads: no request, no empty tab, no flash, and Vitest needs no mock.
+  An own style still comes from `listTextPresets`.
+- **Numbers:** `Builder::constant` goes through `serde_json::to_value`, which turns `0.08_f32` into `0.07999999821…`. The
+  constants are made with `serde_json::from_str(&serde_json::to_string(&value)?)`, which gives `0.08` (the idea of `decimal` in
+  `lib.rs`). Otherwise `presetOf` no longer recognises a caption style.
+- **Names and default texts** leave `en.ts` and `pl.ts` (`text.presets`, `text.templates`, `captions.presets.names`) and are picked with
+  the existing `localized(name, locale)`. This is ADR-0008 §7 (text inside data is relayed, not written by Rust), so no new ADR.
+  A new style gets both languages in the same entry; the struct makes that a must.
+- **`text/presets.ts` and `captions/presets.ts` stay as thin typed modules** with the exports of today (`TEXT_PRESETS`, `TEXT_TEMPLATES`,
+  `DEFAULT_TEXT_STYLE`, `DEFAULT_HIGHLIGHT`, `CAPTION_PRESETS`, `presetStyle`, `presetOf`…), now read from the constants. The id types come from them
+  (`(typeof TEXT_LIBRARY.styles)[number]["id"]`). Components change only where they read a name or text. `BUNDLED_FAMILIES` is used by
+  a test only and goes: Rust checks the families against `fonts/`.
+- **The IPC command `add_text_template` keeps its contract** (the UI sends the template's data). Its body becomes
+  `text_template_command(catalog, rate, template, at, duration: Option<Time>) -> Result<(Batch, ClipId), IpcError>`, shared with the MCP tool.
+- **Rejected:** a Rust table of `TextStyle` values (Rust would author the names, against ADR-0003 §5); an IPC list command (a request and a loading state for data that never changes);
+  the JSON in `ui/` with `include_str!` from Rust (Rust would depend on the UI folder, and the UI would skip the bindings); leaving the
+  caption styles in TypeScript (`generate_captions` needs them most).
 
 ## 7. Project file
 

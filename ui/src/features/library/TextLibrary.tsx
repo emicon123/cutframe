@@ -17,12 +17,13 @@ import { sampleBoxCss, sampleTextCss } from "@/features/text/sampleStyle";
 import { addTemplate, applyTextStyle } from "@/features/text/textLibraryActions";
 import { deleteTextPreset, loadTextPresets, useTextPresetStore } from "@/features/text/textPresetStore";
 import { firstLine } from "@/features/text/textGesture";
-import { t } from "@/i18n";
+import { locale, t } from "@/i18n";
 import { confirmDialog } from "@/lib/dialogs";
 import { useProjectStore } from "@/stores/projectStore";
 import { selectionStore } from "@/stores/selectionStore";
 
 import { Chip } from "./Chip";
+import { localized } from "./effects";
 
 export type TextCategory = "templates" | "styles" | "mine";
 
@@ -87,19 +88,17 @@ function NoMatches() {
 }
 
 function Templates({ query }: { query: string }) {
-  const visible = TEXT_TEMPLATES.filter((template) =>
-    matchesQuery(t.text.templates[template.id].name, query),
-  );
+  const visible = TEXT_TEMPLATES.filter((template) => matchesQuery(localized(template.name, locale), query));
   if (visible.length === 0) return <NoMatches />;
   return (
     <Grid>
       {visible.map((template) => {
-        const { name, text } = t.text.templates[template.id];
+        const name = localized(template.name, locale);
         return (
           <Tile
             key={template.id}
             name={name}
-            sample={firstLine(text)}
+            sample={firstLine(localized(template.text, locale))}
             style={template.style}
             label={t.library.text.addTemplate(name)}
             testId={`text-template-${template.id}`}
@@ -122,12 +121,12 @@ function useTitlesSelected(): boolean {
 
 function Styles({ query }: { query: string }) {
   const titles = useTitlesSelected();
-  const visible = TEXT_PRESETS.filter((preset) => matchesQuery(t.text.presets[preset.id], query));
+  const visible = TEXT_PRESETS.filter((preset) => matchesQuery(localized(preset.name, locale), query));
   if (visible.length === 0) return <NoMatches />;
   return (
     <Grid>
       {visible.map((preset) => {
-        const name = t.text.presets[preset.id];
+        const name = localized(preset.name, locale);
         return (
           <Tile
             key={preset.id}

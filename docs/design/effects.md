@@ -497,8 +497,8 @@ pub struct TextStyle {            // plain values in 0510; not animatable (non-g
   editor lists. Batch styling (F3.03) is one `set_text_style` call with every clip of the track
   (one history entry); new captions (transcription, import, split) copy the style of the clip they
   come from, or the style chosen in the caption dialog. Caption style presets in 0710 are a short
-  list of `TextStyle` values shipped as data in the UI (`ui/src/features/captions/presets.ts`,
-  values only, names in `ui/src/i18n`); 0590 later moves text presets into the library.
+  list of `TextStyle` values with their names, since task 1006 in `crates/app-core/src/text/library.json`
+  (`text-advanced.md` §6.3).
 - **Karaoke (F3.04), the minimal per-word styling:** at render time the plan finds the word whose
   `start <= local < end` and passes its byte range with `highlight`. The text renderer applies a
   fill override (and an optional background rectangle) to that range only. Glyph positions do not

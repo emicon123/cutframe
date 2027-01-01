@@ -821,7 +821,7 @@ line (`clipLabel` in `renderer.ts`).
 | Module | Role |
 |---|---|
 | `FormatToolbar.tsx`, `richText.ts` (pure, tested) | the dock's rich-text toolbar (B / I / U, colour, A− / A+, Clear; Ctrl+B / I / U in the field). The textarea's UTF-16 selection becomes UTF-8 byte offsets (`selectionRange`); pressed / mixed states read the stored `spans` over the clip style (`spanStateIn`). A button commits the open `setText` gesture first, then sends one `setTextSpanStyle` commit; the colour picker is a gesture. Rust does all span arithmetic |
-| `presets.ts` | `DEFAULT_TEXT_STYLE` / `DEFAULT_HIGHLIGHT` (re-exported by `captions/presets.ts`), the 8 bundled styles `TEXT_PRESETS` and the 6 templates `TEXT_TEMPLATES` (style, animation ids per slot, position); names and default texts in `t.text.presets` / `t.text.templates` |
+| `presets.ts` | `DEFAULT_TEXT_STYLE` / `DEFAULT_HIGHLIGHT` (re-exported by `captions/presets.ts`), the 15 bundled styles `TEXT_PRESETS` and the 13 templates `TEXT_TEMPLATES` (style, animation ids per slot, position). The data, with names and default texts in English and Polish, is `crates/app-core/src/text/library.json`, exported as the constants `TEXT_LIBRARY` and `DEFAULT_TEXT_STYLE` of `bindings.ts` (task 1006) |
 | `textLibraryActions.ts` | a style tile: `setTextStyle(titles, { key: "preset" })` on the selected titles (one undo step) or `addTextAtPlayhead(style)`; a template tile: `addTextTemplate` at the playhead, then select it and open the dock |
 | `textPresetStore.ts` | the user's text styles (`listTextPresets` once; save / delete replace the list with Rust's answer) |
 | `sampleStyle.ts` | the CSS approximation of a `TextStyle` for the Library tiles |
@@ -837,7 +837,7 @@ applies only when a title is selected.
 | Module | Role |
 |---|---|
 | `captions.ts` (pure, tested) | caption tracks and rows in time order; `utf8Offset` (the DOM caret in UTF-16 → the UTF-8 byte `splitCaption` takes, never inside a surrogate pair); `canSplitAt`; `mergeTargets` (consecutive selected rows, or one row with the next) and `mergeForSelection`; `styleTargets` (batch styling: every clip of the caption track while *Apply to all* is on); `burnInSummary`; transcription defaults (`defaultMaxChars` 32 / 20 on a vertical canvas, `positionY`) |
-| `presets.ts` (tested) | five caption presets as whole `TextStyle` values on bundled fonts (names in `i18n`); `presetOf` recognises the preset a style is |
+| `presets.ts` (tested) | five caption presets as whole `TextStyle` values on bundled fonts (data and names from `TEXT_LIBRARY.captionStyles`, task 1006); `presetOf` recognises the preset a style is |
 | `languages.ts` (tested) | the offered whisper codes, names from `Intl.DisplayNames` in the UI locale, the last used language in `localStorage` (`captions.language.v1`), `auto` → `language: null` |
 | `captionStore.ts` | UI state: the dialog, the running transcription (`job`: stage, progress, cancelling), the panel's track, *Apply to all captions* (on by default), the caret of the focused caption field (for Edit → Split caption) |
 | `captionActions.ts` | `startTranscription` (immediate errors back to the dialog; the end through `waitForJob` + the remembered `transcriptionReport`: a toast, the dialog closes and the panel opens on the new track; a cancel is silent), `cancelTranscription` (`cancelJob`), `importSubtitles` / `exportSubtitles` (the Rust file dialogs; toasts with counts and skipped lines), `splitCaption`, `mergeCaptions`, `deleteCaptions` (`deleteClips`, no ripple), `applyCaptionStyle` (one `setTextStyle` with `Style`) |

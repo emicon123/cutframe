@@ -69,7 +69,9 @@ pub(super) fn new_project(app: &AppHandle, args: &Value) -> Result<ToolOutcome, 
 pub(super) async fn import_subtitles(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
     let path = absolute_path(args, "path")?;
     let state = app.state::<AppState>();
-    let style = text_style(args, state.snapshot().settings.height)?;
+    let style = text::StyleArguments::read(app, args)
+        .await?
+        .for_new_clip(state.snapshot().settings.height)?;
     let position_y = caption_position(args)?;
     let imported = commands::import_subtitles_file(app, &state, path, style, position_y)
         .await

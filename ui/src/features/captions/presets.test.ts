@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import { TEXT_RANGES } from "@/features/text/textStyle";
-import { t } from "@/i18n";
-
 import { CAPTION_PRESETS, DEFAULT_TEXT_STYLE, presetOf, presetStyle, sameStyle } from "./presets";
 
 const BUNDLED = ["Anton", "Bebas Neue", "Lobster", "Montserrat", "Noto Sans"];
@@ -15,7 +13,10 @@ describe("caption presets (F3.03)", () => {
     expect(CAPTION_PRESETS.length).toBeLessThanOrEqual(6);
     const ids = CAPTION_PRESETS.map((preset) => preset.id);
     expect(new Set(ids).size).toBe(ids.length);
-    for (const id of ids) expect(t.captions.presets.names[id]).toBeTruthy();
+    for (const { id, name } of CAPTION_PRESETS) {
+      expect(name.en.trim(), id).not.toBe("");
+      expect(name.pl.trim(), id).not.toBe("");
+    }
   });
 
   it("uses bundled fonts and values inside Rust's ranges", () => {

@@ -14,6 +14,12 @@ use serde::{Deserialize, Serialize};
 use crate::effects::RevealUnit;
 use crate::model::Rgba8;
 
+mod library;
+
+pub use library::{
+    LocalizedText, StylePreset, TemplateAnimation, TemplatePreset, TextLibrary, text_library,
+};
+
 /// The family of new titles and the fallback for a family that is not installed. Bundled.
 pub const DEFAULT_FONT_FAMILY: &str = "Noto Sans";
 /// Longest `content` of a text clip, in bytes.

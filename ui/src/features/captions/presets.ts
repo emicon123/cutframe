@@ -1,79 +1,26 @@
 /**
  * Caption style presets (F3.03; design `captions.md` §6): whole `TextStyle` values the UI sends
- * with `setTextStyle({ key: "style" })` or as the style of new captions. Data only; Rust validates
- * every value. Bundled fonts only (`text.md` §12), so a preset looks the same on every computer.
- * The title styles of the Library live in `features/text/presets.ts` (task 0590).
+ * with `setTextStyle({ key: "style" })` or as the style of new captions. Like the title styles in
+ * `features/text/presets.ts`, the data and names come from Rust's text library through the
+ * bindings (design `text-advanced.md` §6.3).
  */
-import type { TextStyle } from "@/bindings";
-import { DEFAULT_HIGHLIGHT, DEFAULT_TEXT_STYLE } from "@/features/text/presets";
+import { TEXT_LIBRARY, type TextStyle } from "@/bindings";
+import { DEFAULT_HIGHLIGHT, DEFAULT_TEXT_STYLE, type LocalizedText } from "@/features/text/presets";
 
 /** Re-exported for the caption code that imports the defaults from here. */
 export { DEFAULT_HIGHLIGHT, DEFAULT_TEXT_STYLE };
 
-export type CaptionPresetId = "clean" | "boldOutline" | "box" | "yellowKaraoke" | "shortsPop";
+export type CaptionPresetId = (typeof TEXT_LIBRARY.captionStyles)[number]["id"];
 
-export type CaptionPreset = { id: CaptionPresetId; style: TextStyle };
+export type CaptionPreset = { id: CaptionPresetId; name: LocalizedText; style: TextStyle };
 
-/** What every caption preset shares: smaller than a title, wrapped to 80 % of the width. */
-const CAPTION_BASE: TextStyle = { ...DEFAULT_TEXT_STYLE, size: 0.055, lineSpacing: 1.15, wrapWidth: 0.8 };
-
-const BLACK_STROKE = (width: number) => ({ enabled: true, color: "#000000ff", width });
-
-export const CAPTION_PRESETS: readonly CaptionPreset[] = [
-  {
-    id: "clean",
-    style: {
-      ...CAPTION_BASE,
-      font: { family: "Noto Sans", weight: 600, italic: false },
-      shadow: { enabled: true, color: "#000000b3", blur: 0.12, distance: 0.04, angle: 90 },
-    },
-  },
-  {
-    id: "boldOutline",
-    style: {
-      ...CAPTION_BASE,
-      font: { family: "Montserrat", weight: 800, italic: false },
-      size: 0.06,
-      stroke: BLACK_STROKE(0.12),
-    },
-  },
-  {
-    id: "box",
-    style: {
-      ...CAPTION_BASE,
-      font: { family: "Noto Sans", weight: 500, italic: false },
-      size: 0.05,
-      background: { enabled: true, color: "#000000b3", padding: 0.3, cornerRadius: 0.2 },
-    },
-  },
-  {
-    id: "yellowKaraoke",
-    style: {
-      ...CAPTION_BASE,
-      font: { family: "Montserrat", weight: 700, italic: false },
-      size: 0.06,
-      stroke: BLACK_STROKE(0.1),
-      highlight: { ...DEFAULT_HIGHLIGHT, enabled: true },
-    },
-  },
-  {
-    id: "shortsPop",
-    style: {
-      ...CAPTION_BASE,
-      font: { family: "Anton", weight: 400, italic: false },
-      size: 0.075,
-      case: "upper",
-      stroke: BLACK_STROKE(0.14),
-      shadow: { enabled: true, color: "#00000099", blur: 0.08, distance: 0.06, angle: 90 },
-      highlight: { ...DEFAULT_HIGHLIGHT, enabled: true, color: "#ffffffff", boxEnabled: true },
-    },
-  },
-];
+/** In display order. */
+export const CAPTION_PRESETS: readonly CaptionPreset[] = TEXT_LIBRARY.captionStyles;
 
 export const DEFAULT_PRESET: CaptionPresetId = "clean";
 
 export function presetStyle(id: CaptionPresetId): TextStyle {
-  return (CAPTION_PRESETS.find((preset) => preset.id === id) ?? CAPTION_PRESETS[0])?.style ?? CAPTION_BASE;
+  return (CAPTION_PRESETS.find((preset) => preset.id === id) ?? TEXT_LIBRARY.captionStyles[0]).style;
 }
 
 /** Deep equality of two styles (plain JSON data), so the preset row can mark the one in use. */

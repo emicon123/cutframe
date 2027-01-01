@@ -5,20 +5,31 @@
  * The second test: the project takes the frame rate of the first video (task 1003). The third: the client
  * looks into files that are not on the timeline, finds scene cuts and makes an auto edit (task 1004). The
  * fourth: auto enhance, a cover, cutouts and object removal, each undoable, and no model downloaded
- * (task 1005). The cutout models of the e2e build are made up; that of the search is missing.
+ * (task 1005). The cutout models of the e2e build are made up; that of the search is missing. The fifth:
+ * styled titles, a template, an own style and karaoke captions without a shape (task 1006).
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { Page } from "@playwright/test";
 
 import { readAppState } from "../src/app.ts";
-import { ffprobe, rate } from "../src/ffprobe.ts";
+import { ffprobe, firstFrame, rate } from "../src/ffprobe.ts";
 import { expect, test, workDir } from "../src/fixtures.ts";
 import { editThroughMcp, McpClient } from "../src/mcp.ts";
 import { FFMPEG, fixture } from "../src/paths.ts";
-import { allClips, copyFixture, goHome, menu, newProject, snapshot, waitForSnapshot } from "../src/ui.ts";
+import type { Frame } from "../src/preview.ts";
+import {
+  allClips,
+  copyFixture,
+  goHome,
+  menu,
+  newProject,
+  queueDialogs,
+  snapshot,
+  waitForSnapshot,
+} from "../src/ui.ts";
 
 const media = process.env.CUTFRAME_TEST_MEDIA;
 const footage = media
@@ -39,6 +50,20 @@ async function setConnector(page: Page, on: boolean): Promise<void> {
   await expect(toggle).toBeChecked({ checked: on });
   await page.getByTestId("preferences-cancel").click();
   await expect(dialog).toBeHidden();
+}
+
+/** One step of the history, which undo and redo take back and repeat. */
+async function oneStep(page: Page, mcp: McpClient, name: string, step: () => Promise<void>): Promise<void> {
+  const before = await snapshot(page);
+  await step();
+  const after = await waitForSnapshot(page, (s) => s.revision > before.revision, `${name} is there`);
+  expect(after.history.current, name).toBe(before.history.current + 1);
+  await mcp.call("undo");
+  const undone = await waitForSnapshot(page, (s) => s.revision > after.revision, `${name} is undone`);
+  expect(undone.project.tracks, name).toEqual(before.project.tracks);
+  await mcp.call("redo");
+  const redone = await waitForSnapshot(page, (s) => s.revision > undone.revision, `${name} is back`);
+  expect(redone.project.tracks, name).toEqual(after.project.tracks);
 }
 
 test("an AI client makes a whole video", async ({ page }, info) => {
@@ -230,19 +255,9 @@ test("an AI client uses the local AI tools", async ({ page }, info) => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const clip = async (id: string): Promise<any> =>
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (await mcp.call("get_project_summary")).tracks.flatMap((t: any) => t.clips).find((c: any) => c.clipId === id);
-  /** One step of the history, which undo and redo take back and repeat. */
-  const oneStep = async (name: string, step: () => Promise<void>) => {
-    const before = await snapshot(page);
-    await step();
-    const after = await waitForSnapshot(page, (s) => s.revision > before.revision, `${name} is there`);
-    expect(after.history.current, name).toBe(before.history.current + 1);
-    await mcp.call("undo");
-    const undone = await waitForSnapshot(page, (s) => s.revision > after.revision, `${name} is undone`);
-    expect(undone.project.tracks, name).toEqual(before.project.tracks);
-    await mcp.call("redo");
-    await waitForSnapshot(page, (s) => s.revision > undone.revision, `${name} is back`);
-  };
+    (await mcp.call("get_project_summary")).tracks
+      .flatMap((t: any) => t.clips)
+      .find((c: any) => c.clipId === id);
   try {
     await mcp.listTools();
     await mcp.call("new_project", { discardUnsaved: true });
@@ -259,7 +274,7 @@ test("an AI client uses the local AI tools", async ({ page }, info) => {
     expect(await mcp.call("get_project_summary")).not.toHaveProperty("runningJobs");
 
     const plain = await mcp.frame(1);
-    await oneStep("auto enhance", async () => {
+    await oneStep(page, mcp, "auto enhance", async () => {
       const { adjusted } = await mcp.call("auto_adjust", { clipIds: [id] });
       expect(Object.keys(adjusted[0].adjust.params).length).toBeGreaterThan(0);
     });
@@ -277,7 +292,7 @@ test("an AI client uses the local AI tools", async ({ page }, info) => {
     const pictures = ffprobe(outputPath).streams.filter((stream) => stream.codec_type === "video");
     expect(pictures, "the film and its cover").toHaveLength(2);
 
-    await oneStep("background removed", async () => {
+    await oneStep(page, mcp, "background removed", async () => {
       const answer = await mcp.call("remove_background", { clipIds: [id], waitSec: 120 });
       expect(answer).toMatchObject({ status: "done", backgroundRemoved: true });
     });
@@ -292,12 +307,12 @@ test("an AI client uses the local AI tools", async ({ page }, info) => {
     expect(following.map((e: { effectId: string }) => e.effectId)).toEqual(
       expect.arrayContaining(["person-outline", "person-glow", "person-trail"]),
     );
-    await oneStep("outline", async () => {
+    await oneStep(page, mcp, "outline", async () => {
       const args = { clipIds: [id], effectId: "person-outline", waitSec: 120 };
       expect(await mcp.call("apply_effect", args)).toMatchObject({ status: "done" });
     });
     await info.attach("mcp-outline", { body: await mcp.frame(1), contentType: "image/png" });
-    await oneStep("background back", async () => {
+    await oneStep(page, mcp, "background back", async () => {
       await mcp.call("remove_background", { clipIds: [id], enabled: false });
     });
     expect((await clip(id)).cutout.backgroundRemoved).toBe(false);
@@ -315,7 +330,7 @@ test("an AI client uses the local AI tools", async ({ page }, info) => {
     const removal = async () => (await clip(id)).trackedObjects[0].removal;
     expect(await mcp.refusal("restore_object", { clipId: id, regionId })).toContain("nothing to restore");
     const whole = await mcp.frame(1);
-    await oneStep("object removed", async () => {
+    await oneStep(page, mcp, "object removed", async () => {
       const args = { clipId: id, regionId, margin: 0.5, waitSec: 180 };
       expect((await mcp.call("remove_object", args)).result).toMatchObject({ regionId, removed: true });
     });
@@ -323,13 +338,13 @@ test("an AI client uses the local AI tools", async ({ page }, info) => {
     const without = await mcp.frame(1);
     await info.attach("mcp-object-removed", { body: without, contentType: "image/png" });
     expect(without.equals(whole)).toBe(false);
-    await oneStep("object restored", async () => {
+    await oneStep(page, mcp, "object restored", async () => {
       await mcp.call("restore_object", { clipId: id, regionId });
     });
     expect(await removal()).toBe("shownAgain");
     expect((await mcp.frame(1)).equals(whole)).toBe(true);
     // The work is kept: no job this time.
-    await oneStep("removed again", async () => {
+    await oneStep(page, mcp, "removed again", async () => {
       expect(await mcp.call("remove_object", { clipId: id, regionId })).not.toHaveProperty("jobId");
     });
     expect((await mcp.frame(1)).equals(without)).toBe(true);
@@ -342,5 +357,200 @@ test("an AI client uses the local AI tools", async ({ page }, info) => {
   } finally {
     mcp.close();
     await setConnector(page, false);
+  }
+});
+
+/** Two captions, the first with a time for every word. */
+const KARAOKE = `[Script Info]
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,64,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,40,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:10.00,0:00:12.00,Default,,0,0,0,,{\\k100}Zażółć {\\k100}gęślą
+Dialogue: 0,0:00:12.00,0:00:13.00,Default,,0,0,0,,jaźń
+`;
+
+/** The share of the pixels of `frame` that `is` holds for. */
+function share(frame: Frame, is: (r: number, g: number, b: number) => boolean): number {
+  let count = 0;
+  for (let i = 0; i < frame.rgba.length; i += 4)
+    if (is(frame.rgba[i]!, frame.rgba[i + 1]!, frame.rgba[i + 2]!)) count++;
+  return count / (frame.width * frame.height);
+}
+const yellow = (r: number, g: number, b: number) => r > 200 && g > 160 && b < 80;
+const blue = (r: number, g: number, b: number) => r < 80 && g < 80 && b > 170;
+
+test("an AI client styles texts and captions", async ({ page }, info) => {
+  test.setTimeout(300_000);
+  await setConnector(page, true);
+
+  // An own style, saved in the editor: a title with the Yellow pop look.
+  await page.getByTestId("action-add-text").click();
+  await page.getByTestId("left-panel-library").filter({ visible: true }).click();
+  await page.getByTestId("library-kind-text").click();
+  await page.getByTestId("text-library-styles").click();
+  await page.getByTestId("text-style-yellowPop").click();
+  await page.getByTestId("inspector-text-save-style").click();
+  await page.getByTestId("save-text-style-name").fill("MCP style");
+  await page.getByTestId("save-text-style-confirm").click();
+  await expect(page.getByTestId("save-text-style-name")).toBeHidden();
+
+  const mcp = new McpClient(readAppState()!.dataDir);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const tracks = async (): Promise<any[]> => (await mcp.call("get_project_summary")).tracks;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const clip = async (id: string): Promise<any> =>
+    (await tracks()).flatMap((t) => t.clips).find((c) => c.clipId === id);
+  const look = async (name: string, atSec: number): Promise<Frame> => {
+    const body = await mcp.frame(atSec);
+    await info.attach(`mcp-${name}`, { body, contentType: "image/png" });
+    const file = join(workDir(), `mcp-${name}.png`);
+    writeFileSync(file, body);
+    return firstFrame(file);
+  };
+  try {
+    await mcp.listTools();
+    await mcp.call("new_project", { discardUnsaved: true });
+
+    const { fonts } = await mcp.call("list_fonts", { query: "anton" });
+    expect(fonts[0]).toMatchObject({ family: "Anton", source: "bundled" });
+    const styles = await mcp.call("list_text_styles");
+    expect(styles.styles).toHaveLength(15);
+    expect(styles.captionStyles).toHaveLength(5);
+    expect(styles.templates).toHaveLength(13);
+    const own = styles.ownStyles.find((s: { name: string }) => s.name === "MCP style");
+    expect(own.style).toMatchObject({ fontFamily: "Anton", color: "#ffd400ff" });
+
+    // A title and a lower third without a shape.
+    const before = (await snapshot(page)).history;
+    const place = { startSec: 0, durationSec: 3 };
+    expect(
+      await mcp.refusal("add_text", {
+        content: "x",
+        ...place,
+        fontFamily: "Antonn",
+      }),
+    ).toContain("similar: Anton (bundled)");
+    expect(
+      await mcp.refusal("add_text", {
+        content: "x",
+        ...place,
+        outline: { width: 1 },
+      }),
+    ).toContain("outline.width");
+    expect((await snapshot(page)).history).toEqual(before);
+    let title = "";
+    await oneStep(page, mcp, "title", async () => {
+      const style = {
+        fontFamily: "anton",
+        fontSize: 160,
+        color: "#ffd400",
+        outline: { width: 0.1 },
+        shadow: {},
+      };
+      title = (
+        await mcp.call("add_text", {
+          content: "Wielki tytuł",
+          ...place,
+          ...style,
+        })
+      ).clipIds[0];
+    });
+    expect((await clip(title)).textStyle).toEqual({
+      fontFamily: "Anton",
+      fontSize: 160,
+      color: "#ffd400ff",
+      outline: { color: "#000000ff", width: 0.1 },
+      shadow: { color: "#00000099", blur: 0.06, distance: 0.06, angle: 45 },
+    });
+    expect(share(await look("title", 1), yellow)).toBeGreaterThan(0.01);
+    await oneStep(page, mcp, "lower third", async () => {
+      await mcp.call("add_text", {
+        content: "Jan Kowalski\nReżyser",
+        startSec: 3,
+        durationSec: 3,
+        fontSize: 54,
+        align: "left",
+        background: { color: "#0000ff", padding: 0.4 },
+        positionX: -0.25,
+        positionY: 0.32,
+      });
+    });
+    expect(share(await look("lower-third", 4), blue)).toBeGreaterThan(0.01);
+
+    // A template, and the own style over its look.
+    let fromTemplate = "";
+    await oneStep(page, mcp, "template", async () => {
+      const args = { template: "bigTitle", content: "Rozdział", startSec: 6, durationSec: 3 };
+      fromTemplate = (await mcp.call("add_text_template", args)).clipId;
+    });
+    expect(await clip(fromTemplate)).toMatchObject({
+      text: "Rozdział",
+      durationSec: 3,
+      animations: {
+        in: { effectId: "zoom-in" },
+        out: { effectId: "fade-out" },
+      },
+    });
+    await oneStep(page, mcp, "own style", async () => {
+      await mcp.call("update_text", { clipId: fromTemplate, preset: own.preset });
+    });
+    expect((await clip(fromTemplate)).textStyle).toEqual(own.style);
+    expect(share(await look("own-style", 7.5), yellow)).toBeGreaterThan(0.005);
+    await oneStep(page, mcp, "a word", async () => {
+      await mcp.call("update_text", {
+        clipId: title,
+        parts: [{ words: [2, 2], color: "#0000ff" }],
+      });
+    });
+    expect((await clip(title)).textParts).toEqual([{ chars: [8, 12], text: "tytuł", color: "#0000ffff" }]);
+    expect(share(await look("word", 1), blue)).toBeGreaterThan(0.003);
+
+    // All captions in one step; the second has no word times.
+    const ass = join(workDir(), "mcp-karaoke.ass");
+    writeFileSync(ass, KARAOKE);
+    const { trackId, captions } = await mcp.call("import_subtitles", { path: ass });
+    expect(captions).toBe(2);
+    await oneStep(page, mcp, "captions", async () => {
+      const restyle = {
+        trackId,
+        preset: "caption:clean",
+        fontSize: 90,
+        highlight: { color: "#ffd400" },
+      };
+      expect(await mcp.call("update_text", restyle)).toEqual({ clips: 2, withoutWordTimes: 1 });
+    });
+    const track = (await tracks()).find((t) => t.trackId === trackId);
+    expect(track.textStyle).toMatchObject({
+      fontSize: 90,
+      highlight: { color: "#ffd400ff" },
+    });
+    for (const caption of track.clips) expect(caption).not.toHaveProperty("textStyle");
+    expect(share(await look("karaoke", 10.5), yellow)).toBeGreaterThan(0.002);
+
+    const kinds = new Set((await tracks()).flatMap((t) => t.clips).map((c) => c.kind));
+    expect([...kinds]).toEqual(["text"]);
+
+    const outputPath = join(workDir(), "mcp-texts.mp4");
+    const video = { outputPath, resolution: "720p", overwrite: true, waitSec: 240 };
+    expect(await mcp.call("export_video", video)).toMatchObject({ status: "done" });
+    expect(share(firstFrame(outputPath, "trim=start=1"), yellow)).toBeGreaterThan(0.005);
+    expect(share(firstFrame(outputPath, "trim=start=4"), blue)).toBeGreaterThan(0.01);
+  } finally {
+    mcp.close();
+    await setConnector(page, false);
+    // The styles are the user's and outlive a project: none is left for the other specs.
+    await page.getByTestId("left-panel-library").filter({ visible: true }).click();
+    await page.getByTestId("library-kind-text").click();
+    await page.getByTestId("text-library-mine").click();
+    await queueDialogs(page, { kind: "confirm", value: true });
+    await page.locator('[data-testid^="text-own-style-"][data-testid$="-delete"]').first().click();
+    await expect(page.locator('[data-testid^="text-own-style-"]')).toHaveCount(0);
   }
 });
