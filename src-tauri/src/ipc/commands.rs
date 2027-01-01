@@ -2881,7 +2881,9 @@ pub fn set_cutout_subject(
     Ok(())
 }
 
-fn background_removal(catalog: &app_core::effects::EffectCatalog) -> Result<EffectRef, IpcError> {
+pub(crate) fn background_removal(
+    catalog: &app_core::effects::EffectCatalog,
+) -> Result<EffectRef, IpcError> {
     let missing = || IpcError::Unavailable("the background removal package is missing".into());
     let id: EffectId = app_core::effects::CUTOUT.parse().map_err(|_| missing())?;
     let version = catalog.get(&id).ok_or_else(missing)?.version;

@@ -200,6 +200,11 @@ fn the_background_takes_the_place_of_the_object() {
     let report = report.expect("a report");
     assert_eq!((report.job_id, report.clip), (id, bench.request.clip));
     assert!(report.made_up < 0.01, "{}", report.made_up);
+    let output = JobOutput::Removed {
+        removal: report.removal,
+        made_up: report.made_up,
+    };
+    assert_eq!(bench.jobs.output(id), Some(output));
 
     let project = bench.host.snapshot();
     let (_, clip) = project.clip(bench.request.clip).unwrap();

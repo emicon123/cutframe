@@ -57,6 +57,8 @@ flowchart LR
   tools (`capture_frame_at`) are rendered offscreen and returned as MCP image content, never over
   Tauri IPC. `capture_media_frames` decodes a media file in software on a below-normal thread, without
   the preview's readers; both stop when the client disconnects (`mcp-server.md` §6.6).
+- The local AI tools (search by content, auto enhance, covers, cutouts, object removal) start the jobs of the
+  editor's own buttons and never download a model (`mcp-server.md` §6.7).
 - The tools cover a whole edit, from `new_project` and import to export and save. They share
   `pub(crate)` helpers with the IPC commands (`src-tauri/src/ipc/commands.rs`), so both build the
   same model command. Seconds exist only in `src-tauri/src/mcp/handlers.rs` and its modules. The

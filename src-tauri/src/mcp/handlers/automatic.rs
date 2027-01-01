@@ -18,7 +18,7 @@ const PRINTED: Time = Time::from_flicks(app_core::FLICKS_PER_SECOND / 1000);
 // ---- Jobs -------------------------------------------------------------------------------------
 
 /// Waits `waitSec` for `job` and answers like `get_job_status`. `next`: what to do once it is done.
-async fn wait_answer(
+pub(super) async fn wait_answer(
     app: &AppHandle,
     args: &Value,
     job: JobId,
@@ -46,6 +46,11 @@ pub(super) fn output_json(project: &Project, output: &JobOutput) -> Value {
     match output {
         JobOutput::Scenes(scenes) => scenes_json(project, scenes),
         JobOutput::Clips(clips) => json!({ "clipIds": clips }),
+        JobOutput::Covers(covers) => local_ai::covers_json(covers),
+        JobOutput::Tracked(report) => local_ai::tracked_json(report),
+        JobOutput::Removed { removal, made_up } => {
+            local_ai::removed_json(project, *removal, *made_up)
+        }
     }
 }
 

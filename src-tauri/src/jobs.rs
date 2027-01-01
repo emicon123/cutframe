@@ -39,7 +39,7 @@ use crate::ipc::events::{
     SilenceAnalysisReport, SoundJobReport, StabilizationReport, TextToSpeechReport,
     TranscriptionReport,
 };
-use crate::ipc::types::{JobId, JobKind, JobList, JobStage, JobState, JobSummary};
+use crate::ipc::types::{CoverSuggestion, JobId, JobKind, JobList, JobStage, JobState, JobSummary};
 use crate::media_status::StatusUpdate;
 use crate::state::AppState;
 
@@ -698,12 +698,22 @@ const REMEMBERED: usize = 64;
 
 /// What a job found or made, for clients that ask for it by the job's id instead of listening to events
 /// (the MCP bridge).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum JobOutput {
     /// Where a video cuts to another scene.
     Scenes(SceneCuts),
     /// Clips put on the timeline.
     Clips(Vec<ClipId>),
+    /// Frames that would make a good cover, best first.
+    Covers(Vec<CoverSuggestion>),
+    /// Where an object was followed, or why not.
+    Tracked(ObjectTrackingReport),
+    /// An object was taken out of a clip.
+    Removed {
+        removal: app_core::ObjectRemovalId,
+        /// The part of the new picture that no frame shows, 0..=1.
+        made_up: f32,
+    },
 }
 
 /// The scene cuts of a part of a video.

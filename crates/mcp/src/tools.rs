@@ -25,7 +25,7 @@ pub fn all_tools() -> Vec<ToolDefinition> {
     vec![
         ToolDefinition {
             name: "get_project_summary",
-            description: "Read the open Cutframe project summary: resolution, fps, duration in seconds, playhead position, file path and unsaved changes, tracks (top to bottom, with muted/hidden/locked), clips (IDs, names, start/end in seconds, speed or speed curve points (x 0..=10000 over the clip, speed in percent), text, effects, transition into the next clip, shape style, colour, names of removedObjects), media and marker counts, undo/redo availability, and the YouTube metadata (title, description, hashtags, chapters) once it is written. frameRateWarning is there only when most of the footage has a frame rate that does not suit the project, and says what to do. A clip's transform, volume, keyframes (atSec on the timeline) and in/out/combo animations are listed only when set: a value that is missing is the default (centred, scale 1, opacity 1, no crop, volume 1).",
+            description: "Read the open Cutframe project summary: resolution, fps, duration in seconds, playhead position, file path and unsaved changes, tracks (top to bottom, with muted/hidden/locked), clips (IDs, names, start/end in seconds, speed or speed curve points (x 0..=10000 over the clip, speed in percent), text, effects, transition into the next clip, shape style, colour), media and marker counts, runningJobs (jobId, kind, progress; state paused = it waits while the user plays, edits or exports) while there are any, undo/redo availability, and the YouTube metadata (title, description, hashtags, chapters) once it is written. A clip has cutout (what is cut out, whether the background is removed, and state: ready, preparing, missing, outdated = prepare_cutouts has work, mediaOffline) when an effect of it needs one, and trackedObjects (regionId, name, the source seconds where it is followed, and removal: removed, partlyRemoved after a longer trim, or shownAgain) when something in it was tracked. frameRateWarning is there only when most of the footage has a frame rate that does not suit the project, and says what to do. A clip's transform, volume, keyframes (atSec on the timeline) and in/out/combo animations are listed only when set: a value that is missing is the default (centred, scale 1, opacity 1, no crop, volume 1).",
             input_schema: empty_object_schema(),
         },
         ToolDefinition {
@@ -476,12 +476,12 @@ pub fn all_tools() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "list_effects",
-            description: "List all installed filter, adjustment, and effect packages with their effectId, kind, and parameter definitions.",
+            description: "List all installed filter, adjustment, and effect packages with their effectId, kind, and parameter definitions. needsCutout marks those that follow a person, such as person-outline, person-glow and person-trail.",
             input_schema: empty_object_schema(),
         },
         ToolDefinition {
             name: "apply_effect",
-            description: "Apply an installed filter, adjustment, or effect package to one or more visual clips.",
+            description: "Apply an installed filter, adjustment, or effect package to one or more visual clips. An effect with needsCutout (list_effects) draws around the people in a video or photo, or around the object the user cut out: the app then works out where they are, a background job of several times the clip's length, so the answer has jobId and status. Needs a model that only the user can download; the error says where.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -491,7 +491,8 @@ pub fn all_tools() -> Vec<ToolDefinition> {
                     "params": {
                         "type": "object",
                         "description": "Optional map of parameter name -> value: a number, a boolean, a colour, a choice id, a point {x, y}, or for a curve a list of points {x, y} between 0 and 1, sorted by x (an empty list is neutral; hue and luma curves are neutral at y = 0.5)."
-                    }
+                    },
+                    "waitSec": { "type": "number", "minimum": 0.0, "maximum": 300.0, "description": "Only with needsCutout: max seconds to wait before returning status running and the jobId (default: 60)." }
                 },
                 "required": ["clipIds", "effectId"],
                 "additionalProperties": false
@@ -560,10 +561,133 @@ pub fn all_tools() -> Vec<ToolDefinition> {
                     "quality": { "type": "string", "enum": ["low", "recommended", "high"], "description": "Encoding quality preset (default: recommended)." },
                     "rangeStartSec": { "type": "number", "minimum": 0.0, "description": "Timeline time of the first frame to export (default: the start). Rounded to a project frame." },
                     "rangeEndSec": { "type": "number", "exclusiveMinimum": 0.0, "description": "Timeline time where the export stops, at most the project's duration (default: the end). The frame at this time is not exported." },
+                    "coverAtSec": { "type": "number", "minimum": 0.0, "description": "Timeline time of the frame to embed as the file's cover picture, also outside the range (default: no cover). suggest_covers finds good ones." },
                     "overwrite": { "type": "boolean", "description": "Overwrite outputPath if it already exists (default: false)." },
                     "waitSec": { "type": "number", "minimum": 0.0, "maximum": 300.0, "description": "Max seconds to wait for export completion before returning jobId (default: 30)." }
                 },
                 "required": ["outputPath"],
+                "additionalProperties": false
+            }),
+        },
+        // ---- What the app works out on this computer ----
+        ToolDefinition {
+            name: "search_content",
+            description: "Find moments in the imported videos and photos by describing what they show, in English or Polish, e.g. \"a dog on the beach\". Works on this computer, on the project's media whether or not they are on the timeline. Returns matches, best first: mediaId, and for a video startSec, endSec and bestSec in seconds of the file. The best of a poor lot are returned too, so look at bestSec with capture_media_frames before you use one. Media must have been looked through with index_content. Needs a model that only the user can download; the error says where.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "description": "What the picture shows, in a few words. Not what is said." },
+                    "maxResults": { "type": "integer", "minimum": 1, "maximum": 60, "description": "How many at most (default: 20)." }
+                },
+                "required": ["query"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "index_content",
+            description: "Look through all imported videos and photos that search_content cannot search yet (a background job; what is done is kept, also for other projects). It pauses while the user plays, edits or exports. Returns status and how many files are searchable, pending and skipped (missing or unreadable). Nothing in the project changes.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "waitSec": { "type": "number", "minimum": 0.0, "maximum": 300.0, "description": "Max seconds to wait before returning status running and the jobId (default: 60)." }
+                },
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "auto_adjust",
+            description: "Auto enhance: measure each clip's own picture and set its white balance, exposure, contrast, levels and vibrance, as one undo step for all clips. It changes the values of the adjust effect that it sets and keeps the others. Videos, photos and freeze frames only; the rest is in skipped. Returns the new values. Check the result with capture_frame_at.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "clipIds": clip_ids_schema()
+                },
+                "required": ["clipIds"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "suggest_covers",
+            description: "Look for frames of the finished video that would make a good cover (sharp, well lit, a face if there is one), spread over the timeline or a range of it. A background job; nothing is edited. result.covers has up to 3, best first: atSec on the timeline and hasFace. Look at them with capture_frame_at and give the chosen one to export_video as coverAtSec.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "rangeStartSec": { "type": "number", "minimum": 0.0, "description": "Start of the part to look at (default: the start)." },
+                    "rangeEndSec": { "type": "number", "exclusiveMinimum": 0.0, "description": "End of the part to look at (default: the end)." },
+                    "waitSec": { "type": "number", "minimum": 0.0, "maximum": 300.0, "description": "Max seconds to wait before returning status running and the jobId (default: 60)." }
+                },
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "remove_background",
+            description: "Cut the people out of video or photo clips and make the rest transparent, so that what lies on the tracks below shows; or switch that off again with enabled false. One undo step. A clip whose subject the user set to an object keeps it. The app then works out the cutout, a background job of 4 to 5 times the clip's length: until it is done the whole picture shows and an export is refused. Calling it again changes nothing and only prepares what is missing. Needs a model that only the user can download; the error says where.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "clipIds": clip_ids_schema(),
+                    "enabled": { "type": "boolean", "description": "false shows the background again (default: true)." },
+                    "waitSec": { "type": "number", "minimum": 0.0, "maximum": 300.0, "description": "Max seconds to wait before returning status running and the jobId (default: 60)." }
+                },
+                "required": ["clipIds"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "prepare_cutouts",
+            description: "Work out the cutouts that are missing or outdated (cutout.state in get_project_summary), for example after a clip was trimmed longer, a job was cancelled, or a tool answered waiting. A background job; the project does not change, and what is finished is kept.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "clipIds": { "type": "array", "items": { "type": "string" }, "description": "Clips with a removed background or an effect with needsCutout (default: all of them)." },
+                    "waitSec": { "type": "number", "minimum": 0.0, "maximum": 300.0, "description": "Max seconds to wait before returning status running and the jobId (default: 60)." }
+                },
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "track_object",
+            description: "Follow an object through a video clip, in both directions from the frame at atSec, as the first step of remove_object. Give a box that fits it closely, as fractions of the upright SOURCE picture, 0..1 from its top left corner. Read it from capture_media_frames at the clip's source time, not from capture_frame_at, where the clip may be scaled, cropped or moved. A background job; then one undo step that does not change the picture. result has the regionId and the timeline seconds where it was found, or failure with what to try.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "clipId": { "type": "string" },
+                    "atSec": { "type": "number", "minimum": 0.0, "description": "Timeline time of a frame inside the clip where the object is sharp and fully visible." },
+                    "centerX": { "type": "number", "minimum": 0.0, "maximum": 1.0, "description": "Middle of the box, 0 = left edge, 1 = right edge." },
+                    "centerY": { "type": "number", "minimum": 0.0, "maximum": 1.0, "description": "Middle of the box, 0 = top edge, 1 = bottom edge." },
+                    "width": { "type": "number", "minimum": 0.02, "maximum": 1.0, "description": "Width of the box as a part of the picture's width." },
+                    "height": { "type": "number", "minimum": 0.02, "maximum": 1.0, "description": "Height of the box as a part of the picture's height." },
+                    "waitSec": { "type": "number", "minimum": 0.0, "maximum": 300.0, "description": "Max seconds to wait before returning status running and the jobId (default: 60)." }
+                },
+                "required": ["clipId", "atSec", "centerX", "centerY", "width", "height"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "remove_object",
+            description: "Take a tracked object out of a video clip and fill its place with the background, which comes from other frames where it is visible and is made up elsewhere. Best for small things that move against the background. A background job; the video changes when it is done, as one undo step, and a cancelled job changes nothing. result.madeUp is the part (0..1) that no frame shows: look at the result when it is high. An object that restore_object brought back is removed again at once when no margin is given.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "clipId": { "type": "string" },
+                    "regionId": { "type": "string", "description": "From track_object, or trackedObjects of the clip in get_project_summary." },
+                    "margin": { "type": "number", "minimum": 0.0, "maximum": 1.0, "description": "How much larger than the box the replaced area is on every side, as a part of the box (default: 0.1). Use more when an edge or a shadow stays." },
+                    "waitSec": { "type": "number", "minimum": 0.0, "maximum": 300.0, "description": "Max seconds to wait before returning status running and the jobId (default: 60)." }
+                },
+                "required": ["clipId", "regionId"],
+                "additionalProperties": false
+            }),
+        },
+        ToolDefinition {
+            name: "restore_object",
+            description: "Show an object again that remove_object took out of a clip (one undo step). The work is kept, so remove_object can take it out again at once.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "clipId": { "type": "string" },
+                    "regionId": { "type": "string" }
+                },
+                "required": ["clipId", "regionId"],
                 "additionalProperties": false
             }),
         },

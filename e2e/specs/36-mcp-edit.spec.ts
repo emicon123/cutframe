@@ -3,7 +3,9 @@
  * running app over stdio from import to export. The editor follows live, and every step is one
  * undo step. Runs on the owner's phone footage when `CUTFRAME_TEST_MEDIA` is set, else on fixtures.
  * The second test: the project takes the frame rate of the first video (task 1003). The third: the client
- * looks into files that are not on the timeline, finds scene cuts and makes an auto edit (task 1004).
+ * looks into files that are not on the timeline, finds scene cuts and makes an auto edit (task 1004). The
+ * fourth: auto enhance, a cover, cutouts and object removal, each undoable, and no model downloaded
+ * (task 1005). The cutout models of the e2e build are made up; that of the search is missing.
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -214,6 +216,129 @@ test("an AI client looks at the footage first and then makes an auto edit", asyn
     expect(allClips(await snapshot(page)).filter((c) => c.id === clipIds[0])).toHaveLength(1);
     const split = await mcp.call("detect_scenes", { clipId: clipIds[0], split: true });
     expect(split.result.splits).toBe(2);
+  } finally {
+    mcp.close();
+    await setConnector(page, false);
+  }
+});
+
+test("an AI client uses the local AI tools", async ({ page }, info) => {
+  test.skip(process.env.CUTFRAME_E2E_CUTOUT_MODELS !== undefined, "needs the made-up models");
+  test.setTimeout(300_000);
+  await setConnector(page, true);
+  const mcp = new McpClient(readAppState()!.dataDir);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const clip = async (id: string): Promise<any> =>
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (await mcp.call("get_project_summary")).tracks.flatMap((t: any) => t.clips).find((c: any) => c.clipId === id);
+  /** One step of the history, which undo and redo take back and repeat. */
+  const oneStep = async (name: string, step: () => Promise<void>) => {
+    const before = await snapshot(page);
+    await step();
+    const after = await waitForSnapshot(page, (s) => s.revision > before.revision, `${name} is there`);
+    expect(after.history.current, name).toBe(before.history.current + 1);
+    await mcp.call("undo");
+    const undone = await waitForSnapshot(page, (s) => s.revision > after.revision, `${name} is undone`);
+    expect(undone.project.tracks, name).toEqual(before.project.tracks);
+    await mcp.call("redo");
+    await waitForSnapshot(page, (s) => s.revision > undone.revision, `${name} is back`);
+  };
+  try {
+    await mcp.listTools();
+    await mcp.call("new_project", { discardUnsaved: true });
+    const paths = [fixture("face-pan-2s.mkv")];
+    const { added } = await mcp.call("import_media", { paths, waitSec: 60 });
+    const id: string = (await mcp.call("add_clip", { mediaId: added[0].mediaId })).clipIds[0];
+
+    // The search model is the user's to download.
+    for (const [tool, args] of [
+      ["search_content", { query: "portret" }],
+      ["index_content", {}],
+    ] as const)
+      expect(await mcp.refusal(tool, args)).toContain("Download");
+    expect(await mcp.call("get_project_summary")).not.toHaveProperty("runningJobs");
+
+    const plain = await mcp.frame(1);
+    await oneStep("auto enhance", async () => {
+      const { adjusted } = await mcp.call("auto_adjust", { clipIds: [id] });
+      expect(Object.keys(adjusted[0].adjust.params).length).toBeGreaterThan(0);
+    });
+    expect((await mcp.frame(1)).equals(plain)).toBe(false);
+    await mcp.call("undo");
+
+    const { status, result } = await mcp.call("suggest_covers", { waitSec: 120 });
+    expect(status).toBe("done");
+    expect(result.covers.length).toBeGreaterThan(0);
+    const coverAtSec = result.covers.at(-1).atSec;
+    const outputPath = join(workDir(), "mcp-cover.mp4");
+    const video = { outputPath, overwrite: true, waitSec: 120 };
+    expect(await mcp.refusal("export_video", { ...video, coverAtSec: 99 })).toContain("coverAtSec");
+    expect(await mcp.call("export_video", { ...video, coverAtSec })).toMatchObject({ status: "done" });
+    const pictures = ffprobe(outputPath).streams.filter((stream) => stream.codec_type === "video");
+    expect(pictures, "the film and its cover").toHaveLength(2);
+
+    await oneStep("background removed", async () => {
+      const answer = await mcp.call("remove_background", { clipIds: [id], waitSec: 120 });
+      expect(answer).toMatchObject({ status: "done", backgroundRemoved: true });
+    });
+    expect((await clip(id)).cutout).toEqual({ backgroundRemoved: true, subject: "people", state: "ready" });
+    await info.attach("mcp-cutout", { body: await mcp.frame(1), contentType: "image/png" });
+    const steps = (await snapshot(page)).history.current;
+    await mcp.call("remove_background", { clipIds: [id], waitSec: 120 });
+    expect((await snapshot(page)).history.current, "on already").toBe(steps);
+
+    const { effects } = await mcp.call("list_effects");
+    const following = effects.filter((e: { needsCutout?: boolean }) => e.needsCutout);
+    expect(following.map((e: { effectId: string }) => e.effectId)).toEqual(
+      expect.arrayContaining(["person-outline", "person-glow", "person-trail"]),
+    );
+    await oneStep("outline", async () => {
+      const args = { clipIds: [id], effectId: "person-outline", waitSec: 120 };
+      expect(await mcp.call("apply_effect", args)).toMatchObject({ status: "done" });
+    });
+    await info.attach("mcp-outline", { body: await mcp.frame(1), contentType: "image/png" });
+    await oneStep("background back", async () => {
+      await mcp.call("remove_background", { clipIds: [id], enabled: false });
+    });
+    expect((await clip(id)).cutout.backgroundRemoved).toBe(false);
+    await mcp.call("undo", { steps: 3 });
+    expect(await clip(id)).not.toHaveProperty("cutout");
+
+    // At 1.0 s the portrait spans x 115..205, y 45..135 of 320 x 180.
+    const box = { clipId: id, atSec: 1, centerX: 0.5, centerY: 0.5, width: 0.24, height: 0.44 };
+    expect(await mcp.refusal("track_object", { ...box, centerX: 0.95 })).toContain("outside the picture");
+    const tracked = await mcp.call("track_object", { ...box, waitSec: 120 });
+    const regionId: string = tracked.result.regionId;
+    expect((await clip(id)).trackedObjects).toEqual([
+      expect.objectContaining({ regionId, kind: "object", name: "Object 1" }),
+    ]);
+    const removal = async () => (await clip(id)).trackedObjects[0].removal;
+    expect(await mcp.refusal("restore_object", { clipId: id, regionId })).toContain("nothing to restore");
+    const whole = await mcp.frame(1);
+    await oneStep("object removed", async () => {
+      const args = { clipId: id, regionId, margin: 0.5, waitSec: 180 };
+      expect((await mcp.call("remove_object", args)).result).toMatchObject({ regionId, removed: true });
+    });
+    expect(await removal()).toBe("removed");
+    const without = await mcp.frame(1);
+    await info.attach("mcp-object-removed", { body: without, contentType: "image/png" });
+    expect(without.equals(whole)).toBe(false);
+    await oneStep("object restored", async () => {
+      await mcp.call("restore_object", { clipId: id, regionId });
+    });
+    expect(await removal()).toBe("shownAgain");
+    expect((await mcp.frame(1)).equals(whole)).toBe(true);
+    // The work is kept: no job this time.
+    await oneStep("removed again", async () => {
+      expect(await mcp.call("remove_object", { clipId: id, regionId })).not.toHaveProperty("jobId");
+    });
+    expect((await mcp.frame(1)).equals(without)).toBe(true);
+
+    // A cancelled job leaves the video as it is.
+    const before = await snapshot(page);
+    const { jobId } = await mcp.call("remove_object", { clipId: id, regionId, margin: 0.4, waitSec: 0 });
+    expect((await mcp.call("cancel_job", { jobId })).status).toBe("cancelled");
+    expect((await snapshot(page)).history).toEqual(before.history);
   } finally {
     mcp.close();
     await setConnector(page, false);

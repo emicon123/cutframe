@@ -140,3 +140,75 @@ Use the Cutframe tools. Make a 30 second edit of my imported videos and photos o
 3. Show me the plan as a table: time, file, what we see. Wait for my OK.
 4. Call create_auto_edit with the same settings. Check the result with one sheet of capture_frame_at.
 ```
+
+## 7. Find B-roll by what it shows (F4.22)
+
+Needs the search model: *Content* beside the search box of the media panel, then *Download*, once.
+
+```text
+Use the Cutframe tools. Find B-roll for the open project in the imported media and cut it in.
+
+What I need: <for example: a bicycle on a street; hands typing; the sea at sunset>
+
+1. Call index_content. While it answers running, ask get_job_status.
+2. Call search_content for each thing, and once more in other words if the first matches do not fit. Look at the best three
+   with capture_media_frames (12 pictures from startSec to endSec) and keep only what really shows it.
+3. Read get_transcript and give me a table: time on the timeline, what is said, file and part of it. Wait for my OK.
+4. Put each one over the main video with add_clip (placement overlay, atSec), trim it with trim_clip and mute it with
+   set_clip_volume 0. Check every one with capture_frame_at.
+```
+
+## 8. Clean up phone footage (F4.04)
+
+```text
+Use the Cutframe tools. Make the pictures of the open project look better.
+
+1. Call get_project_summary and take one sheet of the whole timeline with capture_frame_at (startSec, endSec, count 12).
+2. Call auto_adjust with all video and photo clips, then take the same sheet again and compare.
+3. If a clip looks worse or does not match its neighbours, tell me which and why. One undo takes all of it back; then call
+   auto_adjust again without that clip.
+```
+
+## 9. Pick a cover and export with it (F4.21)
+
+```text
+Use the Cutframe tools. Export the open project to <full path>.mp4 with a good cover.
+
+1. Call suggest_covers and look at each of its times with capture_frame_at.
+2. Show me the times and say what is good and bad about each as a small picture: face, sharpness, room for a title. Wait for
+   my choice.
+3. Call export_video with that time as coverAtSec. While it answers running, ask get_job_status.
+```
+
+## 10. Take a small object out of a clip (F4.03)
+
+```text
+Use the Cutframe tools. Remove <the object, for example: the red cup on the table> from the clip at <time>.
+
+1. Call get_project_summary and find the clip. Look at its source with capture_media_frames (one atSec between its
+   sourceInSec and its end) and find a moment where the object is sharp and fully visible.
+2. Call track_object with the timeline time of that moment and a box that fits the object closely, in fractions of the source
+   picture. If result.failure is there, try another moment or box, twice at most.
+3. Call remove_object with the regionId. While it answers running, ask get_job_status.
+4. Check the place with a sheet of capture_frame_at over the clip. If an edge or a shadow stays, call remove_object again with
+   margin 0.25. If it looks made up, call restore_object and tell me.
+```
+
+"Show the object again" is `restore_object`; "remove it again" needs no new run.
+
+## 11. A talking head with a new background (F4.01, F4.09)
+
+Needs the cutout model: *Cutout → Remove background* in the inspector asks for the download, once.
+
+```text
+Use the Cutframe tools. Put the person in the clip at <time> on a new background: <a colour, or an imported file>.
+
+1. Call get_project_summary and find the clip. The background has to lie on a track below it: if the clip is on the main
+   track, move it up with move_clip (the same startSec, newTrackIndex 0). Then add the background to the main track with
+   add_color_clip or add_clip, and make it start and end with the clip (move_clip, trim_clip).
+2. Call remove_background with the clip. It takes 4 to 5 times the clip's length: while it answers running, ask
+   get_job_status about once a minute.
+3. Call apply_effect with person-outline (list_effects has its parameters), white and thin.
+4. Check that cutout.state is ready in get_project_summary, then look at a sheet of capture_frame_at over the clip and tell me
+   where hair or hands look wrong.
+```

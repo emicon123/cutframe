@@ -8,6 +8,7 @@
 mod animate;
 mod automatic;
 mod frame_rate;
+mod local_ai;
 mod markers;
 mod metadata;
 mod pictures;
@@ -81,6 +82,15 @@ pub(super) async fn dispatch(app: &AppHandle, tool: &str, arguments: Value) -> T
         "prepare_auto_edit" => automatic::prepare_auto_edit(app, &arguments).await,
         "plan_auto_edit" => automatic::plan_auto_edit(app, &arguments),
         "create_auto_edit" => automatic::create_auto_edit(app, &arguments),
+        "search_content" => local_ai::search_content(app, &arguments).await,
+        "index_content" => local_ai::index_content(app, &arguments).await,
+        "auto_adjust" => local_ai::auto_adjust(app, &arguments).await,
+        "suggest_covers" => local_ai::suggest_covers(app, &arguments).await,
+        "remove_background" => local_ai::remove_background(app, &arguments).await,
+        "prepare_cutouts" => local_ai::prepare_cutouts(app, &arguments).await,
+        "track_object" => local_ai::track_object(app, &arguments).await,
+        "remove_object" => local_ai::remove_object(app, &arguments).await,
+        "restore_object" => local_ai::restore_object(app, &arguments),
         "get_transcript" => transcript::get_transcript(app, &arguments),
         "generate_captions" => generate_captions(app, &arguments).await,
         "add_text" => add_text(app, &arguments),
@@ -88,7 +98,7 @@ pub(super) async fn dispatch(app: &AppHandle, tool: &str, arguments: Value) -> T
         "set_clip_volume" => set_clip_volume(app, &arguments),
         "set_clip_speed" => set_clip_speed_tool(app, &arguments),
         "list_effects" => Ok(list_effects(app)),
-        "apply_effect" => apply_effect(app, &arguments),
+        "apply_effect" => apply_effect(app, &arguments).await,
         "set_project_format" => set_project_format(app, &arguments),
         "get_project_metadata" => Ok(metadata::get_project_metadata(app)),
         "set_project_metadata" => metadata::set_project_metadata(app, &arguments),
@@ -147,6 +157,8 @@ fn project_summary(app: &AppHandle) -> ToolOutcome {
     let project = &project_state.project;
     let (width, height) = (project.settings.width, project.settings.height);
     let tick = state.playback_tick();
+    let cutouts = state.cutouts.as_ref();
+    let cutouts = cutouts.map_or_else(Vec::new, |cutouts| cutouts.states_now().clips);
     let mut summary = json!({
         "name": project.name,
         "canvas": {
@@ -167,7 +179,8 @@ fn project_summary(app: &AppHandle) -> ToolOutcome {
         "trackCount": project.tracks.len(),
         "mediaCount": listed_media(project).count(),
         "markerCount": project.markers.len(),
-        "tracks": project.tracks.iter().map(|track| track_json(track, project.main_track)).collect::<Vec<_>>(),
+        "tracks": project.tracks.iter()
+            .map(|track| track_json(track, project, &cutouts)).collect::<Vec<_>>(),
         "history": {
             "canUndo": project_state.history.can_undo,
             "canRedo": project_state.history.can_redo,
@@ -181,19 +194,32 @@ fn project_summary(app: &AppHandle) -> ToolOutcome {
     if let Some(warning) = frame_rate::project_warning(project) {
         summary["frameRateWarning"] = json!(warning);
     }
+    let jobs = local_ai::running_json(&state.jobs.list().jobs);
+    if !jobs.is_empty() {
+        summary["runningJobs"] = json!(jobs);
+    }
     ToolOutcome::json(&summary)
 }
 
-fn track_json(track: &crate::ipc::types::TrackView, main: app_core::TrackId) -> Value {
+fn track_json(
+    track: &crate::ipc::types::TrackView,
+    project: &ProjectView,
+    cutouts: &[crate::ipc::types::ClipCutout],
+) -> Value {
+    let clip = |clip: &ClipView| {
+        let mut json = clip_json(clip);
+        local_ai::add_clip_state(&mut json, clip, &project.tracked_regions, cutouts);
+        json
+    };
     json!({
         "trackId": track.id,
         "kind": track.kind,
         "name": track.name,
-        "main": track.id == main,
+        "main": track.id == project.main_track,
         "muted": track.muted,
         "hidden": track.hidden,
         "locked": track.locked,
-        "clips": track.clips.iter().map(clip_json).collect::<Vec<_>>(),
+        "clips": track.clips.iter().map(clip).collect::<Vec<_>>(),
     })
 }
 
@@ -287,18 +313,6 @@ fn clip_json(clip: &ClipView) -> Value {
                 map.insert("color".into(), json!(color.to_string()));
             }
             _ => {}
-        }
-        let removed: Vec<String> = clip
-            .removals
-            .iter()
-            .filter(|removal| removal.shown)
-            .map(|removal| {
-                let default = || format!("Object {}", removal.number);
-                removal.name.clone().unwrap_or_else(default)
-            })
-            .collect();
-        if !removed.is_empty() {
-            map.insert("removedObjects".into(), json!(removed));
         }
     }
     json
@@ -713,11 +727,14 @@ fn render_frame(
     let state = app.state::<AppState>();
     let mut renderer = frame_renderer(app, false)?;
     let project = state.snapshot();
-    let at = match at {
-        Some(at) => at,
-        None => state.playback_tick().time,
+    let frame = match at {
+        Some(at) => shown_frame(&project, at),
+        None => state
+            .playback_tick()
+            .time
+            .to_frames(project.settings.frame_rate),
     };
-    let frame = at.to_frames(project.settings.frame_rate).min(
+    let frame = frame.min(
         project
             .duration()
             .to_frames(project.settings.frame_rate)
@@ -1019,19 +1036,23 @@ fn list_effects(app: &AppHandle) -> ToolOutcome {
         })
         .map(|package| {
             let manifest = &package.manifest;
-            json!({
+            let mut json = json!({
                 "effectId": manifest.id,
                 "kind": manifest.kind,
                 "category": manifest.category,
                 "name": manifest.name.get("en"),
                 "params": manifest.params.iter().map(param_spec_json).collect::<Vec<_>>(),
-            })
+            });
+            if manifest.matte.is_some() {
+                json["needsCutout"] = json!(true);
+            }
+            json
         })
         .collect::<Vec<_>>();
     ToolOutcome::json(&json!({ "effects": effects }))
 }
 
-fn apply_effect(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
+async fn apply_effect(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
     use app_core::command::AddEffect;
     use app_core::effects::EffectRef;
 
@@ -1040,17 +1061,25 @@ fn apply_effect(app: &AppHandle, args: &Value) -> Result<ToolOutcome, String> {
     let (effect, settings) = effect_settings(&state.effects, args)?;
     let manifest = crate::ipc::commands::clip_effect(&state.effects, &effect)
         .map_err(|err| err.to_string())?;
-    let command = AddEffect::new(
-        clips.clone(),
-        EffectRef {
-            id: effect.clone(),
-            version: manifest.version,
-        },
-        settings,
-    )
-    .after_leading(state.effects.leading_before(&manifest.id))
-    .replacing(crate::ipc::commands::replaced_by(&state.effects, manifest));
-    state_edit(app, |doc| doc.execute(Box::new(command)).map(|_| Some(())))?;
+    let command = || {
+        AddEffect::new(
+            clips.clone(),
+            EffectRef {
+                id: effect.clone(),
+                version: manifest.version,
+            },
+            settings.clone(),
+        )
+        .after_leading(state.effects.leading_before(&manifest.id))
+        .replacing(crate::ipc::commands::replaced_by(&state.effects, manifest))
+    };
+    if manifest.matte.is_some() {
+        return local_ai::apply_cutout_effect(app, args, clips.clone(), effect.clone(), command)
+            .await;
+    }
+    state_edit(app, |doc| {
+        doc.execute(Box::new(command())).map(|_| Some(()))
+    })?;
     Ok(ToolOutcome::json(&json!({
         "clipIds": clips,
         "effectId": effect,
@@ -1177,16 +1206,11 @@ async fn export_video(app: &AppHandle, args: &Value) -> Result<ToolOutcome, Stri
     let wait = opt_f64(args, "waitSec")?.unwrap_or(30.0);
     let state = app.state::<AppState>();
     let range = export_range(&state.root_snapshot(), args)?;
-    let project = state.project_state().project;
-    let warning = frame_rate::project_warning(&project);
-    if range.is_some() && !project.open_compounds.is_empty() {
-        // The export takes the main timeline, but every time the client reads now is the compound's.
-        return Err(
-            "a compound clip is open, and a range is a part of the main timeline; ask the user to \
-             close the compound clip first"
-                .into(),
-        );
+    let cover = local_ai::export_cover(&state.root_snapshot(), args)?;
+    if range.is_some() || cover.is_some() {
+        main_timeline_only(&state)?;
     }
+    let warning = frame_rate::project_warning(&state.project_state().project);
     let settings = ExportSettings {
         path: path.clone(),
         target: ExportTarget::Video {
@@ -1198,12 +1222,17 @@ async fn export_video(app: &AppHandle, args: &Value) -> Result<ToolOutcome, Stri
                 encoder: None,
             },
             range,
-            cover: None,
+            cover,
         },
     };
     let job = crate::export::start_session(&state, settings, overwrite)
         .await
-        .map_err(|err| err.to_string())?;
+        .map_err(|err| match err.to_string() {
+            text if text.contains("CutoutNotReady") => {
+                format!("{text}; call prepare_cutouts and export when it is done")
+            }
+            text => text,
+        })?;
     let finished = wait_for_job(app, job, Duration::from_secs_f64(wait.clamp(0.0, 300.0))).await;
     let status = job_status(finished.as_ref());
     let exists = Path::new(&path).exists();
@@ -1222,6 +1251,26 @@ async fn export_video(app: &AppHandle, args: &Value) -> Result<ToolOutcome, Stri
         answer["frameRateWarning"] = json!(format!("{warning} Then export again."));
     }
     Ok(ToolOutcome::json(&answer))
+}
+
+/// Exports and covers take the main timeline, but while a compound clip is open every time the client
+/// reads is the compound's.
+fn main_timeline_only(state: &AppState) -> Result<(), String> {
+    if state.project_state().project.open_compounds.is_empty() {
+        return Ok(());
+    }
+    Err(
+        "a compound clip is open, and these times are of the main timeline; ask the user to close the \
+         compound clip first"
+            .into(),
+    )
+}
+
+/// The project frame that `time` shows. The tools print whole milliseconds, which can be just before the
+/// frame they mean.
+fn shown_frame(project: &Project, time: Time) -> i64 {
+    let half = Time::from_flicks(app_core::FLICKS_PER_SECOND / 2000);
+    (time + half).to_frames(project.settings.frame_rate)
 }
 
 /// The part of the timeline between `rangeStartSec` (default 0) and `rangeEndSec` (default the end);
@@ -1844,10 +1893,9 @@ mod tests {
         );
     }
 
-    /// An object taken out of a video (F4.03) is named on its clip; the file made for it is no media
-    /// of the user's.
+    /// The file made for an object taken out of a video (F4.03) is no media of the user's.
     #[test]
-    fn removed_objects_are_named_and_their_files_hidden() {
+    fn files_made_for_removed_objects_are_hidden() {
         use app_core::media::samples;
         let mut doc = Document::new(Project::new("MCP"));
         let (video, patch) = (samples::video(1), samples::video(2));
@@ -1875,20 +1923,12 @@ mod tests {
                 y: 0,
             }])),
         };
-        let id = removal.id;
         doc.execute(Box::new(app_core::command::RemoveObject::new(
             clip, removal, patch,
         )))
         .unwrap();
 
         let catalog = testing::catalog();
-        let removed = |doc: &Document| {
-            let project = doc.project();
-            let (track, clip) = project.clip(clip).unwrap();
-            let view = ClipView::new(clip, project.tracks[track].kind, project, &catalog);
-            clip_json(&view).get("removedObjects").cloned()
-        };
-        assert_eq!(removed(&doc), Some(json!(["Object 1"])));
         let state = crate::ipc::types::ProjectState::new(
             &doc,
             1,
@@ -1900,10 +1940,6 @@ mod tests {
         );
         let listed: Vec<_> = listed_media(&state.project).map(|item| item.id).collect();
         assert_eq!(listed, [media]);
-
-        let show = app_core::command::ShowObjectRemoval::new(clip, id, false);
-        doc.execute(Box::new(show)).unwrap();
-        assert_eq!(removed(&doc), None);
     }
 
     #[test]

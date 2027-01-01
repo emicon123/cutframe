@@ -33,7 +33,7 @@ use crate::ipc::IpcError;
 use crate::ipc::events::ObjectRemovalReport;
 use crate::ipc::types::{JobId, JobKind, JobStage};
 use crate::jobs::{
-    JobContext, JobManager, JobRequest, JobSlot, OpenTimeline, edit_timeline_when_idle,
+    JobContext, JobManager, JobOutput, JobRequest, JobSlot, OpenTimeline, edit_timeline_when_idle,
 };
 
 /// The longest source range one run works on.
@@ -412,6 +412,10 @@ fn run(
     .then_some(())
     .ok_or_else(|| IpcError::Stale("the clip changed while the object was removed".into()))?;
     partial.0 = None;
+    ctx.set_output(JobOutput::Removed {
+        removal: removal.id,
+        made_up: made.made_up,
+    });
     ctx.host().object_removal_report(ObjectRemovalReport {
         job_id: ctx.id(),
         clip,

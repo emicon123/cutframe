@@ -98,6 +98,11 @@ fn run_job(host: &Arc<FakeHost>, rx: &mpsc::Receiver<JobId>, request: Request) -
     let jobs = JobManager::with_workers(host.clone(), 1);
     let id = start(&jobs, Arc::default(), host.snapshot().into(), request).unwrap();
     while wait_finished(rx) != id {}
+    assert_eq!(
+        jobs.output(id),
+        report(host, id).map(JobOutput::Tracked),
+        "a client that asks by id gets the same"
+    );
     id
 }
 

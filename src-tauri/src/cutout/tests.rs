@@ -660,6 +660,27 @@ fn a_model_is_downloaded_only_with_consent() {
 }
 
 #[test]
+fn missing_models_are_known_before_the_edit() {
+    let bench = Bench::new();
+    bench.models.absent.store(true, Ordering::Relaxed);
+    let project = lock(&bench.host.app.document).root_snapshot();
+    let cutouts = bench.cutouts();
+    let clip = bench.clip(0);
+    assert_eq!(cutouts.downloads_for(&project, &[]), [CutoutModel::People]);
+    assert_eq!(
+        cutouts.downloads_for(&project, &[clip]),
+        [CutoutModel::People]
+    );
+    assert_eq!(cutouts.downloads_for(&project, &[ClipId::new()]), []);
+    bench.models.absent.store(false, Ordering::Relaxed);
+    assert_eq!(cutouts.downloads_for(&project, &[]), []);
+    // Made already: nothing is needed for it any more.
+    bench.run().unwrap();
+    bench.models.absent.store(true, Ordering::Relaxed);
+    assert_eq!(cutouts.downloads_for(&project, &[clip]), []);
+}
+
+#[test]
 fn what_cannot_be_prepared_is_refused_at_once() {
     let bench = Bench::new();
     let unknown = bench.cutouts().start(&[ClipId::new()], false);

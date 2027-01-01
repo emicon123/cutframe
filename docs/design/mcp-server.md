@@ -1,6 +1,6 @@
 # MCP Server & Local AI Connector
 
-- **Status:** Implemented (2026-12-11), tasks `0900` and `0910`; extended to a whole edit (2026-12-27), task `0920`, and to the YouTube texts (2026-12-29), task `0990` (§6.3), and to picking and exporting moments (2026-12-31), task `1000` (§6.4). Deviations from the proposal are marked **Implemented** below.
+- **Status:** Implemented (2026-12-11), tasks `0900` and `0910`; extended to a whole edit (2026-12-27), task `0920`, and to the YouTube texts (2026-12-29), task `0990` (§6.3), and to picking and exporting moments (2026-12-31), task `1000` (§6.4), and to the local AI tools (2027-01-01), task `1005` (§6.7). Deviations from the proposal are marked **Implemented** below.
 - **Scope:** Local Model Context Protocol (MCP) server and authenticated app bridge enabling any MCP-compatible host (**Claude Desktop** on Claude Pro, **Claude Code**, **OpenAI Codex**, **Antigravity**, etc.) to inspect and edit the open Cutframe project live with full undo/redo.
 
 ---
@@ -218,12 +218,14 @@ Every tool below is argument mapping over a command that the UI already uses; no
 - **No-op edits** add nothing to the undo history.
 - **Unsaved work.** `open_project` and `new_project` refuse while the project is dirty unless the call says `discardUnsaved: true`, checked again right before the project is replaced. `save_project_as` and `export_subtitles` refuse an existing file without `overwrite: true`.
 - **The editor follows.** A project that a client opens or edits while the home screen shows brings the editor up (`leaveHome` in `ui/src/ipc/projectSync.ts`).
-- **Nothing is write-only.** `get_project_summary` reports transform, crop, opacity, volume, keyframes per property with easing, in/out/combo animations, the transition after a clip with its parameters, shape style, card colour, effects with their settings, and the names of objects taken out of the video (F4.03; the files made for them are not listed as media). Fields at their default are left out to keep the summary short.
+- **Nothing is write-only.** `get_project_summary` reports transform, crop, opacity, volume, keyframes per property with easing, in/out/combo animations, the transition after a clip with its parameters, shape style, card colour, effects with their settings, cutouts, tracked and removed objects (§6.7; the files made for removed objects are not listed as media), and the running jobs. Fields at their default are left out to keep the summary short.
 
 **Not covered** (add one only when a real client needs it):
 
 - Keyframes on effect, filter and adjustment parameters (F2.55); moving keyframes in time (F2.58): remove and set again.
-- Flip, fit mode, blend mode, masks, chroma key, blur regions and tracking.
+- Flip, fit mode, blend mode, masks, chroma key, blur regions, and tracking for anything but object removal.
+- Cutting out an object and its brush marks (F4.02), face blur, and the retouch effects that need a face analysis
+  (F4.07, F4.08): `apply_effect` puts one on, but the user has to start its analysis in the inspector.
 - Saved styles, looks, text templates and presets (F2.16, F2.17, F2.19, F2.28 tiles, F2.35): pass the explicit style and parameters.
 - Clipboard (F1.46), replace media (F1.51), detach audio (F1.50), clip markers (F2.89), groups, compound clips, multicam, audio sync, beats.
 - Audio processing beyond volume and speed: EQ, compressor, denoise, ducking, voiceover, text to speech.
@@ -305,8 +307,8 @@ The AI client reads the transcript, picks the best moments, marks them and expor
 - **No `aspectRatio` argument.** The client calls `set_project_format`, looks at the result with `capture_frame_at`,
   exports, and goes back with `undo`. Another format needs another framing of the clips, so an override at the export
   would give a picture that nobody has seen. A running export keeps the project as it was at its start.
-- **One range per call, one export at a time.** The client polls `get_job_status`. The cover of task `1005` becomes one more
-  optional argument of `export_video`, next to the range.
+- **One range per call, one export at a time.** The client polls `get_job_status`. The cover (`coverAtSec`, §6.7) is one
+  more optional argument, next to the range.
 - **No project per Short:** `save_project_as` is there for a client that wants one.
 - **An open compound clip** makes a range an error: the export is of the main timeline, the times a client reads
   are of the compound clip.
@@ -372,7 +374,7 @@ command, no binding.
   or a save is never left half done.
 
 **Jobs.** One convention: `waitSec`, then `status` and `jobId`. A finished job that found something keeps it as
-`JobOutput` for the last 64 jobs, and `get_job_status` gives it as `result`. Task `1005` adds its own kinds there.
+`JobOutput` for the last 64 jobs, and `get_job_status` gives it as `result`. §6.7 adds its own kinds there.
 
 **Scene cuts.** `sourceSec` is a time of the file; for a clip `atSec` is the first project frame after the cut, where
 `split_clip` makes the split that `split: true` would make.
@@ -387,11 +389,55 @@ command, no binding.
   has read. An excluded moment is named by the printed `momentSec` and found within 1 ms.
 - No analysis, a changed file, a busy lane and offline media answer in words with the next step.
 
+### 6.7 Local AI tools (task `1005`, F4.01, F4.03, F4.04, F4.09, F4.21, F4.22)
+
+What the app works out on this computer, for a client. Argument mapping over the commands and jobs behind the
+editor's own buttons (`src-tauri/src/mcp/handlers/local_ai.rs`): no model change, no IPC command, no binding.
+
+| Tool | Shared code | Answer | Undoable |
+|---|---|---|---|
+| `search_content` (read only) | `search_content` | `matches` (source seconds), `note` while files are pending | No |
+| `index_content` | `start_content_indexing`, `get_content_search_status` | job, `searchable`, `pending`, `skipped` | No |
+| `auto_adjust` | `auto_adjust` | the new `adjust` values per clip, `skipped` | Yes, one step for all clips |
+| `suggest_covers` (read only) | `suggest_covers` | job, `result.covers`: `atSec`, `hasFace`, best first | No |
+| `export_video`: `coverAtSec` | `ExportCover::Frame` | as before | No |
+| `remove_background` | `SetCutoutSubject` / `SetEffectEnabled`, `start_cutout` | job | Yes, one step |
+| `apply_effect` with a `needsCutout` package | `AddEffect`, `start_cutout` | job | Yes, one step |
+| `prepare_cutouts` | `start_cutout` | job | No |
+| `track_object` | `start_object_tracking` | job, `result.regionId` or `result.failure` | Yes, one step |
+| `remove_object` | `start_object_removal`; `ShowObjectRemoval` when the work is there | job, `result.madeUp` | Yes, one step |
+| `restore_object` | `ShowObjectRemoval` | | Yes, one step |
+
+**Decisions**
+
+- **A tool never downloads a model**, and there is no argument to allow it: a client could pass it without asking. The
+  error names the button and the size. For a cutout the check comes before the edit, on a copy of the project with the
+  edit made, so a refused call changes nothing and a clip whose cutout is made already needs no model.
+- **The edit first, then the job**, as in the inspector: the effect is on the clip at once, the whole picture shows until
+  the cutout is ready, and `export_video` is refused with the tool to call. Only one cutout job runs at a time; when it
+  is busy the edit stays, the answer has `status: "waiting"`, and `prepare_cutouts` goes on later. That tool is also the
+  way back after a cancel or a longer trim, where `apply_effect` would add a second effect.
+- **`remove_background` is the inspector's switch**: a second call adds nothing, `enabled: false` keeps the settings, and
+  an object the user chose as the subject stays.
+- **An object is removed when its job is done**, in the same single undo step as in the UI. A cancelled job changes
+  nothing. (The task text expected an edit at the start; there is no picture to show before the job ends.)
+- **Boxes are in the source picture**, which the client reads from `capture_media_frames`. A point of the canvas would need
+  the clip's transform, crop and animation taken back.
+- **`result`** of a job (§6.6, *Jobs*) has the covers, the region and the removal, so a client that polls gets the same as
+  one that waits.
+- **Covers and `coverAtSec` are of the main timeline**, so an open compound clip is an error, as for a range. No image file
+  as a cover: nobody asked for one.
+- **A printed time means the frame it was printed for.** 1.033 s is a little before frame 31 at 30 fps; `coverAtSec` and
+  `capture_frame_at` allow for half a millisecond.
+- **`get_project_summary`** has `cutout` (`state`: `ready`, `preparing`, `missing`, `outdated`, `mediaOffline`) and
+  `trackedObjects` (with `removal`: `removed`, `partlyRemoved`, `shownAgain`) on a clip, and `runningJobs` (without the thumbnails,
+  proxies and other upkeep of the app). They replace `removedObjects`. The cutout states are read at that moment; those sent to the UI follow an edit a little later.
+
 ---
 
 ## 7. Engine, Threading & Security Rules
 
-- **Main-thread safety (ADR-0004):** The pipe/socket listener runs on a background Tokio/async task and forwards every request to the `AppState` lock (model edits are synchronous and fast, and `project-changed` is emitted from there); slow operations (`import_media`, `generate_captions`, `export_video`, `capture_frame_at`, the tools of §6.6) already own their worker/offscreen threads and are awaited, not run inside the lock.
+- **Main-thread safety (ADR-0004):** The pipe/socket listener runs on a background Tokio/async task and forwards every request to the `AppState` lock (model edits are synchronous and fast, and `project-changed` is emitted from there); slow operations (`import_media`, `generate_captions`, `export_video`, `capture_frame_at`, the tools of §6.6 and §6.7) already own their worker/offscreen threads and are awaited, not run inside the lock.
 - **Single render graph:** `capture_frame_at` uses the engine's offscreen frame renderer (the same render graph as preview and export, ADR-0005).
 - **Security:**
   - Bridge is **disabled by default** (`mcp.json` has no file until the user turns it on).
@@ -423,7 +469,8 @@ command, no binding.
 4. **`done/0990-t3-mcp-ai-authoring.task.md`** (`architect` → `backend` → `frontend`): §6.3 and `mcp-recipes.md`.
 5. **`done/1000-t3-mcp-agent-clipping.task.md`** (`architect` → `backend`): §6.4 and the recipes 5 and 6.
 6. **`done/1004-t3-mcp-source-preview-auto-edit.task.md`** (`architect` → `backend`): §6.6 and recipe 6.
-7. **`1020-t3-mcpb-desktop-extension.task.md`** (`devops` → `backend`): Claude Desktop `.mcpb` extension bundle (§10).
+7. **`done/1005-t3-mcp-local-ai-tools.task.md`** (`architect` → `backend`): §6.7 and the recipes 7 to 11.
+8. **`1020-t3-mcpb-desktop-extension.task.md`** (`devops` → `backend`): Claude Desktop `.mcpb` extension bundle (§10).
 
 ---
 

@@ -27,7 +27,7 @@ use crate::face_blur::LoadDetector;
 use crate::ipc::IpcError;
 use crate::ipc::events::CoverSuggestionReport;
 use crate::ipc::types::{CoverSuggestion, ExportRange, JobId, JobKind, JobStage};
-use crate::jobs::{JobContext, JobManager, JobRequest};
+use crate::jobs::{JobContext, JobManager, JobOutput, JobRequest};
 
 /// Covers offered.
 pub const SUGGESTIONS: usize = 3;
@@ -108,6 +108,7 @@ impl CoverSuggestions {
                     job: ctx.id(),
                     jpegs,
                 });
+                ctx.set_output(JobOutput::Covers(covers.clone()));
                 ctx.host().cover_suggestion_report(CoverSuggestionReport {
                     job_id: ctx.id(),
                     covers,

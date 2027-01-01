@@ -104,6 +104,10 @@ impl Rig {
                     Recorded::CoverSuggestion(r) if r.job_id == id => Some(r.covers),
                     _ => None,
                 })
+                .inspect(|covers| {
+                    let output = self.jobs.output(id);
+                    assert_eq!(output, Some(JobOutput::Covers(covers.clone())));
+                })
                 .expect("a report")
         })
     }

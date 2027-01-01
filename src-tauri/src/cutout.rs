@@ -279,6 +279,31 @@ impl Cutouts {
         lock(&self.state).reported.clone()
     }
 
+    /// The states of the project as it is now: those of [`Self::states`] follow an edit a little later.
+    pub fn states_now(&self) -> CutoutStates {
+        self.update();
+        self.states()
+    }
+
+    /// The models that the cutouts of `clips` (empty: of every clip) of `project` need and that are not
+    /// here. `project` may be one that is only tried out. Reads a folder.
+    pub fn downloads_for(&self, project: &Project, clips: &[ClipId]) -> Vec<CutoutModel> {
+        let needs: Vec<_> = needs(project, &self.catalog, Kind::Mattes)
+            .into_iter()
+            .filter(|(clip, need)| {
+                (clips.is_empty() || clips.contains(&clip.id)) && !self.mattes.contains(need)
+            })
+            .map(|(clip, _)| match clip.cutout() {
+                Some(CutoutSubject::Object { .. }) => CutoutModel::Object,
+                _ => CutoutModel::People,
+            })
+            .collect();
+        [CutoutModel::People, CutoutModel::Object]
+            .into_iter()
+            .filter(|model| needs.contains(model) && !self.models.state(*model).downloaded)
+            .collect()
+    }
+
     /// Reads a folder: call it on a worker.
     pub fn models(&self) -> Vec<CutoutModelInfo> {
         [CutoutModel::People, CutoutModel::Object]

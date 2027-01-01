@@ -32,7 +32,7 @@ use crate::ipc::IpcError;
 use crate::ipc::events::ObjectTrackingReport;
 use crate::ipc::types::{JobId, JobKind, JobStage, TrackingFailure};
 use crate::jobs::{
-    JobContext, JobManager, JobRequest, JobSlot, OpenTimeline, edit_timeline_when_idle,
+    JobContext, JobManager, JobOutput, JobRequest, JobSlot, OpenTimeline, edit_timeline_when_idle,
 };
 
 /// Long side of the tracked pictures (design §5.1).
@@ -451,6 +451,7 @@ fn report(
             }
         }
     }
+    ctx.set_output(JobOutput::Tracked(report.clone()));
     ctx.host().object_tracking_report(report);
     Ok(())
 }
